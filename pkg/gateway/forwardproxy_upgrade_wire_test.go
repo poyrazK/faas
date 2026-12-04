@@ -21,6 +21,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/gateway/activity"
 	"github.com/onebox-faas/faas/pkg/reqbudget"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestRawUpgradeRealSocketCarriesBothDirections(t *testing.T) {
@@ -48,7 +50,7 @@ func TestRawUpgradeRealSocketCarriesBothDirections(t *testing.T) {
 				defer cancel()
 				ctx, cancelBudget, _ := reqbudget.WithRemaining(ctx, 100*time.Millisecond, 100*time.Millisecond, "upgrade", "GET:/ws")
 				defer cancelBudget()
-				r = withRawUpgradeObservation(r.WithContext(ctx), func() { handshake <- struct{}{} })
+				r = r.WithContext(withRawUpgradeObservation(ctx, func(*http.Request) { handshake <- struct{}{} }))
 				r.Header.Set("x-faas-instance", "wire-instance")
 				recorder := &statusRecorder{ResponseWriter: w, status: 200}
 				forward.ServeHTTP(recorder, r)
@@ -142,6 +144,85 @@ func TestRawUpgradeRequiresSocketOwnership(t *testing.T) {
 	}
 }
 
+func TestRawUpgradeFallbackRecordsTerminalHTTPOutcome(t *testing.T) {
+	appID, accountID, deploymentID := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	for _, tc := range []struct {
+		name        string
+		terminalErr error
+		wantStatus  int
+	}{
+		{name: "completed", wantStatus: http.StatusOK},
+		{name: "interrupted", terminalErr: status.Error(codes.Internal, "guest connection reset"), wantStatus: http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := func(target Target) http.Handler {
+				stream := &queuedInitStream[vmmdpb.ForwardRawRequest, vmmdpb.ForwardRawResponse]{
+					frames: []*vmmdpb.ForwardRawResponse{
+						{Frame: &vmmdpb.ForwardRawResponse_Init{Init: &vmmdpb.ForwardRawResponseInit{
+							Status: http.StatusOK, Headers: []*vmmdpb.Header{{Name: "Content-Type", Value: "text/plain"}},
+						}}},
+						{Frame: &vmmdpb.ForwardRawResponse_BodyChunk{BodyChunk: []byte("fallback body")}},
+					},
+					terminalErr: tc.terminalErr,
+				}
+				return ForwardingRawReverseProxy(singleClientLookup{cli: &stubVmmdClient{rawStream: stream}}, nopLog(), nil)(target)
+			}
+			recorder := makeTestRecorder()
+			check := func(t *testing.T, handler http.Handler, uri string) {
+				t.Helper()
+				req := httptest.NewRequest(http.MethodGet, uri, nil)
+				req.Header.Set("Connection", "Upgrade")
+				req.Header.Set("Upgrade", "websocket")
+				req.Header.Set(ServiceProxyCallerAppHeader, "caller")
+				w := httptest.NewRecorder()
+				var abort any
+				func() {
+					defer func() { abort = recover() }()
+					handler.ServeHTTP(w, req)
+				}()
+				var wantAbort any
+				if tc.terminalErr != nil {
+					wantAbort = http.ErrAbortHandler
+				}
+				if abort != wantAbort || w.Code != http.StatusOK || w.Body.String() != "fallback body" {
+					t.Fatalf("unexpected fallback wire outcome: abort=%v status=%d body=%q", abort, w.Code, w.Body)
+				}
+				rows := recorder.DrainBatch(10)
+				if len(rows) != 1 || rows[0].Status != tc.wantStatus || rows[0].LongLived || rows[0].PlatformRefusal ||
+					rows[0].DeploymentID.String() != deploymentID {
+					t.Fatalf("unexpected fallback outcome: %+v", rows)
+				}
+			}
+
+			t.Run("public", func(t *testing.T) {
+				backend := &fakeBackend{app: App{ID: appID, AccountID: accountID, Plan: api.PlanPro, WebSocketEnabled: true}, host: "customer.example", upstream: "node"}
+				backend.AddTarget(Target{NodeID: "node", InstanceID: uuid.NewString(), DeploymentID: deploymentID, Port: 3000})
+				h := NewHandlerWith(backend, NewMetrics(), nopLog()).WithRawForwarding(raw)
+				h.requestTelemetry = recorder
+				check(t, h, "http://customer.example/ws")
+			})
+			t.Run("internal", func(t *testing.T) {
+				h := &Handler{requestTelemetry: recorder}
+				proxy := NewServiceProxy(ServiceProxyConfig{
+					Provider: &serviceProxyProvider{snapshot: ServiceEndpointsSnapshot{AppID: appID, Endpoints: []ServiceEndpoint{
+						{InstanceID: "socket-instance", NodeID: "node", DeploymentID: deploymentID, Port: 3000},
+					}}},
+					Resolve: func(context.Context, string, string) (ServiceTarget, bool, error) {
+						return ServiceTarget{AppID: appID, WebSocketEnabled: true}, true, nil
+					},
+					Authorize: func(context.Context, string, string) (ServiceCaller, error) {
+						return ServiceCaller{AppID: "caller", AccountID: accountID}, nil
+					},
+					ObserveRequest: h.RecordServiceRequest,
+					Forward:        raw,
+					RawForward:     raw,
+				})
+				check(t, proxy, "/v1/internal/services/worker/ws")
+			})
+		})
+	}
+}
+
 type failedUpgradeWriter struct {
 	*httptest.ResponseRecorder
 	attempts int
@@ -227,7 +308,7 @@ func TestRawUpgradeUsageRefusalStaysHTTP(t *testing.T) {
 	usage := newUsageCommitFixture(t, http.MethodGet, 1, true)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(withTrafficDecision(r.Context(), false))
-		r = withRawUpgradeObservation(r, func() { t.Error("a refused upgrade was observed as accepted") })
+		r = r.WithContext(withRawUpgradeObservation(r.Context(), func(*http.Request) { t.Error("a refused upgrade was observed as accepted") }))
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK, request: r, usage: usage.holder}
 		defer abortUnrecordedResponse(usage.holder, recorder)
 		rawStreamOnceWithEvents(recorder, r, &upgradeWireClient{}, slog.Default(), Target{Port: 3000}, nil, nil)

@@ -171,7 +171,7 @@ func TestServiceRequestTelemetryPrefersScopedRouteBudget(t *testing.T) {
 		req, observe := proxy.withServiceRequestObservation(req, target, ServiceCaller{AccountID: accountID},
 			ServiceEndpoint{InstanceID: "selected", DeploymentID: uuid.NewString()}, false)
 		recordForwardedFirstByte(req.Context())
-		observe(http.StatusOK)
+		observe(req, http.StatusOK)
 		rows := recorder.DrainBatch(4)
 		if len(rows) != 1 || rows[0].Route != sample.wantLabel {
 			t.Fatalf("telemetry label for caller environment %q and binding scope %q = %+v, want %q",

@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -131,7 +132,7 @@ func TestPublicRequestObservationRecordsCommittedResponseAbort(t *testing.T) {
 		defer func() { abort = recover() }()
 		h.ServeHTTP(out, req)
 	}()
-	if abort != http.ErrAbortHandler || out.Code != http.StatusOK || out.Body.String() != "partial" {
+	if abort != http.ErrAbortHandler || out.Code != http.StatusOK || out.Body.String() != "partial" { //nolint:errorlint // net/http compares its abort sentinel by identity.
 		t.Fatalf("unexpected wire outcome: status=%d body=%q abort=%v", out.Code, out.Body, abort)
 	}
 	rows := h.requestTelemetry.DrainBatch(10)
@@ -232,8 +233,8 @@ func TestServiceRequestObservationRecordsCommittedResponseOutcome(t *testing.T) 
 				defer func() { abort = recover() }()
 				proxy.ServeHTTP(dst, req)
 			}()
-			wantAbort := tc.streamErr != io.EOF
-			if out.Code != http.StatusOK || out.Body.String() != wantBody || (wantAbort && abort != http.ErrAbortHandler) || (!wantAbort && abort != nil) {
+			wantAbort := !errors.Is(tc.streamErr, io.EOF)
+			if out.Code != http.StatusOK || out.Body.String() != wantBody || (wantAbort && abort != http.ErrAbortHandler) || (!wantAbort && abort != nil) { //nolint:errorlint // net/http compares its abort sentinel by identity.
 				t.Fatalf("unexpected wire outcome: status=%d body=%q abort=%v", out.Code, out.Body, abort)
 			}
 			rows := recorder.DrainBatch(10)

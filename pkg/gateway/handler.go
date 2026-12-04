@@ -8669,14 +8669,13 @@ haveApp:
 		recordTrafficAttempt(r.Context())
 		h.armUsageCommit(r, target)
 		if h.requestTelemetry != nil || h.usageOutbox != nil {
-			request := r
-			r = withRawUpgradeObservation(r, func() {
+			r = r.WithContext(withRawUpgradeObservation(r.Context(), func(request *http.Request) {
 				status := http.StatusSwitchingProtocols
 				pendingRoute, _ := resolvePendingRouteLabel(request, status)
 				elapsed := observedLatency(request, status, time.Since(startTime(request)))
 				decision := trafficDecisionEvidence(request.Context(), status, false)
 				h.observeCustomerRequest(request, status, string(app.Plan), cold, target, elapsed, pendingRoute, RouteLabelFrom(request), decision)
-			})
+			}))
 		}
 		defer func() {
 			if status := rec.forwardAbortStatus; status != 0 {

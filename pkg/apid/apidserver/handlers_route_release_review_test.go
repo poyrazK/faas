@@ -56,14 +56,14 @@ func TestExplicitProductionRouteReviewDoesNotReadProjectCanary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	createRelease := func() state.Deployment {
-		dep, err := e.store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Scope: api.DefaultEnvScope, ImageDigest: "sha256:review"})
+	createRelease := func(id string) state.Deployment {
+		dep, err := e.store.CreateDeployment(ctx, state.Deployment{ID: id, AppID: app.ID, Scope: api.DefaultEnvScope, ImageDigest: "sha256:review"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return dep
 	}
-	baseline, candidate := createRelease(), createRelease()
+	baseline, candidate := createRelease(testRouteBaseline), createRelease(testRouteCandidate)
 	e.s.store = unavailableRouteProjectCanaryStore{&routeReviewTestStore{
 		routeReleaseTestStore: routeReleaseTestStore{Store: e.store, markers: []sqlc.ListRouteTrafficReleasesRow{
 			{ID: baseline.ID, Scope: api.DefaultEnvScope},

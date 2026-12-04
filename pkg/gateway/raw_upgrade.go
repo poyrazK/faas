@@ -14,20 +14,20 @@ import (
 type rawUpgradeObservationKey struct{}
 
 type rawUpgradeObservation struct {
-	onHandshake func()
+	onHandshake func(*http.Request)
 	recorded    bool
 }
 
-func withRawUpgradeObservation(r *http.Request, onHandshake func()) *http.Request {
+func withRawUpgradeObservation(ctx context.Context, onHandshake func(*http.Request)) context.Context {
 	observation := &rawUpgradeObservation{onHandshake: onHandshake}
-	return r.WithContext(context.WithValue(r.Context(), rawUpgradeObservationKey{}, observation))
+	return context.WithValue(ctx, rawUpgradeObservationKey{}, observation)
 }
 
-func observeRawUpgrade(ctx context.Context) {
-	observation, _ := ctx.Value(rawUpgradeObservationKey{}).(*rawUpgradeObservation)
+func observeRawUpgrade(r *http.Request) {
+	observation, _ := r.Context().Value(rawUpgradeObservationKey{}).(*rawUpgradeObservation)
 	if observation != nil && !observation.recorded {
 		observation.recorded = true
-		observation.onHandshake()
+		observation.onHandshake(r)
 	}
 }
 

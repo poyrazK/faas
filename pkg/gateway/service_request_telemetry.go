@@ -94,7 +94,7 @@ func guestExecutionEvidenceSnapshotOf(r *http.Request) guestExecutionEvidenceSna
 	return snapshot
 }
 
-func (p *ServiceProxy) withServiceRequestObservation(r *http.Request, target ServiceTarget, caller ServiceCaller, endpoint ServiceEndpoint, woken bool) (*http.Request, func(int)) {
+func (p *ServiceProxy) withServiceRequestObservation(r *http.Request, target ServiceTarget, caller ServiceCaller, endpoint ServiceEndpoint, woken bool) (*http.Request, func(*http.Request, int)) {
 	if p.observeRequest == nil {
 		return r, nil
 	}
@@ -107,7 +107,7 @@ func (p *ServiceProxy) withServiceRequestObservation(r *http.Request, target Ser
 	// Each retry gets its own marker. A transport error cannot inherit proof
 	// that another endpoint responded on an earlier attempt.
 	request := r.WithContext(WithFirstByteRecorder(r.Context(), &firstByteRecorder{}))
-	return request, func(status int) {
+	return request, func(request *http.Request, status int) {
 		_, handled := FirstByteFrom(request)
 		targetTimeout := status == http.StatusGatewayTimeout && appBudgetExpiredFrom(request)
 		if status < 100 || status > 599 || (!handled && !targetTimeout) {

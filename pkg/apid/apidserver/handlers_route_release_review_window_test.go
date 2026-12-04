@@ -66,7 +66,10 @@ func TestRouteReviewWindowWaitsForPendingDelivery(t *testing.T) {
 		policy: api.EnvironmentRouteBudgets{AppID: target.app.ID, Scope: target.scope, Config: api.RouteMonitorConfig{
 			AppID: target.app.ID, Enabled: true, Routes: []api.RouteMonitorRoute{{Method: "GET", Path: "/checkout", MaxP95MS: 150}},
 		}},
-		rows: []sqlc.ReadRouteReleaseOverlapRow{{RouteOrdinal: 1, SharedMinutes: 2}, {RouteOrdinal: 1, SharedMinutes: 2}},
+		rows: []sqlc.ReadRouteReleaseOverlapRow{
+			{RouteOrdinal: 1, SharedMinutes: 2, LatencySharedMinutes: 2},
+			{RouteOrdinal: 1, SharedMinutes: 2, LatencySharedMinutes: 2},
+		},
 	}
 	s := &server{store: store}
 	for _, tc := range []struct {
@@ -85,8 +88,8 @@ func TestRouteReviewWindowWaitsForPendingDelivery(t *testing.T) {
 		store.gaps = tc.gaps
 		store.windowRows = nil
 		store.args = nil
-		store.rows[0].Unattributed = tc.unattributed
-		store.rows[1].Unattributed = tc.unattributed
+		store.rows[0].LatencyUnattributed = tc.unattributed
+		store.rows[1].LatencyUnattributed = tc.unattributed
 		if tc.sharedMinutes != 0 {
 			store.windowRows = []sqlc.ReadRouteReleaseWindowRow{{BaselineID: testRouteBaseline, SharedMinutes: tc.sharedMinutes,
 				WindowFrom: pgtype.Timestamptz{Time: started, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: started.Add(time.Duration(tc.sharedMinutes) * time.Minute), Valid: true}}}

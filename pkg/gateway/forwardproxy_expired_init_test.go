@@ -20,13 +20,17 @@ import (
 
 type queuedInitStream[Request, Response any] struct {
 	grpc.ClientStream
-	frames []*Response
+	frames      []*Response
+	terminalErr error
 }
 
 func (s *queuedInitStream[Request, Response]) Send(*Request) error { return nil }
 func (s *queuedInitStream[Request, Response]) CloseSend() error    { return nil }
 func (s *queuedInitStream[Request, Response]) Recv() (*Response, error) {
 	if len(s.frames) == 0 {
+		if s.terminalErr != nil {
+			return nil, s.terminalErr
+		}
 		return nil, io.EOF
 	}
 	frame := s.frames[0]
