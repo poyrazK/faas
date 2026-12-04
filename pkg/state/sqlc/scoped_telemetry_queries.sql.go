@@ -19,15 +19,24 @@ WITH coverage AS MATERIALIZED (
    $5::timestamptz, false) g ORDER BY g.reason)
   = coalesce($6::text[],'{}'::text[])
  ELSE true END AS matches
+), validation AS MATERIALIZED (
+ SELECT matches AS coverage_matches,
+  CASE WHEN $1::boolean AND matches THEN
+   route_release_measurements_match(
+    $7::uuid, $2::uuid, $8::text, $9::uuid,
+    $10::uuid, $11::uuid, $5::timestamptz,
+    $3::timestamptz, $4::timestamptz, $12::jsonb)
+  ELSE true END AS measurements_match
+ FROM coverage
 ), inserted AS (
  INSERT INTO route_release_review_snapshots(app_id,account_id,candidate_deployment_id,scope,environment_id,evidence_sha256,evidence)
- SELECT a.id,a.account_id,d.id,$7,$8::uuid,$9,$10::jsonb
- FROM apps a JOIN deployments d ON d.app_id=a.id CROSS JOIN coverage
- WHERE a.id=$2 AND a.account_id=$11 AND a.status<>'deleted'
- AND d.id=$12 AND d.deleted_at IS NULL AND coverage.matches
+ SELECT a.id,a.account_id,d.id,$8,$9::uuid,$13,$14::jsonb
+ FROM apps a JOIN deployments d ON d.app_id=a.id CROSS JOIN validation
+ WHERE a.id=$2 AND a.account_id=$7 AND a.status<>'deleted'
+ AND d.id=$11 AND d.deleted_at IS NULL AND validation.coverage_matches AND validation.measurements_match
  ON CONFLICT(app_id,evidence_sha256) DO NOTHING
 )
-SELECT matches::boolean FROM coverage
+SELECT coverage_matches::boolean, measurements_match::boolean FROM validation
 `
 
 type InsertRouteReleaseReviewSnapshotParams struct {
@@ -37,15 +46,22 @@ type InsertRouteReleaseReviewSnapshotParams struct {
 	CompletionUntil       pgtype.Timestamptz
 	WindowFrom            pgtype.Timestamptz
 	ExpectedGaps          []string
+	AccountID             pgtype.UUID
 	Scope                 string
 	EnvironmentID         pgtype.UUID
+	BaselineDeploymentID  pgtype.UUID
+	CandidateDeploymentID pgtype.UUID
+	ExpectedMeasurements  []byte
 	EvidenceSha256        string
 	Evidence              []byte
-	AccountID             pgtype.UUID
-	CandidateDeploymentID pgtype.UUID
 }
 
-func (q *Queries) InsertRouteReleaseReviewSnapshot(ctx context.Context, db DBTX, arg InsertRouteReleaseReviewSnapshotParams) (bool, error) {
+type InsertRouteReleaseReviewSnapshotRow struct {
+	CoverageMatches   bool
+	MeasurementsMatch bool
+}
+
+func (q *Queries) InsertRouteReleaseReviewSnapshot(ctx context.Context, db DBTX, arg InsertRouteReleaseReviewSnapshotParams) (InsertRouteReleaseReviewSnapshotRow, error) {
 	row := db.QueryRow(ctx, insertRouteReleaseReviewSnapshot,
 		arg.RequireCurrent,
 		arg.AppID,
@@ -53,16 +69,18 @@ func (q *Queries) InsertRouteReleaseReviewSnapshot(ctx context.Context, db DBTX,
 		arg.CompletionUntil,
 		arg.WindowFrom,
 		arg.ExpectedGaps,
+		arg.AccountID,
 		arg.Scope,
 		arg.EnvironmentID,
+		arg.BaselineDeploymentID,
+		arg.CandidateDeploymentID,
+		arg.ExpectedMeasurements,
 		arg.EvidenceSha256,
 		arg.Evidence,
-		arg.AccountID,
-		arg.CandidateDeploymentID,
 	)
-	var matches bool
-	err := row.Scan(&matches)
-	return matches, err
+	var i InsertRouteReleaseReviewSnapshotRow
+	err := row.Scan(&i.CoverageMatches, &i.MeasurementsMatch)
+	return i, err
 }
 
 const insertRouteReleaseVerdictSnapshot = `-- name: InsertRouteReleaseVerdictSnapshot :one
@@ -73,15 +91,24 @@ WITH coverage AS MATERIALIZED (
    $5::timestamptz, false) g ORDER BY g.reason)
   = coalesce($6::text[],'{}'::text[])
  ELSE true END AS matches
+), validation AS MATERIALIZED (
+ SELECT matches AS coverage_matches,
+  CASE WHEN $1::boolean AND matches THEN
+   route_release_measurements_match(
+    $7::uuid, $2::uuid, $8::text, $9::uuid,
+    $10::uuid, $11::uuid, $5::timestamptz,
+    $3::timestamptz, $4::timestamptz, $12::jsonb)
+  ELSE true END AS measurements_match
+ FROM coverage
 ), inserted AS (
  INSERT INTO route_release_verdict_snapshots(app_id,account_id,candidate_deployment_id,evidence_sha256,evidence)
- SELECT a.id,a.account_id,d.id,$7,$8::jsonb
- FROM apps a JOIN deployments d ON d.app_id=a.id CROSS JOIN coverage
- WHERE a.id=$2 AND a.account_id=$9 AND a.status<>'deleted'
- AND d.id=$10 AND d.deleted_at IS NULL AND coverage.matches
+ SELECT a.id,a.account_id,d.id,$13,$14::jsonb
+ FROM apps a JOIN deployments d ON d.app_id=a.id CROSS JOIN validation
+ WHERE a.id=$2 AND a.account_id=$7 AND a.status<>'deleted'
+ AND d.id=$11 AND d.deleted_at IS NULL AND validation.coverage_matches AND validation.measurements_match
  ON CONFLICT(app_id,evidence_sha256) DO NOTHING
 )
-SELECT matches::boolean FROM coverage
+SELECT coverage_matches::boolean, measurements_match::boolean FROM validation
 `
 
 type InsertRouteReleaseVerdictSnapshotParams struct {
@@ -91,13 +118,22 @@ type InsertRouteReleaseVerdictSnapshotParams struct {
 	CompletionUntil       pgtype.Timestamptz
 	WindowFrom            pgtype.Timestamptz
 	ExpectedGaps          []string
+	AccountID             pgtype.UUID
+	Scope                 string
+	EnvironmentID         pgtype.UUID
+	BaselineDeploymentID  pgtype.UUID
+	CandidateDeploymentID pgtype.UUID
+	ExpectedMeasurements  []byte
 	EvidenceSha256        string
 	Evidence              []byte
-	AccountID             pgtype.UUID
-	CandidateDeploymentID pgtype.UUID
 }
 
-func (q *Queries) InsertRouteReleaseVerdictSnapshot(ctx context.Context, db DBTX, arg InsertRouteReleaseVerdictSnapshotParams) (bool, error) {
+type InsertRouteReleaseVerdictSnapshotRow struct {
+	CoverageMatches   bool
+	MeasurementsMatch bool
+}
+
+func (q *Queries) InsertRouteReleaseVerdictSnapshot(ctx context.Context, db DBTX, arg InsertRouteReleaseVerdictSnapshotParams) (InsertRouteReleaseVerdictSnapshotRow, error) {
 	row := db.QueryRow(ctx, insertRouteReleaseVerdictSnapshot,
 		arg.RequireCurrent,
 		arg.AppID,
@@ -105,14 +141,18 @@ func (q *Queries) InsertRouteReleaseVerdictSnapshot(ctx context.Context, db DBTX
 		arg.CompletionUntil,
 		arg.WindowFrom,
 		arg.ExpectedGaps,
+		arg.AccountID,
+		arg.Scope,
+		arg.EnvironmentID,
+		arg.BaselineDeploymentID,
+		arg.CandidateDeploymentID,
+		arg.ExpectedMeasurements,
 		arg.EvidenceSha256,
 		arg.Evidence,
-		arg.AccountID,
-		arg.CandidateDeploymentID,
 	)
-	var matches bool
-	err := row.Scan(&matches)
-	return matches, err
+	var i InsertRouteReleaseVerdictSnapshotRow
+	err := row.Scan(&i.CoverageMatches, &i.MeasurementsMatch)
+	return i, err
 }
 
 const listRouteReleaseReviewSnapshots = `-- name: ListRouteReleaseReviewSnapshots :many
@@ -639,149 +679,20 @@ func (q *Queries) ReadProjectCanaryForDeployment(ctx context.Context, db DBTX, a
 }
 
 const readRouteReleaseOverlap = `-- name: ReadRouteReleaseOverlap :many
-WITH routes AS (
-  SELECT m.method, p.path, m.route_ordinal
-  FROM unnest($1::text[]) WITH ORDINALITY AS m(method,route_ordinal)
-  JOIN unnest($2::text[]) WITH ORDINALITY AS p(path,path_ordinal) ON p.path_ordinal=m.route_ordinal
-), scoped_telemetry AS NOT MATERIALIZED (
-  SELECT t.method, t.route, t.deployment_id, t.latency_ms, t.status, t.count, t.admitted_minute, t.received_at, t.long_lived,
-         CASE WHEN $3::text='production' AND d.scope='default' THEN
-           CASE WHEN t.received_at<date_bin('1 minute',d.created_at,'epoch'::timestamptz) THEN false
-                ELSE route_legacy_production_attribution(d.route_production_serving_gaps,d.serving_ended_at,t.admitted_minute,t.received_at) END
-           ELSE true END AS in_scope
-  FROM request_telemetry t
-  LEFT JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
-  WHERE t.account_id=$4::uuid AND t.app_id=$5::uuid
-    AND t.deployment_id IN ($6::uuid, $7::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
-    AND t.received_at>=$8::timestamptz
-    AND t.received_at<$9::timestamptz AND t.count>0
-    AND (t.admitted_minute IS NULL OR (t.admitted_minute>=$8::timestamptz
-      AND t.admitted_minute<$10::timestamptz))
-    AND NOT t.deployment_pinned AND NOT t.platform_refusal
-), telemetry AS NOT MATERIALIZED (
-  SELECT method, route, deployment_id, latency_ms, status, count, admitted_minute, received_at, long_lived, in_scope FROM scoped_telemetry WHERE in_scope IS DISTINCT FROM false
-), exact AS (
-  -- The gateway stores missing attribution as the zero UUID.
-  SELECT r.route_ordinal, nullif(t.deployment_id, '00000000-0000-0000-0000-000000000000'::uuid) AS deployment_id,
-         t.latency_ms, t.status, t.count, t.admitted_minute, t.long_lived, t.in_scope,
-         coalesce(t.admitted_minute,date_bin('1 minute',t.received_at,'epoch'::timestamptz)) AS bucket
-  FROM routes r
-  JOIN telemetry t ON t.method=r.method AND t.route IN (r.path, r.method || ' ' || r.path)
-), attributed AS (
-  SELECT e.route_ordinal, e.deployment_id, e.latency_ms, e.status, e.count, e.admitted_minute, e.long_lived, e.in_scope, e.bucket FROM exact e JOIN deployments d ON d.id=e.deployment_id AND d.app_id=$5::uuid
-  WHERE e.in_scope AND e.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
-    AND e.bucket<$10::timestamptz
-), shared AS (
-  SELECT route_ordinal, bucket, sum(count)::numeric AS minute_requests,
-         sum(count) FILTER (WHERE NOT long_lived)::numeric AS minute_latency_requests,
-         count(DISTINCT deployment_id) FILTER (WHERE NOT long_lived)=2 AS latency_shared
-  FROM attributed GROUP BY route_ordinal, bucket HAVING count(DISTINCT deployment_id)=2
-), weighted AS (
-  -- Each signal gives both releases the same traffic mix across its shared
-  -- minutes. Session outcomes count toward the error rate.
-  SELECT a.route_ordinal, a.deployment_id, a.latency_ms, a.status, a.count, a.admitted_minute, a.long_lived, a.in_scope, a.bucket, s.minute_requests
-    / sum(a.count) OVER cohort AS request_weight,
-    CASE WHEN s.latency_shared AND NOT a.long_lived THEN
-      s.minute_latency_requests / sum(a.count) FILTER (WHERE NOT a.long_lived) OVER cohort
-    END AS latency_weight
-  FROM attributed a JOIN shared s USING (route_ordinal,bucket)
-  WINDOW cohort AS (PARTITION BY a.route_ordinal,a.bucket,a.deployment_id)
-), latencies AS (
-  SELECT route_ordinal,deployment_id,latency_ms,sum(count)::bigint AS requests,
-         sum(count * request_weight) AS weighted_requests,
-         coalesce(sum(count * request_weight) FILTER (WHERE status BETWEEN 500 AND 599),0) AS weighted_errors,
-         max(request_weight) AS max_request_weight,
-         sum(count) FILTER (WHERE latency_weight IS NOT NULL) AS latency_requests,
-         sum(count * latency_weight) AS weighted_latency_requests,
-         max(latency_weight) AS max_latency_weight
-  FROM weighted GROUP BY route_ordinal,deployment_id,latency_ms
-), ranked AS (
-  SELECT route_ordinal, deployment_id, latency_ms, requests, weighted_requests, weighted_errors, max_request_weight, latency_requests, weighted_latency_requests, max_latency_weight, sum(weighted_latency_requests) OVER (PARTITION BY route_ordinal,deployment_id ORDER BY latency_ms) AS cumulative,
-            sum(weighted_latency_requests) OVER (PARTITION BY route_ordinal,deployment_id) AS latency_total
-  FROM latencies
-), shared_bounds AS (
-  SELECT s.route_ordinal, count(*)::bigint AS shared_minutes,
-         count(*) FILTER (WHERE s.latency_shared)::bigint AS latency_shared_minutes, min(s.bucket)::timestamptz AS shared_from,
-         (max(s.bucket) + interval '1 minute')::timestamptz AS shared_until
-  FROM shared s GROUP BY s.route_ordinal
-), signals AS (
-  SELECT false AS latency_only UNION ALL SELECT true AS latency_only
-), scope_gaps AS MATERIALIZED (
-  SELECT DISTINCT method, route, long_lived FROM telemetry WHERE in_scope IS NULL
-), fallback_minutes AS (
-  -- Group unclassified traffic once per signal. A missing minute or
-  -- deployment, or traffic from both releases, leaves every route for
-  -- that method uncertain. A known release needs an opposing sample.
-  SELECT t.method, t.admitted_minute AS bucket, signal.latency_only,
-         min(t.deployment_id::text)::uuid AS deployment_id,
-         (t.admitted_minute IS NULL
-           OR bool_or(t.deployment_id='00000000-0000-0000-0000-000000000000'::uuid)
-           OR count(DISTINCT t.deployment_id)>1) AS ambiguous
-  FROM telemetry t CROSS JOIN signals signal
-  WHERE t.route IN ('__route_other__', t.method || ' __route_other__')
-    AND (NOT signal.latency_only OR NOT t.long_lived)
-  GROUP BY t.method, t.admitted_minute, signal.latency_only
-), fallback_route_gaps AS (
-  SELECT r.route_ordinal, f.latency_only
-  FROM routes r JOIN (
-    SELECT DISTINCT method, latency_only FROM fallback_minutes WHERE ambiguous
-  ) f USING (method)
-  UNION
-  SELECT e.route_ordinal, f.latency_only
-  FROM exact e JOIN routes r USING (route_ordinal)
-  JOIN fallback_minutes f ON f.method=r.method AND f.bucket=e.bucket
-  WHERE NOT f.ambiguous AND e.deployment_id IS DISTINCT FROM f.deployment_id
-    AND (NOT f.latency_only OR NOT e.long_lived)
-), coverage AS (
-  SELECT r.route_ordinal, signal.latency_only,
-         -- The cutover minute may contain completions from either lane.
-         EXISTS (
-           SELECT 1 FROM scope_gaps t WHERE t.method=r.method
-             AND t.route IN (r.path,r.method || ' ' || r.path,'__route_other__',r.method || ' __route_other__')
-             AND (NOT signal.latency_only OR NOT t.long_lived)
-         ) AS ambiguous_scope,
-         -- Unattributed requests can make an additional minute shared.
-         EXISTS (
-           SELECT 1 FROM exact e WHERE e.route_ordinal=r.route_ordinal
-             AND e.deployment_id IS NULL AND e.admitted_minute IS NOT NULL
-             AND (NOT signal.latency_only OR NOT e.long_lived)
-             AND e.bucket >= (
-               SELECT max(date_bin('1 minute',d.created_at,'epoch'::timestamptz))
-               FROM deployments d
-               WHERE d.app_id=$5::uuid AND d.id IN ($6::uuid, $7::uuid)
-             )
-           GROUP BY e.bucket
-           HAVING sum(e.count)>1 OR EXISTS (
-             SELECT 1 FROM attributed a WHERE a.route_ordinal=r.route_ordinal AND a.bucket=e.bucket
-               AND (NOT signal.latency_only OR NOT a.long_lived)
-           )
-         ) AS unattributed,
-         -- A late row without an admission timestamp can belong to a shared
-         -- minute even if its deployment is also missing.
-         EXISTS (SELECT 1 FROM exact e WHERE e.route_ordinal=r.route_ordinal
-                 AND e.admitted_minute IS NULL AND (NOT signal.latency_only OR NOT e.long_lived)) AS admission_unknown,
-         (f.route_ordinal IS NOT NULL)::boolean AS route_unknown
-  FROM routes r CROSS JOIN signals signal
-  LEFT JOIN fallback_route_gaps f ON f.route_ordinal=r.route_ordinal AND f.latency_only=signal.latency_only
-)
-SELECT ranked.route_ordinal::bigint AS route_ordinal, deployment_id::text AS deployment_id,
-       sum(requests)::bigint AS requests,
-       -- Count how many requests would be needed if each carried the largest weight.
-       floor(round(sum(weighted_requests) / max(max_request_weight),12))::bigint AS weighted_sample_requests,
-       round(100 * sum(weighted_errors) / sum(weighted_requests),12)::double precision AS server_error_rate_pct,
-       coalesce(sum(latency_requests),0)::bigint AS latency_requests,
-       coalesce(floor(round(sum(weighted_latency_requests) / max(max_latency_weight),12)),0)::bigint AS weighted_latency_sample_requests,
-       coalesce(min(latency_ms) FILTER (WHERE weighted_latency_requests>0 AND round(cumulative / latency_total,12) >= 0.95),0)::int AS p95_ms,
-       shared_minutes,latency_shared_minutes,shared_from,shared_until,
-       reliability.unattributed, reliability.admission_unknown, reliability.route_unknown, reliability.ambiguous_scope,
-       latency.unattributed AS latency_unattributed, latency.admission_unknown AS latency_admission_unknown,
-       latency.route_unknown AS latency_route_unknown, latency.ambiguous_scope AS latency_ambiguous_scope
-FROM ranked JOIN shared_bounds USING (route_ordinal)
-JOIN coverage reliability ON reliability.route_ordinal=ranked.route_ordinal AND NOT reliability.latency_only
-JOIN coverage latency ON latency.route_ordinal=ranked.route_ordinal AND latency.latency_only
-GROUP BY ranked.route_ordinal,deployment_id,shared_minutes,latency_shared_minutes,shared_from,shared_until,
-         reliability.unattributed,reliability.admission_unknown,reliability.route_unknown,reliability.ambiguous_scope,
-         latency.unattributed,latency.admission_unknown,latency.route_unknown,latency.ambiguous_scope
+SELECT
+ m.route_ordinal::bigint AS route_ordinal, m.deployment_id::text AS deployment_id, m.requests::bigint AS requests,
+ m.weighted_sample_requests::bigint AS weighted_sample_requests, m.server_error_rate_pct::double precision AS server_error_rate_pct, m.latency_requests::bigint AS latency_requests,
+ m.weighted_latency_sample_requests::bigint AS weighted_latency_sample_requests, m.p95_ms::int AS p95_ms, m.shared_minutes::bigint AS shared_minutes,
+ m.latency_shared_minutes::bigint AS latency_shared_minutes, m.shared_from::timestamptz AS shared_from, m.shared_until::timestamptz AS shared_until,
+ m.unattributed::boolean AS unattributed, m.admission_unknown::boolean AS admission_unknown, m.route_unknown::boolean AS route_unknown,
+ m.ambiguous_scope::boolean AS ambiguous_scope, m.latency_unattributed::boolean AS latency_unattributed, m.latency_admission_unknown::boolean AS latency_admission_unknown,
+ m.latency_route_unknown::boolean AS latency_route_unknown, m.latency_ambiguous_scope::boolean AS latency_ambiguous_scope, m.measurement_fingerprint::text AS measurement_fingerprint
+FROM route_release_overlap_measurements(
+ $1::text[], $2::text[], $3::text,
+ $4::uuid, $5::uuid, $6::uuid,
+ $7::uuid, $8::timestamptz, $9::timestamptz,
+ $10::timestamptz
+) m
 `
 
 type ReadRouteReleaseOverlapParams struct {
@@ -818,6 +729,7 @@ type ReadRouteReleaseOverlapRow struct {
 	LatencyAdmissionUnknown       bool
 	LatencyRouteUnknown           bool
 	LatencyAmbiguousScope         bool
+	MeasurementFingerprint        string
 }
 
 // Each requested route has its own shared UTC minutes. Keep route identity
@@ -864,6 +776,7 @@ func (q *Queries) ReadRouteReleaseOverlap(ctx context.Context, db DBTX, arg Read
 			&i.LatencyAdmissionUnknown,
 			&i.LatencyRouteUnknown,
 			&i.LatencyAmbiguousScope,
+			&i.MeasurementFingerprint,
 		); err != nil {
 			return nil, err
 		}
@@ -1021,66 +934,19 @@ func (q *Queries) ReadRouteReleaseWindow(ctx context.Context, db DBTX, arg ReadR
 }
 
 const readRouteTraffic = `-- name: ReadRouteTraffic :one
-WITH route_rows AS (
-  SELECT t.latency_ms, t.count, t.status, t.received_at, t.long_lived,
-         t.route IN ('__route_other__', t.method || ' __route_other__') AS fallback_route,
-         ($1::timestamptz IS NOT NULL AND t.admitted_minute IS NULL) AS missing_admission,
-         CASE WHEN $2::text='' THEN true
-              WHEN d.id IS NULL THEN NULL
-              -- Production used the legacy default scope before named cutover.
-              -- Use deployment creation as the lower bound. Promotion to
-              -- 100% can happen after a release has already served traffic.
-              WHEN $2::text='production' AND d.scope='default' THEN
-                CASE WHEN t.received_at<date_bin('1 minute',d.created_at,'epoch'::timestamptz) THEN false
-                     ELSE route_legacy_production_attribution(d.route_production_serving_gaps,d.serving_ended_at,t.admitted_minute,t.received_at) END
-              WHEN d.scope<>$2::text THEN false
-              WHEN d.scope='default' THEN true
-              WHEN EXISTS (
-                SELECT 1 FROM project_environment_workload_deployment_specs ds
-                JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
-                WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
-                AND spec.environment_id=nullif($3::text,'')::uuid
-              ) THEN true
-              ELSE NULL END AS in_scope
-  FROM request_telemetry t
-  LEFT JOIN deployments d ON $2::text<>'' AND d.id=t.deployment_id AND d.app_id=t.app_id
-  WHERE t.account_id=$4 AND t.app_id=$5
-  AND ($6::uuid IS NULL OR t.deployment_id IN (
-    $6::uuid, '00000000-0000-0000-0000-000000000000'::uuid
-  ))
-  AND t.method=$7::text
-  AND t.route IN ($8::text, t.method || ' ' || $8::text, '__route_other__', t.method || ' __route_other__')
-  AND t.received_at>=$9
-  AND t.received_at<coalesce($1::timestamptz,$10::timestamptz)
-  AND ($1::timestamptz IS NULL OR t.admitted_minute IS NULL
-       OR (t.admitted_minute>=$9 AND t.admitted_minute<$10))
-), latencies AS (
-  SELECT latency_ms, coalesce(sum(count) FILTER (WHERE in_scope AND NOT fallback_route),0)::bigint AS requests,
-         coalesce(sum(count) FILTER (WHERE in_scope AND NOT fallback_route AND NOT long_lived),0)::bigint AS latency_requests,
-         sum(count) FILTER (WHERE in_scope AND NOT fallback_route AND status >= 400)::bigint AS errors,
-         max(received_at) FILTER (WHERE in_scope AND NOT fallback_route) AS last_received,
-         bool_or(in_scope IS NULL) AS ambiguous_scope,
-         bool_or(fallback_route AND in_scope IS DISTINCT FROM false) AS route_unknown,
-         bool_or(in_scope AND missing_admission) AS admission_unknown
-  FROM route_rows GROUP BY latency_ms
-), ranked AS (
-  SELECT latency_ms, requests, latency_requests, errors, last_received, ambiguous_scope, route_unknown, admission_unknown, sum(latency_requests) OVER (ORDER BY latency_ms) AS cumulative,
-            sum(latency_requests) OVER () AS total
-  FROM latencies
-)
-SELECT coalesce(sum(requests),0)::bigint AS requests,
-       coalesce(sum(errors),0)::bigint AS error_requests,
-       coalesce(sum(latency_requests),0)::bigint AS latency_requests,
-       coalesce(min(latency_ms) FILTER (WHERE latency_requests > 0 AND cumulative >= total * 0.95),0)::int AS p95_ms,
-       max(last_received)::timestamptz AS last_observed_at,
-       coalesce(bool_or(ambiguous_scope),false)::boolean AS ambiguous_scope,
-       coalesce(bool_or(route_unknown),false)::boolean AS route_unknown,
-       coalesce(bool_or(admission_unknown),false)::boolean AS admission_unknown
-FROM ranked
+SELECT
+ m.requests::bigint AS requests, m.error_requests::bigint AS error_requests, m.latency_requests::bigint AS latency_requests,
+ m.p95_ms::int AS p95_ms, m.last_observed_at::timestamptz AS last_observed_at, m.ambiguous_scope::boolean AS ambiguous_scope,
+ m.route_unknown::boolean AS route_unknown, m.admission_unknown::boolean AS admission_unknown, m.measurement_fingerprint::text AS measurement_fingerprint
+FROM route_traffic_measurements(
+ $1::text, $2::text, $3::uuid,
+ $4::uuid, $5::uuid, $6::text,
+ $7::text, $8::timestamptz, $9::timestamptz,
+ $10::timestamptz
+) m
 `
 
 type ReadRouteTrafficParams struct {
-	CohortCompletedUntil pgtype.Timestamptz
 	Scope                string
 	EnvironmentID        string
 	AccountID            pgtype.UUID
@@ -1090,23 +956,24 @@ type ReadRouteTrafficParams struct {
 	Path                 string
 	WindowFrom           pgtype.Timestamptz
 	WindowUntil          pgtype.Timestamptz
+	CohortCompletedUntil pgtype.Timestamptz
 }
 
 type ReadRouteTrafficRow struct {
-	Requests         int64
-	ErrorRequests    int64
-	LatencyRequests  int64
-	P95Ms            int32
-	LastObservedAt   pgtype.Timestamptz
-	AmbiguousScope   bool
-	RouteUnknown     bool
-	AdmissionUnknown bool
+	Requests               int64
+	ErrorRequests          int64
+	LatencyRequests        int64
+	P95Ms                  int32
+	LastObservedAt         pgtype.Timestamptz
+	AmbiguousScope         bool
+	RouteUnknown           bool
+	AdmissionUnknown       bool
+	MeasurementFingerprint string
 }
 
 // Counts are weighted by collapsed telemetry rows, as in request analytics.
 func (q *Queries) ReadRouteTraffic(ctx context.Context, db DBTX, arg ReadRouteTrafficParams) (ReadRouteTrafficRow, error) {
 	row := db.QueryRow(ctx, readRouteTraffic,
-		arg.CohortCompletedUntil,
 		arg.Scope,
 		arg.EnvironmentID,
 		arg.AccountID,
@@ -1116,6 +983,7 @@ func (q *Queries) ReadRouteTraffic(ctx context.Context, db DBTX, arg ReadRouteTr
 		arg.Path,
 		arg.WindowFrom,
 		arg.WindowUntil,
+		arg.CohortCompletedUntil,
 	)
 	var i ReadRouteTrafficRow
 	err := row.Scan(
@@ -1127,6 +995,7 @@ func (q *Queries) ReadRouteTraffic(ctx context.Context, db DBTX, arg ReadRouteTr
 		&i.AmbiguousScope,
 		&i.RouteUnknown,
 		&i.AdmissionUnknown,
+		&i.MeasurementFingerprint,
 	)
 	return i, err
 }

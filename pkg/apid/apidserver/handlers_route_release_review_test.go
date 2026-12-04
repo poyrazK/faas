@@ -117,7 +117,7 @@ func TestRouteReleaseReviewSharesPolicyAndKeepsRouteSamplesSeparate(t *testing.T
 	s := &server{store: store}
 	input := api.RouteReleaseReview{AppID: testRouteEnvID, EnvironmentID: testRouteEnvID, Scope: "staging",
 		BaselineDeployment: testRouteBaseline, CandidateDeployment: testRouteCandidate}
-	out, problem := s.readBudgetedRouteReview(t.Context(), store, testRouteBaseline, input, window)
+	out, problem := s.readBudgetedRouteReview(t.Context(), store, testRouteBaseline, input, window, nil)
 	if problem != nil || len(out.Routes) != 2 || out.Routes[0].Path != "/orders" || out.Routes[1].Path != "/quiet" {
 		t.Fatalf("unexpected route review: %+v %v", out, problem)
 	}
@@ -135,13 +135,13 @@ func TestRouteReleaseReviewSharesPolicyAndKeepsRouteSamplesSeparate(t *testing.T
 	store.rows[0].RouteOrdinal, store.rows[1].RouteOrdinal = 1, 1
 	exact, problem := s.routeReleaseVerdict(t.Context(), testRouteBaseline, window, api.RouteReleaseTraffic{
 		AppID: input.AppID, EnvironmentID: input.EnvironmentID, Scope: input.Scope, Method: "GET", Path: "/orders",
-	}, testRouteBaseline, testRouteCandidate, new(true), nil)
+	}, testRouteBaseline, testRouteCandidate, new(true), nil, nil)
 	if problem != nil || exact == nil || !reflect.DeepEqual(*exact, regressed) {
 		t.Fatalf("review verdict differs from the exact-route verdict: %+v / %+v (%v)", regressed, exact, problem)
 	}
 
 	store.overlapErr = state.ErrRouteAnalyticsTimeout
-	out, problem = s.readBudgetedRouteReview(t.Context(), store, testRouteBaseline, input, window)
+	out, problem = s.readBudgetedRouteReview(t.Context(), store, testRouteBaseline, input, window, nil)
 	if problem == nil || problem.Status != http.StatusServiceUnavailable || len(out.Routes) != 0 {
 		t.Fatalf("timed-out review returned route verdicts: %+v %v", out, problem)
 	}
@@ -245,7 +245,7 @@ func TestRouteReleaseReviewDefaultBaselineRequiresUniqueTrafficOverlap(t *testin
 		{explicit: other, want: other, why: "budgets_unconfigured"},
 	} {
 		store.windowRows, store.windowReads = tc.implicitlyServing, nil
-		out, problem := s.readAppRouteReleaseReview(t.Context(), acct, routeReleaseReviewTarget{app: app, scope: api.DefaultEnvScope, candidate: candidate}, tc.explicit, window)
+		out, problem := s.readAppRouteReleaseReview(t.Context(), acct, routeReleaseReviewTarget{app: app, scope: api.DefaultEnvScope, candidate: candidate}, tc.explicit, window, nil)
 		if problem != nil || out.BaselineDeployment != tc.want || out.Reason != tc.why {
 			t.Fatalf("serving releases %+v, explicit %q: review = %+v (%v)", tc.implicitlyServing, tc.explicit, out, problem)
 		}
@@ -280,7 +280,7 @@ func TestRouteReleaseReviewPreservesTelemetryGaps(t *testing.T) {
 						Routes: []api.RouteMonitorRoute{{Method: "GET", Path: "/orders", MaxP95MS: 150}}}},
 			}
 			s := &server{store: store}
-			out, problem := s.readBudgetedRouteReview(t.Context(), store, testRouteBaseline, input, window)
+			out, problem := s.readBudgetedRouteReview(t.Context(), store, testRouteBaseline, input, window, nil)
 			if problem != nil || len(out.Routes) != 1 || len(store.args) != 0 {
 				t.Fatalf("unexpected review or overlap read: %+v %v %+v", out, problem, store.args)
 			}

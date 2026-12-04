@@ -17,6 +17,7 @@ type routeVerdictTestStore struct {
 	saved          api.RouteReleaseVerdictSnapshot
 	writes         int
 	currentSaveErr error
+	traffic        *state.RouteReleaseTrafficMeasurement
 }
 
 func (s *routeVerdictTestStore) GetRouteReleaseVerdictSnapshot(_ context.Context, _, _, digest string) (api.RouteReleaseVerdictSnapshot, error) {
@@ -26,7 +27,8 @@ func (s *routeVerdictTestStore) GetRouteReleaseVerdictSnapshot(_ context.Context
 	return s.saved, nil
 }
 
-func (s *routeVerdictTestStore) SaveRouteReleaseVerdictSnapshot(_ context.Context, _, digest string, evidence api.RouteReleaseVerdictEvidence, requireCurrent bool) (api.RouteReleaseVerdictSnapshot, error) {
+func (s *routeVerdictTestStore) SaveRouteReleaseVerdictSnapshot(_ context.Context, _, digest string, evidence api.RouteReleaseVerdictEvidence, requireCurrent bool, measurements state.RouteReleaseMeasurements) (api.RouteReleaseVerdictSnapshot, error) {
+	s.traffic = measurements.Traffic
 	if requireCurrent && s.currentSaveErr != nil {
 		return api.RouteReleaseVerdictSnapshot{}, s.currentSaveErr
 	}
@@ -54,7 +56,7 @@ func TestRouteVerdictSnapshotSavesReviewedEvidenceOnce(t *testing.T) {
 		{ID: testRouteCandidate, Scope: scope, Status: "live", TrafficPercent: 10},
 	}}}
 	s := &server{store: store}
-	report, problem := s.readAppRouteReleases(t.Context(), acct.ID, app.ID, "", scope, selection, window, testRouteBaseline, testRouteCandidate)
+	report, problem := s.readAppRouteReleases(t.Context(), acct.ID, app.ID, "", scope, selection, window, testRouteBaseline, testRouteCandidate, nil)
 	if problem != nil {
 		t.Fatal(problem)
 	}
@@ -69,7 +71,7 @@ func TestRouteVerdictSnapshotSavesReviewedEvidenceOnce(t *testing.T) {
 		return s.saveRouteVerdictSnapshot(t.Context(), acct, app, env, scope, selection, window, retention, testRouteBaseline, testRouteCandidate, request)
 	}
 	window.From = window.From.Add(time.Second)
-	partial, problem := s.readAppRouteReleases(t.Context(), acct.ID, app.ID, "", scope, selection, window, testRouteBaseline, testRouteCandidate)
+	partial, problem := s.readAppRouteReleases(t.Context(), acct.ID, app.ID, "", scope, selection, window, testRouteBaseline, testRouteCandidate, nil)
 	if problem != nil {
 		t.Fatal(problem)
 	}
@@ -88,11 +90,15 @@ func TestRouteVerdictSnapshotSavesReviewedEvidenceOnce(t *testing.T) {
 	if problem != nil || saved.EvidenceSHA256 != digest || store.writes != 1 {
 		t.Fatalf("reviewed evidence did not save after a traffic weight change: %+v %v", saved, problem)
 	}
-	for _, changed := range []error{state.ErrRouteHealthRevision, state.ErrRouteReleaseCoverageChanged} {
+	for _, changed := range []error{state.ErrRouteHealthRevision, state.ErrRouteReleaseCoverageChanged, state.ErrRouteReleaseMeasurementsChanged} {
 		store.currentSaveErr = changed
 		if _, problem := save(digest, true); problem == nil || problem.Status != http.StatusConflict || store.writes != 1 {
 			t.Fatalf("gate reused a saved verdict after %v: %v, writes %d", changed, problem, store.writes)
 		}
+	}
+	wantTraffic := state.RouteReleaseTrafficMeasurement{Method: "GET", Path: "/orders", Baseline: "baseline", Candidate: "candidate"}
+	if store.traffic == nil || *store.traffic != wantTraffic {
+		t.Fatalf("save did not carry the measured traffic: %+v", store.traffic)
 	}
 	store.currentSaveErr = nil
 	window.AsOf = window.From.Add(retention + time.Minute)

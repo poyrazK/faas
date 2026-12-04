@@ -73,7 +73,7 @@ func (s *server) getAppRouteReleaseReview(w http.ResponseWriter, r *http.Request
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
-	out, problem := s.readAppRouteReleaseReview(r.Context(), acct, target, baseline, window)
+	out, problem := s.readAppRouteReleaseReview(r.Context(), acct, target, baseline, window, nil)
 	if problem == nil {
 		problem = s.scopedTelemetryIdentity(r.Context(), acct, target.app, target.env)
 	}
@@ -165,7 +165,7 @@ func routeReleaseReviewWindow(r *http.Request, target routeReleaseReviewTarget, 
 	return window, nil
 }
 
-func (s *server) readAppRouteReleaseReview(ctx context.Context, acct state.Account, target routeReleaseReviewTarget, baseline string, window requestAnalyticsWindow) (api.RouteReleaseReview, *api.Problem) {
+func (s *server) readAppRouteReleaseReview(ctx context.Context, acct state.Account, target routeReleaseReviewTarget, baseline string, window requestAnalyticsWindow, measurements *state.RouteReleaseMeasurements) (api.RouteReleaseReview, *api.Problem) {
 	app, env, scope, candidate := target.app, target.env, target.scope, target.candidate
 	out := api.RouteReleaseReview{AppID: app.ID, EnvironmentID: env.ID, Scope: scope, From: window.From, Until: window.Until,
 		CandidateDeployment: candidate.ID, Routes: []api.RouteReleaseReviewRow{}}
@@ -201,7 +201,7 @@ func (s *server) readAppRouteReleaseReview(ctx context.Context, acct state.Accou
 		return out, nil
 	}
 	out.BaselineDeployment = baseline
-	return s.readBudgetedRouteReview(ctx, reader, acct.ID, out, window)
+	return s.readBudgetedRouteReview(ctx, reader, acct.ID, out, window, measurements)
 }
 
 func (s *server) routeReviewTrafficBaseline(ctx context.Context, acct state.Account, target routeReleaseReviewTarget, window requestAnalyticsWindow) (string, *api.Problem) {
@@ -226,7 +226,7 @@ func (s *server) routeReviewTrafficBaseline(ctx context.Context, acct state.Acco
 	return "", nil
 }
 
-func (s *server) readBudgetedRouteReview(ctx context.Context, reader routeReleaseReader, accountID string, out api.RouteReleaseReview, window requestAnalyticsWindow) (api.RouteReleaseReview, *api.Problem) {
+func (s *server) readBudgetedRouteReview(ctx context.Context, reader routeReleaseReader, accountID string, out api.RouteReleaseReview, window requestAnalyticsWindow, measurements *state.RouteReleaseMeasurements) (api.RouteReleaseReview, *api.Problem) {
 	policy, problem := s.readRouteReleaseBudget(ctx, accountID, out.AppID, out.Scope, out.EnvironmentID)
 	if problem != nil {
 		return out, problem
@@ -241,7 +241,7 @@ func (s *server) readBudgetedRouteReview(ctx context.Context, reader routeReleas
 		return out, routeAnalyticsProblem(err, "route review telemetry coverage")
 	}
 	complete, gaps = coverageUnknownVerdict(complete, gaps)
-	rows, reason, problem := s.readRouteReleaseOverlap(ctx, accountID, out.AppID, out.Scope, out.BaselineDeployment, out.CandidateDeployment, window, routes, complete)
+	rows, reason, problem := s.readRouteReleaseOverlap(ctx, accountID, out.AppID, out.Scope, out.BaselineDeployment, out.CandidateDeployment, window, routes, complete, measurements)
 	if problem != nil {
 		return out, problem
 	}

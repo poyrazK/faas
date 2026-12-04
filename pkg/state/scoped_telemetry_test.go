@@ -415,11 +415,11 @@ func TestRouteReleaseSnapshotsRequireCurrentEvidencePG(t *testing.T) {
 		Comparison: api.RouteReleaseComparison{BaselineDeployment: baseline.ID, CandidateDeployment: candidate.ID, Verdict: &verdict},
 	}
 	digest := strings.Repeat("a", 64)
-	review, err := s.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, digest, reviewEvidence, true)
+	review, err := s.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, digest, reviewEvidence, true, state.RouteReleaseMeasurements{})
 	if err != nil {
 		t.Fatalf("save review under current policy: %v", err)
 	}
-	exact, err := s.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, digest, verdictEvidence, true)
+	exact, err := s.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, digest, verdictEvidence, true, state.RouteReleaseMeasurements{})
 	if err != nil {
 		t.Fatalf("save verdict under current policy: %v", err)
 	}
@@ -428,10 +428,10 @@ func TestRouteReleaseSnapshotsRequireCurrentEvidencePG(t *testing.T) {
 	productionMonitorExec(t, pool, `INSERT INTO request_analytics_coverage_gaps(node_name,app_id,gap_from,gap_until)
 		VALUES($1,$2,$3,$4)`, state.DefaultLocalNodeName, app.ID, from.Add(time.Minute), until)
 	for _, key := range []string{digest, strings.Repeat("b", 64)} {
-		if _, err := s.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, key, reviewEvidence, true); !errors.Is(err, state.ErrRouteReleaseCoverageChanged) {
+		if _, err := s.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, key, reviewEvidence, true, state.RouteReleaseMeasurements{}); !errors.Is(err, state.ErrRouteReleaseCoverageChanged) {
 			t.Fatalf("gated review accepted stale coverage for %s: %v", key, err)
 		}
-		if _, err := s.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, key, verdictEvidence, true); !errors.Is(err, state.ErrRouteReleaseCoverageChanged) {
+		if _, err := s.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, key, verdictEvidence, true, state.RouteReleaseMeasurements{}); !errors.Is(err, state.ErrRouteReleaseCoverageChanged) {
 			t.Fatalf("gated verdict accepted stale coverage for %s: %v", key, err)
 		}
 	}
@@ -440,10 +440,10 @@ func TestRouteReleaseSnapshotsRequireCurrentEvidencePG(t *testing.T) {
 	gappedReview.Routes[0].Verdict.TelemetryGaps = []string{"telemetry_window_incomplete"}
 	gappedVerdict := verdictEvidence
 	gappedVerdict.Comparison.Baseline.TelemetryGaps = gappedReview.Routes[0].Verdict.TelemetryGaps
-	if _, err := s.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, strings.Repeat("c", 64), gappedReview, true); err != nil {
+	if _, err := s.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, strings.Repeat("c", 64), gappedReview, true, state.RouteReleaseMeasurements{}); err != nil {
 		t.Fatalf("save review with current incomplete coverage: %v", err)
 	}
-	if _, err := s.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, strings.Repeat("c", 64), gappedVerdict, true); err != nil {
+	if _, err := s.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, strings.Repeat("c", 64), gappedVerdict, true, state.RouteReleaseMeasurements{}); err != nil {
 		t.Fatalf("save verdict with current incomplete coverage: %v", err)
 	}
 	if _, err := s.SetRouteMonitor(ctx, acct.ID, app.ID, api.SetRouteMonitorRequest{
@@ -453,20 +453,98 @@ func TestRouteReleaseSnapshotsRequireCurrentEvidencePG(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{digest, strings.Repeat("b", 64)} {
-		if _, err := s.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, key, reviewEvidence, true); !errors.Is(err, state.ErrRouteHealthRevision) {
+		if _, err := s.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, key, reviewEvidence, true, state.RouteReleaseMeasurements{}); !errors.Is(err, state.ErrRouteHealthRevision) {
 			t.Fatalf("gated review accepted the old policy for %s: %v", key, err)
 		}
-		if _, err := s.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, key, verdictEvidence, true); !errors.Is(err, state.ErrRouteHealthRevision) {
+		if _, err := s.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, key, verdictEvidence, true, state.RouteReleaseMeasurements{}); !errors.Is(err, state.ErrRouteHealthRevision) {
 			t.Fatalf("gated verdict accepted the old policy for %s: %v", key, err)
 		}
 	}
-	originalReview, err := s.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, digest, reviewEvidence, false)
+	originalReview, err := s.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, digest, reviewEvidence, false, state.RouteReleaseMeasurements{})
 	if err != nil || !originalReview.SavedAt.Equal(review.SavedAt) {
 		t.Fatalf("historical review replay changed: %+v (%v)", originalReview, err)
 	}
-	originalVerdict, err := s.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, digest, verdictEvidence, false)
+	originalVerdict, err := s.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, digest, verdictEvidence, false, state.RouteReleaseMeasurements{})
 	if err != nil || !originalVerdict.SavedAt.Equal(exact.SavedAt) {
 		t.Fatalf("historical verdict replay changed: %+v (%v)", originalVerdict, err)
+	}
+}
+
+func TestRouteReleaseSnapshotsRejectRemovedMeasurementsPG(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	acct, app, baseline, candidate := checkedRollbackFixture(t, store, false)
+	seedHealthyRouteCoverage(t, pool, ctx)
+	config, err := store.SetRouteMonitor(ctx, acct.ID, app.ID, api.SetRouteMonitorRequest{
+		Enabled: true, ExpectedRevision: new(int64),
+		Routes: []api.RouteMonitorRoute{{Method: "GET", Path: "/checkout", Max5xxRateBPS: new(int64(1000))}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
+	until := from.Add(3 * time.Minute)
+	productionMonitorExec(t, pool, "UPDATE deployments SET created_at=$3 WHERE id IN ($1,$2)", baseline.ID, candidate.ID, from)
+	productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,admitted_minute,count)
+		SELECT $1,$2,d.id,'/checkout','GET',200,20,s.minute,s.minute,100
+		FROM deployments d CROSS JOIN generate_series($5::timestamptz,$6::timestamptz,interval '1 minute') AS s(minute)
+		WHERE d.id IN ($3,$4)`, acct.ID, app.ID, baseline.ID, candidate.ID, from, until.Add(-time.Minute))
+
+	accountID, appID := state.NewPgtypeUUID(uuid.MustParse(acct.ID)), state.NewPgtypeUUID(uuid.MustParse(app.ID))
+	baselineID, candidateID := state.NewPgtypeUUID(uuid.MustParse(baseline.ID)), state.NewPgtypeUUID(uuid.MustParse(candidate.ID))
+	params := sqlc.ReadRouteReleaseOverlapParams{
+		AccountID: accountID, AppID: appID, BaselineID: baselineID, CandidateID: candidateID, Scope: api.DefaultEnvScope,
+		WindowFrom: state.NewPgtypeTime(from), WindowUntil: state.NewPgtypeTime(until),
+		CompletionUntil: state.NewPgtypeTime(until.Add(api.CustomerRequestEnvelopeTimeout)),
+		Methods:         []string{"GET"}, Paths: []string{"/checkout"},
+	}
+	rows, err := store.ReadRouteReleaseOverlap(ctx, params)
+	if err != nil || len(rows) != 2 || rows[0].SharedMinutes != 3 || rows[0].MeasurementFingerprint == "" ||
+		rows[0].MeasurementFingerprint != rows[1].MeasurementFingerprint {
+		t.Fatalf("initial overlap rows = %+v (%v)", rows, err)
+	}
+	readTraffic := func(deploymentID pgtype.UUID) string {
+		t.Helper()
+		row, err := store.ReadRouteTraffic(ctx, sqlc.ReadRouteTrafficParams{
+			AccountID: accountID, AppID: appID, DeploymentID: deploymentID, Scope: params.Scope,
+			Method: params.Methods[0], Path: params.Paths[0], WindowFrom: params.WindowFrom, WindowUntil: params.WindowUntil,
+			CohortCompletedUntil: params.CompletionUntil,
+		})
+		if err != nil || row.MeasurementFingerprint == "" {
+			t.Fatalf("read exact traffic measurements: %+v (%v)", row, err)
+		}
+		return row.MeasurementFingerprint
+	}
+	overlap := state.RouteReleaseMeasurements{Overlap: &state.RouteReleaseOverlapMeasurement{
+		Methods: params.Methods, Paths: params.Paths, Fingerprint: rows[0].MeasurementFingerprint,
+	}}
+	traffic := state.RouteReleaseMeasurements{Traffic: &state.RouteReleaseTrafficMeasurement{
+		Method: "GET", Path: "/checkout", Baseline: readTraffic(baselineID), Candidate: readTraffic(candidateID),
+	}}
+	verdict := api.RouteReleaseVerdict{BudgetSource: "app_policy", BudgetRevision: &config.Revision}
+	review := api.RouteReleaseReviewEvidence{
+		AppID: app.ID, Scope: api.DefaultEnvScope, BaselineDeployment: baseline.ID, CandidateDeployment: candidate.ID, From: from, Until: until,
+		Routes: []api.RouteReleaseReviewRow{{Method: "GET", Path: "/checkout", Verdict: verdict}},
+	}
+	exact := api.RouteReleaseVerdictEvidence{
+		AppID: app.ID, Scope: api.DefaultEnvScope, Method: "GET", Path: "/checkout", From: from, Until: until,
+		Comparison: api.RouteReleaseComparison{BaselineDeployment: baseline.ID, CandidateDeployment: candidate.ID, Verdict: &verdict},
+	}
+	digest := strings.Repeat("a", 64)
+	if _, err := store.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, digest, review, true, overlap); err != nil {
+		t.Fatalf("save review with current measurements: %v", err)
+	}
+	if _, err := store.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, digest, exact, true, traffic); err != nil {
+		t.Fatalf("save verdict with current measurements: %v", err)
+	}
+	// Retention can remove a complete minute without recording a coverage gap.
+	productionMonitorExec(t, pool, `DELETE FROM request_telemetry WHERE app_id=$1 AND admitted_minute=$2`, app.ID, from)
+	for _, key := range []string{digest, strings.Repeat("b", 64)} {
+		if _, err := store.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, key, review, true, overlap); !errors.Is(err, state.ErrRouteReleaseMeasurementsChanged) {
+			t.Fatalf("gated review accepted old overlap measurements for %s: %v", key, err)
+		}
+		if _, err := store.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, key, exact, true, traffic); !errors.Is(err, state.ErrRouteReleaseMeasurementsChanged) {
+			t.Fatalf("gated verdict accepted old per-release measurements for %s: %v", key, err)
+		}
 	}
 }
 

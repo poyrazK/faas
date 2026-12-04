@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -39,7 +40,7 @@ func readRouteReleaseCoverage(ctx context.Context, reader routeReleaseCoverageRe
 	return new(len(gaps) == 0), gaps, nil
 }
 
-func (s *server) routeReleaseVerdict(ctx context.Context, accountID string, window requestAnalyticsWindow, report api.RouteReleaseTraffic, baseline, candidate string, complete *bool, gaps []string) (*api.RouteReleaseVerdict, *api.Problem) {
+func (s *server) routeReleaseVerdict(ctx context.Context, accountID string, window requestAnalyticsWindow, report api.RouteReleaseTraffic, baseline, candidate string, complete *bool, gaps []string, measurements *state.RouteReleaseMeasurements) (*api.RouteReleaseVerdict, *api.Problem) {
 	policy, problem := s.readRouteReleaseBudget(ctx, accountID, report.AppID, report.Scope, report.EnvironmentID)
 	if problem != nil {
 		return nil, problem
@@ -49,7 +50,7 @@ func (s *server) routeReleaseVerdict(ctx context.Context, accountID string, wind
 		return &api.RouteReleaseVerdict{Status: routeVerdictUnknown, Reason: "budget_unconfigured",
 			BudgetSource: policy.BudgetSource, BudgetRevision: &policy.Config.Revision, Signals: []api.RouteReleaseVerdictSignal{}}, nil
 	}
-	rows, reason, problem := s.readRouteReleaseOverlap(ctx, accountID, report.AppID, report.Scope, baseline, candidate, window, []api.RouteMonitorRoute{*budget}, complete)
+	rows, reason, problem := s.readRouteReleaseOverlap(ctx, accountID, report.AppID, report.Scope, baseline, candidate, window, []api.RouteMonitorRoute{*budget}, complete, measurements)
 	if problem != nil {
 		return nil, problem
 	}
@@ -72,7 +73,7 @@ func (s *server) readRouteReleaseBudget(ctx context.Context, accountID, appID, s
 	return policy, nil
 }
 
-func (s *server) readRouteReleaseOverlap(ctx context.Context, accountID, appID, scope, baseline, candidate string, window requestAnalyticsWindow, routes []api.RouteMonitorRoute, complete *bool) ([][]sqlc.ReadRouteReleaseOverlapRow, string, *api.Problem) {
+func (s *server) readRouteReleaseOverlap(ctx context.Context, accountID, appID, scope, baseline, candidate string, window requestAnalyticsWindow, routes []api.RouteMonitorRoute, complete *bool, measurements *state.RouteReleaseMeasurements) ([][]sqlc.ReadRouteReleaseOverlapRow, string, *api.Problem) {
 	grouped := make([][]sqlc.ReadRouteReleaseOverlapRow, len(routes))
 	if complete == nil || !*complete {
 		return grouped, "telemetry_unavailable", nil
@@ -97,6 +98,12 @@ func (s *server) readRouteReleaseOverlap(ctx context.Context, accountID, appID, 
 	})
 	if err != nil {
 		return nil, "", routeAnalyticsProblem(err, "route release evidence")
+	}
+	if measurements != nil {
+		measurements.Overlap = &state.RouteReleaseOverlapMeasurement{Methods: methods, Paths: paths}
+		if len(rows) > 0 {
+			measurements.Overlap.Fingerprint = rows[0].MeasurementFingerprint
+		}
 	}
 	for _, row := range rows {
 		if row.RouteOrdinal < 1 || row.RouteOrdinal > int64(len(routes)) {

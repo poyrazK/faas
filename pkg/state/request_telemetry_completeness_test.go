@@ -187,6 +187,8 @@ func TestRouteReleaseTelemetryCompletenessIgnoresPostDrainActivityPG(t *testing.
 	completionUntil := admissionUntil.Add(api.CustomerRequestEnvelopeTimeout)
 	drained, delivered, resumed := admissionUntil.Add(time.Minute), admissionUntil.Add(2*time.Minute), admissionUntil.Add(7*time.Minute)
 	const node = "late-restart"
+	productionMonitorExec(t, pool, `INSERT INTO compute_nodes(name,target_url,vpcpus,mem_mb,max_concurrency,admission_ceiling_mb,created_at)
+		VALUES($1,'unix:///run/late-restart.sock',2,1024,10,512,$2)`, node, from.Add(-time.Hour))
 	productionMonitorExec(t, pool, `INSERT INTO request_analytics_clean_drains(node_name,drained_at,delivered_until,resumed_at)
 		VALUES($1,$2,$3,$4)`, node, drained, delivered, resumed)
 	productionMonitorExec(t, pool, `INSERT INTO request_analytics_coverage_intervals(node_name,covered_since,covered_until)

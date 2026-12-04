@@ -116,7 +116,7 @@ func TestRouteReleaseTrafficRequiresLatencySamplesForP95(t *testing.T) {
 			Requests: 200, ErrorRequests: 10, LatencyRequests: count, P95Ms: 42,
 		}}
 		out := api.RouteTrafficWindow{From: from, Until: until}
-		_, err := readConfirmedRouteTraffic(t.Context(), store, params, &out)
+		_, err := readConfirmedRouteTraffic(t.Context(), store, params, &out, nil)
 		if err != nil || out.Requests == nil || *out.Requests != 200 || out.ErrorRatePct == nil || *out.ErrorRatePct != 5 {
 			t.Fatalf("latency count %d changed traffic totals: %+v (%v)", count, out, err)
 		}

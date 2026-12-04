@@ -23,8 +23,12 @@ func getRouteReleaseVerdictSnapshot(ctx context.Context, db sqlc.DBTX, accountID
 	return decodeRouteVerdictSnapshot(row.EvidenceSha256, row.SavedAt.Time, row.Evidence)
 }
 
-func (s *PgStore) SaveRouteReleaseVerdictSnapshot(ctx context.Context, accountID, digest string, evidence api.RouteReleaseVerdictEvidence, requireCurrent bool) (api.RouteReleaseVerdictSnapshot, error) {
+func (s *PgStore) SaveRouteReleaseVerdictSnapshot(ctx context.Context, accountID, digest string, evidence api.RouteReleaseVerdictEvidence, requireCurrent bool, measurements RouteReleaseMeasurements) (api.RouteReleaseVerdictSnapshot, error) {
 	data, err := json.Marshal(evidence)
+	if err != nil {
+		return api.RouteReleaseVerdictSnapshot{}, err
+	}
+	proof, err := json.Marshal(measurements)
 	if err != nil {
 		return api.RouteReleaseVerdictSnapshot{}, err
 	}
@@ -41,16 +45,20 @@ func (s *PgStore) SaveRouteReleaseVerdictSnapshot(ctx context.Context, accountID
 			}
 			matches, err := sqlc.New().InsertRouteReleaseVerdictSnapshot(ctx, db, sqlc.InsertRouteReleaseVerdictSnapshotParams{
 				AccountID: mustPgUUID(accountID), AppID: mustPgUUID(evidence.AppID),
+				BaselineDeploymentID:  mustPgUUID(evidence.Comparison.BaselineDeployment),
 				CandidateDeploymentID: mustPgUUID(evidence.Comparison.CandidateDeployment),
-				EvidenceSha256:        digest, Evidence: data,
-				RequireCurrent: requireCurrent, ExpectedGaps: gaps, WindowFrom: NewPgtypeTime(evidence.From),
+				Scope:                 evidence.Scope, EnvironmentID: nullablePgUUID(evidence.EnvironmentID), EvidenceSha256: digest, Evidence: data,
+				RequireCurrent: requireCurrent, ExpectedGaps: gaps, ExpectedMeasurements: proof, WindowFrom: NewPgtypeTime(evidence.From),
 				AdmissionUntil: NewPgtypeTime(evidence.Until), CompletionUntil: NewPgtypeTime(evidence.Until.Add(api.CustomerRequestEnvelopeTimeout)),
 			})
 			if err != nil {
 				return api.RouteReleaseVerdictSnapshot{}, mapErr(err)
 			}
-			if !matches {
+			if !matches.CoverageMatches {
 				return api.RouteReleaseVerdictSnapshot{}, ErrRouteReleaseCoverageChanged
+			}
+			if !matches.MeasurementsMatch {
+				return api.RouteReleaseVerdictSnapshot{}, ErrRouteReleaseMeasurementsChanged
 			}
 			// A concurrent identical save can win the insert and retain its timestamp.
 			return getRouteReleaseVerdictSnapshot(ctx, db, accountID, evidence.AppID, digest)

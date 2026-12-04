@@ -18,7 +18,7 @@ const routeReviewSnapshotPageSize = 10
 
 type routeReviewSnapshotStore interface {
 	GetRouteReleaseReviewSnapshot(context.Context, string, string, string) (api.RouteReleaseReviewSnapshot, error)
-	SaveRouteReleaseReviewSnapshot(context.Context, string, string, api.RouteReleaseReviewEvidence, bool) (api.RouteReleaseReviewSnapshot, error)
+	SaveRouteReleaseReviewSnapshot(context.Context, string, string, api.RouteReleaseReviewEvidence, bool, state.RouteReleaseMeasurements) (api.RouteReleaseReviewSnapshot, error)
 	ListRouteReleaseReviewSnapshots(context.Context, string, string, string, string, string, string, int32) ([]api.RouteReleaseReviewSnapshot, error)
 }
 
@@ -101,7 +101,8 @@ func (s *server) saveRouteReviewSnapshot(ctx context.Context, acct state.Account
 	if retention > 0 && window.From.Before(window.AsOf.Add(-retention)) {
 		return empty, staleRouteReview()
 	}
-	current, problem := s.readAppRouteReleaseReview(ctx, acct, target, baseline, window)
+	var measurements state.RouteReleaseMeasurements
+	current, problem := s.readAppRouteReleaseReview(ctx, acct, target, baseline, window, &measurements)
 	if problem != nil {
 		if problem.Status == http.StatusNotFound {
 			return empty, staleRouteReview()
@@ -116,14 +117,19 @@ func (s *server) saveRouteReviewSnapshot(ctx context.Context, acct state.Account
 	if problem := s.scopedTelemetryIdentity(ctx, acct, target.app, target.env); problem != nil {
 		return empty, problem
 	}
-	saved, err := store.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, digest, evidence, request.RequireCurrent)
-	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrRouteHealthRevision) || errors.Is(err, state.ErrRouteReleaseCoverageChanged) {
+	saved, err := store.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, digest, evidence, request.RequireCurrent, measurements)
+	if staleRouteSnapshotSave(err) {
 		return empty, staleRouteReview()
 	}
 	if err != nil {
 		return empty, api.ErrCapacity("could not save route review")
 	}
 	return saved, nil
+}
+
+func staleRouteSnapshotSave(err error) bool {
+	return errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrRouteHealthRevision) ||
+		errors.Is(err, state.ErrRouteReleaseCoverageChanged) || errors.Is(err, state.ErrRouteReleaseMeasurementsChanged)
 }
 
 func (s *server) listAppRouteReleaseReviews(w http.ResponseWriter, r *http.Request, acct state.Account) {

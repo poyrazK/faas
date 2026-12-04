@@ -76,7 +76,7 @@ func (s *server) getAppRouteReleases(w http.ResponseWriter, r *http.Request, acc
 		api.WriteProblem(w, problem)
 		return
 	}
-	out, problem := s.readAppRouteReleases(r.Context(), acct.ID, app.ID, env.ID, scope, selection, window, baseline, candidate)
+	out, problem := s.readAppRouteReleases(r.Context(), acct.ID, app.ID, env.ID, scope, selection, window, baseline, candidate, nil)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -110,7 +110,7 @@ func routeReleaseTrafficWindow(r *http.Request, now time.Time, retention time.Du
 	return settledWholeRouteTrafficWindow(window)
 }
 
-func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, environmentID, scope string, selection routeTrafficSelection, window requestAnalyticsWindow, baseline, candidate string) (api.RouteReleaseTraffic, *api.Problem) {
+func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, environmentID, scope string, selection routeTrafficSelection, window requestAnalyticsWindow, baseline, candidate string, measurements *state.RouteReleaseMeasurements) (api.RouteReleaseTraffic, *api.Problem) {
 	out := api.RouteReleaseTraffic{
 		AppID: appID, Scope: scope, EnvironmentID: environmentID, Method: selection.method, Path: selection.path,
 		From: window.From, Until: window.Until, Releases: []api.RouteTrafficRelease{},
@@ -149,7 +149,7 @@ func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, env
 		return out, routeAnalyticsProblem(err, "route release telemetry coverage")
 	}
 	complete, gaps = coverageUnknownVerdict(complete, gaps)
-	read := func(row sqlc.ListRouteTrafficReleasesRow) (api.RouteTrafficWindow, error) {
+	read := func(row sqlc.ListRouteTrafficReleasesRow, fingerprint *string) (api.RouteTrafficWindow, error) {
 		data := api.RouteTrafficWindow{From: window.From, Until: window.Until, TelemetryComplete: complete, TelemetryGaps: gaps}
 		if complete == nil || !*complete {
 			return data, nil
@@ -157,20 +157,24 @@ func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, env
 		arg := params
 		arg.DeploymentID = stringToPgUUID(row.ID)
 		arg.CohortCompletedUntil = pgtype.Timestamptz{Time: window.Until.Add(api.CustomerRequestEnvelopeTimeout), Valid: true}
-		if _, err := readConfirmedRouteTraffic(ctx, reader, arg, &data); err != nil {
+		if _, err := readConfirmedRouteTraffic(ctx, reader, arg, &data, fingerprint); err != nil {
 			return data, err
 		}
 		return data, nil
 	}
-	baselineTraffic, err := read(selected[baseline])
+	trafficMeasurements := state.RouteReleaseTrafficMeasurement{Method: selection.method, Path: selection.path}
+	baselineTraffic, err := read(selected[baseline], &trafficMeasurements.Baseline)
 	if err != nil {
 		return out, routeAnalyticsProblem(err, "baseline route traffic")
 	}
-	candidateTraffic, err := read(selected[candidate])
+	candidateTraffic, err := read(selected[candidate], &trafficMeasurements.Candidate)
 	if err != nil {
 		return out, routeAnalyticsProblem(err, "candidate route traffic")
 	}
-	verdict, problem := s.routeReleaseVerdict(ctx, accountID, window, out, baseline, candidate, complete, gaps)
+	if measurements != nil && complete != nil && *complete {
+		measurements.Traffic = &trafficMeasurements
+	}
+	verdict, problem := s.routeReleaseVerdict(ctx, accountID, window, out, baseline, candidate, complete, gaps, measurements)
 	if problem != nil {
 		return out, problem
 	}

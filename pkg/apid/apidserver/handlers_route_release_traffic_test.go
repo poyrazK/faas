@@ -59,9 +59,9 @@ func (s *routeReleaseTestStore) ReadRouteTraffic(_ context.Context, arg sqlc.Rea
 		return sqlc.ReadRouteTrafficRow{}, s.trafficErr
 	}
 	if arg.DeploymentID == stringToPgUUID(testRouteCandidate) {
-		return sqlc.ReadRouteTrafficRow{Requests: 10, ErrorRequests: 1, LatencyRequests: 10, P95Ms: 150}, nil
+		return sqlc.ReadRouteTrafficRow{Requests: 10, ErrorRequests: 1, LatencyRequests: 10, P95Ms: 150, MeasurementFingerprint: "candidate"}, nil
 	}
-	return sqlc.ReadRouteTrafficRow{Requests: 100, ErrorRequests: 5, LatencyRequests: 100, P95Ms: 80}, nil
+	return sqlc.ReadRouteTrafficRow{Requests: 100, ErrorRequests: 5, LatencyRequests: 100, P95Ms: 80, MeasurementFingerprint: "baseline"}, nil
 }
 
 func TestRouteReleaseQuery(t *testing.T) {
@@ -122,7 +122,7 @@ func TestRouteReleaseComparisonHonorsWindowScopeAndSample(t *testing.T) {
 	s := &server{store: store}
 	read := func() (api.RouteReleaseTraffic, *api.Problem) {
 		return s.readAppRouteReleases(t.Context(), testRouteBaseline, testRouteCandidate, testRouteEnvID,
-			"staging", routeTrafficSelection{path: "/orders", method: "GET"}, window, testRouteBaseline, testRouteCandidate)
+			"staging", routeTrafficSelection{path: "/orders", method: "GET"}, window, testRouteBaseline, testRouteCandidate, nil)
 	}
 	reply, problem := read()
 	pair := reply.Comparison
@@ -169,7 +169,7 @@ func TestRouteReleaseComparisonKeepsProductionScopeForLegacyBaseline(t *testing.
 	}}
 	s := &server{store: store}
 	out, problem := s.readAppRouteReleases(t.Context(), testRouteBaseline, testRouteCandidate, testRouteEnvID,
-		"production", routeTrafficSelection{path: "/orders", method: "GET"}, window, testRouteBaseline, testRouteCandidate)
+		"production", routeTrafficSelection{path: "/orders", method: "GET"}, window, testRouteBaseline, testRouteCandidate, nil)
 	if problem != nil || out.Comparison == nil || len(store.reads) != 2 {
 		t.Fatalf("production comparison = %+v (%v), reads %+v", out.Comparison, problem, store.reads)
 	}

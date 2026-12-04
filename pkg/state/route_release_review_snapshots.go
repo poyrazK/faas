@@ -14,6 +14,29 @@ import (
 // ErrRouteReleaseCoverageChanged means the telemetry proof no longer matches the review.
 var ErrRouteReleaseCoverageChanged = errors.New("route release telemetry coverage changed")
 
+// ErrRouteReleaseMeasurementsChanged means the measured samples changed before the save.
+var ErrRouteReleaseMeasurementsChanged = errors.New("route release measurements changed")
+
+// RouteReleaseMeasurements carries database fingerprints from the queries that
+// produced the evidence. A nil field means that query was not needed.
+type RouteReleaseMeasurements struct {
+	Overlap *RouteReleaseOverlapMeasurement `json:"overlap,omitempty"`
+	Traffic *RouteReleaseTrafficMeasurement `json:"traffic,omitempty"`
+}
+
+type RouteReleaseOverlapMeasurement struct {
+	Methods     []string `json:"methods"`
+	Paths       []string `json:"paths"`
+	Fingerprint string   `json:"fingerprint"`
+}
+
+type RouteReleaseTrafficMeasurement struct {
+	Method    string `json:"method"`
+	Path      string `json:"path"`
+	Baseline  string `json:"baseline"`
+	Candidate string `json:"candidate"`
+}
+
 func (s *PgStore) GetRouteReleaseReviewSnapshot(ctx context.Context, accountID, appID, digest string) (api.RouteReleaseReviewSnapshot, error) {
 	return getRouteReleaseReviewSnapshot(ctx, s.pool, accountID, appID, digest)
 }
@@ -28,8 +51,12 @@ func getRouteReleaseReviewSnapshot(ctx context.Context, db sqlc.DBTX, accountID,
 	return decodeRouteReviewSnapshot(row.EvidenceSha256, row.SavedAt.Time, row.Evidence)
 }
 
-func (s *PgStore) SaveRouteReleaseReviewSnapshot(ctx context.Context, accountID, digest string, evidence api.RouteReleaseReviewEvidence, requireCurrent bool) (api.RouteReleaseReviewSnapshot, error) {
+func (s *PgStore) SaveRouteReleaseReviewSnapshot(ctx context.Context, accountID, digest string, evidence api.RouteReleaseReviewEvidence, requireCurrent bool, measurements RouteReleaseMeasurements) (api.RouteReleaseReviewSnapshot, error) {
 	data, err := json.Marshal(evidence)
+	if err != nil {
+		return api.RouteReleaseReviewSnapshot{}, err
+	}
+	proof, err := json.Marshal(measurements)
 	if err != nil {
 		return api.RouteReleaseReviewSnapshot{}, err
 	}
@@ -46,16 +73,19 @@ func (s *PgStore) SaveRouteReleaseReviewSnapshot(ctx context.Context, accountID,
 			}
 			matches, err := sqlc.New().InsertRouteReleaseReviewSnapshot(ctx, db, sqlc.InsertRouteReleaseReviewSnapshotParams{
 				AccountID: mustPgUUID(accountID), AppID: mustPgUUID(evidence.AppID),
-				CandidateDeploymentID: mustPgUUID(evidence.CandidateDeployment), Scope: evidence.Scope,
+				BaselineDeploymentID: mustPgUUID(evidence.BaselineDeployment), CandidateDeploymentID: mustPgUUID(evidence.CandidateDeployment), Scope: evidence.Scope,
 				EnvironmentID: nullablePgUUID(evidence.EnvironmentID), EvidenceSha256: digest, Evidence: data,
-				RequireCurrent: requireCurrent, ExpectedGaps: gaps, WindowFrom: NewPgtypeTime(evidence.From),
+				RequireCurrent: requireCurrent, ExpectedGaps: gaps, ExpectedMeasurements: proof, WindowFrom: NewPgtypeTime(evidence.From),
 				AdmissionUntil: NewPgtypeTime(evidence.Until), CompletionUntil: NewPgtypeTime(evidence.Until.Add(api.CustomerRequestEnvelopeTimeout)),
 			})
 			if err != nil {
 				return api.RouteReleaseReviewSnapshot{}, mapErr(err)
 			}
-			if !matches {
+			if !matches.CoverageMatches {
 				return api.RouteReleaseReviewSnapshot{}, ErrRouteReleaseCoverageChanged
+			}
+			if !matches.MeasurementsMatch {
+				return api.RouteReleaseReviewSnapshot{}, ErrRouteReleaseMeasurementsChanged
 			}
 			// A concurrent identical save can win the insert and retain its timestamp.
 			return getRouteReleaseReviewSnapshot(ctx, db, accountID, evidence.AppID, digest)

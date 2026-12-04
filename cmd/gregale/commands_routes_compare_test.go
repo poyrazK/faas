@@ -184,6 +184,51 @@ func TestRouteReleaseReviewCLIExportsTheScopedReport(t *testing.T) {
 	}
 }
 
+func TestRouteReleaseReviewCLIGatesExplicitLookback(t *testing.T) {
+	const baseline = "11111111-1111-4111-8111-111111111111"
+	const candidate = "22222222-2222-4222-8222-222222222222"
+	until := time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
+	review := api.RouteReleaseReview{
+		AppID: "app-id", Scope: "default", From: until.Add(-time.Hour), Until: until,
+		BaselineDeployment: baseline, CandidateDeployment: candidate,
+		Routes: []api.RouteReleaseReviewRow{{Method: "GET", Path: "/orders", Verdict: api.RouteReleaseVerdict{
+			Status: "within_policy", SharedMinutes: 2, MinimumSharedMinutes: 2, BaselineRequests: new(int64(100)), CandidateRequests: new(int64(100)),
+			Signals: []api.RouteReleaseVerdictSignal{{Metric: "server_error_rate_pct", Status: "within_policy",
+				Baseline: new(float64), Candidate: new(float64), MinimumRequests: 100}},
+		}}},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		main.WriteJSONTest(w, review)
+	}))
+	defer server.Close()
+	main.SetPreviewTestAuth(t)
+	t.Setenv("FAAS_API", server.URL)
+	var output bytes.Buffer
+	old := *main.OsStdout
+	*main.OsStdout = &output
+	t.Cleanup(func() { *main.OsStdout = old })
+	main.ResetJSONOut(t)
+	for _, test := range []struct {
+		name, since string
+		want        int
+	}{
+		{name: "automatic window"},
+		{name: "full lookback", since: "1h"},
+		{name: "truncated lookback", since: "7d", want: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			output.Reset()
+			args := []string{"api", "route", "compare", "demo", "--budgeted", "--scope", "default", "--candidate", candidate, "--baseline", baseline, "--fail-on-incomplete", "--json"}
+			if test.since != "" {
+				args = append(args, "--since", test.since)
+			}
+			if code := main.Run(args); code != test.want || (test.want == 0) != json.Valid(output.Bytes()) {
+				t.Fatalf("exit = %d, want %d, output = %q", code, test.want, &output)
+			}
+		})
+	}
+}
+
 func TestRouteReleaseReviewCLISavesOnlyPinnedEvidence(t *testing.T) {
 	const baseline = "11111111-1111-4111-8111-111111111111"
 	const candidate = "22222222-2222-4222-8222-222222222222"

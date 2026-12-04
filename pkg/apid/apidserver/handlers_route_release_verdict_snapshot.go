@@ -19,7 +19,7 @@ const routeVerdictSnapshotPageSize = 20
 
 type routeVerdictSnapshotStore interface {
 	GetRouteReleaseVerdictSnapshot(context.Context, string, string, string) (api.RouteReleaseVerdictSnapshot, error)
-	SaveRouteReleaseVerdictSnapshot(context.Context, string, string, api.RouteReleaseVerdictEvidence, bool) (api.RouteReleaseVerdictSnapshot, error)
+	SaveRouteReleaseVerdictSnapshot(context.Context, string, string, api.RouteReleaseVerdictEvidence, bool, state.RouteReleaseMeasurements) (api.RouteReleaseVerdictSnapshot, error)
 	ListRouteReleaseVerdictSnapshots(context.Context, string, string, string, string, int32) ([]api.RouteReleaseVerdictSnapshot, error)
 }
 
@@ -134,7 +134,8 @@ func (s *server) saveRouteVerdictSnapshot(ctx context.Context, acct state.Accoun
 	if retention > 0 && window.From.Before(window.AsOf.Add(-retention)) {
 		return empty, staleRouteVerdict()
 	}
-	current, problem := s.readAppRouteReleases(ctx, acct.ID, app.ID, env.ID, scope, selection, window, baseline, candidate)
+	var measurements state.RouteReleaseMeasurements
+	current, problem := s.readAppRouteReleases(ctx, acct.ID, app.ID, env.ID, scope, selection, window, baseline, candidate, &measurements)
 	if problem != nil {
 		return empty, problem
 	}
@@ -145,8 +146,8 @@ func (s *server) saveRouteVerdictSnapshot(ctx context.Context, acct state.Accoun
 	if problem := s.scopedTelemetryIdentity(ctx, acct, app, env); problem != nil {
 		return empty, problem
 	}
-	saved, err := store.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, digest, evidence, request.RequireCurrent)
-	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrRouteHealthRevision) || errors.Is(err, state.ErrRouteReleaseCoverageChanged) {
+	saved, err := store.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, digest, evidence, request.RequireCurrent, measurements)
+	if staleRouteSnapshotSave(err) {
 		return empty, staleRouteVerdict()
 	}
 	if err != nil {

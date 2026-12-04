@@ -50,7 +50,7 @@ func (checks routeReleaseChecks) validateWindow(since, until string, actualFrom,
 	return nil
 }
 
-func cmdRouteReleaseReview(slug, candidate string, opts api.RouteReleaseReviewOptions, checks routeReleaseChecks, saveReview bool, evidenceDigest string) int {
+func cmdRouteReleaseReview(slug, candidate string, opts api.RouteReleaseReviewOptions, checks routeReleaseChecks, explicitSince, saveReview bool, evidenceDigest string) int {
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
@@ -75,7 +75,11 @@ func cmdRouteReleaseReview(slug, candidate string, opts api.RouteReleaseReviewOp
 		(len(review.Routes) > 0 && review.BaselineDeployment == "") {
 		return printErr("Invalid route release review", errors.New("response did not match the requested scope and releases"))
 	}
-	if err := checks.validateWindow(opts.Since, opts.Until, review.From, review.Until); err != nil {
+	requestedEnd := opts.Until
+	if requestedEnd == "" && explicitSince {
+		requestedEnd = review.Until.Format(time.RFC3339Nano)
+	}
+	if err := checks.validateWindow(opts.Since, requestedEnd, review.From, review.Until); err != nil {
 		return printErr("Route review window changed", err)
 	}
 	if saveReview {

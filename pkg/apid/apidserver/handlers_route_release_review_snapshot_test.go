@@ -18,6 +18,7 @@ type routeReviewSnapshotTestStore struct {
 	saved     api.RouteReleaseReviewSnapshot
 	writes    int
 	onOverlap func()
+	overlap   *state.RouteReleaseOverlapMeasurement
 }
 
 func (s *routeReviewSnapshotTestStore) ReadRouteReleaseOverlap(ctx context.Context, arg sqlc.ReadRouteReleaseOverlapParams) ([]sqlc.ReadRouteReleaseOverlapRow, error) {
@@ -34,7 +35,8 @@ func (s *routeReviewSnapshotTestStore) GetRouteReleaseReviewSnapshot(_ context.C
 	return s.saved, nil
 }
 
-func (s *routeReviewSnapshotTestStore) SaveRouteReleaseReviewSnapshot(_ context.Context, _, digest string, evidence api.RouteReleaseReviewEvidence, requireCurrent bool) (api.RouteReleaseReviewSnapshot, error) {
+func (s *routeReviewSnapshotTestStore) SaveRouteReleaseReviewSnapshot(_ context.Context, _, digest string, evidence api.RouteReleaseReviewEvidence, requireCurrent bool, measurements state.RouteReleaseMeasurements) (api.RouteReleaseReviewSnapshot, error) {
+	s.overlap = measurements.Overlap
 	if requireCurrent {
 		verdict := evidence.Routes[0].Verdict
 		if verdict.BudgetSource != s.policy.BudgetSource || verdict.BudgetRevision == nil || *verdict.BudgetRevision != s.policy.Config.Revision {
@@ -78,7 +80,7 @@ func TestRouteReleaseReviewSnapshotPinsBudgetAndWindow(t *testing.T) {
 				}}},
 	}}
 	s := &server{store: store}
-	review, problem := s.readAppRouteReleaseReview(t.Context(), acct, target, testRouteBaseline, window)
+	review, problem := s.readAppRouteReleaseReview(t.Context(), acct, target, testRouteBaseline, window, nil)
 	if problem != nil || len(review.Routes) != 2 {
 		t.Fatalf("missing review: %+v %v", review, problem)
 	}
@@ -128,6 +130,10 @@ func TestRouteReleaseReviewSnapshotPinsBudgetAndWindow(t *testing.T) {
 	}
 	if again, problem := save(digest, true); problem != nil || !reflect.DeepEqual(again, saved) || store.writes != 1 {
 		t.Fatalf("current saved review was not reusable: %+v %v", again, problem)
+	}
+	if store.overlap == nil || !slices.Equal(store.overlap.Methods, []string{"GET", "GET"}) ||
+		!slices.Equal(store.overlap.Paths, []string{"/quiet", "/orders"}) || store.overlap.Fingerprint != "" {
+		t.Fatalf("save did not carry the measured empty overlap: %+v", store.overlap)
 	}
 	store.onOverlap = changeBudgetDuringOverlap
 	if _, problem := save(digest, true); problem == nil || problem.Status != http.StatusConflict || store.writes != 1 {

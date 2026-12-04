@@ -180,10 +180,10 @@ func (s *server) readRouteTrafficWindow(ctx context.Context, reader routeTraffic
 	if out.TelemetryComplete == nil || !*out.TelemetryComplete {
 		return nil, nil
 	}
-	return readConfirmedRouteTraffic(ctx, reader, params, out)
+	return readConfirmedRouteTraffic(ctx, reader, params, out, nil)
 }
 
-func readConfirmedRouteTraffic(ctx context.Context, reader routeTrafficReader, params sqlc.ReadRouteTrafficParams, out *api.RouteTrafficWindow) (*time.Time, error) {
+func readConfirmedRouteTraffic(ctx context.Context, reader routeTrafficReader, params sqlc.ReadRouteTrafficParams, out *api.RouteTrafficWindow, fingerprint *string) (*time.Time, error) {
 	minimumRequests, minimumLatencyRequests := int64(1), int64(1)
 	if params.CohortCompletedUntil.Valid {
 		minimumRequests, minimumLatencyRequests = api.RouteHealthMinRequests, api.RouteHealthMinLatencyRequests
@@ -193,6 +193,9 @@ func readConfirmedRouteTraffic(ctx context.Context, reader routeTrafficReader, p
 	row, err := reader.ReadRouteTraffic(ctx, params)
 	if err != nil {
 		return nil, err
+	}
+	if fingerprint != nil {
+		*fingerprint = row.MeasurementFingerprint
 	}
 	if row.AmbiguousScope {
 		out.TelemetryComplete = nil

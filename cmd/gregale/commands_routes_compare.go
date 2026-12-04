@@ -60,9 +60,13 @@ func cmdRoutesCompare(args []string) int {
 			(opts.Scope == "" && opts.Environment == "") {
 			return printErr("Invalid route release review", errors.New("--budgeted needs --candidate and --environment or --scope default. Use --baseline to select a different release"))
 		}
+		explicitSince := false
+		fs.Visit(func(f *flag.Flag) {
+			explicitSince = explicitSince || f.Name == "since"
+		})
 		return cmdRouteReleaseReview(positional[0], *candidate, api.RouteReleaseReviewOptions{
 			Scope: opts.Scope, Environment: opts.Environment, Since: opts.Since, Until: opts.Until, BaselineDeployment: *baseline,
-		}, checks, *saveReview, *evidenceDigest)
+		}, checks, explicitSince, *saveReview, *evidenceDigest)
 	}
 	if *saveReview {
 		return printErr("Invalid route release review", errors.New("--save-review requires --budgeted"))
