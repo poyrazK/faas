@@ -27,6 +27,10 @@ type ProjectDeploymentCheckRequest struct {
 	ReleaseConfig     json.RawMessage                  `json:"release_config,omitempty"`
 	Workloads         []ProjectDeploymentCheckWorkload `json:"workloads,omitempty"`
 	Managed           []string                         `json:"managed,omitempty"`
+	// ImagePins and LocalImages say where an atomic release's image workloads
+	// come from, as on the release itself (ADR-20261019120004 amendment 1).
+	ImagePins   map[string]ProjectImagePin `json:"image_pins,omitempty"`
+	LocalImages []string                   `json:"local_images,omitempty"`
 }
 
 // AtomicImageSourceManifestMessage is shared by preflight and apply.

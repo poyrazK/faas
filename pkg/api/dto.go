@@ -3589,6 +3589,7 @@ type DeploymentResponse struct {
 	CanaryCachePreflight   *DeploymentCachePreflight      `json:"canary_cache_preflight,omitempty"`
 	CanaryCachePreparation *CanaryCachePreparation        `json:"canary_cache_preparation,omitempty"`
 	Configuration          *DeploymentConfigurationStatus `json:"configuration,omitempty"`
+	FailureEvidence        *DeploymentFailureEvidence     `json:"failure_evidence,omitempty"`
 	// StagedReview is the intent snapshot committed with a reviewed candidate.
 	StagedReview           *AppReleaseReview                     `json:"staged_review,omitempty"`
 	WorkerDrain            *DeploymentWorkerDrainStatus          `json:"worker_drain,omitempty"`
@@ -3886,6 +3887,7 @@ type DeploymentResponse struct {
 	RolloutState         string     `json:"rollout_state,omitempty"`
 	RolloutStartedAt     *time.Time `json:"rollout_started_at,omitempty"`
 	RolloutCompletedAt   *time.Time `json:"rollout_completed_at,omitempty"`
+	PromotedAt           *time.Time `json:"promoted_at,omitempty"`
 	RolloutAbortedAt     *time.Time `json:"rollout_aborted_at,omitempty"`
 	RolloutAbortedReason string     `json:"rollout_aborted_reason,omitempty"`
 	// RolloutDecision is the evidence recorded with the latest rollout
@@ -14276,6 +14278,7 @@ type AppHealthResponse struct {
 	Capacity             AppHealthCapacity  `json:"capacity"`
 	Checks               []AppHealthCheck   `json:"checks"`
 	Requests             *AppHealthRequests `json:"requests,omitempty"`
+	Triage               *AppHealthTriage   `json:"triage,omitempty"`
 }
 
 type AppHealthCapacity struct {

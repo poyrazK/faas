@@ -1132,8 +1132,12 @@ func TestScanForStatefulShape_CleanDockerfile(t *testing.T) {
 // logic is the easiest thing to break in a future refactor.
 func TestScanDockerfileForStatefulShape_Continuation(t *testing.T) {
 	dockerfile := []byte("FROM alpine\nRUN echo hello \\\n && mkfs.ext4 /dev/sdb1\n")
-	if reason := scanDockerfileForStatefulShape(dockerfile); reason == "" {
+	reason, datastore := scanDockerfileForStatefulShape(dockerfile)
+	if reason == "" {
 		t.Fatal("expected violation on continuation, got clean")
+	}
+	if datastore {
+		t.Fatalf("mkfs violation %q reported as a datastore base", reason)
 	}
 }
 

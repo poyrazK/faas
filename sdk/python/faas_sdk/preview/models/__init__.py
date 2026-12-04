@@ -395,12 +395,16 @@ from .app_health_history_entry_kind import AppHealthHistoryEntryKind
 from .app_health_history_entry_previous_status import AppHealthHistoryEntryPreviousStatus
 from .app_health_history_page import AppHealthHistoryPage
 from .app_health_history_page_scope import AppHealthHistoryPageScope
+from .app_health_next_action import AppHealthNextAction
+from .app_health_next_action_kind import AppHealthNextActionKind
 from .app_health_request_policy import AppHealthRequestPolicy
 from .app_health_requests import AppHealthRequests
 from .app_health_requests_coverage import AppHealthRequestsCoverage
 from .app_health_response import AppHealthResponse
 from .app_health_response_phase import AppHealthResponsePhase
 from .app_health_response_status import AppHealthResponseStatus
+from .app_health_triage import AppHealthTriage
+from .app_health_triage_code import AppHealthTriageCode
 from .app_log_drain_analytics_bucket import AppLogDrainAnalyticsBucket
 from .app_log_drain_analytics_response import AppLogDrainAnalyticsResponse
 from .app_log_drain_analytics_response_bucket_interval import AppLogDrainAnalyticsResponseBucketInterval
@@ -1574,6 +1578,27 @@ from .debug_request_evidence_response import DebugRequestEvidenceResponse
 from .debug_rollout_explanation import DebugRolloutExplanation
 from .debug_rollout_explanation_state import DebugRolloutExplanationState
 from .debug_rollout_route import DebugRolloutRoute
+from .debug_route_discovery import DebugRouteDiscovery
+from .debug_route_discovery_coverage import DebugRouteDiscoveryCoverage
+from .debug_route_finding import DebugRouteFinding
+from .debug_route_finding_reason import DebugRouteFindingReason
+from .debug_route_latency_cohort import DebugRouteLatencyCohort
+from .debug_route_latency_cohort_window import DebugRouteLatencyCohortWindow
+from .debug_route_latency_finding import DebugRouteLatencyFinding
+from .debug_route_latency_finding_baseline_basis import DebugRouteLatencyFindingBaselineBasis
+from .debug_route_latency_sample import DebugRouteLatencySample
+from .debug_route_latency_startup_breakdown import DebugRouteLatencyStartupBreakdown
+from .debug_route_latency_startup_samples import DebugRouteLatencyStartupSamples
+from .debug_route_latency_startup_window import DebugRouteLatencyStartupWindow
+from .debug_route_latency_window import DebugRouteLatencyWindow
+from .debug_route_recovery_evidence import DebugRouteRecoveryEvidence
+from .debug_route_recovery_evidence_coverage import DebugRouteRecoveryEvidenceCoverage
+from .debug_route_recovery_example import DebugRouteRecoveryExample
+from .debug_route_rollout_comparison import DebugRouteRolloutComparison
+from .debug_route_rollout_window import DebugRouteRolloutWindow
+from .debug_route_selector import DebugRouteSelector
+from .debug_route_startup_group import DebugRouteStartupGroup
+from .debug_route_successful_sample import DebugRouteSuccessfulSample
 from .debug_running_cause import DebugRunningCause
 from .debug_running_cause_code import DebugRunningCauseCode
 from .debug_running_config import DebugRunningConfig
@@ -1668,6 +1693,7 @@ from .deployment_dependency_gate_status import DeploymentDependencyGateStatus
 from .deployment_dependency_pin import DeploymentDependencyPin
 from .deployment_failed_webhook_payload import DeploymentFailedWebhookPayload
 from .deployment_failed_webhook_payload_status import DeploymentFailedWebhookPayloadStatus
+from .deployment_failure_evidence import DeploymentFailureEvidence
 from .deployment_grpc_healthcheck import DeploymentGRPCHealthcheck
 from .deployment_grpc_liveness_probe import DeploymentGRPCLivenessProbe
 from .deployment_healthcheck import DeploymentHealthcheck
@@ -1704,6 +1730,7 @@ from .deployment_retry_intent_version import DeploymentRetryIntentVersion
 from .deployment_route_policy_snapshot_response import DeploymentRoutePolicySnapshotResponse
 from .deployment_runtime_response import DeploymentRuntimeResponse
 from .deployment_runtime_response_status import DeploymentRuntimeResponseStatus
+from .deployment_serving_release import DeploymentServingRelease
 from .deployment_stage_history_entry import DeploymentStageHistoryEntry
 from .deployment_stage_history_entry_name import DeploymentStageHistoryEntryName
 from .deployment_stage_history_entry_status import DeploymentStageHistoryEntryStatus
@@ -2699,6 +2726,10 @@ from .gdpr_audit_export_response_data import GdprAuditExportResponseData
 from .gdpr_audit_export_response_source import GdprAuditExportResponseSource
 from .get_account_slo_window import GetAccountSLOWindow
 from .get_app_data_api_usage_granularity import GetAppDataAPIUsageGranularity
+from .get_app_debug_route_discovery_method import GetAppDebugRouteDiscoveryMethod
+from .get_app_debug_route_discovery_signal import GetAppDebugRouteDiscoverySignal
+from .get_app_debug_route_recovery_method import GetAppDebugRouteRecoveryMethod
+from .get_app_debug_route_recovery_signal import GetAppDebugRouteRecoverySignal
 from .get_app_edge_protection_range import GetAppEdgeProtectionRange
 from .get_app_execution_path_history_method import GetAppExecutionPathHistoryMethod
 from .get_app_log_drain_analytics_window import GetAppLogDrainAnalyticsWindow
@@ -5704,6 +5735,7 @@ from .project_binding_verification_run_status import ProjectBindingVerificationR
 from .project_delete_preview_response import ProjectDeletePreviewResponse
 from .project_deployment_check import ProjectDeploymentCheck
 from .project_deployment_check_request import ProjectDeploymentCheckRequest
+from .project_deployment_check_request_image_pins import ProjectDeploymentCheckRequestImagePins
 from .project_deployment_check_status import ProjectDeploymentCheckStatus
 from .project_deployment_check_workload import ProjectDeploymentCheckWorkload
 from .project_deployment_readiness import ProjectDeploymentReadiness
@@ -5854,6 +5886,7 @@ from .project_environment_variable_change_response import ProjectEnvironmentVari
 from .project_environment_variable_change_response_kind import ProjectEnvironmentVariableChangeResponseKind
 from .project_environment_variable_response import ProjectEnvironmentVariableResponse
 from .project_environment_workload_diff_response import ProjectEnvironmentWorkloadDiffResponse
+from .project_image_pin import ProjectImagePin
 from .project_image_upload_request import ProjectImageUploadRequest
 from .project_initial_secrets import ProjectInitialSecrets
 from .project_initial_secrets_additional_property import ProjectInitialSecretsAdditionalProperty
@@ -5951,6 +5984,7 @@ from .project_rollback_traffic_status import ProjectRollbackTrafficStatus
 from .project_rollback_undo_artifacts import ProjectRollbackUndoArtifacts
 from .project_rollback_undo_request import ProjectRollbackUndoRequest
 from .project_safe_release import ProjectSafeRelease
+from .project_safe_release_image_pins import ProjectSafeReleaseImagePins
 from .project_safe_release_status import ProjectSafeReleaseStatus
 from .project_scan_request import ProjectScanRequest
 from .project_scan_request_app_slugs import ProjectScanRequestAppSlugs
@@ -8335,12 +8369,16 @@ __all__ = (
     "AppHealthHistoryEntryPreviousStatus",
     "AppHealthHistoryPage",
     "AppHealthHistoryPageScope",
+    "AppHealthNextAction",
+    "AppHealthNextActionKind",
     "AppHealthRequestPolicy",
     "AppHealthRequests",
     "AppHealthRequestsCoverage",
     "AppHealthResponse",
     "AppHealthResponsePhase",
     "AppHealthResponseStatus",
+    "AppHealthTriage",
+    "AppHealthTriageCode",
     "ApplicationStandardAdoption",
     "ApplicationStandardAssignment",
     "ApplicationStandardAssignmentList",
@@ -9478,6 +9516,27 @@ __all__ = (
     "DebugRolloutExplanation",
     "DebugRolloutExplanationState",
     "DebugRolloutRoute",
+    "DebugRouteDiscovery",
+    "DebugRouteDiscoveryCoverage",
+    "DebugRouteFinding",
+    "DebugRouteFindingReason",
+    "DebugRouteLatencyCohort",
+    "DebugRouteLatencyCohortWindow",
+    "DebugRouteLatencyFinding",
+    "DebugRouteLatencyFindingBaselineBasis",
+    "DebugRouteLatencySample",
+    "DebugRouteLatencyStartupBreakdown",
+    "DebugRouteLatencyStartupSamples",
+    "DebugRouteLatencyStartupWindow",
+    "DebugRouteLatencyWindow",
+    "DebugRouteRecoveryEvidence",
+    "DebugRouteRecoveryEvidenceCoverage",
+    "DebugRouteRecoveryExample",
+    "DebugRouteRolloutComparison",
+    "DebugRouteRolloutWindow",
+    "DebugRouteSelector",
+    "DebugRouteStartupGroup",
+    "DebugRouteSuccessfulSample",
     "DebugRunningCause",
     "DebugRunningCauseCode",
     "DebugRunningConfig",
@@ -9569,6 +9628,7 @@ __all__ = (
     "DeploymentDependencyPin",
     "DeploymentFailedWebhookPayload",
     "DeploymentFailedWebhookPayloadStatus",
+    "DeploymentFailureEvidence",
     "DeploymentGRPCHealthcheck",
     "DeploymentGRPCLivenessProbe",
     "DeploymentHealthcheck",
@@ -9605,6 +9665,7 @@ __all__ = (
     "DeploymentRoutePolicySnapshotResponse",
     "DeploymentRuntimeResponse",
     "DeploymentRuntimeResponseStatus",
+    "DeploymentServingRelease",
     "DeploymentStageHistoryEntry",
     "DeploymentStageHistoryEntryName",
     "DeploymentStageHistoryEntryStatus",
@@ -10563,6 +10624,10 @@ __all__ = (
     "GdprAuditExportResponseSource",
     "GetAccountSLOWindow",
     "GetAppDataAPIUsageGranularity",
+    "GetAppDebugRouteDiscoveryMethod",
+    "GetAppDebugRouteDiscoverySignal",
+    "GetAppDebugRouteRecoveryMethod",
+    "GetAppDebugRouteRecoverySignal",
     "GetAppEdgeProtectionRange",
     "GetAppExecutionPathHistoryMethod",
     "GetAppLogDrainAnalyticsWindow",
@@ -13366,6 +13431,7 @@ __all__ = (
     "ProjectDeletePreviewResponse",
     "ProjectDeploymentCheck",
     "ProjectDeploymentCheckRequest",
+    "ProjectDeploymentCheckRequestImagePins",
     "ProjectDeploymentCheckStatus",
     "ProjectDeploymentCheckWorkload",
     "ProjectDeploymentReadiness",
@@ -13488,6 +13554,7 @@ __all__ = (
     "ProjectEnvironmentVariableChangeResponseKind",
     "ProjectEnvironmentVariableResponse",
     "ProjectEnvironmentWorkloadDiffResponse",
+    "ProjectImagePin",
     "ProjectImageUploadRequest",
     "ProjectInitialSecrets",
     "ProjectInitialSecretsAdditionalProperty",
@@ -13583,6 +13650,7 @@ __all__ = (
     "ProjectRollbackUndoArtifacts",
     "ProjectRollbackUndoRequest",
     "ProjectSafeRelease",
+    "ProjectSafeReleaseImagePins",
     "ProjectSafeReleaseStatus",
     "ProjectScanRequest",
     "ProjectScanRequestAppSlugs",

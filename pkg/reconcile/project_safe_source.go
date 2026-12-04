@@ -26,20 +26,36 @@ func ProjectSafeSourceApps(existing []state.App, scan reposcan.Result, migration
 	for _, app := range existing {
 		byKey[app.RootDir+"\x00"+app.WorkloadName] = app
 	}
+	migrate := len(migration) > 0 && migration[0]
+	workers := len(migration) > 1 && migration[1]
+	names := workloadNameSet(scan.Workloads)
 	var apps []state.App
 	for _, w := range scan.Workloads {
 		app, found := byKey[w.RootDir+"\x00"+w.Name]
-		worker := len(migration) > 1 && migration[1] && app.Manifest.ExecutionMode == api.ExecutionModeWorker
-		if !found || !worker && (app.WorkloadClass != state.WorkloadClassHTTP || app.Manifest.ExecutionMode == api.ExecutionModeService || app.Manifest.ExecutionMode == api.ExecutionModeWorker) || w.Image != "" || len(w.ReleaseCommand) > 0 && (len(migration) == 0 || !migration[0]) {
+		if !found {
 			return nil, fmt.Errorf("safe deploy supports existing HTTP source workloads without release commands")
 		}
-		for _, field := range diffFieldsChanged(app, w, resolveStartCommand(w), workloadNameSet(scan.Workloads)) {
-			if field != "source" {
-				return nil, fmt.Errorf("safe deploy cannot change workload configuration (%s)", field)
-			}
+		if err := safeSourceWorkload(app, w, names, migrate, workers); err != nil {
+			return nil, err
 		}
 		delete(byKey, w.RootDir+"\x00"+w.Name)
 		apps = append(apps, app)
 	}
 	return apps, nil
+}
+
+// safeSourceWorkload checks one source workload of an atomic release: an
+// existing HTTP service (or a worker with --workers) whose source is all
+// that changes, with a release command only under --migrate.
+func safeSourceWorkload(app state.App, w reposcan.Workload, names map[string]struct{}, migrate, workers bool) error {
+	worker := workers && app.Manifest.ExecutionMode == api.ExecutionModeWorker
+	if !worker && (app.WorkloadClass != state.WorkloadClassHTTP || app.Manifest.ExecutionMode == api.ExecutionModeService || app.Manifest.ExecutionMode == api.ExecutionModeWorker) || w.Image != "" || len(w.ReleaseCommand) > 0 && !migrate {
+		return fmt.Errorf("safe deploy supports existing HTTP source workloads without release commands")
+	}
+	for _, field := range diffFieldsChanged(app, w, resolveStartCommand(w), names) {
+		if field != "source" {
+			return fmt.Errorf("safe deploy cannot change workload configuration (%s)", field)
+		}
+	}
+	return nil
 }

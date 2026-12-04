@@ -31,6 +31,10 @@ var supportBinaryNames = []string{
 	// ADR-20261112160000: the Neon key holder, started by the neond_service
 	// role from the active release.
 	"neond",
+	// ADR-20261027090010: the control plane's agent-run and sandbox-session
+	// owner, started by the agentd_service role from the active release. Make
+	// built it, but no release carried it, so the role's unit had no binary.
+	"agentd",
 	"schedd-brokerq-apply",
 	"s3-gatewayd",
 	"vmmd-jail-helper",

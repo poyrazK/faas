@@ -212,12 +212,16 @@ from .app_health_history_entry_kind import AppHealthHistoryEntryKind
 from .app_health_history_entry_previous_status import AppHealthHistoryEntryPreviousStatus
 from .app_health_history_page import AppHealthHistoryPage
 from .app_health_history_page_scope import AppHealthHistoryPageScope
+from .app_health_next_action import AppHealthNextAction
+from .app_health_next_action_kind import AppHealthNextActionKind
 from .app_health_request_policy import AppHealthRequestPolicy
 from .app_health_requests import AppHealthRequests
 from .app_health_requests_coverage import AppHealthRequestsCoverage
 from .app_health_response import AppHealthResponse
 from .app_health_response_phase import AppHealthResponsePhase
 from .app_health_response_status import AppHealthResponseStatus
+from .app_health_triage import AppHealthTriage
+from .app_health_triage_code import AppHealthTriageCode
 from .app_log_drain_analytics_bucket import AppLogDrainAnalyticsBucket
 from .app_log_drain_analytics_response import AppLogDrainAnalyticsResponse
 from .app_log_drain_analytics_response_bucket_interval import AppLogDrainAnalyticsResponseBucketInterval
@@ -782,6 +786,7 @@ from .deployment_dependency_gate_status import DeploymentDependencyGateStatus
 from .deployment_dependency_pin import DeploymentDependencyPin
 from .deployment_failed_webhook_payload import DeploymentFailedWebhookPayload
 from .deployment_failed_webhook_payload_status import DeploymentFailedWebhookPayloadStatus
+from .deployment_failure_evidence import DeploymentFailureEvidence
 from .deployment_grpc_healthcheck import DeploymentGRPCHealthcheck
 from .deployment_grpc_liveness_probe import DeploymentGRPCLivenessProbe
 from .deployment_healthcheck import DeploymentHealthcheck
@@ -817,6 +822,7 @@ from .deployment_retry_intent import DeploymentRetryIntent
 from .deployment_retry_intent_version import DeploymentRetryIntentVersion
 from .deployment_runtime_response import DeploymentRuntimeResponse
 from .deployment_runtime_response_status import DeploymentRuntimeResponseStatus
+from .deployment_serving_release import DeploymentServingRelease
 from .deployment_stage_history_entry import DeploymentStageHistoryEntry
 from .deployment_stage_history_entry_name import DeploymentStageHistoryEntryName
 from .deployment_stage_history_entry_status import DeploymentStageHistoryEntryStatus
@@ -2504,6 +2510,7 @@ from .project_apply_request_local_images import ProjectApplyRequestLocalImages
 from .project_delete_preview_response import ProjectDeletePreviewResponse
 from .project_deployment_check import ProjectDeploymentCheck
 from .project_deployment_check_request import ProjectDeploymentCheckRequest
+from .project_deployment_check_request_image_pins import ProjectDeploymentCheckRequestImagePins
 from .project_deployment_check_status import ProjectDeploymentCheckStatus
 from .project_deployment_check_workload import ProjectDeploymentCheckWorkload
 from .project_deployment_readiness import ProjectDeploymentReadiness
@@ -2519,6 +2526,7 @@ from .project_environment_config_versions_response import ProjectEnvironmentConf
 from .project_environment_shared_secret import ProjectEnvironmentSharedSecret
 from .project_environment_shared_secret_response import ProjectEnvironmentSharedSecretResponse
 from .project_environment_shared_secrets_response import ProjectEnvironmentSharedSecretsResponse
+from .project_image_pin import ProjectImagePin
 from .project_image_upload_request import ProjectImageUploadRequest
 from .project_initial_secrets import ProjectInitialSecrets
 from .project_initial_secrets_additional_property import ProjectInitialSecretsAdditionalProperty
@@ -2582,6 +2590,7 @@ from .project_rollback_traffic_status import ProjectRollbackTrafficStatus
 from .project_rollback_undo_artifacts import ProjectRollbackUndoArtifacts
 from .project_rollback_undo_request import ProjectRollbackUndoRequest
 from .project_safe_release import ProjectSafeRelease
+from .project_safe_release_image_pins import ProjectSafeReleaseImagePins
 from .project_safe_release_status import ProjectSafeReleaseStatus
 from .project_scan_request import ProjectScanRequest
 from .project_scan_request_app_slugs import ProjectScanRequestAppSlugs
@@ -3715,12 +3724,16 @@ __all__ = (
     "AppHealthHistoryEntryPreviousStatus",
     "AppHealthHistoryPage",
     "AppHealthHistoryPageScope",
+    "AppHealthNextAction",
+    "AppHealthNextActionKind",
     "AppHealthRequestPolicy",
     "AppHealthRequests",
     "AppHealthRequestsCoverage",
     "AppHealthResponse",
     "AppHealthResponsePhase",
     "AppHealthResponseStatus",
+    "AppHealthTriage",
+    "AppHealthTriageCode",
     "AppliedBuild",
     "AppLogDrainAnalyticsBucket",
     "AppLogDrainAnalyticsResponse",
@@ -4272,6 +4285,7 @@ __all__ = (
     "DeploymentDependencyPin",
     "DeploymentFailedWebhookPayload",
     "DeploymentFailedWebhookPayloadStatus",
+    "DeploymentFailureEvidence",
     "DeploymentGRPCHealthcheck",
     "DeploymentGRPCLivenessProbe",
     "DeploymentHealthcheck",
@@ -4307,6 +4321,7 @@ __all__ = (
     "DeploymentRetryIntentVersion",
     "DeploymentRuntimeResponse",
     "DeploymentRuntimeResponseStatus",
+    "DeploymentServingRelease",
     "DeploymentStageHistoryEntry",
     "DeploymentStageHistoryEntryName",
     "DeploymentStageHistoryEntryStatus",
@@ -5843,6 +5858,7 @@ __all__ = (
     "ProjectDeletePreviewResponse",
     "ProjectDeploymentCheck",
     "ProjectDeploymentCheckRequest",
+    "ProjectDeploymentCheckRequestImagePins",
     "ProjectDeploymentCheckStatus",
     "ProjectDeploymentCheckWorkload",
     "ProjectDeploymentReadiness",
@@ -5858,6 +5874,7 @@ __all__ = (
     "ProjectEnvironmentSharedSecret",
     "ProjectEnvironmentSharedSecretResponse",
     "ProjectEnvironmentSharedSecretsResponse",
+    "ProjectImagePin",
     "ProjectImageUploadRequest",
     "ProjectInitialSecrets",
     "ProjectInitialSecretsAdditionalProperty",
@@ -5919,6 +5936,7 @@ __all__ = (
     "ProjectRollbackUndoArtifacts",
     "ProjectRollbackUndoRequest",
     "ProjectSafeRelease",
+    "ProjectSafeReleaseImagePins",
     "ProjectSafeReleaseStatus",
     "ProjectScanRequest",
     "ProjectScanRequestAppSlugs",

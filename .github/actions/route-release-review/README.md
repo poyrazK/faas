@@ -1,8 +1,8 @@
 # Gregale route release review
 
 Add these steps after a deploy step with `id: deploy` in a workflow whose
-candidate serves traffic alongside a baseline. The runner needs Python 3
-and a trusted Gregale CLI that supports `api route reviews prepare` and
+candidate serves traffic alongside a baseline. The runner needs Python 3.8
+or newer and a trusted Gregale CLI that supports `api route reviews prepare` and
 `api route compare --budgeted --save-review --evidence-sha256` with
 `--require-current` for release gates.
 

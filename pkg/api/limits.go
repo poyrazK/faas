@@ -52,6 +52,14 @@ const AsyncHopLimit = 16
 // image still counts against the plan's app layer cap.
 const MaxProjectLocalImages = 32
 
+// MaxProjectImagePins bounds how many Compose image tags one atomic project
+// release may pin to digests, on every plan (ADR-20261019120004 amendment 1),
+// and ProjectImagePinsMaxBytes bounds the image_pins field that carries them.
+const (
+	MaxProjectImagePins      = 64
+	ProjectImagePinsMaxBytes = 32 << 10
+)
+
 // Sealed value history (ADR-20261128195037 §2), on every plan: a replaced or
 // removed value is kept at most SecretVersionRetentionDays, and at most
 // SecretVersionsPerKey per key. The app_secrets version trigger and the
@@ -10735,6 +10743,16 @@ const (
 	// checks a few thousand requests a second per app.
 	EdgeWAFEmergencyMsPerAppPerSecond = 250
 	EdgeWAFEmergencyMsPerAppBurst     = 500
+	// EdgeWAFEmergencyMsPerNetworkPerSecond and
+	// EdgeWAFEmergencyMsPerNetworkBurst are one client network's share
+	// (/24, IPv6 /48) of an app's emergency budget, a fifth of it, so one
+	// network's flood cannot use up the checks of the app's other clients.
+	// While a block-mode rule applies to the app, a network over its share
+	// gets 429 for EdgeWAFEmergencyNetworkRetryAfterSeconds instead of
+	// passing unchecked (ADR-20261202210153 amendment 4).
+	EdgeWAFEmergencyMsPerNetworkPerSecond    = 50
+	EdgeWAFEmergencyMsPerNetworkBurst        = 100
+	EdgeWAFEmergencyNetworkRetryAfterSeconds = 1
 	// EdgeWAFEmergencyEventsPerRuleApp is how many matches of one emergency
 	// rule on one app a gateway keeps as events per minute, and
 	// EdgeWAFEmergencyEventsMax how many emergency events it keeps per
@@ -18361,6 +18379,8 @@ const (
 	AppHealthMetricsRange           = "5m"
 	AppHealthMetricsWindow          = 5 * time.Minute
 	AppHealthEvidenceMaxAge         = 2 * time.Minute
+	// Health timestamps are recorded by the server and checked by clients.
+	AppHealthClockSkewAllowance     = 5 * time.Second
 	AppHealthCollectionTimeout      = 10 * time.Second
 	AppHealthFindingLimit           = 64
 	AppHealthMetricsDeploymentLimit = 256

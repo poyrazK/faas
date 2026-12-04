@@ -11,27 +11,30 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/mcpmanagement"
 )
 
 type requestErrorSelection struct {
-	Type             string `json:"type"`
-	App              string `json:"app_slug"`
-	Profile          string `json:"profile"`
-	RequestedSince   string `json:"requested_since"`
-	EffectiveSince   string `json:"effective_since,omitempty"`
-	WindowStart      string `json:"window_start,omitempty"`
-	WindowEnd        string `json:"window_end,omitempty"`
-	RetentionClamped bool   `json:"retention_clamped"`
-	RouteFilter      string `json:"route_filter,omitempty"`
-	Pages            int    `json:"pages"`
-	Rows             int    `json:"rows_inspected"`
-	RequestID        string `json:"request_id,omitempty"`
-	TelemetryID      string `json:"telemetry_id,omitempty"`
-	Status           int    `json:"status,omitempty"`
-	Route            string `json:"route,omitempty"`
-	ReceivedAt       string `json:"received_at,omitempty"`
-	Count            int    `json:"represented_requests,omitempty"`
-	Message          string `json:"message"`
+	Type             string                  `json:"type"`
+	App              string                  `json:"app_slug"`
+	Profile          string                  `json:"profile"`
+	RequestedSince   string                  `json:"requested_since"`
+	EffectiveSince   string                  `json:"effective_since,omitempty"`
+	WindowStart      string                  `json:"window_start,omitempty"`
+	WindowEnd        string                  `json:"window_end,omitempty"`
+	RetentionClamped bool                    `json:"retention_clamped"`
+	RouteFilter      string                  `json:"route_filter,omitempty"`
+	Pages            int                     `json:"pages"`
+	Rows             int                     `json:"rows_inspected"`
+	RequestID        string                  `json:"request_id,omitempty"`
+	TelemetryID      string                  `json:"telemetry_id,omitempty"`
+	Status           int                     `json:"status,omitempty"`
+	Route            string                  `json:"route,omitempty"`
+	ReceivedAt       string                  `json:"received_at,omitempty"`
+	Count            int                     `json:"represented_requests,omitempty"`
+	Message          string                  `json:"message"`
+	NextCommand      string                  `json:"next_command,omitempty"`
+	Next             *mcpmanagement.Recovery `json:"next,omitempty"`
 }
 
 func selectLatestHTTPRequestError(ctx context.Context, client *api.Client, slug, since, route string) (*api.DebugTelemetryRequestItem, requestErrorSelection, error) {
@@ -128,6 +131,17 @@ func latestHTTPRequestError(slug, since, route string) int {
 	}
 	receipt.RequestID, receipt.TelemetryID, receipt.Status, receipt.Route, receipt.ReceivedAt, receipt.Count = row.RequestID, row.ID, row.Status, row.Route, row.ReceivedAt, row.Count
 	receipt.Message = "Newest recorded 5xx telemetry row in the searched retained window. Aggregated rows may represent multiple requests; runtime logs are separate evidence."
+	// Prefer the telemetry row ID to keep the handoff pinned to the verified
+	// sample, including when the row represents several requests.
+	evidenceID := row.ID
+	if evidenceID == "" {
+		evidenceID = id
+	}
+	receipt.Next = mcpmanagement.RequestEvidenceRecovery(slug, evidenceID)
+	if receipt.Next != nil {
+		receipt.NextCommand = "gregale --profile " + recoveryArgument(receipt.Profile) +
+			" debug requests inspect -- " + recoveryArgument(slug) + " " + recoveryArgument(evidenceID)
+	}
 	if code := renderRequestErrorSelection(receipt); code != 0 {
 		return code
 	}
@@ -141,6 +155,9 @@ func renderRequestErrorSelection(receipt requestErrorSelection) int {
 	_, _ = fmt.Fprintf(osStdout, "HTTP error search: app=%s; profile=%s; requested window=%s; route=%s\nRetained window: %s to %s; effective lookback=%s; retention clamped=%t\n%s\n", oneLine(receipt.App), oneLine(receipt.Profile), oneLine(receipt.RequestedSince), oneLine(receipt.RouteFilter), oneLine(receipt.WindowStart), oneLine(receipt.WindowEnd), oneLine(receipt.EffectiveSince), receipt.RetentionClamped, receipt.Message)
 	if receipt.Status != 0 {
 		_, _ = fmt.Fprintf(osStdout, "Selected: status=%d; route=%s; request=%s; row=%s; received=%s; represented requests=%d\n", receipt.Status, oneLine(receipt.Route), oneLine(receipt.RequestID), oneLine(receipt.TelemetryID), oneLine(receipt.ReceivedAt), receipt.Count)
+	}
+	if receipt.NextCommand != "" {
+		_, _ = fmt.Fprintf(osStdout, "Investigate this request (POSIX shells):\n  %s\n", receipt.NextCommand)
 	}
 	return 0
 }

@@ -475,11 +475,12 @@ def run():
     )
     path = directory / "route-review.json"
     path.write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
+    artifact_suffix = directory.name[len(artifact_prefix):]
     write_outputs(
         status="blocked" if exit_code else "passed",
         evidence_sha256=digest,
         evidence_path=path,
-        artifact_name=f"route-review-{candidate}-{baseline}-{digest}-{directory.name.removeprefix(artifact_prefix)}",
+        artifact_name=f"route-review-{candidate}-{baseline}-{digest}-{artifact_suffix}",
     )
     write_summary(summary)
     return exit_code

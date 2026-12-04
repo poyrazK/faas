@@ -94,25 +94,29 @@ func (s *PgStore) ReadRouteReleaseWindow(ctx context.Context, arg sqlc.ReadRoute
 // Current node state cannot overwrite historical evidence. Missing proof is
 // reported as telemetry_coverage_unknown; an empty list proves full delivery.
 func (s *PgStore) RequestTelemetryCompleteness(ctx context.Context, appID string, from, until time.Time) ([]string, error) {
-	return s.requestAnalyticsCoverageGaps(ctx, appID, from, until, until, false)
+	return pgRequestAnalyticsCoverageGaps(ctx, s.pool, appID, from, until, false)
 }
 
 // RouteReleaseTelemetryCompleteness checks delivery through completionUntil
 // for gateways that could have admitted requests in [from, admissionUntil).
 func (s *PgStore) RouteReleaseTelemetryCompleteness(ctx context.Context, appID string, from, admissionUntil, completionUntil time.Time) ([]string, error) {
-	return s.requestAnalyticsCoverageGaps(ctx, appID, from, admissionUntil, completionUntil, false)
+	return pgRequestAnalyticsCohortCoverageGaps(ctx, s.pool, appID, from, admissionUntil, completionUntil, false)
 }
 
-func (s *PgStore) requestAnalyticsCoverageGaps(ctx context.Context, appID string, from, admissionUntil, until time.Time, rollups bool) ([]string, error) {
+func pgRequestAnalyticsCoverageGaps(ctx context.Context, db sqlc.DBTX, appID string, from, until time.Time, rollups bool) ([]string, error) {
+	return pgRequestAnalyticsCohortCoverageGaps(ctx, db, appID, from, until, until, rollups)
+}
+
+func pgRequestAnalyticsCohortCoverageGaps(ctx context.Context, db sqlc.DBTX, appID string, from, admissionUntil, completionUntil time.Time, rollups bool) ([]string, error) {
 	id, err := uuid.Parse(appID)
 	if err != nil {
 		return nil, fmt.Errorf("request telemetry completeness: app id: %w", err)
 	}
-	rows, err := sqlc.New().RequestAnalyticsCoverageGaps(ctx, s.pool, sqlc.RequestAnalyticsCoverageGapsParams{
+	rows, err := sqlc.New().RequestAnalyticsCoverageGaps(ctx, db, sqlc.RequestAnalyticsCoverageGapsParams{
 		Rollups: rollups, AppIds: []pgtype.UUID{NewPgtypeUUID(id)},
 		WindowFrom:     pgtype.Timestamptz{Time: from, Valid: true},
 		AdmissionUntil: pgtype.Timestamptz{Time: admissionUntil, Valid: true},
-		WindowUntil:    pgtype.Timestamptz{Time: until, Valid: true},
+		WindowUntil:    pgtype.Timestamptz{Time: completionUntil, Valid: true},
 	})
 	if err != nil {
 		return nil, mapErr(err)

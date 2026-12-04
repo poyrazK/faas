@@ -89,6 +89,9 @@ import type { DebugReplayRequest } from '../models/DebugReplayRequest.js';
 import type { DebugReplayResponse } from '../models/DebugReplayResponse.js';
 import type { DebugRequestEvidenceResponse } from '../models/DebugRequestEvidenceResponse.js';
 import type { DebugRolloutExplanation } from '../models/DebugRolloutExplanation.js';
+import type { DebugRouteDiscovery } from '../models/DebugRouteDiscovery.js';
+import type { DebugRouteRecoveryEvidence } from '../models/DebugRouteRecoveryEvidence.js';
+import type { DebugRouteStartupGroup } from '../models/DebugRouteStartupGroup.js';
 import type { DebugRunningResponse } from '../models/DebugRunningResponse.js';
 import type { DebugStatusResponse } from '../models/DebugStatusResponse.js';
 import type { DebugTelemetryListResponse } from '../models/DebugTelemetryListResponse.js';
@@ -8297,6 +8300,220 @@ export class AppsService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read observed request counts for an exact route.
+   * By default, reads a five-minute window of passive request telemetry for
+   * the selected app, environment, and currently serving deployments.
+   * Extended windows require complete coverage and one release serving
+   * at full traffic throughout the interval. Counts include the request
+   * weight of retained rows and exclude platform refusals and
+   * deployment-pinned traffic. Coverage reports whether the window can be
+   * used. The optional example points to a retained 5xx. Failure samples
+   * include up to five of the latest retained 5xx rows with weight one.
+   * An optional comparison reads the full route windows before and after
+   * the current release's recorded rollout within the past hour.
+   * The latency signal can include an individual request at or above p95
+   * from the same window, preferring HTTP 2xx.
+   * It includes warm and cold-start request counts and the weighted p95
+   * of each group when at least 100 requests were observed in that group.
+   * With startup_group, it can also include an individual request closest
+   * to that group's p95, regardless of the group's recovery verdict.
+   *
+   * @returns DebugRouteRecoveryEvidence Route recovery observation.
+   * @throws ApiError
+   */
+  public static getAppDebugRouteRecovery({
+    slug,
+    method,
+    path,
+    until,
+    windowMinutes,
+    compareRollout = false,
+    compareSuccess = false,
+    signal = 'errors',
+    startupGroup,
+    environment,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Exact telemetry method.
+     */
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS',
+    /**
+     * Exact normalized telemetry path without a query, fragment, or wildcard.
+     */
+    path: string,
+    /**
+     * Exclusive end at a closed minute boundary, at least 30 seconds in the past.
+     */
+    until: string,
+    /**
+     * Observation length in minutes. Omit for five minutes.
+     */
+    windowMinutes?: number,
+    /**
+     * Include observed rollout windows and any reason they cannot be compared.
+     */
+    compareRollout?: boolean,
+    /**
+     * Include a retained 2xx sample from the release of the latest distinct 5xx. Prefers the same cold-boot flag, then the nearest recorded time.
+     */
+    compareSuccess?: boolean,
+    /**
+     * Select 5xx evidence or the exact route's count-weighted p95. Latency requires an unambiguous serving release and a window without telemetry gaps.
+     */
+    signal?: 'errors' | 'latency',
+    /**
+     * With signal=latency, select the startup group for the retained request nearest its p95.
+     */
+    startupGroup?: DebugRouteStartupGroup,
+    /**
+     * Registered environment slug. Omit for the default scope.
+     */
+    environment?: string,
+  }): CancelablePromise<DebugRouteRecoveryEvidence> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/debug/requests/route-recovery',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'method': method,
+        'path': path,
+        'until': until,
+        'window_minutes': windowMinutes,
+        'compare_rollout': compareRollout,
+        'compare_success': compareSuccess,
+        'signal': signal,
+        'startup_group': startupGroup,
+        'environment': environment,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Find serving routes with recurring 5xx or a latency regression.
+   * Reads one closed five-minute window for the selected app, environment
+   * and currently serving deployments. Counts use retained request weights
+   * and exclude platform refusals and deployment-pinned traffic. Up to ten
+   * findings are returned with confirmed failures first, ordered by 5xx
+   * count. Sparse or unattributed traffic can make a finding inconclusive.
+   * With signal=latency, returns the largest verified count-weighted p95
+   * increase across comparable windows and a retained slow request when available.
+   * A faster sample, when available, is an individual 2xx below the current
+   * p95 with the same route, release, window, and cold-start status.
+   * The matched windows include request counts and p95 by cold-start status
+   * when enough requests were observed in a group.
+   * A cold-start sample can identify one individual request with a recorded
+   * wake from the same route, release, and current window.
+   * Supply method and path with signal=latency to compare one route across
+   * those windows, including when its p95 stayed within the baseline range.
+   * Supply startup_group with signal=latency to select a slow sample at or
+   * above the group's current p95 and a faster 2xx below it. With method
+   * and path, the group applies to that route. Without them, routes rank by
+   * the largest p95 increase in the group, with at least 100 group requests
+   * in each window. Both overall and startup-group measurements are returned.
+   * A verified startup-group regression can also include a retained
+   * baseline request closest to that group's baseline p95.
+   *
+   * @returns DebugRouteDiscovery Scoped route findings and evidence coverage.
+   * @throws ApiError
+   */
+  public static getAppDebugRouteDiscovery({
+    slug,
+    until,
+    environment,
+    signal = 'errors',
+    startupGroup,
+    method,
+    path,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * End of the discovery window at a minute boundary at least 30 seconds ago.
+     */
+    until: string,
+    /**
+     * Environment whose serving routes are ranked. Omit to rank the default scope.
+     */
+    environment?: string,
+    /**
+     * Select recurring 5xx or compare p95 latency.
+     */
+    signal?: 'errors' | 'latency',
+    /**
+     * Use this startup group with signal=latency for request samples and route ranking. Supply method and path to compare an exact route.
+     */
+    startupGroup?: DebugRouteStartupGroup,
+    /**
+     * Exact telemetry method. Supply with path and signal=latency.
+     */
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS',
+    /**
+     * Exact normalized telemetry path without a query, fragment, or wildcard. Supply with method and signal=latency.
+     */
+    path?: string,
+  }): CancelablePromise<DebugRouteDiscovery> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/debug/requests/route-discovery',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'until': until,
+        'environment': environment,
+        'signal': signal,
+        'startup_group': startupGroup,
+        'method': method,
+        'path': path,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
         `,
       },
     });

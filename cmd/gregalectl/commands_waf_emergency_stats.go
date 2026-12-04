@@ -69,8 +69,8 @@ func writeWAFEmergencyStats(w io.Writer, s api.ObsWAFEmergencyResponse) {
 		_, _ = fmt.Fprintf(w, "failed query: %s\n", q)
 	}
 	c := s.Checks
-	_, _ = fmt.Fprintf(w, "checks clean=%d matched=%d skipped=%d errors=%d p95=%.3fms", c.Clean, c.Matched, c.Skipped, c.Errors, c.P95Ms)
-	for _, reason := range []string{"budget", "busy", "account_share"} {
+	_, _ = fmt.Fprintf(w, "checks clean=%d matched=%d skipped=%d refused=%d errors=%d p95=%.3fms", c.Clean, c.Matched, c.Skipped, c.Refused, c.Errors, c.P95Ms)
+	for _, reason := range []string{"budget", "network_budget", "busy", "account_share"} {
 		if n := c.SkippedBy[reason]; n > 0 {
 			_, _ = fmt.Fprintf(w, " skipped_%s=%d", reason, n)
 		}
