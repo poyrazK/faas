@@ -52,12 +52,22 @@ func TestRequestTelemetryCompletenessPG(t *testing.T) {
 	if _, err := pool.Exec(ctx, "DELETE FROM request_analytics_coverage_intervals"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, "UPDATE request_telemetry_coverage SET source_at=$1, received_at=$1", until.Add(-time.Second)); err != nil {
+	const staleBacklog = `WITH reporting AS (
+		UPDATE request_telemetry_coverage SET source_at=$1, received_at=$1, app_scoped=true, pending_count=1
+		RETURNING node_name
+	)
+	INSERT INTO request_telemetry_app_gaps(node_name,app_id,last_gap_at,pending_count,pending_since,dropped_total,updated_at)
+	SELECT node_name,$2::uuid,$1,1,$3::timestamptz,0,$1 FROM reporting`
+	if _, err := pool.Exec(ctx, staleBacklog, until.Add(-time.Second), app.ID, from.Add(15*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	gaps, err = store.RequestTelemetryCaptureCompleteness(ctx, app.ID, from, until)
 	if err != nil || !slices.Equal(gaps, []string{"telemetry_coverage_unknown"}) {
-		t.Fatalf("expired watermark: gaps %v err %v, want telemetry_coverage_unknown", gaps, err)
+		t.Fatalf("expired watermark with backlog: gaps %v err %v, want telemetry_coverage_unknown", gaps, err)
+	}
+	gaps, err = store.RequestTelemetryCompleteness(ctx, app.ID, from, until)
+	if err != nil || !slices.Equal(gaps, []string{"telemetry_coverage_unknown", "telemetry_ingestion_pending"}) {
+		t.Fatalf("live verdict with expired watermark: gaps %v err %v, want unknown coverage and pending ingestion", gaps, err)
 	}
 	if _, err := pool.Exec(ctx, heartbeat); err != nil {
 		t.Fatal(err)

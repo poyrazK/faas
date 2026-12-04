@@ -167,6 +167,8 @@ func diffSchema(path, method, status, ct string, base, prop *Schema, baseSpec, p
 	return diffSchemaDepth(path, method, status, ct, base, prop, baseSpec, propSpec, 0)
 }
 
+const maxSchemaComparisonDepth = 8
+
 // diffSchemaDepth is the depth-bounded variant of diffSchema.
 // The OpenAPI schema graph is allowed to be cyclic (FilterCriteria
 // self-references for its $or/$and/payload branches; the schema
@@ -175,8 +177,7 @@ func diffSchema(path, method, status, ct string, base, prop *Schema, baseSpec, p
 // maxDepth and any deeper walk returns no further breaks (the
 // already-recorded break at the cycle edge is what the user reads).
 func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSpec, propSpec *Spec, depth int) SchemaComparison {
-	const maxDepth = 8
-	if depth >= maxDepth {
+	if depth >= maxSchemaComparisonDepth {
 		return SchemaComparison{}
 	}
 	var result SchemaComparison

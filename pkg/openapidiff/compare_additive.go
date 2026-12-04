@@ -157,7 +157,8 @@ func CompareAdditive(baseline, proposed *Spec) []AdditiveChange {
 					if bSch == nil || pSch == nil {
 						continue
 					}
-					out = appendAdditiveProperties(out, p, m, s, ct, "", bSch, pSch)
+					location := AdditiveChange{Kind: AdditivePropertyAdded, Path: p, Method: m, Status: s, MediaType: ct}
+					out = appendAdditiveProperties(out, location, bSch, pSch, baseline, proposed, 0)
 				}
 			}
 		}
@@ -185,43 +186,32 @@ func CompareAdditive(baseline, proposed *Spec) []AdditiveChange {
 // AdditivePropertyAdded per property present in proposed but not
 // in baseline. Recursion mirrors [Compare]'s traversal so the
 // additive walks the same surface as the break signal.
-func appendAdditiveProperties(out []AdditiveChange, path, method, status, ct, pathInSchema string, base, prop *Schema) []AdditiveChange {
-	if prop == nil {
+func appendAdditiveProperties(out []AdditiveChange, location AdditiveChange, base, prop *Schema, baseline, proposed *Spec, depth int) []AdditiveChange {
+	if depth >= maxSchemaComparisonDepth {
 		return out
 	}
-	for name, pChild := range prop.Properties {
-		childPath := joinPath(pathInSchema, "properties."+name)
-		if _, ok := base.Properties[name]; !ok {
-			out = append(out, AdditiveChange{
-				Kind:         AdditivePropertyAdded,
-				Path:         path,
-				Method:       method,
-				Status:       status,
-				MediaType:    ct,
-				PathInSchema: childPath,
-				Field:        childPath,
-			})
-		}
-		// Recurse into shared children so a deeply-nested
-		// property added fires a similarly-nested additive.
-		if bChild, ok := base.Properties[name]; ok {
-			out = appendAdditiveProperties(out, path, method, status, ct, childPath, bChild, pChild)
+	base, prop = resolveRef(base, baseline), resolveRef(prop, proposed)
+	if base == nil || prop == nil || base.Ref != "" || prop.Ref != "" {
+		return out
+	}
+	for name, propChild := range prop.Properties {
+		child := location
+		child.PathInSchema = joinPath(location.PathInSchema, "properties."+name)
+		child.Field = child.PathInSchema
+		if baseChild, ok := base.Properties[name]; ok {
+			out = appendAdditiveProperties(out, child, baseChild, propChild, baseline, proposed, depth+1)
+		} else {
+			out = append(out, child)
 		}
 	}
 	if prop.Items != nil {
-		itemsPath := joinPath(pathInSchema, "items")
+		items := location
+		items.PathInSchema = joinPath(location.PathInSchema, "items")
+		items.Field = items.PathInSchema
 		if base.Items == nil {
-			out = append(out, AdditiveChange{
-				Kind:         AdditivePropertyAdded,
-				Path:         path,
-				Method:       method,
-				Status:       status,
-				MediaType:    ct,
-				PathInSchema: itemsPath,
-				Field:        itemsPath,
-			})
+			out = append(out, items)
 		} else {
-			out = appendAdditiveProperties(out, path, method, status, ct, itemsPath, base.Items, prop.Items)
+			out = appendAdditiveProperties(out, items, base.Items, prop.Items, baseline, proposed, depth+1)
 		}
 	}
 	return out

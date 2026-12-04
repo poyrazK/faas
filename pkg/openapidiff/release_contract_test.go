@@ -294,6 +294,59 @@ func TestDeploymentContractKeepsResponseMediaFindingsIndependent(t *testing.T) {
 	}
 }
 
+func TestDeploymentContractResolvesResponseReferencesForAdditions(t *testing.T) {
+	document := func(component, response string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":"3.1.0","info":{"title":"Orders","version":"1"},
+			"components":{"schemas":{"Order":%s}},
+			"paths":{"/orders":{"get":{"responses":{"200":{"description":"ok","content":{
+				"application/json":{"schema":%s}
+			}}}}}}
+		}`, component, response))
+	}
+	const order = `{"type":"object","properties":{"id":{"type":"string"}}}`
+	const withReceipt = `{"type":"object","properties":{"id":{"type":"string"},"receipt":{"type":"string"}}}`
+	const reference = `{"$ref":"#/components/schemas/Order"}`
+	const arrayOfOrders = `{"type":"array","items":` + reference + `}`
+
+	for _, tc := range []struct {
+		name, location   string
+		baseline, target *Spec
+	}{
+		{name: "component addition", location: "properties.receipt", baseline: document(order, reference), target: document(withReceipt, reference)},
+		{name: "array item component addition", location: "items.properties.receipt", baseline: document(order, arrayOfOrders), target: document(withReceipt, arrayOfOrders)},
+		{name: "inline equivalent", baseline: document(order, reference), target: document(order, order)},
+		{name: "referenced equivalent", baseline: document(order, order), target: document(order, reference)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out api.ReleaseDiffAPIContract
+			CompareDeploymentContracts(tc.baseline, tc.target, true, &out)
+			if out.Status != api.ReleaseDiffContractComplete || out.BreakingCount != 0 || out.UnknownCount != 0 {
+				t.Fatalf("unexpected response classification: %+v", out)
+			}
+			if tc.location == "" {
+				if out.AdditionCount != 0 {
+					t.Fatalf("equivalent schemas produced an addition: %+v", out.Additions)
+				}
+				return
+			}
+			want := api.ReleaseDiffContractFinding{Kind: "property_added", Method: "GET", Path: "/orders", ResponseStatus: "200",
+				MediaType: "application/json", Location: tc.location}
+			if out.AdditionCount != 1 || out.Additions[0] != want {
+				t.Fatalf("want one addition %+v, got %+v", want, out.Additions)
+			}
+		})
+	}
+
+	t.Run("recursive schema", func(t *testing.T) {
+		const recursive = `{"type":"object","properties":{"next":` + reference + `}}`
+		spec := document(recursive, reference)
+		if findings := CompareAdditive(spec, spec); len(findings) != 0 {
+			t.Fatalf("identical recursive schemas produced additions: %+v", findings)
+		}
+	})
+}
+
 func TestDeploymentContractCapsDetailsAndKeepsDeterministicCounts(t *testing.T) {
 	paths := make([]string, 0, api.ReleaseDiffContractFindingsMax+3)
 	for i := api.ReleaseDiffContractFindingsMax + 2; i >= 0; i-- {

@@ -387,16 +387,19 @@ WITH scope AS (
  SELECT node_name,'raw'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_telemetry_app_gaps WHERE pending_count>0
  UNION ALL
  SELECT node_name,'analytics'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_analytics_app_gaps WHERE pending_count>0
-), missing_coverage AS (
+), fresh_raw_coverage AS (
  -- A healthy interval can advance only while the last heartbeat is
  -- within the same 30-second continuity grace as record_telemetry_coverage.
- SELECT sqlc.arg(retry_watermark_lag)::boolean AND e.source_kind='raw' AND EXISTS(
-  SELECT 1 FROM request_telemetry_coverage c JOIN compute_nodes n ON n.name=c.node_name AND n.active
-  WHERE c.node_name=e.node_name AND c.enabled AND c.sampling_basis_points=10000
-   AND c.healthy_since<=sqlc.arg(window_from)::timestamptz AND c.source_at<sqlc.arg(window_until)::timestamptz
-   AND c.received_at>=statement_timestamp()-interval '30 seconds'
- ) AS watermark_pending
- FROM evidence e WHERE NOT EXISTS(
+ SELECT node_name,enabled,sampling_basis_points,healthy_since,source_at
+ FROM request_telemetry_coverage
+ WHERE sqlc.arg(retry_watermark_lag)::boolean AND received_at>=statement_timestamp()-interval '30 seconds'
+), missing_coverage AS (
+ SELECT e.node_name,e.source_kind,c.node_name IS NULL AS heartbeat_expired,
+  c.healthy_since IS NOT NULL AND c.enabled AND c.sampling_basis_points=10000
+  AND c.healthy_since<=sqlc.arg(window_from)::timestamptz AND c.source_at<sqlc.arg(window_until)::timestamptz
+  AND EXISTS(SELECT 1 FROM compute_nodes n WHERE n.name=c.node_name AND n.active) AS watermark_pending
+ FROM evidence e LEFT JOIN fresh_raw_coverage c ON c.node_name=e.node_name AND e.source_kind='raw'
+ WHERE NOT EXISTS(
   SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=e.node_name AND i.source_kind=e.source_kind
    AND i.covered_since<=sqlc.arg(window_from)::timestamptz AND i.covered_until>=sqlc.arg(window_until)::timestamptz
  )
@@ -421,7 +424,12 @@ WITH scope AS (
  -- Loss is a coverage gap, above.
  SELECT scope.app_id, 'telemetry_ingestion_pending'::text FROM scope WHERE EXISTS(
  SELECT 1 FROM pending_app_gaps p JOIN evidence e USING(node_name,source_kind)
- WHERE p.app_id=scope.app_id AND sqlc.arg(window_until)::timestamptz>p.pending_since)
+ WHERE p.app_id=scope.app_id AND sqlc.arg(window_until)::timestamptz>p.pending_since
+ -- An expired raw heartbeat cannot finish proving an uncovered capture,
+ -- even if its last report mentioned a backlog.
+ AND (NOT sqlc.arg(retry_watermark_lag)::boolean OR NOT EXISTS(
+ SELECT 1 FROM missing_coverage m WHERE m.node_name=p.node_name AND m.source_kind=p.source_kind
+ AND m.source_kind='raw' AND m.heartbeat_expired)))
  UNION
  -- A pending rollup marker that outlived the rollup cadence was settled by a
  -- rollup that did not clear it if its own minute rolled up; otherwise that
