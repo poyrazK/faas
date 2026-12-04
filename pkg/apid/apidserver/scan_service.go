@@ -2067,6 +2067,24 @@ func (s *server) scanService(
 		}
 	}
 
+	// These selectors must be shared by preview and apply: a service omitted
+	// by --only or --exclude is a reference, not a reconcile target.
+	reconcileExclusions := maps.Clone(req.Exclude)
+	if reconcileExclusions == nil {
+		reconcileExclusions = make(map[string]bool)
+	}
+	for name := range excludedNames {
+		reconcileExclusions[name] = true
+	}
+	if len(req.Only) > 0 {
+		for _, workload := range result.Workloads {
+			name := strings.ToLower(workload.Name)
+			if !onlyNames[name] {
+				reconcileExclusions[name] = true
+			}
+		}
+	}
+
 	// Crons: any workload with a Schedule string is also a cron. Map
 	// to planCron with the workload name; resolve AppID in the apply
 	// path from the just-inserted apps.
@@ -2498,15 +2516,10 @@ func (s *server) scanService(
 		// does nothing with it (default-OFF posture).
 		PersistExclude: req.PersistExclude,
 		SourceSHA256:   req.SourceSHA256,
-		// ADR-124 partition projection. Skipped is the operator --exclude
-		// subset; Unaffected is every account app not in the scan keys;
-		// WillDeploy keeps reposcan's order so the i-alignment with
-		// respWorkloads (one row per post-`--only`/post-`--exclude`
-		// workload) is preserved. Removed is the destructive subset —
-		// populated from the partition on preview (project-scoped
-		// apps whose key isn't in the scan set), and from removedSlugs
-		// on apply (the canonical reconcile-engine result overrides
-		// the partition projection below at the apply-path tail).
+		// Preserve the selector and identity partitions for admission.
+		// The ordinary production preview refines WillDeploy and
+		// Unaffected after the workload inventory has been populated.
+		// Apply replaces Removed with the reconcile result.
 		WillDeploy: partition.WillDeploy,
 		Unaffected: partition.Unaffected,
 		Skipped:    partition.Skipped,
@@ -2525,6 +2538,21 @@ func (s *server) scanService(
 		// the deploy with exclude_unknown_slug.
 		StalePersistedExclusions: stalePersistedSlugs,
 	}
+	// The partition above also carries app identity and quota admission.
+	// Narrow only the displayed build set, after that metadata has been
+	// consumed. Other deploy modes have their own selection semantics.
+	if !apply && projectID != "" && reconcileProductionEnvironment(req.Environment) &&
+		req.SafeRelease == nil && !req.Migration && len(req.RetryTargets) == 0 &&
+		len(req.Secrets) == 0 && len(req.LocalImages) == 0 {
+		scan := reposcan.Result{Workloads: filteredW, Managed: filteredMc, DependencyReferences: dependencyReferences}
+		project := state.Project{ID: projectID, AccountID: acct.ID}
+		if err := s.refineProductionBuildPreview(r.Context(), acct, resp, project, scan, projectApps, reconcileExclusions, noTriggers, desiredCrons); err != nil {
+			return nil, state.Project{}, nil, nil, nil, nil, customerInternalProblem(s.log, "inspect production builds for project preview",
+				"Gregale could not check which workloads need a deployment.",
+				"Retry the preview in a moment.", err)
+		}
+	}
+
 	resp.WorkloadNames = map[string]string{}
 	for _, app := range acctApps {
 		resp.WorkloadNames[app.Slug] = app.WorkloadName
@@ -2840,34 +2868,11 @@ func (s *server) scanService(
 	}
 
 	reconcileInputs := toReconcileInputs(*req, project, filteredScan)
-	// req.Exclude is map[string]bool (slug-set on the wire
-	// boundary); reconcile.Service.Reconcile takes []string.
-	// Convert at the call site so the engine signature stays
-	// ordered/dupe-tolerant (the wire side is a set, the engine
-	// is a list — pkg/reconcile dedupes via the map filter).
-	excludeList := make([]string, 0, len(req.Exclude)+len(result.Workloads))
-	excludeSeen := make(map[string]bool, len(req.Exclude)+len(result.Workloads))
-	for slug := range req.Exclude {
-		excludeList = append(excludeList, slug)
-		excludeSeen[slug] = true
+	excludeList := make([]string, 0, len(reconcileExclusions))
+	for selector := range reconcileExclusions {
+		excludeList = append(excludeList, selector)
 	}
-	for name := range excludedNames {
-		if excludeSeen[name] {
-			continue
-		}
-		excludeList = append(excludeList, name)
-		excludeSeen[name] = true
-	}
-	if len(req.Only) > 0 {
-		for _, workload := range result.Workloads {
-			name := strings.ToLower(workload.Name)
-			if onlyNames[name] || excludeSeen[name] {
-				continue
-			}
-			excludeList = append(excludeList, name)
-			excludeSeen[name] = true
-		}
-	}
+	sort.Strings(excludeList)
 	var rec reconcile.Result
 	var recErr error
 	if reconcileProductionEnvironment(req.Environment) {
