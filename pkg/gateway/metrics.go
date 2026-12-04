@@ -282,6 +282,10 @@ type Metrics struct {
 	wafInspections        *prometheus.CounterVec
 	wafDetections         *prometheus.CounterVec
 	wafRuleMatches        *prometheus.CounterVec
+	wafEmergencyChecks    *prometheus.CounterVec
+	wafEmergencySkips     *prometheus.CounterVec
+	wafEmergencyMatches   *prometheus.CounterVec
+	wafEmergencySeconds   prometheus.Histogram
 	wafInline             *prometheus.CounterVec
 	wafInlineSkips        *prometheus.CounterVec
 	wafInlineSeconds      prometheus.Histogram
@@ -1539,6 +1543,23 @@ func NewMetrics() *Metrics {
 			Name: "gateway_waf_rule_matches_total",
 			Help: "OWASP CRS rules that scored in a kind=waf detection, by app and rule_id, for tuning exclude_rule_ids. rule_id is bounded to CRS detection rules (911000-948999) in the vendored rule set; excluded rules and clean requests are not counted.",
 		}, []string{"app", "rule_id"}),
+		wafEmergencyChecks: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gateway_waf_emergency_checks_total",
+			Help: "In-path WAF emergency rule checks (ADR-20261202210153), by outcome (clean|matched|skipped|error). skipped means the app's emergency check budget or the node's emergency check slots were exhausted and the request passed unchecked; gateway_waf_emergency_skips_total says which.",
+		}, []string{"outcome"}),
+		wafEmergencySkips: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gateway_waf_emergency_skips_total",
+			Help: "Skipped in-path WAF emergency rule checks (outcome=\"skipped\" in gateway_waf_emergency_checks_total) by app and reason: budget (the app used its emergency check budget, as under a flood), busy (every emergency check slot on the node stayed busy through the slot wait, a capacity shortfall) or account_share (the app's account held its share of the slots while others waited).",
+		}, []string{"app", "reason"}),
+		wafEmergencyMatches: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gateway_waf_emergency_matches_total",
+			Help: "Requests a WAF emergency rule matched, by app, rule (GM-NNNN) and action (observed|blocked); a rule the app excluded is not checked.",
+		}, []string{"app", "rule", "action"}),
+		wafEmergencySeconds: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "gateway_waf_emergency_check_seconds",
+			Help:    "Time to check one request in-path against the active WAF emergency rules, including any wait for a check slot; added to that request's latency. Only checks that ran are observed: a skipped check's wait is not.",
+			Buckets: []float64{0.0001, 0.00025, 0.0005, 0.001, 0.0015, 0.002, 0.003, 0.005, 0.01, 0.025},
+		}),
 		wafInline: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_waf_inline_checks_total",
 			Help: "In-path header/URI checks for kind=waf warn and block rules (ADR-831 amendment 4), by app and outcome (clean|warned|blocked|skipped|error). skipped means the app's inline budget or the node's check slots were exhausted and the request passed unchecked.",
@@ -2302,7 +2323,7 @@ func NewMetrics() *Metrics {
 	reg.MustRegister(m.retryBudgetBackendInfo)
 	reg.MustRegister(m.requestIDJournalWrites, m.requestIDJournalWriteTime)
 	reg.MustRegister(m.preAuthRateLimited, m.preAuthPolicyShadow, m.edgeRejections)
-	reg.MustRegister(m.wafInspections, m.wafDetections, m.wafRuleMatches, m.wafInspectionSeconds, m.wafInline, m.wafInlineSkips, m.wafInlineSeconds, m.edgeChallenge, m.edgeChallengeRaised, m.edgeChallengeKeyInfo, m.edgePenalty, m.aiCrawlerRequests,
+	reg.MustRegister(m.wafInspections, m.wafDetections, m.wafRuleMatches, m.wafEmergencyChecks, m.wafEmergencySkips, m.wafEmergencyMatches, m.wafEmergencySeconds, m.wafInspectionSeconds, m.wafInline, m.wafInlineSkips, m.wafInlineSeconds, m.edgeChallenge, m.edgeChallengeRaised, m.edgeChallengeKeyInfo, m.edgePenalty, m.aiCrawlerRequests,
 		m.edgePenaltyShare, m.edgePenaltyShareDropped, m.edgePenaltyShareSeconds, m.edgeAttackMode)
 	reg.MustRegister(m.servicePreviewToProduction, m.servicePreviewToPreview)
 	reg.MustRegister(m.serviceDependencyEdges, m.serviceDependencyDuration, m.serviceDependencyEdgeWakes)
@@ -3098,6 +3119,38 @@ func (m *Metrics) ObserveWAFInline(appID, outcome string, seconds float64) {
 	if seconds > 0 {
 		m.wafInlineSeconds.Observe(seconds)
 	}
+}
+
+// ObserveWAFEmergencySkip counts why an in-path emergency rule check was
+// skipped. A reason other than budget or account_share counts as busy.
+func (m *Metrics) ObserveWAFEmergencySkip(appID, reason string) {
+	if m == nil || m.wafEmergencySkips == nil {
+		return
+	}
+	if reason != WAFInlineSkipBudget && reason != WAFInlineSkipAccountShare {
+		reason = WAFInlineSkipBusy
+	}
+	m.wafEmergencySkips.WithLabelValues(appID, reason).Inc()
+}
+
+// ObserveWAFEmergencyCheck counts one in-path emergency rule check;
+// seconds is recorded only for checks that ran (seconds > 0).
+func (m *Metrics) ObserveWAFEmergencyCheck(outcome string, seconds float64) {
+	if m == nil || m.wafEmergencyChecks == nil {
+		return
+	}
+	m.wafEmergencyChecks.WithLabelValues(outcome).Inc()
+	if seconds > 0 {
+		m.wafEmergencySeconds.Observe(seconds)
+	}
+}
+
+// ObserveWAFEmergencyMatch counts one request an emergency rule matched.
+func (m *Metrics) ObserveWAFEmergencyMatch(appID, rule, action string) {
+	if m == nil || m.wafEmergencyMatches == nil {
+		return
+	}
+	m.wafEmergencyMatches.WithLabelValues(appID, rule, action).Inc()
 }
 
 // ObserveAICrawlerRequest counts one request whose User-Agent names an AI

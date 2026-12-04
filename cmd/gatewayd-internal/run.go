@@ -1236,6 +1236,9 @@ type runDeps struct {
 	// (pkg/gateway/backlog), kept current by the runtime-config watcher from
 	// gateway_awaiting_response_max. Nil holds api.GatewayAwaitingResponseMax.
 	awaitingResponseMax *atomic.Int64
+	// wafEmergencyRules is the edge_waf_emergency_rules set the runtime
+	// config watcher applies and in-path checks read (ADR-20261202210153).
+	wafEmergencyRules *edgewaf.EmergencyRules
 	// platformFlags is every platform flag gatewayd-internal decides (the
 	// api_monetization flag, ADR-20261020170649, the edge feature flags,
 	// ADR-20261023113721, and the product capability flags,
@@ -1677,6 +1680,10 @@ func runThenClosePool(ctx context.Context, log *slog.Logger, closePool func(), b
 func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error {
 	// ADR-733 5xx capture requests; registered with gatewayOps below.
 	crashCaptureRequests := newCrashCaptureRequestCounter()
+	wafEmergencyExclusionReadFailures := prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "gatewayd_waf_emergency_exclusion_read_failures_total",
+		Help: "ADR-20261202210153 failed reads of an app's WAF emergency rule exclusions; each fails the app's resolve (last-known-good is served within the stale window).",
+	})
 	cfg, err := LoadConfig(configPath)
 	if err != nil {
 		return err
@@ -1819,6 +1826,8 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		tenantSurfacesEnabled: tenantSurfacesFlag.Load,
 		fullEnvironmentClones: fullEnvironmentClonesFlag.Load,
 		cachedHostPolicy:      deps.cachedHostPolicy,
+
+		wafEmergencyExclusionReadFailures: wafEmergencyExclusionReadFailures,
 	}
 	// ADR-025 axis 4: sticky-warm affinity cache. Built first so the
 	// picker's WarmHintFunc reads from it on every Pick. The cache
@@ -2309,14 +2318,20 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		requestConcurrency := &runtimeconfig.RequestConcurrency{}
 		deps.awaitingResponseMax = new(atomic.Int64)
 		deps.awaitingResponseMax.Store(api.GatewayAwaitingResponseMax)
+		deps.wafEmergencyRules = edgewaf.NewEmergencyRules(log)
+		wafEmergency := &wafEmergencyApplier{rules: deps.wafEmergencyRules, revisions: pgStore,
+			disabled: os.Getenv("FAAS_EDGE_WAF_INLINE_DISABLED") == "1", log: log}
 		keys, apply := runtimeconfig.WithPlatformFlags(
-			append([]string{runtimeconfig.KeyTenantSurfaces, runtimeconfig.KeyHSTS, runtimeconfig.KeyAPIMonetization, runtimeconfig.KeyFullEnvironmentClones, runtimeconfig.KeyGatewayAwaitingResponseMax}, runtimeconfig.RequestConcurrencyKeys...),
-			func(ctx context.Context, key string, value json.RawMessage, _ int64) error {
+			append([]string{runtimeconfig.KeyTenantSurfaces, runtimeconfig.KeyHSTS, runtimeconfig.KeyAPIMonetization, runtimeconfig.KeyFullEnvironmentClones, runtimeconfig.KeyGatewayAwaitingResponseMax, api.EdgeWAFEmergencyRulesKey}, runtimeconfig.RequestConcurrencyKeys...),
+			func(ctx context.Context, key string, value json.RawMessage, version int64) error {
 				if handled, err := requestConcurrency.Apply(key, value); handled {
 					return err
 				}
 				if handled, err := runtimeconfig.ApplyGatewayAwaitingResponseMax(deps.awaitingResponseMax, key, value); handled {
 					return err
+				}
+				if key == api.EdgeWAFEmergencyRulesKey {
+					return wafEmergency.apply(ctx, value, version)
 				}
 				enabled, err := runtimeconfig.Bool(value)
 				if err != nil {
@@ -2384,7 +2399,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	gatewayOps := wire.NewOpsMetrics("gatewayd")
 	wire.BootStamps(ctx, "gatewayd-internal", gatewayOps)
 	wire.RegisterDefaultOps(gatewayOps)
-	gatewayOps.Registry().MustRegister(crashCaptureRequests)
+	gatewayOps.Registry().MustRegister(crashCaptureRequests, wafEmergencyExclusionReadFailures)
 	// ADR-190 follow-up: export this pool's live statistics so the
 	// DaemonMaxConnections cap above is measurable rather than arithmetic.
 	wire.RegisterPoolMetrics(gatewayOps, pool)
@@ -3292,14 +3307,17 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// with no WAF rules pays nothing. FAAS_EDGE_WAF_INLINE_DISABLED=1 is the
 	// operator kill switch for in-path checks: warn and block rules then
 	// behave like observe (amendment 4).
-	wafInspector := edgewaf.New(deps.metrics, log)
+	wafInspector := edgewaf.New(deps.metrics, log).WithEmergencyRules(deps.wafEmergencyRules)
 	go wafInspector.Run(ctx)
 	handler.WithWAFInspector(wafInspector)
 	if os.Getenv("FAAS_EDGE_WAF_INLINE_DISABLED") != "1" {
 		handler.WithWAFInlineChecker(wafInspector)
+		// ADR-20261202210153: WAF emergency rules share the in-path
+		// kill switch (their slots and budget are their own).
+		handler.WithWAFEmergencyChecker(wafInspector)
 		log.Info("edge waf in-path checks armed", "slots", wafInspector.InlineSlots(), "slot_wait", api.EdgeWAFInlineSlotWait)
 	} else {
-		log.Warn("edge waf in-path checks disabled by FAAS_EDGE_WAF_INLINE_DISABLED; warn and block rules only observe")
+		log.Warn("edge waf in-path checks disabled by FAAS_EDGE_WAF_INLINE_DISABLED; warn and block rules only observe and WAF emergency rules do not run")
 	}
 	// ADR-831 amendment 7 — kind=challenge. Tokens and passes are signed
 	// with a key every gateway must share, so a pass issued by one gateway

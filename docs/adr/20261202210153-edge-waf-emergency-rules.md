@@ -1,0 +1,166 @@
+# ADR-20261202210153: WAF emergency rules
+
+- **Status:** proposed
+- **Date:** 2026-12-02
+- **Related:** ADR-831 (edge WAF; amendments 13, 21, 22, 25), ADR-1700
+  (platform flags and runtime config receipts), ADR-132 (gateway runtime
+  config watcher), ADR-20261020105000 (suggested protections)
+
+## Context
+
+The edge WAF scores requests with the OWASP Core Rule Set through Coraza
+(`github.com/corazawaf/coraza-coreruleset/v4`, pinned since 2026-10-11).
+Rules change only when that module is bumped and gatewayd is released.
+When an exploit is published for a framework our customers run, nothing
+stops it until CRS ships a rule and we release; Cloudflare's managed
+ruleset ships a rule the same day. Most apps also have no `kind=waf` rule
+(the WAF is Pro and Scale, opt-in), so they get no CRS rule even then.
+
+Operators need a way to put a narrow rule in front of every app within
+minutes, see what it catches before it refuses anything, and take it back
+as quickly.
+
+## Decision
+
+1. **Emergency rules protect every app.** A set of platform-managed rules
+   runs in-path on every request to every app on every plan, whether or
+   not the app has a `kind=waf` rule. Each rule targets one exploit and
+   must be high-confidence: the set is a virtual patch, not a second rule
+   set. Apps with a `kind=waf` rule run it as well as their own rule.
+
+2. **Written in SecLang, run by the Coraza engine we already ship.**
+   Each rule is one `SecRule` (a chain counts as one) in the ModSecurity
+   language CRS and published virtual patches use, so a vendor's patch
+   can usually be adapted rather than rewritten. Gregale owns the rule's
+   frame, not the operator:
+   - **Id:** emergency rule `GM-NNNN` has SecLang id `10000 + NNNN`
+     (the 1–99,999 range ModSecurity reserves for local rules; CRS uses
+     900,000–999,999).
+   - **Phases 1 and 2 only:** request line, headers, query and the body
+     prefix the in-path check already reads (ADR-831 amendment 22).
+     Response phases are refused.
+   - **Disruptive actions are Gregale's:** the operator's `deny`, `drop`,
+     `block`, `redirect`, `allow`, `ctl:`, `exec`, `setvar` on anomaly
+     scores and `SecAction` are refused. The rule only matches; its mode
+     decides what a match does. A match refuses directly; it is not added
+     to an anomaly score.
+   - **Size:** at most `EdgeWAFEmergencyRulesMax` rules (50) and
+     `EdgeWAFEmergencyRuleBytes` (8 KiB) each, in `pkg/api/limits.go`.
+
+3. **Operators push each rule as hot config, in observe or block.** The
+   set is one runtime config key, `edge_waf_emergency_rules` (ADR-1700),
+   holding each rule's id, title, reference (CVE or advisory), SecLang and
+   mode: `observe` (record matches, refuse nothing), `block` (403) or
+   `off` (the kill switch). `gregalectl waf-emergency list|check|add|mode|remove`
+   edits it. The usual path is observe, read the fleet-wide matches, then
+   block; for an exploit already in use the operator adds the rule in
+   block. Every change is a new version with the operator and a reason
+   recorded, like other runtime config.
+
+4. **Validated before it reaches traffic, applied all or nothing.**
+   `gregalectl` compiles the whole set with `pkg/edgewaf` before it writes.
+   apid does not link Coraza, but it parses each rule's frame
+   (`api.EdgeWAFEmergencyRuleFrame`) and refuses a value outside it, so a
+   rule written another way (`gregalectl config set`) cannot store a
+   disruptive action, a wrong id or a response phase; only a rule whose
+   SecLang does not compile, such as a bad regular expression, gets past
+   apid and is refused by the gateways. What customers see and may exclude
+   is the newest version a gatewayd-internal runs, from the apply receipts,
+   not the stored value; a customer may also exclude a stored rule the
+   gateways do not run yet. Each gatewayd compiles the set again when
+   it applies the new version, rules in `off` included, so switching a rule
+   on cannot fail. A set that fails to compile is not applied: the gateway
+   keeps the previous set, or, just after a restart, runs the newest earlier
+   version that compiles, so a bad edit never leaves part of a set running
+   or a node without rules. Its failed receipt names the version it runs
+   instead (`[running vK] …`, v0 for none), since a gateway keeps one
+   receipt per key. A gateway with in-path checks disabled reports every
+   version failed, running none.
+   Operators see receipts per daemon, as for platform flags.
+
+5. **One small engine per gateway, in the request path.** gatewayd keeps
+   one compiled emergency engine, shared by every app, and checks each
+   request against it after the app's access and rate edge rules (JWT, IP,
+   limit, body cap, throttle), which refuse a request before any WAF check,
+   and before the app's own `kind=waf` rule. Emergency checks
+   have check slots of their own (`EdgeWAFEmergencySlots`: a quarter of
+   the `kind=waf` slots of ADR-831 amendment 12, at least one, in a
+   separate pool, so `kind=waf` load can never switch emergency rules off;
+   the two pools together exceed one slot per processor but one, so a flood
+   of both can hold every processor) and a per-app time budget of their own
+   (`EdgeWAFEmergencyMsPerAppPerSecond`), apart from the `kind=waf` ones
+   (ADR-831 amendment 21), so a flood of emergency checks never takes a
+   `kind=waf` check's slot or budget, nor the reverse; a check skipped
+   over budget lets
+   the request through and is counted by reason, as for `kind=waf` block.
+   A check is charged its body-free estimate up front and its measured
+   time when it ends, so request bodies cannot drain the budget faster
+   than the rules spend. The latency gate is measured before rollout:
+   with the full 50-rule set, the added p95 must stay under 0.3 ms at 500
+   req/s on the reference test box. With no rule in observe or block the
+   check is skipped entirely, and so is it for an app that excludes every
+   active rule. A body is read (the same in-path prefix `kind=waf` reads,
+   once per request) only while an active rule the app has not excluded is
+   in phase 2, and only where `edge_waf_inline_body` is released, as for
+   `kind=waf`. `FAAS_EDGE_WAF_INLINE_DISABLED=1` turns emergency checks off
+   with the other in-path checks. Signals:
+   `gateway_waf_emergency_checks_total{outcome}`,
+   `gateway_waf_emergency_skips_total{app,reason}`,
+   `gateway_waf_emergency_matches_total{app,rule,action}` and
+   `gateway_waf_emergency_check_seconds`.
+
+6. **Customers see emergency matches and can exclude a rule.** A match is
+   recorded as a WAF event (`detected` in observe, `blocked` in block)
+   whose `rule_id` is the emergency rule's stable UUID (a UUIDv5 of its
+   `GM-` id, so `edge_rule_events` needs no schema change) and whose WAF
+   rule ids hold its SecLang id. Events, the WAF review and `gregale edge
+   rule events` label it "Gregale emergency rule GM-NNNN". Emergency
+   events are sampled per rule and app and take at most a quarter of a
+   gateway's event queue, so a scan across many apps cannot crowd out the
+   events of customers' own rules;
+   `gregale edge rule emergency list` (`GET /v1/apps/{slug}/edge-rules/waf-emergency`)
+   shows each active rule's title, reference and mode, never its SecLang.
+   A customer can exclude a rule for one app
+   (`gregale edge rule emergency disable GM-NNNN --app`, `enable` to undo;
+   `PUT`/`DELETE .../waf-emergency/{rule}/exclusion`), at most 50 per app.
+   Exclusions are customer intent, owned by apid in
+   `app_waf_emergency_exclusions`; a change notifies `app_changed`, each
+   gateway drops the app from its cache and reads the exclusions with the
+   app. `app_changed` also clears the app's cached responses (`kind=cache`)
+   on every gateway: excluding or including a rule is rare, so this is
+   accepted rather than adding a narrower notification; a failed read fails the app's resolve, so the gateway serves the
+   last-known-good app within the stale window and counts
+   `gatewayd_waf_emergency_exclusion_read_failures_total`. The WAF review
+   reads the app's own rules' detections before the emergency rules', under
+   one bound, so a fleet-wide scan cannot push them out. A dashboard Exclude button can follow on the same API. The block
+   response names the rule so a customer whose traffic is refused knows
+   what to exclude.
+
+### Rejected
+
+- **Only apps with a WAF rule.** Lower risk, but it leaves most apps
+  unprotected, which is the gap this ADR closes.
+- **Gregale's own edge-rule conditions instead of SecLang.** Simpler to
+  validate, but every public patch would need translating under time
+  pressure.
+- **Always observe first, or always block.** A fixed observe period slows
+  the response to an exploit already in use; always blocking lets one bad
+  rule refuse traffic on every app at once.
+- **Shipping rules with gatewayd releases.** That is the delay this ADR
+  removes.
+
+## Consequences
+
+- An operator can protect every app against a new exploit in minutes and
+  take the rule back with one command, with per-node receipts.
+- Every request pays a small in-path check whenever a rule is active. The
+  50-rule cap and the latency gate in decision 5 bound it; an empty set
+  costs nothing.
+- A bad rule in block refuses traffic on every app at once. Observe first,
+  the per-rule kill switch, customer exclusions and the named block page
+  limit the damage; this is the trade for same-day coverage.
+- Over-budget checks still let requests through, as for `kind=waf` block;
+  an attacker who exhausts an app's budget is not checked. Closing that
+  is separate work.
+- Operators now own a rule set: each rule needs a reference and an owner,
+  and is removed once CRS covers the exploit and the bump is released.

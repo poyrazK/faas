@@ -1,4 +1,4 @@
--- filename: 20261203141500100_managed_postgres_local_logins.sql
+-- filename: 20261204061810100_managed_postgres_local_logins.sql
 -- migration-compat: expand
 
 -- +goose Up
