@@ -364,6 +364,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 			next := debugVerificationNextCommand(out, from, options, wait)
 			if ((resumeSet || dir != nil) && out != nil && out.Next != nil && out.Next.Tool == "gregale_verify_incident_recovery") ||
 				((dir != nil || output != "") && report.shouldResumeRollout()) ||
+				((dir != nil || savedPath != "") && report.Resume != nil && report.Reason == debugVerifyWaitExpired) ||
 				((dir != nil || (resumeSet && savedPath != "")) && next == "" && out != nil && report.Resume != nil && debugVerificationCanWait(*out)) {
 				return retryCommand(savedPath)
 			}
@@ -432,7 +433,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		if err != nil {
 			if resumeSet && (dir != nil || output != "") && api.TransientReadError(err) {
 				now := time.Now()
-				return finish(nil, false, debugTransientReadRetryAt(err, now, now.Add(debugVerifyPollInterval)))
+				return finish(nil, false, debugTransientReadRetryAt(err, now, now.Add(debugVerifyPollInterval), out.RetryAt))
 			}
 			return printErr("Could not verify recovery", err)
 		}
@@ -465,7 +466,7 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 		}
 		if ctx.Err() != nil {
 			var replyRetryAt *time.Time
-			if err == nil && debugVerificationCanWait(out) {
+			if err != nil || debugVerificationCanWait(out) {
 				replyRetryAt = out.RetryAt
 			}
 			readRetryAt = debugReadRetryAtDeadline(ctx, err, replyRetryAt, readRetryAt)
@@ -478,7 +479,7 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 			if !api.TransientReadError(err) {
 				return latest, time.Time{}, err
 			}
-			next = debugTransientReadRetryAt(err, now, next)
+			next = debugTransientReadRetryAt(err, now, next, out.RetryAt)
 			readRetryAt = next
 			message = "Waiting — A temporary read failure interrupted verification. Next check at " + next.Format(time.RFC3339) + "."
 		} else {

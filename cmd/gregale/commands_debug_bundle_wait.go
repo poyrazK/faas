@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"syscall"
@@ -20,7 +21,7 @@ func runDebugBundleCapture(wait time.Duration, retryAt *time.Time, previous json
 		bundle, err := capture(context.Background())
 		if len(previous) != 0 && api.TransientReadError(err) {
 			now := time.Now()
-			retryAt := debugTransientReadRetryAt(err, now, debugAutoCaptureNextWindow(api.DebugRouteClientWindowEnd(now)))
+			retryAt := debugTransientReadRetryAt(err, now, debugAutoCaptureNextWindow(api.DebugRouteClientWindowEnd(now)), nil)
 			bundle, err = debugAutoCaptureWithRetryAt(previous, retryAt)
 		}
 		return bundle, false, err
@@ -54,10 +55,17 @@ func runDebugBundleCapture(wait time.Duration, retryAt *time.Time, previous json
 func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (json.RawMessage, error), progress io.Writer, previous json.RawMessage) (json.RawMessage, error) {
 	var latest json.RawMessage
 	var readRetryAt time.Time
+	var readErr error
+	var serverRetryAt time.Time
 	for ctx.Err() == nil {
 		bundle, err := capture(ctx)
 		if _, stop := debugIncidentPlanStopCode(err); stop {
 			return latest, err
+		}
+		now := time.Now()
+		transient := api.TransientReadError(err)
+		if transient {
+			readErr, serverRetryAt = err, api.RetryAfterAt(err, now)
 		}
 		if ctx.Err() != nil {
 			var replyRetryAt *time.Time
@@ -69,15 +77,16 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 			readRetryAt = debugReadRetryAtDeadline(ctx, err, replyRetryAt, readRetryAt)
 			break
 		}
-		now := time.Now()
 		next := debugAutoCaptureNextWindow(api.DebugRouteClientWindowEnd(now))
 		var summary string
 		if err != nil {
-			if !api.TransientReadError(err) {
+			if !transient {
 				return latest, err
 			}
 			summary = "A temporary read failure interrupted capture."
-			next = debugTransientReadRetryAt(err, now, next)
+			if serverRetryAt.After(next) {
+				next = serverRetryAt
+			}
 			readRetryAt = next
 		} else {
 			selection, err := debugAutoCaptureSelection(bundle)
@@ -101,7 +110,8 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 			break
 		}
 	}
-	if readRetryAt.After(time.Now()) {
+	now := time.Now()
+	if readRetryAt.After(now) {
 		if len(latest) == 0 {
 			latest = previous
 		}
@@ -111,6 +121,16 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 				return latest, err
 			}
 			latest = bundle
+		}
+	}
+	if len(latest) == 0 && len(previous) == 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		var readProblem *api.APIError
+		if errors.As(readErr, &readProblem) && (serverRetryAt.IsZero() || serverRetryAt.After(now)) {
+			problem := *readProblem
+			if serverRetryAt.After(now) {
+				problem.Problem.RetryAfterSeconds = new(int64(math.Ceil(serverRetryAt.Sub(now).Seconds())))
+			}
+			return nil, &problem
 		}
 	}
 	return latest, ctx.Err()
@@ -124,7 +144,10 @@ func debugAutoCaptureSelection(bundle json.RawMessage) (*mcpmanagement.TopRouteS
 	return outcome.Selection, err
 }
 
-func debugTransientReadRetryAt(err error, now, fallback time.Time) time.Time {
+func debugTransientReadRetryAt(err error, now, fallback time.Time, replyRetryAt *time.Time) time.Time {
+	if replyRetryAt != nil && replyRetryAt.After(fallback) {
+		fallback = *replyRetryAt
+	}
 	if retryAt := api.RetryAfterAt(err, now); retryAt.After(fallback) {
 		return retryAt
 	}
@@ -136,11 +159,8 @@ func debugReadRetryAtDeadline(ctx context.Context, err error, replyRetryAt *time
 		return saved
 	}
 	// Keep the retry hint without replacing evidence after the deadline.
-	if err == nil && replyRetryAt != nil && replyRetryAt.After(saved) {
-		return *replyRetryAt
-	}
-	if api.TransientReadError(err) {
-		return debugTransientReadRetryAt(err, time.Now(), saved)
+	if err == nil || api.TransientReadError(err) {
+		return debugTransientReadRetryAt(err, time.Now(), saved, replyRetryAt)
 	}
 	return saved
 }

@@ -168,6 +168,7 @@ func VerifyIncidentRecovery(ctx context.Context, client *api.Client, data []byte
 }
 
 // VerifyIncidentRecoveryWithOptions verifies a saved bundle against the selected change and symptom.
+// A transient error from the final scope check may carry retry guidance in the result.
 func VerifyIncidentRecoveryWithOptions(ctx context.Context, client *api.Client, data []byte, opts RecoveryVerificationOptions) (RecoveryVerification, error) {
 	baseline, err := decodeScopedRecoveryBaseline(data)
 	if err != nil {
@@ -181,10 +182,14 @@ func VerifyIncidentRecoveryWithOptions(ctx context.Context, client *api.Client, 
 	if err != nil {
 		return RecoveryVerification{}, err
 	}
+	verification := result.value.(*RecoveryVerification)
 	if err := result.check(ctx); err != nil {
+		if api.TransientReadError(err) {
+			return RecoveryVerification{RetryAt: verification.RetryAt}, err
+		}
 		return RecoveryVerification{}, err
 	}
-	return *result.value.(*RecoveryVerification), nil
+	return *verification, nil
 }
 
 // ValidateScopedIncidentRecoveryBaseline checks the saved evidence locally.

@@ -965,9 +965,13 @@ func testCmdDebugVerifyResumeBackoff(t *testing.T, limitHealth, retryAfter bool)
 	if limitHealth {
 		limitedPath, wantReason = "/v1/apps/checkout/health", "health_unavailable"
 	}
-	var reads atomic.Int32
+	var reads, stallScopeAfter atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if limitHealth && r.URL.Path == "/v1/apps/checkout" {
+			if threshold := stallScopeAfter.Load(); threshold != 0 && reads.Load() >= threshold {
+				<-r.Context().Done()
+				return
+			}
 			_ = json.NewEncoder(w).Encode(api.AppResponse{ID: "app-one", Slug: "checkout", ProjectID: "project-one"})
 			return
 		}
@@ -1084,13 +1088,46 @@ func testCmdDebugVerifyResumeBackoff(t *testing.T, limitHealth, retryAfter bool)
 		code := Run([]string{"--json", "debug", "verify", "--from", dir.bundlePath(), "--resume", original, "--output", output})
 		var result debugVerificationReport
 		if err := json.Unmarshal(out.Bytes(), &result); err != nil || code != 2 || reads.Load() != 2 ||
-			result.Resume == nil || result.RetryAt == nil || result.Reason != "health_unavailable" ||
-			!strings.HasSuffix(result.NextCommand, " --resume "+recoveryArgument(output)) {
+			result.Resume == nil || result.RetryAt == nil || result.Reason != "health_unavailable" {
 			t.Fatalf("file-based resume lost the new continuation: exit=%d reads=%d decode=%v stdout=%s stderr=%s", code, reads.Load(), err, &out, &stderr)
 		}
 		savedOutput, err := readDebugVerificationReport(output)
 		if err != nil || savedOutput.RetryAt == nil || !savedOutput.RetryAt.Equal(*result.RetryAt) {
 			t.Fatalf("file-based resume lost the saved retry: retry=%v error=%v", savedOutput.RetryAt, err)
+		}
+		resumeArgs := "gregale --json debug verify --from " + recoveryArgument(dir.bundlePath()) + " --resume " + recoveryArgument(output)
+		outputArg, ok := strings.CutPrefix(result.NextCommand, resumeArgs+" --output ")
+		nextOutput := strings.Trim(outputArg, "'")
+		if !ok || nextOutput == output || filepath.Dir(nextOutput) != filepath.Dir(output) {
+			t.Fatalf("file-based resume must save each result to a new report: %q", result.NextCommand)
+		}
+		out.Reset()
+		code = Run([]string{"--json", "debug", "verify", "--from", dir.bundlePath(), "--resume", output, "--output", nextOutput})
+		deferred, err := readDebugVerificationReport(nextOutput)
+		if err != nil || code != 2 || reads.Load() != 2 || deferred.RetryAt == nil || !deferred.RetryAt.Equal(*result.RetryAt) {
+			t.Fatalf("generated resume lost the saved cooldown: exit=%d reads=%d error=%v stdout=%s", code, reads.Load(), err, &out)
+		}
+
+		out.Reset()
+		deadlineOutput := filepath.Join(t.TempDir(), "deadline.json")
+		code = Run([]string{"--json", "debug", "verify", "--from", dir.bundlePath(), "--after", saved.Resume.After.Format(time.RFC3339Nano),
+			"--wait", "1ns", "--output", deadlineOutput})
+		var expired debugVerificationReport
+		if err := json.Unmarshal(out.Bytes(), &expired); err != nil || code != 2 || reads.Load() != 2 ||
+			!expired.WaitTimedOut || expired.Reason != debugVerifyWaitExpired || expired.Resume == nil ||
+			!strings.Contains(expired.NextCommand, " --resume "+recoveryArgument(deadlineOutput)+" --wait 1ns --output ") {
+			t.Fatalf("fresh timeout lost the saved continuation: exit=%d reads=%d decode=%v stdout=%s", code, reads.Load(), err, &out)
+		}
+
+		out.Reset()
+		stallScopeAfter.Store(3)
+		guardOutput := filepath.Join(t.TempDir(), "scope-timeout.json")
+		started := time.Now()
+		code = Run([]string{"--json", "debug", "verify", "--from", dir.bundlePath(), "--resume", original, "--wait", "1s", "--output", guardOutput})
+		guarded, err := readDebugVerificationReport(guardOutput)
+		if err != nil || code != 2 || reads.Load() != 3 || !guarded.WaitTimedOut || guarded.RetryAt == nil ||
+			guarded.RetryAt.Sub(started) < minimumRetry || !guarded.CheckedAt.Equal(saved.CheckedAt) || guarded.Reason != debugVerifyWaitExpired {
+			t.Fatalf("scope check timeout lost the retry or replaced the prior observation: exit=%d reads=%d error=%v stdout=%s", code, reads.Load(), err, &out)
 		}
 	}
 }

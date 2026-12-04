@@ -260,6 +260,20 @@ func TestWaitDebugAutoCapture(t *testing.T) {
 			t.Fatalf("capture=%s expired=%v error=%v", bundle, expired, err)
 		}
 	})
+	t.Run("rate limit before the first capture", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
+			problem.RetryAfterSeconds = new(int64(90))
+			bundle, _, err := runDebugBundleCapture(time.Second, nil, nil, func(context.Context) (json.RawMessage, error) {
+				return nil, &api.APIError{Problem: *problem}
+			})
+			var limited *api.APIError
+			if len(bundle) != 0 || !errors.As(err, &limited) || limited.Problem.Status != http.StatusTooManyRequests ||
+				limited.Problem.RetryAfterSeconds == nil || *limited.Problem.RetryAfterSeconds != 89 {
+				t.Fatalf("capture=%s error=%v, want HTTP 429 with 89 seconds remaining", bundle, err)
+			}
+		})
+	})
 	t.Run("saved retry time precedes first capture", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			retryAt := time.Now().Add(15 * time.Second)

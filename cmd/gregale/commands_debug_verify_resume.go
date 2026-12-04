@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/google/uuid"
@@ -135,5 +136,6 @@ func debugVerificationResumeCommand(bundlePath, reportPath string, wait time.Dur
 	if wait > 0 {
 		command += " --wait " + recoveryArgument(wait.String())
 	}
-	return command
+	output := filepath.Join(filepath.Dir(reportPath), debugIncidentArtifactName("recovery-"))
+	return command + " --output " + recoveryArgument(output)
 }
