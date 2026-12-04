@@ -1044,6 +1044,24 @@ func (q *Queries) DeleteCachePublicationUndo(ctx context.Context, db DBTX, publi
 	return err
 }
 
+const deleteCacheSavedCheck = `-- name: DeleteCacheSavedCheck :execrows
+DELETE FROM response_cache_saved_checks
+WHERE app_id = $1::uuid AND id = $2::uuid
+`
+
+type DeleteCacheSavedCheckParams struct {
+	AppID   pgtype.UUID
+	CheckID pgtype.UUID
+}
+
+func (q *Queries) DeleteCacheSavedCheck(ctx context.Context, db DBTX, arg DeleteCacheSavedCheckParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteCacheSavedCheck, arg.AppID, arg.CheckID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const dropPendingCachePreparation = `-- name: DropPendingCachePreparation :exec
 DELETE FROM response_cache_preparations
 WHERE app_id = $1::uuid AND deployment_id = $2::uuid AND publication_id IS NULL
@@ -1087,6 +1105,44 @@ WHERE app_id = $1::uuid AND
 func (q *Queries) ExpireCachePublications(ctx context.Context, db DBTX, appID pgtype.UUID) error {
 	_, err := db.Exec(ctx, expireCachePublications, appID)
 	return err
+}
+
+const findCacheSavedCheckForUpdate = `-- name: FindCacheSavedCheckForUpdate :one
+SELECT id, app_id, rule_id, host, path, created_at, checked_at, last_run, expected_content_version FROM response_cache_saved_checks
+WHERE app_id = $1::uuid AND rule_id = $2::uuid
+  AND host = $3::text AND path = $4::text
+ORDER BY created_at, id
+LIMIT 1
+FOR UPDATE
+`
+
+type FindCacheSavedCheckForUpdateParams struct {
+	AppID  pgtype.UUID
+	RuleID pgtype.UUID
+	Host   string
+	Path   string
+}
+
+func (q *Queries) FindCacheSavedCheckForUpdate(ctx context.Context, db DBTX, arg FindCacheSavedCheckForUpdateParams) (ResponseCacheSavedCheck, error) {
+	row := db.QueryRow(ctx, findCacheSavedCheckForUpdate,
+		arg.AppID,
+		arg.RuleID,
+		arg.Host,
+		arg.Path,
+	)
+	var i ResponseCacheSavedCheck
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.RuleID,
+		&i.Host,
+		&i.Path,
+		&i.CreatedAt,
+		&i.CheckedAt,
+		&i.LastRun,
+		&i.ExpectedContentVersion,
+	)
+	return i, err
 }
 
 const finishCanaryCachePreflight = `-- name: FinishCanaryCachePreflight :execrows
@@ -1433,6 +1489,33 @@ func (q *Queries) GetCachePublicationUndoReceipt(ctx context.Context, db DBTX, p
 	return i, err
 }
 
+const getCacheSavedCheck = `-- name: GetCacheSavedCheck :one
+SELECT id, app_id, rule_id, host, path, created_at, checked_at, last_run, expected_content_version FROM response_cache_saved_checks
+WHERE app_id = $1::uuid AND id = $2::uuid
+`
+
+type GetCacheSavedCheckParams struct {
+	AppID   pgtype.UUID
+	CheckID pgtype.UUID
+}
+
+func (q *Queries) GetCacheSavedCheck(ctx context.Context, db DBTX, arg GetCacheSavedCheckParams) (ResponseCacheSavedCheck, error) {
+	row := db.QueryRow(ctx, getCacheSavedCheck, arg.AppID, arg.CheckID)
+	var i ResponseCacheSavedCheck
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.RuleID,
+		&i.Host,
+		&i.Path,
+		&i.CreatedAt,
+		&i.CheckedAt,
+		&i.LastRun,
+		&i.ExpectedContentVersion,
+	)
+	return i, err
+}
+
 const getPendingCachePreparation = `-- name: GetPendingCachePreparation :one
 SELECT id, prepared_at, expires_at, payload, edge_stage_id FROM response_cache_preparations p
 WHERE p.app_id = $1::uuid AND p.deployment_id = $2::uuid
@@ -1567,6 +1650,44 @@ func (q *Queries) GetUsedCachePreparation(ctx context.Context, db DBTX, publicat
 	return i, err
 }
 
+const insertCacheSavedCheck = `-- name: InsertCacheSavedCheck :one
+INSERT INTO response_cache_saved_checks (app_id, rule_id, host, path, expected_content_version)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::text,
+        $5::text)
+RETURNING id, app_id, rule_id, host, path, created_at, checked_at, last_run, expected_content_version
+`
+
+type InsertCacheSavedCheckParams struct {
+	AppID                  pgtype.UUID
+	RuleID                 pgtype.UUID
+	Host                   string
+	Path                   string
+	ExpectedContentVersion string
+}
+
+func (q *Queries) InsertCacheSavedCheck(ctx context.Context, db DBTX, arg InsertCacheSavedCheckParams) (ResponseCacheSavedCheck, error) {
+	row := db.QueryRow(ctx, insertCacheSavedCheck,
+		arg.AppID,
+		arg.RuleID,
+		arg.Host,
+		arg.Path,
+		arg.ExpectedContentVersion,
+	)
+	var i ResponseCacheSavedCheck
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.RuleID,
+		&i.Host,
+		&i.Path,
+		&i.CreatedAt,
+		&i.CheckedAt,
+		&i.LastRun,
+		&i.ExpectedContentVersion,
+	)
+	return i, err
+}
+
 const invalidateReadyCanaryCachePreparation = `-- name: InvalidateReadyCanaryCachePreparation :exec
 UPDATE canary_cache_preparations SET state = 'failed', detail = $1::text,
     held_at = CASE WHEN policy = 'hold' AND checks_passed_at IS NOT NULL THEN coalesce(held_at, clock_timestamp()) ELSE held_at END,
@@ -1583,6 +1704,42 @@ type InvalidateReadyCanaryCachePreparationParams struct {
 func (q *Queries) InvalidateReadyCanaryCachePreparation(ctx context.Context, db DBTX, arg InvalidateReadyCanaryCachePreparationParams) error {
 	_, err := db.Exec(ctx, invalidateReadyCanaryCachePreparation, arg.Detail, arg.DeploymentID, arg.AttemptID)
 	return err
+}
+
+const listCacheSavedChecks = `-- name: ListCacheSavedChecks :many
+SELECT id, app_id, rule_id, host, path, created_at, checked_at, last_run, expected_content_version FROM response_cache_saved_checks
+WHERE app_id = $1::uuid
+ORDER BY created_at, id
+`
+
+func (q *Queries) ListCacheSavedChecks(ctx context.Context, db DBTX, appID pgtype.UUID) ([]ResponseCacheSavedCheck, error) {
+	rows, err := db.Query(ctx, listCacheSavedChecks, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ResponseCacheSavedCheck{}
+	for rows.Next() {
+		var i ResponseCacheSavedCheck
+		if err := rows.Scan(
+			&i.ID,
+			&i.AppID,
+			&i.RuleID,
+			&i.Host,
+			&i.Path,
+			&i.CreatedAt,
+			&i.CheckedAt,
+			&i.LastRun,
+			&i.ExpectedContentVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listCacheWakeRefillDemand = `-- name: ListCacheWakeRefillDemand :many
@@ -2471,6 +2628,44 @@ func (q *Queries) ReadCurrentCachePublication(ctx context.Context, db DBTX, revi
 	return is_current, err
 }
 
+const recordCacheSavedCheckRun = `-- name: RecordCacheSavedCheckRun :one
+UPDATE response_cache_saved_checks
+SET last_run = CASE WHEN checked_at IS NULL OR checked_at <= $1::timestamptz
+                   THEN $2::jsonb ELSE last_run END,
+    checked_at = GREATEST(checked_at, $1::timestamptz)
+WHERE app_id = $3::uuid AND id = $4::uuid
+RETURNING id, app_id, rule_id, host, path, created_at, checked_at, last_run, expected_content_version
+`
+
+type RecordCacheSavedCheckRunParams struct {
+	CheckedAt pgtype.Timestamptz
+	LastRun   []byte
+	AppID     pgtype.UUID
+	CheckID   pgtype.UUID
+}
+
+func (q *Queries) RecordCacheSavedCheckRun(ctx context.Context, db DBTX, arg RecordCacheSavedCheckRunParams) (ResponseCacheSavedCheck, error) {
+	row := db.QueryRow(ctx, recordCacheSavedCheckRun,
+		arg.CheckedAt,
+		arg.LastRun,
+		arg.AppID,
+		arg.CheckID,
+	)
+	var i ResponseCacheSavedCheck
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.RuleID,
+		&i.Host,
+		&i.Path,
+		&i.CreatedAt,
+		&i.CheckedAt,
+		&i.LastRun,
+		&i.ExpectedContentVersion,
+	)
+	return i, err
+}
+
 const recordCacheWakeRefillCompletion = `-- name: RecordCacheWakeRefillCompletion :exec
 INSERT INTO response_cache_wake_refill_observations (rule_id, wake_id, outcome, observed_at, fresh_until)
 SELECT r.id, $1::uuid, 'refilled', $2::timestamptz, $3::timestamptz
@@ -2928,6 +3123,36 @@ func (q *Queries) SetCachePublicationOutcome(ctx context.Context, db DBTX, arg S
 		arg.LeaseUntil,
 	)
 	return err
+}
+
+const setCacheSavedCheckVersion = `-- name: SetCacheSavedCheckVersion :one
+UPDATE response_cache_saved_checks
+SET expected_content_version = $1::text
+WHERE app_id = $2::uuid AND id = $3::uuid
+RETURNING id, app_id, rule_id, host, path, created_at, checked_at, last_run, expected_content_version
+`
+
+type SetCacheSavedCheckVersionParams struct {
+	ExpectedContentVersion string
+	AppID                  pgtype.UUID
+	CheckID                pgtype.UUID
+}
+
+func (q *Queries) SetCacheSavedCheckVersion(ctx context.Context, db DBTX, arg SetCacheSavedCheckVersionParams) (ResponseCacheSavedCheck, error) {
+	row := db.QueryRow(ctx, setCacheSavedCheckVersion, arg.ExpectedContentVersion, arg.AppID, arg.CheckID)
+	var i ResponseCacheSavedCheck
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.RuleID,
+		&i.Host,
+		&i.Path,
+		&i.CreatedAt,
+		&i.CheckedAt,
+		&i.LastRun,
+		&i.ExpectedContentVersion,
+	)
+	return i, err
 }
 
 const setCacheWakeRefillPause = `-- name: SetCacheWakeRefillPause :one

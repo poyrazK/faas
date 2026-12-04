@@ -7,6 +7,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // adr: 1192 — edge-rule activity alerts accept a rule of the same app,
@@ -81,4 +82,72 @@ func TestEdgeRuleActivityAlerts(t *testing.T) {
 	short := "5m"
 	rec = e.Do(t, "PATCH", "/v1/apps/"+slug+"/alerts/"+created.ID, api.UpdateAlertRuleRequest{WindowSpec: &short}, nil)
 	apidserver.AssertProblem(t, rec, 400, api.CodeAlertRuleInvalid)
+}
+
+func TestCacheRefreshWakeAlertCreation(t *testing.T) {
+	e := apidserver.SetupAlerts(t, api.PlanPro)
+	const slug = "cache-wakes"
+	app := apidserver.MustSeedApp(t, e, slug)
+	other := apidserver.MustSeedApp(t, e, "cache-wakes-other")
+	store := *e.Store()
+	createCacheRule := func(appID string) state.EdgeRule {
+		t.Helper()
+		edge, err := store.CreateEdgeRule(t.Context(), state.CreateEdgeRuleParams{
+			AccountID: e.Acct().ID, AppID: appID, MatchHost: "@app", MatchPath: "/api/pricing",
+			Kind: state.EdgeRuleKindCache, Enabled: true,
+			Action: state.EdgeRuleAction{Kind: state.EdgeRuleKindCache, Cache: &state.EdgeRuleCacheAction{MaxAgeSeconds: 60}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return edge
+	}
+	rule, foreign := createCacheRule(app), createCacheRule(other)
+	var routingRule api.EdgeRuleResponse
+	rec := e.Do(t, http.MethodPost, "/v1/apps/"+slug+"/edge-rules", apidserver.EdgeRuleRouteReq(slug), nil)
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &routingRule) != nil {
+		t.Fatalf("create route rule: %d %s", rec.Code, rec.Body)
+	}
+	channel, err := store.CreateNotificationChannel(t.Context(), state.NotificationChannel{
+		AccountID: e.Acct().ID, Name: "Ops", Kind: "email", Email: "ops@example.test",
+	}, api.MaxNotificationChannelsPerAccount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := api.CreateAlertRuleRequest{
+		Name: "Pricing cache wakes", Metric: api.AlertMetricCacheRefreshWakes, EdgeRuleID: rule.ID,
+		Comparison: "gte", Threshold: 3, WindowSpec: "1h", ChannelIDs: []string{channel.ID},
+	}
+	got := apidserver.MustCreateAlertRule(t, e, slug, req)
+	if got.Metric != req.Metric || got.EdgeRuleID != rule.ID || got.Threshold != 3 ||
+		got.WindowSpec != "1h" || len(got.ChannelIDs) != 1 || got.ChannelIDs[0] != channel.ID {
+		t.Fatalf("created wake alert = %+v", got)
+	}
+	for _, tt := range []struct {
+		name, ruleID, window, comparison string
+		threshold                        float64
+		status                           int
+	}{
+		{"missing selector", "", "1h", "gte", 3, http.StatusBadRequest},
+		{"wrong rule kind", routingRule.ID, "1h", "gte", 3, http.StatusBadRequest},
+		{"other app", foreign.ID, "1h", "gte", 3, http.StatusNotFound},
+		{"unsupported window", rule.ID, "15m", "gte", 3, http.StatusBadRequest},
+		{"fractional threshold", rule.ID, "1h", "gte", 1.5, http.StatusBadRequest},
+		{"lower-bound comparison", rule.ID, "1h", "lt", 3, http.StatusBadRequest},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			invalid := req
+			invalid.Name, invalid.EdgeRuleID, invalid.WindowSpec = tt.name, tt.ruleID, tt.window
+			invalid.Threshold, invalid.Comparison = tt.threshold, tt.comparison
+			rec := e.Do(t, http.MethodPost, "/v1/apps/"+slug+"/alerts", invalid, nil)
+			if rec.Code != tt.status {
+				t.Fatalf("create = %d, want %d: %s", rec.Code, tt.status, rec.Body)
+			}
+		})
+	}
+	threshold := 5.0
+	rec = e.Do(t, http.MethodPatch, "/v1/apps/"+slug+"/alerts/"+got.ID, api.UpdateAlertRuleRequest{Threshold: &threshold}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update threshold: %d %s", rec.Code, rec.Body)
+	}
 }

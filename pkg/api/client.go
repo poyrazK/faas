@@ -75,6 +75,11 @@ const cookieOnlyAdminStatusPath = "/v1/admin/status/incidents"
 const (
 	maxResponseBodyBytes  = int64(4 << 20)
 	maxAccountExportBytes = int64(1 << 30)
+	// A gateway observation can include a fully JSON-escaped content version.
+	// The response limits also reserve space for receipt and saved check metadata.
+	cacheGatewayObservationMaxBytes          = 1 << 10
+	cacheRefreshGroupRecheckMaxResponseBytes = int64(CacheRefreshMaxRoutes*TrafficRuntimeObservationMaxNodes*cacheGatewayObservationMaxBytes + (128 << 10))
+	cacheSavedCheckListMaxResponseBytes      = int64(CacheSavedChecksMaxPerApp * (TrafficRuntimeObservationMaxNodes*cacheGatewayObservationMaxBytes + (32 << 10)))
 	// rollbackRequestTimeout covers the server-side durability check for a
 	// historical rootfs. On an OCI cache miss apid downloads and hashes the
 	// signed layer before accepting the rollback; the normal 30s JSON timeout
@@ -233,7 +238,9 @@ func newClientTransport() http.RoundTripper {
 	if transport, ok := http.DefaultTransport.(*http.Transport); ok {
 		clone := transport.Clone()
 		clone.ResponseHeaderTimeout = DefaultClientTimeout
-		return agentReasonTransport{next: clone}
+		recheck := clone.Clone()
+		recheck.ResponseHeaderTimeout = CacheRefreshRecheckTimeout
+		return agentReasonTransport{next: clone, cacheRecheck: recheck}
 	}
 	return agentReasonTransport{next: http.DefaultTransport}
 }
@@ -580,6 +587,10 @@ func (c *Client) doReqWithSuccessAndResponseMeta(cli *http.Client, req *http.Req
 		switch out.(type) {
 		case *RouteCheckHistoryEntry, *AutomaticRouteCheck:
 			limit = RouteCheckHistoryEntryMaxBytes
+		case *CacheRefreshGroupRecheckResult:
+			limit = cacheRefreshGroupRecheckMaxResponseBytes
+		case *[]CacheSavedCheck:
+			limit = cacheSavedCheckListMaxResponseBytes
 		}
 	}
 	data, err := readBoundedResponse(resp, limit)

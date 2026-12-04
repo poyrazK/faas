@@ -1,0 +1,16 @@
+---
+# Use the same lock and withdrawal records as the node join. Re-rendering a
+# declared topology must keep any ingress host that is still fenced withdrawn.
+- name: Reconcile the public edge inventory used for cache verification
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - "{{ lookup('ansible.builtin.file', role_path ~ '/files/cache_inspection_join_edge.py') }}"
+      - /etc/faas/cache-inspection-edge-targets
+      - reconcile
+      - ""
+      - ""
+    stdin: "{{ lookup('ansible.builtin.template', role_path ~ '/templates/cache-inspection-edge-targets.j2') }}"
+  register: faas_cache_inspection_inventory_reconcile
+  changed_when: (faas_cache_inspection_inventory_reconcile.stdout | default('')) == 'updated'

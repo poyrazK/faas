@@ -9725,6 +9725,7 @@ type statusRecorder struct {
 	cacheCheck                               *cacheCheck
 	cacheActivityAppID                       string
 	cacheActivityRuleID                      string
+	cacheWakeReason                          cacheWakeReason
 	cacheCutoverHost, cacheCutoverDeployment string
 	cacheCutoverWoke                         bool
 	cacheWakeRefill                          *cacheWakeRefillStart

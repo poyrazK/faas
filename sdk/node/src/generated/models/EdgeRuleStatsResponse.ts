@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { CacheRefreshImpact } from './CacheRefreshImpact.js';
 import type { EdgeRuleCacheActivity } from './EdgeRuleCacheActivity.js';
 import type { EdgeRuleHitStatsResponse } from './EdgeRuleHitStatsResponse.js';
 /**
@@ -12,5 +13,6 @@ export type EdgeRuleStatsResponse = {
   since: string;
   rules: Array<EdgeRuleHitStatsResponse>;
   cache_activity?: EdgeRuleCacheActivity;
+  cache_refresh_impact?: CacheRefreshImpact;
 };
 
