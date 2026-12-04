@@ -1,0 +1,65 @@
+---
+# Stop alone is insufficient because gatewayd-internal can start the
+# edge again. Fence both entry modes, including a restart or reboot.
+- name: Ensure the ingress fence drop-in directories exist
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ faas_join_app_edge_units }}"
+
+- name: Install the ingress fence drop-ins
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item }}.d/45-faas-cache-edge-join-fence.conf"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      ConditionPathExists=!/var/lib/faas/bootstrap/cache-edge-join-fenced
+  loop: "{{ faas_join_app_edge_units }}"
+
+- name: Fence the failed join's app edge
+  ansible.builtin.file:
+    path: /var/lib/faas/bootstrap/cache-edge-join-fenced
+    state: touch
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Reload the app edge fence
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Identify which app edge units are installed
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - show
+      - --property=LoadState
+      - --value
+      - "{{ item }}"
+  loop: "{{ faas_join_app_edge_units }}"
+  register: faas_join_app_edge_unit_load
+  changed_when: false
+  failed_when: faas_join_app_edge_unit_load.rc != 0 and faas_join_app_edge_unit_load.stdout != 'not-found'
+
+- name: Stop every ingress listener before withdrawing the app edge
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+  loop: "{{ faas_join_app_edge_unit_load.results | rejectattr('stdout', 'equalto', 'not-found') | map(attribute='item') | list }}"
+
+- name: Record which control planes accepted the new ingress entry
+  ansible.builtin.set_fact:
+    faas_join_edge_withdraw_hosts: "{{ faas_join_edge_inventory_update.results | selectattr('changed') | map(attribute='faas_join_edge_control_host') | list }}"
+
+- name: Withdraw only the inventory entries introduced by this join
+  ansible.builtin.include_role:
+    name: cache_inspection_inventory
+    tasks_from: cache_inspection_join_edge
+  vars:
+    faas_join_edge_action: remove
+    faas_join_edge_control_planes: "{{ faas_join_edge_withdraw_hosts }}"

@@ -19,14 +19,14 @@ const cacheDeclareUsage = "usage: gregale edge cache GET|HEAD <path> for <durati
 
 const cachePurgeUsage = "usage: gregale edge cache purge [<slug> | --app SLUG] [--path GLOB | --tag TAG]"
 
-// cmdCache implements the declarative cache shorthand and explicit purges.
+// cmdCache implements the declarative cache shorthand and cache operations.
 // The shorthand resolves --app from linked project context when omitted, so
 // the common case reads exactly like the product contract:
 //
 //	gregale cache GET /products/:id for 30s
 func cmdCache(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, cacheDeclareUsage+"\n       "+strings.TrimPrefix(cachePurgeUsage, "usage: ")+"\n       "+strings.TrimPrefix(cacheRefreshUsage, "usage: "), "cache")
+		PrintUsage(os.Stderr, cacheDeclareUsage+"\n       "+strings.TrimPrefix(cachePurgeUsage, "usage: ")+"\n       "+strings.TrimPrefix(cacheRefreshUsage, "usage: ")+"\n       "+strings.TrimPrefix(cacheVerifyUsage, "usage: "), "cache")
 		return 1
 	}
 	switch strings.ToUpper(args[0]) {
@@ -36,6 +36,8 @@ func cmdCache(args []string) int {
 		return cmdCachePurge(args[1:])
 	case "REFRESH":
 		return cmdCacheRefresh(args[1:])
+	case "VERIFY":
+		return cmdCacheVerify(args[1:])
 	default:
 		printCommandValidation(os.Stderr, "unknown cache subcommand %q\n", args[0])
 		if args[0] == subList || args[0] == "ls" {

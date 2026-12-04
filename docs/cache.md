@@ -55,6 +55,53 @@ same URL again after a miss to see whether the response was stored. An
 unconfirmed result means the selected rule did not report a cache decision.
 The check uses the gateway’s response and does not follow redirects.
 
+Choose **Inspect cache without waking** for a public GET URL on a production
+hostname. Gregale checks the anonymous variant with no request headers and
+reports **Fresh**, **Stale**, **Missing**, or **Unavailable**. A retained
+copy shows its age, remaining freshness, and whether it was found in the
+gateway cache or shared tier. The inspection keeps the app parked and leaves
+the cache untouched. If the gateways are serving a traffic split, or the
+selected gateway cannot verify the route or read the cache, the result is
+**Unavailable**.
+
+### Save a cache check
+
+After inspecting a public GET URL, choose **Save this check**. Gregale saves
+the selected cache rule, hostname, and exact URL including the query string.
+An app can keep up to ten saved checks.
+
+Open **Wakes → Cache activity → Saved cache checks** after a deploy or purge
+and choose **Run check**. The latest result shows when the inspection ran.
+It uses cache metadata so the app stays parked. If the saved hostname or rule
+becomes invalid, the result shows **Needs update** with the reason. Remove
+that check and save one using the updated URL or rule.
+
+Running a saved check records a new result and requires permission to
+configure the app. An API key needs `deploy:write` or `admin`.
+
+Choose **Check all serving gateways** to compare the same URL after a deploy
+or purge. The summary counts Fresh, Stale, Missing, and Unavailable results.
+Open **Gateway results** to see each gateway’s check time and cache tier.
+The summary includes how many gateways returned a result. Gregale records
+unreachable gateways and checks that time out as Unavailable. This inspection
+also leaves the app parked and the cache untouched.
+
+### Verify a cached content version
+
+Open a saved check and choose **Edit expected content version**. Enter a
+case-sensitive version such as `pricing-42` and save it. The check reads the
+same `X-Content-Version` header used by verified cache publishes.
+
+Choose **Check all serving gateways** to see how many cached copies match,
+differ, or have an unknown version. Expand the results to see the cached
+version alongside freshness. Copies with a missing or invalid version header
+show **Version unknown**. Gateway results that are **Missing** or
+**Unavailable** remain visible in the freshness summary.
+
+After changing the expected version, run the check again to verify it. Each
+result keeps the version that it checked against. Clear the field and save
+to stop comparing versions on future runs.
+
 ### Keep the app parked during refresh
 
 In the dashboard, open your app's **Wakes** tab. The **What keeps it awake**
@@ -113,7 +160,8 @@ running instances.
 Open your app's **Wakes** tab and find **Cache activity** to see the last
 24 hours for each rule. Edge responses include fresh and stale copies. Origin
 requests include forwarded attempts, retries and background refreshes. Refresh
-wakes count background refreshes that obtained a wake ID. The top bypass
+wakes count background refreshes that obtained a wake ID. Gregale records
+wakes from explicit publishes separately. The top bypass
 reason shows the most common request condition that prevented cache lookup.
 Counts are rounded from sampled gateway counters and begin after gateways
 collect the new metrics. Synthetic route probes and **Test this URL** are
@@ -131,6 +179,56 @@ Use **Review refresh settings** when the rule has triggered refresh wakes.
 For a rule matching one exact path, **Purge this path** requests a purge and
 shows its receipt once accepted. Wait for the receipt to show that the purge
 applied, then use **Test this URL** to check a specific URL again.
+
+### Alert when cache refreshes wake the app
+
+In **Wakes → Cache activity**, choose **Create wake alert** on the cache rule.
+The form starts at three refresh wakes in one hour. Set the threshold and
+window, choose notification channels or a webhook, and add the rule.
+
+Gregale evaluates the sampled gateway counters for the selected rule. Only
+wakes triggered by background cache refreshes count. The alert links to the
+rule's refresh settings. Gregale pauses evaluation when telemetry is missing or
+the scrapes cannot establish which wakes occurred within the window.
+Notification channels send a recovery notice
+when the count falls below the threshold.
+
+### Compare wakes after changing refresh settings
+
+In **Wakes → Cache activity**, choose **Compare refresh settings** on a rule
+after switching **Refresh only while the app is running** on or off. Gregale
+shows background refresh wakes, wakes caused by eligible GET requests, and
+eligible GET volume for the same rule before and after the switch.
+
+The comparison uses two complete 24-hour windows of UTC hours and skips the
+hour of the change. It needs a recorded switch, stable rule settings, and the
+same gateway counter series with samples for every hour in both windows. Each
+window needs at least 20 eligible GETs, with volume within 20% of the earlier
+window.
+
+**Collecting data** means the first full day after the switch is still
+in progress. **Traffic changed** shows the two request volumes when the
+change is too large for a fair comparison. Gregale reads gateway counters
+so the comparison keeps parked apps asleep.
+
+### See why requests woke the app
+
+In **Wakes → Cache activity**, open **Why requests woke the app** in the
+rule's **Request wakes** column. The breakdown uses the same window as the
+cache activity table and counts eligible GET requests that admitted a wake.
+
+- **Expired copy** means the gateway found a copy past its normal serving
+  window, including a copy retained for origin errors. Review the rule's
+  freshness and stale windows.
+- **No usable copy found** means the lookup found no reusable response.
+  Check whether the route needs a refresh after publish or deploy.
+- **Cache store unavailable** means a shared cache read failed.
+  Check cache availability before changing the rule.
+- **Unknown** covers incomplete evidence and wakes recorded before gateway
+  attribution was available.
+
+Gregale reads the gateway counters to show this breakdown while parked apps
+stay asleep.
 
 ## Refresh on publish
 
@@ -160,6 +258,37 @@ and allow up to 128 visible ASCII characters, excluding commas. If a route
 returns a different ID or its version header is missing or invalid, the
 receipt identifies the path and shows the expected ID. A mismatch also shows
 the ID the origin returned. The existing responses keep their normal expiry.
+
+### Recheck a cached release
+
+Once a verified publish is confirmed, open its receipt in **Refresh on
+publish** and choose **Recheck cached release**. For a grouped publish,
+choose one route from the receipt. Gregale uses the receipt’s public
+production hostname and verified version.
+
+The recheck shows which gateways currently have the expected content version.
+A cached copy can be fresh and show **Version mismatch**. Results also show
+missing copies, unknown versions, and unavailable gateways. This inspection
+leaves the app parked and the cache untouched.
+
+For a confirmed grouped publish, choose **Recheck all published routes** to
+see one result per route. All routes use the receipt’s hostname and verified
+version and share one time limit. When a route has changed or a gateway is
+unavailable, the other results stay visible. Use **Route to recheck** to
+check one route again after investigating.
+
+### Save a published route as a cache check
+
+Choose **Save route as a cache check** on a confirmed, version-verified
+publish receipt. For a grouped publish, select one route first. Gregale
+copies the hostname, route, cache rule, and verified version into **Wakes →
+Cache activity → Saved cache checks**.
+
+If the route already has a check, Gregale uses that check. When its expected
+version differs from the receipt, review both versions and choose **Update
+expected version** or **Keep saved version**. Existing observations retain
+the version they verified. Run the saved check when you’re ready to inspect
+the current cache.
 
 ### Refresh after production deploy
 
@@ -383,6 +512,72 @@ Rerunning the same verified publish uses the same request key within the
 API's idempotency window. To identify a separate attempt, provide a new
 `--idempotency-key`. Use the same explicit key across retries of an
 unverified publish.
+
+### Verify the current cached release in CI
+
+Run this against a confirmed receipt from a publish with `--expect-release`.
+Use the `rule_id` and `id` from the refresh command's JSON output.
+
+```sh
+gregale edge cache verify shop --rule "$RULE_ID" --receipt "$RECEIPT_ID" --json
+```
+
+Gregale reads cache metadata for every route in the receipt across its serving
+gateways. The check leaves a parked app asleep and reports the version each
+gateway saw at check time. Both fresh and stale entries can match the version.
+
+To also require at least 30 seconds of freshness on every gateway, add
+`--min-fresh-for`.
+
+```sh
+gregale edge cache verify shop --rule "$RULE_ID" --receipt "$RECEIPT_ID" \
+  --min-fresh-for 30s --json
+```
+
+The threshold is a positive duration. Gregale rounds it up to whole seconds
+to match the gateway measurements. With a threshold, a matching copy that is
+stale or has too little time left fails the freshness check. A fresh copy
+with unknown remaining freshness yields an incomplete observation.
+
+| Exit code | JSON status | Meaning |
+| --- | --- | --- |
+| 0 | `verified` | Every serving gateway reports the expected version for every route and meets any freshness threshold. |
+| 10 | `mismatch` | At least one gateway reports a different version. |
+| 11 | `incomplete` | The check lacks observations needed to verify every gateway. |
+| 12 | `freshness_failed` | At least one matching copy is stale or falls below the freshness threshold. |
+
+The JSON report includes the hostname, expected version, and available route
+and gateway results. With a threshold, `min_fresh_for_seconds` records the
+requirement and each gateway's `result.fresh_for_seconds` shows a conservative
+estimate of remaining freshness at the end of the gateway checks.
+Version mismatches take precedence over freshness failures, followed by
+incomplete checks. The individual gateway
+statuses are available even when outcomes differ. Command and API errors such
+as expired credentials use the standard CLI diagnostics.
+
+Use `--wait` to retry temporary gateway failures in CI. The time budget starts
+after Gregale reads and validates the receipt.
+
+```sh
+gregale edge cache verify shop --rule "$RULE_ID" --receipt "$RECEIPT_ID" \
+  --min-fresh-for 30s --wait 45s --json
+```
+
+Each retry checks every receipt route again. A confirmed version mismatch or
+freshness failure returns immediately. An incomplete check retries only while
+its remaining gaps are temporary gateway failures. The default `--wait 0`
+runs one check.
+
+When a gateway is removed or its address changes, checks for database-backed
+public routing can remain incomplete until older routing snapshots expire. This
+can take up to ten minutes after Gregale observes the change.
+During a rolling upgrade, checks remain incomplete while any serving public
+edge is unreachable or lacks inventory lease support.
+
+If the budget runs out, the command exits `11`. The JSON includes the number
+of requests started in `attempts`, `timed_out: true`, and the most recent
+gateway observations available. The retries use cache metadata and keep a
+parked app asleep.
 
 ### Publish from an integration
 

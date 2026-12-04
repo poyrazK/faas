@@ -17763,6 +17763,7 @@ const (
 	RouteHealthProbeRequestsPerMinute = 10
 	DefaultRouteProbeRequestsPerRound = 20
 	RouteHealthProbeRequestTimeout    = 10 * time.Second
+	CacheSavedChecksMaxPerApp         = 10
 	RouteHealthProbeChallengeTTL      = 2 * time.Minute
 	RouteHealthProbePollInterval      = 15 * time.Second
 	RouteHealthProbeRoundTimeout      = 55 * time.Second

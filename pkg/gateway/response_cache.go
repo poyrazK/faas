@@ -330,57 +330,71 @@ func (c *ResponseCache) Get(k CacheKey) (string, *cacheEntry) {
 }
 
 func (c *ResponseCache) get(k CacheKey, productionHost string) (state string, entry *cacheEntry) {
+	state, entry, _ = c.getWithWakeReason(k, productionHost)
+	return state, entry
+}
+
+func (c *ResponseCache) getWithWakeReason(k CacheKey, productionHost string) (state string, entry *cacheEntry, reason cacheWakeReason) {
 	if c == nil {
-		return "", nil
+		return "", nil, cacheWakeUnknown
 	}
 	c.fillMu.RLock()
 	generation := c.generation
 	k = c.cachePublicationReadKey(k, productionHost)
-	state, entry = c.getLocal(k)
-	if entry != nil && entry.productionHost != "" && entry.productionHost != productionHost {
-		state, entry = "", nil
-	}
+	state, entry, reason = c.getLocal(k, productionHost)
 	c.fillMu.RUnlock()
 	if state != "" || c.shared == nil {
-		return state, entry
+		return state, entry, reason
 	}
 	sharedEntry, err := c.shared.Get(k)
-	if err != nil || sharedEntry == nil || sharedEntry.productionHost != "" && sharedEntry.productionHost != productionHost {
-		return "", nil
+	if err != nil {
+		return "", nil, cacheWakeStoreUnavailable
+	}
+	if sharedEntry == nil {
+		return "", nil, reason
+	}
+	if sharedEntry.productionHost != "" && sharedEntry.productionHost != productionHost {
+		return "", nil, cacheWakeUnknown
 	}
 	state = c.classify(sharedEntry)
 	if state == "" {
-		return "", nil
+		return "", nil, cacheWakeExpired
 	}
 	c.fillMu.RLock()
 	defer c.fillMu.RUnlock()
 	if generation != c.generation {
-		return "", nil
+		return "", nil, cacheWakeUnknown
 	}
 	// Best-effort L1 hydration. A deliberately disabled/small L1 must not
 	// suppress a valid shared hit.
 	_ = c.putLocal(sharedEntry)
-	return state, sharedEntry
+	return state, sharedEntry, cacheWakeUnknown
 }
 
-func (c *ResponseCache) getLocal(k CacheKey) (state string, entry *cacheEntry) {
+func (c *ResponseCache) getLocal(k CacheKey, productionHost string) (string, *cacheEntry, cacheWakeReason) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	el, ok := c.data[k.String()]
 	if !ok {
-		return "", nil
+		return "", nil, cacheWakeMissing
 	}
-	entry = el.Value.(*cacheEntry)
-	state = c.classify(entry)
-	if state == "fresh" || state == "stale_while_revalidate_eligible" || state == "stale_if_error_eligible" {
-		// Fresh hit. Promote to MRU.
+	entry := el.Value.(*cacheEntry)
+	state := c.classify(entry)
+	hostMatches := entry.productionHost == "" || entry.productionHost == productionHost
+	if state != "" {
 		c.list.MoveToFront(el)
-		return state, entry
+		if hostMatches {
+			return state, entry, cacheWakeUnknown
+		}
+		return "", nil, cacheWakeUnknown
 	}
 	// Expired. Drop and reclaim headroom immediately so the
 	// next Put doesn't have to wait for the LRU eviction.
 	c.removeLocked(el)
-	return "", nil
+	if hostMatches {
+		return "", nil, cacheWakeExpired
+	}
+	return "", nil, cacheWakeUnknown
 }
 
 func (c *ResponseCache) classify(entry *cacheEntry) string {

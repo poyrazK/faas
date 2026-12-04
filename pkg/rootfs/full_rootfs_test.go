@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -77,5 +78,37 @@ func TestFullRootfsMarkerIsWrittenAndTwoDriveMarkerRemoved(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("marker still exists: %v", err)
+	}
+}
+
+// An image the admission estimate passes but mkfs cannot populate is still
+// too large for the plan: it fails as app_layer_too_large naming the whole
+// image, not as a raw mkfs error under deploy_failed.
+func TestBuildFullRootfsMkfsOutOfSpaceIsLayerTooLarge(t *testing.T) {
+	guestInit := filepath.Join(t.TempDir(), "guest-init")
+	if err := os.WriteFile(guestInit, []byte("guest-init"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b := NewBuilder(fakeErrorRunner{err: errors.New("mkfs.ext4: Could not allocate block in ext2 filesystem while populating file system")})
+	_, err := b.BuildFullRootfs(context.Background(), BuildFullRootfsInput{
+		Layers: []io.Reader{
+			gzLayer(t, []entry{{name: "bin/", typeflag: tar.TypeDir}, {name: "bin/app", body: "app", mode: 0o755}}),
+		},
+		Manifest:      api.AppManifest{Entrypoint: []string{"/bin/app"}},
+		GuestInitPath: guestInit,
+		Plan:          api.PlanFree,
+		Storage:       newTestStorage(t),
+		StorageKey:    "apps/full/dep.ext4",
+	})
+	p := api.AsProblem(err)
+	if p == nil || p.Code != api.CodeAppLayerTooBig {
+		t.Fatalf("err = %v, want %s", err, api.CodeAppLayerTooBig)
+	}
+	breakdown, ok := AppLayerBreakdownOf(err)
+	if !ok || !breakdown.FullRootfs {
+		t.Fatalf("breakdown = %+v (ok=%v), want a full-rootfs breakdown", breakdown, ok)
+	}
+	if want := api.MustLimitsFor(api.PlanFree).EphemeralDiskMaxMB() + 1; breakdown.RequiredMB != want {
+		t.Fatalf("RequiredMB = %d, want %d", breakdown.RequiredMB, want)
 	}
 }
