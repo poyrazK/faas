@@ -435,7 +435,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		readCtx, cancel := context.WithTimeout(ctx, api.DefaultClientTimeout)
 		defer cancel()
 		out, err := mcpmanagement.VerifyIncidentRecoveryWithOptions(readCtx, client, data, options)
-		if err == nil && ctx.Err() == nil {
+		if ctx.Err() == nil {
 			if rollout := out.RolloutForResume(); rollout != nil {
 				options.ExpectedRollout = rollout
 			}

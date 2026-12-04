@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1678,5 +1679,119 @@ func TestCmdDebugVerifySparseRouteUsesExtendedWindow(t *testing.T) {
 	if exit := Run([]string{"debug", "verify", "--report", reportPath}); exit != 0 ||
 		!strings.HasPrefix(stdout.String(), "Checked at ") || !strings.HasSuffix(stdout.String(), text) {
 		t.Fatalf("saved report lost the measured interval or release: %d %s", exit, &stdout)
+	}
+}
+
+func TestCmdDebugVerifyResumeKeepsRolloutAfterFinalRecheck(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		rateLimited  bool
+	}{
+		{name: "serving period changed", reason: "serving_period_unconfirmed"},
+		{name: "final health read rate limited", reason: "health_unavailable", rateLimited: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now().UTC()
+			completed := now.Add(-20 * time.Minute)
+			replacementCompleted := now.Add(-12 * time.Minute)
+			baselineEnd := api.DebugRouteRecoveryWindowEnd(now).Add(-40 * time.Minute)
+			route := api.DebugRouteSelector{Method: "POST", Path: "/checkout"}
+			const app, appID, projectID, envID = "checkout", "app-one", "project-one", "stage-one"
+			const rollout, replacement = "fixed-release", "replacement-release"
+			data, err := json.Marshal(map[string]any{
+				"schema_version": "gregale.debug.scoped-incident/v1", "app": app, "app_id": appID, "project_id": projectID,
+				"environment_id": envID, "scope": "staging", "generated_at": baselineEnd.Add(time.Minute),
+				"request_window": map[string]time.Time{"start": baselineEnd.Add(-api.AppHealthMetricsWindow), "end": baselineEnd},
+				"route": map[string]any{"selector": route, "verdict": "failing", "coverage": "observed_only",
+					"observation": map[string]any{"serving_deployment_ids": []string{"old-release"}, "evaluated_at": baselineEnd,
+						"metrics_as_of": baselineEnd, "window_seconds": 300, "request_count": 100, "server_errors": 20}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			bundle, reportPath := filepath.Join(dir, "incident.json"), filepath.Join(dir, "first.json")
+			if err := os.WriteFile(bundle, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var replaced atomic.Bool
+			var routeReads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				enc := json.NewEncoder(w)
+				serving := rollout
+				if replaced.Load() {
+					serving = replacement
+				}
+				switch r.URL.Path {
+				case "/v1/apps/" + app:
+					_ = enc.Encode(api.AppResponse{ID: appID, Slug: app, ProjectID: projectID})
+				case "/v1/apps/" + app + "/health":
+					if tc.rateLimited && !replaced.Load() && routeReads.Load() > 0 {
+						problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
+						api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
+						return
+					}
+					_ = enc.Encode(api.AppHealthResponse{AppID: appID, ProjectID: projectID, EnvironmentID: envID,
+						Scope: "staging", Status: "healthy", Phase: "serving", EvaluatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+						ValidForSeconds: 120, ServingDeploymentIDs: []string{serving}})
+				case "/v1/deployments/" + rollout:
+					deployment := api.DeploymentResponse{ID: rollout, AppID: appID, Scope: "staging", Status: "live",
+						TrafficPercent: 100, RolloutState: "complete", RolloutCompletedAt: &completed}
+					if routeReads.Load() > 0 {
+						deployment.PromotedAt = &now
+					}
+					_ = enc.Encode(deployment)
+				case "/v1/deployments/" + replacement:
+					_ = enc.Encode(api.DeploymentResponse{ID: replacement, AppID: appID, Scope: "staging", Status: "live",
+						TrafficPercent: 100, RolloutState: "complete", RolloutCompletedAt: &replacementCompleted})
+				case "/v1/apps/" + app + "/debug/requests/route-recovery":
+					routeReads.Add(1)
+					end, err := time.Parse(time.RFC3339, r.URL.Query().Get("until"))
+					if err != nil {
+						t.Errorf("invalid route window: %v", err)
+					}
+					_ = enc.Encode(api.DebugRouteRecoveryEvidence{AppID: appID, ProjectID: projectID, EnvironmentID: envID,
+						Scope: "staging", Route: route, WindowStart: end.Add(-api.AppHealthMetricsWindow), WindowEnd: end,
+						ServingDeploymentIDs: []string{serving}, Coverage: "observed_only", RequestCount: 100})
+				default:
+					t.Errorf("unexpected verification request: %s", r.URL)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			t.Setenv("FAAS_API", server.URL)
+			t.Setenv("FAAS_TOKEN", "fp_live_test")
+			var stdout bytes.Buffer
+			old := osStdout
+			osStdout = &stdout
+			t.Cleanup(func() { osStdout = old })
+
+			args := []string{"--json", "debug", "verify", "--from", bundle}
+			code := Run(append(args, "--output", reportPath))
+			first, err := readDebugVerificationReport(reportPath)
+			if err != nil || code != 2 || first.Reason != tc.reason || first.RetryAt == nil ||
+				first.Current != nil || first.CurrentWindow != nil || routeReads.Load() != 1 ||
+				first.VerificationTarget == nil || first.VerificationTarget.DeploymentID != rollout ||
+				first.Resume == nil || first.Resume.Rollout == nil || first.Resume.Rollout.DeploymentID != rollout ||
+				!first.Resume.Rollout.CompletedAt.Equal(completed) {
+				t.Fatalf("final recheck did not save the original rollout without stale evidence: exit=%d err=%v output=%s", code, err, &stdout)
+			}
+			// Simulate the saved cooldown elapsing before the next invocation.
+			first.RetryAt = new(time.Now().Add(-time.Second))
+			elapsed := filepath.Join(dir, "elapsed.json")
+			if err := writeDebugVerificationReport(elapsed, first); err != nil {
+				t.Fatal(err)
+			}
+			replaced.Store(true)
+			stdout.Reset()
+			code = Run(append(args, "--resume", elapsed))
+			var resumed debugVerificationReport
+			if err := json.Unmarshal(stdout.Bytes(), &resumed); err != nil || code != 2 || resumed.Reason != "saved_rollout_not_serving" ||
+				routeReads.Load() != 1 || resumed.RolloutReplacement == nil || resumed.RolloutReplacement.PreviousDeploymentID != rollout ||
+				!slices.Equal(resumed.RolloutReplacement.CandidateDeploymentIDs, []string{replacement}) {
+				t.Fatalf("resume followed the replacement rollout: exit=%d reads=%d err=%v output=%s", code, routeReads.Load(), err, &stdout)
+			}
+		})
 	}
 }

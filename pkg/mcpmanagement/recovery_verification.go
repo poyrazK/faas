@@ -127,6 +127,7 @@ type RecoveryVerification struct {
 	FailureSignal        *RecoveryFailureSignal       `json:"failure_signal,omitempty"`
 	Latency              *RecoveryLatencyVerification `json:"latency,omitempty"`
 	StartupGroup         string                       `json:"startup_group,omitempty"`
+	resumeRollout        *RecoveryRolloutReference
 }
 
 // RecoveryVerificationOptions selects the change boundary and optional startup group.
@@ -152,7 +153,7 @@ func (o RecoveryVerification) RolloutForResume() *RecoveryRolloutReference {
 	if o.awaitingRollout() {
 		return &RecoveryRolloutReference{DeploymentID: o.ChangeDetection.DeploymentID}
 	}
-	return nil
+	return o.resumeRollout
 }
 
 func (o *RecoveryVerification) awaitingRollout() bool {
@@ -180,6 +181,7 @@ func VerifyIncidentRecoveryWithOptions(ctx context.Context, client *api.Client, 
 		StartupGroup: opts.StartupGroup, expectedRollout: opts.ExpectedRollout,
 	})
 	var retryAt *time.Time
+	var resumeRollout *RecoveryRolloutReference
 	summary := "A read needed for verification could not be completed. Try verification again."
 	if err == nil {
 		verification := result.value.(*RecoveryVerification)
@@ -187,6 +189,7 @@ func VerifyIncidentRecoveryWithOptions(ctx context.Context, client *api.Client, 
 			return *verification, nil
 		}
 		retryAt = verification.RetryAt
+		resumeRollout = verification.RolloutForResume()
 		summary = "The final scope check could not be completed. Try verification again."
 	}
 	if !api.TransientReadError(err) {
@@ -198,6 +201,7 @@ func VerifyIncidentRecoveryWithOptions(ctx context.Context, client *api.Client, 
 		return RecoveryVerification{RetryAt: retryAt}, err
 	}
 	retry.CheckedAt, retry.RetryAt, retry.StartupGroup = now, retryAt, opts.StartupGroup
+	retry.resumeRollout = resumeRollout
 	if baseline.Latency != nil {
 		retry.StartupGroup = cmp.Or(retry.StartupGroup, baseline.Latency.StartupGroup)
 	}
@@ -499,6 +503,7 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 					}
 					fresh.CheckedAt, fresh.StartupGroup, fresh.RetryAt = time.Now().UTC(), out.StartupGroup, out.RetryAt
 					fresh.ServingDeploymentIDs = current.ServingDeploymentIDs
+					fresh.resumeRollout = out.RolloutForResume()
 					fresh.inconclusive(reason, summary)
 					*out = *fresh
 				}
