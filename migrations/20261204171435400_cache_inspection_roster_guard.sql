@@ -1,4 +1,4 @@
--- filename: 20261204123642100_cache_inspection_roster_guard.sql
+-- filename: 20261204171435400_cache_inspection_roster_guard.sql
 -- migration-compat: expand
 
 -- +goose Up

@@ -28,11 +28,11 @@ const dispatchWAFEmergency = "waf-emergency"
 
 func cmdWAFEmergencyDispatch(args []string) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(osStderr, "gregalectl waf-emergency: missing subcommand; want list|check|add|mode|remove")
+		_, _ = fmt.Fprintln(osStderr, "gregalectl waf-emergency: missing subcommand; want list|stats|check|add|mode|remove")
 		return 2
 	}
 	handlers := map[string]func([]string) int{
-		"list": cmdWAFEmergencyList, "check": cmdWAFEmergencyCheck, "add": cmdWAFEmergencyAdd,
+		"list": cmdWAFEmergencyList, "stats": cmdWAFEmergencyStats, "check": cmdWAFEmergencyCheck, "add": cmdWAFEmergencyAdd,
 		"mode": cmdWAFEmergencyMode, "remove": cmdWAFEmergencyRemove,
 	}
 	handler, ok := handlers[args[0]]
