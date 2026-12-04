@@ -7,6 +7,11 @@ for one customer's traffic.
 
 ## Write the rule
 
+Start from `deploy/waf-emergency/library.json` when the CVE is already
+there (Log4Shell, Spring4Shell, Text4Shell, the Next.js middleware bypass,
+React Server Components); `deploy/waf-emergency/README.md` says what each
+matches and what to watch for.
+
 One SecLang `SecRule` per rule (a chain counts as one):
 
 - its `id` is 10000 plus the GM number (`GM-0042` → `id:10042`);

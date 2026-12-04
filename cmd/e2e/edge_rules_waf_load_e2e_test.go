@@ -27,6 +27,13 @@ package e2e_test
 // (wafLoadBodyCorpus) and releases edge_waf_strict_inspection and
 // edge_waf_inline_body, so the in-path check also scores each body's first
 // 2 KiB (ADR-831 amendment 22).
+// FAAS_E2E_WAF_LOAD_EMERGENCY=N also writes N WAF emergency rules in observe
+// (wafEmergencyLoadRules: deploy/waf-emergency/library.json, then generated
+// rules of the same shapes) and adds requests that match them; the report
+// then gives gateway_waf_emergency_check_seconds, and with the gate on each
+// rate up to 500 req/s fails unless its p95 is at most 0.3 ms and at most
+// 0.1% of emergency checks were skipped (ADR-20261202210153 decision 5).
+// FAAS_E2E_WAF_LOAD_MODE=none with it measures the emergency check alone.
 
 import (
 	"bufio"
@@ -180,6 +187,10 @@ func TestEdgeWAFInlineLoad_E2E(t *testing.T) {
 	}
 	key := h.SeedAccount(ctx, api.PlanPro)
 	hosts := seedWAFLoadApps(t, h, pool, key, apps, mode)
+	emergency := envInts(t, "FAAS_E2E_WAF_LOAD_EMERGENCY", []int{0})[0]
+	if emergency > 0 {
+		writeWAFEmergencyLoadRules(t, pool, wafEmergencyLoadRules(t, emergency))
+	}
 	resetEdgeRuleCache(t, h)
 
 	client := &http.Client{
@@ -192,6 +203,9 @@ func TestEdgeWAFInlineLoad_E2E(t *testing.T) {
 	if bodies {
 		benign, attacks = wafLoadBodyCorpus()
 	}
+	if emergency > 0 {
+		attacks = append(attacks, wafEmergencyLoadAttacks()...)
+	}
 	// The first check compiles the in-path rule set; warm it and the
 	// connection pool up before measuring.
 	got := driveWAFLoad(t, client, h.EdgeURL(), hosts, benign, attacks, 100, 3*time.Second)
@@ -200,13 +214,19 @@ func TestEdgeWAFInlineLoad_E2E(t *testing.T) {
 			mode, got.attacksWarned, got.attacks, got.benignWarned, got.statuses)
 	}
 	gatewayPID := childPID(t, "gatewayd-internal")
-	t.Logf("in-path WAF load: %d apps, WAF mode %s, strict inspection %v, bodies %v, %ds per rate, gatewayd-internal pid %d, test GOMAXPROCS %d",
-		apps, mode, strict, bodies, seconds, gatewayPID, runtime.GOMAXPROCS(0))
+	t.Logf("in-path WAF load: %d apps, WAF mode %s, strict inspection %v, bodies %v, %d emergency rules, %ds per rate, gatewayd-internal pid %d, test GOMAXPROCS %d",
+		apps, mode, strict, bodies, emergency, seconds, gatewayPID, runtime.GOMAXPROCS(0))
 	for _, rate := range rates {
 		before, cpuBefore := scrapeWAFInline(t, h), processCPUSeconds(gatewayPID)
 		got := driveWAFLoad(t, client, h.EdgeURL(), hosts, benign, attacks, rate, time.Duration(seconds)*time.Second)
 		after, cpuAfter := scrapeWAFInline(t, h), processCPUSeconds(gatewayPID)
-		reportWAFLoad(t, rate, got, after.minus(before), cpuAfter-cpuBefore, os.Getenv("FAAS_E2E_WAF_LOAD_GATE") == "1")
+		gate := os.Getenv("FAAS_E2E_WAF_LOAD_GATE") == "1"
+		checks := after.minus(before)
+		// With no kind=waf rule there is no in-path WAF check to gate.
+		reportWAFLoad(t, rate, got, checks, cpuAfter-cpuBefore, gate && mode != "none")
+		if emergency > 0 {
+			reportWAFEmergencyLoad(t, rate, checks, gate)
+		}
 	}
 }
 
@@ -350,10 +370,16 @@ type wafInlineScrape struct {
 	buckets     map[float64]float64
 	outcomes    map[string]float64
 	unknownHost map[string]float64
+	// emergency* are the WAF emergency check's histogram, outcomes and
+	// matches (gateway_waf_emergency_*).
+	emergencyBuckets  map[float64]float64
+	emergencyOutcomes map[string]float64
+	emergencyMatches  float64
 }
 
 func newWAFInlineScrape() wafInlineScrape {
-	return wafInlineScrape{buckets: map[float64]float64{}, outcomes: map[string]float64{}, unknownHost: map[string]float64{}}
+	return wafInlineScrape{buckets: map[float64]float64{}, outcomes: map[string]float64{}, unknownHost: map[string]float64{},
+		emergencyBuckets: map[float64]float64{}, emergencyOutcomes: map[string]float64{}}
 }
 
 func (s wafInlineScrape) minus(o wafInlineScrape) wafInlineScrape {
@@ -367,6 +393,13 @@ func (s wafInlineScrape) minus(o wafInlineScrape) wafInlineScrape {
 	for k, n := range s.unknownHost {
 		out.unknownHost[k] = n - o.unknownHost[k]
 	}
+	for le, n := range s.emergencyBuckets {
+		out.emergencyBuckets[le] = n - o.emergencyBuckets[le]
+	}
+	for k, n := range s.emergencyOutcomes {
+		out.emergencyOutcomes[k] = n - o.emergencyOutcomes[k]
+	}
+	out.emergencyMatches = s.emergencyMatches - o.emergencyMatches
 	return out
 }
 
@@ -395,7 +428,7 @@ func scrapeWAFInline(t *testing.T, h *e2etest.Harness) wafInlineScrape {
 			continue
 		}
 		switch name {
-		case "gateway_waf_inline_seconds_bucket":
+		case "gateway_waf_inline_seconds_bucket", "gateway_waf_emergency_check_seconds_bucket":
 			le := labelValue(labels, "le")
 			bound := math.Inf(1)
 			if le != "+Inf" {
@@ -403,7 +436,15 @@ func scrapeWAFInline(t *testing.T, h *e2etest.Harness) wafInlineScrape {
 					continue
 				}
 			}
-			out.buckets[bound] += n
+			if name == "gateway_waf_emergency_check_seconds_bucket" {
+				out.emergencyBuckets[bound] += n
+			} else {
+				out.buckets[bound] += n
+			}
+		case "gateway_waf_emergency_checks_total":
+			out.emergencyOutcomes[labelValue(labels, "outcome")] += n
+		case "gateway_waf_emergency_matches_total":
+			out.emergencyMatches += n
 		case "gateway_waf_inline_checks_total":
 			out.outcomes[labelValue(labels, "outcome")] += n
 		case "gateway_route_lookup_unknown_host_total":
@@ -426,18 +467,22 @@ func labelValue(labels, name string) string {
 // quantile interpolates within histogram buckets, as histogram_quantile
 // does; a quantile beyond the last finite bound reports that bound.
 func (s wafInlineScrape) quantile(q float64) float64 {
-	bounds := make([]float64, 0, len(s.buckets))
-	for le := range s.buckets {
+	return bucketQuantile(s.buckets, q)
+}
+
+func bucketQuantile(buckets map[float64]float64, q float64) float64 {
+	bounds := make([]float64, 0, len(buckets))
+	for le := range buckets {
 		bounds = append(bounds, le)
 	}
 	slices.Sort(bounds)
-	if len(bounds) == 0 || s.buckets[bounds[len(bounds)-1]] == 0 {
+	if len(bounds) == 0 || buckets[bounds[len(bounds)-1]] == 0 {
 		return 0
 	}
-	rank := q * s.buckets[bounds[len(bounds)-1]]
+	rank := q * buckets[bounds[len(bounds)-1]]
 	lower, below := 0.0, 0.0
 	for _, le := range bounds {
-		cum := s.buckets[le]
+		cum := buckets[le]
 		if cum >= rank {
 			if math.IsInf(le, 1) || cum == below {
 				return lower
