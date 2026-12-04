@@ -4414,6 +4414,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				responseChecker.CachePreflight(w, r, handler)
 				return
 			}
+			if strings.HasSuffix(r.URL.Path, api.CacheInspectControlSuffix) || strings.HasSuffix(r.URL.Path, api.CacheInspectBatchControlSuffix) {
+				serveCacheInspection(w, r, handler.InspectResponseCache)
+				return
+			}
 			if strings.HasSuffix(r.URL.Path, "/response-check") {
 				responseChecker.ServeHTTP(w, r)
 				return

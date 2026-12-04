@@ -118,18 +118,22 @@ func (c *ResponseCache) stagedCacheEntry(key CacheKey, host, stageID string, rev
 	return nil, c.generation, false
 }
 
-func (h *Handler) lookupCacheWithStage(ctx context.Context, key CacheKey, productionHost string) (string, *cacheEntry) {
+func (h *Handler) lookupCacheWithStage(ctx context.Context, key CacheKey, productionHost string) (string, *cacheEntry, cacheWakeReason) {
 	cache := h.responseCache
 	routing, _ := publicRoutingSnapshot(ctx)
 	if productionHost == "" || routing.CacheStageID == "" || routing.CacheStageRevision <= 0 {
-		return cache.get(key, productionHost)
+		return cache.getWithWakeReason(key, productionHost)
 	}
 	staged, generation, known := cache.stagedCacheEntry(key, productionHost, routing.CacheStageID, routing.CacheStageRevision)
 	if staged != nil {
-		return "fresh", staged
+		return "fresh", staged, cacheWakeUnknown
 	}
 	if known || h.cacheStageLoader == nil {
-		return cache.get(key, productionHost)
+		outcome, entry, reason := cache.getWithWakeReason(key, productionHost)
+		if entry == nil && !known && reason != cacheWakeStoreUnavailable {
+			reason = cacheWakeUnknown
+		}
+		return outcome, entry, reason
 	}
 	// A newly entered or restarted gateway can recover a committed group
 	// without waking the origin. Share the bounded read across requests.
@@ -148,9 +152,17 @@ func (h *Handler) lookupCacheWithStage(ctx context.Context, key CacheKey, produc
 	select {
 	case <-wait.Done():
 	case <-result:
-		if entry, _, _ := cache.stagedCacheEntry(key, productionHost, routing.CacheStageID, routing.CacheStageRevision); entry != nil {
-			return "fresh", entry
+		var stagedEntry *cacheEntry
+		stagedEntry, _, known = cache.stagedCacheEntry(key, productionHost, routing.CacheStageID, routing.CacheStageRevision)
+		if stagedEntry != nil {
+			return "fresh", stagedEntry, cacheWakeUnknown
 		}
 	}
-	return cache.get(key, productionHost)
+	outcome, entry, finalReason := cache.getWithWakeReason(key, productionHost)
+	if entry == nil && !known && finalReason != cacheWakeStoreUnavailable {
+		// A committed stage could have supplied a copy. Its contents were
+		// still unknown when this request fell through to the app.
+		finalReason = cacheWakeUnknown
+	}
+	return outcome, entry, finalReason
 }

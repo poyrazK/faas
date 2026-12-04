@@ -500,6 +500,10 @@ The response's `title` and `detail` describe the failure.
 
 HTTP 409 Conflict · Cache preparation paused promotion
 
+### `cache_saved_check_limit`
+
+HTTP 409 Conflict · Saved cache check limit reached
+
 ### `cache_shrink_needs_evict`
 
 HTTP 409 Conflict · Shrinking needs --evict

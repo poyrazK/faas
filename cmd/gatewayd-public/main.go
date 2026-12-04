@@ -58,6 +58,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
+	"github.com/onebox-faas/faas/internal/gatewayinventory"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid"
 	"github.com/onebox-faas/faas/pkg/apidgrpc"
@@ -440,8 +441,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 	var placement *edgePlacement
 	var lfd *localFirstDialer
 	if edgeMode == edgeModeCompute {
-		// ADR-1343 §2: this node's gatewayd-internal first, the compute pool
-		// only while it is unhealthy.
+		// ADR-1343: prefer this node's gatewayd-internal while it is healthy
+		// and has active inventory membership, then use the compute pool.
 		localDialer := gateway.NewUnixSocketDialer(envOr("FAAS_INTERNAL_SOCKET", defaultInternalSocket))
 		cgp := newComputeGatewayPool(pgStore, log).(*computeGatewayPool).withRestartWait()
 		go cgp.WatchReadiness(ctx)
@@ -449,8 +450,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 			go cgp.WatchInvalidations(ctx, pool)
 		}
 		// ADR-1343 §6: FAAS_NODE_NAME is the name vmmd registers this node
-		// under (the shared node-name drop-in), so a drain in the registry
-		// withdraws this edge's local path.
+		// under (the shared node-name drop-in). That registry entry controls
+		// when this edge may route to the local gateway.
 		lfd = newLocalFirstDialer(localDialer, cgp, internalURL, edgeMetricsSet, log).
 			withDrainWatch(strings.TrimSpace(os.Getenv("FAAS_NODE_NAME")), cgp)
 		if envBoolOr(edgePlacementRoutingEnv, false) {
@@ -872,6 +873,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 	controlMux := gateway.ControlMuxWithExtra(gatewayMetrics,
 		prometheus.Gatherers{opsMetrics.Registry(), budgetReg, tcpMetrics.Registry(), udpMetrics.Registry(), tlsAskReg, edgeMetricsSet.registry, trafficSecurityPeers.registry},
 		probe.ReadyFunc(), drainTracker)
+	if dynamicUpstream {
+		controlMux.HandleFunc("GET "+gatewayinventory.ControlPath, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set(gatewayinventory.Header, "1")
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
 	installOnDemandTLSAsk(controlMux, pgStore, domains, tlsAskReg, log)
 	controlAddr := envOr("FAAS_PUBLIC_CONTROL_ADDR", defaultPublicControlAddr)
 	listenAddr := envOr("FAAS_PUBLIC_LISTEN_ADDR", defaultListenAddr)
