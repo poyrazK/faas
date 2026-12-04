@@ -112,7 +112,9 @@ func TestServeCacheInspectionBatchReturnsCompletedRoutesAtDeadline(t *testing.T)
 	if results[0].AppID != app || results[0].RuleID != inputs[0].RuleID ||
 		results[0].Result.State != "unavailable" || results[0].Result.Reason != "gateway_unavailable" ||
 		results[1].RuleID != inputs[1].RuleID || results[1].Result.ContentVersion != "older-release" ||
-		!results[1].FreshUntil.Equal(freshUntil) {
+		results[1].FreshnessTiming == nil || results[1].FreshnessTiming.ServerElapsed < api.CacheInspectProbeTimeout ||
+		results[1].FreshnessTiming.Remaining <= 0 || results[1].FreshnessTiming.Remaining >= 45*time.Second ||
+		bytes.Contains(rec.Body.Bytes(), []byte(`"fresh_until"`)) {
 		t.Fatalf("batch failed to preserve the completed route: %+v", results)
 	}
 }

@@ -15,6 +15,10 @@ const (
 
 	// CacheInspectProbeTimeout bounds gateway inspection work within a probe.
 	CacheInspectProbeTimeout = 2 * time.Second
+
+	// CacheInspectRequestMaxBytes allows a 4 KiB path and a hostname even
+	// when the caller uses JSON unicode escapes.
+	CacheInspectRequestMaxBytes = 32 << 10
 )
 
 // InspectEdgeRuleCache reads cache metadata for a public URL without waking the app.
@@ -46,11 +50,20 @@ type CacheInspectControlRequest struct {
 }
 
 type CacheInspectControlResponse struct {
-	AppID  string             `json:"app_id"`
-	RuleID string             `json:"rule_id"`
-	Result CacheInspectResult `json:"result"`
-	// FreshUntil is the gateway-observed deadline. Older gateways omit it.
-	FreshUntil time.Time `json:"fresh_until,omitzero"`
+	AppID           string                       `json:"app_id"`
+	RuleID          string                       `json:"rule_id"`
+	Result          CacheInspectResult           `json:"result"`
+	FreshnessTiming *CacheInspectFreshnessTiming `json:"freshness_timing,omitempty"`
+	// FreshUntil is local to the gateway. The control handler converts it to
+	// time remaining before forwarding the observation.
+	FreshUntil time.Time `json:"-"`
+}
+
+// CacheInspectFreshnessTiming measures both durations on the gateway at
+// response time. The API server uses its own request times to bound expiry.
+type CacheInspectFreshnessTiming struct {
+	Remaining     time.Duration `json:"remaining_ns"`
+	ServerElapsed time.Duration `json:"server_elapsed_ns"`
 }
 
 // ParseCacheCheckPath preserves escapes, query ordering, and an empty query.

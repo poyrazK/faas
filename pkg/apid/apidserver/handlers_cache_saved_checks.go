@@ -56,7 +56,7 @@ func (s *server) createCacheSavedCheck(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	var input api.CacheSavedCheckRequest
-	if err := decodeJSONSized(r, &input, 12<<10); err != nil {
+	if err := decodeJSONSized(r, &input, api.CacheInspectRequestMaxBytes); err != nil {
 		api.WriteProblem(w, cacheCheckValidation("send a cache rule ID and a concrete public GET URL to inspect"))
 		return
 	}

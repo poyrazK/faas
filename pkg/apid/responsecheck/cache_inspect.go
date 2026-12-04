@@ -31,10 +31,10 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 	// Allow the gateway to return partial results after its route deadline.
 	const batchRequestTimeout = api.CacheInspectProbeTimeout + time.Second
 	results := make([][]api.CacheSavedCheckGatewayResult, len(inputs))
-	freshUntil := make([][]time.Time, len(inputs))
+	expiry := make([][]cacheInspectionExpiry, len(inputs))
 	for i := range inputs {
 		results[i] = make([]api.CacheSavedCheckGatewayResult, len(targets))
-		freshUntil[i] = make([]time.Time, len(targets))
+		expiry[i] = make([]cacheInspectionExpiry, len(targets))
 	}
 	count := len(inputs) * len(targets)
 	if count == 0 {
@@ -57,9 +57,10 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 		started := time.Now()
 		probeCtx, cancel := context.WithTimeout(ctx, api.CacheInspectProbeTimeout)
 		response, responded := inspectCache(probeCtx, targets[gateway], slug, inputs[route])
+		received := time.Now()
 		cancel()
 		results[route][gateway] = api.CacheSavedCheckGatewayResult{CheckedAt: started, Responded: responded, Result: response.Result}
-		freshUntil[route][gateway] = response.FreshUntil
+		expiry[route][gateway] = cacheInspectionExpiryBounds(response.FreshnessTiming, started, received)
 	}
 	runCacheInspectionJobs(ctx, len(targets), len(inputs), parallel, func(job cacheInspectionJob) bool {
 		gateway := job.gateway
@@ -72,6 +73,7 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 		var responses []api.CacheInspectControlResponse
 		status := requestCacheInspection(probeCtx, targets[gateway], slug, api.CacheInspectBatchControlSuffix,
 			inputs, &responses, api.CacheRefreshMaxRoutes*cacheInspectionResponseBytes+32)
+		received := time.Now()
 		cancel()
 		if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
 			return true
@@ -82,7 +84,7 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 		for route, response := range responses {
 			observed, responded := cacheInspectionResult(response, inputs[route])
 			results[route][gateway] = api.CacheSavedCheckGatewayResult{CheckedAt: started, Responded: responded, Result: observed.Result}
-			freshUntil[route][gateway] = observed.FreshUntil
+			expiry[route][gateway] = cacheInspectionExpiryBounds(observed.FreshnessTiming, started, received)
 		}
 		return false
 	})
@@ -94,26 +96,43 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 			if observation.CheckedAt.IsZero() {
 				observation.Result = unavailableCacheInspection()
 			}
-			adjustCacheInspectionFreshness(&observation.Result, observation.CheckedAt, completed, freshUntil[route][i])
+			adjustCacheInspectionFreshness(&observation.Result, observation.CheckedAt, completed, expiry[route][i])
 			observation.CheckedAt = completed.UTC()
 		}
 	}
 	return results
 }
 
-func adjustCacheInspectionFreshness(result *api.CacheInspectResult, started, completed, freshUntil time.Time) {
+type cacheInspectionExpiry struct {
+	earliest time.Time
+	latest   time.Time
+}
+
+func cacheInspectionExpiryBounds(timing *api.CacheInspectFreshnessTiming, started, received time.Time) cacheInspectionExpiry {
+	if timing == nil || timing.ServerElapsed < 0 || timing.ServerElapsed > received.Sub(started) {
+		return cacheInspectionExpiry{}
+	}
+	// The gateway sent the measurement between the earliest time it could
+	// have finished its work and when we received it. Both bounds use our clock.
+	return cacheInspectionExpiry{
+		earliest: started.Add(timing.ServerElapsed).Add(timing.Remaining),
+		latest:   received.Add(timing.Remaining),
+	}
+}
+
+func adjustCacheInspectionFreshness(result *api.CacheInspectResult, started, completed time.Time, expiry cacheInspectionExpiry) {
 	if result.FreshForSeconds == nil {
 		return
 	}
 	seconds := *result.FreshForSeconds
-	if freshUntil.IsZero() {
+	if expiry.earliest.IsZero() {
 		// An older gateway supplies a rounded count. Estimate the minimum
 		// remaining time and retain the state it actually observed.
 		elapsed := completed.Sub(started)
 		seconds -= int64((elapsed + time.Second - 1) / time.Second)
 	} else {
-		seconds = min(seconds, int64(freshUntil.Sub(completed)/time.Second))
-		if result.State == "fresh" && !freshUntil.After(completed) {
+		seconds = min(seconds, int64(expiry.earliest.Sub(completed)/time.Second))
+		if result.State == "fresh" && !expiry.latest.After(completed) {
 			result.State = "stale"
 		}
 	}
@@ -211,11 +230,14 @@ func requestCacheInspection(ctx context.Context, gatewayURL, slug, suffix string
 	if err != nil {
 		return 0
 	}
-	body, err := json.Marshal(input)
-	if err != nil {
+	var body bytes.Buffer
+	encoder := json.NewEncoder(&body)
+	// Preserve compact JSON for concrete URLs that contain ampersands.
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(input); err != nil {
 		return 0
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &body)
 	if err != nil {
 		return 0
 	}

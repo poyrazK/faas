@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -26,7 +27,7 @@ func TestCacheSavedChecksRunMetadataAndRevalidateDeletedRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	const host = "prices.example.com"
-	const path = "/api/%70ricing?currency=USD&currency=CAD"
+	path := "/api/%70ricing?" + strings.Repeat("x&", 1950) + "currency=USD&currency=CAD"
 	if _, err := store.CreateCustomDomain(t.Context(), host, appID, "challenge"); err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +39,7 @@ func TestCacheSavedChecksRunMetadataAndRevalidateDeletedRule(t *testing.T) {
 		reads.Add(1)
 		var input api.CacheInspectControlRequest
 		if r.URL.Path != "/v1/internal/apps/shop/cache-inspect" || r.Method != http.MethodPost ||
-			json.NewDecoder(r.Body).Decode(&input) != nil || input.AppID != appID || input.RuleID != rule.ID ||
+			json.NewDecoder(http.MaxBytesReader(w, r.Body, 12<<10)).Decode(&input) != nil || input.AppID != appID || input.RuleID != rule.ID ||
 			input.Host != host || input.Path != path {
 			t.Errorf("unexpected cache metadata request: %s %s %+v", r.Method, r.URL, input)
 		}

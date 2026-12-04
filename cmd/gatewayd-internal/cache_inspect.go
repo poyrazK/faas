@@ -6,11 +6,13 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
 func serveCacheInspection(w http.ResponseWriter, r *http.Request, inspect func(context.Context, string, api.CacheInspectControlRequest) api.CacheInspectControlResponse) {
+	started := time.Now()
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
@@ -55,14 +57,28 @@ func serveCacheInspection(w http.ResponseWriter, r *http.Request, inspect func(c
 		return response
 	}
 	if !batch {
+		response := observe(ctx, single)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(observe(ctx, single))
+		setCacheInspectionTiming(&response, started, time.Now())
+		_ = json.NewEncoder(w).Encode(response)
 		return
 	}
 
 	results := inspectCacheBatch(ctx, inputs, observe)
+	sent := time.Now()
+	for i := range results {
+		setCacheInspectionTiming(&results[i], started, sent)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(results)
+}
+
+func setCacheInspectionTiming(response *api.CacheInspectControlResponse, started, sent time.Time) {
+	if !response.FreshUntil.IsZero() {
+		response.FreshnessTiming = &api.CacheInspectFreshnessTiming{
+			Remaining: response.FreshUntil.Sub(sent), ServerElapsed: sent.Sub(started),
+		}
+	}
 }
 
 func inspectCacheBatch(ctx context.Context, inputs []api.CacheInspectControlRequest, observe func(context.Context, api.CacheInspectControlRequest) api.CacheInspectControlResponse) []api.CacheInspectControlResponse {

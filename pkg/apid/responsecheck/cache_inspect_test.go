@@ -16,13 +16,19 @@ import (
 func TestInspectCacheGatewaysKeepsPartialResults(t *testing.T) {
 	input := api.CacheInspectControlRequest{
 		AppID: "app", RuleID: "rule",
-		CacheInspectRequest: api.CacheInspectRequest{Host: "prices.example.test", Path: "/api/%70ricing?currency=USD&currency=CAD"},
+		CacheInspectRequest: api.CacheInspectRequest{
+			Host: "prices.example.test",
+			Path: "/api/%70ricing?" + strings.Repeat("x&", 1950) + "currency=USD&currency=CAD",
+		},
+	}
+	if _, err := api.ParseCacheCheckPath(input.Path, http.MethodGet); err != nil {
+		t.Fatal(err)
 	}
 	gateway := func(result api.CacheInspectResult) *httptest.Server {
 		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var request api.CacheInspectControlRequest
 			if r.Method != http.MethodPost || r.URL.Path != "/v1/internal/apps/shop/cache-inspect" ||
-				json.NewDecoder(r.Body).Decode(&request) != nil || request != input {
+				json.NewDecoder(http.MaxBytesReader(w, r.Body, 12<<10)).Decode(&request) != nil || request != input {
 				t.Errorf("unexpected inspection: %s %s %+v", r.Method, r.URL, request)
 			}
 			_ = json.NewEncoder(w).Encode(api.CacheInspectControlResponse{
@@ -70,11 +76,12 @@ func TestInspectCacheGatewaysAccountsForProbeTimeInFreshness(t *testing.T) {
 		freshness         int64
 		lifetime          time.Duration
 		measureAfterDelay bool
+		gatewayClockSkew  time.Duration
 		want              int64
 		wantState         string
 	}{
-		{name: "copy expires while waiting for another gateway", delays: []time.Duration{10 * time.Millisecond, 1350 * time.Millisecond}, freshness: 1, lifetime: time.Second, want: 0, wantState: "stale"},
-		{name: "slow gateway measures after loading the cache", delays: []time.Duration{1100 * time.Millisecond}, freshness: 1, lifetime: 1800 * time.Millisecond, measureAfterDelay: true, want: 1, wantState: "fresh"},
+		{name: "expired copy with a fast gateway clock", delays: []time.Duration{10 * time.Millisecond, 1350 * time.Millisecond}, freshness: 1, lifetime: time.Second, gatewayClockSkew: 2 * time.Second, want: 0, wantState: "stale"},
+		{name: "slow gateway with a clock behind measures after loading the cache", delays: []time.Duration{1100 * time.Millisecond}, freshness: 1, lifetime: 1800 * time.Millisecond, measureAfterDelay: true, gatewayClockSkew: -2 * time.Second, want: 1, wantState: "fresh"},
 		{name: "legacy elapsed time can lower the estimate without changing the state", delays: []time.Duration{1100 * time.Millisecond}, freshness: 1, want: 0, wantState: "fresh"},
 		{name: "round once at batch end", delays: []time.Duration{10 * time.Millisecond, 120 * time.Millisecond}, freshness: 2, want: 1, wantState: "fresh"},
 		{name: "rounding to zero can still be fresh", delays: []time.Duration{10 * time.Millisecond}, freshness: 1, want: 0, wantState: "fresh"},
@@ -84,12 +91,13 @@ func TestInspectCacheGatewaysAccountsForProbeTimeInFreshness(t *testing.T) {
 			targets := make([]string, len(test.delays))
 			for i, delay := range test.delays {
 				gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					started := time.Now().Add(test.gatewayClockSkew)
 					if test.measureAfterDelay {
 						time.Sleep(delay)
 					}
 					var freshUntil time.Time
 					if test.lifetime > 0 {
-						freshUntil = time.Now().Add(test.lifetime).UTC()
+						freshUntil = time.Now().Add(test.gatewayClockSkew).Add(test.lifetime)
 					}
 					age := int64(60) - test.freshness
 					result := api.CacheInspectResult{
@@ -99,9 +107,14 @@ func TestInspectCacheGatewaysAccountsForProbeTimeInFreshness(t *testing.T) {
 					if !test.measureAfterDelay {
 						time.Sleep(delay)
 					}
-					_ = json.NewEncoder(w).Encode(api.CacheInspectControlResponse{
-						AppID: input.AppID, RuleID: input.RuleID, Result: result, FreshUntil: freshUntil,
-					})
+					response := api.CacheInspectControlResponse{AppID: input.AppID, RuleID: input.RuleID, Result: result}
+					if !freshUntil.IsZero() {
+						sent := time.Now().Add(test.gatewayClockSkew)
+						response.FreshnessTiming = &api.CacheInspectFreshnessTiming{
+							Remaining: freshUntil.Sub(sent), ServerElapsed: sent.Sub(started),
+						}
+					}
+					_ = json.NewEncoder(w).Encode(response)
 				}))
 				t.Cleanup(gateway.Close)
 				targets[i] = gateway.URL

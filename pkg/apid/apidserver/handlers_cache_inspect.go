@@ -19,7 +19,7 @@ func (s *server) inspectEdgeRuleCache(w http.ResponseWriter, r *http.Request, ac
 		return
 	}
 	var input api.CacheInspectRequest
-	if err := decodeJSONSized(r, &input, 12<<10); err != nil {
+	if err := decodeJSONSized(r, &input, api.CacheInspectRequestMaxBytes); err != nil {
 		api.WriteProblem(w, cacheCheckValidation("send a hostname and a concrete public GET path"))
 		return
 	}
