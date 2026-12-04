@@ -4021,11 +4021,12 @@ const (
 	AlertMetricWorkflowWaitingAge     AlertMetric = "workflow_waiting_age_seconds"
 	AlertMetricWorkflowDueAge         AlertMetric = "workflow_due_age_seconds"
 	// ADR-746: guest log lines vmmd classified as error / warn in the window.
-	AlertMetricLogErrorLines    AlertMetric = "log_error_lines"
-	AlertMetricLogWarnLines     AlertMetric = "log_warn_lines"
-	AlertMetricEdgeRuleHits     AlertMetric = "edge_rule_hits"     // ADR-1192
-	AlertMetricEdgeRuleLogHits  AlertMetric = "edge_rule_log_hits" // ADR-1192
-	AlertMetricEdgeRuleActivity AlertMetric = "edge_rule_activity" // ADR-1192 amendment
+	AlertMetricLogErrorLines     AlertMetric = "log_error_lines"
+	AlertMetricLogWarnLines      AlertMetric = "log_warn_lines"
+	AlertMetricEdgeRuleHits      AlertMetric = "edge_rule_hits"     // ADR-1192
+	AlertMetricEdgeRuleLogHits   AlertMetric = "edge_rule_log_hits" // ADR-1192
+	AlertMetricEdgeRuleActivity  AlertMetric = "edge_rule_activity" // ADR-1192 amendment
+	AlertMetricCacheRefreshWakes AlertMetric = api.AlertMetricCacheRefreshWakes
 	// AlertMetricRouteInsightsDetected counts the app's route insights that
 	// became active in the window (ADR-20261020161310).
 	AlertMetricRouteInsightsDetected AlertMetric = "route_insights_detected"
