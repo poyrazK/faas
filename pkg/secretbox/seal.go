@@ -261,7 +261,7 @@ func dedupeRecipients(recipients []*agekey.Recipient) ([]age.Recipient, error) {
 			return nil, errors.New("secretbox: nil recipient")
 		}
 		if r.Kind() == agekey.Hybrid {
-			return nil, fmt.Errorf("secretbox: seal to %s recipient: %w", r.Kind(), ErrHybridSealing)
+			return nil, fmt.Errorf("seal to %s recipient: %w", r.Kind(), ErrHybridSealing)
 		}
 		if _, dup := seen[r.String()]; dup {
 			continue
