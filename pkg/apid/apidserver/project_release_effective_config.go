@@ -103,14 +103,14 @@ func compareReleaseEffectiveConfig(diff api.ProjectReleaseEffectiveConfigDiff, w
 			beforeSealed, beforeUnknown = inheritedBefore.presence(key, from)
 			afterSealed, afterUnknown = inheritedAfter.presence(key, to)
 		}
+		beforeAppSecret := intent.mayDeliverSecret(key, intent.beforeKnown, refs, before)
+		afterAppSecret := intent.mayDeliverSecret(key, intent.afterKnown, refs, after)
 		if !keys[key] && from == to && intent.beforeKnown && intent.afterKnown &&
-			!beforeUnknown && !afterUnknown && beforeSealed == afterSealed {
+			!beforeUnknown && !afterUnknown && beforeSealed == afterSealed && beforeAppSecret == afterAppSecret {
 			continue
 		}
 		row := api.ProjectReleaseEffectiveConfigKey{Key: key}
-		if beforeSealed || afterSealed || beforeUnknown || afterUnknown ||
-			intent.mayDeliverSecret(key, intent.beforeKnown, refs, before) ||
-			intent.mayDeliverSecret(key, intent.afterKnown, refs, after) {
+		if beforeSealed || afterSealed || beforeUnknown || afterUnknown || beforeAppSecret || afterAppSecret {
 			row.Kind = api.ProjectEffectiveConfigUnknown
 			diff.UnknownCount++
 			diff.Coverage = api.ProjectReleaseImpactPartial

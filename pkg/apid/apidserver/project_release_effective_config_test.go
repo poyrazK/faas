@@ -147,3 +147,37 @@ func TestProjectReleaseEffectiveConfigInheritedSecretChanges(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectReleaseEffectiveConfigAppSecretChanges(t *testing.T) {
+	plain := map[string]string{"MODE": "safe"}
+	before := &state.ConfigRevision{Variables: plain}
+	after := &state.ConfigRevision{
+		Variables: plain, Secrets: map[string]state.ConfigSecretFingerprint{"MODE": {Version: 1}},
+	}
+	known := state.ProjectEnvironmentSealedPresence{BeforeKnown: true, AfterKnown: true}
+	window := &projectReleasePlainConfigWindow{sealed: known}
+	intent := projectReleaseSecretIntentWindow{beforeKnown: true, afterKnown: true}
+	for _, tc := range []struct {
+		name          string
+		before, after *state.ConfigRevision
+		grants        json.RawMessage
+		wantUnknown   bool
+	}{
+		{name: "app secret added", before: before, after: after, wantUnknown: true},
+		{name: "app secret removed", before: after, after: before, wantUnknown: true},
+		{name: "app secret unchanged", before: after, after: after},
+		{name: "app secret outside grants", before: before, after: after, grants: json.RawMessage(`{"OTHER":"secret:OTHER"}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := compareReleaseEffectiveConfig(api.ProjectReleaseEffectiveConfigDiff{}, window, tc.before, tc.after, tc.grants, known, intent)
+			if tc.wantUnknown {
+				if got.Coverage != api.ProjectReleaseImpactPartial || got.ChangedCount != 0 || got.UnknownCount != 1 ||
+					len(got.Keys) != 1 || got.Keys[0] != (api.ProjectReleaseEffectiveConfigKey{Key: "MODE", Kind: api.ProjectEffectiveConfigUnknown}) {
+					t.Fatalf("app secret change should leave MODE unknown: %+v", got)
+				}
+			} else if got.Coverage != api.ProjectReleaseImpactComplete || len(got.Keys) != 0 {
+				t.Fatalf("stable effective inputs should have complete coverage with no rows: %+v", got)
+			}
+		})
+	}
+}

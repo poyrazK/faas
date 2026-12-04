@@ -78,7 +78,7 @@ func TestScopedTelemetryPGFiltersBeforeLimitAndExcludesUnattributed(t *testing.T
 		t.Fatal(err)
 	}
 	scopedApp, err := s.CreateApp(ctx, state.App{AccountID: acct.ID, ProjectID: project.ID, Slug: "scoped-telemetry-app",
-		Type: state.AppTypeApp, RAMMB: 128, Manifest: state.AppManifest{RevisionPinTTLSeconds: 3600}})
+		Type: state.AppTypeApp, RAMMB: 128})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestScopedTelemetryPGFiltersBeforeLimitAndExcludesUnattributed(t *testing.T
 		t.Helper()
 		deployment, err := s.CreateDeployment(ctx, state.Deployment{
 			Kind: state.DeploymentKindImage, Status: state.DeployPending, AppID: scopedApp.ID,
-			Scope: scope, ImageDigest: "sha256:scoped", TrafficPercentExplicit: true,
+			Scope: scope, ImageDigest: "sha256:scoped",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -117,11 +117,15 @@ func TestScopedTelemetryPGFiltersBeforeLimitAndExcludesUnattributed(t *testing.T
 	if err := s.SetDeploymentRootfs(ctx, active.ID, "/test/rootfs", "test/"+active.ID, 4096); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.MarkDeploymentLiveDark(ctx, active.ID); err != nil {
+	if err := s.MarkDeploymentLive(ctx, active.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.PublishProjectReleaseSet(ctx, acct.ID, project.ID, stage.Slug, 1800, []state.ProjectReleaseMember{{AppID: scopedApp.ID, DeploymentID: active.ID}}); err != nil {
-		t.Fatal(err)
+	if _, err := s.ProjectEnvironmentWorkloadSpecForDeployment(ctx, acct.ID, project.ID, active.ID); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("expected a legacy stage deployment without a workload pin: %v", err)
+	}
+	runtime, err := s.RuntimeAppEnvForDeployment(ctx, acct.ID, scopedApp.ID, active.ID)
+	if err != nil || runtime.EnvironmentID != stage.ID {
+		t.Fatalf("legacy deployment runtime environment: %+v, %v", runtime, err)
 	}
 	now := time.Now().UTC()
 	// Add more neighboring route names than the route page permits.
@@ -148,6 +152,13 @@ func TestScopedTelemetryPGFiltersBeforeLimitAndExcludesUnattributed(t *testing.T
 	traffic, err := s.ReadRouteTraffic(ctx, trafficQuery)
 	if err != nil || traffic.AmbiguousScope || traffic.Requests != 2 || traffic.ErrorRequests != 0 || traffic.P95Ms != 1 {
 		t.Fatalf("current stage route metrics: %+v, %v", traffic, err)
+	}
+	markers, err := s.ListRouteTrafficReleases(ctx, sqlc.ListRouteTrafficReleasesParams{
+		AccountID: trafficQuery.AccountID, AppID: trafficQuery.AppID, Scope: stage.Slug, EnvironmentID: mustPgUUID(t, stage.ID),
+		WindowUntil: trafficQuery.WindowUntil,
+	})
+	if err != nil || len(markers) != 1 || markers[0].ID != active.ID {
+		t.Fatalf("legacy stage release markers: %+v, %v", markers, err)
 	}
 	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'GET /stage','GET',200,1,$4)", acct.ID, scopedApp.ID, uuid.NewString(), now)
 	traffic, err = s.ReadRouteTraffic(ctx, trafficQuery)

@@ -218,23 +218,43 @@ func TestPgRouteReleaseOverlapSurvivesRollbackPreparation(t *testing.T) {
 			}
 		}
 	}
-	assertOverlap := func() {
+	assertOverlap := func(unattributed bool) {
 		t.Helper()
 		rows, err := store.ReadRouteReleaseOverlap(ctx, args)
 		if err != nil || len(rows) != 2 {
 			t.Fatalf("overlap = %+v, %v, want both deployments", rows, err)
 		}
 		for _, row := range rows {
-			if row.SharedMinutes != 6 || row.Requests != 600 {
-				t.Fatalf("overlap = %+v, want six shared minutes with 600 requests each", row)
+			if row.SharedMinutes != 6 || row.Requests != 600 || row.Unattributed != unattributed {
+				t.Fatalf("overlap = %+v, want six shared minutes with 600 requests each and unattributed=%t", row, unattributed)
 			}
 		}
 	}
-	assertOverlap()
+	assertOverlap(false)
 	if _, err := pool.Exec(ctx, `UPDATE deployments SET rollout_started_at=clock_timestamp() WHERE id=$1`, baseline.ID); err != nil {
 		t.Fatal(err)
 	}
-	assertOverlap()
+	assertOverlap(false)
+	other, err := store.CreateDeployment(ctx, state.Deployment{Kind: state.DeploymentKindImage, Status: state.DeployPending,
+		AppID: app.ID, Scope: api.DefaultEnvScope, ImageDigest: "sha256:other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertOther := func(deploymentID string, receivedAt time.Time) {
+		t.Helper()
+		_, err := pool.Exec(ctx, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,count,received_at) VALUES($1,$2,$3,'GET /checkout','GET',503,900,250,$4)",
+			account.ID, app.ID, deploymentID, receivedAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertOther(other.ID, from.Add(time.Second))
+	args.WindowUntil = state.NewPgtypeTime(until.Add(time.Minute))
+	orphan := uuid.NewString()
+	insertOther(orphan, until.Add(time.Second))
+	assertOverlap(false)
+	insertOther(orphan, from.Add(time.Second))
+	assertOverlap(true)
 }
 
 func TestPgRouteInvestigationExactWindowsWeightedExamplesAndCustomerScope(t *testing.T) {
