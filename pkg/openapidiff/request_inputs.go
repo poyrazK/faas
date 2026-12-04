@@ -42,7 +42,7 @@ func (parser *requestParser) body(raw any) *requestBody {
 		return body
 	}
 	for _, key := range requestSortedKeys(content) {
-		media, valid := requestMedia(key)
+		media, valid := contractMediaRange(key)
 		if !valid || !parser.work.metadata(key) {
 			body.opaque = true
 			parser.unknown("unsupported_media_type", "/requestBody/content")
@@ -87,7 +87,7 @@ func (parser *requestParser) boolean(object map[string]any, key string, fallback
 	return flag, ok
 }
 
-func requestMedia(raw string) (string, bool) {
+func contractMediaRange(raw string) (string, bool) {
 	media, parameters, err := mime.ParseMediaType(raw)
 	if err != nil || len(parameters) != 0 || strings.TrimSpace(raw) != raw {
 		return "", false
@@ -99,15 +99,16 @@ func requestMedia(raw string) (string, bool) {
 	return strings.ToLower(media), true
 }
 
-func requestMediaSchema(content map[string]*requestSchema, media string) *requestSchema {
-	if schema := content[media]; schema != nil {
-		return schema
+func effectiveMediaSchema[T any](content map[string]*T, media string) (*T, bool) {
+	if schema, declared := content[media]; declared {
+		return schema, true
 	}
 	major, _, _ := strings.Cut(media, "/")
-	if schema := content[major+"/*"]; schema != nil {
-		return schema
+	if schema, declared := content[major+"/*"]; declared {
+		return schema, true
 	}
-	return content["*/*"]
+	schema, declared := content["*/*"]
+	return schema, declared
 }
 
 func (work *requestWork) compareBody(row *RequestRoute, before, after *requestBody) {
@@ -134,12 +135,12 @@ func (work *requestWork) compareBody(row *RequestRoute, before, after *requestBo
 		keys[key] = true
 	}
 	for _, media := range requestSortedKeys(keys) {
-		baseline := requestMediaSchema(before.content, media)
+		baseline, _ := effectiveMediaSchema(before.content, media)
 		if baseline == nil {
 			continue
 		}
 		location := "/requestBody/content/" + requestPointer(media)
-		proposed := requestMediaSchema(after.content, media)
+		proposed, _ := effectiveMediaSchema(after.content, media)
 		if proposed == nil {
 			work.breaking(row, "content_type_removed", location)
 			continue

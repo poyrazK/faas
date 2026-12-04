@@ -16,7 +16,7 @@ func verifiedSnapshotCoverage(context.Context, time.Time, time.Time) (bool, erro
 
 func TestAutomaticCaptureTiming(t *testing.T) {
 	handoff := time.Date(2026, 12, 1, 13, 0, 6, 0, time.UTC)
-	ready := time.Date(2026, 12, 1, 13, 31, 30, 0, time.UTC)
+	ready := time.Date(2026, 12, 1, 13, 33, 0, 0, time.UTC)
 	expires := handoff.Truncate(time.Minute).Add(3*24*time.Hour - AutomaticWindow)
 	for _, tc := range []struct {
 		name string
@@ -49,7 +49,7 @@ func TestBuildAutomaticSnapshotKeepsExactWindowsAndIdentity(t *testing.T) {
 	const baseline = "d2000000-0000-0000-0000-000000000001"
 	const target = "d2000000-0000-0000-0000-000000000002"
 	handoff := time.Date(2026, 12, 1, 13, 0, 6, 0, time.UTC)
-	ready := time.Date(2026, 12, 1, 13, 31, 30, 0, time.UTC)
+	ready := time.Date(2026, 12, 1, 13, 33, 0, 0, time.UTC)
 	targetSamples := api.RouteHealthMinLatencyRequests - 1
 	reads := 0
 	fetch := func(_ context.Context, id string, start, end time.Time, route string) (map[string]Stats, error) {
@@ -109,18 +109,25 @@ func TestAutomaticSnapshotChecksBothWindowsBeforeReadingMetrics(t *testing.T) {
 	starts := []time.Time{handoff.Truncate(time.Minute).Add(-AutomaticWindow), nextCompleteMinute(handoff)}
 	waiting := errors.New("telemetry coverage pending")
 	for _, tc := range []struct {
-		name     string
-		complete bool
-		err      error
+		name            string
+		complete        bool
+		baselineMissing bool
+		baselinePending bool
+		targetErr       error
+		wantErr         error
+		wantChecks      int
 	}{
-		{name: "both windows covered", complete: true},
-		{name: "known target gap"},
-		{name: "target coverage is pending", err: waiting},
+		{name: "both windows covered", complete: true, wantChecks: 2},
+		{name: "known target gap", wantChecks: 2},
+		{name: "target coverage is pending", targetErr: waiting, wantErr: waiting, wantChecks: 2},
+		{name: "baseline insufficiency settles a pending target", baselineMissing: true, targetErr: waiting, wantChecks: 1},
+		{name: "target insufficiency settles a pending baseline", baselinePending: true, wantChecks: 2},
+		{name: "baseline coverage is pending", baselinePending: true, complete: true, wantErr: waiting, wantChecks: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checks := 0
 			fetch := func(context.Context, string, time.Time, time.Time, string) (map[string]Stats, error) {
-				if checks != 2 || !tc.complete {
+				if checks != 2 || !tc.complete || tc.wantErr != nil {
 					t.Fatal("read metrics before verifying both windows")
 				}
 				return map[string]Stats{"GET /checkout": {N: 200, P95: 100}}, nil
@@ -131,15 +138,18 @@ func TestAutomaticSnapshotChecksBothWindowsBeforeReadingMetrics(t *testing.T) {
 				}
 				checks++
 				if checks == 2 {
-					return tc.complete, tc.err
+					return tc.complete, tc.targetErr
 				}
-				return true, nil
+				if tc.baselinePending {
+					return false, waiting
+				}
+				return !tc.baselineMissing, nil
 			}
 			summary, encoded, err := BuildAutomaticSnapshot(t.Context(), app, baseline, target, handoff, now, 3, fetch, coverage)
-			if checks != 2 || !errors.Is(err, tc.err) {
+			if checks != tc.wantChecks || !errors.Is(err, tc.wantErr) {
 				t.Fatalf("coverage checks = %d, error = %v", checks, err)
 			}
-			if tc.err != nil {
+			if tc.wantErr != nil {
 				if summary.ID != "" || len(encoded) != 0 {
 					t.Fatalf("pending coverage produced a snapshot: %+v", summary)
 				}
@@ -169,7 +179,7 @@ func TestAutomaticRolloutSnapshotUsesCompleteStageMinutesAndStableID(t *testing.
 	const target = "d2000000-0000-0000-0000-000000000002"
 	started := time.Date(2026, 12, 1, 10, 0, 12, 0, time.UTC)
 	ended := time.Date(2026, 12, 1, 10, 5, 10, 0, time.UTC)
-	ready := ended.Truncate(time.Minute).Add(api.RouteHealthIngestionLag)
+	ready := ended.Truncate(time.Minute).Add(api.RequestAnalyticsSettleLag)
 	stage := api.DebugCompareRolloutStage{
 		ID: "d3000000-0000-0000-0000-000000000001", Step: 2, TargetTrafficPercent: 10, StartedAt: started,
 	}

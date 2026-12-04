@@ -26,26 +26,33 @@ func TestAutomaticSnapshotCoverageUsesExactSettledWindow(t *testing.T) {
 		gaps     []string
 		readErr  error
 		wantRead bool
+		noReader bool
 		complete bool
 		wantErr  error
 	}{
 		{name: "still settling", until: settled.Add(time.Second), wantErr: errAutomaticSnapshotCoveragePending},
 		{name: "verified", until: settled, wantRead: true, complete: true},
 		{name: "durable loss", until: settled, gaps: []string{"telemetry_window_incomplete"}, wantRead: true},
+		{name: "durable loss with pending rows", until: settled, gaps: []string{"telemetry_window_incomplete", "telemetry_ingestion_pending"}, wantRead: true},
 		{name: "pending rows", until: settled, gaps: []string{"telemetry_ingestion_pending"}, wantRead: true, wantErr: errAutomaticSnapshotCoveragePending},
-		{name: "missing delivery proof", until: settled, gaps: []string{"telemetry_coverage_unknown"}, wantRead: true, wantErr: errAutomaticSnapshotCoveragePending},
+		{name: "missing delivery proof", until: settled, gaps: []string{"telemetry_coverage_unknown"}, wantRead: true},
+		{name: "missing proof with pending rows", until: settled, gaps: []string{"telemetry_coverage_unknown", "telemetry_ingestion_pending"}, wantRead: true, wantErr: errAutomaticSnapshotCoveragePending},
+		{name: "coverage reader unavailable", until: settled, noReader: true},
 		{name: "read failed", until: settled, readErr: readFailure, wantRead: true, wantErr: readFailure},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			from := tc.until.Add(-30 * time.Minute)
 			calls := 0
-			reader := snapshotCoverageReader(func(_ context.Context, id string, start, end time.Time) ([]string, error) {
+			var reader requestAnalyticsCompletenessReader = snapshotCoverageReader(func(_ context.Context, id string, start, end time.Time) ([]string, error) {
 				if id != appID || !start.Equal(from) || !end.Equal(tc.until) {
 					t.Fatalf("checked %s over [%s, %s), want %s over [%s, %s)", id, start, end, appID, from, tc.until)
 				}
 				calls++
 				return tc.gaps, tc.readErr
 			})
+			if tc.noReader {
+				reader = nil
+			}
 			complete, err := checkAutomaticSnapshotCoverage(t.Context(), reader, appID, from, tc.until, asOf)
 			if (calls == 1) != tc.wantRead || calls > 1 || complete != tc.complete || !errors.Is(err, tc.wantErr) {
 				t.Fatalf("coverage = %t, %v with %d reads, want %t, %v", complete, err, calls, tc.complete, tc.wantErr)

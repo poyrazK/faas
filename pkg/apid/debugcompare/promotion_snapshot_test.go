@@ -21,12 +21,12 @@ func promotionFixture() api.ReleasePerformancePromotion {
 
 func TestPromotionCaptureTimingRequiresContinuousRoutingEvidence(t *testing.T) {
 	p := promotionFixture()
-	ready := p.PromotedAt.Truncate(time.Minute).Add(time.Minute + AutomaticWindow + api.RouteHealthIngestionLag)
+	ready := p.PromotedAt.Truncate(time.Minute).Add(time.Minute + AutomaticWindow + api.RequestAnalyticsSettleLag)
 	status, actual := PromotionCaptureTiming(p, ready.Add(-time.Nanosecond), 3)
 	if status != api.ReleasePerformanceCaptureWaiting || !actual.Equal(ready) {
 		t.Fatalf("waiting promotion = %s, %v", status, actual)
 	}
-	targetEnds := ready.Add(-api.RouteHealthIngestionLag)
+	targetEnds := ready.Add(-api.RequestAnalyticsSettleLag)
 	p.FullTrafficEndedAt = &targetEnds
 	if status, _ := PromotionCaptureTiming(p, ready, 3); status != api.ReleasePerformanceCapturePending {
 		t.Fatalf("a window ending exactly at traffic change is complete: %s", status)
@@ -55,7 +55,7 @@ func TestPromotionSnapshotKeepsTwoFullTrafficWindowsAndIdentity(t *testing.T) {
 	const app = "d3000000-0000-0000-0000-000000000001"
 	_, ready := PromotionCaptureTiming(p, p.PromotedAt, 3)
 	beforeEnd := p.RolloutStartedAt.Truncate(time.Minute)
-	afterEnd := ready.Add(-api.RouteHealthIngestionLag)
+	afterEnd := ready.Add(-api.RequestAnalyticsSettleLag)
 	reads := 0
 	fetch := func(_ context.Context, id string, start, end time.Time, _ string) (map[string]Stats, error) {
 		want := beforeEnd

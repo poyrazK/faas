@@ -13,14 +13,15 @@ import (
 const AutomaticWindow = 30 * time.Minute
 
 // SnapshotCoverage verifies raw delivery over an exact capture window.
-// A false result records insufficient evidence. An error leaves capture pending.
+// A false result without an error records insufficient evidence. An error
+// defers capture unless the other window already establishes insufficiency.
 type SnapshotCoverage func(ctx context.Context, from, until time.Time) (bool, error)
 
-// AutomaticCaptureTiming uses the same complete-minute boundary and ingestion
-// lag as a recorded cutover comparison. A partial window is never captured.
+// AutomaticCaptureTiming waits for the full target window and its raw
+// telemetry delivery cutoff.
 func AutomaticCaptureTiming(handoff, now time.Time, retentionDays int) api.ReleasePerformanceCaptureStatus {
 	handoff = handoff.UTC()
-	ready := nextCompleteMinute(handoff).Add(AutomaticWindow + api.RouteHealthIngestionLag)
+	ready := nextCompleteMinute(handoff).Add(AutomaticWindow + api.RequestAnalyticsSettleLag)
 	out := api.ReleasePerformanceCaptureStatus{HandoffAt: &handoff, ReadyAt: &ready}
 	switch {
 	case retentionDays <= 0:
@@ -87,15 +88,16 @@ func AutomaticRolloutCaptureTiming(stage api.DebugCompareRolloutStage, now time.
 	end := stage.EndedAt.UTC()
 	lastMinute := end.Truncate(time.Minute)
 	firstMinute := nextCompleteMinute(stage.StartedAt.UTC())
-	ready := lastMinute.Add(api.RouteHealthIngestionLag)
-	if end.After(ready) {
-		ready = end
-	}
+	ready := lastMinute.Add(api.RequestAnalyticsSettleLag)
 	retainedFrom := now.Add(-time.Duration(retentionDays) * 24 * time.Hour)
 	if !firstMinute.Before(lastMinute) {
 		// There is no full minute to retain, so keep the closure eligible
 		// for the same amount of time as recently closed stages.
 		firstMinute = end
+		ready = lastMinute.Add(api.RouteHealthIngestionLag)
+	}
+	if end.After(ready) {
+		ready = end
 	}
 	switch {
 	case retentionDays <= 0:
@@ -191,10 +193,16 @@ func checkAutomaticSnapshotCoverage(ctx context.Context, baseline, target bounds
 	if coverage == nil {
 		return false, errors.New("automatic performance capture requires verifiable telemetry windows")
 	}
-	baselineComplete, err := coverage(ctx, baseline.start, baseline.end)
-	if err != nil || baseline == target {
-		return baselineComplete, err
+	baselineComplete, baselineErr := coverage(ctx, baseline.start, baseline.end)
+	if baseline == target || (baselineErr == nil && !baselineComplete) {
+		return baselineComplete, baselineErr
 	}
-	targetComplete, err := coverage(ctx, target.start, target.end)
-	return baselineComplete && targetComplete, err
+	targetComplete, targetErr := coverage(ctx, target.start, target.end)
+	if targetErr == nil && !targetComplete {
+		return false, nil
+	}
+	if baselineErr != nil {
+		return false, baselineErr
+	}
+	return baselineComplete && targetComplete, targetErr
 }

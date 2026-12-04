@@ -13,7 +13,7 @@ import (
 
 func (s *server) capturePromotionBatch(ctx context.Context, store state.PromotionReleasePerformanceSnapshotStore, log *slog.Logger, cursor state.ReleasePerformancePromotion, retention time.Duration) state.ReleasePerformancePromotion {
 	now := time.Now().UTC()
-	readyBefore := now.Add(-api.RouteHealthIngestionLag).Truncate(time.Minute).Add(-debugcompare.AutomaticWindow)
+	readyBefore := now.Add(-api.RequestAnalyticsSettleLag).Truncate(time.Minute).Add(-debugcompare.AutomaticWindow)
 	queryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	promotions, err := store.ListDueReleasePerformancePromotions(queryCtx, now.Add(-retention+debugcompare.AutomaticWindow), readyBefore, cursor, automaticReleaseCaptureBatch)
 	cancel()
@@ -68,5 +68,5 @@ func (s *server) capturePromotion(ctx context.Context, store state.PromotionRele
 	if err != nil {
 		return err
 	}
-	return store.SaveAutomaticPromotionSnapshot(ctx, capture, ready.Add(-api.RouteHealthIngestionLag), summary, evidence)
+	return store.SaveAutomaticPromotionSnapshot(ctx, capture, ready.Add(-api.RequestAnalyticsSettleLag), summary, evidence)
 }

@@ -166,10 +166,14 @@ func releaseResponseViews(base, target *Spec, hasDocuments bool, unknown *[]api.
 				cloneB.Responses = make(map[string]*Response, len(statuses))
 				for _, status := range statuses {
 					ra, rb := effectiveReleaseResponse(a.Responses, status), effectiveReleaseResponse(b.Responses, status)
-					if ra != nil && rb != nil &&
-						(!releaseResponseReady(base, ra, hasDocuments, &budget) || !releaseResponseReady(target, rb, hasDocuments, &budget)) {
-						*unknown = append(*unknown, api.ReleaseDiffContractFinding{Kind: "response_comparison_incomplete", Path: path, Method: strings.ToUpper(method), ResponseStatus: status})
-						continue
+					if ra != nil && rb != nil {
+						var unverified []string
+						ra, rb, unverified = releaseResponsePair(base, target, ra, rb, hasDocuments, &budget)
+						for _, media := range unverified {
+							*unknown = append(*unknown, api.ReleaseDiffContractFinding{
+								Kind: "response_comparison_incomplete", Path: path, Method: strings.ToUpper(method), ResponseStatus: status, Location: media,
+							})
+						}
 					}
 					if ra != nil {
 						cloneA.Responses[status] = ra
@@ -243,29 +247,76 @@ func releaseResponseClass(status string) int {
 	return int(status[0] - '1')
 }
 
-func releaseResponseReady(spec *Spec, response *Response, hasDocuments bool, budget *int) bool {
-	if _, referenced := response.Raw["$ref"]; referenced || (hasDocuments && response.Raw == nil) {
-		return false
+// Compare the most specific declaration for each media group. Leave a group
+// out of the structural differ when one side omits a schema for that media.
+func releaseResponsePair(base, target *Spec, left, right *Response, hasDocuments bool, budget *int) (*Response, *Response, []string) {
+	leftContent, ok := releaseResponseContent(base, left, hasDocuments, budget)
+	if !ok {
+		return nil, nil, []string{""}
 	}
+	rightContent, ok := releaseResponseContent(target, right, hasDocuments, budget)
+	if !ok {
+		return nil, nil, []string{""}
+	}
+	keys := unionSortedKeys(leftContent, rightContent)
+	leftView, rightView := *left, *right
+	leftView.Content = make(map[string]*Schema, len(keys))
+	rightView.Content = make(map[string]*Schema, len(keys))
+	var unverified []string
+	for _, media := range keys {
+		a, before := effectiveMediaSchema(leftContent, media)
+		b, after := effectiveMediaSchema(rightContent, media)
+		if before && after && (a == nil) != (b == nil) {
+			unverified = append(unverified, media)
+			continue
+		}
+		if before {
+			if a == nil {
+				a = &Schema{}
+			}
+			leftView.Content[media] = a
+		}
+		if after {
+			if b == nil {
+				b = &Schema{}
+			}
+			rightView.Content[media] = b
+		}
+	}
+	return &leftView, &rightView, unverified
+}
+
+func releaseResponseContent(spec *Spec, response *Response, hasDocuments bool, budget *int) (map[string]*Schema, bool) {
+	if _, referenced := response.Raw["$ref"]; referenced || (hasDocuments && response.Raw == nil) {
+		return nil, false
+	}
+	contents := response.Content
 	if data, declared := response.Raw["content"]; declared {
 		content, ok := data.(map[string]any)
 		if !ok {
-			return false
+			return nil, false
 		}
+		contents = make(map[string]*Schema, len(content))
 		for media, value := range content {
 			schemaContainer, ok := value.(map[string]any)
 			_, schemaDeclared := schemaContainer["schema"]
-			if !ok || (schemaDeclared && response.Content[media] == nil) {
-				return false
+			schema := response.Content[media]
+			if !ok || (schemaDeclared && schema == nil) {
+				return nil, false
 			}
+			contents[media] = schema
 		}
 	}
-	for _, media := range requestSortedKeys(response.Content) {
-		if !releaseResponseSchemaReady(spec, response.Content[media], 0, budget) {
-			return false
+	normalized := make(map[string]*Schema, len(contents))
+	for _, raw := range requestSortedKeys(contents) {
+		media, valid := contractMediaRange(raw)
+		_, duplicate := normalized[media]
+		if !valid || duplicate || !releaseResponseSchemaReady(spec, contents[raw], 0, budget) {
+			return nil, false
 		}
+		normalized[media] = contents[raw]
 	}
-	return true
+	return normalized, true
 }
 
 func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *int) bool {

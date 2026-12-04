@@ -174,6 +174,60 @@ func TestDeploymentContractIgnoresPathsExtensions(t *testing.T) {
 	}
 }
 
+func TestDeploymentContractUsesEffectiveResponseMedia(t *testing.T) {
+	stringSchema := `{"schema":{"type":"string"}}`
+	integerSchema := `{"schema":{"type":"integer"}}`
+	document := func(content string) string {
+		return `{"openapi":"3.1.0","info":{"title":"Orders","version":"1"},"paths":{"/orders":{"get":{"responses":{"200":{"description":"ok","content":{` + content + `}}}}}}}`
+	}
+	ranged := `"application/*":` + stringSchema
+	redundant := ranged + `,"application/json":` + stringSchema
+	override := ranged + `,"application/json":` + integerSchema
+	fallback := `"*/*":` + stringSchema
+	for _, tc := range []struct {
+		name, baseline, target, kind, location string
+	}{
+		{name: "redundant exact removed", baseline: redundant, target: ranged},
+		{name: "redundant exact added", baseline: ranged, target: redundant},
+		{name: "exact overrides range", baseline: ranged, target: override, kind: "type_change"},
+		{name: "removing exact restores range", baseline: override, target: ranged, kind: "type_change"},
+		{name: "range overrides fallback", baseline: fallback, target: fallback + `,"application/*":` + integerSchema, kind: "type_change"},
+		{name: "case does not change coverage", baseline: `"APPLICATION/JSON":` + stringSchema, target: `"application/json":` + stringSchema},
+		{name: "uncovered media removed", baseline: `"application/json":` + stringSchema, target: `"text/plain":` + stringSchema, kind: "field_removed", location: "application/json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			left := deploymentContractFixture(t, document(tc.baseline))
+			right := deploymentContractFixture(t, document(tc.target))
+			var result api.ReleaseDiffAPIContract
+			CompareDeploymentContracts(left, right, true, &result)
+			wantAdditions := 0
+			if tc.kind == "field_removed" {
+				wantAdditions = 1
+			}
+			if result.Status != api.ReleaseDiffContractComplete || result.AdditionCount != wantAdditions {
+				t.Fatalf("unexpected classification: %+v", result)
+			}
+			if tc.kind == "" {
+				if result.BreakingCount != 0 {
+					t.Fatalf("equivalent media coverage reported a break: %+v", result.Breaking)
+				}
+			} else if result.BreakingCount != 1 || result.Breaking[0].Kind != tc.kind || result.Breaking[0].Location != tc.location {
+				t.Fatalf("effective media change was lost: %+v", result.Breaking)
+			}
+		})
+	}
+	left := deploymentContractFixture(t, document(ranged))
+	right := deploymentContractFixture(t, document(ranged+`,"application/json":{}`))
+	var result api.ReleaseDiffAPIContract
+	CompareDeploymentContracts(left, right, true, &result)
+	if result.Status != api.ReleaseDiffContractPartial || result.BreakingCount != 0 || result.AdditionCount != 0 ||
+		!slices.Contains(result.Unknowns, api.ReleaseDiffContractFinding{
+			Kind: "response_comparison_incomplete", Method: "GET", Path: "/orders", ResponseStatus: "200", Location: "application/json",
+		}) {
+		t.Fatalf("undeclared override schema should stay unknown: %+v", result)
+	}
+}
+
 func TestDeploymentContractCapsDetailsAndKeepsDeterministicCounts(t *testing.T) {
 	paths := make([]string, 0, api.ReleaseDiffContractFindingsMax+3)
 	for i := api.ReleaseDiffContractFindingsMax + 2; i >= 0; i-- {

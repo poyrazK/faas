@@ -73,7 +73,7 @@ func (s *server) captureReleasePerformanceBatch(ctx context.Context, store state
 	now := time.Now().UTC()
 	// This upper bound includes only handoffs whose last complete target
 	// minute has settled. Receipt timestamps may fall between minutes.
-	readyBefore := now.Add(-api.RouteHealthIngestionLag).Truncate(time.Minute).Add(-debugcompare.AutomaticWindow)
+	readyBefore := now.Add(-api.RequestAnalyticsSettleLag).Truncate(time.Minute).Add(-debugcompare.AutomaticWindow)
 	since := now.Add(-retention + debugcompare.AutomaticWindow)
 	queryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	handoffs, err := store.ListDueReleasePerformanceHandoffs(queryCtx, since, readyBefore, cursor, automaticReleaseCaptureBatch)
@@ -147,8 +147,11 @@ func (s *server) releaseSnapshotCoverage(appID string, asOf time.Time) debugcomp
 // Performance comparisons use raw request telemetry. Coverage must describe the
 // full retained window, including the period in which gateway rows settle.
 func checkAutomaticSnapshotCoverage(ctx context.Context, reader requestAnalyticsCompletenessReader, appID string, from, until, asOf time.Time) (bool, error) {
-	if reader == nil || until.After(asOf.Add(-api.RequestAnalyticsSettleLag)) {
+	if until.After(asOf.Add(-api.RequestAnalyticsSettleLag)) {
 		return false, errAutomaticSnapshotCoveragePending
+	}
+	if reader == nil {
+		return false, nil
 	}
 	gaps, err := reader.RequestTelemetryCompleteness(ctx, appID, from, until)
 	switch {
@@ -156,10 +159,12 @@ func checkAutomaticSnapshotCoverage(ctx context.Context, reader requestAnalytics
 		return false, err
 	case slices.Contains(gaps, "telemetry_window_incomplete"):
 		return false, nil
-	case len(gaps) != 0:
+	case slices.Contains(gaps, "telemetry_ingestion_pending"):
 		return false, errAutomaticSnapshotCoveragePending
 	default:
-		return true, nil
+		// A settled window with missing historical proof can still be
+		// recorded. Missing proof does not establish lost requests.
+		return len(gaps) == 0, nil
 	}
 }
 

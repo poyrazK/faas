@@ -13,7 +13,7 @@ import (
 // verified full traffic. A canary's split minutes are outside both windows.
 func PromotionCaptureTiming(p api.ReleasePerformancePromotion, now time.Time, retentionDays int) (string, time.Time) {
 	targetEnd := nextCompleteMinute(p.PromotedAt.UTC()).Add(AutomaticWindow)
-	ready := targetEnd.Add(api.RouteHealthIngestionLag)
+	ready := targetEnd.Add(api.RequestAnalyticsSettleLag)
 	if p.FullTrafficEndedAt != nil && p.FullTrafficEndedAt.Before(targetEnd) {
 		return api.ReleasePerformanceCaptureInterrupted, ready
 	}
@@ -53,7 +53,7 @@ func BuildPromotionSnapshot(ctx context.Context, appID string, p api.ReleasePerf
 		Source: p.BaselineDeploymentID, Mirror: p.TargetDeploymentID, Since: AutomaticWindow.String(),
 		BeforeAfter: &api.DebugCompareBeforeAfterRequest{
 			BaselineUntil: p.RolloutStartedAt.UTC().Truncate(time.Minute).Format(time.RFC3339Nano),
-			TargetUntil:   ready.Add(-api.RouteHealthIngestionLag).Format(time.RFC3339Nano),
+			TargetUntil:   ready.Add(-api.RequestAnalyticsSettleLag).Format(time.RFC3339Nano),
 		},
 	}, retentionDays, now, nil)
 	if problem != nil {

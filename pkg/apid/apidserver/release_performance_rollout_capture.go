@@ -15,8 +15,8 @@ import (
 
 func (s *server) captureRolloutStageBatch(ctx context.Context, store state.RolloutReleasePerformanceSnapshotStore, log *slog.Logger, cursor state.ReleasePerformanceRolloutStage, retention time.Duration) state.ReleasePerformanceRolloutStage {
 	now := time.Now().UTC()
-	// A stage may end anywhere within the minute after its final complete
-	// bucket. The capture still checks that the recorded closure has occurred.
+	// Keep short stages eligible for their no-complete-minute receipt. The
+	// per-stage check waits for raw delivery settlement when a window exists.
 	readyBefore := now.Add(-api.RouteHealthIngestionLag).Truncate(time.Minute).Add(time.Minute)
 	queryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	stages, err := store.ListDueReleasePerformanceRolloutStages(queryCtx, now.Add(-retention), readyBefore, cursor, automaticReleaseCaptureBatch)
