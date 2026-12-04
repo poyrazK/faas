@@ -24,6 +24,63 @@ func recoveryHealthFixture(at time.Time, deployment string, requests, failures i
 	}
 }
 
+func TestIncidentRecoveryRetriesPinnedCompletion(t *testing.T) {
+	const deploymentID = "fixed-release"
+	now := time.Now().UTC()
+	health := recoveryHealthFixture(now, deploymentID, 1000, 0)
+	completedAt := now.Add(-10 * time.Minute)
+	pin := RecoveryRolloutReference{DeploymentID: deploymentID, CompletedAt: completedAt}
+	for _, tc := range []struct {
+		name, reason string
+		completedAt  time.Time
+	}{
+		{name: "temporary read failure", reason: "rollout_pending"},
+		{name: "different recorded completion", reason: "saved_rollout_unconfirmed", completedAt: completedAt.Add(time.Minute)},
+		{name: "matching recorded completion", completedAt: completedAt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reads.Add(1)
+				if r.URL.Path != "/v1/deployments/"+deploymentID {
+					t.Errorf("unexpected rollout read: %s", r.URL.Path)
+				}
+				if tc.completedAt.IsZero() {
+					api.WriteProblem(w, api.ErrCapacity("deployment temporarily unavailable").WithHeader("Retry-After", "90"))
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(api.DeploymentResponse{ID: deploymentID, AppID: health.AppID,
+					Scope: health.Scope, Status: "live", TrafficPercent: 100, RolloutState: "complete", RolloutCompletedAt: &tc.completedAt})
+			}))
+			defer server.Close()
+			out := &RecoveryVerification{App: "checkout", AppID: health.AppID, Scope: health.Scope, CheckedAt: now}
+			m := &management{client: api.NewClient(server.URL, testToken)}
+			if err := m.resumeRecoveryRollout(t.Context(), out, health, pin, now); err != nil {
+				t.Fatal(err)
+			}
+			out.setRetryGuidance()
+			if reads.Load() != 1 || out.Reason != tc.reason {
+				t.Fatalf("rollout recheck lost its state: reads=%d result=%+v", reads.Load(), out)
+			}
+			switch tc.reason {
+			case "rollout_pending":
+				if out.RetryAt == nil || out.RetryAt.Sub(now) < 90*time.Second || out.Change != nil || out.RolloutForResume() != nil {
+					t.Fatalf("temporary read did not keep the known completion pinned: %+v", out)
+				}
+			case "saved_rollout_unconfirmed":
+				if out.RetryAt != nil || out.Change != nil {
+					t.Fatalf("mismatched completion was accepted or retried: %+v", out)
+				}
+			default:
+				if next := out.RolloutForResume(); next == nil || next.DeploymentID != deploymentID || !next.CompletedAt.Equal(completedAt) {
+					t.Fatalf("matching completion did not retain the pin: %+v", out)
+				}
+			}
+		})
+	}
+}
+
 func TestRecoveryBaselineToleratesClockSkew(t *testing.T) {
 	now := time.Date(2026, time.December, 3, 10, 0, 0, 0, time.UTC)
 	health := recoveryHealthFixture(now.Add(2*time.Second), "release-one", 100, 20)

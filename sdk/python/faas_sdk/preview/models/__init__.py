@@ -1746,6 +1746,8 @@ from .dev_patch_preview import DevPatchPreview
 from .dev_patch_preview_reason import DevPatchPreviewReason
 from .dev_patch_status_response import DevPatchStatusResponse
 from .dev_patch_status_response_state import DevPatchStatusResponseState
+from .dev_postgres_local_login_request import DevPostgresLocalLoginRequest
+from .dev_postgres_local_login_response import DevPostgresLocalLoginResponse
 from .dev_postgres_request import DevPostgresRequest
 from .dev_postgres_response import DevPostgresResponse
 from .dev_postgres_response_binding_state import DevPostgresResponseBindingState
@@ -9622,6 +9624,8 @@ __all__ = (
     "DevPatchPreviewReason",
     "DevPatchStatusResponse",
     "DevPatchStatusResponseState",
+    "DevPostgresLocalLoginRequest",
+    "DevPostgresLocalLoginResponse",
     "DevPostgresRequest",
     "DevPostgresResponse",
     "DevPostgresResponseBindingState",

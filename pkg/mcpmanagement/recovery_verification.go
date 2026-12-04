@@ -20,6 +20,7 @@ const ScopedIncidentBundleSchema = "gregale.debug.scoped-incident/v1"
 const RecoveryVerificationSchema = "gregale.debug.recovery/v1"
 
 const recoveryRolloutPollInterval = 30 * time.Second
+const recoveryRolloutReadTemporarilyUnavailable = "serving_deployment_temporarily_unavailable"
 
 type recoveryObservation struct {
 	ServingDeploymentIDs []string  `json:"serving_deployment_ids"`
@@ -627,6 +628,11 @@ func (m *management) inspectRecoveryRollout(ctx context.Context, out *RecoveryVe
 	if recoveryReadBlocked(err) {
 		return nil, err
 	}
+	if api.TransientReadError(err) {
+		out.detectRollout(serving, id, recoveryRolloutReadTemporarilyUnavailable, "Details for the rollout are temporarily unavailable.").AwaitingCompletion = true
+		out.keepLaterRetry(api.RetryAfterAt(err, time.Now()))
+		return nil, nil
+	}
 	if err != nil {
 		out.detectRollout(serving, "", "serving_deployment_unavailable", "Details for the rollout are temporarily unavailable.")
 		return nil, nil
@@ -689,15 +695,21 @@ func (m *management) resumeRecoveryRollout(ctx context.Context, out *RecoveryVer
 	if err != nil {
 		return err
 	}
+	detection := out.ChangeDetection
 	if !saved.CompletedAt.IsZero() {
 		if change != nil && change.At.Equal(saved.CompletedAt) {
 			out.Change = change
 			return nil
 		}
+		if detection != nil && detection.Reason == recoveryRolloutReadTemporarilyUnavailable {
+			// A temporary read failure leaves the recorded completion pinned.
+			detection.AwaitingCompletion = false
+			out.inconclusive("rollout_pending", detection.Summary)
+			return nil
+		}
 		out.inconclusive("saved_rollout_unconfirmed", "The rollout completion recorded in the report could not be confirmed.")
 		return nil
 	}
-	detection := out.ChangeDetection
 	switch {
 	case detection != nil && (detection.Reason == "rollout_aborted" || detection.Reason == "rollout_failed"):
 		out.inconclusive(detection.Reason, detection.Summary)

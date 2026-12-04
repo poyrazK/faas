@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -235,7 +236,13 @@ func resumeDebugIncidentCaptureIn(dir *debugIncidentDirectory, wait time.Duratio
 	}
 	var previous []byte
 	if wait > 0 {
-		name := captures[len(captures)-1].name
+		index := slices.IndexFunc(captures, func(capture debugIncidentCapture) bool {
+			return capture.review.incidentDigest == active.incidentDigest
+		})
+		if index < 0 {
+			return printErr("Could not resume capture", errors.New("the pending capture is missing from its history"))
+		}
+		name := captures[index].name
 		previous, _, err = dir.readArtifact(name)
 		if err != nil {
 			return printErr("Could not read the pending capture", err)

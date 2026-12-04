@@ -355,8 +355,8 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 			t.Fatalf("the receipt did not pin the retry to the report just saved: %+v", receipt.Next)
 		}
 
-		// Make the first retry eligible while the observed request window is
-		// still incomplete. The generated retry can then run before eligibility.
+		// The eligible retry saves a fresh check, then the new retry time
+		// defers the next command to that exact report.
 		eligible, err := second.readReport(current)
 		if err != nil {
 			t.Fatal(err)
@@ -377,16 +377,20 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 				t.Fatalf("explicit retry (live=%t) exit=%d decode=%v stdout=%s", live, code, err, &out)
 			}
 			saved, err := second.reportNames()
-			if err != nil || len(saved) != len(names)+1 {
-				t.Fatalf("expected one new exact retry report: %v %v", saved, err)
-			}
-			for _, name := range saved {
-				if !slices.Contains(names, name) {
-					retryPath = filepath.Join(secondPath, name)
+			if live {
+				if err != nil || len(saved) != len(names)+1 {
+					t.Fatalf("expected one new exact retry report: %v %v", saved, err)
 				}
+				for _, name := range saved {
+					if !slices.Contains(names, name) {
+						retryPath = filepath.Join(secondPath, name)
+					}
+				}
+			} else if err != nil || !slices.Equal(saved, names) {
+				t.Fatalf("deferred retry changed the saved history: %v %v", saved, err)
 			}
 			if !strings.HasSuffix(retry.NextCommand, " --resume "+recoveryArgument(retryPath)) {
-				t.Fatalf("retry lost the path to the report just saved: %q", retry.NextCommand)
+				t.Fatalf("retry lost the path to the exact saved report: %q", retry.NextCommand)
 			}
 			names = saved
 		}
@@ -491,7 +495,7 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 		t.Fatalf("offline status lost the rollout evidence: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
 	}
 	reports, err = dir.reportNames()
-	if err != nil || len(reports) != 7 {
+	if err != nil || len(reports) != 6 {
 		t.Fatalf("expected the ongoing rollout check to be saved: %v %v", reports, err)
 	}
 	out.Reset()
@@ -503,7 +507,7 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	out.Reset()
 	code = Run([]string{"--json", "debug", "handoff", "--incident-dir", path})
 	var handoff debugHandoffReport
-	if err := json.Unmarshal(out.Bytes(), &handoff); err != nil || code != 0 || len(handoff.Timeline) != 7 ||
+	if err := json.Unmarshal(out.Bytes(), &handoff); err != nil || code != 0 || len(handoff.Timeline) != 6 ||
 		handoff.Latest == nil || !handoff.Latest.CheckedAt.Equal(pending.CheckedAt) ||
 		handoff.Latest.ChangeDetection == nil || handoff.Latest.ChangeDetection.DeploymentID != rolloutID ||
 		handoff.Incident.Finding != "Recurring checkout 5xx." ||

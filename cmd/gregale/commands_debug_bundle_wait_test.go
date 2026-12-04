@@ -308,6 +308,51 @@ func TestCmdDebugContinueDefersPendingCapture(t *testing.T) {
 	})
 }
 
+func TestReadDebugIncidentCaptureHistoryRetainsLongestBackoff(t *testing.T) {
+	now := time.Now().UTC()
+	capturedAt := now.Add(-5 * time.Minute)
+	laterRetry, earlierRetry := now.Add(90*time.Second), now.Add(60*time.Second)
+	review := func(at time.Time, retryAt *time.Time) debugBundleReview {
+		return debugBundleReview{
+			CapturedAt:   at,
+			captureScope: debugCaptureScope{App: "checkout", AppID: "app-one", Scope: api.DefaultEnvScope},
+			selection: &mcpmanagement.TopRouteSelection{
+				RequestedSignal: "auto", Status: "insufficient_evidence", RetryAt: retryAt,
+				Checks: []mcpmanagement.TopRouteSignalCheck{{Reason: "route_discovery_temporarily_unavailable"}},
+			},
+		}
+	}
+	for _, tc := range []struct {
+		name      string
+		lastAt    time.Time
+		wantRetry time.Time
+	}{
+		{"overlapping retry updates", capturedAt, laterRetry},
+		{"a fresh capture", capturedAt.Add(time.Minute), earlierRetry},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, active, err := readDebugIncidentCaptureHistory(func(name string) (debugBundleReview, error) {
+				switch name {
+				case debugIncidentBundleName:
+					return review(capturedAt, nil), nil
+				case "capture-01.json":
+					return review(capturedAt, &laterRetry), nil
+				case "capture-02.json":
+					return review(tc.lastAt, &earlierRetry), nil
+				default:
+					return debugBundleReview{}, os.ErrNotExist
+				}
+			}, func() ([]string, error) { return []string{"capture-01.json", "capture-02.json"}, nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if retryAt := debugAutoCaptureSavedRetryAt(active); retryAt == nil || !retryAt.Equal(tc.wantRetry) {
+				t.Fatalf("active retry time=%v, want %s", retryAt, tc.wantRetry)
+			}
+		})
+	}
+}
+
 func TestCmdDebugResumeCaptureSavesFirstReadBackoff(t *testing.T) {
 	var reads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -346,7 +346,7 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 					if recovered.Load() {
 						count, failures = 100, 1
 					}
-					_ = enc.Encode(health(now, serving, count, failures))
+					_ = enc.Encode(health(time.Now().UTC(), serving, count, failures))
 				case "/v1/apps/checkout/rollbacks/" + rollbackID:
 					op := api.RollbackOperation{ID: rollbackID, AppID: "app-one", Scope: "staging",
 						TargetDeploymentID: "new-release", CurrentDeploymentID: "old-release",
@@ -835,6 +835,48 @@ func TestCmdDebugVerifyReportRejectsInvalidInputs(t *testing.T) {
 	}
 	if got, err := os.ReadFile(incidentPath); err != nil || !bytes.Equal(got, incident) {
 		t.Fatalf("incident was replaced: %v, %s", err, got)
+	}
+}
+
+func TestCmdDebugVerifyDeferredResumeReusesSavedReport(t *testing.T) {
+	t.Setenv("FAAS_API", "http://127.0.0.1:1")
+	t.Setenv("FAAS_TOKEN", "fp_live_test")
+	var out bytes.Buffer
+	oldOut, oldErr := osStdout, osStderr
+	osStdout, osStderr = &out, io.Discard
+	t.Cleanup(func() { osStdout, osStderr = oldOut, oldErr })
+	path := filepath.Join(t.TempDir(), "incident")
+	dir, err := openDebugIncidentDirectory(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dir.root.Close() })
+	bundle := []byte("{}")
+	if err := dir.writeArtifact(debugIncidentBundleName, bundle); err != nil {
+		t.Fatal(err)
+	}
+	digest := debugVerificationIncidentDigest(bundle)
+	saved := newDebugVerificationReport(nil, true, "")
+	saved.IncidentSHA256 = digest
+	saved.Resume = &debugVerificationResume{IncidentSHA256: digest}
+	retryAt := time.Now().UTC().Add(time.Hour)
+	saved.RetryAt = &retryAt
+	if _, err := dir.appendReport(saved); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--json", "debug", "verify", "--incident-dir", path, "--resume-latest"}
+	for _, wait := range []string{"0s", "1ms", "0s"} {
+		out.Reset()
+		exit := Run(append(args, "--wait", wait))
+		var retained debugVerificationReport
+		if err := json.Unmarshal(out.Bytes(), &retained); err != nil || exit != 2 || retained.RetryAt == nil ||
+			!retained.RetryAt.Equal(retryAt) || !retained.CheckedAt.Equal(saved.CheckedAt) {
+			t.Fatalf("deferred resume wait=%s exit=%d decode=%v output=%s", wait, exit, err, &out)
+		}
+	}
+	names, err := dir.reportNames()
+	if err != nil || len(names) != 1 {
+		t.Fatalf("deferred resumes changed the verification history: names=%v err=%v", names, err)
 	}
 }
 

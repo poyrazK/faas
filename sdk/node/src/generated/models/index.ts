@@ -955,6 +955,8 @@ export type { DevBucketRequest } from './DevBucketRequest.js';
 export type { DevBucketResponse } from './DevBucketResponse.js';
 export type { DevPatchPreview } from './DevPatchPreview.js';
 export type { DevPatchStatusResponse } from './DevPatchStatusResponse.js';
+export type { DevPostgresLocalLoginRequest } from './DevPostgresLocalLoginRequest.js';
+export type { DevPostgresLocalLoginResponse } from './DevPostgresLocalLoginResponse.js';
 export type { DevPostgresRequest } from './DevPostgresRequest.js';
 export type { DevPostgresResponse } from './DevPostgresResponse.js';
 export type { DevSessionListResponse } from './DevSessionListResponse.js';

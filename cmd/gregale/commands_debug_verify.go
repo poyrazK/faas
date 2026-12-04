@@ -288,7 +288,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		if dir != nil {
 			command := deployRecoveryCLI() + " debug verify --incident-dir " + recoveryArgument(dir.path)
 			if input.resume != "" {
-				command += " --resume " + recoveryArgument(savedPath)
+				command += " --resume " + recoveryArgument(cmp.Or(savedPath, input.resume))
 			} else {
 				command += " --resume-latest"
 			}
@@ -304,6 +304,23 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 			return command
 		}
 		return debugVerificationResumeCommand(from, cmp.Or(savedPath, input.resume), wait)
+	}
+	renderDeferred := func(timedOut bool) int {
+		if guard != nil {
+			if err := guard(); err != nil {
+				if code, stop := debugIncidentPlanStopCode(err); stop {
+					return code
+				}
+				return printErr("Could not recheck the verification plan", err)
+			}
+		}
+		previous.WaitTimedOut = previous.WaitTimedOut || timedOut
+		var next func(string) string
+		if timedOut || previous.shouldResumeRollout() || (dir != nil && input.resume != "") {
+			next = retryCommand
+		}
+		// Only an explicitly requested output file copies the prior report.
+		return finishDebugVerificationReport(previous, nil, output, next, true, nil, nil, nil, render)
 	}
 	signalCtx := context.Background()
 	if wait > 0 || input.saveOnFailure {
@@ -368,6 +385,9 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 	}
 	if retryErr != nil {
 		if errors.Is(retryErr, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if resumeSet {
+				return renderDeferred(true)
+			}
 			return finish(nil, true, time.Time{})
 		}
 		return printErr("Could not verify recovery", retryErr)
@@ -376,11 +396,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		if !jsonOutput {
 			_, _ = fmt.Fprintf(osStderr, "Next eligible check at %s. Use --wait to wait for it.\n", retryAt.Format(time.RFC3339Nano))
 		}
-		var next func(string) string
-		if previous.shouldResumeRollout() || (dir != nil && input.resume != "") {
-			next = retryCommand
-		}
-		return finishDebugVerificationReport(previous, dir, output, next, true, nil, nil, guard, render)
+		return renderDeferred(false)
 	}
 	client, err = authedClientForBase(input.apiBase)
 	if err != nil {

@@ -335,7 +335,19 @@ func readDebugIncidentCaptureHistory(readBundle func(string) (debugBundleReview,
 	if baseline.Verification.Ready {
 		return captures, baseline, nil
 	}
-	return captures, captures[len(captures)-1].review, nil
+	active := captures[len(captures)-1].review
+	if debugAutoCaptureWaitReason(active.selection) == "" {
+		return captures, active, nil
+	}
+	// Overlapping resumes can save different retry times for the same observation.
+	for i := len(captures) - 2; i >= 0 && captures[i].review.CapturedAt.Equal(active.CapturedAt); i-- {
+		candidate := captures[i].review
+		if debugAutoCaptureWaitReason(candidate.selection) != "" && candidate.selection.RetryAt != nil &&
+			(active.selection.RetryAt == nil || candidate.selection.RetryAt.After(*active.selection.RetryAt)) {
+			active = candidate
+		}
+	}
+	return captures, active, nil
 }
 
 // Merge previews and incident artifact writers lock the same directory so a
