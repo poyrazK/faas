@@ -86,6 +86,7 @@
         "/v1/browser-profiles",
         "/v1/browser-recordings",
         "/v1/desktop-profiles",
+        "/v1/orgs/{}/browser-profiles",
         "/v1/sandbox-browser-challenge-channels",
         "/v1/sandbox-egress-policy",
         "/v1/sandbox-egress-proxies",

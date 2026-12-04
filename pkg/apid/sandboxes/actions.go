@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -178,12 +179,27 @@ func (h *Handler) createActionProblem(acct state.Account, limit int, err error) 
 		return api.NewProblem(http.StatusConflict, api.CodeValidation, "Idempotency-Key reused",
 			"this Idempotency-Key already recorded another action on the session; send a new key for a new action")
 	case errors.Is(err, agentstore.ErrSandboxActionsFull):
-		return api.ErrAgentLimit(acct.Plan, "SandboxBrowserActionsMax", limit, limit+1)
+		return actionsFullProblem(acct.Plan, limit, err)
 	case errors.Is(err, agentstore.ErrSandboxActionBusy):
 		return api.ErrCapacity("the session is recording other actions at the same moment; retry this one").
 			WithHeader("Retry-After", "1")
 	}
 	return h.problem(acct, "sandbox.action.create", err)
+}
+
+// actionsFullProblem refuses an action past the session's cap: the plan's
+// SandboxBrowserActionsMax, or the session's own max_actions when that is
+// lower (ADR-20261203195815 §4), so the problem's limit is the one that
+// refused it.
+func actionsFullProblem(plan api.Plan, planLimit int, err error) *api.Problem {
+	full := (*agentstore.SandboxActionsFullError)(nil)
+	if !errors.As(err, &full) || full.Limit >= planLimit {
+		return api.ErrAgentLimit(plan, "SandboxBrowserActionsMax", planLimit, planLimit+1)
+	}
+	return api.NewProblem(http.StatusForbidden, api.CodeAgentLimit, "Agent limit reached",
+		fmt.Sprintf("This session's max_actions is %d; this request needs %d.", full.Limit, full.Limit+1)).
+		WithLimit(int64(full.Limit), int64(full.Limit+1)).
+		WithDocs(api.PlansDocsURL)
 }
 
 func randomActionKey() string {

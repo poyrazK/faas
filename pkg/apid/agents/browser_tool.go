@@ -32,11 +32,9 @@ const (
 	browserResultElements = 40
 )
 
-// BrowserOpener admits a gregale_browser session, recorded when record
-// (ADR-20261201081510 §2) and leaving through the account's egress proxy
-// named egressProxy when set (ADR-20261202083459 §1); the sandboxes
-// handler's AdmitBrowserSession is one.
-type BrowserOpener func(ctx context.Context, acct state.Account, url string, maxChars int, record bool, egressProxy string,
+// BrowserOpener admits a gregale_browser session as open asks; the
+// sandboxes handler's AdmitBrowserSession is one.
+type BrowserOpener func(ctx context.Context, acct state.Account, open agentstore.BrowserOpen,
 	call agentstore.SandboxTaskCall) (agentstore.Sandbox, bool, *api.Problem)
 
 // BrowserSessionStore records gregale_browser actions and settles ended
@@ -86,6 +84,10 @@ type browserArguments struct {
 	// EgressProxy names the account's egress proxy an opened session
 	// leaves through (ADR-20261202083459 §1).
 	EgressProxy string `json:"egress_proxy"`
+	// LifetimeS and MaxActions cap an opened session below the plan's
+	// (ADR-20261203195815 §4).
+	LifetimeS  int `json:"lifetime_s"`
+	MaxActions int `json:"max_actions"`
 }
 
 func browserTool() rapTool {
@@ -123,6 +125,10 @@ func browserTool() rapTool {
 					"description": "open records the session: its frames and a timeline of its actions; close returns recording_url, a replay page"},
 				"egress_proxy": map[string]any{"type": "string", "maxLength": 63,
 					"description": "open's session leaves the internet through the account's egress proxy of this name"},
+				"lifetime_s": map[string]any{"type": "integer", "minimum": 1,
+					"description": "open's session ends after this many seconds; the plan's longest session when omitted"},
+				"max_actions": map[string]any{"type": "integer", "minimum": 1,
+					"description": "open's session runs at most this many actions; the plan's SandboxBrowserActionsMax when omitted"},
 				"max_chars": map[string]any{"type": "integer", "minimum": 1, "maximum": api.SandboxBrowseMaxChars,
 					"description": fmt.Sprintf("The most page text the snapshot keeps; %d when omitted", api.SandboxBrowserSnapshotDefaultChars)},
 			},
@@ -157,8 +163,8 @@ func browserArgs(raw json.RawMessage) (browserArguments, agentstore.SandboxActio
 		return args, act, "action must be open, navigate, click, hover, type, select, press, scroll, wait, back, snapshot, tab_open, " +
 			"tab_switch, tab_close or close"
 	}
-	if args.EgressProxy != "" && args.Action != "open" {
-		return args, act, "egress_proxy is open's; a session keeps the proxy it opened with"
+	if (args.EgressProxy != "" || args.LifetimeS != 0 || args.MaxActions != 0) && args.Action != "open" {
+		return args, act, "egress_proxy, lifetime_s and max_actions are open's; a session keeps what it opened with"
 	}
 	if args.Action != "open" && args.SessionID == "" {
 		return args, act, args.Action + " needs the session_id open returned"
@@ -199,7 +205,8 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 	}
 	call := agentstore.SandboxTaskCall{EndpointID: grant.EndpointID, ThreadID: grant.ThreadID, ToolCallID: inv.ID, IssuedAt: grant.IssuedAt}
 	if args.Action == "open" {
-		sb, existing, problem := h.BrowserOpen(ctx, caller.Account, args.URL, act.MaxChars, args.Record, args.EgressProxy, call)
+		sb, existing, problem := h.BrowserOpen(ctx, caller.Account, agentstore.BrowserOpen{URL: args.URL, MaxChars: act.MaxChars,
+			Record: args.Record, EgressProxy: args.EgressProxy, LifetimeS: args.LifetimeS, MaxActions: args.MaxActions}, call)
 		if problem != nil {
 			if problem.Status < http.StatusInternalServerError {
 				return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: %s: %s", toolBrowser, problem.Title, problem.Detail))
@@ -237,8 +244,8 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 		text, _ := json.Marshal(out)
 		return h.answerTool(ctx, grant, inv, string(text))
 	}
-	if limit := api.SandboxBrowserActionsMax[caller.Account.Plan.PlanIndex()]; th.Actions >= limit {
-		return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: the session ran its %d actions (SandboxBrowserActionsMax); open a new one",
+	if limit := api.SandboxSessionActionsMax(caller.Account.Plan, th.MaxActions); th.Actions >= limit {
+		return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: the session ran its %d actions (max_actions or SandboxBrowserActionsMax); open a new one",
 			toolBrowser, limit))
 	}
 	if _, _, err := h.BrowserSessions.CreateSandboxAction(ctx, caller.Account.ID, args.SessionID, args.Action, act, call); err != nil {
