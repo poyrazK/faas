@@ -2,8 +2,8 @@
 {%- set compute = {} -%}
 {%- if faas_edge_on_compute_nodes | default(false) | bool -%}
 {%- for edge in groups['compute_nodes'] | default([]) -%}
-{%- set private = hostvars[edge].faas_gateway_target_url | default('') -%}
-{%- set address = private | regex_replace('^tcp://', '') | regex_replace(':[0-9]+$', ':9109') or 'missing' -%}
+{%- set address = (hostvars[edge]['faas_gateway_target_url'] | default(''))
+  | regex_replace('^tcp://', '') | regex_replace(':[0-9]+$', ':9109') or 'missing' -%}
 {%- set _ = compute.update({edge: address}) -%}
 {%- else -%}
 {%- set _ = fixed.append('missing') -%}
