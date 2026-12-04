@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // Package is one SBOM component: a package name (its purl without version
