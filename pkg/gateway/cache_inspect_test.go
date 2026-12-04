@@ -65,6 +65,9 @@ func TestInspectCachePreservesKeyAndKeepsAppParked(t *testing.T) {
 	if !observation.FreshUntil.Equal(now.Add(50 * time.Second)) {
 		t.Fatalf("fresh deadline = %v, want %v", observation.FreshUntil, now.Add(50*time.Second))
 	}
+	if !observation.UsableUntil.Equal(now.Add(110 * time.Second)) {
+		t.Fatalf("usable deadline = %v, want %v", observation.UsableUntil, now.Add(110*time.Second))
+	}
 	if out := observation.Result; out.State != "fresh" || out.Tier != "local" || out.AgeSeconds == nil ||
 		*out.AgeSeconds != 10 || out.FreshForSeconds == nil || *out.FreshForSeconds != 50 || out.ContentVersion != "pricing-42" {
 		t.Fatalf("local fresh metadata = %+v", out)

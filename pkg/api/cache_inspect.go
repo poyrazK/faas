@@ -54,16 +54,18 @@ type CacheInspectControlResponse struct {
 	RuleID          string                       `json:"rule_id"`
 	Result          CacheInspectResult           `json:"result"`
 	FreshnessTiming *CacheInspectFreshnessTiming `json:"freshness_timing,omitempty"`
-	// FreshUntil is local to the gateway. The control handler converts it to
-	// time remaining before forwarding the observation.
-	FreshUntil time.Time `json:"-"`
+	// These deadlines are local to the gateway. The control handler converts
+	// them to remaining durations before forwarding the observation.
+	FreshUntil  time.Time `json:"-"`
+	UsableUntil time.Time `json:"-"`
 }
 
-// CacheInspectFreshnessTiming measures both durations on the gateway at
-// response time. The API server uses its own request times to bound expiry.
+// CacheInspectFreshnessTiming measures durations on the gateway at response
+// time. The API server uses its own request times to bound expiry.
 type CacheInspectFreshnessTiming struct {
-	Remaining     time.Duration `json:"remaining_ns"`
-	ServerElapsed time.Duration `json:"server_elapsed_ns"`
+	Remaining       time.Duration  `json:"remaining_ns"`
+	UsableRemaining *time.Duration `json:"usable_remaining_ns,omitempty"`
+	ServerElapsed   time.Duration  `json:"server_elapsed_ns"`
 }
 
 // ParseCacheCheckPath preserves escapes, query ordering, and an empty query.

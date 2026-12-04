@@ -56,15 +56,18 @@ groups:
             unless faas_cache_activity_previous_successful_scrape_timestamp_seconds
           )
       # The outer evaluation can see a recovery after the last subquery
-      # step. Capture that pair before advancing the scrape checkpoint.
+      # step. Try the older selector when the adjacent sample has aged out
+      # of the instant lookback but is still available before the gap.
       - record: faas_cache_activity_current_silent_gap_start_timestamp_seconds
         expr: |
-          (timestamp(up{job="gatewayd-internal"} offset 5s)
+          ((timestamp(up{job="gatewayd-internal"} offset 5s)
+            or timestamp(up{job="gatewayd-internal"} offset 2m))
             >= faas_cache_activity_scrape_gap_candidate_timestamp_seconds)
           and (timestamp(up{job="gatewayd-internal"})
-            - timestamp(up{job="gatewayd-internal"} offset 5s) >= 30)
+            - (timestamp(up{job="gatewayd-internal"} offset 5s)
+              or timestamp(up{job="gatewayd-internal"} offset 2m)) >= 30)
           and (up{job="gatewayd-internal"} == 1)
-          and (up{job="gatewayd-internal"} offset 5s == 1)
+          and ((up{job="gatewayd-internal"} offset 5s or up{job="gatewayd-internal"} offset 2m) == 1)
           and (timestamp(faas_cache_activity_scrape_gap_candidate_timestamp_seconds) == time())
       # Inspect adjacent successful scrapes. A delayed evaluation can see a
       # healthy scrape after the checkpoint and then a silent outage.
@@ -90,12 +93,14 @@ groups:
                 > faas_cache_activity_scrape_gap_candidate_timestamp_seconds)
             )
             or min_over_time((
-              (timestamp(up{job="gatewayd-internal"} offset 5s)
+              ((timestamp(up{job="gatewayd-internal"} offset 5s)
+                or timestamp(up{job="gatewayd-internal"} offset 2m))
                 >= faas_cache_activity_scrape_gap_candidate_timestamp_seconds @ end())
               and (timestamp(up{job="gatewayd-internal"})
-                - timestamp(up{job="gatewayd-internal"} offset 5s) >= 30)
+                - (timestamp(up{job="gatewayd-internal"} offset 5s)
+                  or timestamp(up{job="gatewayd-internal"} offset 2m)) >= 30)
               and (up{job="gatewayd-internal"} == 1)
-              and (up{job="gatewayd-internal"} offset 5s == 1)
+              and ((up{job="gatewayd-internal"} offset 5s or up{job="gatewayd-internal"} offset 2m) == 1)
             )[2m:5s])
             or faas_cache_activity_current_silent_gap_start_timestamp_seconds
           )
@@ -123,12 +128,14 @@ groups:
             (timestamp(up{job="gatewayd-internal"}) and faas_cache_activity_current_silent_gap_start_timestamp_seconds)
             or max_over_time((
               timestamp(up{job="gatewayd-internal"})
-              and (timestamp(up{job="gatewayd-internal"} offset 5s)
+              and ((timestamp(up{job="gatewayd-internal"} offset 5s)
+                or timestamp(up{job="gatewayd-internal"} offset 2m))
                 >= faas_cache_activity_scrape_gap_candidate_timestamp_seconds @ end())
               and (timestamp(up{job="gatewayd-internal"})
-                - timestamp(up{job="gatewayd-internal"} offset 5s) >= 30)
+                - (timestamp(up{job="gatewayd-internal"} offset 5s)
+                  or timestamp(up{job="gatewayd-internal"} offset 2m)) >= 30)
               and (up{job="gatewayd-internal"} == 1)
-              and (up{job="gatewayd-internal"} offset 5s == 1)
+              and ((up{job="gatewayd-internal"} offset 5s or up{job="gatewayd-internal"} offset 2m) == 1)
             )[2m:5s])
             or faas_cache_activity_first_silent_gap_end_timestamp_seconds
           )

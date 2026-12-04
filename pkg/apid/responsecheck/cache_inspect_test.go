@@ -75,12 +75,16 @@ func TestInspectCacheGatewaysAccountsForProbeTimeInFreshness(t *testing.T) {
 		delays            []time.Duration
 		freshness         int64
 		lifetime          time.Duration
+		staleWindow       time.Duration
+		legacyTiming      bool
 		measureAfterDelay bool
 		gatewayClockSkew  time.Duration
 		want              int64
 		wantState         string
 	}{
-		{name: "expired copy with a fast gateway clock", delays: []time.Duration{10 * time.Millisecond, 1350 * time.Millisecond}, freshness: 1, lifetime: time.Second, gatewayClockSkew: 2 * time.Second, want: 0, wantState: "stale"},
+		{name: "stale copy remains usable with a fast gateway clock", delays: []time.Duration{10 * time.Millisecond, 1350 * time.Millisecond}, freshness: 1, lifetime: time.Second, staleWindow: 5 * time.Second, gatewayClockSkew: 2 * time.Second, want: 0, wantState: "stale"},
+		{name: "hard expiry invalidates the observed version", delays: []time.Duration{10 * time.Millisecond, 1350 * time.Millisecond}, freshness: 1, lifetime: time.Second, wantState: "unavailable"},
+		{name: "expired older timing has no usable deadline", delays: []time.Duration{10 * time.Millisecond, 1350 * time.Millisecond}, freshness: 1, lifetime: time.Second, legacyTiming: true, wantState: "unavailable"},
 		{name: "slow gateway with a clock behind measures after loading the cache", delays: []time.Duration{1100 * time.Millisecond}, freshness: 1, lifetime: 1800 * time.Millisecond, measureAfterDelay: true, gatewayClockSkew: -2 * time.Second, want: 1, wantState: "fresh"},
 		{name: "legacy elapsed time can lower the estimate without changing the state", delays: []time.Duration{1100 * time.Millisecond}, freshness: 1, want: 0, wantState: "fresh"},
 		{name: "round once at batch end", delays: []time.Duration{10 * time.Millisecond, 120 * time.Millisecond}, freshness: 2, want: 1, wantState: "fresh"},
@@ -113,6 +117,10 @@ func TestInspectCacheGatewaysAccountsForProbeTimeInFreshness(t *testing.T) {
 						response.FreshnessTiming = &api.CacheInspectFreshnessTiming{
 							Remaining: freshUntil.Sub(sent), ServerElapsed: sent.Sub(started),
 						}
+						if !test.legacyTiming {
+							usable := freshUntil.Add(test.staleWindow).Sub(sent)
+							response.FreshnessTiming.UsableRemaining = &usable
+						}
 					}
 					_ = json.NewEncoder(w).Encode(response)
 				}))
@@ -122,10 +130,16 @@ func TestInspectCacheGatewaysAccountsForProbeTimeInFreshness(t *testing.T) {
 			observations := InspectCacheGateways(t.Context(), targets, "shop", input)
 			for _, observation := range observations {
 				result := observation.Result
-				if !observation.Responded || result.State != test.wantState || result.ContentVersion != "v1" ||
-					result.FreshForSeconds == nil || *result.FreshForSeconds != test.want ||
+				if !observation.Responded || result.State != test.wantState ||
 					observation.CheckedAt.IsZero() || !observation.CheckedAt.Equal(observations[0].CheckedAt) {
-					t.Fatalf("unexpected freshness at batch completion: %+v", observations)
+					t.Fatalf("unexpected observation at batch completion: %+v", observation)
+				}
+				if test.wantState == "unavailable" {
+					if result != (api.CacheInspectResult{State: "unavailable", Reason: "cache_changed"}) {
+						t.Fatalf("expired observation retained cache metadata: %+v", result)
+					}
+				} else if result.ContentVersion != "v1" || result.FreshForSeconds == nil || *result.FreshForSeconds != test.want {
+					t.Fatalf("unexpected freshness at batch completion: %+v", result)
 				}
 			}
 		})

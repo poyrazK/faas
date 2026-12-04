@@ -198,12 +198,17 @@ func (c *ResponseCache) inspectedEntry(entry *cacheEntry, host, tier string) (ap
 	if outcome == "fresh" {
 		state = "fresh"
 	}
+	usableUntil := entry.freshUntil
+	if entry.staleUntil.After(usableUntil) {
+		usableUntil = entry.staleUntil
+	}
 	return api.CacheInspectControlResponse{
 		Result: api.CacheInspectResult{
 			State: state, Tier: tier, AgeSeconds: &age, FreshForSeconds: &freshFor,
 			ContentVersion: cacheContentVersion(header.Values(api.CacheRefreshReleaseHeader)),
 		},
-		FreshUntil: entry.freshUntil.UTC(),
+		FreshUntil:  entry.freshUntil,
+		UsableUntil: usableUntil,
 	}, true
 }
 

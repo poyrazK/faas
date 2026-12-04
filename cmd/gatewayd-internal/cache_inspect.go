@@ -74,11 +74,17 @@ func serveCacheInspection(w http.ResponseWriter, r *http.Request, inspect func(c
 }
 
 func setCacheInspectionTiming(response *api.CacheInspectControlResponse, started, sent time.Time) {
-	if !response.FreshUntil.IsZero() {
-		response.FreshnessTiming = &api.CacheInspectFreshnessTiming{
-			Remaining: response.FreshUntil.Sub(sent), ServerElapsed: sent.Sub(started),
-		}
+	if response.FreshUntil.IsZero() {
+		return
 	}
+	timing := &api.CacheInspectFreshnessTiming{
+		Remaining: response.FreshUntil.Sub(sent), ServerElapsed: sent.Sub(started),
+	}
+	if !response.UsableUntil.IsZero() {
+		remaining := response.UsableUntil.Sub(sent)
+		timing.UsableRemaining = &remaining
+	}
+	response.FreshnessTiming = timing
 }
 
 func inspectCacheBatch(ctx context.Context, inputs []api.CacheInspectControlRequest, observe func(context.Context, api.CacheInspectControlRequest) api.CacheInspectControlResponse) []api.CacheInspectControlResponse {

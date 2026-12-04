@@ -20,9 +20,14 @@ func TestCacheInspectionTargetsUseServingRoster(t *testing.T) {
 		{"d-inactive", "compute-only", "tcp://10.10.0.4:8080", false},
 		{"e-unpublished", "compute-only", "", true},
 		{"f-bad-address", "compute-only", "unknown", true},
+		{"g-no-role", "", "tcp://10.10.0.7:8080", true},
 	} {
+		var role *string
+		if node.role != "" {
+			role = &node.role
+		}
 		saved, err := store.UpsertComputeNodeFromOperator(ctx, state.ComputeNode{
-			Name: node.name, Role: &node.role, GatewayTargetURL: &node.target, TargetURL: "tcp://" + node.name + ":50051",
+			Name: node.name, Role: role, GatewayTargetURL: &node.target, TargetURL: "tcp://" + node.name + ":50051",
 			VPCPUs: 4, MemMB: 8192, MaxConcurrency: 16, AdmissionCeilingMB: 4096,
 		})
 		if err != nil {
@@ -36,7 +41,9 @@ func TestCacheInspectionTargetsUseServingRoster(t *testing.T) {
 	}
 	s := newServer(store, nil, "gregale.dev", nil).WithGatewaydControlFromRegistry(true)
 	targets, err := s.cacheInspectionTargets(ctx)
-	want := []string{"http://10.10.0.1:9097", "http://10.10.0.2:9097", ""}
+	want := []string{
+		"http://10.10.0.1:9097", "http://10.10.0.2:9097", "http://10.10.0.3:9097", "", "http://10.10.0.7:9097",
+	}
 	if err != nil || !slices.Equal(targets, want) {
 		t.Fatalf("targets = %q, %v, want %q", targets, err, want)
 	}

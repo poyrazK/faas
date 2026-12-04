@@ -88,7 +88,8 @@ func TestServeCacheInspectionBatchReturnsCompletedRoutesAtDeadline(t *testing.T)
 		return api.CacheInspectControlResponse{
 			Result: api.CacheInspectResult{State: "fresh", Tier: "local", ContentVersion: "older-release",
 				FreshForSeconds: &freshness, AgeSeconds: &age},
-			FreshUntil: freshUntil,
+			FreshUntil:  freshUntil,
+			UsableUntil: freshUntil.Add(30 * time.Second),
 		}
 	}
 	path := "/v1/internal/apps/shop" + api.CacheInspectBatchControlSuffix
@@ -114,7 +115,10 @@ func TestServeCacheInspectionBatchReturnsCompletedRoutesAtDeadline(t *testing.T)
 		results[1].RuleID != inputs[1].RuleID || results[1].Result.ContentVersion != "older-release" ||
 		results[1].FreshnessTiming == nil || results[1].FreshnessTiming.ServerElapsed < api.CacheInspectProbeTimeout ||
 		results[1].FreshnessTiming.Remaining <= 0 || results[1].FreshnessTiming.Remaining >= 45*time.Second ||
-		bytes.Contains(rec.Body.Bytes(), []byte(`"fresh_until"`)) {
+		results[1].FreshnessTiming.UsableRemaining == nil ||
+		*results[1].FreshnessTiming.UsableRemaining-results[1].FreshnessTiming.Remaining != 30*time.Second ||
+		bytes.Contains(rec.Body.Bytes(), []byte(`"fresh_until"`)) ||
+		bytes.Contains(rec.Body.Bytes(), []byte(`"usable_until"`)) {
 		t.Fatalf("batch failed to preserve the completed route: %+v", results)
 	}
 }

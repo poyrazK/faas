@@ -104,8 +104,9 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 }
 
 type cacheInspectionExpiry struct {
-	earliest time.Time
-	latest   time.Time
+	earliestFresh  time.Time
+	latestFresh    time.Time
+	earliestUsable time.Time
 }
 
 func cacheInspectionExpiryBounds(timing *api.CacheInspectFreshnessTiming, started, received time.Time) cacheInspectionExpiry {
@@ -114,25 +115,43 @@ func cacheInspectionExpiryBounds(timing *api.CacheInspectFreshnessTiming, starte
 	}
 	// The gateway sent the measurement between the earliest time it could
 	// have finished its work and when we received it. Both bounds use our clock.
-	return cacheInspectionExpiry{
-		earliest: started.Add(timing.ServerElapsed).Add(timing.Remaining),
-		latest:   received.Add(timing.Remaining),
+	earliestSent := started.Add(timing.ServerElapsed)
+	expiry := cacheInspectionExpiry{
+		earliestFresh: earliestSent.Add(timing.Remaining),
+		latestFresh:   received.Add(timing.Remaining),
 	}
+	if timing.UsableRemaining != nil {
+		expiry.earliestUsable = earliestSent.Add(*timing.UsableRemaining)
+	}
+	return expiry
 }
 
 func adjustCacheInspectionFreshness(result *api.CacheInspectResult, started, completed time.Time, expiry cacheInspectionExpiry) {
 	if result.FreshForSeconds == nil {
 		return
 	}
+	// Once a copy could have fallen out of the cache, its earlier version
+	// cannot verify the route at batch completion. Another lookup may find
+	// a newer copy, so use the existing retryable cache-change outcome.
+	usableUntil := expiry.earliestUsable
+	if usableUntil.IsZero() && result.State == "fresh" {
+		// Older timing can establish when freshness ended, but cannot
+		// establish that the copy is still eligible for stale serving.
+		usableUntil = expiry.latestFresh
+	}
+	if !usableUntil.IsZero() && !usableUntil.After(completed) {
+		*result = api.CacheInspectResult{State: "unavailable", Reason: "cache_changed"}
+		return
+	}
 	seconds := *result.FreshForSeconds
-	if expiry.earliest.IsZero() {
+	if expiry.earliestFresh.IsZero() {
 		// An older gateway supplies a rounded count. Estimate the minimum
 		// remaining time and retain the state it actually observed.
 		elapsed := completed.Sub(started)
 		seconds -= int64((elapsed + time.Second - 1) / time.Second)
 	} else {
-		seconds = min(seconds, int64(expiry.earliest.Sub(completed)/time.Second))
-		if result.State == "fresh" && !expiry.latest.After(completed) {
+		seconds = min(seconds, int64(expiry.earliestFresh.Sub(completed)/time.Second))
+		if result.State == "fresh" && !expiry.latestFresh.After(completed) {
 			result.State = "stale"
 		}
 	}

@@ -61,8 +61,8 @@ func (s *server) gatewayControlURL(ctx context.Context) string {
 	return "http://" + hosts[next%uint64(len(hosts))]
 }
 
-// cacheInspectionTargets uses the same active compute roles and gateway
-// registration as the serving roster for cache purge acknowledgements.
+// cacheInspectionTargets follows the public proxy roster. An active gateway
+// can serve traffic before it has a role in the registry.
 func (s *server) cacheInspectionTargets(ctx context.Context) ([]string, error) {
 	if !s.gatewaydControlFromRegistry {
 		if s.gatewaydControlURL == "" {
@@ -70,16 +70,14 @@ func (s *server) cacheInspectionTargets(ctx context.Context) ([]string, error) {
 		}
 		return []string{s.gatewaydControlURL}, nil
 	}
-	nodes, err := s.store.ListComputeNodes(ctx, false)
+	nodes, err := s.store.ActiveComputeNodes(ctx)
 	if err != nil {
 		return nil, err
 	}
 	resolve := daemonMetricsTarget(api.GatewaydPrivateControlPort)
 	var urls []string
 	for _, node := range nodes {
-		role := stringValue(node.Role)
-		if !node.Active || (role != "compute-only" && role != "compute-node") ||
-			strings.TrimSpace(stringValue(node.GatewayTargetURL)) == "" {
+		if !node.Active || strings.TrimSpace(stringValue(node.GatewayTargetURL)) == "" {
 			continue
 		}
 		target, ok := resolve(*node.GatewayTargetURL)
