@@ -3,7 +3,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE release_event_routing_deferred_retries (
+CREATE TABLE IF NOT EXISTS release_event_routing_deferred_retries (
     job_id uuid NOT NULL,
     outbox_id bigint NOT NULL,
     generation bigint NOT NULL CHECK (generation > 0),
@@ -20,7 +20,7 @@ CREATE TABLE release_event_routing_deferred_retries (
     CHECK ((state='stopped') = (reason<>''))
 );
 
-CREATE INDEX release_event_routing_deferred_retries_due_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_deferred_retries_due_idx
     ON release_event_routing_deferred_retries(next_attempt_at,job_id,outbox_id,generation) WHERE state='waiting';
 
 -- +goose Down

@@ -4,7 +4,7 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE release_event_routing_handler_retry_plan_wakes (
+CREATE TABLE IF NOT EXISTS release_event_routing_handler_retry_plan_wakes (
     account_id uuid PRIMARY KEY,
     plan text NOT NULL,
     upgrade_xid xid8 NOT NULL,
@@ -18,7 +18,7 @@ CREATE TABLE release_event_routing_handler_retry_plan_wakes (
     consumer_slots jsonb NOT NULL
 );
 
-CREATE INDEX release_event_routing_handler_retry_plan_wakes_expiry_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_handler_retry_plan_wakes_expiry_idx
     ON release_event_routing_handler_retry_plan_wakes (expires_at,account_id);
 -- +goose StatementEnd
 

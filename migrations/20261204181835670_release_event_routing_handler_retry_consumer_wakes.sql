@@ -5,9 +5,9 @@
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE release_event_routing_handler_retry_selection_items
-    ADD COLUMN capacity_wait_snapshot pg_snapshot;
+    ADD COLUMN IF NOT EXISTS capacity_wait_snapshot pg_snapshot;
 
-CREATE TABLE release_event_routing_handler_retry_consumer_wakes (
+CREATE TABLE IF NOT EXISTS release_event_routing_handler_retry_consumer_wakes (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     account_id uuid NOT NULL,
     app_id uuid NOT NULL,
@@ -17,11 +17,11 @@ CREATE TABLE release_event_routing_handler_retry_consumer_wakes (
     expires_at timestamptz NOT NULL
 );
 
-CREATE INDEX release_event_routing_handler_retry_consumer_wakes_key_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_handler_retry_consumer_wakes_key_idx
     ON release_event_routing_handler_retry_consumer_wakes (account_id,app_id,subscription_id,released_at,id);
-CREATE INDEX release_event_routing_handler_retry_consumer_wakes_expiry_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_handler_retry_consumer_wakes_expiry_idx
     ON release_event_routing_handler_retry_consumer_wakes (expires_at,id);
-CREATE INDEX release_event_routing_handler_retry_active_followup_source_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_handler_retry_active_followup_source_idx
     ON release_event_routing_handler_retry_selection_items (invocation_id)
     WHERE state IN ('pending','waiting') AND followup_due_at IS NOT NULL;
 

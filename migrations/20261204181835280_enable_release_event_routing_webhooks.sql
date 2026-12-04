@@ -2,7 +2,7 @@
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-ALTER TABLE app_webhook_event_outbox DROP CONSTRAINT app_webhook_event_outbox_event_chk;
+ALTER TABLE app_webhook_event_outbox DROP CONSTRAINT IF EXISTS app_webhook_event_outbox_event_chk;
 
 -- +goose Down
 -- +goose StatementBegin

@@ -5,7 +5,7 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE release_event_windows (
+CREATE TABLE IF NOT EXISTS release_event_windows (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     deployment_id uuid NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
@@ -18,8 +18,8 @@ CREATE TABLE release_event_windows (
     CHECK (closed_at IS NOT NULL OR replacement_deployment_id IS NULL),
     CHECK (closed_at IS NULL OR closed_at >= opened_at)
 );
-CREATE UNIQUE INDEX release_event_windows_open_idx ON release_event_windows(app_id) WHERE closed_at IS NULL;
-CREATE INDEX release_event_windows_deployment_idx ON release_event_windows(deployment_id, opened_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS release_event_windows_open_idx ON release_event_windows(app_id) WHERE closed_at IS NULL;
+CREATE INDEX IF NOT EXISTS release_event_windows_deployment_idx ON release_event_windows(deployment_id, opened_at DESC);
 
 -- Seed the current serving release for apps with tracked subscriptions. No
 -- predecessor is inferred for a cutover before the acceptance fence.
@@ -31,7 +31,7 @@ WHERE serving.id IS NOT NULL;
 
 -- Lock before the existing event trigger reads the original subscription
 -- snapshot. Both triggers run in name order at BEFORE INSERT.
-CREATE FUNCTION lock_release_event_acceptance() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION lock_release_event_acceptance() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.kind = 'event.published' AND NEW.subject IS NOT NULL THEN
         PERFORM pg_advisory_xact_lock_shared(hashtextextended('canary-event-loss:' || NEW.subject::text, 0));
@@ -39,7 +39,7 @@ BEGIN
     RETURN NEW;
 END;
 $$;
-CREATE TRIGGER event_release_acceptance_fence BEFORE INSERT ON events
+CREATE OR REPLACE TRIGGER event_release_acceptance_fence BEFORE INSERT ON events
     FOR EACH ROW EXECUTE FUNCTION lock_release_event_acceptance();
 
 -- +goose StatementEnd

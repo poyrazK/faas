@@ -5,7 +5,7 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE release_event_handler_checks (
+CREATE TABLE IF NOT EXISTS release_event_handler_checks (
     deployment_id uuid PRIMARY KEY REFERENCES deployments(id) ON DELETE CASCADE,
     policy jsonb NOT NULL CHECK (jsonb_typeof(policy) = 'object'),
     fixtures_sha256 text NOT NULL CHECK (fixtures_sha256 ~ '^[0-9a-f]{64}$'),
@@ -25,7 +25,7 @@ CREATE TABLE release_event_handler_checks (
     CHECK ((deadline_at IS NULL) = (started_at IS NULL) AND (artifact IS NULL) = (started_at IS NULL))
 );
 
-CREATE TABLE release_event_handler_check_fixtures (
+CREATE TABLE IF NOT EXISTS release_event_handler_check_fixtures (
     invocation_id uuid PRIMARY KEY,
     deployment_id uuid NOT NULL REFERENCES release_event_handler_checks(deployment_id) ON DELETE CASCADE,
     ordinal integer NOT NULL CHECK (ordinal > 0),
@@ -35,12 +35,12 @@ CREATE TABLE release_event_handler_check_fixtures (
     UNIQUE (deployment_id, ordinal)
 );
 
-CREATE INDEX release_event_handler_checks_due_idx
+CREATE INDEX IF NOT EXISTS release_event_handler_checks_due_idx
     ON release_event_handler_checks(next_check_at, deployment_id) WHERE status = 'running';
 
 -- Only immutable artifact and launch inputs are used. The rehearsal has its own
 -- app, variables, identity and bindings and shares no production snapshot.
-CREATE FUNCTION release_event_handler_artifact(d deployments) RETURNS jsonb
+CREATE OR REPLACE FUNCTION release_event_handler_artifact(d deployments) RETURNS jsonb
 LANGUAGE sql IMMUTABLE AS $$
 SELECT jsonb_build_object('rootfs', d.rootfs_key, 'bytes', d.rootfs_bytes,
     'build', d.build_id, 'image', d.image_digest, 'runtime_base', d.runtime_base,
@@ -51,7 +51,7 @@ SELECT jsonb_build_object('rootfs', d.rootfs_key, 'bytes', d.rootfs_bytes,
     'full_rootfs', d.full_rootfs_override, 'full_rootfs_auto', d.full_rootfs_allow_auto, 'sidecars', d.sidecars)
 $$;
 
-CREATE FUNCTION capture_release_event_handler_check() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION capture_release_event_handler_check() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE p jsonb;
 BEGIN
     p := NEW.release_config->'event_handler_check';
@@ -68,10 +68,10 @@ BEGIN
     RETURN NEW;
 END $$;
 
-CREATE TRIGGER release_event_handler_check_policy AFTER INSERT ON deployment_event_subscription_intents
+CREATE OR REPLACE TRIGGER release_event_handler_check_policy AFTER INSERT ON deployment_event_subscription_intents
     FOR EACH ROW EXECUTE FUNCTION capture_release_event_handler_check();
 
-CREATE FUNCTION guard_release_event_handler_check() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION guard_release_event_handler_check() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.status <> 'live' OR NEW.traffic_percent <= 0 OR NEW.scope NOT IN ('default','prod','production') THEN
         RETURN NEW;
@@ -88,7 +88,7 @@ BEGIN
     RETURN NEW;
 END $$;
 
-CREATE TRIGGER release_event_handler_check_traffic BEFORE UPDATE OF status, traffic_percent, scope, app_id,
+CREATE OR REPLACE TRIGGER release_event_handler_check_traffic BEFORE UPDATE OF status, traffic_percent, scope, app_id,
     rootfs_key, rootfs_bytes, build_id, image_digest, runtime_base, handler, override_entrypoint,
     override_cmd, override_port, override_healthcheck, inferred_profile, api_hosting_receipt,
     full_rootfs_override, full_rootfs_allow_auto, sidecars ON deployments

@@ -7,10 +7,10 @@ SET LOCAL lock_timeout = '5s';
 -- Tie the trigger to the deadline so an older worker's reschedule cannot
 -- carry it into a later scheduled attempt.
 ALTER TABLE release_event_routing_handler_retry_selection_items
-    ADD COLUMN pending_wake_trigger text,
-    ADD COLUMN pending_wake_at timestamptz,
-    ADD COLUMN last_attempt_trigger text,
-    ADD COLUMN last_attempt_at timestamptz;
+    ADD COLUMN IF NOT EXISTS pending_wake_trigger text,
+    ADD COLUMN IF NOT EXISTS pending_wake_at timestamptz,
+    ADD COLUMN IF NOT EXISTS last_attempt_trigger text,
+    ADD COLUMN IF NOT EXISTS last_attempt_at timestamptz;
 
 CREATE OR REPLACE FUNCTION wake_release_event_routing_handler_retry_on_slot_release() RETURNS trigger
 LANGUAGE plpgsql AS $$

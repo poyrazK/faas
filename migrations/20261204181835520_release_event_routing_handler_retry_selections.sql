@@ -3,7 +3,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE release_event_routing_handler_retry_selections (
+CREATE TABLE IF NOT EXISTS release_event_routing_handler_retry_selections (
     id uuid PRIMARY KEY,
     batch_id uuid NOT NULL REFERENCES release_event_routing_retry_batches(id) ON DELETE CASCADE,
     account_id uuid NOT NULL,
@@ -15,10 +15,10 @@ CREATE TABLE release_event_routing_handler_retry_selections (
     UNIQUE (batch_id, actor_account_id, idempotency_key)
 );
 
-CREATE INDEX release_event_routing_handler_retry_selections_latest_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_handler_retry_selections_latest_idx
     ON release_event_routing_handler_retry_selections(batch_id, created_at DESC, id DESC);
 
-CREATE TABLE release_event_routing_handler_retry_selection_items (
+CREATE TABLE IF NOT EXISTS release_event_routing_handler_retry_selection_items (
     selection_id uuid NOT NULL REFERENCES release_event_routing_handler_retry_selections(id) ON DELETE CASCADE,
     position integer NOT NULL CHECK (position BETWEEN 0 AND 99),
     accepted_at timestamptz NOT NULL,
@@ -35,7 +35,7 @@ CREATE TABLE release_event_routing_handler_retry_selection_items (
     PRIMARY KEY (selection_id, position)
 );
 
-CREATE INDEX release_event_routing_handler_retry_items_due_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_handler_retry_items_due_idx
     ON release_event_routing_handler_retry_selection_items(next_attempt_at, selection_id, position)
     WHERE state IN ('pending','waiting');
 

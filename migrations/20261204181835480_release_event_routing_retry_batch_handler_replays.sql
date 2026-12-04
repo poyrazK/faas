@@ -4,7 +4,7 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE release_event_routing_retry_batch_handler_replays (
+CREATE TABLE IF NOT EXISTS release_event_routing_retry_batch_handler_replays (
     batch_id uuid NOT NULL,
     position integer NOT NULL,
     invocation_id uuid NOT NULL,
@@ -18,7 +18,7 @@ CREATE TABLE release_event_routing_retry_batch_handler_replays (
     FOREIGN KEY (batch_id,position) REFERENCES release_event_routing_retry_batch_deliveries(batch_id,position) ON DELETE CASCADE
 );
 
-CREATE INDEX release_event_routing_retry_batch_handler_replay_inv_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_retry_batch_handler_replay_inv_idx
     ON release_event_routing_retry_batch_handler_replays(invocation_id,invocation_created_at,replay_generation)
     WHERE terminal_state IS NULL;
 

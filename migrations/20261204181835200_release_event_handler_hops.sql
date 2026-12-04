@@ -4,9 +4,9 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE scenario_captured_events ADD COLUMN event_time text;
+ALTER TABLE scenario_captured_events ADD COLUMN IF NOT EXISTS event_time text;
 
-CREATE TABLE release_event_handler_check_subscribers (
+CREATE TABLE IF NOT EXISTS release_event_handler_check_subscribers (
     deployment_id uuid PRIMARY KEY REFERENCES release_event_handler_checks(deployment_id) ON DELETE CASCADE,
     source_deployment_id uuid NOT NULL,
     sandbox_app_id uuid REFERENCES apps(id) ON DELETE SET NULL,
@@ -16,7 +16,7 @@ CREATE TABLE release_event_handler_check_subscribers (
     subscriber_subscriptions jsonb NOT NULL CHECK (jsonb_typeof(subscriber_subscriptions) = 'array')
 );
 
-CREATE TABLE release_event_handler_check_hops (
+CREATE TABLE IF NOT EXISTS release_event_handler_check_hops (
     fixture_invocation_id uuid PRIMARY KEY REFERENCES release_event_handler_check_fixtures(invocation_id) ON DELETE CASCADE,
     invocation_id uuid NOT NULL UNIQUE,
     captured_event_id uuid NOT NULL,
@@ -24,7 +24,7 @@ CREATE TABLE release_event_handler_check_hops (
 );
 
 -- Older workers cannot certify an opted-in subscriber without hop evidence.
-CREATE FUNCTION guard_release_event_handler_hops() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION guard_release_event_handler_hops() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.status = 'passed' AND jsonb_typeof(NEW.policy->'subscriber') = 'object' AND EXISTS (
         SELECT 1 FROM jsonb_array_elements(NEW.policy->'fixtures') WITH ORDINALITY f(declaration, ordinal)
@@ -50,7 +50,7 @@ BEGIN
     RETURN NEW;
 END $$;
 
-CREATE TRIGGER release_event_handler_hop_gate BEFORE UPDATE OF status ON release_event_handler_checks
+CREATE OR REPLACE TRIGGER release_event_handler_hop_gate BEFORE UPDATE OF status ON release_event_handler_checks
     FOR EACH ROW EXECUTE FUNCTION guard_release_event_handler_hops();
 -- +goose StatementEnd
 

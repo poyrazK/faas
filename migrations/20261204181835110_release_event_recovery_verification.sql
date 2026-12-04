@@ -5,11 +5,11 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE event_replay_jobs ADD COLUMN release_event_window_id uuid
+ALTER TABLE event_replay_jobs ADD COLUMN IF NOT EXISTS release_event_window_id uuid
     REFERENCES release_event_windows(id) ON DELETE SET NULL;
 
 -- Keep the original admission identity even after the invocation and receipt are pruned.
-CREATE TABLE release_event_recovery_executions (
+CREATE TABLE IF NOT EXISTS release_event_recovery_executions (
     job_id uuid NOT NULL,
     outbox_id bigint NOT NULL,
     invocation_id uuid NOT NULL,
@@ -26,11 +26,11 @@ CREATE TABLE release_event_recovery_executions (
     CHECK (completed_at IS NULL OR (recorded_at IS NOT NULL AND completed_at BETWEEN invocation_created_at AND recorded_at))
 );
 
-CREATE INDEX release_event_recovery_execution_pending_idx
+CREATE INDEX IF NOT EXISTS release_event_recovery_execution_pending_idx
     ON release_event_recovery_executions(invocation_id, invocation_created_at, replay_generation)
     WHERE terminal_state IS NULL;
 
-CREATE FUNCTION capture_release_event_recovery_result(inv invocations) RETURNS void
+CREATE OR REPLACE FUNCTION capture_release_event_recovery_result(inv invocations) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
     observed timestamptz := clock_timestamp();
@@ -52,7 +52,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION record_release_event_recovery_result() RETURNS trigger
+CREATE OR REPLACE FUNCTION record_release_event_recovery_result() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
@@ -67,7 +67,7 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER release_event_recovery_result
+CREATE OR REPLACE TRIGGER release_event_recovery_result
     AFTER UPDATE OF state, replay_generation, completed_at, outcome OR DELETE ON invocations
     FOR EACH ROW EXECUTE FUNCTION record_release_event_recovery_result();
 -- +goose StatementEnd

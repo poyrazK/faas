@@ -5,7 +5,7 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE release_event_execution_watches (
+CREATE TABLE IF NOT EXISTS release_event_execution_watches (
     window_id uuid PRIMARY KEY REFERENCES release_event_windows(id) ON DELETE CASCADE,
     deadline_at timestamptz NOT NULL,
     min_events integer NOT NULL CHECK (min_events > 0),
@@ -14,13 +14,13 @@ CREATE TABLE release_event_execution_watches (
     next_check_at timestamptz NOT NULL,
     finished_at timestamptz
 );
-CREATE INDEX release_event_execution_watches_due_idx ON release_event_execution_watches (next_check_at, window_id) WHERE finished_at IS NULL;
+CREATE INDEX IF NOT EXISTS release_event_execution_watches_due_idx ON release_event_execution_watches (next_check_at, window_id) WHERE finished_at IS NULL;
 
-ALTER TABLE event_execution_roots ADD COLUMN release_event_watch_id uuid;
+ALTER TABLE event_execution_roots ADD COLUMN IF NOT EXISTS release_event_watch_id uuid;
 
-ALTER TABLE invocation_attempt_history ADD COLUMN answered_by_deployment_id uuid;
+ALTER TABLE invocation_attempt_history ADD COLUMN IF NOT EXISTS answered_by_deployment_id uuid;
 
-CREATE FUNCTION start_release_event_execution_watch() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION start_release_event_execution_watch() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE policy jsonb;
 BEGIN
     SELECT release_config->'event_execution_watch' INTO policy
@@ -36,7 +36,7 @@ BEGIN
     RETURN NULL;
 END;
 $$;
-CREATE TRIGGER start_release_event_execution_watch AFTER INSERT ON release_event_windows
+CREATE OR REPLACE TRIGGER start_release_event_execution_watch AFTER INSERT ON release_event_windows
     FOR EACH ROW EXECUTE FUNCTION start_release_event_execution_watch();
 -- +goose StatementEnd
 

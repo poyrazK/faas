@@ -5,16 +5,16 @@
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE release_event_handler_check_hops
-    ADD COLUMN routing_envelope jsonb CHECK (jsonb_typeof(routing_envelope) = 'object');
+    ADD COLUMN IF NOT EXISTS routing_envelope jsonb CHECK (jsonb_typeof(routing_envelope) = 'object');
 
 -- A write, rather than an advisory lock alone, detects a repeatable-read
 -- promotion snapshot that predates a committed routing change.
-CREATE TABLE release_event_routing_fences (
+CREATE TABLE IF NOT EXISTS release_event_routing_fences (
     account_id uuid PRIMARY KEY REFERENCES resource_namespaces(id) ON DELETE CASCADE,
     revision bigint NOT NULL DEFAULT 1
 );
 
-CREATE FUNCTION advance_release_event_routing_fence() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION advance_release_event_routing_fence() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE affected uuid[];
 BEGIN
     CASE TG_TABLE_NAME
@@ -58,10 +58,10 @@ BEGIN
     RETURN NULL;
 END $$;
 
-CREATE TRIGGER release_event_routing_subscription_fence
+CREATE OR REPLACE TRIGGER release_event_routing_subscription_fence
     AFTER INSERT OR DELETE OR UPDATE OF account_id, app_id, enabled, source, type, filter, schema_versions, routing_retry_policy
     ON event_subscriptions FOR EACH ROW EXECUTE FUNCTION advance_release_event_routing_fence();
-CREATE TRIGGER release_event_routing_work_fence
+CREATE OR REPLACE TRIGGER release_event_routing_work_fence
     AFTER INSERT OR DELETE OR UPDATE OF app_id, subscription_id
     ON event_subscription_work_bindings FOR EACH ROW EXECUTE FUNCTION advance_release_event_routing_fence();
 -- +goose StatementEnd

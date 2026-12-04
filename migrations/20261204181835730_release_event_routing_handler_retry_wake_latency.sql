@@ -5,7 +5,7 @@
 SET LOCAL lock_timeout = '5s';
 
 -- A durable wake may have been recorded before it could make the item due.
-ALTER TABLE release_event_routing_handler_retry_selection_items ADD COLUMN pending_wake_recorded_at timestamptz;
+ALTER TABLE release_event_routing_handler_retry_selection_items ADD COLUMN IF NOT EXISTS pending_wake_recorded_at timestamptz;
 
 CREATE OR REPLACE FUNCTION wake_release_event_routing_handler_retry_on_slot_release() RETURNS trigger
 LANGUAGE plpgsql AS $$

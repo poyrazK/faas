@@ -3,8 +3,8 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE release_event_routing_retry_batches
-    ADD COLUMN cancelled_at timestamptz,
-    ADD COLUMN cancelled_by_account_id uuid;
+    ADD COLUMN IF NOT EXISTS cancelled_at timestamptz,
+    ADD COLUMN IF NOT EXISTS cancelled_by_account_id uuid;
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';

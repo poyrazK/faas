@@ -5,9 +5,9 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE event_recovery_jobs ADD COLUMN release_event_window_id uuid;
+ALTER TABLE event_recovery_jobs ADD COLUMN IF NOT EXISTS release_event_window_id uuid;
 
-CREATE TABLE release_event_execution_replay_guards (
+CREATE TABLE IF NOT EXISTS release_event_execution_replay_guards (
     invocation_id uuid PRIMARY KEY REFERENCES invocations(id) ON DELETE CASCADE,
     replay_generation bigint NOT NULL CHECK (replay_generation >= 0),
     restored_window_id uuid NOT NULL

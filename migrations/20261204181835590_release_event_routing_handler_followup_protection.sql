@@ -3,9 +3,9 @@
 -- +goose Up
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
-ALTER TABLE release_event_routing_handler_retry_selections ADD COLUMN receipt_protection_until timestamptz;
-ALTER TABLE release_event_routing_handler_retry_selection_items ADD COLUMN protected_outbox_id bigint;
-CREATE INDEX release_event_routing_handler_followup_receipt_holds
+ALTER TABLE release_event_routing_handler_retry_selections ADD COLUMN IF NOT EXISTS receipt_protection_until timestamptz;
+ALTER TABLE release_event_routing_handler_retry_selection_items ADD COLUMN IF NOT EXISTS protected_outbox_id bigint;
+CREATE INDEX IF NOT EXISTS release_event_routing_handler_followup_receipt_holds
     ON release_event_routing_handler_retry_selection_items (protected_outbox_id,accepted_at)
     WHERE protected_outbox_id IS NOT NULL AND state IN ('pending','waiting');
 

@@ -5,7 +5,7 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE release_event_loss_watches (
+CREATE TABLE IF NOT EXISTS release_event_loss_watches (
     window_id uuid PRIMARY KEY REFERENCES release_event_windows(id) ON DELETE CASCADE,
     deadline_at timestamptz NOT NULL,
     min_events integer NOT NULL CHECK (min_events > 0),
@@ -17,12 +17,12 @@ CREATE TABLE release_event_loss_watches (
     next_check_at timestamptz NOT NULL,
     finished_at timestamptz
 );
-CREATE INDEX release_event_loss_watches_due_idx ON release_event_loss_watches (next_check_at, window_id)
+CREATE INDEX IF NOT EXISTS release_event_loss_watches_due_idx ON release_event_loss_watches (next_check_at, window_id)
 WHERE finished_at IS NULL;
 
 -- The subscription cutover trigger inserts the window after applying the
 -- active subscriptions, while it still holds the event acceptance fence.
-CREATE FUNCTION start_release_event_loss_watch() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION start_release_event_loss_watch() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE policy jsonb;
 DECLARE predecessor jsonb;
 BEGIN
@@ -44,7 +44,7 @@ BEGIN
     RETURN NULL;
 END;
 $$;
-CREATE TRIGGER start_release_event_loss_watch AFTER INSERT ON release_event_windows
+CREATE OR REPLACE TRIGGER start_release_event_loss_watch AFTER INSERT ON release_event_windows
     FOR EACH ROW EXECUTE FUNCTION start_release_event_loss_watch();
 -- +goose StatementEnd
 

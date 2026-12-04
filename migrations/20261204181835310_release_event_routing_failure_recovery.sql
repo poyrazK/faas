@@ -3,7 +3,7 @@
 -- +goose Up
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
-ALTER TABLE event_replay_job_items ADD COLUMN routing_failure_history_id bigint;
+ALTER TABLE event_replay_job_items ADD COLUMN IF NOT EXISTS routing_failure_history_id bigint;
 
 CREATE OR REPLACE FUNCTION guard_release_event_routing_recovery() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

@@ -3,7 +3,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE VIEW release_event_routing_handler_retry_consumer_increase_matches AS
+CREATE OR REPLACE VIEW release_event_routing_handler_retry_consumer_increase_matches AS
 SELECT w.id AS wake_id,w.increased_at,i.selection_id,i.position,i.capacity_wait_started_at
 FROM release_event_routing_handler_retry_consumer_increase_wakes w
 JOIN release_event_routing_handler_retry_selection_items i ON i.capacity_wait_account_id=w.account_id
@@ -15,7 +15,7 @@ WHERE i.state='waiting' AND i.wait_reason='delivery_capacity' AND i.capacity_wai
 
 -- The top-level FROM has only the wake and wait rows. Locking a match
 -- therefore leaves the recorded delivery slot and capacity reads unlocked.
-CREATE VIEW release_event_routing_handler_retry_plan_wake_matches AS
+CREATE OR REPLACE VIEW release_event_routing_handler_retry_plan_wake_matches AS
 WITH active AS MATERIALIZED (
     SELECT w.account_id FROM release_event_routing_handler_retry_plan_wakes w
     JOIN accounts a ON a.id=w.account_id AND a.plan=w.plan

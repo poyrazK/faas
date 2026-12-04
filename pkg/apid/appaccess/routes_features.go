@@ -250,6 +250,8 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/debug/regressions/review":         authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/debug/requests":                   authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/debug/requests/export":            authz.OrgActionReadAppLogs,
+	"GET /v1/apps/{slug}/debug/requests/route-discovery":   authz.OrgActionReadAppLogs,
+	"GET /v1/apps/{slug}/debug/requests/route-recovery":    authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/debug/requests/{req_id}":          authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/debug/requests/{req_id}/evidence": authz.OrgActionReadAppLogs,
 	"POST /v1/apps/{slug}/debug/requests/{req_id}/replay":  authz.OrgActionDeployApp,

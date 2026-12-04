@@ -6,13 +6,22 @@
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE deployment_event_subscription_intents
-    ADD COLUMN release_config jsonb,
-    ADD CONSTRAINT deployment_event_subscription_intents_release_status_check
-        CHECK (status IN ('prepared', 'staged', 'activated', 'discarded')) NOT VALID;
+    ADD COLUMN IF NOT EXISTS release_config jsonb;
+DO $$
+BEGIN
+    -- Replay-safe: a re-run keeps the constraint it already added.
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'deployment_event_subscription_intents'::regclass
+          AND conname = 'deployment_event_subscription_intents_release_status_check') THEN
+        ALTER TABLE deployment_event_subscription_intents
+            ADD CONSTRAINT deployment_event_subscription_intents_release_status_check
+            CHECK (status IN ('prepared', 'staged', 'activated', 'discarded')) NOT VALID;
+    END IF;
+END $$;
 
 -- A published production graph owns the route even when its member is dark
 -- in the weighted roster. Only use the weighted lane when no graph owns it.
-CREATE FUNCTION production_event_releases(application uuid)
+CREATE OR REPLACE FUNCTION production_event_releases(application uuid)
 RETURNS TABLE(deployment_id uuid, full_traffic boolean)
 LANGUAGE sql STABLE AS $$
     WITH graph AS (
@@ -37,13 +46,13 @@ LANGUAGE sql STABLE AS $$
     WHERE d.scope = 'production' OR NOT EXISTS (SELECT 1 FROM weighted p WHERE p.scope = 'production');
 $$;
 
-CREATE FUNCTION full_production_event_release(application uuid) RETURNS uuid
+CREATE OR REPLACE FUNCTION full_production_event_release(application uuid) RETURNS uuid
 LANGUAGE sql STABLE AS $$
     SELECT deployment_id FROM production_event_releases(application) WHERE full_traffic
     ORDER BY deployment_id LIMIT 1;
 $$;
 
-CREATE FUNCTION apply_event_subscription_release(serving deployments) RETURNS void
+CREATE OR REPLACE FUNCTION apply_event_subscription_release(serving deployments) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
     intent deployment_event_subscription_intents%ROWTYPE;
@@ -186,7 +195,7 @@ END;
 $$;
 
 -- The deployment trigger runs after the whole traffic transaction settles.
-CREATE FUNCTION apply_serving_event_subscription_release() RETURNS trigger
+CREATE OR REPLACE FUNCTION apply_serving_event_subscription_release() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE serving deployments%ROWTYPE;
 BEGIN
@@ -228,6 +237,7 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS deployment_event_subscriptions_cutover ON deployments;
 CREATE CONSTRAINT TRIGGER deployment_event_subscriptions_cutover
 AFTER INSERT OR UPDATE OF status, traffic_percent, rollout_state, deleted_at ON deployments
 DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION apply_serving_event_subscription_release();

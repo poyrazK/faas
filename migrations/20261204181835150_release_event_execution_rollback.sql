@@ -5,23 +5,25 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
+-- Replay-safe: a re-run re-adds the constraint.
+ALTER TABLE release_event_execution_watches DROP CONSTRAINT IF EXISTS release_event_execution_rollback_state_check;
 ALTER TABLE release_event_execution_watches
-    ADD COLUMN max_terminal_failed_events integer CHECK (max_terminal_failed_events >= 0),
-    ADD COLUMN rollback_due_at timestamptz,
-    ADD COLUMN rollback_blocked_at timestamptz,
-    ADD COLUMN rollback_blocked_code text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS max_terminal_failed_events integer CHECK (max_terminal_failed_events >= 0),
+    ADD COLUMN IF NOT EXISTS rollback_due_at timestamptz,
+    ADD COLUMN IF NOT EXISTS rollback_blocked_at timestamptz,
+    ADD COLUMN IF NOT EXISTS rollback_blocked_code text NOT NULL DEFAULT '',
     ADD CONSTRAINT release_event_execution_rollback_state_check CHECK (
         (rollback_blocked_at IS NULL) = (rollback_blocked_code = '') AND
         (max_terminal_failed_events IS NOT NULL OR (rollback_due_at IS NULL AND rollback_blocked_at IS NULL)) AND
         octet_length(rollback_blocked_code) <= 128
     );
 
-CREATE INDEX release_event_execution_rollbacks_due_idx
+CREATE INDEX IF NOT EXISTS release_event_execution_rollbacks_due_idx
     ON release_event_execution_watches(rollback_due_at, window_id)
     WHERE rollback_due_at IS NOT NULL AND rollback_blocked_at IS NULL;
 
 -- Freeze consent with the watch when the production release window opens.
-CREATE FUNCTION capture_release_event_execution_rollback_policy() RETURNS trigger
+CREATE OR REPLACE FUNCTION capture_release_event_execution_rollback_policy() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     SELECT (i.release_config#>>'{event_execution_watch,max_terminal_failed_events}')::integer
@@ -31,7 +33,7 @@ BEGIN
     RETURN NEW;
 END;
 $$;
-CREATE TRIGGER capture_release_event_execution_rollback_policy BEFORE INSERT ON release_event_execution_watches
+CREATE OR REPLACE TRIGGER capture_release_event_execution_rollback_policy BEFORE INSERT ON release_event_execution_watches
     FOR EACH ROW EXECUTE FUNCTION capture_release_event_execution_rollback_policy();
 -- +goose StatementEnd
 

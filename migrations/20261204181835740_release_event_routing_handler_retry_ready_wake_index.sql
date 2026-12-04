@@ -16,7 +16,7 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_index
         WHERE indexrelid=to_regclass('release_event_routing_handler_retry_ready_wake_idx')
             AND indisvalid AND indisready) THEN
-        RAISE EXCEPTION 'release_event_routing_handler_retry_ready_wake_idx is invalid: DROP INDEX CONCURRENTLY release_event_routing_handler_retry_ready_wake_idx and retry the migration';
+        RAISE EXCEPTION 'release_event_routing_handler_retry_ready_wake_idx is invalid: DROP INDEX IF EXISTS CONCURRENTLY release_event_routing_handler_retry_ready_wake_idx and retry the migration';
     END IF;
 END
 $index$;

@@ -4,7 +4,7 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE release_event_routing_recovery_notices (
+CREATE TABLE IF NOT EXISTS release_event_routing_recovery_notices (
     job_id uuid NOT NULL,
     outbox_id bigint NOT NULL,
     watch_id uuid NOT NULL REFERENCES release_event_routing_receipt_watches(id) ON DELETE CASCADE,
@@ -13,12 +13,12 @@ CREATE TABLE release_event_routing_recovery_notices (
     FOREIGN KEY (job_id, outbox_id) REFERENCES release_event_recovery_executions(job_id, outbox_id) ON DELETE CASCADE
 );
 
-CREATE INDEX release_event_routing_recovery_notices_due_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_recovery_notices_due_idx
     ON release_event_routing_recovery_notices(queued_at, job_id, outbox_id);
-CREATE INDEX release_event_routing_recovery_notices_watch_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_recovery_notices_watch_idx
     ON release_event_routing_recovery_notices(watch_id);
 
-CREATE FUNCTION queue_release_event_routing_recovery_notice() RETURNS trigger
+CREATE OR REPLACE FUNCTION queue_release_event_routing_recovery_notice() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO release_event_routing_recovery_notices(job_id, outbox_id, watch_id)
@@ -35,7 +35,7 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER release_event_routing_recovery_notice
+CREATE OR REPLACE TRIGGER release_event_routing_recovery_notice
     AFTER UPDATE OF recorded_at ON release_event_recovery_executions
     FOR EACH ROW WHEN (OLD.recorded_at IS NULL AND NEW.recorded_at IS NOT NULL)
     EXECUTE FUNCTION queue_release_event_routing_recovery_notice();

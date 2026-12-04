@@ -5,12 +5,14 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
+-- Replay-safe: a re-run re-adds the constraint.
+ALTER TABLE release_event_loss_watches DROP CONSTRAINT IF EXISTS release_event_loss_rollback_state_check;
 ALTER TABLE release_event_loss_watches
-    ADD COLUMN rollback_enabled boolean NOT NULL DEFAULT false,
-    ADD COLUMN rollback_due_at timestamptz,
-    ADD COLUMN rollback_operation_id uuid,
-    ADD COLUMN rollback_blocked_at timestamptz,
-    ADD COLUMN rollback_blocked_code text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS rollback_enabled boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS rollback_due_at timestamptz,
+    ADD COLUMN IF NOT EXISTS rollback_operation_id uuid,
+    ADD COLUMN IF NOT EXISTS rollback_blocked_at timestamptz,
+    ADD COLUMN IF NOT EXISTS rollback_blocked_code text NOT NULL DEFAULT '',
     ADD CONSTRAINT release_event_loss_rollback_state_check CHECK (
         (rollback_blocked_at IS NULL) = (rollback_blocked_code = '') AND
         (rollback_operation_id IS NULL OR
@@ -19,13 +21,13 @@ ALTER TABLE release_event_loss_watches
         octet_length(rollback_blocked_code) <= 128
     );
 
-CREATE INDEX release_event_loss_rollbacks_due_idx
+CREATE INDEX IF NOT EXISTS release_event_loss_rollbacks_due_idx
     ON release_event_loss_watches(rollback_due_at, window_id)
     WHERE rollback_due_at IS NOT NULL AND rollback_operation_id IS NULL AND rollback_blocked_at IS NULL;
 
 -- Capture consent at cutover. Orders created with earlier schedulers still read
 -- the same checked rollback receipt and readiness handoff.
-CREATE FUNCTION capture_release_event_loss_rollback_policy() RETURNS trigger
+CREATE OR REPLACE FUNCTION capture_release_event_loss_rollback_policy() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     SELECT coalesce(i.release_config#>>'{event_loss_watch,on_breach}' = 'rollback', false)
@@ -36,7 +38,7 @@ BEGIN
     RETURN NEW;
 END;
 $$;
-CREATE TRIGGER capture_release_event_loss_rollback_policy BEFORE INSERT ON release_event_loss_watches
+CREATE OR REPLACE TRIGGER capture_release_event_loss_rollback_policy BEFORE INSERT ON release_event_loss_watches
     FOR EACH ROW EXECUTE FUNCTION capture_release_event_loss_rollback_policy();
 
 -- +goose StatementEnd

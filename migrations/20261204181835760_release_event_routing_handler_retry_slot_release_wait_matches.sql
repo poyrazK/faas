@@ -4,7 +4,7 @@
 SET LOCAL lock_timeout = '5s';
 
 -- Scheduled claims and the reconciler share scope, snapshot and expiry checks.
-CREATE VIEW release_event_routing_handler_retry_slot_release_wait_matches AS
+CREATE OR REPLACE VIEW release_event_routing_handler_retry_slot_release_wait_matches AS
 SELECT w.id AS wake_id,w.released_at,i.selection_id,i.position,i.capacity_wait_started_at,i.followup_due_at
 FROM release_event_routing_handler_retry_consumer_wakes w
 JOIN release_event_routing_handler_retry_selection_items i ON i.capacity_wait_account_id=w.account_id

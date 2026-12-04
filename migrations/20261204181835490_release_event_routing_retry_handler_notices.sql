@@ -4,7 +4,7 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE release_event_routing_retry_handler_notices (
+CREATE TABLE IF NOT EXISTS release_event_routing_retry_handler_notices (
     batch_id uuid NOT NULL,
     position integer NOT NULL,
     account_id uuid NOT NULL,
@@ -16,10 +16,10 @@ CREATE TABLE release_event_routing_retry_handler_notices (
         REFERENCES release_event_routing_retry_batch_handler_replays(batch_id, position) ON DELETE CASCADE
 );
 
-CREATE INDEX release_event_routing_retry_handler_notices_due_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_retry_handler_notices_due_idx
     ON release_event_routing_retry_handler_notices(queued_at, batch_id, position) WHERE processed_at IS NULL;
 
-CREATE FUNCTION queue_release_event_routing_retry_handler_notice() RETURNS trigger
+CREATE OR REPLACE FUNCTION queue_release_event_routing_retry_handler_notice() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO release_event_routing_retry_handler_notices(batch_id, position, account_id, publisher_org_id)
@@ -36,7 +36,7 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER release_event_routing_retry_handler_notice
+CREATE OR REPLACE TRIGGER release_event_routing_retry_handler_notice
     AFTER UPDATE OF recorded_at ON release_event_routing_retry_batch_handler_replays
     FOR EACH ROW WHEN (OLD.recorded_at IS NULL AND NEW.recorded_at IS NOT NULL AND NEW.terminal_state IS NOT NULL)
     EXECUTE FUNCTION queue_release_event_routing_retry_handler_notice();
@@ -48,9 +48,13 @@ BEGIN
         AND conname='app_webhook_event_outbox_retry_handler_chk') THEN
         RETURN;
     END IF;
-    SELECT pg_get_expr(conbin, conrelid) INTO STRICT previous_expression
+    SELECT pg_get_expr(conbin, conrelid) INTO previous_expression
     FROM pg_constraint
     WHERE conrelid='app_webhook_event_outbox'::regclass AND conname='app_webhook_event_outbox_retry_batch_chk';
+    IF previous_expression IS NULL THEN
+        -- A later vocabulary step already replaced this constraint (a replay).
+        RETURN;
+    END IF;
     EXECUTE format(
         'ALTER TABLE app_webhook_event_outbox ADD CONSTRAINT app_webhook_event_outbox_retry_handler_chk
          CHECK (%s OR event = %L) NOT VALID',

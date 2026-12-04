@@ -5,17 +5,17 @@
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE release_event_routing_handler_retry_selection_items
-    ADD COLUMN capacity_wait_account_id uuid,
-    ADD COLUMN capacity_wait_app_id uuid,
-    ADD COLUMN capacity_wait_subscription_id text,
-    ADD COLUMN capacity_wait_started_at timestamptz;
+    ADD COLUMN IF NOT EXISTS capacity_wait_account_id uuid,
+    ADD COLUMN IF NOT EXISTS capacity_wait_app_id uuid,
+    ADD COLUMN IF NOT EXISTS capacity_wait_subscription_id text,
+    ADD COLUMN IF NOT EXISTS capacity_wait_started_at timestamptz;
 
-CREATE INDEX release_event_routing_handler_retry_consumer_wait_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_handler_retry_consumer_wait_idx
     ON release_event_routing_handler_retry_selection_items
         (capacity_wait_account_id, capacity_wait_app_id, capacity_wait_subscription_id, capacity_wait_started_at, selection_id, position)
     WHERE state='waiting' AND wait_reason='delivery_capacity' AND capacity_wait_started_at IS NOT NULL;
 
-CREATE FUNCTION wake_release_event_routing_handler_retry_on_slot_release() RETURNS trigger
+CREATE OR REPLACE FUNCTION wake_release_event_routing_handler_retry_on_slot_release() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
     wake_at timestamptz := clock_timestamp();
@@ -41,11 +41,11 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER release_event_routing_handler_retry_slot_settled
+CREATE OR REPLACE TRIGGER release_event_routing_handler_retry_slot_settled
     AFTER UPDATE OF live ON event_delivery_slots
     FOR EACH ROW WHEN (OLD.live AND NOT NEW.live)
     EXECUTE FUNCTION wake_release_event_routing_handler_retry_on_slot_release();
-CREATE TRIGGER release_event_routing_handler_retry_slot_deleted
+CREATE OR REPLACE TRIGGER release_event_routing_handler_retry_slot_deleted
     AFTER DELETE ON event_delivery_slots
     FOR EACH ROW WHEN (OLD.live)
     EXECUTE FUNCTION wake_release_event_routing_handler_retry_on_slot_release();

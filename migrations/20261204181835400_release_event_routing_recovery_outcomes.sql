@@ -6,7 +6,7 @@ SET LOCAL lock_timeout = '5s';
 
 -- Keep the first terminal outcome and its delivery receipt for the life of the item.
 -- The earlier handler-only queue stays readable during a rolling upgrade.
-CREATE TABLE release_event_routing_recovery_outcomes (
+CREATE TABLE IF NOT EXISTS release_event_routing_recovery_outcomes (
     job_id uuid NOT NULL,
     outbox_id bigint NOT NULL,
     watch_id uuid NOT NULL REFERENCES release_event_routing_receipt_watches(id) ON DELETE CASCADE,
@@ -23,12 +23,12 @@ CREATE TABLE release_event_routing_recovery_outcomes (
         OR (stage='handler' AND outcome IN ('succeeded','failed','dead_lettered','expired','cancelled','superseded') AND routing_reason=''))
 );
 
-CREATE INDEX release_event_routing_recovery_outcomes_due_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_recovery_outcomes_due_idx
     ON release_event_routing_recovery_outcomes(recorded_at, job_id, outbox_id) WHERE processed_at IS NULL;
-CREATE INDEX release_event_routing_recovery_outcomes_watch_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_recovery_outcomes_watch_idx
     ON release_event_routing_recovery_outcomes(watch_id);
 
-CREATE FUNCTION capture_watched_routing_recovery_outcome(uuid, bigint, text, text, text, integer, timestamptz, timestamptz)
+CREATE OR REPLACE FUNCTION capture_watched_routing_recovery_outcome(uuid, bigint, text, text, text, integer, timestamptz, timestamptz)
 RETURNS void LANGUAGE sql AS $$
     INSERT INTO release_event_routing_recovery_outcomes(job_id,outbox_id,watch_id,stage,outcome,routing_reason,attempts,completed_at,recorded_at)
     SELECT $1,$2,w.id,$3,$4,$5,$6,$7,$8
@@ -51,7 +51,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION capture_release_event_routing_item_outcome() RETURNS trigger
+CREATE OR REPLACE FUNCTION capture_release_event_routing_item_outcome() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
     result text := NEW.state;
@@ -70,13 +70,13 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER release_event_routing_item_outcome
+CREATE OR REPLACE TRIGGER release_event_routing_item_outcome
     AFTER UPDATE OF state,retryable ON event_replay_job_items FOR EACH ROW
     WHEN ((OLD.state IS DISTINCT FROM NEW.state OR OLD.retryable IS DISTINCT FROM NEW.retryable)
         AND (NEW.state IN ('cancelled','filtered') OR (NEW.state='failed' AND NOT NEW.retryable)))
     EXECUTE FUNCTION capture_release_event_routing_item_outcome();
 
-CREATE FUNCTION capture_ended_release_event_routing_outcomes() RETURNS trigger
+CREATE OR REPLACE FUNCTION capture_ended_release_event_routing_outcomes() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     -- A stopped backfill closes the retry path for previously retryable items.
@@ -87,7 +87,7 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER release_event_routing_ended_job_outcomes
+CREATE OR REPLACE TRIGGER release_event_routing_ended_job_outcomes
     AFTER UPDATE OF state ON event_replay_jobs FOR EACH ROW
     WHEN (OLD.state='running' AND NEW.state IN ('cancelled','expired','failed') AND NEW.release_event_window_id IS NOT NULL)
     EXECUTE FUNCTION capture_ended_release_event_routing_outcomes();

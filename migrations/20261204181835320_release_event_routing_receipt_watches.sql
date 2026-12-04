@@ -3,7 +3,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE release_event_routing_receipt_watches (
+CREATE TABLE IF NOT EXISTS release_event_routing_receipt_watches (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     incident_id uuid NOT NULL REFERENCES release_event_routing_incidents(id) ON DELETE CASCADE,
     account_id uuid NOT NULL,
@@ -21,9 +21,9 @@ CREATE TABLE release_event_routing_receipt_watches (
     CHECK ((status = 'watching') = (finished_at IS NULL))
 );
 
-CREATE INDEX release_event_routing_receipt_watches_due_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_receipt_watches_due_idx
     ON release_event_routing_receipt_watches(next_check_at,id) WHERE status='watching';
-CREATE INDEX release_event_routing_receipt_watches_account_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_receipt_watches_account_idx
     ON release_event_routing_receipt_watches(account_id) WHERE status='watching';
 
 -- +goose Down

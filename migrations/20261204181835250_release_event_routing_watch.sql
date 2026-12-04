@@ -4,13 +4,13 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE release_event_routing_watches (
+CREATE TABLE IF NOT EXISTS release_event_routing_watches (
     window_id uuid PRIMARY KEY REFERENCES release_event_windows(id) ON DELETE CASCADE,
     checked_revision bigint NOT NULL CHECK (checked_revision >= 0),
     checked_at timestamptz NOT NULL
 );
 
-CREATE TABLE release_event_routing_incidents (
+CREATE TABLE IF NOT EXISTS release_event_routing_incidents (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     window_id uuid NOT NULL REFERENCES release_event_windows(id) ON DELETE CASCADE,
     opened_at timestamptz NOT NULL,
@@ -22,14 +22,14 @@ CREATE TABLE release_event_routing_incidents (
     subscription_id text NOT NULL
 );
 
-CREATE UNIQUE INDEX release_event_routing_incidents_open_idx
+CREATE UNIQUE INDEX IF NOT EXISTS release_event_routing_incidents_open_idx
     ON release_event_routing_incidents(window_id) WHERE resolved_at IS NULL;
-CREATE INDEX release_event_routing_incidents_window_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_incidents_window_idx
     ON release_event_routing_incidents(window_id, opened_at DESC, id DESC);
 
 -- Use the current full-traffic release window, including the project
 -- production lane if one is active.
-CREATE VIEW serving_release_event_routing_windows AS
+CREATE OR REPLACE VIEW serving_release_event_routing_windows AS
 SELECT w.id AS window_id, w.deployment_id, a.id AS app_id, a.account_id, a.slug, d.revision,
        coalesce(f.revision, 0)::bigint AS routing_revision
 FROM release_event_windows w
@@ -44,7 +44,7 @@ WHERE w.closed_at IS NULL AND d.id = full_production_event_release(a.id)
     SELECT 1 FROM production_event_releases(a.id) r WHERE r.deployment_id <> d.id
   );
 
-CREATE FUNCTION wake_release_event_routing_watch() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION wake_release_event_routing_watch() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     -- PostgreSQL coalesces identical notices in one transaction. The
     -- revision remains available to catch up after a missed wake.
@@ -52,7 +52,7 @@ BEGIN
     RETURN NULL;
 END $$;
 
-CREATE TRIGGER wake_release_event_routing_watch
+CREATE OR REPLACE TRIGGER wake_release_event_routing_watch
     AFTER INSERT OR UPDATE OF revision ON release_event_routing_fences
     FOR EACH ROW EXECUTE FUNCTION wake_release_event_routing_watch();
 -- +goose StatementEnd

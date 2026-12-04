@@ -4,7 +4,7 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE release_event_routing_retry_batch_deliveries (
+CREATE TABLE IF NOT EXISTS release_event_routing_retry_batch_deliveries (
     batch_id uuid NOT NULL,
     position integer NOT NULL,
     job_id uuid NOT NULL,
@@ -25,11 +25,11 @@ CREATE TABLE release_event_routing_retry_batch_deliveries (
     FOREIGN KEY (batch_id,position) REFERENCES release_event_routing_retry_batch_items(batch_id,position) ON DELETE CASCADE
 );
 
-CREATE INDEX release_event_routing_retry_batch_delivery_inv_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_retry_batch_delivery_inv_idx
     ON release_event_routing_retry_batch_deliveries(invocation_id,invocation_created_at,replay_generation)
     WHERE invocation_id IS NOT NULL AND terminal_state IS NULL;
 
-CREATE FUNCTION record_release_event_retry_batch_routing() RETURNS trigger
+CREATE OR REPLACE FUNCTION record_release_event_retry_batch_routing() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     -- A backfill cancellation can remove its recipient before settling the item.
@@ -45,12 +45,12 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER release_event_retry_batch_routing
+CREATE OR REPLACE TRIGGER release_event_retry_batch_routing
     AFTER UPDATE OF state ON event_replay_job_items FOR EACH ROW
     WHEN (OLD.state IN ('pending','processing') AND NEW.state IN ('failed','filtered','cancelled','enqueued'))
     EXECUTE FUNCTION record_release_event_retry_batch_routing();
 
-CREATE FUNCTION capture_release_event_retry_batch_execution(inv invocations) RETURNS void
+CREATE OR REPLACE FUNCTION capture_release_event_retry_batch_execution(inv invocations) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
     observed timestamptz := clock_timestamp();
@@ -70,7 +70,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION record_release_event_retry_batch_execution() RETURNS trigger
+CREATE OR REPLACE FUNCTION record_release_event_retry_batch_execution() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
@@ -85,7 +85,7 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER release_event_retry_batch_execution
+CREATE OR REPLACE TRIGGER release_event_retry_batch_execution
     AFTER UPDATE OF state, replay_generation, completed_at, outcome OR DELETE ON invocations
     FOR EACH ROW EXECUTE FUNCTION record_release_event_retry_batch_execution();
 -- +goose StatementEnd

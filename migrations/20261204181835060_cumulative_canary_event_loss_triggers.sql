@@ -5,7 +5,7 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-CREATE FUNCTION capture_canary_event_loss_receipt() RETURNS trigger
+CREATE OR REPLACE FUNCTION capture_canary_event_loss_receipt() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF coalesce(NEW.payload->>'environmentid', '') <> '' THEN
@@ -23,10 +23,10 @@ BEGIN
     RETURN NULL;
 END;
 $$;
-CREATE TRIGGER capture_canary_event_loss_receipt AFTER INSERT ON event_fanout_outbox
+CREATE OR REPLACE TRIGGER capture_canary_event_loss_receipt AFTER INSERT ON event_fanout_outbox
     FOR EACH ROW EXECUTE FUNCTION capture_canary_event_loss_receipt();
 
-CREATE FUNCTION invalidate_canary_event_loss_matchers() RETURNS trigger
+CREATE OR REPLACE FUNCTION invalidate_canary_event_loss_matchers() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'UPDATE' THEN
@@ -48,18 +48,18 @@ BEGIN
     RETURN NULL;
 END;
 $$;
-CREATE TRIGGER invalidate_canary_event_loss_matchers
+CREATE OR REPLACE TRIGGER invalidate_canary_event_loss_matchers
     AFTER INSERT OR DELETE OR UPDATE OF enabled, account_id, app_id, source, type, filter, schema_versions ON event_subscriptions
     FOR EACH ROW EXECUTE FUNCTION invalidate_canary_event_loss_matchers();
 
-CREATE FUNCTION close_canary_event_loss_observation() RETURNS trigger
+CREATE OR REPLACE FUNCTION close_canary_event_loss_observation() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     DELETE FROM canary_event_loss_observations WHERE deployment_id = NEW.id;
     RETURN NULL;
 END;
 $$;
-CREATE TRIGGER close_canary_event_loss_observation
+CREATE OR REPLACE TRIGGER close_canary_event_loss_observation
     AFTER UPDATE OF status, rollout_state, deleted_at ON deployments
     FOR EACH ROW
     WHEN (OLD.canary_total_steps > 0 AND OLD.status = 'live' AND OLD.rollout_state IN ('pending', 'rolling_out')

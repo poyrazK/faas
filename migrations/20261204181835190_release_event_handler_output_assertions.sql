@@ -4,10 +4,10 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE scenario_captured_events ADD COLUMN fixture_invocation_id uuid;
+ALTER TABLE scenario_captured_events ADD COLUMN IF NOT EXISTS fixture_invocation_id uuid;
 
 -- Workers predating event assertions cannot certify an opted-in check.
-CREATE FUNCTION guard_release_event_handler_output_assertions() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION guard_release_event_handler_output_assertions() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.status = 'passed' AND EXISTS (
         SELECT 1 FROM jsonb_array_elements(NEW.policy->'fixtures') WITH ORDINALITY AS f(declaration, ordinal)
@@ -30,7 +30,7 @@ BEGIN
     RETURN NEW;
 END $$;
 
-CREATE TRIGGER release_event_handler_output_assertions BEFORE UPDATE OF status ON release_event_handler_checks
+CREATE OR REPLACE TRIGGER release_event_handler_output_assertions BEFORE UPDATE OF status ON release_event_handler_checks
     FOR EACH ROW EXECUTE FUNCTION guard_release_event_handler_output_assertions();
 -- +goose StatementEnd
 

@@ -3,7 +3,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE release_event_routing_retry_batches (
+CREATE TABLE IF NOT EXISTS release_event_routing_retry_batches (
     id uuid PRIMARY KEY,
     incident_id uuid NOT NULL REFERENCES release_event_routing_incidents(id) ON DELETE CASCADE,
     actor_account_id uuid NOT NULL,
@@ -14,10 +14,10 @@ CREATE TABLE release_event_routing_retry_batches (
     UNIQUE (incident_id,actor_account_id,idempotency_key)
 );
 
-CREATE INDEX release_event_routing_retry_batches_incident_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_retry_batches_incident_idx
     ON release_event_routing_retry_batches(incident_id,created_at DESC,id DESC);
 
-CREATE TABLE release_event_routing_retry_batch_items (
+CREATE TABLE IF NOT EXISTS release_event_routing_retry_batch_items (
     batch_id uuid NOT NULL REFERENCES release_event_routing_retry_batches(id) ON DELETE CASCADE,
     position integer NOT NULL,
     job_id uuid NOT NULL,
@@ -36,10 +36,10 @@ CREATE TABLE release_event_routing_retry_batch_items (
     CHECK ((state='stopped') = (reason<>''))
 );
 
-CREATE INDEX release_event_routing_retry_batch_items_due_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_retry_batch_items_due_idx
     ON release_event_routing_retry_batch_items(next_attempt_at,batch_id,position) WHERE state IN ('pending','waiting');
 
-CREATE INDEX release_event_routing_retry_batch_items_active_attempt_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_retry_batch_items_active_attempt_idx
     ON release_event_routing_retry_batch_items(job_id,outbox_id,generation) WHERE state IN ('pending','waiting');
 
 -- +goose Down

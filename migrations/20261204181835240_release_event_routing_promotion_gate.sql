@@ -4,14 +4,14 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-CREATE TRIGGER release_event_routing_project_fence
+CREATE OR REPLACE TRIGGER release_event_routing_project_fence
     AFTER INSERT OR DELETE OR UPDATE OF active, environment_slug, account_id, project_id ON project_release_sets
     FOR EACH ROW EXECUTE FUNCTION advance_release_event_routing_fence();
-CREATE TRIGGER release_event_routing_project_member_fence
+CREATE OR REPLACE TRIGGER release_event_routing_project_member_fence
     AFTER INSERT OR UPDATE OR DELETE ON project_release_members
     FOR EACH ROW EXECUTE FUNCTION advance_release_event_routing_fence();
 
-CREATE FUNCTION guard_release_event_promotion_routing() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION guard_release_event_promotion_routing() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.status <> 'live' OR NEW.traffic_percent <= 0 OR NEW.scope NOT IN ('', 'default', 'prod', 'production')
        OR (OLD.status = 'live' AND NEW.traffic_percent <= OLD.traffic_percent
@@ -31,7 +31,7 @@ BEGIN
     RETURN NEW;
 END $$;
 
-CREATE TRIGGER release_event_promotion_routing_gate
+CREATE OR REPLACE TRIGGER release_event_promotion_routing_gate
     BEFORE UPDATE OF status, traffic_percent, app_id, scope ON deployments
     FOR EACH ROW EXECUTE FUNCTION guard_release_event_promotion_routing();
 -- +goose StatementEnd

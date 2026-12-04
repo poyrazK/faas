@@ -5,7 +5,7 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE deployment_event_subscription_intents
-    DROP CONSTRAINT deployment_event_subscription_intents_status_check;
+    DROP CONSTRAINT IF EXISTS deployment_event_subscription_intents_status_check;
 -- +goose StatementEnd
 
 -- +goose Down

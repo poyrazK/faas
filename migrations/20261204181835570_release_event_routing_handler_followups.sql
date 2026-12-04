@@ -5,21 +5,21 @@
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE release_event_routing_handler_retry_selections
-    ADD COLUMN parent_selection_id uuid,
-    ADD COLUMN target_window_id uuid,
-    ADD COLUMN target_deployment_id uuid;
+    ADD COLUMN IF NOT EXISTS parent_selection_id uuid,
+    ADD COLUMN IF NOT EXISTS target_window_id uuid,
+    ADD COLUMN IF NOT EXISTS target_deployment_id uuid;
 
 -- Follow-ups use separate due times so pre-upgrade workers leave them queued.
-ALTER TABLE release_event_routing_handler_retry_selection_items ADD COLUMN followup_due_at timestamptz;
-ALTER TABLE release_event_routing_handler_retry_selection_notices ADD COLUMN followup_due_at timestamptz;
-CREATE INDEX release_event_routing_handler_followup_due_idx
+ALTER TABLE release_event_routing_handler_retry_selection_items ADD COLUMN IF NOT EXISTS followup_due_at timestamptz;
+ALTER TABLE release_event_routing_handler_retry_selection_notices ADD COLUMN IF NOT EXISTS followup_due_at timestamptz;
+CREATE INDEX IF NOT EXISTS release_event_routing_handler_followup_due_idx
     ON release_event_routing_handler_retry_selection_items(followup_due_at, selection_id, position)
     WHERE followup_due_at IS NOT NULL AND state IN ('pending','waiting');
-CREATE INDEX release_event_routing_handler_followup_notice_due_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_handler_followup_notice_due_idx
     ON release_event_routing_handler_retry_selection_notices(followup_due_at, selection_id)
     WHERE followup_due_at IS NOT NULL AND processed_at IS NULL;
 
-CREATE TABLE release_event_routing_handler_followup_replays (
+CREATE TABLE IF NOT EXISTS release_event_routing_handler_followup_replays (
     selection_id uuid NOT NULL,
     position integer NOT NULL,
     invocation_id uuid NOT NULL,
@@ -33,11 +33,11 @@ CREATE TABLE release_event_routing_handler_followup_replays (
     FOREIGN KEY (selection_id,position)
         REFERENCES release_event_routing_handler_retry_selection_items(selection_id,position) ON DELETE CASCADE
 );
-CREATE INDEX release_event_routing_handler_followup_inv_idx
+CREATE INDEX IF NOT EXISTS release_event_routing_handler_followup_inv_idx
     ON release_event_routing_handler_followup_replays(invocation_id,invocation_created_at,replay_generation)
     WHERE terminal_state IS NULL;
 
-CREATE FUNCTION capture_release_event_routing_handler_followup_execution(inv invocations) RETURNS void
+CREATE OR REPLACE FUNCTION capture_release_event_routing_handler_followup_execution(inv invocations) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
     observed timestamptz := clock_timestamp();
@@ -56,7 +56,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION record_release_event_routing_handler_followup_execution() RETURNS trigger
+CREATE OR REPLACE FUNCTION record_release_event_routing_handler_followup_execution() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
@@ -71,7 +71,7 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER release_event_handler_followup_execution
+CREATE OR REPLACE TRIGGER release_event_handler_followup_execution
     AFTER UPDATE OF state, replay_generation, completed_at, outcome OR DELETE ON invocations
     FOR EACH ROW EXECUTE FUNCTION record_release_event_routing_handler_followup_execution();
 -- +goose StatementEnd

@@ -8,7 +8,7 @@ SET LOCAL lock_timeout = '5s';
 -- Sample acceptance time inside the fence, even in a long-lived publish transaction.
 ALTER TABLE event_fanout_outbox ALTER COLUMN created_at SET DEFAULT clock_timestamp();
 
-CREATE FUNCTION lock_release_event_cutover(application uuid) RETURNS void LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION lock_release_event_cutover(application uuid) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE owner uuid;
 DECLARE serving uuid;
 BEGIN
@@ -37,7 +37,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION lock_release_event_change() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION lock_release_event_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.scope NOT IN ('', 'default', 'production') THEN
         RETURN NEW;
@@ -55,13 +55,13 @@ BEGIN
     RETURN NEW;
 END;
 $$;
-CREATE TRIGGER release_event_change_fence
+CREATE OR REPLACE TRIGGER release_event_change_fence
     BEFORE INSERT OR UPDATE OF status, traffic_percent, rollout_state, deleted_at ON deployments
     FOR EACH ROW EXECUTE FUNCTION lock_release_event_change();
 
 -- Retain the last full release across traffic splits. End its window as soon
 -- as it stops serving, even when there is no full replacement.
-CREATE FUNCTION reconcile_release_event_window(application uuid, graph_changed boolean) RETURNS void LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION reconcile_release_event_window(application uuid, graph_changed boolean) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE serving deployments%ROWTYPE;
 DECLARE prior release_event_windows%ROWTYPE;
 DECLARE boundary timestamptz;
@@ -118,7 +118,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION record_release_event_window() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION record_release_event_window() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.scope NOT IN ('', 'default', 'production') THEN
         RETURN NULL;
@@ -136,11 +136,12 @@ BEGIN
     RETURN NULL;
 END;
 $$;
+DROP TRIGGER IF EXISTS release_event_window_cutover ON deployments;
 CREATE CONSTRAINT TRIGGER release_event_window_cutover
     AFTER INSERT OR UPDATE OF status, traffic_percent, rollout_state, deleted_at ON deployments
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION record_release_event_window();
 
-CREATE FUNCTION reconcile_production_graph_event_windows(project uuid, owner uuid) RETURNS void LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION reconcile_production_graph_event_windows(project uuid, owner uuid) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE application uuid;
 BEGIN
     FOR application IN
@@ -170,7 +171,7 @@ $$;
 
 -- The deferred trigger reads the final graph after the transaction has
 -- inserted its members and retired the previous graph.
-CREATE FUNCTION sync_production_graph_event_cutover() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION sync_production_graph_event_cutover() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE application uuid;
 BEGIN
     IF NEW.environment_slug <> 'production' THEN
@@ -199,9 +200,10 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER release_event_graph_change_fence
+CREATE OR REPLACE TRIGGER release_event_graph_change_fence
     BEFORE INSERT OR UPDATE OF active ON project_release_sets
     FOR EACH ROW EXECUTE FUNCTION sync_production_graph_event_cutover();
+DROP TRIGGER IF EXISTS release_event_graph_cutover ON project_release_sets;
 CREATE CONSTRAINT TRIGGER release_event_graph_cutover
     AFTER INSERT OR UPDATE OF active ON project_release_sets
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION sync_production_graph_event_cutover();
