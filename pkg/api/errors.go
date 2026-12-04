@@ -4798,6 +4798,11 @@ const (
 	// CodeWAFBlocked is the 403 a blocking kind=waf edge rule sends. It
 	// answered insufficient_scope, the API-key scope code (Hunt 33 H33-18).
 	CodeWAFBlocked = "waf_blocked"
+	// CodeWAFEmergencyNetworkLimited is the 429 a client network gets while
+	// it is over its share of an app's WAF emergency check budget and a
+	// block-mode emergency rule applies to the app (ADR-20261202210153
+	// amendment 4).
+	CodeWAFEmergencyNetworkLimited = "waf_emergency_network_limited"
 	// CodeRequestValidationFailed is the 422 a kind=validate edge
 	// rule emits when the inbound request body fails the customer's
 	// JSON Schema. Carries Problem.Errors (Cloudflare / Stripe shape)

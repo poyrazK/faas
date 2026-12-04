@@ -198,3 +198,36 @@ literals. It would make 50 rules cost about as much as one, but the scan
 would have to see each value exactly as every rule's transforms and body
 parsers do, or it could skip a rule that should match.
 
+## Amendment 4 (2026-12-04): per-network budget, refuse over-share floods
+
+The consequence above (an attacker who exhausts an app's budget is not
+checked) is narrowed:
+
+1. Each client network on an app, its /24 or IPv6 /48 (an IPv4-mapped
+   address is IPv4), has a share of the app's emergency budget: 50 ms a
+   second, burst 100 ms, a fifth of the app's
+   (`EdgeWAFEmergencyMsPerNetwork*` in `pkg/api/limits.go`). A check is
+   charged to the network first, then the app; one the app's budget refuses
+   costs the network nothing. A request without a known client address is
+   charged to the app alone. A gateway tracks at most 100,000 networks and
+   resets the map past that.
+2. A network over its share while a block-mode rule the app has not
+   excluded applies gets 429 `waf_emergency_network_limited` with
+   `Retry-After: 1`, not a pass: flooding from one network no longer carries
+   an exploit past a block rule. With only observe rules it passes
+   unchecked, since observe never refuses traffic. Metrics:
+   `gateway_waf_emergency_checks_total{outcome="refused"}` and
+   `gateway_waf_emergency_skips_total{reason="network_budget"}`.
+
+Consequences: a legitimate client sending thousands of requests a second
+from one /24 to one app gets 429s while a block rule is on; the customer
+excludes the rule for the app or the operator switches it back to observe.
+A flood spread over more than five networks (easy within one IPv6
+allocation) can still spend the app's whole budget, and requests past it
+pass unchecked (`budget`); keeping it spent takes more than five networks
+each sending its full share.
+
+Rejected: refusing every over-budget check, app-wide budget included. A
+flood across many networks would then refuse the app's real users along
+with it, turning a check budget into a denial of service.
+
