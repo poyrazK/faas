@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/internal/gatewayinventory"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -48,7 +49,7 @@ func TestPgCacheInspectionRosterWaitsForPublicInventoryExpiry(t *testing.T) {
 		if err := store.ObserveCacheInspectionRoster(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pool.Exec(ctx, `UPDATE cache_inspection_roster_guard SET observed_at = observed_at - $1 * interval '1 second'`, (state.ComputeGatewayInventoryMaxAge + time.Second).Seconds()); err != nil {
+		if _, err := pool.Exec(ctx, `UPDATE cache_inspection_roster_guard SET observed_at = observed_at - $1 * interval '1 second'`, (gatewayinventory.MaxAge + time.Second).Seconds()); err != nil {
 			t.Fatal(err)
 		}
 	}

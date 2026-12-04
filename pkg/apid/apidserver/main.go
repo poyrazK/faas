@@ -2163,6 +2163,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// because the operator never exported the env var.
 	srv.WithGatewaydControlURL(resolveGatewaydControlURL(deps.getenv))
 	srv.WithGatewaydControlFromRegistry(deps.getenv(gatewayControlFromRegistryEnv) == "1")
+	srv.cacheInspectionEdgeTargets = parseCacheInspectionEdgeTargets(deps.getenv(cacheInspectionEdgeTargetsEnv))
 	go srv.observeCacheInspectionRoster(ctx)
 	// ADR-156: same-box installs mirror durable realtime endpoint writes onto
 	// the local realtimed owner. Fleet installs replace it with the leased

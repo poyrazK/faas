@@ -96,6 +96,9 @@ func (s *server) cacheInspectionTargets(ctx context.Context) (cacheInspectionRos
 	if !observed.Stable {
 		return cacheInspectionRoster{}, errCacheInspectionRosterSettling
 	}
+	if !checkCacheInspectionEdgeLeases(ctx, s.cacheInspectionEdgeTargets) {
+		return cacheInspectionRoster{}, errCacheInspectionEdgeLeaseUnavailable
+	}
 	firstByHost := make(map[string]int)
 	var targets []responsecheck.CacheInspectionTarget
 	for _, node := range observed.Nodes {

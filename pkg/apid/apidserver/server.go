@@ -468,6 +468,7 @@ type server struct {
 	// the compute-node registry (ADR-20261022004500); gatewayControlNext
 	// rotates through the active nodes.
 	gatewaydControlFromRegistry bool
+	cacheInspectionEdgeTargets  []string
 	gatewayControlNext          atomic.Uint64
 	// realtimeClient is retained so the leased fleet adapter can use the local
 	// Unix owner for endpoint registration and connection discovery.

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/internal/gatewayinventory"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -32,7 +33,7 @@ const internalKeepAlivePerNodeEnv = "FAAS_INTERNAL_KEEPALIVE_PER_NODE"
 // 1). It matches the gateway's stale route tier (ADR-190). A stale entry is
 // cheap to keep: a node removed during the outage fails its dial and the
 // pool moves on to the next one.
-const computeGatewayPoolStaleTTL = state.ComputeGatewayInventoryMaxAge
+const computeGatewayPoolStaleTTL = gatewayinventory.MaxAge
 
 // computeGatewayRefreshTimeout bounds registry reads on both the request
 // path and the background refresh path.
@@ -86,7 +87,10 @@ type computeGatewayPool struct {
 	invalidated bool
 	// generation counts invalidations so a read that started before one
 	// cannot clear it.
-	generation   uint64
+	generation uint64
+	// Reads can complete out of order even without an invalidation.
+	readSequence uint64
+	loadedRead   uint64
 	refreshing   bool
 	lastStaleLog time.Time
 	next         uint64
@@ -236,6 +240,7 @@ func (p *computeGatewayPool) snapshot(ctx context.Context) ([]computeGatewayEndp
 		p.mu.Unlock()
 		return out, nil
 	}
+	generation := p.generation
 	p.mu.Unlock()
 
 	// First dial, an invalidation, or an inventory older than the stale
@@ -251,9 +256,11 @@ func (p *computeGatewayPool) snapshot(ctx context.Context) ([]computeGatewayEndp
 		// the background path, so requests stop waiting on a registry that
 		// is down. The next successful read still picks up whatever the
 		// invalidation announced.
-		p.invalidated = false
-		p.refreshed = time.Now()
-		p.logStaleLocked(err)
+		if p.generation == generation && !errors.Is(err, errComputeGatewayReadSuperseded) {
+			p.invalidated = false
+			p.refreshed = time.Now()
+			p.logStaleLocked(err)
+		}
 		return append([]computeGatewayEndpoint(nil), p.endpoints...), nil
 	}
 	return nil, err
@@ -318,7 +325,7 @@ func (p *computeGatewayPool) refreshInBackground(parent context.Context) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.refreshing = false
-	if err != nil {
+	if err != nil && !errors.Is(err, errComputeGatewayReadSuperseded) {
 		if !p.invalidated {
 			p.refreshed = time.Now()
 		}
@@ -336,15 +343,19 @@ func (p *computeGatewayPool) invalidate() {
 	p.mu.Unlock()
 }
 
+var errComputeGatewayReadSuperseded = errors.New("compute gateway inventory read was superseded")
+
 // refresh reads the registry and, on success, replaces the inventory.
 func (p *computeGatewayPool) refresh(ctx context.Context) ([]computeGatewayEndpoint, error) {
 	p.mu.Lock()
 	generation := p.generation
-	p.mu.Unlock()
+	p.readSequence++
+	sequence := p.readSequence
 
 	// Date the inventory at the start of the read. A slow or delayed read
 	// must not extend the lifetime of a snapshot from before a roster change.
 	started := time.Now()
+	p.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, computeGatewayRefreshTimeout)
 	defer cancel()
 	nodes, err := p.store.ActiveComputeNodes(ctx)
@@ -368,19 +379,20 @@ func (p *computeGatewayPool) refresh(ctx context.Context) ([]computeGatewayEndpo
 	}
 
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	now := time.Now()
+	if generation != p.generation || sequence < p.loadedRead {
+		if !p.invalidated && p.usableLocked(now) {
+			return slices.Clone(p.endpoints), nil
+		}
+		return nil, errComputeGatewayReadSuperseded
+	}
 	p.endpoints = endpoints
 	p.loadedAt = started
-	// A read that began before an invalidation may predate the change it
-	// announced: keep the result, but leave the pool invalidated so the
-	// next dial reads again.
-	if generation == p.generation {
-		p.refreshed = now
-		p.invalidated = false
-	}
-	out := append([]computeGatewayEndpoint(nil), p.endpoints...)
-	p.mu.Unlock()
-	return out, nil
+	p.loadedRead = sequence
+	p.refreshed = now
+	p.invalidated = false
+	return slices.Clone(endpoints), nil
 }
 
 func parseComputeGatewayTarget(raw string) (string, bool) {

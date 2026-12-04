@@ -773,19 +773,19 @@ tests:
 - interval: 1m
   input_series:
   - series: 'up{job="gatewayd-internal",instance="online"}'
-    values: '1x120'
+    values: '1x130'
   - series: 'up{job="gatewayd-internal",instance="offline"}'
     values: '_x35 0x20 stale'
   - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="online"}'
-    values: '1x120'
+    values: '1x130'
   - series: 'faas_compute_metrics_scrape_coverage:by_job{job="gatewayd-internal"}'
-    values: '1x34 0.5x20 1x64'
+    values: '1x34 0.5x20 1x74'
   - series: 'faas_cache_activity_discovery_gap'
-    values: '0x120'
+    values: '0x130'
   - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="online",app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="online"}'
-    values: '_x70 4x50'
+    values: '0x74 4x55'
   - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",instance="online",app="app",rule="rule",cache_activity_generation="online"}'
-    values: '_x70 4260x50'
+    values: '3x130'
   promql_expr_test:
   - expr: '%s'
     eval_time: 75m
@@ -794,13 +794,13 @@ tests:
     eval_time: 75m
     exp_samples: []
   - expr: '%s'
-    eval_time: 120m
+    eval_time: 130m
     exp_samples:
     - labels: '{}'
       value: 4
 `, CacheRefreshWakeAlertQuery("app", "rule", "1h", time.Unix(15*60, 0)),
 		CacheActivityQuery("app", "1h", time.Unix(15*60, 0)),
-		CacheRefreshWakeAlertQuery("app", "rule", "1h", time.Unix(60*60, 0)))
+		CacheRefreshWakeAlertQuery("app", "rule", "1h", time.Unix(70*60, 0)))
 	testCacheActivityPromQL(t, fixture)
 }
 
@@ -831,13 +831,17 @@ tests:
     eval_time: 90m
     exp_samples: []
   - expr: '%s'
-    eval_time: 2h
+    eval_time: 96m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 101m
     exp_samples:
     - labels: '{}'
       value: 0
 `, CacheRefreshWakeAlertQuery("shop", "pricing", "1h", time.Unix(900, 0)),
 		CacheRefreshWakeAlertQuery("shop", "pricing", "1h", time.Unix(1800, 0)),
-		CacheRefreshWakeAlertQuery("shop", "pricing", "1h", time.Unix(3600, 0)))
+		CacheRefreshWakeAlertQuery("shop", "pricing", "1h", time.Unix(36*60, 0)),
+		CacheRefreshWakeAlertQuery("shop", "pricing", "1h", time.Unix(41*60, 0)))
 	testCacheActivityPromQL(t, fixture)
 }
 

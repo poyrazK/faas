@@ -2,14 +2,10 @@ package state
 
 import (
 	"context"
-	"time"
 
+	"github.com/onebox-faas/faas/internal/gatewayinventory"
 	"github.com/onebox-faas/faas/pkg/api"
 )
-
-// ComputeGatewayInventoryMaxAge bounds the public proxy's cached inventory
-// and the grace period before cache verification can trust a new roster.
-const ComputeGatewayInventoryMaxAge = 10 * time.Minute
 
 type CacheInspectionRoster struct {
 	Generation int64
@@ -42,7 +38,7 @@ func (s *PgStore) ReadCacheInspectionRoster(ctx context.Context) (CacheInspectio
 		LEFT JOIN compute_nodes node ON node.active AND NULLIF(BTRIM(node.gateway_target_url), '') IS NOT NULL
 		ORDER BY node.name
 		LIMIT $2
-	`, ComputeGatewayInventoryMaxAge.Seconds(), api.TrafficRuntimeObservationMaxNodes+1)
+	`, gatewayinventory.MaxAge.Seconds(), api.TrafficRuntimeObservationMaxNodes+1)
 	if err != nil {
 		return CacheInspectionRoster{}, err
 	}

@@ -3,9 +3,14 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/onebox-faas/faas/internal/gatewayinventory"
 	"github.com/onebox-faas/faas/pkg/apid/responsecheck"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -65,6 +70,25 @@ func TestCacheInspectionTargetsUseServingRoster(t *testing.T) {
 		t.Fatalf("unsettled roster became eligible: %+v, %v", roster, err)
 	}
 	store.stable = true
+	if roster, err := s.cacheInspectionTargets(ctx); !errors.Is(err, errCacheInspectionEdgeLeaseUnavailable) || len(roster.targets) != 0 {
+		t.Fatalf("unconfigured edge inventory became eligible: %+v, %v", roster, err)
+	}
+	var upgraded atomic.Bool
+	newEdge := httptest.NewServer(http.HandlerFunc(serveCacheInspectionTestLease))
+	t.Cleanup(newEdge.Close)
+	drainedEdge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !upgraded.Load() {
+			http.NotFound(w, r)
+			return
+		}
+		serveCacheInspectionTestLease(w, r)
+	}))
+	t.Cleanup(drainedEdge.Close)
+	s.cacheInspectionEdgeTargets = parseCacheInspectionEdgeTargets(strings.TrimPrefix(newEdge.URL, "http://") + "," + strings.TrimPrefix(drainedEdge.URL, "http://"))
+	if roster, err := s.cacheInspectionTargets(ctx); !errors.Is(err, errCacheInspectionEdgeLeaseUnavailable) || len(roster.targets) != 0 {
+		t.Fatalf("the old edge outside the active roster became eligible: %+v, %v", roster, err)
+	}
+	upgraded.Store(true)
 	roster, err = s.cacheInspectionTargets(ctx)
 	want := []string{
 		"", "http://10.10.0.2:9097", "http://10.10.0.3:9097",
@@ -79,6 +103,15 @@ func TestCacheInspectionTargetsUseServingRoster(t *testing.T) {
 	if err != nil || roster.generation != 4 || !slices.Equal(roster.targets, wantTargets) {
 		t.Fatalf("roster = %+v, %v, want generation 4 and targets %+v", roster, err, wantTargets)
 	}
+}
+
+func serveCacheInspectionTestLease(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != gatewayinventory.ControlPath || r.Method != http.MethodGet {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set(gatewayinventory.Header, "1")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func TestSameCacheInspectionRoster(t *testing.T) {

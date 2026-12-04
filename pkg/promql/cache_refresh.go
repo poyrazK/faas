@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/internal/gatewayinventory"
 )
 
 const cacheRefreshWakeOutcome = `,outcome="automatic_refresh_wake"`
@@ -91,10 +93,11 @@ func cacheGatewayTelemetryCoverage(appID, window, start string) string {
 	// from the range. Unexported wakes on the old process are unknowable.
 	const process = `gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}`
 	restartGap := fmt.Sprintf(`((max_over_time(faas_cache_activity_restart_gap[%[1]s]) > 0) or (changes(%[2]s[%[1]s]) > 0) or (last_over_time(%[2]s[%[1]s]) != (%[2]s @ %[3]s)))`, window, process, start)
-	// A gateway can record activity after its final scrape, even when that
-	// scrape succeeded. Keep its gap through the window and include a recent
-	// cutoff sample when the range excludes its left boundary.
-	departedGap := fmt.Sprintf(`((present_over_time(%[1]s[%[2]s]) or (timestamp(%[1]s @ %[3]s) >= %[3]s - 30)) unless %[1]s)`, targets, window, start)
+	// Edges can still send requests to a departed gateway using cached
+	// inventory. At the cutoff, look back through that lease plus two scrape
+	// intervals to include traffic the gateway could serve after its last scrape.
+	departureLookback := int64((gatewayinventory.MaxAge + 30*time.Second) / time.Second)
+	departedGap := fmt.Sprintf(`((present_over_time(%[1]s[%[2]s]) or present_over_time(%[1]s[%[3]ds] @ %[4]s)) unless %[1]s)`, targets, window, departureLookback, start)
 	baselineGap := cacheActivityBaselineGap(window, start)
 	evictionGap := fmt.Sprintf(`(max_over_time(faas_cache_activity_eviction_gap[%s]) > 0)`, window)
 	discoveryGap := fmt.Sprintf(`(max_over_time(faas_cache_activity_discovery_gap[%s]) > 0)`, window)

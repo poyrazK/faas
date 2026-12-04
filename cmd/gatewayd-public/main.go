@@ -58,6 +58,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
+	"github.com/onebox-faas/faas/internal/gatewayinventory"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid"
 	"github.com/onebox-faas/faas/pkg/apidgrpc"
@@ -872,6 +873,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 	controlMux := gateway.ControlMuxWithExtra(gatewayMetrics,
 		prometheus.Gatherers{opsMetrics.Registry(), budgetReg, tcpMetrics.Registry(), udpMetrics.Registry(), tlsAskReg, edgeMetricsSet.registry, trafficSecurityPeers.registry},
 		probe.ReadyFunc(), drainTracker)
+	if dynamicUpstream {
+		controlMux.HandleFunc("GET "+gatewayinventory.ControlPath, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set(gatewayinventory.Header, "1")
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
 	installOnDemandTLSAsk(controlMux, pgStore, domains, tlsAskReg, log)
 	controlAddr := envOr("FAAS_PUBLIC_CONTROL_ADDR", defaultPublicControlAddr)
 	listenAddr := envOr("FAAS_PUBLIC_LISTEN_ADDR", defaultListenAddr)

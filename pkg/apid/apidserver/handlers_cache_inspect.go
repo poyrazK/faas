@@ -15,10 +15,14 @@ import (
 const cacheInspectionTimeout = 8 * time.Second
 const cacheInspectionRosterChangedDetail = "The serving gateway roster changed during the check. Try again."
 const cacheInspectionRosterSettlingDetail = "The public edge may still use the previous gateway roster. Try again after it has settled."
+const cacheInspectionEdgeLeaseUnavailableDetail = "Public edge inventory leases could not be verified across the fleet. Try again after the edge rollout is complete."
 
 func cacheInspectionDiscoveryDetail(err error) string {
 	if errors.Is(err, errCacheInspectionRosterSettling) {
 		return cacheInspectionRosterSettlingDetail
+	}
+	if errors.Is(err, errCacheInspectionEdgeLeaseUnavailable) {
+		return cacheInspectionEdgeLeaseUnavailableDetail
 	}
 	return api.CacheRefreshGatewayDiscoveryDetail
 }

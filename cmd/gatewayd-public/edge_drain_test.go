@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -132,5 +133,83 @@ func TestLocalFirstDialerExpiresMembershipDuringRegistryOutage(t *testing.T) {
 	d.checkLocal(ctx)
 	if !d.canRouteLocal() {
 		t.Fatal("confirmed membership should restore local routing")
+	}
+}
+
+type orderedComputeGatewayReads struct {
+	calls         atomic.Int32
+	started       chan struct{}
+	resume        chan struct{}
+	before, after []state.ComputeNode
+}
+
+func (s *orderedComputeGatewayReads) ActiveComputeNodes(ctx context.Context) ([]state.ComputeNode, error) {
+	switch s.calls.Add(1) {
+	case 1:
+		return s.before, nil
+	case 2:
+		close(s.started)
+		select {
+		case <-s.resume:
+			return s.before, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	default:
+		return s.after, nil
+	}
+}
+
+func TestLocalFirstDialerDoesNotRestoreSupersededMembership(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		invalidate bool
+	}{
+		{name: "invalidation", invalidate: true},
+		{name: "overlapping reads"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			address := "tcp://127.0.0.1:8080"
+			local := state.ComputeNode{Name: "local", Active: true, GatewayTargetURL: &address}
+			peer := state.ComputeNode{Name: "peer", Active: true, GatewayTargetURL: &address}
+			store := &orderedComputeGatewayReads{
+				started: make(chan struct{}), resume: make(chan struct{}),
+				before: []state.ComputeNode{local, peer}, after: []state.ComputeNode{peer},
+			}
+			pool := newComputeGatewayPool(store, quietEdgeLog()).(*computeGatewayPool)
+			dialer := newLocalFirstDialer(healthServer(t, http.StatusOK), pool,
+				&url.URL{Scheme: "http", Host: "gatewayd-internal"}, newEdgeMetrics(), quietEdgeLog()).
+				withDrainWatch(local.Name, pool)
+			dialer.checkLocal(ctx)
+			if !dialer.canRouteLocal() {
+				t.Fatal("initial registry did not admit the local gateway")
+			}
+			expire(pool, computeGatewayPoolTTL+time.Second)
+			if _, err := pool.snapshot(ctx); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-store.started:
+			case <-time.After(time.Second):
+				t.Fatal("background refresh did not start")
+			}
+			if test.invalidate {
+				pool.invalidate()
+			} else if _, err := pool.refresh(ctx); err != nil {
+				t.Fatal(err)
+			}
+			dialer.checkLocal(ctx)
+			if dialer.canRouteLocal() || !dialer.drained.Load() {
+				t.Fatal("new registry snapshot did not withdraw the local gateway")
+			}
+			close(store.resume)
+			waitBackgroundRefresh(t, pool)
+			dialer.checkLocal(ctx)
+			upstream, err := dialer.PickUpstream(ctx, gateway.DialRecordFrom(ctx), nil)
+			if err != nil || upstream.Node != peer.Name || dialer.canRouteLocal() || store.calls.Load() != 3 {
+				t.Fatalf("superseded read reopened local routing: upstream=%+v, reads=%d, error=%v", upstream, store.calls.Load(), err)
+			}
+		})
 	}
 }
