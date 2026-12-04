@@ -293,7 +293,7 @@ func TestCheckEmergency(t *testing.T) {
 
 	broke, _ := newClockedInspector(&recordingObserver{})
 	broke.WithEmergencyRules(rules)
-	for broke.admitEmergency(attack.AppID, estimateEmergency()) {
+	for broke.admitEmergency(attack.AppID, "", estimateEmergency()) == "" {
 	}
 	if res := broke.CheckEmergency(attack, nil); res.Outcome != gateway.WAFInlineSkipped || res.SkipReason != gateway.WAFInlineSkipBudget {
 		t.Errorf("budget spent = %+v, want skipped (budget)", res)

@@ -21,6 +21,9 @@ var (
 	// emergencyRate bounds in-path WAF emergency rule checks
 	// (ADR-20261202210153 decision 5).
 	emergencyRate = budgetRate{perSecond: api.EdgeWAFEmergencyMsPerAppPerSecond, burst: api.EdgeWAFEmergencyMsPerAppBurst}
+	// emergencyNetworkRate is one client network's share of it
+	// (amendment 4).
+	emergencyNetworkRate = budgetRate{perSecond: api.EdgeWAFEmergencyMsPerNetworkPerSecond, burst: api.EdgeWAFEmergencyMsPerNetworkBurst}
 )
 
 // workerBudget is one app's share of WAF worker time, in milliseconds. A
@@ -62,20 +65,26 @@ func (b *workerBudget) settle(now time.Time, estimateMs, actualMs float64) {
 	b.balance = min(max(b.balance+estimateMs-actualMs, -b.rate.burst), b.rate.burst)
 }
 
-// budgets is a per-app set of workerBudgets sharing one rate.
+// budgets is a keyed (per-app, or per app and network) set of workerBudgets
+// sharing one rate, holding at most max keys.
 type budgets struct {
 	rate budgetRate
+	max  int
 	m    map[string]*workerBudget
 }
 
 func newBudgets(rate budgetRate) budgets {
-	return budgets{rate: rate, m: map[string]*workerBudget{}}
+	return newBudgetsUpTo(rate, maxTrackedApps)
+}
+
+func newBudgetsUpTo(rate budgetRate, maxKeys int) budgets {
+	return budgets{rate: rate, max: maxKeys, m: map[string]*workerBudget{}}
 }
 
 func (bs *budgets) admit(appID string, now time.Time, estimateMs float64) bool {
 	b, ok := bs.m[appID]
 	if !ok {
-		if len(bs.m) >= maxTrackedApps {
+		if len(bs.m) >= bs.max {
 			bs.m = map[string]*workerBudget{}
 		}
 		b = newWorkerBudget(bs.rate, now)
