@@ -747,7 +747,7 @@ func (s *server) bindRedisCache(w http.ResponseWriter, r *http.Request, acct sta
 	// The variable first: a grant recorded for a bind that then failed
 	// would claim a variable and source the app never got.
 	limits := api.MustLimitsFor(acct.Plan)
-	if problem := s.sealAndPersist(r.Context(), acct, target, api.DefaultEnvScope, req.EnvKey,
+	if problem := s.sealAndPersistRecorded(r.Context(), configActor(r, acct), acct, target, api.DefaultEnvScope, req.EnvKey,
 		api.ManagedValkeyURL(cacheApp.Slug), api.SecretClassPersistent, limits); problem != nil {
 		s.refuseRedisChange(w, r, cacheApp, problem, nil)
 		return

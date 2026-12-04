@@ -2729,6 +2729,24 @@ func TestStartupCrashExcerptShowsTheError(t *testing.T) {
 	}
 }
 
+// A project service's log tail is often JVM stack frames below the error
+// (retail orders' Flyway failure, agent eval rc.381): the excerpt starts at
+// the exception, not ten lines of "at ...".
+func TestCrashExcerptLinesSkipsStackFramesBelowTheError(t *testing.T) {
+	logs := []string{"Starting OrdersApplication", "",
+		"org.flywaydb.core.internal.exception.FlywaySqlException: Unable to create schema history table: ERROR: permission denied for schema public"}
+	for i := range 12 {
+		logs = append(logs, fmt.Sprintf("\tat org.flywaydb.core.Frame%d(Flyway.java:%d)", i, i))
+	}
+	got := crashExcerptLines(logs)
+	if len(got) != 8 || !strings.HasPrefix(got[0], "org.flywaydb.core.internal.exception.FlywaySqlException") {
+		t.Fatalf("excerpt = %q, want it to start at the exception", got)
+	}
+	if got := crashExcerptLines([]string{"", "guest-init: restart"}); got != nil {
+		t.Fatalf("blank excerpt = %q, want nil", got)
+	}
+}
+
 // TestCmdTrafficStatusSeparatesScopes pins H10-114: a project app live in
 // three environments printed one table ending "Total 300%". Each scope now
 // carries its own total; a single-scope app keeps the original layout.

@@ -9137,13 +9137,24 @@ func startupCrashExcerpt(detail string) []string {
 	if i < 0 {
 		return nil
 	}
+	return crashExcerptLines(strings.Split(detail[i+len(marker):], "\n"))
+}
+
+// crashExcerptLines returns up to eight of lines, starting at the last
+// error-looking one, or the last eight when none matches. Blank lines and
+// guest-init noise are dropped. A project deploy uses it on a failed
+// service's log lines, whose tail is often stack frames below the error.
+func crashExcerptLines(raw []string) []string {
 	var lines []string
-	for _, line := range strings.Split(detail[i+len(marker):], "\n") {
+	for _, line := range raw {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "guest-init: ") {
 			continue
 		}
 		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return nil
 	}
 	start := len(lines) - 8
 	for j := len(lines) - 1; j >= 0; j-- {

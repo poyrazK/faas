@@ -28,11 +28,11 @@ func (s *server) validateProjectInitialSecrets(r *http.Request, values api.Proje
 	return nil
 }
 
-func (s *server) persistProjectInitialSecret(ctx context.Context, acct state.Account, app state.App, scope, key, value string, limits api.Limits) *api.Problem {
+func (s *server) persistProjectInitialSecret(ctx context.Context, actor string, acct state.Account, app state.App, scope, key, value string, limits api.Limits) *api.Problem {
 	if problem := s.checkSecretQuota(ctx, acct, app, scope, key, limits); problem != nil {
 		return problem
 	}
-	if problem := s.sealAndPersist(ctx, acct, app, scope, key, value, "", limits); problem != nil {
+	if problem := s.sealAndPersistRecorded(ctx, actor, acct, app, scope, key, value, "", limits); problem != nil {
 		return problem
 	}
 	invalidated, err := s.invalidateAppSnapshots(ctx, app.ID)

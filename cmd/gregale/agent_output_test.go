@@ -129,7 +129,7 @@ func TestProjectFailureShowsLogsAndFilledFix(t *testing.T) {
 	var human bytes.Buffer
 	main.WaitForProjectApplyTimeouts(main.WithProjectWaitProgress(t.Context(), &human, false), main.NewClient(srv.URL, "token"), apply(), 20*time.Second)
 	got := human.String()
-	for _, want := range []string{"last log lines:", "| permission denied for schema public", "`gregale logs voting-demo-worker --since 30m`"} {
+	for _, want := range []string{"last output from your app:", "| permission denied for schema public", "--access migration", "`gregale logs voting-demo-worker --since 30m`"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("progress lacks %q:\n%s", want, got)
 		}
@@ -144,6 +144,7 @@ func TestProjectFailureShowsLogsAndFilledFix(t *testing.T) {
 		Stage        string           `json:"stage"`
 		FixCommands  []string         `json:"fix_commands"`
 		RelevantLogs []api.LogExcerpt `json:"relevant_logs"`
+		Hint         string           `json:"hint"`
 	}
 	for _, line := range strings.Split(strings.TrimSpace(machine.String()), "\n") {
 		if err := json.Unmarshal([]byte(line), &event); err == nil && event.Stage == "failed" {
@@ -155,5 +156,8 @@ func TestProjectFailureShowsLogsAndFilledFix(t *testing.T) {
 	}
 	if len(event.RelevantLogs) != 2 || event.RelevantLogs[1].Message != "permission denied for schema public" || event.RelevantLogs[1].Source != "stderr" {
 		t.Errorf("relevant_logs = %+v", event.RelevantLogs)
+	}
+	if !strings.Contains(event.Hint, "MIGRATION_DATABASE_URL") {
+		t.Errorf("hint = %q", event.Hint)
 	}
 }

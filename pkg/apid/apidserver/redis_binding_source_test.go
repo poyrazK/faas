@@ -82,6 +82,41 @@ func TestRedisBindingSourceListAndUnsetEnv(t *testing.T) {
 	}
 }
 
+// A bind records a config revision holding its variable. Without one the
+// scope's latest revision no longer matched its values, and every env batch
+// (MCP plan/apply) was refused as env_batch_revision_conflict until another
+// write recorded a revision (agent eval rc.381).
+func TestRedisBindRecordsAConfigRevision(t *testing.T) {
+	e := apidserver.SetupSecrets(t, api.PlanPro)
+	store := *e.Store()
+	apidserver.MustSeedApp(t, e, "web")
+	if rec := e.Do(t, "POST", "/v1/redis", api.CreateRedisCacheRequest{Name: "sessions", MemoryMB: 32}, nil); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.Do(t, "POST", "/v1/redis/sessions/bindings", api.BindRedisCacheRequest{App: "web"}, nil); rec.Code != http.StatusOK {
+		t.Fatalf("bind: %d %s", rec.Code, rec.Body.String())
+	}
+	web, err := store.AppBySlug(t.Context(), "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	revisions, ok := store.(state.ConfigRevisionStore)
+	if !ok {
+		t.Fatal("store does not record config revisions")
+	}
+	got, err := revisions.ListConfigRevisions(t.Context(), web.ID, api.DefaultEnvScope, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) == 0 {
+		t.Fatal("bind recorded no config revision")
+	}
+	latest := slices.MaxFunc(got, func(a, b state.ConfigRevision) int { return int(a.Revision - b.Revision) })
+	if _, ok := latest.Secrets["REDIS_URL"]; !ok || latest.Source != state.ConfigSourceSecretSet {
+		t.Fatalf("latest revision = %+v, want a secret.set holding REDIS_URL", latest)
+	}
+}
+
 // unset_env leaves a variable the app has since pointed elsewhere.
 func TestRedisUnbindUnsetEnvKeepsAChangedVariable(t *testing.T) {
 	e := apidserver.SetupSecrets(t, api.PlanPro)

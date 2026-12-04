@@ -86,6 +86,26 @@ func (s *server) beginConfigChangeAs(ctx context.Context, store state.ConfigRevi
 	return c
 }
 
+// sealAndPersistRecorded writes a secret the platform sets for the customer
+// (a cache binding, a project's initial secret) and records the config
+// revision, like a `secrets set` does. Without the revision the scope's
+// latest revision no longer matched its values, so every env batch with
+// that expected revision was refused as env_batch_revision_conflict, and an
+// MCP agent re-planned in a loop until some other write recorded one (agent
+// eval rc.381). The change is unguarded: no customer value is being tried.
+func (s *server) sealAndPersistRecorded(ctx context.Context, actor string, acct state.Account, app state.App, scope, key, value, secretClass string, limits api.Limits) *api.Problem {
+	var change *configChange
+	if store, ok := s.store.(state.ConfigRevisionStore); ok {
+		change = s.beginConfigChangeAs(ctx, store, acct, app, scope, actor, false, key)
+	}
+	if problem := s.sealAndPersist(ctx, acct, app, scope, key, value, secretClass, limits); problem != nil {
+		s.abandonConfigChange(ctx, change)
+		return problem
+	}
+	s.finishConfigChange(ctx, change, state.ConfigSourceSecretSet, key, false)
+	return nil
+}
+
 // finishConfigChange records the revision after a write landed.
 func (s *server) finishConfigChange(ctx context.Context, c *configChange, source, key string, unrestorable bool) *state.ConfigRevision {
 	if c == nil {
