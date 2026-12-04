@@ -367,12 +367,9 @@ func run(args []string) (status int) {
 		// ADR-20261112223000 §4: the task index; offline, like man.
 		return cmdGuide(args[1:])
 	case "debug":
-		if len(args) > 1 {
-			switch args[1] {
-			case "continue", "handoff", "incidents", "investigate", "evidence", "verify":
-				// Saved incidents can be read before checking the connection.
-				return cmdDebug(args[1:])
-			}
+		// Saved incidents can be read before checking the connection.
+		if len(args) > 1 && debugOfflineSubcommands[args[1]] {
+			return cmdDebug(args[1:])
 		}
 	}
 	if err := validateSelectedProfile(); err != nil {

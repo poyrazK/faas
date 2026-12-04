@@ -150,6 +150,14 @@ const debugRequestsCmdUsage = "usage: gregale debug requests <list|export|watch|
 // TestUsageDocSlugParity scans PrintUsage calls for this string.
 const debugCmdDocsTopic = "debug"
 
+// debugOfflineSubcommands read saved incidents, so run() dispatches them
+// before checking the connection profile. A set, not case arms in main.go:
+// TestCompletion_ManifestDrift reads every string case in main.go as a
+// top-level command.
+var debugOfflineSubcommands = map[string]bool{
+	"continue": true, "handoff": true, "incidents": true, "investigate": true, "evidence": true, "verify": true,
+}
+
 func cmdDebug(args []string) int {
 	if len(args) == 0 {
 		PrintUsage(os.Stderr, debugUsage(false), debugCmdDocsTopic)
