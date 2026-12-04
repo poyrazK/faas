@@ -355,6 +355,9 @@ func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *i
 	if schema == nil {
 		return true
 	}
+	if dialect, declared := spec.Raw["jsonSchemaDialect"]; declared && !supportedResponseDialect(dialect) {
+		return false
+	}
 	resolved := schema
 	for hops := 0; resolved.Ref != ""; hops++ {
 		// OpenAPI 3.1 applies adjacent constraints alongside the reference.
@@ -368,7 +371,10 @@ func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *i
 		}
 		resolved = spec.Components[name]
 	}
-	*budget -= 1 + len(resolved.Properties) + len(resolved.Required) +
+	if dialect, declared := resolved.Raw["$schema"]; declared && !supportedResponseDialect(dialect) {
+		return false
+	}
+	*budget -= 1 + len(resolved.Properties) + len(resolved.Required) + len(resolved.prefixItems) +
 		len(resolved.OneOf)*len(resolved.OneOf) + len(resolved.AnyOf)*len(resolved.AnyOf) + len(resolved.allOf)*len(resolved.allOf)
 	if *budget < 0 || depth >= 8 {
 		return false
@@ -378,14 +384,28 @@ func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *i
 			return false
 		}
 	}
-	for _, alternatives := range [][]*Schema{resolved.OneOf, resolved.AnyOf, resolved.allOf} {
+	for _, alternatives := range [][]*Schema{resolved.OneOf, resolved.AnyOf, resolved.allOf, resolved.prefixItems} {
 		for _, child := range alternatives {
 			if !releaseResponseSchemaReady(spec, child, depth+1, budget) {
 				return false
 			}
 		}
 	}
-	return releaseResponseSchemaReady(spec, resolved.Items, depth+1, budget)
+	return releaseResponseSchemaReady(spec, resolved.Items, depth+1, budget) &&
+		releaseResponseSchemaReady(spec, resolved.additionalProperties, depth+1, budget)
+}
+
+func supportedResponseDialect(raw any) bool {
+	dialect, ok := raw.(string)
+	if !ok {
+		return false
+	}
+	switch strings.TrimSuffix(dialect, "#") {
+	case "https://spec.openapis.org/oas/3.1/dialect/base", "https://json-schema.org/draft/2020-12/schema":
+		return true
+	default:
+		return false
+	}
 }
 
 func releaseFindingSafe(f api.ReleaseDiffContractFinding) bool {

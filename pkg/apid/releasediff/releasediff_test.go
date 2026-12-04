@@ -115,7 +115,7 @@ func TestCompareReportsEachSection(t *testing.T) {
 	if !d.Database.Changed || d.Database.ToReleaseCommand != "node migrate.mjs --to 7" {
 		t.Fatalf("database = %+v", d.Database)
 	}
-	if d.Summary != "new code, 5 config keys, 3 packages, 2 runtime settings, release command changed" {
+	if d.Summary != "new code, 5 config keys, 3 packages, 2 runtime settings, release command changed (database binding coverage unknown)" {
 		t.Fatalf("summary = %q", d.Summary)
 	}
 }
@@ -149,7 +149,7 @@ func TestCompareUnknownSectionsAndFirstRelease(t *testing.T) {
 	from, to := release("from", t0, nil), release("to", t0.Add(time.Hour), nil)
 	d := Compare(Inputs{App: state.App{Slug: "shop"}, From: &from, To: to, ConfigNote: "history pruned", PkgsNote: "image releases have no build SBOM"})
 	if d.Config.Known || d.Config.Note != "history pruned" || d.Dependencies.Known || d.Dependencies.Note != "image releases have no build SBOM" ||
-		d.Code.Changed || d.Summary != "no changes found in available evidence (configuration and packages unknown)" {
+		d.Code.Changed || d.Summary != "no changes found in available evidence (configuration, packages and database binding coverage unknown)" {
 		t.Fatalf("diff = %+v", d)
 	}
 	first := Compare(Inputs{App: state.App{Slug: "shop"}, To: to})
@@ -246,8 +246,10 @@ func TestCompareRuntimeBaseWithoutBuildEvidence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			from := tc.from
-			config := &state.ConfigRevision{}
-			d := Compare(Inputs{App: state.App{Slug: "shop"}, From: &from, To: tc.to, FromConfig: config, ToConfig: config, PkgsKnown: true})
+			bindings := state.ReleasePostgresBindings{}
+			config := &state.DeploymentRuntimeConfig{Postgres: bindings}
+			d := Compare(Inputs{App: state.App{Slug: "shop"}, From: &from, To: tc.to, FromRuntimeConfig: config, ToRuntimeConfig: config,
+				FromMigration: bindings, ToMigration: bindings, PkgsKnown: true})
 			changed := false
 			for _, f := range d.Runtime {
 				changed = changed || f.Field == "runtime_base"

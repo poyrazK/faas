@@ -29,3 +29,34 @@ func TestPostgresBindingDiffSeparatesDatabaseChangesFromCredentialRotation(t *te
 		t.Fatalf("credential rotation = %+v", credential)
 	}
 }
+
+func TestReleaseDiffSummaryReportsUnknownPostgresCoverage(t *testing.T) {
+	previous := state.Deployment{ID: "baseline", ImageDigest: "sha256:same", RuntimeBase: "node22"}
+	target := previous
+	target.ID = "target"
+	observed := state.ReleasePostgresBindings{"DB": {DatabaseID: "orders", Access: "read_write"}}
+	in := Inputs{
+		From: &previous, To: target, PkgsKnown: true,
+		FromRuntimeConfig: &state.DeploymentRuntimeConfig{},
+		ToRuntimeConfig:   &state.DeploymentRuntimeConfig{Postgres: observed},
+		FromMigration:     state.ReleasePostgresBindings{}, ToMigration: state.ReleasePostgresBindings{},
+	}
+	out := Compare(in)
+	if out.Summary != "no changes found in available evidence (database binding coverage unknown)" ||
+		out.Bindings.Runtime.FromKnown || !out.Bindings.Runtime.ToKnown ||
+		len(out.Bindings.Runtime.Items) != 1 || out.Bindings.Runtime.Items[0].Change != "unknown" {
+		t.Fatalf("missing runtime binding must remain unknown: %+v (%s)", out.Bindings, out.Summary)
+	}
+
+	in.FromRuntimeConfig.Postgres = state.ReleasePostgresBindings{}
+	out = Compare(in)
+	if out.Summary != "1 database binding" || out.Bindings.Runtime.Items[0].Change != api.ReleaseDiffAdded {
+		t.Fatalf("known empty baseline should show a confirmed addition: %+v (%s)", out.Bindings, out.Summary)
+	}
+
+	in.FromMigration = nil
+	out = Compare(in)
+	if out.Summary != "1 database binding (database binding coverage unknown)" {
+		t.Fatalf("missing migration binding should qualify the confirmed runtime change: %q", out.Summary)
+	}
+}

@@ -444,6 +444,10 @@ func Summary(d api.ReleaseDiff) string {
 	if d.FeatureFlags != nil && d.FeatureFlags.Status != api.ReleaseDiffFeatureFlagsComplete {
 		unknown = append(unknown, "feature flag coverage")
 	}
+	if bindings := d.Bindings; bindings != nil &&
+		(!bindings.Runtime.FromKnown || !bindings.Runtime.ToKnown || !bindings.Migration.FromKnown || !bindings.Migration.ToKnown) {
+		unknown = append(unknown, "database binding coverage")
+	}
 	if len(unknown) == 0 && len(parts) == 0 {
 		return "no changes found"
 	}
@@ -451,8 +455,12 @@ func Summary(d api.ReleaseDiff) string {
 	if summary == "" {
 		summary = "no changes found in available evidence"
 	}
-	if len(unknown) > 0 {
-		summary += " (" + strings.Join(unknown, " and ") + " unknown)"
+	if n := len(unknown); n > 0 {
+		coverage := unknown[n-1]
+		if n > 1 {
+			coverage = strings.Join(unknown[:n-1], ", ") + " and " + coverage
+		}
+		summary += " (" + coverage + " unknown)"
 	}
 	return summary
 }

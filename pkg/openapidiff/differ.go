@@ -279,6 +279,12 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 				PathInSchema: "type", Code: SchemaUnknownUnsupportedSchemaChange,
 			})
 		}
+		for _, keyword := range changedResponseSubschemas(base, prop, baseSpec, propSpec) {
+			result.Unknowns = append(result.Unknowns, SchemaUnknown{
+				Path: path, Method: method, Status: status, MediaType: ct,
+				PathInSchema: keyword, Code: SchemaUnknownUnsupportedSchemaChange,
+			})
+		}
 		if schemaItemsPresenceChanged(base, prop, hasUnevaluatedItems(base, prop)) && !releaseObjectItemsAdded(base, prop) {
 			result.Unknowns = append(result.Unknowns, SchemaUnknown{
 				Path: path, Method: method, Status: status, MediaType: ct,
@@ -396,6 +402,35 @@ func schemaUnsupportedFacetUnknown(base, prop *Schema) SchemaUnknownCode {
 	return SchemaUnknownSchemaBaselineIncomplete
 }
 
+// Dictionary values and positional array entries affect which responses the
+// schema accepts. Record edits even when their compatibility is unclassified.
+func changedResponseSubschemas(base, prop *Schema, baseSpec, propSpec *Spec) []string {
+	var changed []string
+	if base.additionalProperties != nil || prop.additionalProperties != nil {
+		if !schemaEquivalent(base.additionalProperties, prop.additionalProperties, baseSpec, propSpec, 0, false, make(map[schemaRefPair]bool)) {
+			changed = append(changed, "additionalProperties")
+		}
+	}
+	if len(base.prefixItems) != 0 || len(prop.prefixItems) != 0 {
+		if !schemaPrefixItemsEqual(base.prefixItems, prop.prefixItems, baseSpec, propSpec, 0, make(map[schemaRefPair]bool)) {
+			changed = append(changed, "prefixItems")
+		}
+	}
+	return changed
+}
+
+func schemaPrefixItemsEqual(base, prop []*Schema, baseSpec, propSpec *Spec, depth int, activeRefs map[schemaRefPair]bool) bool {
+	if len(base) != len(prop) {
+		return false
+	}
+	for i, item := range base {
+		if !schemaEquivalent(item, prop[i], baseSpec, propSpec, depth, false, activeRefs) {
+			return false
+		}
+	}
+	return true
+}
+
 func schemaAlternativesEqual(base, prop []*Schema, baseSpec, propSpec *Spec, observeItems bool, activeRefs map[schemaRefPair]bool) bool {
 	if len(base) != len(prop) {
 		return false
@@ -465,7 +500,9 @@ func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, o
 		(base.Items != nil && prop.Items != nil && !schemaEquivalent(base.Items, prop.Items, baseSpec, propSpec, depth+1, false, activeRefs)) {
 		return false
 	}
-	if !schemaAlternativesEqual(base.OneOf, prop.OneOf, baseSpec, propSpec, observeItems, activeRefs) ||
+	if !schemaEquivalent(base.additionalProperties, prop.additionalProperties, baseSpec, propSpec, depth+1, false, activeRefs) ||
+		!schemaPrefixItemsEqual(base.prefixItems, prop.prefixItems, baseSpec, propSpec, depth+1, activeRefs) ||
+		!schemaAlternativesEqual(base.OneOf, prop.OneOf, baseSpec, propSpec, observeItems, activeRefs) ||
 		!schemaAlternativesEqual(base.AnyOf, prop.AnyOf, baseSpec, propSpec, observeItems, activeRefs) ||
 		!schemaAlternativesEqual(base.allOf, prop.allOf, baseSpec, propSpec, observeItems, activeRefs) {
 		return false
@@ -559,6 +596,7 @@ func schemaItemsPresenceChanged(base, prop *Schema, observeItems bool) bool {
 	return items.Type != "" || items.Ref != "" || items.Nullable ||
 		len(items.Properties) != 0 || len(items.Required) != 0 || items.Items != nil ||
 		len(items.OneOf) != 0 || len(items.AnyOf) != 0 || len(items.allOf) != 0 ||
+		items.additionalProperties != nil || len(items.prefixItems) != 0 ||
 		items.UnsupportedFacetsSHA256 != emptyUnsupportedFacetsSHA256
 }
 
@@ -571,12 +609,24 @@ func schemaUnsupportedFacets(schema *Schema) map[string]any {
 		switch key {
 		case "$ref", "nullable", "description", "properties", "required", "oneOf", "anyOf", "items":
 			continue
+		case "allOf":
+			if len(schema.allOf) == 0 {
+				out[key] = value
+			}
+		case "prefixItems":
+			if len(schema.prefixItems) == 0 {
+				out[key] = value
+			}
+		case "additionalProperties":
+			if schema.additionalProperties == nil {
+				out[key] = value
+			}
 		case "type":
 			if schema.projection == snapshotSchemaProjection {
 				continue
 			}
 			if types := schemaTypeList(value); types != nil {
-				if kind, _ := schema.projection.typeFromList(types); kind == "" {
+				if schema.Type == "" {
 					alternatives := slices.Clone(types)
 					sort.Strings(alternatives)
 					out[key] = alternatives

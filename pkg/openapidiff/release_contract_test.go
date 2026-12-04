@@ -429,6 +429,8 @@ func TestDeploymentContractRetainsOpaqueTypeAndItemChanges(t *testing.T) {
 		{name: "evaluated items inside an alternative", baseline: `{"type":"array","anyOf":[{"items":true}],"unevaluatedItems":false}`, target: `{"type":"array","anyOf":[{}],"unevaluatedItems":false}`, unknown: "unsupported_union_change"},
 		{name: "boolean alternative", baseline: `{"anyOf":[false,{"type":"integer"}]}`, target: `{"anyOf":[true,{"type":"integer"}]}`, unknown: "unsupported_union_change"},
 		{name: "equivalent boolean alternatives", baseline: `{"oneOf":[true,false]}`, target: `{"oneOf":[{},{"not":{}}]}`},
+		{name: "reordered allOf branches", baseline: `{"allOf":[{"type":"string"},{"minLength":1}]}`, target: `{"allOf":[{"minLength":1},{"type":["string"]}]}`},
+		{name: "changed allOf branch", baseline: `{"allOf":[{"type":"string"},{"minLength":1}]}`, target: `{"allOf":[{"minLength":2},{"type":"string"}]}`, unknown: "unsupported_schema_change"},
 		{name: "reordered type alternatives", baseline: `{"type":["string","integer","null"]}`, target: `{"type":["null","integer","string"]}`},
 		{name: "reordered nullable type", baseline: `{"type":["null","string"]}`, target: `{"type":["string","null"]}`},
 		{name: "singleton type", baseline: `{"type":["string"]}`, target: `{"type":"string"}`},
@@ -622,6 +624,85 @@ func TestDeploymentContractNestedFindingsUseParentFirstPaths(t *testing.T) {
 	CompareDeploymentContracts(to, document(`{"type":"object","required":["id"],"properties":{"id":{}}}`), true, &out)
 	if out.UnknownCount != 1 || out.Unknowns[0].Location != location+".type" {
 		t.Fatalf("nested unknown should use the same parent-first path: %+v", out)
+	}
+}
+
+func TestDeploymentContractComparesDictionaryAndTupleSchemas(t *testing.T) {
+	document := func(response, component string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":"3.1.0","components":{"schemas":{"Value":%s}},
+			"paths":{"/orders":{"get":{"responses":{"200":{"description":"ok","content":{
+				"application/json":{"schema":%s}
+			}}}}}}
+		}`, component, response))
+	}
+	const ref = `{"$ref":"#/components/schemas/Value"}`
+	const text = `{"type":"string"}`
+	const number = `{"type":"integer"}`
+	const dictionary = `{"type":"object","additionalProperties":` + ref + `}`
+	const tuple = `{"type":"array","prefixItems":[` + ref + `]}`
+	const nested = `{"anyOf":[` + dictionary + `]}`
+	for _, tc := range []struct {
+		name, before, after, fromComponent, toComponent string
+		location, kind                                  string
+	}{
+		{name: "dictionary values", before: dictionary, after: dictionary, fromComponent: text, toComponent: number, location: "additionalProperties", kind: "unsupported_schema_change"},
+		{name: "tuple entries", before: tuple, after: tuple, fromComponent: text, toComponent: number, location: "prefixItems", kind: "unsupported_schema_change"},
+		{name: "equivalent inline and referenced values", before: dictionary, after: `{"type":"object","additionalProperties":` + text + `}`, fromComponent: text, toComponent: text},
+		{name: "unchanged tuple entries", before: tuple, after: tuple, fromComponent: text, toComponent: text},
+		{name: "tuple order", before: `{"type":"array","prefixItems":[` + text + "," + number + `]}`, after: `{"type":"array","prefixItems":[` + number + "," + text + `]}`, fromComponent: text, toComponent: text, location: "prefixItems", kind: "unsupported_schema_change"},
+		{name: "dictionary inside a union", before: nested, after: nested, fromComponent: text, toComponent: number, kind: "unsupported_union_change"},
+		{name: "unresolved dictionary value", before: dictionary, after: `{"type":"object","additionalProperties":{"$ref":"#/components/schemas/Missing"}}`, fromComponent: text, toComponent: text, location: "application/json", kind: "response_comparison_incomplete"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out api.ReleaseDiffAPIContract
+			CompareDeploymentContracts(document(tc.before, tc.fromComponent), document(tc.after, tc.toComponent), true, &out)
+			if out.BreakingCount != 0 || out.AdditionCount != 0 {
+				t.Fatalf("unexpected confirmed findings: %+v", out)
+			}
+			if tc.kind == "" {
+				if out.Status != api.ReleaseDiffContractComplete || out.UnknownCount != 0 {
+					t.Fatalf("equivalent schemas produced a finding: %+v", out)
+				}
+			} else if out.Status != api.ReleaseDiffContractPartial || out.UnknownCount != 1 ||
+				out.Unknowns[0].Location != tc.location || out.Unknowns[0].Kind != tc.kind {
+				t.Fatalf("expected %s at %q: %+v", tc.kind, tc.location, out)
+			}
+		})
+	}
+}
+
+func TestDeploymentContractNormalizesNullableByOpenAPIVersion(t *testing.T) {
+	document := func(version, schema string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":%q,"paths":{"/orders":{"get":{"responses":{"200":{"description":"ok","content":{
+				"application/json":{"schema":%s}
+			}}}}}}
+		}`, version, schema))
+	}
+	const legacyNullable = `{"type":"string","nullable":true}`
+	const nullableType = `{"type":["string","null"]}`
+	const text = `{"type":"string"}`
+	for _, tc := range []struct {
+		name, fromVersion, toVersion, before, after string
+		breaks                                      int
+	}{
+		{name: "legacy keyword has no effect in 3.1", fromVersion: "3.1.0", toVersion: "3.1.0", before: legacyNullable, after: text},
+		{name: "3.0 needs a type beside nullable", fromVersion: "3.0.3", toVersion: "3.0.3", before: `{"nullable":true}`, after: `{}`},
+		{name: "both versions declare nullability", fromVersion: "3.0.3", toVersion: "3.1.0", before: legacyNullable, after: nullableType},
+		{name: "3.0 keyword adds nullability", fromVersion: "3.1.0", toVersion: "3.0.3", before: legacyNullable, after: legacyNullable, breaks: 1},
+		{name: "3.1 type union adds nullability", fromVersion: "3.1.0", toVersion: "3.1.0", before: text, after: nullableType, breaks: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out api.ReleaseDiffAPIContract
+			CompareDeploymentContracts(document(tc.fromVersion, tc.before), document(tc.toVersion, tc.after), true, &out)
+			if out.Status != api.ReleaseDiffContractComplete || out.AdditionCount != 0 || out.UnknownCount != 0 || out.BreakingCount != tc.breaks {
+				t.Fatalf("expected %d nullability changes: %+v", tc.breaks, out)
+			}
+			if tc.breaks > 0 && (out.Breaking[0].Kind != "nullability_change" || out.Breaking[0].Before != false || out.Breaking[0].After != true) {
+				t.Fatalf("expected added nullability: %+v", out.Breaking[0])
+			}
+		})
 	}
 }
 
