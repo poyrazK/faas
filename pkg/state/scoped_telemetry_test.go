@@ -217,7 +217,9 @@ func TestRouteTrafficPGSeparatesRecreatedEnvironment(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		productionMonitorExec(t, pool, "UPDATE deployments SET created_at=$2 WHERE id=$1", deployment.ID, createdAt)
+		if _, err := pool.Exec(ctx, "UPDATE deployments SET created_at=$2 WHERE id=$1", deployment.ID, createdAt); err != nil {
+			t.Fatal(err)
+		}
 		return deployment
 	}
 	recreatedAt := time.Now().UTC().Truncate(time.Minute).Add(-5 * time.Minute)
