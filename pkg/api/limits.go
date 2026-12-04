@@ -15569,6 +15569,15 @@ const (
 	DeveloperLeaseMin     = time.Hour
 )
 
+// DevPostgresLocalLoginMaxTTL is the longest a `gregale dev --local` login
+// on a developer database lives; it also ends with the session's lease.
+// DevPostgresLocalLoginsPerSession is how many such logins one developer
+// session may hold at once (ADR-20261203140817).
+const (
+	DevPostgresLocalLoginMaxTTL      = 12 * time.Hour
+	DevPostgresLocalLoginsPerSession = 4
+)
+
 // DeveloperLeaseMax returns the longest `gregale dev` lease the plan allows.
 // Unknown plans fail closed to the default lease.
 func (p Plan) DeveloperLeaseMax() time.Duration {
