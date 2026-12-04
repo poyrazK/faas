@@ -42,6 +42,8 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 		{name: "full traffic period still pending", verdict: "inconclusive", reason: "serving_period_unconfirmed", wantRead: true},
 		{name: "unattributed route", verdict: "inconclusive", reason: "route_attribution_incomplete", wantRead: true},
 		{name: "unsupported route API", verdict: "inconclusive", reason: "route_evidence_unavailable", wantRead: true},
+		{name: "temporary route outage", verdict: "inconclusive", reason: "route_evidence_temporarily_unavailable", wantRead: true},
+		{name: "scoped health rate limit", verdict: "inconclusive", reason: "health_unavailable"},
 		{name: "wrong serving release", requests: 100, verdict: "inconclusive", reason: "route_evidence_unavailable", wantRead: true},
 		{name: "wrong environment", requests: 100, verdict: "inconclusive", reason: "route_evidence_unavailable", wantRead: true},
 		{name: "window overlaps change", verdict: "inconclusive", reason: "post_change_window_pending"},
@@ -103,6 +105,11 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 				case "/v1/projects/shop/environments/staging":
 					_ = enc.Encode(api.ProjectEnvironmentResponse{ID: prior.EnvironmentID, Slug: prior.Scope, ProjectID: prior.ProjectID})
 				case "/v1/apps/checkout/health":
+					if tc.name == "scoped health rate limit" {
+						problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
+						api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
+						return
+					}
 					_ = enc.Encode(health)
 				case "/v1/apps/checkout/debug/requests/route-recovery":
 					q := r.URL.Query()
@@ -121,6 +128,10 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 						problem := api.ErrValidation("the route window is outside debugger retention")
 						problem.LimitKind = "debug_route_retention_seconds"
 						api.WriteProblem(w, problem)
+						return
+					}
+					if tc.name == "temporary route outage" {
+						api.WriteProblem(w, api.ErrCapacity("fixture").WithHeader("Retry-After", "90"))
 						return
 					}
 					if tc.name == "unsupported route API" {
@@ -230,6 +241,16 @@ func TestIncidentRecoveryUsesCapturedRoute(t *testing.T) {
 			}
 			if out.Verdict != tc.verdict || out.Reason != tc.reason || out.Route == nil || *out.Route != route || out.Baseline.RequestCount != 70 {
 				t.Fatalf("unexpected verdict: %+v", out)
+			}
+			switch tc.name {
+			case "temporary route outage", "scoped health rate limit":
+				if out.RetryAt == nil || out.RetryAt.Sub(out.CheckedAt) < time.Minute {
+					t.Fatalf("verification lost Retry-After: reason=%s retry_at=%v", out.Reason, out.RetryAt)
+				}
+			case "unsupported route API":
+				if out.RetryAt != nil || out.Next != nil {
+					t.Fatalf("unsupported route evidence became retryable: %+v", out)
+				}
 			}
 			if tc.wantRead != (routeReads.Load() == 1) || int(lastRead.Load()) != tc.lastRead {
 				t.Fatalf("unexpected route reads: %d, last extension %d", routeReads.Load(), lastRead.Load())

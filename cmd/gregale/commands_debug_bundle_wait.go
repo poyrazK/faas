@@ -44,6 +44,7 @@ func runDebugBundleCapture(wait time.Duration, retryAt *time.Time, capture func(
 
 func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (json.RawMessage, error), progress io.Writer) (json.RawMessage, error) {
 	var latest json.RawMessage
+	var serverRetryAt time.Time
 	for ctx.Err() == nil {
 		bundle, err := capture(ctx)
 		if _, stop := debugIncidentPlanStopCode(err); stop {
@@ -60,8 +61,11 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 				return latest, err
 			}
 			summary = "A temporary read failure interrupted capture."
-			if retryAt := api.RetryAfterAt(err, now); retryAt.After(next) {
-				next = retryAt
+			if retryAt := api.RetryAfterAt(err, now); retryAt.After(serverRetryAt) {
+				serverRetryAt = retryAt
+			}
+			if serverRetryAt.After(next) {
+				next = serverRetryAt
 			}
 		} else {
 			var outcome struct {
@@ -71,6 +75,7 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 				return latest, fmt.Errorf("decode automatic capture result: %w", err)
 			}
 			latest = bundle
+			serverRetryAt = time.Time{}
 			if debugAutoCaptureWaitReason(outcome.Selection) == "" {
 				return latest, nil
 			}
@@ -86,7 +91,44 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 			break
 		}
 	}
+	if len(latest) != 0 && !serverRetryAt.IsZero() {
+		bundle, err := debugAutoCaptureWithRetryAt(latest, serverRetryAt)
+		if err != nil {
+			return latest, err
+		}
+		latest = bundle
+	}
 	return latest, ctx.Err()
+}
+
+func debugAutoCaptureWithRetryAt(bundle json.RawMessage, retryAt time.Time) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(bundle, &fields); err != nil {
+		return nil, fmt.Errorf("decode pending capture: %w", err)
+	}
+	var selection map[string]json.RawMessage
+	if err := json.Unmarshal(fields["route_selection"], &selection); err != nil {
+		return nil, fmt.Errorf("decode pending route selection: %w", err)
+	}
+	var saved time.Time
+	if raw := selection["retry_at"]; len(raw) != 0 {
+		if err := json.Unmarshal(raw, &saved); err != nil {
+			return nil, fmt.Errorf("decode saved capture retry time: %w", err)
+		}
+	}
+	if !retryAt.After(saved) {
+		return bundle, nil
+	}
+	encoded, err := json.Marshal(retryAt.UTC())
+	if err != nil {
+		return nil, fmt.Errorf("encode capture retry time: %w", err)
+	}
+	selection["retry_at"] = encoded
+	fields["route_selection"], err = json.Marshal(selection)
+	if err != nil {
+		return nil, fmt.Errorf("encode pending route selection: %w", err)
+	}
+	return json.Marshal(fields)
 }
 
 func debugAutoCaptureNextWindow(windowEnd time.Time) time.Time {

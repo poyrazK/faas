@@ -536,13 +536,21 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	replaced.Store(true)
 	multipleReplacements.Store(true)
 	out.Reset()
-	saveLatestArgs := append(slices.Clone(latestArgs), "--save-on-failure")
+	code = Run([]string{"--json", "debug", "incidents", "note", "--incident-dir", path, "--kind", "next_step", "--text", "Verify the replacement"})
+	var followUp debugIncidentNoteReceipt
+	if err := json.Unmarshal(out.Bytes(), &followUp); err != nil || code != 0 || followUp.NoteID == "" {
+		t.Fatalf("create follow-up: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
+	}
+	out.Reset()
+	saveLatestArgs := append(slices.Clone(latestArgs), "--save-on-failure", "--for-follow-up", followUp.NoteID)
+	followUpOptions := " --save-on-failure --for-follow-up " + followUp.NoteID
 	code = Run(saveLatestArgs)
 	var stopped debugVerificationReport
 	if err := json.Unmarshal(out.Bytes(), &stopped); err != nil || code != 2 || stopped.Reason != "saved_rollout_not_serving" ||
 		stopped.RolloutReplacement == nil || stopped.RolloutReplacement.PreviousDeploymentID != rolloutID ||
 		!slices.Equal(stopped.RolloutReplacement.CandidateDeploymentIDs, []string{replacementID, otherID}) ||
-		!strings.HasSuffix(stopped.NextCommand, ` --follow-replacement "$DEPLOYMENT_ID" --save-on-failure`) {
+		stopped.FollowUpProgress == nil || stopped.FollowUpProgress.ResultNoteID == "" ||
+		!strings.HasSuffix(stopped.NextCommand, ` --follow-replacement "$DEPLOYMENT_ID"`+followUpOptions) {
 		t.Fatalf("verification lost its replacement candidates: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
 	}
 	out.Reset()
@@ -575,7 +583,7 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	stopped = debugVerificationReport{}
 	if err := json.Unmarshal(out.Bytes(), &stopped); err != nil || code != 2 || stopped.RolloutReplacement == nil ||
 		!slices.Equal(stopped.RolloutReplacement.CandidateDeploymentIDs, []string{replacementID}) ||
-		!strings.HasSuffix(stopped.NextCommand, " --follow-replacement "+replacementID+" --save-on-failure") {
+		!strings.HasSuffix(stopped.NextCommand, " --follow-replacement "+replacementID+followUpOptions) {
 		t.Fatalf("verification did not recommend the exact replacement: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
 	}
 	checksBefore = reads.Load()
@@ -587,11 +595,18 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 		t.Fatalf("stale preview attempted to follow a replacement: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
 	}
 	out.Reset()
-	code = Run(append(slices.Clone(continueArgs), "--follow-replacement", replacementID, "--save-on-failure"))
+	followArgs := append(slices.Clone(continueArgs), "--follow-replacement", replacementID, "--save-on-failure", "--for-follow-up", followUp.NoteID)
+	code = Run(append(slices.Clone(followArgs), "--dry-run"))
+	if err := json.Unmarshal(out.Bytes(), &preview); err != nil || code != 0 || !strings.Contains(preview.Command, followUpOptions+" --expect-plan ") {
+		t.Fatalf("replacement plan dropped the follow-up: exit=%d decode=%v stdout=%s", code, err, &out)
+	}
+	out.Reset()
+	code = Run(append(followArgs, "--expect-plan", preview.Fingerprint))
 	var followed debugIncidentContinuation
 	if err := json.Unmarshal(out.Bytes(), &followed); err != nil || code != 0 || followed.ActionTaken != "follow_replacement" ||
 		followed.Next.Reason != "rollout_pending" || followed.Next.Kind != "resume_verification" || followed.Next.RetryAt == nil ||
-		!strings.HasSuffix(followed.Next.Command, " --save-on-failure") || !strings.Contains(followed.Next.Command, " --resume ") {
+		!strings.HasSuffix(followed.Next.Command, followUpOptions) || !strings.Contains(followed.Next.Command, " --resume ") ||
+		followed.FollowUpProgress == nil || followed.FollowUpProgress.FollowUpNoteID != followUp.NoteID || followed.FollowUpProgress.ResultNoteID == "" {
 		t.Fatalf("continue did not verify the selected replacement: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
 	}
 	latest, err = dir.latestReport(digest)

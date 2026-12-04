@@ -211,10 +211,10 @@ func resumeDebugIncidentCapture(path string, wait time.Duration) int {
 		return printErr("Could not open incident directory", err)
 	}
 	defer func() { _ = dir.root.Close() }()
-	return resumeDebugIncidentCaptureIn(dir, wait, nil, "", nil, nil)
+	return resumeDebugIncidentCaptureIn(dir, wait, "", nil, nil)
 }
 
-func resumeDebugIncidentCaptureIn(dir *debugIncidentDirectory, wait time.Duration, retryAt *time.Time, apiBase string, saved func() int, beforeCheck debugIncidentContinuationCheck) int {
+func resumeDebugIncidentCaptureIn(dir *debugIncidentDirectory, wait time.Duration, apiBase string, saved func() int, beforeCheck debugIncidentContinuationCheck) int {
 	_, active, err := dir.captureHistory()
 	if err != nil {
 		return printErr("Could not read capture history", err)
@@ -224,6 +224,14 @@ func resumeDebugIncidentCaptureIn(dir *debugIncidentDirectory, wait time.Duratio
 	}
 	if !active.canResumeCapture() || debugAutoCaptureWaitReason(active.selection) == "" {
 		return printErr("Could not resume capture", errors.New("resume requires a pending automatic capture with a saved scope"))
+	}
+	retryAt := debugAutoCaptureSavedRetryAt(active)
+	if retryAt != nil && time.Until(*retryAt) > wait {
+		status, err := dir.status()
+		if err != nil {
+			return printErr("Could not read incident status", err)
+		}
+		return renderDebugIncidentContinuation(dir.path, status, "none", true, nil)
 	}
 	scope := active.captureScope
 	environment := scope.Scope

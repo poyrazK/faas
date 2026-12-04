@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -89,6 +90,37 @@ func TestWaitDebugAutoCapture(t *testing.T) {
 			}, io.Discard)
 			if !errors.Is(err, context.DeadlineExceeded) || calls != 2 || !bytes.Equal(got, newer) {
 				t.Fatalf("capture=%s calls=%d error=%v", got, calls, err)
+			}
+		})
+	})
+	t.Run("saves the latest server backoff at deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			end := api.DebugRouteClientWindowEnd(start)
+			next := debugAutoCaptureNextWindow(end)
+			ctx, cancel := context.WithDeadline(t.Context(), next.Add(time.Second))
+			defer cancel()
+			payload := json.RawMessage(fmt.Sprintf(`{"route_selection":{"requested_signal":"auto","status":"insufficient_evidence","window_end":%q,"checks":[{"reason":"post_rollout_window_pending"}]}}`, end.Format(time.RFC3339)))
+			calls := 0
+			got, err := waitDebugAutoCapture(ctx, func(context.Context) (json.RawMessage, error) {
+				calls++
+				if calls == 1 {
+					return payload, nil
+				}
+				problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
+				problem.RetryAfterSeconds = new(int64(90))
+				return nil, &api.APIError{Problem: *problem}
+			}, io.Discard)
+			var bundle struct {
+				Selection *mcpmanagement.TopRouteSelection `json:"route_selection"`
+			}
+			if decodeErr := json.Unmarshal(got, &bundle); decodeErr != nil || bundle.Selection == nil ||
+				!errors.Is(err, context.DeadlineExceeded) || calls != 2 {
+				t.Fatalf("capture=%s calls=%d error=%v decode=%v", got, calls, err, decodeErr)
+			}
+			retryAt := debugAutoCaptureSavedRetryAt(debugBundleReview{selection: bundle.Selection, CapturedAt: start})
+			if want := next.Add(90 * time.Second); retryAt == nil || !retryAt.Equal(want) {
+				t.Fatalf("saved retry=%v, want %s", retryAt, want)
 			}
 		})
 	})
@@ -217,6 +249,16 @@ func TestCmdDebugContinueDefersPendingCapture(t *testing.T) {
 			result.ActionTaken != "none" || result.State != "capture_pending" || result.Next.Kind != "resume_capture" ||
 			result.Next.Reason != "route_capture_temporarily_unavailable" || result.Next.RetryAt == nil || !result.Next.RetryAt.Equal(want) {
 			t.Fatalf("pending capture exit=%d decode=%v stdout=%s", code, err, &out)
+		}
+		direct := []string{"--json", "debug", "bundle", "--incident-dir", dir, "--resume-capture"}
+		for _, wait := range []string{"0s", "1s"} {
+			out.Reset()
+			code = Run(append(slices.Clone(direct), "--wait", wait))
+			var deferred debugIncidentContinuation
+			if err := json.Unmarshal(out.Bytes(), &deferred); err != nil || code != 0 || deferred.ActionTaken != "none" ||
+				deferred.Next.RetryAt == nil || !deferred.Next.RetryAt.Equal(want) || !time.Now().Equal(at) {
+				t.Fatalf("direct resume wait=%s exit=%d decode=%v stdout=%s", wait, code, err, &out)
+			}
 		}
 		preview := []string{"debug", "continue", "--incident-dir", dir, "--dry-run"}
 		out.Reset()
@@ -388,6 +430,38 @@ func TestCmdDebugBundleAutoWaitSavesTimedOutCapture(t *testing.T) {
 		t.Fatalf("continue accepted a change before baseline creation: exit=%d %s", exit, &stderr)
 	}
 
+	// Move the saved window back for the live resume assertions below.
+	agePendingCapture := func(path string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		var selection map[string]json.RawMessage
+		if err := json.Unmarshal(fields["route_selection"], &selection); err != nil {
+			t.Fatal(err)
+		}
+		end := api.DebugRouteClientWindowEnd(time.Now().Add(-2 * time.Minute))
+		selection["window_end"], _ = json.Marshal(end)
+		delete(selection, "retry_at")
+		fields["route_selection"], err = json.Marshal(selection)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err = json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	original = agePendingCapture(receipt.Path)
 	// A report saved before a check could complete belongs to the original
 	// capture, even after a usable baseline is published.
 	out.Reset()
@@ -404,9 +478,13 @@ func TestCmdDebugBundleAutoWaitSavesTimedOutCapture(t *testing.T) {
 	}
 	replacedScope.Store(false)
 	out.Reset()
-	if exit := Run(resume); exit != 0 || !strings.Contains(out.String(), debugIncidentCapturePrefix) {
+	var pendingReceipt struct{ Path string }
+	exit = Run(append([]string{"--json"}, resume...))
+	if err := json.Unmarshal(out.Bytes(), &pendingReceipt); exit != 0 || err != nil ||
+		!strings.HasPrefix(filepath.Base(pendingReceipt.Path), debugIncidentCapturePrefix) {
 		t.Fatalf("pending resume did not append a capture: exit=%d %s", exit, &out)
 	}
+	agePendingCapture(pendingReceipt.Path)
 	regressed.Store(true)
 	out.Reset()
 	continueArgs := []string{"--json", "debug", "continue", "--incident-dir", dir}

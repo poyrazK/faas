@@ -9416,7 +9416,7 @@ Use --from or --incident-dir to verify live. Use --verification-sha256 with --ar
 
 Advance a saved incident by one step
 
-`gregale debug continue [--incident-dir <DIR>] [--latest] [--actionable] [--root <DIR>] [--app <SLUG>] [--env <ENV>] [--after <RFC3339>] [--rollback-operation <UUID>] [--follow-replacement <DEPLOYMENT_ID>] [--wait <DURATION>] [--save-on-failure] [--dry-run] [--expect-plan <SHA256>]`
+`gregale debug continue [--incident-dir <DIR>] [--latest] [--actionable] [--root <DIR>] [--app <SLUG>] [--env <ENV>] [--after <RFC3339>] [--rollback-operation <UUID>] [--follow-replacement <DEPLOYMENT_ID>] [--wait <DURATION>] [--save-on-failure] [--for-follow-up <NOTE_ID>] [--dry-run] [--expect-plan <SHA256>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -9431,6 +9431,7 @@ Advance a saved incident by one step
 | `--follow-replacement <DEPLOYMENT_ID>` | verify an exact deployment from the saved replacement candidates |  |
 | `--wait <DURATION>` | maximum time to wait for the next capture or verification |  |
 | `--save-on-failure` | collect and save evidence after a failed replacement check |  |
+| `--for-follow-up <NOTE_ID>` | record verification as progress on an open follow-up in --incident-dir |  |
 | `--dry-run` | preview the selected incident and next step offline |  |
 | `--expect-plan <SHA256>` | continue only if the fingerprint from a dry-run preview still matches |  |
 

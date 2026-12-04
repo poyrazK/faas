@@ -23,6 +23,7 @@ type debugIncidentContinuation struct {
 	IncidentDir        string                               `json:"incident_dir"`
 	ActionTaken        string                               `json:"action_taken"`
 	EvidenceCollection *debugVerificationEvidenceCollection `json:"evidence_collection,omitempty"`
+	FollowUpProgress   *debugVerificationFollowUpProgress   `json:"follow_up_progress,omitempty"`
 }
 
 type debugIncidentContinuationPlan struct {
@@ -89,6 +90,7 @@ func cmdDebugContinue(args []string) int {
 	followReplacement := fs.String("follow-replacement", "", "exact deployment ID from the saved replacement candidates")
 	wait := fs.Duration("wait", 0, "maximum time to wait for the next capture or verification")
 	saveOnFailure := fs.Bool("save-on-failure", false, "collect and save evidence after a failed replacement check")
+	forFollowUp := fs.String("for-follow-up", "", debugVerifyFollowUpHelp)
 	dryRun := fs.Bool("dry-run", false, "preview the selected incident and next step offline")
 	expectedPlan := fs.String("expect-plan", "", "continue only if the fingerprint from a dry-run preview still matches")
 	if err := fs.Parse(args); err != nil {
@@ -103,13 +105,17 @@ func cmdDebugContinue(args []string) int {
 	if err := selector.validate(fs); err != nil {
 		return printErr("Invalid continue options", err)
 	}
-	var afterSet, rollbackSet, replacementSet, expectedPlanSet bool
+	var afterSet, rollbackSet, replacementSet, expectedPlanSet, followUpSet bool
 	fs.Visit(func(f *flag.Flag) {
 		afterSet = afterSet || f.Name == "after"
 		rollbackSet = rollbackSet || f.Name == "rollback-operation"
 		replacementSet = replacementSet || f.Name == "follow-replacement"
 		expectedPlanSet = expectedPlanSet || f.Name == "expect-plan"
+		followUpSet = followUpSet || f.Name == "for-follow-up"
 	})
+	if followUpSet && selector.directory == "" {
+		return printErr("Invalid continue options", errors.New("--for-follow-up requires --incident-dir"))
+	}
 	if expectedPlanSet {
 		if selector.latest {
 			return printErr("Invalid continue options", errors.New("--expect-plan requires --incident-dir"))
@@ -176,8 +182,18 @@ func cmdDebugContinue(args []string) int {
 	if selector.latest && (status.App != selected.App || status.Scope != selected.Scope) {
 		return printErr("Could not select the latest incident", errors.New("the saved app or environment changed during selection"))
 	}
-	preserveDebugVerificationEvidenceOption(&status.Next, *saveOnFailure)
-	plan, verificationOptions := planDebugIncidentContinuation(dir.path, status, options, *wait, *actionable, *saveOnFailure)
+	var followUp *debugVerificationFollowUpTarget
+	if followUpSet {
+		if status.State == "capture_pending" {
+			return printErr("Invalid continue options", errors.New("--for-follow-up requires a verification baseline"))
+		}
+		followUp, err = dir.selectVerificationFollowUp(*forFollowUp)
+		if err != nil {
+			return printErr("Could not select the verification follow-up", err)
+		}
+	}
+	preserveDebugVerificationOptions(&status.Next, *saveOnFailure, followUp)
+	plan, verificationOptions := planDebugIncidentContinuation(dir.path, status, options, *wait, *actionable, *saveOnFailure, followUp)
 	if expectedPlanSet && plan.Fingerprint != *expectedPlan {
 		plan.Outcome = debugIncidentPlanChanged
 		return renderDebugIncidentContinuationPreview(dir.path, status, plan)
@@ -214,8 +230,8 @@ func cmdDebugContinue(args []string) int {
 			if err != nil {
 				return printErr("Could not recheck the incident plan", err), true
 			}
-			preserveDebugVerificationEvidenceOption(&current.Next, *saveOnFailure)
-			refreshed, _ := planDebugIncidentContinuation(dir.path, current, options, *wait, false, *saveOnFailure)
+			preserveDebugVerificationOptions(&current.Next, *saveOnFailure, followUp)
+			refreshed, _ := planDebugIncidentContinuation(dir.path, current, options, *wait, false, *saveOnFailure, followUp)
 			if refreshed.Fingerprint == plan.Fingerprint && capture == status.captureFingerprint &&
 				(plan.Action != "resume_verification" || verification == status.verificationFingerprint) {
 				return 0, false
@@ -225,7 +241,7 @@ func cmdDebugContinue(args []string) int {
 		}
 	}
 	if plan.Action == "resume_capture" {
-		return resumeDebugIncidentCaptureIn(dir, *wait, status.Next.RetryAt, plan.apiBase, func() int {
+		return resumeDebugIncidentCaptureIn(dir, *wait, plan.apiBase, func() int {
 			result, err := dir.status()
 			if err != nil {
 				return printErr("Could not read updated incident status", err)
@@ -235,7 +251,7 @@ func cmdDebugContinue(args []string) int {
 	}
 	input := debugVerificationInput{
 		resumeLatest: plan.Action == "resume_verification", wait: *wait, options: verificationOptions, beforeCheck: beforeCheck,
-		saveOnFailure: plan.SaveOnFailure, apiBase: plan.apiBase,
+		saveOnFailure: plan.SaveOnFailure, apiBase: plan.apiBase, followUp: followUp,
 	}
 	if plan.Action == "follow_replacement" {
 		input.replacementOf = status.RolloutReplacement.PreviousDeploymentID
@@ -245,22 +261,27 @@ func cmdDebugContinue(args []string) int {
 		if err != nil {
 			return printErr("Could not read the saved verification status", err)
 		}
-		preserveDebugVerificationEvidenceOption(&result.Next, plan.SaveOnFailure)
-		return renderDebugIncidentContinuation(dir.path, result, plan.Action, false, report.EvidenceCollection)
+		preserveDebugVerificationOptions(&result.Next, plan.SaveOnFailure, followUp)
+		return renderDebugIncidentContinuation(dir.path, result, plan.Action, false, &report)
 	})
 }
 
-func preserveDebugVerificationEvidenceOption(next *debugIncidentNextAction, saveOnFailure bool) {
-	if !saveOnFailure || next.Command == "" {
+func preserveDebugVerificationOptions(next *debugIncidentNextAction, saveOnFailure bool, followUp *debugVerificationFollowUpTarget) {
+	if next.Command == "" {
 		return
 	}
 	switch next.Kind {
 	case "resume_verification", "follow_replacement", "choose_replacement":
-		next.Command += " --save-on-failure"
+		if saveOnFailure {
+			next.Command += " --save-on-failure"
+		}
+		if followUp != nil {
+			next.Command += " --for-follow-up " + followUp.noteID
+		}
 	}
 }
 
-func planDebugIncidentContinuation(path string, status debugIncidentStatus, options mcpmanagement.RecoveryVerificationOptions, wait time.Duration, actionable, saveOnFailure bool) (debugIncidentContinuationPlan, mcpmanagement.RecoveryVerificationOptions) {
+func planDebugIncidentContinuation(path string, status debugIncidentStatus, options mcpmanagement.RecoveryVerificationOptions, wait time.Duration, actionable, saveOnFailure bool, followUp *debugVerificationFollowUpTarget) (debugIncidentContinuationPlan, mcpmanagement.RecoveryVerificationOptions) {
 	retryAt := status.Next.RetryAt
 	if actionable && (status.State == "recovered" || retryAt != nil && retryAt.After(time.Now())) {
 		return debugIncidentContinuationPlan{Action: "none", Reason: "no_longer_actionable"}, options
@@ -308,6 +329,10 @@ func planDebugIncidentContinuation(path string, status debugIncidentStatus, opti
 	if plan.SaveOnFailure {
 		inputs = append(inputs, "--save-on-failure")
 		plan.Command += " --save-on-failure"
+	}
+	if followUp != nil {
+		inputs = append(inputs, "--for-follow-up", followUp.noteID)
+		plan.Command += " --for-follow-up " + followUp.noteID
 	}
 	data, _ := json.Marshal(inputs)
 	plan.Fingerprint = debugVerificationIncidentDigest(data)
@@ -402,12 +427,15 @@ func renderDebugIncidentContinuationNoAction(app, scope string, report debugInci
 	return 0
 }
 
-func renderDebugIncidentContinuation(path string, status debugIncidentStatus, action string, deferred bool, evidence *debugVerificationEvidenceCollection) int {
+func renderDebugIncidentContinuation(path string, status debugIncidentStatus, action string, deferred bool, report *debugVerificationReport) int {
+	result := debugIncidentContinuation{debugIncidentStatus: status, IncidentDir: path, ActionTaken: action}
+	if report != nil {
+		result.EvidenceCollection = report.EvidenceCollection
+		result.FollowUpProgress = report.FollowUpProgress
+	}
 	if jsonOutput {
-		status.SchemaVersion = debugIncidentContinuationSchema
-		return jsonOut(writeJSON(debugIncidentContinuation{
-			debugIncidentStatus: status, IncidentDir: path, ActionTaken: action, EvidenceCollection: evidence,
-		}))
+		result.SchemaVersion = debugIncidentContinuationSchema
+		return jsonOut(writeJSON(result))
 	}
 	var notice string
 	switch action {
@@ -419,9 +447,10 @@ func renderDebugIncidentContinuation(path string, status debugIncidentStatus, ac
 	if deferred {
 		notice = "The next eligible check is outside the wait budget.\n"
 	}
-	notice += evidence.savedNotice()
+	notice += result.EvidenceCollection.savedNotice()
 	if _, err := fmt.Fprintf(osStdout, "Incident directory %q\n%s%s", path, notice, renderDebugIncidentStatus(status)); err != nil {
 		return printErr("Could not write incident progress", err)
 	}
+	result.FollowUpProgress.writeNotice()
 	return 0
 }

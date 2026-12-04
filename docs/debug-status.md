@@ -534,7 +534,8 @@ stage to run.
 A runnable preview includes a `plan_fingerprint` and adds `--expect-plan`
 to the command for the exact incident directory. The fingerprint covers the
 active capture, latest report for that capture, stage, change input, wait
-budget, connection selection, and conditional evidence collection. If the
+budget, connection selection, conditional evidence collection, and any
+follow-up ID. If the
 plan changes before a live check, the guarded command exits 1 and returns a fresh preview with
 `outcome: plan_changed` and `action_taken: none`.
 
@@ -571,6 +572,10 @@ scope and serving status. Use `--dry-run` to preview the choice.
 deployment ID and candidate IDs. `next_action.kind` is `follow_replacement`
 with an exact `next_action.deployment_id`, or `choose_replacement` when
 several candidates were observed.
+
+Pass `--for-follow-up "$NOTE_ID"` to record replacement verification on an
+open step. If the earlier verification was linked to a follow-up, its
+replacement command carries that ID forward.
 
 If the selected replacement still fails verification, status and handoff
 show a `release diff` command comparing it with the rollout it replaced.
@@ -963,10 +968,10 @@ gregale debug bundle --incident-dir checkout-incident --resume-capture --wait 5m
 ```
 
 Resume a pending automatic capture with its saved app and environment.
-When the capture includes a closed telemetry window, `debug status` and
-`debug continue` show the next eligible check time as `next_action.retry_at`
-in JSON mode. `debug continue --wait` can wait until that check is eligible
-within the supplied budget.
+The next eligible check accounts for the closed telemetry window and any
+saved server retry time. `debug status` and deferred resume commands show it
+as `next_action.retry_at` in JSON mode. Both `debug bundle --resume-capture`
+and `debug continue` wait if that check fits within the supplied budget.
 
 The directory keeps the original `incident.json` and each subsequent capture.
 The first saved capture with a usable verification baseline is

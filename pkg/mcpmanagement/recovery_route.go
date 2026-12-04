@@ -85,6 +85,11 @@ func (m *management) assessRouteRecovery(ctx context.Context, out *RecoveryVerif
 	if recoveryReadBlocked(err) {
 		return err
 	}
+	if api.TransientReadError(err) {
+		out.inconclusive("route_evidence_temporarily_unavailable", "Route request evidence is temporarily unavailable.")
+		out.keepLaterRetry(api.RetryAfterAt(err, time.Now()))
+		return nil
+	}
 	if err != nil || !routeEvidenceMatches(evidence, out.AppID, out.Scope, out.ProjectID, out.EnvironmentID, *out.Route, until, health.ServingDeploymentIDs) {
 		out.inconclusive("route_evidence_unavailable", "Route request evidence covering the current serving releases is unavailable.")
 		return nil //nolint:nilerr // An advisory telemetry outage is part of the typed verification result.

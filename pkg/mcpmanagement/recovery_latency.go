@@ -123,6 +123,7 @@ func (m *management) assessLatencyRecovery(ctx context.Context, out *RecoveryVer
 	}
 	if err != nil {
 		out.inconclusive("request_evidence_unavailable", "Post-change route latency evidence is unavailable.")
+		out.keepLaterRetry(api.RetryAfterAt(err, time.Now()))
 		return nil //nolint:nilerr // An advisory telemetry outage is part of the typed verification result.
 	}
 	if !routeEvidenceMatches(evidence, out.AppID, out.Scope, out.ProjectID, out.EnvironmentID,

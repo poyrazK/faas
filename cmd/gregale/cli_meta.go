@@ -5624,6 +5624,7 @@ var cliCommands = []cliCommand{
 					{Name: "follow-replacement", Value: "DEPLOYMENT_ID", Short: "verify an exact deployment from the saved replacement candidates"},
 					{Name: "wait", Value: "DURATION", Short: "maximum time to wait for the next capture or verification"},
 					{Name: "save-on-failure", Bool: true, Short: "collect and save evidence after a failed replacement check"},
+					{Name: "for-follow-up", Value: "NOTE_ID", Short: debugVerifyFollowUpHelp},
 					{Name: "dry-run", Bool: true, Short: "preview the selected incident and next step offline"},
 					{Name: "expect-plan", Value: "SHA256", Short: "continue only if the fingerprint from a dry-run preview still matches"},
 				},

@@ -38,6 +38,17 @@ type debugVerificationFollowUpProgress struct {
 	Error              string `json:"error,omitempty"`
 }
 
+func (p *debugVerificationFollowUpProgress) writeNotice() {
+	if p == nil {
+		return
+	}
+	if p.Error != "" {
+		_, _ = fmt.Fprintln(osStderr, mcpSafeTerminalText("Could not record follow-up progress: "+p.Error))
+		return
+	}
+	_, _ = fmt.Fprintf(osStdout, "Recorded progress on follow-up %s (result %s).\n", p.FollowUpNoteID, p.ResultNoteID)
+}
+
 type debugVerificationEvidenceCollection struct {
 	Status            string `json:"status"`
 	RequestStatus     string `json:"request_status,omitempty"`

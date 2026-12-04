@@ -371,6 +371,7 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 			return nil, err
 		}
 		out.inconclusive("health_unavailable", "The scoped health assessment is unavailable.")
+		out.keepLaterRetry(api.RetryAfterAt(err, now))
 	} else {
 		if health.AppID != baseline.AppID || health.Scope != scope || health.EnvironmentID != baseline.EnvironmentID ||
 			(scope != api.DefaultEnvScope && health.ProjectID != baseline.ProjectID) {
@@ -464,12 +465,13 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 				}
 				out.inconclusive("route_access_denied", "Route verification requires per-app request diagnostic access.")
 				out.RolloutReplacement = nil
+				out.RetryAt = nil
 			}
 		}
 		out.setRetryGuidance()
 		if rollout := args.expectedRollout; rollout != nil && rollout.CompletedAt.IsZero() &&
 			(out.Reason == "health_unavailable" || out.Reason == "stale_health") {
-			out.RetryAt = new(out.CheckedAt.Add(recoveryRolloutPollInterval))
+			out.keepLaterRetry(out.CheckedAt.Add(recoveryRolloutPollInterval))
 		}
 		out.Next = out.inconclusiveNextAction(args.appArgs, recapture)
 		return nil
@@ -923,7 +925,7 @@ func (o *RecoveryVerification) setRetryGuidance() {
 	}
 	var next time.Time
 	switch o.Reason {
-	case "rollout_pending":
+	case "rollout_pending", "route_evidence_temporarily_unavailable":
 		next = o.CheckedAt.Add(recoveryRolloutPollInterval)
 	case "change_time_unavailable":
 		if o.awaitingRollout() {
@@ -964,8 +966,11 @@ func (o *RecoveryVerification) setRetryGuidance() {
 			next = o.Current.MetricsAsOf.Add(time.Minute + api.DebugRouteClientWindowDelay)
 		}
 	}
-	if next.After(o.CheckedAt) {
-		next = next.UTC()
-		o.RetryAt = &next
+	o.keepLaterRetry(next)
+}
+
+func (o *RecoveryVerification) keepLaterRetry(next time.Time) {
+	if next.After(o.CheckedAt) && (o.RetryAt == nil || next.After(*o.RetryAt)) {
+		o.RetryAt = new(next.UTC())
 	}
 }

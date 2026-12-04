@@ -67,6 +67,29 @@ func TestWaitDebugVerification(t *testing.T) {
 			}
 		})
 	})
+	t.Run("temporary evidence result is retryable", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			next := time.Now().Add(90 * time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+			calls := 0
+			out, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
+				calls++
+				if calls == 1 {
+					return mcpmanagement.RecoveryVerification{
+						Verdict: "inconclusive", Reason: "route_evidence_temporarily_unavailable", RetryAt: &next,
+					}, nil
+				}
+				if !time.Now().Equal(next) {
+					t.Errorf("checked at %s, want %s", time.Now(), next)
+				}
+				return mcpmanagement.RecoveryVerification{Verdict: "recovered"}, nil
+			}, debugVerifyPollInterval, io.Discard)
+			if err != nil || out == nil || out.Verdict != "recovered" || calls != 2 {
+				t.Fatalf("checks=%d result=%+v err=%v", calls, out, err)
+			}
+		})
+	})
 	temporaryProblem := api.ErrCapacity("fixture verification metadata read")
 	temporaryProblem.RetryAfterSeconds = new(int64(10))
 	temporary := &api.APIError{Problem: *temporaryProblem}
@@ -107,7 +130,7 @@ func TestWaitDebugVerification(t *testing.T) {
 				if !errors.Is(err, tc.wantErr) || out == nil || out.Verdict != tc.verdict || calls != tc.attempts {
 					t.Fatalf("checks=%d result=%+v err=%v", calls, out, err)
 				}
-				if tc.wantErr == context.DeadlineExceeded && (out.RetryAt == nil || !out.RetryAt.Equal(next) || !out.CheckedAt.Equal(start)) {
+				if errors.Is(tc.wantErr, context.DeadlineExceeded) && (out.RetryAt == nil || !out.RetryAt.Equal(next) || !out.CheckedAt.Equal(start)) {
 					t.Fatalf("lost the completed check or retry time: %+v", out)
 				}
 			})
