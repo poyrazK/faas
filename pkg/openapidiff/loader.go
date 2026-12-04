@@ -292,6 +292,7 @@ type Schema struct {
 	additionalProperties *Schema
 	contains             *Schema
 	not                  *Schema
+	propertyNames        *Schema
 	patternProperties    map[string]*Schema
 	dependentSchemas     map[string]*Schema
 	conditionals         map[string]*Schema
@@ -642,6 +643,17 @@ func (parser schemaParser) parseSchemaFields(sch *Schema, m map[string]any) erro
 			sch.Nullable = true
 		}
 	}
+	if parser.projection == releaseSchemaProjection {
+		// Type-specific assertions only apply to instances of that type.
+		if !responseMayBeType(sch, "array") {
+			for _, keyword := range []string{"items", "prefixItems", "contains", "minContains", "maxContains", "unevaluatedItems", "minItems", "maxItems", "uniqueItems"} {
+				delete(m, keyword)
+			}
+		}
+		if !responseMayBeType(sch, "object") {
+			delete(m, "propertyNames")
+		}
+	}
 	if d, ok := m["description"].(string); ok {
 		sch.Description = trimWS(d)
 	}
@@ -701,15 +713,17 @@ func (parser schemaParser) parseSchemaFields(sch *Schema, m map[string]any) erro
 
 	openAPI31 := strings.HasPrefix(parser.version, "3.1.")
 	for _, entry := range []struct {
-		keyword string
-		schema  **Schema
+		keyword       string
+		schema        **Schema
+		openAPI31Only bool
 	}{
 		{keyword: "additionalProperties", schema: &sch.additionalProperties},
-		{keyword: "contains", schema: &sch.contains},
+		{keyword: "contains", schema: &sch.contains, openAPI31Only: true},
+		{keyword: "propertyNames", schema: &sch.propertyNames, openAPI31Only: true},
 		{keyword: "not", schema: &sch.not},
 	} {
 		raw := m[entry.keyword]
-		if !supportedSchemaValue(raw) || entry.keyword == "contains" && !openAPI31 {
+		if !supportedSchemaValue(raw) || entry.openAPI31Only && !openAPI31 {
 			continue
 		}
 		// The boolean false schema is normalized to {"not":{}}. Keep its

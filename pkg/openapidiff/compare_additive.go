@@ -227,7 +227,7 @@ func appendAdditiveProperties(out []AdditiveChange, location AdditiveChange, bas
 			out = append(out, child)
 		}
 	}
-	if prop.Items != nil {
+	if prop.Items != nil && (active == nil || comparableResponseArrayItems(base, prop)) {
 		items := location
 		items.PathInSchema = joinPath(location.PathInSchema, "items")
 		items.Field = items.PathInSchema

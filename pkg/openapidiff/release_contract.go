@@ -506,10 +506,11 @@ func releaseResponseSchemaReady(spec *Spec, schema *Schema, withinSchemaResource
 			}
 		}
 	}
-	return releaseResponseSchemaReady(spec, resolved.Items, withinSchemaResource, depth+1, budget, active) &&
+	return (!responseMayBeType(resolved, "array") || releaseResponseSchemaReady(spec, resolved.Items, withinSchemaResource, depth+1, budget, active)) &&
 		releaseResponseSchemaReady(spec, resolved.additionalProperties, withinSchemaResource, depth+1, budget, active) &&
 		releaseResponseSchemaReady(spec, resolved.contains, withinSchemaResource, depth+1, budget, active) &&
-		releaseResponseSchemaReady(spec, resolved.not, withinSchemaResource, depth+1, budget, active)
+		releaseResponseSchemaReady(spec, resolved.not, withinSchemaResource, depth+1, budget, active) &&
+		releaseResponseSchemaReady(spec, resolved.propertyNames, withinSchemaResource, depth+1, budget, active)
 }
 
 const defaultOpenAPIResponseDialect = "https://spec.openapis.org/oas/3.1/dialect/base"

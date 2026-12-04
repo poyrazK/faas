@@ -346,7 +346,7 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 			}
 		}
 	}
-	if base.Items != nil && prop.Items != nil {
+	if base.Items != nil && prop.Items != nil && (!release || comparableResponseArrayItems(base, prop)) {
 		child := diffSchemaDepth(path, method, status, ct, base.Items, prop.Items, baseSpec, propSpec, depth+1, active)
 		result.narrowings = appendNestedNarrowings(result.narrowings, child.narrowings, "items")
 		for _, b := range child.Breaks {
@@ -478,6 +478,9 @@ func changedResponseSubschemas(base, prop *Schema, baseSpec, propSpec *Spec) []s
 	}
 	if !schemaEquivalent(base.not, prop.not, baseSpec, propSpec, 0, schemaAnnotations{}, activeRefs) {
 		changed = append(changed, "not")
+	}
+	if !schemaEquivalent(base.propertyNames, prop.propertyNames, baseSpec, propSpec, 0, schemaAnnotations{}, activeRefs) {
+		changed = append(changed, "propertyNames")
 	}
 	if !schemaMapsEqual(base.patternProperties, prop.patternProperties, baseSpec, propSpec, 0, schemaAnnotations{}, activeRefs) {
 		changed = append(changed, "patternProperties")
@@ -619,6 +622,7 @@ func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, a
 		!schemaPrefixItemsEqual(base.prefixItems, prop.prefixItems, baseSpec, propSpec, depth+1, activeRefs) ||
 		!schemaEquivalent(base.contains, prop.contains, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) ||
 		!schemaEquivalent(base.not, prop.not, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) ||
+		!schemaEquivalent(base.propertyNames, prop.propertyNames, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) ||
 		!schemaMapsEqual(base.patternProperties, prop.patternProperties, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) ||
 		!schemaMapsEqual(base.unevaluated, prop.unevaluated, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) ||
 		!schemaMapsEqual(base.dependentSchemas, prop.dependentSchemas, baseSpec, propSpec, depth+1, annotations, activeRefs) ||
@@ -633,7 +637,7 @@ func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, a
 
 // OpenAPI 3.0 write-only properties apply to the request contract.
 func responseProperties(schema *Schema, spec *Spec) map[string]*Schema {
-	if !responseMayBeObject(schema) {
+	if !responseMayBeType(schema, "object") {
 		return nil
 	}
 	if !releaseOpenAPI30(schema, spec) {
@@ -655,7 +659,7 @@ func responseProperties(schema *Schema, spec *Spec) map[string]*Schema {
 }
 
 func responseRequiredProperties(schema *Schema, spec *Spec) []string {
-	if !responseMayBeObject(schema) {
+	if !responseMayBeType(schema, "object") {
 		return nil
 	}
 	if !releaseOpenAPI30(schema, spec) {
@@ -666,16 +670,18 @@ func responseRequiredProperties(schema *Schema, spec *Spec) []string {
 	})
 }
 
-func responseMayBeObject(schema *Schema) bool {
+func responseMayBeType(schema *Schema, kind string) bool {
 	switch schema.Type {
-	case "object":
-		return true
-	case "array", "boolean", "integer", "null", "number", "string":
-		return false
+	case "object", "array", "boolean", "integer", "null", "number", "string":
+		return schema.Type == kind
 	}
 	types := schemaTypeList(schema.Raw["type"])
-	// A schema without a usable type may accept objects.
-	return len(types) == 0 || slices.Contains(types, "object")
+	// A schema without a usable type may accept values of any type.
+	return len(types) == 0 || slices.Contains(types, kind)
+}
+
+func comparableResponseArrayItems(base, prop *Schema) bool {
+	return responseMayBeType(base, "array") && responseMayBeType(prop, "array")
 }
 
 func releaseOpenAPI30(schema *Schema, spec *Spec) bool {
@@ -795,7 +801,8 @@ func schemaUnconstrained(schema *Schema) bool {
 		len(schema.Properties) == 0 && len(schema.Required) == 0 && schema.Items == nil &&
 		len(schema.OneOf) == 0 && len(schema.AnyOf) == 0 && len(schema.allOf) == 0 &&
 		schema.additionalProperties == nil && len(schema.prefixItems) == 0 &&
-		schema.contains == nil && schema.not == nil && len(schema.patternProperties) == 0 && len(schema.unevaluated) == 0 && len(schema.dependentSchemas) == 0 &&
+		schema.contains == nil && schema.not == nil && schema.propertyNames == nil &&
+		len(schema.patternProperties) == 0 && len(schema.unevaluated) == 0 && len(schema.dependentSchemas) == 0 &&
 		len(schema.conditionals) == 0 && schema.UnsupportedFacetsSHA256 == emptyUnsupportedFacetsSHA256
 }
 
@@ -830,6 +837,10 @@ func schemaUnsupportedFacets(schema *Schema) map[string]any {
 			}
 		case "not":
 			if schema.not == nil {
+				out[key] = value
+			}
+		case "propertyNames":
+			if schema.propertyNames == nil {
 				out[key] = value
 			}
 		case "patternProperties":

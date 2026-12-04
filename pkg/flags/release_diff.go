@@ -20,8 +20,8 @@ func CompareReleasedFlags(before, after *Config, out *api.ReleaseDiffFeatureFlag
 	}
 	slices.Sort(keys)
 	out.Status = api.ReleaseDiffFeatureFlagsComplete
-	out.EnvironmentSettingsChanged = !maps.EqualFunc(before.Groups, after.Groups, sameReleaseFlagGroup) ||
-		!reflect.DeepEqual(before.Holdout, after.Holdout) || !slices.EqualFunc(before.Layers, after.Layers, reflectEqual[Layer])
+	out.EnvironmentSettingsChanged = !maps.EqualFunc(before.Groups, after.Groups, sameReleaseFlagTargetValues) ||
+		!reflect.DeepEqual(before.Holdout, after.Holdout) || !slices.Equal(before.Layers, after.Layers)
 	for _, key := range keys {
 		old, hasOld := left[key]
 		next, hasNext := right[key]
@@ -77,9 +77,9 @@ func releaseFlagChanges(before, after Flag, baseConfig, targetConfig *Config) ([
 			continue
 		}
 		old := before.Rules[pos]
-		if old.Group != next.Group || !slices.Equal(old.Customers, next.Customers) || !slices.Equal(old.Subjects, next.Subjects) ||
-			!slices.EqualFunc(old.Attributes, next.Attributes, reflectEqual[Condition]) ||
-			!sameReleaseFlagGroup(baseConfig.Groups[old.Group], targetConfig.Groups[next.Group]) {
+		if old.Group != next.Group || !sameReleaseFlagTargetValues(old.Customers, next.Customers) ||
+			!sameReleaseFlagTargetValues(old.Subjects, next.Subjects) || !sameReleaseFlagConditions(old.Attributes, next.Attributes) ||
+			!sameReleaseFlagTargetValues(baseConfig.Groups[old.Group], targetConfig.Groups[next.Group]) {
 			targetingChanged = true
 		}
 		a, b := flagRolloutBasisPoints(old), flagRolloutBasisPoints(next)
@@ -116,7 +116,8 @@ func releaseFlagChanges(before, after Flag, baseConfig, targetConfig *Config) ([
 	return fields, rollouts
 }
 
-func sameReleaseFlagGroup(before, after []string) bool {
+// Target lists contain unique values and the evaluator matches by membership.
+func sameReleaseFlagTargetValues(before, after []string) bool {
 	if slices.Equal(before, after) {
 		return true
 	}
@@ -124,16 +125,40 @@ func sameReleaseFlagGroup(before, after []string) bool {
 		return false
 	}
 	members := make(map[string]bool, len(before))
-	for _, customer := range before {
-		members[customer] = true
+	for _, value := range before {
+		members[value] = true
 	}
-	for _, customer := range after {
-		if !members[customer] {
+	for _, value := range after {
+		if !members[value] {
 			return false
 		}
-		delete(members, customer)
+		delete(members, value)
 	}
 	return len(members) == 0
+}
+
+func sameReleaseFlagConditions(before, after []Condition) bool {
+	if len(before) != len(after) {
+		return false
+	}
+	equal := func(a, b Condition) bool {
+		return a.Attribute == b.Attribute && a.Op == b.Op && sameReleaseFlagTargetValues(a.Values, b.Values)
+	}
+	if slices.EqualFunc(before, after, equal) {
+		return true
+	}
+	// Conditions are ANDed and can repeat the same attribute and operator.
+	remaining := slices.Clone(after)
+	for _, condition := range before {
+		pos := slices.IndexFunc(remaining, func(candidate Condition) bool { return equal(condition, candidate) })
+		if pos < 0 {
+			return false
+		}
+		last := len(remaining) - 1
+		remaining[pos] = remaining[last]
+		remaining = remaining[:last]
+	}
+	return true
 }
 
 func flagRolloutBasisPoints(rule Rule) int {
@@ -141,8 +166,4 @@ func flagRolloutBasisPoints(rule Rule) int {
 		return 10000
 	}
 	return *rule.Rollout
-}
-
-func reflectEqual[T any](a, b T) bool {
-	return reflect.DeepEqual(a, b)
 }

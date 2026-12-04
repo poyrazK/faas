@@ -570,6 +570,9 @@ func TestDeploymentContractRetainsOpaqueTypeAndItemChanges(t *testing.T) {
 	}{
 		{name: "response type alternatives", baseline: `{"type":["string","integer"]}`, target: `{"type":["string","boolean"]}`, unknown: "unsupported_schema_change"},
 		{name: "single type removed", baseline: `{"type":["string"]}`, target: `{}`, unknown: "unsupported_schema_change", location: "type"},
+		{name: "items on a string response", baseline: `{"type":"string","items":{"type":"string"}}`, target: `{"type":"string","items":{"type":"integer"}}`},
+		{name: "array keywords on a union without arrays", baseline: `{"type":["string","object"],"items":{"$ref":"#/components/schemas/Missing"},"minItems":1}`, target: `{"type":["string","object"],"contains":{"type":"number"},"maxItems":2}`},
+		{name: "items on an array alternative", baseline: `{"type":["string","array"],"items":true}`, target: `{"type":["string","array"],"items":false}`, unknown: "unsupported_schema_change", location: "items"},
 		{name: "an object item schema is removed", baseline: `{"type":"array","items":{"type":"integer"}}`, target: `{"type":"array"}`, unknown: "unsupported_schema_change", location: "items"},
 		{name: "an object item schema is added", baseline: `{"type":"array"}`, target: `{"type":"array","items":{"type":"integer"}}`, additions: 1},
 		{name: "evaluated object items are added", baseline: `{"type":"array","unevaluatedItems":false}`, target: `{"type":"array","items":{"type":"integer"},"unevaluatedItems":false}`, unknown: "unsupported_schema_change", location: "items"},
@@ -962,6 +965,9 @@ func TestDeploymentContractComparesReferencedSubschemas(t *testing.T) {
 	const tuple = `{"type":"array","prefixItems":[` + ref + `]}`
 	const contains = `{"type":"array","contains":` + ref + `}`
 	const pattern = `{"type":"object","patternProperties":{"^x-":` + ref + `}}`
+	const propertyNames = `{"type":"object","minProperties":1,"propertyNames":` + ref + `}`
+	const idName = `{"type":"string","enum":["id"]}`
+	const referenceName = `{"type":"string","enum":["reference"]}`
 	const nested = `{"anyOf":[` + dictionary + `]}`
 	const open = `{"type":"object"}`
 	const explicitOpen = `{"type":"object","additionalProperties":true}`
@@ -1004,6 +1010,10 @@ func TestDeploymentContractComparesReferencedSubschemas(t *testing.T) {
 		{name: "referenced conditional schema title only", before: conditionalThen, after: conditionalThen, fromComponent: `{"type":"string","title":"Order code"}`, toComponent: `{"type":"string","title":"Customer order code"}`},
 		{name: "pattern property values", before: pattern, after: pattern, fromComponent: text, toComponent: number, location: "patternProperties", kind: "unsupported_schema_change"},
 		{name: "pattern property inside a union", before: `{"anyOf":[` + pattern + `]}`, after: `{"anyOf":[` + pattern + `]}`, fromComponent: text, toComponent: number, kind: "unsupported_union_change"},
+		{name: "referenced property names", before: propertyNames, after: propertyNames, fromComponent: idName, toComponent: referenceName, location: "propertyNames", kind: "unsupported_schema_change"},
+		{name: "unchanged property names", before: propertyNames, after: propertyNames, fromComponent: idName, toComponent: idName},
+		{name: "property names inside a union", before: `{"anyOf":[` + propertyNames + `]}`, after: `{"anyOf":[` + propertyNames + `]}`, fromComponent: idName, toComponent: referenceName, kind: "unsupported_union_change"},
+		{name: "unresolved property names", before: propertyNames, after: `{"type":"object","propertyNames":{"$ref":"#/components/schemas/Missing"}}`, fromComponent: idName, toComponent: referenceName, location: "application/json", kind: "response_comparison_incomplete"},
 		{name: "explicitly open object", before: open, after: explicitOpen, fromComponent: text, toComponent: text},
 		{name: "always-true schema for extra fields", before: open, after: `{"type":"object","additionalProperties":{}}`, fromComponent: text, toComponent: text},
 		{name: "extra properties are evaluated", before: evaluated, after: unevaluated, fromComponent: text, toComponent: text, location: "additionalProperties", kind: "unsupported_schema_change"},
@@ -1111,13 +1121,13 @@ func TestDeploymentContractReportsResponseTypeDirection(t *testing.T) {
 }
 
 func TestDeploymentContractSnapshotNarrowingKeepsPromotionBehavior(t *testing.T) {
-	snapshot := func(kind string) (*Spec, []byte) {
+	snapshot := func(schema string) (*Spec, []byte) {
 		t.Helper()
 		spec, err := LoadBytes([]byte(fmt.Sprintf(`{
 			"openapi":"3.1.0","paths":{"/orders":{"get":{"responses":{"200":{"description":"ok","content":{
-				"application/json":{"schema":{"type":%q}}
+				"application/json":{"schema":%s}
 			}}}}}}
-		}`, kind)))
+		}`, schema)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1131,8 +1141,8 @@ func TestDeploymentContractSnapshotNarrowingKeepsPromotionBehavior(t *testing.T)
 		}
 		return captured, raw
 	}
-	base, baseRaw := snapshot("number")
-	target, targetRaw := snapshot("integer")
+	base, baseRaw := snapshot(`{"type":"number"}`)
+	target, targetRaw := snapshot(`{"type":"integer"}`)
 	var out api.ReleaseDiffAPIContract
 	CompareDeploymentContracts(base, target, false, &out)
 	if out.Status != api.ReleaseDiffContractPartial || out.BreakingCount != 0 || out.AdditionCount != 0 {
@@ -1141,6 +1151,14 @@ func TestDeploymentContractSnapshotNarrowingKeepsPromotionBehavior(t *testing.T)
 	gate, err := CompareSnapshots(baseRaw, targetRaw)
 	if err != nil || !gate.Blocking() || len(gate.Breaks) != 1 || gate.Breaks[0].Kind != SchemaKindTypeChange {
 		t.Fatalf("historical promotion checks should retain their type-change policy: %+v, %v", gate, err)
+	}
+
+	base, _ = snapshot(`{"type":"string","items":{"type":"string"}}`)
+	target, _ = snapshot(`{"type":"string","items":{"type":"integer"}}`)
+	out = api.ReleaseDiffAPIContract{RequestStatus: api.ReleaseDiffContractUnavailable}
+	CompareDeploymentContracts(base, target, false, &out)
+	if out.Status != api.ReleaseDiffContractPartial || out.BreakingCount+out.AdditionCount+out.UnknownCount != 0 {
+		t.Fatalf("array keywords cannot change a retained string response schema: %+v", out)
 	}
 }
 

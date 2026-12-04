@@ -64,3 +64,47 @@ func TestCompareReleasedFlagsReportsGroupChangesWithoutValues(t *testing.T) {
 		t.Fatalf("unchanged = %+v, reordered = %+v, changed = %+v", untouched, reorderedDiff, changed)
 	}
 }
+
+func TestCompareReleasedFlagsIgnoresDirectTargetingOrder(t *testing.T) {
+	config := func() Config {
+		return Config{Flags: []Flag{{Key: "checkout", Enabled: true, Default: false, Rules: []Rule{
+			{ID: "pilot", Value: true, Customers: []string{"first-tenant", "second-tenant"}, Subjects: []string{"alice", "bob"},
+				Attributes: []Condition{
+					{Attribute: "app.role", Op: OpIn, Values: []string{"editor", "owner"}},
+					{Attribute: "app.role", Op: OpIn, Values: []string{"editor", "member"}},
+					{Attribute: "app.tier", Op: OpNotIn, Values: []string{"free"}},
+				}},
+			{ID: "fallback", Value: false, Customers: []string{"first-tenant"}},
+		}}}}
+	}
+	before := config()
+	for _, tc := range []struct {
+		name   string
+		update func([]Rule)
+		fields []string
+	}{
+		{name: "customers", update: func(rules []Rule) { slices.Reverse(rules[0].Customers) }},
+		{name: "subjects", update: func(rules []Rule) { slices.Reverse(rules[0].Subjects) }},
+		{name: "conditions", update: func(rules []Rule) { slices.Reverse(rules[0].Attributes) }},
+		{name: "condition values", update: func(rules []Rule) { slices.Reverse(rules[0].Attributes[0].Values) }},
+		{name: "condition value replaced", update: func(rules []Rule) { rules[0].Attributes[0].Values[0] = "viewer" }, fields: []string{"targeting"}},
+		{name: "rule precedence", update: func(rules []Rule) { slices.Reverse(rules) }, fields: []string{"rules"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			after := config()
+			tc.update(after.Flags[0].Rules)
+			if err := Validate(after); err != nil {
+				t.Fatal(err)
+			}
+			var out api.ReleaseDiffFeatureFlags
+			CompareReleasedFlags(&before, &after, &out)
+			if tc.fields == nil {
+				if out.ChangeCount != 0 {
+					t.Fatalf("order-only edit produced a flag change: %+v", out)
+				}
+			} else if out.ChangeCount != 1 || !slices.Equal(out.Changes[0].ChangedFields, tc.fields) {
+				t.Fatalf("expected change in %v: %+v", tc.fields, out)
+			}
+		})
+	}
+}
