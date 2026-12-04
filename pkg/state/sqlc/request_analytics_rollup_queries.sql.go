@@ -329,15 +329,28 @@ WITH scope AS (
  SELECT node_name,'raw'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_telemetry_app_gaps WHERE pending_count>0
  UNION ALL
  SELECT node_name,'analytics'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_analytics_app_gaps WHERE pending_count>0
+), missing_coverage AS (
+ -- A live gateway can still extend the healthy interval that started
+ -- before this window. Historical intervals keep proving settled windows.
+ SELECT $5::boolean AND e.source_kind='raw' AND EXISTS(
+  SELECT 1 FROM request_telemetry_coverage c JOIN compute_nodes n ON n.name=c.node_name AND n.active
+  WHERE c.node_name=e.node_name AND c.enabled AND c.sampling_basis_points=10000
+   AND c.healthy_since<=$3::timestamptz AND c.source_at<$2::timestamptz
+ ) AS watermark_pending
+ FROM evidence e WHERE NOT EXISTS(
+  SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=e.node_name AND i.source_kind=e.source_kind
+   AND i.covered_since<=$3::timestamptz AND i.covered_until>=$2::timestamptz
+ )
 ), gaps AS (
  SELECT scope.app_id, 'telemetry_coverage_unknown'::text AS reason FROM scope WHERE NOT EXISTS(SELECT 1 FROM evidence)
  OR ($4::boolean AND EXISTS(SELECT 1 FROM evidence WHERE source_kind='raw') AND NOT EXISTS(
  SELECT 1 FROM request_analytics_rollup_audit WHERE app_id=scope.app_id AND audited_since<=$3::timestamptz))
  OR EXISTS(SELECT 1 FROM request_analytics_coverage_gaps g JOIN evidence e USING(node_name,source_kind)
  WHERE g.app_id=scope.app_id AND g.history_incomplete AND g.gap_from>$3::timestamptz)
- OR EXISTS(SELECT 1 FROM evidence e WHERE NOT EXISTS(
- SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=e.node_name AND i.source_kind=e.source_kind
- AND i.covered_since<=$3::timestamptz AND i.covered_until>=$2::timestamptz))
+ OR EXISTS(SELECT 1 FROM missing_coverage WHERE NOT watermark_pending)
+ UNION
+ SELECT scope.app_id, 'telemetry_ingestion_pending'::text FROM scope WHERE EXISTS(
+ SELECT 1 FROM missing_coverage WHERE watermark_pending)
  UNION
  SELECT scope.app_id, 'telemetry_window_incomplete'::text FROM scope WHERE EXISTS(
  SELECT 1 FROM request_analytics_coverage_gaps g JOIN evidence e USING(node_name,source_kind)
@@ -365,10 +378,11 @@ SELECT DISTINCT app_id::uuid AS app_id, reason::text AS reason FROM gaps WHERE r
 `
 
 type RequestAnalyticsCoverageGapsParams struct {
-	AppIds      []pgtype.UUID
-	WindowUntil pgtype.Timestamptz
-	WindowFrom  pgtype.Timestamptz
-	Rollups     bool
+	AppIds            []pgtype.UUID
+	WindowUntil       pgtype.Timestamptz
+	WindowFrom        pgtype.Timestamptz
+	Rollups           bool
+	RetryWatermarkLag bool
 }
 
 type RequestAnalyticsCoverageGapsRow struct {
@@ -384,6 +398,7 @@ func (q *Queries) RequestAnalyticsCoverageGaps(ctx context.Context, db DBTX, arg
 		arg.WindowUntil,
 		arg.WindowFrom,
 		arg.Rollups,
+		arg.RetryWatermarkLag,
 	)
 	if err != nil {
 		return nil, err

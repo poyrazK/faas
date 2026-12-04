@@ -137,6 +137,10 @@ func (s *server) captureReleasePerformance(ctx context.Context, store state.Auto
 	return store.SaveAutomaticReleasePerformanceSnapshot(ctx, handoff, summary, evidence)
 }
 
+type releaseSnapshotCompletenessReader interface {
+	RequestTelemetryCaptureCompleteness(ctx context.Context, appID string, from, until time.Time) ([]string, error)
+}
+
 func (s *server) releaseSnapshotCoverage(appID string, asOf time.Time) debugcompare.SnapshotCoverage {
 	reader, _ := s.store.(requestAnalyticsCompletenessReader)
 	return func(ctx context.Context, from, until time.Time) (bool, error) {
@@ -153,7 +157,11 @@ func checkAutomaticSnapshotCoverage(ctx context.Context, reader requestAnalytics
 	if reader == nil {
 		return false, nil
 	}
-	gaps, err := reader.RequestTelemetryCompleteness(ctx, appID, from, until)
+	read := reader.RequestTelemetryCompleteness
+	if captureReader, ok := reader.(releaseSnapshotCompletenessReader); ok {
+		read = captureReader.RequestTelemetryCaptureCompleteness
+	}
+	gaps, err := read(ctx, appID, from, until)
 	switch {
 	case err != nil:
 		return false, err

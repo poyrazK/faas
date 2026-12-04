@@ -60,3 +60,38 @@ func TestAutomaticSnapshotCoverageUsesExactSettledWindow(t *testing.T) {
 		})
 	}
 }
+
+type captureSnapshotCoverageReader struct {
+	snapshotCoverageReader
+	capture snapshotCoverageReader
+}
+
+func (r captureSnapshotCoverageReader) RequestTelemetryCaptureCompleteness(ctx context.Context, appID string, from, until time.Time) ([]string, error) {
+	return r.capture(ctx, appID, from, until)
+}
+
+func TestAutomaticSnapshotCoverageRetriesDelayedWatermark(t *testing.T) {
+	until := time.Date(2026, 12, 1, 13, 0, 0, 0, time.UTC)
+	from := until.Add(-30 * time.Minute)
+	asOf := until.Add(api.RequestAnalyticsSettleLag)
+	pending := true
+	reader := captureSnapshotCoverageReader{
+		snapshotCoverageReader: func(context.Context, string, time.Time, time.Time) ([]string, error) {
+			t.Fatal("capture used the general coverage verdict")
+			return nil, nil
+		},
+		capture: func(context.Context, string, time.Time, time.Time) ([]string, error) {
+			if pending {
+				return []string{"telemetry_ingestion_pending"}, nil
+			}
+			return nil, nil
+		},
+	}
+	if complete, err := checkAutomaticSnapshotCoverage(t.Context(), reader, "test-app", from, until, asOf); complete || !errors.Is(err, errAutomaticSnapshotCoveragePending) {
+		t.Fatalf("lagging watermark: coverage = %t, %v", complete, err)
+	}
+	pending = false
+	if complete, err := checkAutomaticSnapshotCoverage(t.Context(), reader, "test-app", from, until, asOf.Add(time.Minute)); !complete || err != nil {
+		t.Fatalf("advanced watermark: coverage = %t, %v", complete, err)
+	}
+}

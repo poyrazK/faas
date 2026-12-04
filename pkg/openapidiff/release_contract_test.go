@@ -216,6 +216,37 @@ func TestDeploymentContractUsesEffectiveResponseMedia(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct {
+		name, opaque, changed string
+		wantBreaks            int
+	}{
+		{name: "independent type", opaque: "text/plain", changed: "application/json", wantBreaks: 1},
+		{name: "independent subtype", opaque: "text/plain", changed: "text/html", wantBreaks: 1},
+		{name: "overlapping exact type", opaque: "application/json", changed: "application/json"},
+		{name: "overlapping declared range", opaque: "text/*", changed: "text/html"},
+		{name: "overlapping comparison range", opaque: "text/plain", changed: "text/*"},
+		{name: "overlapping fallback", opaque: "text/plain", changed: "*/*"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			baseline := fmt.Sprintf("%q:%s", tc.changed, stringSchema)
+			target := fmt.Sprintf("%q:%s,%q:%s", tc.changed, integerSchema, tc.opaque+"; charset=utf-8", stringSchema)
+			for _, reverse := range []bool{false, true} {
+				left := deploymentContractFixture(t, document(baseline))
+				right := deploymentContractFixture(t, document(target))
+				if reverse {
+					left, right = right, left
+				}
+				var result api.ReleaseDiffAPIContract
+				CompareDeploymentContracts(left, right, true, &result)
+				if result.Status != api.ReleaseDiffContractPartial || result.AdditionCount != 0 || result.BreakingCount != tc.wantBreaks ||
+					result.UnknownCount != 1 || result.Unknowns[0].Location != tc.opaque ||
+					(tc.wantBreaks != 0 && result.Breaking[0].Kind != "type_change") {
+					t.Fatalf("unexpected media comparison: %+v", result)
+				}
+			}
+		})
+	}
+
 	left := deploymentContractFixture(t, document(ranged))
 	right := deploymentContractFixture(t, document(ranged+`,"application/json":{}`))
 	var result api.ReleaseDiffAPIContract

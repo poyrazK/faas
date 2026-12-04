@@ -3,6 +3,7 @@ package openapidiff
 import (
 	"cmp"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 
@@ -250,11 +251,12 @@ func releaseResponseClass(status string) int {
 // Compare the most specific declaration for each media group. Leave a group
 // out of the structural differ when one side omits a schema for that media.
 func releaseResponsePair(base, target *Spec, left, right *Response, hasDocuments bool, budget *int) (*Response, *Response, []string) {
-	leftContent, ok := releaseResponseContent(base, left, hasDocuments, budget)
+	opaqueMedia := make(map[string]bool)
+	leftContent, ok := releaseResponseContent(base, left, hasDocuments, budget, opaqueMedia)
 	if !ok {
 		return nil, nil, []string{""}
 	}
-	rightContent, ok := releaseResponseContent(target, right, hasDocuments, budget)
+	rightContent, ok := releaseResponseContent(target, right, hasDocuments, budget, opaqueMedia)
 	if !ok {
 		return nil, nil, []string{""}
 	}
@@ -262,8 +264,20 @@ func releaseResponsePair(base, target *Spec, left, right *Response, hasDocuments
 	leftView, rightView := *left, *right
 	leftView.Content = make(map[string]*Schema, len(keys))
 	rightView.Content = make(map[string]*Schema, len(keys))
-	var unverified []string
+	unverified := requestSortedKeys(opaqueMedia)
+	// An opaque representation affects its exact media type and any
+	// broader comparison group that includes it.
+	affected := maps.Clone(opaqueMedia)
+	for _, media := range unverified {
+		major, _, _ := strings.Cut(media, "/")
+		affected[major+"/*"] = true
+		affected["*/*"] = true
+	}
 	for _, media := range keys {
+		major, _, _ := strings.Cut(media, "/")
+		if affected[media] || opaqueMedia[major+"/*"] || opaqueMedia["*/*"] {
+			continue
+		}
 		a, before := effectiveMediaSchema(leftContent, media)
 		b, after := effectiveMediaSchema(rightContent, media)
 		if before && after && (a == nil) != (b == nil) {
@@ -286,35 +300,45 @@ func releaseResponsePair(base, target *Spec, left, right *Response, hasDocuments
 	return &leftView, &rightView, unverified
 }
 
-func releaseResponseContent(spec *Spec, response *Response, hasDocuments bool, budget *int) (map[string]*Schema, bool) {
+func releaseResponseContent(spec *Spec, response *Response, hasDocuments bool, budget *int, opaqueMedia map[string]bool) (map[string]*Schema, bool) {
 	if _, referenced := response.Raw["$ref"]; referenced || (hasDocuments && response.Raw == nil) {
 		return nil, false
 	}
-	contents := response.Content
-	if data, declared := response.Raw["content"]; declared {
-		content, ok := data.(map[string]any)
+	keys := requestSortedKeys(response.Content)
+	var declaredContent map[string]any
+	if rawContent, declared := response.Raw["content"]; declared {
+		var ok bool
+		declaredContent, ok = rawContent.(map[string]any)
 		if !ok {
 			return nil, false
 		}
-		contents = make(map[string]*Schema, len(content))
-		for media, value := range content {
-			schemaContainer, ok := value.(map[string]any)
-			_, schemaDeclared := schemaContainer["schema"]
-			schema := response.Content[media]
+		keys = requestSortedKeys(declaredContent)
+	}
+	normalized := make(map[string]*Schema, len(keys))
+	for _, raw := range keys {
+		media, valid := contractMediaRange(raw)
+		if !valid {
+			base, _, parameterized := strings.Cut(raw, ";")
+			media, valid = contractMediaRange(strings.TrimSpace(base))
+			if !parameterized || !valid {
+				return nil, false
+			}
+			opaqueMedia[media] = true
+			continue
+		}
+		schema := response.Content[raw]
+		if declaredContent != nil {
+			container, ok := declaredContent[raw].(map[string]any)
+			_, schemaDeclared := container["schema"]
 			if !ok || (schemaDeclared && schema == nil) {
 				return nil, false
 			}
-			contents[media] = schema
 		}
-	}
-	normalized := make(map[string]*Schema, len(contents))
-	for _, raw := range requestSortedKeys(contents) {
-		media, valid := contractMediaRange(raw)
 		_, duplicate := normalized[media]
-		if !valid || duplicate || !releaseResponseSchemaReady(spec, contents[raw], 0, budget) {
+		if duplicate || !releaseResponseSchemaReady(spec, schema, 0, budget) {
 			return nil, false
 		}
-		normalized[media] = contents[raw]
+		normalized[media] = schema
 	}
 	return normalized, true
 }

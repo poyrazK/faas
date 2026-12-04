@@ -84,16 +84,26 @@ func (s *PgStore) ReadRouteReleaseOverlap(ctx context.Context, arg sqlc.ReadRout
 // Current node state cannot overwrite historical evidence. Missing proof is
 // reported as telemetry_coverage_unknown; an empty list proves full delivery.
 func (s *PgStore) RequestTelemetryCompleteness(ctx context.Context, appID string, from, until time.Time) ([]string, error) {
-	return s.requestAnalyticsCoverageGaps(ctx, appID, from, until, false)
+	return s.requestAnalyticsCoverageGaps(ctx, appID, from, until, false, false)
 }
 
-func (s *PgStore) requestAnalyticsCoverageGaps(ctx context.Context, appID string, from, until time.Time, rollups bool) ([]string, error) {
+// RequestTelemetryCaptureCompleteness identifies an active gateway whose
+// current healthy interval can still advance past the capture window.
+func (s *PgStore) RequestTelemetryCaptureCompleteness(ctx context.Context, appID string, from, until time.Time) ([]string, error) {
+	return s.requestAnalyticsCoverageGaps(ctx, appID, from, until, false, true)
+}
+
+func (s *PgStore) requestAnalyticsCoverageGaps(ctx context.Context, appID string, from, until time.Time, rollups, retryWatermarkLag bool) ([]string, error) {
 	id, err := uuid.Parse(appID)
 	if err != nil {
 		return nil, fmt.Errorf("request telemetry completeness: app id: %w", err)
 	}
 	rows, err := sqlc.New().RequestAnalyticsCoverageGaps(ctx, s.pool, sqlc.RequestAnalyticsCoverageGapsParams{
-		Rollups: rollups, AppIds: []pgtype.UUID{NewPgtypeUUID(id)}, WindowFrom: pgtype.Timestamptz{Time: from, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: until, Valid: true},
+		AppIds:            []pgtype.UUID{NewPgtypeUUID(id)},
+		WindowFrom:        pgtype.Timestamptz{Time: from, Valid: true},
+		WindowUntil:       pgtype.Timestamptz{Time: until, Valid: true},
+		Rollups:           rollups,
+		RetryWatermarkLag: retryWatermarkLag,
 	})
 	if err != nil {
 		return nil, mapErr(err)
