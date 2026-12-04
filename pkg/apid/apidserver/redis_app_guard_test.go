@@ -59,6 +59,12 @@ func TestManagedCacheRefusesAppRoutes(t *testing.T) {
 		t.Fatalf("cache app after refused changes = %+v, %v", after, err)
 	}
 
+	// Parking keeps a cache's data (its memory is captured), so the guard
+	// lets it through; the Redis journey parks a cache this way.
+	if rec := e.Do(t, "POST", "/v1/apps/sessions/park", nil, map[string]string{"Idempotency-Key": "park"}); strings.Contains(rec.Body.String(), "managed_cache_app") {
+		t.Fatalf("park of a cache = %d %s, want it through the guard", rec.Code, rec.Body.String())
+	}
+
 	// The cache's own routes still change it.
 	if rec := e.Do(t, "POST", "/v1/redis/sessions/restart", nil, map[string]string{"Idempotency-Key": "redis-restart"}); rec.Code != http.StatusAccepted {
 		t.Fatalf("redis restart = %d %s, want 202", rec.Code, rec.Body.String())
