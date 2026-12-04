@@ -56,6 +56,7 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 			return latest, err
 		}
 		if ctx.Err() != nil {
+			readRetryAt = debugReadRetryAtDeadline(ctx, err, readRetryAt)
 			break
 		}
 		now := time.Now()
@@ -112,6 +113,14 @@ func debugTransientReadRetryAt(err error, now, fallback time.Time) time.Time {
 		return retryAt
 	}
 	return fallback
+}
+
+func debugReadRetryAtDeadline(ctx context.Context, err error, saved time.Time) time.Time {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) && api.TransientReadError(err) {
+		// Keep a retry hint from a response that raced the deadline.
+		return debugTransientReadRetryAt(err, time.Now(), saved)
+	}
+	return saved
 }
 
 func debugAutoCaptureWithRetryAt(bundle json.RawMessage, retryAt time.Time) (json.RawMessage, error) {

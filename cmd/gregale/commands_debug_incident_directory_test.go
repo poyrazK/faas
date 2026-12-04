@@ -432,6 +432,42 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 			t.Fatalf("expected only the intervening report: %v %v", names, err)
 		}
 	})
+	t.Run("verification leaves a completed follow-up closed", func(t *testing.T) {
+		second, err := openDebugIncidentDirectory(filepath.Join(t.TempDir(), "incident"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer second.root.Close()
+		if err := second.writeArtifact(debugIncidentBundleName, original); err != nil {
+			t.Fatal(err)
+		}
+		step, err := second.appendNote(debugIncidentNote{SchemaVersion: debugIncidentNoteSchema,
+			IncidentSHA256: digest, Kind: "next_step", Text: "Verify checkout recovery"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		complete := func() {
+			if _, err := second.appendNote(debugIncidentNote{SchemaVersion: debugIncidentNoteSchema,
+				IncidentSHA256: digest, Kind: "test_result", Text: "Closed during verification", Completes: step.NoteID}); err != nil {
+				t.Errorf("could not complete the follow-up during the health read: %v", err)
+			}
+		}
+		afterHealthRead.Store(&complete)
+		t.Cleanup(func() { afterHealthRead.Store(nil) })
+		out.Reset()
+		code := Run([]string{"--json", "debug", "verify", "--incident-dir", second.path, "--after", after, "--for-follow-up", step.NoteID})
+		var verification debugVerificationReport
+		if err := json.Unmarshal(out.Bytes(), &verification); err != nil || code != 2 || verification.FollowUpProgress == nil ||
+			verification.FollowUpProgress.ResultNoteID != "" || !strings.Contains(verification.FollowUpProgress.Error, "already completed") {
+			t.Fatalf("verification accepted progress on a completed step: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
+		}
+		if reports, err := second.reportNames(); err != nil || len(reports) != 1 {
+			t.Fatalf("expected verification to be saved: reports=%v err=%v", reports, err)
+		}
+		if notes, err := second.artifactNames(debugIncidentNotePrefix); err != nil || len(notes) != 2 {
+			t.Fatalf("expected only the step and its completion: notes=%v err=%v", notes, err)
+		}
+	})
 	out.Reset()
 	checksBefore = reads.Load()
 	code = Run(append(latestArgs, "--wait", "1ns"))
@@ -698,7 +734,8 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	}
 	latest.CheckedAt = time.Now().UTC()
 	latest.RetryAt = new(latest.CheckedAt)
-	if _, err = dir.appendReport(latest); err != nil {
+	pendingReplacementPath, err := dir.appendReport(latest)
+	if err != nil {
 		t.Fatal(err)
 	}
 	replacementCompletedAt = latest.CheckedAt
@@ -710,6 +747,15 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 		replacementRetry.Reason != "post_change_window_pending" || replacementRetry.Change == nil ||
 		replacementRetry.VerificationTarget == nil || *replacementRetry.VerificationTarget != wantTarget {
 		t.Fatalf("fresh retry lost the replacement link: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
+	}
+	checksBefore = reads.Load()
+	out.Reset()
+	code = Run([]string{"--json", "debug", "verify", "--incident-dir", path, "--resume", pendingReplacementPath})
+	var pendingRetry debugVerificationReport
+	if err := json.Unmarshal(out.Bytes(), &pendingRetry); err != nil || code != 2 || reads.Load() != checksBefore ||
+		replacementRetry.RetryAt == nil || pendingRetry.RetryAt == nil || !pendingRetry.RetryAt.Equal(*replacementRetry.RetryAt) ||
+		pendingRetry.Resume == nil || pendingRetry.Resume.Rollout == nil || !pendingRetry.Resume.Rollout.CompletedAt.IsZero() {
+		t.Fatalf("pending pin bypassed the confirmed rollout's retry time: exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
 	}
 	stderr.Reset()
 	if code := Run(capture[1:]); code != 1 || !strings.Contains(stderr.String(), "already has a bundle") {

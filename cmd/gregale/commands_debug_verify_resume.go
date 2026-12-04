@@ -70,7 +70,7 @@ func (report debugVerificationReport) resumeOptions(digest string) (mcpmanagemen
 }
 
 // The caller has already matched the reports to the same baseline digest.
-func (report debugVerificationReport) sameVerificationOptions(other debugVerificationReport) bool {
+func (report debugVerificationReport) matchesVerificationRetry(other debugVerificationReport, newerPinnedCheck bool) bool {
 	if report.Verdict != "inconclusive" || other.Verdict != "inconclusive" {
 		return false
 	}
@@ -81,8 +81,14 @@ func (report debugVerificationReport) sameVerificationOptions(other debugVerific
 	if a.After != b.After && (a.After == nil || b.After == nil || !a.After.Equal(*b.After)) {
 		return false
 	}
-	return a.Rollout == b.Rollout || (a.Rollout != nil && b.Rollout != nil &&
-		a.Rollout.DeploymentID == b.Rollout.DeploymentID && a.Rollout.CompletedAt.Equal(b.Rollout.CompletedAt))
+	if a.Rollout == b.Rollout {
+		return true
+	}
+	if a.Rollout == nil || b.Rollout == nil || a.Rollout.DeploymentID != b.Rollout.DeploymentID {
+		return false
+	}
+	// A newer check can confirm completion for the same pending deployment.
+	return a.Rollout.CompletedAt.Equal(b.Rollout.CompletedAt) || (newerPinnedCheck && a.Rollout.CompletedAt.IsZero())
 }
 
 func (report debugVerificationReport) shouldResumeRollout() bool {

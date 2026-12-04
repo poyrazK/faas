@@ -322,31 +322,21 @@ func (d *debugIncidentDirectory) appendNote(note debugIncidentNote) (debugIncide
 }
 
 func (d *debugIncidentDirectory) validateDebugFollowUpTarget(incident debugBundleReview, noteID string) error {
-	names, err := d.artifactNames(debugIncidentNotePrefix)
+	notes, err := d.readNotes(incident)
 	if err != nil {
 		return err
 	}
-	for _, name := range names {
-		data, err := d.readEvidence(name)
-		if err != nil {
-			return err
-		}
-		if debugVerificationIncidentDigest(data) != noteID {
-			continue
-		}
-		note, err := decodeDebugIncidentNote(data)
-		if err != nil {
-			return err
-		}
-		if !note.belongsTo(incident) {
-			break
-		}
-		if note.Kind != "next_step" {
-			return errors.New("the selected note is not a next step")
-		}
-		return nil
+	index := slices.IndexFunc(notes, func(note debugHandoffNote) bool { return note.NoteID == noteID })
+	if index < 0 {
+		return fmt.Errorf("no next-step note with ID %s in this incident", noteID)
 	}
-	return fmt.Errorf("no next-step note with ID %s in this incident", noteID)
+	if notes[index].Kind != "next_step" {
+		return errors.New("the selected note is not a next step")
+	}
+	if debugFollowUpStates(notes)[noteID].completed() {
+		return errors.New("the follow-up is already completed")
+	}
+	return nil
 }
 
 func (d *debugIncidentDirectory) prepareFollowUpCompletion(incident debugBundleReview, note *debugIncidentNote) error {

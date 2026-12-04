@@ -340,6 +340,9 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 			}
 			return finishDebugVerificationReport(previous, dir, output, retryCommand, true, nil, nil, guard, render)
 		}
+		if out != nil && out.RetryAt == nil && out.Reason == "health_unavailable" && debugVerificationCanWait(*out) {
+			out.RetryAt = new(time.Now().UTC().Add(debugVerifyPollInterval))
+		}
 		report := newDebugVerificationReport(out, timedOut, options.StartupGroup)
 		if out == nil && readRetryAt.After(time.Now()) {
 			report.RetryAt = new(readRetryAt.UTC())
@@ -461,6 +464,7 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 			return latest, time.Time{}, err
 		}
 		if ctx.Err() != nil {
+			readRetryAt = debugReadRetryAtDeadline(ctx, err, readRetryAt)
 			break
 		}
 		now := time.Now()
@@ -472,9 +476,6 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 			}
 			next = debugTransientReadRetryAt(err, now, next)
 			readRetryAt = next
-			if latest != nil && (latest.RetryAt == nil || next.After(*latest.RetryAt)) {
-				latest.RetryAt = &next
-			}
 			message = "Waiting — A temporary read failure interrupted verification. Next check at " + next.Format(time.RFC3339) + "."
 		} else {
 			latest = &out
@@ -492,6 +493,8 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 			if out.RetryAt != nil && out.RetryAt.After(now) {
 				next = *out.RetryAt
 				message += " Next check at " + next.Format(time.RFC3339) + "."
+			} else {
+				latest.RetryAt = new(next.UTC())
 			}
 		}
 		if message != previous {
@@ -503,6 +506,9 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 		if !waitDebugWatch(ctx, time.Until(next)) {
 			break
 		}
+	}
+	if latest != nil && readRetryAt.After(time.Now()) && (latest.RetryAt == nil || readRetryAt.After(*latest.RetryAt)) {
+		latest.RetryAt = new(readRetryAt.UTC())
 	}
 	return latest, readRetryAt, ctx.Err()
 }

@@ -210,6 +210,43 @@ func TestWaitDebugVerification(t *testing.T) {
 			}
 		})
 	})
+	t.Run("deadline keeps the fallback from incomplete scoped health", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			next := time.Now().Add(debugVerifyPollInterval)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			out, _, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
+				return mcpmanagement.RecoveryVerification{Verdict: "inconclusive", Reason: "health_unavailable"}, nil
+			}, debugVerifyPollInterval, io.Discard)
+			if !errors.Is(err, context.DeadlineExceeded) || out == nil || out.RetryAt == nil || !out.RetryAt.Equal(next) {
+				t.Fatalf("result=%+v error=%v, want saved retry %s", out, err, next)
+			}
+		})
+	})
+	t.Run("rate limit at the deadline updates the saved verification", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			deadline := start.Add(2 * time.Second)
+			ctx, cancel := context.WithDeadline(t.Context(), deadline)
+			defer cancel()
+			problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
+			problem.RetryAfterSeconds = new(int64(90))
+			out, retryAt, err := waitDebugVerification(ctx, func(ctx context.Context) (mcpmanagement.RecoveryVerification, error) {
+				if time.Now().Equal(start) {
+					return mcpmanagement.RecoveryVerification{
+						Verdict: "inconclusive", Reason: "health_unavailable", CheckedAt: start,
+					}, nil
+				}
+				<-ctx.Done()
+				return mcpmanagement.RecoveryVerification{}, &api.APIError{Problem: *problem}
+			}, time.Second, io.Discard)
+			want := deadline.Add(90 * time.Second)
+			if !errors.Is(err, context.DeadlineExceeded) || !retryAt.Equal(want) || out == nil ||
+				out.RetryAt == nil || !out.RetryAt.Equal(want) || !out.CheckedAt.Equal(start) {
+				t.Fatalf("result=%+v retry=%v error=%v, want saved retry %s", out, retryAt, err, want)
+			}
+		})
+	})
 	t.Run("terminal refusal", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -895,14 +932,17 @@ func TestCmdDebugVerifyDeferredResumeReusesSavedReport(t *testing.T) {
 
 func TestCmdDebugVerifyResumePersistsBackoff(t *testing.T) {
 	t.Run("rate limited app lookup", func(t *testing.T) {
-		testCmdDebugVerifyResumeBackoff(t, false)
+		testCmdDebugVerifyResumeBackoff(t, false, true)
 	})
 	t.Run("rate limited scoped health", func(t *testing.T) {
-		testCmdDebugVerifyResumeBackoff(t, true)
+		testCmdDebugVerifyResumeBackoff(t, true, true)
+	})
+	t.Run("scoped health temporarily unavailable without retry header", func(t *testing.T) {
+		testCmdDebugVerifyResumeBackoff(t, true, false)
 	})
 }
 
-func testCmdDebugVerifyResumeBackoff(t *testing.T, limitHealth bool) {
+func testCmdDebugVerifyResumeBackoff(t *testing.T, limitHealth, retryAfter bool) {
 	t.Helper()
 	limitedPath, wantReason := "/v1/apps/checkout", debugVerifyWaitExpired
 	if limitHealth {
@@ -918,6 +958,10 @@ func testCmdDebugVerifyResumeBackoff(t *testing.T, limitHealth bool) {
 			t.Errorf("unexpected verification read: %s", r.URL)
 		}
 		reads.Add(1)
+		if !retryAfter {
+			api.WriteProblem(w, api.ErrCapacity("fixture"))
+			return
+		}
 		problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
 		api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
 	}))
@@ -966,9 +1010,13 @@ func testCmdDebugVerifyResumeBackoff(t *testing.T, limitHealth bool) {
 	args := []string{"--json", "debug", "verify", "--incident-dir", dir.path}
 	started := time.Now()
 	code := Run(append(append([]string{}, args...), "--resume", original))
+	minimumRetry := debugVerifyPollInterval
+	if retryAfter {
+		minimumRetry = 90 * time.Second
+	}
 	var limited debugVerificationReport
 	if err := json.Unmarshal(out.Bytes(), &limited); err != nil || code != 2 || reads.Load() != 1 ||
-		limited.RetryAt == nil || limited.RetryAt.Sub(started) < 90*time.Second ||
+		limited.RetryAt == nil || limited.RetryAt.Sub(started) < minimumRetry ||
 		limited.Reason != wantReason || limited.CheckedAt.Equal(saved.CheckedAt) == limitHealth ||
 		!strings.Contains(limited.NextCommand, " --resume ") {
 		t.Fatalf("one-shot resume lost the backoff: exit=%d reads=%d decode=%v stdout=%s stderr=%s", code, reads.Load(), err, &out, &stderr)
@@ -981,7 +1029,7 @@ func testCmdDebugVerifyResumeBackoff(t *testing.T, limitHealth bool) {
 	if _, err := dir.appendReport(unrelated); err != nil {
 		t.Fatal(err)
 	}
-	saved.RetryAt = new(now.Add(time.Minute))
+	saved.RetryAt = new(now.Add(minimumRetry / 2))
 	if _, err := dir.appendReport(saved); err != nil {
 		t.Fatal(err)
 	}

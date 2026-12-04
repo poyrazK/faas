@@ -187,6 +187,23 @@ func TestWaitDebugAutoCapture(t *testing.T) {
 			}
 		})
 	})
+	t.Run("saves a retry header returned at the deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			deadline := time.Now().Add(time.Second)
+			ctx, cancel := context.WithDeadline(t.Context(), deadline)
+			defer cancel()
+			problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
+			problem.RetryAfterSeconds = new(int64(90))
+			got, err := waitDebugAutoCapture(ctx, func(ctx context.Context) (json.RawMessage, error) {
+				<-ctx.Done()
+				return nil, &api.APIError{Problem: *problem}
+			}, io.Discard, pending)
+			want, encodeErr := debugAutoCaptureWithRetryAt(pending, deadline.Add(90*time.Second))
+			if encodeErr != nil || !errors.Is(err, context.DeadlineExceeded) || !bytes.Equal(got, want) {
+				t.Fatalf("capture=%s error=%v encode=%v, want %s", got, err, encodeErr, want)
+			}
+		})
+	})
 	for _, tc := range []struct {
 		name, status, reason string
 	}{
