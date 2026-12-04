@@ -29125,6 +29125,20 @@ END $$;
 
 
 --
+-- Name: request_analytics_close_clean_drain(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.request_analytics_close_clean_drain() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ UPDATE request_analytics_clean_drains SET resumed_at=greatest(drained_at,clock_timestamp())
+ WHERE node_name=NEW.name AND resumed_at IS NULL;
+ RETURN NEW;
+END $$;
+
+
+--
 -- Name: request_analytics_completeness_blockers(uuid, timestamp with time zone, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -29236,6 +29250,28 @@ CREATE FUNCTION public.request_analytics_method(method text) RETURNS text
     AS $$
  SELECT CASE WHEN method IN ('GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','OTHER') THEN method ELSE 'OTHER' END
 $$;
+
+
+--
+-- Name: request_analytics_record_clean_drain(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.request_analytics_record_clean_drain() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE drained_at timestamptz;
+BEGIN
+ -- Serialize with a concurrent lifecycle update that could reopen admissions.
+ SELECT c.drain_completed_at INTO drained_at FROM compute_nodes c
+ WHERE c.name=NEW.node_name AND c.lifecycle IN ('maintenance','retired')
+   AND c.drain_completed_at<=NEW.source_at
+ FOR SHARE;
+ IF FOUND THEN
+  INSERT INTO request_analytics_clean_drains(node_name,drained_at,delivered_until)
+  VALUES(NEW.node_name,drained_at,NEW.source_at) ON CONFLICT DO NOTHING;
+ END IF;
+ RETURN NEW;
+END $$;
 
 
 --
@@ -63013,6 +63049,21 @@ COMMENT ON TABLE public.request_analytics_app_gaps IS 'Per gateway node and app:
 
 
 --
+-- Name: request_analytics_clean_drains; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.request_analytics_clean_drains (
+    node_name text NOT NULL,
+    drained_at timestamp with time zone NOT NULL,
+    delivered_until timestamp with time zone NOT NULL,
+    resumed_at timestamp with time zone,
+    CONSTRAINT request_analytics_clean_drains_check CHECK ((delivered_until >= drained_at)),
+    CONSTRAINT request_analytics_clean_drains_check1 CHECK ((resumed_at >= drained_at)),
+    CONSTRAINT request_analytics_clean_drains_node_name_check CHECK ((node_name <> ''::text))
+);
+
+
+--
 -- Name: request_analytics_coverage_gaps; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -82874,6 +82925,14 @@ ALTER TABLE ONLY public.request_analytics_app_gaps
 
 
 --
+-- Name: request_analytics_clean_drains request_analytics_clean_drains_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.request_analytics_clean_drains
+    ADD CONSTRAINT request_analytics_clean_drains_pkey PRIMARY KEY (node_name, drained_at);
+
+
+--
 -- Name: request_analytics_coverage_gaps request_analytics_coverage_gaps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -96271,6 +96330,13 @@ CREATE INDEX request_analytics_app_gaps_app_idx ON public.request_analytics_app_
 
 
 --
+-- Name: request_analytics_clean_drains_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX request_analytics_clean_drains_open_idx ON public.request_analytics_clean_drains USING btree (node_name) WHERE (resumed_at IS NULL);
+
+
+--
 -- Name: request_analytics_coverage_gaps_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -105655,6 +105721,20 @@ CREATE TRIGGER release_env_runtime_configuration BEFORE INSERT OR DELETE OR UPDA
 --
 
 CREATE TRIGGER release_secret_snapshot_owned BEFORE INSERT OR DELETE OR UPDATE ON public.app_secrets FOR EACH ROW EXECUTE FUNCTION public.reject_pinned_release_secret_mutation();
+
+
+--
+-- Name: compute_nodes request_analytics_close_clean_drain; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER request_analytics_close_clean_drain AFTER INSERT OR UPDATE OF lifecycle ON public.compute_nodes FOR EACH ROW WHEN (new.active) EXECUTE FUNCTION public.request_analytics_close_clean_drain();
+
+
+--
+-- Name: request_telemetry_coverage request_analytics_record_clean_drain; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER request_analytics_record_clean_drain AFTER INSERT OR UPDATE OF clean_stop_at ON public.request_telemetry_coverage FOR EACH ROW WHEN (((new.clean_stop_at IS NOT NULL) AND (new.pending_count = 0) AND (new.healthy_since IS NOT NULL))) EXECUTE FUNCTION public.request_analytics_record_clean_drain();
 
 
 --

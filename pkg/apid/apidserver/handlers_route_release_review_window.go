@@ -59,8 +59,7 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 	if problem != nil {
 		return out, problem
 	}
-	routes := budgetedRouteSelections(policy.Config)
-	if len(routes) == 0 {
+	if len(budgetedRouteSelections(policy.Config)) == 0 {
 		out.Status = api.RouteReleaseWindowBudgetsUnconfigured
 		return out, nil
 	}
@@ -77,8 +76,6 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 	if !ok {
 		return out, api.ErrCapacity("canary traffic history is unavailable")
 	}
-	// Missing telemetry at either edge must not look like an idle minute
-	// that can be trimmed out of the comparison.
 	_, gaps, err := readRouteReleaseCoverage(ctx, reader, target.app.ID, requestAnalyticsWindow{From: start, Until: end, AsOf: now})
 	if err != nil {
 		return out, routeAnalyticsProblem(err, "canary telemetry coverage")
@@ -99,31 +96,10 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 	case 0:
 		out.Status = api.RouteReleaseWindowMissingBaseline
 	case 1:
-		row := rows[0]
-		out.BaselineDeployment = row.BaselineID
+		out.BaselineDeployment = rows[0].BaselineID
+		// A later review can apply a different budget. Preserve the full
+		// evidence window, including minutes outside today's shared traffic.
 		out.From, out.Until = &from, &until
-		if row.SharedMinutes < api.RouteHealthWindows ||
-			(row.WindowFrom.Time.Equal(from) && row.WindowUntil.Time.Equal(until)) {
-			return out, nil
-		}
-		// Keep the whole canary if narrowing it could hide uncertain
-		// evidence. The review applies the gate to each route's evidence.
-		canary := requestAnalyticsWindow{From: from, Until: until, AsOf: now}
-		byRoute, _, problem := s.readRouteReleaseOverlap(ctx, acct.ID, target.app.ID, target.scope, row.BaselineID, d.ID, canary, routes, new(true))
-		if problem != nil {
-			return out, problem
-		}
-		for i, samples := range byRoute {
-			if len(samples) != 2 || samples[0].SharedMinutes < api.RouteHealthWindows {
-				return out, nil
-			}
-			for _, signal := range newRouteVerdictSignals(routes[i]) {
-				if routeReleaseCoverageGap(signal.Metric, samples...) != "" {
-					return out, nil
-				}
-			}
-		}
-		out.From, out.Until = new(row.WindowFrom.Time.UTC()), new(row.WindowUntil.Time.UTC())
 	default:
 		out.Status = api.RouteReleaseWindowAmbiguousBaseline
 	}

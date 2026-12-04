@@ -23955,6 +23955,16 @@
     "kind": "operational"
   },
   {
+    "table": "request_analytics_clean_drains",
+    "columns": [
+      "delivered_until",
+      "drained_at",
+      "node_name",
+      "resumed_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "request_analytics_coverage_gaps",
     "columns": [
       "app_id",

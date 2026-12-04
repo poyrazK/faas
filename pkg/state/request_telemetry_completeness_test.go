@@ -89,8 +89,8 @@ func TestRouteReleaseTelemetryCompletenessAcceptsCleanDrainPG(t *testing.T) {
 		lifecycle,created_at,drain_completed_at)
 		VALUES($1,'unix:///run/retired-gateway.sock',2,1024,10,512,'maintenance',$2,$3)`, node, from.Add(-time.Hour), drainedAt)
 	productionMonitorExec(t, pool, `INSERT INTO request_telemetry_coverage(node_name,boot_id,sequence,enabled,sampling_basis_points,
-		dropped_total,pending_count,source_at,received_at,healthy_since,clean_stop_at)
-		VALUES($1,gen_random_uuid(),1,true,10000,0,0,$2,$2,$3,$2)`, node, stoppedAt, from.Add(-time.Minute))
+		dropped_total,pending_count,source_at,received_at,healthy_since)
+		VALUES($1,gen_random_uuid(),1,true,10000,0,0,$2,$2,$3)`, node, stoppedAt, from.Add(-time.Minute))
 
 	check := func(label string, want ...string) {
 		t.Helper()
@@ -99,23 +99,48 @@ func TestRouteReleaseTelemetryCompletenessAcceptsCleanDrainPG(t *testing.T) {
 			t.Fatalf("%s: gaps = %v (%v), want %v", label, gaps, err, want)
 		}
 	}
+	check("unverified stop", "telemetry_coverage_unknown")
+	productionMonitorExec(t, pool, "UPDATE request_telemetry_coverage SET clean_stop_at=$2,pending_count=1 WHERE node_name=$1", node, stoppedAt)
+	check("backlog at stop", "telemetry_coverage_unknown")
+	productionMonitorExec(t, pool, "UPDATE request_telemetry_coverage SET pending_count=0,clean_stop_at=NULL WHERE node_name=$1", node)
+	productionMonitorExec(t, pool, "UPDATE compute_nodes SET lifecycle='active' WHERE name=$1", node)
+	productionMonitorExec(t, pool, "UPDATE request_telemetry_coverage SET clean_stop_at=$2 WHERE node_name=$1", node, stoppedAt)
+	check("node still active", "telemetry_coverage_unknown")
+	productionMonitorExec(t, pool, "UPDATE compute_nodes SET lifecycle='maintenance',drain_completed_at=$2 WHERE name=$1", node, stoppedAt.Add(time.Minute))
+	productionMonitorExec(t, pool, "UPDATE request_telemetry_coverage SET clean_stop_at=$2 WHERE node_name=$1", node, stoppedAt)
+	check("stop before drain", "telemetry_coverage_unknown")
+	productionMonitorExec(t, pool, "UPDATE compute_nodes SET drain_completed_at=$2 WHERE name=$1", node, drainedAt)
+	productionMonitorExec(t, pool, "UPDATE request_telemetry_coverage SET clean_stop_at=$2 WHERE node_name=$1", node, stoppedAt)
+
 	check("verified clean drain")
 	gaps, err := store.RequestTelemetryCompleteness(ctx, app.ID, from, completionUntil)
 	if err != nil || !slices.Contains(gaps, "telemetry_coverage_unknown") {
 		t.Fatalf("ordinary windows should still require full coverage: %v (%v)", gaps, err)
 	}
 
-	productionMonitorExec(t, pool, "UPDATE request_telemetry_coverage SET clean_stop_at=NULL WHERE node_name=$1", node)
-	check("unverified stop", "telemetry_coverage_unknown")
-	productionMonitorExec(t, pool, "UPDATE request_telemetry_coverage SET clean_stop_at=$2,pending_count=1 WHERE node_name=$1", node, stoppedAt)
-	check("backlog at stop", "telemetry_coverage_unknown")
-	productionMonitorExec(t, pool, "UPDATE request_telemetry_coverage SET pending_count=0 WHERE node_name=$1", node)
+	laterFrom, laterUntil := stoppedAt.Add(time.Minute), stoppedAt.Add(3*time.Minute)
+	checkLater := func() {
+		t.Helper()
+		gaps, err := store.RouteReleaseTelemetryCompleteness(ctx, app.ID, laterFrom, laterUntil, laterUntil.Add(api.CustomerRequestEnvelopeTimeout))
+		if err != nil || len(gaps) != 0 {
+			t.Fatalf("release admitted while the gateway was drained: gaps = %v (%v)", gaps, err)
+		}
+	}
+	checkLater()
+	productionMonitorExec(t, pool, "UPDATE compute_nodes SET lifecycle='unavailable' WHERE name=$1", node)
+	checkLater()
+
 	productionMonitorExec(t, pool, "UPDATE compute_nodes SET lifecycle='active' WHERE name=$1", node)
-	check("node still active", "telemetry_coverage_unknown")
-	productionMonitorExec(t, pool, "UPDATE compute_nodes SET lifecycle='maintenance' WHERE name=$1", node)
-	productionMonitorExec(t, pool, "UPDATE compute_nodes SET drain_completed_at=$2 WHERE name=$1", node, stoppedAt.Add(time.Minute))
-	check("stop before drain", "telemetry_coverage_unknown")
-	productionMonitorExec(t, pool, "UPDATE compute_nodes SET drain_completed_at=$2 WHERE name=$1", node, drainedAt)
+	productionMonitorExec(t, pool, `UPDATE request_telemetry_coverage SET boot_id=gen_random_uuid(),clean_stop_at=NULL,
+		healthy_since=transaction_timestamp(),source_at=transaction_timestamp(),received_at=transaction_timestamp()
+		WHERE node_name=$1`, node)
+	check("historical coverage after reactivation")
+	checkLater()
+	var resumedAt time.Time
+	if err := pool.QueryRow(ctx, "SELECT resumed_at FROM request_analytics_clean_drains WHERE node_name=$1 AND drained_at=$2",
+		node, drainedAt).Scan(&resumedAt); err != nil || resumedAt.Before(laterUntil) {
+		t.Fatalf("reactivation did not close the historical drain: %s (%v)", resumedAt, err)
+	}
 
 	productionMonitorExec(t, pool, `INSERT INTO request_analytics_coverage_gaps(node_name,app_id,gap_from,gap_until)
 		VALUES($1,$2,$3,$4)`, node, app.ID, admissionUntil.Add(time.Minute), drainedAt)

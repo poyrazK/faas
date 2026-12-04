@@ -42,9 +42,9 @@ for requests admitted during the rollout to finish and for their telemetry
 to arrive. Set `rollout-timeout-seconds` on the preparation step to allow
 more rollout time. Preparation requires complete retained coverage of the
 rollout and traffic from the candidate and a single baseline in a shared
-whole UTC minute. It keeps the full closed window when narrowing it could
-hide uncertain evidence. The review records routes with insufficient
-samples and applies the selected gate mode. When the window is open,
+whole UTC minute. It returns the full closed window so the review can apply
+the current budgets to all retained canary evidence. The review records
+routes with insufficient samples and applies the selected gate mode. When the window is open,
 unavailable, missing a baseline, or ambiguous, preparation fails with the
 corresponding `status`.
 To make an explicit comparison, supply the deployment IDs and RFC3339

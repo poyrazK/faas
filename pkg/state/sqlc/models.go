@@ -16320,6 +16320,13 @@ type RequestAnalyticsAppGap struct {
 	PendingSince pgtype.Timestamptz
 }
 
+type RequestAnalyticsCleanDrain struct {
+	NodeName       string
+	DrainedAt      pgtype.Timestamptz
+	DeliveredUntil pgtype.Timestamptz
+	ResumedAt      pgtype.Timestamptz
+}
+
 type RequestAnalyticsCoverageGap struct {
 	NodeName          string
 	SourceKind        string

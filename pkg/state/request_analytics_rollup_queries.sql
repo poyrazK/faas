@@ -386,15 +386,17 @@ WITH scope AS (
  SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=n.node_name AND i.source_kind='analytics'
  AND i.covered_since<=sqlc.arg(window_from)::timestamptz AND i.covered_until>=sqlc.arg(window_until)::timestamptz
  ) THEN 'analytics' ELSE 'raw' END::text AS source_kind,
- least(sqlc.arg(window_until)::timestamptz, stopped.source_at) AS required_until
- FROM participating_nodes n
- -- A retired node that flushed after its drain cannot deliver more of
- -- the release cohort. Keep checking app loss and backlog independently.
- LEFT JOIN compute_nodes c ON c.name=n.node_name AND NOT c.active
- LEFT JOIN request_telemetry_coverage stopped ON stopped.node_name=n.node_name AND stopped.clean_stop_at IS NOT NULL
- AND stopped.pending_count=0 AND stopped.source_at>=c.drain_completed_at
- AND stopped.source_at>sqlc.arg(window_from)::timestamptz
- AND (SELECT until FROM admissions)<sqlc.arg(window_until)::timestamptz AND NOT sqlc.arg(rollups)::boolean
+ least(sqlc.arg(window_until)::timestamptz, d.delivered_until) AS required_until
+ FROM participating_nodes n CROSS JOIN admissions a
+ -- A drain that lasted through the end of admissions closed this cohort on
+ -- the node. A node already out of service at the start is irrelevant.
+ LEFT JOIN LATERAL (
+  SELECT h.drained_at,h.delivered_until FROM request_analytics_clean_drains h
+  WHERE h.node_name=n.node_name AND h.drained_at<sqlc.arg(window_until)::timestamptz
+   AND (h.resumed_at IS NULL OR h.resumed_at>=a.until)
+  ORDER BY h.drained_at LIMIT 1
+ ) d ON a.until<sqlc.arg(window_until)::timestamptz AND NOT sqlc.arg(rollups)::boolean
+ WHERE d.drained_at IS NULL OR d.drained_at>sqlc.arg(window_from)::timestamptz
 ), pending_app_gaps AS (
  SELECT node_name,'raw'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_telemetry_app_gaps WHERE pending_count>0
  UNION ALL
