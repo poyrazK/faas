@@ -483,11 +483,18 @@ rule does not catch normal traffic. The rules run before your app's own edge
 rules.
 
 Matches appear in `gregale edge rule events` and the WAF review as
-"Gregale emergency rule GM-NNNN". List the active rules and what your app
-excludes:
+"Gregale emergency rule GM-NNNN". List the active rules, how often each
+matched your app's requests (observed or blocked, over `--window` 1h, 24h or
+7d) and what your app excludes:
 
 ```
-gregale edge rule emergency list --app my-api
+gregale edge rule emergency list --app my-api --window 7d
+```
+
+Open a rule's example requests in the WAF review:
+
+```
+gregale edge rule waf review --app my-api --rule GM-0001
 ```
 
 If a rule refuses requests your app needs, turn it off for that app; the
