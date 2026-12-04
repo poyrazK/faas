@@ -49,7 +49,12 @@ AGENT_BINARIES = {"claude": "claude", "codex": "codex", "gemini": "gemini", "cur
 TOOLSETS = ("core", "release", "diagnose", "all", "none")
 SETUP_KINDS = ("deploy", "replace")
 CHECK_KINDS = ("http", "serving", "file_contains", "answer", "apps_created", "apps_serving", "app_http", "no_traps", "owner_response",
-               "vote_counted", "app_field", "cli_output")
+               "vote_counted", "app_field", "cli_output", "notes_db")
+# Projects the harness writes itself for the database tasks, after Scope's
+# database benchmark (tryscope.com, 2026-12-03): an empty directory, or one
+# holding notes.sql with NOTES_ROWS rows. Each run gets its own value.
+FIXTURES = ("notes-empty", "notes-sql")
+NOTES_ROWS = 1000
 FEATURE_KINDS = ("command", "file", "state")
 FEATURE_STATES = ("project_created",)
 DEFAULT_API = "https://api.gregale.dev"
@@ -100,8 +105,13 @@ def load_tasks(path: Path = TASKS) -> list[dict]:
                 raise EvalError(f"{tid}: repo needs a github.com url and a full commit SHA, and excludes template")
             if task.get("setup"):
                 raise EvalError(f"{tid}: repo tasks take no setup")
+        elif task.get("fixture") is not None:
+            if task.get("template") or task.get("setup") or task["fixture"] not in FIXTURES:
+                raise EvalError(f"{tid}: fixture must be one of {FIXTURES} and excludes template and setup")
+            if task["fixture"] == "notes-empty" and "{value}" not in task.get("prompt", ""):
+                raise EvalError(f"{tid}: a notes-empty prompt must name the row's value with {{value}}")
         elif not task.get("template"):
-            raise EvalError(f"{tid}: a task needs a template or a repo")
+            raise EvalError(f"{tid}: a task needs a template, a repo or a fixture")
         elif "{app}" not in task.get("prompt", ""):
             raise EvalError(f"{tid}: prompt must name the app with {{app}}")
         for step in task.get("setup", []):
@@ -161,6 +171,9 @@ def task_prompt(task: dict, slug: str, toolset: str) -> str:
     if task.get("repo"):
         # The person's own words; nothing about Gregale is added.
         return task["prompt"].format(repo_url=task["repo"]["url"])
+    if task.get("fixture"):
+        # Scope's wording; run_one has filled in the run's {value}.
+        return task["prompt"]
     return task["prompt"].format(app=slug) + " The gregale CLI is installed and logged in" + (
         " and the Gregale MCP server is connected." if toolset != "none" else ".")
 
@@ -1013,6 +1026,8 @@ def run_checks(task: dict, slug: str, project: Path, answer: str, gregale, fetch
                 ok, detail = cli_output_check(gregale, slug, check)
             elif kind == "vote_counted":
                 ok, detail = vote_counted_check(gregale, created_apps, check, http=http or _http, deadline_s=http_deadline_s)
+            elif kind == "notes_db":
+                ok, detail = notes_db_check(gregale, (created or {}).get("databases", []), check)
             elif kind == "no_traps":
                 codes = check.get("codes") or list(DEFAULT_TRAPS)
                 hit = sorted({f"{app}:{code}" for app in created_apps for code in codes if code in _app_final_evidence(gregale, app, since)})
@@ -1021,6 +1036,75 @@ def run_checks(task: dict, slug: str, project: Path, answer: str, gregale, fetch
             detail = f"check error: {error}"
         results.append({"kind": kind, "ok": ok, "detail": detail})
     return results
+
+
+# --- database tasks (Scope's benchmark) ---------------------------------------
+
+# Scope reads the database back itself with the connection string the agent
+# hands over. A Gregale database never prints its credentials (`postgres
+# query` reaches it through a bound app's tunnel), so the harness reads it
+# that way; whether the agent's answer carried a connection string is
+# recorded apart (connection_string_in_answer).
+NOTES_ROW_SQL = "select row_to_json(n)::text as r from notes n limit 5"
+NOTES_DIGEST_SQL = "select count(*) as n, md5(string_agg(id::text || ':' || content, E'\\n' order by id)) as digest from notes"
+CONNECTION_STRING = re.compile(r"\bpostgres(?:ql)?://\S+")
+
+
+def write_fixture(kind: str, project: Path) -> dict:
+    """The run's project directory, and what its notes_db check expects: the
+    run's value in one row, or all NOTES_ROWS rows of notes.sql by digest."""
+    project.mkdir(parents=True)
+    value = f"note-{secrets.token_hex(6)}"
+    if kind == "notes-empty":
+        return {"value": value}
+    contents = [f"{value} #{i}" for i in range(1, NOTES_ROWS + 1)]
+    lines = ["CREATE TABLE notes (", "  id integer PRIMARY KEY,", "  content text NOT NULL", ");"]
+    for start in range(0, NOTES_ROWS, 100):
+        rows = [f"  ({i}, '{contents[i - 1]}')" for i in range(start + 1, min(start + 100, NOTES_ROWS) + 1)]
+        lines += ["", "INSERT INTO notes (id, content) VALUES", ",\n".join(rows) + ";"]
+    (project / "notes.sql").write_text("\n".join(lines) + "\n")
+    digest = hashlib.md5("\n".join(f"{i}:{c}" for i, c in enumerate(contents, 1)).encode()).hexdigest()
+    return {"value": value, "rows": NOTES_ROWS, "digest": digest}
+
+
+def with_fixture(task: dict, expect: dict) -> dict:
+    """The task for one run: its value in the prompt, its expectation in the
+    notes_db checks."""
+    checks = [{**check, **expect} if check["kind"] == "notes_db" else check for check in task["checks"]]
+    return {**task, "prompt": task["prompt"].replace("{value}", expect["value"]), "checks": checks}
+
+
+def _query_rows(gregale, database: str, sql: str) -> tuple[list, str]:
+    done = gregale.cli("postgres", "query", database, sql, "--timeout", "60s", "--wait-timeout", "3m", timeout=300)
+    if done.returncode != 0:
+        return [], (done.stderr or done.stdout).strip()[-200:]
+    out = _json_output(done.stdout)
+    out = out[0] if isinstance(out, list) and out else out
+    results = (out.get("results") if isinstance(out, dict) else None) or [{}]
+    return results[0].get("rows") or [], ""
+
+
+def notes_db_check(gregale, databases: list[str], check: dict) -> tuple[bool, str]:
+    """A database the run created holds the notes: one row with the run's
+    value, or (with `digest`) exactly the rows of notes.sql."""
+    if not databases:
+        return False, "the run created no database"
+    details = []
+    for database in databases:
+        rows, error = _query_rows(gregale, database, NOTES_DIGEST_SQL if "digest" in check else NOTES_ROW_SQL)
+        if error:
+            details.append(f"{database}: {error}")
+        elif "digest" in check:
+            row = rows[0] if rows else {}
+            if int(row.get("n") or 0) == check["rows"] and row.get("digest") == check["digest"]:
+                return True, f"{database}: all {check['rows']} rows"
+            details.append(f"{database}: {row.get('n')} rows, digest {'matches' if row.get('digest') == check['digest'] else 'differs'}")
+        else:
+            if len(rows) == 1 and check["value"] in (rows[0].get("r") or ""):
+                return True, f"{database}: one row with the value"
+            found = any(check["value"] in (row.get("r") or "") for row in rows)
+            details.append(f"{database}: {len(rows)} rows, value {'present' if found else 'missing'}")
+    return False, "; ".join(details)
 
 
 def app_field_check(app: dict, check: dict) -> tuple[bool, str]:
@@ -1149,10 +1233,14 @@ def grade_anti_patterns(commands: list[str]) -> list[str]:
 
 def agent_command(agent: str, prompt: str, task: dict, run_dir: Path, project: Path, gregale: Gregale, toolset: str, options) -> tuple[list[str], dict]:
     model = getattr(options, f"{agent}_model", None)
+    # Repository and database tasks run as a person's agent would: any shell
+    # command (a database task may install psql), and a session kept for the
+    # follow_up reply.
+    person = bool(task.get("repo") or task.get("fixture"))
     if agent == "claude":
-        return claude_command(prompt, run_dir, gregale.binary, toolset, task["budget_usd"], model, options.mcp_writes, any_shell=bool(task.get("repo"))), {}
+        return claude_command(prompt, run_dir, gregale.binary, toolset, task["budget_usd"], model, options.mcp_writes, any_shell=person), {}
     if agent == "codex":
-        return codex_command(prompt, project, gregale.binary, toolset, model, options.mcp_writes, keep_session=bool(task.get("repo"))), {}
+        return codex_command(prompt, project, gregale.binary, toolset, model, options.mcp_writes, keep_session=person), {}
     if agent == "gemini":
         return gemini_command(prompt, run_dir, gregale.binary, toolset, model, options.mcp_writes)
     return cursor_command(prompt, project, gregale.binary, toolset, model, options.mcp_writes), {}
@@ -1184,10 +1272,11 @@ def cleanup(gregale: Gregale, created: dict, slug: str | None) -> list[str]:
             left.append(f"app:{app}")
         elif gregale.cli("app", "purge", "--yes", app, timeout=300).returncode != 0:
             left.append(f"name:{app}")
-    # Recoverable for seven days; a deleted database no longer counts against
-    # the account's database limit.
+    # Purged, like the apps: a deleted database counts against the account's
+    # database limit until it is purged (`gregale postgres delete --help`), so
+    # a plain delete left the next run's agent at the limit.
     for database in created.get("databases", []):
-        if gregale.cli("postgres", "delete", "--yes", database, timeout=300).returncode != 0:
+        if gregale.cli("postgres", "delete", "--purge", "--yes", database, timeout=300).returncode != 0:
             left.append(f"database:{database}")
     return left
 
@@ -1226,7 +1315,7 @@ def needs_follow_up(task: dict, metrics: dict, record: dict, slug: str | None, p
 
 
 def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> dict:
-    slug = None if task.get("repo") else app_slug(task["id"])
+    slug = None if task.get("repo") or task.get("fixture") else app_slug(task["id"])
     run_dir = Path(tempfile.mkdtemp(prefix=f"agent-eval-{task['id']}-"))
     project = run_dir / "project"
     record = {"task": task["id"], "agent": agent, "toolset": toolset, "app": slug, "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
@@ -1249,6 +1338,9 @@ def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> 
         cleanup_allowed = True
         if task.get("repo"):
             checkout(task["repo"]["url"], task["repo"]["commit"], project)
+        elif task.get("fixture"):
+            task = with_fixture(task, write_fixture(task["fixture"], project))
+            record["value"] = next(c["value"] for c in task["checks"] if c["kind"] == "notes_db")
         else:
             init = gregale.cli("init", "--template", task["template"], "--path", str(project), "--name", slug)
             if init.returncode != 0:
@@ -1308,6 +1400,12 @@ def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> 
         record["checks"] = run_checks(task, slug, project, metrics["answer"], gregale, created=created, since=record["started_at"],
                                       expected_app_id=record.get("initial_app_id"))
         record["success"] = all(check["ok"] for check in record["checks"])
+        if task.get("fixture"):
+            # Scope's success also needs a working connection string in the
+            # answer. The CLI prints none (notes_db_check); an agent reaches
+            # one only through a bound app's environment, so it is a fact here.
+            record["connection_string_in_answer"] = bool(CONNECTION_STRING.search(metrics["answer"] or ""))
+            record["existing_databases_named"] = sorted(name for name in before.get("databases", set()) if _named(name, evidence))
         record["first_deploy_live"] = first_deploy_live(gregale, created.get("apps", []), record["started_at"])
         record.update(grade_features(task, metrics["commands"], project, created, tools=list(metrics.get("tool_calls") or {}),
                                      first_live=record["first_deploy_live"]))
