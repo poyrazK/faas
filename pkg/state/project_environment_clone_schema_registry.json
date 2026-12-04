@@ -2714,7 +2714,8 @@
     "columns": [
       "app_id",
       "changed_at",
-      "scope"
+      "scope",
+      "secret_group_presence_changed_at"
     ],
     "kind": "operational"
   },
@@ -18662,6 +18663,7 @@
   {
     "table": "project_environment_secret_history_state",
     "columns": [
+      "group_presence_recording_started_at",
       "recording_started_at",
       "singleton"
     ],
@@ -19024,6 +19026,7 @@
       "id",
       "project_id",
       "protected",
+      "secret_group_presence_changed_at",
       "shared_secret_generation",
       "slug",
       "updated_at"
