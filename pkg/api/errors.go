@@ -3901,8 +3901,9 @@ func ErrDevSourceBaseMissing() *Problem {
 func ErrStatelessOnlyViolation(kind, detail string) *Problem {
 	return NewProblem(http.StatusUnprocessableEntity, CodeStatelessOnlyViolation,
 		"Stateless-only platform",
-		fmt.Sprintf("%s: %s — this platform is stateless in year one; "+
-			"use a managed service (S3/R2/Neon/Upstash/MongoDB Atlas).",
+		fmt.Sprintf("%s: %s — Gregale apps keep no data on local disk between wakes; "+
+			"put files in object storage (`gregale add bucket`) and databases in "+
+			"managed PostgreSQL (`gregale add postgres`, Hobby plan and up) or another hosted service.",
 			kind, detail)).
 		// Every WithDocs() in this file is sourced from
 		// docsBase (the package-local constant), which is
@@ -6910,7 +6911,7 @@ func ErrSidecarStatefulDenied(name, image string) *Problem {
 
 // ErrSidecarStatefulDeniedWithHint is the API-gate sidecar variant
 // of ErrSidecarStatefulDenied that surfaces the remediation hint
-// from pkg/statefuldenylist.Set ("use Neon", "use Upstash", …) in
+// from pkg/statefuldenylist.Set ("use Gregale managed PostgreSQL", "use Upstash", …) in
 // the RFC 7807 Detail field. The customer-facing copy is the hint
 // (so the dashboard / CLI can render actionable remediation);
 // name + image are present in the body so audit-log consumers can

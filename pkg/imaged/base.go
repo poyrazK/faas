@@ -71,8 +71,10 @@ const (
 // StatefulBaseImageDenylist is the Wave 0 / year-one set of OCI image
 // names this platform refuses to deploy as the customer-facing base.
 // The platform is stateless-only — the customer must use a managed
-// service (Neon / Upstash / PlanetScale / MongoDB Atlas) for any
-// stateful workload, and inject credentials via `faas secrets set`.
+// service for any stateful workload: Gregale managed PostgreSQL (Hobby
+// plan and up) for Postgres, or a hosted service (Neon / Upstash /
+// PlanetScale / MongoDB Atlas), with credentials injected via
+// `gregale secrets set`.
 //
 // Keys are the lowercased first path segment of the image name
 // (`postgres`, `redis`, `mysql`, …). The matcher strips the registry
@@ -89,7 +91,7 @@ const (
 // convention): this list is constant code at ~6 entries. If it grows
 // past ~20 or needs per-plan control, move it then.
 var StatefulBaseImageDenylist = map[string]string{
-	"postgres":   "use Neon (https://neon.tech) or Supabase Postgres",
+	"postgres":   "use Gregale managed PostgreSQL (`gregale add postgres --app <slug>`, Hobby plan and up), or Neon (https://neon.tech) or Supabase Postgres",
 	"redis":      "use Upstash Redis (https://upstash.com)",
 	"mysql":      "use PlanetScale (https://planetscale.com)",
 	"mariadb":    "use PlanetScale (https://planetscale.com)",

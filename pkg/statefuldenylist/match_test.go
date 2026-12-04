@@ -71,3 +71,15 @@ func TestSet_AllKeysHaveHint(t *testing.T) {
 		}
 	}
 }
+
+// TestSet_PostgresHintNamesManagedPostgres: a refused Postgres image points
+// at Gregale managed PostgreSQL first. The 2026-12-04 production test showed
+// the refusal sending paying-plan users to outside vendors only.
+func TestSet_PostgresHintNamesManagedPostgres(t *testing.T) {
+	hint := Set["postgres"]
+	for _, want := range []string{"gregale add postgres --app <slug>", "Hobby plan and up", "Neon"} {
+		if !strings.Contains(hint, want) {
+			t.Errorf("Set[postgres] = %q, want it to contain %q", hint, want)
+		}
+	}
+}
