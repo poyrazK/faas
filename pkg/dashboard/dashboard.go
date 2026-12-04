@@ -4034,7 +4034,7 @@ type StatelessClosedPath struct {
 // without re-importing imaged's StatefulBaseImageDenylist (which
 // would couple the dashboard to the build pipeline).
 var StatelessDenylist = []StatelessDenylistEntry{
-	{Name: "postgres", Hint: "use Neon (https://neon.tech) or Supabase Postgres"},
+	{Name: "postgres", Hint: "use Gregale managed PostgreSQL on the Hobby plan and up (gregale add postgres --app <slug>), or Neon (https://neon.tech) or Supabase Postgres"},
 	{Name: "redis", Hint: "use Upstash Redis (https://upstash.com)"},
 	{Name: "mysql", Hint: "use PlanetScale (https://planetscale.com)"},
 	{Name: "mariadb", Hint: "use PlanetScale (https://planetscale.com)"},

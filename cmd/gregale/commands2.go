@@ -2317,7 +2317,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	localImages := fs.Bool("local-images", false, "deploy a Compose project from local Docker: build its build: services locally and upload them, with image: tags that exist only on this machine")
 	bootLocalImage := fs.Bool("boot", false, "with --local-image (or --local-images: the whole Compose project), first run it with local Docker and stop the deploy if it crashes, listens on the wrong address, runs out of memory or fails its HTTP or gRPC health check")
 	bootEnvFile := fs.String("boot-env-file", "", "with --boot, KEY=VALUE lines for the local boot only, docker env-file format; nothing in it is uploaded")
-	dockerConfigPath := fs.String("docker-config", "", "with --image, save the credential `docker login` stored for the image's registry to the app")
+	dockerConfigPath := fs.String("docker-config", "", "with --image, save the credential `docker login` stored for the image's registry to the app; with --project --atomic, read Compose image tags with it (default ~/.docker)")
 	imageArchivePath := fs.String("image-archive", "", "deploy a linux/amd64 image from a `docker save` archive without a registry")
 	tarball := fs.String("tarball", "", "path to source archive (tar.gz)")
 	sourcePath := fs.String("path", "", "deploy this source directory (relative to the current directory)")
@@ -2626,7 +2626,13 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	}
 	// Read the registry credential before any network call, so a missing
 	// `docker login` fails before the deploy changes anything.
-	registryCredential, credentialErr := resolveDeployDockerConfig(ctx, *dockerConfigPath, *image, runDockerCredentialHelper)
+	// An atomic project release reads --docker-config only to pin its
+	// Compose image tags (ADR-20261019120004 amendment 1).
+	singleImageConfig := *dockerConfigPath
+	if *safeProjectDeploy && *image == "" {
+		singleImageConfig = ""
+	}
+	registryCredential, credentialErr := resolveDeployDockerConfig(ctx, singleImageConfig, *image, runDockerCredentialHelper)
 	if credentialErr != nil {
 		return printErr("Could not read registry credentials", credentialErr)
 	}
@@ -4368,6 +4374,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			if *profile != "" {
 				return printErr("Invalid flags", fmt.Errorf("%s applies to a single app and cannot be combined with --project, --only, or --project-slug", resourceSizeSpelling(explicit)))
 			}
+			var previewImages []composeLocalImage
 			if *localImages {
 				// The preview names the local-image services on the scan
 				// but builds and uploads nothing.
@@ -4375,7 +4382,15 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 				if err != nil {
 					return printErr("Could not prepare local images", err)
 				}
+				previewImages = images
 				ctx = localImagesScanContext(ctx, images)
+			}
+			if *safeProjectDeploy {
+				// Preview the digests the release would deploy.
+				var err error
+				if ctx, err = atomicImagePinsContext(ctx, sourceDir, previewImages, *dockerConfigPath); err != nil {
+					return printErr("Could not pin image tags", err)
+				}
 			}
 			return runProjectDeployPreviewWithMode(ctx, client, *tarball, *projectSlug,
 				*bindingRepo, *productionBranch, *deployOnly, *deployExclude, *installID,
@@ -4491,6 +4506,14 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 				}
 			}
 			ctx = localImagesScanContext(ctx, composeImages)
+		}
+		if *safeProjectDeploy {
+			// An atomic release deploys digests: pin each Compose image tag
+			// now, so the scan and apply bind the same images
+			// (ADR-20261019120004 amendment 1).
+			if ctx, err = atomicImagePinsContext(ctx, sourceDir, composeImages, *dockerConfigPath); err != nil {
+				return printErr("Could not pin image tags", err)
+			}
 		}
 		plan, err := client.ScanProjectWithBindingEnvironment(ctx, openTarball, filepath.Base(*tarball),
 			*projectSlug, *bindingRepo, prodBranch, *installID, onlyList, excludeList, *deployPersistExclude, *noTriggers, *environment, platformTenantRequiredPtr)

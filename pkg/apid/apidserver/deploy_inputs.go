@@ -946,7 +946,9 @@ func scanForStatefulShapeWithDockerfileAtRoot(path string, dockerfileFlag bool, 
 			"a Dockerfile build was requested but the selected Dockerfile was not found within the source root")
 	}
 	if len(dockerfileBytes) > 0 {
-		if reason := scanDockerfileForStatefulShape(dockerfileBytes); reason != "" {
+		if reason, datastore := scanDockerfileForStatefulShape(dockerfileBytes); datastore {
+			return api.ErrStatelessDatastore("dockerfile", reason)
+		} else if reason != "" {
 			return api.ErrStatelessOnlyViolation("dockerfile", reason)
 		}
 	}
@@ -1077,7 +1079,9 @@ const dockerfileMaxBytes = 256 * 1024
 
 // scanDockerfileForStatefulShape walks a Dockerfile's bytes looking for
 // persistence-shaped directives. Returns the offending line/instruction
-// for inclusion in the RFC 7807 body, or "" if clean.
+// for inclusion in the RFC 7807 body, or "" if clean. datastore is true
+// when the reason is a datastore final stage, whose reason already carries
+// the pkg/statefuldenylist remediation hint.
 //
 // The checks are intentionally narrow: VOLUME on its own line, and
 // mkfs/mount -t ext4|xfs inside any RUN. We do NOT try to be clever
@@ -1086,7 +1090,7 @@ const dockerfileMaxBytes = 256 * 1024
 // common one, is the final stage's base image: pkg/imaged's denylist only
 // sees `--image` deploys, so a one-line `FROM redis` Dockerfile is checked
 // here against the same pkg/statefuldenylist set (2026-11-15 agent eval).
-func scanDockerfileForStatefulShape(b []byte) string {
+func scanDockerfileForStatefulShape(b []byte) (reason string, datastore bool) {
 	scanner := bufio.NewScanner(bytes.NewReader(b))
 	// Allow long lines (some RUN directives run thousands of chars).
 	scanner.Buffer(make([]byte, 0, 64*1024), dockerfileMaxBytes)
@@ -1100,7 +1104,7 @@ func scanDockerfileForStatefulShape(b []byte) string {
 		if inRun {
 			if strings.Contains(line, "mkfs.ext4") || strings.Contains(line, "mkfs.xfs") ||
 				strings.Contains(line, "mount -t ext4") || strings.Contains(line, "mount -t xfs") {
-				return "mkfs/mount of a block device inside RUN"
+				return "mkfs/mount of a block device inside RUN", false
 			}
 			if strings.HasSuffix(scanner.Text(), `\`) {
 				continue
@@ -1113,7 +1117,7 @@ func scanDockerfileForStatefulShape(b []byte) string {
 			// VOLUME ["/data"] or VOLUME /data /var. Scratch paths such as
 			// /tmp keep nothing worth losing, so only the others refuse.
 			if stateful := statelessshape.StatefulVolume(line); len(stateful) > 0 {
-				return "VOLUME " + strings.Join(stateful, " ")
+				return "VOLUME " + strings.Join(stateful, " "), false
 			}
 			continue
 		}
@@ -1121,14 +1125,14 @@ func scanDockerfileForStatefulShape(b []byte) string {
 			inRun = strings.HasSuffix(scanner.Text(), `\`)
 			if strings.Contains(line, "mkfs.ext4") || strings.Contains(line, "mkfs.xfs") ||
 				strings.Contains(line, "mount -t ext4") || strings.Contains(line, "mount -t xfs") {
-				return "mkfs/mount of a block device inside RUN"
+				return "mkfs/mount of a block device inside RUN", false
 			}
 		}
 	}
 	if base, hint, denied := statefuldenylist.MatchDockerfile(b); denied {
-		return fmt.Sprintf("FROM %s runs a datastore, which loses its data when the app parks; %s", base, hint)
+		return fmt.Sprintf("FROM %s runs a datastore, which loses its data when the app parks; %s", base, hint), true
 	}
-	return ""
+	return "", false
 }
 
 // truthyFlagLiterals are the string values the multipart dockerfile

@@ -3122,6 +3122,7 @@ export type { ProjectEnvironmentStateWorkloadResponse } from './models/ProjectEn
 export type { ProjectEnvironmentVariableChangeResponse } from './models/ProjectEnvironmentVariableChangeResponse.js';
 export type { ProjectEnvironmentVariableResponse } from './models/ProjectEnvironmentVariableResponse.js';
 export type { ProjectEnvironmentWorkloadDiffResponse } from './models/ProjectEnvironmentWorkloadDiffResponse.js';
+export type { ProjectImagePin } from './models/ProjectImagePin.js';
 export type { ProjectImageUploadID } from './models/ProjectImageUploadID.js';
 export type { ProjectImageUploadOffset } from './models/ProjectImageUploadOffset.js';
 export type { ProjectImageUploadRequest } from './models/ProjectImageUploadRequest.js';
