@@ -75,7 +75,7 @@ WITH due AS MATERIALIZED (
         coalesce(i.pending_wake_at=i.followup_due_at AND i.pending_wake_trigger IS NOT NULL,false)
             <> $2::boolean,false),
         coalesce(i.followup_due_at,i.next_attempt_at),i.selection_id,i.position
-    LIMIT 64
+    LIMIT $3::int
 ), picked AS MATERIALIZED (
     SELECT due.selection_id,due.position FROM due
     WHERE pg_try_advisory_xact_lock(hashtextextended(
@@ -84,11 +84,7 @@ WITH due AS MATERIALIZED (
 ), claimed AS (
     SELECT i.selection_id,i.position,i.accepted_at,i.routing_generation,i.invocation_id,i.invocation_created_at,i.replay_generation,
            s.batch_id,s.account_id,s.confirmed_access,s.parent_selection_id,s.target_window_id,s.target_deployment_id,b.incident_id,w.app_id,w.deployment_id,
-           pg_current_snapshot()::text AS claim_snapshot,clock_timestamp()::timestamptz AS attempt_at,
-           coalesce(CASE WHEN i.pending_wake_at=i.followup_due_at THEN i.pending_wake_trigger END,'scheduled_check')::text AS attempt_trigger,
-           (i.state='waiting' AND i.wait_reason='delivery_capacity')::boolean AS capacity_recheck,
-           CASE WHEN i.pending_wake_at=i.followup_due_at THEN coalesce(i.pending_wake_recorded_at,i.pending_wake_at)
-                END::timestamptz AS wake_recorded_at
+           pg_current_snapshot()::text AS claim_snapshot,clock_timestamp()::timestamptz AS attempt_at
     FROM picked p
     JOIN release_event_routing_handler_retry_selection_items i ON i.selection_id=p.selection_id AND i.position=p.position
     JOIN release_event_routing_handler_retry_selections s ON s.id=i.selection_id
@@ -96,16 +92,13 @@ WITH due AS MATERIALIZED (
     JOIN release_event_routing_incidents incident ON incident.id=b.incident_id
     JOIN release_event_windows w ON w.id=incident.window_id
 )
-SELECT c.selection_id, c.position, c.accepted_at, c.routing_generation, c.invocation_id, c.invocation_created_at, c.replay_generation, c.batch_id, c.account_id, c.confirmed_access, c.parent_selection_id, c.target_window_id, c.target_deployment_id, c.incident_id, c.app_id, c.deployment_id, c.claim_snapshot, c.attempt_at, c.attempt_trigger, c.capacity_recheck, c.wake_recorded_at, CASE WHEN c.capacity_recheck AND c.attempt_trigger='scheduled_check' THEN EXISTS (
-        SELECT 1 FROM release_event_routing_handler_retry_slot_release_wait_matches m
-        WHERE m.selection_id=c.selection_id AND m.position=c.position
-    ) ELSE false END::boolean AS pending_slot_release
-FROM claimed c
+SELECT c.selection_id, c.position, c.accepted_at, c.routing_generation, c.invocation_id, c.invocation_created_at, c.replay_generation, c.batch_id, c.account_id, c.confirmed_access, c.parent_selection_id, c.target_window_id, c.target_deployment_id, c.incident_id, c.app_id, c.deployment_id, c.claim_snapshot, c.attempt_at FROM claimed c
 `
 
 type ClaimReleaseEventRoutingHandlerRetrySelectionItemParams struct {
 	NowAt          pgtype.Timestamptz
 	EventWakeFirst pgtype.Bool
+	ClaimWindow    int32
 }
 
 type ClaimReleaseEventRoutingHandlerRetrySelectionItemRow struct {
@@ -127,17 +120,13 @@ type ClaimReleaseEventRoutingHandlerRetrySelectionItemRow struct {
 	DeploymentID        pgtype.UUID
 	ClaimSnapshot       string
 	AttemptAt           pgtype.Timestamptz
-	AttemptTrigger      string
-	CapacityRecheck     bool
-	WakeRecordedAt      pgtype.Timestamptz
-	PendingSlotRelease  bool
 }
 
 // Claims with a transaction advisory lock and no row lock, like
 // NextReleaseEventRoutingDeferredRetry: the worker locks the grant, then the
 // item (LockReleaseEventRoutingHandlerRetrySelectionItem), as cancellation does.
 func (q *Queries) ClaimReleaseEventRoutingHandlerRetrySelectionItem(ctx context.Context, db DBTX, arg ClaimReleaseEventRoutingHandlerRetrySelectionItemParams) (ClaimReleaseEventRoutingHandlerRetrySelectionItemRow, error) {
-	row := db.QueryRow(ctx, claimReleaseEventRoutingHandlerRetrySelectionItem, arg.NowAt, arg.EventWakeFirst)
+	row := db.QueryRow(ctx, claimReleaseEventRoutingHandlerRetrySelectionItem, arg.NowAt, arg.EventWakeFirst, arg.ClaimWindow)
 	var i ClaimReleaseEventRoutingHandlerRetrySelectionItemRow
 	err := row.Scan(
 		&i.SelectionID,
@@ -158,10 +147,6 @@ func (q *Queries) ClaimReleaseEventRoutingHandlerRetrySelectionItem(ctx context.
 		&i.DeploymentID,
 		&i.ClaimSnapshot,
 		&i.AttemptAt,
-		&i.AttemptTrigger,
-		&i.CapacityRecheck,
-		&i.WakeRecordedAt,
-		&i.PendingSlotRelease,
 	)
 	return i, err
 }
@@ -270,17 +255,18 @@ WITH capacity_slot AS (
         next_attempt_at=CASE WHEN followup_due_at IS NULL THEN $6::timestamptz ELSE next_attempt_at END,
         followup_due_at=CASE WHEN followup_due_at IS NOT NULL THEN $6::timestamptz END,
         last_attempt_at=coalesce($7::timestamptz,i.last_attempt_at),
+        failed_attempts=$8::integer,
         last_attempt_trigger=CASE WHEN $7::timestamptz IS NOT NULL
-            THEN $8::text ELSE i.last_attempt_trigger END,
+            THEN $9::text ELSE i.last_attempt_trigger END,
         pending_wake_trigger=NULL,pending_wake_at=NULL,pending_wake_recorded_at=NULL,
         capacity_wait_account_id=slot.account_id,
-        capacity_wait_app_id=CASE WHEN $9::text IN ('consumer','app') THEN slot.app_id END,
-        capacity_wait_subscription_id=CASE WHEN $9::text='consumer' THEN slot.subscription_id END,
+        capacity_wait_app_id=CASE WHEN $10::text IN ('consumer','app') THEN slot.app_id END,
+        capacity_wait_subscription_id=CASE WHEN $10::text='consumer' THEN slot.subscription_id END,
         capacity_wait_started_at=CASE WHEN slot.account_id IS NOT NULL THEN coalesce(i.capacity_wait_started_at,clock_timestamp()) END,
-        capacity_wait_snapshot=CASE WHEN slot.account_id IS NOT NULL AND $9::text IN ('consumer','app','account')
-            THEN $10::text::pg_snapshot END
+        capacity_wait_snapshot=CASE WHEN slot.account_id IS NOT NULL AND $10::text IN ('consumer','app','account')
+            THEN $11::text::pg_snapshot END
     FROM capacity_slot slot
-    WHERE i.selection_id=$11::uuid AND i.position=$12::integer
+    WHERE i.selection_id=$12::uuid AND i.position=$13::integer
     RETURNING i.capacity_wait_snapshot
 )
 SELECT pg_notify($1::text, '') WHERE EXISTS (SELECT 1 FROM saved WHERE capacity_wait_snapshot IS NOT NULL)
@@ -294,6 +280,7 @@ type FinishReleaseEventRoutingHandlerRetrySelectionItemParams struct {
 	Reason               string
 	NextAttemptAt        pgtype.Timestamptz
 	LastAttemptAt        pgtype.Timestamptz
+	FailedAttempts       int32
 	LastAttemptTrigger   string
 	CapacityWaitScope    string
 	ClaimSnapshot        string
@@ -310,6 +297,7 @@ func (q *Queries) FinishReleaseEventRoutingHandlerRetrySelectionItem(ctx context
 		arg.Reason,
 		arg.NextAttemptAt,
 		arg.LastAttemptAt,
+		arg.FailedAttempts,
 		arg.LastAttemptTrigger,
 		arg.CapacityWaitScope,
 		arg.ClaimSnapshot,
@@ -413,10 +401,23 @@ func (q *Queries) LockReleaseEventRoutingHandlerRetrySelectionForCancellation(ct
 }
 
 const lockReleaseEventRoutingHandlerRetrySelectionItem = `-- name: LockReleaseEventRoutingHandlerRetrySelectionItem :one
-SELECT true::boolean AS due FROM release_event_routing_handler_retry_selection_items
-WHERE selection_id=$1::uuid AND position=$2::integer
-    AND state IN ('pending','waiting') AND (next_attempt_at<=$3::timestamptz OR followup_due_at<=$3::timestamptz)
-FOR UPDATE
+WITH locked AS (
+    SELECT i.selection_id,i.position,i.failed_attempts,
+           coalesce(CASE WHEN i.pending_wake_at=i.followup_due_at THEN i.pending_wake_trigger END,'scheduled_check')::text AS attempt_trigger,
+           (i.state='waiting' AND i.wait_reason='delivery_capacity')::boolean AS capacity_recheck,
+           CASE WHEN i.pending_wake_at=i.followup_due_at THEN coalesce(i.pending_wake_recorded_at,i.pending_wake_at)
+                END::timestamptz AS wake_recorded_at
+    FROM release_event_routing_handler_retry_selection_items i
+    WHERE i.selection_id=$1::uuid AND i.position=$2::integer
+        AND i.state IN ('pending','waiting') AND (i.next_attempt_at<=$3::timestamptz OR i.followup_due_at<=$3::timestamptz)
+    FOR UPDATE
+)
+SELECT l.failed_attempts,l.attempt_trigger,l.capacity_recheck,l.wake_recorded_at,
+    CASE WHEN l.capacity_recheck AND l.attempt_trigger='scheduled_check' THEN EXISTS (
+        SELECT 1 FROM release_event_routing_handler_retry_slot_release_wait_matches m
+        WHERE m.selection_id=l.selection_id AND m.position=l.position
+    ) ELSE false END::boolean AS pending_slot_release
+FROM locked l
 `
 
 type LockReleaseEventRoutingHandlerRetrySelectionItemParams struct {
@@ -425,11 +426,27 @@ type LockReleaseEventRoutingHandlerRetrySelectionItemParams struct {
 	NowAt       pgtype.Timestamptz
 }
 
-func (q *Queries) LockReleaseEventRoutingHandlerRetrySelectionItem(ctx context.Context, db DBTX, arg LockReleaseEventRoutingHandlerRetrySelectionItemParams) (bool, error) {
+type LockReleaseEventRoutingHandlerRetrySelectionItemRow struct {
+	FailedAttempts     int32
+	AttemptTrigger     string
+	CapacityRecheck    bool
+	WakeRecordedAt     pgtype.Timestamptz
+	PendingSlotRelease bool
+}
+
+// Locks a claimed item and reads, under that lock, what wakes write after the
+// claim: the trigger of this attempt and whether it rechecks capacity.
+func (q *Queries) LockReleaseEventRoutingHandlerRetrySelectionItem(ctx context.Context, db DBTX, arg LockReleaseEventRoutingHandlerRetrySelectionItemParams) (LockReleaseEventRoutingHandlerRetrySelectionItemRow, error) {
 	row := db.QueryRow(ctx, lockReleaseEventRoutingHandlerRetrySelectionItem, arg.SelectionID, arg.Position, arg.NowAt)
-	var due bool
-	err := row.Scan(&due)
-	return due, err
+	var i LockReleaseEventRoutingHandlerRetrySelectionItemRow
+	err := row.Scan(
+		&i.FailedAttempts,
+		&i.AttemptTrigger,
+		&i.CapacityRecheck,
+		&i.WakeRecordedAt,
+		&i.PendingSlotRelease,
+	)
+	return i, err
 }
 
 const markReleaseEventRoutingHandlerRetrySelectionNoticeProcessed = `-- name: MarkReleaseEventRoutingHandlerRetrySelectionNoticeProcessed :exec

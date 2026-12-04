@@ -364,7 +364,7 @@ type ReleaseEventRoutingRetryBatchWorkerStore interface {
 }
 
 func (s *PgStore) ProcessNextReleaseEventRoutingRetryBatchItem(ctx context.Context, now time.Time) (bool, error) {
-	return processRoutingRetryClaims(func() (bool, error) { return s.processNextRoutingRetryBatchItem(ctx, now) })
+	return processRoutingRetryClaims(ctx, func() (bool, error) { return s.processNextRoutingRetryBatchItem(ctx, now) })
 }
 
 // processNextRoutingRetryBatchItem follows the routing retry worker locking
@@ -376,38 +376,29 @@ func (s *PgStore) processNextRoutingRetryBatchItem(ctx context.Context, now time
 	}
 	defer rollbackOrgAccess(ctx, tx)
 	q := sqlc.New()
-	if err := q.SetRoutingRetryWorkerLockTimeout(ctx, tx); err != nil {
+	if err := setRoutingRetryWorkerLockTimeout(ctx, q, tx); err != nil {
 		return false, err
 	}
-	item, err := q.ClaimReleaseEventRoutingRetryBatchItem(ctx, tx, pgtypeFromTime(now))
+	item, err := q.ClaimReleaseEventRoutingRetryBatchItem(ctx, tx, sqlc.ClaimReleaseEventRoutingRetryBatchItemParams{
+		NowAt: pgtypeFromTime(now), ClaimWindow: api.RoutingRetryClaimWindow,
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	attemptErr, err := lockBeforeRoutingRetryItem(ctx, tx, func(savepoint pgx.Tx) error {
-		authErr := lockConfirmedRoutingRetryGrant(ctx, q, savepoint, item.ConfirmedAccess, item.AccountID)
-		if authErr != nil && !errors.Is(authErr, ErrOrgAccessRevoked) {
-			return authErr
-		}
-		_, err := q.EventReplayBackfillLockAnyJob(ctx, savepoint, sqlc.EventReplayBackfillLockAnyJobParams{ID: item.JobID, AccountID: item.AccountID})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		return authErr
-	})
+	attemptErr, err := lockBeforeRoutingRetryItem(ctx, tx, lockRoutingRetryGrantAndJob(ctx, q, item.ConfirmedAccess, item.AccountID, item.JobID))
 	if err != nil {
 		return false, err
 	}
+	// The batch's grant and the item's receipt never change after insert, so
+	// only the item's state needs the recheck under its row lock.
 	locked, err := q.LockReleaseEventRoutingRetryBatchItem(ctx, tx, sqlc.LockReleaseEventRoutingRetryBatchItemParams{
 		BatchID: item.BatchID, Position: item.Position, NowAt: pgtypeFromTime(now),
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, errRoutingRetryTaken
-	}
 	if err != nil {
-		return false, err
+		return false, lockRoutingRetryItem(err)
 	}
 	err = attemptErr
 	if err == nil {
@@ -419,10 +410,10 @@ func (s *PgStore) processNextRoutingRetryBatchItem(ctx context.Context, now time
 		})
 	}
 	status, reason, retryErr := deferredRoutingRetryOutcome(err)
-	if retryErr != nil {
+	if retryErr != nil || routingRetryLockContended(err) {
 		status = locked.State
 	}
-	next, failedAttempts := routingRetryNextAttempt(now, locked.FailedAttempts, retryErr)
+	next, failedAttempts := routingRetryNextAttempt(now, locked.FailedAttempts, err, retryErr)
 	if err := q.FinishReleaseEventRoutingRetryBatchItem(ctx, tx, sqlc.FinishReleaseEventRoutingRetryBatchItemParams{
 		BatchID: item.BatchID, Position: item.Position, State: status, Reason: reason, NextAttemptAt: pgtypeFromTime(next),
 		FailedAttempts: failedAttempts,

@@ -19955,6 +19955,7 @@
       "capacity_wait_started_at",
       "capacity_wait_subscription_id",
       "followup_due_at",
+      "failed_attempts",
       "invocation_created_at",
       "invocation_id",
       "last_attempt_at",

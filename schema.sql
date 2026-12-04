@@ -64249,6 +64249,7 @@ CREATE TABLE public.release_event_routing_handler_retry_selection_items (
     reason text DEFAULT ''::text NOT NULL,
     replay_invocation_id uuid,
     next_attempt_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    failed_attempts integer DEFAULT 0 NOT NULL,
     cancelled_by_operator boolean DEFAULT false NOT NULL,
     followup_due_at timestamp with time zone,
     protected_outbox_id bigint,
@@ -64265,6 +64266,7 @@ CREATE TABLE public.release_event_routing_handler_retry_selection_items (
     pending_wake_recorded_at timestamp with time zone,
     CONSTRAINT release_event_routing_handler_retry_se_routing_generation_check CHECK ((routing_generation > 0)),
     CONSTRAINT release_event_routing_handler_retry_sel_replay_generation_check CHECK ((replay_generation >= 0)),
+    CONSTRAINT release_event_routing_handler_retry_selec_failed_attempts_check CHECK ((failed_attempts >= 0)),
     CONSTRAINT release_event_routing_handler_retry_selection_it_position_check CHECK ((("position" >= 0) AND ("position" <= 99))),
     CONSTRAINT release_event_routing_handler_retry_selection_item_reason_check CHECK ((reason = ANY (ARRAY[''::text, 'attempt_changed'::text, 'authorization_changed'::text, 'target_unavailable'::text]))),
     CONSTRAINT release_event_routing_handler_retry_selection_items_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'waiting'::text, 'queued'::text, 'already_linked'::text, 'skipped'::text])))

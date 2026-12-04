@@ -16453,6 +16453,7 @@ type ReleaseEventRoutingHandlerRetrySelectionItem struct {
 	Reason                     string
 	ReplayInvocationID         pgtype.UUID
 	NextAttemptAt              pgtype.Timestamptz
+	FailedAttempts             int32
 	CancelledByOperator        bool
 	FollowupDueAt              pgtype.Timestamptz
 	ProtectedOutboxID          pgtype.Int8

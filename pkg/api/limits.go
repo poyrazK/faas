@@ -2449,6 +2449,32 @@ const PostReleaseWatchBaseline = 30 * time.Minute
 const PostReleaseWatchCheckIntervalSeconds = 15
 const PostReleaseWatchBatchSize = 100
 
+// Release event routing retry workers (deferred retries, retry batch items
+// and handler retry selection items). A worker bounds each lock wait by
+// RoutingRetryWorkerLockTimeout; one attempt waits on at most about a dozen
+// locks (the grant's actor, org, membership and credential, the replay job,
+// the item, then the routing scope, receipt and recipient while it applies),
+// so it settles in under RoutingRetryAttemptBudget. A worker starts an attempt
+// only while its context has that budget left, so an attempt is never cut off
+// before it records its outcome. RoutingRetryAttemptBudget stays below
+// EventReplayBackfillRequestTimeout, the deadline the sweep gives each call.
+const RoutingRetryWorkerLockTimeout = 200 * time.Millisecond
+const RoutingRetryAttemptBudget = 3 * time.Second
+
+// A retry whose claim a request changed is skipped, and the worker claims the
+// next due one, up to RoutingRetryClaimAttempts times per call. A claim
+// considers the RoutingRetryClaimWindow earliest-due retries, skipping those
+// other workers hold.
+const RoutingRetryClaimAttempts = 3
+const RoutingRetryClaimWindow = 64
+
+// Each unexpected retry failure doubles the wait after
+// PostReleaseWatchCheckIntervalSeconds, at most RoutingRetryBackoffMaxDoublings
+// times and never past RoutingRetryBackoffMax. Waiting on a lock another
+// worker or request holds is not a failure.
+const RoutingRetryBackoffMaxDoublings = 8
+const RoutingRetryBackoffMax = time.Hour
+
 const ReleaseEventRoutingReceiptWatchMaxActive = 100
 
 // Guarded, reversible config changes (ADR-1451). Each customer write to an

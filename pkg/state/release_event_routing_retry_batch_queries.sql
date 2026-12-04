@@ -177,7 +177,7 @@ WITH due AS MATERIALIZED (
     JOIN apps a ON a.id=w.app_id
     WHERE i.state IN ('pending','waiting') AND i.next_attempt_at<=sqlc.arg(now_at)::timestamptz
     ORDER BY i.next_attempt_at,i.batch_id,i.position
-    LIMIT 64
+    LIMIT sqlc.arg(claim_window)::int
 )
 SELECT due.* FROM due
 WHERE pg_try_advisory_xact_lock(hashtextextended(

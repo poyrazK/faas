@@ -51,13 +51,18 @@ WITH due AS MATERIALIZED (
     JOIN apps a ON a.id=w.app_id
     WHERE i.state IN ('pending','waiting') AND i.next_attempt_at<=$1::timestamptz
     ORDER BY i.next_attempt_at,i.batch_id,i.position
-    LIMIT 64
+    LIMIT $2::int
 )
 SELECT due.batch_id, due.position, due.job_id, due.outbox_id, due.generation, due.accepted_at, due.confirmed_access, due.incident_id, due.app_id, due.deployment_id, due.account_id FROM due
 WHERE pg_try_advisory_xact_lock(hashtextextended(
     'gregale.routing-retry.batch.'||due.batch_id::text||'.'||due.position::text,0))
 LIMIT 1
 `
+
+type ClaimReleaseEventRoutingRetryBatchItemParams struct {
+	NowAt       pgtype.Timestamptz
+	ClaimWindow int32
+}
 
 type ClaimReleaseEventRoutingRetryBatchItemRow struct {
 	BatchID         pgtype.UUID
@@ -77,8 +82,8 @@ type ClaimReleaseEventRoutingRetryBatchItemRow struct {
 // NextReleaseEventRoutingDeferredRetry: the worker locks the grant, then the
 // job, then the item (LockReleaseEventRoutingRetryBatchItem). Cancellation
 // also takes the grant before the items.
-func (q *Queries) ClaimReleaseEventRoutingRetryBatchItem(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (ClaimReleaseEventRoutingRetryBatchItemRow, error) {
-	row := db.QueryRow(ctx, claimReleaseEventRoutingRetryBatchItem, nowAt)
+func (q *Queries) ClaimReleaseEventRoutingRetryBatchItem(ctx context.Context, db DBTX, arg ClaimReleaseEventRoutingRetryBatchItemParams) (ClaimReleaseEventRoutingRetryBatchItemRow, error) {
+	row := db.QueryRow(ctx, claimReleaseEventRoutingRetryBatchItem, arg.NowAt, arg.ClaimWindow)
 	var i ClaimReleaseEventRoutingRetryBatchItemRow
 	err := row.Scan(
 		&i.BatchID,

@@ -710,7 +710,7 @@ type Querier interface {
 	// NextReleaseEventRoutingDeferredRetry: the worker locks the grant, then the
 	// job, then the item (LockReleaseEventRoutingRetryBatchItem). Cancellation
 	// also takes the grant before the items.
-	ClaimReleaseEventRoutingRetryBatchItem(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (ClaimReleaseEventRoutingRetryBatchItemRow, error)
+	ClaimReleaseEventRoutingRetryBatchItem(ctx context.Context, db DBTX, arg ClaimReleaseEventRoutingRetryBatchItemParams) (ClaimReleaseEventRoutingRetryBatchItemRow, error)
 	ClaimReleaseEventRoutingRetryBatchNotice(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (ClaimReleaseEventRoutingRetryBatchNoticeRow, error)
 	ClaimReleaseEventRoutingRetryHandlerNotice(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (ClaimReleaseEventRoutingRetryHandlerNoticeRow, error)
 	// ADR-20261103113952 amendment 5: record a gateway rollup batch in the
@@ -5571,10 +5571,14 @@ type Querier interface {
 	// Acquire the outbox's FK owners before the watch row and acceptance fence.
 	LockReleaseEventLossWatchOwners(ctx context.Context, db DBTX, windowID pgtype.UUID) (pgtype.UUID, error)
 	LockReleaseEventRecoveryReceipts(ctx context.Context, db DBTX, arg LockReleaseEventRecoveryReceiptsParams) error
-	LockReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, arg LockReleaseEventRoutingDeferredRetryParams) (int32, error)
+	// Returns what the worker acts on, so it can tell whether a request re-armed
+	// the retry with a new grant after the claim.
+	LockReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, arg LockReleaseEventRoutingDeferredRetryParams) (LockReleaseEventRoutingDeferredRetryRow, error)
 	LockReleaseEventRoutingFence(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (pgtype.UUID, error)
 	LockReleaseEventRoutingHandlerRetrySelectionForCancellation(ctx context.Context, db DBTX, arg LockReleaseEventRoutingHandlerRetrySelectionForCancellationParams) (pgtype.UUID, error)
-	LockReleaseEventRoutingHandlerRetrySelectionItem(ctx context.Context, db DBTX, arg LockReleaseEventRoutingHandlerRetrySelectionItemParams) (bool, error)
+	// Locks a claimed item and reads, under that lock, what wakes write after the
+	// claim: the trigger of this attempt and whether it rechecks capacity.
+	LockReleaseEventRoutingHandlerRetrySelectionItem(ctx context.Context, db DBTX, arg LockReleaseEventRoutingHandlerRetrySelectionItemParams) (LockReleaseEventRoutingHandlerRetrySelectionItemRow, error)
 	LockReleaseEventRoutingReceiptWatchAccount(ctx context.Context, db DBTX, accountID pgtype.UUID) error
 	LockReleaseEventRoutingRecoveryFence(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	LockReleaseEventRoutingRetryActor(ctx context.Context, db DBTX, id pgtype.UUID) (pgtype.UUID, error)
@@ -5958,7 +5962,7 @@ type Querier interface {
 	// every retry path uses. The materialized candidates keep their order, so the
 	// outer LIMIT tries the lock on rows earliest-due first and stops at the first
 	// it gets.
-	NextReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (NextReleaseEventRoutingDeferredRetryRow, error)
+	NextReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, arg NextReleaseEventRoutingDeferredRetryParams) (NextReleaseEventRoutingDeferredRetryRow, error)
 	NextStoredWorkflowVersion(ctx context.Context, db DBTX) (int64, error)
 	// ----------------------------------------------------------------------
 	// NodeLifecycleStore (Workstream B, issue #1184)
@@ -9479,7 +9483,7 @@ type Querier interface {
 	SetRoutePriorities(ctx context.Context, db DBTX, arg SetRoutePrioritiesParams) (SetRoutePrioritiesRow, error)
 	// Routing retry workers bound every lock wait, so a wait that would outlast the
 	// attempt fails while the worker can still record the attempt and back off.
-	SetRoutingRetryWorkerLockTimeout(ctx context.Context, db DBTX) error
+	SetRoutingRetryWorkerLockTimeout(ctx context.Context, db DBTX, lockTimeout string) error
 	SetScenarioRecorderStatus(ctx context.Context, db DBTX, arg SetScenarioRecorderStatusParams) error
 	SetServiceCapacityProtection(ctx context.Context, db DBTX, enabled bool) ([]byte, error)
 	SetServiceRolloutStepTraffic(ctx context.Context, db DBTX, arg SetServiceRolloutStepTrafficParams) error

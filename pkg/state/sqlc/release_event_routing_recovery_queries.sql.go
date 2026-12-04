@@ -220,7 +220,7 @@ func (q *Queries) ListReleaseEventRoutingRecoveryStatusItems(ctx context.Context
 }
 
 const lockReleaseEventRoutingDeferredRetry = `-- name: LockReleaseEventRoutingDeferredRetry :one
-SELECT failed_attempts FROM release_event_routing_deferred_retries
+SELECT failed_attempts,confirmed_access,accepted_at FROM release_event_routing_deferred_retries
 WHERE job_id=$1::uuid AND outbox_id=$2::bigint AND generation=$3::bigint
     AND state='waiting' AND next_attempt_at<=$4::timestamptz
 FOR UPDATE
@@ -233,16 +233,24 @@ type LockReleaseEventRoutingDeferredRetryParams struct {
 	NowAt      pgtype.Timestamptz
 }
 
-func (q *Queries) LockReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, arg LockReleaseEventRoutingDeferredRetryParams) (int32, error) {
+type LockReleaseEventRoutingDeferredRetryRow struct {
+	FailedAttempts  int32
+	ConfirmedAccess []byte
+	AcceptedAt      pgtype.Timestamptz
+}
+
+// Returns what the worker acts on, so it can tell whether a request re-armed
+// the retry with a new grant after the claim.
+func (q *Queries) LockReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, arg LockReleaseEventRoutingDeferredRetryParams) (LockReleaseEventRoutingDeferredRetryRow, error) {
 	row := db.QueryRow(ctx, lockReleaseEventRoutingDeferredRetry,
 		arg.JobID,
 		arg.OutboxID,
 		arg.Generation,
 		arg.NowAt,
 	)
-	var failed_attempts int32
-	err := row.Scan(&failed_attempts)
-	return failed_attempts, err
+	var i LockReleaseEventRoutingDeferredRetryRow
+	err := row.Scan(&i.FailedAttempts, &i.ConfirmedAccess, &i.AcceptedAt)
+	return i, err
 }
 
 const lockReleaseEventRoutingRecoveryFence = `-- name: LockReleaseEventRoutingRecoveryFence :one
@@ -330,13 +338,18 @@ WITH due AS MATERIALIZED (
     JOIN release_event_windows w ON w.id=i.window_id
     WHERE d.state='waiting' AND d.next_attempt_at<=$1::timestamptz
     ORDER BY d.next_attempt_at,d.job_id,d.outbox_id,d.generation
-    LIMIT 64
+    LIMIT $2::int
 )
 SELECT due.job_id, due.outbox_id, due.generation, due.accepted_at, due.confirmed_access, due.account_id, due.app_id, due.deployment_id, due.incident_id FROM due
 WHERE pg_try_advisory_xact_lock(hashtextextended(
     'gregale.routing-retry.deferred.'||due.job_id::text||'.'||due.outbox_id::text||'.'||due.generation::text,0))
 LIMIT 1
 `
+
+type NextReleaseEventRoutingDeferredRetryParams struct {
+	NowAt       pgtype.Timestamptz
+	ClaimWindow int32
+}
 
 type NextReleaseEventRoutingDeferredRetryRow struct {
 	JobID           pgtype.UUID
@@ -356,8 +369,8 @@ type NextReleaseEventRoutingDeferredRetryRow struct {
 // every retry path uses. The materialized candidates keep their order, so the
 // outer LIMIT tries the lock on rows earliest-due first and stops at the first
 // it gets.
-func (q *Queries) NextReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, nowAt pgtype.Timestamptz) (NextReleaseEventRoutingDeferredRetryRow, error) {
-	row := db.QueryRow(ctx, nextReleaseEventRoutingDeferredRetry, nowAt)
+func (q *Queries) NextReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, arg NextReleaseEventRoutingDeferredRetryParams) (NextReleaseEventRoutingDeferredRetryRow, error) {
+	row := db.QueryRow(ctx, nextReleaseEventRoutingDeferredRetry, arg.NowAt, arg.ClaimWindow)
 	var i NextReleaseEventRoutingDeferredRetryRow
 	err := row.Scan(
 		&i.JobID,
@@ -841,13 +854,13 @@ func (q *Queries) ReleaseEventRoutingRecoveryReceiptStillUnique(ctx context.Cont
 }
 
 const setRoutingRetryWorkerLockTimeout = `-- name: SetRoutingRetryWorkerLockTimeout :exec
-SELECT set_config('lock_timeout','2s',true)
+SELECT set_config('lock_timeout',$1::text,true)
 `
 
 // Routing retry workers bound every lock wait, so a wait that would outlast the
 // attempt fails while the worker can still record the attempt and back off.
-func (q *Queries) SetRoutingRetryWorkerLockTimeout(ctx context.Context, db DBTX) error {
-	_, err := db.Exec(ctx, setRoutingRetryWorkerLockTimeout)
+func (q *Queries) SetRoutingRetryWorkerLockTimeout(ctx context.Context, db DBTX, lockTimeout string) error {
+	_, err := db.Exec(ctx, setRoutingRetryWorkerLockTimeout, lockTimeout)
 	return err
 }
 

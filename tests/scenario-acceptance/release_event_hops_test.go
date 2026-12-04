@@ -2215,19 +2215,24 @@ func assertReleaseRoutingRetryBatch(t *testing.T, pool *pgxpool.Pool, account, a
 		t.Helper()
 		q := sqlc.New()
 		for _, item := range selection.Items {
+			claimAt := pgtype.Timestamptz{Time: time.Now(), Valid: true}
 			claim, err := q.ClaimReleaseEventRoutingHandlerRetrySelectionItem(ctx, waitTx, sqlc.ClaimReleaseEventRoutingHandlerRetrySelectionItemParams{
-				NowAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+				NowAt: claimAt, ClaimWindow: api.RoutingRetryClaimWindow,
 			})
 			mustOutputAssertion(t, err)
 			if claim.SelectionID.Bytes != uuid.MustParse(selection.SelectionID) || int(claim.Position)+1 != item.Position {
 				t.Fatalf("claimed selection %s position %d, want %s position %d", claim.SelectionID, claim.Position+1, selection.SelectionID, item.Position)
 			}
+			locked, err := q.LockReleaseEventRoutingHandlerRetrySelectionItem(ctx, waitTx, sqlc.LockReleaseEventRoutingHandlerRetrySelectionItemParams{
+				SelectionID: claim.SelectionID, Position: claim.Position, NowAt: claimAt,
+			})
+			mustOutputAssertion(t, err)
 			mustOutputAssertion(t, q.FinishReleaseEventRoutingHandlerRetrySelectionItem(ctx, waitTx, sqlc.FinishReleaseEventRoutingHandlerRetrySelectionItemParams{
 				SelectionID: claim.SelectionID, Position: claim.Position, State: "waiting", Reason: "delivery_capacity",
 				NextAttemptAt:        pgtype.Timestamptz{Time: pollAt, Valid: true},
 				CapacityWaitSourceID: claim.InvocationID, CapacityWaitScope: scope, ClaimSnapshot: claim.ClaimSnapshot,
 				Channel:       db.NotifyReleaseEventRoutingHandlerRetryReady,
-				LastAttemptAt: claim.AttemptAt, LastAttemptTrigger: claim.AttemptTrigger,
+				LastAttemptAt: claim.AttemptAt, LastAttemptTrigger: locked.AttemptTrigger,
 			}))
 		}
 	}
@@ -3892,12 +3897,15 @@ func assertDeferredRoutingRetryRunsOnce(t *testing.T, pool *pgxpool.Pool, now ti
 	q := sqlc.New()
 	holder, err := pool.Begin(ctx)
 	mustOutputAssertion(t, err)
-	_, err = q.NextReleaseEventRoutingDeferredRetry(ctx, holder, pgtype.Timestamptz{Time: now, Valid: true})
+	claimParams := sqlc.NextReleaseEventRoutingDeferredRetryParams{
+		NowAt: pgtype.Timestamptz{Time: now, Valid: true}, ClaimWindow: api.RoutingRetryClaimWindow,
+	}
+	_, err = q.NextReleaseEventRoutingDeferredRetry(ctx, holder, claimParams)
 	mustOutputAssertion(t, err)
 	other, err := pool.Begin(ctx)
 	mustOutputAssertion(t, err)
 	claimCtx, cancelClaim := context.WithTimeout(ctx, 2*time.Second)
-	_, err = q.NextReleaseEventRoutingDeferredRetry(claimCtx, other, pgtype.Timestamptz{Time: now, Valid: true})
+	_, err = q.NextReleaseEventRoutingDeferredRetry(claimCtx, other, claimParams)
 	cancelClaim()
 	if !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("second claim while the retry is held = %v, want no due retry", err)

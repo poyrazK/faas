@@ -100,7 +100,7 @@ SELECT state FROM release_event_routing_deferred_retries WHERE job_id=$1 AND out
 -- Routing retry workers bound every lock wait, so a wait that would outlast the
 -- attempt fails while the worker can still record the attempt and back off.
 -- name: SetRoutingRetryWorkerLockTimeout :exec
-SELECT set_config('lock_timeout','2s',true);
+SELECT set_config('lock_timeout',sqlc.arg(lock_timeout)::text,true);
 
 -- Claims the next due retry with a transaction advisory lock, skipping ones
 -- other workers hold, and takes no row lock: the worker locks the grant, then
@@ -118,15 +118,17 @@ WITH due AS MATERIALIZED (
     JOIN release_event_windows w ON w.id=i.window_id
     WHERE d.state='waiting' AND d.next_attempt_at<=sqlc.arg(now_at)::timestamptz
     ORDER BY d.next_attempt_at,d.job_id,d.outbox_id,d.generation
-    LIMIT 64
+    LIMIT sqlc.arg(claim_window)::int
 )
 SELECT due.* FROM due
 WHERE pg_try_advisory_xact_lock(hashtextextended(
     'gregale.routing-retry.deferred.'||due.job_id::text||'.'||due.outbox_id::text||'.'||due.generation::text,0))
 LIMIT 1;
 
+-- Returns what the worker acts on, so it can tell whether a request re-armed
+-- the retry with a new grant after the claim.
 -- name: LockReleaseEventRoutingDeferredRetry :one
-SELECT failed_attempts FROM release_event_routing_deferred_retries
+SELECT failed_attempts,confirmed_access,accepted_at FROM release_event_routing_deferred_retries
 WHERE job_id=sqlc.arg(job_id)::uuid AND outbox_id=sqlc.arg(outbox_id)::bigint AND generation=sqlc.arg(generation)::bigint
     AND state='waiting' AND next_attempt_at<=sqlc.arg(now_at)::timestamptz
 FOR UPDATE;

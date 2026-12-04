@@ -115,7 +115,7 @@ WITH due AS MATERIALIZED (
         coalesce(i.pending_wake_at=i.followup_due_at AND i.pending_wake_trigger IS NOT NULL,false)
             <> sqlc.narg(event_wake_first)::boolean,false),
         coalesce(i.followup_due_at,i.next_attempt_at),i.selection_id,i.position
-    LIMIT 64
+    LIMIT sqlc.arg(claim_window)::int
 ), picked AS MATERIALIZED (
     SELECT due.selection_id,due.position FROM due
     WHERE pg_try_advisory_xact_lock(hashtextextended(
@@ -124,11 +124,7 @@ WITH due AS MATERIALIZED (
 ), claimed AS (
     SELECT i.selection_id,i.position,i.accepted_at,i.routing_generation,i.invocation_id,i.invocation_created_at,i.replay_generation,
            s.batch_id,s.account_id,s.confirmed_access,s.parent_selection_id,s.target_window_id,s.target_deployment_id,b.incident_id,w.app_id,w.deployment_id,
-           pg_current_snapshot()::text AS claim_snapshot,clock_timestamp()::timestamptz AS attempt_at,
-           coalesce(CASE WHEN i.pending_wake_at=i.followup_due_at THEN i.pending_wake_trigger END,'scheduled_check')::text AS attempt_trigger,
-           (i.state='waiting' AND i.wait_reason='delivery_capacity')::boolean AS capacity_recheck,
-           CASE WHEN i.pending_wake_at=i.followup_due_at THEN coalesce(i.pending_wake_recorded_at,i.pending_wake_at)
-                END::timestamptz AS wake_recorded_at
+           pg_current_snapshot()::text AS claim_snapshot,clock_timestamp()::timestamptz AS attempt_at
     FROM picked p
     JOIN release_event_routing_handler_retry_selection_items i ON i.selection_id=p.selection_id AND i.position=p.position
     JOIN release_event_routing_handler_retry_selections s ON s.id=i.selection_id
@@ -136,17 +132,28 @@ WITH due AS MATERIALIZED (
     JOIN release_event_routing_incidents incident ON incident.id=b.incident_id
     JOIN release_event_windows w ON w.id=incident.window_id
 )
-SELECT c.*, CASE WHEN c.capacity_recheck AND c.attempt_trigger='scheduled_check' THEN EXISTS (
-        SELECT 1 FROM release_event_routing_handler_retry_slot_release_wait_matches m
-        WHERE m.selection_id=c.selection_id AND m.position=c.position
-    ) ELSE false END::boolean AS pending_slot_release
-FROM claimed c;
+SELECT c.* FROM claimed c;
 
+-- Locks a claimed item and reads, under that lock, what wakes write after the
+-- claim: the trigger of this attempt and whether it rechecks capacity.
 -- name: LockReleaseEventRoutingHandlerRetrySelectionItem :one
-SELECT true::boolean AS due FROM release_event_routing_handler_retry_selection_items
-WHERE selection_id=sqlc.arg(selection_id)::uuid AND position=sqlc.arg(position)::integer
-    AND state IN ('pending','waiting') AND (next_attempt_at<=sqlc.arg(now_at)::timestamptz OR followup_due_at<=sqlc.arg(now_at)::timestamptz)
-FOR UPDATE;
+WITH locked AS (
+    SELECT i.selection_id,i.position,i.failed_attempts,
+           coalesce(CASE WHEN i.pending_wake_at=i.followup_due_at THEN i.pending_wake_trigger END,'scheduled_check')::text AS attempt_trigger,
+           (i.state='waiting' AND i.wait_reason='delivery_capacity')::boolean AS capacity_recheck,
+           CASE WHEN i.pending_wake_at=i.followup_due_at THEN coalesce(i.pending_wake_recorded_at,i.pending_wake_at)
+                END::timestamptz AS wake_recorded_at
+    FROM release_event_routing_handler_retry_selection_items i
+    WHERE i.selection_id=sqlc.arg(selection_id)::uuid AND i.position=sqlc.arg(position)::integer
+        AND i.state IN ('pending','waiting') AND (i.next_attempt_at<=sqlc.arg(now_at)::timestamptz OR i.followup_due_at<=sqlc.arg(now_at)::timestamptz)
+    FOR UPDATE
+)
+SELECT l.failed_attempts,l.attempt_trigger,l.capacity_recheck,l.wake_recorded_at,
+    CASE WHEN l.capacity_recheck AND l.attempt_trigger='scheduled_check' THEN EXISTS (
+        SELECT 1 FROM release_event_routing_handler_retry_slot_release_wait_matches m
+        WHERE m.selection_id=l.selection_id AND m.position=l.position
+    ) ELSE false END::boolean AS pending_slot_release
+FROM locked l;
 
 -- name: ReadReleaseEventRoutingHandlerRetryWakeHealth :one
 SELECT count(*)::bigint AS ready_wakes,
@@ -416,6 +423,7 @@ WITH capacity_slot AS (
         next_attempt_at=CASE WHEN followup_due_at IS NULL THEN sqlc.arg(next_attempt_at)::timestamptz ELSE next_attempt_at END,
         followup_due_at=CASE WHEN followup_due_at IS NOT NULL THEN sqlc.arg(next_attempt_at)::timestamptz END,
         last_attempt_at=coalesce(sqlc.narg(last_attempt_at)::timestamptz,i.last_attempt_at),
+        failed_attempts=sqlc.arg(failed_attempts)::integer,
         last_attempt_trigger=CASE WHEN sqlc.narg(last_attempt_at)::timestamptz IS NOT NULL
             THEN sqlc.arg(last_attempt_trigger)::text ELSE i.last_attempt_trigger END,
         pending_wake_trigger=NULL,pending_wake_at=NULL,pending_wake_recorded_at=NULL,
