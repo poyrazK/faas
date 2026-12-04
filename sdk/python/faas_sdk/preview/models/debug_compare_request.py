@@ -31,7 +31,7 @@ class DebugCompareRequest:
     since: None | str | Unset = UNSET
     """Lookback duration (e.g. '24h'). Defaults to 1h for a shared window or 30m per side with before_after."""
     until: None | str | Unset = UNSET
-    """Window end (RFC3339). Empty = now."""
+    """Window end (RFC3339). Defaults to the settled telemetry cutoff for a shared window."""
     before_after: DebugCompareBeforeAfterRequest | Unset = UNSET
     """Supply both RFC3339 ends for manual windows or leave both empty to use a recorded full handoff."""
     rollout_stage: DebugCompareRolloutStageRequest | Unset = UNSET

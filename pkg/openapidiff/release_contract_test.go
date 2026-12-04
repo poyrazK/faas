@@ -120,6 +120,60 @@ func TestDeploymentContractIgnoresResponseExtensionsAndComparesTRACE(t *testing.
 	}
 }
 
+func TestDeploymentContractUsesEffectiveResponseSchemas(t *testing.T) {
+	stringResponse := `{"description":"ok","content":{"application/json":{"schema":{"type":"string"}}}}`
+	integerResponse := `{"description":"ok","content":{"application/json":{"schema":{"type":"integer"}}}}`
+	document := func(responses string) string {
+		return `{"openapi":"3.1.0","info":{"title":"Orders","version":"1"},"paths":{"/orders":{"get":{"responses":{` + responses + `}}}}}`
+	}
+	ranged := `"2XX":` + stringResponse
+	redundant := ranged + `,"200":` + stringResponse
+	override := ranged + `,"200":` + integerResponse
+	fallback := `"default":` + stringResponse
+	allRanges := `"1XX":` + stringResponse + `,"2XX":` + stringResponse + `,"3XX":` + stringResponse + `,"4XX":` + stringResponse + `,"5XX":` + stringResponse
+	for _, tc := range []struct {
+		name, baseline, target, breakingStatus string
+	}{
+		{name: "redundant exact removed", baseline: redundant, target: ranged},
+		{name: "redundant exact added", baseline: ranged, target: redundant},
+		{name: "exact overrides range", baseline: ranged, target: override, breakingStatus: "200"},
+		{name: "removing exact restores range", baseline: override, target: ranged, breakingStatus: "200"},
+		{name: "range overrides default", baseline: fallback, target: fallback + `,"4XX":` + integerResponse, breakingStatus: "4XX"},
+		{name: "exact overrides default", baseline: fallback, target: fallback + `,"404":` + integerResponse, breakingStatus: "404"},
+		{name: "all ranges cover default", baseline: fallback, target: allRanges},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			left := deploymentContractFixture(t, document(tc.baseline))
+			right := deploymentContractFixture(t, document(tc.target))
+			var result api.ReleaseDiffAPIContract
+			CompareDeploymentContracts(left, right, true, &result)
+			if result.Status != api.ReleaseDiffContractComplete || result.AdditionCount != 0 {
+				t.Fatalf("unexpected classification: %+v", result)
+			}
+			if tc.breakingStatus == "" {
+				if result.BreakingCount != 0 {
+					t.Fatalf("equivalent responses reported a break: %+v", result.Breaking)
+				}
+			} else if result.BreakingCount != 1 || result.Breaking[0].Kind != "type_change" || result.Breaking[0].ResponseStatus != tc.breakingStatus {
+				t.Fatalf("effective response change was lost: %+v", result.Breaking)
+			}
+		})
+	}
+}
+
+func TestDeploymentContractIgnoresPathsExtensions(t *testing.T) {
+	const original = `{"openapi":"3.1.0","info":{"title":"Orders","version":"1"},"paths":{"/orders":{"get":{"responses":{"200":{"description":"ok"}}}}}}`
+	before := deploymentContractFixture(t, original)
+	for _, extension := range []string{`"platform"`, `{"team":"platform"}`} {
+		after := deploymentContractFixture(t, strings.Replace(original, `"paths":{`, `"paths":{"x-owner":`+extension+`,`, 1))
+		var result api.ReleaseDiffAPIContract
+		CompareDeploymentContracts(before, after, true, &result)
+		if len(after.Paths) != 1 || result.Status != api.ReleaseDiffContractComplete || result.BreakingCount+result.AdditionCount+result.UnknownCount != 0 {
+			t.Fatalf("Paths extension affected the contract: %+v", result)
+		}
+	}
+}
+
 func TestDeploymentContractCapsDetailsAndKeepsDeterministicCounts(t *testing.T) {
 	paths := make([]string, 0, api.ReleaseDiffContractFindingsMax+3)
 	for i := api.ReleaseDiffContractFindingsMax + 2; i >= 0; i-- {

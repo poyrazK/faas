@@ -154496,7 +154496,7 @@ components:
         mirror: { type: string, format: uuid, description: "Mirror deployment id." }
         route: { type: [string, 'null'], description: "Optional exact-match route filter." }
         since: { type: [string, 'null'], description: "Lookback duration (e.g. '24h'). Defaults to 1h for a shared window or 30m per side with before_after." }
-        until: { type: [string, 'null'], description: "Window end (RFC3339). Empty = now." }
+        until: { type: [string, 'null'], description: "Window end (RFC3339). Defaults to the settled telemetry cutoff for a shared window." }
         before_after: { $ref: '#/components/schemas/DebugCompareBeforeAfterRequest' }
         rollout_stage: { $ref: '#/components/schemas/DebugCompareRolloutStageRequest' }
         windows: { $ref: '#/components/schemas/DebugCompareSavedWindows' }

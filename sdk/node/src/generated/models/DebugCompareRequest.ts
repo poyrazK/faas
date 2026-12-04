@@ -26,7 +26,7 @@ export type DebugCompareRequest = {
    */
   since?: string | null;
   /**
-   * Window end (RFC3339). Empty = now.
+   * Window end (RFC3339). Defaults to the settled telemetry cutoff for a shared window.
    */
   until?: string | null;
   before_after?: DebugCompareBeforeAfterRequest;

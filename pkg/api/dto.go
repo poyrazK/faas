@@ -13261,7 +13261,7 @@ type DebugCompareRequest struct {
 	Mirror         string                           `json:"mirror"`
 	Route          string                           `json:"route,omitempty"`
 	Since          string                           `json:"since,omitempty"` // duration string ("3h", "7d")
-	Until          string                           `json:"until,omitempty"` // RFC3339 or empty for now
+	Until          string                           `json:"until,omitempty"` // RFC3339 or empty for the settled telemetry cutoff
 	BeforeAfter    *DebugCompareBeforeAfterRequest  `json:"before_after,omitempty"`
 	RolloutStage   *DebugCompareRolloutStageRequest `json:"rollout_stage,omitempty"`
 	Windows        *DebugCompareSavedWindows        `json:"windows,omitempty"`

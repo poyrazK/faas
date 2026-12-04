@@ -54,12 +54,15 @@ func CompareRequests(base, candidate *Spec) (RequestComparison, error) {
 			if _, referenced := item.Raw["$ref"]; referenced {
 				return RequestComparison{}, errors.New("request compatibility cannot resolve referenced path items")
 			}
-			for _, method := range []string{"get", "post", "put", "patch", "delete", "options", "head", "trace"} {
+			for _, method := range pathItemMethods {
 				if _, declared := item.Raw[method]; declared && item.Methods[method] == nil {
 					return RequestComparison{}, errors.New("request compatibility requires parsed HTTP operations")
 				}
 			}
-			for method := range item.Methods {
+			for method, operation := range item.Methods {
+				if operation != nil && invalidDeclaredResponses(operation) {
+					return RequestComparison{}, errors.New("request compatibility requires valid declared responses")
+				}
 				keys[path+"\x00"+method] = true
 				if len(keys) > api.RequestCompatibilityMaxRoutes {
 					return RequestComparison{}, ErrRequestComparisonLimit

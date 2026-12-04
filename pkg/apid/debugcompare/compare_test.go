@@ -16,12 +16,16 @@ const targetID = "22222222-2222-4222-8222-222222222222"
 
 func TestBuildRetainedComparison(t *testing.T) {
 	now := time.Date(2026, 10, 17, 12, 0, 0, 0, time.UTC)
-	for _, mode := range []string{"default", "historical", "duration_clamp", "anchored_clamp", "one_side", "empty", "source_failure", "target_failure"} {
+	for _, mode := range []string{"default", "explicit_latest", "historical", "duration_clamp", "anchored_clamp", "one_side", "empty", "source_failure", "target_failure"} {
 		t.Run(mode, func(t *testing.T) {
 			req := api.DebugCompareRequest{Source: sourceID, Mirror: targetID, Route: "/orders"}
-			wantStart, wantEnd := now.Add(-time.Hour), now
+			wantEnd := now.Add(-api.RequestAnalyticsSettleLag)
+			wantStart := wantEnd.Add(-time.Hour)
 			clamped := false
 			switch mode {
+			case "explicit_latest":
+				req.Until = now.Format(time.RFC3339Nano)
+				wantStart, wantEnd = now.Add(-time.Hour), now
 			case "historical":
 				req.Since, req.Until = "2h", now.Add(-time.Hour).Format(time.RFC3339Nano)
 				wantStart, wantEnd = now.Add(-3*time.Hour), now.Add(-time.Hour)

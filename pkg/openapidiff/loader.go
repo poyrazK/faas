@@ -353,6 +353,9 @@ func LoadBytes(data []byte) (*Spec, error) {
 	// Top-level paths.
 	if rawPaths, ok := doc["paths"].(map[string]any); ok {
 		for pathKey, rawPI := range rawPaths {
+			if strings.HasPrefix(pathKey, "x-") {
+				continue
+			}
 			pi, err := parsePathItem(rawPI)
 			if err != nil {
 				return nil, fmt.Errorf("openapidiff: path %q: %w", pathKey, err)
@@ -419,6 +422,12 @@ func parseOperation(raw map[string]any) (*Operation, error) {
 		}
 	}
 	return op, nil
+}
+
+func invalidDeclaredResponses(op *Operation) bool {
+	raw, declared := op.Raw["responses"]
+	_, object := raw.(map[string]any)
+	return declared && (!object || len(op.Responses) == 0)
 }
 
 // parseResponse converts the raw YAML map for one response status

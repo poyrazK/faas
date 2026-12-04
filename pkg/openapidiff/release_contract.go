@@ -3,7 +3,6 @@ package openapidiff
 import (
 	"cmp"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 
@@ -136,13 +135,18 @@ func compareReleaseRequests(base, target *Spec, out *api.ReleaseDiffAPIContract)
 	}
 }
 
-// Release history must keep operation changes visible even when a particular
-// response cannot be interpreted. Mask shared responses with incomplete or
-// excessively complex evidence on both sides before using the existing differ.
+// Project the effective response for each comparison group before running
+// the structural differ. Keep operation changes visible when a response
+// cannot be interpreted.
 func releaseResponseViews(base, target *Spec, hasDocuments bool, unknown *[]api.ReleaseDiffContractFinding) (*Spec, *Spec) {
 	left, right := base.copyMaps(), target.copyMaps()
 	budget := api.RequestCompatibilityMaxNodes
 	for _, path := range unionSortedKeys(left.Paths, right.Paths) {
+		if strings.HasPrefix(path, "x-") {
+			delete(left.Paths, path)
+			delete(right.Paths, path)
+			continue
+		}
 		before, after := left.Paths[path], right.Paths[path]
 		if before == nil || after == nil {
 			continue
@@ -153,25 +157,25 @@ func releaseResponseViews(base, target *Spec, hasDocuments bool, unknown *[]api.
 				continue
 			}
 			cloneA, cloneB := *a, *b
-			if invalidReleaseResponses(a) || invalidReleaseResponses(b) {
+			if invalidDeclaredResponses(a) || invalidDeclaredResponses(b) {
 				cloneA.Responses, cloneB.Responses = nil, nil
 				*unknown = append(*unknown, api.ReleaseDiffContractFinding{Kind: "response_comparison_incomplete", Path: path, Method: strings.ToUpper(method)})
 			} else {
-				cloneA.Responses, cloneB.Responses = maps.Clone(a.Responses), maps.Clone(b.Responses)
-				for _, status := range unionSortedKeys(a.Responses, b.Responses) {
-					if strings.HasPrefix(status, "x-") {
-						delete(cloneA.Responses, status)
-						delete(cloneB.Responses, status)
-						continue
-					}
-					ra, rb := a.Responses[status], b.Responses[status]
-					if ra == nil || rb == nil {
-						continue
-					}
-					if !releaseResponseReady(base, ra, hasDocuments, &budget) || !releaseResponseReady(target, rb, hasDocuments, &budget) {
-						delete(cloneA.Responses, status)
-						delete(cloneB.Responses, status)
+				statuses := releaseResponseStatuses(a.Responses, b.Responses)
+				cloneA.Responses = make(map[string]*Response, len(statuses))
+				cloneB.Responses = make(map[string]*Response, len(statuses))
+				for _, status := range statuses {
+					ra, rb := effectiveReleaseResponse(a.Responses, status), effectiveReleaseResponse(b.Responses, status)
+					if ra != nil && rb != nil &&
+						(!releaseResponseReady(base, ra, hasDocuments, &budget) || !releaseResponseReady(target, rb, hasDocuments, &budget)) {
 						*unknown = append(*unknown, api.ReleaseDiffContractFinding{Kind: "response_comparison_incomplete", Path: path, Method: strings.ToUpper(method), ResponseStatus: status})
+						continue
+					}
+					if ra != nil {
+						cloneA.Responses[status] = ra
+					}
+					if rb != nil {
+						cloneB.Responses[status] = rb
 					}
 				}
 			}
@@ -181,10 +185,62 @@ func releaseResponseViews(base, target *Spec, hasDocuments bool, unknown *[]api.
 	return left, right
 }
 
-func invalidReleaseResponses(op *Operation) bool {
-	value, present := op.Raw["responses"]
-	_, object := value.(map[string]any)
-	return present && !object
+// Split both contracts at their declared exact codes and ranges. A range
+// covers the rest of its class, and default covers the remaining classes.
+func releaseResponseStatuses(baseline, target map[string]*Response) []string {
+	keys := unionSortedKeys(baseline, target)
+	var exact [5]int
+	var ranges [5]bool
+	for _, status := range keys {
+		class := releaseResponseClass(status)
+		if class < 0 {
+			continue
+		}
+		if status[1:] == "XX" {
+			ranges[class] = true
+		} else {
+			exact[class]++
+		}
+	}
+	defaultUsed := false
+	for class, count := range exact {
+		if !ranges[class] && count < 100 {
+			defaultUsed = true
+			break
+		}
+	}
+	return slices.DeleteFunc(keys, func(status string) bool {
+		if status == "default" {
+			return !defaultUsed
+		}
+		if class := releaseResponseClass(status); class >= 0 && status[1:] == "XX" {
+			return exact[class] == 100
+		}
+		return strings.HasPrefix(status, "x-")
+	})
+}
+
+func effectiveReleaseResponse(responses map[string]*Response, status string) *Response {
+	if response := responses[status]; response != nil {
+		return response
+	}
+	if releaseResponseClass(status) < 0 {
+		return nil
+	}
+	if response := responses[status[:1]+"XX"]; response != nil {
+		return response
+	}
+	return responses["default"]
+}
+
+func releaseResponseClass(status string) int {
+	if len(status) != 3 || status[0] < '1' || status[0] > '5' {
+		return -1
+	}
+	if status[1:] != "XX" && (status[1] < '0' || status[1] > '9' || status[2] < '0' || status[2] > '9') {
+		return -1
+	}
+	return int(status[0] - '1')
 }
 
 func releaseResponseReady(spec *Spec, response *Response, hasDocuments bool, budget *int) bool {
