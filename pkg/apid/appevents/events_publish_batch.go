@@ -56,6 +56,9 @@ func (s *Service) PublishEventBatch(w http.ResponseWriter, r *http.Request, acct
 	// (2026-11-12 throughput test: ~15–30 events/s per account).
 	pending := make([]preparedBatchEvent, 0, len(wire.Events))
 	cache := newBatchPrepareCache()
+	// Every event of a batch published while handling an async delivery is
+	// one hop past it, as a single publish is.
+	cache.asyncHop = api.NextAsyncHop(r.Header.Get(api.AsyncHopHeader))
 	for index, raw := range wire.Events {
 		prepared, result := s.prepareEventBatchItem(ctx, acct, producer, raw, cache)
 		if prepared.payload == nil {
@@ -165,6 +168,7 @@ func (s *Service) prepareEventBatchItem(ctx context.Context, acct state.Account,
 	}
 	envelope.EnvironmentID = environment
 	envelope.Producer = producer
+	envelope.AsyncHop = cache.asyncHop
 	trace := pkgtrace.InjectHeaders(ctx)
 	envelope.Traceparent, envelope.Tracestate, envelope.Baggage = trace["traceparent"], trace["tracestate"], trace["baggage"]
 	payload, err := json.Marshal(envelope)
@@ -206,6 +210,7 @@ func (s *Service) duplicateOrRejected(ctx context.Context, accountID string, env
 type batchPrepareCache struct {
 	environments map[string]batchEnvironment
 	schemas      map[[3]string]batchSchema
+	asyncHop     int
 }
 
 type batchEnvironment struct {

@@ -330,3 +330,29 @@ func TestDocsQueryCodes(t *testing.T) {
 		}
 	}
 }
+
+// A preview page has no url on the docs site, so docsHit and docsPageView
+// leave it out. The tool contracts must still accept the result: the agent
+// eval saw gregale_search_docs fail with "missing required field url" on
+// 3 of 5 searches once a preview page matched.
+func TestDocsToolContractsAcceptPreviewPagesWithoutURL(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	search, err := json.Marshal(docsSearchView{Query: "redis", RetrievedAt: now, Next: "read one with gregale_get_docs_page",
+		Results: []docsHit{{Page: "redis", Title: "Redis", Section: "bind", Preview: true, Snippet: "Bind a cache."}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(search), `"url"`) {
+		t.Fatalf("preview hit carries a url: %s", search)
+	}
+	if err := validateToolEnvelope("gregale_search_docs", search); err != nil {
+		t.Fatalf("search with a preview hit: %v", err)
+	}
+	page, err := json.Marshal(docsPageView{Page: "redis", Title: "Redis", Preview: true, Markdown: "# Redis", Headings: []docsHeadingView{}, RetrievedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateToolEnvelope("gregale_get_docs_page", page); err != nil {
+		t.Fatalf("preview page: %v", err)
+	}
+}

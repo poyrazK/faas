@@ -4313,6 +4313,15 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			if *profile != "" {
 				return printErr("Invalid flags", fmt.Errorf("%s applies to a single app and cannot be combined with --project, --only, or --project-slug", resourceSizeSpelling(explicit)))
 			}
+			if *localImages {
+				// The preview names the local-image services on the scan
+				// but builds and uploads nothing.
+				images, err := previewComposeLocalImages(ctx, sourceDir, splitCSV(*deployOnly), splitCSV(*deployExclude))
+				if err != nil {
+					return printErr("Could not prepare local images", err)
+				}
+				ctx = localImagesScanContext(ctx, images)
+			}
 			return runProjectDeployPreviewWithMode(ctx, client, *tarball, *projectSlug,
 				*bindingRepo, *productionBranch, *deployOnly, *deployExclude, *installID,
 				*deployShowAffected, *diffJSON,
@@ -9128,21 +9137,52 @@ func startupCrashExcerpt(detail string) []string {
 	if i < 0 {
 		return nil
 	}
+	return crashExcerptLines(strings.Split(detail[i+len(marker):], "\n"))
+}
+
+// crashExcerptLines returns up to eight of lines, starting at the last
+// error-looking one, or the last eight when none matches. Blank lines and
+// guest-init noise are dropped. A project deploy uses it on a failed
+// service's log lines, whose tail is often stack frames below the error.
+//
+// Stack frames ("at com.x.Exception...(X.java:1)", "... 12 more") are never
+// the start, though they may name an Exception class. A Python traceback
+// ends with its exception, whose class need not look like an error
+// ("psycopg2.errors.InsufficientPrivilege: ..."), so once the match is in a
+// traceback the excerpt is its tail.
+func crashExcerptLines(raw []string) []string {
 	var lines []string
-	for _, line := range strings.Split(detail[i+len(marker):], "\n") {
+	for _, line := range raw {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "guest-init: ") {
 			continue
 		}
 		lines = append(lines, line)
 	}
+	if len(lines) == 0 {
+		return nil
+	}
 	start := len(lines) - 8
 	for j := len(lines) - 1; j >= 0; j-- {
 		l := lines[j]
+		if strings.HasPrefix(l, "at ") || strings.HasPrefix(l, "... ") {
+			continue
+		}
 		if strings.Contains(l, "Error:") || strings.Contains(l, "[emerg]") || strings.HasPrefix(l, "Traceback ") ||
 			strings.HasPrefix(l, "panic:") || strings.Contains(l, "Exception") || strings.HasPrefix(l, "fatal error:") {
 			start = j
 			break
+		}
+	}
+	if match := start; match >= 0 {
+		for t := match; t >= 0; t-- {
+			if strings.HasPrefix(lines[t], "Traceback ") {
+				// The match is the traceback, or its final exception.
+				if t == match || match >= len(lines)-8 {
+					start = max(t, len(lines)-8)
+				}
+				break
+			}
 		}
 	}
 	if start < 0 {

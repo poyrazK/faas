@@ -211,6 +211,70 @@ func TestSafeDeployWorkerAdvancesPacedStageOnEvidence(t *testing.T) {
 	}
 }
 
+// TestSafeDeployWorkerSkipsIdleAppStages pins ADR-1321 amendment 1 at APID:
+// past the first stage, a worker record that shows the app idle since before
+// the rollout began advances without the stage's dwell. APID checks the
+// record itself, so a busy or first-stage record still waits.
+func TestSafeDeployWorkerSkipsIdleAppStages(t *testing.T) {
+	ctx := context.Background()
+	idle := func(step int, mutate func(*api.RolloutDecision)) *api.RolloutDecision {
+		d := breakerDecision(api.RolloutRuleAdvanceProbeEvidence, step, "")
+		d.WindowStart = time.Now().Add(-20 * time.Minute).UTC().Format(time.RFC3339Nano)
+		d.Candidate = &api.RolloutDecisionSample{ProbeRequests: 20}
+		d.Stable = &api.RolloutDecisionSample{Requests: 3, ProbeRequests: 60}
+		d.Signals = &api.RolloutDecisionSignals{}
+		if mutate != nil {
+			mutate(&d)
+		}
+		return &d
+	}
+	for _, tc := range []struct {
+		name     string
+		step     int
+		decision *api.RolloutDecision
+		wantOK   bool
+	}{
+		{name: "idle app past the first stage", step: 1, decision: idle(1, nil), wantOK: true},
+		{name: "idle app on the first stage", step: 0, decision: idle(0, nil)},
+		{name: "app with real traffic", step: 1, decision: idle(1, func(d *api.RolloutDecision) { d.Stable.Requests = 30 })},
+		{name: "window shorter than the lookback", step: 1, decision: idle(1, func(d *api.RolloutDecision) {
+			d.WindowStart = time.Now().Add(-5 * time.Minute).UTC().Format(time.RFC3339Nano)
+		})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDecisionFixture(ctx, t, "idle-worker")
+			if err := (*f.e.Store()).SetDeploymentCanaryState(ctx, f.canary.ID, "adaptive", tc.step, 4, time.Now().Add(-10*time.Second), "rolling_out"); err != nil {
+				t.Fatal(err)
+			}
+			canaryToken := "canary-service-secret-0000000000000001"
+			actionToken := "action-service-secret-0000000000000001"
+			mux := http.NewServeMux()
+			if err := (*f.e.S()).MountInternalSafeDeploy(mux, "127.0.0.1:9101", canaryToken, actionToken); err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(mux)
+			defer server.Close()
+			if err := (*f.e.Store()).StampSafeReleaseWorkerLease(ctx, time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			client := api.NewInternalSafeDeployClient(server.URL, canaryToken, actionToken)
+			tc.decision.StableDeploymentID = f.prior.ID
+			_, err := client.AdvanceCanaryWithDecision(ctx, f.canary.ID, tc.step, *tc.decision)
+			step := f.get(t).CanaryStep
+			if tc.wantOK {
+				if err != nil || step != tc.step+1 {
+					t.Fatalf("idle advance after 10s = step %d, err %v; want step %d", step, err, tc.step+1)
+				}
+				return
+			}
+			var problem *api.APIError
+			if !errors.As(err, &problem) || problem.Problem.Status != http.StatusConflict || step != tc.step {
+				t.Fatalf("advance after 10s = step %d, err %v; want 409 at step %d", step, err, tc.step)
+			}
+		})
+	}
+}
+
 func ptrDecision(rule string) *api.RolloutDecision {
 	d := breakerDecision(rule, 0, "")
 	return &d

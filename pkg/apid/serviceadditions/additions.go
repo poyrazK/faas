@@ -33,6 +33,9 @@ func Plan(ctx context.Context, store any, account state.Account, project state.P
 			return nil, err
 		}
 	}
+	if reconcile.ProjectReleaseHasImages(scan) && (safe.AddServices || safe.Configuration != nil) {
+		return nil, fmt.Errorf("atomic image releases cannot change membership or configuration")
+	}
 	if !safe.AddServices {
 		var serving []state.App
 		for _, app := range apps {
@@ -40,7 +43,7 @@ func Plan(ctx context.Context, store any, account state.Account, project state.P
 				serving = append(serving, app)
 			}
 		}
-		return reconcile.ProjectSafeSourceApps(serving, scan, safe.ReleaseCommand != nil, safe.Worker != nil)
+		return reconcile.ProjectSafeReleaseApps(serving, scan, safe.ReleaseCommand != nil, safe.Worker != nil)
 	}
 	if !available {
 		return nil, fmt.Errorf("service addition reservations are unavailable")

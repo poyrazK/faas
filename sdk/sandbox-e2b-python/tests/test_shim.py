@@ -296,6 +296,17 @@ class ShimTest(unittest.TestCase):
         with self.assertRaises(InvalidArgumentException):
             Sandbox.create("base", network="none", egress_proxy="office", **self.opts)
 
+    def test_create_caps_actions_and_names_an_org_profile(self) -> None:
+        # adr: 20261203195815 §2, §4 — an organization's profile by slug and
+        # the session's own action cap.
+        Sandbox.create("base", network="web", browser=True, browser_profile="crm", browser_profile_org="acme",
+                       browser_profile_mode="read_only", max_actions=40, **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "network": {"mode": "web"}, "browser": True,
+                                             "browser_profile": {"name": "crm", "mode": "read_only", "org": "acme"},
+                                             "max_actions": 40})
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", network="web", browser=True, browser_profile_org="acme", **self.opts)
+
     def test_browser_starts_chromium_and_answers_its_cdp_endpoint(self) -> None:
         # adr: 20261201180101 §1 — browser() starts Chromium once and hands
         # back a private CDP URL with its preview token.

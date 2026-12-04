@@ -248,6 +248,11 @@ type Querier interface {
 	AppRuntimeGeneration(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	AppSLOForReleaseGate(ctx context.Context, db DBTX, arg AppSLOForReleaseGateParams) (AppSLOForReleaseGateRow, error)
 	AppTaskCallersByHostIP(ctx context.Context, db DBTX, arg AppTaskCallersByHostIPParams) ([]AppTaskCallersByHostIPRow, error)
+	// Service DNS's caller lookup for app task VMs (ADR-576): the same identity
+	// AppTaskCallersByHostIP gives the service proxy, with the account and the
+	// task's created_at for the node readiness gate. created_at precedes the task
+	// VM's namespace, so the gate stays conservative.
+	AppTaskServiceAddressCallersByHostIP(ctx context.Context, db DBTX, arg AppTaskServiceAddressCallersByHostIPParams) ([]AppTaskServiceAddressCallersByHostIPRow, error)
 	// App task VMs are billed like instances (cost-control review 2026-11-19,
 	// N16). A task overlaps the window from started_at until finished_at; the
 	// caller bounds an unfinished task by its lease and timeout. started_at is

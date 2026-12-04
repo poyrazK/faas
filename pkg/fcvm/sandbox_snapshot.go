@@ -62,6 +62,7 @@ func (m *Manager) CaptureSandboxSnapshot(ctx context.Context, c SandboxCapture) 
 	// the browser's commands.
 	wake := c.Wake
 	wake.Browser = false
+	wake.warmCapture = true
 	if _, err := m.WakeSandbox(ctx, wake); err != nil {
 		return nil, SnapshotInfo{}, err
 	}

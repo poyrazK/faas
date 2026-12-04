@@ -29,6 +29,26 @@ func (c *Client) DeleteBrowserProfile(ctx context.Context, name string) error {
 	return c.do(ctx, "DELETE", "/v1/browser-profiles/"+url.PathEscape(name), nil, nil)
 }
 
+// ListOrgBrowserProfiles lists an organization's browser profiles by name
+// (ADR-20261203195815 §3).
+func (c *Client) ListOrgBrowserProfiles(ctx context.Context, org string) (SandboxBrowserProfileList, error) {
+	var out SandboxBrowserProfileList
+	return out, c.do(ctx, "GET", "/v1/orgs/"+url.PathEscape(org)+"/browser-profiles", nil, &out)
+}
+
+// CreateOrgBrowserProfile creates an organization's empty browser profile;
+// owners and admins may.
+func (c *Client) CreateOrgBrowserProfile(ctx context.Context, org, name string) (SandboxBrowserProfile, error) {
+	var out SandboxBrowserProfile
+	return out, c.do(ctx, "POST", "/v1/orgs/"+url.PathEscape(org)+"/browser-profiles", CreateBrowserProfileRequest{Name: name}, &out)
+}
+
+// DeleteOrgBrowserProfile deletes an organization's browser profile; it is
+// refused while a live session holds it.
+func (c *Client) DeleteOrgBrowserProfile(ctx context.Context, org, name string) error {
+	return c.do(ctx, "DELETE", "/v1/orgs/"+url.PathEscape(org)+"/browser-profiles/"+url.PathEscape(name), nil, nil)
+}
+
 // ListDesktopProfiles lists the account's saved desktop profiles by name
 // (ADR-20261124075005 amendment 10).
 func (c *Client) ListDesktopProfiles(ctx context.Context) (SandboxDesktopProfileList, error) {

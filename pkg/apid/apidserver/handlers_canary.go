@@ -111,6 +111,11 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 	if !requireWorkerLease {
 		audit.Actor = "account:" + acct.ID
 	}
+	// An idle app's later stages advance without their dwell: the worker's
+	// record must itself show the app idle since before the rollout began
+	// (ADR-1321 amendment 1), and APID checks it rather than trusting a flag.
+	idleSkip := requireWorkerLease && d.RolloutStartedAt != nil &&
+		api.IdleAppRolloutDecision(req.Decision, req.ExpectedStep, *d.RolloutStartedAt)
 	var gateDecision api.RouteGateDecision
 	var healthDecision api.RouteHealthDecision
 	var updated state.Deployment
@@ -122,7 +127,7 @@ func (s *server) advanceCanaryWithLeasePolicy(w http.ResponseWriter, r *http.Req
 			ExpectedStep: req.ExpectedStep, TrafficPercent: next.Percent,
 			ProfileGateDecision: &profileDecision, ProfileGateOverride: req.ProfileGateOverride, ProfileGateRollback: profileIntent == 0,
 			RequireSafeReleaseLease:   requireWorkerLease,
-			RequireCanaryStageElapsed: requireWorkerLease,
+			RequireCanaryStageElapsed: requireWorkerLease && !idleSkip,
 			CanaryStageDuration:       release.StageDwell(current, req.Decision),
 			Audit:                     audit,
 			RouteCheckFingerprint:     s.routeGateFingerprint,
