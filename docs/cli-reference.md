@@ -12493,6 +12493,20 @@ Leave an org you are a member of
 
 The last owner adds another owner or transfers ownership first. Personal orgs cannot be left.
 
+### org convert
+
+Move everything into your personal account and delete the org, in your signed-in browser
+
+`gregale org convert --org <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug | required |
+
+Only an org whose one member is you converts. Projects and apps move with their databases, domains, crons and secrets; the org&#39;s API keys are revoked and its subscription ends at the end of the period.
+
+Refused, naming each, while the org holds apps another account created or databases and buckets bound to no app, or while your personal plan does not fit what moves.
+
 ### org me
 
 Show current org membership

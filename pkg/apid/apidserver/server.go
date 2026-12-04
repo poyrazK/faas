@@ -2476,6 +2476,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/orgs/{slug}/owners", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.loadOrg(s.orgOwnersAvailable(s.requireStepUp(5*time.Minute)(s.addOrgOwner)))))))
 	mux.HandleFunc("POST /v1/orgs/{slug}/transfer_ownership", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.loadOrg(s.requireStepUp(5*time.Minute)(s.transferOrgOwnership))))))
 	mux.HandleFunc("POST /v1/orgs/{slug}/moves", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.loadOrg(s.orgMovesAvailable(s.requireStepUp(5*time.Minute)(s.moveIntoOrg)))))))
+	mux.HandleFunc("POST /v1/orgs/{slug}/convert", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.loadOrg(s.orgMovesAvailable(s.requireStepUp(5*time.Minute)(s.convertOrgToPersonal)))))))
 	mux.HandleFunc("GET /v1/invitations/{token}", s.authLimited(s.peekInvitation))
 	// Invitation acceptance requires the invitee's verified browser session.
 	// Bearer keys remain refused; recent MFA follows the invitee's policy.
@@ -6235,6 +6236,7 @@ func (s *server) handler() http.Handler {
 	mux.Handle("GET /dashboard/orgs/{slug}/transfer", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardOrgTransfer))))
 	mux.Handle("GET /dashboard/orgs/{slug}/delete", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardOrgDelete))))
 	mux.Handle("GET /dashboard/orgs/{slug}/move", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardOrgMove))))
+	mux.Handle("GET /dashboard/orgs/{slug}/convert", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardOrgConvert))))
 	mux.Handle("GET /dashboard/orgs/{slug}/owners/add", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardOrgOwnerAdd))))
 	mux.Handle("GET /dashboard/orgs/{slug}/owners/remove", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardOrgOwnerRemove))))
 	mux.Handle("POST /dashboard/mfa", s.dashboardAuthChain(middleware.AuthLimitConfig{

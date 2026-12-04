@@ -149,6 +149,7 @@ func convertOrgToPersonalTx(ctx context.Context, tx pgx.Tx, req OrgConvertReques
 		if err != nil {
 			return OrgConversion{}, &OrgConvertMoveError{Kind: subject.kind, Name: subject.name, Err: err}
 		}
+		move.SubjectName = subject.name
 		if req.DryRun {
 			move.DryRun, move.ID = true, ""
 		}

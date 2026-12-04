@@ -43,6 +43,15 @@ func (s *server) dashboardOrgDelete(w http.ResponseWriter, r *http.Request) {
 	s.renderOrgOwnerAction(w, r, "Delete organization", orgOwnerActionData{Action: "delete"})
 }
 
+// dashboardOrgConvert renders the confirm page the CLI hands converting an
+// organization to a personal account to (ADR-20261204061753). The page runs
+// the conversion as a dry run first and lists what would move.
+//
+// Mounted at GET /dashboard/orgs/{slug}/convert.
+func (s *server) dashboardOrgConvert(w http.ResponseWriter, r *http.Request) {
+	s.renderOrgOwnerAction(w, r, "Convert to a personal account", orgOwnerActionData{Action: "convert"})
+}
+
 // dashboardOrgMove renders the confirm page the CLI hands moving a project
 // or a standalone app into an organization to (ADR-20261129140000). The page
 // runs the move as a dry run first and lists what would move.

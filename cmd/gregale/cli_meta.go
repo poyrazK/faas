@@ -6012,6 +6012,7 @@ var cliCommands = []cliCommand{
 			{Name: "leave", Short: "Leave an org you are a member of", Notes: []string{"The last owner adds another owner or transfers ownership first. Personal orgs cannot be left."}, Positionals: []string{"ORG_SLUG"}, Flags: []cliFlag{
 				{Name: "yes", Short: "leave without prompting", Bool: true},
 			}},
+			{Name: "convert", Short: "Move everything into your personal account and delete the org, in your signed-in browser", Notes: []string{"Only an org whose one member is you converts. Projects and apps move with their databases, domains, crons and secrets; the org's API keys are revoked and its subscription ends at the end of the period.", "Refused, naming each, while the org holds apps another account created or databases and buckets bound to no app, or while your personal plan does not fit what moves."}, Flags: []cliFlag{orgSlugFlag}},
 			{Name: "seat-usage", Short: "Show seat usage", Flags: []cliFlag{orgSlugFlag}},
 			{Name: "invitations", Short: "Manage org invitations", Subcommands: []cliSub{
 				{Name: "list", Short: "List pending invitations", Flags: []cliFlag{

@@ -44,6 +44,7 @@ func (m *MemStore) convertOrgToPersonalLocked(req OrgConvertRequest) (OrgConvers
 		if err != nil {
 			return OrgConversion{}, &OrgConvertMoveError{Kind: subject.kind, Name: subject.name, Err: err}
 		}
+		move.SubjectName = subject.name
 		if req.DryRun {
 			move.DryRun, move.ID, move.CreatedAt = true, "", time.Time{}
 		}
