@@ -61,6 +61,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		BrowserRecording: browserRecordingFromProto(start.GetBrowserRecording()), Task: sandboxTaskFromProto(start.GetTask()),
 		EgressAllow: start.GetEgressAllow(), EgressDeny: start.GetEgressDeny(), WebDomainLog: start.GetWebDomainLog(),
 		Persistent: start.GetPersistent(), Base: start.GetBase(),
+		EgressProxyID: start.GetEgressProxyId(), EgressProxySealed: start.GetEgressProxySealed(),
 		Volume: sched.SandboxVolume{GB: int(start.GetVolumeGb()), BackupID: start.GetVolumeBackupId(),
 			BackupEvery: time.Duration(start.GetVolumeBackupIntervalMs()) * time.Millisecond,
 			NodeID:      start.GetVolumeNodeId(), StoredBackupID: start.GetVolumeStoredBackupId(),
@@ -98,7 +99,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 	hooks := sched.SandboxHooks{
 		Booted: func(_ context.Context, b sched.SandboxBooted) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: b.Method,
-				BootMs: b.BootMs, Actions: b.Actions, EgressPolicy: b.EgressPolicy, Reattached: b.Reattached, Base: b.Base}}})
+				BootMs: b.BootMs, Actions: b.Actions, EgressPolicy: b.EgressPolicy, EgressProxy: b.EgressProxy, Reattached: b.Reattached, Base: b.Base}}})
 		},
 		Activity: func(_ context.Context, a sched.SandboxActivity) error {
 			ev := &scheddpb.SandboxRunActivity{CallsInFlight: int32(a.CallsInFlight)}
@@ -258,7 +259,7 @@ func sandboxActionFromProto(a *scheddpb.SandboxRunAction) *sched.SandboxAction {
 		Submit: a.GetSubmit(), Key: a.GetKey(), Direction: a.GetDirection(), MaxChars: int(a.GetMaxChars()),
 		Timeout: time.Duration(a.GetTimeoutMs()) * time.Millisecond, MaxOutputBytes: a.GetMaxOutputBytes(), Screenshot: a.GetScreenshot(),
 		Values: a.GetValues(), WaitFor: a.GetWaitFor(), WaitMS: a.GetWaitMs(), Paths: a.GetPaths(), Tab: int(a.GetTab()),
-		Desktop: desktopActionFromProto(a.GetDesktop())}
+		Desktop: desktopActionFromProto(a.GetDesktop()), MCPTool: a.GetMcpTool(), MCPArguments: a.GetMcpArguments()}
 }
 
 // desktopActionFromProto is a desktop action's fields (ADR-20261124075005
@@ -269,7 +270,7 @@ func desktopActionFromProto(d *scheddpb.SandboxRunDesktopAction) *sched.SandboxD
 	}
 	return &sched.SandboxDesktopAction{X: int(d.GetX()), Y: int(d.GetY()), HasPoint: d.GetHasPoint(), ToX: int(d.GetToX()), ToY: int(d.GetToY()),
 		Button: d.GetButton(), Double: d.GetDouble(), Amount: int(d.GetAmount()), Keys: d.GetKeys(), App: d.GetApp(), AppArgs: d.GetAppArgs(),
-		Target: d.GetTarget(), SettleMS: int(d.GetSettleMs())}
+		Target: d.GetTarget(), SettleMS: int(d.GetSettleMs()), Ref: int(d.GetRef()), ElementAction: d.GetElementAction(), Scope: d.GetScope()}
 }
 
 // DeleteSandboxVolume removes a persistent session's workspace volume from

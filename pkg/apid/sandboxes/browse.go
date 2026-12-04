@@ -132,7 +132,7 @@ type BrowserStore interface {
 // plan's SandboxMaxLifetimeSec (ADR-20261201180101 §3). A call already
 // linked returns its session
 // with existing set.
-func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, url string, maxChars int, record bool,
+func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, url string, maxChars int, record bool, egressProxy string,
 	call agentstore.SandboxTaskCall) (sb agentstore.Sandbox, existing bool, prob *api.Problem) {
 	store, ok := h.Store.(BrowserStore)
 	if !ok || h.Store == nil {
@@ -147,7 +147,8 @@ func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, u
 		return sb, false, api.ErrAgentLimit(acct.Plan, "SandboxMaxLifetimeSec", 0, 1)
 	}
 	a, prob := h.admission(ctx, acct, createBody{CreateSandboxRequest: api.CreateSandboxRequest{Preset: agentpresets.Names()[0],
-		Browser: true, Record: record, Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb}, IdleTimeoutS: idle, LifetimeS: lifetime}})
+		Browser: true, Record: record, Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb, EgressProxy: egressProxy},
+		IdleTimeoutS: idle, LifetimeS: lifetime}})
 	if prob != nil {
 		return sb, false, prob
 	}
@@ -198,7 +199,7 @@ func (h *Handler) ActionResult(w http.ResponseWriter, r *http.Request, acct stat
 func ActionResultView(id string, seq int, res agentstore.SandboxActionResult) api.SandboxActionResult {
 	out := api.SandboxActionResult{SandboxID: id, Seq: seq, Kind: res.Kind, URL: res.Args.URL, Ref: res.Args.Ref, Key: res.Args.Key,
 		Direction: res.Args.Direction, Values: res.Args.Values, WaitFor: res.Args.WaitFor, WaitMS: res.Args.WaitMS, Paths: res.Args.Paths,
-		Tab: res.Args.Tab, State: res.State, ExitCode: res.ExitCode}
+		Tab: res.Args.Tab, Tool: res.Args.Tool, State: res.State, ExitCode: res.ExitCode}
 	if res.Screenshot.Key != "" && res.Screenshot.Bytes > 0 {
 		out.ScreenshotURL = "/v1/sandboxes/" + id + "/actions/" + strconv.Itoa(seq) + "/screenshot"
 	}

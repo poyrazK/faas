@@ -33,9 +33,10 @@ const (
 )
 
 // BrowserOpener admits a gregale_browser session, recorded when record
-// (ADR-20261201081510 §2); the sandboxes handler's AdmitBrowserSession is
-// one.
-type BrowserOpener func(ctx context.Context, acct state.Account, url string, maxChars int, record bool,
+// (ADR-20261201081510 §2) and leaving through the account's egress proxy
+// named egressProxy when set (ADR-20261202083459 §1); the sandboxes
+// handler's AdmitBrowserSession is one.
+type BrowserOpener func(ctx context.Context, acct state.Account, url string, maxChars int, record bool, egressProxy string,
 	call agentstore.SandboxTaskCall) (agentstore.Sandbox, bool, *api.Problem)
 
 // BrowserSessionStore records gregale_browser actions and settles ended
@@ -82,6 +83,9 @@ type browserArguments struct {
 	Tab     int      `json:"tab"`
 	// Record records an opened session (ADR-20261201081510 §2).
 	Record bool `json:"record"`
+	// EgressProxy names the account's egress proxy an opened session
+	// leaves through (ADR-20261202083459 §1).
+	EgressProxy string `json:"egress_proxy"`
 }
 
 func browserTool() rapTool {
@@ -117,6 +121,8 @@ func browserTool() rapTool {
 					"description": "Also capture the viewport as a JPEG; the result's screenshot_url serves it for a day after the session ends"},
 				"record": map[string]any{"type": "boolean",
 					"description": "open records the session: its frames and a timeline of its actions; close returns recording_url, a replay page"},
+				"egress_proxy": map[string]any{"type": "string", "maxLength": 63,
+					"description": "open's session leaves the internet through the account's egress proxy of this name"},
 				"max_chars": map[string]any{"type": "integer", "minimum": 1, "maximum": api.SandboxBrowseMaxChars,
 					"description": fmt.Sprintf("The most page text the snapshot keeps; %d when omitted", api.SandboxBrowserSnapshotDefaultChars)},
 			},
@@ -150,6 +156,9 @@ func browserArgs(raw json.RawMessage) (browserArguments, agentstore.SandboxActio
 	if args.Action != "open" && args.Action != "close" && !browserActions[args.Action] {
 		return args, act, "action must be open, navigate, click, hover, type, select, press, scroll, wait, back, snapshot, tab_open, " +
 			"tab_switch, tab_close or close"
+	}
+	if args.EgressProxy != "" && args.Action != "open" {
+		return args, act, "egress_proxy is open's; a session keeps the proxy it opened with"
 	}
 	if args.Action != "open" && args.SessionID == "" {
 		return args, act, args.Action + " needs the session_id open returned"
@@ -190,7 +199,7 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 	}
 	call := agentstore.SandboxTaskCall{EndpointID: grant.EndpointID, ThreadID: grant.ThreadID, ToolCallID: inv.ID, IssuedAt: grant.IssuedAt}
 	if args.Action == "open" {
-		sb, existing, problem := h.BrowserOpen(ctx, caller.Account, args.URL, act.MaxChars, args.Record, call)
+		sb, existing, problem := h.BrowserOpen(ctx, caller.Account, args.URL, act.MaxChars, args.Record, args.EgressProxy, call)
 		if problem != nil {
 			if problem.Status < http.StatusInternalServerError {
 				return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: %s: %s", toolBrowser, problem.Title, problem.Detail))
@@ -314,7 +323,11 @@ type browserToolResult struct {
 	// Downloads are the files the action downloaded into the workspace
 	// (ADR-20261201180101 §2).
 	Downloads []json.RawMessage `json:"downloads,omitempty"`
-	ResultURL string            `json:"result_url,omitempty"`
+	// Challenge is the CAPTCHA the page shows, and Notice tells the model a
+	// person was asked to solve it (ADR-20261202083459 §3).
+	Challenge json.RawMessage `json:"challenge,omitempty"`
+	Notice    string          `json:"notice,omitempty"`
+	ResultURL string          `json:"result_url,omitempty"`
 	// ScreenshotURL serves the action's screenshot; ScreenshotError says
 	// why an asked-for one was not kept.
 	ScreenshotURL   string `json:"screenshot_url,omitempty"`
@@ -335,7 +348,13 @@ type browserSnapshot struct {
 	WaitMet       *bool             `json:"wait_met"`
 	PopupsBlocked int               `json:"popups_blocked"`
 	Downloads     []json.RawMessage `json:"downloads"`
+	Challenge     json.RawMessage   `json:"challenge"`
 }
+
+// browserChallengeNotice is what the model reads when its page shows a
+// CAPTCHA. Agents get no live link (ADR-20261128180713 §1).
+const browserChallengeNotice = "A CAPTCHA is on the page. Gregale does not solve CAPTCHAs; it needs a person in the live view, " +
+	"and the account is alerted. Do not try to solve it. Take a snapshot later to continue, or tell the user it is waiting."
 
 // browserEndResult reads what the action left: the snapshot when the
 // command exited 0 with its JSON, and otherwise why it failed.
@@ -351,6 +370,9 @@ func browserEndResult(end agentstore.SandboxActionEnd) browserToolResult {
 		result.URL, result.Title, result.Status, result.Elements = snap.URL, snap.Title, snap.Status, snap.Elements
 		result.MoreElements, result.Text, result.Truncated = snap.MoreElements, snap.Text, snap.Truncated
 		result.Tabs, result.WaitMet, result.PopupsBlocked, result.Downloads = snap.Tabs, snap.WaitMet, snap.PopupsBlocked, snap.Downloads
+		if len(snap.Challenge) > 0 && string(snap.Challenge) != "null" {
+			result.Challenge, result.Notice = snap.Challenge, browserChallengeNotice
+		}
 	case end.ExitCode == nil:
 		result.Error = "the session ended before the action finished"
 		if end.OutcomeCode != "" {

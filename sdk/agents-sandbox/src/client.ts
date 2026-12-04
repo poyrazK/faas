@@ -27,6 +27,11 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
   ramMb?: number;
   /** Egress: none, registries (default: package registries over 443) or web. */
   network?: 'none' | 'registries' | 'web';
+  /**
+   * The account's egress proxy a web session leaves through, by name
+   * (gregale sandbox browser proxies). Implies network web.
+   */
+  egressProxy?: string;
   /** Idle seconds before the session freezes, within the plan's limits. */
   idleTimeoutS?: number;
   /** Seconds the session may live, within SandboxMaxLifetimeSec. */
@@ -286,10 +291,16 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
 
 /** The create request for options, as POST /v1/sandboxes takes it. */
 function createBody(options: GregaleSandboxClientOptions): Record<string, unknown> {
+  let network = options.network;
+  if (options.egressProxy) {
+    // A customer egress proxy is for web sessions (ADR-20261202083459 §1).
+    if (network !== undefined && network !== 'web') throw new TypeError("egressProxy needs network 'web'");
+    network = 'web';
+  }
   return {
     preset: options.preset ?? 'codex',
     ram_mb: options.ramMb,
-    network: options.network ? { mode: options.network } : undefined,
+    network: network ? { mode: network, egress_proxy: options.egressProxy || undefined } : undefined,
     idle_timeout_s: options.idleTimeoutS,
     lifetime_s: options.lifetimeS,
     labels: options.labels,

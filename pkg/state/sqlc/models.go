@@ -2520,6 +2520,13 @@ type AppVerificationContract struct {
 	UpdatedAt      pgtype.Timestamptz
 }
 
+type AppWafEmergencyExclusion struct {
+	AppID     pgtype.UUID
+	RuleID    string
+	CreatedBy pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
 type AppWakeTransition struct {
 	ID           pgtype.UUID
 	AppID        pgtype.UUID
@@ -17616,6 +17623,31 @@ type SandboxAction struct {
 	IdempotencyKey pgtype.Text
 }
 
+// ADR-20261202083459 CAPTCHAs browser sessions reached; agentd inserts, meterd delivers and records the outcome.
+type SandboxBrowserChallenge struct {
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	SandboxID          pgtype.UUID
+	Provider           string
+	PageOrigin         string
+	State              string
+	Attempts           int32
+	AvailableAt        pgtype.Timestamptz
+	LeaseUntil         pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	LastError          pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	ChannelsNotifiedAt pgtype.Timestamptz
+	ChannelsDelivered  bool
+}
+
+// ADR-20261202083459 notification channels that get sandbox browser CAPTCHA alerts; apid is the only writer.
+type SandboxBrowserChallengeChannel struct {
+	AccountID pgtype.UUID
+	ChannelID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
 // ADR-20261128180713 §2 browser profiles; apid inserts rows, sets writer_session_id and delete_requested_at; agentd records saves and deletes rows.
 type SandboxBrowserProfile struct {
 	ID                pgtype.UUID
@@ -17685,6 +17717,20 @@ type SandboxEgressPolicy struct {
 	AllowRules []string
 	DenyRules  []string
 	UpdatedAt  pgtype.Timestamptz
+}
+
+// ADR-20261202083459 customer egress proxies for web sandbox sessions; apid is the only writer.
+type SandboxEgressProxy struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Name          string
+	Host          string
+	Port          int32
+	Scheme        string
+	SealedUrl     []byte
+	AupAcceptedBy pgtype.UUID
+	AupAcceptedAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
 }
 
 // ADR-20261027090013 §11 exposed sandbox ports; apid inserts and deletes rows; gatewayd-internal caches them to route preview hosts.
@@ -17758,6 +17804,8 @@ type SandboxSession struct {
 	Record             bool
 	// ADR-20261124075005: a desktop session's screen as WIDTHxHEIGHT; agentd starts gregale-desktop at it. NULL: not a desktop.
 	DesktopResolution pgtype.Text
+	// ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.
+	EgressProxyID pgtype.UUID
 }
 
 type SandboxSessionCapture struct {

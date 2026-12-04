@@ -664,8 +664,17 @@ type CreateDeploymentRequest struct {
 	TrafficPercent *int   `json:"traffic_percent,omitempty"`
 }
 
+// StartupProbeFailure is an observed, unsuccessful HTTP startup probe.
+type StartupProbeFailure struct {
+	Method     string `json:"method"`
+	Path       string `json:"path"`
+	HTTPStatus int    `json:"http_status"`
+}
+
 // DeploymentResponse is a deployment as returned by the API.
 type DeploymentResponse struct {
+	StartupProbeFailure *StartupProbeFailure `json:"startup_probe_failure,omitempty"`
+
 	DurableEntityValidator *DurableEntityValidatorDeploymentInfo `json:"durable_entity_validator,omitempty"`
 	ID                     string                                `json:"id"`
 	AppID                  string                                `json:"app_id"`

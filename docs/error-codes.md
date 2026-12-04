@@ -914,6 +914,12 @@ HTTP 404 Not Found · Edge rule not found
 
 HTTP 412 Precondition Failed · Edge rules changed
 
+### `edge_waf_emergency_exclusion_limit`
+
+HTTP 409 Conflict · WAF emergency rule exclusion limit reached
+
+See [Security](security.md#gregale-emergency-rules).
+
 ### `egress_allowlist_too_long`
 
 HTTP 400 Bad Request · Egress allowlist too long
@@ -925,6 +931,10 @@ See [Networking](networking.md#outbound-connections).
 HTTP 400 Bad Request · Too many egress ports
 
 See [Networking](networking.md#outbound-connections).
+
+### `egress_proxy_unavailable`
+
+HTTP 409 Conflict · Egress proxy unavailable
 
 ### `email_missing`
 

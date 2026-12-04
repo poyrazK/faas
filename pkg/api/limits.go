@@ -2458,6 +2458,11 @@ const PostReleaseWatchBatchSize = 100
 // Plan-independent, like the first-wake rollback.
 const ConfigRevisionsRetained = 100
 const ConfigRevisionsListMax = 100
+
+// ProjectEnvironmentConfigVersionsListDefault is how many configuration
+// versions `environment env history` lists without --limit
+// (ADR-20261128195037 §1.6); at most ConfigRevisionsListMax.
+const ProjectEnvironmentConfigVersionsListDefault = 20
 const ConfigGuardWindowMinutes = 10
 const ConfigGuardMaxWait = 24 * time.Hour
 const ConfigGuardBaseline = time.Hour
@@ -10681,6 +10686,32 @@ const (
 	// groups it returns (ADR-831 amendment 13).
 	EdgeWAFReviewMaxEvents = 5000
 	EdgeWAFReviewMaxGroups = 50
+	// EdgeWAFEmergencyRulesMax bounds the WAF emergency rules in the
+	// platform's set and EdgeWAFEmergencyRuleBytes the SecLang of each
+	// (ADR-20261202210153): every request to every app is checked against
+	// the active ones, so the set stays small.
+	EdgeWAFEmergencyRulesMax  = 50
+	EdgeWAFEmergencyRuleBytes = 8 << 10
+	// EdgeWAFEmergencyTitleMaxBytes and EdgeWAFEmergencyReferenceMaxBytes
+	// bound the title and reference customers see for each rule.
+	EdgeWAFEmergencyTitleMaxBytes     = 200
+	EdgeWAFEmergencyReferenceMaxBytes = 500
+	// EdgeWAFEmergencyMsPerAppPerSecond and EdgeWAFEmergencyMsPerAppBurst
+	// bound one app's in-path emergency checks in worker milliseconds. They
+	// are a budget of their own, with slots of their own
+	// (EdgeWAFEmergencySlots per node), so emergency checks never spend what an
+	// app's kind=waf rule needs (ADR-20261202210153 decision 5). The full
+	// 50-rule set costs about 0.06 ms a request without a body, so 250 ms/s
+	// checks a few thousand requests a second per app.
+	EdgeWAFEmergencyMsPerAppPerSecond = 250
+	EdgeWAFEmergencyMsPerAppBurst     = 500
+	// EdgeWAFEmergencyEventsPerRuleApp is how many matches of one emergency
+	// rule on one app a gateway keeps as events per minute, and
+	// EdgeWAFEmergencyEventsMax how many emergency events it keeps per
+	// minute in all: a quarter of its 2,000-event queue, so a fleet-wide
+	// exploit scan cannot crowd out the events of customers' own rules.
+	EdgeWAFEmergencyEventsPerRuleApp = 10
+	EdgeWAFEmergencyEventsMax        = 500
 	// EdgeWAFPromotionMinRuleAgeDays is how old an observe or warn WAF rule
 	// must be before suggestions offer to switch it to block
 	// (ADR-20261020105000 amendment 2). The review behind the offer reads
@@ -12250,6 +12281,19 @@ func EdgeWAFInlineSlots(procs int) int {
 	return min(max(procs-1, EdgeWAFInlineMinSlots), EdgeWAFInlineMaxSlots)
 }
 
+// EdgeWAFEmergencySlots is the number of in-path WAF emergency check slots
+// for a gatewayd-internal with procs processors: a quarter of the kind=waf
+// in-path slots (EdgeWAFInlineSlots), at least one, in a pool of their own
+// (ADR-20261202210153 decision 5), so kind=waf load can never switch
+// emergency rules off. The two pools together exceed procs-1: under a flood
+// of both, in-path checks can hold every processor. Emergency checks are
+// short (about 0.06 ms for the full set) and budgeted per app
+// (EdgeWAFEmergencyMsPerAppPerSecond), so that takes a flood across many
+// apps.
+func EdgeWAFEmergencySlots(procs int) int {
+	return max(EdgeWAFInlineSlots(procs)/4, 1)
+}
+
 // EffectiveRetryMaxAttempts resolves a requested durable-invocation attempt
 // count against the account plan. Zero means "inherit" on input, never
 // "unlimited" on output. Plans without a retry allowance still receive one
@@ -12444,6 +12488,10 @@ var (
 	SandboxBrowserUploadPathsMax  = 10
 	SandboxBrowserValueMaxChars   = 256
 	SandboxBrowserTabsMax         = 10
+	// ADR-20261202083459 §4: a browser action of kind mcp calls one
+	// Playwright MCP tool with at most SandboxBrowserMCPArgumentsMaxBytes of
+	// JSON arguments.
+	SandboxBrowserMCPArgumentsMaxBytes = 8 << 10
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.
@@ -12490,6 +12538,10 @@ var (
 	// SandboxBrowserDownloadDefaultMB.
 	SandboxBrowserDownloadMaxMB     = [4]int{0, 100, 500, 1024}
 	SandboxBrowserDownloadDefaultMB = 100
+	// SandboxBrowserChallengeNotifyIntervalSec: a session whose browser
+	// reaches a CAPTCHA asks a person to solve it at most once per interval
+	// (ADR-20261202083459 §3).
+	SandboxBrowserChallengeNotifyIntervalSec = 900
 	// SandboxScreenshotMaxBytes caps one gregale_browser screenshot; a larger
 	// one is not kept. SandboxScreenshotRetentionSec is how long a session's
 	// screenshots outlive it (ADR-20261117065818 §5).
@@ -12537,6 +12589,11 @@ var (
 	SandboxDesktopAppArgsMax         = 16
 	SandboxDesktopArgMaxBytes        = 1024
 	SandboxDesktopTargetMaxBytes     = 2048
+	// A desktop's accessibility tree (amendment 9) lists at most
+	// SandboxDesktopTreeMaxElements elements; gregale-desktop tree cuts the
+	// rest and says so. A tree's refs number its elements from 1, so an
+	// element action's ref is at most this too.
+	SandboxDesktopTreeMaxElements = 400
 	// SandboxWebDistinctDomains bounds the registrable domains one web-mode
 	// session may reach (ADR-20261112121456 §4); vmmd grants no new one past
 	// it. A browser touches many domains per page, so it is above the per-run
@@ -12549,6 +12606,9 @@ var (
 	// log keeps (ADR-20261117091026 §4); its granted ones are bounded by
 	// SandboxWebDistinctDomains.
 	SandboxEgressRefusedLogMax = 1000
+	// SandboxEgressProxiesMax bounds the customer egress proxies an account
+	// registers (ADR-20261202083459 §1). Free registers none.
+	SandboxEgressProxiesMax = [4]int{0, 2, 5, 20}
 
 	// AgentEgressHandshakeMaxAgeSec bounds how old the agent tunnel's latest
 	// WireGuard handshake may be when a sandbox session boots on it

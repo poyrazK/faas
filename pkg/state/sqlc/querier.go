@@ -225,6 +225,7 @@ type Querier interface {
 	// the project production lane (ADR-1451 amendment 1).
 	AppConfigGuardTelemetry(ctx context.Context, db DBTX, arg AppConfigGuardTelemetryParams) (AppConfigGuardTelemetryRow, error)
 	AppConnectionBudgetDatabaseIDs(ctx context.Context, db DBTX, arg AppConnectionBudgetDatabaseIDsParams) ([]string, error)
+	AppExistsForWAFEmergencyExclusion(ctx context.Context, db DBTX, appID pgtype.UUID) (bool, error)
 	AppHealthHistoryTarget(ctx context.Context, db DBTX, arg AppHealthHistoryTargetParams) (string, error)
 	AppHealthNotificationRecipients(ctx context.Context, db DBTX, arg AppHealthNotificationRecipientsParams) (AppHealthNotificationRecipientsRow, error)
 	AppManagedPostgresBindingInventory(ctx context.Context, db DBTX, arg AppManagedPostgresBindingInventoryParams) ([]AppManagedPostgresBindingInventoryRow, error)
@@ -252,6 +253,7 @@ type Querier interface {
 	// caller bounds an unfinished task by its lease and timeout. started_at is
 	// bounded below by the longest a task can run so the index stays selective.
 	AppTasksInBillingWindow(ctx context.Context, db DBTX, arg AppTasksInBillingWindowParams) ([]AppTasksInBillingWindowRow, error)
+	AppWAFEmergencyExclusionExists(ctx context.Context, db DBTX, arg AppWAFEmergencyExclusionExistsParams) (bool, error)
 	// App webhook delivery outbox (ADR-20261101093517).
 	// A retried source event already recorded for this webhook needs no outbox
 	// room (ADR-20261129210000).
@@ -915,6 +917,9 @@ type Querier interface {
 	CopyDeploymentPublicBuildURLs(ctx context.Context, db DBTX, arg CopyDeploymentPublicBuildURLsParams) error
 	CopyDeploymentRuntimeUpgradeBaseline(ctx context.Context, db DBTX, arg CopyDeploymentRuntimeUpgradeBaselineParams) error
 	CopyDeploymentRuntimeUpgradeTarget(ctx context.Context, db DBTX, arg CopyDeploymentRuntimeUpgradeTargetParams) error
+	// A clone without a checkpoint links the stage to its source's groups, as it
+	// copies the source's shared secrets.
+	CopyProjectEnvironmentSecretGroupLinks(ctx context.Context, db DBTX, arg CopyProjectEnvironmentSecretGroupLinksParams) (int64, error)
 	// Values and source versions stay in app_secrets; references receive a new
 	// catalog identity. Ownership and runtime evidence are deliberately absent.
 	CopyProjectEnvironmentSecretReferences(ctx context.Context, db DBTX, arg CopyProjectEnvironmentSecretReferencesParams) (int64, error)
@@ -922,6 +927,8 @@ type Querier interface {
 	// An environment clone copies the source environment's shared secrets as it
 	// copies app secrets: the envelope is not bound to an environment.
 	CopyProjectEnvironmentSecrets(ctx context.Context, db DBTX, arg CopyProjectEnvironmentSecretsParams) (int64, error)
+	CopyPullRequestBranchPreviewSecrets(ctx context.Context, db DBTX, arg CopyPullRequestBranchPreviewSecretsParams) (int64, error)
+	CopyPullRequestBranchPreviewValues(ctx context.Context, db DBTX, arg CopyPullRequestBranchPreviewValuesParams) (int64, error)
 	CopyRetryDeploymentEnvironmentOwner(ctx context.Context, db DBTX, arg CopyRetryDeploymentEnvironmentOwnerParams) error
 	CopyRetryDeploymentWorkloadSpec(ctx context.Context, db DBTX, arg CopyRetryDeploymentWorkloadSpecParams) error
 	CountAPISandboxLibraryScenarios(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
@@ -963,6 +970,7 @@ type Querier interface {
 	// AppErrorsMaxRequestRowsPerFingerprint cap (bug hunt 2026-10-28 H41).
 	// Served by app_error_requests_drill_idx.
 	CountAppErrorRequestsForFingerprint(ctx context.Context, db DBTX, arg CountAppErrorRequestsForFingerprintParams) (int64, error)
+	CountAppWAFEmergencyExclusions(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	CountCloneCheckpointPostgresCredentials(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	CountCustomerOperationDefinitionNames(ctx context.Context, db DBTX, arg CountCustomerOperationDefinitionNamesParams) (int64, error)
 	CountCustomerOperationDeliveryRetries(ctx context.Context, db DBTX, operationID pgtype.UUID) (int64, error)
@@ -1385,6 +1393,7 @@ type Querier interface {
 	DeleteAppReleaseApprovalPolicy(ctx context.Context, db DBTX, appID pgtype.UUID) (AppReleaseApprovalPolicy, error)
 	DeleteAppReleaseGate(ctx context.Context, db DBTX, arg DeleteAppReleaseGateParams) (AppReleaseGate, error)
 	DeleteAppSLO(ctx context.Context, db DBTX, arg DeleteAppSLOParams) (int64, error)
+	DeleteAppWAFEmergencyExclusion(ctx context.Context, db DBTX, arg DeleteAppWAFEmergencyExclusionParams) (int64, error)
 	DeleteCloneCheckpointObjectPublicationGrant(ctx context.Context, db DBTX, arg DeleteCloneCheckpointObjectPublicationGrantParams) (int64, error)
 	DeleteCloneCheckpointObjectPublicationSecret(ctx context.Context, db DBTX, arg DeleteCloneCheckpointObjectPublicationSecretParams) (int64, error)
 	DeleteCloneCheckpointPgAppSecret(ctx context.Context, db DBTX, arg DeleteCloneCheckpointPgAppSecretParams) (int64, error)
@@ -3239,6 +3248,7 @@ type Querier interface {
 	// cannot both pass a count taken before either row exists.
 	InsertAppSLO(ctx context.Context, db DBTX, arg InsertAppSLOParams) (AppSlo, error)
 	InsertAppScalingReceipt(ctx context.Context, db DBTX, arg InsertAppScalingReceiptParams) error
+	InsertAppWAFEmergencyExclusion(ctx context.Context, db DBTX, arg InsertAppWAFEmergencyExclusionParams) (int64, error)
 	InsertApplicationStandardApprovedAssignment(ctx context.Context, db DBTX, arg InsertApplicationStandardApprovedAssignmentParams) error
 	InsertApplicationStandardControlBinding(ctx context.Context, db DBTX, arg InsertApplicationStandardControlBindingParams) error
 	InsertApplicationStandardException(ctx context.Context, db DBTX, arg InsertApplicationStandardExceptionParams) error
@@ -3538,6 +3548,9 @@ type Querier interface {
 	InsertProjectEnvironmentClonePostgresVerificationReadAllocation(ctx context.Context, db DBTX, arg InsertProjectEnvironmentClonePostgresVerificationReadAllocationParams) (ProjectEnvironmentClonePostgresVerificationReadDebit, error)
 	InsertProjectEnvironmentClonePostgresVerificationReadBudget(ctx context.Context, db DBTX, arg InsertProjectEnvironmentClonePostgresVerificationReadBudgetParams) (ProjectEnvironmentClonePostgresVerificationReadBudget, error)
 	InsertProjectEnvironmentCloneProjectConfiguration(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneProjectConfigurationParams) (int64, error)
+	// Links a clone's target environment to one captured group, if the group
+	// still exists in the account.
+	InsertProjectEnvironmentCloneSecretGroupLink(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSecretGroupLinkParams) (int64, error)
 	InsertProjectEnvironmentCloneSecretRef(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSecretRefParams) (int64, error)
 	InsertProjectEnvironmentCloneSecretSuppression(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSecretSuppressionParams) (int64, error)
 	InsertProjectEnvironmentCloneSharedSecret(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSharedSecretParams) error
@@ -4300,6 +4313,7 @@ type Querier interface {
 	// Retained previous sealed values of one key, newest first.
 	ListAppSecretVersions(ctx context.Context, db DBTX, arg ListAppSecretVersionsParams) ([]ListAppSecretVersionsRow, error)
 	ListAppSecretsWithBindingAccessInScope(ctx context.Context, db DBTX, arg ListAppSecretsWithBindingAccessInScopeParams) ([]ListAppSecretsWithBindingAccessInScopeRow, error)
+	ListAppWAFEmergencyExclusions(ctx context.Context, db DBTX, appID pgtype.UUID) ([]AppWafEmergencyExclusion, error)
 	// ADR-1638: retained history is scoped and windowed before limiting. Metadata
 	// is scoped to the same app for both the canonical boot and completion reads.
 	ListAppWakeHistoryPage(ctx context.Context, db DBTX, arg ListAppWakeHistoryPageParams) ([]ListAppWakeHistoryPageRow, error)
@@ -4491,6 +4505,13 @@ type Querier interface {
 	ListDueReleaseApprovalEvents(ctx context.Context, db DBTX, arg ListDueReleaseApprovalEventsParams) ([]ReleaseApprovalEvent, error)
 	ListDueRouteMonitors(ctx context.Context, db DBTX, batchLimit int32) ([]ListDueRouteMonitorsRow, error)
 	ListDueScheduledReleases(ctx context.Context, db DBTX, arg ListDueScheduledReleasesParams) ([]ListDueScheduledReleasesRow, error)
+	// The distinct rules with events for one app since a time.
+	ListEdgeRuleEventRuleIDs(ctx context.Context, db DBTX, arg ListEdgeRuleEventRuleIDsParams) ([]string, error)
+	// ADR-960/964 edge-rule events, read newest first for one app.
+	// rule_ids keeps only those rules' events and exclude_rule_ids leaves
+	// those out (ADR-20261202210153: the WAF review reads the app's own rules
+	// apart from the emergency rules); NULL does not filter.
+	ListEdgeRuleEvents(ctx context.Context, db DBTX, arg ListEdgeRuleEventsParams) ([]ListEdgeRuleEventsRow, error)
 	ListEdgeRuleSetVersionsWithRequestHeaderLiterals(ctx context.Context, db DBTX, arg ListEdgeRuleSetVersionsWithRequestHeaderLiteralsParams) ([]ListEdgeRuleSetVersionsWithRequestHeaderLiteralsRow, error)
 	// ADR-20261108110000 amendment 2026-11-09: the sealing backfill finds
 	// headers rules and rule-set versions that still store a request header value
@@ -4805,6 +4826,7 @@ type Querier interface {
 	ListProfilePeriodicMonitors(ctx context.Context, db DBTX, arg ListProfilePeriodicMonitorsParams) ([][]byte, error)
 	ListProjectBindingVerificationRunSummaries(ctx context.Context, db DBTX, arg ListProjectBindingVerificationRunSummariesParams) ([]ListProjectBindingVerificationRunSummariesRow, error)
 	ListProjectCanaryWorkerTargets(ctx context.Context, db DBTX, appID pgtype.UUID) ([]string, error)
+	ListProjectEnvironmentConfigVersions(ctx context.Context, db DBTX, arg ListProjectEnvironmentConfigVersionsParams) ([]ProjectEnvironmentConfigVersion, error)
 	// Metadata only: listings never carry ciphertext.
 	ListProjectEnvironmentSecrets(ctx context.Context, db DBTX, arg ListProjectEnvironmentSecretsParams) ([]ListProjectEnvironmentSecretsRow, error)
 	ListProjectMigrations(ctx context.Context, db DBTX, arg ListProjectMigrationsParams) ([]ListProjectMigrationsRow, error)
@@ -5118,6 +5140,9 @@ type Querier interface {
 	LockAppRuntimeGeneration(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	LockAppScalingEnvironment(ctx context.Context, db DBTX, arg LockAppScalingEnvironmentParams) (LockAppScalingEnvironmentRow, error)
 	LockAppSecretRuntimeProcess(ctx context.Context, db DBTX, arg LockAppSecretRuntimeProcessParams) (LockAppSecretRuntimeProcessRow, error)
+	// ADR-20261202210153: apps' exclusions of Gregale WAF emergency rules.
+	// Serializes writers of one app's exclusions so the per-app limit holds.
+	LockAppWAFEmergencyExclusions(ctx context.Context, db DBTX, appID pgtype.UUID) error
 	LockApplicationStandardApprovalAccounts(ctx context.Context, db DBTX, accountIds []pgtype.UUID) ([]pgtype.UUID, error)
 	LockApplicationStandardApprovalApps(ctx context.Context, db DBTX, arg LockApplicationStandardApprovalAppsParams) ([]pgtype.UUID, error)
 	LockApplicationStandardApprovalArtifacts(ctx context.Context, db DBTX, appIds []pgtype.UUID) ([]pgtype.UUID, error)
@@ -6807,6 +6832,9 @@ type Querier interface {
 	// Counts include reference intent in the shared environment-key quota.
 	ProjectEnvironmentCloneQuota(ctx context.Context, db DBTX, arg ProjectEnvironmentCloneQuotaParams) ([]ProjectEnvironmentCloneQuotaRow, error)
 	ProjectEnvironmentCloneSecretTargetExists(ctx context.Context, db DBTX, arg ProjectEnvironmentCloneSecretTargetExistsParams) (bool, error)
+	// The environment whose configuration versions are listed must exist in the
+	// account's project (ADR-20261128195037 §1.6).
+	ProjectEnvironmentConfigVersionsTarget(ctx context.Context, db DBTX, arg ProjectEnvironmentConfigVersionsTargetParams) (pgtype.UUID, error)
 	// A deleted app's deployments never serve again, so they do not hold its
 	// environment (Hunt 33 H33-37: staging stayed undeletable after every app
 	// of the project was deleted).
@@ -6816,6 +6844,11 @@ type Querier interface {
 	// An older writer cannot prove the interval. Use the target's creation as a
 	// conservative bound, rather than silently accepting migrations it never saw.
 	ProjectFallbackServingEnd(ctx context.Context, db DBTX, arg ProjectFallbackServingEndParams) (pgtype.Timestamptz, error)
+	// A pull request's environment branch copies production's plain values, then
+	// each app's pr-preview values and secrets over them, and no production
+	// secret (ADR-20261113121342 amendment 2026-12-03b). value_scopes maps the
+	// clone's apps to their source scopes, as the clone's other copies use it.
+	ProjectHasEnvironmentSlug(ctx context.Context, db DBTX, arg ProjectHasEnvironmentSlugParams) (bool, error)
 	ProjectHasNamedStages(ctx context.Context, db DBTX, projectID pgtype.UUID) (bool, error)
 	ProjectMigrationAdmissionAllowed(ctx context.Context, db DBTX, arg ProjectMigrationAdmissionAllowedParams) (pgtype.Bool, error)
 	ProjectProductionScalingState(ctx context.Context, db DBTX, arg ProjectProductionScalingStateParams) error
@@ -6962,6 +6995,10 @@ type Querier interface {
 	PublishRuntimeUpgradeGatewayRoster(ctx context.Context, db DBTX, arg PublishRuntimeUpgradeGatewayRosterParams) (int64, error)
 	PublishRuntimeUpgradeOperationBuild(ctx context.Context, db DBTX, arg PublishRuntimeUpgradeOperationBuildParams) (int64, error)
 	PublishRuntimeUpgradePublicEdgeRoster(ctx context.Context, db DBTX, arg PublishRuntimeUpgradePublicEdgeRosterParams) (int64, error)
+	// What a pull request's branch copies per app: the source's plain values plus
+	// the pr-preview ones (an upper bound: an overlaid key replaces a copied one),
+	// and the pr-preview secrets that are not managed credentials.
+	PullRequestBranchCloneQuota(ctx context.Context, db DBTX, arg PullRequestBranchCloneQuotaParams) ([]PullRequestBranchCloneQuotaRow, error)
 	PurgeAccountManagedPostgresCreationReceipts(ctx context.Context, db DBTX, accountID pgtype.UUID) error
 	// Deletes up to max_rows settled deliveries fired before the cutoff, oldest
 	// first (ADR-20261029203000). A rule's newest delivery stays, because
@@ -7555,6 +7592,9 @@ type Querier interface {
 	ReadProjectEnvironmentCloneRestoredDatabases(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneRestoredDatabasesParams) ([]ReadProjectEnvironmentCloneRestoredDatabasesRow, error)
 	ReadProjectEnvironmentCloneScopedEdgePolicy(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneScopedEdgePolicyParams) ([]byte, error)
 	ReadProjectEnvironmentCloneScopedPolicyProof(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneScopedPolicyProofParams) ([]byte, error)
+	// An environment clone links the stage to the groups linked to its source
+	// (ADR-20261130214124 amendment 1).
+	ReadProjectEnvironmentCloneSecretGroupLinks(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneSecretGroupLinksParams) ([]pgtype.UUID, error)
 	ReadProjectEnvironmentCloneSecretRefs(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneSecretRefsParams) ([]ReadProjectEnvironmentCloneSecretRefsRow, error)
 	ReadProjectEnvironmentCloneSecretSuppressions(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneSecretSuppressionsParams) ([]ReadProjectEnvironmentCloneSecretSuppressionsRow, error)
 	// Decode the explicit configuration fields in Go; delivery observations do

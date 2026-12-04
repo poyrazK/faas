@@ -26,6 +26,15 @@ func durableCloneCapturesProjectSecrets(t *testing.T, s contractTestStore) {
 		Kid: "age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq", ValueHash: "ab"}, 10); err != nil {
 		t.Fatal(err)
 	}
+	// A secret group linked to the source is captured too, not refused
+	// (ADR-20261130214124 amendment 1).
+	if _, err := s.CreateSecretGroup(ctx, state.SecretGroup{AccountID: account.ID, Name: "shared"}, 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.LinkSecretGroup(ctx, "shared", state.SecretGroupLink{AccountID: account.ID, Target: state.SecretGroupLinkTarget{
+		Kind: state.SecretGroupTargetEnvironment, ProjectID: project.ID, EnvironmentSlug: op.SourceEnvironment}}, 10); err != nil {
+		t.Fatal(err)
+	}
 	lease, err := s.ClaimNextProjectEnvironmentClone(ctx, uuid.NewString(), time.Minute)
 	if err != nil {
 		t.Fatal(err)

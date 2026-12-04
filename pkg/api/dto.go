@@ -3556,7 +3556,17 @@ type DeploymentWorkerDrainStatus struct {
 	Deadline  *time.Time `json:"deadline,omitempty"`
 }
 
+// StartupProbeFailure is an observed, unsuccessful HTTP startup probe.
+type StartupProbeFailure struct {
+	Method     string `json:"method"`
+	Path       string `json:"path"`
+	HTTPStatus int    `json:"http_status"`
+}
+
 type DeploymentResponse struct {
+	// StartupProbeFailure is omitted unless the startup probe recorded a non-2xx HTTP response.
+	StartupProbeFailure *StartupProbeFailure `json:"startup_probe_failure,omitempty"`
+
 	CanaryCachePreflight   *DeploymentCachePreflight      `json:"canary_cache_preflight,omitempty"`
 	CanaryCachePreparation *CanaryCachePreparation        `json:"canary_cache_preparation,omitempty"`
 	Configuration          *DeploymentConfigurationStatus `json:"configuration,omitempty"`

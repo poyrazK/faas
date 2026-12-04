@@ -148,6 +148,14 @@ func authSettings(ctx context.Context, origin string) (map[string]any, error) {
 func authWarnings(settings map[string]any) []string {
 	warnings := []string{}
 	signup, _ := settings["signup"].(map[string]any)
+	email, _ := settings["email"].(map[string]any)
+	if enabled, _ := signup["enabled"].(bool); enabled {
+		configured, _ := email["configured"].(bool)
+		autoconfirm, _ := signup["autoconfirm"].(bool)
+		if !configured && !autoconfirm {
+			warnings = append(warnings, "No email provider: sign-up confirmations, password resets and magic links fail (gregale auth config APP --email-provider resend|postmark --email-from FROM --email-api-key-stdin).")
+		}
+	}
 	if enabled, _ := signup["enabled"].(bool); enabled && settings["captcha"] == nil {
 		warnings = append(warnings, "CAPTCHA is off: bots can create users and try passwords from many addresses (gregale auth config APP --captcha turnstile|hcaptcha).")
 	}

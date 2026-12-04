@@ -49061,6 +49061,39 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/projects/{slug}/environments/{environment}/config/versions:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Project slug whose environment configuration history is listed.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: Environment whose configuration versions are listed.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$' }
+      - name: limit
+        in: query
+        required: false
+        description: Most versions to list, newest first (default 20).
+        schema: { type: integer, minimum: 1, maximum: 100 }
+    get:
+      tags: [projects]
+      operationId: listProjectEnvironmentConfigVersions
+      summary: List an environment's configuration versions.
+      description: Each stored configuration version, newest first, with the keys it added, changed or removed. Sealed keys are not configuration and are not listed.
+      responses:
+        '200':
+          description: Configuration versions with their key-level changes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentConfigVersionsResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/projects/{slug}/environments/{environment}/approval-requests:
     parameters:
       - name: slug
@@ -51768,6 +51801,77 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/EdgeWAFReviewResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/edge-rules/waf-emergency:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [edge_rules]
+      operationId: getEdgeWAFEmergency
+      summary: The Gregale WAF emergency rules that check the app's requests.
+      description: |
+        Gregale emergency rules are virtual patches for newly published
+        exploits. They check every app's requests before the app's own edge
+        rules, on every plan. A rule in observe records its matches; a rule in
+        block answers 403. Lists the active rules and the rules this app
+        excludes. A rule's matches appear in the app's edge rule events as
+        "Gregale emergency rule GM-NNNN".
+      responses:
+        '200':
+          description: The active rules and the app's exclusions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EdgeWAFEmergencyAppResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: rule
+        in: path
+        required: true
+        description: Emergency rule id, GM-0001 to GM-9999.
+        schema: { type: string, pattern: '^GM-[0-9]{4}$' }
+    put:
+      tags: [edge_rules]
+      operationId: excludeEdgeWAFEmergencyRule
+      summary: Stop one Gregale WAF emergency rule checking the app's requests.
+      description: |
+        Excludes the rule for this app; repeating it changes nothing. The
+        rule must be a current emergency rule. An app excludes at most 50.
+        Gateways apply the change within seconds.
+      responses:
+        '200':
+          description: The app's rules and exclusions after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EdgeWAFEmergencyAppResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The app already excludes 50 emergency rules (`edge_waf_emergency_exclusion_limit`, with `limit` and `observed`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [edge_rules]
+      operationId: includeEdgeWAFEmergencyRule
+      summary: Let an excluded Gregale WAF emergency rule check the app's requests again.
+      description: Removes the app's exclusion of the rule; removing one the app does not have changes nothing.
+      responses:
+        '200':
+          description: The app's rules and exclusions once the exclusion is removed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EdgeWAFEmergencyAppResponse' }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -66145,6 +66249,12 @@ paths:
           in: query
           description: Current or historical UTC usage month; defaults to the current month.
           schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' }
+        - name: by
+          in: query
+          description: >-
+            Also group the account's usage: `project`, `creator` (who created each
+            app) or `deployer` (who made the deployment that ran).
+          schema: { type: string, enum: [project, creator, deployer] }
       responses:
         '200':
           description: Account-owned cost breakdown, coverage, forecasts, and separate invoice facts.
@@ -77525,6 +77635,13 @@ paths:
           in: query
           description: UTC usage month of the organization's report; defaults to the current month.
           schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' }
+        - name: by
+          in: query
+          description: >-
+            Also group the organization's usage: `project`, `creator` (the member
+            who created each app) or `deployer` (the member who made the deployment
+            that ran). `creator` and `deployer` need an owner, admin or billing member.
+          schema: { type: string, enum: [project, creator, deployer] }
       responses:
         '200':
           description: Organization-owned cost breakdown, coverage, forecasts, and separate invoice facts.
@@ -78260,6 +78377,31 @@ paths:
 
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/versions:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+      - name: limit
+        in: query
+        required: false
+        description: Most company configuration versions to list, newest first (default 20).
+        schema: { type: integer, minimum: 1, maximum: 100 }
+    get:
+      tags: [projects]
+      operationId: listOrgProjectEnvironmentConfigVersions
+      summary: "List a company environment's configuration versions."
+      responses:
+        '200':
+          description: "Company configuration versions with their key-level changes."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectEnvironmentConfigVersionsResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
   /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-preview:
     parameters:
       - $ref: '#/components/parameters/OrgProjectOrganization'
@@ -100290,6 +100432,33 @@ components:
           type: array
           items: { type: string }
           description: The account's managed Redis cache apps among the report's applications, so a listing can show caches on their own lines. Their cost is already in the meters. Omitted when the account has none.
+        breakdown: { $ref: '#/components/schemas/FinancialCostBreakdown' }
+    FinancialCostBreakdown:
+      type: object
+      description: The report's allocations summed by the requested grouping; present only when the request named `by`. The groups add up to the meters' allocated totals.
+      required: [by, groups]
+      properties:
+        by: { type: string, enum: [project, creator, deployer] }
+        groups: { type: array, items: { $ref: '#/components/schemas/FinancialCostGroup' } }
+    FinancialCostGroup:
+      type: object
+      description: One project, member or other bucket, largest net cost first. `id` is the project or account ID and is absent for a bucket that names no row.
+      required: [name, kind, net_millicents, meters]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [project, member, automation, job, none, deleted, account] }
+        net_millicents: { type: integer, format: int64 }
+        meters: { type: array, items: { $ref: '#/components/schemas/FinancialCostGroupMeter' } }
+    FinancialCostGroupMeter:
+      type: object
+      description: One meter's quantity and net cost within a cost group.
+      required: [meter, unit, quantity, net_millicents]
+      properties:
+        meter: { type: string }
+        unit: { type: string }
+        quantity: { type: integer, format: int64 }
+        net_millicents: { type: integer, format: int64 }
     FinancialForecastResponse:
       type: object
       description: Meter projections; a complete bill forecast requires all bill components.
@@ -118457,6 +118626,14 @@ components:
         ram_mb: { type: integer, description: "Reserved RAM in MB." }
         primary_ingress: { type: boolean, description: "Whether the companion receives the app's public traffic." }
 
+    StartupProbeFailure:
+      type: object
+      description: A non-2xx HTTP response observed by the deployment's startup probe. This is not a post-start readiness or liveness result.
+      required: [method, path, http_status]
+      properties:
+        method: { type: string, enum: [GET] }
+        path: { type: string, maxLength: 256, example: /readyz }
+        http_status: { type: integer, minimum: 100, maximum: 599, example: 503 }
     DeploymentResponse:
       description: "One deployment: id, app, source ref, build status, commit SHA, and lifecycle timestamps. The optional `has_overrides` and `override_*` fields are the persisted echo of the create-time overrides object; they round-trip via `GET /v1/apps/{slug}/deployments/{id}` so a customer can audit what their last deploy pinned. Env values are NEVER echoed — only the keys (`override_env_keys`); env_secrets refs ARE echoed because the ref shape is non-secret by design."
       type: object
@@ -118527,6 +118704,8 @@ components:
         error_hint:        { type: [string, "null"], description: "One-line next-action lifted catalog." }
         error_why:         { type: [string, "null"], description: "Human-readable cause with observed value." }
         error_fix:         { type: [string, "null"], description: "Prescriptive remediation (1-3 lines)." }
+        startup_probe_failure:
+          $ref: '#/components/schemas/StartupProbeFailure'
         error_relevant_logs:
           type: array
           description: "Per-line log excerpts explaining the failure (error-explanations cluster). Capped at 20 entries × 512 bytes by the CLI tripwire."
@@ -130769,6 +130948,29 @@ components:
           type: array
           items: { $ref: '#/components/schemas/ProjectEnvironmentConfigChange' }
 
+    ProjectEnvironmentConfigVersion:
+      description: One stored configuration version and the keys it changed from the version before it.
+      type: object
+      required: [version, config_hash, created_at, changes]
+      properties:
+        version: { type: integer, format: int64, minimum: 1 }
+        config_hash: { type: string, pattern: '^[a-f0-9]{64}$' }
+        created_at: { type: string, format: date-time }
+        changes:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentConfigChange' }
+
+    ProjectEnvironmentConfigVersionsResponse:
+      description: An environment's configuration versions, newest first.
+      type: object
+      required: [project_slug, environment, versions]
+      properties:
+        project_slug: { type: string }
+        environment: { type: string }
+        versions:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectEnvironmentConfigVersion' }
+
     ProjectEnvironmentPromotionChange:
       description: One workload's live release identity in a source and target environment.
       type: object
@@ -134924,6 +135126,33 @@ components:
           items: { type: string }
         waf_score: { type: integer, minimum: 0, maximum: 10000, description: CRS inbound anomaly score of a kind=waf detection. }
 
+    EdgeWAFEmergencyAppResponse:
+      description: The Gregale WAF emergency rules that check an app's requests, and the ones it excludes.
+      type: object
+      required: [app_id, rules, exclusions, max_exclusions]
+      properties:
+        app_id: { type: string, format: uuid }
+        rules:
+          type: array
+          maxItems: 50
+          description: Active rules (observe or block).
+          items: { $ref: '#/components/schemas/EdgeWAFEmergencyAppRule' }
+        exclusions:
+          type: array
+          maxItems: 50
+          description: Every rule the app excludes, including rules Gregale has since retired.
+          items: { type: string, pattern: '^GM-[0-9]{4}$' }
+        max_exclusions: { type: integer, minimum: 1, description: Most rules one app can exclude. }
+    EdgeWAFEmergencyAppRule:
+      description: One active Gregale WAF emergency rule.
+      type: object
+      required: [id, title, reference, mode, excluded]
+      properties:
+        id: { type: string, pattern: '^GM-[0-9]{4}$' }
+        title: { type: string, description: What the rule stops. }
+        reference: { type: string, description: CVE or advisory the rule answers. }
+        mode: { type: string, enum: [observe, block], description: 'observe records matches; block answers 403.' }
+        excluded: { type: boolean, description: 'The app excludes the rule, so it does not run for this app.' }
     EdgeWAFReviewResponse:
       description: An app's sampled kind=waf detections grouped for a false-positive review.
       type: object

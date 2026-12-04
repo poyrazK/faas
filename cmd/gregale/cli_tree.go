@@ -208,6 +208,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"environment env set", "projects environments env set"},
 	{"environment env push", "projects environments env push"},
 	{"environment env unset", "projects environments env unset"},
+	{"environment env history", "projects environments env history"},
 	{"domain default set", "domains set-default"},
 	{"domain", "domains"},
 	{"edge rule", "edge-rules"},
@@ -729,6 +730,10 @@ var cliTreeAliases = []cliTreeAlias{
 	// billing-connection's modes are manifest verbs, and status reads a
 	// stored record.
 	{"edge rule waf update", "edge-rules waf-exclude"},
+	// ADR-20261202210153: Gregale WAF emergency rules an app can exclude.
+	{"edge rule emergency list", "edge-rules waf-emergency"},
+	{"edge rule emergency disable", "edge-rules waf-emergency-exclude"},
+	{"edge rule emergency enable", "edge-rules waf-emergency-include"},
 	{"account billing-connection get", "account billing-connection status"},
 	// Round 12 (2026-10-31): the postgres verbs. Overage shows or sets a
 	// setting, so it gets both verbs; a compute policy is set, and the

@@ -1,0 +1,141 @@
+package main_test
+
+// adr: 20261202083459 §1 — `gregale sandbox browser proxies` adds a proxy
+// from a URL read on stdin (never an argument) only with --accept-aup,
+// lists proxies without URLs and deletes them; `sandbox session create
+// --egress-proxy` asks for a web session through it.
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/cmd/gregale"
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+type fakeProxyAPI struct {
+	mu      sync.Mutex
+	added   []api.CreateSandboxEgressProxyRequest
+	deleted []string
+	created api.CreateSandboxRequest
+	// captcha is the last PUT of CAPTCHA alert channels.
+	captcha *api.SandboxBrowserChallengeChannels
+}
+
+func (f *fakeProxyAPI) serve(t *testing.T) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/sandbox-egress-proxies":
+			var req api.CreateSandboxEgressProxyRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			f.added = append(f.added, req)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(api.SandboxEgressProxy{Name: req.Name, Scheme: "http", Host: "proxy.example.com", Port: 3128, CreatedAt: time.Now()})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/sandbox-egress-proxies":
+			_ = json.NewEncoder(w).Encode(api.SandboxEgressProxyList{EgressProxies: []api.SandboxEgressProxy{
+				{Name: "office", Scheme: "http", Host: "proxy.example.com", Port: 3128, CreatedAt: time.Now()}}})
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/sandbox-egress-proxies/"):
+			f.deleted = append(f.deleted, strings.TrimPrefix(r.URL.Path, "/v1/sandbox-egress-proxies/"))
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPut && r.URL.Path == "/v1/sandbox-browser-challenge-channels":
+			f.captcha = &api.SandboxBrowserChallengeChannels{}
+			_ = json.NewDecoder(r.Body).Decode(f.captcha)
+			out := api.SandboxBrowserChallengeChannelsView{Channels: []api.SandboxBrowserChallengeChannel{}}
+			for _, n := range f.captcha.Channels {
+				out.Channels = append(out.Channels, api.SandboxBrowserChallengeChannel{Name: n, Kind: "slack"})
+			}
+			_ = json.NewEncoder(w).Encode(out)
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/sandbox-browser-challenge-channels":
+			_ = json.NewEncoder(w).Encode(api.SandboxBrowserChallengeChannelsView{Channels: []api.SandboxBrowserChallengeChannel{{Name: "ops-slack", Kind: "slack"}}})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/sandboxes":
+			_ = json.NewDecoder(r.Body).Decode(&f.created)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(api.Sandbox{ID: "sbx-1", State: "queued", Kind: "ephemeral"})
+		default:
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	main.ResetJSONOut(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_test_x")
+	old := *main.OsStdin
+	t.Cleanup(func() { *main.OsStdin = old })
+}
+
+func TestSandboxBrowserProxiesAddListRm(t *testing.T) {
+	f := &fakeProxyAPI{}
+	f.serve(t)
+	const proxyURL = "http://user:secret@proxy.example.com:3128"
+	*main.OsStdin = strings.NewReader(proxyURL + "\n")
+	if code := main.Run([]string{"sandbox-browser", "proxies", "add", "office"}); code == 0 || len(f.added) != 0 {
+		t.Fatalf("add without --accept-aup = %d, added %+v", code, f.added)
+	}
+	out, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"sandbox-browser", "proxies", "add", "office", "--accept-aup"})
+	restore()
+	if code != 0 || len(f.added) != 1 || f.added[0] != (api.CreateSandboxEgressProxyRequest{Name: "office", URL: proxyURL, AcceptAUP: true}) {
+		t.Fatalf("add = %d, added %+v", code, f.added)
+	}
+	if strings.Contains(out.String(), "secret") || !strings.Contains(out.String(), "--egress-proxy office") {
+		t.Fatalf("add printed:\n%s", out)
+	}
+	*main.OsStdin = strings.NewReader("")
+	if code := main.Run([]string{"sandbox-browser", "proxies", "add", "home", "--accept-aup"}); code == 0 || len(f.added) != 1 {
+		t.Fatalf("add with nothing on stdin = %d", code)
+	}
+	out, restore = main.CaptureStdout(t)
+	code = main.Run([]string{"sandbox-browser", "proxies", "list"})
+	restore()
+	if code != 0 || !strings.Contains(out.String(), "office") || !strings.Contains(out.String(), "proxy.example.com:3128") {
+		t.Fatalf("list = %d:\n%s", code, out)
+	}
+	if code := main.Run([]string{"sandbox-browser", "proxies", "rm", "office"}); code != 0 || len(f.deleted) != 1 || f.deleted[0] != "office" {
+		t.Fatalf("rm = %d, deleted %v", code, f.deleted)
+	}
+}
+
+func TestSandboxSessionCreateWithEgressProxy(t *testing.T) {
+	f := &fakeProxyAPI{}
+	f.serve(t)
+	if code := main.Run([]string{"sandbox-sessions", "create", "--egress-proxy", "office"}); code != 0 ||
+		f.created.Network == nil || f.created.Network.Mode != "web" || f.created.Network.EgressProxy != "office" {
+		t.Fatalf("create = %d, request %+v", code, f.created)
+	}
+	if code := main.Run([]string{"sandbox-sessions", "create", "--network", "none", "--egress-proxy", "office"}); code == 0 {
+		t.Fatal("an egress proxy on a none-mode session was asked for")
+	}
+}
+
+// adr: 20261202083459 §3 — captcha-channels lists, replaces and clears the
+// channels CAPTCHA alerts also go to.
+func TestSandboxBrowserCaptchaChannels(t *testing.T) {
+	f := &fakeProxyAPI{}
+	f.serve(t)
+	out, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"sandbox-browser", "captcha-channels", "list"})
+	restore()
+	if code != 0 || !strings.Contains(out.String(), "ops-slack") {
+		t.Fatalf("list = %d:\n%s", code, out)
+	}
+	if code := main.Run([]string{"sandbox-browser", "captcha-channels", "set", "ops-slack", "oncall"}); code != 0 || f.captcha == nil ||
+		strings.Join(f.captcha.Channels, ",") != "ops-slack,oncall" {
+		t.Fatalf("set = %d, request %+v", code, f.captcha)
+	}
+	if code := main.Run([]string{"sandbox-browser", "captcha-channels", "clear"}); code != 0 || f.captcha.Channels == nil || len(f.captcha.Channels) != 0 {
+		t.Fatalf("clear = %d, request %+v", code, f.captcha)
+	}
+	if code := main.Run([]string{"sandbox-browser", "captcha-channels", "set"}); code == 0 {
+		t.Fatal("set without a channel succeeded")
+	}
+}

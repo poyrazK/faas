@@ -39,6 +39,13 @@ func desktopFake(t *testing.T) *sandboxAPI {
 			return http.StatusOK, map[string]any{"stdout": "41943043\tmousepad.Mousepad\tUntitled 1\n41943050\tfirefox.Firefox\tGregale\n", "exit_code": 0}
 		case "window":
 			return http.StatusOK, map[string]any{"stdout": "41943050\t\tGregale\n", "exit_code": 0}
+		case "tree":
+			return http.StatusOK, map[string]any{"stdout": "screen 64x48, 2 elements\n[1] frame \"Page\" @0,0 64x48\n  [2] button \"Go\" @1,2 30x20 actions=press\n", "exit_code": 0}
+		case "element":
+			if argv[2] == "9" {
+				return http.StatusOK, map[string]any{"stderr": "gregale-desktop: ref 9 is not in the last tree; take a new tree\n", "exit_code": 1}
+			}
+			return http.StatusOK, map[string]any{"stdout": "[2] button \"Go\": press (accessibility)\n", "exit_code": 0}
 		case "click":
 			if argv[2] == "1500" {
 				return http.StatusOK, map[string]any{"stderr": "gregale-desktop: x must be within the 1024-pixel screen; got 1500\n", "exit_code": 2}
@@ -158,6 +165,36 @@ func TestActRunsTheActionThenAnswersWithTheScreen(t *testing.T) {
 	}
 }
 
+func TestTreeAndElement(t *testing.T) {
+	f := desktopFake(t)
+	cs, _ := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+
+	res, out := desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "tree": true,
+		"tree_scope": "all", "tree_app": "chromium"})
+	if res.IsError || !strings.Contains(stringField(t, out, "tree"), `[2] button "Go"`) {
+		t.Fatalf("tree = %v", out)
+	}
+	if got := f.execs[len(f.execs)-1]["cmd"].([]any)[1:]; !reflect.DeepEqual(got, []any{"tree", "--scope", "all", "--app", "chromium"}) {
+		t.Fatalf("tree argv = %v", got)
+	}
+	res, out = desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "tree_scope": "all"})
+	if !res.IsError {
+		t.Fatalf("tree_scope without tree = %v", out)
+	}
+
+	res, out = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "element", "ref": 2,
+		"element_action": "press", "screenshot": false})
+	if res.IsError || stringField(t, out, "output") != `[2] button "Go": press (accessibility)` {
+		t.Fatalf("element = %v", out)
+	}
+	res, _ = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "element", "ref": 9,
+		"element_action": "press", "screenshot": false})
+	text := res.Content[0].(*mcp.TextContent).Text
+	if !res.IsError || !strings.Contains(text, "take a new tree") || strings.Contains(text, "still be starting") {
+		t.Fatalf("a stale ref = %s", text)
+	}
+}
+
 func TestDesktopActionArgv(t *testing.T) {
 	n := func(v int) *int { return &v }
 	cases := []struct {
@@ -184,6 +221,13 @@ func TestDesktopActionArgv(t *testing.T) {
 		{"type long", actSandboxDesktopArgs{Action: "type", Text: strings.Repeat("é", api.SandboxDesktopMCPTypeMaxChars+1)}, nil, "at most"},
 		{"launch path", actSandboxDesktopArgs{Action: "launch", App: "/bin/sh"}, nil, "program name"},
 		{"open flag", actSandboxDesktopArgs{Action: "open", Target: "--version"}, nil, "does not start with -"},
+		{"element", actSandboxDesktopArgs{Action: "element", Ref: 4, ElementAction: "press"}, [][]string{{"element", "4", "press"}}, ""},
+		{"set_text", actSandboxDesktopArgs{Action: "element", Ref: 4, ElementAction: "set_text", Text: "--x"},
+			[][]string{{"element", "4", "set_text", "--", "--x"}}, ""},
+		{"element without ref", actSandboxDesktopArgs{Action: "element", ElementAction: "press"}, nil, "needs ref"},
+		{"element flag", actSandboxDesktopArgs{Action: "element", Ref: 1, ElementAction: "-x"}, nil, "element_action"},
+		{"element text", actSandboxDesktopArgs{Action: "element", Ref: 1, ElementAction: "press", Text: "x"}, nil, "only set_text"},
+		{"element point", actSandboxDesktopArgs{Action: "element", Ref: 1, ElementAction: "press", X: n(1), Y: n(1)}, nil, "takes ref"},
 		{"unknown", actSandboxDesktopArgs{Action: "zoom"}, nil, "action must be"},
 	}
 	for _, tc := range cases {
@@ -256,8 +300,8 @@ func TestDesktopToolTimeoutsCoverEveryRun(t *testing.T) {
 	if act < 3*desktopActionTimeout+time.Duration(api.SandboxDesktopSettleMaxMS)*time.Millisecond {
 		t.Errorf("act tool timeout %s does not cover three runs and the settle", act)
 	}
-	if shot := managementToolTimeout("gregale_screenshot_sandbox_desktop", fallback); shot < 2*desktopActionTimeout {
-		t.Errorf("screenshot tool timeout %s does not cover two runs", shot)
+	if shot := managementToolTimeout("gregale_screenshot_sandbox_desktop", fallback); shot < 4*desktopActionTimeout {
+		t.Errorf("screenshot tool timeout %s does not cover four runs (screenshot, windows, window, tree)", shot)
 	}
 	if got := managementToolTimeout("gregale_run_sandbox_command", fallback); got != sandboxToolTimeout {
 		t.Errorf("run command timeout %s, want %s", got, sandboxToolTimeout)
