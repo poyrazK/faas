@@ -49,6 +49,8 @@ type CacheInspectControlResponse struct {
 	AppID  string             `json:"app_id"`
 	RuleID string             `json:"rule_id"`
 	Result CacheInspectResult `json:"result"`
+	// FreshUntil is the gateway-observed deadline. Older gateways omit it.
+	FreshUntil time.Time `json:"fresh_until,omitzero"`
 }
 
 // ParseCacheCheckPath preserves escapes, query ordering, and an empty query.

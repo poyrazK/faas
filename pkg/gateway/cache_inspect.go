@@ -12,7 +12,7 @@ import (
 
 // InspectResponseCache observes the default anonymous GET variant on one
 // gateway. It never invokes the request dispatcher or calls an origin.
-func (h *Handler) InspectResponseCache(ctx context.Context, slug string, input api.CacheInspectControlRequest) api.CacheInspectResult {
+func (h *Handler) InspectResponseCache(ctx context.Context, slug string, input api.CacheInspectControlRequest) api.CacheInspectControlResponse {
 	if h.backend == nil || h.responseCache == nil || h.edgeRules == nil {
 		return cacheInspectionUnavailable("gateway_unavailable")
 	}
@@ -31,7 +31,7 @@ func (h *Handler) InspectResponseCache(ctx context.Context, slug string, input a
 	return h.inspectResponseCacheRequest(r, slug, input)
 }
 
-func (h *Handler) inspectResponseCacheRequest(r *http.Request, slug string, input api.CacheInspectControlRequest) api.CacheInspectResult {
+func (h *Handler) inspectResponseCacheRequest(r *http.Request, slug string, input api.CacheInspectControlRequest) api.CacheInspectControlResponse {
 	host := r.Host
 	sink := &cacheRefreshSink{header: make(http.Header)}
 	if h.pinHostTrafficPolicy(sink, r, host) {
@@ -127,7 +127,7 @@ func (h *Handler) cacheInspectionRouting(r *http.Request, app App) (PublicRoutin
 	return PublicRoutingSnapshot{}, "", nil
 }
 
-func (c *ResponseCache) inspect(ctx context.Context, key CacheKey, host string, routing PublicRoutingSnapshot) api.CacheInspectResult {
+func (c *ResponseCache) inspect(ctx context.Context, key CacheKey, host string, routing PublicRoutingSnapshot) api.CacheInspectControlResponse {
 	c.fillMu.RLock()
 	generation := c.generation
 	readKey := c.cachePublicationReadKey(key, host)
@@ -180,13 +180,13 @@ func (c *ResponseCache) inspect(ctx context.Context, key CacheKey, host string, 
 	if present {
 		return result
 	}
-	return api.CacheInspectResult{State: "missing", Tier: tier}
+	return api.CacheInspectControlResponse{Result: api.CacheInspectResult{State: "missing", Tier: tier}}
 }
 
-func (c *ResponseCache) inspectedEntry(entry *cacheEntry, host, tier string) (api.CacheInspectResult, bool) {
+func (c *ResponseCache) inspectedEntry(entry *cacheEntry, host, tier string) (api.CacheInspectControlResponse, bool) {
 	outcome := c.classify(entry)
 	if outcome == "" || entry.productionHost != "" && entry.productionHost != host {
-		return api.CacheInspectResult{}, false
+		return api.CacheInspectControlResponse{}, false
 	}
 	header := http.Header(entry.header)
 	if responseForbidsSharedCaching(header) {
@@ -198,12 +198,15 @@ func (c *ResponseCache) inspectedEntry(entry *cacheEntry, host, tier string) (ap
 	if outcome == "fresh" {
 		state = "fresh"
 	}
-	return api.CacheInspectResult{
-		State: state, Tier: tier, AgeSeconds: &age, FreshForSeconds: &freshFor,
-		ContentVersion: cacheContentVersion(header.Values(api.CacheRefreshReleaseHeader)),
+	return api.CacheInspectControlResponse{
+		Result: api.CacheInspectResult{
+			State: state, Tier: tier, AgeSeconds: &age, FreshForSeconds: &freshFor,
+			ContentVersion: cacheContentVersion(header.Values(api.CacheRefreshReleaseHeader)),
+		},
+		FreshUntil: entry.freshUntil.UTC(),
 	}, true
 }
 
-func cacheInspectionUnavailable(reason string) api.CacheInspectResult {
-	return api.CacheInspectResult{State: "unavailable", Reason: reason}
+func cacheInspectionUnavailable(reason string) api.CacheInspectControlResponse {
+	return api.CacheInspectControlResponse{Result: api.CacheInspectResult{State: "unavailable", Reason: reason}}
 }

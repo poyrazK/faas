@@ -21,15 +21,15 @@ func TestServeCacheInspectionBatch(t *testing.T) {
 		{AppID: app, RuleID: "33333333-3333-3333-3333-333333333333", CacheInspectRequest: api.CacheInspectRequest{Path: "/plans"}},
 	}
 	var reads atomic.Int32
-	inspect := func(_ context.Context, slug string, input api.CacheInspectControlRequest) api.CacheInspectResult {
+	inspect := func(_ context.Context, slug string, input api.CacheInspectControlRequest) api.CacheInspectControlResponse {
 		reads.Add(1)
 		if slug != "shop" {
 			t.Errorf("unexpected slug %s", slug)
 		}
 		if input == inputs[0] {
-			return api.CacheInspectResult{State: "missing", Tier: "local"}
+			return api.CacheInspectControlResponse{Result: api.CacheInspectResult{State: "missing", Tier: "local"}}
 		}
-		return api.CacheInspectResult{State: "unavailable", Reason: "gateway_unavailable"}
+		return api.CacheInspectControlResponse{Result: api.CacheInspectResult{State: "unavailable", Reason: "gateway_unavailable"}}
 	}
 	send := func(suffix string, input any) *httptest.ResponseRecorder {
 		t.Helper()
@@ -78,14 +78,18 @@ func TestServeCacheInspectionBatchReturnsCompletedRoutesAtDeadline(t *testing.T)
 	}
 	releaseSlow := make(chan struct{})
 	defer close(releaseSlow)
-	inspect := func(_ context.Context, _ string, input api.CacheInspectControlRequest) api.CacheInspectResult {
+	freshUntil := time.Now().UTC().Add(45 * time.Second)
+	inspect := func(_ context.Context, _ string, input api.CacheInspectControlRequest) api.CacheInspectControlResponse {
 		if input.Path == "/plans" {
 			<-releaseSlow
-			return api.CacheInspectResult{State: "missing", Tier: "local"}
+			return api.CacheInspectControlResponse{Result: api.CacheInspectResult{State: "missing", Tier: "local"}}
 		}
 		freshness, age := int64(45), int64(15)
-		return api.CacheInspectResult{State: "fresh", Tier: "local", ContentVersion: "older-release",
-			FreshForSeconds: &freshness, AgeSeconds: &age}
+		return api.CacheInspectControlResponse{
+			Result: api.CacheInspectResult{State: "fresh", Tier: "local", ContentVersion: "older-release",
+				FreshForSeconds: &freshness, AgeSeconds: &age},
+			FreshUntil: freshUntil,
+		}
 	}
 	path := "/v1/internal/apps/shop" + api.CacheInspectBatchControlSuffix
 	rec := httptest.NewRecorder()
@@ -107,7 +111,8 @@ func TestServeCacheInspectionBatchReturnsCompletedRoutesAtDeadline(t *testing.T)
 	}
 	if results[0].AppID != app || results[0].RuleID != inputs[0].RuleID ||
 		results[0].Result.State != "unavailable" || results[0].Result.Reason != "gateway_unavailable" ||
-		results[1].RuleID != inputs[1].RuleID || results[1].Result.ContentVersion != "older-release" {
+		results[1].RuleID != inputs[1].RuleID || results[1].Result.ContentVersion != "older-release" ||
+		!results[1].FreshUntil.Equal(freshUntil) {
 		t.Fatalf("batch failed to preserve the completed route: %+v", results)
 	}
 }

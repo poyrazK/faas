@@ -669,6 +669,34 @@ tests:
 	testCacheActivityPromQL(t, fixture)
 }
 
+func TestCacheActivityIgnoresAnAmbiguousPublicationCounter(t *testing.T) {
+	query := CacheActivityQuery("app", "1h", time.Unix(10, 0))
+	fixture := fmt.Sprintf(`evaluation_interval: 15s
+tests:
+- interval: 15s
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
+    values: '1x245'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
+    values: '1x245'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="pricing",outcome="publication_wake",cache_activity_generation="old"}'
+    values: '_ 1 stale'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="pricing",cache_activity_generation="old"}'
+    values: '_ 9 stale'
+  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="pricing",outcome="automatic_refresh_wake",cache_activity_generation="new"}'
+    values: '_ _ 4x242'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="pricing",cache_activity_generation="new"}'
+    values: '_ _ 30x242'
+  promql_expr_test:
+  - expr: '%s'
+    eval_time: 1h10s
+    exp_samples:
+    - labels: '{outcome="automatic_refresh_wake",rule="pricing"}'
+      value: 4
+`, query)
+	testCacheActivityPromQL(t, fixture)
+}
+
 func TestCacheTelemetryRequiresFreshDiscoveryThroughoutWindow(t *testing.T) {
 	query := func(minute int64) string {
 		return CacheRefreshWakeAlertQuery("app", "rule", "1h", time.Unix((minute-60)*60, 0))

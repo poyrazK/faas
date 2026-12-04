@@ -8,6 +8,11 @@ import (
 
 const cacheRefreshWakeOutcome = `,outcome="automatic_refresh_wake"`
 
+// Match the fields populated by edgerules.cacheActivityRows.
+const cacheActivityDisplayOutcomes = `,outcome=~"edge_response|origin_request|automatic_refresh_wake|` +
+	`bypass_credentials|bypass_request|eligible_get|route_wake|route_wake_expired|route_wake_missing|` +
+	`route_wake_store_unavailable|wake_refilled|wake_refill_skipped|wake_refill_origin|wake_refill_used"`
+
 // CacheRefreshWakeIncrease returns wake counts by gateway generation and rule.
 // An empty rule ID selects all rules on the app. Window comes from the
 // caller's supported Prometheus range durations.
@@ -26,7 +31,7 @@ func CacheRefreshWakeAlertQuery(appID, ruleID, window string, from time.Time) st
 // available. An unlabeled zero represents available telemetry with no activity.
 func CacheActivityQuery(appID, window string, from time.Time) string {
 	return "(sum by (rule, outcome) (" + CacheActivityIncrease(appID, window, from) +
-		") or on() vector(0)) and on() " + cacheActivityTelemetryCoverage(appID, "", "", window, cacheActivityWindowStart(from))
+		") or on() vector(0)) and on() " + cacheActivityTelemetryCoverage(appID, "", cacheActivityDisplayOutcomes, window, cacheActivityWindowStart(from))
 }
 
 // CacheRuleActivityQuery returns per-series counts for the selected outcomes
@@ -98,7 +103,7 @@ func cacheActivityBaselineGap(window, start string) string {
 
 // CacheActivityIncrease returns counts for every outcome in the cache activity view.
 func CacheActivityIncrease(appID, window string, from time.Time) string {
-	return cacheActivityIncrease(appID, "", "", window, cacheActivityWindowStart(from))
+	return cacheActivityIncrease(appID, "", cacheActivityDisplayOutcomes, window, cacheActivityWindowStart(from))
 }
 
 func cacheActivitySelectors(appID, ruleID, outcomeSelector string) (series, created string) {

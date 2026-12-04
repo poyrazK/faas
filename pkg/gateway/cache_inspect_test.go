@@ -59,9 +59,13 @@ func TestInspectCachePreservesKeyAndKeepsAppParked(t *testing.T) {
 		AppID: backend.app.ID, RuleID: rule.ID,
 		CacheInspectRequest: api.CacheInspectRequest{Host: backend.host, Path: path},
 	}
-	inspect := func() api.CacheInspectResult { return h.InspectResponseCache(t.Context(), "shop", input) }
+	inspect := func() api.CacheInspectResult { return h.InspectResponseCache(t.Context(), "shop", input).Result }
 	now = now.Add(10 * time.Second)
-	if out := inspect(); out.State != "fresh" || out.Tier != "local" || out.AgeSeconds == nil ||
+	observation := h.InspectResponseCache(t.Context(), "shop", input)
+	if !observation.FreshUntil.Equal(now.Add(50 * time.Second)) {
+		t.Fatalf("fresh deadline = %v, want %v", observation.FreshUntil, now.Add(50*time.Second))
+	}
+	if out := observation.Result; out.State != "fresh" || out.Tier != "local" || out.AgeSeconds == nil ||
 		*out.AgeSeconds != 10 || out.FreshForSeconds == nil || *out.FreshForSeconds != 50 || out.ContentVersion != "pricing-42" {
 		t.Fatalf("local fresh metadata = %+v", out)
 	}

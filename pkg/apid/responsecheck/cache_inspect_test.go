@@ -65,13 +65,17 @@ func TestInspectCacheGatewaysKeepsPartialResults(t *testing.T) {
 func TestInspectCacheGatewaysAccountsForProbeTimeInFreshness(t *testing.T) {
 	input := api.CacheInspectControlRequest{AppID: "app", RuleID: "rule"}
 	for _, test := range []struct {
-		name      string
-		delays    []time.Duration
-		freshness int64
-		want      int64
-		wantState string
+		name              string
+		delays            []time.Duration
+		freshness         int64
+		lifetime          time.Duration
+		measureAfterDelay bool
+		want              int64
+		wantState         string
 	}{
-		{name: "copy expires while waiting for another gateway", delays: []time.Duration{10 * time.Millisecond, 1100 * time.Millisecond}, freshness: 1, want: 0, wantState: "stale"},
+		{name: "copy expires while waiting for another gateway", delays: []time.Duration{10 * time.Millisecond, 1350 * time.Millisecond}, freshness: 1, lifetime: time.Second, want: 0, wantState: "stale"},
+		{name: "slow gateway measures after loading the cache", delays: []time.Duration{1100 * time.Millisecond}, freshness: 1, lifetime: 1800 * time.Millisecond, measureAfterDelay: true, want: 1, wantState: "fresh"},
+		{name: "legacy elapsed time can lower the estimate without changing the state", delays: []time.Duration{1100 * time.Millisecond}, freshness: 1, want: 0, wantState: "fresh"},
 		{name: "round once at batch end", delays: []time.Duration{10 * time.Millisecond, 120 * time.Millisecond}, freshness: 2, want: 1, wantState: "fresh"},
 		{name: "rounding to zero can still be fresh", delays: []time.Duration{10 * time.Millisecond}, freshness: 1, want: 0, wantState: "fresh"},
 		{name: "already less than a second at the gateway", delays: []time.Duration{10 * time.Millisecond}, freshness: 0, want: 0, wantState: "fresh"},
@@ -80,14 +84,23 @@ func TestInspectCacheGatewaysAccountsForProbeTimeInFreshness(t *testing.T) {
 			targets := make([]string, len(test.delays))
 			for i, delay := range test.delays {
 				gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					if test.measureAfterDelay {
+						time.Sleep(delay)
+					}
+					var freshUntil time.Time
+					if test.lifetime > 0 {
+						freshUntil = time.Now().Add(test.lifetime).UTC()
+					}
 					age := int64(60) - test.freshness
 					result := api.CacheInspectResult{
 						State: "fresh", Tier: "local", ContentVersion: "v1",
 						AgeSeconds: &age, FreshForSeconds: &test.freshness,
 					}
-					time.Sleep(delay)
+					if !test.measureAfterDelay {
+						time.Sleep(delay)
+					}
 					_ = json.NewEncoder(w).Encode(api.CacheInspectControlResponse{
-						AppID: input.AppID, RuleID: input.RuleID, Result: result,
+						AppID: input.AppID, RuleID: input.RuleID, Result: result, FreshUntil: freshUntil,
 					})
 				}))
 				t.Cleanup(gateway.Close)
