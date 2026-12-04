@@ -146,6 +146,25 @@ func TestEnvironmentBranchPRPreviews(t *testing.T) {
 			t.Fatalf("build into %s for #%d: %v; want ok=%v", tc.scope, tc.pullRequest, err, tc.ok)
 		}
 	}
+	// A pr-preview value set after the branch was made reaches its next
+	// build (ADR-20261113121342 amendment 2026-12-03b).
+	if err := store.UpsertAppEnvInScope(ctx, acct.ID, app.ID, api.PreviewEnvScope, "API_BASE", "https://sandbox.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.PullRequestBranchBuild(ctx, app, "pr-7", 7); err != nil {
+		t.Fatalf("build into pr-7 after a pr-preview change: %v", err)
+	}
+	branchValues, err := store.ListAppEnvInScope(ctx, acct.ID, app.ID, "pr-7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	synced := false
+	for _, row := range branchValues {
+		synced = synced || row.Key == "API_BASE" && row.Value == "https://sandbox.example.com"
+	}
+	if !synced {
+		t.Fatalf("pr-7 values after the build = %+v; want pr-preview's API_BASE", branchValues)
+	}
 
 	// Closing starts the grace; a pull request without a branch closes nothing.
 	grace := time.Now().Add(24 * time.Hour).Truncate(time.Second)

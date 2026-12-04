@@ -19,6 +19,13 @@ const (
 	// Committed coverage resumes remaining recovery windows on the next run.
 	maximumUsageWindowsPerSweep  = 24
 	recentUsageCorrectionWindows = 3
+	// unreportedFirstWindowTail bounds which first windows may settle at zero:
+	// only a database created this close to its first window's end. Neon gives
+	// no frame for a project that existed only seconds in an hour (production
+	// 2026-12-03: created 14:59:52). A database created earlier waits for its
+	// report, so a slow report is never zero-filled, and the most a settlement
+	// can leave unmetered is this tail of one new database's first hour.
+	unreportedFirstWindowTail = 10 * time.Minute
 )
 
 type UsageCollectionObservation struct {
@@ -30,7 +37,7 @@ type UsageCollectionSummary struct {
 	Discovered            int
 	Recorded              int
 	IncludedInSourceUsage int
-	// SettledUnreported counts deleted databases whose final window the
+	// SettledUnreported counts databases whose first or final window the
 	// provider never reported and this sweep settled at zero.
 	SettledUnreported int
 	Deferred          int
@@ -94,11 +101,11 @@ type UsageCollector struct {
 	afterSweep   func(context.Context)
 	exclusive    func(context.Context) (func(), bool, error)
 
-	// publishedUntil and liveBackends are per sweep, by backend: how far the
-	// provider has reported any database that still exists there, and
-	// whether one exists at all (hourPublished).
+	// publishedUntil and liveDatabases are per sweep, by backend: how far the
+	// provider has reported any database that still exists there, and how
+	// many exist (hourPublished).
 	publishedUntil map[string]time.Time
-	liveBackends   map[string]bool
+	liveDatabases  map[string]int
 
 	idleTailObserver func(IdleTailObservation)
 	// pendingIdleTails is the last Collect's work for readIdleTails.
@@ -247,12 +254,16 @@ type usageCollectionWork struct {
 	latest *Usage
 	// collectedUntil is the database's durable coverage when the sweep began.
 	collectedUntil time.Time
-	// unreportedFrom, when set, is a deleted database's final window the
-	// provider reported nothing for. It waits, without another request, for
-	// evidence that the provider has published the hour (settleUnreported).
+	// unreportedFrom, when set, is a first or final window the provider
+	// reported nothing for (edgeWindowUnreported). It waits, without another
+	// request, for evidence that the provider has published the hour
+	// (settleUnreported).
 	unreportedFrom time.Time
-	// settled marks a final window this sweep's main rounds settled at zero.
+	// settled marks an edge window this sweep's main rounds settled at zero.
 	settled bool
+	// live marks a database startPublication counted as still existing on
+	// its backend, so hourPublished can leave it out of "another database".
+	live bool
 }
 
 func (c *UsageCollector) prepareUsageCollection(ctx context.Context, database Database, to time.Time) *usageCollectionWork {
@@ -360,7 +371,7 @@ func (c *UsageCollector) collectUsageRounds(ctx context.Context, work []*usageCo
 	if corrections {
 		rounds = recentUsageCorrectionWindows
 	}
-	// A final window still waiting for evidence when the rounds end stays
+	// An edge window still waiting for evidence when the rounds end stays
 	// unreported, and the database is deferred to a later sweep.
 	defer func() {
 		for _, item := range work {
@@ -411,7 +422,7 @@ func (c *UsageCollector) collectUsageRounds(ctx context.Context, work []*usageCo
 			item.requests++
 			var usage Usage
 			usage, item.err = c.collectWindow(ctx, item.database, item.backend, from, from.Add(c.policy.Window), observedAt)
-			if errors.Is(item.err, ErrUsageNotReported) && c.unreportedWindowSettles(item.database, from, from.Add(c.policy.Window)) {
+			if errors.Is(item.err, ErrUsageNotReported) && c.edgeWindowUnreported(item.database, from, from.Add(c.policy.Window)) {
 				item.err, item.unreportedFrom = nil, from
 				c.settleUnreported(ctx, item, corrections, observedAt)
 				continue
@@ -571,40 +582,34 @@ func (c *UsageCollector) recordWindow(ctx context.Context, database Database, ba
 	return usage, nil
 }
 
-// finalWindowUnreported reports whether a window the provider reported no
-// consumption for is a deleted database's final window, now closed. Neon
+// edgeWindowUnreported reports whether a closed window the provider reported
+// no consumption for is one at the edge of the database's life: the window it
+// was created in, when it was created in that window's last
+// unreportedFirstWindowTail, or a deleted database's final window. Neon
 // reports nothing for the hour a project was deleted in (production
-// 2026-11-27). Without settling it the final window never completes: every
-// sweep deferred it, FaasManagedPostgresUsageCollectionStale fired, and
-// admission refused the account's new databases as stale. Earlier windows
-// wait for a report, except the first (firstWindowUnreported).
-func (c *UsageCollector) finalWindowUnreported(database Database, to time.Time) bool {
+// 2026-11-27), nor for the hour of a project created in its last seconds
+// (production 2026-12-03: an e2e database created at 14:59:52 got no 14:00
+// frame). Without settling the window it never completes: every sweep
+// deferred it, FaasManagedPostgresUsageCollectionStale fired, and admission
+// refused the account's new databases as stale. Other windows, a first window
+// included when the database was created earlier in it, always wait for a
+// report.
+func (c *UsageCollector) edgeWindowUnreported(database Database, from, to time.Time) bool {
+	if c.now().Before(to) {
+		return false
+	}
+	if created := database.CreatedAt; !created.IsZero() && from.Equal(created.UTC().Truncate(c.policy.Window)) &&
+		!created.Before(to.Add(-unreportedFirstWindowTail)) {
+		return true
+	}
 	if database.State != StateDeleted || database.DeletedAt == nil {
 		return false
 	}
 	end := usageEnd(*database.DeletedAt, c.policy.Window)
-	return !end.IsZero() && to.Equal(end) && !c.now().Before(end)
+	return !end.IsZero() && to.Equal(end)
 }
 
-// firstWindowUnreported reports whether an unreported window is the closed
-// one a database was created in. A database reserved just before the hour
-// ends gets its provider project after the hour has turned, and Neon reports
-// nothing for an hour a project did not exist in (production 2026-12-03: a
-// database reserved at 14:59:52 owed 14:00-15:00 forever, every sweep failed
-// and admission refused the account's new databases as stale).
-func (c *UsageCollector) firstWindowUnreported(database Database, from, to time.Time) bool {
-	return !database.CreatedAt.IsZero() && from.Equal(database.CreatedAt.UTC().Truncate(c.policy.Window)) && !c.now().Before(to)
-}
-
-// unreportedWindowSettles reports whether a window the provider reported no
-// consumption for may settle at zero once the provider has published the
-// hour: a deleted database's final window or a database's first window.
-// Every other window waits for a report.
-func (c *UsageCollector) unreportedWindowSettles(database Database, from, to time.Time) bool {
-	return c.finalWindowUnreported(database, to) || c.firstWindowUnreported(database, from, to)
-}
-
-// settleUnreported records a waiting final or first window as zero once the provider
+// settleUnreported records a waiting edge window as zero once the provider
 // has published that hour, and reports whether it acted. Neon bills from the
 // same consumption data, so an hour it published without this project is
 // zero on both sides. A provider that is merely slow or failing has published
@@ -615,7 +620,7 @@ func (c *UsageCollector) unreportedWindowSettles(database Database, from, to tim
 func (c *UsageCollector) settleUnreported(ctx context.Context, item *usageCollectionWork, corrections bool, observedAt time.Time) bool {
 	from := item.unreportedFrom
 	to := from.Add(c.policy.Window)
-	if !c.hourPublished(item.database.BackendID, to) {
+	if !c.hourPublished(item, to) {
 		return false
 	}
 	item.unreportedFrom = time.Time{}
@@ -627,21 +632,25 @@ func (c *UsageCollector) settleUnreported(ctx context.Context, item *usageCollec
 		return true
 	}
 	item.from, item.settled = to, true
-	c.logger.Info("managed postgres usage settled an unreported window at zero",
+	c.logger.Info("managed postgres usage settled an unreported first or final window",
 		"database_id", item.database.ID, "window_from", from, "window_to", to)
 	return true
 }
 
 // startPublication seeds, per backend, how far the provider has reported
 // databases that still exist there, from their durable coverage. A deleted
-// database's coverage may hold settled zeros, so it is never evidence.
+// database's coverage may hold settled zeros, so it is never evidence. A live
+// database's may too, but only for a first window settled once the hour was
+// published (hourPublished), so it adds no hour not already published or past
+// the correction horizon.
 func (c *UsageCollector) startPublication(work []*usageCollectionWork) {
-	c.publishedUntil, c.liveBackends = map[string]time.Time{}, map[string]bool{}
+	c.publishedUntil, c.liveDatabases = map[string]time.Time{}, map[string]int{}
 	for _, item := range work {
 		if item.included || item.err != nil || item.database.State == StateDeleted {
 			continue
 		}
-		c.liveBackends[item.database.BackendID] = true
+		item.live = true
+		c.liveDatabases[item.database.BackendID]++
 		c.notePublished(item.database.BackendID, item.collectedUntil)
 	}
 }
@@ -654,14 +663,20 @@ func (c *UsageCollector) notePublished(backendID string, until time.Time) {
 }
 
 // hourPublished reports whether the provider has published the window ending
-// at to: another database on the backend has a report through it. With no
-// other database there to report, the correction horizon is the longest a
-// report is worth waiting for.
-func (c *UsageCollector) hourPublished(backendID string, to time.Time) bool {
+// at to for item's database: another database on the backend has a report
+// through it. With no other database there to report, the database itself
+// included when it is live (its later windows wait behind this one), the
+// correction horizon is the longest a report is worth waiting for.
+func (c *UsageCollector) hourPublished(item *usageCollectionWork, to time.Time) bool {
+	backendID := item.database.BackendID
 	if !c.publishedUntil[backendID].Before(to) {
 		return true
 	}
-	return !c.liveBackends[backendID] && !c.now().Before(to.Add(recentUsageCorrectionWindows*c.policy.Window))
+	others := c.liveDatabases[backendID]
+	if item.live {
+		others--
+	}
+	return others <= 0 && !c.now().Before(to.Add(recentUsageCorrectionWindows*c.policy.Window))
 }
 
 // unreportedUsage is a zero reading for every meter the backend promises, so

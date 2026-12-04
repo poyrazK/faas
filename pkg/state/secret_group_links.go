@@ -416,6 +416,28 @@ func (m *MemStore) secretGroupKeyProviderLocked(groupID string, target SecretGro
 	return others[0]
 }
 
+// secretGroupLinkedToLocked reports whether group is linked to target.
+func (m *MemStore) secretGroupLinkedToLocked(groupID string, target SecretGroupLinkTarget) bool {
+	for _, link := range m.secretGroupLinksSortedLocked() {
+		if link.GroupID == groupID && link.Target.same(target) {
+			return true
+		}
+	}
+	return false
+}
+
+// secretGroupConflictsAtLocked reports whether linking group to target would
+// give target a key another linked group already gives, as LinkSecretGroup
+// refuses; it mirrors SecretGroupLinkConflict.
+func (m *MemStore) secretGroupConflictsAtLocked(groupID string, target SecretGroupLinkTarget) bool {
+	for _, value := range m.secretGroupValuesLocked(groupID) {
+		if m.secretGroupKeyProviderLocked(groupID, target, value.Key) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // secretGroupKeyConflictLocked reports a new key of group that another group
 // already gives one of group's targets.
 func (m *MemStore) secretGroupKeyConflictLocked(groupID, key string) error {

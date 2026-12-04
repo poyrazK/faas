@@ -3002,7 +3002,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	deployFunction, deployApp := *function, *app
 	deployRuntime, deployHandler := *runtime, *handler
 	if *templateName != "" {
-		if !templateAvailable(*templateName) {
+		if !templateAvailableContext(ctx, *templateName) {
 			return printErr("Invalid --template", fmt.Errorf("unknown template %q (known: %s)", *templateName, strings.Join(templates.ListedNames(), ", ")))
 		}
 		if *templateName == templates.PrivateNode {
@@ -4312,6 +4312,15 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		if projectRequested {
 			if *profile != "" {
 				return printErr("Invalid flags", fmt.Errorf("%s applies to a single app and cannot be combined with --project, --only, or --project-slug", resourceSizeSpelling(explicit)))
+			}
+			if *localImages {
+				// The preview names the local-image services on the scan
+				// but builds and uploads nothing.
+				images, err := previewComposeLocalImages(ctx, sourceDir, splitCSV(*deployOnly), splitCSV(*deployExclude))
+				if err != nil {
+					return printErr("Could not prepare local images", err)
+				}
+				ctx = localImagesScanContext(ctx, images)
 			}
 			return runProjectDeployPreviewWithMode(ctx, client, *tarball, *projectSlug,
 				*bindingRepo, *productionBranch, *deployOnly, *deployExclude, *installID,

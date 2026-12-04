@@ -296,7 +296,9 @@ func authEmailSettings(opts *authCreateOptions, provider, from string, keyFromSt
 	if !authsettings.EmailFrom(from) {
 		return errors.New(`--email-from must be an address or "Name <address>"`)
 	}
-	key, _, err := readRealtimeEndpointSecret("", keyFromStdin, "email-api-key", "Email provider API key: ", api.AuthEmailAPIKeyMaxBytes, true)
+	// On a terminal the key is prompted for without echo even with
+	// --email-api-key-stdin, rather than read silently until end of input.
+	key, _, err := readRealtimeEndpointSecret("", keyFromStdin && !stdinIsTerminal(), "email-api-key", "Email provider API key: ", api.AuthEmailAPIKeyMaxBytes, true)
 	if err != nil {
 		return err
 	}
@@ -305,6 +307,13 @@ func authEmailSettings(opts *authCreateOptions, provider, from string, keyFromSt
 	}
 	opts.emailProvider, opts.emailFrom, opts.emailAPIKey = provider, from, key
 	return nil
+}
+
+// stdinIsTerminal reports that the key would be read from a person at a
+// terminal: the process's own stdin, attached to one.
+func stdinIsTerminal() bool {
+	f, ok := osStdin.(*os.File)
+	return ok && f == os.Stdin && stdinIsTTY()
 }
 
 // readAuthzFile checks the declarative roles and policies document's shape;
@@ -430,6 +439,9 @@ type authStatus struct {
 	JWKSURL  string `json:"jwks_url"`
 	Audience string `json:"audience"`
 	Ready    bool   `json:"ready"`
+	// Warnings come from the running app's settings: an issuer that is not
+	// the app's URL, and security settings to review.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 func cmdAuthStatus(args []string) int {
@@ -455,8 +467,20 @@ func cmdAuthStatus(args []string) int {
 	if err != nil {
 		return printErr("Could not inspect Auth status", err)
 	}
+	status := authStatus{App: app.Slug, Audience: authAudience, Ready: authReady(ctx, external+"/healthz")}
 	issuer := external + "/auth/v1"
-	status := authStatus{App: app.Slug, Issuer: issuer, JWKSURL: issuer + "/.well-known/jwks.json", Audience: authAudience, Ready: authReady(ctx, external+"/healthz")}
+	// Settings come from the running app, so a parked or failing app only
+	// loses the warnings and keeps the issuer its URL implies.
+	if status.Ready {
+		if settings, err := fetchAuthSettings(ctx, app); err == nil {
+			if warning := authIssuerMoved(settings, issuer); warning != "" {
+				status.Warnings = append(status.Warnings, warning)
+			}
+			issuer = authSigningIssuer(settings, issuer)
+			status.Warnings = append(status.Warnings, authSecurityWarnings(settings)...)
+		}
+	}
+	status.Issuer, status.JWKSURL = issuer, issuer+"/.well-known/jwks.json"
 	if jsonOutput {
 		return jsonOut(writeJSON(status))
 	}
@@ -466,16 +490,31 @@ func cmdAuthStatus(args []string) int {
 	}
 	PrintOK(osStdout, "Auth for %s is %s", status.App, state)
 	_, _ = fmt.Fprintf(osStdout, "  issuer:   %s\n  jwks:     %s\n  audience: %s\n", status.Issuer, status.JWKSURL, status.Audience)
-	// Settings come from the running app, so a parked or failing app only
-	// loses the warnings, never the status.
-	if status.Ready {
-		if settings, err := fetchAuthSettings(ctx, app); err == nil {
-			for _, warning := range authSecurityWarnings(settings) {
-				PrintWarn(osStderr, "%s", warning)
-			}
-		}
+	for _, warning := range status.Warnings {
+		PrintWarn(osStderr, "%s", warning)
 	}
 	return 0
+}
+
+// authSigningIssuer is the issuer the running app signs tokens with, which
+// verifiers must use; fallback (the app's URL) when the app does not say.
+func authSigningIssuer(settings authPublicSettings, fallback string) string {
+	if settings.Issuer != "" {
+		return settings.Issuer
+	}
+	return fallback
+}
+
+// authIssuerMoved warns when the app's URL (a custom domain added after the
+// Auth app was made) is not the issuer its tokens carry: AUTH_EXTERNAL_URL is
+// fixed at creation, so verifiers configured from this status, OAuth
+// callbacks and passkeys would use the wrong origin. Custom domains are not
+// supported for Auth apps yet (docs/application-auth.md).
+func authIssuerMoved(settings authPublicSettings, issuer string) string {
+	if settings.Issuer == "" || settings.Issuer == issuer {
+		return ""
+	}
+	return fmt.Sprintf("tokens are issued by %s, not %s: custom domains are not supported for Auth apps yet. Verify tokens against %s and remove the domain from the Auth app.", settings.Issuer, issuer, settings.Issuer)
 }
 
 // authReady probes the public health endpoint without credentials or

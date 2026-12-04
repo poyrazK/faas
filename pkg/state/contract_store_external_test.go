@@ -29,6 +29,7 @@ type contractTestStore interface {
 	state.RollbackTrafficStore
 	state.SecretGroupStore
 	state.SecretGroupLinkStore
+	state.WAFEmergencyExclusionStore
 	state.SecretGroupVersionStore
 	state.SecretVersionStore
 	state.APIConsumerEnvironmentStore

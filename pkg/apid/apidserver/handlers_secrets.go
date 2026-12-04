@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/previewconfig"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
@@ -323,7 +324,7 @@ func (s *server) setSecret(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, api.ErrValidation("invalid JSON body"))
 		return
 	}
-	replaceKind, prob := s.envKeyKindCheck(r, app, scope, key, false)
+	replaceKind, prob := envvars.KindCheck(r.Context(), s.store, app, scope, key, false, replaceKindRequested(r))
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return

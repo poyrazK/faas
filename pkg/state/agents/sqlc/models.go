@@ -257,6 +257,11 @@ type Job struct {
 	ImageMaterializationError  pgtype.Text
 }
 
+type NotificationChannel struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+}
+
 type ObjectBucket struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
@@ -307,18 +312,26 @@ type SandboxAction struct {
 }
 
 type SandboxBrowserChallenge struct {
-	ID          pgtype.UUID
-	AccountID   pgtype.UUID
-	SandboxID   pgtype.UUID
-	Provider    string
-	PageOrigin  string
-	State       string
-	Attempts    int32
-	AvailableAt pgtype.Timestamptz
-	LeaseUntil  pgtype.Timestamptz
-	FinishedAt  pgtype.Timestamptz
-	LastError   pgtype.Text
-	CreatedAt   pgtype.Timestamptz
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	SandboxID          pgtype.UUID
+	Provider           string
+	PageOrigin         string
+	State              string
+	Attempts           int32
+	AvailableAt        pgtype.Timestamptz
+	LeaseUntil         pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	LastError          pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	ChannelsNotifiedAt pgtype.Timestamptz
+	ChannelsDelivered  bool
+}
+
+type SandboxBrowserChallengeChannel struct {
+	AccountID pgtype.UUID
+	ChannelID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
 }
 
 type SandboxBrowserProfile struct {
@@ -335,6 +348,7 @@ type SandboxBrowserProfile struct {
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
 	LastUsedAt        pgtype.Timestamptz
+	Kind              string
 }
 
 type SandboxBrowserProfileSafe struct {

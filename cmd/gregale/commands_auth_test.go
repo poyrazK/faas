@@ -610,3 +610,50 @@ func TestAuthConfigAnonymousUsersAndLinking(t *testing.T) {
 		t.Fatal("accepted an unknown chain")
 	}
 }
+
+// auth init does not run auth config, so email flags for an app that exists
+// are refused with the command that sets them, not dropped.
+func TestAuthInitRefusesEmailFlagsForAnExistingApp(t *testing.T) {
+	t.Setenv("FAAS_APPLICATION_AUTH_ENABLED", "1")
+	resetJSONEnv(t)
+	authIssuerServer(t, func(http.ResponseWriter, *http.Request) bool { return false })
+	dir := writeAuthProject(t, map[string]string{"package.json": "{\n  \"dependencies\": {\n    \"next\": \"^15.0.0\"\n  }\n}\n", "app/page.tsx": ""})
+	previous := (*main.OsStdin)
+	(*main.OsStdin) = strings.NewReader("re_test_key_123\n")
+	t.Cleanup(func() { (*main.OsStdin) = previous })
+	_, stderr, restore := main.SwapIO(t)
+	defer restore()
+	code := main.Run([]string{"auth", "init", "shop-auth", "--dir", dir, "--yes", "--email-provider", "resend", "--email-from", "auth@shop.example.com", "--email-api-key-stdin"})
+	if code == 0 || !strings.Contains(stderr(), "init does not change its email provider") || !strings.Contains(stderr(), "gregale auth config shop-auth --email-provider resend") {
+		t.Fatalf("auth init = %d: %s", code, stderr())
+	}
+}
+
+// Verifiers must use the issuer the app signs with, which a custom domain
+// added later does not change.
+func TestAuthSigningIssuer(t *testing.T) {
+	var settings main.AuthPublicSettings
+	if got := main.AuthSigningIssuer(settings, "https://shop-auth.gregale.app/auth/v1"); got != "https://shop-auth.gregale.app/auth/v1" {
+		t.Errorf("without the field = %q", got)
+	}
+	settings.Issuer = "https://shop-auth.gregale.app/auth/v1"
+	if got := main.AuthSigningIssuer(settings, "https://auth.shop.example/auth/v1"); got != settings.Issuer {
+		t.Errorf("moved = %q", got)
+	}
+}
+
+// An Auth flag registered before the account's view is known is checked
+// only when passed: unknown for an account without Auth and never offered
+// as a suggestion.
+func TestUnreleasedFlagIsCheckedOnlyWhenPassed(t *testing.T) {
+	resetJSONEnv(t)
+	_, stderr, restore := main.SwapIO(t)
+	defer restore()
+	if code := main.Run([]string{"data-api", "create", "notes", "--database", "db", "--auht", "shop-auth"}); code == 0 || strings.Contains(stderr(), "--auth") {
+		t.Fatalf("a typo suggested the hidden flag: %d: %s", code, stderr())
+	}
+	before := len(stderr())
+	if code := main.Run([]string{"data-api", "create", "notes", "--database", "db", "--auth", "shop-auth"}); code == 0 || !strings.Contains(stderr()[before:], "unknown flag --auth") || strings.Contains(stderr()[before:], "Did you mean") {
+		t.Fatalf("hidden flag = %d: %s", code, stderr()[before:])
+	}
+}

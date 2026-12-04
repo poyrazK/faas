@@ -97,6 +97,17 @@ class AuthClientTest {
     }
 
     @Test
+    fun rateLimitedRefreshKeepsTheSession() = runBlocking {
+        val store = MemorySessionStore()
+        val app = FakeAuthApp(mapOf("POST /auth/v1/token" to { _ -> 429 to json { put("error_code", "over_request_rate_limit") } }))
+        val auth = AuthClient(origin, store, app)
+        store.save("session", json { put("accessToken", jwt("sub" to "u1")); put("refreshToken", "refresh-0"); put("expiresAt", System.currentTimeMillis() / 1000 + 5) }.toString())
+        assertEquals(429, assertFailsWith<AuthError> { auth.refreshSession() }.status)
+        assertNotNull(store.load("session"))
+        Unit
+    }
+
+    @Test
     fun refreshesOnceForConcurrentCallersAndSignsOutOnRejection() = runBlocking {
         val store = MemorySessionStore()
         val app = FakeAuthApp(mapOf(
