@@ -18,6 +18,8 @@ import (
 const debugIncidentNoteSchema = "gregale.debug.incident-note/v1"
 const debugIncidentNotePrefix = debugVerificationInvestigationPrefix + "note-"
 
+var errDebugFollowUpCompleted = errors.New("the follow-up is already completed")
+
 const debugIncidentNoteKindHelp = "hypothesis, test_result, or next_step"
 const debugIncidentNoteVerificationHelp = "link a saved verification by SHA-256"
 const debugIncidentNoteSourceHelp = "link a saved evidence source JSON object"
@@ -338,7 +340,7 @@ func (d *debugIncidentDirectory) validateDebugFollowUpTarget(incident debugBundl
 		return errors.New("the selected note is not a next step")
 	}
 	if requireOpen && debugFollowUpStates(notes)[noteID].completed() {
-		return errors.New("the follow-up is already completed")
+		return errDebugFollowUpCompleted
 	}
 	return nil
 }
@@ -371,7 +373,7 @@ func (d *debugIncidentDirectory) prepareFollowUpCompletion(incident debugBundleR
 	}
 	state := debugFollowUpStates(notes)[note.Completes]
 	if state.completed() {
-		return errors.New("the follow-up is already completed")
+		return errDebugFollowUpCompleted
 	}
 	if state.reopening != nil {
 		note.orderAfter(state.completion.debugIncidentNote)

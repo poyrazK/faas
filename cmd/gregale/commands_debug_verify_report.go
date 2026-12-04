@@ -31,6 +31,7 @@ type debugVerificationReport struct {
 	artifactFingerprint string
 	artifactName        string
 	deferred            bool
+	followUpStop        error
 }
 
 type debugVerificationFollowUpProgress struct {
@@ -38,6 +39,14 @@ type debugVerificationFollowUpProgress struct {
 	ResultNoteID       string `json:"result_note_id,omitempty"`
 	VerificationSHA256 string `json:"verification_sha256,omitempty"`
 	Error              string `json:"error,omitempty"`
+	closed             bool
+}
+
+func (p *debugVerificationFollowUpProgress) retryTarget(target *debugVerificationFollowUpTarget) *debugVerificationFollowUpTarget {
+	if p != nil && p.closed {
+		return nil
+	}
+	return target
 }
 
 func (p *debugVerificationFollowUpProgress) writeNotice() {
@@ -331,7 +340,7 @@ func (match debugPinnedVerification) selectionError(label, fingerprint string) e
 	return fmt.Errorf("no readable %s with SHA-256 %s in this incident", label, fingerprint)
 }
 
-func finishDebugVerificationReport(report debugVerificationReport, directory *debugIncidentDirectory, output string, next func(savedPath string) string, offline bool, followUp *debugVerificationFollowUpTarget, afterSave func(string) *debugVerificationEvidenceCollection, guard func() error, render func(debugVerificationReport, bool) int) int {
+func finishDebugVerificationReport(report debugVerificationReport, directory *debugIncidentDirectory, output string, next func(string, *debugVerificationFollowUpProgress) string, offline bool, followUp *debugVerificationFollowUpTarget, afterSave func(string) *debugVerificationEvidenceCollection, guard func() error, render func(debugVerificationReport, bool) int) int {
 	report.VerificationTarget = report.verificationTarget()
 	report.FollowUpProgress = nil
 	if directory != nil || output != "" {
@@ -354,7 +363,7 @@ func finishDebugVerificationReport(report debugVerificationReport, directory *de
 			_, _ = fmt.Fprintf(osStderr, "Saved verification report to %q.\n", output)
 		}
 		if followUp != nil && directory != nil {
-			report.FollowUpProgress = directory.recordVerificationProgress(*followUp, filepath.Base(output))
+			report.FollowUpProgress = directory.recordVerificationProgress(*followUp, filepath.Base(output), report.followUpStop)
 		}
 		if afterSave != nil {
 			report.EvidenceCollection = afterSave(output)
@@ -362,19 +371,23 @@ func finishDebugVerificationReport(report debugVerificationReport, directory *de
 	}
 	report.NextCommand = ""
 	if next != nil {
-		report.NextCommand = next(output)
+		report.NextCommand = next(output, report.FollowUpProgress)
 	}
 	return render(report, offline)
 }
 
-func (d *debugIncidentDirectory) recordVerificationProgress(target debugVerificationFollowUpTarget, name string) *debugVerificationFollowUpProgress {
-	progress := &debugVerificationFollowUpProgress{FollowUpNoteID: target.noteID}
+func (d *debugIncidentDirectory) recordVerificationProgress(target debugVerificationFollowUpTarget, name string, stop error) *debugVerificationFollowUpProgress {
+	progress := &debugVerificationFollowUpProgress{FollowUpNoteID: target.noteID, closed: stop != nil}
 	saved, err := d.readReport(name)
 	if err != nil {
 		progress.Error = fmt.Sprintf("read saved verification: %v", err)
 		return progress
 	}
 	progress.VerificationSHA256 = saved.artifactFingerprint
+	if stop != nil {
+		progress.Error = stop.Error()
+		return progress
+	}
 	receipt, err := d.appendNoteWithFollowUpCheck(debugIncidentNote{
 		SchemaVersion:      debugIncidentNoteSchema,
 		IncidentSHA256:     target.incidentSHA256,
@@ -385,6 +398,7 @@ func (d *debugIncidentDirectory) recordVerificationProgress(target debugVerifica
 	}, true)
 	if err != nil {
 		progress.Error = err.Error()
+		progress.closed = errors.Is(err, errDebugFollowUpCompleted)
 		return progress
 	}
 	progress.ResultNoteID = receipt.NoteID

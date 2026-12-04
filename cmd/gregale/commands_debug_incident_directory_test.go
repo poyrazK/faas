@@ -25,6 +25,7 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	const otherID = "00000000-0000-4000-8000-000000000572"
 	var reads atomic.Int32
 	var scopeRateLimited atomic.Bool
+	var healthRateLimited atomic.Bool
 	var requestEvidenceReads atomic.Int32
 	var rolloutStarted, rolloutCompleted atomic.Bool
 	var replaced, multipleReplacements atomic.Bool
@@ -101,6 +102,11 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 		case "/v1/apps/checkout/health":
 			if r.URL.Query().Get("environment") != "staging" {
 				t.Errorf("unexpected scope: %s", r.URL)
+			}
+			if healthRateLimited.Load() {
+				problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
+				api.WriteProblem(w, problem.WithHeader("Retry-After", "1"))
+				return
 			}
 			at := time.Now().UTC().Format(time.RFC3339Nano)
 			serving := []string{"release-1"}
@@ -317,12 +323,16 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 		t.Fatalf("continue did not save the change time: %+v %v", first, err)
 	}
 	for _, tc := range []struct {
-		name, command string
-		expectPlan    bool
+		name, command, wait string
+		expectPlan          bool
+		keepCompletedCheck  bool
 	}{
-		{"guarded continue", "continue", true},
-		{"continue", "continue", false},
-		{"verify", "verify", false},
+		{name: "guarded continue", command: "continue", wait: "5s", expectPlan: true},
+		{name: "continue", command: "continue", wait: "5s"},
+		{name: "verify", command: "verify", wait: "5s"},
+		{name: "verify with a shorter wait than the cooldown", command: "verify", wait: "50ms"},
+		{name: "verify after a completed check", command: "verify", wait: "5s", keepCompletedCheck: true},
+		{name: "continue after a completed check", command: "continue", wait: "5s", keepCompletedCheck: true},
 	} {
 		t.Run(tc.name+" stops when the follow-up closes during the wait", func(t *testing.T) {
 			incidentPath := filepath.Join(t.TempDir(), "incident")
@@ -340,18 +350,25 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			pending := first
-			result := *first.RecoveryVerification
-			result.RetryAt = new(time.Now().Add(2 * time.Second).UTC())
-			pending.RecoveryVerification = &result
-			reportPath, err := incident.appendReport(pending)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			args := []string{"debug", tc.command, "--incident-dir", incidentPath, "--for-follow-up", step.NoteID, "--wait", "5s"}
-			if tc.command == "verify" {
-				args = append(args, "--resume", reportPath)
+			args := []string{"debug", tc.command, "--incident-dir", incidentPath, "--for-follow-up", step.NoteID, "--wait", tc.wait}
+			waitMarker := "Waiting until the saved retry time"
+			if tc.keepCompletedCheck {
+				args = append(args, "--after", after)
+				healthRateLimited.Store(true)
+				t.Cleanup(func() { healthRateLimited.Store(false) })
+				waitMarker = "Waiting — The scoped health assessment is unavailable."
+			} else {
+				pending := first
+				result := *first.RecoveryVerification
+				result.RetryAt = new(time.Now().Add(2 * time.Second).UTC())
+				pending.RecoveryVerification = &result
+				reportPath, err := incident.appendReport(pending)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.command == "verify" {
+					args = append(args, "--resume", reportPath)
+				}
 			}
 			if tc.expectPlan {
 				out.Reset()
@@ -364,7 +381,7 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 			}
 
 			var closed bool
-			waitWriter := &debugContinueWaitWriter{Buffer: &stderr, onWait: func() {
+			waitWriter := &debugContinueWaitWriter{Buffer: &stderr, marker: waitMarker, onWait: func() {
 				_, err := incident.appendNote(debugIncidentNote{
 					SchemaVersion: debugIncidentNoteSchema, IncidentSHA256: digest, Kind: "test_result",
 					Text: "The team confirmed recovery.", Completes: step.NoteID,
@@ -382,15 +399,32 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 			defer func() { osStderr = savedStderr }()
 			code := Run(args)
 			osStderr = savedStderr
+			wantCode, wantReads := 1, int32(0)
 			message, want := stderr.String(), "no open follow-up"
 			if tc.expectPlan {
 				message, want = out.String(), "The selected follow-up is no longer open."
 			}
-			if code != 1 || !closed || reads.Load() != priorReads || !strings.Contains(message, want) {
+			if tc.keepCompletedCheck {
+				wantReads = 3
+				wantCode = 2
+				if tc.command == "continue" {
+					wantCode = 0
+				}
+				want = "Could not record follow-up progress: no open follow-up"
+			}
+			if code != wantCode || !closed || reads.Load()-priorReads != wantReads || !strings.Contains(message, want) ||
+				strings.Contains(out.String(), " --for-follow-up "+step.NoteID) {
 				t.Fatalf("closed follow-up did not stop the wait: exit=%d closed=%v reads=%d stdout=%s stderr=%s", code, closed, reads.Load()-priorReads, &out, &stderr)
 			}
-			if reports, err := incident.reportNames(); err != nil || len(reports) != 1 {
-				t.Fatalf("stale follow-up wrote a verification report: reports=%v error=%v", reports, err)
+			reports, err := incident.reportNames()
+			if err != nil || len(reports) != 1 {
+				t.Fatalf("expected one saved verification: reports=%v error=%v", reports, err)
+			}
+			if tc.keepCompletedCheck {
+				saved, err := incident.readReport(reports[0])
+				if err != nil || saved.Reason != "health_unavailable" || saved.RetryAt == nil || saved.WaitTimedOut {
+					t.Fatalf("closure lost the completed check: report=%+v error=%v", saved, err)
+				}
 			}
 
 			if !tc.expectPlan {
@@ -1343,11 +1377,12 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 
 type debugContinueWaitWriter struct {
 	*bytes.Buffer
+	marker string
 	onWait func()
 }
 
 func (w *debugContinueWaitWriter) Write(p []byte) (int, error) {
-	if w.onWait != nil && bytes.Contains(p, []byte("Waiting until the saved retry time")) {
+	if w.onWait != nil && bytes.Contains(p, []byte(w.marker)) {
 		w.onWait()
 		w.onWait = nil
 	}

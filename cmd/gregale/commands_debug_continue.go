@@ -277,7 +277,7 @@ func cmdDebugContinue(args []string) int {
 		if err != nil {
 			return printErr("Could not read the saved verification status", err)
 		}
-		preserveDebugVerificationOptions(&result.Next, plan.SaveOnFailure, followUp)
+		preserveDebugVerificationOptions(&result.Next, plan.SaveOnFailure, report.FollowUpProgress.retryTarget(followUp))
 		if report.deferred {
 			result.WaitTimedOut = report.WaitTimedOut
 			return renderDebugIncidentContinuation(dir.path, result, "none", true, &report)

@@ -298,7 +298,17 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		retryAt = previous.RetryAt
 	}
 	guard := input.beforeCheck.guard(digest, previous.artifactFingerprint)
-	retryCommand := func(savedPath string) string {
+	checkReady := func() error {
+		if guard != nil {
+			return guard()
+		}
+		if input.followUp != nil {
+			_, err := dir.selectVerificationFollowUp(input.followUp.noteID)
+			return err
+		}
+		return nil
+	}
+	retryCommand := func(savedPath string, progress *debugVerificationFollowUpProgress) string {
 		if dir != nil {
 			command := deployRecoveryCLI() + " debug verify --incident-dir " + recoveryArgument(dir.path)
 			if input.resume != "" {
@@ -312,21 +322,19 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 			if input.saveOnFailure {
 				command += " --save-on-failure"
 			}
-			if input.followUp != nil {
-				command += " --for-follow-up " + input.followUp.noteID
+			if followUp := progress.retryTarget(input.followUp); followUp != nil {
+				command += " --for-follow-up " + followUp.noteID
 			}
 			return command
 		}
 		return debugVerificationResumeCommand(from, cmp.Or(savedPath, input.resume), wait)
 	}
 	renderDeferred := func(timedOut bool) int {
-		if guard != nil {
-			if err := guard(); err != nil {
-				if code, stop := debugIncidentPlanStopCode(err); stop {
-					return code
-				}
-				return printErr("Could not recheck the verification plan", err)
+		if err := checkReady(); err != nil {
+			if code, stop := debugIncidentPlanStopCode(err); stop {
+				return code
 			}
+			return printErr("Could not recheck the verification follow-up", err)
 		}
 		previous.WaitTimedOut = previous.WaitTimedOut || timedOut
 		previous.deferred = true
@@ -346,7 +354,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		}
 		return render(report, offline)
 	}
-	finish := func(out *mcpmanagement.RecoveryVerification, timedOut bool, readRetryAt time.Time) int {
+	finish := func(out *mcpmanagement.RecoveryVerification, timedOut bool, readRetryAt time.Time, followUpStop error) int {
 		if out == nil && resumeSet {
 			previous.WaitTimedOut = previous.WaitTimedOut || timedOut
 			if readRetryAt.After(time.Now()) && (previous.RetryAt == nil || readRetryAt.After(*previous.RetryAt)) {
@@ -358,6 +366,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 			out.RetryAt = new(time.Now().UTC().Add(debugVerifyPollInterval))
 		}
 		report := newDebugVerificationReport(out, timedOut, options.StartupGroup)
+		report.followUpStop = followUpStop
 		if out == nil && readRetryAt.After(time.Now()) {
 			report.RetryAt = new(readRetryAt.UTC())
 		}
@@ -368,10 +377,10 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		if report.Verdict == "inconclusive" {
 			report.Resume = newDebugVerificationResume(digest, options, out)
 		}
-		next := func(savedPath string) string {
+		next := func(savedPath string, progress *debugVerificationFollowUpProgress) string {
 			if dir != nil {
 				if replacement := debugIncidentReplacementAction(dir.path, report.Reason, report.replacement(), wait); replacement.Command != "" {
-					preserveDebugVerificationOptions(&replacement, input.saveOnFailure, input.followUp)
+					preserveDebugVerificationOptions(&replacement, input.saveOnFailure, progress.retryTarget(input.followUp))
 					return replacement.Command
 				}
 			}
@@ -382,7 +391,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 				((dir != nil || checkOutput != "") && report.shouldResumeRollout()) ||
 				((dir != nil || savedPath != "") && report.Resume != nil && report.Reason == debugVerifyWaitExpired) ||
 				((dir != nil || (resumeSet && savedPath != "") || savedHealthRetry) && next == "" && out != nil && report.Resume != nil && debugVerificationCanWait(*out)) {
-				return retryCommand(savedPath)
+				return retryCommand(savedPath, progress)
 			}
 			return next
 		}
@@ -411,7 +420,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 			if resumeSet {
 				return renderDeferred(true)
 			}
-			return finish(nil, true, time.Time{})
+			return finish(nil, true, time.Time{}, nil)
 		}
 		return printErr("Could not verify recovery", retryErr)
 	}
@@ -426,15 +435,8 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		return printErr("Not logged in", err)
 	}
 	check := func(ctx context.Context) (mcpmanagement.RecoveryVerification, error) {
-		if guard != nil {
-			if err := guard(); err != nil {
-				return mcpmanagement.RecoveryVerification{}, err
-			}
-		} else if input.followUp != nil {
-			if _, err := dir.selectVerificationFollowUp(input.followUp.noteID); err != nil {
-				code := printErr("Could not recheck the verification follow-up", err)
-				return mcpmanagement.RecoveryVerification{}, debugIncidentPlanStopped(code)
-			}
+		if err := checkReady(); err != nil {
+			return mcpmanagement.RecoveryVerification{}, err
 		}
 		readCtx, cancel := context.WithTimeout(ctx, api.DefaultClientTimeout)
 		defer cancel()
@@ -452,28 +454,37 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 			return code
 		}
 		if err != nil {
+			if errors.Is(err, errNoOpenDebugVerificationFollowUp) {
+				return printErr("Could not recheck the verification follow-up", err)
+			}
 			if resumeSet && (dir != nil || checkOutput != "") && api.TransientReadError(err) {
 				now := time.Now()
-				return finish(nil, false, debugTransientReadRetryAt(err, now, now.Add(debugVerifyPollInterval), out.RetryAt))
+				return finish(nil, false, debugTransientReadRetryAt(err, now, now.Add(debugVerifyPollInterval), out.RetryAt), nil)
 			}
 			return printErr("Could not verify recovery", err)
 		}
-		return finish(&out, false, time.Time{})
+		return finish(&out, false, time.Time{}, nil)
 	}
 	out, readRetryAt, err := waitDebugVerification(ctx, check, debugVerifyPollInterval, progress)
 	if code, stop := debugIncidentPlanStopCode(err); stop {
 		return code
 	}
+	if errors.Is(err, errNoOpenDebugVerificationFollowUp) {
+		if out != nil {
+			return finish(out, false, readRetryAt, err)
+		}
+		return printErr("Could not recheck the verification follow-up", err)
+	}
 	if errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		if out == nil && resumeSet && !readRetryAt.After(time.Now()) {
 			return renderDeferred(true)
 		}
-		return finish(out, true, readRetryAt)
+		return finish(out, true, readRetryAt, nil)
 	}
 	if err != nil {
 		return printErr("Could not verify recovery", err)
 	}
-	return finish(out, false, time.Time{})
+	return finish(out, false, time.Time{}, nil)
 }
 
 func waitDebugVerification(ctx context.Context, check func(context.Context) (mcpmanagement.RecoveryVerification, error), interval time.Duration, progress io.Writer) (*mcpmanagement.RecoveryVerification, time.Time, error) {
