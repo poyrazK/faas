@@ -54,6 +54,9 @@ func (s *PgStore) SaveRouteReleaseVerdictSnapshot(ctx context.Context, accountID
 			if err != nil {
 				return api.RouteReleaseVerdictSnapshot{}, mapErr(err)
 			}
+			if requireCurrent && !matches.CandidateEligible {
+				return api.RouteReleaseVerdictSnapshot{}, ErrNotFound
+			}
 			if !matches.CoverageMatches {
 				return api.RouteReleaseVerdictSnapshot{}, ErrRouteReleaseCoverageChanged
 			}

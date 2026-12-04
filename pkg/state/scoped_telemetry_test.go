@@ -470,6 +470,61 @@ func TestRouteReleaseSnapshotsRequireCurrentEvidencePG(t *testing.T) {
 	}
 }
 
+func TestRouteReleaseSnapshotsRejectClearedCandidatePG(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	acct, app, candidate, baseline := checkedRollbackFixture(t, store, false)
+	seedHealthyRouteCoverage(t, pool, ctx)
+	productionMonitorExec(t, pool, "UPDATE deployments SET status='superseded', traffic_percent=0 WHERE id=$1", candidate.ID)
+	config, err := store.SetRouteMonitor(ctx, acct.ID, app.ID, api.SetRouteMonitorRequest{
+		Enabled: true, ExpectedRevision: new(int64),
+		Routes: []api.RouteMonitorRoute{{Method: "GET", Path: "/checkout", Max5xxRateBPS: new(int64(1000))}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
+	until := from.Add(5 * time.Minute)
+	verdict := api.RouteReleaseVerdict{BudgetSource: "app_policy", BudgetRevision: &config.Revision}
+	review := api.RouteReleaseReviewEvidence{
+		AppID: app.ID, Scope: api.DefaultEnvScope, BaselineDeployment: baseline.ID, CandidateDeployment: candidate.ID, From: from, Until: until,
+		Routes: []api.RouteReleaseReviewRow{{Method: "GET", Path: "/checkout", Verdict: verdict}},
+	}
+	exact := api.RouteReleaseVerdictEvidence{
+		AppID: app.ID, Scope: api.DefaultEnvScope, Method: "GET", Path: "/checkout", From: from, Until: until,
+		Comparison: api.RouteReleaseComparison{BaselineDeployment: baseline.ID, CandidateDeployment: candidate.ID, Verdict: &verdict},
+	}
+	measurements := state.RouteReleaseMeasurements{}
+	digest := strings.Repeat("a", 64)
+	savedReview, err := store.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, digest, review, true, measurements)
+	if err != nil {
+		t.Fatalf("save current review: %v", err)
+	}
+	savedVerdict, err := store.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, digest, exact, true, measurements)
+	if err != nil {
+		t.Fatalf("save current verdict: %v", err)
+	}
+	// Clear the candidate after measuring the evidence and before retrying the save.
+	if err := store.ClearDeployment(ctx, candidate.ID, "route-test"); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{digest, strings.Repeat("b", 64)} {
+		if _, err := store.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, key, review, true, measurements); !errors.Is(err, state.ErrNotFound) {
+			t.Fatalf("gated review accepted cleared candidate for %s: %v", key, err)
+		}
+		if _, err := store.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, key, exact, true, measurements); !errors.Is(err, state.ErrNotFound) {
+			t.Fatalf("gated verdict accepted cleared candidate for %s: %v", key, err)
+		}
+	}
+	replayedReview, err := store.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, digest, review, false, measurements)
+	if err != nil || !replayedReview.SavedAt.Equal(savedReview.SavedAt) {
+		t.Fatalf("historical review changed after clear: %+v (%v)", replayedReview, err)
+	}
+	replayedVerdict, err := store.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, digest, exact, false, measurements)
+	if err != nil || !replayedVerdict.SavedAt.Equal(savedVerdict.SavedAt) {
+		t.Fatalf("historical verdict changed after clear: %+v (%v)", replayedVerdict, err)
+	}
+}
+
 func TestRouteReleaseSnapshotsRejectRemovedMeasurementsPG(t *testing.T) {
 	store, pool, ctx := pgStoreWithPool(t)
 	acct, app, baseline, candidate := checkedRollbackFixture(t, store, false)

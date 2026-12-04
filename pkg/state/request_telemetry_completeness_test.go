@@ -77,6 +77,41 @@ func TestRouteReleaseTelemetryCompletenessUsesAdmissionWindowPG(t *testing.T) {
 	}
 }
 
+func TestRouteReleaseTelemetryCompletenessStartsAtGatewayRegistrationPG(t *testing.T) {
+	store, pool, ctx, _, app, _, _, _ := routeRemovalFixture(t)
+	from := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
+	admissionUntil := from.Add(10 * time.Minute)
+	completionUntil := admissionUntil.Add(api.CustomerRequestEnvelopeTimeout)
+	joinedAt := from.Add(time.Minute)
+	const node = "new-gateway"
+	productionMonitorExec(t, pool, `INSERT INTO compute_nodes(name,target_url,vpcpus,mem_mb,max_concurrency,admission_ceiling_mb,created_at)
+		VALUES($1,'unix:///run/new-gateway.sock',2,1024,10,512,$2)`, node, joinedAt)
+	productionMonitorExec(t, pool, `INSERT INTO request_analytics_coverage_watermarks(node_name,registered_at,previous_source_at,source_at)
+		VALUES($1,$2,$2,$3)`, node, joinedAt, completionUntil)
+	productionMonitorExec(t, pool, `INSERT INTO request_analytics_coverage_intervals(node_name,covered_since,covered_until)
+		VALUES($1,$2,$3)`, node, joinedAt, completionUntil)
+	check := func(want []string) {
+		t.Helper()
+		got, err := store.RouteReleaseTelemetryCompleteness(ctx, app.ID, from, admissionUntil, completionUntil)
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("coverage gaps = %v (%v), want %v", got, err, want)
+		}
+	}
+	check(nil)
+	gaps, err := store.RequestTelemetryCompleteness(ctx, app.ID, from, completionUntil)
+	if err != nil || !slices.Contains(gaps, "telemetry_coverage_unknown") {
+		t.Fatalf("ordinary analytics coverage = %v (%v), want unknown", gaps, err)
+	}
+	productionMonitorExec(t, pool, `UPDATE request_analytics_coverage_intervals SET covered_since=$2 WHERE node_name=$1`,
+		node, joinedAt.Add(time.Minute))
+	check([]string{"telemetry_coverage_unknown"})
+	productionMonitorExec(t, pool, `UPDATE request_analytics_coverage_intervals SET covered_since=$2 WHERE node_name=$1`, node, joinedAt)
+	// A previous registration under the same name keeps the earlier period relevant.
+	productionMonitorExec(t, pool, `UPDATE request_analytics_coverage_watermarks SET registered_at=$2 WHERE node_name=$1`,
+		node, from.Add(-time.Minute))
+	check([]string{"telemetry_coverage_unknown"})
+}
+
 func TestRouteReleaseTelemetryCompletenessAcceptsCleanDrainPG(t *testing.T) {
 	store, pool, ctx, _, app, _, _, _ := routeRemovalFixture(t)
 	admissionUntil := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)

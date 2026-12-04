@@ -12,146 +12,158 @@ import (
 )
 
 const insertRouteReleaseReviewSnapshot = `-- name: InsertRouteReleaseReviewSnapshot :one
-WITH coverage AS MATERIALIZED (
- SELECT CASE WHEN $1::boolean THEN
-  ARRAY(SELECT g.reason FROM request_analytics_coverage_gaps(ARRAY[$2::uuid],
-   $3::timestamptz, $4::timestamptz,
-   $5::timestamptz, false) g ORDER BY g.reason)
-  = coalesce($6::text[],'{}'::text[])
+WITH eligible AS MATERIALIZED (
+ SELECT a.id AS app_id,a.account_id,d.id AS candidate_id
+ FROM apps a JOIN deployments d ON d.app_id=a.id
+ WHERE a.id=$1 AND a.account_id=$2 AND a.status<>'deleted'
+ AND d.id=$3 AND d.deleted_at IS NULL
+), coverage AS MATERIALIZED (
+ SELECT CASE WHEN $4::boolean AND EXISTS (SELECT 1 FROM eligible) THEN
+  ARRAY(SELECT g.reason FROM request_analytics_coverage_gaps(ARRAY[$1::uuid],
+   $5::timestamptz, $6::timestamptz,
+   $7::timestamptz, false) g ORDER BY g.reason)
+  = coalesce($8::text[],'{}'::text[])
  ELSE true END AS matches
 ), validation AS MATERIALIZED (
  SELECT matches AS coverage_matches,
-  CASE WHEN $1::boolean AND matches THEN
+  CASE WHEN $4::boolean AND matches AND EXISTS (SELECT 1 FROM eligible) THEN
    route_release_measurements_match(
-    $7::uuid, $2::uuid, $8::text, $9::uuid,
-    $10::uuid, $11::uuid, $5::timestamptz,
-    $3::timestamptz, $4::timestamptz, $12::jsonb)
+    $2::uuid, $1::uuid, $9::text, $10::uuid,
+    $11::uuid, $3::uuid, $7::timestamptz,
+    $5::timestamptz, $6::timestamptz, $12::jsonb)
   ELSE true END AS measurements_match
  FROM coverage
 ), inserted AS (
  INSERT INTO route_release_review_snapshots(app_id,account_id,candidate_deployment_id,scope,environment_id,evidence_sha256,evidence)
- SELECT a.id,a.account_id,d.id,$8,$9::uuid,$13,$14::jsonb
- FROM apps a JOIN deployments d ON d.app_id=a.id CROSS JOIN validation
- WHERE a.id=$2 AND a.account_id=$7 AND a.status<>'deleted'
- AND d.id=$11 AND d.deleted_at IS NULL AND validation.coverage_matches AND validation.measurements_match
+ SELECT e.app_id,e.account_id,e.candidate_id,$9,$10::uuid,$13,$14::jsonb
+ FROM eligible e CROSS JOIN validation
+ WHERE validation.coverage_matches AND validation.measurements_match
  ON CONFLICT(app_id,evidence_sha256) DO NOTHING
 )
-SELECT coverage_matches::boolean, measurements_match::boolean FROM validation
+SELECT EXISTS (SELECT 1 FROM eligible) AS candidate_eligible,
+ coverage_matches::boolean, measurements_match::boolean FROM validation
 `
 
 type InsertRouteReleaseReviewSnapshotParams struct {
-	RequireCurrent        bool
 	AppID                 pgtype.UUID
+	AccountID             pgtype.UUID
+	CandidateDeploymentID pgtype.UUID
+	RequireCurrent        bool
 	AdmissionUntil        pgtype.Timestamptz
 	CompletionUntil       pgtype.Timestamptz
 	WindowFrom            pgtype.Timestamptz
 	ExpectedGaps          []string
-	AccountID             pgtype.UUID
 	Scope                 string
 	EnvironmentID         pgtype.UUID
 	BaselineDeploymentID  pgtype.UUID
-	CandidateDeploymentID pgtype.UUID
 	ExpectedMeasurements  []byte
 	EvidenceSha256        string
 	Evidence              []byte
 }
 
 type InsertRouteReleaseReviewSnapshotRow struct {
+	CandidateEligible bool
 	CoverageMatches   bool
 	MeasurementsMatch bool
 }
 
 func (q *Queries) InsertRouteReleaseReviewSnapshot(ctx context.Context, db DBTX, arg InsertRouteReleaseReviewSnapshotParams) (InsertRouteReleaseReviewSnapshotRow, error) {
 	row := db.QueryRow(ctx, insertRouteReleaseReviewSnapshot,
-		arg.RequireCurrent,
 		arg.AppID,
+		arg.AccountID,
+		arg.CandidateDeploymentID,
+		arg.RequireCurrent,
 		arg.AdmissionUntil,
 		arg.CompletionUntil,
 		arg.WindowFrom,
 		arg.ExpectedGaps,
-		arg.AccountID,
 		arg.Scope,
 		arg.EnvironmentID,
 		arg.BaselineDeploymentID,
-		arg.CandidateDeploymentID,
 		arg.ExpectedMeasurements,
 		arg.EvidenceSha256,
 		arg.Evidence,
 	)
 	var i InsertRouteReleaseReviewSnapshotRow
-	err := row.Scan(&i.CoverageMatches, &i.MeasurementsMatch)
+	err := row.Scan(&i.CandidateEligible, &i.CoverageMatches, &i.MeasurementsMatch)
 	return i, err
 }
 
 const insertRouteReleaseVerdictSnapshot = `-- name: InsertRouteReleaseVerdictSnapshot :one
-WITH coverage AS MATERIALIZED (
- SELECT CASE WHEN $1::boolean THEN
-  ARRAY(SELECT g.reason FROM request_analytics_coverage_gaps(ARRAY[$2::uuid],
-   $3::timestamptz, $4::timestamptz,
-   $5::timestamptz, false) g ORDER BY g.reason)
-  = coalesce($6::text[],'{}'::text[])
+WITH eligible AS MATERIALIZED (
+ SELECT a.id AS app_id,a.account_id,d.id AS candidate_id
+ FROM apps a JOIN deployments d ON d.app_id=a.id
+ WHERE a.id=$1 AND a.account_id=$2 AND a.status<>'deleted'
+ AND d.id=$3 AND d.deleted_at IS NULL
+), coverage AS MATERIALIZED (
+ SELECT CASE WHEN $4::boolean AND EXISTS (SELECT 1 FROM eligible) THEN
+  ARRAY(SELECT g.reason FROM request_analytics_coverage_gaps(ARRAY[$1::uuid],
+   $5::timestamptz, $6::timestamptz,
+   $7::timestamptz, false) g ORDER BY g.reason)
+  = coalesce($8::text[],'{}'::text[])
  ELSE true END AS matches
 ), validation AS MATERIALIZED (
  SELECT matches AS coverage_matches,
-  CASE WHEN $1::boolean AND matches THEN
+  CASE WHEN $4::boolean AND matches AND EXISTS (SELECT 1 FROM eligible) THEN
    route_release_measurements_match(
-    $7::uuid, $2::uuid, $8::text, $9::uuid,
-    $10::uuid, $11::uuid, $5::timestamptz,
-    $3::timestamptz, $4::timestamptz, $12::jsonb)
+    $2::uuid, $1::uuid, $9::text, $10::uuid,
+    $11::uuid, $3::uuid, $7::timestamptz,
+    $5::timestamptz, $6::timestamptz, $12::jsonb)
   ELSE true END AS measurements_match
  FROM coverage
 ), inserted AS (
  INSERT INTO route_release_verdict_snapshots(app_id,account_id,candidate_deployment_id,evidence_sha256,evidence)
- SELECT a.id,a.account_id,d.id,$13,$14::jsonb
- FROM apps a JOIN deployments d ON d.app_id=a.id CROSS JOIN validation
- WHERE a.id=$2 AND a.account_id=$7 AND a.status<>'deleted'
- AND d.id=$11 AND d.deleted_at IS NULL AND validation.coverage_matches AND validation.measurements_match
+ SELECT e.app_id,e.account_id,e.candidate_id,$13,$14::jsonb
+ FROM eligible e CROSS JOIN validation
+ WHERE validation.coverage_matches AND validation.measurements_match
  ON CONFLICT(app_id,evidence_sha256) DO NOTHING
 )
-SELECT coverage_matches::boolean, measurements_match::boolean FROM validation
+SELECT EXISTS (SELECT 1 FROM eligible) AS candidate_eligible,
+ coverage_matches::boolean, measurements_match::boolean FROM validation
 `
 
 type InsertRouteReleaseVerdictSnapshotParams struct {
-	RequireCurrent        bool
 	AppID                 pgtype.UUID
+	AccountID             pgtype.UUID
+	CandidateDeploymentID pgtype.UUID
+	RequireCurrent        bool
 	AdmissionUntil        pgtype.Timestamptz
 	CompletionUntil       pgtype.Timestamptz
 	WindowFrom            pgtype.Timestamptz
 	ExpectedGaps          []string
-	AccountID             pgtype.UUID
 	Scope                 string
 	EnvironmentID         pgtype.UUID
 	BaselineDeploymentID  pgtype.UUID
-	CandidateDeploymentID pgtype.UUID
 	ExpectedMeasurements  []byte
 	EvidenceSha256        string
 	Evidence              []byte
 }
 
 type InsertRouteReleaseVerdictSnapshotRow struct {
+	CandidateEligible bool
 	CoverageMatches   bool
 	MeasurementsMatch bool
 }
 
 func (q *Queries) InsertRouteReleaseVerdictSnapshot(ctx context.Context, db DBTX, arg InsertRouteReleaseVerdictSnapshotParams) (InsertRouteReleaseVerdictSnapshotRow, error) {
 	row := db.QueryRow(ctx, insertRouteReleaseVerdictSnapshot,
-		arg.RequireCurrent,
 		arg.AppID,
+		arg.AccountID,
+		arg.CandidateDeploymentID,
+		arg.RequireCurrent,
 		arg.AdmissionUntil,
 		arg.CompletionUntil,
 		arg.WindowFrom,
 		arg.ExpectedGaps,
-		arg.AccountID,
 		arg.Scope,
 		arg.EnvironmentID,
 		arg.BaselineDeploymentID,
-		arg.CandidateDeploymentID,
 		arg.ExpectedMeasurements,
 		arg.EvidenceSha256,
 		arg.Evidence,
 	)
 	var i InsertRouteReleaseVerdictSnapshotRow
-	err := row.Scan(&i.CoverageMatches, &i.MeasurementsMatch)
+	err := row.Scan(&i.CandidateEligible, &i.CoverageMatches, &i.MeasurementsMatch)
 	return i, err
 }
 

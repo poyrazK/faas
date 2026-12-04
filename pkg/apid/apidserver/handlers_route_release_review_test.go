@@ -149,12 +149,22 @@ func TestRouteReleaseReviewSharesPolicyAndKeepsRouteSamplesSeparate(t *testing.T
 
 func TestRouteReleaseReviewWindowUsesCompletedRollout(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	completed := now.Add(-4 * time.Hour)
-	candidate := state.Deployment{RolloutCompletedAt: &completed}
-	request := httptest.NewRequest("GET", "/?since=1h", nil)
-	window, err := routeReleaseReviewWindow(request, routeReleaseReviewTarget{candidate: candidate}, now, 72*time.Hour)
-	if err != nil || !window.Until.Equal(completed) || !window.From.Equal(completed.Add(-time.Hour)) {
-		t.Fatalf("review missed the rollout: %+v %v", window, err)
+	for _, tc := range []struct {
+		name               string
+		completed, wantEnd time.Time
+	}{
+		{"whole minute", now.Add(-4 * time.Hour), now.Add(-4 * time.Hour)},
+		{"partial minute", now.Add(-4*time.Hour + 35*time.Second), now.Add(-4 * time.Hour)},
+		{"completion settling", now.Add(-35 * time.Second), now.Add(-api.RequestAnalyticsSettleLag)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := state.Deployment{RolloutCompletedAt: &tc.completed}
+			request := httptest.NewRequest("GET", "/?since=1h", nil)
+			window, err := routeReleaseReviewWindow(request, routeReleaseReviewTarget{candidate: candidate}, now, 72*time.Hour)
+			if err != nil || !window.Until.Equal(tc.wantEnd) || !window.From.Equal(tc.wantEnd.Add(-time.Hour)) {
+				t.Fatalf("review window = %+v (%v), want one hour ending at %s", window, err, tc.wantEnd)
+			}
+		})
 	}
 }
 
@@ -170,7 +180,8 @@ func TestRouteReleaseReviewWindowDefaultsToSettledEvidence(t *testing.T) {
 
 func TestRouteReleaseReviewWindowDefaultsToProjectCanary(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-	started, ended := now.Add(-time.Hour), now.Add(-45*time.Minute)
+	started, ended := now.Add(-time.Hour), now.Add(-45*time.Minute+35*time.Second)
+	wholeEnd := ended.Truncate(time.Minute)
 	target := routeReleaseReviewTarget{projectCanary: &state.ProjectCanaryTrafficWindow{
 		BaselineDeploymentID: testRouteBaseline, StartedAt: started, EndedAt: &ended,
 	}}
@@ -178,9 +189,9 @@ func TestRouteReleaseReviewWindowDefaultsToProjectCanary(t *testing.T) {
 		query       string
 		from, until time.Time
 	}{
-		{"since=24h", started, ended},
-		{"since=5m", ended.Add(-5 * time.Minute), ended},
-		{"since=2026-12-03T10:55:00Z", started.Add(-5 * time.Minute), ended},
+		{"since=24h", started, wholeEnd},
+		{"since=5m", wholeEnd.Add(-5 * time.Minute), wholeEnd},
+		{"since=2026-12-03T10:55:00Z", started.Add(-5 * time.Minute), wholeEnd},
 		{"since=10m&until=2026-12-03T11:30:00Z", now.Add(-40 * time.Minute), now.Add(-30 * time.Minute)},
 	} {
 		request := httptest.NewRequest(http.MethodGet, "/?"+tc.query, nil)

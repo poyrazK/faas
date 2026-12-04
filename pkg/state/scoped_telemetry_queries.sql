@@ -126,8 +126,13 @@ GROUP BY d.id
 LIMIT 2;
 
 -- name: InsertRouteReleaseVerdictSnapshot :one
-WITH coverage AS MATERIALIZED (
- SELECT CASE WHEN sqlc.arg(require_current)::boolean THEN
+WITH eligible AS MATERIALIZED (
+ SELECT a.id AS app_id,a.account_id,d.id AS candidate_id
+ FROM apps a JOIN deployments d ON d.app_id=a.id
+ WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
+ AND d.id=sqlc.arg(candidate_deployment_id) AND d.deleted_at IS NULL
+), coverage AS MATERIALIZED (
+ SELECT CASE WHEN sqlc.arg(require_current)::boolean AND EXISTS (SELECT 1 FROM eligible) THEN
   ARRAY(SELECT g.reason FROM request_analytics_coverage_gaps(ARRAY[sqlc.arg(app_id)::uuid],
    sqlc.arg(admission_until)::timestamptz, sqlc.arg(completion_until)::timestamptz,
    sqlc.arg(window_from)::timestamptz, false) g ORDER BY g.reason)
@@ -135,7 +140,7 @@ WITH coverage AS MATERIALIZED (
  ELSE true END AS matches
 ), validation AS MATERIALIZED (
  SELECT matches AS coverage_matches,
-  CASE WHEN sqlc.arg(require_current)::boolean AND matches THEN
+  CASE WHEN sqlc.arg(require_current)::boolean AND matches AND EXISTS (SELECT 1 FROM eligible) THEN
    route_release_measurements_match(
     sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(scope)::text, sqlc.narg(environment_id)::uuid,
     sqlc.arg(baseline_deployment_id)::uuid, sqlc.arg(candidate_deployment_id)::uuid, sqlc.arg(window_from)::timestamptz,
@@ -144,13 +149,13 @@ WITH coverage AS MATERIALIZED (
  FROM coverage
 ), inserted AS (
  INSERT INTO route_release_verdict_snapshots(app_id,account_id,candidate_deployment_id,evidence_sha256,evidence)
- SELECT a.id,a.account_id,d.id,sqlc.arg(evidence_sha256),sqlc.arg(evidence)::jsonb
- FROM apps a JOIN deployments d ON d.app_id=a.id CROSS JOIN validation
- WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
- AND d.id=sqlc.arg(candidate_deployment_id) AND d.deleted_at IS NULL AND validation.coverage_matches AND validation.measurements_match
+ SELECT e.app_id,e.account_id,e.candidate_id,sqlc.arg(evidence_sha256),sqlc.arg(evidence)::jsonb
+ FROM eligible e CROSS JOIN validation
+ WHERE validation.coverage_matches AND validation.measurements_match
  ON CONFLICT(app_id,evidence_sha256) DO NOTHING
 )
-SELECT coverage_matches::boolean, measurements_match::boolean FROM validation;
+SELECT EXISTS (SELECT 1 FROM eligible) AS candidate_eligible,
+ coverage_matches::boolean, measurements_match::boolean FROM validation;
 
 -- name: ReadRouteReleaseVerdictSnapshot :one
 SELECT evidence_sha256,saved_at,evidence FROM route_release_verdict_snapshots
@@ -166,8 +171,13 @@ AND (sqlc.arg(before_digest)::text='' OR (v.saved_at,v.evidence_sha256) <
 ORDER BY v.saved_at DESC,v.evidence_sha256 DESC LIMIT sqlc.arg(row_limit);
 
 -- name: InsertRouteReleaseReviewSnapshot :one
-WITH coverage AS MATERIALIZED (
- SELECT CASE WHEN sqlc.arg(require_current)::boolean THEN
+WITH eligible AS MATERIALIZED (
+ SELECT a.id AS app_id,a.account_id,d.id AS candidate_id
+ FROM apps a JOIN deployments d ON d.app_id=a.id
+ WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
+ AND d.id=sqlc.arg(candidate_deployment_id) AND d.deleted_at IS NULL
+), coverage AS MATERIALIZED (
+ SELECT CASE WHEN sqlc.arg(require_current)::boolean AND EXISTS (SELECT 1 FROM eligible) THEN
   ARRAY(SELECT g.reason FROM request_analytics_coverage_gaps(ARRAY[sqlc.arg(app_id)::uuid],
    sqlc.arg(admission_until)::timestamptz, sqlc.arg(completion_until)::timestamptz,
    sqlc.arg(window_from)::timestamptz, false) g ORDER BY g.reason)
@@ -175,7 +185,7 @@ WITH coverage AS MATERIALIZED (
  ELSE true END AS matches
 ), validation AS MATERIALIZED (
  SELECT matches AS coverage_matches,
-  CASE WHEN sqlc.arg(require_current)::boolean AND matches THEN
+  CASE WHEN sqlc.arg(require_current)::boolean AND matches AND EXISTS (SELECT 1 FROM eligible) THEN
    route_release_measurements_match(
     sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(scope)::text, sqlc.narg(environment_id)::uuid,
     sqlc.arg(baseline_deployment_id)::uuid, sqlc.arg(candidate_deployment_id)::uuid, sqlc.arg(window_from)::timestamptz,
@@ -184,13 +194,13 @@ WITH coverage AS MATERIALIZED (
  FROM coverage
 ), inserted AS (
  INSERT INTO route_release_review_snapshots(app_id,account_id,candidate_deployment_id,scope,environment_id,evidence_sha256,evidence)
- SELECT a.id,a.account_id,d.id,sqlc.arg(scope),sqlc.narg(environment_id)::uuid,sqlc.arg(evidence_sha256),sqlc.arg(evidence)::jsonb
- FROM apps a JOIN deployments d ON d.app_id=a.id CROSS JOIN validation
- WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
- AND d.id=sqlc.arg(candidate_deployment_id) AND d.deleted_at IS NULL AND validation.coverage_matches AND validation.measurements_match
+ SELECT e.app_id,e.account_id,e.candidate_id,sqlc.arg(scope),sqlc.narg(environment_id)::uuid,sqlc.arg(evidence_sha256),sqlc.arg(evidence)::jsonb
+ FROM eligible e CROSS JOIN validation
+ WHERE validation.coverage_matches AND validation.measurements_match
  ON CONFLICT(app_id,evidence_sha256) DO NOTHING
 )
-SELECT coverage_matches::boolean, measurements_match::boolean FROM validation;
+SELECT EXISTS (SELECT 1 FROM eligible) AS candidate_eligible,
+ coverage_matches::boolean, measurements_match::boolean FROM validation;
 
 -- name: ReadRouteReleaseReviewSnapshot :one
 SELECT evidence_sha256,saved_at,evidence FROM route_release_review_snapshots

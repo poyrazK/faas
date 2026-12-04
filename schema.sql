@@ -29482,13 +29482,27 @@ WITH scope AS (
   AND h.drained_at<p_window_until::timestamptz
   AND (h.resumed_at IS NULL OR h.resumed_at>p_window_from::timestamptz)
  WINDOW history AS (PARTITION BY h.node_name ORDER BY h.drained_at)
+), serving_starts AS (
+ -- Release cohorts need proof only from a new gateway's first possible
+ -- admission. Earlier history under the same name can predate registration.
+ SELECT n.node_name, CASE
+  WHEN a.until<p_window_until AND NOT p_rollups AND c.created_at>p_window_from AND c.created_at<a.until
+   AND NOT EXISTS(SELECT 1 FROM request_analytics_coverage_watermarks w
+                  WHERE w.node_name=n.node_name AND w.registered_at<c.created_at)
+   AND NOT EXISTS(SELECT 1 FROM request_analytics_coverage_intervals i
+                  WHERE i.node_name=n.node_name AND i.covered_since<c.created_at)
+   AND NOT EXISTS(SELECT 1 FROM request_analytics_clean_drains h
+                  WHERE h.node_name=n.node_name AND h.drained_at<c.created_at)
+  THEN c.created_at ELSE p_window_from END AS required_from
+ FROM participating_nodes n CROSS JOIN admissions a
+ LEFT JOIN compute_nodes c ON c.name=n.node_name
 ), serving_periods AS (
- -- Start at the requested bound unless a verified drain was already in
- -- effect. Require delivery through the terminal heartbeat of each period.
- SELECT n.node_name,p_window_from::timestamptz AS required_from,
+ -- Start at the first possible admission unless a verified drain was already
+ -- in effect. Require delivery through the terminal heartbeat of each period.
+ SELECT n.node_name,n.required_from,
   least(p_window_until::timestamptz,d.delivered_until) AS required_until
- FROM participating_nodes n LEFT JOIN drains d ON d.node_name=n.node_name AND d.drain_order=1
- WHERE d.drained_at IS NULL OR d.drained_at>p_window_from::timestamptz
+ FROM serving_starts n LEFT JOIN drains d ON d.node_name=n.node_name AND d.drain_order=1
+ WHERE d.drained_at IS NULL OR d.drained_at>n.required_from
  UNION ALL
  SELECT d.node_name,d.resumed_at,least(p_window_until::timestamptz,d.next_delivery)
  FROM drains d CROSS JOIN admissions a WHERE d.resumed_at<a.until

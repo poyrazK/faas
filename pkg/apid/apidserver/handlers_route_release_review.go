@@ -134,26 +134,27 @@ func routeReleaseReviewWindow(r *http.Request, target routeReleaseReviewTarget, 
 		}
 	}
 	if !explicitUntil {
-		if end == nil || end.After(now) {
-			settled := now.Add(-api.RouteReleaseEvidenceSettleLag).Truncate(time.Minute)
-			end = &settled
+		until := now.Add(-api.RouteReleaseEvidenceSettleLag)
+		if end != nil && !end.After(now) {
+			until = *end
+			if settled := now.Add(-api.RequestAnalyticsSettleLag); settled.Before(until) {
+				until = settled
+			}
 		}
 		r = r.Clone(r.Context())
-		query.Set("until", end.UTC().Format(time.RFC3339Nano))
+		// Resolve relative starts against the whole-minute end returned to the client.
+		query.Set("until", until.UTC().Truncate(time.Minute).Format(time.RFC3339))
 		r.URL.RawQuery = query.Encode()
 	}
 	window, err := parseRequestAnalyticsWindowInput(r, now, retention, "24h")
 	if err != nil {
 		return window, err
 	}
-	if !explicitUntil {
-		window = settleRouteTrafficWindow(window)
+	if !explicitUntil && window.From.Before(graphStart) {
 		// An absolute start is an explicit selection. Relative lookbacks
 		// for a closed graph canary stay within its shared traffic interval.
-		if window.From.Before(graphStart) {
-			if _, err := time.Parse(time.RFC3339Nano, window.RequestedSince); err != nil {
-				window.From = graphStart
-			}
+		if _, err := time.Parse(time.RFC3339Nano, window.RequestedSince); err != nil {
+			window.From = graphStart
 		}
 	}
 	// Report and sign the same whole admission minutes used by the queries.
