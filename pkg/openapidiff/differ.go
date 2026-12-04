@@ -476,8 +476,11 @@ func schemaUnsupportedFacets(schema *Schema) map[string]any {
 		case "$ref", "nullable", "description", "properties", "required", "oneOf", "anyOf":
 			continue
 		case "type":
+			if schema.projection == snapshotSchemaProjection {
+				continue
+			}
 			if types := schemaTypeList(value); types != nil {
-				if nullableSchemaType(types) == "" {
+				if kind, _ := schema.projection.typeFromList(types); kind == "" {
 					alternatives := slices.Clone(types)
 					sort.Strings(alternatives)
 					out[key] = alternatives
@@ -486,9 +489,12 @@ func schemaUnsupportedFacets(schema *Schema) map[string]any {
 				out[key] = value
 			}
 		case "items":
-			// Object-valued items are compared structurally. An unconstrained
-			// boolean true is equivalent to leaving the keyword out.
-			if allowed, boolean := value.(bool); boolean && !allowed {
+			if schema.projection == snapshotSchemaProjection {
+				continue
+			}
+			// Object-valued items are compared structurally. A boolean true
+			// can record evaluated positions for unevaluatedItems.
+			if allowed, boolean := value.(bool); boolean && (!allowed || schema.projection == releaseArrayAnnotationProjection) {
 				out[key] = allowed
 			}
 		default:

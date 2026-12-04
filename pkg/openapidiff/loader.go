@@ -251,6 +251,7 @@ type Response struct {
 // refs — that's the differ's job, and only at the points it needs
 // to walk into the schema body.
 type Schema struct {
+	projection schemaProjection
 	// Raw preserves JSON Schema facets outside the focused structural differ
 	// (format, enum, constraints, allOf, additionalProperties, and extensions).
 	Raw map[string]any `json:"-"`
@@ -338,12 +339,32 @@ func (s *Spec) copyMaps() *Spec {
 // and tests; callers inspecting Gregale's served contract should use
 // [Load] so the embedded spec remains the source of truth.
 func LoadBytes(data []byte) (*Spec, error) {
+	return loadBytes(data, snapshotSchemaProjection)
+}
+
+type schemaProjection uint8
+
+const (
+	// Preserve the persisted v1 gate fingerprint. Historic snapshots do not
+	// retain the extra facets needed to recompute it with a different rule.
+	snapshotSchemaProjection schemaProjection = iota
+	releaseSchemaProjection
+	releaseArrayAnnotationProjection
+)
+
+func loadBytes(data []byte, projection schemaProjection) (*Spec, error) {
 	var doc map[string]any
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("openapidiff: parse yaml: %w", err)
 	}
 	if len(doc) == 0 {
 		return nil, errors.New("openapidiff: empty spec")
+	}
+	// An explicit items:true can affect unevaluatedItems through composition
+	// and references. Keep it conservatively when the document uses that
+	// keyword, including when the two keywords are on different schemas.
+	if projection == releaseSchemaProjection && containsUnevaluatedItems(doc) {
+		projection = releaseArrayAnnotationProjection
 	}
 	spec := &Spec{
 		Raw:        cloneOpenAPIMap(doc),
@@ -359,7 +380,7 @@ func LoadBytes(data []byte) (*Spec, error) {
 			if strings.HasPrefix(pathKey, "x-") {
 				continue
 			}
-			pi, err := parsePathItem(rawPI)
+			pi, err := projection.parsePathItem(rawPI)
 			if err != nil {
 				return nil, fmt.Errorf("openapidiff: path %q: %w", pathKey, err)
 			}
@@ -370,7 +391,7 @@ func LoadBytes(data []byte) (*Spec, error) {
 	if comps, ok := doc["components"].(map[string]any); ok {
 		if schemas, ok := comps["schemas"].(map[string]any); ok {
 			for name, raw := range schemas {
-				sch, err := parseSchema(raw)
+				sch, err := projection.parseSchema(raw)
 				if err != nil {
 					return nil, fmt.Errorf("openapidiff: schema %q: %w", name, err)
 				}
@@ -387,7 +408,7 @@ var pathItemMethods = [...]string{"get", "post", "put", "patch", "delete", "opti
 // into a [PathItem]. The recognised method keys are the standard
 // HTTP verbs (lower-case); anything else (e.g. "summary",
 // "description") is ignored for the structural diff.
-func parsePathItem(raw any) (*PathItem, error) {
+func (projection schemaProjection) parsePathItem(raw any) (*PathItem, error) {
 	m, ok := raw.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("expected map, got %T", raw)
@@ -395,7 +416,7 @@ func parsePathItem(raw any) (*PathItem, error) {
 	pi := &PathItem{Raw: cloneOpenAPIMap(m), Methods: map[string]*Operation{}}
 	for _, method := range pathItemMethods {
 		if rawOp, ok := m[method].(map[string]any); ok {
-			op, err := parseOperation(rawOp)
+			op, err := projection.parseOperation(rawOp)
 			if err != nil {
 				return nil, fmt.Errorf("method %q: %w", method, err)
 			}
@@ -410,14 +431,14 @@ func parsePathItem(raw any) (*PathItem, error) {
 // parameters / requestBody / security are held on the [Operation]
 // only via the [PathItem] parameter list, which PR-2 ignores for
 // break detection.
-func parseOperation(raw map[string]any) (*Operation, error) {
+func (projection schemaProjection) parseOperation(raw map[string]any) (*Operation, error) {
 	op := &Operation{Raw: cloneOpenAPIMap(raw), Responses: map[string]*Response{}}
 	if rawResp, ok := raw["responses"].(map[string]any); ok {
 		for status, rawR := range rawResp {
 			if strings.HasPrefix(status, "x-") {
 				continue
 			}
-			resp, err := parseResponse(rawR)
+			resp, err := projection.parseResponse(rawR)
 			if err != nil {
 				return nil, fmt.Errorf("status %q: %w", status, err)
 			}
@@ -438,7 +459,7 @@ func invalidDeclaredResponses(op *Operation) bool {
 // "#/components/responses/Unauthorized"}) are captured as a
 // Response with empty Content; the differ does not chase
 // response $refs in PR-2 (kept for completeness).
-func parseResponse(raw any) (*Response, error) {
+func (projection schemaProjection) parseResponse(raw any) (*Response, error) {
 	resp := &Response{Content: map[string]*Schema{}}
 	m, ok := raw.(map[string]any)
 	if !ok {
@@ -452,7 +473,7 @@ func parseResponse(raw any) (*Response, error) {
 				continue
 			}
 			if rawSch, ok := ctm["schema"].(map[string]any); ok {
-				sch, err := parseSchema(rawSch)
+				sch, err := projection.parseSchema(rawSch)
 				if err != nil {
 					return nil, fmt.Errorf("content-type %q: %w", ct, err)
 				}
@@ -477,12 +498,12 @@ func parseResponse(raw any) (*Response, error) {
 //
 //  3. description whitespace is trimmed (the differ strips
 //     fully so description-only changes never fire a break).
-func parseSchema(raw any) (*Schema, error) {
+func (projection schemaProjection) parseSchema(raw any) (*Schema, error) {
 	m, ok := raw.(map[string]any)
 	if !ok {
 		return &Schema{}, nil
 	}
-	sch := &Schema{Raw: cloneOpenAPIMap(m)}
+	sch := &Schema{Raw: cloneOpenAPIMap(m), projection: projection}
 	opaque, err := json.Marshal(schemaUnsupportedFacets(sch))
 	if err != nil {
 		return nil, fmt.Errorf("unsupported facets: %w", err)
@@ -496,8 +517,8 @@ func parseSchema(raw any) (*Schema, error) {
 	}
 	if kind, ok := m["type"].(string); ok {
 		sch.Type = kind
-	} else if kind := nullableSchemaType(schemaTypeList(m["type"])); kind != "" {
-		sch.Type, sch.Nullable = kind, true
+	} else {
+		sch.Type, sch.Nullable = projection.typeFromList(schemaTypeList(m["type"]))
 	}
 	// OpenAPI 3.0 nullable: true facet.
 	if n, ok := m["nullable"].(bool); ok && n {
@@ -515,7 +536,7 @@ func parseSchema(raw any) (*Schema, error) {
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			child, err := parseSchema(props[name])
+			child, err := projection.parseSchema(props[name])
 			if err != nil {
 				return nil, fmt.Errorf("property %q: %w", name, err)
 			}
@@ -531,7 +552,7 @@ func parseSchema(raw any) (*Schema, error) {
 		sort.Strings(sch.Required)
 	}
 	if rawItems, ok := m["items"].(map[string]any); ok {
-		child, err := parseSchema(rawItems)
+		child, err := projection.parseSchema(rawItems)
 		if err != nil {
 			return nil, fmt.Errorf("items: %w", err)
 		}
@@ -539,7 +560,7 @@ func parseSchema(raw any) (*Schema, error) {
 	}
 	if oneOf, ok := m["oneOf"].([]any); ok {
 		for _, v := range oneOf {
-			child, err := parseSchema(v)
+			child, err := projection.parseSchema(v)
 			if err != nil {
 				return nil, fmt.Errorf("oneOf: %w", err)
 			}
@@ -548,7 +569,7 @@ func parseSchema(raw any) (*Schema, error) {
 	}
 	if anyOf, ok := m["anyOf"].([]any); ok {
 		for _, v := range anyOf {
-			child, err := parseSchema(v)
+			child, err := projection.parseSchema(v)
 			if err != nil {
 				return nil, fmt.Errorf("anyOf: %w", err)
 			}
@@ -556,6 +577,27 @@ func parseSchema(raw any) (*Schema, error) {
 		}
 	}
 	return sch, nil
+}
+
+func containsUnevaluatedItems(raw any) bool {
+	switch value := raw.(type) {
+	case map[string]any:
+		if _, ok := value["unevaluatedItems"]; ok {
+			return true
+		}
+		for _, child := range value {
+			if containsUnevaluatedItems(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range value {
+			if containsUnevaluatedItems(child) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func schemaTypeList(value any) []string {
@@ -575,6 +617,14 @@ func schemaTypeList(value any) []string {
 	default:
 		return nil
 	}
+}
+
+func (projection schemaProjection) typeFromList(types []string) (kind string, nullable bool) {
+	if projection != snapshotSchemaProjection && len(types) == 1 {
+		return types[0], false
+	}
+	kind = nullableSchemaType(types)
+	return kind, kind != ""
 }
 
 // nullableSchemaType recognizes the two-member union the structural differ

@@ -13,7 +13,7 @@ import (
 // LoadDeploymentContract accepts only documents that identify their HTTP
 // operations. An unresolved path item cannot establish an operation removal.
 func LoadDeploymentContract(raw []byte) (*Spec, error) {
-	spec, err := LoadBytes(raw)
+	spec, err := loadBytes(raw, releaseSchemaProjection)
 	if err != nil {
 		return nil, err
 	}

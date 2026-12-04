@@ -415,12 +415,15 @@ func TestDeploymentContractRetainsOpaqueTypeAndItemChanges(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, baseline, target string
-		changed                bool
+		unknown                string
 	}{
-		{name: "response type alternatives", baseline: `{"type":["string","integer"]}`, target: `{"type":["string","boolean"]}`, changed: true},
-		{name: "boolean array items", baseline: `{"type":"array","items":false}`, target: `{"type":"array","items":true}`, changed: true},
+		{name: "response type alternatives", baseline: `{"type":["string","integer"]}`, target: `{"type":["string","boolean"]}`, unknown: "unsupported_schema_change"},
+		{name: "boolean array items", baseline: `{"type":"array","items":false}`, target: `{"type":"array","items":true}`, unknown: "unsupported_schema_change"},
+		{name: "evaluated array items", baseline: `{"type":"array","items":true,"unevaluatedItems":false}`, target: `{"type":"array","unevaluatedItems":false}`, unknown: "unsupported_schema_change"},
+		{name: "evaluated items inside an alternative", baseline: `{"type":"array","anyOf":[{"items":true}],"unevaluatedItems":false}`, target: `{"type":"array","anyOf":[{}],"unevaluatedItems":false}`, unknown: "unsupported_union_change"},
 		{name: "reordered type alternatives", baseline: `{"type":["string","integer","null"]}`, target: `{"type":["null","integer","string"]}`},
 		{name: "reordered nullable type", baseline: `{"type":["null","string"]}`, target: `{"type":["string","null"]}`},
+		{name: "singleton type", baseline: `{"type":["string"]}`, target: `{"type":"string"}`},
 		{name: "unconstrained array items", baseline: `{"type":"array","items":true}`, target: `{"type":"array"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -433,8 +436,8 @@ func TestDeploymentContractRetainsOpaqueTypeAndItemChanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if (baseHash != targetHash) != tc.changed {
-				t.Fatalf("changed=%t, got snapshot hashes %s and %s", tc.changed, baseHash, targetHash)
+			if (baseHash != targetHash) != (tc.unknown != "") {
+				t.Fatalf("finding=%q, got snapshot hashes %s and %s", tc.unknown, baseHash, targetHash)
 			}
 
 			compare := func(baseline, target *Spec, hasDocs bool) {
@@ -444,9 +447,9 @@ func TestDeploymentContractRetainsOpaqueTypeAndItemChanges(t *testing.T) {
 				if out.BreakingCount != 0 || out.AdditionCount != 0 {
 					t.Fatalf("unsupported variants must be classified without a confirmed change: %+v", out)
 				}
-				if tc.changed {
+				if tc.unknown != "" {
 					if out.Status != api.ReleaseDiffContractPartial || out.UnknownCount != 1 ||
-						out.Unknowns[0].Kind != "unsupported_schema_change" || out.Unknowns[0].MediaType != "application/json" {
+						out.Unknowns[0].Kind != tc.unknown || out.Unknowns[0].MediaType != "application/json" {
 						t.Fatalf("expected unsupported response-schema evidence: %+v", out)
 					}
 				} else if out.UnknownCount != 0 || hasDocs && out.Status != api.ReleaseDiffContractComplete {
