@@ -40,6 +40,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -1255,7 +1256,20 @@ def follow_up_command(agent: str, task: dict, run_dir: Path, project: Path, greg
                           resume=session_id)
 
 
-def cleanup(gregale: Gregale, created: dict, slug: str | None) -> list[str]:
+def _database_created_at(gregale: Gregale) -> dict[str, datetime]:
+    """Each managed Postgres database's creation time, by name."""
+    created = {}
+    for row in _rows(gregale.get("/v1/postgres")):
+        if isinstance(row, dict) and row.get("name") and row.get("created_at"):
+            created[row["name"]] = _utc(row["created_at"])
+    return created
+
+
+def _utc(timestamp: str) -> datetime:
+    return datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+
+
+def cleanup(gregale: Gregale, created: dict, slug: str | None, started_at: str) -> list[str]:
     """Delete what the run created; returns what could not be deleted.
 
     A deleted app keeps its name for its seven-day restore window, so the next
@@ -1274,9 +1288,21 @@ def cleanup(gregale: Gregale, created: dict, slug: str | None) -> list[str]:
             left.append(f"name:{app}")
     # Purged, like the apps: a deleted database counts against the account's
     # database limit until it is purged (`gregale postgres delete --help`), so
-    # a plain delete left the next run's agent at the limit.
-    for database in created.get("databases", []):
-        if gregale.cli("postgres", "delete", "--purge", "--yes", database, timeout=300).returncode != 0:
+    # a plain delete left the next run's agent at the limit. A purge cannot be
+    # undone, so only a database created after the run started is purged:
+    # attribution goes by name, and a failed inventory read at the start makes
+    # every existing database look new. The minute of slack absorbs clock skew
+    # between this machine and the API.
+    databases = created.get("databases", [])
+    try:
+        created_at = _database_created_at(gregale) if databases else {}
+    except (OSError, ValueError, urllib.error.URLError, subprocess.TimeoutExpired):
+        return left + [f"database:{database} (creation time unread)" for database in databases]
+    since = _utc(started_at) - timedelta(minutes=1)
+    for database in databases:
+        if database not in created_at or created_at[database] < since:
+            left.append(f"database:{database} (not created by the run)")
+        elif gregale.cli("postgres", "delete", "--purge", "--yes", database, timeout=300).returncode != 0:
             left.append(f"database:{database}")
     return left
 
@@ -1423,7 +1449,7 @@ def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> 
                 if before is not None and not created.get("apps") and not created.get("projects"):
                     created, _ = attribute(gregale, gregale.touched_since(before, record["started_at"]), evidence, slug)
                 doomed, doomed_slug = deletable(gregale, before, created, slug, evidence)
-                record["left_behind"] = cleanup(gregale, doomed, doomed_slug)
+                record["left_behind"] = cleanup(gregale, doomed, doomed_slug, record["started_at"])
             except (OSError, ValueError, urllib.error.URLError) as error:
                 record["left_behind"] = [f"cleanup: {error}"]
         if not options.keep_dirs:

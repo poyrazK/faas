@@ -862,7 +862,7 @@ class CliLoginTests(unittest.TestCase):
 
         g = ev.CliGregale("/bin/gregale")
         with mock.patch.object(g, "cli", side_effect=cli):
-            left = ev.cleanup(g, {"apps": ["express-hello-world", "held", "stuck"], "projects": ["voting"]}, None)
+            left = ev.cleanup(g, {"apps": ["express-hello-world", "held", "stuck"], "projects": ["voting"]}, None, "2026-11-19T10:00:00Z")
         self.assertEqual(calls, [
             ("project", "delete", "--yes", "--detach-services", "voting"),
             ("app", "delete", "--yes", "--delete-bindings", "express-hello-world"),
@@ -897,11 +897,38 @@ class CliLoginTests(unittest.TestCase):
         self.assertEqual(mine["databases"], ["example-voting-app-db"])
         self.assertEqual(others["databases"], ["windmill-db"])
         calls = []
-        with mock.patch.object(g, "cli", side_effect=lambda *a, **k: calls.append(a) or mock.Mock(returncode=0)):
-            left = ev.cleanup(g, mine, None)
+        listed = {"items": [{"name": "example-voting-app-db", "created_at": "2026-11-24T10:05:00.123456Z"},
+                            {"name": "windmill-db", "created_at": "2026-11-16T17:25:03Z"}]}
+        with mock.patch.object(g, "cli", side_effect=lambda *a, **k: calls.append(a) or mock.Mock(returncode=0)), \
+                mock.patch.object(g, "get", return_value=listed):
+            left = ev.cleanup(g, mine, None, "2026-11-24T10:00:00Z")
         # Purged: a deleted database holds its slot under the limit until then.
         self.assertEqual(calls, [("postgres", "delete", "--purge", "--yes", "example-voting-app-db")])
         self.assertEqual(left, [])
+
+    def test_cleanup_never_purges_a_database_older_than_the_run(self):
+        # A purge cannot be undone. A failed inventory read at the start makes
+        # every existing database look new, and the agent naming one (a query,
+        # an attach) attributes it to the run: it must survive cleanup.
+        g = ev.CliGregale("/bin/gregale")
+        listed = {"items": [{"name": "notes-db", "created_at": "2026-12-04T10:00:30Z"},
+                            {"name": "skewed", "created_at": "2026-12-04T09:59:40Z"},
+                            {"name": "emeydan", "created_at": "2026-12-01T13:22:43.332535Z"}]}
+        calls = []
+        with mock.patch.object(g, "cli", side_effect=lambda *a, **k: calls.append(a) or mock.Mock(returncode=0)), \
+                mock.patch.object(g, "get", return_value=listed):
+            left = ev.cleanup(g, {"databases": ["notes-db", "skewed", "emeydan", "vanished"]}, None, "2026-12-04T10:00:00Z")
+        # Within a minute of the start is clock skew, not an older database.
+        self.assertEqual(calls, [("postgres", "delete", "--purge", "--yes", "notes-db"),
+                                 ("postgres", "delete", "--purge", "--yes", "skewed")])
+        self.assertEqual(left, ["database:emeydan (not created by the run)", "database:vanished (not created by the run)"])
+        # Without creation times nothing is purged.
+        calls.clear()
+        with mock.patch.object(g, "cli", side_effect=lambda *a, **k: calls.append(a) or mock.Mock(returncode=0)), \
+                mock.patch.object(g, "get", side_effect=ValueError("bad json")):
+            left = ev.cleanup(g, {"databases": ["notes-db"]}, None, "2026-12-04T10:00:00Z")
+        self.assertEqual(calls, [])
+        self.assertEqual(left, ["database:notes-db (creation time unread)"])
 
     def test_claude_tool_inputs_are_evidence_but_not_recorded(self):
         lines = [json.dumps({"type": "assistant", "message": {"content": [

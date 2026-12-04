@@ -108,6 +108,9 @@ prompt is Scope's wording plus one sentence saying the CLI is logged in.
   get it from a bound app's environment.
 - Cleanup purges the run's databases (`postgres delete --purge`): a deleted
   database counts against the plan's database limit until it is purged.
+  A purge cannot be undone, so a database created before the run started
+  (more than a minute before, for clock skew) is left alone and listed in
+  `left_behind`, even when the agent named it.
 - The account needs a free database slot. Runs are sequential, so one slot is
   enough.
 
