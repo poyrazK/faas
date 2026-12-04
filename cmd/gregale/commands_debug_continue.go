@@ -262,6 +262,10 @@ func cmdDebugContinue(args []string) int {
 			return printErr("Could not read the saved verification status", err)
 		}
 		preserveDebugVerificationOptions(&result.Next, plan.SaveOnFailure, followUp)
+		if report.deferred {
+			result.WaitTimedOut = report.WaitTimedOut
+			return renderDebugIncidentContinuation(dir.path, result, "none", true, &report)
+		}
 		return renderDebugIncidentContinuation(dir.path, result, plan.Action, false, &report)
 	})
 }
@@ -449,6 +453,9 @@ func renderDebugIncidentContinuation(path string, status debugIncidentStatus, ac
 	}
 	if deferred {
 		notice = "The next eligible check is outside the wait budget.\n"
+		if report != nil && report.deferred {
+			notice = "Showing the latest saved verification result.\n"
+		}
 	}
 	notice += result.EvidenceCollection.savedNotice()
 	if _, err := fmt.Fprintf(osStdout, "Incident directory %q\n%s%s", path, notice, renderDebugIncidentStatus(status)); err != nil {

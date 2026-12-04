@@ -447,9 +447,27 @@ func TestCmdDebugIncidentDirectoryWorkflow(t *testing.T) {
 	eligible.RecoveryVerification = &copyOfCheck
 	eligible.CheckedAt = time.Now().UTC()
 	eligible.RetryAt = new(eligible.CheckedAt)
+	eligible.WaitTimedOut = false
 	if _, err := dir.appendReport(eligible); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("expired wait reuses verification without reporting an action", func(t *testing.T) {
+		reports, err := dir.reportNames()
+		if err != nil {
+			t.Fatal(err)
+		}
+		priorReads := reads.Load()
+		out.Reset()
+		code := Run(append(slices.Clone(continueArgs), "--wait", "1ns"))
+		var deferred debugIncidentContinuation
+		if err := json.Unmarshal(out.Bytes(), &deferred); err != nil || code != 0 || deferred.ActionTaken != "none" ||
+			!deferred.WaitTimedOut || !deferred.RecordedAt.Equal(eligible.CheckedAt) || reads.Load() != priorReads {
+			t.Fatalf("deferred continuation exit=%d decode=%v stdout=%s stderr=%s", code, err, &out, &stderr)
+		}
+		if after, err := dir.reportNames(); err != nil || !slices.Equal(after, reports) {
+			t.Fatalf("deferred continuation changed verification history: %v %v", after, err)
+		}
+	})
 	checksBefore = reads.Load()
 	out.Reset()
 	code = Run(continueArgs)

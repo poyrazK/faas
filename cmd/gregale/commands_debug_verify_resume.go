@@ -70,9 +70,8 @@ func (report debugVerificationReport) resumeOptions(digest string) (mcpmanagemen
 }
 
 // The caller has already matched the reports to the same baseline digest.
-func (report debugVerificationReport) sameResumableObservation(other debugVerificationReport) bool {
-	if report.Verdict != "inconclusive" || other.Verdict != "inconclusive" ||
-		report.Reason != other.Reason || !report.CheckedAt.Equal(other.CheckedAt) {
+func (report debugVerificationReport) sameVerificationOptions(other debugVerificationReport) bool {
+	if report.Verdict != "inconclusive" || other.Verdict != "inconclusive" {
 		return false
 	}
 	a, b := report.Resume, other.Resume

@@ -155,12 +155,38 @@ func TestWaitDebugAutoCapture(t *testing.T) {
 						return selected, nil
 					}
 				}, io.Discard, nil)
-				if !errors.Is(err, tc.wantErr) || calls != tc.calls || !bytes.Equal(got, tc.want) {
+				want := tc.want
+				if errors.Is(tc.wantErr, context.DeadlineExceeded) {
+					retryAt := debugAutoCaptureNextWindow(api.DebugRouteClientWindowEnd(next))
+					var retryErr error
+					want, retryErr = debugAutoCaptureWithRetryAt(want, retryAt)
+					if retryErr != nil {
+						t.Fatal(retryErr)
+					}
+				}
+				if !errors.Is(err, tc.wantErr) || calls != tc.calls || !bytes.Equal(got, want) {
 					t.Fatalf("capture=%s calls=%d error=%v", got, calls, err)
 				}
 			})
 		})
 	}
+	t.Run("saves the fallback after the first resumed read fails", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			next := debugAutoCaptureNextWindow(api.DebugRouteClientWindowEnd(time.Now()))
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			got, err := waitDebugAutoCapture(ctx, func(context.Context) (json.RawMessage, error) {
+				return nil, temporary
+			}, io.Discard, pending)
+			var bundle struct {
+				Selection *mcpmanagement.TopRouteSelection `json:"route_selection"`
+			}
+			if decodeErr := json.Unmarshal(got, &bundle); !errors.Is(err, context.DeadlineExceeded) || decodeErr != nil ||
+				bundle.Selection == nil || bundle.Selection.RetryAt == nil || !bundle.Selection.RetryAt.Equal(next) {
+				t.Fatalf("capture=%s error=%v decode=%v, want saved retry %s", got, err, decodeErr, next)
+			}
+		})
+	})
 	for _, tc := range []struct {
 		name, status, reason string
 	}{

@@ -20,9 +20,8 @@ func runDebugBundleCapture(wait time.Duration, retryAt *time.Time, previous json
 		bundle, err := capture(context.Background())
 		if len(previous) != 0 && api.TransientReadError(err) {
 			now := time.Now()
-			if retryAt := api.RetryAfterAt(err, now); retryAt.After(now) {
-				bundle, err = debugAutoCaptureWithRetryAt(previous, retryAt)
-			}
+			retryAt := debugTransientReadRetryAt(err, now, debugAutoCaptureNextWindow(api.DebugRouteClientWindowEnd(now)))
+			bundle, err = debugAutoCaptureWithRetryAt(previous, retryAt)
 		}
 		return bundle, false, err
 	}
@@ -50,7 +49,7 @@ func runDebugBundleCapture(wait time.Duration, retryAt *time.Time, previous json
 
 func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (json.RawMessage, error), progress io.Writer, previous json.RawMessage) (json.RawMessage, error) {
 	var latest json.RawMessage
-	var serverRetryAt time.Time
+	var readRetryAt time.Time
 	for ctx.Err() == nil {
 		bundle, err := capture(ctx)
 		if _, stop := debugIncidentPlanStopCode(err); stop {
@@ -67,12 +66,8 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 				return latest, err
 			}
 			summary = "A temporary read failure interrupted capture."
-			if retryAt := api.RetryAfterAt(err, now); retryAt.After(serverRetryAt) {
-				serverRetryAt = retryAt
-			}
-			if serverRetryAt.After(next) {
-				next = serverRetryAt
-			}
+			next = debugTransientReadRetryAt(err, now, next)
+			readRetryAt = next
 		} else {
 			var outcome struct {
 				Selection *mcpmanagement.TopRouteSelection `json:"route_selection"`
@@ -81,7 +76,7 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 				return latest, fmt.Errorf("decode automatic capture result: %w", err)
 			}
 			latest = bundle
-			serverRetryAt = time.Time{}
+			readRetryAt = time.Time{}
 			if debugAutoCaptureWaitReason(outcome.Selection) == "" {
 				return latest, nil
 			}
@@ -97,17 +92,26 @@ func waitDebugAutoCapture(ctx context.Context, capture func(context.Context) (js
 			break
 		}
 	}
-	if len(latest) == 0 && serverRetryAt.After(time.Now()) {
-		latest = previous
-	}
-	if len(latest) != 0 && !serverRetryAt.IsZero() {
-		bundle, err := debugAutoCaptureWithRetryAt(latest, serverRetryAt)
-		if err != nil {
-			return latest, err
+	if readRetryAt.After(time.Now()) {
+		if len(latest) == 0 {
+			latest = previous
 		}
-		latest = bundle
+		if len(latest) != 0 {
+			bundle, err := debugAutoCaptureWithRetryAt(latest, readRetryAt)
+			if err != nil {
+				return latest, err
+			}
+			latest = bundle
+		}
 	}
 	return latest, ctx.Err()
+}
+
+func debugTransientReadRetryAt(err error, now, fallback time.Time) time.Time {
+	if retryAt := api.RetryAfterAt(err, now); retryAt.After(fallback) {
+		return retryAt
+	}
+	return fallback
 }
 
 func debugAutoCaptureWithRetryAt(bundle json.RawMessage, retryAt time.Time) (json.RawMessage, error) {

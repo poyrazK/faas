@@ -97,6 +97,7 @@
       "cli": [
         "agents",
         "sandbox-browser",
+        "sandbox-desktop",
         "sandbox-sessions",
         "sandbox-templates"
       ],

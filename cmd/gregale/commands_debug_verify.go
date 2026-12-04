@@ -321,6 +321,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 			}
 		}
 		previous.WaitTimedOut = previous.WaitTimedOut || timedOut
+		previous.deferred = true
 		// Only an explicitly requested output file copies the prior report.
 		return finishDebugVerificationReport(previous, nil, output, retryCommand, true, nil, nil, nil, render)
 	}
@@ -331,17 +332,17 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		defer stop()
 	}
 	var client *api.Client
-	finish := func(out *mcpmanagement.RecoveryVerification, timedOut bool, serverRetryAt time.Time) int {
+	finish := func(out *mcpmanagement.RecoveryVerification, timedOut bool, readRetryAt time.Time) int {
 		if out == nil && resumeSet {
 			previous.WaitTimedOut = previous.WaitTimedOut || timedOut
-			if serverRetryAt.After(time.Now()) && (previous.RetryAt == nil || serverRetryAt.After(*previous.RetryAt)) {
-				previous.RetryAt = new(serverRetryAt.UTC())
+			if readRetryAt.After(time.Now()) && (previous.RetryAt == nil || readRetryAt.After(*previous.RetryAt)) {
+				previous.RetryAt = new(readRetryAt.UTC())
 			}
 			return finishDebugVerificationReport(previous, dir, output, retryCommand, true, nil, nil, guard, render)
 		}
 		report := newDebugVerificationReport(out, timedOut, options.StartupGroup)
-		if out == nil && serverRetryAt.After(time.Now()) {
-			report.RetryAt = new(serverRetryAt.UTC())
+		if out == nil && readRetryAt.After(time.Now()) {
+			report.RetryAt = new(readRetryAt.UTC())
 		}
 		report.IncidentSHA256 = digest
 		if rollout := options.ExpectedRollout; rollout != nil {
@@ -428,20 +429,21 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 		if err != nil {
 			if resumeSet && (dir != nil || output != "") && api.TransientReadError(err) {
 				now := time.Now()
-				if retryAt := api.RetryAfterAt(err, now); retryAt.After(now) {
-					return finish(nil, false, retryAt)
-				}
+				return finish(nil, false, debugTransientReadRetryAt(err, now, now.Add(debugVerifyPollInterval)))
 			}
 			return printErr("Could not verify recovery", err)
 		}
 		return finish(&out, false, time.Time{})
 	}
-	out, serverRetryAt, err := waitDebugVerification(ctx, check, debugVerifyPollInterval, progress)
+	out, readRetryAt, err := waitDebugVerification(ctx, check, debugVerifyPollInterval, progress)
 	if code, stop := debugIncidentPlanStopCode(err); stop {
 		return code
 	}
 	if errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return finish(out, true, serverRetryAt)
+		if out == nil && resumeSet && !readRetryAt.After(time.Now()) {
+			return renderDeferred(true)
+		}
+		return finish(out, true, readRetryAt)
 	}
 	if err != nil {
 		return printErr("Could not verify recovery", err)
@@ -451,7 +453,7 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 
 func waitDebugVerification(ctx context.Context, check func(context.Context) (mcpmanagement.RecoveryVerification, error), interval time.Duration, progress io.Writer) (*mcpmanagement.RecoveryVerification, time.Time, error) {
 	var latest *mcpmanagement.RecoveryVerification
-	var serverRetryAt time.Time
+	var readRetryAt time.Time
 	var previous string
 	for ctx.Err() == nil {
 		out, err := check(ctx)
@@ -468,20 +470,15 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 			if !api.TransientReadError(err) {
 				return latest, time.Time{}, err
 			}
-			message = "Waiting — A temporary read failure interrupted verification."
-			if retryAt := api.RetryAfterAt(err, now); retryAt.After(now) {
-				serverRetryAt = retryAt
-				if retryAt.After(next) {
-					next = retryAt
-				}
-				if latest != nil && (latest.RetryAt == nil || retryAt.After(*latest.RetryAt)) {
-					latest.RetryAt = &retryAt
-				}
-				message += " Next check at " + next.Format(time.RFC3339) + "."
+			next = debugTransientReadRetryAt(err, now, next)
+			readRetryAt = next
+			if latest != nil && (latest.RetryAt == nil || next.After(*latest.RetryAt)) {
+				latest.RetryAt = &next
 			}
+			message = "Waiting — A temporary read failure interrupted verification. Next check at " + next.Format(time.RFC3339) + "."
 		} else {
 			latest = &out
-			serverRetryAt = time.Time{}
+			readRetryAt = time.Time{}
 			if !debugVerificationCanWait(out) {
 				return latest, time.Time{}, nil
 			}
@@ -507,7 +504,7 @@ func waitDebugVerification(ctx context.Context, check func(context.Context) (mcp
 			break
 		}
 	}
-	return latest, serverRetryAt, ctx.Err()
+	return latest, readRetryAt, ctx.Err()
 }
 
 func debugVerificationCanWait(out mcpmanagement.RecoveryVerification) bool {

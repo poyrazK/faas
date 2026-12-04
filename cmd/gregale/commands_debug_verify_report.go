@@ -29,6 +29,7 @@ type debugVerificationReport struct {
 	NextCommand         string                               `json:"next_command,omitempty"`
 	artifactFingerprint string
 	artifactName        string
+	deferred            bool
 }
 
 type debugVerificationFollowUpProgress struct {

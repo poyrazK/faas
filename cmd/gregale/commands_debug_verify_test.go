@@ -197,6 +197,19 @@ func TestWaitDebugVerification(t *testing.T) {
 			}
 		})
 	})
+	t.Run("deadline keeps the fallback after a temporary read failure", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			next := time.Now().Add(debugVerifyPollInterval)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			out, retryAt, err := waitDebugVerification(ctx, func(context.Context) (mcpmanagement.RecoveryVerification, error) {
+				return mcpmanagement.RecoveryVerification{}, &api.APIError{Problem: *api.ErrCapacity("fixture")}
+			}, debugVerifyPollInterval, io.Discard)
+			if out != nil || !errors.Is(err, context.DeadlineExceeded) || !retryAt.Equal(next) {
+				t.Fatalf("result=%+v retry=%v error=%v, want saved retry %s", out, retryAt, err, next)
+			}
+		})
+	})
 	t.Run("terminal refusal", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -881,12 +894,30 @@ func TestCmdDebugVerifyDeferredResumeReusesSavedReport(t *testing.T) {
 }
 
 func TestCmdDebugVerifyResumePersistsBackoff(t *testing.T) {
+	t.Run("rate limited app lookup", func(t *testing.T) {
+		testCmdDebugVerifyResumeBackoff(t, false)
+	})
+	t.Run("rate limited scoped health", func(t *testing.T) {
+		testCmdDebugVerifyResumeBackoff(t, true)
+	})
+}
+
+func testCmdDebugVerifyResumeBackoff(t *testing.T, limitHealth bool) {
+	t.Helper()
+	limitedPath, wantReason := "/v1/apps/checkout", debugVerifyWaitExpired
+	if limitHealth {
+		limitedPath, wantReason = "/v1/apps/checkout/health", "health_unavailable"
+	}
 	var reads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reads.Add(1)
-		if r.URL.Path != "/v1/apps/checkout" {
-			t.Errorf("unexpected app lookup: %s", r.URL)
+		if limitHealth && r.URL.Path == "/v1/apps/checkout" {
+			_ = json.NewEncoder(w).Encode(api.AppResponse{ID: "app-one", Slug: "checkout", ProjectID: "project-one"})
+			return
 		}
+		if r.URL.Path != limitedPath || (limitHealth && r.URL.Query().Get("environment") != "staging") {
+			t.Errorf("unexpected verification read: %s", r.URL)
+		}
+		reads.Add(1)
 		problem := api.NewProblem(http.StatusTooManyRequests, api.CodeAPIRateLimited, "Rate limited", "fixture")
 		api.WriteProblem(w, problem.WithHeader("Retry-After", "90"))
 	}))
@@ -938,7 +969,8 @@ func TestCmdDebugVerifyResumePersistsBackoff(t *testing.T) {
 	var limited debugVerificationReport
 	if err := json.Unmarshal(out.Bytes(), &limited); err != nil || code != 2 || reads.Load() != 1 ||
 		limited.RetryAt == nil || limited.RetryAt.Sub(started) < 90*time.Second ||
-		!limited.CheckedAt.Equal(saved.CheckedAt) || !strings.Contains(limited.NextCommand, " --resume ") {
+		limited.Reason != wantReason || limited.CheckedAt.Equal(saved.CheckedAt) == limitHealth ||
+		!strings.Contains(limited.NextCommand, " --resume ") {
 		t.Fatalf("one-shot resume lost the backoff: exit=%d reads=%d decode=%v stdout=%s stderr=%s", code, reads.Load(), err, &out, &stderr)
 	}
 
