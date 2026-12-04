@@ -80,6 +80,7 @@ func CompareDeploymentContracts(base, target *Spec, hasDocuments bool, out *api.
 	}
 	if hasDocuments {
 		compareReleaseRequests(base, target, renames, out)
+		compareReleaseSecurity(base, target, out)
 	}
 	for _, group := range []*[]api.ReleaseDiffContractFinding{&out.Breaking, &out.Additions} {
 		*group = slices.DeleteFunc(*group, func(f api.ReleaseDiffContractFinding) bool {
@@ -121,7 +122,7 @@ func compareReleaseRequests(base, target *Spec, renames map[string]map[string]st
 			})
 		}
 		for _, row := range route.Findings {
-			change := api.ReleaseDiffContractFinding{Kind: row.Code, Path: route.Path, Method: route.Method, Location: row.Location}
+			change := releaseRequestFinding(route.Path, route.Method, row)
 			if row.Severity == "breaking" {
 				switch row.Code {
 				case "parameter_required", "request_body_required", "property_required":
@@ -130,16 +131,41 @@ func compareReleaseRequests(base, target *Spec, renames map[string]map[string]st
 				out.Breaking = append(out.Breaking, change)
 				continue
 			}
-			switch row.Revision {
-			case "base":
-				change.Side = "baseline"
-			case "candidate":
-				change.Side = "target"
+			out.RequestStatus = api.ReleaseDiffContractPartial
+			out.Unknowns = append(out.Unknowns, change)
+		}
+	}
+}
+
+func compareReleaseSecurity(base, target *Spec, out *api.ReleaseDiffAPIContract) {
+	security, err := CompareSecurity(base, target)
+	if err != nil {
+		out.RequestStatus = api.ReleaseDiffContractPartial
+		out.Unknowns = append(out.Unknowns, api.ReleaseDiffContractFinding{Kind: "security_comparison_incomplete", Location: "/security"})
+		return
+	}
+	for _, route := range security.Routes {
+		for _, row := range route.Findings {
+			change := releaseRequestFinding(route.Path, route.Method, row)
+			if row.Severity == "client_breaking" {
+				out.Breaking = append(out.Breaking, change)
+				continue
 			}
 			out.RequestStatus = api.ReleaseDiffContractPartial
 			out.Unknowns = append(out.Unknowns, change)
 		}
 	}
+}
+
+func releaseRequestFinding(path, method string, row RequestFinding) api.ReleaseDiffContractFinding {
+	change := api.ReleaseDiffContractFinding{Kind: row.Code, Path: path, Method: method, Location: row.Location}
+	switch row.Revision {
+	case "base":
+		change.Side = "baseline"
+	case "candidate":
+		change.Side = "target"
+	}
+	return change
 }
 
 // Align template renames without rewriting raw parameter references or the
@@ -443,18 +469,15 @@ func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *i
 		return false
 	}
 	*budget -= 1 + len(resolved.Properties) + len(resolved.Required) + len(resolved.prefixItems) + len(resolved.patternProperties) +
-		len(resolved.OneOf)*len(resolved.OneOf) + len(resolved.AnyOf)*len(resolved.AnyOf) + len(resolved.allOf)*len(resolved.allOf)
+		len(resolved.dependentSchemas) + len(resolved.OneOf)*len(resolved.OneOf) + len(resolved.AnyOf)*len(resolved.AnyOf) + len(resolved.allOf)*len(resolved.allOf)
 	if *budget < 0 || depth >= 8 {
 		return false
 	}
-	for _, name := range requestSortedKeys(resolved.Properties) {
-		if !releaseResponseSchemaReady(spec, resolved.Properties[name], depth+1, budget) {
-			return false
-		}
-	}
-	for _, pattern := range requestSortedKeys(resolved.patternProperties) {
-		if !releaseResponseSchemaReady(spec, resolved.patternProperties[pattern], depth+1, budget) {
-			return false
+	for _, group := range []map[string]*Schema{resolved.Properties, resolved.patternProperties, resolved.dependentSchemas, resolved.unevaluated} {
+		for _, key := range requestSortedKeys(group) {
+			if !releaseResponseSchemaReady(spec, group[key], depth+1, budget) {
+				return false
+			}
 		}
 	}
 	for _, alternatives := range [][]*Schema{resolved.OneOf, resolved.AnyOf, resolved.allOf, resolved.prefixItems} {
@@ -462,11 +485,6 @@ func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *i
 			if !releaseResponseSchemaReady(spec, child, depth+1, budget) {
 				return false
 			}
-		}
-	}
-	for _, keyword := range requestSortedKeys(resolved.unevaluated) {
-		if !releaseResponseSchemaReady(spec, resolved.unevaluated[keyword], depth+1, budget) {
-			return false
 		}
 	}
 	return releaseResponseSchemaReady(spec, resolved.Items, depth+1, budget) &&

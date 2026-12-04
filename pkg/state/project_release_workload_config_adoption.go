@@ -83,17 +83,17 @@ func observeWorkloadConfigReceipt(counts *api.ProjectReleaseWorkloadConfigAdopti
 		observed, ok := receipt.Variables[key]
 		_, sealed := receipt.SecretVersions[receipt.Scope+"/"+key]
 		_, ref := receipt.SecretRefs[key]
-		if sealed || ref || (value != nil && !ok) {
+		if sealed || ref {
 			continue
 		}
-		if value == nil && !ok {
+		if !ok {
 			_, inheritedPlain := inherited[key]
 			ok = inheritedPlain || slices.Contains(inheritedSealed, key)
-			if !ok && (inherited == nil || inheritedSealed == nil) {
+			if ok && value != nil || !ok && (inherited == nil || inheritedSealed == nil) {
 				continue
 			}
 		}
-		if value == nil && ok || value != nil && observed != *value {
+		if value == nil && ok || value != nil && (!ok || observed != *value) {
 			counts.Different++
 			return
 		}
@@ -220,13 +220,14 @@ CROSS JOIN LATERAL (
                  OR coalesce(r.secret_refs, '{}'::jsonb) ? desired.key THEN NULL
             WHEN jsonb_typeof(r.variables -> desired.key) = 'string'
                  THEN (r.variables ->> desired.key) IS NOT DISTINCT FROM desired.value
-            WHEN desired.value IS NULL AND NOT (r.variables ? desired.key) THEN
+            WHEN NOT (r.variables ? desired.key) THEN
                 CASE
                     WHEN e.id IS NULL THEN NULL
-                    WHEN (r.project_config->'inherited_secret_keys') ? desired.key OR inherited.variables ? desired.key THEN false
+                    WHEN (r.project_config->'inherited_secret_keys') ? desired.key OR inherited.variables ? desired.key
+                         THEN CASE WHEN desired.value IS NULL THEN false END
                     WHEN jsonb_typeof(r.project_config->'inherited_secret_keys') IS DISTINCT FROM 'array' THEN NULL
-                    WHEN r.project_config->'version' = '0'::jsonb THEN true
-                    WHEN inherited.variables IS NOT NULL THEN true
+                    WHEN r.project_config->'version' = '0'::jsonb OR inherited.variables IS NOT NULL
+                         THEN desired.value IS NULL
                 END
         END AS matches
     ) observed

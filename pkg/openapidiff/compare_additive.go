@@ -37,10 +37,7 @@ const (
 	AdditivePropertyAdded AdditiveChangeKind = "property_added"
 	// AdditiveResponseSchemaNarrowed describes a compatible output restriction.
 	AdditiveResponseSchemaNarrowed AdditiveChangeKind = "response_schema_narrowed"
-	// AdditiveOptionalMadeRequired — a property that was
-	// optional in the baseline is now optional in the proposed
-	// (no change). NOT a break. Listed here for completeness
-	// so the renderer can show "no change" if it wishes.
+	// AdditiveOptionalMadeRequired records a stronger response guarantee.
 	AdditiveOptionalMadeRequired AdditiveChangeKind = "optional_to_required"
 )
 

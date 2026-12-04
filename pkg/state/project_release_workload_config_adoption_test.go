@@ -61,8 +61,13 @@ func TestProjectReleaseWorkloadConfigAdoption(t *testing.T) {
 		t.Fatalf("active observation = %+v", active)
 	}
 	counts := active.Workloads[0]
-	if counts.Running != 4 || counts.Matching != 1 || counts.Different != 1 || counts.Unknown != 2 || counts.CheckedKeyCount != 1 {
+	if counts.Running != 4 || counts.Matching != 1 || counts.Different != 2 || counts.Unknown != 1 || counts.CheckedKeyCount != 1 {
 		t.Fatalf("workload counts = %+v", counts)
+	}
+	check(store.UpsertAppEnvInScope(ctx, account.ID, app.ID, scope, key, ""))
+	counts = read().Workloads[0]
+	if counts.Running != 4 || counts.Matching != 0 || counts.Different != 3 || counts.Unknown != 1 {
+		t.Fatalf("an empty value should differ from proven absence: %+v", counts)
 	}
 	check(store.DeleteAppEnvInScope(ctx, account.ID, app.ID, scope, key))
 	counts = read().Workloads[0]

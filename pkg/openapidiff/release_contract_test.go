@@ -334,8 +334,9 @@ func TestDeploymentContractKeepsResponseMediaFindingsIndependent(t *testing.T) {
 
 	result = api.ReleaseDiffAPIContract{}
 	CompareDeploymentContracts(document(empty, empty), document(requiredID, empty), true, &result)
-	if result.BreakingCount != 1 || result.AdditionCount != 0 {
-		t.Fatalf("a required field should produce a single finding for its media type: %+v", result)
+	if result.BreakingCount != 0 || result.AdditionCount != 1 || result.Additions[0].Kind != "property_added" ||
+		result.Additions[0].MediaType != "application/json" {
+		t.Fatalf("a new required response field should produce one compatible addition: %+v", result)
 	}
 }
 
@@ -660,15 +661,62 @@ func TestDeploymentContractNestedFindingsUseParentFirstPaths(t *testing.T) {
 	var out api.ReleaseDiffAPIContract
 	CompareDeploymentContracts(from, to, true, &out)
 	const location = "properties.orders.items.properties.id"
-	if out.BreakingCount != 1 || out.AdditionCount != 0 || out.UnknownCount != 0 ||
-		out.Breaking[0].Kind != "required_added" || out.Breaking[0].Location != location {
-		t.Fatalf("a required property should produce a single finding at %q: %+v", location, out)
+	if out.AdditionCount != 1 || out.BreakingCount != 0 || out.UnknownCount != 0 ||
+		out.Additions[0].Kind != "property_added" || out.Additions[0].Location != location {
+		t.Fatalf("a required property should produce a single compatible finding at %q: %+v", location, out)
 	}
 
 	out = api.ReleaseDiffAPIContract{}
 	CompareDeploymentContracts(to, document(`{"type":"object","required":["id"],"properties":{"id":{}}}`), true, &out)
 	if out.UnknownCount != 1 || out.Unknowns[0].Location != location+".type" {
 		t.Fatalf("nested unknown should use the same parent-first path: %+v", out)
+	}
+}
+
+func TestDeploymentContractResponseRequiredGuarantees(t *testing.T) {
+	document := func(schema string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{"openapi":"3.1.0","paths":{"/orders":{"get":{"responses":{
+			"200":{"description":"ok","content":{"application/json":{"schema":%s}}}
+		}}}}}`, schema))
+	}
+	const optional = `{"type":"object","properties":{"id":{"type":"string"}}}`
+	const required = `{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`
+	var out api.ReleaseDiffAPIContract
+	CompareDeploymentContracts(document(optional), document(required), true, &out)
+	if out.Status != api.ReleaseDiffContractComplete || out.BreakingCount != 0 || out.AdditionCount != 1 ||
+		out.Additions[0].Kind != "optional_to_required" || out.Additions[0].Location != "properties.id" {
+		t.Fatalf("requiring an existing response property should strengthen its guarantee: %+v", out)
+	}
+
+	out = api.ReleaseDiffAPIContract{}
+	CompareDeploymentContracts(document(`{"type":"object","required":["id"]}`), document(`{"type":"object"}`), true, &out)
+	if out.Status != api.ReleaseDiffContractComplete || out.BreakingCount != 1 || out.AdditionCount != 0 ||
+		out.Breaking[0].Kind != "required_removed" || out.Breaking[0].Location != "properties.id" {
+		t.Fatalf("removing a response guarantee should be breaking even for an undeclared property: %+v", out)
+	}
+}
+
+func TestDeploymentContractComparesSecurityRequirements(t *testing.T) {
+	document := func(requirements string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":"3.1.0",
+			"components":{"securitySchemes":{"AccessToken":{"type":"http","scheme":"bearer"}}},
+			"paths":{"/orders":{"get":{"security":%s,"responses":{"204":{"description":"ok"}}}}}
+		}`, requirements))
+	}
+	anonymous, authenticated := document(`[]`), document(`[{"AccessToken":[]}]`)
+	var out api.ReleaseDiffAPIContract
+	CompareDeploymentContracts(anonymous, authenticated, true, &out)
+	if out.Status != api.ReleaseDiffContractComplete || out.BreakingCount != 1 || out.AdditionCount != 0 ||
+		out.Breaking[0].Kind != "authentication_required" || out.Breaking[0].Location != "/security" {
+		t.Fatalf("adding an authentication requirement should be breaking: %+v", out)
+	}
+
+	out = api.ReleaseDiffAPIContract{}
+	CompareDeploymentContracts(authenticated, anonymous, true, &out)
+	if out.Status != api.ReleaseDiffContractPartial || out.RequestStatus != api.ReleaseDiffContractPartial ||
+		out.BreakingCount != 0 || out.AdditionCount != 0 || out.UnknownCount != 1 || out.Unknowns[0].Kind != "anonymous_access_added" {
+		t.Fatalf("new anonymous access should appear as a security change for review: %+v", out)
 	}
 }
 
@@ -695,6 +743,9 @@ func TestDeploymentContractComparesReferencedSubschemas(t *testing.T) {
 	const unevaluated = `{"type":"object","unevaluatedProperties":false}`
 	const unevaluatedProperties = `{"type":"object","unevaluatedProperties":` + ref + `}`
 	const unevaluatedItems = `{"type":"array","unevaluatedItems":` + ref + `}`
+	const dependent = `{"type":"object","dependentSchemas":{"detail":` + ref + `}}`
+	const withID = `{"required":["orderId"]}`
+	const withReference = `{"required":["reference"]}`
 	for _, tc := range []struct {
 		name, before, after, fromComponent, toComponent string
 		location, kind                                  string
@@ -711,6 +762,9 @@ func TestDeploymentContractComparesReferencedSubschemas(t *testing.T) {
 		{name: "unevaluated properties changed from a boolean", before: unevaluated, after: unevaluatedProperties, fromComponent: text, toComponent: text, kind: "unsupported_schema_change"},
 		{name: "unchanged unevaluated properties", before: unevaluatedProperties, after: unevaluatedProperties, fromComponent: text, toComponent: text},
 		{name: "unresolved unevaluated property schema", before: unevaluatedProperties, after: `{"type":"object","unevaluatedProperties":{"$ref":"#/components/schemas/Missing"}}`, fromComponent: text, toComponent: text, location: "application/json", kind: "response_comparison_incomplete"},
+		{name: "changed dependent schema reference", before: dependent, after: dependent, fromComponent: withID, toComponent: withReference, location: "dependentSchemas", kind: "unsupported_schema_change"},
+		{name: "unchanged dependent schema reference", before: dependent, after: dependent, fromComponent: withID, toComponent: withID},
+		{name: "unresolved dependent schema", before: dependent, after: `{"type":"object","dependentSchemas":{"detail":{"$ref":"#/components/schemas/Missing"}}}`, fromComponent: withID, toComponent: withID, location: "application/json", kind: "response_comparison_incomplete"},
 		{name: "pattern property values", before: pattern, after: pattern, fromComponent: text, toComponent: number, location: "patternProperties", kind: "unsupported_schema_change"},
 		{name: "pattern property inside a union", before: `{"anyOf":[` + pattern + `]}`, after: `{"anyOf":[` + pattern + `]}`, fromComponent: text, toComponent: number, kind: "unsupported_union_change"},
 		{name: "explicitly open object", before: open, after: explicitOpen, fromComponent: text, toComponent: text},

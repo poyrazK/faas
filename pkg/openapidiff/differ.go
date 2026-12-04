@@ -214,26 +214,37 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 			})
 		}
 	}
-	// 4. Required response properties. A field becoming optional removes
-	// a guarantee clients may rely on. Skip missing fields because they
-	// already receive the more specific field_removed finding above.
+	// 4. A required response property is a guarantee clients can rely on.
+	// Removed declarations already receive a field_removed finding.
 	baseReq := keySetString(base.Required)
 	propReq := keySetString(prop.Required)
 	for _, name := range prop.Required {
-		if _, ok := baseReq[name]; !ok {
-			result.Breaks = append(result.Breaks, SchemaBreak{
-				Path: path, Method: method, Status: status, MediaType: ct,
-				Kind:         SchemaKindRequiredAdded,
-				PathInSchema: "properties." + name,
-				After:        name,
-			})
+		if _, alreadyRequired := baseReq[name]; alreadyRequired {
+			continue
 		}
+		location := "properties." + name
+		if release {
+			_, baselineDeclared := base.Properties[name]
+			_, targetDeclared := prop.Properties[name]
+			// New declarations are already handled as property additions.
+			if baselineDeclared || !targetDeclared {
+				result.narrowings = append(result.narrowings, AdditiveChange{
+					Kind: AdditiveOptionalMadeRequired, Path: path, Method: method, Status: status, MediaType: ct, PathInSchema: location,
+				})
+			}
+			continue
+		}
+		result.Breaks = append(result.Breaks, SchemaBreak{
+			Path: path, Method: method, Status: status, MediaType: ct,
+			Kind: SchemaKindRequiredAdded, PathInSchema: location, After: name,
+		})
 	}
 	for _, name := range base.Required {
 		if _, stillRequired := propReq[name]; stillRequired {
 			continue
 		}
-		if _, stillPresent := prop.Properties[name]; !stillPresent {
+		_, wasDeclared := base.Properties[name]
+		if _, stillDeclared := prop.Properties[name]; !stillDeclared && (!release || wasDeclared) {
 			continue
 		}
 		result.Breaks = append(result.Breaks, SchemaBreak{
@@ -245,10 +256,7 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 	}
 	if release && responsePropertyAdditionUnclassified(base) {
 		for name := range prop.Properties {
-			_, alreadyDeclared := base.Properties[name]
-			_, wasRequired := baseReq[name]
-			_, isRequired := propReq[name]
-			if alreadyDeclared || isRequired && !wasRequired {
+			if _, alreadyDeclared := base.Properties[name]; alreadyDeclared {
 				continue
 			}
 			result.Unknowns = append(result.Unknowns, SchemaUnknown{
@@ -331,9 +339,6 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 			result.Unknowns = append(result.Unknowns, unknown)
 		}
 	}
-	// Avoid an "unused variable" warning when propReq is
-	// only consulted in the loop above.
-	_ = propReq
 	return result
 }
 
@@ -451,8 +456,11 @@ func changedResponseSubschemas(base, prop *Schema, baseSpec, propSpec *Spec) []s
 	if !schemaEquivalent(base.not, prop.not, baseSpec, propSpec, 0, schemaAnnotations{}, activeRefs) {
 		changed = append(changed, "not")
 	}
-	if !schemaPropertyMapsEqual(base.patternProperties, prop.patternProperties, baseSpec, propSpec, 0, activeRefs) {
+	if !schemaMapsEqual(base.patternProperties, prop.patternProperties, baseSpec, propSpec, 0, schemaAnnotations{}, activeRefs) {
 		changed = append(changed, "patternProperties")
+	}
+	if !schemaMapsEqual(base.dependentSchemas, prop.dependentSchemas, baseSpec, propSpec, 0, schemaAnnotations{}.at(base, prop), activeRefs) {
+		changed = append(changed, "dependentSchemas")
 	}
 	for _, keyword := range unionSortedKeys(base.unevaluated, prop.unevaluated) {
 		before, after := base.unevaluated[keyword], prop.unevaluated[keyword]
@@ -481,13 +489,13 @@ func schemaAdditionalPropertiesEqual(base, prop *Schema, baseSpec, propSpec *Spe
 	return schemaEquivalent(before, after, baseSpec, propSpec, depth, schemaAnnotations{}, activeRefs)
 }
 
-func schemaPropertyMapsEqual(base, prop map[string]*Schema, baseSpec, propSpec *Spec, depth int, activeRefs map[schemaRefPair]bool) bool {
+func schemaMapsEqual(base, prop map[string]*Schema, baseSpec, propSpec *Spec, depth int, annotations schemaAnnotations, activeRefs map[schemaRefPair]bool) bool {
 	if len(base) != len(prop) {
 		return false
 	}
 	for name, child := range base {
 		target, exists := prop[name]
-		if !exists || !schemaEquivalent(child, target, baseSpec, propSpec, depth, schemaAnnotations{}, activeRefs) {
+		if !exists || !schemaEquivalent(child, target, baseSpec, propSpec, depth, annotations, activeRefs) {
 			return false
 		}
 	}
@@ -560,7 +568,7 @@ func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, a
 			base.UnsupportedFacetsSHA256 != prop.UnsupportedFacetsSHA256) ||
 		schemaDialectsDiffer(base, prop) ||
 		!reflect.DeepEqual(schemaUnsupportedFacets(base), schemaUnsupportedFacets(prop)) ||
-		!schemaPropertyMapsEqual(base.Properties, prop.Properties, baseSpec, propSpec, depth+1, activeRefs) {
+		!schemaMapsEqual(base.Properties, prop.Properties, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) {
 		return false
 	}
 	// In-place alternatives share annotations. Properties and array
@@ -574,8 +582,9 @@ func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, a
 		!schemaPrefixItemsEqual(base.prefixItems, prop.prefixItems, baseSpec, propSpec, depth+1, activeRefs) ||
 		!schemaEquivalent(base.contains, prop.contains, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) ||
 		!schemaEquivalent(base.not, prop.not, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) ||
-		!schemaPropertyMapsEqual(base.patternProperties, prop.patternProperties, baseSpec, propSpec, depth+1, activeRefs) ||
-		!schemaPropertyMapsEqual(base.unevaluated, prop.unevaluated, baseSpec, propSpec, depth+1, activeRefs) ||
+		!schemaMapsEqual(base.patternProperties, prop.patternProperties, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) ||
+		!schemaMapsEqual(base.unevaluated, prop.unevaluated, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) ||
+		!schemaMapsEqual(base.dependentSchemas, prop.dependentSchemas, baseSpec, propSpec, depth+1, annotations, activeRefs) ||
 		!schemaAlternativesEqual(base.OneOf, prop.OneOf, baseSpec, propSpec, annotations, activeRefs) ||
 		!schemaAlternativesEqual(base.AnyOf, prop.AnyOf, baseSpec, propSpec, annotations, activeRefs) ||
 		!schemaAlternativesEqual(base.allOf, prop.allOf, baseSpec, propSpec, annotations, activeRefs) {
@@ -688,7 +697,7 @@ func schemaUnconstrained(schema *Schema) bool {
 		len(schema.Properties) == 0 && len(schema.Required) == 0 && schema.Items == nil &&
 		len(schema.OneOf) == 0 && len(schema.AnyOf) == 0 && len(schema.allOf) == 0 &&
 		schema.additionalProperties == nil && len(schema.prefixItems) == 0 &&
-		schema.contains == nil && schema.not == nil && len(schema.patternProperties) == 0 && len(schema.unevaluated) == 0 &&
+		schema.contains == nil && schema.not == nil && len(schema.patternProperties) == 0 && len(schema.unevaluated) == 0 && len(schema.dependentSchemas) == 0 &&
 		schema.UnsupportedFacetsSHA256 == emptyUnsupportedFacetsSHA256
 }
 
@@ -727,6 +736,10 @@ func schemaUnsupportedFacets(schema *Schema) map[string]any {
 			}
 		case "patternProperties":
 			if len(schema.patternProperties) == 0 {
+				out[key] = value
+			}
+		case "dependentSchemas":
+			if len(schema.dependentSchemas) == 0 {
 				out[key] = value
 			}
 		case "unevaluatedItems", "unevaluatedProperties":

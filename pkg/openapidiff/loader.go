@@ -292,6 +292,7 @@ type Schema struct {
 	contains             *Schema
 	not                  *Schema
 	patternProperties    map[string]*Schema
+	dependentSchemas     map[string]*Schema
 	unevaluated          map[string]*Schema
 	// Ref is the unresolved $ref string ("#/components/schemas/Foo").
 	// Empty when inlined.
@@ -652,11 +653,19 @@ func (parser schemaParser) parseSchemaFields(sch *Schema, m map[string]any) erro
 		*entry.schema = child
 	}
 	if openAPI31 {
-		patterns, err := parser.parsePatternProperties(m["patternProperties"])
-		if err != nil {
-			return err
+		for _, entry := range []struct {
+			keyword string
+			schemas *map[string]*Schema
+		}{
+			{keyword: "patternProperties", schemas: &sch.patternProperties},
+			{keyword: "dependentSchemas", schemas: &sch.dependentSchemas},
+		} {
+			children, err := parser.parseSchemaMap(m[entry.keyword])
+			if err != nil {
+				return fmt.Errorf("%s: %w", entry.keyword, err)
+			}
+			*entry.schemas = children
 		}
-		sch.patternProperties = patterns
 		for _, keyword := range []string{"unevaluatedItems", "unevaluatedProperties"} {
 			// Boolean assertions remain in the opaque fingerprint. Object
 			// schemas can depend on a reference whose definition may change.
@@ -693,24 +702,24 @@ func (parser schemaParser) parseSchemaFields(sch *Schema, m map[string]any) erro
 	return nil
 }
 
-// Keep malformed patternProperties in the opaque fingerprint.
-func (parser schemaParser) parsePatternProperties(raw any) (map[string]*Schema, error) {
-	patterns, ok := raw.(map[string]any)
-	if !ok || len(patterns) == 0 {
+// Leave malformed keyword values in the opaque fingerprint.
+func (parser schemaParser) parseSchemaMap(raw any) (map[string]*Schema, error) {
+	entries, ok := raw.(map[string]any)
+	if !ok || len(entries) == 0 {
 		return nil, nil
 	}
-	for _, value := range patterns {
+	for _, value := range entries {
 		if !supportedSchemaValue(value) {
 			return nil, nil
 		}
 	}
-	schemas := make(map[string]*Schema, len(patterns))
-	for _, pattern := range requestSortedKeys(patterns) {
-		child, err := parser.parseSchema(patterns[pattern])
+	schemas := make(map[string]*Schema, len(entries))
+	for _, key := range requestSortedKeys(entries) {
+		child, err := parser.parseSchema(entries[key])
 		if err != nil {
-			return nil, fmt.Errorf("patternProperties %q: %w", pattern, err)
+			return nil, fmt.Errorf("entry %q: %w", key, err)
 		}
-		schemas[pattern] = child
+		schemas[key] = child
 	}
 	return schemas, nil
 }
