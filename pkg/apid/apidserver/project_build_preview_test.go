@@ -105,7 +105,9 @@ func TestProductionProjectPreviewMatchesSelectiveApply(t *testing.T) {
 
 	base := archive("base", "base")
 	initial := apply(base)
-	both := []string{"api", "web"}
+	// The Compose service named "api" uses the project-prefixed app slug.
+	const apiSlug = "demo-api"
+	both := []string{apiSlug, "web"}
 	if got := buildSlugs(initial); !slices.Equal(got, both) {
 		t.Fatalf("initial build targets: %v", got)
 	}
@@ -123,7 +125,7 @@ func TestProductionProjectPreviewMatchesSelectiveApply(t *testing.T) {
 		t.Fatalf("unchanged apply receipt: %+v", unchanged)
 	}
 	configOnly := archiveWithSettings("base", "base", "    x-gregale-wake-ahead: false\n")
-	configPreview := assertPlan(configOnly, nil, []string{"api"})
+	configPreview := assertPlan(configOnly, nil, []string{apiSlug})
 	if !hasHint(configPreview, featurehints.IDProjectConfigurationOnly, "web") {
 		t.Fatalf("configuration-only preview missing: %+v", configPreview.FeatureHints)
 	}
@@ -136,7 +138,7 @@ func TestProductionProjectPreviewMatchesSelectiveApply(t *testing.T) {
 	if err := json.Unmarshal(resp.Body.Bytes(), &configApply); err != nil {
 		t.Fatal(err)
 	}
-	assertRows(configApply.PlanResponse, nil, []string{"api"})
+	assertRows(configApply.PlanResponse, nil, []string{apiSlug})
 	if !hasHint(configApply.PlanResponse, featurehints.IDProjectConfigurationOnly, "web") {
 		t.Fatalf("configuration-only receipt missing: %+v", configApply.FeatureHints)
 	}
@@ -174,7 +176,7 @@ func TestProductionProjectPreviewMatchesSelectiveApply(t *testing.T) {
 		t.Fatalf("unchanged apply created %v", got)
 	}
 	webOnly := archive("base", "web-edit")
-	assertPlan(webOnly, []string{"web"}, []string{"api"})
+	assertPlan(webOnly, []string{"web"}, []string{apiSlug})
 	assertPlan(archive("shared-edit", "shared-edit"), both, nil)
 	if newBuilds != 0 {
 		t.Fatalf("unchanged apply and dry runs created %d builds", newBuilds)
@@ -199,7 +201,7 @@ func TestProductionProjectPreviewMatchesSelectiveApply(t *testing.T) {
 	}
 
 	webApply := apply(webOnly)
-	assertRows(webApply.PlanResponse, []string{"web"}, []string{"api"})
+	assertRows(webApply.PlanResponse, []string{"web"}, []string{apiSlug})
 	if got := buildSlugs(webApply); !slices.Equal(got, []string{"web"}) {
 		t.Fatalf("frontend-only apply built %v", got)
 	}
@@ -208,7 +210,7 @@ func TestProductionProjectPreviewMatchesSelectiveApply(t *testing.T) {
 	}
 	// Source is unchanged after a failed candidate, but a retry must still be
 	// predicted even though the original release remains live.
-	assertPlan(webOnly, []string{"web"}, []string{"api"})
+	assertPlan(webOnly, []string{"web"}, []string{apiSlug})
 
 }
 
@@ -243,9 +245,9 @@ func TestProjectPreviewResourceBindingNotes(t *testing.T) {
 }
 
 type previewBatchSpy struct {
-	state.Store
-	reads  int
-	states map[string]state.ProjectPreviewState
+	state.Store // teststorecheck:allow implements the optional project preview batch reader that statetest.Store would hide
+	reads       int
+	states      map[string]state.ProjectPreviewState
 }
 
 func (s *previewBatchSpy) ReadProductionProjectPreview(_ context.Context, _ string, _ []string, _ bool) (map[string]state.ProjectPreviewState, error) {
