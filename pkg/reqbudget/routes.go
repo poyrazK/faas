@@ -150,6 +150,10 @@ var longWaitRoutes = []struct{ method, path string }{
 	{http.MethodPost, "/v1/apps/*/profiles/compare"},
 	{http.MethodPost, "/v1/apps/*/profiles/investigations/*/check"},
 	{http.MethodGet, "/v1/apps/*/health"},
+	// Release review and preparation reads have their own analytics timeout.
+	{http.MethodGet, "/v1/apps/*/deployments/*/route-review"},
+	{http.MethodGet, "/v1/apps/*/deployments/*/route-review-window"},
+	{http.MethodGet, "/v1/apps/*/routes/releases"},
 	// A current snapshot rereads evidence and verifies it inside the write.
 	{http.MethodPost, "/v1/apps/*/deployments/*/route-review"},
 	{http.MethodPost, "/v1/apps/*/routes/verdicts"},

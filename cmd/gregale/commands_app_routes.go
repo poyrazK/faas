@@ -1,26 +1,9 @@
 package main
 
-// `gregale apps routes <slug>` — operator shell entry point for
-// ADR-093's per-route observability surface. Lists the admitted
-// route label set (the bounded "METHOD /raw/path" array the
-// gatewayd-internal control listener emits) plus the cap_hit flag
-// so the operator can tell "5 routes + __route_other__ (one
-// over-cap request)" from "50 routes + __route_other__ (cap
-// saturated)" without counting the array.
-//
-// Reachable two ways:
-//   - gregale apps routes <slug>       (dispatchApps arm in main.go:175-184)
-//   - gregale app <slug> routes        (cmdAppDispatch arm in commands5.go:607)
-//
-// Both dispatchers thread (slug, args[2:]) so the leaf signature
-// matches cmdAppSecurity (commands_app_security.go:72) — same
-// (slug, args) shape, no flag parsing, single authed round-trip.
-//
-// Out of scope: anything that would need a server change (per-plan
-// cap override, route_label_count metric, etc.) — those are Tier C.
-
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -29,33 +12,45 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// cmdAppsRoutes implements `gregale apps routes <slug>` /
-// `gregale app <slug> routes`. Reads the bounded per-route label
-// snapshot for one app via the SDK-shaped GET /v1/apps/{slug}/routes
-// endpoint (apid reverse-proxies the gatewayd-internal control
-// listener). The flag set is intentionally empty — the surface is
-// read-only and the customer can render the response as text or JSON
-// via the package-level --json toggle already wired by every other
-// leaf.
-//
-// Why no flags: --cap-only / --sort / --filter would each be a
-// future-shape-change that the existing per-app routes endpoint
-// can't honour without a server patch. Punting keeps the leaf
-// honest with the wire shape and lets the dashboard do any
-// client-side filtering.
+// cmdAppsRoutes lists the app-wide inventory or deployment-attributed
+// observations for one selected scope.
 func cmdAppsRoutes(slug string, args []string) int {
-	_ = args // no flags yet; future flags land here alongside a server DTO bump
 	if slug == "" {
-		PrintUsage(os.Stderr, "usage: gregale app list routes <slug>", "apps")
+		PrintUsage(os.Stderr, "usage: gregale app list routes <slug> [--environment ENV | --scope default]", "apps")
 		return 1
+	}
+	fs := newFlagSet("apps routes", flag.ContinueOnError)
+	environment := fs.String("environment", "", "registered project environment")
+	scope := fs.String("scope", "", "default lane for a standalone app")
+	if err := fs.Parse(args); err != nil || rejectUnexpectedFlagArgs(fs) {
+		return 1
+	}
+	scoped := fs.NFlag() != 0
+	if fs.NFlag() > 1 || (scoped && *scope != api.DefaultEnvScope && !api.ValidProjectEnvironmentSlug(*environment)) {
+		return printErr("Invalid route inventory scope", errors.New("use --environment with a registered environment slug or --scope default"))
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	resp, err := client.GetAppRoutes(context.Background(), slug)
+	ctx := context.Background()
+	var resp api.AppRoutesResponse
+	if scoped {
+		resp, err = client.GetScopedAppRoutes(ctx, slug, *environment)
+	} else {
+		resp, err = client.GetAppRoutes(ctx, slug)
+	}
 	if err != nil {
 		return printErr("Could not list routes", err)
+	}
+	if scoped {
+		selectedScope := *scope
+		if *environment != "" {
+			selectedScope = *environment
+		}
+		if resp.Scope != selectedScope || (resp.EnvironmentID != "") != (*environment != "") {
+			return printErr("Invalid route inventory", errors.New("response did not match the requested scope"))
+		}
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(resp))
@@ -65,7 +60,11 @@ func cmdAppsRoutes(slug string, args []string) int {
 
 // renderAppsRoutesText prints the observed and retained routes with coverage.
 func renderAppsRoutesText(w io.Writer, slug string, resp api.AppRoutesResponse) int {
-	_, _ = fmt.Fprintf(w, "Routes for %s\n", slug)
+	if resp.Scope == "" {
+		_, _ = fmt.Fprintf(w, "Routes for %s\n", slug)
+	} else {
+		_, _ = fmt.Fprintf(w, "Routes for %s (%s)\n", slug, resp.Scope)
+	}
 	if len(resp.Routes) == 0 {
 		if resp.Source == api.AppRoutesSourceUnavailable {
 			_, _ = fmt.Fprintln(w, "  (observations unavailable)")

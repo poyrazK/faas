@@ -1862,7 +1862,10 @@ var cliCommands = []cliCommand{
 			{Name: "purge", Short: "Permanently remove a deleted app now and free its name", Positionals: []string{"<slug>"}, Notes: []string{"A deleted app keeps its name for seven days so it can be restored; purge ends that window at once, so a redeploy (for example the same Compose file under a new project) can reuse the name.", "Purging cannot be undone. Delete the app's object storage buckets first."}, Examples: []string{"gregale app delete api --yes && gregale app purge api --yes"}, Flags: []cliFlag{
 				{Name: "yes", Short: "purge without prompting; required in non-interactive and JSON mode", Bool: true},
 			}},
-			{Name: "routes", Short: "List admitted per-route labels for one app", Positionals: []string{"<slug>"}},
+			{Name: "routes", Short: "List admitted per-route labels for one app", Positionals: []string{"<slug>"}, Flags: []cliFlag{
+				{Name: "environment", Value: "ENV", Short: "list observed routes in a registered project environment"},
+				{Name: "scope", Value: "default", ClosedSet: []string{"default"}, Short: "list observed routes in the default lane"},
+			}},
 			appTCPListenerCLISubcommand(true),
 			appUDPListenerCLISubcommand(true),
 			{Name: "streaming-cap", Short: "Show app streaming classification", Positionals: []string{"<slug>"}},
@@ -2029,7 +2032,10 @@ var cliCommands = []cliCommand{
 				{Name: "clear", Short: "Clear the pinned outbound address"},
 			}},
 			{Name: "traffic-status", Short: "Show policy convergence and fresh gateway traffic wiring"},
-			{Name: "routes", Short: "List admitted per-route labels for one app"},
+			{Name: "routes", Short: "List admitted per-route labels for one app", Flags: []cliFlag{
+				{Name: "environment", Value: "ENV", Short: "list observed routes in a registered project environment"},
+				{Name: "scope", Value: "default", ClosedSet: []string{"default"}, Short: "list observed routes in the default lane"},
+			}},
 			appTCPListenerCLISubcommand(false),
 			appUDPListenerCLISubcommand(false),
 		},
