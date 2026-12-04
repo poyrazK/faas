@@ -8,6 +8,10 @@ import type { CacheInspectResult } from './CacheInspectResult.js';
  */
 export type CacheSavedCheckGatewayResult = {
   /**
+   * Stable gateway identifier from the serving roster.
+   */
+  gateway_id?: string;
+  /**
    * When Gregale recorded this gateway observation.
    */
   checked_at: string;

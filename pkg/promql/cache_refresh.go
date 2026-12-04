@@ -17,21 +17,21 @@ const cacheActivityDisplayOutcomes = `,outcome=~"edge_response|origin_request|au
 // An empty rule ID selects all rules on the app. Window comes from the
 // caller's supported Prometheus range durations.
 func CacheRefreshWakeIncrease(appID, ruleID, window string, from time.Time) string {
-	return cacheActivityIncrease(appID, ruleID, cacheRefreshWakeOutcome, window, cacheActivityWindowStart(from))
+	return cacheActivityIncrease(appID, ruleID, cacheRefreshWakeOutcome, window, from)
 }
 
 // CacheRefreshWakeAlertQuery returns a total when the selected window has
 // compatible wake telemetry and all serving gateways are being scraped.
 func CacheRefreshWakeAlertQuery(appID, ruleID, window string, from time.Time) string {
 	return "(sum(" + CacheRefreshWakeIncrease(appID, ruleID, window, from) + ") or on() vector(0)) and on() " +
-		cacheActivityTelemetryCoverage(appID, ruleID, cacheRefreshWakeOutcome, window, cacheActivityWindowStart(from))
+		cacheActivityTelemetryCoverage(appID, ruleID, cacheRefreshWakeOutcome, window, from)
 }
 
 // CacheActivityQuery returns per-rule totals when gateway telemetry is
 // available. An unlabeled zero represents available telemetry with no activity.
 func CacheActivityQuery(appID, window string, from time.Time) string {
 	return "(sum by (rule, outcome) (" + CacheActivityIncrease(appID, window, from) +
-		") or on() vector(0)) and on() " + cacheActivityTelemetryCoverage(appID, "", cacheActivityDisplayOutcomes, window, cacheActivityWindowStart(from))
+		") or on() vector(0)) and on() " + cacheActivityTelemetryCoverage(appID, "", cacheActivityDisplayOutcomes, window, from)
 }
 
 // CacheRuleActivityQuery returns per-series counts for the selected outcomes
@@ -39,23 +39,28 @@ func CacheActivityQuery(appID, window string, from time.Time) string {
 func CacheRuleActivityQuery(appID, ruleID, outcomes string, window time.Duration, from time.Time) string {
 	selector := fmt.Sprintf(`,outcome=~%q`, outcomes)
 	span := fmt.Sprintf("%ds", int64(window/time.Second))
-	start := cacheActivityWindowStart(from)
-	return "(" + cacheActivityIncrease(appID, ruleID, selector, span, start) + ") and on() " +
-		cacheActivityTelemetryCoverage(appID, ruleID, selector, span, start)
+	return "(" + cacheActivityIncrease(appID, ruleID, selector, span, from) + ") and on() " +
+		cacheActivityTelemetryCoverage(appID, ruleID, selector, span, from)
 }
 
 func cacheActivityWindowStart(from time.Time) string {
 	return fmt.Sprintf("%f", float64(from.UnixNano())/float64(time.Second))
 }
 
-func cacheActivityTelemetryCoverage(appID, ruleID, outcomeSelector, window, start string) string {
+func cacheActivityTelemetryCoverage(appID, ruleID, outcomeSelector, window string, from time.Time) string {
 	series, created := cacheActivitySelectors(appID, ruleID, outcomeSelector)
-	// A single positive sample needs a boundary baseline or an in-window
-	// creation timestamp to establish what accrued during the window.
+	generated, _ := cacheActivitySelectors(appID, ruleID, outcomeSelector+`,cache_activity_generation!=""`)
+	start := cacheActivityWindowStart(from)
+	boundary := cacheActivityWindowStart(from.Add(cacheActivityBoundaryLookahead))
+	// A lone positive sample or a positive counter first seen near the
+	// cutoff may include wakes from before the window. Require a baseline
+	// or a successful in-window scrape that preceded this generation.
 	ambiguous := fmt.Sprintf(
-		`(((count_over_time(%[1]s[%[3]s]) == 1) and (last_over_time(%[1]s[%[3]s]) > 0))`+
-			` unless ignoring(outcome) (last_over_time(%[2]s[%[3]s]) > %[4]s) unless %[5]s)`,
-		series, created, window, start, cacheActivityBoundaryIncrease(appID, ruleID, outcomeSelector, window, start))
+		`((((count_over_time(%[1]s[%[2]s]) == 1) and (last_over_time(%[1]s[%[2]s]) > 0))`+
+			` or (max_over_time(%[3]s[30s] @ %[4]s) > 0))`+
+			` unless ignoring(outcome) %[5]s unless %[6]s)`,
+		series, window, generated, boundary, cacheActivityNewGenerations(created, window, from),
+		cacheActivityBoundaryIncrease(appID, ruleID, outcomeSelector, window, start))
 	return "(" + cacheGatewayTelemetryCoverage(appID, window, start) + " unless on() " + ambiguous + ")"
 }
 
@@ -88,11 +93,13 @@ func cacheGatewayTelemetryCoverage(appID, window, start string) string {
 }
 
 // Compare drop markers across collector samples using their values as change
-// markers. Gateway wall time can differ from the collector's window cutoffs.
+// markers. A transition to zero is a reset. Keep positive observations
+// that differ from the pre-window sample, even when a later reset clears them.
 func cacheActivityDropGap(selector, window, start string) string {
 	return fmt.Sprintf(
-		`((changes(%[1]s[%[2]s]) > 0) or (last_over_time(%[1]s[%[2]s]) != (%[1]s @ %[3]s))`+
-			` or ((last_over_time(%[1]s[%[2]s]) > 0) unless (%[1]s @ %[3]s)))`,
+		`((changes(%[1]s[%[2]s]) > (last_over_time(%[1]s[%[2]s]) == bool 0))`+
+			` or ((max_over_time(%[1]s[%[2]s]) > 0)`+
+			` unless (max_over_time(%[1]s[%[2]s]) == (%[1]s @ %[3]s))))`,
 		selector, window, start)
 }
 
@@ -111,7 +118,7 @@ func cacheActivityBaselineGap(window, start string) string {
 
 // CacheActivityIncrease returns counts for every outcome in the cache activity view.
 func CacheActivityIncrease(appID, window string, from time.Time) string {
-	return cacheActivityIncrease(appID, "", cacheActivityDisplayOutcomes, window, cacheActivityWindowStart(from))
+	return cacheActivityIncrease(appID, "", cacheActivityDisplayOutcomes, window, from)
 }
 
 func cacheActivitySelectors(appID, ruleID, outcomeSelector string) (series, created string) {
@@ -123,15 +130,31 @@ func cacheActivitySelectors(appID, ruleID, outcomeSelector string) (series, crea
 		`gateway_response_cache_rule_activity_created_timestamp_seconds{` + labels + `}`
 }
 
-func cacheActivityIncrease(appID, ruleID, outcomeSelector, window, start string) string {
+func cacheActivityIncrease(appID, ruleID, outcomeSelector, window string, from time.Time) string {
 	series, created := cacheActivitySelectors(appID, ruleID, outcomeSelector)
-	// Include the first observed count for series created inside the window.
-	// For older series, use the boundary delta when available. Keep increase
-	// as the fallback for legacy series, missing baselines and observed resets.
+	// Include an initial count only when a collector scrape establishes
+	// that the generation started in this window. Use a boundary delta
+	// for existing series and keep increase for legacy series and resets.
 	return fmt.Sprintf(
-		`(max_over_time(%[1]s[%[2]s]) and ignoring(outcome) (last_over_time(%[3]s[%[2]s]) > %[4]s) unless (resets(%[1]s[%[2]s]) > 0))`+
-			` or %[5]s or increase(%[1]s[%[2]s])`,
-		series, window, created, start, cacheActivityBoundaryIncrease(appID, ruleID, outcomeSelector, window, start))
+		`(max_over_time(%[1]s[%[2]s]) and ignoring(outcome) %[3]s unless (resets(%[1]s[%[2]s]) > 0))`+
+			` or %[4]s or increase(%[1]s[%[2]s])`,
+		series, window, cacheActivityNewGenerations(created, window, from),
+		cacheActivityBoundaryIncrease(appID, ruleID, outcomeSelector, window, cacheActivityWindowStart(from)))
+}
+
+const cacheActivityBoundaryLookahead = 30 * time.Second
+
+func cacheActivityNewGenerations(created, window string, from time.Time) string {
+	const supported = `gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal"}`
+	start := cacheActivityWindowStart(from)
+	boundary := cacheActivityWindowStart(from.Add(cacheActivityBoundaryLookahead))
+	// The marker value is a gateway clock reading. Use only its presence
+	// and the collector timestamps to identify counter lifetimes.
+	return fmt.Sprintf(
+		`((last_over_time(%[1]s[%[2]s]) and ignoring(app,rule,cache_activity_generation)`+
+			` ((timestamp(%[3]s @ %[5]s) >= %[4]s) and (%[3]s @ %[5]s == 1)))`+
+			` unless (last_over_time(%[1]s[30s] @ %[5]s) or (%[1]s @ %[4]s)))`,
+		created, window, supported, start, boundary)
 }
 
 func cacheActivityBoundaryIncrease(appID, ruleID, outcomeSelector, window, start string) string {

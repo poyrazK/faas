@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.cache_inspect_result import CacheInspectResult
 
@@ -24,6 +26,8 @@ class CacheSavedCheckGatewayResult:
     """Whether the gateway returned a valid inspection response."""
     result: CacheInspectResult
     """Cache state and metadata from a gateway’s anonymous GET variant."""
+    gateway_id: str | Unset = UNSET
+    """Stable gateway identifier from the serving roster."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -32,6 +36,8 @@ class CacheSavedCheckGatewayResult:
         responded = self.responded
 
         result = self.result.to_dict()
+
+        gateway_id = self.gateway_id
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -42,6 +48,8 @@ class CacheSavedCheckGatewayResult:
                 "result": result,
             }
         )
+        if gateway_id is not UNSET:
+            field_dict["gateway_id"] = gateway_id
 
         return field_dict
 
@@ -56,10 +64,13 @@ class CacheSavedCheckGatewayResult:
 
         result = CacheInspectResult.from_dict(d.pop("result"))
 
+        gateway_id = d.pop("gateway_id", UNSET)
+
         cache_saved_check_gateway_result = cls(
             checked_at=checked_at,
             responded=responded,
             result=result,
+            gateway_id=gateway_id,
         )
 
         cache_saved_check_gateway_result.additional_properties = d

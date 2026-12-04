@@ -15,13 +15,15 @@ func TestCacheRefreshWakeIncreaseAcrossGatewayRestart(t *testing.T) {
 tests:
 - interval: 1m
   input_series:
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="automatic_refresh_wake",cache_activity_generation="before"}'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="node"}'
+    values: '1x75'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",app="app",rule="rule",instance="node",outcome="automatic_refresh_wake",cache_activity_generation="before"}'
     values: '_x69 3 3 stale'
-  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",instance="node",cache_activity_generation="before"}'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",app="app",rule="rule",instance="node",cache_activity_generation="before"}'
     values: '_x69 4200 4200 stale'
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="node",outcome="automatic_refresh_wake",cache_activity_generation="after"}'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",app="app",rule="rule",instance="node",outcome="automatic_refresh_wake",cache_activity_generation="after"}'
     values: '_x71 1x3'
-  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",instance="node",cache_activity_generation="after"}'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",app="app",rule="rule",instance="node",cache_activity_generation="after"}'
     values: '_x71 4320x3'
   - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",instance="old-node",outcome="automatic_refresh_wake"}'
     values: '0x44 1x30'
@@ -63,11 +65,13 @@ func TestCacheActivityIncreaseCountsRequestWakeReasonsAndRecreatedCounters(t *te
 tests:
 - interval: 1m
   input_series:
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="route_wake",cache_activity_generation="before"}'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="local"}'
+    values: '1x1450'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="local",app="app",rule="rule",outcome="route_wake",cache_activity_generation="before"}'
     values: '_x59 1x15'
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="route_wake_missing",cache_activity_generation="before"}'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="local",app="app",rule="rule",outcome="route_wake_missing",cache_activity_generation="before"}'
     values: '_x59 1x15'
-  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",cache_activity_generation="before"}'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",instance="local",app="app",rule="rule",cache_activity_generation="before"}'
     values: '_x59 3600x15'
   promql_expr_test:
   - expr: 'sum by (rule, outcome) (%s)'
@@ -79,13 +83,15 @@ tests:
       value: 1
 - interval: 1m
   input_series:
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="before"}'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="local"}'
+    values: '1x1450'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="local",app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="before"}'
     values: '_x19 1x60 stale'
-  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",cache_activity_generation="before"}'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",instance="local",app="app",rule="rule",cache_activity_generation="before"}'
     values: '_x19 1200x60 stale'
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="after"}'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="local",app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="after"}'
     values: '_x119 1x60 stale'
-  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",cache_activity_generation="after"}'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",instance="local",app="app",rule="rule",cache_activity_generation="after"}'
     values: '_x119 7200x60 stale'
   promql_expr_test:
   - expr: 'sum(%s)'
@@ -344,9 +350,9 @@ tests:
     values: '%s'
   - series: 'faas_cache_activity_restart_gap'
     values: '%s'
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="new"}'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="local",gateway_topology="single-box",app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="new"}'
     values: '_x69 4x5 stale'
-  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",cache_activity_generation="new"}'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",instance="local",gateway_topology="single-box",app="app",rule="rule",cache_activity_generation="new"}'
     values: '_x69 4200x5 stale'
   promql_expr_test:
   - expr: '%s'
@@ -458,6 +464,71 @@ tests:
 	testCacheActivityPromQL(t, fixture)
 }
 
+func TestCacheActivityOverflowResetDoesNotInventDrop(t *testing.T) {
+	query := CacheRefreshWakeAlertQuery("another-app", "rule", "1h", time.Unix(30, 0))
+	fixture := fmt.Sprintf(`evaluation_interval: 15s
+tests:
+- interval: 15s
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="node",gateway_topology="single-box"}'
+    values: '1x242'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="node",gateway_topology="single-box"}'
+    values: '1x242'
+  - series: 'gateway_response_cache_activity_last_drop_timestamp_seconds{job="gatewayd-internal",instance="node",gateway_topology="single-box"}'
+    values: '0 15x2 0x239'
+  promql_expr_test:
+  - expr: '%s'
+    eval_time: 3630s
+    exp_samples:
+    - labels: '{}'
+      value: 0
+- interval: 15s
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="node",gateway_topology="single-box"}'
+    values: '1x242'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="node",gateway_topology="single-box"}'
+    values: '1x242'
+  - series: 'gateway_response_cache_activity_last_drop_timestamp_seconds{job="gatewayd-internal",instance="node",gateway_topology="single-box"}'
+    values: '0 15x1 42 0x238'
+  promql_expr_test:
+  - expr: '%s'
+    eval_time: 3630s
+    exp_samples: []
+`, query, query)
+	testCacheActivityPromQL(t, fixture)
+}
+
+func TestCacheWakeTelemetryUsesScrapesToClassifyNewCounters(t *testing.T) {
+	from := time.Unix(30, 0)
+	fixture := fmt.Sprintf(`evaluation_interval: 15s
+tests:
+- interval: 15s
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="node",gateway_topology="single-box"}'
+    values: '1x242'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="node",gateway_topology="single-box"}'
+    values: '1x242'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="node",gateway_topology="single-box",app="shop",rule="ambiguous",outcome="automatic_refresh_wake",cache_activity_generation="first"}'
+    values: '_x3 3x239'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",instance="node",gateway_topology="single-box",app="shop",rule="ambiguous",cache_activity_generation="first"}'
+    values: '_x3 31x239'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="node",gateway_topology="single-box",app="shop",rule="new",outcome="automatic_refresh_wake",cache_activity_generation="second"}'
+    values: '_x5 3x237'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",instance="node",gateway_topology="single-box",app="shop",rule="new",cache_activity_generation="second"}'
+    values: '_x5 29x237'
+  promql_expr_test:
+  - expr: '%s'
+    eval_time: 3630s
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 3630s
+    exp_samples:
+    - labels: '{}'
+      value: 3
+`, CacheRefreshWakeAlertQuery("shop", "ambiguous", "1h", from), CacheRefreshWakeAlertQuery("shop", "new", "1h", from))
+	testCacheActivityPromQL(t, fixture)
+}
+
 func TestCacheTelemetryDetectsRecoveredGapsAcrossWindowStart(t *testing.T) {
 	from := time.Unix(15*60, 0)
 	recovered := time.Unix(25*60, 0)
@@ -544,9 +615,9 @@ tests:
     values: '_x3 0 stale _x2 60 stale'
   - series: 'faas_cache_activity_recovered_gap_end_timestamp_seconds{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
     values: '_x3 30 stale _x2 90 stale'
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="current"}'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="local",gateway_topology="single-box",app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="current"}'
     values: '_x8 4x237'
-  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",cache_activity_generation="current"}'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",instance="local",gateway_topology="single-box",app="app",rule="rule",cache_activity_generation="current"}'
     values: '_x8 120x237'
   promql_expr_test:
   - expr: '%s'
@@ -582,21 +653,21 @@ tests:
     values: '1x61 stale'
   - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="departing",gateway_topology="single-box"}'
     values: '1x61 stale'
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="old",instance="departing",outcome="automatic_refresh_wake",cache_activity_generation="old"}'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",gateway_topology="single-box",app="app",rule="old",instance="departing",outcome="automatic_refresh_wake",cache_activity_generation="old"}'
     values: '_x61 4 stale'
-  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="old",instance="departing",cache_activity_generation="old"}'
-    values: '_x61 3599 stale'
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="new",instance="departing",outcome="automatic_refresh_wake",cache_activity_generation="new"}'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",gateway_topology="single-box",app="app",rule="old",instance="departing",cache_activity_generation="old"}'
+    values: '_x60 3599 3599 stale'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",gateway_topology="single-box",app="app",rule="new",instance="departing",outcome="automatic_refresh_wake",cache_activity_generation="new"}'
     values: '_x61 2 stale'
-  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="new",instance="departing",cache_activity_generation="new"}'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",gateway_topology="single-box",app="app",rule="new",instance="departing",cache_activity_generation="new"}'
     values: '_x61 3601 stale'
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="zero",instance="departing",outcome="automatic_refresh_wake",cache_activity_generation="old"}'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",gateway_topology="single-box",app="app",rule="zero",instance="departing",outcome="automatic_refresh_wake",cache_activity_generation="old"}'
     values: '_x61 0 stale'
-  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="zero",instance="departing",cache_activity_generation="old"}'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",gateway_topology="single-box",app="app",rule="zero",instance="departing",cache_activity_generation="old"}'
     values: '_x61 3599 stale'
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="old",instance="online",outcome="automatic_refresh_wake",cache_activity_generation="new"}'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",gateway_topology="single-box",app="app",rule="old",instance="online",outcome="automatic_refresh_wake",cache_activity_generation="new"}'
     values: '_x62 3x57'
-  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="old",instance="online",cache_activity_generation="new"}'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",gateway_topology="single-box",app="app",rule="old",instance="online",cache_activity_generation="new"}'
     values: '_x62 3721x57'
   promql_expr_test:
   - expr: '%s'
@@ -647,9 +718,9 @@ tests:
     values: '1x34 0.5x20 1x64'
   - series: 'faas_cache_activity_discovery_gap'
     values: '0x120'
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="online"}'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="online",app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="online"}'
     values: '_x70 4x50'
-  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",cache_activity_generation="online"}'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",instance="online",app="app",rule="rule",cache_activity_generation="online"}'
     values: '_x70 4260x50'
   promql_expr_test:
   - expr: '%s'
@@ -721,14 +792,14 @@ tests:
     values: '1x245'
   - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
     values: '1x245'
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="pricing",outcome="publication_wake",cache_activity_generation="old"}'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="local",gateway_topology="single-box",app="app",rule="pricing",outcome="publication_wake",cache_activity_generation="old"}'
     values: '_ 1 stale'
-  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="pricing",cache_activity_generation="old"}'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",instance="local",gateway_topology="single-box",app="app",rule="pricing",cache_activity_generation="old"}'
     values: '_ 9 stale'
-  - series: 'gateway_response_cache_rule_activity_total{app="app",rule="pricing",outcome="automatic_refresh_wake",cache_activity_generation="new"}'
-    values: '_ _ 4x242'
-  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="pricing",cache_activity_generation="new"}'
-    values: '_ _ 30x242'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="local",gateway_topology="single-box",app="app",rule="pricing",outcome="automatic_refresh_wake",cache_activity_generation="new"}'
+    values: '_x3 4x242'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",instance="local",gateway_topology="single-box",app="app",rule="pricing",cache_activity_generation="new"}'
+    values: '_x3 45x242'
   promql_expr_test:
   - expr: '%s'
     eval_time: 1h10s

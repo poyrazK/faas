@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -375,7 +376,11 @@ func writeCacheVerifyReport(report cacheVerifyReport) int {
 				fmt.Fprintf(&text, "    %q\n", route.Detail)
 			}
 			for i, gateway := range route.Gateways {
-				fmt.Fprintf(&text, "    Gateway %d  %s", i+1, gateway.Status)
+				identity := gateway.GatewayID
+				if identity == "" {
+					identity = strconv.Itoa(i + 1)
+				}
+				fmt.Fprintf(&text, "    Gateway %s  %s", identity, gateway.Status)
 				if gateway.Result.State != "" {
 					fmt.Fprintf(&text, "  %q", gateway.Result.State)
 				}

@@ -19,15 +19,22 @@ func InspectCache(ctx context.Context, gatewayURL, slug string, input api.CacheI
 	return response.Result
 }
 
+// CacheInspectionTarget identifies a serving gateway independently of its
+// private control URL. A missing URL keeps an unavailable slot in the roster.
+type CacheInspectionTarget struct {
+	GatewayID string
+	URL       string
+}
+
 // InspectCacheGateways returns one observation per target in roster order.
 // Empty targets and timeouts are preserved as unavailable observations.
-func InspectCacheGateways(ctx context.Context, targets []string, slug string, input api.CacheInspectControlRequest) []api.CacheSavedCheckGatewayResult {
+func InspectCacheGateways(ctx context.Context, targets []CacheInspectionTarget, slug string, input api.CacheInspectControlRequest) []api.CacheSavedCheckGatewayResult {
 	return InspectCacheGatewayBatch(ctx, targets, slug, []api.CacheInspectControlRequest{input})[0]
 }
 
 // InspectCacheGatewayBatch starts with one request per gateway. Results retain the
 // input-route and gateway order, including observations from legacy gateways.
-func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string, inputs []api.CacheInspectControlRequest) [][]api.CacheSavedCheckGatewayResult {
+func InspectCacheGatewayBatch(ctx context.Context, targets []CacheInspectionTarget, slug string, inputs []api.CacheInspectControlRequest) [][]api.CacheSavedCheckGatewayResult {
 	// Allow the gateway to return partial results after its route deadline.
 	const batchRequestTimeout = api.CacheInspectProbeTimeout + time.Second
 	results := make([][]api.CacheSavedCheckGatewayResult, len(inputs))
@@ -56,7 +63,7 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 	probeRoute := func(route, gateway int) {
 		started := time.Now()
 		probeCtx, cancel := context.WithTimeout(ctx, api.CacheInspectProbeTimeout)
-		response, responded := inspectCache(probeCtx, targets[gateway], slug, inputs[route])
+		response, responded := inspectCache(probeCtx, targets[gateway].URL, slug, inputs[route])
 		received := time.Now()
 		cancel()
 		results[route][gateway] = api.CacheSavedCheckGatewayResult{CheckedAt: started, Responded: responded, Result: response.Result}
@@ -71,7 +78,7 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 		started := time.Now()
 		probeCtx, cancel := context.WithTimeout(ctx, batchRequestTimeout)
 		var responses []api.CacheInspectControlResponse
-		status := requestCacheInspection(probeCtx, targets[gateway], slug, api.CacheInspectBatchControlSuffix,
+		status := requestCacheInspection(probeCtx, targets[gateway].URL, slug, api.CacheInspectBatchControlSuffix,
 			inputs, &responses, api.CacheRefreshMaxRoutes*cacheInspectionResponseBytes+32)
 		received := time.Now()
 		cancel()
@@ -98,6 +105,7 @@ func InspectCacheGatewayBatch(ctx context.Context, targets []string, slug string
 			}
 			adjustCacheInspectionFreshness(&observation.Result, observation.CheckedAt, completed, expiry[route][i])
 			observation.CheckedAt = completed.UTC()
+			observation.GatewayID = targets[i].GatewayID
 		}
 	}
 	return results

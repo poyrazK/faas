@@ -4,12 +4,15 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/apid/responsecheck"
+
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func TestCacheInspectionTargetsUseServingRoster(t *testing.T) {
 	ctx := t.Context()
 	store := state.NewMemStore()
+	var ids []string
 	for _, node := range []struct {
 		name, role, target string
 		active             bool
@@ -41,6 +44,8 @@ func TestCacheInspectionTargetsUseServingRoster(t *testing.T) {
 			if err := store.SetComputeNodeActive(ctx, saved.ID, false); err != nil {
 				t.Fatal(err)
 			}
+		} else if node.target != "" {
+			ids = append(ids, saved.ID)
 		}
 	}
 	s := newServer(store, nil, "gregale.dev", nil).WithGatewaydControlFromRegistry(true)
@@ -51,7 +56,11 @@ func TestCacheInspectionTargetsUseServingRoster(t *testing.T) {
 		"", "", // Both share the first gateway's control address.
 		"", "", // Both DNS spellings identify the same listener.
 	}
-	if err != nil || !slices.Equal(targets, want) {
-		t.Fatalf("targets = %q, %v, want %q", targets, err, want)
+	wantTargets := make([]responsecheck.CacheInspectionTarget, len(want))
+	for i, url := range want {
+		wantTargets[i] = responsecheck.CacheInspectionTarget{GatewayID: ids[i], URL: url}
+	}
+	if err != nil || !slices.Equal(targets, wantTargets) {
+		t.Fatalf("targets = %+v, %v, want %+v", targets, err, wantTargets)
 	}
 }

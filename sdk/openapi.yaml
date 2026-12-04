@@ -54037,6 +54037,7 @@ components:
       type: object
       required: [checked_at, responded, result]
       properties:
+        gateway_id: {type: string, description: Stable gateway identifier from the serving roster.}
         checked_at: {type: string, format: date-time, description: When Gregale recorded this gateway observation.}
         responded: {type: boolean, description: Whether the gateway returned a valid inspection response.}
         result: {$ref: '#/components/schemas/CacheInspectResult'}

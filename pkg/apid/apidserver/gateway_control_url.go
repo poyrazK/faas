@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/responsecheck"
 )
 
 // gatewayControlFromRegistryEnv makes apid reach gatewayd-internal's private
@@ -66,28 +67,28 @@ func (s *server) gatewayControlURL(ctx context.Context) string {
 
 // cacheInspectionTargets follows the public proxy roster. An active gateway
 // can serve traffic before it has a role in the registry.
-func (s *server) cacheInspectionTargets(ctx context.Context) ([]string, error) {
+func (s *server) cacheInspectionTargets(ctx context.Context) ([]responsecheck.CacheInspectionTarget, error) {
 	if !s.gatewaydControlFromRegistry {
 		if s.gatewaydControlURL == "" {
 			return nil, nil
 		}
-		return []string{s.gatewaydControlURL}, nil
+		return []responsecheck.CacheInspectionTarget{{GatewayID: "local", URL: s.gatewaydControlURL}}, nil
 	}
 	nodes, err := s.store.ActiveComputeNodes(ctx)
 	if err != nil {
 		return nil, err
 	}
 	firstByHost := make(map[string]int)
-	var urls []string
+	var targets []responsecheck.CacheInspectionTarget
 	for _, node := range nodes {
 		if !node.Active || strings.TrimSpace(stringValue(node.GatewayTargetURL)) == "" {
 			continue
 		}
-		if len(urls) >= api.TrafficRuntimeObservationMaxNodes {
+		if len(targets) >= api.TrafficRuntimeObservationMaxNodes {
 			return nil, errors.New("cache inspection gateway roster exceeds limit")
 		}
-		index := len(urls)
-		urls = append(urls, "")
+		index := len(targets)
+		targets = append(targets, responsecheck.CacheInspectionTarget{GatewayID: node.ID})
 		host, _, err := parseGatewayTargetURL(*node.GatewayTargetURL)
 		if err != nil {
 			continue
@@ -99,12 +100,12 @@ func (s *server) cacheInspectionTargets(ctx context.Context) ([]string, error) {
 		if previous, duplicate := firstByHost[identity]; duplicate {
 			// A shared listener cannot prove which registry entry answered.
 			// Keep every ambiguous gateway in the roster as unavailable.
-			urls[previous] = ""
+			targets[previous].URL = ""
 			continue
 		}
 		firstByHost[identity] = index
 		endpoint := url.URL{Scheme: "http", Host: net.JoinHostPort(host, api.GatewaydPrivateControlPort)}
-		urls[index] = endpoint.String()
+		targets[index].URL = endpoint.String()
 	}
-	return urls, nil
+	return targets, nil
 }

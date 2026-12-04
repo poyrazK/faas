@@ -21,7 +21,7 @@ func TestCmdCacheVerify(t *testing.T) {
 	now := time.Now().UTC()
 	age, fullFreshness, lowFreshness, expiredFreshness := int64(10), int64(30), int64(8), int64(0)
 	fresh := api.CacheSavedCheckGatewayResult{
-		Responded: true, CheckedAt: now,
+		GatewayID: "gateway-a", Responded: true, CheckedAt: now,
 		Result: api.CacheInspectResult{
 			State: "fresh", Tier: "local", ContentVersion: "pricing-42", AgeSeconds: &age, FreshForSeconds: &fullFreshness,
 		},
@@ -203,8 +203,9 @@ func TestCmdCacheVerify(t *testing.T) {
 					Path     string `json:"path"`
 					Status   string `json:"status"`
 					Gateways []struct {
-						Status string                 `json:"status"`
-						Result api.CacheInspectResult `json:"result"`
+						GatewayID string                 `json:"gateway_id"`
+						Status    string                 `json:"status"`
+						Result    api.CacheInspectResult `json:"result"`
 					} `json:"gateways"`
 				} `json:"routes"`
 			}
@@ -219,7 +220,11 @@ func TestCmdCacheVerify(t *testing.T) {
 				}
 				for i, want := range tt.firstStatuses {
 					got := output.Routes[0].Gateways[i]
-					wantResult := tt.routes[0].Gateways[i].Result
+					wantGateway := tt.routes[0].Gateways[i]
+					wantResult := wantGateway.Result
+					if got.GatewayID != wantGateway.GatewayID {
+						t.Errorf("gateway %d identifier = %q, want %q", i, got.GatewayID, wantGateway.GatewayID)
+					}
 					if got.Status != want || got.Result.ContentVersion != wantResult.ContentVersion {
 						t.Errorf("gateway %d = %+v, want status %q and version %q", i, got, want, wantResult.ContentVersion)
 					}
