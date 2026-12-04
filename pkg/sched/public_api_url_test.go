@@ -23,14 +23,14 @@ func TestEngineHandsWorkloadsThePublicAPIURL(t *testing.T) {
 		env    []fcvm.APIEnvEntry
 		want   []fcvm.APIEnvEntry
 	}{
-		// The Flags SDK and the SDK docs read GREGALE_API_URL, so an
-		// installation without FAAS_PUBLIC_API_URL still hands one.
-		{"unconfigured uses the default", new(sched.Engine), state.App{}, base, append(base, urlEntry(api.DefaultPublicAPIURL))},
+		// cmd/schedd derives the URL (hostidentity.PublicAPIURL); an
+		// installation without one hands none rather than another's API.
+		{"unconfigured adds nothing", new(sched.Engine), state.App{}, base, base},
 		{"configured URL, trimmed", configured, state.App{}, base, append(base, urlEntry("https://api.example.test"))},
 		{"app variable kept", configured, state.App{}, append(base, urlEntry("https://mine.example")), append(base, urlEntry("https://mine.example"))},
 		// api_env outranks manifest env in the guest, so the platform
 		// value must not be added over a manifest one.
-		{"manifest value kept", new(sched.Engine), manifestApp, base, base},
+		{"manifest value kept", configured, manifestApp, base, base},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := append([]fcvm.APIEnvEntry(nil), tc.env...)

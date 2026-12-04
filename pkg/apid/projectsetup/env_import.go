@@ -70,7 +70,7 @@ func PlanEnvImport(env reposcan.ComposeEnv, service string, callable []string, l
 		services = append(services, strings.ToLower(name))
 	}
 	for key, value := range env.Services[service] {
-		if PlatformProvidedEnvKey(key) && !api.AppSettablePlatformEnvKey(key) {
+		if PlatformOwnedEnvKey(key) {
 			// PORT follows the service's port, which a Compose file
 			// usually repeats; other platform keys are worth a note.
 			if key != "PORT" {
@@ -119,15 +119,22 @@ func PlanEnvImport(env reposcan.ComposeEnv, service string, callable []string, l
 	return out
 }
 
-// ReservedEnvNotes is the plan note for a service whose `environment:` sets
-// keys Gregale sets itself, whose Compose values are not used. Without it the
-// values vanished: the plan neither imported them nor listed them as unset.
-func ReservedEnvNotes(service string, plan EnvImport) []string {
+// ReservedEnvNotes is the plan note for a workload whose environment sets
+// keys Gregale sets itself, whose values are not used. Without it the values
+// vanished: the plan neither imported them nor listed them as unset. A
+// Kubernetes workload's keys come from its container env:, a Compose
+// service's from environment:.
+func ReservedEnvNotes(service string, plan EnvImport, kubernetes bool) []string {
 	if len(plan.Reserved) == 0 {
 		return nil
 	}
-	return []string{fmt.Sprintf("%s: %s in environment: %s set by Gregale; the Compose %s not used",
-		service, strings.Join(plan.Reserved, ", "), pluralVerb(len(plan.Reserved), "is", "are"), pluralVerb(len(plan.Reserved), "value is", "values are"))}
+	section, source := "environment:", "Compose"
+	if kubernetes {
+		section, source = "env:", "manifest"
+	}
+	return []string{fmt.Sprintf("%s: %s in %s %s set by Gregale; the %s %s not used",
+		service, strings.Join(plan.Reserved, ", "), section, pluralVerb(len(plan.Reserved), "is", "are"),
+		source, pluralVerb(len(plan.Reserved), "value is", "values are"))}
 }
 
 func pluralVerb(n int, one, many string) string {
@@ -230,8 +237,13 @@ func SplitEnvImport(unset []string, plan EnvImport) (stillUnset, imported []stri
 			imported = append(imported, key)
 			continue
 		}
+		reason, skipped := plan.Skipped[key]
+		if api.AppSettablePlatformEnvKey(key) && !skipped {
+			// Gregale sets it; only a Compose value it did not import is news.
+			continue
+		}
 		stillUnset = append(stillUnset, key)
-		if reason, ok := plan.Skipped[key]; ok {
+		if skipped {
 			if reasons == nil {
 				reasons = map[string]string{}
 			}

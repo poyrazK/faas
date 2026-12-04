@@ -1559,9 +1559,8 @@ func (e *Engine) WithOwnerNodeID(nodeID string) *Engine {
 }
 
 // WithPublicAPIURL sets the public API URL workloads receive as
-// GREGALE_API_URL. Empty hands them api.DefaultPublicAPIURL, which does not
-// accept another installation's workload tokens (ADR-20261018101500
-// amendment 2026-10-31), so other installations set it.
+// GREGALE_API_URL (ADR-20261018101500 amendments 2026-10-31, 2026-12-04).
+// Empty adds nothing.
 func (e *Engine) WithPublicAPIURL(url string) *Engine {
 	if e != nil {
 		e.publicAPIURL = strings.TrimRight(strings.TrimSpace(url), "/")
@@ -1618,10 +1617,10 @@ func (e *Engine) withWorkloadS3Env(app state.App, env []fcvm.APIEnvEntry) []fcvm
 
 // withPublicAPIURL adds GREGALE_API_URL to a workload's platform env unless
 // the app sets it itself, as a variable (env) or in its manifest: api_env
-// outranks manifest env in the guest, so the manifest is checked too. Without
-// FAAS_PUBLIC_API_URL the installation's URL is api.DefaultPublicAPIURL.
+// outranks manifest env in the guest, so the manifest is checked too. The
+// manifest is the app's current one; schedd has no other, as for the S3 keys.
 func (e *Engine) withPublicAPIURL(app state.App, env []fcvm.APIEnvEntry) []fcvm.APIEnvEntry {
-	if e == nil {
+	if e == nil || e.publicAPIURL == "" {
 		return env
 	}
 	if _, ok := app.Manifest.Env[api.PublicAPIURLEnv]; ok {
@@ -1632,11 +1631,7 @@ func (e *Engine) withPublicAPIURL(app state.App, env []fcvm.APIEnvEntry) []fcvm.
 			return env
 		}
 	}
-	url := e.publicAPIURL
-	if url == "" {
-		url = api.DefaultPublicAPIURL
-	}
-	return append(env, fcvm.APIEnvEntry{Key: api.PublicAPIURLEnv, Value: url})
+	return append(env, fcvm.APIEnvEntry{Key: api.PublicAPIURLEnv, Value: e.publicAPIURL})
 }
 
 // WithRecoveryArbiter wires the single per-tick decision policy
