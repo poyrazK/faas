@@ -18,6 +18,24 @@ import baseline
 import qualify_release as qr
 
 RELEASE = "v0.1.18-rc.349"
+JOURNEYS = Path(__file__).resolve().parents[2] / "tests" / "journeys"
+
+
+def reporter_exit(stream):
+    """The exit code tests/journeys/report.py gives this stream, which
+    scripts/e2e-journeys.sh (and so acceptance.py) exits with."""
+    sys.path.insert(0, str(JOURNEYS))
+    try:
+        import report as journeys_report
+    finally:
+        sys.path.remove(str(JOURNEYS))
+    old = sys.stdin
+    sys.stdin = io.StringIO(stream)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return journeys_report.main(["--quiet"])
+    finally:
+        sys.stdin = old
 SOURCE = "a" * 40
 CLI_DIGEST = "b" * 64
 API = "https://api.example.test"
@@ -176,6 +194,9 @@ class JourneyTests(unittest.TestCase):
                 if go_noise:
                     lines.insert(0, "go: downloading example.test/module v1.0.0 PRIVATE")
                 (output / "go-test.json").write_text("\n".join(lines))
+                if go_noise:
+                    # The journey's real exit code, not a fixture's.
+                    return subprocess.CompletedProcess(command, reporter_exit("\n".join(lines) + "\n"))
                 kwargs["stdout"].write("PRIVATE account@example.test token=SECRET\n")
                 return subprocess.CompletedProcess(command, code)
 
@@ -198,7 +219,7 @@ class JourneyTests(unittest.TestCase):
     def test_go_command_output_in_the_stream_does_not_fail_a_passing_journey(self):
         failure, report = self.run_case(go_noise=True)
         self.assertIsNone(failure)
-        self.assertEqual(report["journey"]["evidence"]["unparsed_lines"], 1)
+        self.assertEqual(report["journey"]["evidence"]["go_command_lines"], 1)
 
     def test_a_failed_step_is_named_in_the_report(self):
         failure, report = self.run_case(cleanup=False)

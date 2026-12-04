@@ -198,7 +198,7 @@ def render(report):
               f"Deployed journey: **{report['journey']['status']}**.", ""]
     evidence = report["journey"].get("evidence")
     if evidence and (evidence["failed_tests"] or evidence["failure_kinds"]):
-        lines += [f"Failed tests: {', '.join(evidence['failed_tests'])}.",
+        lines += [f"Failed tests: {', '.join(evidence['failed_tests']) or 'none'}.",
                   f"Failure kinds: {', '.join(evidence['failure_kinds']) or 'none recorded'}; "
                   f"locations: {', '.join(evidence['failure_locations']) or 'none recorded'}.", ""]
     lines += ["This qualifies only the recorded platform archive and authenticated scripted journey.",
