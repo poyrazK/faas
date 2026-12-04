@@ -183,6 +183,7 @@ def run_journey(args, cli, artifact, report):
     (args.out / "baseline.json").write_text(json.dumps(baseline, indent=2, allow_nan=False) + "\n")
     (args.out / "baseline.md").write_text(markdown(baseline))
     report["journey"] = {"status": baseline["coverage"]["scripted_cli"], "steps": baseline["steps"], "metrics": baseline["metrics"],
+                         "evidence": baseline["evidence"],
                          "harness_revision": baseline["provenance"]["harness_revision"],
                          "harness_worktree_dirty": baseline["provenance"]["harness_worktree_dirty"]}
     if result.returncode or report["journey"]["status"] != "passed":
@@ -194,11 +195,16 @@ def render(report):
              f"Reason: `{report['reason']}`.", "", "| Artifact | Evidence |", "|---|---|"]
     lines.extend(f"| {key} | {str(value).replace('|', '/').replace(chr(10), ' ')} |" for key, value in report["artifact"].items())
     lines += ["", f"Target: {report.get('target') or 'not configured'}.",
-              f"Deployed journey: **{report['journey']['status']}**.", "",
-              "This qualifies only the recorded platform archive and authenticated scripted journey.",
+              f"Deployed journey: **{report['journey']['status']}**.", ""]
+    evidence = report["journey"].get("evidence")
+    if evidence and (evidence["failed_tests"] or evidence["failure_kinds"]):
+        lines += [f"Failed tests: {', '.join(evidence['failed_tests'])}.",
+                  f"Failure kinds: {', '.join(evidence['failure_kinds']) or 'none recorded'}; "
+                  f"locations: {', '.join(evidence['failure_locations']) or 'none recorded'}.", ""]
+    lines += ["This qualifies only the recorded platform archive and authenticated scripted journey.",
               "Fresh installation/login, installer channel selection, interactive Start, other platforms/plans and coding agents remain unmeasured.",
               "CLI qualification does not certify the other release-pipeline jobs.",
-              "Raw journey logs and credentials are excluded from these reports."]
+              "Raw journey logs and credentials are excluded from these reports; failure evidence names only tests, files and lines."]
     return "\n".join(lines) + "\n"
 
 

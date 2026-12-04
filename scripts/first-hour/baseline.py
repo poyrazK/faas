@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import statistics
 from pathlib import Path
 
@@ -23,6 +24,9 @@ METRICS = (
     "first_hour_resume_to_verified_response_s", "first_hour_failure_to_recovery_s",
     "first_hour_complete_s", "first_hour_interruptions",
 )
+# A failure's test file and line ("    first_hour_test.go:43: ..."), the only
+# part of a failing test's output the report keeps: never the message.
+FAILURE_LOCATION = re.compile(r"^\s+([A-Za-z0-9_]+_test\.go:\d+): ")
 AGENT_TASKS = ("first-hour-private", "first-hour-edit", "fix-failed-deploy")
 AGENTS = ("claude", "codex", "gemini", "cursor")
 TOOLSETS = ("core", "release", "diagnose", "all", "none")
@@ -43,7 +47,11 @@ def read_jsonl(path, tolerant=False):
             row = json.loads(line)
         except ValueError as error:
             if tolerant:
-                rows.append({"Action": "fail", "parse_error": True})
+                # go test -json reports build failures as JSON (Go 1.24+);
+                # a plain line is go command output mixed in by 2>&1, such
+                # as "go: downloading ...". scorecard counts these and fails
+                # only a stream that has no JSON events at all.
+                rows.append({"Action": "unparsed"})
                 continue
             raise ValueError(f"invalid JSON on evidence line {number}") from error
         if not isinstance(row, dict):
@@ -56,8 +64,28 @@ def scorecard(events, agents, metadata):
     steps = {name: {"status": "not_run", "seconds": None} for name in STEPS}
     metrics = {name: None for name in METRICS}
     package_failed, parent_failed = False, False
+    unparsed, parsed = 0, 0
+    failed_tests, kinds, last_location, locations = set(), set(), {}, set()
     for event in events:
         test, action = event.get("Test", ""), event.get("Action")
+        if action == "unparsed":
+            unparsed += 1
+            continue
+        parsed += 1
+        if action == "output":
+            output = event.get("Output", "")
+            if output.startswith("panic: test timed out"):
+                kinds.add("timeout")
+            elif output.startswith("panic:"):
+                kinds.add("panic")
+            if match := FAILURE_LOCATION.match(output):
+                last_location[test] = match.group(1)
+        if action == "build-fail":
+            kinds.add("build")
+        if action == "fail":
+            failed_tests.add(test or "(package)")
+            if test in last_location:
+                locations.add(f"{test} @ {last_location[test]}")
         if action == "fail" and not test:
             package_failed = True
         if test == "TestFirstHourCLI" and action == "fail":
@@ -83,6 +111,9 @@ def scorecard(events, agents, metadata):
                     if not finite(value):
                         raise ValueError("journey metric must be finite and nonnegative")
                     metrics[metric] = value
+    if unparsed and not parsed:
+        package_failed = True
+        kinds.add("no_test_events")
     if package_failed or parent_failed or any(s["status"] == "failed" for s in steps.values()):
         cli_status = "failed"
     elif all(s["status"] == "passed" for s in steps.values()) and all(v is not None for v in metrics.values()):
@@ -140,6 +171,9 @@ def scorecard(events, agents, metadata):
             "coverage": {"install_login": "not_measured", "interactive_start": "not_measured",
                          "scripted_cli": cli_status, "agent_tasks": agent_status},
             "steps": steps, "metrics": metrics, "agents": agent_rows,
+            # Test names, file:line and failure kinds only: no output text.
+            "evidence": {"events": parsed, "unparsed_lines": unparsed, "failed_tests": sorted(failed_tests),
+                         "failure_locations": sorted(locations), "failure_kinds": sorted(kinds)},
             "excluded_agent_records": excluded_agents,
             "limitations": ["Scripted timings start after authentication and exclude human thinking time.",
                             "This scripted CLI report does not qualify install/login or interactive Start; use the separate onboarding report.",
@@ -161,6 +195,12 @@ def markdown(report):
     out += ["", "## Scripted journey", "", "| Step | Result | Seconds |", "|---|---|---|"]
     for name, step in report["steps"].items():
         out.append(f"| {name} | {step['status']} | {step['seconds'] if step['seconds'] is not None else '—'} |")
+    evidence = report.get("evidence")
+    if evidence and (evidence["failed_tests"] or evidence["failure_kinds"]):
+        out += ["", "## Failure evidence", "", f"Failed tests: {', '.join(evidence['failed_tests']) or 'none'}.",
+                f"Failure kinds: {', '.join(evidence['failure_kinds']) or 'none recorded'}.",
+                f"Failure locations: {', '.join(evidence['failure_locations']) or 'none recorded'}.",
+                f"JSON events: {evidence['events']}; non-JSON lines (go command output): {evidence['unparsed_lines']}."]
     out += ["", "## Timings", "", "| Measurement | Value |", "|---|---|"]
     out.extend(f"| {key} | {value if value is not None else 'not measured'} |" for key, value in report["metrics"].items())
     out += ["", "## Coding agents", "", "| Task | Agent / toolset | Passed / runs | Median seconds | Median tool calls | Follow-ups |",

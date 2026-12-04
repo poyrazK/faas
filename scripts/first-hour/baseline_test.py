@@ -108,6 +108,41 @@ class BaselineTests(unittest.TestCase):
                 baseline.read_jsonl(path)
 
 
+    def test_go_command_output_beside_a_passing_journey_does_not_fail_it(self):
+        # e2e-journeys.sh pipes go test's stderr into the stream, so a cold
+        # module cache adds "go: downloading" lines. Each one used to count
+        # as a package failure; released-CLI qualification failed on every
+        # release from 2026-11-27 with all steps passed.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "go-test.json"
+            lines = ["go: downloading github.com/example/module v1.2.3"] + [json.dumps(e) for e in completed_events()]
+            lines.append(json.dumps({"Action": "pass", "Package": "github.com/onebox-faas/faas/tests/journeys"}))
+            path.write_text("\n".join(lines) + "\n")
+            result = baseline.scorecard(baseline.read_jsonl(path, tolerant=True), [], {"evidence_kind": "deployed"})
+        self.assertEqual(result["coverage"]["scripted_cli"], "passed")
+        self.assertEqual(result["evidence"]["unparsed_lines"], 1)
+        self.assertEqual(result["evidence"]["failed_tests"], [])
+
+    def test_failure_evidence_names_tests_and_lines_but_never_messages(self):
+        events = completed_events() + [
+            {"Test": "TestFirstHourCLI", "Action": "output", "Output": "    harness_test.go:470: $ gregale app get secret-slug  -> exit 0\n"},
+            {"Test": "TestFirstHourCLI", "Action": "output", "Output": "    first_hour_test.go:43: test app PRIVATE-NAME still resolves\n"},
+            {"Test": "TestFirstHourCLI", "Action": "fail"},
+            {"Action": "output", "Output": "panic: runtime error: PRIVATE detail\n"},
+            {"Action": "fail", "Package": "github.com/onebox-faas/faas/tests/journeys"},
+        ]
+        result = baseline.scorecard(events, [], {"evidence_kind": "deployed"})
+        self.assertEqual(result["coverage"]["scripted_cli"], "failed")
+        evidence = result["evidence"]
+        self.assertEqual(evidence["failed_tests"], ["(package)", "TestFirstHourCLI"])
+        self.assertEqual(evidence["failure_locations"], ["TestFirstHourCLI @ first_hour_test.go:43"])
+        self.assertEqual(evidence["failure_kinds"], ["panic"])
+        rendered = baseline.markdown(result) + json.dumps(result)
+        self.assertIn("first_hour_test.go:43", rendered)
+        for private in ("PRIVATE", "secret-slug", "still resolves"):
+            self.assertNotIn(private, rendered)
+
+
 class AcceptanceRunnerTests(unittest.TestCase):
     def test_old_cli_is_blocked_before_any_deployment_and_reports_evidence(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -152,7 +152,7 @@ def events():
 
 
 class JourneyTests(unittest.TestCase):
-    def run_case(self, kind="deployed", checksum=CLI_DIGEST, api=API, code=0, cleanup=True, token_file=False):
+    def run_case(self, kind="deployed", checksum=CLI_DIGEST, api=API, code=0, cleanup=True, token_file=False, go_noise=False):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             token = root / "acceptance.token" if token_file else None
@@ -172,7 +172,10 @@ class JourneyTests(unittest.TestCase):
                 rows = events()
                 if not cleanup:
                     rows += [{"Test": "TestFirstHourCLI/cleanup", "Action": "fail"}]
-                (output / "go-test.json").write_text("\n".join(json.dumps(row) for row in rows))
+                lines = [json.dumps(row) for row in rows]
+                if go_noise:
+                    lines.insert(0, "go: downloading example.test/module v1.0.0 PRIVATE")
+                (output / "go-test.json").write_text("\n".join(lines))
                 kwargs["stdout"].write("PRIVATE account@example.test token=SECRET\n")
                 return subprocess.CompletedProcess(command, code)
 
@@ -191,6 +194,16 @@ class JourneyTests(unittest.TestCase):
         failure, report = self.run_case()
         self.assertIsNone(failure)
         self.assertEqual(report["journey"]["status"], "passed")
+
+    def test_go_command_output_in_the_stream_does_not_fail_a_passing_journey(self):
+        failure, report = self.run_case(go_noise=True)
+        self.assertIsNone(failure)
+        self.assertEqual(report["journey"]["evidence"]["unparsed_lines"], 1)
+
+    def test_a_failed_step_is_named_in_the_report(self):
+        failure, report = self.run_case(cleanup=False)
+        self.assertEqual(failure, "journey_failed_or_incomplete")
+        self.assertIn("Failed tests: TestFirstHourCLI/cleanup.", qr.render({"status": "failed", "reason": failure, "artifact": {}, "journey": report["journey"]}))
 
     def test_ci_token_file_is_forwarded_without_falling_back_to_login(self):
         self.assertIsNone(self.run_case(token_file=True)[0])
