@@ -1,7 +1,6 @@
 package apidserver_test
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -9,7 +8,6 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
-	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // Prod rc.391 (2026-12-04): `gregale domains add --app <cache>` attached a
@@ -47,13 +45,7 @@ func TestManagedCacheTakesNoCustomDomain(t *testing.T) {
 	}
 
 	// A domain attached before the refusal shipped comes off.
-	creator, ok := store.(interface {
-		CreateCustomDomainIfUnderQuota(ctx context.Context, domain, appID, token string, appLimit, accountLimit int) (state.CustomDomain, error)
-	})
-	if !ok {
-		t.Fatal("store cannot create custom domains")
-	}
-	if _, err := creator.CreateCustomDomainIfUnderQuota(t.Context(), "stuck.example.com", cache.ID, "token", 10, 10); err != nil {
+	if _, err := store.CreateCustomDomainIfUnderQuota(t.Context(), "stuck.example.com", cache.ID, "token", 10, 10); err != nil {
 		t.Fatalf("seed a domain on the cache: %v", err)
 	}
 	if rec := e.Do(t, "DELETE", "/v1/domains/stuck.example.com", nil, nil); rec.Code >= 300 {
