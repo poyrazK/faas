@@ -16,6 +16,9 @@ turns, tool use, tokens, cost and time. The variants:
   pixels  the same tools without the tree fields and the element action
   tree-opt-in  the tree only when the agent asks for it (amendment 9
           before amendment 11 made it the default)
+  hosted  gregale_desktop, the stateless agents' tool, through the real
+          platform: TestMetalAgentDesktopTool's bridge (--bridge) runs each
+          call through apid, agentd, schedd and vmmd in a desktop VM
 
   python3 scripts/agent-eval/desktop_eval.py run --variants tree,pixels \\
       --ssh ubuntu@host --ssh-key key.pem --sudo --image gregale/sandbox-desktop:eval
@@ -27,6 +30,7 @@ and the guest programs, not the microVM path (agentd, schedd, vmmd).
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -35,6 +39,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 import uuid
 from pathlib import Path
 
@@ -44,14 +50,18 @@ import agent_eval  # noqa: E402  (shares the Claude command parsing and runner)
 
 TASKS = HERE / "desktop_tasks.json"
 REPO = HERE.parent.parent
-VARIANTS = ("tree", "pixels", "tree-opt-in")
+VARIANTS = ("tree", "pixels", "tree-opt-in", "hosted")
 SERVER = "desktop"
 TOOLS = (f"mcp__{SERVER}__gregale_screenshot_sandbox_desktop", f"mcp__{SERVER}__gregale_act_sandbox_desktop")
+HOSTED_TOOLS = (f"mcp__{SERVER}__gregale_desktop",)
 DESKTOP_USER = "1000:1000"
 RESOLUTION = "1280x800"
 PROMPT = ("You are using a Linux desktop (Xfce) through the gregale desktop tools; its sandbox_id is {sandbox}. "
           "Work only through those tools: look at the screen, then act on it.\n\nTask: {task}\n\n"
           "When the task is done, reply with DONE and one line on what you did.")
+HOSTED_PROMPT = ("You are using a Linux desktop (Xfce) through the gregale_desktop tool; the desktop is already open and its "
+                 "session_id is {sandbox}. Work only through that tool: look at the screen, then act on it.\n\nTask: {task}\n\n"
+                 "When the task is done, reply with DONE and one line on what you did.")
 SETUP_KINDS = ("mkdir", "write", "start", "wait_http")
 CHECK_KINDS = ("file", "jsonl_last", "xfconf", "paths")
 
@@ -109,6 +119,64 @@ class Docker:
         args = ["exec"] + (["-i"] if data is not None else []) + ["-e", "DISPLAY=:0", name] + cmd
         return self.run(args, data=data, check=check, timeout=timeout)
 
+    def write(self, name: str, path: str, content: bytes) -> None:
+        self.exec(name, ["sh", "-c", 'mkdir -p "$(dirname "$1")" && cat > "$1"', "sh", path], data=content)
+
+    def start(self, name: str, cmd: list[str]) -> None:
+        self.run(["exec", "-d", name] + cmd)
+
+
+class Bridge:
+    """A desktop session on the real platform, through TestMetalAgentDesktopTool's bridge.
+
+    open and close are gregale_desktop calls; exec runs task setup and checks
+    in the session's VM over vmmd, outside the agent's path."""
+
+    def __init__(self, url: str):
+        self.url = url.rstrip("/")
+
+    def _post(self, path: str, body: dict, timeout: float) -> dict:
+        req = urllib.request.Request(self.url + path, data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as res:
+                return json.loads(res.read())
+        except urllib.error.HTTPError as e:
+            raise EvalError(f"bridge {path}: HTTP {e.code} {e.read()[:300]!r}") from e
+        except OSError as e:
+            raise EvalError(f"bridge {path}: {e}") from e
+
+    def open(self) -> tuple[str, float]:
+        started = time.monotonic()
+        out = self._post("/call", {"action": "open", "resolution": RESOLUTION}, 480)
+        result = json.loads(out.get("text") or "{}")
+        if not result.get("session_id") or result.get("error"):
+            raise EvalError(f"open: {out.get('text')}")
+        return result["session_id"], round(time.monotonic() - started, 1)
+
+    def close(self, session: str) -> None:
+        try:
+            self._post("/call", {"action": "close", "session_id": session}, 120)
+        except EvalError:
+            pass
+
+    def exec(self, name: str, cmd: list[str], data: bytes | None = None, check: bool = True, timeout: float = 60,
+             background: bool = False) -> subprocess.CompletedProcess:
+        if data is not None:
+            raise EvalError("bridge exec takes no stdin")
+        out = self._post("/exec", {"session_id": name, "argv": cmd, "background": background, "timeout_s": int(timeout)}, timeout + 60)
+        done = subprocess.CompletedProcess(cmd, out.get("exit_code", 1), (out.get("stdout") or "").encode(), (out.get("stderr") or "").encode())
+        if check and done.returncode != 0:
+            raise EvalError(f"exec {cmd[0]} failed ({done.returncode}): {done.stderr[-300:]!r}")
+        return done
+
+    def write(self, name: str, path: str, content: bytes) -> None:
+        self.exec(name, ["sh", "-c", 'mkdir -p "$(dirname "$1")" && printf %s "$2" | base64 -d > "$1"', "sh", path,
+                         base64.b64encode(content).decode()])
+
+    def start(self, name: str, cmd: list[str]) -> None:
+        self.exec(name, cmd, background=True)
+
 
 def start_desktop(docker: Docker, image: str, name: str) -> None:
     """A fresh desktop as the session's uid with no network, like the image smoke test."""
@@ -124,9 +192,9 @@ def apply_setup(docker: Docker, name: str, setup: list[dict]) -> None:
             docker.exec(name, ["mkdir", "-p", step["path"]])
         elif kind == "write":
             content = step["content"].encode() if "content" in step else (HERE / step["content_file"]).read_bytes()
-            docker.exec(name, ["sh", "-c", 'mkdir -p "$(dirname "$1")" && cat > "$1"', "sh", step["path"]], data=content)
+            docker.write(name, step["path"], content)
         elif kind == "start":
-            docker.run(["exec", "-d", name] + step["cmd"])
+            docker.start(name, step["cmd"])
         elif kind == "wait_http":
             probe = "import sys,urllib.request\nurllib.request.urlopen(sys.argv[1], timeout=2)"
             for _ in range(30):
@@ -221,7 +289,11 @@ def tool_use(metrics: dict) -> dict:
             args = json.loads(raw)
         except json.JSONDecodeError:
             continue
-        if "action" in args:
+        if args.get("action") in ("screenshot", "open"):
+            use["screenshots"] += 1
+        elif args.get("action") == "tree":
+            use["tree_reads"] += 1
+        elif "action" in args:
             use["actions"] += 1
             if args["action"] == "element":
                 use["element_actions"] += 1
@@ -231,11 +303,19 @@ def tool_use(metrics: dict) -> dict:
             use["screenshots"] += 1
             if args.get("tree"):
                 use["tree_reads"] += 1
-    use["other_tools"] = sum(1 for n in names if n not in TOOLS)
+    use["other_tools"] = sum(1 for n in names if n not in TOOLS + HOSTED_TOOLS)
     return use
 
 
 def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, sandbox: str, variant: str, budget: float, model: str | None) -> list[str]:
+    if variant == "hosted":
+        config = {"mcpServers": {SERVER: {"command": sys.executable, "args": [str(HERE / "desktop_bridge_mcp.py"), "--bridge", mcp_binary]}}}
+        path = run_dir / "mcp.json"
+        path.write_text(json.dumps(config))
+        command = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+                   "--max-budget-usd", f"{budget:.2f}", "--permission-mode", "dontAsk", "--allowedTools", *HOSTED_TOOLS,
+                   "--strict-mcp-config", "--mcp-config", str(path)]
+        return command + (["--model", model] if model else [])
     args = ["-sandbox", sandbox]
     if variant == "pixels":
         args.append("-pixels")
@@ -257,15 +337,22 @@ def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, 
 
 
 def run_one(task: dict, variant: str, docker: Docker, options) -> dict:
+    hosted = variant == "hosted"
     sandbox = f"gde-{task['id']}-{variant}-{uuid.uuid4().hex[:6]}"
     run_dir = Path(tempfile.mkdtemp(prefix=f"desktop-eval-{task['id']}-{variant}-"))
     record = {"task": task["id"], "kind": task["kind"], "variant": variant, "agent": "claude", "sandbox": sandbox}
     started = time.monotonic()
+    backend = Bridge(options.bridge) if hosted else docker
     try:
-        start_desktop(docker, options.image, sandbox)
-        apply_setup(docker, sandbox, task["setup"])
-        prompt = PROMPT.format(sandbox=sandbox, task=task["prompt"])
-        command = claude_command(prompt, run_dir, options.mcp_binary, docker, sandbox, variant, task["budget_usd"], options.model)
+        if hosted:
+            sandbox, record["open_s"] = backend.open()
+            record["sandbox"] = sandbox
+        else:
+            start_desktop(docker, options.image, sandbox)
+        apply_setup(backend, sandbox, task["setup"])
+        prompt = (HOSTED_PROMPT if hosted else PROMPT).format(sandbox=sandbox, task=task["prompt"])
+        command = claude_command(prompt, run_dir, options.bridge if hosted else options.mcp_binary, docker, sandbox, variant,
+                                 task["budget_usd"], options.model)
         agent_started = time.monotonic()
         lines = agent_eval.invoke(command, run_dir, dict(os.environ), task["timeout_s"], record)
         record["agent_s"] = round(time.monotonic() - agent_started, 1)
@@ -275,14 +362,17 @@ def run_one(task: dict, variant: str, docker: Docker, options) -> dict:
                                                 "cache_read_tokens", "cache_write_tokens", "error")})
         record["answer"] = metrics["answer"][-300:]
         record["tools"] = tool_use(metrics)
-        record["checks"] = run_checks(docker, sandbox, task["checks"])
+        record["checks"] = run_checks(backend, sandbox, task["checks"])
         record["success"] = all(c["ok"] for c in record["checks"])
     except (EvalError, subprocess.TimeoutExpired) as e:
         record["success"], record["error"] = False, f"harness: {e}"
     finally:
         record["wall_s"] = round(time.monotonic() - started, 1)
         record["log"] = str(run_dir / "agent.jsonl")
-        if not options.keep:
+        if hosted:
+            if not options.keep:
+                backend.close(sandbox)
+        elif not options.keep:
             docker.run(["rm", "-f", sandbox], check=False)
     return record
 
@@ -331,6 +421,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--mcp-binary", default="", help="a built cmd/desktop-eval-mcp (default: go build it)")
     run.add_argument("--out", default="", help="results directory (default: a new temp directory)")
     run.add_argument("--keep", action="store_true", help="keep each run's desktop container")
+    run.add_argument("--bridge", default="http://127.0.0.1:18790", help="the hosted variant's desktop bridge")
     sub.add_parser("list", help="list the tasks")
     options = parser.parse_args(argv)
     tasks = load_tasks()
@@ -346,7 +437,8 @@ def main(argv: list[str] | None = None) -> int:
     selected = [t for t in tasks if not wanted or t["id"] in wanted]
     out = Path(options.out or tempfile.mkdtemp(prefix="desktop-eval-"))
     out.mkdir(parents=True, exist_ok=True)
-    options.mcp_binary = options.mcp_binary or build_mcp(out)
+    if set(variants) - {"hosted"}:
+        options.mcp_binary = options.mcp_binary or build_mcp(out)
     docker = Docker(options.ssh, options.ssh_key, options.sudo)
     records = []
     for _ in range(options.repeat):

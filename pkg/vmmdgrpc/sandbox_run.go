@@ -270,7 +270,14 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 			return err
 		}
 	}
+	// The boot and the desktop's or browser's start commands, which fcvm
+	// runs over its own dial rather than SandboxCall, are in flight until
+	// the session is ready: a quiet pause QuietPauseAfter into them would
+	// freeze a guest that is still starting, and its ready wait would time
+	// out (ADR-20261124075005 amendment 11 §5).
+	s.beginActivity(wake.Instance)
 	inst, err := sandboxVMM.WakeSandbox(ctx, wake)
+	s.endActivity(wake.Instance)
 	if err != nil {
 		opErr = err
 		return grpcerr.ToStatus(toProblem(err))

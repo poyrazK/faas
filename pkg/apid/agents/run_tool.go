@@ -43,6 +43,11 @@ const (
 	// reaches its thread within about one interval.
 	runCallbackBatch    = 64
 	runCallbackInterval = 5 * time.Second
+	// sandboxActionInterval paces gregale_browser and gregale_desktop action
+	// results on their own: an agent waits on each one before its next
+	// step, so the 5 s run cadence would add up to 5 s to every click. The
+	// undelivered query reads a partial index of ended, undelivered actions.
+	sandboxActionInterval = 250 * time.Millisecond
 	// runOutcomeTextMax keeps a long outcome message from crowding out the
 	// rest of the tool result.
 	runOutcomeTextMax = 1024
@@ -151,6 +156,9 @@ func (h *Handler) RunRunCallbacks(ctx context.Context) {
 	if (h.RunCallbacks == nil && h.TaskCallbacks == nil && h.PipelineCallbacks == nil && h.SandboxTasks == nil && h.BrowserSessions == nil) || !h.callbacksConfigured() {
 		return
 	}
+	if h.BrowserSessions != nil {
+		go h.runSandboxActionCallbacks(ctx)
+	}
 	ticker := time.NewTicker(runCallbackInterval)
 	defer ticker.Stop()
 	for {
@@ -171,10 +179,24 @@ func (h *Handler) RunRunCallbacks(ctx context.Context) {
 		if _, err := h.DeliverSandboxTasks(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
 			h.Log.Warn("agent browse results", "err", err)
 		}
-		if _, err := h.DeliverSandboxActions(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
-			h.Log.Warn("agent browser actions", "err", err)
-		}
 		h.sweepGitHubSubscriptions(ctx)
+	}
+}
+
+// runSandboxActionCallbacks publishes ended browser and desktop actions
+// into their threads every sandboxActionInterval until ctx ends.
+func (h *Handler) runSandboxActionCallbacks(ctx context.Context) {
+	ticker := time.NewTicker(sandboxActionInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if _, err := h.DeliverSandboxActions(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
+			h.Log.Warn("agent sandbox actions", "err", err)
+		}
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/fcvm/activity"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/vmmdgrpc"
@@ -35,6 +36,8 @@ type sandboxRunVMM struct {
 	frozen    bool
 	thaws     int
 	busy      bool
+	// duringWake runs inside WakeSandbox.
+	duringWake func(fcvm.SandboxWakeRequest)
 }
 
 func newSandboxRunVMM() *sandboxRunVMM {
@@ -45,6 +48,9 @@ func (v *sandboxRunVMM) WakeSandbox(_ context.Context, req fcvm.SandboxWakeReque
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.woken = append(v.woken, req)
+	if v.duringWake != nil {
+		v.duringWake(req)
+	}
 	return &fcvm.Instance{SandboxID: req.SandboxID, ExecutionOnly: true, Method: fcvm.WakeColdBoot}, nil
 }
 
@@ -87,8 +93,13 @@ func (v *sandboxRunVMM) state() (woken int, destroyed []string, frozen bool, tha
 
 func newSandboxRunClient(t *testing.T, vmm vmmdgrpc.VmmdAPI, enabled bool) vmmdpb.VmmdClient {
 	t.Helper()
+	return sandboxRunClientFor(t, vmmdgrpc.New(vmm, wire.NewOpsMetrics("vmmd_sandbox_run_test"), "1.0.0", nil).WithAgentRuns(enabled))
+}
+
+func sandboxRunClientFor(t *testing.T, s *vmmdgrpc.Server) vmmdpb.VmmdClient {
+	t.Helper()
 	srv := grpc.NewServer()
-	vmmdgrpc.New(vmm, wire.NewOpsMetrics("vmmd_sandbox_run_test"), "1.0.0", nil).WithAgentRuns(enabled).Register(srv)
+	s.Register(srv)
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(func() { srv.Stop(); _ = lis.Close() })
@@ -293,6 +304,25 @@ func TestRunSandboxTakesOnlyJobImages(t *testing.T) {
 // A template's commands reach the wake with its image, and the desktop
 // base's without one (ADR-20261124075005 amendment 2); commands without an
 // image on another base, or a ready command without a timeout, are refused.
+// TestRunSandboxWakeIsActivity: the boot and the desktop's or browser's
+// start commands are in flight while WakeSandbox runs, so quiet pause
+// cannot freeze a session that is still starting; it is idle once booted.
+func TestRunSandboxWakeIsActivity(t *testing.T) {
+	tracker := activity.New(nil)
+	vmm := newSandboxRunVMM()
+	inflight := int64(-1)
+	vmm.duringWake = func(req fcvm.SandboxWakeRequest) { inflight, _, _ = tracker.Quiet(req.Instance) }
+	cli := sandboxRunClientFor(t, vmmdgrpc.NewWithCPUAndNetAndActivity(vmm, wire.NewOpsMetrics("vmmd_sandbox_wake_activity_test"), "1.0.0", nil,
+		nil, nil, tracker).WithAgentRuns(true))
+	bootSandbox(t, cli)
+	if inflight != 1 {
+		t.Fatalf("in flight during the wake = %d, want 1", inflight)
+	}
+	if after, _, _ := tracker.Quiet("sbx-vm"); after != 0 {
+		t.Fatalf("in flight once booted = %d, want 0", after)
+	}
+}
+
 func TestRunSandboxRelaysTemplateCommands(t *testing.T) {
 	const image = "apps/sbt-0123456789ab/0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10.ext4"
 	desktop := storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64")

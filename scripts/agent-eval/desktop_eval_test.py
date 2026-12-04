@@ -97,6 +97,27 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-tree-opt-in"])
 
 
+class HostedTest(unittest.TestCase):
+    def test_hosted_runs_the_bridge_shim_with_only_gregale_desktop(self):
+        with tempfile.TemporaryDirectory() as d:
+            cmd = de.claude_command("p", Path(d), "http://127.0.0.1:18790", de.Docker(), "sbx-1", "hosted", 2.0, None)
+            config = json.loads((Path(d) / "mcp.json").read_text())
+        allowed = cmd[cmd.index("--allowedTools") + 1:cmd.index("--strict-mcp-config")]
+        self.assertEqual(tuple(allowed), de.HOSTED_TOOLS)
+        args = config["mcpServers"]["desktop"]["args"]
+        self.assertTrue(args[0].endswith("desktop_bridge_mcp.py"))
+        self.assertEqual(args[1:], ["--bridge", "http://127.0.0.1:18790"])
+
+    def test_hosted_tool_use_counts_screenshots_and_trees(self):
+        metrics = {"tool_calls": {de.HOSTED_TOOLS[0]: 4},
+                   "tool_inputs": [json.dumps(x) for x in (
+                       {"action": "screenshot", "session_id": "s"}, {"action": "tree", "session_id": "s"},
+                       {"action": "element", "ref": 2, "element_action": "press", "session_id": "s"},
+                       {"action": "triple_click", "x": 1, "y": 2, "session_id": "s"})]}
+        use = de.tool_use(metrics)
+        self.assertEqual((use["screenshots"], use["tree_reads"], use["actions"], use["element_actions"], use["other_tools"]), (1, 1, 2, 1, 0))
+
+
 class SummaryTest(unittest.TestCase):
     def test_summary_has_a_row_per_run_and_per_variant(self):
         records = [{"task": "t", "variant": "tree", "success": True, "turns": 4, "cost_usd": 0.5, "agent_s": 30, "tools": {}},
