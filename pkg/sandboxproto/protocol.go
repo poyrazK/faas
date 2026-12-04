@@ -233,6 +233,10 @@ type Request struct {
 	Mode      uint32 `json:"mode,omitempty"`
 	Depth     int    `json:"depth,omitempty"`
 	MaxBytes  int64  `json:"max_bytes,omitempty"`
+	// DeviceBytes is grow_workspace's drive size: the guest waits for its
+	// block device to reach it before resizing, since after a restore the
+	// kernel applies a rescanned capacity asynchronously.
+	DeviceBytes int64 `json:"device_bytes,omitempty"`
 	// MaxEntries bounds an extracted archive.
 	MaxEntries int `json:"max_entries,omitempty"`
 	// Area names where an archive operation's path is: empty is the
@@ -327,6 +331,9 @@ func (r Request) Validate() error {
 			err = errors.New("forked_from must be a session id")
 		}
 	case OpGrowWorkspace:
+		if r.DeviceBytes < 0 {
+			err = errors.New("device_bytes must not be negative")
+		}
 	default:
 		err = fmt.Errorf("unknown op %q", r.Op)
 	}

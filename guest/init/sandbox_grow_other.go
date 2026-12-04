@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 
@@ -10,6 +11,6 @@ import (
 )
 
 // growSandboxLayer needs a Linux guest.
-func growSandboxLayer(*slog.Logger) (sandboxproto.GrowWorkspaceResult, error) {
+func growSandboxLayer(context.Context, *slog.Logger, int64) (sandboxproto.GrowWorkspaceResult, error) {
 	return sandboxproto.GrowWorkspaceResult{}, errors.New("grow_workspace needs a Linux guest")
 }

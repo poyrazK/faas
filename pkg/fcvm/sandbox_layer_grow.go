@@ -97,10 +97,10 @@ const sandboxGrowTimeout = 10 * time.Second
 // capture, so Firecracker rescans it first. A failure only logs: the
 // session runs on with the space it has, as with a guest-init from before
 // grow_workspace.
-func (m *Manager) growSandboxWorkspace(ctx context.Context, dialer SandboxDialer, instance string, restored bool) {
+func (m *Manager) growSandboxWorkspace(ctx context.Context, dialer SandboxDialer, instance string, restored bool, layerBytes int64) {
 	growCtx, cancel := context.WithTimeout(ctx, sandboxGrowTimeout)
 	defer cancel()
-	res, err := m.growSandboxWorkspaceOnce(growCtx, dialer, instance, restored)
+	res, err := m.growSandboxWorkspaceOnce(growCtx, dialer, instance, restored, layerBytes)
 	if err != nil {
 		m.log.Warn("fcvm: sandbox workspace not grown", "instance", instance, "restored", restored, "err", err)
 		return
@@ -109,7 +109,7 @@ func (m *Manager) growSandboxWorkspace(ctx context.Context, dialer SandboxDialer
 		"from_bytes", res.FromBytes, "to_bytes", res.ToBytes)
 }
 
-func (m *Manager) growSandboxWorkspaceOnce(ctx context.Context, dialer SandboxDialer, instance string, restored bool) (sandboxproto.GrowWorkspaceResult, error) {
+func (m *Manager) growSandboxWorkspaceOnce(ctx context.Context, dialer SandboxDialer, instance string, restored bool, layerBytes int64) (sandboxproto.GrowWorkspaceResult, error) {
 	var res sandboxproto.GrowWorkspaceResult
 	if restored {
 		rescanner, ok := m.vmm.(sandboxLayerRescanner)
@@ -125,7 +125,7 @@ func (m *Manager) growSandboxWorkspaceOnce(ctx context.Context, dialer SandboxDi
 		return res, err
 	}
 	defer func() { _ = conn.Close() }()
-	err = sandboxproto.Do(ctx, conn, sandboxproto.Request{Op: sandboxproto.OpGrowWorkspace},
+	err = sandboxproto.Do(ctx, conn, sandboxproto.Request{Op: sandboxproto.OpGrowWorkspace, DeviceBytes: layerBytes},
 		func(uint32, []byte) error { return nil }, &res)
 	return res, err
 }

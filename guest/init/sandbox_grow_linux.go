@@ -3,10 +3,13 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -28,24 +31,33 @@ var growLayerMu sync.Mutex
 // pivot_root, so it mounts the device again on a private directory (the
 // kernel hands back the same superblock), resizes through it and unmounts.
 // A filesystem that already fills its drive is left as it is.
-func growSandboxLayer(log *slog.Logger) (sandboxproto.GrowWorkspaceResult, error) {
+//
+// want is the drive's size as vmmd staged it (0: take the device as it is).
+// After a restore Firecracker's rescan only raises a config interrupt; the
+// kernel applies the new capacity from a workqueue, so the device is polled
+// until it reaches want.
+func growSandboxLayer(ctx context.Context, log *slog.Logger, want int64) (res sandboxproto.GrowWorkspaceResult, err error) {
 	growLayerMu.Lock()
 	defer growLayerMu.Unlock()
 	dev := layerDevice()
-	size, err := blockDeviceBytes(dev)
+	size, err := awaitDeviceBytes(ctx, dev, want)
 	if err != nil {
-		return sandboxproto.GrowWorkspaceResult{}, err
+		return res, err
 	}
 	dir, err := os.MkdirTemp("", "faas-layer-grow-")
 	if err != nil {
-		return sandboxproto.GrowWorkspaceResult{}, err
+		return res, err
 	}
-	//nolint:forbidigo // guest-init's own private mount point
-	defer func() { _ = os.Remove(dir) }()
 	if err := unix.Mount(dev, dir, "ext4", unix.MS_NOATIME|unix.MS_NODEV|unix.MS_NOSUID|unix.MS_NOEXEC, ""); err != nil {
-		return sandboxproto.GrowWorkspaceResult{}, fmt.Errorf("mount %s: %w", dev, err)
+		//nolint:forbidigo // guest-init's own private mount point
+		_ = os.Remove(dir)
+		return res, fmt.Errorf("mount %s: %w", dev, err)
 	}
-	defer func() { _ = unix.Unmount(dir, 0) }()
+	defer func() {
+		if uerr := releaseGrowMount(dir); uerr != nil {
+			log.Warn("sandbox: release workspace grow mount", "dir", dir, "err", uerr)
+		}
+	}()
 	//nolint:forbidigo // guest-init's own private mount point
 	root, err := os.Open(dir)
 	if err != nil {
@@ -56,7 +68,7 @@ func growSandboxLayer(log *slog.Logger) (sandboxproto.GrowWorkspaceResult, error
 	if err := unix.Fstatfs(int(root.Fd()), &before); err != nil {
 		return sandboxproto.GrowWorkspaceResult{}, err
 	}
-	res := sandboxproto.GrowWorkspaceResult{FromBytes: int64(before.Blocks) * before.Bsize}
+	res.FromBytes = int64(before.Blocks) * before.Bsize
 	blocks := uint64(size) / uint64(before.Bsize)
 	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, root.Fd(), ext4ResizeFS, uintptr(unsafe.Pointer(&blocks))); errno != 0 {
 		return res, fmt.Errorf("resize %s to %d blocks: %w", dev, blocks, errno)
@@ -70,6 +82,39 @@ func growSandboxLayer(log *slog.Logger) (sandboxproto.GrowWorkspaceResult, error
 		log.Info("sandbox: workspace grown", "device", dev, "from_bytes", res.FromBytes, "to_bytes", res.ToBytes)
 	}
 	return res, nil
+}
+
+// releaseGrowMount unmounts the private second mount of drive1 and removes
+// its directory. A busy mount is detached instead, so a failed grow never
+// leaves the raw layer mounted for the rest of the session.
+func releaseGrowMount(dir string) error {
+	err := unix.Unmount(dir, 0)
+	if err != nil {
+		if derr := unix.Unmount(dir, unix.MNT_DETACH); derr != nil {
+			return fmt.Errorf("unmount %s: %w", dir, errors.Join(err, derr))
+		}
+	}
+	//nolint:forbidigo // guest-init's own private mount point
+	return os.Remove(dir)
+}
+
+// growDevicePoll is how often awaitDeviceBytes rereads the device's size.
+const growDevicePoll = 20 * time.Millisecond
+
+// awaitDeviceBytes returns dev's size once it is at least want, or the
+// error that it is still smaller when ctx ends.
+func awaitDeviceBytes(ctx context.Context, dev string, want int64) (int64, error) {
+	for {
+		size, err := blockDeviceBytes(dev)
+		if err != nil || size >= want {
+			return size, err
+		}
+		select {
+		case <-ctx.Done():
+			return size, fmt.Errorf("%s is still %d bytes, want %d: %w", dev, size, want, ctx.Err())
+		case <-time.After(growDevicePoll):
+		}
+	}
 }
 
 // blockDeviceBytes is a block device's size as the kernel now sees it.

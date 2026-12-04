@@ -11,18 +11,21 @@ import (
 )
 
 // sandboxMemoryHighGapMB is how far below memory.max a sandbox session's
-// memory.high sits (ADR-20261027090013 amendment "workspace disk").
+// memory.high sits (ADR-20261027090013 amendment "workspace disk"): the
+// VMM headroom, so memory.high is the billed RAM, plan + 8 MB.
 //
 // The guest's disk writes reach drive1 through the host page cache, which
 // the kernel charges to the VM's cgroup. memory.max leaves only the VM's
-// overhead above guest RAM, so once the guest's own page cache has touched
-// all of its RAM, a write of a few hundred MB pushes the cgroup to
-// memory.max and the kernel OOM-kills Firecracker. Measured on metal: a
-// 1 GB session died 5 s into a 1.5 GB write, and 256 MB more memory.max did
-// not save it. With memory.high 64 MB below memory.max the kernel throttles
-// the writer and reclaims page cache first: 1.5 GB and 3 GB writes completed
-// at about 110 MB/s, peaking 50 MB under memory.max. It costs no RAM.
-const sandboxMemoryHighGapMB = 64
+// overhead above guest RAM, so once the guest has touched all of its RAM, a
+// write of a few hundred MB pushes the cgroup to memory.max and the kernel
+// OOM-kills Firecracker. memory.high makes the kernel throttle the writer
+// and reclaim page cache first. Measured on metal (1 GB session, 2026-12-04):
+// with memory.high unset a 1.5 GB write OOM-killed the VM; 8, 16, 24, 32
+// and 64 MB below memory.max it completed in 13-15 s, peaking 1 MB under
+// memory.max at 8 and 20 MB under at 24. Filling guest RAM three times over
+// took 4-7 s with no trend across the gaps: the guest's own pages stay
+// charged, and memory.high only bites on new page cache. It costs no RAM.
+const sandboxMemoryHighGapMB = api.AppVMHeadroomMB
 
 // setSandboxMemoryHigh writes the session VM's memory.high just below its
 // memory.max.

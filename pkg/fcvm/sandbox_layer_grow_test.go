@@ -1,8 +1,10 @@
 package fcvm
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,23 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
+
+// A restore refused for node disk is a capacity refusal, not a broken
+// snapshot: no cold-boot fallback, which would be refused the same way.
+func TestWakeRestoreBelowTheDiskFloorDoesNotFallBack(t *testing.T) {
+	vmm := &fakeVMM{restoreErr: fmt.Errorf("vmm: grow layer for i1: %w", ErrSandboxDiskLow)}
+	m := newTestManager(&fakeRunner{}, vmm)
+	_, err := m.Wake(context.Background(), wakeReq("i1", usableSnapshot()))
+	if !errors.Is(err, ErrSandboxDiskLow) {
+		t.Fatalf("wake = %v, want ErrSandboxDiskLow", err)
+	}
+	if vmm.boots() != 0 {
+		t.Fatalf("a disk-low restore fell back to %d cold boots", vmm.boots())
+	}
+	if m.LiveCount() != 0 || m.LeasedCount() != 0 {
+		t.Fatalf("live=%d leased=%d after the refusal, want 0/0", m.LiveCount(), m.LeasedCount())
+	}
+}
 
 func TestSandboxLayerBytesFollowsPlanWorkspace(t *testing.T) {
 	for _, plan := range []api.Plan{api.PlanHobby, api.PlanPro, api.PlanScale} {

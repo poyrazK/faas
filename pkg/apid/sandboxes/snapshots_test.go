@@ -90,7 +90,7 @@ func TestCreateFromASnapshot(t *testing.T) {
 		t.Fatalf("create from a ready snapshot = %d %+v", code, sb)
 	}
 	claims, err := f.signer.Verify(sb.Token, f.now)
-	if err != nil || claims.WorkspaceMaxBytes != int64(api.SandboxWorkspaceMaxMB[api.PlanPro.PlanIndex()])<<20 {
+	if err != nil || claims.WorkspaceMaxBytes != int64(api.SandboxWorkspaceArchiveMaxMB[api.PlanPro.PlanIndex()])<<20 {
 		t.Fatalf("token carries workspace cap %d, %v", claims.WorkspaceMaxBytes, err)
 	}
 	var p api.Problem

@@ -2346,7 +2346,7 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 		// An ephemeral sandbox session's drive1 is its workspace: the restored
 		// guest grows its filesystem once WakeSandbox has it rescan the drive.
 		if _, err := growStagedDrive(root, layerImageName, spec.SandboxLayerBytes, v.sandboxMinFreeDisk.bytes()); err != nil {
-			return err
+			return fmt.Errorf("vmm: grow layer for %s: %w", l.Instance, err)
 		}
 	}
 	tStageWritable := time.Now()
@@ -6131,7 +6131,7 @@ func (v *JailerVMM) provisionForOwner(ctx context.Context, owner nativeLaunchRec
 		}
 		if !d.IsReadOnly && d.DriveID != DriveSandboxVolume {
 			if _, err := growStagedDrive(root, name, d.GrowToBytes, v.sandboxMinFreeDisk.bytes()); err != nil {
-				return out, err
+				return out, fmt.Errorf("vmm: grow drive %s for %s: %w", d.DriveID, instanceID, err)
 			}
 		}
 		d.PathOnHost = name

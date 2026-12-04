@@ -236,14 +236,20 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	}
 	// Disk writes must throttle, not OOM-kill the VM (sandboxMemoryHighGapMB).
 	// A failure only logs: the session runs with memory.max alone, as before.
-	if err := setSandboxMemoryHigh(inst.Lease); err != nil {
-		m.log.Warn("fcvm: sandbox memory.high not set", "instance", req.Instance, "err", err)
+	// A warm capture's VM keeps 512 MB and only boots to be captured, and it
+	// is the one sandbox capture the native producer can take (pause and
+	// fork always publish through storage), whose allowance widens only
+	// memory.max: it is left without memory.high.
+	if !req.warmCapture {
+		if err := setSandboxMemoryHigh(inst.Lease); err != nil {
+			m.log.Warn("fcvm: sandbox memory.high not set", "instance", req.Instance, "err", err)
+		}
 	}
 	if err := awaitSandboxListener(ctx, dialer, req.Instance, agentRunDialWindow+req.ReadyTimeout); err != nil {
 		return destroy(err)
 	}
 	if layerBytes > 0 {
-		m.growSandboxWorkspace(ctx, dialer, req.Instance, inst.Method == WakeRestore)
+		m.growSandboxWorkspace(ctx, dialer, req.Instance, inst.Method == WakeRestore, layerBytes)
 	}
 	// A cold boot ran the commands from its manifest; a warm snapshot was
 	// captured before them. The browser's and the desktop base's commands

@@ -6370,6 +6370,13 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 				// need the same namespace (wake_network.go).
 				return WakeRestore, rErr
 			}
+			if errors.Is(rErr, ErrSandboxDiskLow) {
+				// The node is below its sandbox free-disk floor: a cold boot
+				// would stage the same drive and be refused again. The
+				// snapshot is fine, so this is no restore failure; schedd
+				// takes the capacity refusal elsewhere.
+				return WakeRestore, rErr
+			}
 			// Fall back to cold boot into the same netns; kill any half-restored VM.
 			// The wrapped rErr names the failure mode (vsock dial timeout vs
 			// ack-nack vs /snapshot/load failure) so the operator doesn't have

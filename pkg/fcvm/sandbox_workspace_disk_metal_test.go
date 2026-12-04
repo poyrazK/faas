@@ -102,6 +102,20 @@ func TestMetalSandboxWorkspaceDisk(t *testing.T) {
 		}
 	})
 
+	t.Run("a cold-booted template's start command has the whole workspace", func(t *testing.T) {
+		// 700 MB does not fit the 512 MB layer: the ready command passes
+		// only if guest-init grew the filesystem before the start command.
+		req := machine("sbx-disk-template", api.PlanHobby)
+		req.LayerKey = sandboxLayerWithManifest(t, `{"kind":"sandbox","version":2,`+
+			`"start_cmd":"dd if=/dev/zero of=/workspace/model bs=1M count=700 conv=fsync status=none && touch /workspace/started",`+
+			`"ready_cmd":"test -e /workspace/started","ready_timeout_ms":120000}`)
+		req.ReadyTimeout = 150 * time.Second
+		wake(t, req, WakeColdBoot)
+		if size := workspaceBytes(t, req.Instance); !near(size, api.SandboxWorkspaceMaxMB[api.PlanHobby.PlanIndex()]) {
+			t.Fatalf("template workspace = %d bytes", size)
+		}
+	})
+
 	t.Run("one warm capture keeps 512 MB and each restore grows to its own plan", func(t *testing.T) {
 		snap, _, err := m.CaptureSandboxSnapshot(ctx, SandboxCapture{Namespace: "sandbox-disk-metal", CaptureID: "capture-1",
 			Wake: machine("sbx-disk-capture", api.PlanPro)})
