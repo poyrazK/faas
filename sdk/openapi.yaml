@@ -55833,6 +55833,7 @@ components:
         path: {type: string}
         method: {type: string}
         response_status: {type: string}
+        media_type: {type: string, description: Response media type or range the finding applies to.}
         location: {type: string, description: JSON pointer into a request or dotted path into a response schema.}
         side: {type: string, enum: [baseline, target]}
         before:

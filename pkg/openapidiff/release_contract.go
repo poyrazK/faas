@@ -43,7 +43,7 @@ func LoadDeploymentContract(raw []byte) (*Spec, error) {
 func CompareDeploymentContracts(base, target *Spec, hasDocuments bool, out *api.ReleaseDiffAPIContract) {
 	left, right := releaseResponseViews(base, target, hasDocuments, &out.Unknowns)
 	responses := CompareDetailed(left, right)
-	breakingFields := make(map[[4]string]bool, len(responses.Breaks))
+	breakingFields := make(map[[5]string]bool, len(responses.Breaks))
 	for _, b := range responses.Breaks {
 		kind := string(b.Kind)
 		if b.Kind == SchemaKindFieldRemoved && b.PathInSchema == "" {
@@ -54,22 +54,22 @@ func CompareDeploymentContracts(base, target *Spec, hasDocuments bool, out *api.
 		}
 		out.Breaking = append(out.Breaking, api.ReleaseDiffContractFinding{
 			Kind: kind, Path: b.Path, Method: strings.ToUpper(b.Method), ResponseStatus: b.Status,
-			Location: b.PathInSchema, Before: b.Before, After: b.After,
+			MediaType: b.MediaType, Location: b.PathInSchema, Before: b.Before, After: b.After,
 		})
-		breakingFields[[4]string{b.Path, b.Method, b.Status, b.PathInSchema}] = true
+		breakingFields[[5]string{b.Path, b.Method, b.Status, b.MediaType, b.PathInSchema}] = true
 	}
 	for _, a := range CompareAdditive(left, right) {
-		if a.PathInSchema != "" && breakingFields[[4]string{a.Path, a.Method, a.Status, a.PathInSchema}] {
+		if a.PathInSchema != "" && breakingFields[[5]string{a.Path, a.Method, a.Status, a.MediaType, a.PathInSchema}] {
 			continue
 		}
 		out.Additions = append(out.Additions, api.ReleaseDiffContractFinding{
 			Kind: string(a.Kind), Path: a.Path, Method: strings.ToUpper(a.Method), ResponseStatus: a.Status,
-			Location: a.PathInSchema,
+			MediaType: a.MediaType, Location: a.PathInSchema,
 		})
 	}
 	for _, u := range responses.Unknowns {
 		out.Unknowns = append(out.Unknowns, api.ReleaseDiffContractFinding{
-			Kind: string(u.Code), Path: u.Path, Method: strings.ToUpper(u.Method), ResponseStatus: u.Status, Location: u.PathInSchema,
+			Kind: string(u.Code), Path: u.Path, Method: strings.ToUpper(u.Method), ResponseStatus: u.Status, MediaType: u.MediaType, Location: u.PathInSchema,
 		})
 	}
 	if hasDocuments {
@@ -172,7 +172,7 @@ func releaseResponseViews(base, target *Spec, hasDocuments bool, unknown *[]api.
 						ra, rb, unverified = releaseResponsePair(base, target, ra, rb, hasDocuments, &budget)
 						for _, media := range unverified {
 							*unknown = append(*unknown, api.ReleaseDiffContractFinding{
-								Kind: "response_comparison_incomplete", Path: path, Method: strings.ToUpper(method), ResponseStatus: status, Location: media,
+								Kind: "response_comparison_incomplete", Path: path, Method: strings.ToUpper(method), ResponseStatus: status, MediaType: media, Location: media,
 							})
 						}
 					}
@@ -375,7 +375,7 @@ func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *i
 }
 
 func releaseFindingSafe(f api.ReleaseDiffContractFinding) bool {
-	if !requestMetadata(f.Path) || !requestMetadata(f.Method) || !requestMetadata(f.ResponseStatus) || !requestMetadata(f.Location) {
+	if !requestMetadata(f.Path) || !requestMetadata(f.Method) || !requestMetadata(f.ResponseStatus) || !requestMetadata(f.MediaType) || !requestMetadata(f.Location) {
 		return false
 	}
 	for _, v := range []any{f.Before, f.After} {
@@ -389,7 +389,8 @@ func releaseFindingSafe(f api.ReleaseDiffContractFinding) bool {
 func limitReleaseFindings(findings []api.ReleaseDiffContractFinding) ([]api.ReleaseDiffContractFinding, int) {
 	compare := func(a, b api.ReleaseDiffContractFinding) int {
 		return cmp.Or(strings.Compare(a.Path, b.Path), strings.Compare(a.Method, b.Method), strings.Compare(a.ResponseStatus, b.ResponseStatus),
-			strings.Compare(a.Location, b.Location), strings.Compare(a.Kind, b.Kind), strings.Compare(a.Side, b.Side))
+			strings.Compare(a.Location, b.Location), strings.Compare(a.Kind, b.Kind), strings.Compare(a.Side, b.Side),
+			strings.Compare(a.MediaType, b.MediaType))
 	}
 	slices.SortStableFunc(findings, compare)
 	count := len(findings)

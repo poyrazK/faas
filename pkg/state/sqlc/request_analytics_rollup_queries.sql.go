@@ -330,12 +330,13 @@ WITH scope AS (
  UNION ALL
  SELECT node_name,'analytics'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_analytics_app_gaps WHERE pending_count>0
 ), missing_coverage AS (
- -- A live gateway can still extend the healthy interval that started
- -- before this window. Historical intervals keep proving settled windows.
+ -- A healthy interval can advance only while the last heartbeat is
+ -- within the same 30-second continuity grace as record_telemetry_coverage.
  SELECT $5::boolean AND e.source_kind='raw' AND EXISTS(
   SELECT 1 FROM request_telemetry_coverage c JOIN compute_nodes n ON n.name=c.node_name AND n.active
   WHERE c.node_name=e.node_name AND c.enabled AND c.sampling_basis_points=10000
    AND c.healthy_since<=$3::timestamptz AND c.source_at<$2::timestamptz
+   AND c.received_at>=statement_timestamp()-interval '30 seconds'
  ) AS watermark_pending
  FROM evidence e WHERE NOT EXISTS(
   SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=e.node_name AND i.source_kind=e.source_kind

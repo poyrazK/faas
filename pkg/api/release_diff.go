@@ -159,6 +159,7 @@ type ReleaseDiffContractFinding struct {
 	Path           string `json:"path,omitempty"`
 	Method         string `json:"method,omitempty"`
 	ResponseStatus string `json:"response_status,omitempty"`
+	MediaType      string `json:"media_type,omitempty"`
 	Location       string `json:"location,omitempty"`
 	Side           string `json:"side,omitempty"`
 	Before         any    `json:"before,omitempty"`

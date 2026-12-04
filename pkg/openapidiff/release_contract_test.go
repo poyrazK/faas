@@ -40,7 +40,7 @@ func TestDeploymentContractChecksStoredRequestAndResponseChanges(t *testing.T) {
 	want := []api.ReleaseDiffContractFinding{
 		{Kind: "operation_removed", Method: "GET", Path: "/legacy", Before: "/legacy"},
 		{Kind: "property_required", Method: "POST", Path: "/orders", Location: "/requestBody/content/application~1json/schema/required/currency", Before: false, After: true},
-		{Kind: "type_change", Method: "POST", Path: "/orders", ResponseStatus: "200", Location: "properties.id", Before: "string", After: "integer"},
+		{Kind: "type_change", Method: "POST", Path: "/orders", ResponseStatus: "200", MediaType: "application/json", Location: "properties.id", Before: "string", After: "integer"},
 	}
 	for _, change := range want {
 		if !slices.Contains(out.Breaking, change) {
@@ -239,7 +239,7 @@ func TestDeploymentContractUsesEffectiveResponseMedia(t *testing.T) {
 				var result api.ReleaseDiffAPIContract
 				CompareDeploymentContracts(left, right, true, &result)
 				if result.Status != api.ReleaseDiffContractPartial || result.AdditionCount != 0 || result.BreakingCount != tc.wantBreaks ||
-					result.UnknownCount != 1 || result.Unknowns[0].Location != tc.opaque ||
+					result.UnknownCount != 1 || result.Unknowns[0].MediaType != tc.opaque || result.Unknowns[0].Location != tc.opaque ||
 					(tc.wantBreaks != 0 && result.Breaking[0].Kind != "type_change") {
 					t.Fatalf("unexpected media comparison: %+v", result)
 				}
@@ -253,9 +253,44 @@ func TestDeploymentContractUsesEffectiveResponseMedia(t *testing.T) {
 	CompareDeploymentContracts(left, right, true, &result)
 	if result.Status != api.ReleaseDiffContractPartial || result.BreakingCount != 0 || result.AdditionCount != 0 ||
 		!slices.Contains(result.Unknowns, api.ReleaseDiffContractFinding{
-			Kind: "response_comparison_incomplete", Method: "GET", Path: "/orders", ResponseStatus: "200", Location: "application/json",
+			Kind: "response_comparison_incomplete", Method: "GET", Path: "/orders", ResponseStatus: "200", MediaType: "application/json", Location: "application/json",
 		}) {
 		t.Fatalf("undeclared override schema should stay unknown: %+v", result)
+	}
+}
+
+func TestDeploymentContractKeepsResponseMediaFindingsIndependent(t *testing.T) {
+	document := func(jsonSchema, problemSchema string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":"3.1.0","info":{"title":"Orders","version":"1"},
+			"paths":{"/orders":{"get":{"responses":{"200":{"description":"ok","content":{
+				"application/json":{"schema":%s},
+				"application/problem+json":{"schema":%s}
+			}}}}}}
+		}`, jsonSchema, problemSchema))
+	}
+	const empty = `{"type":"object"}`
+	const withID = `{"type":"object","properties":{"id":{"type":"string"}}}`
+	const requiredID = `{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`
+
+	var result api.ReleaseDiffAPIContract
+	CompareDeploymentContracts(document(withID, empty), document(empty, withID), true, &result)
+	if result.Status != api.ReleaseDiffContractComplete || result.BreakingCount != 1 || result.AdditionCount != 1 ||
+		result.Breaking[0].Kind != "field_removed" || result.Breaking[0].Location != "properties.id" || result.Breaking[0].MediaType != "application/json" ||
+		result.Additions[0].Kind != "property_added" || result.Additions[0].Location != "properties.id" || result.Additions[0].MediaType != "application/problem+json" {
+		t.Fatalf("response findings must remain independent per media type: %+v", result)
+	}
+
+	result = api.ReleaseDiffAPIContract{}
+	CompareDeploymentContracts(document(withID, withID), document(empty, empty), true, &result)
+	if result.BreakingCount != 2 || result.Breaking[0].MediaType != "application/json" || result.Breaking[1].MediaType != "application/problem+json" {
+		t.Fatalf("both removals must identify their media type: %+v", result)
+	}
+
+	result = api.ReleaseDiffAPIContract{}
+	CompareDeploymentContracts(document(empty, empty), document(requiredID, empty), true, &result)
+	if result.BreakingCount != 1 || result.AdditionCount != 0 {
+		t.Fatalf("a required field should produce a single finding for its media type: %+v", result)
 	}
 }
 

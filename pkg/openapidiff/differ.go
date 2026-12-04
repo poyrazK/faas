@@ -132,7 +132,7 @@ func CompareDetailed(baseline, proposed *Spec) SchemaComparison {
 					}
 					if propSch == nil {
 						result.Breaks = append(result.Breaks, SchemaBreak{
-							Path: pathKey, Method: method, Status: status,
+							Path: pathKey, Method: method, Status: status, MediaType: ct,
 							Kind:         SchemaKindFieldRemoved,
 							PathInSchema: ct,
 							Before:       ct,
@@ -148,8 +148,8 @@ func CompareDetailed(baseline, proposed *Spec) SchemaComparison {
 	}
 	sort.Slice(result.Unknowns, func(i, j int) bool {
 		a, b := result.Unknowns[i], result.Unknowns[j]
-		return strings.Join([]string{a.Path, a.Method, a.Status, a.PathInSchema, string(a.Code)}, "\x00") <
-			strings.Join([]string{b.Path, b.Method, b.Status, b.PathInSchema, string(b.Code)}, "\x00")
+		return strings.Join([]string{a.Path, a.Method, a.Status, a.PathInSchema, string(a.Code), a.MediaType}, "\x00") <
+			strings.Join([]string{b.Path, b.Method, b.Status, b.PathInSchema, string(b.Code), b.MediaType}, "\x00")
 	})
 	return result
 }
@@ -179,7 +179,6 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 	if depth >= maxDepth {
 		return SchemaComparison{}
 	}
-	_ = ct // ct is already encoded in the breaks; kept in the signature for readability.
 	var result SchemaComparison
 	// $ref resolution. baseSpec / propSpec own their own
 	// Components; we resolve each side independently. When
@@ -192,7 +191,7 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 		// does not walk unions.
 		if base.Type != "" && prop.Type != "" {
 			result.Breaks = append(result.Breaks, SchemaBreak{
-				Path: path, Method: method, Status: status,
+				Path: path, Method: method, Status: status, MediaType: ct,
 				Kind:   SchemaKindTypeChange,
 				Before: base.Type, After: prop.Type,
 			})
@@ -201,7 +200,7 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 	// 2. Nullability change.
 	if base.Nullable != prop.Nullable {
 		result.Breaks = append(result.Breaks, SchemaBreak{
-			Path: path, Method: method, Status: status,
+			Path: path, Method: method, Status: status, MediaType: ct,
 			Kind:         SchemaKindNullabilityChange,
 			PathInSchema: "",
 			Before:       base.Nullable, After: prop.Nullable,
@@ -211,7 +210,7 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 	for name := range base.Properties {
 		if _, ok := prop.Properties[name]; !ok {
 			result.Breaks = append(result.Breaks, SchemaBreak{
-				Path: path, Method: method, Status: status,
+				Path: path, Method: method, Status: status, MediaType: ct,
 				Kind:         SchemaKindFieldRemoved,
 				PathInSchema: "properties." + name,
 				Before:       name,
@@ -226,7 +225,7 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 	for _, name := range prop.Required {
 		if _, ok := baseReq[name]; !ok {
 			result.Breaks = append(result.Breaks, SchemaBreak{
-				Path: path, Method: method, Status: status,
+				Path: path, Method: method, Status: status, MediaType: ct,
 				Kind:         SchemaKindRequiredAdded,
 				PathInSchema: "properties." + name,
 				After:        name,
@@ -241,7 +240,7 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 			continue
 		}
 		result.Breaks = append(result.Breaks, SchemaBreak{
-			Path: path, Method: method, Status: status,
+			Path: path, Method: method, Status: status, MediaType: ct,
 			Kind:         SchemaKindRequiredRemoved,
 			PathInSchema: "properties." + name,
 			Before:       name,
@@ -254,14 +253,14 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 	if hasSchemaUnion(base, prop) {
 		if code := schemaUnionUnknown(base, prop, baseSpec, propSpec); code != "" {
 			result.Unknowns = append(result.Unknowns, SchemaUnknown{
-				Path: path, Method: method, Status: status,
+				Path: path, Method: method, Status: status, MediaType: ct,
 				Code: code,
 			})
 		}
 	} else if code := schemaUnsupportedFacetUnknown(base, prop); code != "" {
 		baselineIncompleteAtNode = code == SchemaUnknownSchemaBaselineIncomplete
 		result.Unknowns = append(result.Unknowns, SchemaUnknown{
-			Path: path, Method: method, Status: status,
+			Path: path, Method: method, Status: status, MediaType: ct,
 			Code: code,
 		})
 	}

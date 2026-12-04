@@ -56,6 +56,7 @@ type AdditiveChange struct {
 	Path         string
 	Method       string
 	Status       string
+	MediaType    string
 	PathInSchema string
 	// Field is the renderer-friendly label. For path-added the
 	// label is "endpoint GET /users/{id}"; for property-added
@@ -140,11 +141,12 @@ func CompareAdditive(baseline, proposed *Spec) []AdditiveChange {
 				propCTs := unionSortedKeys(pResp.Content)
 				for _, ct := range difference(propCTs, baseCTs) {
 					out = append(out, AdditiveChange{
-						Kind:   AdditiveContentTypeAdded,
-						Path:   p,
-						Method: m,
-						Status: s,
-						Field:  "content-type " + ct + " " + strings.ToUpper(m) + " " + p + " " + s,
+						Kind:      AdditiveContentTypeAdded,
+						Path:      p,
+						Method:    m,
+						Status:    s,
+						MediaType: ct,
+						Field:     "content-type " + ct + " " + strings.ToUpper(m) + " " + p + " " + s,
 					})
 				}
 				// Content-Type × Properties level.
@@ -171,7 +173,10 @@ func CompareAdditive(baseline, proposed *Spec) []AdditiveChange {
 		if out[i].Status != out[j].Status {
 			return out[i].Status < out[j].Status
 		}
-		return out[i].PathInSchema < out[j].PathInSchema
+		if out[i].PathInSchema != out[j].PathInSchema {
+			return out[i].PathInSchema < out[j].PathInSchema
+		}
+		return out[i].MediaType < out[j].MediaType
 	})
 	return out
 }
@@ -192,6 +197,7 @@ func appendAdditiveProperties(out []AdditiveChange, path, method, status, ct, pa
 				Path:         path,
 				Method:       method,
 				Status:       status,
+				MediaType:    ct,
 				PathInSchema: childPath,
 				Field:        childPath,
 			})
@@ -210,6 +216,7 @@ func appendAdditiveProperties(out []AdditiveChange, path, method, status, ct, pa
 				Path:         path,
 				Method:       method,
 				Status:       status,
+				MediaType:    ct,
 				PathInSchema: itemsPath,
 				Field:        itemsPath,
 			})

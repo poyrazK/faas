@@ -113,6 +113,7 @@ type SchemaUnknown struct {
 	Path         string
 	Method       string
 	Status       string
+	MediaType    string
 	PathInSchema string
 	Code         SchemaUnknownCode
 }
@@ -145,6 +146,8 @@ type SchemaBreak struct {
 	// Status is the response status as a string ("200", "404", …).
 	// "default" is treated like any other status.
 	Status string
+	// MediaType identifies the response representation when the finding applies to one.
+	MediaType string
 	// Kind is the categorical break.
 	Kind SchemaKind
 	// PathInSchema is a dotted property path into the schema body

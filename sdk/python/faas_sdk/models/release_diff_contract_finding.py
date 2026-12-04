@@ -24,6 +24,8 @@ class ReleaseDiffContractFinding:
     path: str | Unset = UNSET
     method: str | Unset = UNSET
     response_status: str | Unset = UNSET
+    media_type: str | Unset = UNSET
+    """Response media type or range the finding applies to."""
     location: str | Unset = UNSET
     """JSON pointer into a request or dotted path into a response schema."""
     side: ReleaseDiffContractFindingSide | Unset = UNSET
@@ -39,6 +41,8 @@ class ReleaseDiffContractFinding:
         method = self.method
 
         response_status = self.response_status
+
+        media_type = self.media_type
 
         location = self.location
 
@@ -71,6 +75,8 @@ class ReleaseDiffContractFinding:
             field_dict["method"] = method
         if response_status is not UNSET:
             field_dict["response_status"] = response_status
+        if media_type is not UNSET:
+            field_dict["media_type"] = media_type
         if location is not UNSET:
             field_dict["location"] = location
         if side is not UNSET:
@@ -92,6 +98,8 @@ class ReleaseDiffContractFinding:
         method = d.pop("method", UNSET)
 
         response_status = d.pop("response_status", UNSET)
+
+        media_type = d.pop("media_type", UNSET)
 
         location = d.pop("location", UNSET)
 
@@ -121,6 +129,7 @@ class ReleaseDiffContractFinding:
             path=path,
             method=method,
             response_status=response_status,
+            media_type=media_type,
             location=location,
             side=side,
             before=before,

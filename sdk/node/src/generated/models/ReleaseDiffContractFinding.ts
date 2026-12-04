@@ -14,6 +14,10 @@ export type ReleaseDiffContractFinding = {
   method?: string;
   response_status?: string;
   /**
+   * Response media type or range the finding applies to.
+   */
+  media_type?: string;
+  /**
    * JSON pointer into a request or dotted path into a response schema.
    */
   location?: string;
