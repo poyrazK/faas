@@ -4124,6 +4124,15 @@
     "kind": "operational"
   },
   {
+    "table": "cache_inspection_roster_guard",
+    "columns": [
+      "generation",
+      "observed_at",
+      "singleton"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "canary_route_gates",
     "columns": [
       "account_id",
@@ -20137,6 +20146,21 @@
       "target_deployment_id",
       "undo_of",
       "woke_app"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "response_cache_saved_checks",
+    "columns": [
+      "app_id",
+      "checked_at",
+      "created_at",
+      "expected_content_version",
+      "host",
+      "id",
+      "last_run",
+      "path",
+      "rule_id"
     ],
     "kind": "operational"
   },

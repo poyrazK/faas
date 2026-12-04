@@ -1,7 +1,6 @@
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
-from uuid import UUID
 
 import httpx
 
@@ -15,16 +14,13 @@ from ...types import UNSET, Response, Unset
 def _get_kwargs(
     slug: str,
     *,
-    rule: UUID | Unset = UNSET,
+    rule: str | Unset = UNSET,
     since: str | Unset = "7d",
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
 
-    json_rule: str | Unset = UNSET
-    if not isinstance(rule, Unset):
-        json_rule = str(rule)
-    params["rule"] = json_rule
+    params["rule"] = rule
 
     params["since"] = since
 
@@ -90,7 +86,7 @@ def sync_detailed(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
-    rule: UUID | Unset = UNSET,
+    rule: str | Unset = UNSET,
     since: str | Unset = "7d",
 ) -> Response[EdgeWAFReviewResponse | Problem]:
     """The app's WAF detections grouped for a false-positive review.
@@ -111,7 +107,7 @@ def sync_detailed(
 
     Args:
         slug (str):
-        rule (UUID | Unset):
+        rule (str | Unset):
         since (str | Unset):  Default: '7d'.
 
     Raises:
@@ -139,7 +135,7 @@ def sync(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
-    rule: UUID | Unset = UNSET,
+    rule: str | Unset = UNSET,
     since: str | Unset = "7d",
 ) -> EdgeWAFReviewResponse | Problem | None:
     """The app's WAF detections grouped for a false-positive review.
@@ -160,7 +156,7 @@ def sync(
 
     Args:
         slug (str):
-        rule (UUID | Unset):
+        rule (str | Unset):
         since (str | Unset):  Default: '7d'.
 
     Raises:
@@ -183,7 +179,7 @@ async def asyncio_detailed(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
-    rule: UUID | Unset = UNSET,
+    rule: str | Unset = UNSET,
     since: str | Unset = "7d",
 ) -> Response[EdgeWAFReviewResponse | Problem]:
     """The app's WAF detections grouped for a false-positive review.
@@ -204,7 +200,7 @@ async def asyncio_detailed(
 
     Args:
         slug (str):
-        rule (UUID | Unset):
+        rule (str | Unset):
         since (str | Unset):  Default: '7d'.
 
     Raises:
@@ -230,7 +226,7 @@ async def asyncio(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
-    rule: UUID | Unset = UNSET,
+    rule: str | Unset = UNSET,
     since: str | Unset = "7d",
 ) -> EdgeWAFReviewResponse | Problem | None:
     """The app's WAF detections grouped for a false-positive review.
@@ -251,7 +247,7 @@ async def asyncio(
 
     Args:
         slug (str):
-        rule (UUID | Unset):
+        rule (str | Unset):
         since (str | Unset):  Default: '7d'.
 
     Raises:

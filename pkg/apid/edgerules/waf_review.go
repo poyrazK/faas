@@ -118,12 +118,16 @@ func DefaultWAFReviewQuery(plan api.Plan, appID string, now time.Time) state.Edg
 }
 
 // wafReviewQuery builds the read; Outcome is set per read by
-// wafReviewEvents.
+// wafReviewEvents. rule may also name a WAF emergency rule by its GM id
+// (ADR-20261202210153 amendment 3), read as its event rule id.
 func wafReviewQuery(plan api.Plan, appID, ruleID, rawSince string, now time.Time) (state.EdgeRuleEventQuery, *api.Problem) {
+	if _, ok := api.EdgeWAFEmergencyNumber(strings.ToUpper(ruleID)); ok {
+		ruleID = api.EdgeWAFEmergencyRuleUUID(strings.ToUpper(ruleID))
+	}
 	out := state.EdgeRuleEventQuery{AppID: appID, RuleID: ruleID, Limit: api.EdgeWAFReviewMaxEvents + 1}
 	if out.RuleID != "" {
 		if _, err := uuid.Parse(out.RuleID); err != nil {
-			return out, api.ErrValidation("rule must be an edge rule id")
+			return out, api.ErrValidation("rule must be an edge rule id or a Gregale emergency rule id (GM-NNNN)")
 		}
 	}
 	since, err := parseEdgeRuleEventsSince(rawSince)

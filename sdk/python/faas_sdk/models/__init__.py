@@ -447,10 +447,31 @@ from .cache_deploy_plan import CacheDeployPlan
 from .cache_deploy_plan_canary_preparation_policy import CacheDeployPlanCanaryPreparationPolicy
 from .cache_deploy_plan_wake_refill_controls import CacheDeployPlanWakeRefillControls
 from .cache_deploy_plan_wake_refill_evidence import CacheDeployPlanWakeRefillEvidence
+from .cache_inspect_request import CacheInspectRequest
+from .cache_inspect_result import CacheInspectResult
+from .cache_inspect_result_reason import CacheInspectResultReason
+from .cache_inspect_result_state import CacheInspectResultState
+from .cache_inspect_result_tier import CacheInspectResultTier
+from .cache_refresh_group_recheck_result import CacheRefreshGroupRecheckResult
+from .cache_refresh_impact import CacheRefreshImpact
+from .cache_refresh_impact_change import CacheRefreshImpactChange
+from .cache_refresh_impact_state import CacheRefreshImpactState
+from .cache_refresh_impact_window import CacheRefreshImpactWindow
 from .cache_refresh_receipt import CacheRefreshReceipt
 from .cache_refresh_receipt_state import CacheRefreshReceiptState
+from .cache_refresh_recheck_request import CacheRefreshRecheckRequest
+from .cache_refresh_recheck_result import CacheRefreshRecheckResult
 from .cache_refresh_request import CacheRefreshRequest
+from .cache_refresh_route_recheck_result import CacheRefreshRouteRecheckResult
+from .cache_refresh_save_check_request import CacheRefreshSaveCheckRequest
+from .cache_refresh_save_check_result import CacheRefreshSaveCheckResult
 from .cache_refresh_undo import CacheRefreshUndo
+from .cache_saved_check import CacheSavedCheck
+from .cache_saved_check_gateway_result import CacheSavedCheckGatewayResult
+from .cache_saved_check_request import CacheSavedCheckRequest
+from .cache_saved_check_run import CacheSavedCheckRun
+from .cache_saved_check_version_confirmation import CacheSavedCheckVersionConfirmation
+from .cache_saved_check_version_request import CacheSavedCheckVersionRequest
 from .cache_staging_progress import CacheStagingProgress
 from .cache_wake_refill_control import CacheWakeRefillControl
 from .cache_wake_refill_evidence import CacheWakeRefillEvidence
@@ -871,6 +892,7 @@ from .edge_rule_cache_action_methods_item import EdgeRuleCacheActionMethodsItem
 from .edge_rule_cache_action_vary_on_item import EdgeRuleCacheActionVaryOnItem
 from .edge_rule_cache_activity import EdgeRuleCacheActivity
 from .edge_rule_cache_activity_row import EdgeRuleCacheActivityRow
+from .edge_rule_cache_wake_reasons import EdgeRuleCacheWakeReasons
 from .edge_rule_challenge_action import EdgeRuleChallengeAction
 from .edge_rule_circuit_breaker_action import EdgeRuleCircuitBreakerAction
 from .edge_rule_cors_action import EdgeRuleCORSAction
@@ -928,6 +950,8 @@ from .edge_rule_validate_parameters_query import EdgeRuleValidateParametersQuery
 from .edge_rule_waf_action import EdgeRuleWAFAction
 from .edge_rule_waf_action_mode import EdgeRuleWAFActionMode
 from .edge_waf_emergency_app_response import EdgeWAFEmergencyAppResponse
+from .edge_waf_emergency_app_response_matches import EdgeWAFEmergencyAppResponseMatches
+from .edge_waf_emergency_app_response_window import EdgeWAFEmergencyAppResponseWindow
 from .edge_waf_emergency_app_rule import EdgeWAFEmergencyAppRule
 from .edge_waf_emergency_app_rule_mode import EdgeWAFEmergencyAppRuleMode
 from .edge_waf_exclusions_request import EdgeWAFExclusionsRequest
@@ -1151,6 +1175,7 @@ from .get_apps_metrics_range import GetAppsMetricsRange
 from .get_build_sbom_response_200 import GetBuildSbomResponse200
 from .get_builds_status import GetBuildsStatus
 from .get_edge_rule_stats_window import GetEdgeRuleStatsWindow
+from .get_edge_waf_emergency_window import GetEdgeWAFEmergencyWindow
 from .get_financial_costs_by import GetFinancialCostsBy
 from .get_mcp_readiness_pager_duty_acknowledgements_destination import (
     GetMCPReadinessPagerDutyAcknowledgementsDestination,
@@ -3923,10 +3948,31 @@ __all__ = (
     "CacheDeployPlanCanaryPreparationPolicy",
     "CacheDeployPlanWakeRefillControls",
     "CacheDeployPlanWakeRefillEvidence",
+    "CacheInspectRequest",
+    "CacheInspectResult",
+    "CacheInspectResultReason",
+    "CacheInspectResultState",
+    "CacheInspectResultTier",
+    "CacheRefreshGroupRecheckResult",
+    "CacheRefreshImpact",
+    "CacheRefreshImpactChange",
+    "CacheRefreshImpactState",
+    "CacheRefreshImpactWindow",
     "CacheRefreshReceipt",
     "CacheRefreshReceiptState",
+    "CacheRefreshRecheckRequest",
+    "CacheRefreshRecheckResult",
     "CacheRefreshRequest",
+    "CacheRefreshRouteRecheckResult",
+    "CacheRefreshSaveCheckRequest",
+    "CacheRefreshSaveCheckResult",
     "CacheRefreshUndo",
+    "CacheSavedCheck",
+    "CacheSavedCheckGatewayResult",
+    "CacheSavedCheckRequest",
+    "CacheSavedCheckRun",
+    "CacheSavedCheckVersionConfirmation",
+    "CacheSavedCheckVersionRequest",
     "CacheStagingProgress",
     "CacheWakeRefillControl",
     "CacheWakeRefillEvidence",
@@ -4339,6 +4385,7 @@ __all__ = (
     "EdgeRuleCacheActionVaryOnItem",
     "EdgeRuleCacheActivity",
     "EdgeRuleCacheActivityRow",
+    "EdgeRuleCacheWakeReasons",
     "EdgeRuleChallengeAction",
     "EdgeRuleCircuitBreakerAction",
     "EdgeRuleCORSAction",
@@ -4396,6 +4443,8 @@ __all__ = (
     "EdgeRuleWAFAction",
     "EdgeRuleWAFActionMode",
     "EdgeWAFEmergencyAppResponse",
+    "EdgeWAFEmergencyAppResponseMatches",
+    "EdgeWAFEmergencyAppResponseWindow",
     "EdgeWAFEmergencyAppRule",
     "EdgeWAFEmergencyAppRuleMode",
     "EdgeWAFExclusionsRequest",
@@ -4607,6 +4656,7 @@ __all__ = (
     "GetBuildSbomResponse200",
     "GetBuildsStatus",
     "GetEdgeRuleStatsWindow",
+    "GetEdgeWAFEmergencyWindow",
     "GetFinancialCostsBy",
     "GetMCPReadinessPagerDutyAcknowledgementsDestination",
     "GetOpenAPISpecJSONResponse200",

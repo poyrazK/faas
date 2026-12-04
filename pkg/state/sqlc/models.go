@@ -3247,6 +3247,12 @@ type BuilderVmCleanup struct {
 	UpdatedAt     pgtype.Timestamptz
 }
 
+type CacheInspectionRosterGuard struct {
+	Singleton  bool
+	Generation int64
+	ObservedAt pgtype.Timestamptz
+}
+
 type CanaryCachePreflight struct {
 	DeploymentID  pgtype.UUID
 	PlanUpdatedAt pgtype.Timestamptz
@@ -16893,6 +16899,18 @@ type ResponseCacheRollbackTarget struct {
 	UpdatedAt           pgtype.Timestamptz
 	ActivatedAt         interface{}
 	RollbackOperationID pgtype.UUID
+}
+
+type ResponseCacheSavedCheck struct {
+	ID                     pgtype.UUID
+	AppID                  pgtype.UUID
+	RuleID                 pgtype.UUID
+	Host                   string
+	Path                   string
+	CreatedAt              pgtype.Timestamptz
+	CheckedAt              pgtype.Timestamptz
+	LastRun                []byte
+	ExpectedContentVersion string
 }
 
 type ResponseCacheWakeRefill struct {
