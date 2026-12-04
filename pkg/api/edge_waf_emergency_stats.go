@@ -44,7 +44,12 @@ type ObsWAFEmergencyChecks struct {
 	Matched int64 `json:"matched"`
 	Skipped int64 `json:"skipped"`
 	Errors  int64 `json:"errors"`
-	// SkippedBy counts skips by reason: budget, busy or account_share.
+	// Refused counts requests answered 429 because their client network
+	// was over its share while a block rule applied (ADR-20261202210153
+	// amendment 4).
+	Refused int64 `json:"refused"`
+	// SkippedBy counts skips by reason: budget, network_budget (refused
+	// ones included), busy or account_share.
 	SkippedBy map[string]int64 `json:"skipped_by"`
 	// P95Ms is the check's p95 over the window, waits for a slot included.
 	P95Ms float64 `json:"p95_ms"`
