@@ -3,9 +3,11 @@ package apidserver
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apphealth"
+	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -13,7 +15,12 @@ import (
 // Read-only evidence projection. Ownership is resolved before any telemetry
 // fetch. It never calls a scheduler, VM manager, or customer endpoint.
 func (s *server) getAppHealth(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if _, assessment, ok := s.collectAppHealth(w, r, acct); ok {
+	if app, assessment, ok := s.collectAppHealth(w, r, acct); ok {
+		triage := assessment.CurrentTriage(time.Now())
+		if triage.Code == api.AppHealthTriageRequestErrors {
+			triage.Next = s.appHealthRequestEvidence(r, acct, app, assessment)
+		}
+		assessment.Triage = &triage
 		writeJSON(w, http.StatusOK, assessment)
 	}
 }
@@ -53,4 +60,29 @@ func (s *server) collectAppHealth(w http.ResponseWriter, r *http.Request, acct s
 		assessment.ProjectID, assessment.EnvironmentID = app.ProjectID, environment.ID
 	}
 	return app, assessment, true
+}
+
+func (s *server) appHealthRequestEvidence(r *http.Request, acct state.Account, app state.App, assessment api.AppHealthResponse) *api.AppHealthNextAction {
+	// The health endpoint remains available to MFA-pending sessions. Only
+	// callers who can open the debugger receive an exact request selector.
+	pending, _ := middleware.MFAPendingFrom(r)
+	const evidenceRoute = "GET /v1/apps/{slug}/debug/requests/{req_id}/evidence"
+	if pending || !api.MustLimitsFor(acct.Plan).DebugTelemetryEnabled ||
+		s.capGate != nil && (!s.capGate.Released(evidenceRoute) || !s.capGate.Allowed(evidenceRoute, flagSubject(r, acct))) {
+		return nil
+	}
+	asOf, err := time.Parse(time.RFC3339Nano, assessment.MetricsAsOf)
+	if err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+	defer cancel()
+	rows, err := s.rolloutEvidence().RecentExactFailures(ctx, app.ID, assessment.ServingDeploymentIDs,
+		asOf.Add(-api.AppHealthMetricsWindow), asOf)
+	if err != nil || len(rows) == 0 || rows[0].ID == "" || rows[0].DeploymentID == "" {
+		return nil
+	}
+	return &api.AppHealthNextAction{
+		Kind: api.AppHealthInspectRequest, RequestID: rows[0].ID, DeploymentID: rows[0].DeploymentID,
+	}
 }

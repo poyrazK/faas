@@ -42304,6 +42304,25 @@ components:
         port: {type: integer, description: "Declared port; it also opens the public <app>--<name> hostname."}
         ram_mb: {type: integer, description: "Reserved RAM in MB."}
         primary_ingress: {type: boolean, description: "Whether the companion receives the app's public traffic."}
+    DeploymentFailureEvidence:
+      type: object
+      description: Recorded stage and an observation of live traffic in the failed deployment's environment.
+      properties:
+        stage:
+          type: string
+          description: Last recorded failed stage. Omitted for failures without recorded stage history.
+        serving_releases:
+          type: array
+          description: Releases receiving traffic at the time of the read. An empty array means none. Omitted when traffic could not be read.
+          items: {$ref: '#/components/schemas/DeploymentServingRelease'}
+    DeploymentServingRelease:
+      type: object
+      description: A release receiving traffic when the failure evidence was read.
+      required: [deployment_id, traffic_percent]
+      properties:
+        deployment_id: {type: string, pattern: '^[a-f0-9]{32}$'}
+        revision: {type: integer, minimum: 1}
+        traffic_percent: {type: integer, minimum: 1, maximum: 100}
     StartupProbeFailure:
       type: object
       description: A non-2xx HTTP response observed by the deployment's startup probe. This is not a post-start readiness or liveness result.
@@ -42322,6 +42341,9 @@ components:
         configuration:
           $ref: '#/components/schemas/DeploymentConfigurationStatus'
           description: Read-only diagnostics included by GET /v1/deployments/{id}; absent on older servers and other response surfaces.
+        failure_evidence:
+          $ref: '#/components/schemas/DeploymentFailureEvidence'
+          description: Included by GET /v1/deployments/{id} for failed deployments.
         staged_review:
           $ref: '#/components/schemas/AppReleaseReview'
           description: Intent snapshot committed with a zero-traffic reviewed candidate.
@@ -42612,6 +42634,10 @@ components:
           type: [string, "null"]
           format: date-time
           description: "Wall-clock timestamp at which the rollout reached complete."
+        promoted_at:
+          type: string
+          format: date-time
+          description: "Latest recorded transition to 100% traffic in this environment."
         rollout_aborted_at:
           type: [string, "null"]
           format: date-time
@@ -56463,6 +56489,30 @@ components:
             $ref: '#/components/schemas/AppHealthCheck'
         requests:
           $ref: '#/components/schemas/AppHealthRequests'
+        triage:
+          $ref: '#/components/schemas/AppHealthTriage'
+    AppHealthTriage:
+      description: Primary finding from the current assessment, with an exact evidence target when available.
+      type: object
+      additionalProperties: false
+      required: [code, summary]
+      properties:
+        code:
+          type: string
+          enum: [request_errors, failed_release, health_check_failed, request_evidence_stale, unconfirmed, idle, healthy, health_check_warning, stale, unavailable]
+        summary: {type: string}
+        observed_at: {type: string, format: date-time}
+        next:
+          $ref: '#/components/schemas/AppHealthNextAction'
+    AppHealthNextAction:
+      description: Exact evidence target for a read-only follow-up. Request selectors require debugger access.
+      type: object
+      additionalProperties: false
+      required: [kind, deployment_id]
+      properties:
+        kind: {type: string, enum: [request_evidence, deployment_build_logs]}
+        deployment_id: {type: string}
+        request_id: {type: string, description: Retained telemetry row ID for request evidence.}
     AppHealthCapacity:
       description: Measured serving replica counts, with explicit evidence availability.
       type: object

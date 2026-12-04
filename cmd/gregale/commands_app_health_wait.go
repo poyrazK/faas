@@ -13,9 +13,7 @@ import (
 )
 
 func appHealthFresh(out api.AppHealthResponse, now time.Time) bool {
-	at, err := time.Parse(time.RFC3339Nano, out.EvaluatedAt)
-	age := now.Sub(at)
-	return err == nil && out.ValidForSeconds > 0 && age >= 0 && age.Seconds() < float64(out.ValidForSeconds)
+	return out.Current(now)
 }
 
 func appHealthCheckPassed(out api.AppHealthResponse, environment string, now time.Time) bool {

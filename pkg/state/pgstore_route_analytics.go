@@ -70,11 +70,15 @@ func (s *PgStore) RequestTelemetryCompleteness(ctx context.Context, appID string
 }
 
 func (s *PgStore) requestAnalyticsCoverageGaps(ctx context.Context, appID string, from, until time.Time, rollups bool) ([]string, error) {
+	return pgRequestAnalyticsCoverageGaps(ctx, s.pool, appID, from, until, rollups)
+}
+
+func pgRequestAnalyticsCoverageGaps(ctx context.Context, db sqlc.DBTX, appID string, from, until time.Time, rollups bool) ([]string, error) {
 	id, err := uuid.Parse(appID)
 	if err != nil {
 		return nil, fmt.Errorf("request telemetry completeness: app id: %w", err)
 	}
-	rows, err := sqlc.New().RequestAnalyticsCoverageGaps(ctx, s.pool, sqlc.RequestAnalyticsCoverageGapsParams{
+	rows, err := sqlc.New().RequestAnalyticsCoverageGaps(ctx, db, sqlc.RequestAnalyticsCoverageGapsParams{
 		Rollups: rollups, AppIds: []pgtype.UUID{NewPgtypeUUID(id)}, WindowFrom: pgtype.Timestamptz{Time: from, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: until, Valid: true},
 	})
 	if err != nil {

@@ -303,6 +303,11 @@ func (m *management) toolErrorForCall(name string, args any, err error) *mcp.Cal
 		// Reads can be retried with their original selectors, which are not echoed.
 		p.Recovery = Recovery{Action: "retry_read", Tool: name, ReuseInputs: true}
 	}
+	var recheck *verificationRecheckError
+	if name == "gregale_verify_incident_recovery" && errors.As(err, &recheck) &&
+		(p.Recovery.Action == "retry_read" || p.Recovery.Action == "inspect" && p.Code != api.CodeQuotaExhausted) {
+		p.Recovery = *verificationRetry(recheck.rollout)
+	}
 	if p.Recovery.Action == "retry_same_plan" || p.Recovery.Action == "retry_read" {
 		p.Recovery.AfterSeconds = p.RetryAfterSeconds
 	}
