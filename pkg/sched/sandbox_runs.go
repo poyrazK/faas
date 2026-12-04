@@ -392,6 +392,9 @@ type SandboxBrowserProfile struct {
 	StorageKey string
 	SealedKey  []byte
 	MaxBytes   int64
+	// Kind is "desktop" for a desktop profile (ADR-20261124075005
+	// amendment 10), empty for a browser profile.
+	Kind string
 }
 
 // SandboxBrowserRecording is a browser session's recording
@@ -1133,7 +1136,7 @@ func browserProfileToVMMProto(p *SandboxBrowserProfile) *vmmdpb.RunSandboxBrowse
 		return nil
 	}
 	return &vmmdpb.RunSandboxBrowserProfile{ProfileId: p.ProfileID, Mode: p.Mode, StorageKey: p.StorageKey, SealedKey: p.SealedKey,
-		MaxBytes: p.MaxBytes}
+		MaxBytes: p.MaxBytes, Kind: p.Kind}
 }
 
 // desktopActionToVMMD is a desktop action's fields on vmmd's stream, or nil

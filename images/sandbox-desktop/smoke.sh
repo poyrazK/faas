@@ -4,7 +4,8 @@
 # drive it with gregale-desktop: size, a screenshot, pointer, keys, typing,
 # an app launch and its window, a session recording (amendment 7), and both
 # live view ports with the clipboard and a file drop (amendment 8), and the
-# accessibility tree with element actions (amendment 9). Then a warm snapshot's
+# accessibility tree with element actions (amendment 9), and a desktop
+# profile saved and loaded back into the running desktop (amendment 10). Then a warm snapshot's
 # prewarm (§3b): it must leave nothing running, and a start after it must
 # come up as on a fresh boot.
 #
@@ -22,10 +23,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The recording area is guest-init's in a VM; here it is a directory of the
-# container's own.
+# The recording and profile areas are guest-init's in a VM; here they are
+# directories of the container's own.
 docker run -d --name "${name}" --platform "${platform}" --network none --user 1000:1000 \
-  -e HOME=/home/app -e GREGALE_BROWSER_RECORDING_AREA=/tmp/rec --shm-size 256m \
+  -e HOME=/home/app -e GREGALE_BROWSER_RECORDING_AREA=/tmp/rec -e GREGALE_BROWSER_PROFILE_AREA=/tmp/profile-area --shm-size 256m \
   --entrypoint /usr/local/bin/gregale-desktop "${image_ref}" start --resolution 1280x800 >/dev/null
 
 gd() { docker exec "${name}" /usr/local/bin/gregale-desktop "$@"; }
@@ -152,6 +153,29 @@ set +e
 gd element 9999 click 2>/dev/null; [[ $? == 1 ]] || { echo "an unknown ref did not exit 1" >&2; exit 1; }
 set -e
 echo "tree: $(head -1 "${out}/page-tree"); field ${field} set, button ${go} pressed"
+
+# Desktop profiles (amendment 10): save home without its caches, change
+# home, then load the save into the running desktop, as vmmd does after
+# unpacking it: the session's programs stop and Xfce starts again on the
+# saved home, while the X server and the live view keep running.
+docker exec "${name}" sh -c 'mkdir -p ~/Desktop ~/.cache/x && echo kept >~/Desktop/profile.txt && echo c >~/.cache/x/c'
+saved=$(gd profile-save)
+docker exec "${name}" sh -c 'test -f /tmp/profile-area/save/Desktop/profile.txt && test ! -e /tmp/profile-area/save/.cache' ||
+  { echo "the profile copy is wrong: ${saved}" >&2; exit 1; }
+docker exec "${name}" sh -c 'mv /tmp/profile-area/save /tmp/profile-area/load && echo changed >~/Desktop/profile.txt && echo x >~/extra.txt'
+gd launch mousepad
+for _ in $(seq 1 50); do docker exec "${name}" pgrep -x mousepad >/dev/null && break; sleep 0.2; done
+xvfb=$(docker exec "${name}" pgrep -x Xvfb)
+started=$(date +%s%N)
+gd profile-load >/dev/null
+echo "profile load in $(( ($(date +%s%N) - started) / 1000000 )) ms (saved ${saved})"
+[[ $(docker exec "${name}" cat /home/app/Desktop/profile.txt) == kept ]] || { echo "home is not the saved profile" >&2; exit 1; }
+docker exec "${name}" sh -c 'test ! -e ~/extra.txt && test ! -e /tmp/profile-area/load' ||
+  { echo "the load left the old home or its copy" >&2; exit 1; }
+! docker exec "${name}" pgrep -x mousepad >/dev/null || { echo "a program outlived the profile load" >&2; exit 1; }
+[[ $(docker exec "${name}" pgrep -x Xvfb) == "${xvfb}" ]] || { echo "the X server restarted on a profile load" >&2; exit 1; }
+gd wait --timeout 1
+[[ $(gd profile-handback) == '{"handback":false}' ]] || { echo "a hand-back with no viewer" >&2; exit 1; }
 
 echo "processes (RSS MB):"
 docker exec "${name}" ps -eo rss=,comm= | awk '{t+=$1; printf "  %6.1f %s\n", $1/1024, $2} END {printf "  %6.1f total\n", t/1024}' | sort -n | tail -12
