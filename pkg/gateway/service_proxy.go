@@ -1861,10 +1861,12 @@ func (p *ServiceProxy) forwardUpgrade(w http.ResponseWriter, r *http.Request, ta
 		ResponseWriter: w,
 		onHandshake:    func() { p.healthy(target.AppID, endpoint.InstanceID) },
 	}
-	request = request.WithContext(withRawUpgradeObservation(request.Context(), func(handshake *http.Request) {
+	observedHandshake := false
+	request = request.WithContext(withRawUpgradeObservation(request.Context(), func(handshake *http.Request) { //nolint:contextcheck // The recorder inherits the forwarded request context and its first-byte marker.
 		probeWriter.recordResponse(http.StatusSwitchingProtocols)
 		if observe != nil {
 			observe(handshake, http.StatusSwitchingProtocols)
+			observedHandshake = true
 		}
 	}))
 	completed := false
@@ -1885,7 +1887,7 @@ func (p *ServiceProxy) forwardUpgrade(w http.ResponseWriter, r *http.Request, ta
 		return
 	}
 	completed = true
-	if observe != nil && !rawUpgradeObserved(request.Context()) {
+	if observe != nil && !observedHandshake {
 		observe(request, probeWriter.status)
 	}
 	if !signal.stale.Load() && !probeWriter.handshake {
@@ -2065,7 +2067,7 @@ func (p *ServiceProxy) forwardOnce(w http.ResponseWriter, r *http.Request, targe
 		recordTrafficAttempt(ctx)
 		forwardTarget := serviceEndpointTarget(appID, endpoint)
 		oteltrace.SpanFromContext(ctx).SetAttributes(completionTargetAttributes(forwardTarget)...)
-		buffer.serveObserved(p.forward(forwardTarget), forwardReq, observe)
+		buffer.serveObserved(p.forward(forwardTarget), forwardReq, observe) //nolint:contextcheck // The response hook runs synchronously with the same forwarded request.
 		if attempt > 0 && forwardReq.Body != nil {
 			_ = forwardReq.Body.Close()
 		}

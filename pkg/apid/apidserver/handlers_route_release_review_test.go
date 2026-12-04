@@ -34,9 +34,14 @@ func (s *routeReviewTestStore) ReadRouteReleaseOverlap(_ context.Context, arg sq
 	return s.rows, s.overlapErr
 }
 
-type unavailableRouteProjectCanaryStore struct{ *routeReviewTestStore }
+type unavailableRouteProjectCanaryStore struct {
+	*routeReviewTestStore
+	state.ProjectEnvironmentWorkloadSpecReader
+	canaryReads int
+}
 
-func (unavailableRouteProjectCanaryStore) ReadProjectCanaryTrafficWindow(context.Context, state.App, string) (state.ProjectCanaryTrafficWindow, error) {
+func (s *unavailableRouteProjectCanaryStore) ReadProjectCanaryTrafficWindow(context.Context, state.App, string) (state.ProjectCanaryTrafficWindow, error) {
+	s.canaryReads++
 	return state.ProjectCanaryTrafficWindow{}, state.ErrRouteAnalyticsTimeout
 }
 
@@ -64,24 +69,28 @@ func TestExplicitProductionRouteReviewDoesNotReadProjectCanary(t *testing.T) {
 		return dep
 	}
 	baseline, candidate := createRelease(testRouteBaseline), createRelease(testRouteCandidate)
-	e.s.store = unavailableRouteProjectCanaryStore{&routeReviewTestStore{
-		routeReleaseTestStore: routeReleaseTestStore{Store: e.store, markers: []sqlc.ListRouteTrafficReleasesRow{
-			{ID: baseline.ID, Scope: api.DefaultEnvScope},
-			{ID: candidate.ID, Scope: api.DefaultEnvScope},
-		}},
-		policy: api.EnvironmentRouteBudgets{AppID: app.ID, Scope: "production", EnvironmentID: env.ID,
-			Config: api.RouteMonitorConfig{AppID: app.ID}},
-	}}
+	store := &unavailableRouteProjectCanaryStore{
+		ProjectEnvironmentWorkloadSpecReader: e.store,
+		routeReviewTestStore: &routeReviewTestStore{
+			routeReleaseTestStore: routeReleaseTestStore{Store: e.store, markers: []sqlc.ListRouteTrafficReleasesRow{
+				{ID: baseline.ID, Scope: api.DefaultEnvScope},
+				{ID: candidate.ID, Scope: api.DefaultEnvScope},
+			}},
+			policy: api.EnvironmentRouteBudgets{AppID: app.ID, Scope: "production", EnvironmentID: env.ID,
+				Config: api.RouteMonitorConfig{AppID: app.ID}},
+		},
+	}
+	e.s.store = store
 	until := time.Now().UTC().Add(-time.Hour).Truncate(time.Minute)
 	endpoint := "/v1/apps/" + app.Slug + "/deployments/" + candidate.ID + "/route-review?environment=production&until=" + until.Format(time.RFC3339)
 	reply := e.do(t, http.MethodGet, endpoint+"&baseline="+baseline.ID+"&since=1h", nil, nil)
 	var review api.RouteReleaseReview
-	if reply.Code != http.StatusOK || json.Unmarshal(reply.Body.Bytes(), &review) != nil ||
+	if reply.Code != http.StatusOK || store.canaryReads != 0 || json.Unmarshal(reply.Body.Bytes(), &review) != nil ||
 		review.BaselineDeployment != baseline.ID || !review.From.Equal(until.Add(-time.Hour)) || !review.Until.Equal(until) {
 		t.Fatalf("explicit production review could not bypass the unavailable graph: %d %s", reply.Code, reply.Body)
 	}
-	if reply := e.do(t, http.MethodGet, endpoint, nil, nil); reply.Code != http.StatusServiceUnavailable {
-		t.Fatalf("automatic baseline did not attempt to read the production graph: %d %s", reply.Code, reply.Body)
+	if reply := e.do(t, http.MethodGet, endpoint, nil, nil); reply.Code != http.StatusServiceUnavailable || store.canaryReads != 1 {
+		t.Fatalf("automatic baseline should attempt one Production graph read: %d %s (reads=%d)", reply.Code, reply.Body, store.canaryReads)
 	}
 }
 

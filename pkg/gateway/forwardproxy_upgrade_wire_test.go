@@ -252,7 +252,7 @@ func TestFailedRawUpgradeHandoffDoesNotRecordSuccess(t *testing.T) {
 			handler.ServeHTTP(writer, req)
 			return nil
 		}()
-		if writer.attempts != 1 || abort != http.ErrAbortHandler || writer.Body.Len() != 0 {
+		if writer.attempts != 1 || abort != http.ErrAbortHandler || writer.Body.Len() != 0 { //nolint:errorlint // net/http compares its abort sentinel by identity.
 			t.Fatalf("failed handoff must abort the staged upgrade: attempts=%d abort=%v body=%q", writer.attempts, abort, writer.Body)
 		}
 	}
@@ -307,12 +307,12 @@ func TestFailedRawUpgradeHandoffDoesNotRecordSuccess(t *testing.T) {
 func TestRawUpgradeUsageRefusalStaysHTTP(t *testing.T) {
 	usage := newUsageCommitFixture(t, http.MethodGet, 1, true)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r = r.WithContext(withTrafficDecision(r.Context(), false))
-		r = r.WithContext(withRawUpgradeObservation(r.Context(), func(*http.Request) { t.Error("a refused upgrade was observed as accepted") }))
+		decisionCtx := withTrafficDecision(r.Context(), false)
+		r = r.WithContext(withRawUpgradeObservation(decisionCtx, func(*http.Request) { t.Error("a refused upgrade was observed as accepted") }))
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK, request: r, usage: usage.holder}
 		defer abortUnrecordedResponse(usage.holder, recorder)
 		rawStreamOnceWithEvents(recorder, r, &upgradeWireClient{}, slog.Default(), Target{Port: 3000}, nil, nil)
-		decision := trafficDecisionEvidence(r.Context(), recorder.status, false)
+		decision := trafficDecisionEvidence(decisionCtx, recorder.status, false)
 		if recorder.status != http.StatusServiceUnavailable || !decision.platformRefusal(recorder.status) {
 			t.Errorf("refused upgrade was attributed to the guest: status %d, decision %+v", recorder.status, decision)
 		}
