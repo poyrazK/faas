@@ -8299,8 +8299,8 @@ type Querier interface {
 	// address that the unique pin index would then deny to every other app.
 	ReleaseDeletedAppStaticEgressPins(ctx context.Context, db DBTX, ip netip.Addr) (int64, error)
 	ReleaseDetachedPrivateNetworkServiceAddress(ctx context.Context, db DBTX, arg ReleaseDetachedPrivateNetworkServiceAddressParams) error
-	// Keep the serving rules in sync with releasediff.Predecessor. Named
-	// environments can serve by project release membership at zero weight.
+	// Keep row eligibility in sync with state.servedRelease. Named environments
+	// can also serve by recorded project release membership at zero weight.
 	ReleaseDiffPredecessorID(ctx context.Context, db DBTX, arg ReleaseDiffPredecessorIDParams) (string, error)
 	ReleaseEdgeRuleAccountMutationLock(ctx context.Context, db DBTX, accountID string) (bool, error)
 	ReleaseEdgeRuleMutationLock(ctx context.Context, db DBTX, appID string) (bool, error)

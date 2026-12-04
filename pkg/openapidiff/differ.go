@@ -434,8 +434,8 @@ func schemaUnsupportedFacetUnknown(base, prop *Schema) SchemaUnknownCode {
 	return SchemaUnknownSchemaBaselineIncomplete
 }
 
-// Dictionary values and positional array entries affect which responses the
-// schema accepts. Record edits even when their compatibility is unclassified.
+// These subschemas affect which responses the schema accepts. Record edits
+// even when their compatibility is unclassified.
 func changedResponseSubschemas(base, prop *Schema, baseSpec, propSpec *Spec) []string {
 	var changed []string
 	activeRefs := make(map[schemaRefPair]bool)
@@ -447,6 +447,9 @@ func changedResponseSubschemas(base, prop *Schema, baseSpec, propSpec *Spec) []s
 	}
 	if !schemaEquivalent(base.contains, prop.contains, baseSpec, propSpec, 0, schemaAnnotations{}, activeRefs) {
 		changed = append(changed, "contains")
+	}
+	if !schemaEquivalent(base.not, prop.not, baseSpec, propSpec, 0, schemaAnnotations{}, activeRefs) {
+		changed = append(changed, "not")
 	}
 	if !schemaPropertyMapsEqual(base.patternProperties, prop.patternProperties, baseSpec, propSpec, 0, activeRefs) {
 		changed = append(changed, "patternProperties")
@@ -557,6 +560,7 @@ func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, a
 	if !schemaAdditionalPropertiesEqual(base, prop, baseSpec, propSpec, depth+1, annotations, activeRefs) ||
 		!schemaPrefixItemsEqual(base.prefixItems, prop.prefixItems, baseSpec, propSpec, depth+1, activeRefs) ||
 		!schemaEquivalent(base.contains, prop.contains, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) ||
+		!schemaEquivalent(base.not, prop.not, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) ||
 		!schemaPropertyMapsEqual(base.patternProperties, prop.patternProperties, baseSpec, propSpec, depth+1, activeRefs) ||
 		!schemaAlternativesEqual(base.OneOf, prop.OneOf, baseSpec, propSpec, annotations, activeRefs) ||
 		!schemaAlternativesEqual(base.AnyOf, prop.AnyOf, baseSpec, propSpec, annotations, activeRefs) ||
@@ -670,7 +674,7 @@ func schemaUnconstrained(schema *Schema) bool {
 		len(schema.Properties) == 0 && len(schema.Required) == 0 && schema.Items == nil &&
 		len(schema.OneOf) == 0 && len(schema.AnyOf) == 0 && len(schema.allOf) == 0 &&
 		schema.additionalProperties == nil && len(schema.prefixItems) == 0 &&
-		schema.contains == nil && len(schema.patternProperties) == 0 &&
+		schema.contains == nil && schema.not == nil && len(schema.patternProperties) == 0 &&
 		schema.UnsupportedFacetsSHA256 == emptyUnsupportedFacetsSHA256
 }
 
@@ -701,6 +705,10 @@ func schemaUnsupportedFacets(schema *Schema) map[string]any {
 			}
 		case "contains":
 			if schema.contains == nil {
+				out[key] = value
+			}
+		case "not":
+			if schema.not == nil {
 				out[key] = value
 			}
 		case "patternProperties":

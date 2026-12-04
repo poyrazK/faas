@@ -60,21 +60,24 @@ SELECT (serving_ended_at IS NOT NULL OR (status = 'live' AND traffic_percent > 0
 FROM deployments WHERE id = sqlc.arg(id)::uuid;
 
 -- name: ReleaseDiffPredecessorID :one
--- Keep the serving rules in sync with releasediff.Predecessor. Named
--- environments can serve by project release membership at zero weight.
-SELECT id::text FROM deployments
-WHERE app_id = sqlc.arg(app_id)::uuid AND scope = sqlc.arg(scope)::text
-  AND created_at < sqlc.arg(before_at)::timestamptz
-  AND CASE WHEN scope <> 'default' THEN
-      rollout_completed_at IS NOT NULL OR status IN ('live', 'superseded')
-    ELSE
-      NOT (canary_total_steps > 0 AND rollout_state = 'aborted' AND rollout_completed_at IS NULL)
-      AND (serving_ended_at IS NOT NULL
-        OR (status = 'live' AND traffic_percent > 0)
-        OR (status = 'superseded' AND (traffic_percent > 0
-          OR (NOT traffic_percent_explicit AND (rollout_completed_at IS NOT NULL OR stage_state IS NULL)))))
-    END
-ORDER BY created_at DESC, id DESC LIMIT 1;
+-- Keep row eligibility in sync with state.servedRelease. Named environments
+-- can also serve by recorded project release membership at zero weight.
+SELECT d.id::text AS id FROM deployments d
+WHERE d.app_id = sqlc.arg(app_id)::uuid AND d.scope = sqlc.arg(scope)::text
+  AND d.created_at < sqlc.arg(before_at)::timestamptz
+  AND ((NOT (d.canary_total_steps > 0 AND d.rollout_state = 'aborted' AND d.rollout_completed_at IS NULL)
+      AND (d.serving_ended_at IS NOT NULL
+        OR (d.status IN ('live', 'superseded') AND d.traffic_percent > 0)
+        OR (NOT d.traffic_percent_explicit AND CASE WHEN d.scope <> 'default' THEN
+              d.rollout_completed_at IS NOT NULL OR d.status IN ('live', 'superseded')
+            ELSE
+              d.status = 'superseded' AND (d.rollout_completed_at IS NOT NULL OR d.stage_state IS NULL)
+            END)))
+    OR (d.scope <> 'default' AND EXISTS (
+        SELECT 1 FROM project_release_activation_receipts r
+        JOIN apps a ON a.id = d.app_id AND a.project_id = r.project_id
+        WHERE r.deployment_id = d.id AND r.environment = d.scope AND r.recorded_at < sqlc.arg(before_at)::timestamptz)))
+ORDER BY d.created_at DESC, d.id DESC LIMIT 1;
 
 -- name: ReadDeploymentFirstTraffic :one
 SELECT recorded_at, serving_before, entered_at_full_traffic FROM deployment_first_traffic

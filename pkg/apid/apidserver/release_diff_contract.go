@@ -60,7 +60,11 @@ func (s *server) releaseContractDocument(ctx context.Context, app state.App, dep
 	if err != nil {
 		return nil, unknown
 	}
-	evidence := releaseContractEvidence(api.ReleaseDiffContractDocument, meta.CapturedAt)
+	capturedAt := meta.UpdatedAt
+	if capturedAt.IsZero() {
+		capturedAt = meta.CapturedAt
+	}
+	evidence := releaseContractEvidence(api.ReleaseDiffContractDocument, capturedAt)
 	if meta.Source == state.OpenAPIDocSourceColdBoot || meta.Source == state.OpenAPIDocSourceManualUpload {
 		evidence.DocumentSource = meta.Source
 	}

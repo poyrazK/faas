@@ -398,7 +398,8 @@ func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *i
 	}
 	return releaseResponseSchemaReady(spec, resolved.Items, depth+1, budget) &&
 		releaseResponseSchemaReady(spec, resolved.additionalProperties, depth+1, budget) &&
-		releaseResponseSchemaReady(spec, resolved.contains, depth+1, budget)
+		releaseResponseSchemaReady(spec, resolved.contains, depth+1, budget) &&
+		releaseResponseSchemaReady(spec, resolved.not, depth+1, budget)
 }
 
 const defaultOpenAPIResponseDialect = "https://spec.openapis.org/oas/3.1/dialect/base"

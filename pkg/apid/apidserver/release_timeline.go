@@ -11,7 +11,6 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/release"
-	"github.com/onebox-faas/faas/pkg/apid/releasediff"
 	"github.com/onebox-faas/faas/pkg/apid/releasetimeline"
 	"github.com/onebox-faas/faas/pkg/dashboard"
 	"github.com/onebox-faas/faas/pkg/httpsec"
@@ -64,7 +63,7 @@ func (s *server) releaseTimeline(ctx context.Context, app state.App, d state.Dep
 	if releases, err := s.store.ListDeploymentsForApp(ctx, app.ID, releaseTimelineDeploymentsMax, 0); err != nil {
 		logCustomerFailure(s.log, "list deployments for release timeline", err)
 	} else {
-		in.Stable, in.ReplacedBy = stableRelease(releases, d), replacingRelease(releases, d)
+		in.Stable, in.ReplacedBy = s.stableRelease(ctx, releases, d), replacingRelease(releases, d)
 	}
 	if _, status, err := s.releaseApprovalState(ctx, app, d); err != nil {
 		logCustomerFailure(s.log, "read release approval for release timeline", err)
@@ -77,7 +76,7 @@ func (s *server) releaseTimeline(ctx context.Context, app state.App, d state.Dep
 // stableRelease is the release a canary in flight returns traffic to on
 // abort: the newest earlier live release of its scope that still serves.
 // Otherwise it is the release this one replaced.
-func stableRelease(releases []state.Deployment, d state.Deployment) *releasetimeline.Release {
+func (s *server) stableRelease(ctx context.Context, releases []state.Deployment, d state.Deployment) *releasetimeline.Release {
 	var best *state.Deployment
 	for i, other := range releases {
 		if other.ID == d.ID || deploymentScope(other.Scope) != deploymentScope(d.Scope) || !other.CreatedAt.Before(d.CreatedAt) ||
@@ -89,11 +88,15 @@ func stableRelease(releases []state.Deployment, d state.Deployment) *releasetime
 		}
 	}
 	if best == nil {
-		prev, ok := releasediff.Predecessor(releases, d)
-		if !ok {
+		prev, err := s.releaseDiffPredecessor(ctx, d)
+		if err != nil {
+			logCustomerFailure(s.log, "read predecessor for release timeline", err)
 			return nil
 		}
-		best = &prev
+		if prev == nil {
+			return nil
+		}
+		best = prev
 	}
 	return &releasetimeline.Release{ID: best.ID, Revision: best.Revision}
 }

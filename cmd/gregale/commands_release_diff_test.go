@@ -578,6 +578,23 @@ func TestReleaseDiffLines(t *testing.T) {
 	}
 }
 
+func TestReleaseDiffLinesReportsTruncatedContract(t *testing.T) {
+	diff := api.ReleaseDiff{
+		From: &api.ReleaseDiffSide{DeploymentID: "baseline"},
+		APIContract: &api.ReleaseDiffAPIContract{
+			Status: api.ReleaseDiffContractPartial, Truncated: true,
+			BreakingCount: 2, AdditionCount: 104, UnknownCount: 3,
+			Breaking:  []api.ReleaseDiffContractFinding{{Kind: "operation_removed"}},
+			Additions: []api.ReleaseDiffContractFinding{{Kind: "operation_added"}},
+			Unknowns:  []api.ReleaseDiffContractFinding{{Kind: "unsupported_schema_change"}},
+		},
+	}
+	out := strings.Join(main.ReleaseDiffLines(diff), "\n")
+	if !strings.Contains(out, "Showing 3 of 109 findings") {
+		t.Fatalf("truncated API contract findings lack a notice: %s", out)
+	}
+}
+
 func TestReleaseDiffLinesReportsRecordedSplit(t *testing.T) {
 	d := api.ReleaseDiff{
 		App: "shop", To: api.ReleaseDiffSide{DeploymentID: "d42", Revision: 42},

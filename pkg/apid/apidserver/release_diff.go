@@ -158,13 +158,12 @@ func (s *server) releaseDiffPredecessor(ctx context.Context, to state.Deployment
 		}
 		return &prev, nil
 	}
-	// In-memory and embedded stores can resolve the same baseline from their
-	// deployment rows. PostgreSQL uses the indexed lookup above.
+	// Embedded stores without serving history can infer from deployment rows.
 	rows, err := s.store.ListDeploymentsForApp(ctx, to.AppID, 0, 0)
 	if err != nil {
 		return nil, err
 	}
-	if prev, ok := releasediff.Predecessor(rows, to); ok {
+	if prev, ok := state.InferReleaseDiffPredecessor(rows, to); ok {
 		return &prev, nil
 	}
 	return nil, nil

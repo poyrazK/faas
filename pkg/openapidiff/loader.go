@@ -290,6 +290,7 @@ type Schema struct {
 	prefixItems          []*Schema
 	additionalProperties *Schema
 	contains             *Schema
+	not                  *Schema
 	patternProperties    map[string]*Schema
 	// Ref is the unresolved $ref string ("#/components/schemas/Foo").
 	// Empty when inlined.
@@ -632,6 +633,7 @@ func (parser schemaParser) parseSchemaFields(sch *Schema, m map[string]any) erro
 	}{
 		{keyword: "additionalProperties", schema: &sch.additionalProperties},
 		{keyword: "contains", schema: &sch.contains},
+		{keyword: "not", schema: &sch.not},
 	} {
 		raw := m[entry.keyword]
 		if !supportedSchemaValue(raw) || entry.keyword == "contains" && !openAPI31 {

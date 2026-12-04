@@ -42,11 +42,11 @@ func TestPredecessorIsTheLastReleaseThatServed(t *testing.T) {
 		release("newer", t0.Add(5*time.Hour), nil),
 		to,
 	}
-	got, ok := Predecessor(rows, to)
+	got, ok := state.InferReleaseDiffPredecessor(rows, to)
 	if !ok || got.ID != "served" {
 		t.Fatalf("predecessor = %q, %v; want served", got.ID, ok)
 	}
-	if _, ok := Predecessor([]state.Deployment{to}, to); ok {
+	if _, ok := state.InferReleaseDiffPredecessor([]state.Deployment{to}, to); ok {
 		t.Fatal("a first release has no predecessor")
 	}
 	rows = append(rows, release("demoted", t0.Add(3*time.Hour+time.Minute), func(d *state.Deployment) {
@@ -54,7 +54,7 @@ func TestPredecessorIsTheLastReleaseThatServed(t *testing.T) {
 		ended := to.CreatedAt
 		d.ServingEndedAt = &ended
 	}))
-	if got, ok := Predecessor(rows, to); !ok || got.ID != "demoted" {
+	if got, ok := state.InferReleaseDiffPredecessor(rows, to); !ok || got.ID != "demoted" {
 		t.Fatalf("predecessor = %q, %v; want demoted", got.ID, ok)
 	}
 }

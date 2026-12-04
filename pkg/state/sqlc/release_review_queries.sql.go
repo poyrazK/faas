@@ -657,19 +657,22 @@ func (q *Queries) RecordReleaseTaskPostgresBindings(ctx context.Context, db DBTX
 }
 
 const releaseDiffPredecessorID = `-- name: ReleaseDiffPredecessorID :one
-SELECT id::text FROM deployments
-WHERE app_id = $1::uuid AND scope = $2::text
-  AND created_at < $3::timestamptz
-  AND CASE WHEN scope <> 'default' THEN
-      rollout_completed_at IS NOT NULL OR status IN ('live', 'superseded')
-    ELSE
-      NOT (canary_total_steps > 0 AND rollout_state = 'aborted' AND rollout_completed_at IS NULL)
-      AND (serving_ended_at IS NOT NULL
-        OR (status = 'live' AND traffic_percent > 0)
-        OR (status = 'superseded' AND (traffic_percent > 0
-          OR (NOT traffic_percent_explicit AND (rollout_completed_at IS NOT NULL OR stage_state IS NULL)))))
-    END
-ORDER BY created_at DESC, id DESC LIMIT 1
+SELECT d.id::text AS id FROM deployments d
+WHERE d.app_id = $1::uuid AND d.scope = $2::text
+  AND d.created_at < $3::timestamptz
+  AND ((NOT (d.canary_total_steps > 0 AND d.rollout_state = 'aborted' AND d.rollout_completed_at IS NULL)
+      AND (d.serving_ended_at IS NOT NULL
+        OR (d.status IN ('live', 'superseded') AND d.traffic_percent > 0)
+        OR (NOT d.traffic_percent_explicit AND CASE WHEN d.scope <> 'default' THEN
+              d.rollout_completed_at IS NOT NULL OR d.status IN ('live', 'superseded')
+            ELSE
+              d.status = 'superseded' AND (d.rollout_completed_at IS NOT NULL OR d.stage_state IS NULL)
+            END)))
+    OR (d.scope <> 'default' AND EXISTS (
+        SELECT 1 FROM project_release_activation_receipts r
+        JOIN apps a ON a.id = d.app_id AND a.project_id = r.project_id
+        WHERE r.deployment_id = d.id AND r.environment = d.scope AND r.recorded_at < $3::timestamptz)))
+ORDER BY d.created_at DESC, d.id DESC LIMIT 1
 `
 
 type ReleaseDiffPredecessorIDParams struct {
@@ -678,8 +681,8 @@ type ReleaseDiffPredecessorIDParams struct {
 	BeforeAt pgtype.Timestamptz
 }
 
-// Keep the serving rules in sync with releasediff.Predecessor. Named
-// environments can serve by project release membership at zero weight.
+// Keep row eligibility in sync with state.servedRelease. Named environments
+// can also serve by recorded project release membership at zero weight.
 func (q *Queries) ReleaseDiffPredecessorID(ctx context.Context, db DBTX, arg ReleaseDiffPredecessorIDParams) (string, error) {
 	row := db.QueryRow(ctx, releaseDiffPredecessorID, arg.AppID, arg.Scope, arg.BeforeAt)
 	var id string

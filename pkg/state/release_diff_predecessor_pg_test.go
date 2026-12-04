@@ -56,6 +56,56 @@ func TestReleaseDiffPredecessorPG(t *testing.T) {
 	}
 }
 
+func TestNamedReleaseDiffPredecessorPG(t *testing.T) {
+	store, ctx := pgStore(t)
+	accountID := createAccount(t, store, ctx, "named-diff-history@example.com")
+	project, err := store.CreateProject(ctx, state.Project{AccountID: accountID, Slug: "diff-history"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{
+		AccountID: accountID, ProjectID: project.ID, Slug: "diff-history-api", Status: state.AppActive,
+		Manifest: state.AppManifest{RevisionPinTTLSeconds: 3600},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	deploy := func(offset time.Duration, dark bool) state.Deployment {
+		t.Helper()
+		d, err := store.CreateDeployment(ctx, state.Deployment{
+			AppID: app.ID, Scope: "production", Kind: state.DeploymentKindImage, ImageDigest: "sha256:image",
+			TrafficPercentExplicit: dark, CreatedAt: start.Add(offset),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.MarkDeploymentLive(ctx, d.ID); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	stable := deploy(0, false)
+	graph := deploy(time.Second, true)
+	deploy(2*time.Second, true)
+	if _, err := store.PublishProjectReleaseSet(ctx, accountID, project.ID, "production", 1800,
+		[]state.ProjectReleaseMember{{AppID: app.ID, DeploymentID: graph.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		before time.Time
+		want   string
+	}{
+		{before: start.Add(3 * time.Second), want: stable.ID},
+		{before: time.Now().Add(time.Minute), want: graph.ID},
+	} {
+		got, err := store.ReleaseDiffPredecessorID(ctx, app.ID, "production", tc.before)
+		if err != nil || got != tc.want {
+			t.Fatalf("predecessor before %s = %q, %v, want %q", tc.before, got, err, tc.want)
+		}
+	}
+}
+
 func TestDeploymentFirstTrafficPG(t *testing.T) {
 	store, ctx := pgStore(t)
 	accountID := createAccount(t, store, ctx, "first-traffic@example.com")

@@ -398,6 +398,11 @@ func releaseDiffContractLines(contract *api.ReleaseDiffAPIContract) []string {
 	if contract.Status == api.ReleaseDiffContractPartial {
 		lines = append(lines, "  Comparison incomplete")
 	}
+	if contract.Truncated {
+		shown := len(contract.Breaking) + len(contract.Additions) + len(contract.Unknowns)
+		total := contract.BreakingCount + contract.AdditionCount + contract.UnknownCount
+		lines = append(lines, fmt.Sprintf("  Showing %d of %d findings", shown, total))
+	}
 	for _, group := range []struct {
 		label    string
 		findings []api.ReleaseDiffContractFinding

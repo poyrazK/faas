@@ -3,6 +3,9 @@ package state
 import (
 	"context"
 	"fmt"
+	"iter"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -41,6 +44,73 @@ func (s *PgStore) ReleaseDiffPredecessorID(ctx context.Context, appID, scope str
 		return "", fmt.Errorf("state: find release diff predecessor: %w", mapErr(err))
 	}
 	return id, nil
+}
+
+// ReleaseDiffPredecessorID applies the same serving rules as PgStore.
+func (m *MemStore) ReleaseDiffPredecessorID(_ context.Context, appID, scope string, before time.Time) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	app := m.apps[appID]
+	activated := func(d Deployment) bool {
+		for _, receipt := range m.projectReleaseActivations[d.ID] {
+			if receipt.flagScope.ProjectID == app.ProjectID && receipt.flagScope.AccountID == app.AccountID &&
+				receipt.baseline.ProjectActivation.Environment == scope && receipt.recordedAt.Before(before) {
+				return true
+			}
+		}
+		return false
+	}
+	previous, found := inferReleaseDiffPredecessor(maps.Values(m.deployments), appID, scope, before, activated)
+	if !found {
+		return "", ErrNotFound
+	}
+	return previous.ID, nil
+}
+
+// InferReleaseDiffPredecessor selects from deployment rows when activation
+// history is unavailable.
+func InferReleaseDiffPredecessor(deployments []Deployment, to Deployment) (Deployment, bool) {
+	return inferReleaseDiffPredecessor(slices.Values(deployments), to.AppID, to.Scope, to.CreatedAt, nil)
+}
+
+func inferReleaseDiffPredecessor(deployments iter.Seq[Deployment], appID, scope string, before time.Time, activated func(Deployment) bool) (Deployment, bool) {
+	scope = normalizedDeploymentScope(scope)
+	var best Deployment
+	found := false
+	for d := range deployments {
+		if d.AppID != appID || normalizedDeploymentScope(d.Scope) != scope || !d.CreatedAt.Before(before) {
+			continue
+		}
+		if !servedRelease(d, scope) && (scope == DefaultEnvScope || activated == nil || !activated(d)) {
+			continue
+		}
+		if !found || d.CreatedAt.After(best.CreatedAt) || (d.CreatedAt.Equal(best.CreatedAt) && d.ID > best.ID) {
+			best, found = d, true
+		}
+	}
+	return best, found
+}
+
+// Keep the row eligibility rules in sync with ReleaseDiffPredecessorID in
+// release_review_queries.sql.
+func servedRelease(d Deployment, scope string) bool {
+	if AbortedCanaryCandidate(d) {
+		return false
+	}
+	if d.ServingEndedAt != nil || deploymentServing(d) {
+		return true
+	}
+	if d.Status == DeploySuperseded && d.TrafficPercent > 0 {
+		return true
+	}
+	if d.TrafficPercentExplicit {
+		return false
+	}
+	// Keep the legacy inference for rows that predate explicit traffic intent.
+	if scope != DefaultEnvScope {
+		return d.RolloutCompletedAt != nil || d.Status == DeployLive || d.Status == DeploySuperseded
+	}
+	return d.Status == DeploySuperseded && (d.RolloutCompletedAt != nil || len(d.StageState) == 0)
 }
 
 // DeploymentServedBefore mirrors PgStore.DeploymentServedBefore.

@@ -73,6 +73,7 @@ func TestReleaseDiffUsesCommittedProjectActivations(t *testing.T) {
 	first := activate(stable)
 	staged := deploy(true)
 	candidate := deploy(true)
+	pendingBeforeActivation := deploy(true)
 	publishFlags(1, 5000)
 	second := activate(candidate)
 	publishFlags(2, 1000)
@@ -115,6 +116,17 @@ func TestReleaseDiffUsesCommittedProjectActivations(t *testing.T) {
 	}
 	checkFlags(rollback, 2, 3)
 	checkFlags(read(candidate.ID, reactivated.ID), 3, 4)
+	pendingAfterActivation := deploy(true)
+	for _, pair := range []struct{ target, baseline state.Deployment }{
+		{pendingBeforeActivation, stable},
+		{pendingAfterActivation, candidate},
+	} {
+		inferred := read(pair.target.ID, "")
+		if inferred.From == nil || inferred.From.DeploymentID != pair.baseline.ID || inferred.Baseline == nil ||
+			inferred.Baseline.Source != api.ReleaseDiffInferredFromHistory {
+			t.Fatalf("inferred baseline for %s should be %s: %+v", pair.target.ID, pair.baseline.ID, inferred)
+		}
+	}
 	historyPath := "/v1/deployments/" + candidate.ID + "/diff/activations?limit=1"
 	var newest, older api.ReleaseDiffActivationPage
 	if rec := guardDo(t, e, http.MethodGet, historyPath, nil, &newest); rec.Code != http.StatusOK ||
@@ -488,6 +500,16 @@ func TestReleaseDiffAPIContractUsesOnlyTheSelectedPair(t *testing.T) {
 	}
 	if contract := read(other.ID).APIContract; contract.Status != api.ReleaseDiffContractComplete || contract.BreakingCount != 0 {
 		t.Fatalf("explicit baseline did not select its document: %+v", contract)
+	}
+	putDoc(other, before, false)
+	_, updated, err := store.GetDeploymentOpenAPIDoc(ctx, other.ID, app.AccountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contract := read(other.ID).APIContract; contract.Status != api.ReleaseDiffContractComplete || contract.BreakingCount != 2 ||
+		contract.Baseline.CapturedAt != updated.UpdatedAt.UTC().Format(time.RFC3339Nano) ||
+		contract.Baseline.CapturedAt == updated.CapturedAt.UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("replacement document did not report its own observation time: %+v", contract)
 	}
 	putDoc(target, after, true)
 	if contract := read(base.ID).APIContract; contract.Status != api.ReleaseDiffContractPartial || contract.RequestStatus != api.ReleaseDiffContractUnavailable ||
