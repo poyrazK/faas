@@ -94,7 +94,7 @@ func TestNamedReleaseDiffPredecessorPG(t *testing.T) {
 		before time.Time
 		want   string
 	}{
-		{before: start.Add(3 * time.Second), want: stable.ID},
+		{before: pending.CreatedAt, want: stable.ID},
 		{before: time.Now().Add(time.Minute), want: graph.ID},
 	} {
 		got, err := store.ReleaseDiffPredecessorID(ctx, app.ID, "production", tc.before)
