@@ -33311,6 +33311,10 @@ paths:
         accepts only its declared digest. Tags are rejected; send the digest
         returned by the build/push step after publication completes.
 
+        For digest-pinned workloads in an active production project release,
+        the active member's digest returns that existing deployment without
+        changing it. Other digests must use an atomic project release.
+
         App, normalized deployment scope, and image reference form a durable
         delivery identity. First delivery creates one pending OCI deployment
         without a source build. Repeated deliveries return the original row and
@@ -33336,7 +33340,7 @@ paths:
               $ref: '#/components/schemas/CreateDeploymentRequest'
       responses:
         '200':
-          description: The original deployment for an already accepted image delivery.
+          description: The original deployment for an accepted delivery or active project image.
           content:
             application/json:
               schema:
@@ -33352,6 +33356,7 @@ paths:
         '402': { $ref: '#/components/responses/PaymentRequired' }
         '403': { $ref: '#/components/responses/DeploymentForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/DeployFailed' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 

@@ -100,7 +100,7 @@ func cmdDeployCheck(args []string) int {
 		if modeErr != nil {
 			return printErr("Invalid source selection", modeErr)
 		}
-		selected, cleanup, sourceErr := deploymentCheckSource(root, *path, mode)
+		selected, cleanup, sourceErr := deploymentCheckSource(root, *path, mode, request.Atomic)
 		if sourceErr != nil {
 			return printErr("Cannot inspect selected source", sourceErr)
 		}
@@ -123,9 +123,15 @@ func cmdDeployCheck(args []string) int {
 	return deploymentCheckExitCode(result)
 }
 
-func deploymentCheckSource(root, sourcePath string, mode deploySourceMode) (string, func(), error) {
+func deploymentCheckSource(root, sourcePath string, mode deploySourceMode, atomic bool) (string, func(), error) {
+	checkWorktree := func() (string, func(), error) {
+		if !atomic {
+			return root, func() {}, nil
+		}
+		return atomicDeploymentCheckSource(root, "")
+	}
 	if mode == deploySourceWorktree {
-		return root, func() {}, nil
+		return checkWorktree()
 	}
 	var provenance zeroConfigProvenance
 	var ok bool
@@ -138,12 +144,41 @@ func deploymentCheckSource(root, sourcePath string, mode deploySourceMode) (stri
 	}
 	if !ok {
 		if mode == deploySourceAuto && (errors.Is(err, ErrNotInGitRepo) || errors.Is(err, ErrNoGitRemote)) {
-			return root, func() {}, nil
+			return checkWorktree()
 		}
 		return "", nil, err
 	}
-	_, selected, cleanup, err := materializeCommittedGitSource(provenance, root, "", sourcePath, "")
-	return selected, cleanup, err
+	archive, selected, cleanup, err := materializeCommittedGitSource(provenance, root, "", sourcePath, "")
+	if err != nil || !atomic {
+		return selected, cleanup, err
+	}
+	defer cleanup()
+	return atomicDeploymentCheckSource(selected, archive)
+}
+
+// Readiness inspects a local copy of the same archive that deploy would send.
+// This honors ignore rules and regularizes in-tree links just as deploy does.
+func atomicDeploymentCheckSource(root, gitArchive string) (string, func(), error) {
+	const capMB = int(deployArchiveMaxCompressedBytes >> 20)
+	var packed string
+	var err error
+	if gitArchive != "" {
+		packed, _, _, err = packGitArchive(gitArchive, capMB, modeWarn, nil, dockerfileSource(root))
+	} else {
+		excludes, _ := excludeDeployCredentials(root, dockerfileSource(root))
+		overrides, findings, scanErr := scanAndRedactEnvFiles(root, modeWarn)
+		_, scanErr = withoutExcludedFindings(root, excludes, findings, scanErr)
+		if scanErr != nil {
+			return "", nil, scanErr
+		}
+		packed, _, _, err = autoPackSource(root, root, false, capMB, overrides, excludes...)
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	defer func() { _ = os.Remove(packed) }()
+	_, source, cleanup, err := materializeDeployArchive(packed)
+	return source, cleanup, err
 }
 
 // deployCheckLimits are the account plan's limits, which bound the Compose

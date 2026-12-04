@@ -1,6 +1,7 @@
 package apidserver
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -153,6 +154,47 @@ func TestSafeProjectImageReleaseUsesOneAttemptAndNoBuilds(t *testing.T) {
 				if member.DeploymentID != apply.Builds[0].DeploymentID && member.DeploymentID != apply.Builds[1].DeploymentID {
 					t.Fatalf("active graph contains wrong deployment: %+v", member)
 				}
+			}
+
+			current := apply.Builds[0]
+			a, err := store.MemStore.AppByID(ctx, current.AppID)
+			if err != nil || !strings.HasSuffix(a.Manifest.ProjectImage, "@sha256:"+d1) {
+				t.Fatalf("cutover must not change the configured pin: %s, %v", a.Manifest.ProjectImage, err)
+			}
+			activeImage := strings.TrimSuffix(a.Manifest.ProjectImage, d1) + d2
+			for _, tc := range []struct {
+				image  string
+				scope  string
+				status int
+			}{
+				{activeImage, "", http.StatusOK},
+				{activeImage, "production", http.StatusOK},
+				{a.Manifest.ProjectImage, "", http.StatusConflict},
+			} {
+				body, err := json.Marshal(api.CreateDeploymentRequest{Image: tc.image, Scope: tc.scope})
+				if err != nil {
+					t.Fatal(err)
+				}
+				req := httptest.NewRequest(http.MethodPost, "/v1/apps/"+current.Slug+"/image-published", bytes.NewReader(body))
+				req.Header.Set("Authorization", "Bearer "+key)
+				req.Header.Set("Content-Type", "application/json")
+				rec := httptest.NewRecorder()
+				s.handler().ServeHTTP(rec, req)
+				var deployment api.DeploymentResponse
+				if rec.Code != tc.status || tc.status == http.StatusOK && (json.Unmarshal(rec.Body.Bytes(), &deployment) != nil || deployment.ID != current.DeploymentID) {
+					t.Fatalf("publish %s (%s): %d %s", tc.image, tc.scope, rec.Code, rec.Body)
+				}
+				if tc.status == http.StatusConflict && !strings.Contains(rec.Body.String(), "Use an atomic project release") {
+					t.Fatalf("publication did not explain the production graph: %s", rec.Body)
+				}
+			}
+			latest, err := store.MemStore.LatestDeployment(ctx, current.AppID)
+			if err != nil || latest.ID != current.DeploymentID {
+				t.Fatalf("publisher created another deployment: %s, %v", latest.ID, err)
+			}
+			after, err := store.MemStore.ActiveProjectReleaseSet(ctx, account.ID, original.ProjectID, "production")
+			if err != nil || after.ID != active.ID {
+				t.Fatalf("publisher switched the graph: %s, %v", after.ID, err)
 			}
 		})
 	}

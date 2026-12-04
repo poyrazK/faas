@@ -777,6 +777,10 @@ export class DeploymentsService {
    * accepts only its declared digest. Tags are rejected; send the digest
    * returned by the build/push step after publication completes.
    *
+   * For digest-pinned workloads in an active production project release,
+   * the active member's digest returns that existing deployment without
+   * changing it. Other digests must use an atomic project release.
+   *
    * App, normalized deployment scope, and image reference form a durable
    * delivery identity. First delivery creates one pending OCI deployment
    * without a source build. Repeated deliveries return the original row and
@@ -794,7 +798,7 @@ export class DeploymentsService {
    * The project image declaration is retained. This is a CI handoff endpoint;
    * native registry webhook payloads and registry polling are not supported.
    *
-   * @returns DeploymentResponse The original deployment for an already accepted image delivery.
+   * @returns DeploymentResponse The original deployment for an accepted delivery or active project image.
    * @throws ApiError
    */
   public static publishAppImage({
@@ -821,6 +825,7 @@ export class DeploymentsService {
         402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
         403: `code: image_egress_denied — registry is in RFC1918 / IMDS / link-local, or blocked egress range; or email_verification_required when the account email is unverified.`,
         404: `code: not_found`,
+        409: `code: conflict`,
         422: `code: deploy_failed | image_not_found | image_manifest_invalid | build_oom | build_timeout | stateless_only_violation`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable

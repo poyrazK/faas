@@ -40,7 +40,11 @@ changes the production graph only when all candidates are ready. If admission
 or readiness fails, the receipt identifies the failing workload and keeps the
 previous graph serving. On a client timeout, use the receipt's `resume_command`
 instead of submitting a second release. Keep the CLI session state as a CI
-artifact if a different runner needs to resume it.
+artifact if a different runner needs to resume it. The readiness check inspects
+the locally packed file selection without uploading it. For pinned workloads
+in the active production graph, the per-app `image-published` endpoint can
+return the existing deployment for the active digest but cannot release a
+different one; use another atomic release to change it.
 
 ## Check project deployment readiness
 

@@ -52,6 +52,55 @@ func validatePublishedImage(app state.App, image string) (string, *api.Problem) 
 	return published.String(), nil
 }
 
+// A pinned project workload with an active production graph cannot publish
+// one member independently. A retry of the exact active image returns that
+// member without making a deployment or changing its settings.
+func (s *server) replyActiveProjectImagePublication(w http.ResponseWriter, r *http.Request, app state.App, req api.CreateDeploymentRequest) bool {
+	scope := publishedImageScope(req.Scope)
+	if app.ProjectID == "" || (scope != api.DefaultEnvScope && scope != "production") || !api.ValidDeploymentImage(req.Image) {
+		return false
+	}
+	declared, parseErr := oci.ParseReference(app.Manifest.ProjectImage)
+	if parseErr != nil || declared.Digest == "" || !api.ValidProjectImage(app.Manifest.ProjectImage) {
+		return false
+	}
+	reader, ok := s.store.(state.ProjectReleaseSetReader)
+	if !ok {
+		return false
+	}
+	ctx := r.Context()
+	release, err := reader.ActiveProjectReleaseSet(ctx, app.AccountID, app.ProjectID, "production")
+	if errors.Is(err, state.ErrNotFound) {
+		return false
+	}
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not read the active project release"))
+		return true
+	}
+	for _, member := range release.Members {
+		if member.AppID != app.ID {
+			continue
+		}
+		dep, err := s.store.DeploymentByID(ctx, member.DeploymentID)
+		if err != nil || dep.AppID != app.ID || dep.Scope != "production" || dep.Status != state.DeployLive {
+			api.WriteProblem(w, api.ErrCapacity("could not read the active release member"))
+			return true
+		}
+		active, activeErr := oci.ParseReference(dep.ImageDigest)
+		requested, requestErr := oci.ParseReference(req.Image)
+		if dep.Kind == state.DeploymentKindImage && activeErr == nil && requestErr == nil &&
+			active.Registry == declared.Registry && active.Repository == declared.Repository &&
+			active.Digest != "" && active.String() == requested.String() {
+			writeJSON(w, http.StatusOK, s.deploymentResponse(ctx, dep, app))
+		} else {
+			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Production is managed by a project release",
+				"Use an atomic project release to change this workload's image. Publishing the exact active image only returns the existing deployment."))
+		}
+		return true
+	}
+	return false
+}
+
 func publishedImageScope(scope string) string {
 	if scope == "" {
 		return api.DefaultEnvScope
