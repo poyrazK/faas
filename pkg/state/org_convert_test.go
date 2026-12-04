@@ -166,23 +166,31 @@ func exerciseOrgConvertToPersonal(t *testing.T, newStore func() state.Store) {
 		}
 	})
 
-	t.Run("a bucket bound to no app refuses after the moves and rolls them back", func(t *testing.T) {
+	// Deleting an app with a live bucket is refused, so a bucket always moves
+	// with its app; the leftover check must not refuse it.
+	t.Run("a bucket moves with its app", func(t *testing.T) {
 		store, f, _ := setup(t, "cbkt")
+		app, err := store.AppBySlugIncludingDeleted(t.Context(), "cbkt-solo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		buckets := store.(state.ObjectBucketStore)
 		bucketID := uuid.NewString()
-		if _, err := store.(state.ObjectBucketStore).ReserveObjectBucket(t.Context(), state.ObjectBucket{
-			ID: bucketID, OrgID: f.company.ID, AccountID: f.alice.ID, Name: "cbkt-loose", Scope: "default", Region: "us-east-1",
+		if _, err := buckets.ReserveObjectBucket(t.Context(), state.ObjectBucket{
+			ID: bucketID, AppID: app.ID, AccountID: f.alice.ID, Name: "cbkt-files", Scope: "default", Region: "us-east-1",
 			BackendID: "test", BackendFingerprint: strings.Repeat("a", 64), PhysicalName: "gregale-" + strings.ReplaceAll(bucketID, "-", ""),
 		}, 10); err != nil {
 			t.Fatal(err)
 		}
-		_, err := convert(t, store, f, pro, false)
-		var blocked *state.OrgResourceMoveBlockedError
-		if !errors.As(err, &blocked) || len(blocked.Blockers) != 1 ||
-			blocked.Blockers[0].Kind != state.OrgConvertBlockerBucket || blocked.Blockers[0].Name != "cbkt-loose" {
-			t.Fatalf("convert with an unbound bucket = %v", err)
+		if _, err := convert(t, store, f, pro, false); err != nil {
+			t.Fatalf("convert with a bound bucket = %v", err)
 		}
-		if org := orgOf(t, store, "cbkt-api"); org != f.company.ID {
-			t.Fatalf("a refused conversion moved the app to %s", org)
+		got, err := buckets.GetObjectBucket(t.Context(), f.alice.ID, app.ID, bucketID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.OrgID != f.alicePersonal {
+			t.Fatalf("the bucket stayed in %s", got.OrgID)
 		}
 	})
 
