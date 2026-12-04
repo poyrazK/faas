@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -231,7 +232,6 @@ func TestProjectLocalImages_StagedSessionIsNotAnAppUpload(t *testing.T) {
 
 func TestProjectLocalImages_Refusals(t *testing.T) {
 	source := filesTarGz(t, localImagesProject)
-	commandProject := filesTarGz(t, map[string]string{"compose.yaml": "services:\n  web:\n    image: local/web:dev\n    command: [\"serve\"]\n"})
 	cases := []struct {
 		name   string
 		flag   bool
@@ -242,7 +242,6 @@ func TestProjectLocalImages_Refusals(t *testing.T) {
 		{"flag off", false, source, map[string]string{"web": ""}, "Local image deploys unavailable"},
 		{"unknown service", true, source, map[string]string{"nope": ""}, "not a service this deploy selects"},
 		{"managed datastore", true, source, map[string]string{"cache": ""}, "datastores stay managed"},
-		{"image command", true, commandProject, map[string]string{"web": ""}, "sets command: or entrypoint:"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -368,5 +367,164 @@ func TestProjectLocalImages_ThinUploadReusesTheServiceImageBase(t *testing.T) {
 			t.Fatal("the rebuilt image did not replace the base")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// localImagesAtomicRequest is localImagesRequest for an atomic project
+// release into production.
+func localImagesAtomicRequest(t *testing.T, e apidserver.TestEnv, path string, source []byte, fields map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	token := fields["plan_token"]
+	delete(fields, "plan_token")
+	fields["environment"], fields["no_triggers"] = "production", "true"
+	req := scanAuditRegressionRequest(t, *e.Key(), source, fields)
+	req.URL.Path = path
+	if token != "" {
+		req.URL.RawQuery = "plan_token=" + url.QueryEscape(token)
+	}
+	req.Header.Set(api.ProjectSafeReleaseHeader, "atomic")
+	if strings.HasSuffix(path, "/safe-deploy") {
+		// An atomic apply is a durable submission attempt.
+		req.Header.Set(api.DeploymentAttemptHeader, strings.Repeat("a", 32))
+	}
+	rec := httptest.NewRecorder()
+	(*e.H()).ServeHTTP(rec, req)
+	return rec
+}
+
+// Local images join an atomic project release like built services: the plan
+// carries both the safe release and the local-image marks, and the apply
+// stages each uploaded image dark for the coordinated cutover
+// (ADR-20261130140000 amendment 1).
+func TestProjectLocalImages_JoinAnAtomicRelease(t *testing.T) {
+	e := setupProjectLocalImages(t, true)
+	store := *e.Store()
+	// An atomic release takes source workloads only (no image: services,
+	// no managed resources), so both services build.
+	source := filesTarGz(t, map[string]string{
+		"compose.yaml": `services:
+  api:
+    build: ./api
+    ports: ["8080:8080"]
+  web:
+    build: ./web
+    ports: ["3000:3000"]
+`,
+		"api/Dockerfile": "FROM scratch\n",
+		"web/Dockerfile": "FROM scratch\n",
+	})
+	apiV1, _ := ociarchivetest.Canonical(t, 9000)
+	webV1, _ := ociarchivetest.Canonical(t, 0)
+	first := planAndApplyLocalImages(t, e, source, map[string]string{
+		"api": stageProjectImage(t, e, "shop", "api", apiV1),
+		"web": stageProjectImage(t, e, "shop", "web", webV1),
+	})
+	var members []state.ProjectReleaseMember
+	var projectID, accountID string
+	for _, build := range first {
+		app, err := store.AppByID(t.Context(), build.AppID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.Manifest.RevisionPinTTLSeconds = 1800
+		if _, err := store.UpdateApp(t.Context(), app.ID, state.UpdateAppParams{Manifest: &app.Manifest}); err != nil {
+			t.Fatal(err)
+		}
+		dep, err := store.CreateDeployment(t.Context(), state.Deployment{AppID: app.ID, Scope: "production", Kind: state.DeploymentKindDockerfile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.MarkDeploymentLive(t.Context(), dep.ID); err != nil {
+			t.Fatal(err)
+		}
+		members = append(members, state.ProjectReleaseMember{AppID: app.ID, DeploymentID: dep.ID})
+		projectID, accountID = app.ProjectID, app.AccountID
+	}
+	if _, err := store.PublishProjectReleaseSet(t.Context(), accountID, projectID, "production", 1800, members); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpdateProjectEnvironmentProtection(t.Context(), accountID, projectID, "production", false); err != nil {
+		t.Fatal(err)
+	}
+
+	apiV2, _ := ociarchivetest.CanonicalLayers(t, "api v2")
+	webV2, _ := ociarchivetest.CanonicalLayers(t, "web v2")
+	uploads := map[string]string{
+		"api": stageProjectImage(t, e, "shop", "api", apiV2),
+		"web": stageProjectImage(t, e, "shop", "web", webV2),
+	}
+	scan := localImagesAtomicRequest(t, e, "/v1/projects/scan", source, map[string]string{
+		"project_slug": "shop", "local_images": localImagesField(t, map[string]string{"api": "", "web": ""}),
+	})
+	var plan api.PlanResponse
+	if err := json.Unmarshal(scan.Body.Bytes(), &plan); err != nil || scan.Code != http.StatusOK {
+		t.Fatalf("atomic scan: %d %s", scan.Code, scan.Body.String())
+	}
+	if plan.SafeRelease == nil {
+		t.Fatalf("atomic scan has no safe release plan: %s", scan.Body.String())
+	}
+	for _, w := range plan.Workloads {
+		if w.ImageSource != api.PlanImageSourceLocalUpload {
+			t.Fatalf("workload %s image_source = %q, want local_upload", w.Name, w.ImageSource)
+		}
+	}
+	apply := localImagesAtomicRequest(t, e, "/v1/projects/safe-deploy", source, map[string]string{
+		"project_slug": "shop", "plan_token": plan.PlanToken, "local_images": localImagesField(t, uploads),
+	})
+	var applied api.ApplyResponse
+	if err := json.Unmarshal(apply.Body.Bytes(), &applied); err != nil || apply.Code != http.StatusOK {
+		t.Fatalf("atomic apply: %d %s", apply.Code, apply.Body.String())
+	}
+	if len(applied.Builds) != 2 {
+		t.Fatalf("atomic apply builds = %+v", applied.Builds)
+	}
+	for _, b := range applied.Builds {
+		if b.Error != "" {
+			t.Fatalf("build %s: %s", b.Slug, b.Error)
+		}
+		dep, err := store.DeploymentByID(t.Context(), b.DeploymentID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		service := strings.TrimPrefix(b.Slug, "shop-")
+		if dep.SourceURL != "local-image://project-upload/"+uploads[service] {
+			t.Fatalf("%s source_url = %q, want its staged upload", service, dep.SourceURL)
+		}
+		if !dep.TrafficPercentExplicit || dep.TrafficPercent != 0 {
+			t.Fatalf("%s took traffic before the atomic cutover: explicit=%t percent=%d", service, dep.TrafficPercentExplicit, dep.TrafficPercent)
+		}
+	}
+}
+
+// An image: service's Compose command and entrypoint are frozen into its
+// uploaded image's profile, as they are for a pulled image, and imaged
+// applies them (ADR-20261130140000 amendment 1).
+func TestProjectLocalImages_ImageCommandIsFrozen(t *testing.T) {
+	e := setupProjectLocalImages(t, true)
+	source := filesTarGz(t, map[string]string{"compose.yaml": `services:
+  web:
+    image: local/web:dev
+    entrypoint: ["tini", "--"]
+    command: ["serve", "--port", "3000"]
+    ports: ["3000:3000"]
+`})
+	archive, _ := ociarchivetest.Canonical(t, 0)
+	builds := planAndApplyLocalImages(t, e, source, map[string]string{"web": stageProjectImage(t, e, "shop", "web", archive)})
+	dep, err := (*e.Store()).DeploymentByID(t.Context(), builds["web"].DeploymentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frameworkprofile.UploadedImageIn(dep.InferredProfile) == nil {
+		t.Fatalf("profile has no uploaded image: %s", dep.InferredProfile)
+	}
+	command, err := frameworkprofile.ImageCommandFromProfile(dep.InferredProfile)
+	if err != nil || command == nil {
+		t.Fatalf("frozen command = %+v, %v; profile %s", command, err, dep.InferredProfile)
+	}
+	if !slices.Equal(command.Cmd, []string{"serve", "--port", "3000"}) {
+		t.Fatalf("cmd = %q", command.Cmd)
+	}
+	if command.Process == nil || command.Process.Entrypoint == nil || !slices.Equal(*command.Process.Entrypoint, []string{"tini", "--"}) {
+		t.Fatalf("process = %+v", command.Process)
 	}
 }

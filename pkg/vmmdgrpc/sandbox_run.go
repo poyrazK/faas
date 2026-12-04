@@ -239,8 +239,13 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		return grpcerr.ToStatus(problem)
 	}
 	profile := first.GetStart().GetBrowserProfile()
-	if err := validBrowserProfile(profile, wake.AccountID); err != nil || profile != nil && (!wake.Browser || task != nil) {
-		detail := "browser_profile goes with a browser session that runs no task"
+	// A browser profile goes with a browser session, a desktop profile with
+	// a desktop (ADR-20261124075005 amendment 10), and neither with a task.
+	desktop := storagekey.IsSandboxDesktopBase(wake.BaseKey)
+	profileTool := profileToolFor(profile.GetKind())
+	if err := validBrowserProfile(profile, wake.AccountID); err != nil ||
+		profile != nil && (task != nil || profileTool.desktop != desktop || !profileTool.desktop && !wake.Browser) {
+		detail := "browser_profile goes with a browser session, and a desktop profile with a desktop session, that runs no task"
 		if err != nil {
 			detail = err.Error()
 		}
@@ -319,17 +324,17 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	// Any browser session takes actions: a web one on public pages, the
 	// others on the pages they serve themselves (ADR-20261128180713 §3). A
 	// desktop takes desktop actions (ADR-20261124075005 amendment 4).
-	if runner != nil && (wake.Browser || storagekey.IsSandboxDesktopBase(wake.BaseKey)) && task == nil {
+	if runner != nil && (wake.Browser || desktop) && task == nil {
 		act.runAction = func(ctx context.Context, a *vmmdpb.RunSandboxAction) { s.runSandboxAction(ctx, runner, wake, act, a) }
 	}
 	if runner != nil && profile.GetMode() == "read_write" {
 		act.saveProfile = func(ctx context.Context) (sandboxproto.ArchiveResult, error) {
-			return s.saveBrowserProfile(ctx, runner, wake, act)
+			return s.saveBrowserProfile(ctx, runner, wake, act, profileTool)
 		}
 		// Only a live view hands control back; the watcher outlives a
 		// detached stream and ends with the session.
 		if api.SandboxLiveViewersMax[wake.Plan.PlanIndex()] > 0 {
-			go s.watchHandback(context.WithoutCancel(ctx), runner, wake, act)
+			go s.watchHandback(context.WithoutCancel(ctx), runner, wake, act, profileTool)
 		}
 	}
 	if recording != nil {

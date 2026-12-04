@@ -41,6 +41,12 @@ func newImageCommand(command []string, process *api.ComposeProcess) (*ImageComma
 	return captured, nil
 }
 
+// NewImageCommand captures a Compose command and process override for a
+// profile that is not an image-only one, such as an uploaded image's.
+func NewImageCommand(command []string, process *api.ComposeProcess) (*ImageCommand, error) {
+	return newImageCommand(command, process)
+}
+
 // CaptureImageCommand builds a persisted image profile before work is queued.
 func CaptureImageCommand(command []string) ([]byte, error) {
 	return json.Marshal(Profile{Version: Version, Framework: "unknown", ImageCommand: &ImageCommand{

@@ -12516,6 +12516,13 @@ var (
 	SandboxBrowserProfileMaxMB              = [4]int{0, 100, 250, 500}
 	SandboxBrowserProfileIdleDays           = [4]int{0, 30, 90, 90}
 	SandboxBrowserProfileDowngradeGraceDays = 30
+	// ADR-20261124075005 amendment 10: an account keeps at most
+	// SandboxDesktopProfilesMax desktop profiles (a desktop user's home
+	// without caches), each saved at most SandboxDesktopProfileMaxMB.
+	// Idle deletion, the downgrade grace and the stored-bytes quota are the
+	// browser profiles'.
+	SandboxDesktopProfilesMax  = [4]int{0, 5, 50, 200}
+	SandboxDesktopProfileMaxMB = [4]int{0, 250, 500, 1000}
 	// ADR-20261201081510 §4: a browser session started with record: true
 	// writes at most SandboxBrowserRecordingFPS frames a second, in segments
 	// of SandboxBrowserRecordingSegmentSec, up to SandboxBrowserRecordingMaxMB
@@ -15567,6 +15574,15 @@ func (p Plan) RateLimitPerAccountRPM() int {
 const (
 	DeveloperLeaseDefault = 24 * time.Hour
 	DeveloperLeaseMin     = time.Hour
+)
+
+// DevPostgresLocalLoginMaxTTL is the longest a `gregale dev --local` login
+// on a developer database lives; it also ends with the session's lease.
+// DevPostgresLocalLoginsPerSession is how many such logins one developer
+// session may hold at once (ADR-20261203140817).
+const (
+	DevPostgresLocalLoginMaxTTL      = 12 * time.Hour
+	DevPostgresLocalLoginsPerSession = 4
 )
 
 // DeveloperLeaseMax returns the longest `gregale dev` lease the plan allows.

@@ -10090,6 +10090,21 @@ type ManagedPostgresLiveLoginAttempt struct {
 	AttemptedAt pgtype.Timestamptz
 }
 
+// ADR-20261203140817 developer-database logins for gregale dev --local; apid is the only writer; no secrets.
+type ManagedPostgresLocalLogin struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	DatabaseID  pgtype.UUID
+	AppID       pgtype.UUID
+	WorkspaceID string
+	ActorUserID pgtype.UUID
+	State       string
+	ExpiresAt   pgtype.Timestamptz
+	RevokedAt   pgtype.Timestamptz
+	RetryAt     pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
+}
+
 type ManagedPostgresMigrationRehearsal struct {
 	AccountID           pgtype.UUID
 	AppID               pgtype.UUID
@@ -17663,6 +17678,8 @@ type SandboxBrowserProfile struct {
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
 	LastUsedAt        pgtype.Timestamptz
+	// ADR-20261124075005 amendment 10: browser (a browser session's Chromium profile) or desktop (a desktop session's home); apid sets it at insert.
+	Kind string
 }
 
 // ADR-20261128180713 §2 browser profile saves agentd reserved (pending) or replaced (old); agentd inserts and deletes rows.

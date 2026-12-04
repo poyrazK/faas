@@ -31,11 +31,12 @@ type composeLocalImage struct {
 }
 
 // localImagesConflicts are deploy flags --local-images cannot be combined
-// with: other image or source selections, and atomic project releases.
+// with: other image or source selections, and the single-app previews.
+// Atomic project releases and the project --dry-run/--diff preview work
+// with it (ADR-20261130140000 amendment 1).
 var localImagesConflicts = []string{
 	"local-image", "image-archive", "image", "tarball", "repo", "repository", "template", "github",
-	"atomic", "safe", "verify", "migrate", "workers", "stabilize", "progressive",
-	"diff", "dry-run", "plan", "server-diff", "resume-upload-id",
+	"plan", "server-diff", "resume-upload-id",
 }
 
 func localImagesFlagProblem(explicit map[string]bool) error {
@@ -190,6 +191,16 @@ func planComposeLocalImages(ctx context.Context, dir string, cfg composeConfig, 
 // prepareComposeLocalImages reads the Compose file in dir, builds the
 // services that build, and returns the services to supply from local Docker.
 func prepareComposeLocalImages(ctx context.Context, dir string, only, exclude []string) ([]composeLocalImage, error) {
+	return composeLocalImagesIn(ctx, dir, only, exclude, true)
+}
+
+// previewComposeLocalImages lists the services --local-images would supply
+// for a --dry-run or --diff preview, without building or uploading anything.
+func previewComposeLocalImages(ctx context.Context, dir string, only, exclude []string) ([]composeLocalImage, error) {
+	return composeLocalImagesIn(ctx, dir, only, exclude, false)
+}
+
+func composeLocalImagesIn(ctx context.Context, dir string, only, exclude []string, build bool) ([]composeLocalImage, error) {
 	file := composeFileIn(dir)
 	if file == "" {
 		return nil, fmt.Errorf("--local-images needs a Compose file (%s) in %s", strings.Join(composeFileNames, ", "), dir)
@@ -206,17 +217,20 @@ func prepareComposeLocalImages(ctx context.Context, dir string, only, exclude []
 	if len(images) == 0 {
 		return nil, errors.New("--local-images found no service to supply: no selected service has build:, and no image: tag exists only on this machine")
 	}
-	var build []string
+	if !build {
+		return images, nil
+	}
+	var builds []string
 	for _, img := range images {
 		if img.build {
-			build = append(build, img.service)
+			builds = append(builds, img.service)
 		}
 	}
-	if len(build) > 0 {
+	if len(builds) > 0 {
 		if !jsonOutput {
-			PrintProgress(osStderr, "building %s with docker compose", strings.Join(build, ", "))
+			PrintProgress(osStderr, "building %s with docker compose", strings.Join(builds, ", "))
 		}
-		if _, err := runDockerEnv(ctx, dir, composeBuildEnv(), append([]string{"compose", "-f", file, "build"}, build...)...); err != nil {
+		if _, err := runDockerEnv(ctx, dir, composeBuildEnv(), append([]string{"compose", "-f", file, "build"}, builds...)...); err != nil {
 			return nil, err
 		}
 	}
@@ -225,13 +239,22 @@ func prepareComposeLocalImages(ctx context.Context, dir string, only, exclude []
 
 // localImagesScanContext names the local-image services on the scan, with
 // no uploads yet: nothing is uploaded until the plan shows the server
-// supports them.
+// supports them. The images also ride on ctx for the preview's plan check.
 func localImagesScanContext(ctx context.Context, images []composeLocalImage) context.Context {
 	names := make(map[string]string, len(images))
 	for _, img := range images {
 		names[img.service] = ""
 	}
+	ctx = context.WithValue(ctx, localImagesContextKey{}, images)
 	return api.ContextWithProjectLocalImages(ctx, names)
+}
+
+type localImagesContextKey struct{}
+
+// previewLocalImages are the services a --local-images scan named.
+func previewLocalImages(ctx context.Context) []composeLocalImage {
+	images, _ := ctx.Value(localImagesContextKey{}).([]composeLocalImage)
+	return images
 }
 
 // localImagesPlanProblem refuses a plan that does not mark every
