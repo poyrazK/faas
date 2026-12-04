@@ -17,7 +17,8 @@ import (
 
 // sandboxLocaleProbe serves one page on 127.0.0.1 (a secure context, which
 // the Geolocation API needs), opens it in the session's Chromium through
-// DevTools, and prints what the page reported in its title.
+// DevTools, and prints what the page reported in its title (which
+// /json/list HTML-escapes).
 const sandboxLocaleProbe = `
 const http = require('http');
 let accept = '';
@@ -33,7 +34,7 @@ http.createServer((req, res) => { accept = req.headers['accept-language'] || '';
   for (let i = 0; i < 80; i++) {
     const list = await (await fetch('http://127.0.0.1:9222/json/list')).json();
     const t = list.find((x) => x.title.startsWith('R{'));
-    if (t) { const o = JSON.parse(t.title.slice(1)); o.accept = accept; console.log(JSON.stringify(o)); process.exit(0); }
+    if (t) { const o = JSON.parse(t.title.slice(1).replace(/&quot;/g, '"').replace(/&amp;/g, '&')); o.accept = accept; console.log(JSON.stringify(o)); process.exit(0); }
     await new Promise((r) => setTimeout(r, 250));
   }
   console.log('timeout'); process.exit(1);
