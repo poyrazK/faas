@@ -53,8 +53,8 @@ func TestBuildEmergencyStats(t *testing.T) {
 		qEmergencyRuleApp: {vs(100, "rule", "GM-0001", "app", "app-scan"), vs(20, "rule", "GM-0001", "app", "app-real"),
 			vs(7, "rule", "GM-0004", "app", "app-next"), vs(3, "rule", "GM-0003", "app", "app-old")},
 		qEmergencyRuleApps: {vs(2, "rule", "GM-0001"), vs(1, "rule", "GM-0004"), vs(1, "rule", "GM-0003")},
-		qEmergencyChecks:   {vs(9000, "outcome", "clean"), vs(130, "outcome", "matched"), vs(4, "outcome", "skipped"), vs(1, "outcome", "error")},
-		qEmergencySkips:    {vs(3, "reason", "busy"), vs(1, "reason", "budget")},
+		qEmergencyChecks:   {vs(9000, "outcome", "clean"), vs(130, "outcome", "matched"), vs(4, "outcome", "skipped"), vs(1, "outcome", "error"), vs(6, "outcome", "refused")},
+		qEmergencySkips:    {vs(3, "reason", "busy"), vs(1, "reason", "budget"), vs(6, "reason", "network_budget")},
 		qEmergencyP95:      {vs(0.000412)},
 	}}
 	events := map[string][]state.EdgeRuleEvent{
@@ -87,7 +87,7 @@ func TestBuildEmergencyStats(t *testing.T) {
 	if got.Version != 9 || got.Source != EmergencyStatsObserved || got.Window != "24h0m0s" {
 		t.Errorf("header = %+v", got)
 	}
-	wantChecks := api.ObsWAFEmergencyChecks{Clean: 9000, Matched: 130, Skipped: 4, Errors: 1, SkippedBy: map[string]int64{"busy": 3, "budget": 1}, P95Ms: 0.412}
+	wantChecks := api.ObsWAFEmergencyChecks{Clean: 9000, Matched: 130, Skipped: 4, Errors: 1, Refused: 6, SkippedBy: map[string]int64{"busy": 3, "budget": 1, "network_budget": 6}, P95Ms: 0.412}
 	if fmt.Sprint(got.Checks) != fmt.Sprint(wantChecks) {
 		t.Errorf("checks = %+v, want %+v", got.Checks, wantChecks)
 	}

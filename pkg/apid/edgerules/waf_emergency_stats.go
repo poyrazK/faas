@@ -295,6 +295,8 @@ func emergencyChecks(q map[string][]promql.VectorSample) api.ObsWAFEmergencyChec
 			c.Skipped += count(s.Value)
 		case "error":
 			c.Errors += count(s.Value)
+		case "refused":
+			c.Refused += count(s.Value)
 		}
 	}
 	for _, s := range q[qEmergencySkips] {
