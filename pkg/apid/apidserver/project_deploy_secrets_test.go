@@ -70,7 +70,7 @@ func projectSecretArchiveCompose(t *testing.T, composeYAML string, withManifest 
 		t.Fatal(err)
 	}
 	if len(withManifest) > 0 && withManifest[0] {
-		body := []byte("# existing Gregale source manifest\n")
+		body := []byte("schema_version: 1\n")
 		if err := tw.WriteHeader(&tar.Header{Name: "repo/gregale.yml", Mode: 0600, Size: int64(len(body))}); err != nil {
 			t.Fatal(err)
 		}
