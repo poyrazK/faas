@@ -53,7 +53,7 @@ func problemJSON(p *api.Problem) []byte {
 }
 
 // reserveSnapshot reserves room for one archive: the plan's
-// SandboxWorkspaceMaxMB, within what is left of its
+// SandboxWorkspaceArchiveMaxMB, within what is left of its
 // SandboxSnapshotBytesPerAccount.
 func (s *Sandboxes) reserveSnapshot(ctx context.Context, ss *session) (agentstore.SandboxSnapshot, *api.Problem) {
 	plan := api.Plan(ss.claim.Plan)
@@ -66,7 +66,7 @@ func (s *Sandboxes) reserveSnapshot(ctx context.Context, ss *session) (agentstor
 		return agentstore.SandboxSnapshot{}, api.ErrAgentLimit(plan, "SandboxSnapshotBytesPerAccount", 0, 1)
 	}
 	snap, err := s.store.ReserveSandboxSnapshot(ctx, agentstore.SnapshotReservation{SnapshotID: uuid.NewString(),
-		AccountID: ss.claim.AccountID, SandboxID: ss.claim.ID, MaxBytes: int64(api.SandboxWorkspaceMaxMB[idx]) << 20,
+		AccountID: ss.claim.AccountID, SandboxID: ss.claim.ID, MaxBytes: int64(api.SandboxWorkspaceArchiveMaxMB[idx]) << 20,
 		QuotaBytes: quota, ExpiresAt: s.now().Add(time.Duration(api.SandboxSnapshotRetentionDays[idx]) * 24 * time.Hour)})
 	var limit *agentstore.LimitError
 	switch {

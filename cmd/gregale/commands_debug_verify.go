@@ -386,11 +386,11 @@ func verifyDebugIncident(dir *debugIncidentDirectory, input debugVerificationInp
 			}
 			next := debugVerificationNextCommand(out, from, options, wait)
 			savedCooldown := savedPath != "" && report.Resume != nil && report.RetryAt != nil && report.RetryAt.After(time.Now())
-			savedHealthRetry := savedCooldown && report.Reason == "health_unavailable"
+			savedReadRetry := savedCooldown && (report.Reason == "health_unavailable" || report.Reason == "rollback_operation_unavailable")
 			if ((resumeSet || dir != nil || savedCooldown) && out != nil && out.Next != nil && out.Next.Tool == "gregale_verify_incident_recovery") ||
 				((dir != nil || checkOutput != "") && report.shouldResumeRollout()) ||
 				((dir != nil || savedPath != "") && report.Resume != nil && report.Reason == debugVerifyWaitExpired) ||
-				((dir != nil || (resumeSet && savedPath != "") || savedHealthRetry) && next == "" && out != nil && report.Resume != nil && debugVerificationCanWait(*out)) {
+				((dir != nil || (resumeSet && savedPath != "") || savedReadRetry) && next == "" && out != nil && report.Resume != nil && debugVerificationCanWait(*out)) {
 				return retryCommand(savedPath, progress)
 			}
 			return next

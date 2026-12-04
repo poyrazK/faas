@@ -293,7 +293,7 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 		"recent promotion", "pinned recent promotion", "earlier promotion", "explicit recent promotion", "rollback recent promotion",
 		"explicit recent rollout",
 		"explicit pending service promotion", "explicit recent service handoff", "explicit settled service handoff",
-		"recreated environment", "health access denied", "MCP allowed", "MCP denied"} {
+		"recreated environment", "explicit environment replaced during verification", "health access denied", "MCP allowed", "MCP denied"} {
 		t.Run(mode, func(t *testing.T) {
 			now := time.Now().UTC().Truncate(time.Second)
 			before := now.Add(-20 * time.Minute)
@@ -328,7 +328,7 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 			fixAt := now.Add(-10 * time.Minute)
 			promotedAt := now.Add(-2 * time.Minute)
 			const rollbackID = "f83f2371-c5a8-4f97-9267-8cf19a41623a"
-			var rolloutReads atomic.Int32
+			var rolloutReads, healthReads atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet {
 					t.Errorf("verification performed a mutation: %s %s", r.Method, r.URL)
@@ -352,7 +352,12 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 						api.WriteProblem(w, api.NewProblem(http.StatusForbidden, "scope_denied", "Forbidden", "health access revoked"))
 						return
 					}
-					_ = enc.Encode(health)
+					current := health
+					healthReads.Add(1)
+					if mode == "explicit environment replaced during verification" && rolloutReads.Load() != 0 {
+						current.EnvironmentID = "replacement-env"
+					}
+					_ = enc.Encode(current)
 				case "/v1/apps/checkout/rollbacks/" + rollbackID:
 					_ = enc.Encode(api.RollbackOperation{
 						ID: rollbackID, AppID: prior.AppID, Scope: prior.Scope, TargetDeploymentID: d,
@@ -448,6 +453,15 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 				if mode == "recreated environment" {
 					if err == nil || rolloutReads.Load() != 0 {
 						t.Fatal("a recreated environment must invalidate the captured baseline before rollout evidence is read")
+					}
+					return
+				}
+				if mode == "explicit environment replaced during verification" {
+					var mismatch *inputError
+					if !errors.As(err, &mismatch) || mismatch.code != "baseline_scope_changed" ||
+						healthReads.Load() != 2 || rolloutReads.Load() != 1 || out.Verdict != "" {
+						t.Fatalf("replacement environment let verification publish an old verdict: verdict=%q health=%d rollouts=%d error=%v",
+							out.Verdict, healthReads.Load(), rolloutReads.Load(), err)
 					}
 					return
 				}

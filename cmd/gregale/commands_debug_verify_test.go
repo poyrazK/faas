@@ -593,10 +593,11 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name, limitedPath, reason string
+		name, limitedPath, reason, flag, value string
 	}{
-		{"serving", "/v1/deployments/new-release", "serving_period_unconfirmed"},
-		{"health", "/v1/apps/checkout/health", "health_unavailable"},
+		{"serving", "/v1/deployments/new-release", "serving_period_unconfirmed", "--after", rollbackCompleted.Format(time.RFC3339Nano)},
+		{"health", "/v1/apps/checkout/health", "health_unavailable", "--after", rollbackCompleted.Format(time.RFC3339Nano)},
+		{"rollback", "/v1/apps/checkout/rollbacks/" + rollbackID, "rollback_operation_unavailable", "--rollback-operation", rollbackID},
 	} {
 		t.Run("first saved report honors the "+tc.name+" cooldown", func(t *testing.T) {
 			var limitedReads atomic.Int32
@@ -626,12 +627,15 @@ func TestCmdDebugVerifyQuietStaging(t *testing.T) {
 			reportPath := filepath.Join(t.TempDir(), "first check.json")
 			args := []string{"--json", "debug", "verify", "--from", filename}
 			start := time.Now()
-			code := Run(append(args, "--after", rollbackCompleted.Format(time.RFC3339Nano), "--output", reportPath))
+			code := Run(append(args, tc.flag, tc.value, "--output", reportPath))
 			var report debugVerificationReport
 			want := "gregale --json debug verify --from " + recoveryArgument(filename) + " --resume " + recoveryArgument(reportPath) + " --save-next"
 			if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || code != 2 || limitedReads.Load() != 1 ||
 				report.Reason != tc.reason || report.RetryAt == nil || report.RetryAt.Sub(start) < 90*time.Second || report.NextCommand != want {
 				t.Fatalf("first verification lost its saved retry command: exit=%d reads=%d decode=%v output=%s", code, limitedReads.Load(), err, &stdout)
+			}
+			if tc.flag == "--rollback-operation" && (report.Resume == nil || report.Resume.RollbackOperationID != rollbackID) {
+				t.Fatalf("resume lost the rollback operation: %s", &stdout)
 			}
 
 			stdout.Reset()

@@ -107,7 +107,7 @@ class EventPublisher(Generic[E]):
         body = prepare_event_publication(self._contract, self._scope, value, options)
         if self._token is None:
             raise EventOutboxError("invalid_request")
-        response = await _EventTransport(self._scope, self._token, self._httpx_args).send(
+        response = await _EventTransport(self._scope, self._token, self._httpx_args, forward_hop=True).send(
             self._scope.app_slug, body, timeout=timeout
         )
         return _publication_outcome(response, self._scope, options.key)

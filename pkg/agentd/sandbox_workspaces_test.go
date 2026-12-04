@@ -118,7 +118,7 @@ func TestSandboxPersistGrantsAndRecords(t *testing.T) {
 	ok, failed, spoofed := fake.persists[0], fake.persists[1], fake.persists[2]
 	pro := api.PlanPro.PlanIndex()
 	if g := ok.grant; g.GetStorageKey() != agentstore.SandboxSnapshotKey(account, g.GetSnapshotId()) ||
-		g.GetMaxBytes() != int64(api.SandboxWorkspaceMaxMB[pro])<<20 || !ok.recorded.GetRecorded() {
+		g.GetMaxBytes() != int64(api.SandboxWorkspaceArchiveMaxMB[pro])<<20 || !ok.recorded.GetRecorded() {
 		t.Fatalf("persist: %v %v", g, ok.recorded)
 	}
 	snap, err := store.SandboxSnapshot(context.Background(), account, ok.grant.GetSnapshotId())

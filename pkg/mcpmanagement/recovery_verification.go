@@ -351,7 +351,8 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 	}
 
 	target := args.appArgs
-	if target.Project == "" && m.opts.Environments == nil {
+	nativeNamed := target.Project == "" && target.Environment != "" && m.opts.Environments == nil
+	if nativeNamed {
 		target.Environment = ""
 	}
 	app, env, err := m.scopedIncidentTarget(ctx, target)
@@ -362,14 +363,20 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 		(env.ID != "" && env.ID != baseline.EnvironmentID) {
 		return nil, invalid("baseline_scope_changed", "the incident belongs to a different app, project, or environment")
 	}
-	healthCtx, cancel := context.WithTimeout(ctx, api.AppHealthCollectionTimeout+2*time.Second)
-	var health api.AppHealthResponse
-	if args.Environment == "" {
-		health, err = m.client.GetAppHealth(healthCtx, args.App)
-	} else {
-		health, err = m.client.GetAppHealthInEnvironment(healthCtx, args.App, args.Environment)
+	readHealth := func(ctx context.Context) (api.AppHealthResponse, error) {
+		readCtx, cancel := context.WithTimeout(ctx, api.AppHealthCollectionTimeout+2*time.Second)
+		defer cancel()
+		if args.Environment == "" {
+			return m.client.GetAppHealth(readCtx, args.App)
+		}
+		return m.client.GetAppHealthInEnvironment(readCtx, args.App, args.Environment)
 	}
-	cancel()
+	matchesScope := func(health api.AppHealthResponse) bool {
+		return health.AppID == baseline.AppID && health.Scope == scope && health.EnvironmentID == baseline.EnvironmentID &&
+			(scope == api.DefaultEnvScope || health.ProjectID == baseline.ProjectID)
+	}
+	health, err := readHealth(ctx)
+	healthAvailable := err == nil
 	now = time.Now().UTC()
 	if err != nil {
 		var problem *api.APIError
@@ -379,8 +386,7 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 		out.inconclusive("health_unavailable", "The scoped health assessment is unavailable.")
 		out.keepLaterRetry(api.RetryAfterAt(err, now))
 	} else {
-		if health.AppID != baseline.AppID || health.Scope != scope || health.EnvironmentID != baseline.EnvironmentID ||
-			(scope != api.DefaultEnvScope && health.ProjectID != baseline.ProjectID) {
+		if !matchesScope(health) {
 			return nil, invalid("baseline_scope_changed", "the health assessment belongs to a different app or environment")
 		}
 		if args.RollbackOperationID != "" {
@@ -447,12 +453,24 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 		recapture = m.recoveryRecaptureAction(ctx, out, args.appArgs, health)
 	}
 	return &guardedRead{value: out, check: func(ctx context.Context) error {
-		current, currentEnv, err := m.scopedIncidentTarget(ctx, target)
-		if err != nil {
-			return err
-		}
-		if current.ID != app.ID || current.ProjectID != app.ProjectID || currentEnv.ID != env.ID || currentEnv.ProjectID != env.ProjectID {
-			return invalid("baseline_scope_changed", "the app or environment changed during verification")
+		// Native named verification gets its environment identity from health.
+		// Honor a server cooldown when the evidence already requires a retry.
+		if nativeNamed && healthAvailable && (out.Verdict != "inconclusive" || out.RetryAt == nil) {
+			current, err := readHealth(ctx)
+			if err != nil {
+				return err
+			}
+			if !matchesScope(current) {
+				return invalid("baseline_scope_changed", "the app or environment changed during verification")
+			}
+		} else {
+			current, currentEnv, err := m.scopedIncidentTarget(ctx, target)
+			if err != nil {
+				return err
+			}
+			if current.ID != app.ID || current.ProjectID != app.ProjectID || currentEnv.ID != env.ID || currentEnv.ProjectID != env.ProjectID {
+				return invalid("baseline_scope_changed", "the app or environment changed during verification")
+			}
 		}
 		if !m.requestReadAllowed(args.App, baseline.AppID) {
 			out.Recovery = nil
