@@ -1261,3 +1261,27 @@ func TestHostPolicyPublicEntryNoHTTPClosesPort80(t *testing.T) {
 		t.Fatalf("port 80 still open on the entry address:\n%s", out)
 	}
 }
+
+// TestHostPolicyRenderAcceptsHostNeighborDiscovery: the input chain's policy
+// is drop and neighbor advertisements are not conntrack-tracked, so the host's
+// own IPv6 needs an explicit ICMPv6 accept on every interface, not just the
+// tenant bridge. Without it IPv6 egress dies once the gateway's neighbor entry
+// is flushed (2026-12-03 on the OVH control plane).
+func TestHostPolicyRenderAcceptsHostNeighborDiscovery(t *testing.T) {
+	out := DefaultHostPolicy.Render()
+	input := out[strings.Index(out, "chain input {"):]
+	input = input[:strings.Index(input, "\n  }")]
+	rule := "    meta l4proto ipv6-icmp icmpv6 type { " + hostICMPv6Types + " } accept"
+	at := strings.Index(input, rule)
+	if at < 0 {
+		t.Fatalf("input chain lacks the host ICMPv6 accept %q:\n%s", rule, input)
+	}
+	for _, typ := range []string{"nd-neighbor-solicit", "nd-neighbor-advert", "nd-router-advert", "packet-too-big"} {
+		if !strings.Contains(hostICMPv6Types, typ) {
+			t.Errorf("host ICMPv6 accept misses %s", typ)
+		}
+	}
+	if bridgeDrop := strings.Index(input, `iifname "br-tenants" drop`); bridgeDrop < 0 || bridgeDrop > at {
+		t.Fatalf("host ICMPv6 accept must follow the tenant bridge drop so guests stay confined:\n%s", input)
+	}
+}

@@ -410,6 +410,11 @@ type PrivateInputAllowRule struct {
 // that resolves to this node (ADR-20261020123000).
 var tenantHairpinTCPPorts = []int{80, 443}
 
+// hostICMPv6Types are the ICMPv6 types the host's input chain accepts on
+// every interface: neighbor discovery (its own IPv6 needs it) and the error
+// types path MTU discovery and connection failures depend on.
+const hostICMPv6Types = "destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert"
+
 // DefaultHostPolicy is the platform-wide host nftables policy. Source of
 // truth for the deny-lists per spec §11. Do not inline these values
 // anywhere — every consumer of the host ruleset goes through HostPolicy and
@@ -778,6 +783,12 @@ func (h HostPolicy) Render() string {
 	fmt.Fprintf(&b, "    iifname %q tcp dport { %s } accept\n", h.BridgeName, joinInts(tenantHairpinTCPPorts, ","))
 	fmt.Fprintf(&b, "    iifname %q meta l4proto { icmp, ipv6-icmp } accept\n", h.BridgeName)
 	fmt.Fprintf(&b, "    iifname %q drop\n", h.BridgeName)
+	// The host's own IPv6 needs neighbor discovery: neighbor advertisements
+	// are not conntrack-tracked, so without this the gateway's replies drop
+	// under policy drop and IPv6 egress dies once the neighbor cache is
+	// flushed (2026-12-03: every Neon connect waited ~9 s for v6 to time
+	// out). Packet-too-big keeps v6 path MTU discovery working.
+	b.WriteString("    meta l4proto ipv6-icmp icmpv6 type { " + hostICMPv6Types + " } accept comment \"host ICMPv6: neighbor discovery and errors\"\n")
 	switch {
 	case len(h.PublicEntryAddrs) > 0:
 		// The drops come before sshd's accept, so the entry addresses carry
