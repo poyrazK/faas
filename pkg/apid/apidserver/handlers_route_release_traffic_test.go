@@ -159,3 +159,21 @@ func TestRouteReleaseComparisonHonorsWindowScopeAndSample(t *testing.T) {
 		t.Fatalf("selected release absent from scoped history: %v", problem)
 	}
 }
+
+func TestRouteReleaseComparisonKeepsProductionScopeForLegacyBaseline(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	window := requestAnalyticsWindow{From: now.Add(-time.Hour), Until: now.Add(-30 * time.Minute), AsOf: now}
+	store := &routeReleaseTestStore{environmentID: testRouteEnvID, markers: []sqlc.ListRouteTrafficReleasesRow{
+		{ID: testRouteBaseline, Scope: "default"},
+		{ID: testRouteCandidate, Scope: "production"},
+	}}
+	s := &server{store: store}
+	out, problem := s.readAppRouteReleases(t.Context(), testRouteBaseline, testRouteCandidate, testRouteEnvID,
+		"production", routeTrafficSelection{path: "/orders", method: "GET"}, window, testRouteBaseline, testRouteCandidate)
+	if problem != nil || out.Comparison == nil || len(store.reads) != 2 {
+		t.Fatalf("production comparison = %+v (%v), reads %+v", out.Comparison, problem, store.reads)
+	}
+	if baseline := store.reads[0]; baseline.Scope != "production" || baseline.DeploymentID != stringToPgUUID(testRouteBaseline) {
+		t.Fatalf("legacy baseline query = %+v, want selected baseline in production scope", baseline)
+	}
+}

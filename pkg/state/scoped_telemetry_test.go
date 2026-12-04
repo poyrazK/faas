@@ -216,7 +216,7 @@ func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 		count      int
 		admitted   pgtype.Timestamptz
 	}{
-		{deployment: legacy.ID, at: from, count: 12},
+		{deployment: legacy.ID, at: from, count: 12, admitted: state.NewPgtypeTime(from)},
 		{deployment: named.ID, at: cutover, count: 20},
 		{deployment: legacy.ID, at: cutover, count: 100, admitted: state.NewPgtypeTime(cutover)},
 	} {
@@ -239,6 +239,21 @@ func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 				window.from, window.until, row, err, window.count)
 		}
 	}
+
+	// The selected legacy baseline keeps the Production cutover filter.
+	// A request admitted before cutover still counts when it completes late.
+	productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,admitted_minute,count)
+		VALUES($1,$2,$3,'/orders','GET',200,120000,$4,$5,4)`, account.ID, app.ID, legacy.ID, until, from)
+	baselineTraffic, err := store.ReadRouteTraffic(ctx, sqlc.ReadRouteTrafficParams{
+		AccountID: state.NewPgtypeUUID(uuid.MustParse(account.ID)), AppID: state.NewPgtypeUUID(uuid.MustParse(app.ID)),
+		Scope: env.Slug, EnvironmentID: env.ID, DeploymentID: state.NewPgtypeUUID(uuid.MustParse(legacy.ID)),
+		Method: "GET", Path: "/orders", WindowFrom: state.NewPgtypeTime(from), WindowUntil: state.NewPgtypeTime(until),
+		CohortCompletedUntil: state.NewPgtypeTime(until.Add(api.CustomerRequestEnvelopeTimeout)),
+	})
+	if err != nil || baselineTraffic.AmbiguousScope || baselineTraffic.AdmissionUnknown || baselineTraffic.Requests != 16 {
+		t.Fatalf("production release baseline = %+v (%v), want 16 pre-cutover requests", baselineTraffic, err)
+	}
+
 	for _, sample := range []struct {
 		deployment, path string
 		at               time.Time

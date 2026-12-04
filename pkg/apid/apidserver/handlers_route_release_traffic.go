@@ -124,7 +124,7 @@ func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, env
 	defer cancel()
 	params := sqlc.ReadRouteTrafficParams{
 		AccountID: stringToPgUUID(accountID), AppID: stringToPgUUID(appID), EnvironmentID: environmentID,
-		Method: selection.method, Path: selection.path,
+		Scope: scope, Method: selection.method, Path: selection.path,
 	}
 	rows, err := loadRouteTrafficReleaseRows(ctx, reader, accountID, appID, environmentID, scope, baseline, candidate, window.Until)
 	if err != nil {
@@ -155,7 +155,7 @@ func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, env
 			return data, nil
 		}
 		arg := params
-		arg.Scope, arg.DeploymentID = row.Scope, stringToPgUUID(row.ID)
+		arg.DeploymentID = stringToPgUUID(row.ID)
 		arg.CohortCompletedUntil = pgtype.Timestamptz{Time: window.Until.Add(api.CustomerRequestEnvelopeTimeout), Valid: true}
 		if _, err := readConfirmedRouteTraffic(ctx, reader, arg, &data); err != nil {
 			return data, err

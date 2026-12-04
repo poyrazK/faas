@@ -305,9 +305,6 @@ func joinContract(ops []Operation, rows map[string]*Route, row func(string, stri
 }
 
 func classify(r *Route, in Inputs) {
-	if in.Usage != nil && !in.Usage.RoutesTruncated {
-		r.TrafficKnown = true
-	}
 	productionUnknown := in.Monitor == nil && (in.Unavailable["production"] != "" || in.Unavailable["production_report"] != "")
 	canaryUnknown := in.HealthGate == nil && in.Unavailable["canary"] != ""
 	switch {

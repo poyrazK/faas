@@ -35,8 +35,7 @@ WITH route_rows AS (
               -- Production used the legacy default scope before named cutover.
               -- Use deployment creation as the lower bound. Promotion to
               -- 100% can happen after a release has already served traffic.
-              WHEN sqlc.arg(scope)::text='production' AND d.scope='default'
-                   AND sqlc.narg(deployment_id)::uuid IS NULL THEN
+              WHEN sqlc.arg(scope)::text='production' AND d.scope='default' THEN
                 CASE WHEN t.received_at<date_bin('1 minute',d.created_at,'epoch'::timestamptz) THEN false
                      WHEN d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at
                           OR t.admitted_minute + interval '1 minute'<=d.serving_ended_at THEN true

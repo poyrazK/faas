@@ -80,7 +80,7 @@ func TestBuildJoinsProtectionsAndGaps(t *testing.T) {
 		t.Errorf("debug = %+v", debug)
 	}
 	legacy := byKey["DELETE /legacy"]
-	if legacy.Protection != "none" || !reflect.DeepEqual(legacy.Gaps, []string{GapNoTraffic}) {
+	if legacy.Protection != "none" || legacy.TrafficKnown || hasGap(legacy, GapNoTraffic) {
 		t.Errorf("legacy = %+v", legacy)
 	}
 	if s.Summary != (Summary{Routes: 5, Protected: 3, Unprotected: 1, Rollback: 1}) {
@@ -106,7 +106,7 @@ func TestBuildAmbiguousShapeAndUnavailableSections(t *testing.T) {
 		t.Fatalf("ambiguous shape merged rows: %+v", s.Routes)
 	}
 	for _, r := range s.Routes {
-		if r.Path == "/items/{itemId}" && (!r.InContract || !reflect.DeepEqual(r.Gaps, []string{GapNoTraffic})) {
+		if r.Path == "/items/{itemId}" && (!r.InContract || r.TrafficKnown || hasGap(r, GapNoTraffic)) {
 			t.Errorf("contract row = %+v", r)
 		}
 		if r.Path != "/items/{itemId}" && (r.InContract || r.ContractPath != "") {
@@ -139,5 +139,16 @@ func TestBuildTruncatedTrafficDoesNotProveZeroRequests(t *testing.T) {
 	}
 	if len(s.Routes) != 2 || !s.Routes[0].TrafficKnown || s.Routes[0].Requests != 10 || s.Routes[1].TrafficKnown || hasGap(s.Routes[1], GapNoTraffic) {
 		t.Fatalf("routes = %+v", s.Routes)
+	}
+}
+
+func TestBuildEmptyObservedTrafficDoesNotProveZeroRequests(t *testing.T) {
+	s := Build(Inputs{
+		ContractCaptured: true,
+		Contract:         []Operation{{Method: "GET", Path: "/missing"}},
+		Usage:            &api.RouteCustomerUsageResponse{Coverage: "observed_only"},
+	})
+	if len(s.Routes) != 1 || s.Routes[0].TrafficKnown || hasGap(s.Routes[0], GapNoTraffic) {
+		t.Fatalf("empty observed traffic was treated as known zero: %+v", s.Routes)
 	}
 }

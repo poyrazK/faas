@@ -963,8 +963,7 @@ WITH route_rows AS (
               -- Production used the legacy default scope before named cutover.
               -- Use deployment creation as the lower bound. Promotion to
               -- 100% can happen after a release has already served traffic.
-              WHEN $2::text='production' AND d.scope='default'
-                   AND $3::uuid IS NULL THEN
+              WHEN $2::text='production' AND d.scope='default' THEN
                 CASE WHEN t.received_at<date_bin('1 minute',d.created_at,'epoch'::timestamptz) THEN false
                      WHEN d.serving_ended_at IS NULL OR t.received_at<d.serving_ended_at
                           OR t.admitted_minute + interval '1 minute'<=d.serving_ended_at THEN true
@@ -978,14 +977,14 @@ WITH route_rows AS (
                 SELECT 1 FROM project_environment_workload_deployment_specs ds
                 JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id
                 WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
-                AND spec.environment_id=nullif($4::text,'')::uuid
+                AND spec.environment_id=nullif($3::text,'')::uuid
               ) THEN true
               ELSE NULL END AS in_scope
   FROM request_telemetry t
   LEFT JOIN deployments d ON $2::text<>'' AND d.id=t.deployment_id AND d.app_id=t.app_id
-  WHERE t.account_id=$5 AND t.app_id=$6
-  AND ($3::uuid IS NULL OR t.deployment_id IN (
-    $3::uuid, '00000000-0000-0000-0000-000000000000'::uuid
+  WHERE t.account_id=$4 AND t.app_id=$5
+  AND ($6::uuid IS NULL OR t.deployment_id IN (
+    $6::uuid, '00000000-0000-0000-0000-000000000000'::uuid
   ))
   AND t.method=$7::text
   AND t.route IN ($8::text, t.method || ' ' || $8::text)
@@ -1019,10 +1018,10 @@ FROM ranked
 type ReadRouteTrafficParams struct {
 	CohortCompletedUntil pgtype.Timestamptz
 	Scope                string
-	DeploymentID         pgtype.UUID
 	EnvironmentID        string
 	AccountID            pgtype.UUID
 	AppID                pgtype.UUID
+	DeploymentID         pgtype.UUID
 	Method               string
 	Path                 string
 	WindowFrom           pgtype.Timestamptz
@@ -1044,10 +1043,10 @@ func (q *Queries) ReadRouteTraffic(ctx context.Context, db DBTX, arg ReadRouteTr
 	row := db.QueryRow(ctx, readRouteTraffic,
 		arg.CohortCompletedUntil,
 		arg.Scope,
-		arg.DeploymentID,
 		arg.EnvironmentID,
 		arg.AccountID,
 		arg.AppID,
+		arg.DeploymentID,
 		arg.Method,
 		arg.Path,
 		arg.WindowFrom,
