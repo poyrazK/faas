@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,6 +14,8 @@ import (
 )
 
 const automaticReleaseCaptureBatch = 16
+
+var errAutomaticSnapshotCoveragePending = errors.New("automatic performance snapshot telemetry coverage is pending")
 
 func startAutomaticReleasePerformanceSnapshots(ctx context.Context, s *server, log *slog.Logger, getenv func(string) string) {
 	store, ok := s.store.(state.AutomaticReleasePerformanceSnapshotStore)
@@ -124,11 +127,40 @@ func (s *server) captureReleasePerformance(ctx context.Context, store state.Auto
 	summary, evidence, err := debugcompare.BuildAutomaticSnapshot(ctx, app.ID, baseline.String(), handoff.TargetID,
 		handoff.RecordedAt, now, days, func(ctx context.Context, id string, from, until time.Time, route string) (map[string]debugcompare.Stats, error) {
 			return s.fetchRouteStats(ctx, app.ID, stringToPgUUID(id), from, until, route, false)
-		})
+		}, s.automaticSnapshotCoverage(app.ID, now))
+	if errors.Is(err, errAutomaticSnapshotCoveragePending) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	return store.SaveAutomaticReleasePerformanceSnapshot(ctx, handoff, summary, evidence)
+}
+
+func (s *server) automaticSnapshotCoverage(appID string, asOf time.Time) debugcompare.SnapshotCoverage {
+	reader, _ := s.store.(requestAnalyticsCompletenessReader)
+	return func(ctx context.Context, from, until time.Time) (bool, error) {
+		return checkAutomaticSnapshotCoverage(ctx, reader, appID, from, until, asOf)
+	}
+}
+
+// Automatic comparisons use raw request telemetry. Coverage must describe the
+// full retained window, including the period in which gateway rows settle.
+func checkAutomaticSnapshotCoverage(ctx context.Context, reader requestAnalyticsCompletenessReader, appID string, from, until, asOf time.Time) (bool, error) {
+	if reader == nil || until.After(asOf.Add(-api.RequestAnalyticsSettleLag)) {
+		return false, errAutomaticSnapshotCoveragePending
+	}
+	gaps, err := reader.RequestTelemetryCompleteness(ctx, appID, from, until)
+	switch {
+	case err != nil:
+		return false, err
+	case slices.Contains(gaps, "telemetry_window_incomplete"):
+		return false, nil
+	case len(gaps) != 0:
+		return false, errAutomaticSnapshotCoveragePending
+	default:
+		return true, nil
+	}
 }
 
 func (s *server) releasePerformanceCaptureRetention(ctx context.Context, app state.App) (int, error) {

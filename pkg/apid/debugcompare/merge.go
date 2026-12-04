@@ -1,10 +1,18 @@
 package debugcompare
 
 import (
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
+
+func namedComparisonRoutes(routes []api.DebugCompareRouteStats) []api.DebugCompareRouteStats {
+	return slices.DeleteFunc(routes, func(row api.DebugCompareRouteStats) bool {
+		return row.Route == "" || row.Route == "__route_other__" || strings.HasSuffix(row.Route, " __route_other__")
+	})
+}
 
 func merge(source, mirror map[string]Stats) []api.DebugCompareRouteStats {
 	routes := make(map[string]api.DebugCompareRouteStats, len(source)+len(mirror))

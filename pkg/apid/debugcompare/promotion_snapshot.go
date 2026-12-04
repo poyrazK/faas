@@ -35,7 +35,7 @@ func PromotionCaptureTiming(p api.ReleasePerformancePromotion, now time.Time, re
 	}
 }
 
-func BuildPromotionSnapshot(ctx context.Context, appID string, p api.ReleasePerformancePromotion, now time.Time, retentionDays int, fetch Fetch) (api.ReleasePerformanceSnapshotSummary, []byte, error) {
+func BuildPromotionSnapshot(ctx context.Context, appID string, p api.ReleasePerformancePromotion, now time.Time, retentionDays int, fetch Fetch, coverage SnapshotCoverage) (api.ReleasePerformanceSnapshotSummary, []byte, error) {
 	var summary api.ReleasePerformanceSnapshotSummary
 	status, ready := PromotionCaptureTiming(p, now, retentionDays)
 	if status != api.ReleasePerformanceCapturePending {
@@ -49,25 +49,25 @@ func BuildPromotionSnapshot(ctx context.Context, appID string, p api.ReleasePerf
 	if err != nil || id == uuid.Nil {
 		return summary, nil, errors.New("automatic promotion capture requires a recorded promotion ID")
 	}
-	comparison, problem := Build(ctx, appID, api.DebugCompareRequest{
+	comparison, sourceWindow, mirrorWindow, problem := selection(ctx, appID, api.DebugCompareRequest{
 		Source: p.BaselineDeploymentID, Mirror: p.TargetDeploymentID, Since: AutomaticWindow.String(),
 		BeforeAfter: &api.DebugCompareBeforeAfterRequest{
 			BaselineUntil: p.RolloutStartedAt.UTC().Truncate(time.Minute).Format(time.RFC3339Nano),
 			TargetUntil:   ready.Add(-api.RouteHealthIngestionLag).Format(time.RFC3339Nano),
 		},
-	}, retentionDays, now, fetch, nil)
+	}, retentionDays, now, nil)
 	if problem != nil {
 		return summary, nil, errors.New(problem.Detail)
 	}
 	comparison.BeforeAfter.Source = "recorded_promotion"
 	comparison.BeforeAfter.CutoverAt = p.PromotedAt.UTC().Format(time.RFC3339Nano)
-	evidence, err := encodeAutomaticSnapshot(comparison)
+	evidence, evidenceStatus, err := buildAutomaticEvidence(ctx, comparison, sourceWindow, mirrorWindow, fetch, coverage)
 	if err != nil {
 		return summary, nil, err
 	}
 	return api.ReleasePerformanceSnapshotSummary{
 		ID:                   uuid.NewSHA1(app, []byte("gregale.automatic-promotion.v1:"+id.String())).String(),
 		BaselineDeploymentID: comparison.Source, TargetDeploymentID: comparison.Mirror, ObservedAt: now.UTC(),
-		CaptureSource: api.ReleasePerformanceCapturePromotion, EvidenceStatus: automaticEvidenceStatus(comparison), PromotionID: id.String(),
+		CaptureSource: api.ReleasePerformanceCapturePromotion, EvidenceStatus: evidenceStatus, PromotionID: id.String(),
 	}, evidence, nil
 }

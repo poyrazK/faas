@@ -12,6 +12,10 @@ import (
 
 const AutomaticWindow = 30 * time.Minute
 
+// SnapshotCoverage verifies raw delivery over an exact capture window.
+// A false result records insufficient evidence. An error leaves capture pending.
+type SnapshotCoverage func(ctx context.Context, from, until time.Time) (bool, error)
+
 // AutomaticCaptureTiming uses the same complete-minute boundary and ingestion
 // lag as a recorded cutover comparison. A partial window is never captured.
 func AutomaticCaptureTiming(handoff, now time.Time, retentionDays int) api.ReleasePerformanceCaptureStatus {
@@ -33,7 +37,7 @@ func AutomaticCaptureTiming(handoff, now time.Time, retentionDays int) api.Relea
 
 // BuildAutomaticSnapshot records a full handoff with a deterministic identity
 // based on its receipt, independent of later ingestion or worker retries.
-func BuildAutomaticSnapshot(ctx context.Context, appID, baseline, target string, handoff, now time.Time, retentionDays int, fetch Fetch) (api.ReleasePerformanceSnapshotSummary, []byte, error) {
+func BuildAutomaticSnapshot(ctx context.Context, appID, baseline, target string, handoff, now time.Time, retentionDays int, fetch Fetch, coverage SnapshotCoverage) (api.ReleasePerformanceSnapshotSummary, []byte, error) {
 	var summary api.ReleasePerformanceSnapshotSummary
 	if AutomaticCaptureTiming(handoff, now, retentionDays).Status != api.ReleasePerformanceCapturePending {
 		return summary, nil, errors.New("automatic performance capture window is not ready")
@@ -42,9 +46,9 @@ func BuildAutomaticSnapshot(ctx context.Context, appID, baseline, target string,
 	if err != nil {
 		return summary, nil, err
 	}
-	response, problem := Build(ctx, appID, api.DebugCompareRequest{
+	response, sourceWindow, mirrorWindow, problem := selection(ctx, appID, api.DebugCompareRequest{
 		Source: baseline, Mirror: target, Since: AutomaticWindow.String(), BeforeAfter: &api.DebugCompareBeforeAfterRequest{},
-	}, retentionDays, now, fetch, func(context.Context, string, string) (time.Time, *api.Problem) {
+	}, retentionDays, now, func(context.Context, string, string) (time.Time, *api.Problem) {
 		return handoff, nil
 	})
 	if problem != nil {
@@ -55,7 +59,7 @@ func BuildAutomaticSnapshot(ctx context.Context, appID, baseline, target string,
 		view.TargetWindow.RetentionClamped || view.TargetWindow.SettlingClamped {
 		return summary, nil, errors.New("automatic performance capture requires full before and after windows")
 	}
-	evidence, err := encodeAutomaticSnapshot(response)
+	evidence, status, err := buildAutomaticEvidence(ctx, response, sourceWindow, mirrorWindow, fetch, coverage)
 	if err != nil {
 		return summary, nil, err
 	}
@@ -63,7 +67,7 @@ func BuildAutomaticSnapshot(ctx context.Context, appID, baseline, target string,
 	return api.ReleasePerformanceSnapshotSummary{
 		ID: uuid.NewSHA1(app, []byte(identity)).String(), BaselineDeploymentID: response.Source,
 		TargetDeploymentID: response.Mirror, ObservedAt: now.UTC(),
-		CaptureSource: api.ReleasePerformanceCaptureAutomatic, EvidenceStatus: automaticEvidenceStatus(response),
+		CaptureSource: api.ReleasePerformanceCaptureAutomatic, EvidenceStatus: status,
 	}, evidence, nil
 }
 
@@ -107,7 +111,7 @@ func AutomaticRolloutCaptureTiming(stage api.DebugCompareRolloutStage, now time.
 	}
 }
 
-func BuildAutomaticRolloutSnapshot(ctx context.Context, appID, baseline, target string, stage api.DebugCompareRolloutStage, now time.Time, retentionDays int, fetch Fetch) (api.ReleasePerformanceSnapshotSummary, []byte, error) {
+func BuildAutomaticRolloutSnapshot(ctx context.Context, appID, baseline, target string, stage api.DebugCompareRolloutStage, now time.Time, retentionDays int, fetch Fetch, coverage SnapshotCoverage) (api.ReleasePerformanceSnapshotSummary, []byte, error) {
 	var summary api.ReleasePerformanceSnapshotSummary
 	if status, _ := AutomaticRolloutCaptureTiming(stage, now, retentionDays); status != api.ReleasePerformanceCapturePending {
 		return summary, nil, errors.New("automatic rollout stage capture is not ready")
@@ -120,50 +124,79 @@ func BuildAutomaticRolloutSnapshot(ctx context.Context, appID, baseline, target 
 	if err != nil || stageID == uuid.Nil {
 		return summary, nil, errors.New("automatic rollout stage capture requires a recorded stage ID")
 	}
-	response, problem := BuildRollout(ctx, appID, api.DebugCompareRequest{
+	response, window, problem := selectRollout(ctx, appID, api.DebugCompareRequest{
 		Source: baseline, Mirror: target, RolloutStage: &api.DebugCompareRolloutStageRequest{ID: stageID.String()},
-	}, retentionDays, now, fetch, func(context.Context, string, string, api.DebugCompareRolloutStageRequest) ([]api.DebugCompareRolloutStage, error) {
+	}, retentionDays, now, func(context.Context, string, string, api.DebugCompareRolloutStageRequest) ([]api.DebugCompareRolloutStage, error) {
 		return []api.DebugCompareRolloutStage{stage}, nil
 	})
 	if problem != nil {
 		return summary, nil, errors.New(problem.Detail)
 	}
 	view := response.RolloutStage
-	var evidenceStatus string
 	switch view.Status {
-	case api.DebugRolloutAvailable:
-		evidenceStatus = api.ReleasePerformanceEvidenceAvailable
-	case api.DebugRolloutInsufficientSamples:
-		evidenceStatus = api.ReleasePerformanceEvidenceInsufficient
-	case api.DebugRolloutNoCompleteMinutes:
-		evidenceStatus = api.ReleasePerformanceEvidenceNoCompleteMinutes
+	case api.DebugRolloutAvailable, api.DebugRolloutNoCompleteMinutes:
 	default:
 		return summary, nil, errors.New("rollout stage evidence is unavailable")
 	}
 	if view.Window != nil && (view.Window.RetentionClamped || view.Window.SettlingClamped) {
 		return summary, nil, errors.New("automatic rollout capture requires the full settled stage")
 	}
-	evidence, err := encodeAutomaticSnapshot(response)
+	evidence, status, err := buildAutomaticEvidence(ctx, response, window, window, fetch, coverage)
 	if err != nil {
 		return summary, nil, err
 	}
 	return api.ReleasePerformanceSnapshotSummary{
 		ID:                   uuid.NewSHA1(app, []byte("gregale.automatic-rollout-stage.v1:"+stageID.String())).String(),
 		BaselineDeploymentID: response.Source, TargetDeploymentID: response.Mirror, ObservedAt: now.UTC(),
-		CaptureSource: api.ReleasePerformanceCaptureRolloutStage, EvidenceStatus: evidenceStatus, RolloutStageID: stageID.String(),
+		CaptureSource: api.ReleasePerformanceCaptureRolloutStage, EvidenceStatus: status, RolloutStageID: stageID.String(),
 	}, evidence, nil
 }
 
-func encodeAutomaticSnapshot(comparison api.DebugCompareResponse) ([]byte, error) {
+func buildAutomaticEvidence(ctx context.Context, comparison api.DebugCompareResponse, sourceWindow, mirrorWindow bounds, fetch Fetch, coverage SnapshotCoverage) ([]byte, string, error) {
+	status := api.ReleasePerformanceEvidenceNoCompleteMinutes
+	if comparison.RolloutStage == nil || comparison.RolloutStage.Status != api.DebugRolloutNoCompleteMinutes {
+		// Check delivery before reading statistics, so a backlog clearing
+		// between the two cannot validate an earlier, incomplete read.
+		complete, err := checkAutomaticSnapshotCoverage(ctx, sourceWindow, mirrorWindow, coverage)
+		if err != nil {
+			return nil, "", err
+		}
+		if complete {
+			var problem *api.Problem
+			comparison, problem = readStats(ctx, comparison, sourceWindow, mirrorWindow, fetch)
+			if problem != nil {
+				return nil, "", errors.New(problem.Detail)
+			}
+			comparison.Routes = namedComparisonRoutes(comparison.Routes)
+		} else {
+			comparison.Routes = []api.DebugCompareRouteStats{}
+		}
+		status = automaticEvidenceStatus(comparison)
+		if comparison.RolloutStage != nil && status == api.ReleasePerformanceEvidenceInsufficient {
+			comparison.RolloutStage.Status = api.DebugRolloutInsufficientSamples
+		}
+	}
 	evidence, err := json.Marshal(api.ReleasePerformanceSnapshotEvidence{
 		Comparison: comparison, TraceBreakdowns: []api.DebugCompareTraceBreakdown{},
 		MinimumRequests: api.RouteHealthMinLatencyRequests,
 	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if len(evidence) > SnapshotMaxEvidenceBytes {
-		return nil, errors.New("the automatic performance snapshot exceeds the evidence size limit")
+		return nil, "", errors.New("the automatic performance snapshot exceeds the evidence size limit")
 	}
-	return evidence, nil
+	return evidence, status, nil
+}
+
+func checkAutomaticSnapshotCoverage(ctx context.Context, baseline, target bounds, coverage SnapshotCoverage) (bool, error) {
+	if coverage == nil {
+		return false, errors.New("automatic performance capture requires verifiable telemetry windows")
+	}
+	baselineComplete, err := coverage(ctx, baseline.start, baseline.end)
+	if err != nil || baseline == target {
+		return baselineComplete, err
+	}
+	targetComplete, err := coverage(ctx, target.start, target.end)
+	return baselineComplete && targetComplete, err
 }

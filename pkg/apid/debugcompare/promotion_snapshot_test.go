@@ -71,7 +71,7 @@ func TestPromotionSnapshotKeepsTwoFullTrafficWindowsAndIdentity(t *testing.T) {
 		return map[string]Stats{"/checkout": {P95: 170, N: 101}}, nil
 	}
 	ctx := context.Background()
-	summary, raw, err := BuildPromotionSnapshot(ctx, app, p, ready, 3, fetch)
+	summary, raw, err := BuildPromotionSnapshot(ctx, app, p, ready, 3, fetch, verifiedSnapshotCoverage)
 	if err != nil || reads != 2 || summary.CaptureSource != api.ReleasePerformanceCapturePromotion || summary.PromotionID != p.ID || summary.EvidenceStatus != api.ReleasePerformanceEvidenceAvailable {
 		t.Fatalf("unexpected snapshot: %+v, %v", summary, err)
 	}
@@ -82,12 +82,12 @@ func TestPromotionSnapshotKeepsTwoFullTrafficWindowsAndIdentity(t *testing.T) {
 	if view := evidence.Comparison.BeforeAfter; view.Source != "recorded_promotion" || view.CutoverAt != p.PromotedAt.Format(time.RFC3339Nano) || view.BaselineWindow.End != beforeEnd.Format(time.RFC3339Nano) {
 		t.Fatalf("incorrect stored promotion evidence: %+v", view)
 	}
-	retry, _, err := BuildPromotionSnapshot(ctx, app, p, ready.Add(time.Minute), 3, fetch)
+	retry, _, err := BuildPromotionSnapshot(ctx, app, p, ready.Add(time.Minute), 3, fetch, verifiedSnapshotCoverage)
 	if err != nil || summary.ID != retry.ID {
 		t.Fatalf("retry changed snapshot identity: %+v, %v", retry, err)
 	}
 	p.ID = "d1000000-0000-0000-0000-000000000002"
-	second, _, err := BuildPromotionSnapshot(ctx, app, p, ready, 3, fetch)
+	second, _, err := BuildPromotionSnapshot(ctx, app, p, ready, 3, fetch, verifiedSnapshotCoverage)
 	if err != nil || summary.ID == second.ID {
 		t.Fatalf("separate promotion reused snapshot identity: %+v, %v", second, err)
 	}

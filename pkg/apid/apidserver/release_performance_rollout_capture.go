@@ -64,7 +64,10 @@ func (s *server) captureRolloutStage(ctx context.Context, store state.RolloutRel
 	summary, evidence, err := debugcompare.BuildAutomaticRolloutSnapshot(ctx, app.ID, capture.BaselineID, capture.TargetID,
 		capture.Stage, now, days, func(ctx context.Context, id string, from, until time.Time, route string) (map[string]debugcompare.Stats, error) {
 			return s.fetchRouteStats(ctx, app.ID, stringToPgUUID(id), from, until, route, true)
-		})
+		}, s.automaticSnapshotCoverage(app.ID, now))
+	if errors.Is(err, errAutomaticSnapshotCoveragePending) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

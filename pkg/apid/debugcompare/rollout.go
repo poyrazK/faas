@@ -13,44 +13,63 @@ type LoadRolloutStages func(context.Context, string, string, api.DebugCompareRol
 // BuildRollout selects a recorded interval and reads both deployments over its
 // complete, retained telemetry minutes.
 func BuildRollout(ctx context.Context, appID string, req api.DebugCompareRequest, retentionDays int, now time.Time, fetch Fetch, load LoadRolloutStages) (api.DebugCompareResponse, *api.Problem) {
+	out, selected, problem := selectRollout(ctx, appID, req, retentionDays, now, load)
+	if problem != nil || out.RolloutStage.Window == nil {
+		return out, problem
+	}
+	out, problem = readStats(ctx, out, selected, selected, fetch)
+	if problem != nil {
+		return out, problem
+	}
+	out.Routes = namedComparisonRoutes(out.Routes)
+	for _, row := range out.Routes {
+		if row.SourceN >= out.RolloutStage.MinimumRequests && row.MirrorN >= out.RolloutStage.MinimumRequests {
+			return out, nil
+		}
+	}
+	out.RolloutStage.Status = api.DebugRolloutInsufficientSamples
+	return out, nil
+}
+
+func selectRollout(ctx context.Context, appID string, req api.DebugCompareRequest, retentionDays int, now time.Time, load LoadRolloutStages) (api.DebugCompareResponse, bounds, *api.Problem) {
 	out := api.DebugCompareResponse{AppID: appID, RouteFilter: req.Route, Routes: []api.DebugCompareRouteStats{}}
 	source, sourceErr := uuid.Parse(req.Source)
 	mirror, mirrorErr := uuid.Parse(req.Mirror)
 	if sourceErr != nil || mirrorErr != nil || source == uuid.Nil || mirror == uuid.Nil || source == mirror {
-		return out, api.ErrValidation("rollout comparison requires two distinct deployment ids")
+		return out, bounds{}, api.ErrValidation("rollout comparison requires two distinct deployment ids")
 	}
 	out.Source, out.Mirror = source.String(), mirror.String()
 	if req.RolloutStage == nil || req.BeforeAfter != nil || req.Since != "" || req.Until != "" {
-		return out, api.ErrValidation("rollout comparison uses the recorded stage window")
+		return out, bounds{}, api.ErrValidation("rollout comparison uses the recorded stage window")
 	}
 	selection := *req.RolloutStage
 	var saved bounds
 	if req.Windows != nil {
 		if selection.ID == "" || selection.List || selection.Step != 0 {
-			return out, api.ErrValidation("a saved rollout comparison requires the recorded stage id")
+			return out, bounds{}, api.ErrValidation("a saved rollout comparison requires the recorded stage id")
 		}
 		var problem *api.Problem
 		saved, _, problem = parseSavedWindows(req, retentionDays, now, false)
 		if problem != nil {
-			return out, problem
+			return out, bounds{}, problem
 		}
 	}
 	if selection.Step < 0 || selection.Step > 2_147_483_647 ||
 		(selection.List && (selection.ID != "" || selection.Step != 0)) ||
 		(selection.ID != "" && selection.Step != 0) {
-		return out, api.ErrValidation("list rollout stages or select one stage by id or step")
+		return out, bounds{}, api.ErrValidation("list rollout stages or select one stage by id or step")
 	}
 	if selection.ID != "" {
 		id, err := uuid.Parse(selection.ID)
 		if err != nil || id == uuid.Nil {
-			return out, api.ErrValidation("rollout stage id must be a nonzero UUID")
+			return out, bounds{}, api.ErrValidation("rollout stage id must be a nonzero UUID")
 		}
 		selection.ID = id.String()
 	}
 
 	stages, err := load(ctx, out.Source, out.Mirror, selection)
 	if err != nil {
-		return out, api.ErrCapacity("could not read recorded rollout stages")
+		return out, bounds{}, api.ErrCapacity("could not read recorded rollout stages")
 	}
 	view := &api.DebugCompareRolloutStageResult{Status: api.DebugRolloutHistoryUnavailable}
 	out.RolloutStage = view
@@ -58,11 +77,11 @@ func BuildRollout(ctx context.Context, appID string, req api.DebugCompareRequest
 		if selection.ID != "" || selection.Step != 0 {
 			view.Status = api.DebugRolloutStageUnavailable
 		}
-		return out, nil
+		return out, bounds{}, nil
 	}
 	if selection.List {
 		view.Status, view.Stages = api.DebugRolloutAvailable, stages
-		return out, nil
+		return out, bounds{}, nil
 	}
 
 	view.Stage = &stages[0]
@@ -71,7 +90,7 @@ func BuildRollout(ctx context.Context, appID string, req api.DebugCompareRequest
 		if !isCompleteMinute(saved.start) || !isCompleteMinute(saved.end) ||
 			saved.start.Before(nextCompleteMinute(view.Stage.StartedAt.UTC())) ||
 			saved.end.After(rolloutTelemetryUntil(*view.Stage, now)) {
-			return out, api.ErrValidation("saved window must fit within the stage's settled telemetry minutes")
+			return out, bounds{}, api.ErrValidation("saved window must fit within the stage's settled telemetry minutes")
 		}
 		effective := windowEvidence(saved, false, false)
 		window, status = &effective, api.DebugRolloutAvailable
@@ -79,22 +98,11 @@ func BuildRollout(ctx context.Context, appID string, req api.DebugCompareRequest
 	view.Window, view.Status = window, status
 	view.MinimumRequests = api.RouteHealthMinLatencyRequests
 	if window == nil {
-		return out, nil
+		return out, bounds{}, nil
 	}
 	start, _ := time.Parse(time.RFC3339Nano, window.Start)
 	end, _ := time.Parse(time.RFC3339Nano, window.End)
-	selected := bounds{start: start, end: end}
-	out, problem := readStats(ctx, out, selected, selected, fetch)
-	if problem != nil {
-		return out, problem
-	}
-	for _, row := range out.Routes {
-		if row.SourceN >= view.MinimumRequests && row.MirrorN >= view.MinimumRequests {
-			return out, nil
-		}
-	}
-	view.Status = api.DebugRolloutInsufficientSamples
-	return out, nil
+	return out, bounds{start: start, end: end}, nil
 }
 
 func rolloutWindow(stage api.DebugCompareRolloutStage, retentionDays int, now time.Time) (*api.DebugCompareWindow, string) {
