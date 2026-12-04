@@ -291,6 +291,9 @@ func toolsetIncludes(name, selected string) bool {
 		return selected == ToolsetRelease
 	case "gregale_create_source_upload":
 		return selected == ToolsetBuildTools
+	case "gregale_get_route_resources":
+		// The operate toolset plans route splits from this read.
+		return selected == ToolsetOperate
 	case "gregale_list_actions", "gregale_get_action":
 		return selected == ToolsetCore || selected == ToolsetRelease || selected == ToolsetDiagnose || selected == ToolsetProvision
 	case "gregale_get_saved_plan", "gregale_check_plan", "gregale_get_action_outcome":

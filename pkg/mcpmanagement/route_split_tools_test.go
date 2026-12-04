@@ -4,11 +4,13 @@ package mcpmanagement
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/routeresources"
@@ -23,6 +25,9 @@ type routeSplitBackend struct {
 	created []api.CreateRouteSplitRequest
 	undone  []string
 	refuse  *api.Problem
+	// lose makes the next create or undo take effect but answer 502, as
+	// when the response is lost on the way back.
+	lose bool
 }
 
 func (b *routeSplitBackend) handler(t *testing.T, f *localFixture) http.HandlerFunc {
@@ -40,35 +45,53 @@ func (b *routeSplitBackend) handler(t *testing.T, f *localFixture) http.HandlerF
 			return
 		}
 		id, _ := strings.CutPrefix(path, "route-splits/")
+		var out any
 		switch {
 		case path == "analytics/route-resources":
-			_ = json.NewEncoder(w).Encode(api.RouteResourcesResponse{Slug: "alpha", Split: b.split})
+			out = api.RouteResourcesResponse{Slug: "alpha", Split: b.split}
 		case path == "route-splits" && r.Method == http.MethodPost:
 			var req api.CreateRouteSplitRequest
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				t.Error(err)
 			}
 			b.created = append(b.created, req)
-			_ = json.NewEncoder(w).Encode(api.RouteSplitResponse{ID: "split-new", Slug: "alpha", Route: req.Route, Phase: "creating"})
-		case path == "route-splits":
-			out := api.RouteSplitsResponse{}
-			for _, s := range b.splits {
-				out.Splits = append(out.Splits, s)
+			s := api.RouteSplitResponse{ID: fmt.Sprintf("split-%d", len(b.created)), Slug: "alpha", Kind: req.Kind, Route: req.Route, Method: req.Method,
+				RouteRAMMB: req.RouteRAMMB, MainRAMMB: req.MainRAMMB, Phase: "creating", CreatedAt: time.Now().UTC().Format(time.RFC3339)}
+			if b.splits == nil {
+				b.splits = map[string]api.RouteSplitResponse{}
 			}
-			_ = json.NewEncoder(w).Encode(out)
+			b.splits[s.ID] = s
+			out = s
+		case path == "route-splits":
+			list := api.RouteSplitsResponse{}
+			for _, s := range b.splits {
+				list.Splits = append(list.Splits, s)
+			}
+			out = list
 		case r.Method == http.MethodDelete:
+			s, ok := b.splits[id]
+			if !ok || s.Phase != "done" {
+				api.WriteProblem(w, api.NewProblem(http.StatusConflict, "route_split_not_done", "Split not done", id))
+				return
+			}
 			b.undone = append(b.undone, id)
-			s := b.splits[id]
 			s.Phase = "undone"
-			_ = json.NewEncoder(w).Encode(s)
+			b.splits[id] = s
+			out = s
 		default:
 			s, ok := b.splits[id]
 			if !ok {
 				api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "No such split", id))
 				return
 			}
-			_ = json.NewEncoder(w).Encode(s)
+			out = s
 		}
+		if b.lose && r.Method != http.MethodGet {
+			b.lose = false
+			api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, "bad_gateway", "Bad gateway", "response lost"))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(out)
 	}
 }
 
@@ -93,7 +116,22 @@ func routeSplitPlanID(t *testing.T, out any) string {
 	return p.ID
 }
 
+// appliedSplit is the split in an applied operation's receipt.
+func appliedSplit(out any) (api.RouteSplitResponse, bool) {
+	receipt, ok := out.(map[string]any)
+	if !ok {
+		return api.RouteSplitResponse{}, false
+	}
+	s, ok := receipt["result"].(api.RouteSplitResponse)
+	return s, ok
+}
+
+// problemCode is the stable code of a server refusal or a tool input error.
 func problemCode(err error) string {
+	var ae *api.APIError
+	if errors.As(err, &ae) {
+		return ae.Problem.Code
+	}
 	var ie *inputError
 	if errors.As(err, &ie) {
 		return ie.code
@@ -102,7 +140,7 @@ func problemCode(err error) string {
 }
 
 // An agent applies the split the platform suggests, exactly as reviewed,
-// and a retried apply does not start a second split.
+// and applying the plan again does not start a second split.
 func TestRouteSplitPlanAppliesTheReviewedSuggestion(t *testing.T) {
 	b := &routeSplitBackend{split: &routeresources.Split{Kind: routeresources.SplitMemory, Route: "GET /exports/{id}", Method: "GET",
 		PathGlob: "/exports/*", RouteRAMMB: 1920, CurrentRAMMB: 2048, MainRAMMB: 256}}
@@ -139,7 +177,8 @@ func TestRouteSplitPlanRefusals(t *testing.T) {
 		code string
 	}{
 		{"nothing suggested", planRouteSplitArgs{Op: "apply"}, "no_split_suggested"},
-		{"bad window", planRouteSplitArgs{Op: "apply", Since: "400h"}, "invalid_argument"},
+		{"window over 336h", planRouteSplitArgs{Op: "apply", Since: "400h"}, "invalid_argument"},
+		{"window under a minute", planRouteSplitArgs{Op: "apply", Since: "30s"}, "invalid_argument"},
 		{"undo without id", planRouteSplitArgs{Op: "undo"}, "invalid_argument"},
 		{"undo a split in flight", planRouteSplitArgs{Op: "undo", SplitID: live.ID}, "invalid_argument"},
 		{"unknown op", planRouteSplitArgs{Op: "merge"}, "invalid_argument"},
@@ -150,6 +189,9 @@ func TestRouteSplitPlanRefusals(t *testing.T) {
 				t.Fatalf("err = %v, want %s", err, tc.code)
 			}
 		})
+	}
+	if _, err := m.getRouteResources(t.Context(), routeResourcesArgs{App: "alpha", Since: "30s"}); problemCode(err) != "invalid_argument" {
+		t.Fatalf("read with a 30s window: err = %v", err)
 	}
 	out, err := m.planRouteSplit(t.Context(), planRouteSplitArgs{App: "alpha", Op: "undo", SplitID: done.ID, Reason: "exports are light now"})
 	if err != nil {
@@ -168,9 +210,24 @@ func TestRouteSplitPlanRefusals(t *testing.T) {
 	}
 }
 
-// The server refuses a split whose suggestion moved since review; the agent
-// is told to read it again, not that the split failed.
-func TestRouteSplitChangedSuggestionIsStale(t *testing.T) {
+// A suggested split larger than the plan allows is refused at planning time
+// with the plan's RAM limit, not after the agent reviews it.
+func TestRouteSplitOverPlanRefusedAtPlanning(t *testing.T) {
+	b := &routeSplitBackend{split: &routeresources.Split{Kind: routeresources.SplitMemory, Route: "GET /big", RouteRAMMB: 8192, CurrentRAMMB: 2048, MainRAMMB: 256, RouteRAMOverPlan: true}}
+	m := newRouteSplitManagement(t, b)
+	_, err := m.planRouteSplit(t.Context(), planRouteSplitArgs{App: "alpha", Op: "apply", Reason: "big route"})
+	if problemCode(err) != api.CodePlanLimitRAM {
+		t.Fatalf("err = %v, want %s", err, api.CodePlanLimitRAM)
+	}
+	if !strings.Contains(err.Error(), "8192") {
+		t.Fatalf("limit refusal does not name the requested size: %v", err)
+	}
+}
+
+// The server refuses a split whose suggestion moved since review. The agent
+// gets the server's own refusal, recorded as refused, so applying the plan
+// again repeats it instead of sending the stale split.
+func TestRouteSplitChangedSuggestionIsRefused(t *testing.T) {
 	b := &routeSplitBackend{split: &routeresources.Split{Kind: routeresources.SplitCPU, Route: "POST /render", RouteRAMMB: 512, CurrentRAMMB: 512, MainRAMMB: 512}}
 	m := newRouteSplitManagement(t, b)
 	out, err := m.planRouteSplit(t.Context(), planRouteSplitArgs{App: "alpha", Op: "apply", Reason: "render bursts"})
@@ -180,7 +237,68 @@ func TestRouteSplitChangedSuggestionIsStale(t *testing.T) {
 	b.mu.Lock()
 	b.refuse = api.NewProblem(http.StatusConflict, api.CodeRouteSplitChanged, "Split changed", "the suggestion moved")
 	b.mu.Unlock()
-	if _, err := m.applyOperation(t.Context(), applyArgs{PlanID: routeSplitPlanID(t, out)}); problemCode(err) != "plan_stale" {
-		t.Fatalf("err = %v, want plan_stale", err)
+	for range 2 {
+		if _, err := m.applyOperation(t.Context(), applyArgs{PlanID: routeSplitPlanID(t, out)}); problemCode(err) != api.CodeRouteSplitChanged {
+			t.Fatalf("err = %v, want %s", err, api.CodeRouteSplitChanged)
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.created) != 0 {
+		t.Fatalf("a refused split was created: %+v", b.created)
+	}
+}
+
+// A retry after a lost response finds the change the first attempt made: the
+// split it created, or the split it undid, instead of creating a second
+// split or answering a conflict.
+func TestRouteSplitRetryAfterLostResponse(t *testing.T) {
+	b := &routeSplitBackend{lose: true, split: &routeresources.Split{Kind: routeresources.SplitMemory, Route: "GET /exports/{id}", Method: "GET",
+		RouteRAMMB: 1920, CurrentRAMMB: 2048, MainRAMMB: 256}}
+	m := newRouteSplitManagement(t, b)
+	out, err := m.planRouteSplit(t.Context(), planRouteSplitArgs{App: "alpha", Op: "apply", Reason: "exports size the app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := routeSplitPlanID(t, out)
+	if _, err := m.applyOperation(t.Context(), applyArgs{PlanID: apply}); err == nil {
+		t.Fatal("a lost response reported success")
+	}
+	got, err := m.applyOperation(t.Context(), applyArgs{PlanID: apply})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, ok := appliedSplit(got); !ok || s.ID != "split-1" {
+		t.Fatalf("retried apply returned %+v, want split-1", got)
+	}
+
+	b.mu.Lock()
+	if len(b.created) != 1 {
+		t.Fatalf("created %d splits, want 1", len(b.created))
+	}
+	s := b.splits["split-1"]
+	s.Phase = "done"
+	b.splits[s.ID] = s
+	b.lose = true
+	b.mu.Unlock()
+	out, err = m.planRouteSplit(t.Context(), planRouteSplitArgs{App: "alpha", Op: "undo", SplitID: "split-1", Reason: "exports are light now"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	undo := routeSplitPlanID(t, out)
+	if _, err := m.applyOperation(t.Context(), applyArgs{PlanID: undo}); err == nil {
+		t.Fatal("a lost undo response reported success")
+	}
+	got, err = m.applyOperation(t.Context(), applyArgs{PlanID: undo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, ok := appliedSplit(got); !ok || s.Phase != "undone" {
+		t.Fatalf("retried undo returned %+v, want the undone split", got)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.undone) != 1 {
+		t.Fatalf("undone %v, want one undo", b.undone)
 	}
 }

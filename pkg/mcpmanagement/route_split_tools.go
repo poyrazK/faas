@@ -10,9 +10,7 @@ package mcpmanagement
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -22,7 +20,7 @@ import (
 
 type routeResourcesArgs struct {
 	App   string `json:"app" jsonschema:"Existing app slug"`
-	Since string `json:"since,omitempty" jsonschema:"Lookback window as a Go duration (24h by default, at most 336h)"`
+	Since string `json:"since,omitempty" jsonschema:"Lookback window as a Go duration from 1m to 336h (24h by default)"`
 }
 
 type planRouteSplitArgs struct {
@@ -53,8 +51,9 @@ func validRouteWindow(since string) error {
 		return nil
 	}
 	d, err := time.ParseDuration(since)
-	if err != nil || d <= 0 || d > api.RouteResourceWindowMax {
-		return invalid("invalid_argument", fmt.Sprintf("since must be a positive duration of at most %s", api.RouteResourceWindowMax))
+	// apid's own bounds (routesplit.windowFor).
+	if err != nil || d < time.Minute || d > api.RouteResourceWindowMax {
+		return invalid("invalid_argument", fmt.Sprintf("since must be a duration between 1m and %s, such as 24h", api.RouteResourceWindowMax))
 	}
 	return nil
 }
@@ -99,6 +98,15 @@ func (m *management) planRouteSplit(ctx context.Context, a planRouteSplitArgs) (
 		if s == nil {
 			return nil, invalid("no_split_suggested", "no route of "+a.App+" holds most of its memory or CPU peaks while running in few minutes; read gregale_get_route_resources")
 		}
+		if s.RouteRAMOverPlan {
+			// apid refuses this split; say so now rather than after a review.
+			account, err := m.client.Whoami(ctx)
+			if err != nil {
+				return nil, err
+			}
+			limits, _ := api.LimitsFor(api.Plan(account.Plan))
+			return nil, &api.APIError{Problem: *api.ErrPlanLimitRAM(limits, s.RouteRAMMB)}
+		}
 		kind := s.Kind
 		if kind == "" {
 			kind = routeresources.SplitMemory
@@ -111,9 +119,6 @@ func (m *management) planRouteSplit(ctx context.Context, a planRouteSplitArgs) (
 			a.App, s.Route, s.RouteRAMMB, a.App)
 		if kind == routeresources.SplitMemory {
 			effect += fmt.Sprintf(" %s is then sized from %d MB to %d MB.", a.App, s.CurrentRAMMB, s.MainRAMMB)
-		}
-		if s.RouteRAMOverPlan {
-			effect += " The route needs more memory than the plan's largest app, so the split will be refused until the plan allows it."
 		}
 	case "undo":
 		if a.SplitID == "" {
@@ -148,29 +153,56 @@ func (m *management) planRouteSplit(ctx context.Context, a planRouteSplitArgs) (
 	return m.savePlan(p)
 }
 
-// runRouteSplitChange applies a route split plan. An apply the server
-// refuses because its suggestion moved since the review is stale, not
-// failed: the agent reads the new suggestion and plans again.
-func (m *management) runRouteSplitChange(ctx context.Context, p *releasePlan) (any, error) {
+// runRouteSplitChange applies a route split plan. Refusals stay the server's
+// own errors (route_split_changed, route_split_in_flight, a 409 undo), so a
+// refused apply is recorded as refused rather than as an unknown outcome.
+// The create and undo endpoints are not idempotent: a retry after a lost
+// response first looks for the change the earlier attempt made.
+func (m *management) runRouteSplitChange(ctx context.Context, p *releasePlan, retry bool) (any, error) {
 	var req routeSplitChange
 	if err := json.Unmarshal(p.Operation.Request, &req); err != nil {
 		return nil, err
 	}
 	switch {
 	case req.Op == "apply" && req.Request != nil:
-		split, err := m.client.CreateAppRouteSplit(ctx, p.App, *req.Request)
-		var apiErr *api.APIError
-		if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeRouteSplitChanged {
-			return nil, invalid("plan_stale", "the suggested split changed after this plan; read gregale_get_route_resources and plan again")
+		if retry {
+			if split, ok, err := m.appliedRouteSplit(ctx, p, *req.Request); err != nil || ok {
+				return split, err
+			}
 		}
-		return split, err
+		return m.client.CreateAppRouteSplit(ctx, p.App, *req.Request)
 	case req.Op == "undo" && req.SplitID != "":
-		split, err := m.client.UndoAppRouteSplit(ctx, p.App, req.SplitID)
-		var apiErr *api.APIError
-		if errors.As(err, &apiErr) && apiErr.Problem.Status == http.StatusConflict {
-			return nil, invalid("plan_stale", "the split is no longer finished; read gregale_list_route_splits")
+		if retry {
+			split, err := m.client.GetAppRouteSplit(ctx, p.App, req.SplitID)
+			if err != nil {
+				return nil, err
+			}
+			if split.Phase == "undone" {
+				return split, nil
+			}
 		}
-		return split, err
+		return m.client.UndoAppRouteSplit(ctx, p.App, req.SplitID)
 	}
 	return nil, invalid("invalid_plan", "unsupported route split change")
+}
+
+// appliedRouteSplit finds the split an earlier attempt of this plan created:
+// the reviewed route and sizes, created since the plan was made.
+func (m *management) appliedRouteSplit(ctx context.Context, p *releasePlan, want api.CreateRouteSplitRequest) (api.RouteSplitResponse, bool, error) {
+	list, err := m.client.ListAppRouteSplits(ctx, p.App)
+	if err != nil {
+		return api.RouteSplitResponse{}, false, err
+	}
+	planned := p.ExpiresAt.Add(-releasePlanTTL)
+	for i := range list.Splits {
+		s := list.Splits[i]
+		created, err := time.Parse(time.RFC3339, s.CreatedAt)
+		if err != nil || created.Before(planned.Add(-time.Minute)) {
+			continue
+		}
+		if s.Kind == want.Kind && s.Route == want.Route && s.Method == want.Method && s.RouteRAMMB == want.RouteRAMMB && s.MainRAMMB == want.MainRAMMB {
+			return s, true, nil
+		}
+	}
+	return api.RouteSplitResponse{}, false, nil
 }

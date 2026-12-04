@@ -401,7 +401,7 @@ func (m *management) runOperation(ctx context.Context, p *releasePlan, retry boo
 	case "verify_contract_change":
 		return m.runVerifyContractChange(ctx, p)
 	case "route_split_change":
-		return m.runRouteSplitChange(ctx, p)
+		return m.runRouteSplitChange(ctx, p, retry)
 	case "preview_change":
 		return m.runPreviewChange(ctx, p, retry)
 	case "event_change":
