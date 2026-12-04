@@ -32,12 +32,19 @@ import (
 // only the sandbox marker.
 func sandboxRootLayer(t *testing.T) string {
 	t.Helper()
+	return sandboxLayerWithManifest(t, `{"kind":"sandbox","version":1}`)
+}
+
+// sandboxLayerWithManifest is sandboxRootLayer with its own sandbox.json,
+// for a template's start and ready commands.
+func sandboxLayerWithManifest(t *testing.T, manifest string) string {
+	t.Helper()
 	skel := t.TempDir()
 	marker := filepath.Join(skel, "upper", "etc", "faas", "sandbox.json")
 	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(marker, []byte(`{"kind":"sandbox","version":1}`), 0o644); err != nil {
+	if err := os.WriteFile(marker, []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	layer := filepath.Join(t.TempDir(), "sandbox-layer.ext4")

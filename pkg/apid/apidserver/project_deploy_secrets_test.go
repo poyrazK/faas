@@ -124,6 +124,11 @@ func projectSecretsRequest(t *testing.T, s *server, key, path string, secrets st
 
 func projectSecretsRequestCompose(t *testing.T, s *server, key, path string, secrets string, fields map[string]string, composeYAML string, withManifest ...bool) *httptest.ResponseRecorder {
 	t.Helper()
+	return projectSourceTestRequest(t, s, key, path, secrets, fields, projectSecretArchiveCompose(t, composeYAML, withManifest...))
+}
+
+func projectSourceTestRequest(t *testing.T, s *server, key, path, secrets string, fields map[string]string, source []byte) *httptest.ResponseRecorder {
+	t.Helper()
 	var b bytes.Buffer
 	w := multipart.NewWriter(&b)
 	if err := w.WriteField("project_slug", "demo"); err != nil {
@@ -146,7 +151,7 @@ func projectSecretsRequestCompose(t *testing.T, s *server, key, path string, sec
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Write(projectSecretArchiveCompose(t, composeYAML, withManifest...)); err != nil {
+	if _, err := p.Write(source); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.Close(); err != nil {
