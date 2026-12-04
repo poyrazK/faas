@@ -59,8 +59,11 @@ func checkRelease(ctx context.Context, r *report, store Reader, account state.Ac
 				serving = append(serving, app)
 			}
 		}
+		if sourceErr == nil && (len(req.ImagePins) > api.MaxProjectImagePins || len(req.LocalImages) > api.MaxProjectLocalImages) {
+			sourceErr = fmt.Errorf("an atomic release pins at most %d image tags and uploads at most %d local images", api.MaxProjectImagePins, api.MaxProjectLocalImages)
+		}
 		if sourceErr == nil {
-			_, sourceErr = reconcile.ProjectSafeReleaseApps(serving, scan, req.Migrate, req.Workers)
+			_, sourceErr = reconcile.ProjectSafeReleaseApps(serving, scan, req.Migrate, req.Workers, reconcile.NewProjectReleaseSources(req.LocalImages, req.ImagePins))
 			if sourceErr == nil && reconcile.ProjectReleaseHasImages(scan) && len(req.ReleaseConfig) > 0 {
 				sourceErr = fmt.Errorf("atomic image releases cannot also change configuration")
 			}

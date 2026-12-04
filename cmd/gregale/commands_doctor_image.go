@@ -207,7 +207,7 @@ func runDoctorImageChecks(ctx context.Context, ref string, auth *oci.BasicAuth, 
 func runDoctorImageChecksWithLocal(ctx context.Context, ref string, auth *oci.BasicAuth, inspector doctorImageInspector, local doctorLocalImageReader) doctorReport {
 	rep := doctorReport{Image: &doctorImage{Reference: ref}, Checks: []doctorCheck{}}
 	if hint, denied := statefuldenylist.Match(ref); denied {
-		rep.Checks = append(rep.Checks, doctorCheck{Name: "stateless-only", Status: "error", Code: api.CodeStatelessOnlyViolation, Hint: hint, Fix: "Use a stateless application image and an external data store."})
+		rep.Checks = append(rep.Checks, doctorCheck{Name: "stateless-only", Status: "error", Code: api.CodeStatelessOnlyViolation, Hint: hint, Fix: "Use a stateless application image; for Postgres, `gregale add postgres --app <slug>` (Hobby plan and up), otherwise an external data store."})
 	} else {
 		rep.Checks = append(rep.Checks, doctorCheck{Name: "stateless-only", Status: "ok"})
 	}

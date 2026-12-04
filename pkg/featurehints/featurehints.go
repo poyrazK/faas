@@ -483,7 +483,7 @@ func containsFold(items []string, want string) bool {
 func datastoreChange(kind string) string {
 	change := fmt.Sprintf("Point the services at a hosted %s", kind)
 	if hosted, ok := statefuldenylist.Set[kind]; ok {
-		change += " (" + hosted + ")"
+		change += ": " + hosted
 	}
 	return change + ". Gregale will not run it as an app either: apps park to snapshots and keep no data."
 }
