@@ -10,11 +10,12 @@ cmd/desktop-eval-mcp (the management server's own handlers, over docker exec)
 and nothing else, then checks the desktop's end state and records success,
 turns, tool use, tokens, cost and time. The variants:
 
-  tree    gregale_screenshot_sandbox_desktop with tree and the act tool's
-          element action, as Gregale serves them
+  tree    the tools as Gregale serves them: every screenshot and act
+          answer carries the focused window's accessibility tree, and the
+          act tool has the element action
   pixels  the same tools without the tree fields and the element action
-  tree-default  every screenshot and act answer carries the focused
-          window's tree, so the agent need not ask for it
+  tree-opt-in  the tree only when the agent asks for it (amendment 9
+          before amendment 11 made it the default)
 
   python3 scripts/agent-eval/desktop_eval.py run --variants tree,pixels \\
       --ssh ubuntu@host --ssh-key key.pem --sudo --image gregale/sandbox-desktop:eval
@@ -43,7 +44,7 @@ import agent_eval  # noqa: E402  (shares the Claude command parsing and runner)
 
 TASKS = HERE / "desktop_tasks.json"
 REPO = HERE.parent.parent
-VARIANTS = ("tree", "pixels", "tree-default")
+VARIANTS = ("tree", "pixels", "tree-opt-in")
 SERVER = "desktop"
 TOOLS = (f"mcp__{SERVER}__gregale_screenshot_sandbox_desktop", f"mcp__{SERVER}__gregale_act_sandbox_desktop")
 DESKTOP_USER = "1000:1000"
@@ -238,8 +239,8 @@ def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, 
     args = ["-sandbox", sandbox]
     if variant == "pixels":
         args.append("-pixels")
-    elif variant == "tree-default":
-        args.append("-tree-default")
+    elif variant == "tree-opt-in":
+        args.append("-tree-opt-in")
     if docker.ssh:
         args += ["-ssh", docker.ssh] + (["-ssh-key", docker.ssh_key] if docker.ssh_key else [])
     if docker.sudo:

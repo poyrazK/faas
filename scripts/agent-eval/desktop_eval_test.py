@@ -92,9 +92,9 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(tuple(allowed), de.TOOLS)
         self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-pixels", "-ssh", "u@h", "-sudo"])
         with tempfile.TemporaryDirectory() as d:
-            de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "tree-default", 2.0, None)
+            de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "tree-opt-in", 2.0, None)
             config = json.loads((Path(d) / "mcp.json").read_text())
-        self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-tree-default"])
+        self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-tree-opt-in"])
 
 
 class SummaryTest(unittest.TestCase):

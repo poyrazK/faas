@@ -141,9 +141,34 @@ func TestDesktopEvalServerRunsTheToolsThroughExec(t *testing.T) {
 	}
 }
 
-func TestDesktopEvalTreeByDefaultAnswersWithTheTree(t *testing.T) {
-	fake := &fakeEvalDesktop{}
-	s, err := NewDesktopEvalServer(DesktopEvalOptions{Exec: fake.exec, TreeByDefault: true})
+func TestDesktopEvalTreeVariants(t *testing.T) {
+	for _, optIn := range []bool{false, true} {
+		cs := connectDesktopEvalOpts(t, DesktopEvalOptions{Exec: (&fakeEvalDesktop{}).exec, TreeOptIn: optIn})
+		for _, call := range []struct {
+			name string
+			args map[string]any
+		}{
+			{"gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "gde-1"}},
+			{"gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "gde-1", "action": "click", "x": 1, "y": 2, "settle_ms": 0}},
+		} {
+			res, text := evalCall(t, cs, call.name, call.args)
+			if res.IsError || strings.Contains(text, "push button") == optIn {
+				t.Fatalf("opt-in %v: %s: error=%v %s", optIn, call.name, res.IsError, text)
+			}
+		}
+		res, text := evalCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "gde-1", "tree": true})
+		if res.IsError || !strings.Contains(text, "push button") {
+			t.Fatalf("opt-in %v: tree true: %s", optIn, text)
+		}
+	}
+	if _, err := NewDesktopEvalServer(DesktopEvalOptions{Exec: (&fakeEvalDesktop{}).exec, TreeOptIn: true, PixelsOnly: true}); err == nil {
+		t.Fatal("PixelsOnly with TreeOptIn was accepted")
+	}
+}
+
+func connectDesktopEvalOpts(t *testing.T, opts DesktopEvalOptions) *mcp.ClientSession {
+	t.Helper()
+	s, err := NewDesktopEvalServer(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,21 +183,7 @@ func TestDesktopEvalTreeByDefaultAnswersWithTheTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	for _, call := range []struct {
-		name string
-		args map[string]any
-	}{
-		{"gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "gde-1"}},
-		{"gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "gde-1", "action": "click", "x": 1, "y": 2, "settle_ms": 0}},
-	} {
-		res, text := evalCall(t, cs, call.name, call.args)
-		if res.IsError || !strings.Contains(text, "push button") {
-			t.Fatalf("%s: error=%v %s", call.name, res.IsError, text)
-		}
-	}
-	if _, err := NewDesktopEvalServer(DesktopEvalOptions{Exec: fake.exec, TreeByDefault: true, PixelsOnly: true}); err == nil {
-		t.Fatal("PixelsOnly with TreeByDefault was accepted")
-	}
+	return cs
 }
 
 func TestDesktopEvalPixelsRefusesTheTree(t *testing.T) {
@@ -186,6 +197,16 @@ func TestDesktopEvalPixelsRefusesTheTree(t *testing.T) {
 		t.Fatalf("click: %s", text)
 	}
 	if want := []string{"click", "5", "6"}; !slices.ContainsFunc(fake.runs, func(r []string) bool { return slices.Equal(r, want) }) || slices.ContainsFunc(fake.runs, func(r []string) bool { return r[0] == "element" || r[0] == "tree" }) {
+		t.Fatalf("runs = %v", fake.runs)
+	}
+	fake.runs = nil
+	if res, text := evalCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "gde-1"}); res.IsError || strings.Contains(text, "push button") {
+		t.Fatalf("pixels screenshot: %s", text)
+	}
+	if res, _ := evalCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "gde-1", "tree": true}); !res.IsError {
+		t.Fatal("pixels variant read the tree")
+	}
+	if slices.ContainsFunc(fake.runs, func(r []string) bool { return r[0] == "tree" }) {
 		t.Fatalf("runs = %v", fake.runs)
 	}
 }

@@ -201,8 +201,10 @@ tools and the guest programs, not the microVM path.
 | `terminal-scrollback` | settings navigation | xfconf's `xfce4-terminal /scrolling-lines` |
 | `csv-fix` | file round trip | `~/Desktop/sales-fixed.csv`, and `sales.csv` unchanged |
 
-The variants: `tree` serves the tools as Gregale does; `pixels` leaves out
-`tree` and the element action.
+The variants: `tree` serves the tools as Gregale does, with the focused
+window's accessibility tree in every answer; `pixels` leaves out `tree` and
+the element action; `tree-opt-in` answers with the tree only when the agent
+asks for it (ADR-20261124075005 amendment 9, before amendment 11).
 
 ```sh
 docker build -f images/sandbox-desktop.Dockerfile -t gregale/sandbox-desktop:eval .   # on the desktop host

@@ -3806,6 +3806,9 @@ message RunSandboxDesktopAction {
   int32 ref = 14;
   string element_action = 15;
   string scope = 16;
+  // triple clicks three times (ADR-20261124075005 amendment 11); double
+  // is set with it, so a peer older than the field double clicks.
+  bool triple = 17;
 }
 
 // RunSandboxActionDone is an action's end: the command's exit code and
