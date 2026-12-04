@@ -18,7 +18,7 @@ func TestEmbeddedDocsFillWhatTheSiteLacks(t *testing.T) {
 	embedded := func() []*docsPage {
 		return []*docsPage{
 			{slug: "networking", title: "Networking (embedded)", lines: []string{"old body"}},
-			{slug: "redis", title: "Managed Redis", lines: []string{"valkey"}, capabilities: []string{"managed-redis"}},
+			{slug: "redis", title: "Redis-compatible caches (Valkey)", lines: []string{"valkey"}, capabilities: []string{"managed-redis"}},
 			{slug: "retired", title: "Retired page", lines: []string{"gone from the site"}},
 		}
 	}

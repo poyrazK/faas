@@ -41,6 +41,8 @@ func managedPostgresProblem(w http.ResponseWriter, err error) {
 		status, code, title, detail = http.StatusServiceUnavailable, "managed_postgres_unavailable", "Managed PostgreSQL unavailable", managedpostgres.UnavailableDetail
 	case errors.Is(err, managedpostgres.ErrNotFound):
 		status, code, title = http.StatusNotFound, "managed_postgres_not_found", "Managed PostgreSQL resource not found"
+	case errors.Is(err, managedpostgres.ErrRestoreDrillQueueFull):
+		status, code, title = http.StatusConflict, "restore_drill_queue_full", "Restore drill queue is full"
 	case errors.Is(err, managedpostgres.ErrConflict):
 		status, code, title = http.StatusConflict, "managed_postgres_conflict", "Managed PostgreSQL resource conflict"
 	case errors.Is(err, managedpostgres.ErrInvalid):
@@ -557,6 +559,15 @@ func (s *server) getManagedPostgresDatabase(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	view := managedPostgresView(database)
+	readiness := s.managedPostgres.ReadRestoreReadiness(r.Context(), database)
+	view.RestoreReadiness = &readiness
+	if readiness.Status != "unknown" || readiness.EffectiveWindowSeconds != nil {
+		view.RestoreRange = readiness.Range
+	}
+	verification := s.managedPostgres.ReadLatestRestoreVerification(r.Context(), database)
+	view.LatestRestoreVerification = &verification
+	view.LatestRestoreDrillAttempt, view.LatestRestoreDrill = s.managedPostgres.ReadRestoreDrillSummary(r.Context(), database)
+	w.Header().Set("Cache-Control", "no-store")
 	view.Labels = s.resourceLabels(r, acct, state.LabelKindDatabase, database.ID)
 	view.PlanExcess = s.managedPostgresPlanExcessOf(r.Context(), acct, database.ID)
 	in, holdOK := s.managedPostgresHoldInputsOrLog(r.Context(), acct)

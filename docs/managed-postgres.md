@@ -269,7 +269,10 @@ An account that used them through a `postgres_restore` rule needs
 not turn a ready catalog row into a provisioning request.
 
 Health reads provider metadata only. Suspended compute is healthy when the
-resource is ready and its configuration matches. A healthy signal does not
+resource is ready and its configuration matches. A Neon branch that Neon
+archived for inactivity is healthy too while its read-write compute is idle or
+active; the first connection after archiving takes longer while Neon restores
+it. Resize, restore and maintenance still wait for a `ready` branch. A healthy signal does not
 prove SQL connectivity; use `gregale app binding verify <app> --postgres DATABASE_URL`
 for the existing application connection check. Monitoring does not wake compute,
 retrieve credentials, repair roles, or recreate resources. API GET/list never
@@ -1538,12 +1541,15 @@ per-target usage isolation; the usage collector exposes skipped descendants as
 `included_in_source` rather than as independently metered databases. Providers
 that can meter restores independently may instead declare that capability.
 Neon stops reporting a deleted project at the last hour that closed before the
-deletion. The collector settles that final, partial hour at zero once the
-provider has published the hour for another database on the same backend, or
-three hours after it closed when no other database exists there. Neon bills
-from the same consumption data, so the hour is zero on both sides; the
-correction tail asks again, and a late report replaces the zeros. The collector
-exposes these databases as `settled_unreported`.
+deletion, and may report nothing for the hour a project was created in when it
+was created in that hour's last seconds. The collector settles such a final
+hour, or a first hour the database was created in the last ten minutes of, at
+zero once the provider has published the hour for another database on the same
+backend, or three hours after it closed when no other database exists there.
+Other hours, a first hour the database spent longer in included, always wait
+for a report. Neon bills from the same consumption data, so the hour is
+zero on both sides; the correction tail asks again, and a late report replaces
+the zeros. The collector exposes these databases as `settled_unreported`.
 If a create response is lost, branch-name discovery recovers the accepted
 branch without a second POST. Deleting a restore target removes only its
 branch. A source with an active restore descendant can be deleted

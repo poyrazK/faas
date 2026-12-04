@@ -35,6 +35,7 @@ func TestRedisResponseCacheLiveRoundTripAndInvalidation(t *testing.T) {
 	now := time.Now()
 	entry := &cacheEntry{
 		servedDeploymentID: "deployment-live",
+		wakeRefillUse:      &cacheWakeRefillUse{wakeID: "wake-from-peer"},
 		key: CacheKey{
 			AppID:          "app-live",
 			RuleID:         "rule-live",
@@ -67,6 +68,10 @@ func TestRedisResponseCacheLiveRoundTripAndInvalidation(t *testing.T) {
 	})
 	if got == nil || got.statusCode != entry.statusCode || got.servedDeploymentID != entry.servedDeploymentID || !reflect.DeepEqual(got.body, entry.body) || !reflect.DeepEqual(got.header, entry.header) || !reflect.DeepEqual(got.tags, entry.tags) {
 		t.Fatalf("round trip = %+v, want status/header/body from %+v", got, entry)
+	}
+
+	if got.wakeRefillUse == nil || got.wakeRefillUse.wakeID != "wake-from-peer" || got.wakeRefillUse == entry.wakeRefillUse {
+		t.Fatalf("shared refill identity was not restored in a new local copy: %+v", got.wakeRefillUse)
 	}
 
 	other := *entry

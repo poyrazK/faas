@@ -10,6 +10,7 @@ package vmmdgrpc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strconv"
@@ -86,9 +87,18 @@ type sandboxActivity struct {
 	// usage measures the VM, or is nil when the VMM cannot.
 	usage fcvm.SandboxUsageMeter
 	// runAction runs one browser action (ADR-20261117065818 §2), or is nil
-	// for a session that takes none; actionMu runs them one at a time.
-	runAction func(ctx context.Context, a *vmmdpb.RunSandboxAction)
-	actionMu  sync.Mutex
+	// for a session that takes none; actionLock runs them and profile
+	// saves one at a time, its wait bounded by the caller's context.
+	runAction  func(ctx context.Context, a *vmmdpb.RunSandboxAction)
+	actionLock chan struct{}
+	// saveProfile saves the session's browser profile (ADR-20261128180713
+	// §2), or is nil for a session holding none read_write.
+	saveProfile func(ctx context.Context) (sandboxproto.ArchiveResult, error)
+	// uploadRecording uploads the browser recording's closed segments
+	// (ADR-20261201081510 §4), final closing the open one first, or is nil
+	// for a session not recorded; recordingMu runs one upload at a time.
+	uploadRecording func(ctx context.Context, final bool) error
+	recordingMu     sync.Mutex
 	// volume: the session has a workspace volume (ADR-20261122132055 §4),
 	// backed up every volumeBackupEvery while it runs (zero: only at a
 	// pause); volumeBackingUp runs one backup at a time.
@@ -109,9 +119,22 @@ type sandboxActivity struct {
 }
 
 func newSandboxActivity(sandboxID string, plan api.Plan) *sandboxActivity {
-	return &sandboxActivity{sandboxID: sandboxID, plan: plan, thawed: make(chan struct{}, 1),
+	return &sandboxActivity{sandboxID: sandboxID, plan: plan, thawed: make(chan struct{}, 1), actionLock: make(chan struct{}, 1),
 		outbox: make(chan *vmmdpb.RunSandboxEvent), done: make(chan struct{})}
 }
+
+// lockActions waits for the session's action lock until ctx ends: a save
+// stuck on a stalled guest never blocks a close past its deadline.
+func (a *sandboxActivity) lockActions(ctx context.Context) error {
+	select {
+	case a.actionLock <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (a *sandboxActivity) unlockActions() { <-a.actionLock }
 
 func (a *sandboxActivity) begin() {
 	a.mu.Lock()
@@ -215,6 +238,21 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		opErr = problem
 		return grpcerr.ToStatus(problem)
 	}
+	profile := first.GetStart().GetBrowserProfile()
+	// A browser profile goes with a browser session, a desktop profile with
+	// a desktop (ADR-20261124075005 amendment 10), and neither with a task.
+	desktop := storagekey.IsSandboxDesktopBase(wake.BaseKey)
+	profileTool := profileToolFor(profile.GetKind())
+	if err := validBrowserProfile(profile, wake.AccountID); err != nil ||
+		profile != nil && (task != nil || profileTool.desktop != desktop || !profileTool.desktop && !wake.Browser) {
+		detail := "browser_profile goes with a browser session, and a desktop profile with a desktop session, that runs no task"
+		if err != nil {
+			detail = err.Error()
+		}
+		problem := api.NewProblem(int(codes.InvalidArgument), api.CodeValidation, "Invalid sandbox session", detail)
+		opErr = problem
+		return grpcerr.ToStatus(problem)
+	}
 	runner, _ := s.vmm.(sandboxTaskRunner)
 	if task != nil && runner == nil {
 		problem := api.NewProblem(int(codes.Unimplemented), api.CodeNotImplemented, "Sandbox tasks unavailable", "this vmm cannot run sandbox tasks")
@@ -254,6 +292,23 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 			return grpcerr.ToStatus(problem)
 		}
 	}
+	// A session holding a saved profile is booted only once the browser
+	// runs on it (ADR-20261128180713 §2).
+	if profile.GetStorageKey() != "" {
+		if problem := s.loadBrowserProfile(ctx, runner, wake, profile); problem != nil {
+			opErr = problem
+			return grpcerr.ToStatus(problem)
+		}
+	}
+	// A recorded session is booted only once its recorder runs
+	// (ADR-20261201081510 §1).
+	recording := first.GetStart().GetRecording()
+	if recording != nil {
+		if problem := s.startBrowserRecording(ctx, runner, wake, recording); problem != nil {
+			opErr = problem
+			return grpcerr.ToStatus(problem)
+		}
+	}
 	act := newSandboxActivity(wake.SandboxID, wake.Plan)
 	act.accountID = wake.AccountID
 	act.volume, act.volumeBackupEvery = volumeGB > 0, volumeEvery
@@ -266,11 +321,29 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 			s.endSandboxActivity(wake.Instance, act)
 		}
 	}()
-	if runner != nil && wake.Browser && wake.Network == api.SandboxNetworkWeb && task == nil {
+	// Any browser session takes actions: a web one on public pages, the
+	// others on the pages they serve themselves (ADR-20261128180713 §3). A
+	// desktop takes desktop actions (ADR-20261124075005 amendment 4).
+	if runner != nil && (wake.Browser || desktop) && task == nil {
 		act.runAction = func(ctx context.Context, a *vmmdpb.RunSandboxAction) { s.runSandboxAction(ctx, runner, wake, act, a) }
+	}
+	if runner != nil && profile.GetMode() == "read_write" {
+		act.saveProfile = func(ctx context.Context) (sandboxproto.ArchiveResult, error) {
+			return s.saveBrowserProfile(ctx, runner, wake, act, profileTool)
+		}
+		// Only a live view hands control back; the watcher outlives a
+		// detached stream and ends with the session.
+		if api.SandboxLiveViewersMax[wake.Plan.PlanIndex()] > 0 {
+			go s.watchHandback(context.WithoutCancel(ctx), runner, wake, act, profileTool)
+		}
+	}
+	if recording != nil {
+		act.uploadRecording = func(ctx context.Context, final bool) error { return s.uploadRecording(ctx, runner, wake, act, final) }
+		go s.watchRecording(context.WithoutCancel(ctx), wake, act)
 	}
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
 		Method: wakeMethodFrom(inst.Method), BootMs: time.Since(started).Milliseconds(), Actions: act.runAction != nil, EgressPolicy: true,
+		EgressProxy: wake.EgressProxyID != "",
 	}}}); err != nil {
 		opErr = err
 		return err
@@ -286,6 +359,33 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		detached = s.detachSandbox(wake, act, sandboxVMM, wakeMethodFrom(inst.Method))
 	}
 	return opErr
+}
+
+// saveOnClose saves a closing session's browser profile and uploads the
+// rest of its recording, then closes saved. They count as a call in
+// flight, so no pause captures the VM under them; a pause already
+// capturing it skips them.
+func (s *Server) saveOnClose(ctx context.Context, instance string, act *sandboxActivity, saved chan<- struct{}) {
+	defer close(saved)
+	if !act.tryBegin() {
+		s.log.Warn("sandbox: browser profile and recording not saved at close: the session is pausing", "instance", instance)
+		return
+	}
+	defer func() { act.end(time.Now()) }()
+	if act.saveProfile != nil {
+		saveCtx, cancel := context.WithTimeout(ctx, browserProfileCloseTimeout)
+		if _, err := act.saveProfile(saveCtx); err != nil {
+			s.log.Warn("sandbox: browser profile save at close failed", "instance", instance, "err", err)
+		}
+		cancel()
+	}
+	if act.uploadRecording != nil {
+		upCtx, cancel := context.WithTimeout(ctx, browserRecordingCloseTimeout)
+		if err := act.uploadRecording(upCtx, true); err != nil {
+			s.log.Warn("sandbox: browser recording upload at close failed", "instance", instance, "err", err)
+		}
+		cancel()
+	}
 }
 
 // endSandboxActivity takes a session's final usage and forgets it.
@@ -332,6 +432,25 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		defer t.Stop()
 		volumeTick = t.C
 	}
+	// finishClose sends the last records before the stream ends, so a
+	// closed session's domains and usage are complete.
+	finishClose := func() error {
+		if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
+			return err
+		}
+		if act.usage != nil {
+			act.usageStopped = true
+			u := act.usage.Stop()
+			ev := sandboxUsageEvent(&u)
+			ev.GetUsage().Final = true
+			return stream.Send(ev)
+		}
+		return nil
+	}
+	// closeSaved fires once the profile save a close waits for has ended;
+	// the loop keeps serving meanwhile, since the save's reservation and
+	// record travel on this stream.
+	var closeSaved chan struct{}
 	for {
 		var ev *vmmdpb.RunSandboxEvent
 		select {
@@ -342,23 +461,23 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				return nil
 			}
 			return err
+		case <-closeSaved:
+			return finishClose()
 		case msg := <-frames:
 			switch {
 			case msg.GetClose() != nil:
+				if closeSaved != nil {
+					break
+				}
 				act.closing.Store(true)
-				// The last records go out before the stream ends, so a
-				// closed session's domains and usage are complete.
-				if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
-					return err
+				if act.saveProfile == nil && act.uploadRecording == nil {
+					return finishClose()
 				}
-				if act.usage != nil {
-					act.usageStopped = true
-					u := act.usage.Stop()
-					ev := sandboxUsageEvent(&u)
-					ev.GetUsage().Final = true
-					return stream.Send(ev)
-				}
-				return nil
+				closeSaved = make(chan struct{})
+				go s.saveOnClose(ctx, instance, act, closeSaved)
+			case msg.GetFreeze() != nil && closeSaved != nil:
+				// The close's profile save needs the VM running.
+				ev = &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_FreezeRefused{FreezeRefused: &vmmdpb.RunSandboxFreezeRefused{Reason: "busy"}}}
 			case msg.GetFreeze() != nil:
 				ev = s.freezeSandbox(ctx, instance)
 			case msg.GetPause() != nil:
@@ -682,12 +801,17 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		return fcvm.SandboxWakeRequest{}, invalid("image_key must be a job image or sandbox template artifact")
 	}
 	// Commands ride in sandbox.json on the private copy of an image drive;
-	// the platform sandbox layer carries none.
-	if (wake.StartCmd != "" || wake.ReadyCmd != "") && wake.ImageKey == "" {
-		return fcvm.SandboxWakeRequest{}, invalid("start_cmd and ready_cmd need image_key")
+	// the platform sandbox layer carries none. The desktop base's run after
+	// the boot or restore instead (ADR-20261124075005 amendment 2).
+	if (wake.StartCmd != "" || wake.ReadyCmd != "") && wake.ImageKey == "" && !storagekey.IsSandboxDesktopBase(wake.BaseKey) {
+		return fcvm.SandboxWakeRequest{}, invalid("start_cmd and ready_cmd need image_key or the desktop base")
 	}
 	if wake.Browser && wake.ImageKey != "" {
 		return fcvm.SandboxWakeRequest{}, invalid("browser goes with a preset session, not image_key")
+	}
+	wake.EgressProxyID, wake.EgressProxySealed = start.GetEgressProxyId(), start.GetEgressProxySealed()
+	if len(wake.EgressProxySealed) > 0 && wake.Network != api.SandboxNetworkWeb {
+		return fcvm.SandboxWakeRequest{}, invalid("egress_proxy needs network_mode web")
 	}
 	if problem := sandboxEgressPolicy(start, &wake, invalid); problem != nil {
 		return fcvm.SandboxWakeRequest{}, problem
@@ -847,7 +971,7 @@ func sandboxTaskFromProto(start *vmmdpb.RunSandboxStart, wake fcvm.SandboxWakeRe
 	case t.GetMaxOutputBytes() < 1 || t.GetMaxOutputBytes() > int64(api.SandboxTaskOutputMaxBytes):
 		return nil, invalid("max_output_bytes is out of range")
 	}
-	argv := []string{"gregale-browser", "fetch", "--max-chars", strconv.Itoa(int(t.GetMaxChars())), "--timeout", strconv.Itoa(int(timeout.Seconds())),
+	argv := []string{sandboxBrowserCmd, "fetch", "--max-chars", strconv.Itoa(int(t.GetMaxChars())), "--timeout", strconv.Itoa(int(timeout.Seconds())),
 		"--", t.GetUrl()}
 	return &sandboxTask{argv: argv, timeout: timeout, maxOutput: t.GetMaxOutputBytes()}, nil
 }
@@ -871,9 +995,11 @@ func runSandboxTask(ctx context.Context, runner sandboxTaskRunner, wake fcvm.San
 }
 
 // sandboxActionCommand validates a browser action and builds its command
-// (ADR-20261117065818 §2). The command is fixed; the caller's fields reach
-// it only as validated flags and, after "--", one value.
-func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (argv []string, timeout time.Duration, maxOutput int64, problem string) {
+// (ADR-20261117065818 §2, ADR-20261128180713 §3). The command is fixed; the
+// caller's fields reach it only as validated flags and, after "--", values
+// that are each one argv entry. network is the session's mode, which
+// decides the URLs it may load.
+func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network string) (argv []string, timeout time.Duration, maxOutput int64, problem string) {
 	idx := plan.PlanIndex()
 	timeout = time.Duration(a.GetTimeoutMs()) * time.Millisecond
 	switch {
@@ -884,7 +1010,7 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (argv []str
 	case a.GetMaxChars() < 1 || int(a.GetMaxChars()) > api.SandboxBrowseMaxChars:
 		return nil, 0, 0, "max_chars is out of range"
 	}
-	argv = []string{"gregale-browser", "act", a.GetKind(), "--max-chars", strconv.Itoa(int(a.GetMaxChars())),
+	argv = []string{sandboxBrowserCmd, "act", a.GetKind(), "--max-chars", strconv.Itoa(int(a.GetMaxChars())),
 		"--timeout", strconv.Itoa(int(timeout.Seconds()))}
 	if a.GetScreenshot() {
 		path, ok := sandboxScreenshotPath(a.GetActionId())
@@ -900,16 +1026,77 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (argv []str
 		argv = append(argv, "--ref", strconv.Itoa(int(a.GetRef())))
 		return true
 	}
+	value := func(v string) bool {
+		return v != "" && utf8.RuneCountInString(v) <= api.SandboxBrowserValueMaxChars && utf8.ValidString(v) &&
+			!strings.ContainsRune(v, 0)
+	}
 	switch a.GetKind() {
-	case "navigate":
-		if !api.ValidSandboxBrowseURL(a.GetUrl()) {
-			return nil, 0, 0, "url must be an http or https URL of a public host"
+	case "navigate", "tab_open":
+		if !api.ValidSandboxActionURL(a.GetUrl(), network) {
+			if network == api.SandboxNetworkWeb {
+				return nil, 0, 0, "url must be an http or https URL of a public host"
+			}
+			return nil, 0, 0, "url must be an http URL on the session's own localhost"
 		}
 		argv = append(argv, "--", a.GetUrl())
-	case "click":
+	case "click", "hover":
 		if !ref() {
 			return nil, 0, 0, "ref is out of range"
 		}
+	case "select":
+		if !ref() {
+			return nil, 0, 0, "ref is out of range"
+		}
+		if len(a.GetValues()) == 0 || len(a.GetValues()) > api.SandboxBrowserSelectValuesMax {
+			return nil, 0, 0, fmt.Sprintf("select takes 1-%d values", api.SandboxBrowserSelectValuesMax)
+		}
+		for _, v := range a.GetValues() {
+			if !value(v) {
+				return nil, 0, 0, "a select value is empty, too long or not text"
+			}
+		}
+		argv = append(argv, "--")
+		argv = append(argv, a.GetValues()...)
+	case "upload":
+		if !ref() {
+			return nil, 0, 0, "ref is out of range"
+		}
+		if len(a.GetPaths()) == 0 || len(a.GetPaths()) > api.SandboxBrowserUploadPathsMax {
+			return nil, 0, 0, fmt.Sprintf("upload takes 1-%d paths", api.SandboxBrowserUploadPathsMax)
+		}
+		for _, p := range a.GetPaths() {
+			if !api.ValidSandboxUploadPath(p) {
+				return nil, 0, 0, "an upload path must be a clean path under /workspace"
+			}
+		}
+		argv = append(argv, "--")
+		argv = append(argv, a.GetPaths()...)
+	case "wait":
+		argv = append(argv, "--for", a.GetWaitFor())
+		switch a.GetWaitFor() {
+		case "text", "url_contains":
+			if !value(a.GetText()) {
+				return nil, 0, 0, "wait needs the text to wait for, at most 256 characters"
+			}
+			argv = append(argv, "--", a.GetText())
+		case "ref_gone":
+			if !ref() {
+				return nil, 0, 0, "ref is out of range"
+			}
+		case "ms":
+			if a.GetWaitMs() < 1 || a.GetWaitMs() > timeout.Milliseconds() {
+				return nil, 0, 0, "wait_ms must be within the action's timeout"
+			}
+			argv = append(argv, "--ms", strconv.FormatInt(a.GetWaitMs(), 10))
+		case "load":
+		default:
+			return nil, 0, 0, "wait_for must be text, ref_gone, url_contains, load or ms"
+		}
+	case "tab_switch", "tab_close":
+		if a.GetTab() < 1 || int(a.GetTab()) > api.SandboxBrowserTabsMax {
+			return nil, 0, 0, "tab is out of range"
+		}
+		argv = append(argv, "--tab", strconv.Itoa(int(a.GetTab())))
 	case "type":
 		if !ref() {
 			return nil, 0, 0, "ref is out of range"
@@ -933,8 +1120,23 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (argv []str
 		}
 		argv = append(argv, "--direction", a.GetDirection())
 	case "back", "snapshot":
+	case api.SandboxBrowserActionMCP:
+		// ADR-20261202083459 §4: the tool is a flag from a closed set; its
+		// arguments are one JSON object after "--", with only the names
+		// the tool's entry allows.
+		if problem := api.ValidateSandboxBrowserMCPCall(a.GetMcpTool(), a.GetMcpArguments(), network); problem != "" {
+			return nil, 0, 0, problem
+		}
+		if a.GetMcpTool() == api.SandboxBrowserMCPScreenshotTool && !a.GetScreenshot() {
+			return nil, 0, 0, api.SandboxBrowserMCPScreenshotTool + " keeps the viewport as the action's screenshot"
+		}
+		args := a.GetMcpArguments()
+		if args == "" {
+			args = "{}"
+		}
+		argv = append(argv, "--tool", a.GetMcpTool(), "--", args)
 	default:
-		return nil, 0, 0, "kind must be navigate, click, type, press, scroll, back or snapshot"
+		return nil, 0, 0, "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
 	return argv, timeout, a.GetMaxOutputBytes(), ""
 }
@@ -963,12 +1165,23 @@ func (s *Server) runSandboxAction(ctx context.Context, runner sandboxTaskRunner,
 
 func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, act *sandboxActivity,
 	a *vmmdpb.RunSandboxAction) *vmmdpb.RunSandboxEvent {
-	argv, timeout, maxOutput, problem := sandboxActionCommand(a, wake.Plan)
+	argv, timeout, maxOutput, problem := sessionActionCommand(a, wake)
 	if problem != "" {
 		return actionDone(a.GetActionId(), problem)
 	}
-	act.actionMu.Lock()
-	defer act.actionMu.Unlock()
+	// A recorded session's timeline names each action (ADR-20261201081510
+	// §5); only a guest whose recorder started knows the flag. It goes after
+	// gregale-browser's action kind, or after gregale-desktop's act
+	// (ADR-20261124075005 amendment 7).
+	if act.uploadRecording != nil {
+		if _, err := uuid.Parse(a.GetActionId()); err == nil {
+			argv = withActionID(argv, a.GetActionId(), slices.Contains(api.SandboxDesktopActionKinds, a.GetKind()))
+		}
+	}
+	if err := act.lockActions(ctx); err != nil {
+		return actionDone(a.GetActionId(), "the session is closing")
+	}
+	defer act.unlockActions()
 	if !act.tryBegin() {
 		return actionDone(a.GetActionId(), "the session is pausing")
 	}
@@ -1044,7 +1257,7 @@ func (s *Server) storeScreenshot(ctx context.Context, wake fcvm.SandboxWakeReque
 	if storeErr != nil {
 		s.log.Warn("sandbox: screenshot store failed", "instance", wake.Instance, "err", storeErr)
 	}
-	s.deleteWorkspaceArchive(ctx, key)
+	s.deleteArchive(ctx, s.sandboxStorage, key)
 	return 0
 }
 

@@ -244,6 +244,16 @@ type Config struct {
 	// FAAS_IDLE_LADDER_IDLE_OUT overrides it.
 	IdleLadderIdleOut bool `toml:"idle_ladder_idle_out"`
 
+	// IdleInboundFlowsOnly (ADR-20261107122928 amendment 10) makes the
+	// reaper's open-connection rule (G7) count only the flows a peer opened
+	// toward an instance, so connections the guest holds open itself no
+	// longer count as activity anywhere G7 is read (idle parking, early
+	// freeze, scale-in, pressure park, eviction order, running reason). Nodes that do not report the split keep
+	// counting every flow. Off by default; FAAS_IDLE_INBOUND_FLOWS_ONLY
+	// overrides it and runtime config idle_inbound_flows_only_enabled
+	// overrides both while schedd runs.
+	IdleInboundFlowsOnly bool `toml:"idle_inbound_flows_only"`
+
 	// CronPrewake (ADR-20261107122928 §4, amendment 3) files a prewarm
 	// intent for an app with no resident instance one minute before its
 	// next HTTP cron fire, so the run finds the app awake instead of
@@ -672,6 +682,15 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("schedd: FAAS_IDLE_LADDER_IDLE_OUT must be a boolean (got %q)", v)
 		}
 		c.IdleLadderIdleOut = enabled
+	}
+	// ADR-20261107122928 amendment 10: FAAS_IDLE_INBOUND_FLOWS_ONLY overrides
+	// idle_inbound_flows_only.
+	if v := os.Getenv("FAAS_IDLE_INBOUND_FLOWS_ONLY"); v != "" {
+		enabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("schedd: FAAS_IDLE_INBOUND_FLOWS_ONLY must be a boolean (got %q)", v)
+		}
+		c.IdleInboundFlowsOnly = enabled
 	}
 	// ADR-20261107122928 amendment 3: FAAS_CRON_PREWAKE overrides cron_prewake.
 	if v := os.Getenv("FAAS_CRON_PREWAKE"); v != "" {

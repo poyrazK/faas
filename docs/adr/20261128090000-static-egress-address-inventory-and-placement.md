@@ -90,3 +90,21 @@ feature still could not be used:
   belong in hot configuration).
 - **Wiring ADR-171/184/185 leases:** they model route movement no connector
   implements; the inventory above is the part that is needed.
+
+## Amendment 1 (2026-11-29): source trail and operator move
+
+- **Source trail.** `egress_flow_log.source_ip` records the static egress
+  address a pinned instance's flow left from (NULL is the node's shared
+  address). vmmd fills it from the same rule as the host SNAT render (pinned,
+  not excluded, quarantined or blocked). `GET /v1/admin/egress-flows?source=A`
+  and `gregalectl accounts egress-flows --source A` answer "who used address A
+  at time T" after the pin changed or the app was deleted. Routing pinned
+  traffic through the egress gateway stays rejected (above).
+- **Operator move.** A node move of a pinned address was already allowed; the
+  pin follows. apid now restarts the pinning app, the way `gregale app
+  restart` does, when it still has a live (waking, cold-booting, running or
+  warm) instance on another node, and reports `restart_requested`. schedd then
+  places it on the new node. `gregalectl static-egress-ips move --ip A --node
+  N` keeps the account and note. Moving the address at the provider stays a
+  manual runbook step (docs/ops/static-egress-ips.md); automatic failover
+  through a provider API is not part of this decision.

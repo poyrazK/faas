@@ -110,6 +110,9 @@ type PatchOrgRequest struct {
 type InviteMemberRequest struct {
 	Email string `json:"email"`
 	Role  string `json:"role"`
+	// SendEmail false skips mailing the invitee; the token is returned
+	// either way. Absent means true (ADR-20261129120000).
+	SendEmail *bool `json:"send_email,omitempty"`
 }
 
 // ChangeRoleRequest is the PATCH /v1/orgs/{slug}/members/{user_id}
@@ -131,6 +134,54 @@ type ChangeRoleRequest = ChangeMemberRoleRequest
 // the org; the previous owner becomes admin on success.
 type TransferOwnershipRequest struct {
 	NewOwnerAccountID string `json:"new_owner_account_id"`
+}
+
+// OrgMoveKind names what an organization move takes: a project with every
+// app in it, or one app that is not in a project.
+const (
+	OrgMoveKindProject = "project"
+	OrgMoveKindApp     = "app"
+)
+
+// OrgMoveRequest is the POST /v1/orgs/{slug}/moves body. {slug} is the
+// organization the project or app moves into; FromOrg is the slug of the one
+// it is in now (a personal account's organization included). Name is the
+// project's slug in FromOrg, or the app's slug. FromOrg may be empty: an app
+// is looked up by its slug, and a project in the caller's personal
+// organization. DryRun runs every check and commits nothing.
+type OrgMoveRequest struct {
+	Kind    string `json:"kind"`
+	Name    string `json:"name"`
+	FromOrg string `json:"from_org,omitempty"`
+	DryRun  bool   `json:"dry_run,omitempty"`
+}
+
+// OrgMoveResponse records a committed move. Moving back is the undo: send
+// the same request with the organizations swapped.
+type OrgMoveResponse struct {
+	// ID and CreatedAt are absent on a dry run, which records nothing.
+	ID      string   `json:"id,omitempty"`
+	Kind    string   `json:"kind"`
+	Name    string   `json:"name"`
+	FromOrg string   `json:"from_org"`
+	ToOrg   string   `json:"to_org"`
+	AppIDs  []string `json:"app_ids"`
+	// DatabaseIDs are the managed PostgreSQL databases that moved with the
+	// apps.
+	DatabaseIDs []string  `json:"database_ids"`
+	CreatedAt   time.Time `json:"created_at,omitzero"`
+	// Apps and Databases name what moved (or would move), in AppIDs and
+	// DatabaseIDs order.
+	Apps      []string `json:"apps,omitempty"`
+	Databases []string `json:"databases,omitempty"`
+	// DryRun is set when the request was a dry run and nothing moved.
+	DryRun bool `json:"dry_run,omitempty"`
+}
+
+// AddOrgOwnerRequest is the POST /v1/orgs/{slug}/owners body: the active
+// member to make one more owner. Nobody is demoted.
+type AddOrgOwnerRequest struct {
+	AccountID string `json:"account_id"`
 }
 
 // SeatUsageResponse is the wire shape for GET
@@ -221,6 +272,9 @@ type OrgAppSummary struct {
 	CreatedAt string `json:"created_at"`
 	// ProjectID is the parent project's UUID; omitted for standalone apps.
 	ProjectID string `json:"project_id,omitempty"`
+	// URL is the app's public address (ADR-20261128120000). An older apid
+	// leaves it out.
+	URL string `json:"url,omitempty"`
 }
 
 // OrgAppListResponse is the inventory envelope for GET /v1/orgs/{slug}/apps.
@@ -359,6 +413,9 @@ type OrgInvitationRow struct {
 type InvitationWithTokenResponse struct {
 	OrgInvitationResponse
 	Token string `json:"token"`
+	// Emailed reports that the invitee is being mailed the invitation link
+	// (ADR-20261129120000).
+	Emailed bool `json:"emailed,omitempty"`
 }
 
 // OrgInvitationWithToken is the historic name; renamed to

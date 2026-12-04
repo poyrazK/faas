@@ -1,7 +1,8 @@
 package main
 
-// `gregale sandbox session` (ADR-20261122132055 step 10): list, read, pause,
-// resume, fork and close sandbox sessions. `gregale sandbox` itself is the
+// `gregale sandbox session` (ADR-20261122132055 step 10): create, list, read,
+// pause, resume, fork and close sandbox sessions. create --count N is a batch
+// create (ADR-20261027090013 item 16). `gregale sandbox` itself is the
 // agent runs group, so sessions sit under their own subnoun (owner's call).
 
 import (
@@ -17,7 +18,8 @@ import (
 )
 
 const (
-	sandboxSessionsUsage      = "usage: gregale sandbox session <list|get|pause|resume|fork|rm> [args]"
+	sandboxSessionsUsage      = "usage: gregale sandbox session <create|list|get|pause|resume|fork|port-forward|rm> [args]"
+	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N]"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--no-wait] [--wait-timeout D]"
 	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--no-wait] [--wait-timeout D]"
@@ -35,6 +37,8 @@ func cmdSandboxSessions(args []string) int {
 		return 1
 	}
 	switch args[0] {
+	case subCreate:
+		return cmdSandboxSessionCreate(args[1:])
 	case subList:
 		return cmdSandboxSessionList(args[1:])
 	case subGet:
@@ -45,11 +49,99 @@ func cmdSandboxSessions(args []string) int {
 		return cmdSandboxSessionPauseResume(args[1:], false)
 	case "fork":
 		return cmdSandboxSessionFork(args[1:])
+	case "port-forward":
+		return cmdSandboxSessionPortForward(args[1:])
 	case subRm:
 		return cmdSandboxSessionRm(args[1:])
 	}
 	printCommandValidation(os.Stderr, "unknown sandbox session subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "sandbox-sessions", parent, args[0])
+}
+
+// cmdSandboxSessionCreate queues sessions alike: one create, or with
+// --count above 1 one batch that is admitted whole or not at all.
+func cmdSandboxSessionCreate(args []string) int {
+	flags, positional := splitArgsForFlags(args)
+	fs := newFlagSet("sandbox session create", flag.ContinueOnError)
+	count := fs.Int("count", 1, "sessions to start, within the plan's SandboxBatchCreateMax")
+	preset := fs.String("preset", "", "the harness preset (default codex)")
+	template := fs.String("template", "", "start from this sandbox template's newest build")
+	kind := fs.String("kind", "", "ephemeral (default) or persistent")
+	ramMB := fs.Int("ram-mb", 0, "VM memory in MB, within the plan")
+	network := fs.String("network", "", "egress: none, registries (default) or web")
+	egressProxy := fs.String("egress-proxy", "", "a web session leaves through this egress proxy")
+	var labelArgs multiFlag
+	fs.Var(&labelArgs, "label", "label K=V (repeatable)")
+	if err := fs.Parse(flags); err != nil {
+		return 1
+	}
+	if rejectUnexpectedFlagArgs(fs) || len(positional) != 0 || *count < 1 || (*preset != "" && *template != "") {
+		PrintUsage(os.Stderr, sandboxSessionCreateUsage, "sandbox-sessions")
+		return 1
+	}
+	if *egressProxy != "" && *network == "" {
+		*network = api.SandboxNetworkWeb
+	}
+	if *egressProxy != "" && *network != api.SandboxNetworkWeb {
+		printCommandValidation(os.Stderr, "--egress-proxy needs --network web\n")
+		return 1
+	}
+	labels, err := sandboxSessionLabels(labelArgs)
+	if err != nil {
+		printCommandValidation(os.Stderr, "%v\n", err)
+		return 1
+	}
+	req := api.CreateSandboxRequest{Preset: *preset, Template: *template, Kind: *kind, RAMMB: *ramMB, Labels: labels}
+	if *network != "" {
+		req.Network = &api.SandboxNetwork{Mode: *network, EgressProxy: *egressProxy}
+	}
+	if req.Preset == "" && req.Template == "" {
+		req.Preset = "codex"
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	var created []api.Sandbox
+	if *count == 1 {
+		sb, err := client.CreateSandbox(context.Background(), req)
+		if err != nil {
+			return printErr("Could not create the sandbox session", err)
+		}
+		created = []api.Sandbox{sb}
+	} else {
+		out, err := client.CreateSandboxes(context.Background(), api.CreateSandboxesRequest{CreateSandboxRequest: req, Count: *count})
+		if err != nil {
+			return printErr("Could not create the sandbox sessions", err)
+		}
+		created = out.Sandboxes
+	}
+	for i := range created {
+		created[i].Token, created[i].TokenExpiresAt = "", nil
+	}
+	if jsonOutput {
+		return jsonOut(writeNDJSON(created))
+	}
+	for _, s := range created {
+		_, _ = fmt.Fprintf(osStdout, "%s  %s  %s\n", s.ID, s.State, s.Kind)
+	}
+	return 0
+}
+
+// sandboxSessionLabels parses repeated K=V flags.
+func sandboxSessionLabels(args []string) (map[string]string, error) {
+	if len(args) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]string, len(args))
+	for _, a := range args {
+		k, v, ok := strings.Cut(a, "=")
+		if !ok || k == "" {
+			return nil, fmt.Errorf("--label %q: want K=V", a)
+		}
+		out[k] = v
+	}
+	return out, nil
 }
 
 func cmdSandboxSessionList(args []string) int {

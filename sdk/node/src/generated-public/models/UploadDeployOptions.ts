@@ -29,6 +29,10 @@ export type UploadDeployOptions = {
    */
   image_name?: string;
   /**
+   * The upload leaves out layers the app's image base holds (GET /v1/apps/{slug}/image-base); commit rebuilds the full archive from them, or answers 409 image_base_changed when the base no longer has one. Only valid with source_format oci_image_archive.
+   */
+  reuse_image_base?: boolean;
+  /**
    * Named environment scope applied when the upload is committed; omitted uses default.
    */
   scope?: string;

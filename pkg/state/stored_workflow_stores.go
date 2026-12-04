@@ -91,10 +91,11 @@ func (m *MemStore) MutateStoredWorkflow(_ context.Context, appID, name string, m
 	if err := storedWorkflowMutationGate(account.Plan, account.Active(), mutation); err != nil {
 		return StoredWorkflow{}, err
 	}
-	key := appID + "/" + name
+	key := storedWorkflowMemKey(appID, mutation.EnvironmentID, name)
+	revisionKey := appID + "/" + name
 	var previous *StoredWorkflow
 	record, found := m.storedWorkflows[key]
-	if err := storedWorkflowEnvironmentConflict(record.EnvironmentID, found, mutation); err != nil {
+	if err := storedWorkflowEnvironmentConflict(m.storedWorkflowEnvironmentsLocked(appID, name), mutation); err != nil {
 		return StoredWorkflow{}, err
 	}
 	if found {
@@ -152,7 +153,7 @@ func (m *MemStore) MutateStoredWorkflow(_ context.Context, appID, name string, m
 		if m.storedWorkflowRevisions == nil {
 			m.storedWorkflowRevisions = make(map[string][]StoredWorkflowRevision)
 		}
-		m.storedWorkflowRevisions[key] = append(m.storedWorkflowRevisions[key], StoredWorkflowRevision{
+		m.storedWorkflowRevisions[revisionKey] = append(m.storedWorkflowRevisions[revisionKey], StoredWorkflowRevision{
 			AppID: appID, EnvironmentID: next.EnvironmentID, Name: name, Version: next.PublishedVersion,
 			CheckEvidence: storedWorkflowCheckEvidenceJSON(mutation.CheckEvidence),
 			Definition:    cloneWorkflowJSON(next.Published), RecordedAt: next.UpdatedAt,
@@ -162,18 +163,24 @@ func (m *MemStore) MutateStoredWorkflow(_ context.Context, appID, name string, m
 	if m.storedWorkflows == nil {
 		m.storedWorkflows = make(map[string]StoredWorkflow)
 	}
+	production := mutation.EnvironmentID == ""
 	if mutation.Action == "delete" {
-		m.clearStoredWorkflowLiveBaselinesLocked(appID, name)
+		if production {
+			// Live suites and baselines are production's.
+			m.clearStoredWorkflowLiveBaselinesLocked(appID, name)
+		}
 		delete(m.storedWorkflows, key)
 	} else {
 		m.storedWorkflows[key] = copyStoredWorkflow(next)
 	}
-	if mutation.Action == "delete" || mutation.Action == "tests" && len(mutation.TestSuite) == 0 {
+	if production && (mutation.Action == "delete" || mutation.Action == "tests" && len(mutation.TestSuite) == 0) {
 		m.clearStoredWorkflowLiveLocked(appID, name)
 	}
-	if mutation.Action != "save" && mutation.Action != "tests" {
-		delete(m.workflowSchedules, key)
+	if mutation.Action != "save" && mutation.Action != "tests" && !production {
 		m.deleteStageWorkflowScheduleLocked(mutation.EnvironmentID, name)
+	}
+	if mutation.Action != "save" && mutation.Action != "tests" && production {
+		delete(m.workflowSchedules, key)
 		for key, cursor := range m.workflowTenantSchedules {
 			if cursor.AppID == appID && cursor.WorkflowName == name {
 				cursor.DeploymentID, cursor.Status, cursor.LastRunID = "", WorkflowScheduleArmed, ""
@@ -301,11 +308,11 @@ func mutateStoredWorkflowTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, app
 	if mutation.ActorAccountID == "" {
 		mutation.ActorAccountID = accountID
 	}
-	held, err := storedWorkflowEnvironmentTx(ctx, tx, q, appID, name)
-	if err != nil && !errors.Is(err, ErrNotFound) {
+	held, err := storedWorkflowEnvironmentsTx(ctx, tx, q, appID, name)
+	if err != nil {
 		return StoredWorkflow{}, err
 	}
-	if err := storedWorkflowEnvironmentConflict(held, err == nil, mutation); err != nil {
+	if err := storedWorkflowEnvironmentConflict(held, mutation); err != nil {
 		return StoredWorkflow{}, err
 	}
 	stage := mutation.EnvironmentID != ""
@@ -367,7 +374,7 @@ func mutateStoredWorkflowTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, app
 		next.PublishedVersion = next.Version
 	}
 	if mutation.Action == "delete" {
-		err = q.DeleteStoredWorkflow(ctx, tx, sqlc.DeleteStoredWorkflowParams{AppID: mustPgUUID(appID), Name: name})
+		err = q.DeleteStoredWorkflow(ctx, tx, sqlc.DeleteStoredWorkflowParams{AppID: mustPgUUID(appID), Name: name, EnvironmentID: nullablePgUUID(next.EnvironmentID)})
 	} else {
 		err = q.SaveStoredWorkflow(ctx, tx, sqlc.SaveStoredWorkflowParams{TestSuite: next.TestSuite, TestReport: next.TestReport, AppID: mustPgUUID(appID), Name: name, Version: next.Version, Draft: next.Draft, Published: next.Published, PublishedVersion: next.PublishedVersion, Enabled: next.Enabled, UpdatedAt: pgtype.Timestamptz{Time: next.UpdatedAt, Valid: true}, EnvironmentID: nullablePgUUID(next.EnvironmentID)})
 	}
@@ -384,11 +391,13 @@ func mutateStoredWorkflowTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, app
 			CheckEvidence: storedWorkflowCheckEvidenceJSON(mutation.CheckEvidence),
 			Definition:    next.Published, RecordedAt: pgtype.Timestamptz{Time: next.UpdatedAt, Valid: true},
 			PublishedByAccountID: mustPgUUID(mutation.ActorAccountID), PublishedByApiKeyID: apiKeyID,
+			EnvironmentID: nullablePgUUID(next.EnvironmentID),
 		}); err != nil {
 			return StoredWorkflow{}, err
 		}
 	}
-	if mutation.Action == "tests" && len(mutation.TestSuite) == 0 {
+	production := mutation.EnvironmentID == ""
+	if production && mutation.Action == "tests" && len(mutation.TestSuite) == 0 {
 		if err := q.DeleteStoredWorkflowLiveSuites(ctx, tx, sqlc.DeleteStoredWorkflowLiveSuitesParams{AppID: mustPgUUID(appID), Name: name}); err != nil {
 			return StoredWorkflow{}, err
 		}
@@ -396,13 +405,18 @@ func mutateStoredWorkflowTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, app
 			return StoredWorkflow{}, err
 		}
 	}
+	// A pause, publish or delete re-arms only its own environment's schedule:
+	// a stage may reuse production's name (ADR-20261104120000 amendment
+	// 2026-11-29).
 	if mutation.Action != "save" && mutation.Action != "tests" {
-		err = q.DeleteStoredWorkflowScheduleCursor(ctx, tx, sqlc.DeleteStoredWorkflowScheduleCursorParams{AppID: mustPgUUID(appID), WorkflowName: name})
-		if err == nil {
-			err = q.RearmTenantStoredWorkflowSchedules(ctx, tx, sqlc.RearmTenantStoredWorkflowSchedulesParams{AppID: mustPgUUID(appID), WorkflowName: name})
-		}
-		if err == nil {
-			err = q.DeleteStageWorkflowScheduleCursor(ctx, tx, sqlc.DeleteStageWorkflowScheduleCursorParams{AppID: mustPgUUID(appID), WorkflowName: name})
+		if production {
+			err = q.DeleteStoredWorkflowScheduleCursor(ctx, tx, sqlc.DeleteStoredWorkflowScheduleCursorParams{AppID: mustPgUUID(appID), WorkflowName: name})
+			if err == nil {
+				err = q.RearmTenantStoredWorkflowSchedules(ctx, tx, sqlc.RearmTenantStoredWorkflowSchedulesParams{AppID: mustPgUUID(appID), WorkflowName: name})
+			}
+		} else {
+			err = q.DeleteStageWorkflowScheduleCursor(ctx, tx, sqlc.DeleteStageWorkflowScheduleCursorParams{
+				EnvironmentID: mustPgUUID(mutation.EnvironmentID), WorkflowName: name})
 		}
 	}
 	return next, err

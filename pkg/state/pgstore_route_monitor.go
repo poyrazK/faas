@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -356,6 +357,7 @@ func (s *PgStore) GetRouteMonitorReportWithCustomerDetails(ctx context.Context, 
 	if err := tx.Commit(ctx); err != nil {
 		return r, err
 	}
+	r.RegressionShadow = s.readRouteMonitorRegression(ctx, accountID, r)
 	return routemonitor.ProjectReport(r, details), nil
 }
 func (s *PgStore) ListDueRouteMonitors(ctx context.Context) ([]RouteMonitorTarget, error) {
@@ -370,6 +372,10 @@ func (s *PgStore) ListDueRouteMonitors(ctx context.Context) ([]RouteMonitorTarge
 	return out, nil
 }
 func (s *PgStore) EvaluateRouteMonitor(ctx context.Context, accountID, appID string) (bool, error) {
+	return s.evaluateRouteMonitor(ctx, accountID, appID, time.Time{})
+}
+
+func (s *PgStore) evaluateRouteMonitor(ctx context.Context, accountID, appID string, now time.Time) (bool, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 	if err != nil {
 		return false, fmt.Errorf("begin monitor evaluation: %w", err)
@@ -390,11 +396,13 @@ func (s *PgStore) EvaluateRouteMonitor(ctx context.Context, accountID, appID str
 	if err != nil {
 		return false, err
 	}
-	clock, err := sqlc.New().RouteHealthClock(ctx, tx)
-	if err != nil {
-		return false, err
+	if now.IsZero() {
+		clock, err := sqlc.New().RouteHealthClock(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		now = clock.Time
 	}
-	now := clock.Time
 	if !c.Enabled || row.NextCheckAt.Time.After(now) {
 		return false, nil
 	}
@@ -508,7 +516,13 @@ func (s *PgStore) EvaluateRouteMonitor(ctx context.Context, accountID, appID str
 	if err := pgPruneRouteMonitor(ctx, tx, appID); err != nil {
 		return false, err
 	}
-	return true, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	if err := s.updateRouteMonitorRegression(ctx, accountID, r); err != nil {
+		slog.WarnContext(ctx, "evaluate route regression shadow", "app_id", appID, "err", err)
+	}
+	return true, nil
 }
 
 func (s *PgStore) DeferRouteMonitor(ctx context.Context, t RouteMonitorTarget) error {

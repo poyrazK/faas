@@ -33,6 +33,9 @@ export type SandboxPortView = {
   created_at: string;
   preview_token?: string;
   preview_token_expires_at?: string;
+  /** The port's public TCP port and its host:port, when it holds one. */
+  tcp_public_port?: number;
+  tcp_address?: string;
 };
 
 /** An RFC 7807 problem from the API. */
@@ -51,12 +54,15 @@ export class GregaleApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly problem: Problem;
-  constructor(status: number, problem: Problem) {
+  /** The refusal's headers, which may carry a fresh session token. */
+  readonly headers?: Headers;
+  constructor(status: number, problem: Problem, headers?: Headers) {
     super(`${problem.title ?? 'Gregale API error'} (${status}${problem.code ? ` ${problem.code}` : ''})${problem.detail ? `: ${problem.detail}` : ''}`);
     this.name = 'GregaleApiError';
     this.status = status;
     this.code = problem.code ?? '';
     this.problem = problem;
+    this.headers = headers;
   }
 }
 
@@ -125,7 +131,7 @@ export class SandboxApi {
       } catch {
         // Not a problem document; the status says enough.
       }
-      throw new GregaleApiError(res.status, problem);
+      throw new GregaleApiError(res.status, problem, res.headers);
     }
     return res;
   }

@@ -103,3 +103,12 @@ A metal test on n2 deploys the hello fixture, sets a variable that makes it answ
 ## Amendment 1 (2026-11-03): a default-scope change is judged where production serves
 
 A config value in the default scope overlays every environment, but its guard opened only when the default scope had a live deployment, and judged only that scope's traffic. A project app serving production in the `production` scope so took a default-scope change there with no guard to undo it (release review 2026-11-03). A default-scope change now opens its guard when the default scope or the `production` scope has a live deployment, and the guard judges the traffic of both. A revert still writes the default scope, where the value was set.
+
+## Amendment (2026-11-29): rollback deletes secrets added since the target
+
+Prod hunt r85: with sealed-by-default writes most config is secrets, and a
+rollback only reported a secret added after the target as not restored,
+though removing it needs no old value. A rollback now deletes every secret
+the target revision did not hold and lists it in `deleted`;
+`secrets_not_restored` keeps only secrets whose value changed. Validation:
+`TestConfigRollbackRestoresVariablesAndReportsSecrets`.

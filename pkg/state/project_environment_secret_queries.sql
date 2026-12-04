@@ -113,3 +113,17 @@ SELECT a.account_id, a.project_id, e.id, a.id, e.slug, sqlc.arg(key)::text
 FROM apps a JOIN project_environments e ON e.project_id = a.project_id AND e.account_id = a.account_id
 WHERE a.id = sqlc.arg(app_id)::uuid AND a.account_id = sqlc.arg(account_id)::uuid AND a.project_id = sqlc.arg(project_id)::uuid
   AND a.status <> 'deleted' AND e.slug = sqlc.arg(environment_slug)::text;
+
+-- name: ProjectEnvironmentConfigVersionsTarget :one
+-- The environment whose configuration versions are listed must exist in the
+-- account's project (ADR-20261128195037 §1.6).
+SELECT e.id FROM project_environments e JOIN projects p ON p.id = e.project_id
+WHERE p.account_id = sqlc.arg(account_id)::uuid AND p.id = sqlc.arg(project_id)::uuid
+  AND e.slug = sqlc.arg(environment_slug)::text;
+
+-- name: ListProjectEnvironmentConfigVersions :many
+SELECT id, account_id, project_id, environment_slug, version, config_hash, config_json, created_at
+FROM project_environment_config_versions
+WHERE project_id = sqlc.arg(project_id)::uuid AND environment_slug = sqlc.arg(environment_slug)::text
+ORDER BY version DESC
+LIMIT sqlc.arg(row_limit)::int;

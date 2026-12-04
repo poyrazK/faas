@@ -36,7 +36,7 @@ func (p *S3) ListObjectVersions(ctx context.Context, bucket, cursor string, limi
 		return page, ErrUnavailable
 	}
 	seen := map[string]bool{}
-	appendEntry := func(key, id string, size int64, marker bool) error {
+	appendEntry := func(key, id string, size int64, marker bool, latest *bool) error {
 		decoded, e := historyResponseKey(key, out.EncodingType)
 		if e != nil || !validNativeVersionID(id) || size < 0 || size > api.MaxObjectUploadBytes {
 			return ErrUnavailable
@@ -49,19 +49,19 @@ func (p *S3) ListObjectVersions(ctx context.Context, bucket, cursor string, limi
 		if marker {
 			size = int64(len(decoded))
 		}
-		page.Items = append(page.Items, ObjectVersionInventoryEntry{Key: decoded, ProviderVersionID: id, SizeBytes: size, DeleteMarker: marker})
+		page.Items = append(page.Items, ObjectVersionInventoryEntry{Key: decoded, ProviderVersionID: id, SizeBytes: size, DeleteMarker: marker, IsLatest: latest})
 		return nil
 	}
 	for _, v := range out.Versions {
 		if v.Size == nil {
 			return ObjectVersionsPage{}, ErrUnavailable
 		}
-		if err = appendEntry(aws.ToString(v.Key), p.listedVersionID(aws.ToString(v.VersionId)), *v.Size, false); err != nil {
+		if err = appendEntry(aws.ToString(v.Key), p.listedVersionID(aws.ToString(v.VersionId)), *v.Size, false, v.IsLatest); err != nil {
 			return ObjectVersionsPage{}, err
 		}
 	}
 	for _, v := range out.DeleteMarkers {
-		if err = appendEntry(aws.ToString(v.Key), aws.ToString(v.VersionId), 0, true); err != nil {
+		if err = appendEntry(aws.ToString(v.Key), aws.ToString(v.VersionId), 0, true, v.IsLatest); err != nil {
 			return ObjectVersionsPage{}, err
 		}
 	}

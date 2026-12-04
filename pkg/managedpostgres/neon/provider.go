@@ -116,7 +116,8 @@ type createBranchRequest struct {
 	Branch    struct {
 		Name            string `json:"name"`
 		ParentID        string `json:"parent_id"`
-		ParentTimestamp string `json:"parent_timestamp"`
+		ParentTimestamp string `json:"parent_timestamp,omitempty"`
+		ParentLSN       string `json:"parent_lsn,omitempty"`
 		InitSource      string `json:"init_source"`
 	} `json:"branch"`
 }
@@ -292,7 +293,9 @@ func (p *Provider) RestoreWithCreationReceipt(ctx context.Context, request manag
 		}
 		return p.awaitRestoredBranch(ctx, source.projectID, parentID, branchName, target, request)
 	}
+	findStarted := time.Now()
 	existing, err := p.findBranch(ctx, source.projectID, branchName)
+	managedpostgres.TimeStage(ctx, "neon_find_branch", findStarted)
 	if err != nil {
 		return managedpostgres.ObservedDatabase{}, err
 	}
@@ -302,26 +305,58 @@ func (p *Provider) RestoreWithCreationReceipt(ctx context.Context, request manag
 	payload := createBranchRequest{}
 	payload.Branch.Name = branchName
 	payload.Branch.ParentID = parentID
-	payload.Branch.ParentTimestamp = request.PointInTime.UTC().Format(time.RFC3339Nano)
 	payload.Branch.InitSource = "parent-data"
+	// An exact source's target forks at the LSN an independent historical
+	// connection maps the requested point to (ADR-1259 amendment 2026-11-29).
+	// That mapping is ADR-677's proof, taken before the fork: Neon maps a
+	// timestamp to the WAL head of the moment, so a mapping taken after a
+	// timestamp fork can drift past the fork's LSN, and on an idle source
+	// the proof then never matches.
+	resolvedLSN := ""
+	if p.historicalPoints != nil && source.branchID != "" {
+		// The same deadline as every mapping after a fork: a historical host
+		// that is slow to wake fails this pass as unavailable, to be retried.
+		mapContext, cancel := context.WithTimeout(ctx, restoreLineageTimeout)
+		mapStarted := time.Now()
+		mapped, err := p.historicalPointLSN(mapContext, resourceRef{projectID: source.projectID, branchID: parentID}, request.PointInTime)
+		managedpostgres.TimeStage(ctx, "neon_map_point", mapStarted)
+		cancel()
+		if err != nil {
+			if mapContext.Err() != nil && ctx.Err() == nil {
+				err = managedpostgres.Reasonf(managedpostgres.ErrUnavailable, "historical point: mapping before the fork timed out")
+			}
+			return managedpostgres.ObservedDatabase{}, err
+		}
+		lsn, err := parseLSN(mapped)
+		if err != nil {
+			return managedpostgres.ObservedDatabase{}, err
+		}
+		resolvedLSN = formatLSN(lsn)
+		payload.Branch.ParentLSN = resolvedLSN
+	} else {
+		payload.Branch.ParentTimestamp = request.PointInTime.UTC().Format(time.RFC3339Nano)
+	}
 	// Branch endpoints otherwise inherit today's project defaults. Those can
 	// differ from the immutable configuration selected for an environment clone.
 	payload.Endpoints = []createBranchEndpoint{{Type: "read_write", endpointSettings: p.endpointSettingsForSpec(request.Spec)}}
 	var created createdBranchResponse
 	path := "/projects/" + url.PathEscape(source.projectID) + "/branches"
-	if err := p.doJSON(ctx, http.MethodPost, path, nil, payload, &created, http.StatusCreated); err != nil {
+	createStarted := time.Now()
+	err = p.doJSON(ctx, http.MethodPost, path, nil, payload, &created, http.StatusCreated)
+	managedpostgres.TimeStage(ctx, "neon_create_branch", createStarted)
+	if err != nil {
 		if errors.Is(err, managedpostgres.ErrUnavailable) && ctx.Err() == nil {
 			recovered, recoveryErr := p.findBranch(ctx, source.projectID, branchName)
 			if recoveryErr != nil {
 				return managedpostgres.ObservedDatabase{}, recoveryErr
 			}
 			if recovered.ID != "" {
-				return p.awaitRestoredBranch(ctx, source.projectID, parentID, branchName, recovered, request)
+				return p.awaitRestoredBranchWithCreation(ctx, source.projectID, parentID, branchName, recovered, request, nil, resolvedLSN)
 			}
 		}
 		return managedpostgres.ObservedDatabase{}, err
 	}
-	return p.awaitRestoredBranchWithCreation(ctx, source.projectID, parentID, branchName, created.Branch, request, record)
+	return p.awaitRestoredBranchWithCreation(ctx, source.projectID, parentID, branchName, created.Branch, request, record, resolvedLSN)
 }
 
 func (p *Provider) Inspect(ctx context.Context, providerResourceID string) (managedpostgres.ObservedDatabase, error) {
@@ -344,7 +379,9 @@ func (p *Provider) inspect(ctx context.Context, providerResourceID string, resto
 	if err != nil {
 		return managedpostgres.ObservedDatabase{}, err
 	}
+	metadataStarted := time.Now()
 	metadata, err := p.readDatabaseMetadata(ctx, ref, true)
+	managedpostgres.TimeStage(ctx, "neon_inspect_metadata", metadataStarted)
 	if err != nil {
 		return managedpostgres.ObservedDatabase{}, err
 	}
@@ -385,7 +422,10 @@ func (p *Provider) inspect(ctx context.Context, providerResourceID string, resto
 			return managedpostgres.ObservedDatabase{}, err
 		}
 		role := p.credentialRole(managedpostgres.CredentialRequest{ProviderResourceID: providerResourceID, Access: managedpostgres.CredentialReadWrite})
-		if err := p.roles.RestrictInherited(ctx, owner, role.scope); err != nil {
+		restrictStarted := time.Now()
+		err = p.roles.RestrictInherited(ctx, owner, role.scope)
+		managedpostgres.TimeStage(ctx, "neon_restrict_inherited", restrictStarted)
+		if err != nil {
 			return managedpostgres.ObservedDatabase{}, credentialSQLError(err)
 		}
 		observedComputeState = managedpostgres.ComputeStateActive

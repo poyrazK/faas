@@ -1,0 +1,11 @@
+# Managed by Gregale Ansible.
+# Keep the app-owned raw TCP/UDP public port range out of the kernel's
+# ephemeral port pool. The range is state.TCPListenerPublicPortMin..Max and
+# api.UDPListenerPublicPortMin..Max (40000-49999), which sits inside the
+# default net.ipv4.ip_local_port_range (32768-60999). Without this, an
+# outbound connection or DNS query from any process on the host can hold one
+# of those ports and make gatewayd-public's listener bind fail with
+# EADDRINUSE. With faas_sandbox_tcpd_enabled, sandbox sessions' public TCP
+# ports (agentstore.SandboxTCPPublicPortMin..Max, 50000-59999) are reserved
+# too.
+net.ipv4.ip_local_reserved_ports = 40000-49999{{ ',50000-59999' if (faas_sandbox_tcpd_enabled | default(false) | string | lower) in ["true", "yes", "on", "1"] else '' }}

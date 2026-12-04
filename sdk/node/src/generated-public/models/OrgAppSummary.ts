@@ -22,5 +22,9 @@ export type OrgAppSummary = {
   project_id?: string;
   status: string;
   created_at: string;
+  /**
+   * The app's public address.
+   */
+  url?: string;
 };
 

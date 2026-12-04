@@ -125,3 +125,19 @@ SELECT
       AND s.data->>'deployment_id' = sqlc.arg(deployment_id)::text
       AND s.at >= sqlc.arg(window_start)::timestamptz
       AND s.at <= sqlc.arg(window_end)::timestamptz)::bigint AS successes;
+
+-- name: ListAppCronLastSuccesses :many
+-- The cron_missed_runs alert metric (ADR-045 amendment 2): each cron of the
+-- app with the scheduled time of its newest successful run, HTTP
+-- (invocations) or command (app_tasks). Each lookup walks the cron's own
+-- runs newest first through invocations_cron_idx / app_tasks_cron_runs_idx
+-- and stops at the first success.
+SELECT c.id::text AS cron_id,
+       (SELECT coalesce(i.due_at, i.created_at) FROM invocations i
+         WHERE i.cron_id = c.id AND i.source = 'cron' AND i.state = 'completed'
+         ORDER BY i.created_at DESC LIMIT 1)::timestamptz AS http_success_at,
+       (SELECT coalesce(t.scheduled_for, t.created_at) FROM app_tasks t
+         WHERE t.cron_id = c.id AND t.status = 'succeeded'
+         ORDER BY t.created_at DESC LIMIT 1)::timestamptz AS task_success_at
+  FROM crons c
+ WHERE c.app_id = sqlc.arg(app_id)::uuid;

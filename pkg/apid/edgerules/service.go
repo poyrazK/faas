@@ -71,6 +71,14 @@ type Service struct {
 	// leaves environment policies to their next write.
 	EnvironmentPolicyHost func(ctx context.Context, policy state.ProjectEnvironmentEdgePolicy) (string, error)
 
+	// EmergencyRules returns the WAF emergency rule set the gateways run
+	// (ADR-20261202210153): what customers see and may exclude.
+	EmergencyRules func(context.Context) api.EdgeWAFEmergencyRuleSet
+	// StoredEmergencyRules returns the stored set, which gateways may not
+	// run yet; a customer may exclude its rules ahead of the rollout. nil
+	// means only EmergencyRules' rules can be excluded.
+	StoredEmergencyRules func() api.EdgeWAFEmergencyRuleSet
+
 	// RouteSplitGuard refuses a rule change that would undo a live route
 	// split (ADR-20261121170000 amendment 5). before is nil for a new rule,
 	// after nil for a deleted one; nil allows every change.

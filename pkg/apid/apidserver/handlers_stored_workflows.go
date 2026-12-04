@@ -444,6 +444,7 @@ func (s *server) applyStoredWorkflowMutation(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	mutation.EnvironmentID = storedWorkflowEnvironment(r.Context())
+	mutation.ReuseName = s.storedWorkflowNameReuse()
 	if problem := s.storedWorkflowEventsRefusal(r.Context(), store, account, app, r.PathValue("name"), mutation); mutation.EnvironmentID == "" && problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -474,7 +475,9 @@ func (s *server) applyStoredWorkflowMutation(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	responses, err := storedWorkflowResponses(dep.Workflows, []state.StoredWorkflow{record})
-	if err == nil {
+	// Failure policies and their pauses are production's: a stage may reuse a
+	// production name (ADR-20261104120000 amendment 2026-11-29).
+	if err == nil && mutation.EnvironmentID == "" {
 		if policies, ok := s.store.(state.StoredWorkflowFailurePolicyStore); ok {
 			names, readErr := policies.ListStoredWorkflowFailurePauses(r.Context(), app.ID)
 			if readErr != nil {

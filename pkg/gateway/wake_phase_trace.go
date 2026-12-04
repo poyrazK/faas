@@ -33,15 +33,16 @@ func newWakePhaseTrace(start time.Time) *wakePhaseTrace {
 	return &wakePhaseTrace{platformStarted: start}
 }
 
-// withStartupOOMRecorder attaches the request's startup-OOM recorder to a wake
-// context, creating it on the request's first wake so warm requests never
-// allocate one. The schedd client marks admitted instances whose app ran out
-// of memory while booting; the handler then files that wake as an app fault.
-func withStartupOOMRecorder(ctx context.Context, rec **sched.StartupOOMRecorder) context.Context {
+// withWakeExclusionRecorder attaches the request's wake-exclusion recorder to
+// a wake context, creating it on the request's first wake so warm requests
+// never allocate one. The schedd client marks admitted instances whose app
+// ran out of memory while booting or whose wake cold-booted inside the
+// snapshot grace; the handler then keeps that wake out of the platform SLO.
+func withWakeExclusionRecorder(ctx context.Context, rec **sched.WakeExclusionRecorder) context.Context {
 	if *rec == nil {
-		*rec = &sched.StartupOOMRecorder{}
+		*rec = &sched.WakeExclusionRecorder{}
 	}
-	return sched.WithStartupOOMRecorder(ctx, *rec)
+	return sched.WithWakeExclusionRecorder(ctx, *rec)
 }
 
 func withWakePhaseTrace(ctx context.Context, trace *wakePhaseTrace) context.Context {

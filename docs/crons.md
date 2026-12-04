@@ -4,14 +4,21 @@ A cron sends an HTTP `POST` to a path on your app on a schedule. The app does
 not have to be running: Gregale wakes it for the request, exactly as it does
 for visitor traffic, and lets it scale back to zero afterwards.
 
-Crons are available on Hobby, Pro and Scale. Free accounts get
-`402 plan_crons_not_allowed`.
+Every plan includes crons. On Free you get one cron per account, and it runs
+at most once an hour.
 
-| Plan | Crons per app | Crons per account |
-|---|---|---|
-| Hobby | 5 | 10 |
-| Pro | 20 | 50 |
-| Scale | 100 | 500 |
+| Plan | Crons per app | Crons per account | Most frequent schedule |
+|---|---|---|---|
+| Free | 1 | 1 | Hourly (`0 * * * *`) |
+| Hobby | 5 | 10 | Every minute |
+| Pro | 20 | 50 | Every minute |
+| Scale | 100 | 500 | Every minute |
+
+On Free, a schedule whose minute field selects more than one minute, such as
+`*/5 * * * *` or `0,30 * * * *`, is refused with `402 plan_cron_too_frequent`.
+It names the limit and how often the schedule would run. If you move to Free
+from a paid plan, a cron that runs more often than hourly pauses until you
+change its schedule or upgrade.
 
 Disabled crons count toward both limits. A request over a limit gets
 `403 plan_cron_quota` with the limit and your current count.
@@ -159,6 +166,20 @@ schedule. The next successful deploy lifts the suspension; a cron you disabled
 yourself stays disabled. Deleting an app suspends its crons with
 `app_deleted`, and restoring the app brings them back.
 
+### Automatic pause after repeated failures
+
+Gregale stops an HTTP schedule that keeps failing, so it stops running billed
+failures, and sets `suspended_reason: failing`. That happens once it has
+failed at least 10 times in a row (every run since its last success) and the
+first of those failures is more than a day old. One success in that time
+starts the count again. Your account gets an email, and `gregale cron get
+CRON_ID` shows the reason.
+
+While paused it does not run or bill. To resume, fix the cause and then edit
+it (its schedule, path or `gregale cron update CRON_ID --enable`) or deploy
+the app. Only failures after it resumed count toward the next pause. Command
+schedules are not paused this way yet.
+
 ## Run a cron now
 
 ```bash
@@ -216,6 +237,21 @@ To be told when runs fail, add an alert rule on failed cron invocations:
 ```bash
 gregale alert create --app my-api --name "cron failures" --metric failed_invocations \
   --failure-source cron --comparison gte --threshold 1 --window-spec 1h --channel OPS_SLACK_ID
+```
+
+## Example repository
+
+[gregale-dev/python-cron-postgres](https://github.com/gregale-dev/python-cron-postgres)
+is a FastAPI starter that declares two schedules in its `gregale.yaml`: a
+rollup of page views and a prune of old rows. Its job routes check the
+invocation headers above, keep a table of invocation ids so no run is done
+twice, and recompute recent data each time, so a failed run is filled in by
+the next one. One command deploys the app, its database and its schedules:
+
+```bash
+git clone https://github.com/gregale-dev/python-cron-postgres
+cd python-cron-postgres
+gregale deploy --name python-cron-postgres
 ```
 
 ## Billing

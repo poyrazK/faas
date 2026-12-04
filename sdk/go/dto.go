@@ -44,6 +44,7 @@ type (
 	// Deployments.
 	CreateDeploymentRequest          = api.CreateDeploymentRequest
 	DeploymentResponse               = api.DeploymentResponse
+	StartupProbeFailure              = api.StartupProbeFailure
 	DeploymentListResponse           = api.DeploymentListResponse
 	LatestDeploymentsByAppResponse   = api.LatestDeploymentsByAppResponse
 	PreviewStatusResponse            = api.PreviewStatusResponse
@@ -120,6 +121,7 @@ type (
 	UsageSummaryResponse          = api.UsageSummaryResponse
 	ExecutionUsageSummaryResponse = api.ExecutionUsageSummaryResponse
 	AccountUsageResponse          = api.AccountUsageResponse
+	ObjectBucketUploadCapacity    = api.ObjectBucketUploadCapacity
 	ObjectStorageUsageResponse    = api.ObjectStorageUsageResponse
 	ManagedPostgresUsageResponse  = api.ManagedPostgresUsageResponse
 

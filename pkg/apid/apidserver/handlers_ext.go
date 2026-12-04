@@ -89,6 +89,7 @@ func (s *server) getApp(w http.ResponseWriter, r *http.Request, acct state.Accou
 			api.WriteProblem(w, api.ErrCapacity("could not resolve environment deployment availability"))
 			return
 		}
+		w.Header().Set(api.AppResourcePlanHeader, string(acct.Plan))
 		writeJSON(w, http.StatusOK, resp)
 		return
 	}
@@ -109,6 +110,7 @@ func (s *server) getApp(w http.ResponseWriter, r *http.Request, acct state.Accou
 	if stats := reads.buildCache; stats.Eligible > 0 {
 		resp.BuildCacheHitRatePct = float64(stats.Hits) * 100 / float64(stats.Eligible)
 	}
+	w.Header().Set(api.AppResourcePlanHeader, string(acct.Plan))
 	writeJSON(w, http.StatusOK, withParkedDeployment(resp, reads.parked))
 }
 
@@ -407,7 +409,9 @@ func validateUpdateApp(req *api.UpdateAppRequest, acct state.Account, limits api
 		for _, raw := range *req.EgressAllowlist {
 			prefix, err := netip.ParsePrefix(raw)
 			if err != nil {
-				return api.ErrInvalidEgressAllowlist(raw, err)
+				// Prod hunt r93: a hostname answered with Go's
+				// netip.ParsePrefix error text.
+				return api.ErrInvalidEgressAllowlist(raw, egressAllowlistParseError(raw))
 			}
 			if prefix.Bits() == 0 {
 				// "parse failed" for a valid CIDR read as a typo (prod
@@ -1052,6 +1056,11 @@ func egressAllowlistBlockedRange(p netip.Prefix) (netip.Prefix, bool) {
 		if d.Addr().Is4() == p.Addr().Is4() && d.Bits() <= p.Bits() && d.Contains(p.Addr()) {
 			return d, true
 		}
+	}
+	// The service address block (ADR-576) is reached through bindings,
+	// never the allowlist (prod hunt r93).
+	if svc := api.ServiceAddressCIDR(); p.Addr().Is4() && svc.Bits() <= p.Bits() && svc.Contains(p.Addr()) {
+		return svc, true
 	}
 	return netip.Prefix{}, false
 }
@@ -2253,6 +2262,14 @@ func (s *server) getDeployment(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	response := s.withRolloutHold(r.Context(), s.deploymentResponseWithBuild(r.Context(), d, app))
+	response.CanaryCachePreparation = s.canaryCachePreparationView(r.Context(), d)
+	if store, ok := s.store.(canaryCachePreflightStore); ok && d.CanaryTotalSteps >= 2 && state.IsProductionRoutingScope(d.Scope) {
+		preflight, err := store.ReadCanaryCachePreflight(r.Context(), d.ID)
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			s.log.Warn("read early canary cache check", "deployment", d.ID, "err", err)
+		}
+		response.CanaryCachePreflight = preflight
+	}
 	if store, ok := s.store.(state.DeploymentConfigurationStore); ok {
 		configuration, err := store.DeploymentConfiguration(r.Context(), acct.ID, d.ID)
 		if errors.Is(err, state.ErrNotFound) {
@@ -4893,6 +4910,12 @@ func (s *server) updateCron(w http.ResponseWriter, r *http.Request, acct state.A
 		}
 		retryOptions = append(retryOptions, opts)
 	}
+	if req.Schedule != nil {
+		if problem := s.cronFrequencyProblem(r.Context(), app, acct.Plan, *req.Schedule); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
 	var timezonePatch *string
 	if req.Timezone != nil {
 		timezonePatch = &timezone
@@ -5705,6 +5728,9 @@ func (s *server) changePlan(w http.ResponseWriter, r *http.Request, acct state.A
 	if !plan.Valid() {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 			"Bad plan", "plan must be free|hobby|pro|scale"))
+		return
+	}
+	if s.refuseOrgPlanThatDoesNotFit(w, r, acct, plan) {
 		return
 	}
 	if !s.prepareSalesCheckout(w, r, acct, plan, req.SalespersonCode) {
@@ -6794,6 +6820,8 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 		len(d.OverrideReadinessProbe) > 0 ||
 		len(d.OverrideMainDependsOn) > 0
 	resp := api.DeploymentResponse{
+		StartupProbeFailure: deploymentStartupProbeFailure(d),
+
 		StagedReview:      d.StagedReview,
 		PromotionHold:     promotionHold,
 		WorkerDrain:       workerDrain,
@@ -8131,6 +8159,22 @@ func cronScheduleProblem(s string) *api.Problem {
 	return api.ErrCronInvalid("expected a 5-field cron expression (m h dom mon dow): " + reason)
 }
 
+// cronFrequencyProblem refuses a schedule that fires more often than the
+// app's plan allows (CronMaxRunsPerHour, ADR-20261130160000). The plan is the
+// app's resource account's, as for the cron caps; fallback is used when that
+// account cannot be read.
+func (s *server) cronFrequencyProblem(ctx context.Context, app state.App, fallback api.Plan, schedule string) *api.Problem {
+	plan := fallback
+	if owner, err := state.AppResourceAccount(ctx, s.store, app); err == nil {
+		plan = owner.Plan
+	}
+	limits, ok := api.LimitsFor(plan)
+	if !ok {
+		return nil
+	}
+	return state.CronFrequencyProblem(plan, limits, schedule)
+}
+
 // streamDeploymentLogs serves the build log for a deployment as a
 // real Server-Sent Event stream backed by the deployment_logs table
 // (M7.5 slice 5; spec §14 + ADR-011). Two phases:
@@ -8780,4 +8824,16 @@ func writeFutureUsageMonth(w http.ResponseWriter, month time.Time, monthStr stri
 	api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 		"Bad month", fmt.Sprintf("month %s has not started; the latest month with usage is %s", monthStr, current)))
 	return true
+}
+
+// egressAllowlistParseError explains an entry that is not a CIDR prefix.
+func egressAllowlistParseError(raw string) error {
+	if addr, err := netip.ParseAddr(raw); err == nil {
+		bits := 32
+		if !addr.Is4() {
+			bits = 128
+		}
+		return fmt.Errorf("entries are CIDR prefixes; write %s/%d for one address", addr, bits)
+	}
+	return errors.New("entries are CIDR prefixes such as 203.0.113.0/24, not hostnames; names your app resolves are already reachable on the allowed ports")
 }

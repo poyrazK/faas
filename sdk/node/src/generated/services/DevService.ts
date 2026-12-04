@@ -10,6 +10,8 @@ import type { DevBridgeActivity } from '../models/DevBridgeActivity.js';
 import type { DevBridgeSession } from '../models/DevBridgeSession.js';
 import type { DevBridgeWebhookReplay } from '../models/DevBridgeWebhookReplay.js';
 import type { DevPatchStatusResponse } from '../models/DevPatchStatusResponse.js';
+import type { DevPostgresLocalLoginRequest } from '../models/DevPostgresLocalLoginRequest.js';
+import type { DevPostgresLocalLoginResponse } from '../models/DevPostgresLocalLoginResponse.js';
 import type { DevSessionListResponse } from '../models/DevSessionListResponse.js';
 import type { DevSessionResponse } from '../models/DevSessionResponse.js';
 import type { DevSyncHistoryItem } from '../models/DevSyncHistoryItem.js';
@@ -22,6 +24,7 @@ import type { RegisterScenarioTestRequest } from '../models/RegisterScenarioTest
 import type { RegisterScenarioTestResponse } from '../models/RegisterScenarioTestResponse.js';
 import type { ReplayDevBridgeWebhookRequest } from '../models/ReplayDevBridgeWebhookRequest.js';
 import type { ScenarioActionSnapshot } from '../models/ScenarioActionSnapshot.js';
+import type { ScenarioEfficiencyEvidence } from '../models/ScenarioEfficiencyEvidence.js';
 import type { ScenarioObjectsEvidence } from '../models/ScenarioObjectsEvidence.js';
 import type { ScenarioObjectsReceipt } from '../models/ScenarioObjectsReceipt.js';
 import type { ScenarioPostgresEvidence } from '../models/ScenarioPostgresEvidence.js';
@@ -78,7 +81,9 @@ export class DevService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Development bridge is disabled or unavailable.`,
       },
@@ -267,7 +272,9 @@ export class DevService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -287,7 +294,9 @@ export class DevService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -328,7 +337,9 @@ export class DevService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -372,7 +383,9 @@ export class DevService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -421,7 +434,9 @@ export class DevService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -486,6 +501,72 @@ export class DevService {
         401: `code: unauthorized`,
         404: `code: not_found`,
         409: `code: conflict`,
+      },
+    });
+  }
+  /**
+   * Read an isolated rehearsal's settled compute and request measurements.
+   * The run, workload and deployment must belong to the same active developer session. Returns pending until the requested window has complete metering and request telemetry.
+   * @returns ScenarioEfficiencyEvidence Observed traffic and any verified measurements for the window.
+   * @throws ApiError
+   */
+  public static getScenarioEfficiency({
+    runId,
+    workload,
+    deployment,
+    from,
+    until,
+  }: {
+    /**
+     * Rehearsal run ID.
+     */
+    runId: string,
+    /**
+     * Workload name in the rehearsal.
+     */
+    workload: string,
+    /**
+     * Rehearsal deployment ID.
+     */
+    deployment: string,
+    /**
+     * Inclusive minute-aligned start of the window.
+     */
+    from: string,
+    /**
+     * Exclusive minute-aligned end, at most five minutes after the start.
+     */
+    until: string,
+  }): CancelablePromise<ScenarioEfficiencyEvidence> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/dev/test-runs/{run_id}/efficiency',
+      path: {
+        'run_id': runId,
+      },
+      query: {
+        'workload': workload,
+        'deployment': deployment,
+        'from': from,
+        'until': until,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
       },
     });
   }
@@ -580,7 +661,9 @@ export class DevService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -905,7 +988,96 @@ export class DevService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Issue a local login for the developer session's database.
+   * Creates a read_write login and a migration login on the session's own developer database, for `gregale dev --local`. The connection URLs are returned once and never stored. A login expires at the session lease end or after 12 hours, whichever comes first; a session holds at most 4 open logins.
+   * @returns DevPostgresLocalLoginResponse The login's connection URLs.
+   * @throws ApiError
+   */
+  public static issueDevPostgresLocalLogin({
+    project,
+    requestBody,
+  }: {
+    /**
+     * Local project label of the developer session whose database gets the login, as for PUT /v1/dev/sessions/{project}.
+     */
+    project: string,
+    requestBody: DevPostgresLocalLoginRequest,
+  }): CancelablePromise<DevPostgresLocalLoginResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/dev/sessions/{project}/postgres/local-logins',
+      path: {
+        'project': project,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Revoke a local login.
+   * Drops both logins of a local login on the developer database.
+   * @returns void
+   * @throws ApiError
+   */
+  public static revokeDevPostgresLocalLogin({
+    project,
+    id,
+    workspaceId,
+  }: {
+    /**
+     * Local project label of the developer session that holds the login.
+     */
+    project: string,
+    /**
+     * The local login's ID.
+     */
+    id: string,
+    /**
+     * Workspace ID of the developer session.
+     */
+    workspaceId: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/dev/sessions/{project}/postgres/local-logins/{id}',
+      path: {
+        'project': project,
+        'id': id,
+      },
+      query: {
+        'workspace_id': workspaceId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -942,7 +1114,9 @@ export class DevService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -987,7 +1161,9 @@ export class DevService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });

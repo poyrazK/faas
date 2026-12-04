@@ -1,9 +1,10 @@
 from typing import Literal
 
-RequestAnalyticsTimeseriesResponseBucket = Literal["1h"]
+RequestAnalyticsTimeseriesResponseBucket = Literal["1h", "5m"]
 
 REQUEST_ANALYTICS_TIMESERIES_RESPONSE_BUCKET_VALUES: set[RequestAnalyticsTimeseriesResponseBucket] = {
     "1h",
+    "5m",
 }
 
 

@@ -1,0 +1,402 @@
+package journeys
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// GA inventory rows: MCP data tools on a Data API (ADR-20261129150000),
+// embeddings done by the Data API (ADR-20261129170000 and amendment 1),
+// scheduled jobs (ADR-20261130160000) and row history (ADR-20261130180000).
+// One database serves every story,
+// because creating one takes most of the run.
+
+// dataAPISearchSQL is the journey's own table: rows a server key may read
+// and write, seeded before search is added, so the backfill embeds them.
+// It enables pgvector in SQL: `postgres extensions enable` is a native
+// PostgreSQL operation that provider-backed installations do not offer.
+const dataAPISearchSQL = `CREATE EXTENSION IF NOT EXISTS vector;
+CREATE TABLE api.journey_docs (
+  id text PRIMARY KEY,
+  title text NOT NULL,
+  body text NOT NULL
+);
+ALTER TABLE api.journey_docs ENABLE ROW LEVEL SECURITY;
+CREATE POLICY servers_manage ON api.journey_docs
+  USING ((current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_access') = 'server')
+  WITH CHECK ((current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_access') = 'server');
+INSERT INTO api.journey_docs (id, title, body) VALUES
+  ('refunds', 'Refund policy', 'Refunds are paid within fourteen days of a return'),
+  ('shipping', 'Shipping times', 'Parcels leave the warehouse every weekday morning'),
+  ('privacy', 'Privacy notice', 'We keep account data only while the account is open');
+`
+
+// dataAPIJobsSQL is the scheduled job's table and functions
+// (ADR-20261130160000): two expired sessions and one live one; the cleanup
+// job deletes the expired ones as the cron identity, and the broken job
+// raises so its run fails.
+const dataAPIJobsSQL = `CREATE TABLE api.journey_sessions (
+  id text PRIMARY KEY,
+  expires_at timestamptz NOT NULL
+);
+ALTER TABLE api.journey_sessions ENABLE ROW LEVEL SECURITY;
+CREATE POLICY servers_read ON api.journey_sessions
+  USING ((current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_access') = 'server');
+CREATE POLICY cron_cleans ON api.journey_sessions FOR DELETE
+  USING ((current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_access') = 'cron');
+CREATE POLICY cron_reads ON api.journey_sessions FOR SELECT
+  USING ((current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_access') = 'cron');
+INSERT INTO api.journey_sessions (id, expires_at) VALUES
+  ('old-1', now() - interval '40 days'), ('old-2', now() - interval '31 days'), ('live', now() + interval '1 day');
+CREATE FUNCTION api.journey_expire_sessions(days int DEFAULT 30) RETURNS int
+LANGUAGE sql AS $$
+  WITH gone AS (DELETE FROM api.journey_sessions WHERE expires_at < now() - make_interval(days => days) RETURNING 1)
+  SELECT count(*)::int FROM gone
+$$;
+CREATE FUNCTION api.journey_broken_job() RETURNS int
+LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'journey job fails on purpose'; END $$;
+COMMENT ON FUNCTION api.journey_expire_sessions(int) IS '@gregale:rpc';
+COMMENT ON FUNCTION api.journey_broken_job() IS '@gregale:rpc';
+`
+
+// dataAPIAgentsSearchJourney is the state the steps share.
+type dataAPIAgentsSearchJourney struct {
+	tg          *target
+	root        *testing.T
+	database    string
+	app         string
+	dir         string // the project holding migrations/
+	integration string
+	mcp         *mcpSession
+	deleted     bool
+}
+
+// TestDataAPIAgentsAndSearch is a customer's journey with a Data API that
+// agents use and that searches its rows by meaning: start from the starter's
+// migrations, add a table, add search with embeddings done by the Data API,
+// create the API, bind an AI integration, redeploy, and wait for the rows
+// that were there before search to be embedded. Then an agent reads the
+// schema and the rows through MCP, searches by text through the match
+// function, and finds a write waits for a person's approval. Last, the
+// drain schedule is set and removed, and the API and database are deleted.
+//
+// The run's shared probe is the AI provider: its /v1/embeddings answers
+// bag-of-words vectors, so no real provider key is needed and a query that
+// repeats a row's words finds that row first.
+func TestDataAPIAgentsAndSearch(t *testing.T) {
+	tg := needs(t, tierFull, true)
+	t.Parallel()
+	j := &dataAPIAgentsSearchJourney{tg: tg, root: t}
+	j.app = tg.app(t, "data-search")
+	j.database = tg.slug("search-db")
+	// The API goes before the database; the AI integration first of all.
+	t.Cleanup(func() { j.cleanupDatabase(t) })
+	t.Cleanup(func() { j.cleanupAPI(t) })
+	t.Cleanup(func() { j.cleanupIntegration(t) })
+	s := newStory(t)
+	s.step("features_enabled", func(t *testing.T) { featureEnabled(t, tg, "managed-postgres", "data-api", "ai-gateway") })
+	s.step("create_database", j.createDatabase)
+	s.step("write_migrations", j.writeMigrations)
+	s.step("create_api", j.createAPI)
+	s.step("add_ai_and_redeploy", j.addAIAndRedeploy)
+	s.check("search_status_reports_backfill", j.backfillReported)
+	s.step("mcp_on", j.mcpOn)
+	s.check("mcp_reads_schema_and_rows", j.mcpReads)
+	s.check("mcp_searches_by_text", j.mcpSearches)
+	s.check("mcp_write_waits_for_approval", j.mcpWriteWaits)
+	s.check("query_insights_rank_shapes", j.queryInsights)
+	s.check("drain_schedule_set_and_removed", j.drainSchedule)
+	s.check("scheduled_job_runs_as_cron_and_is_removed", j.scheduledJob)
+	s.step("data_api_delete", j.deleteAPI)
+}
+
+func (j *dataAPIAgentsSearchJourney) createDatabase(t *testing.T) {
+	region := os.Getenv("GREGALE_E2E_POSTGRES_REGION")
+	if region == "" {
+		region = "us-east-2"
+	}
+	j.tg.ok(t, 5*time.Minute, "postgres", "create", j.database, "--region", region, "--class", "development", "--scale-to-zero")
+	eventually(t, "database "+j.database+" ready", 15*time.Minute, 15*time.Second, func() (bool, string) {
+		res := j.tg.run(t, time.Minute, "postgres", "get", j.database)
+		if res.exit != 0 {
+			return false, res.problem()
+		}
+		doc := object(t, res.stdout)
+		return str(doc, "state") == "ready", "state " + str(doc, "state")
+	})
+}
+
+// writeMigrations starts from the starter's migrations, adds the journey's
+// table, then lets search add write the embedding migration after it.
+func (j *dataAPIAgentsSearchJourney) writeMigrations(t *testing.T) {
+	j.dir = filepath.Join(j.root.TempDir(), "project") // outlives this step: later steps deploy it
+	j.tg.ok(t, 2*time.Minute, "init", "--template", "data-api-starter", "--path", j.dir)
+	migrations := filepath.Join(j.dir, "migrations")
+	if err := os.WriteFile(filepath.Join(migrations, "sql", "0100_journey_docs.sql"), []byte(dataAPISearchSQL), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(migrations, "sql", "0101_journey_jobs.sql"), []byte(dataAPIJobsSQL), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Row history (ADR-20261130180000) records what the cleanup job deletes.
+	j.tg.ok(t, time.Minute, "data-api", "history", "add", "api.journey_sessions", "--migrations", migrations)
+	j.tg.ok(t, time.Minute, "data-api", "search", "add", "api.journey_docs", "--embed-with", "text-embedding-3-small",
+		"--source", "title,body", "--migrations", migrations)
+	files, _ := filepath.Glob(filepath.Join(migrations, "sql", "*_search_journey_docs.sql"))
+	if len(files) != 1 {
+		t.Fatalf("search add wrote %d search migrations, want 1", len(files))
+	}
+}
+
+// createAPI ships the migrations with the runtime. The API verifies user
+// tokens against a real issuer's keys; the journey only uses server keys.
+func (j *dataAPIAgentsSearchJourney) createAPI(t *testing.T) {
+	j.tg.ok(t, 25*time.Minute, "data-api", "create", j.app, "--database", j.database,
+		"--issuer", "https://accounts.google.com", "--jwks-url", "https://www.googleapis.com/oauth2/v3/certs",
+		"--audience", "gregale-e2e", "--migrations", filepath.Join(j.dir, "migrations"))
+}
+
+// addAIAndRedeploy binds the probe as the app's OpenAI-compatible provider
+// and redeploys, so the runtime starts with GREGALE_AI_BASE_URL.
+func (j *dataAPIAgentsSearchJourney) addAIAndRedeploy(t *testing.T) {
+	_, provider := j.tg.sharedProbe(t)
+	key := "sk-e2e-" + randomHex(t, 24)
+	j.tg.addSensitive(key)
+	doc := object(t, j.tg.runWithEnvOK(t, []string{"OPENAI_API_KEY=" + key}, 2*time.Minute,
+		"add", "ai", "--app", j.app, "--provider", "openai", "--name", j.tg.slug("search-ai"), "--origin", provider).stdout)
+	j.integration = str(doc, "integration_id")
+	if j.integration == "" || str(doc, "env.GREGALE_AI_BASE_URL") == "" {
+		t.Fatalf("add ai should create an integration and set GREGALE_AI_BASE_URL: %s", compact(doc))
+	}
+	j.tg.ok(t, 25*time.Minute, "data-api", "deploy", j.app, "--migrations", filepath.Join(j.dir, "migrations"))
+}
+
+// backfillReported waits for search status to show the seeded rows embedded:
+// the runtime reports progress through usage reporting at most once a
+// minute, without the CLI waking the API.
+func (j *dataAPIAgentsSearchJourney) backfillReported(t *testing.T) {
+	// A request keeps the API awake while it embeds.
+	eventually(t, "journey_docs embedded", 8*time.Minute, 20*time.Second, func() (bool, string) {
+		get(j.tg.appURL(j.app) + "/rest/v1/")
+		res := j.tg.run(t, time.Minute, "data-api", "search", "status", j.app)
+		if res.exit != 0 {
+			return false, res.problem()
+		}
+		doc := object(t, res.stdout)
+		for _, table := range asList(field(doc, "tables")) {
+			if str(table, "table") == "journey_docs" {
+				return str(table, "pending") == "0" && str(table, "failed") == "0" && str(doc, "embeddings.last_embedded_at") != "", compact(table)
+			}
+		}
+		return false, "no report for journey_docs yet: " + compact(doc)
+	})
+}
+
+// mcpOn gives MCP agents the API's data and opens a session with a key that
+// may read data and deploy (writes still wait for a person).
+func (j *dataAPIAgentsSearchJourney) mcpOn(t *testing.T) {
+	j.tg.ok(t, 5*time.Minute, "data-api", "configure", j.app, "--mcp", "on")
+	key, _ := j.tg.scopedKeyWithID(t, j.root, "data-agent", "agent", "data:read", "deploy:write")
+	// The data reads are diagnose tools and the writes operate tools; a
+	// session without toolsets lists only the core set.
+	j.mcp = openMCP(t, strings.TrimRight(j.tg.api, "/")+"/mcp", key, "diagnose,operate")
+	tools := j.mcp.toolNames(t)
+	for _, want := range []string{"gregale_get_data_schema", "gregale_query_data", "gregale_call_data_function", "gregale_insert_data"} {
+		if !tools[want] {
+			t.Fatalf("the agent's session lists no %s", want)
+		}
+	}
+}
+
+func (j *dataAPIAgentsSearchJourney) mcpReads(t *testing.T) {
+	schema := j.mcp.callTool(t, "gregale_get_data_schema", map[string]any{"app": j.app})
+	for _, want := range []string{"journey_docs", "match_journey_docs"} {
+		if !strings.Contains(schema, want) {
+			t.Fatalf("gregale_get_data_schema does not name %s: %s", want, tail(schema, 400))
+		}
+	}
+	if strings.Contains(schema, "gregale_embed_jobs") {
+		t.Fatalf("the embedding queue is exposed to agents: %s", tail(schema, 400))
+	}
+	rows := j.mcp.callTool(t, "gregale_query_data", map[string]any{"app": j.app, "relation": "journey_docs", "query": "select=id,title&order=id"})
+	for _, id := range []string{"privacy", "refunds", "shipping"} {
+		if !strings.Contains(rows, `"`+id+`"`) {
+			t.Fatalf("gregale_query_data lacks row %s under the server policy: %s", id, tail(rows, 400))
+		}
+	}
+}
+
+// mcpSearches calls the match function with query text: the Data API embeds
+// it through the AI integration, and the row sharing its words comes first.
+func (j *dataAPIAgentsSearchJourney) mcpSearches(t *testing.T) {
+	args, _ := json.Marshal(map[string]any{"query": "refund policy return days", "match_count": 2})
+	out := j.mcp.callTool(t, "gregale_call_data_function", map[string]any{"app": j.app, "function": "match_journey_docs", "arguments": json.RawMessage(args)})
+	first, refunds := strings.Index(out, `"id":"`), strings.Index(out, `"id":"refunds"`)
+	if refunds < 0 || first != refunds {
+		t.Fatalf("searching by text did not return the refunds row first: %s", tail(out, 600))
+	}
+}
+
+// mcpWriteWaits: an agent's insert waits for a person's approval.
+func (j *dataAPIAgentsSearchJourney) mcpWriteWaits(t *testing.T) {
+	result := j.mcp.call(t, "tools/call", map[string]any{"name": "gregale_insert_data", "arguments": map[string]any{
+		"app": j.app, "relation": "journey_docs", "rows": map[string]any{"id": "agent", "title": "Agent note", "body": "written by an agent"}}})
+	raw, _ := json.Marshal(result)
+	if !strings.Contains(string(raw), "approval_required") {
+		t.Fatalf("an agent's insert ran without approval: %s", tail(string(raw), 600))
+	}
+}
+
+// drainSchedule sets the cron that wakes the parked API to embed, then
+// removes it.
+func (j *dataAPIAgentsSearchJourney) drainSchedule(t *testing.T) {
+	on := object(t, j.tg.ok(t, time.Minute, "data-api", "search", "drain", j.app, "--every", "10m").stdout)
+	if str(on, "drain_every") != "10m" {
+		t.Fatalf("search drain --every 10m: %s", compact(on))
+	}
+	crons := j.tg.ok(t, time.Minute, "cron", "list", "--app", j.app).stdout
+	if !strings.Contains(string(crons), "/__gregale/hooks/drain") {
+		t.Fatalf("the drain cron is not listed: %s", tail(string(crons), 400))
+	}
+	off := object(t, j.tg.ok(t, time.Minute, "data-api", "search", "drain", j.app, "--every", "off").stdout)
+	if str(off, "drain_every") != "" {
+		t.Fatalf("search drain --every off: %s", compact(off))
+	}
+}
+
+// scheduledJob schedules a cleanup job, runs it now and finds the expired
+// sessions gone and the live one kept (the job's policy is for the cron
+// identity only), sees a failing job's run fail, and removes both.
+func (j *dataAPIAgentsSearchJourney) scheduledJob(t *testing.T) {
+	j.tg.ok(t, 5*time.Minute, "data-api", "cron", "add", j.app, "cleanup", "--call", "api.journey_expire_sessions",
+		"--schedule", "0 3 * * *", "--args", `{"days":30}`)
+	t.Cleanup(func() { j.tg.run(t, time.Minute, "data-api", "cron", "remove", j.app, "cleanup") })
+	listed := j.tg.ok(t, time.Minute, "data-api", "cron", "list", j.app).stdout
+	if !strings.Contains(string(listed), "api.journey_expire_sessions") {
+		t.Fatalf("cron list does not show the job: %s", tail(string(listed), 400))
+	}
+	eventually(t, "cleanup job run succeeds", 6*time.Minute, 20*time.Second, func() (bool, string) {
+		res := j.tg.run(t, 3*time.Minute, "data-api", "cron", "run", j.app, "cleanup", "--wait", "2m")
+		return res.exit == 0 && str(object(t, res.stdout), "outcome") == "success", res.problem() + " " + tail(string(res.stdout), 300)
+	})
+	rows := j.mcp.callTool(t, "gregale_query_data", map[string]any{"app": j.app, "relation": "journey_sessions", "query": "select=id&order=id"})
+	if strings.Contains(rows, "old-1") || strings.Contains(rows, "old-2") || !strings.Contains(rows, `"live"`) {
+		t.Fatalf("the cleanup job should delete only the expired sessions: %s", tail(rows, 400))
+	}
+	j.deletedSessionHistory(t)
+	runs := j.tg.ok(t, time.Minute, "data-api", "cron", "runs", j.app, "cleanup").stdout
+	if !strings.Contains(string(runs), "success") {
+		t.Fatalf("cron runs does not show the successful run: %s", tail(string(runs), 400))
+	}
+
+	j.tg.ok(t, 5*time.Minute, "data-api", "cron", "add", j.app, "broken", "--call", "api.journey_broken_job", "--schedule", "0 4 * * *")
+	t.Cleanup(func() { j.tg.run(t, time.Minute, "data-api", "cron", "remove", j.app, "broken") })
+	failed := j.tg.run(t, 3*time.Minute, "data-api", "cron", "run", j.app, "broken", "--wait", "2m")
+	if failed.exit == 0 || str(object(t, failed.stdout), "outcome") != "failed" {
+		t.Fatalf("a job whose function raises should fail its run: %s", tail(string(failed.stdout), 400))
+	}
+
+	j.tg.ok(t, time.Minute, "data-api", "cron", "remove", j.app, "cleanup")
+	j.tg.ok(t, time.Minute, "data-api", "cron", "remove", j.app, "broken")
+	crons := j.tg.ok(t, time.Minute, "cron", "list", "--app", j.app).stdout
+	if strings.Contains(string(crons), "/__gregale/jobs/") {
+		t.Fatalf("removed jobs still have crons: %s", tail(string(crons), 400))
+	}
+}
+
+// deletedSessionHistory reads a deleted session's history: the server key
+// sees it, and the delete names the job that made it.
+func (j *dataAPIAgentsSearchJourney) deletedSessionHistory(t *testing.T) {
+	args, _ := json.Marshal(map[string]any{"row_key": map[string]any{"id": "old-1"}})
+	out := j.mcp.callTool(t, "gregale_call_data_function", map[string]any{"app": j.app, "function": "history_journey_sessions", "arguments": json.RawMessage(args)})
+	if !strings.Contains(out, `"op":"delete"`) || !strings.Contains(out, `"actor_access":"cron"`) || !strings.Contains(out, `"actor_job":"cleanup"`) {
+		t.Fatalf("the deleted session's history should show the cleanup job's delete: %s", tail(out, 600))
+	}
+	shown := string(j.tg.ok(t, time.Minute, "data-api", "history", "show", j.app, "api.journey_sessions", "id=old-1").stdout)
+	if !strings.Contains(shown, "delete") || !strings.Contains(shown, "cleanup") {
+		t.Fatalf("history show does not show the delete by the job: %s", tail(shown, 600))
+	}
+	j.undoCleanupRun(t)
+}
+
+// undoCleanupRun undoes the cleanup job's run from row history (amendment
+// 1): a dry run changes nothing, --yes brings both sessions back, and the
+// restore is itself recorded.
+func (j *dataAPIAgentsSearchJourney) undoCleanupRun(t *testing.T) {
+	dry := string(j.tg.ok(t, time.Minute, "data-api", "history", "restore", j.app, "--job", "cleanup").stdout)
+	if !strings.Contains(dry, "Dry run") || !strings.Contains(dry, `id = "old-1": insert the row again`) {
+		t.Fatalf("the dry run should show the sessions coming back: %s", tail(dry, 600))
+	}
+	sessions := func() string {
+		return j.mcp.callTool(t, "gregale_query_data", map[string]any{"app": j.app, "relation": "journey_sessions", "query": "select=id&order=id"})
+	}
+	if rows := sessions(); strings.Contains(rows, "old-1") {
+		t.Fatalf("a dry run restored rows: %s", tail(rows, 400))
+	}
+	done := string(j.tg.ok(t, time.Minute, "data-api", "history", "restore", j.app, "--job", "cleanup", "--yes").stdout)
+	if !strings.Contains(done, "Restored") {
+		t.Fatalf("restore did not apply: %s", tail(done, 600))
+	}
+	if rows := sessions(); !strings.Contains(rows, "old-1") || !strings.Contains(rows, "old-2") {
+		t.Fatalf("undoing the cleanup run should bring both sessions back: %s", tail(rows, 400))
+	}
+	shown := string(j.tg.ok(t, time.Minute, "data-api", "history", "show", j.app, "api.journey_sessions", "id=old-1").stdout)
+	if !strings.Contains(shown, "insert by server") || !strings.Contains(shown, "restoring #") {
+		t.Fatalf("history show does not record the restore: %s", tail(shown, 600))
+	}
+}
+
+// queryInsights reads the shapes of the MCP reads above (query shapes are
+// on for new Data APIs) with the live indexes, from the CLI and the MCP tool
+// (ADR-20261130200000).
+func (j *dataAPIAgentsSearchJourney) queryInsights(t *testing.T) {
+	var report string
+	eventually(t, "insights to rank the journey_docs reads", 2*time.Minute, 5*time.Second, func() (bool, string) {
+		report = string(j.tg.ok(t, time.Minute, "--json", "data-api", "insights", j.app, "--since", "1h", "--min-ms", "0").stdout)
+		return strings.Contains(report, ".journey_docs") && strings.Contains(report, `"indexes":"live"`), tail(report, 600)
+	})
+	tool := j.mcp.callTool(t, "gregale_get_data_insights", map[string]any{"app": j.app, "since": "1h"})
+	if !strings.Contains(tool, "journey_docs") {
+		t.Fatalf("gregale_get_data_insights does not rank the journey_docs reads: %s", tail(tool, 600))
+	}
+}
+
+func (j *dataAPIAgentsSearchJourney) deleteAPI(t *testing.T) {
+	j.cleanupIntegration(t)
+	doc := object(t, j.tg.ok(t, 5*time.Minute, "data-api", "delete", j.app, "--yes").stdout)
+	if str(doc, "deleted") != "true" {
+		t.Fatalf("data-api delete: %s", compact(doc))
+	}
+	j.deleted = true
+}
+
+func (j *dataAPIAgentsSearchJourney) cleanupIntegration(t *testing.T) {
+	if j.integration == "" {
+		return
+	}
+	if res := j.tg.run(t, time.Minute, "ai", "integrations", "rm", j.integration, "--yes"); res.exit == 0 || strings.Contains(res.problem(), "not_found") {
+		j.integration = ""
+	}
+}
+
+func (j *dataAPIAgentsSearchJourney) cleanupAPI(t *testing.T) {
+	if j.deleted || (j.tg.keep && t.Failed()) {
+		return
+	}
+	if res := j.tg.run(t, 5*time.Minute, "data-api", "delete", j.app, "--yes"); res.exit != 0 && !strings.Contains(res.problem(), "not_found") {
+		t.Logf("warning: cleanup could not delete the Data API %s (%s); the next run's sweeper removes it", j.app, res.problem())
+	}
+}
+
+func (j *dataAPIAgentsSearchJourney) cleanupDatabase(t *testing.T) {
+	if j.tg.keep && t.Failed() {
+		return
+	}
+	if res := j.tg.run(t, 5*time.Minute, "postgres", "delete", j.database, "--purge", "--yes"); res.exit != 0 && !strings.Contains(res.problem(), "not_found") {
+		t.Logf("warning: cleanup could not delete the database %s (%s)", j.database, res.problem())
+	}
+}

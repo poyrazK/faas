@@ -98,3 +98,51 @@ func TestScheduleNotices(t *testing.T) {
 		t.Fatalf("started email = %q\n%s", subject, text)
 	}
 }
+
+func TestReleaseNoticeForCacheRefreshFailure(t *testing.T) {
+	notice := ReleaseNotice{
+		Event: EventCacheRefreshFailed, App: "shop", DeploymentID: "deployment-42",
+		Reason: "response_ineligible", FailedPath: "/api/plans",
+		CachePaths: []string{"/api/pricing", "/api/plans"},
+		ReviewURL:  "https://console.gregale.dev/dashboard/apps/shop/releases/deployment-42?cacheReceipt=refresh-1#production-cache-refresh",
+	}
+	message := ReleaseMessage(notice, time.Now())
+	subject, email := EmailContent(message)
+	if subject != "[Gregale] Production cache refresh failed for shop" {
+		t.Fatalf("email subject = %q", subject)
+	}
+	slack, err := json.Marshal(SlackPayload(message))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"deployment-42", "Failed route /api/plans", "/api/pricing", "complete cacheable response", notice.ReviewURL} {
+		if !strings.Contains(email, want) || !strings.Contains(string(slack), want) {
+			t.Fatalf("Slack or email does not show %q", want)
+		}
+	}
+	if strings.Contains(string(slack), "release_approve") || strings.Contains(email, "approval policy") {
+		t.Fatal("cache refresh notice used release approval content")
+	}
+}
+
+func TestReleaseNoticeForCanaryCacheHold(t *testing.T) {
+	notice := ReleaseNotice{
+		Event: EventCanaryCacheHeld, App: "shop", DeploymentID: "deployment-42", Revision: 42,
+		TrafficPercent: 50, Detail: "GET /api/pricing returned an ineligible response.",
+		ReviewURL: "https://console.gregale.dev/dashboard/apps/shop/releases/deployment-42?panel=rollout#rollout-now",
+	}
+	message := ReleaseMessage(notice, time.Now())
+	subject, email := EmailContent(message)
+	if subject != "[Gregale] Cache preparation held release v42 of shop" {
+		t.Fatalf("email subject = %q", subject)
+	}
+	slack, err := json.Marshal(SlackPayload(message))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"50% of traffic", "GET /api/pricing", "choose regular refresh", notice.ReviewURL} {
+		if !strings.Contains(email, want) || !strings.Contains(string(slack), want) {
+			t.Fatalf("Slack or email does not show %q", want)
+		}
+	}
+}

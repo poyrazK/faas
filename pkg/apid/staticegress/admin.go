@@ -27,6 +27,7 @@ type Store interface {
 	state.StaticEgressAddressStore
 	ComputeNodeByName(ctx context.Context, name string) (state.ComputeNode, error)
 	AccountByID(ctx context.Context, id string) (state.Account, error)
+	ListInstancesForApp(ctx context.Context, appID string) ([]state.Instance, error)
 }
 
 // Operations are the inventory routes.
@@ -40,6 +41,11 @@ type Operations struct {
 	Audit interface {
 		Emit(ctx context.Context, kind string, accountID *string, data map[string]any)
 	}
+	// RestartApp asks schedd to restart an app the way `gregale app restart`
+	// does and reports whether the restart was queued (false while one is
+	// already in progress). Optional: without it a move leaves the app's
+	// instances on the old node until they park.
+	RestartApp func(ctx context.Context, appID string) (bool, error)
 	// Log records why a request failed; nil drops it.
 	Log *slog.Logger
 }
@@ -110,7 +116,53 @@ func (o Operations) Put(w http.ResponseWriter, r *http.Request, operator state.A
 		return
 	}
 	o.changed(r.Context(), operator, "put", saved, prior.NodeID)
-	httpkit.WriteJSON(w, status, view(saved))
+	out := view(saved)
+	if prior.NodeID != "" && prior.NodeID != saved.NodeID {
+		out.RestartRequested = o.followMove(r.Context(), saved)
+	}
+	httpkit.WriteJSON(w, status, out)
+}
+
+// followMove restarts the pinning app when the address moved to another node
+// while the app still runs elsewhere: the provider no longer routes the
+// address to the old node, so replies to its traffic there never arrive. The restart
+// parks those instances and wakes one where schedd now places it, on the
+// address's new node. A parked app is left parked; its next wake lands there.
+func (o Operations) followMove(ctx context.Context, addr state.StaticEgressAddress) bool {
+	if addr.PinnedAppID == "" || o.RestartApp == nil {
+		return false
+	}
+	instances, err := o.Store.ListInstancesForApp(ctx, addr.PinnedAppID)
+	if err != nil {
+		o.logf("list instances of moved pin", err)
+		return false
+	}
+	elsewhere := false
+	for _, inst := range instances {
+		if liveInstanceState(inst.State) && inst.NodeID != addr.NodeID {
+			elsewhere = true
+			break
+		}
+	}
+	if !elsewhere {
+		return false
+	}
+	queued, err := o.RestartApp(ctx, addr.PinnedAppID)
+	if err != nil {
+		o.logf("restart app after static egress move", err)
+		return false
+	}
+	return queued
+}
+
+// liveInstanceState is an instance that holds or is taking a VM, paused
+// (warm) ones included: they resume with the old node's SNAT.
+func liveInstanceState(s string) bool {
+	switch state.State(s) {
+	case state.StateWaking, state.StateColdBooting, state.StateRunning, state.StateWarm:
+		return true
+	}
+	return false
 }
 
 // Delete retires an address no live app pins. ?confirm=true is required.

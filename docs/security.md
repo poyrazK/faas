@@ -307,6 +307,20 @@ launch: until they reach yours, creating a rule in either mode, or switching
 one to it, returns `422` with code `edge_feature_unavailable`, and existing
 warn and block rules only observe.
 
+The quickest start is the `inspect-attacks` recipe: one rule on every path
+in `observe` mode, which records detections and never blocks.
+`gregale edge rule suggest` (and the dashboard's "Suggested for this app")
+offers it when your app takes POST, PUT, PATCH or DELETE requests or is being
+probed by scanners. Once a WAF rule has run unchanged for a week, is at least
+14 days old, and its review shows nothing that looks like a false positive,
+the same places offer to switch it to block:
+
+```
+gregale edge rule recipe apply inspect-attacks --app my-site
+gregale edge rule waf review --app my-site
+gregale edge rule suggest --app my-site        # lists "WAF rules ready to block"
+```
+
 Strict inspection reaches accounts one by one too. It covers the in-path
 PHP, Node.js, Java, prototype pollution, session fixation and method checks,
 and URLs over 8 KiB counting as a detection (below). Until it reaches yours,
@@ -367,7 +381,8 @@ receives the whole body. Each checked field costs about 0.05 ms, so the
 bound keeps the check within about 2 ms. Fields past the twelfth, content past
 2 KiB, compressed bodies (`Content-Encoding`),
 gRPC streams to gRPC apps and WebSocket upgrades are still only sampled and
-reported. Either way, protect body fields
+reported. A `block` rule with a penalty can box a client those sampled
+detections name (see [Penalty box](#penalty-box)). Either way, protect body fields
 in your app (parameterized queries, output encoding) and declare their shape
 with a `kind=validate` rule, which the edge enforces on the whole body. In
 `warn` and `block`, a request without a body is checked in-path only; it is
@@ -395,17 +410,24 @@ gregale edge rule update <rule-id> --kind waf --waf-mode block --waf-exclude-rul
 `edge-rules waf-review` groups the last 7 days of detections (your plan's
 event window caps it) by WAF rule, CRS rule and path, with IDs in paths
 grouped together (`/orders/{id}`). Each group says `likely_false_positive`
-(a known false positive from the table below), `likely_attack` (clients
+(a known false positive from the table below, sent the way real users send
+it: by at least 3 clients on 3 different networks, none of them sending most
+of it, over at least 2 hours, and most of them tripping no other signature),
+`likely_attack` (clients
 flagged across many paths, as scanners are), `excluded`, or `review`. A
 `review` group's reason says when several unrelated clients were flagged on
 one path, which is how a false positive usually looks, but a few addresses
 probing one endpoint look the same, so open its example requests before
-excluding the rule. Each group comes with an
-example request ID to look up. The dashboard's Edge rules page shows the same
-review with an Exclude button. `edge-rules waf-exclude` adds or removes CRS
-rule IDs and keeps the rest of the rule; `edge-rules update --kind waf`
-replaces the whole WAF action, so repeat every setting you want to keep
-(mode, exclusions, thresholds) when you use it.
+excluding the rule. A known false positive without that evidence is also
+`review`, and its reason says what is missing: one attacker sending SQL
+injection to one endpoint trips the same signatures as a docs search. Each
+group comes with an example request ID to look up. The dashboard's Edge rules
+page shows the same review, with an Exclude button on `likely_false_positive`
+groups only; exclude any other CRS rule with `gregale edge rule waf update`
+after reading its example requests. `edge-rules waf-exclude` adds or removes CRS
+rule IDs and keeps the rest of the rule. `edge-rules update --kind waf`
+changes only the WAF settings whose flags you pass and keeps the rest; pass
+a list flag empty (`--waf-exclude-rules ""`) to clear that list.
 
 Each detection is also a security event, so you can see which request was
 flagged and why. `gregale edge rule events --app my-api --outcome blocked`
@@ -428,6 +450,18 @@ Exclude these rule IDs on rules that match such routes, or narrow the rule's
 | Prose with SQL keywords after a semicolon (`...; select one from the list`) | 942350 | body (reported only, or refused by `block` with in-path body checks) |
 | Content that is SQL, HTML or code: a docs search, a CMS editor, a snippet tool | 942100, 941160 | URL and body |
 
+GraphQL endpoints can instead be scored by their values. On `/graphql`,
+`/api/graphql` and any path in the rule's `graphql_paths`
+(`--waf-graphql-paths /query`), the WAF replaces the query text (in the URL,
+a JSON body or an `application/graphql` body) with the string values it
+contains and keeps `variables` as sent, so the query's braces and field
+names no longer score as SQL while an injection in a value still does.
+Query text that is not valid GraphQL (a quote mark, a semicolon, a line
+break inside a string), and a body with anything besides its JSON, are
+scored as sent. The request's path decides, never its `Content-Type`. This is being rolled out per
+account; until it reaches yours, exclude 942190, 932235 and 942290 on
+GraphQL routes.
+
 The WAF accepts any `Content-Type`, or none, and the methods GET, HEAD,
 POST, OPTIONS, PUT, PATCH and DELETE; other methods score as rule 911100,
 which `warn` and `block` check in-path (exclude it if your app serves
@@ -437,6 +471,43 @@ WebDAV or other methods).
 produces more false positives; it is available in `observe` only. The
 `edge_waf_detections` alert preset notifies you of bursts, and blocked
 requests also count toward `edge_rejection_pressure`.
+
+### Gregale emergency rules
+
+When an exploit for widely used software is published, Gregale can add an
+emergency rule (`GM-0001`, `GM-0002`, ...) that checks every app's requests
+for it, on every plan and whether or not the app has a `waf` rule. A rule in
+observe records its matches; a rule in block answers 403 naming the rule.
+Gregale usually starts a rule in observe and blocks once it has checked the
+rule does not catch normal traffic. The rules run before your app's own edge
+rules.
+
+Matches appear in `gregale edge rule events` and the WAF review as
+"Gregale emergency rule GM-NNNN". List the active rules and what your app
+excludes:
+
+```
+gregale edge rule emergency list --app my-api
+```
+
+If a rule refuses requests your app needs, turn it off for that app; the
+change reaches every gateway within seconds:
+
+```
+gregale edge rule emergency disable GM-0001 --app my-api
+gregale edge rule emergency enable GM-0001 --app my-api
+```
+
+An app can turn off at most 50 rules; rules Gregale has since removed do
+not count. A turned-off rule does not protect that app, so patch the
+affected software instead. Turning a rule off or on also empties the app's
+edge response cache.
+
+The list shows the rules the gateways run. A new or changed rule reaches
+every gateway within seconds; if the gateways cannot load a change, they keep
+running the rules they had, and so does the list. A rule that reads
+request bodies sees them only on accounts where in-path body inspection for
+WAF rules has been released, as for your own `waf` rules.
 
 ## Browser challenge
 
@@ -674,6 +745,16 @@ Some details to know:
   times before its first box.
 - Removing the penalty, disabling the rule, or switching it to log mode lets
   its clients go. A log-mode rule never boxes anyone.
+- A `waf` rule in block mode refuses only what its in-path check sees: with
+  in-path body checks, the first 12 fields of an uncompressed body. Once
+  sampled detections are released to your account (after in-path body
+  checks), an attack the rule let through (past those
+  fields, in a compressed body, or when the check was skipped under load)
+  that the sampled check finds later also counts as a refusal, so a client
+  that keeps sending one is boxed. Its request was already served; the box
+  refuses the ones after it. Only sampled requests are checked, so under
+  load this can take more attempts. Detections only in cookies or in an
+  oversized URL never count.
 - The edge protection summary shows how many clients were boxed and how many
   of their requests were refused.
 - Each box is also an event, from the request that tipped the client in:

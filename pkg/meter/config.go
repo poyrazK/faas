@@ -276,7 +276,7 @@ func (c *Config) Defaults() {
 		c.ResidencyInterval = 60 * time.Second
 	}
 	if c.AlertEvalInterval == 0 {
-		c.AlertEvalInterval = 60 * time.Second
+		c.AlertEvalInterval = api.AlertEvaluationDefaultInterval
 	}
 	if c.RollupInterval == 0 {
 		c.RollupInterval = 5 * time.Minute

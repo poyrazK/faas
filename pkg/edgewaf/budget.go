@@ -18,6 +18,9 @@ type budgetRate struct {
 var (
 	sampleRate = budgetRate{perSecond: api.EdgeWAFWorkerMsPerAppPerSecond, burst: api.EdgeWAFWorkerMsPerAppBurst}
 	inlineRate = budgetRate{perSecond: api.EdgeWAFInlineMsPerAppPerSecond, burst: api.EdgeWAFInlineMsPerAppBurst}
+	// emergencyRate bounds in-path WAF emergency rule checks
+	// (ADR-20261202210153 decision 5).
+	emergencyRate = budgetRate{perSecond: api.EdgeWAFEmergencyMsPerAppPerSecond, burst: api.EdgeWAFEmergencyMsPerAppBurst}
 )
 
 // workerBudget is one app's share of WAF worker time, in milliseconds. A
@@ -106,7 +109,20 @@ const (
 	// fields took up to 50 ms, about 6 µs a byte. The worst case is used, so
 	// a burst of body checks cannot admit far more than the app's balance.
 	estimateInlineMsPerBodyByte = 0.006
+	// estimateEmergencyMs is an emergency check's estimate without a body:
+	// the full 50-rule set measured about 0.06 ms (ADR-20261202210153).
+	estimateEmergencyMs = 0.1
 )
+
+// estimateEmergency is what an emergency check is charged on admission: the
+// full 50-rule set measured about 0.06 ms. A body is not charged up front:
+// the kind=waf per-byte worst case (12 ms for 2 KiB) is two orders of
+// magnitude above what the narrow emergency rules spend, so a few dozen
+// concurrent POSTs would drain an app's budget and skip every check, the
+// exploit's included. settle charges the measured time.
+func estimateEmergency() float64 {
+	return estimateEmergencyMs
+}
 
 // estimateInline is an in-path check's admission estimate.
 func estimateInline(bodyBytes int) float64 {

@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 from ..models.plan_workload_access import PlanWorkloadAccess, check_plan_workload_access
 from ..models.plan_workload_action import PlanWorkloadAction, check_plan_workload_action
 from ..models.plan_workload_class import PlanWorkloadClass, check_plan_workload_class
+from ..models.plan_workload_image_source import PlanWorkloadImageSource, check_plan_workload_image_source
 from ..models.plan_workload_tier import PlanWorkloadTier, check_plan_workload_tier
 from ..models.plan_workload_visibility import PlanWorkloadVisibility, check_plan_workload_visibility
 from ..models.preview_service_calls_policy import PreviewServiceCallsPolicy, check_preview_service_calls_policy
@@ -68,6 +69,9 @@ class PlanWorkload:
     """Normalized prebuilt OCI image for a workload without build. Tags are resolved and pinned by the image worker
     before materialization; stateful images remain managed requirements. Image deployments return a deployment_id
     without a build_id."""
+    image_source: PlanWorkloadImageSource | Unset = UNSET
+    """local_upload when `gregale deploy --local-images` supplies this service's image from local Docker: it is
+    neither built in a builder VM nor pulled from a registry."""
     image_healthcheck: ComposeHealthcheck | Unset = UNSET
     """Partial Compose override for a prebuilt image HEALTHCHECK. Empty test and zero timing/retry values inherit
     image settings. NONE disables the check. Durations retain nanosecond precision; positive durations must be at
@@ -192,6 +196,10 @@ class PlanWorkload:
         dockerfile = self.dockerfile
 
         image = self.image
+
+        image_source: str | Unset = UNSET
+        if not isinstance(self.image_source, Unset):
+            image_source = self.image_source
 
         image_healthcheck: dict[str, Any] | Unset = UNSET
         if not isinstance(self.image_healthcheck, Unset):
@@ -341,6 +349,8 @@ class PlanWorkload:
             field_dict["dockerfile"] = dockerfile
         if image is not UNSET:
             field_dict["image"] = image
+        if image_source is not UNSET:
+            field_dict["image_source"] = image_source
         if image_healthcheck is not UNSET:
             field_dict["image_healthcheck"] = image_healthcheck
         if image_process is not UNSET:
@@ -460,6 +470,13 @@ class PlanWorkload:
         dockerfile = d.pop("dockerfile", UNSET)
 
         image = d.pop("image", UNSET)
+
+        _image_source = d.pop("image_source", UNSET)
+        image_source: PlanWorkloadImageSource | Unset
+        if isinstance(_image_source, Unset):
+            image_source = UNSET
+        else:
+            image_source = check_plan_workload_image_source(_image_source)
 
         _image_healthcheck = d.pop("image_healthcheck", UNSET)
         image_healthcheck: ComposeHealthcheck | Unset
@@ -631,6 +648,7 @@ class PlanWorkload:
             access=access,
             dockerfile=dockerfile,
             image=image,
+            image_source=image_source,
             image_healthcheck=image_healthcheck,
             image_process=image_process,
             build_target=build_target,

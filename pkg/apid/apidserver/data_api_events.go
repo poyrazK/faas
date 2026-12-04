@@ -13,7 +13,7 @@ import (
 // (ADR-20261022121642); workload identity only.
 func (s *server) reportDataAPIChangeEvents(w http.ResponseWriter, r *http.Request) {
 	dataapievents.Handler{Verifier: s.workloadVerifier, Store: s.store, Publisher: &s.appEvents,
-		Admit: s.admitDataAPIChangeEvents}.ServeHTTP(w, r)
+		Admit: s.admitDataAPIChangeEvents, Webhooks: s.store, Metrics: s.dataAPIEventMetrics, Log: s.log}.ServeHTTP(w, r)
 }
 
 // admitDataAPIChangeEvents holds change hooks to the gates every other
@@ -27,6 +27,16 @@ func (s *server) admitDataAPIChangeEvents(ctx context.Context, acct state.Accoun
 		return problem
 	}
 	return s.appEvents.PublishRateProblem(ctx, acct, events)
+}
+
+// reportDataAPIEmbeddingStatus is the private embedding progress report
+// route (ADR-20261129170000); usage workload identity only.
+func (s *server) reportDataAPIEmbeddingStatus(w http.ResponseWriter, r *http.Request) {
+	handler := dataapievents.EmbeddingStatusHandler{Verifier: s.workloadVerifier, Store: s.store}
+	if s.dataAPIUsage != nil {
+		handler.Reports = s.dataAPIUsage
+	}
+	handler.ServeHTTP(w, r)
 }
 
 // reportDataAPIChangeStatus is the private change hook delivery report route

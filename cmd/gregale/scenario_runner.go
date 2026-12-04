@@ -44,38 +44,39 @@ type testManifest struct {
 }
 
 type testScenario struct {
-	SuspendResume    *testSuspendResumeSpec    `yaml:"suspend_resume,omitempty" json:"suspend_resume,omitempty"`
-	ManagedWork      *rehearsalwork.Plan       `yaml:"managed_work,omitempty" json:"managed_work,omitempty"`
-	ObjectsFixture   *testObjectSpec           `yaml:"objects_fixture,omitempty" json:"objects_fixture,omitempty"`
-	PostgresFixture  *testPostgresSpec         `yaml:"postgres_fixture,omitempty" json:"postgres_fixture,omitempty"`
-	CommandExecution *testCommandExecutionSpec `yaml:"command_execution,omitempty" json:"command_execution,omitempty"`
-	Actions          *testActionSpec           `yaml:"actions,omitempty" json:"actions,omitempty"`
-	Behavior         *testBehaviorSpec         `yaml:"behavior,omitempty" json:"behavior,omitempty"`
-	Resilience       *testResilienceSpec       `yaml:"resilience,omitempty"`
-	Project          string                    `yaml:"project"`
-	Source           string                    `yaml:"source"`
-	FromBranch       *testBranchSource         `yaml:"from_branch,omitempty" json:"from_branch,omitempty"`
-	Secrets          map[string]string         `yaml:"secrets"`
-	Consumers        []testConsumer            `yaml:"consumers"`
-	ConsumerAuthMode string                    `yaml:"consumer_auth_mode"`
-	Simulation       []string                  `yaml:"simulation"`
-	Services         map[string]testService    `yaml:"services"`
-	Trigger          []string                  `yaml:"trigger"`
-	Command          []string                  `yaml:"command"`
-	GRPC             *testGRPCConfig           `yaml:"grpc,omitempty" json:"grpc,omitempty"`
-	Requests         []testHTTPRequest         `yaml:"requests"`
-	Checks           []testHTTPRequest         `yaml:"checks"`
-	Steps            []testScenarioStep        `yaml:"steps,omitempty"`
-	Setup            [][]string                `yaml:"setup"`
-	Cleanup          [][]string                `yaml:"cleanup"`
-	Postgres         bool                      `yaml:"postgres"`
-	Buckets          []testBucket              `yaml:"buckets"`
-	WaitFor          testWaitFor               `yaml:"wait_for"`
-	Timeout          string                    `yaml:"timeout"`
-	Load             *testLoadSpec             `yaml:"load"`
-	Local            *testLocalAppSpec         `yaml:"local"`
-	TCPPorts         []int                     `yaml:"tcp_ports,omitempty"`
-	Chaos            *testChaosSpec            `yaml:"chaos,omitempty"`
+	efficiencyIdleGap time.Duration
+	SuspendResume     *testSuspendResumeSpec    `yaml:"suspend_resume,omitempty" json:"suspend_resume,omitempty"`
+	ManagedWork       *rehearsalwork.Plan       `yaml:"managed_work,omitempty" json:"managed_work,omitempty"`
+	ObjectsFixture    *testObjectSpec           `yaml:"objects_fixture,omitempty" json:"objects_fixture,omitempty"`
+	PostgresFixture   *testPostgresSpec         `yaml:"postgres_fixture,omitempty" json:"postgres_fixture,omitempty"`
+	CommandExecution  *testCommandExecutionSpec `yaml:"command_execution,omitempty" json:"command_execution,omitempty"`
+	Actions           *testActionSpec           `yaml:"actions,omitempty" json:"actions,omitempty"`
+	Behavior          *testBehaviorSpec         `yaml:"behavior,omitempty" json:"behavior,omitempty"`
+	Resilience        *testResilienceSpec       `yaml:"resilience,omitempty"`
+	Project           string                    `yaml:"project"`
+	Source            string                    `yaml:"source"`
+	FromBranch        *testBranchSource         `yaml:"from_branch,omitempty" json:"from_branch,omitempty"`
+	Secrets           map[string]string         `yaml:"secrets"`
+	Consumers         []testConsumer            `yaml:"consumers"`
+	ConsumerAuthMode  string                    `yaml:"consumer_auth_mode"`
+	Simulation        []string                  `yaml:"simulation"`
+	Services          map[string]testService    `yaml:"services"`
+	Trigger           []string                  `yaml:"trigger"`
+	Command           []string                  `yaml:"command"`
+	GRPC              *testGRPCConfig           `yaml:"grpc,omitempty" json:"grpc,omitempty"`
+	Requests          []testHTTPRequest         `yaml:"requests"`
+	Checks            []testHTTPRequest         `yaml:"checks"`
+	Steps             []testScenarioStep        `yaml:"steps,omitempty"`
+	Setup             [][]string                `yaml:"setup"`
+	Cleanup           [][]string                `yaml:"cleanup"`
+	Postgres          bool                      `yaml:"postgres"`
+	Buckets           []testBucket              `yaml:"buckets"`
+	WaitFor           testWaitFor               `yaml:"wait_for"`
+	Timeout           string                    `yaml:"timeout"`
+	Load              *testLoadSpec             `yaml:"load"`
+	Local             *testLocalAppSpec         `yaml:"local"`
+	TCPPorts          []int                     `yaml:"tcp_ports,omitempty"`
+	Chaos             *testChaosSpec            `yaml:"chaos,omitempty"`
 }
 
 type testScenarioStep struct {
@@ -175,6 +176,8 @@ type testBucket struct {
 }
 
 type testBucketRef struct {
+	// ID addresses the bucket in the API; Name is what the workload sees.
+	ID      string
 	Name    string
 	AppSlug string
 }
@@ -208,6 +211,7 @@ type testServiceHotEvidence struct {
 }
 
 type testRunReceipt struct {
+	Efficiency             []testEfficiencySample             `json:"efficiency,omitempty"`
 	SuspendResume          *rehearsalresume.Evidence          `json:"suspend_resume,omitempty"`
 	ColdWake               map[string]testServiceWakeEvidence `json:"cold_wake,omitempty"`
 	Commands               []testContainedCommandReceipt      `json:"commands,omitempty"`
@@ -1465,12 +1469,16 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 			return
 		}
 		receipt.Buckets = append(receipt.Buckets, bucket.Name)
-		bucketByName[spec.Name] = testBucketRef{Name: bucket.Name, AppSlug: owner.session.App.Slug}
+		if bucket, err = waitForTestBucketReady(ctx, client, owner.session.App.Slug, bucket); err != nil {
+			receipt.Error = fmt.Sprintf("create test bucket %s: %v", spec.Name, err)
+			return
+		}
+		bucketByName[spec.Name] = testBucketRef{ID: bucket.ID, Name: bucket.Name, AppSlug: owner.session.App.Slug}
 		permission := spec.Permission
 		if permission == "" {
 			permission = "read_write"
 		}
-		binding, err := client.CreateObjectStorageComputeBinding(ctx, owner.session.App.Slug, bucket.Name, api.CreateObjectStorageComputeBindingRequest{
+		binding, err := client.CreateObjectStorageComputeBinding(ctx, owner.session.App.Slug, bucket.ID, api.CreateObjectStorageComputeBindingRequest{
 			Permission: permission, Prefix: spec.Prefix,
 		})
 		if err != nil {
@@ -1946,6 +1954,10 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 	}
 	if receipt.Error == "" && receipt.CleanupError == "" {
 		receipt.Status = "passed"
+	}
+	if scenario.efficiencyIdleGap > 0 && receipt.Status == "passed" {
+		advancePhase("efficiency")
+		receipt.Efficiency = runTestEfficiency(ctx, client, scenario, receipt, proxy.URL)
 	}
 	advancePhase("cleanup")
 	return
@@ -2604,6 +2616,40 @@ type testOutputClient interface {
 	ListBucketObjects(context.Context, string, string, string, string, int) (api.BucketObjectPage, error)
 }
 
+// testBucketLister reads an app's buckets.
+type testBucketLister interface {
+	ListObjectBuckets(context.Context, string) (api.ObjectBucketList, error)
+}
+
+// waitForTestBucketReady waits for a bucket whose create answered while
+// provisioning was still being retried (202): bindings need a ready bucket.
+func waitForTestBucketReady(ctx context.Context, client testBucketLister, slug string, bucket api.ObjectBucket) (api.ObjectBucket, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	for bucket.State != "ready" {
+		select {
+		case <-ctx.Done():
+			return bucket, fmt.Errorf("bucket %s is still %s", bucket.Name, bucket.State)
+		case <-time.After(2 * time.Second):
+		}
+		list, err := client.ListObjectBuckets(ctx, slug)
+		if err != nil {
+			return bucket, err
+		}
+		found := false
+		for _, item := range list.Items {
+			if item.ID == bucket.ID {
+				bucket, found = item, true
+				break
+			}
+		}
+		if !found {
+			return bucket, fmt.Errorf("bucket %s disappeared while provisioning", bucket.Name)
+		}
+	}
+	return bucket, nil
+}
+
 func waitForTestOutputs(ctx context.Context, client testOutputClient, slugs []string, conditions testWaitFor, buckets map[string]testBucketRef, runID string) ([]testOutputEvidence, error) {
 	if !conditions.QueueIdle && len(conditions.Objects) == 0 {
 		return nil, nil
@@ -2638,7 +2684,7 @@ func waitForTestOutputs(ctx context.Context, client testOutputClient, slugs []st
 			output := testOutputEvidence{Bucket: bucket.Name, Prefix: prefix}
 			cursor := ""
 			for pages := 0; pages < 100; pages++ {
-				page, err := client.ListBucketObjects(ctx, bucket.AppSlug, bucket.Name, prefix, cursor, 100)
+				page, err := client.ListBucketObjects(ctx, bucket.AppSlug, bucket.ID, prefix, cursor, 100)
 				if err != nil {
 					return observed, fmt.Errorf("list bucket %s: %w", bucket.Name, err)
 				}

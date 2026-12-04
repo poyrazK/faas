@@ -179,8 +179,8 @@
 # The raw TCP/UDP public port range must not be handed out as ephemeral
 # source ports, or gatewayd-public cannot bind those listeners.
 - name: nftables — install raw ingress reserved-ports sysctl drop-in
-  ansible.builtin.copy:
-    src: 91-faas-reserved-ports.conf
+  ansible.builtin.template:
+    src: 91-faas-reserved-ports.conf.j2
     dest: /etc/sysctl.d/91-faas-reserved-ports.conf
     owner: root
     group: root

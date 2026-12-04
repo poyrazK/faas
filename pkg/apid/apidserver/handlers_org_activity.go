@@ -225,6 +225,8 @@ func orgActivitySummary(row state.OrgActivity) string {
 		return summary
 	case "org.ownership_transferred":
 		return fmt.Sprintf("%s transferred ownership to %s", row.ActorLabel, row.ResourceLabel)
+	case "org.owner.added":
+		return fmt.Sprintf("%s made %s an owner", row.ActorLabel, row.ResourceLabel)
 	case "deploy.rolled_back":
 		return fmt.Sprintf("%s rolled back %s", row.ActorLabel, row.ResourceLabel)
 	case "deploy.rollback_failed":

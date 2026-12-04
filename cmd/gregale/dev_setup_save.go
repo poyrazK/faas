@@ -67,8 +67,20 @@ func portableDevFile(source, path string) (string, error) {
 }
 
 func devSetupManifestEdit(source string, values map[string]any) (startFileEdit, bool, error) {
+	edit, exists, err := manifestFileEdit(source, "--save supports gregale.yaml or gregale.yml; migrate gregale.toml explicitly before saving developer defaults")
+	if err != nil {
+		return edit, false, err
+	}
+	after, err := mergeDevSetupYAML(edit.before, values)
+	edit.after = after
+	return edit, exists, err
+}
+
+// manifestFileEdit finds source's gregale.yaml (or .yml) and reads it for a
+// guided edit; a missing file is a new gregale.yaml. A gregale.toml is
+// refused with tomlRefusal.
+func manifestFileEdit(source, tomlRefusal string) (startFileEdit, bool, error) {
 	edit := startFileEdit{path: filepath.Join(source, "gregale.yaml"), mode: 0644}
-	exists := false
 	for _, filename := range []string{"gregale.yaml", "gregale.yml", "gregale.toml"} {
 		path := filepath.Join(source, filename)
 		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
@@ -77,7 +89,7 @@ func devSetupManifestEdit(source string, values map[string]any) (startFileEdit, 
 			return edit, false, err
 		}
 		if filename == "gregale.toml" {
-			return edit, false, errors.New("--save supports gregale.yaml or gregale.yml; migrate gregale.toml explicitly before saving developer defaults")
+			return edit, false, errors.New(tomlRefusal)
 		}
 		var err error
 		edit.path = path
@@ -85,12 +97,9 @@ func devSetupManifestEdit(source string, values map[string]any) (startFileEdit, 
 		if err != nil {
 			return edit, false, err
 		}
-		exists = true
-		break
+		return edit, true, nil
 	}
-	after, err := mergeDevSetupYAML(edit.before, values)
-	edit.after = after
-	return edit, exists, err
+	return edit, false, nil
 }
 
 func mergeDevSetupYAML(before []byte, values map[string]any) ([]byte, error) {

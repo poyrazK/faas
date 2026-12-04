@@ -38,6 +38,33 @@
     "kind": "account_identity"
   },
   {
+    "table": "response_cache_check_grants",
+    "columns": [
+      "digest",
+      "expires_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "response_cache_wake_refill_observations",
+    "columns": [
+      "fresh_until",
+      "observed_at",
+      "outcome",
+      "rule_id",
+      "wake_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "response_cache_wake_refills",
+    "columns": [
+      "instance_id",
+      "wake_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "unclaimed_accounts",
     "columns": [
       "account_id",
@@ -704,6 +731,7 @@
     "columns": [
       "account_id",
       "app_id",
+      "awake_reason",
       "cpu_limit_millicores",
       "cpu_ms",
       "cpu_peak_millicores",
@@ -820,8 +848,10 @@
       "attempts",
       "channel_id",
       "last_error",
+      "leased_until",
       "next_attempt_at",
       "observed",
+      "recovery_due_at",
       "resolved_at",
       "rule_id"
     ],
@@ -835,12 +865,14 @@
       "attempts",
       "channel_id",
       "last_error",
+      "leased_until",
       "next_attempt_at",
       "observation_transition",
       "pagerduty_region",
       "pagerduty_target_sealed",
       "queued_at",
       "reason",
+      "recovery_due_at",
       "rule_id",
       "rule_metric",
       "rule_name"
@@ -854,8 +886,11 @@
       "channel_only",
       "delivery_id",
       "id",
+      "leased_until",
       "next_attempt_at",
+      "ordinary_due_at",
       "started",
+      "superseded",
       "webhook_url"
     ],
     "kind": "operational"
@@ -879,7 +914,9 @@
       "readiness_event_id",
       "readiness_failover_reason",
       "rule_id",
-      "status"
+      "status",
+      "webhook_recovered",
+      "webhook_url"
     ],
     "kind": "operational"
   },
@@ -888,12 +925,16 @@
     "columns": [
       "account_id",
       "app_id",
+      "delivered_pagerduty_channel_ids",
       "id",
+      "legacy_pagerduty_channel_ids",
       "opened_at",
       "resolved_at",
       "rule_id",
       "rule_metric",
-      "rule_name"
+      "rule_name",
+      "unsettled_pagerduty_fires",
+      "webhook_fire_receipts"
     ],
     "kind": "operational"
   },
@@ -909,7 +950,10 @@
     "table": "alert_observation_checks",
     "columns": [
       "evaluated_at",
+      "interval_seconds",
       "rule_id",
+      "schedule_anchor",
+      "scheduled_at",
       "skip_reason"
     ],
     "kind": "operational"
@@ -952,7 +996,10 @@
       "rule_id"
     ],
     "kind": "configuration",
-    "capabilities": [],
+    "capabilities": [
+      "capture",
+      "materialize"
+    ],
     "clone": {
       "owner": "app",
       "via": [
@@ -969,6 +1016,8 @@
     "columns": [
       "account_id",
       "action",
+      "anomaly_checked_at",
+      "anomaly_episode_channels",
       "app_id",
       "comparison",
       "cooldown_minutes",
@@ -981,6 +1030,7 @@
       "enabled",
       "environment_id",
       "environment_scope",
+      "environment_scope_id",
       "event_subscription_id",
       "failure_source",
       "id",
@@ -996,6 +1046,10 @@
       "name",
       "notify_resolved",
       "observation_enabled",
+      "observation_ended_at",
+      "observation_interval_seconds",
+      "observation_schedule_at",
+      "observation_started_at",
       "observe_only",
       "observed_incidents",
       "org_id",
@@ -1011,7 +1065,10 @@
       "window_spec"
     ],
     "kind": "configuration",
-    "capabilities": [],
+    "capabilities": [
+      "capture",
+      "materialize"
+    ],
     "clone": {
       "owner": "app"
     }
@@ -1019,14 +1076,23 @@
   {
     "table": "alert_webhook_stand_downs",
     "columns": [
+      "account_id",
       "app_id",
       "attempts",
       "comparison",
+      "environment_id",
       "environment_scope",
+      "episode_opened_at",
       "id",
+      "leased_until",
       "metric",
       "next_attempt_at",
+      "observed",
+      "pending_fire_delivery_ids",
       "queued_at",
+      "reason",
+      "recipient_accepted",
+      "recovery_due_at",
       "rule_id",
       "rule_name",
       "threshold",
@@ -1188,7 +1254,10 @@
       "plan_id"
     ],
     "kind": "configuration",
-    "capabilities": [],
+    "capabilities": [
+      "capture",
+      "materialize"
+    ],
     "clone": {
       "owner": "app"
     }
@@ -1210,7 +1279,8 @@
     "kind": "configuration",
     "capabilities": [],
     "clone": {
-      "owner": "app"
+      "owner": "app",
+      "strategy": "shared"
     }
   },
   {
@@ -1451,11 +1521,15 @@
       "platform_tenant_id",
       "platform_tenant_managed",
       "revoked_at",
+      "source_consumer_id",
       "status",
       "updated_at"
     ],
     "kind": "configuration",
-    "capabilities": [],
+    "capabilities": [
+      "capture",
+      "materialize"
+    ],
     "clone": {
       "owner": "app",
       "live": [
@@ -1491,6 +1565,8 @@
       "label",
       "last_used_at",
       "org_id",
+      "org_role",
+      "org_role_chosen",
       "parent_key_id",
       "revoked_at",
       "rotated_from_id",
@@ -2700,6 +2776,23 @@
     "kind": "operational"
   },
   {
+    "table": "app_secret_versions",
+    "columns": [
+      "account_id",
+      "app_id",
+      "ciphertext",
+      "id",
+      "key",
+      "kid",
+      "replaced_at",
+      "replaced_by",
+      "scope",
+      "secret_class",
+      "value_hash"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "app_secret_runtime_processes",
     "columns": [
       "active",
@@ -2890,6 +2983,7 @@
       "retry_at",
       "retry_backoff_seconds",
       "retry_max",
+      "run_limit",
       "scheduled_for",
       "start_deadline_at",
       "started_at",
@@ -3004,6 +3098,20 @@
     }
   },
   {
+    "table": "app_waf_emergency_exclusions",
+    "columns": [
+      "app_id",
+      "created_at",
+      "created_by",
+      "rule_id"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app"
+    }
+  },
+  {
     "table": "app_wake_transitions",
     "columns": [
       "app_id",
@@ -3075,6 +3183,7 @@
       "app_id",
       "created_at",
       "created_by_account_id",
+      "data_change_filter",
       "delivery_format",
       "enabled",
       "event_filter",
@@ -4488,6 +4597,48 @@
     "kind": "operational"
   },
   {
+    "table": "commit_changes_activated_captures",
+    "columns": [
+      "capture_id",
+      "source_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "commit_changes_receipt_limit_overrides",
+    "columns": [
+      "account_id",
+      "payload_bytes_limit",
+      "receipt_limit"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "commit_changes_receipt_usage",
+    "columns": [
+      "account_id",
+      "payload_bytes",
+      "receipt_count"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "commit_receipt_account_usage",
+    "columns": [
+      "account_id",
+      "receipt_count"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "commit_receipt_limit_overrides",
+    "columns": [
+      "account_id",
+      "receipt_limit"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "commit_receipt_usage",
     "columns": [
       "initialized",
@@ -4510,6 +4661,7 @@
       "accepted_at",
       "account_id",
       "completed_at",
+      "counts_toward_commit_limit",
       "event_id",
       "event_type",
       "id",
@@ -4546,7 +4698,12 @@
       "allow_tenant_selection",
       "app_id",
       "blocked_events",
+      "changes_capture_id",
       "changes_feeds",
+      "changes_manifest_managed",
+      "changes_manifest_paused",
+      "changes_operator_paused",
+      "changes_pending_install",
       "cleanup_eligible_events",
       "cleanup_observed_at",
       "contract_version",
@@ -4695,10 +4852,14 @@
       "prefix",
       "revoked_at",
       "scopes",
+      "source_key_id",
       "updated_at"
     ],
     "kind": "configuration",
-    "capabilities": [],
+    "capabilities": [
+      "capture",
+      "materialize"
+    ],
     "clone": {
       "owner": "app",
       "live": [
@@ -5490,6 +5651,26 @@
       "requests",
       "window_end",
       "window_start"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "data_api_embedding_reports",
+    "columns": [
+      "app_id",
+      "reported_at",
+      "report"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "data_api_mcp_keys",
+    "columns": [
+      "app_id",
+      "sealed_key",
+      "subject",
+      "read_only",
+      "updated_at"
     ],
     "kind": "operational"
   },
@@ -6449,6 +6630,9 @@
       "cancel_reason",
       "cancelled_at",
       "cancelled_by_principal",
+      "commit_changes_attempt_at",
+      "commit_changes_intent",
+      "commit_changes_reconciled_at",
       "commit_sha",
       "created_at",
       "deleted_at",
@@ -6877,7 +7061,8 @@
       "observed_at",
       "protocol",
       "remote_ip",
-      "remote_port"
+      "remote_port",
+      "source_ip"
     ],
     "kind": "operational"
   },
@@ -8710,6 +8895,9 @@
       "policy_snapshot",
       "rate_counter_mode",
       "reported_at",
+      "response_cache_group_publication_boot",
+      "response_cache_prepared_publication_boot",
+      "response_cache_publication_boot",
       "retry_backend_id",
       "retry_counter_mode",
       "retry_enabled",
@@ -11580,6 +11768,71 @@
     "kind": "operational"
   },
   {
+    "table": "managed_postgres_local_logins",
+    "columns": [
+      "account_id",
+      "actor_user_id",
+      "app_id",
+      "created_at",
+      "database_id",
+      "expires_at",
+      "id",
+      "retry_at",
+      "revoked_at",
+      "state",
+      "workspace_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_postgres_migration_rehearsals",
+    "columns": [
+      "account_id",
+      "app_id",
+      "base_sha",
+      "base_smoke",
+      "cleaned_at",
+      "cleanup_after",
+      "code",
+      "created_at",
+      "database_id",
+      "expires_at",
+      "head_sha",
+      "head_smoke",
+      "plan",
+      "request_sha256",
+      "run_id",
+      "source_database_id",
+      "sqlstate",
+      "status",
+      "step",
+      "tested_postgres_major"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_postgres_rehearsal_pull_requests",
+    "columns": [
+      "app_id",
+      "attempt_generation",
+      "attempt_id",
+      "attempt_namespace",
+      "base_sha",
+      "binding_id",
+      "code",
+      "head_sha",
+      "lease_id",
+      "lease_until",
+      "next_poll_at",
+      "opted_in",
+      "pr_number",
+      "published",
+      "status",
+      "wake_version"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "managed_postgres_resizes",
     "columns": [
       "account_id",
@@ -11620,6 +11873,33 @@
       "source_database_id",
       "source_resource_id",
       "spec"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_postgres_restore_drills",
+    "columns": [
+      "account_id",
+      "checked_at",
+      "cleaned_at",
+      "code",
+      "created_at",
+      "expect_table",
+      "expires_at",
+      "lease_token",
+      "lease_until",
+      "org_id",
+      "point_in_time",
+      "policy_subject_id",
+      "retry_at",
+      "run_id",
+      "source_backend_fingerprint",
+      "source_backend_id",
+      "source_database_id",
+      "source_resource_id",
+      "status",
+      "step",
+      "target_database_id"
     ],
     "kind": "operational"
   },
@@ -12971,6 +13251,9 @@
       "account_id",
       "app_id",
       "baseline_sha256",
+      "behavior",
+      "behavior_failed",
+      "behavior_override_id",
       "candidate",
       "candidate_sha256",
       "changes",
@@ -13009,6 +13292,8 @@
     "columns": [
       "account_id",
       "app_id",
+      "behavior_checks",
+      "behavior_checks_sha256",
       "contract",
       "contract_sha256",
       "endpoint",
@@ -13598,6 +13883,7 @@
       "last_error_at",
       "name",
       "pagerduty_region",
+      "pagerduty_route_generation",
       "target_hint",
       "target_sealed",
       "updated_at"
@@ -13939,6 +14225,24 @@
     "kind": "operational"
   },
   {
+    "table": "object_lifecycle_multipart_releases",
+    "columns": [
+      "released_part_bytes",
+      "upload_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_lifecycle_protection_deferrals",
+    "columns": [
+      "deletion_id",
+      "observed_at",
+      "reason",
+      "retain_until"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "object_lifecycle_scans",
     "columns": [
       "bucket_id",
@@ -14136,6 +14440,8 @@
       "baseline_bytes",
       "baseline_keys",
       "bucket_id",
+      "current_version_bytes",
+      "delete_marker_bytes",
       "granted_bytes",
       "granted_keys",
       "inventory_scope",
@@ -14143,7 +14449,9 @@
       "observed_at",
       "observed_bytes",
       "observed_keys",
-      "token"
+      "retained_version_bytes",
+      "token",
+      "version_breakdown_observed_at"
     ],
     "kind": "operational"
   },
@@ -14453,6 +14761,7 @@
     "columns": [
       "bytes",
       "identity_hash",
+      "inventory_kind",
       "job_id"
     ],
     "kind": "operational"
@@ -14481,6 +14790,8 @@
       "app_id",
       "bucket_id",
       "bytes",
+      "checksum_sha256",
+      "checksum_verified",
       "content_type",
       "created_at",
       "encryption_default_revision",
@@ -14806,6 +15117,21 @@
       "source_id",
       "source_type",
       "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "org_resource_moves",
+    "columns": [
+      "actor_account_id",
+      "app_ids",
+      "created_at",
+      "database_ids",
+      "from_org_id",
+      "id",
+      "kind",
+      "subject_id",
+      "to_org_id"
     ],
     "kind": "operational"
   },
@@ -16448,6 +16774,7 @@
     "table": "pr_preview_sets",
     "columns": [
       "account_id",
+      "branch_fallback",
       "closed_at",
       "commit_sha",
       "installation_id",
@@ -18260,6 +18587,22 @@
     }
   },
   {
+    "table": "project_environment_secret_versions",
+    "columns": [
+      "account_id",
+      "ciphertext",
+      "environment_slug",
+      "id",
+      "key",
+      "kid",
+      "project_id",
+      "replaced_at",
+      "replaced_by",
+      "value_hash"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "project_environment_edge_policies",
     "columns": [
       "account_id",
@@ -18909,6 +19252,7 @@
     "columns": [
       "account_id",
       "created_at",
+      "default_preview_mode",
       "id",
       "install_id",
       "org_id",
@@ -18933,6 +19277,7 @@
       "created_at",
       "port",
       "sandbox_id",
+      "tcp_public_port",
       "visibility"
     ],
     "kind": "operational"
@@ -18983,12 +19328,16 @@
     "columns": [
       "account_id",
       "browser",
+      "browser_profile_id",
+      "browser_profile_mode",
       "close_requested_at",
       "closed_at",
       "created_at",
+      "desktop_resolution",
       "durability",
       "egress_allow",
       "egress_deny",
+      "egress_proxy_id",
       "expires_at",
       "fork_capture_id",
       "fork_local_refused_at",
@@ -19014,6 +19363,7 @@
       "placed_node_id",
       "preset",
       "ram_mb",
+      "record",
       "resume_not_before",
       "resume_requested_at",
       "resumed_cold",
@@ -19089,6 +19439,8 @@
     "table": "sandbox_storage_hours",
     "columns": [
       "account_id",
+      "browser_profile_bytes",
+      "browser_recording_bytes",
       "capture_bytes",
       "created_at",
       "hour",
@@ -19519,6 +19871,8 @@
       "deployment_id",
       "deployment_pinned",
       "deployment_tag",
+      "execution_path",
+      "execution_wake_id",
       "flag_evidence",
       "guest_cpu_time_ms",
       "guest_duration_ms",
@@ -19545,7 +19899,8 @@
       "trace_id",
       "trace_inferred",
       "ua_family",
-      "wake_id"
+      "wake_id",
+      "wake_wait_ms"
     ],
     "kind": "operational"
   },
@@ -19637,11 +19992,157 @@
     "kind": "account_identity"
   },
   {
+    "table": "canary_cache_preparations",
+    "columns": [
+      "app_id",
+      "attempt_id",
+      "checks_passed_at",
+      "cutover_at",
+      "deployment_id",
+      "detail",
+      "first_held_at",
+      "fresh_until",
+      "held_at",
+      "lease_until",
+      "plan_updated_at",
+      "policy",
+      "prestaged",
+      "ready_at",
+      "recovery_action",
+      "recovery_actor",
+      "recovery_at",
+      "requested_at",
+      "stage_id",
+      "state",
+      "step"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "canary_cache_preflights",
+    "columns": [
+      "attempt_id",
+      "attempts",
+      "deployment_id",
+      "lease_until",
+      "plan_updated_at",
+      "result",
+      "retry_at",
+      "started_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "response_cache_deploy_plans",
+    "columns": [
+      "allow_wake",
+      "app_id",
+      "canary_preparation_policy",
+      "host",
+      "notification_channel_ids",
+      "refill_after_wake",
+      "retain_previous",
+      "routes",
+      "updated_at",
+      "wake_refill_controls",
+      "wake_refill_enabled_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "response_cache_preparation_gateways",
+    "columns": [
+      "boot_id",
+      "generation",
+      "node_name",
+      "preparation_id",
+      "stage_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "response_cache_preparations",
+    "columns": [
+      "app_id",
+      "baseline_revision",
+      "cutover_at",
+      "deployment_id",
+      "edge_attempt_id",
+      "edge_stage_id",
+      "expires_at",
+      "id",
+      "payload",
+      "plan_updated_at",
+      "prepared_at",
+      "promotion_only",
+      "publication_id",
+      "scheduled_release_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "response_cache_publication_gateways",
+    "columns": [
+      "boot_id",
+      "generation",
+      "node_name",
+      "publication_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "response_cache_publication_undo",
+    "columns": [
+      "payload",
+      "publication_id",
+      "source_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "response_cache_publications",
+    "columns": [
+      "additional_routes",
+      "allow_wake",
+      "app_id",
+      "baseline_revision",
+      "confirmed_at",
+      "created_at",
+      "cutover_at",
+      "deploy_plan_updated_at",
+      "expected_release_id",
+      "failed_path",
+      "fresh_until",
+      "host",
+      "id",
+      "lease_until",
+      "next_attempt_at",
+      "observed_release_id",
+      "payload",
+      "published_at",
+      "reason",
+      "request_path",
+      "restored_from",
+      "retain_until",
+      "retry_of",
+      "revision",
+      "rollback_operation_id",
+      "rule_id",
+      "rule_updated_at",
+      "state",
+      "target_deployment_id",
+      "undo_of",
+      "woke_app"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "response_cache_purge_change_log",
     "columns": [
       "app_id",
       "created_at",
       "id",
+      "is_publication",
       "path_glob",
       "tag"
     ],
@@ -19780,6 +20281,7 @@
       "last_healthy_deployment",
       "next_check_at",
       "on_violation",
+      "regression_shadow",
       "revision",
       "routes",
       "updated_at"
@@ -19789,6 +20291,17 @@
     "clone": {
       "owner": "app"
     }
+  },
+  {
+    "table": "route_regression_evidence",
+    "columns": [
+      "account_id",
+      "app_id",
+      "body",
+      "id",
+      "saved_at"
+    ],
+    "kind": "operational"
   },
   {
     "table": "route_policy_receipts",
@@ -20623,6 +21136,74 @@
     "kind": "platform_configuration"
   },
   {
+    "table": "secret_groups",
+    "columns": [
+      "account_id",
+      "created_at",
+      "created_by",
+      "id",
+      "name",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "secret_group_values",
+    "columns": [
+      "account_id",
+      "ciphertext",
+      "created_at",
+      "group_id",
+      "key",
+      "kid",
+      "secret_version",
+      "updated_at",
+      "value_hash"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "secret_group_links",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "created_by",
+      "environment_slug",
+      "group_id",
+      "id",
+      "project_id",
+      "scope",
+      "target_kind"
+    ],
+    "kind": "configuration",
+    "capabilities": [
+      "capture",
+      "materialize",
+      "qualify"
+    ],
+    "clone": {
+      "owner": "environment",
+      "slug_column": "environment_slug"
+    }
+  },
+  {
+    "table": "secret_group_value_versions",
+    "columns": [
+      "account_id",
+      "ciphertext",
+      "group_id",
+      "id",
+      "key",
+      "kid",
+      "replaced_at",
+      "replaced_by",
+      "secret_version",
+      "value_hash"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "secret_grants",
     "columns": [
       "app_id",
@@ -20630,6 +21211,19 @@
       "granted_at",
       "granted_by_node_id",
       "node_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "secret_developer_open_audit",
+    "columns": [
+      "account_id",
+      "app_id",
+      "entries",
+      "id",
+      "opened_at",
+      "scope",
+      "user_id"
     ],
     "kind": "operational"
   },
@@ -21332,6 +21926,7 @@
       "draft",
       "enabled",
       "environment_id",
+      "environment_key",
       "name",
       "published",
       "published_version",
@@ -21396,6 +21991,7 @@
     "columns": [
       "app_id",
       "baseline_name",
+      "environment_key",
       "name",
       "promoted_at",
       "promotion_id",
@@ -21410,6 +22006,7 @@
     "columns": [
       "app_id",
       "baseline_name",
+      "environment_key",
       "name",
       "receipt",
       "retirement_id"
@@ -21420,6 +22017,7 @@
     "table": "stored_workflow_live_suites",
     "columns": [
       "app_id",
+      "environment_key",
       "workflow_version",
       "cases",
       "created_at",
@@ -21436,6 +22034,7 @@
     "table": "stored_workflow_live_verifications",
     "columns": [
       "app_id",
+      "environment_key",
       "workflow_version",
       "case_name",
       "created_at",
@@ -21485,6 +22084,7 @@
       "check_evidence",
       "definition",
       "environment_id",
+      "environment_key",
       "legacy_snapshot",
       "name",
       "published_by_account_id",
@@ -22025,6 +22625,18 @@
     "columns": [
       "account_id",
       "app_id",
+      "cache_candidate_start",
+      "cache_candidate_start_detail",
+      "cache_claim_id",
+      "cache_claim_until",
+      "cache_cutover_delay_reason",
+      "cache_detail",
+      "cache_failure_policy",
+      "cache_outcome",
+      "cache_plan_version",
+      "cache_prestage_attempt_id",
+      "cache_start_candidate",
+      "cache_used_prestage",
       "canary",
       "created_at",
       "deployment_id",
@@ -22294,6 +22906,7 @@
       "exit_code",
       "finished_at",
       "id",
+      "idempotency_key",
       "issued_at",
       "kind",
       "output",
@@ -23756,7 +24369,9 @@
       "account_id",
       "app_id",
       "cache_app_id",
-      "created_at"
+      "created_at",
+      "env_key",
+      "source"
     ],
     "kind": "operational"
   },
@@ -23768,6 +24383,29 @@
       "created_at",
       "eviction_policy",
       "memory_mb"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_valkey_cache_samples",
+    "columns": [
+      "app_id",
+      "connected_clients",
+      "deployment_id",
+      "evicted_delta",
+      "evicted_keys",
+      "expired_keys",
+      "instance_id",
+      "keys",
+      "keyspace_hits",
+      "keyspace_misses",
+      "maxmemory_bytes",
+      "reset",
+      "rss_bytes",
+      "run_id",
+      "sampled_at",
+      "uptime_seconds",
+      "used_memory_bytes"
     ],
     "kind": "operational"
   },
@@ -23998,6 +24636,123 @@
       "trigger_snapshot",
       "updated_at",
       "workflow_name"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_profiles",
+    "columns": [
+      "account_id",
+      "bytes",
+      "created_at",
+      "delete_requested_at",
+      "generation",
+      "id",
+      "kind",
+      "last_used_at",
+      "name",
+      "sealed_key",
+      "sha256",
+      "storage_key",
+      "updated_at",
+      "writer_session_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_challenges",
+    "columns": [
+      "account_id",
+      "attempts",
+      "available_at",
+      "channels_delivered",
+      "channels_notified_at",
+      "created_at",
+      "finished_at",
+      "id",
+      "last_error",
+      "lease_until",
+      "page_origin",
+      "provider",
+      "sandbox_id",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_challenge_channels",
+    "columns": [
+      "account_id",
+      "channel_id",
+      "created_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_egress_proxies",
+    "columns": [
+      "account_id",
+      "aup_accepted_at",
+      "aup_accepted_by",
+      "created_at",
+      "host",
+      "id",
+      "name",
+      "port",
+      "scheme",
+      "sealed_url"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_profile_saves",
+    "columns": [
+      "account_id",
+      "created_at",
+      "id",
+      "profile_id",
+      "reserved_bytes",
+      "sandbox_id",
+      "state",
+      "storage_key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_recordings",
+    "columns": [
+      "account_id",
+      "bytes",
+      "delete_requested_at",
+      "duration_ms",
+      "ended_at",
+      "expires_at",
+      "frames",
+      "id",
+      "max_bytes",
+      "retention_days",
+      "sandbox_id",
+      "started_at",
+      "state",
+      "truncated"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_recording_segments",
+    "columns": [
+      "account_id",
+      "bytes",
+      "created_at",
+      "end_ms",
+      "frames",
+      "n",
+      "recording_id",
+      "reserved_bytes",
+      "sha256",
+      "start_ms",
+      "state",
+      "storage_key"
     ],
     "kind": "operational"
   }

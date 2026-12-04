@@ -54,7 +54,7 @@ func (in InstanceInfo) idleLadderHeld() bool {
 // this instance: its effective idle timeout, or for an instance the ladder
 // holds, the later of that and L5's entry.
 func (in InstanceInfo) idleTimeout() time.Duration {
-	timeout := time.Duration(EffectiveIdleTimeoutS(in.Plan, in.AppType, in.IdleTimeoutS)) * time.Second
+	timeout := time.Duration(in.idleTimeoutS()) * time.Second
 	if in.idleLadderHeld() {
 		return max(timeout, idleLadderSnapshotAfter)
 	}
@@ -70,7 +70,7 @@ func (in InstanceInfo) idleLadderSurplus(now time.Time) bool {
 		return false
 	}
 	last := idleReference(in)
-	timeout := time.Duration(EffectiveIdleTimeoutS(in.Plan, in.AppType, in.IdleTimeoutS)) * time.Second
+	timeout := time.Duration(in.idleTimeoutS()) * time.Second
 	return !last.IsZero() && now.Sub(last) > timeout
 }
 

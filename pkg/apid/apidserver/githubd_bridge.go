@@ -107,19 +107,23 @@ type githubdBridge struct {
 	// hooks, restart policy, timeouts, scaling, retries) before the deployment
 	// row exists, and returns their undo for a failed enqueue
 	// (ADR-20261104221217). Nil skips them.
-	applySettings bridgeSettingsApplier
+	applySettings          bridgeSettingsApplier
+	preparePostgresChanges bridgePostgresChangesPreparer
 	// previewDatabases sets up a PR preview build's managed PostgreSQL
 	// databases (ADR-20261102123523); nil sets up none.
 	previewDatabases func(context.Context, state.Account, api.Plan, state.App) error
 	// prBranches serves branch-backed PR previews (ADR-20261113121342); nil
 	// answers their RPCs Unimplemented, so githubd falls back to app
 	// previews.
-	prBranches pullRequestBranches
+	prBranches           pullRequestBranches
+	postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error
 }
 
 // bridgeSettingsApplier is server.applyBridgeSourceSettings. push names the
 // environment the push deploys ("" is production) and who pushed.
 type bridgeSettingsApplier func(ctx context.Context, acct state.Account, app state.App, m *gregalemanifest.Manifest, push sourcePush) (state.App, func(context.Context), *api.Problem)
+
+type bridgePostgresChangesPreparer func(context.Context, state.Account, state.App, *gregalemanifest.Manifest, string) (func(context.Context, state.Deployment) error, *api.Problem)
 
 // checkSourcePlanLimit refuses a GitHub build whose source is above the
 // account's plan limit. githubd fetches every push with Scale's limits, so
@@ -595,6 +599,13 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	if function.Plan.Runtime != "" {
 		params.FunctionRuntime = function.Plan.Runtime
 	}
+	if g.preparePostgresChanges != nil && kind == state.DeploymentKindGitHub && !req.EnvironmentBranch {
+		var problem *api.Problem
+		params.PrepareBuild, problem = g.preparePostgresChanges(ctx, resource, app, manifest, req.DeploymentScope)
+		if problem != nil {
+			return nil, grpcerr.ToStatus(problem)
+		}
+	}
 	ctx, _, cronProblem := g.prepareDeliveryCrons(ctx, req, resource, app, manifest, kind, params)
 	if cronProblem != nil {
 		return nil, grpcerr.ToStatus(cronProblem)
@@ -978,7 +989,7 @@ func deploymentKindToWireLabel(k state.DeploymentKind) string {
 // allowlist-checks req.SourcePath against. Empty stagingRoot
 // disables the check (test-only path; production wiring MUST set
 // it).
-func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches) {
+func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error) {
 	githubdpb.RegisterGithubdServer(s, &githubdBridge{
 		store:       store,
 		notif:       notif,
@@ -989,12 +1000,14 @@ func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githu
 		spoolRoot:   spool,
 		agentSteps:  agentSteps,
 
-		releasePhaseOff:  releasePhaseOff,
-		applySettings:    applySettings,
-		previewDatabases: previewDatabases,
+		releasePhaseOff:        releasePhaseOff,
+		applySettings:          applySettings,
+		preparePostgresChanges: preparePostgresChanges,
+		previewDatabases:       previewDatabases,
 
-		githubSubscriptions: githubSubscriptions,
-		prBranches:          prBranches,
+		githubSubscriptions:  githubSubscriptions,
+		prBranches:           prBranches,
+		postgresMigrationPRs: postgresMigrationPRs,
 	})
 }
 

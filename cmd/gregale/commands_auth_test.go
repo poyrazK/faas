@@ -227,11 +227,11 @@ func TestAuthTemplateRuntimeBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, bound := range map[string]int{"accessTokenSeconds": api.AuthAccessTokenTTLSeconds, "pool": api.AuthMaxPoolConnections, "frontPool": api.AuthFrontPoolConnections,
+	for name, bound := range map[string]int{"accessTokenSeconds": api.AuthAccessTokenTTLSeconds, "testCodeMinDigits": api.AuthTestCodeMinDigits, "testCodeMaxDigits": api.AuthTestCodeMaxDigits, "pool": api.AuthMaxPoolConnections, "frontPool": api.AuthFrontPoolConnections,
 		"bodyBytes": api.AuthMaxRequestBytes, "authzBodyBytes": api.AuthAuthzBodyBytes, "authzConfigBytes": api.AuthAuthzConfigBytes, "redirectURLs": api.AuthMaxRedirectURLs,
 		"migrationStatementMs": api.AuthMigrationStatementTimeoutMS, "invitationSeconds": api.AuthInvitationTTLSeconds,
 		"emailTimeoutMs": api.AuthEmailTimeoutMs, "hookBodyBytes": api.AuthHookBodyBytes, "storageURLSeconds": api.AuthStorageURLSeconds,
-		"adminBodyBytes": api.AuthAdminBodyBytes, "importBatch": api.AuthImportBatch, "adminPageSize": api.AuthAdminPageSize, "customClaimsBytes": api.AuthCustomClaimsMaxBytes, "signupDomains": api.AuthSignupDomainsMax, "waitlistPending": api.AuthWaitlistMaxPending, "signupApproveBatch": api.AuthSignupApproveBatch, "impersonationDefaultMinutes": api.AuthImpersonationDefaultMinutes, "impersonationMaxMinutes": api.AuthImpersonationMaxMinutes, "reauthenticationSeconds": api.AuthReauthenticationSeconds, "sessionMinMinutes": api.AuthSessionMinMinutes, "sessionMaxMinutes": api.AuthSessionMaxMinutes, "emailSubjectChars": api.AuthEmailSubjectMaxChars, "emailBodyBytes": api.AuthEmailBodyMaxBytes, "signingKeys": api.AuthMaxSigningKeys,
+		"adminBodyBytes": api.AuthAdminBodyBytes, "importBatch": api.AuthImportBatch, "legacyDigestBytes": api.AuthLegacyDigestMaxBytes, "legacyPBKDF2MaxIterations": api.AuthLegacyPBKDF2MaxIterations, "legacyScryptMaxBytes": api.AuthLegacyScryptMaxBytes, "legacyCheckTimeoutMs": api.AuthLegacyCheckTimeoutMs, "legacyClientSecretBytes": api.AuthLegacyClientSecretMaxBytes, "legacyResetBatch": api.AuthLegacyResetBatch, "legacyResetWorkers": api.AuthLegacyResetWorkers, "legacyChecksConcurrent": api.AuthLegacyChecksConcurrent, "legacyCheckWaitMs": api.AuthLegacyCheckWaitMs, "legacyRetryTimeoutMs": api.AuthLegacyRetryTimeoutMs, "legacyRemoteConcurrent": api.AuthLegacyRemoteConcurrent, "legacyRemoteFailures": api.AuthLegacyRemoteFailuresMax, "legacyRemoteTracked": api.AuthLegacyRemoteTracked, "legacyProviderDownMs": api.AuthLegacyProviderDownMs, "legacyNoRowsCacheMs": api.AuthLegacyNoRowsCacheMs, "legacyRedirectBytes": api.AuthLegacyRedirectMaxBytes, "importIdentities": api.AuthImportIdentitiesMax, "orgImportMembers": api.AuthOrgImportMembersMax, "orgImportRoleChars": api.AuthOrgImportRoleMaxChars, "roleNameChars": api.AuthRoleNameMaxChars, "importTOTPMinChars": api.AuthImportTOTPSecretMinChars, "importTOTPMaxChars": api.AuthImportTOTPSecretMaxChars, "importProviderIDChars": api.AuthImportProviderIDMaxChars, "orgNameChars": api.AuthOrgNameMaxChars, "adminPageSize": api.AuthAdminPageSize, "customClaimsBytes": api.AuthCustomClaimsMaxBytes, "signupDomains": api.AuthSignupDomainsMax, "waitlistPending": api.AuthWaitlistMaxPending, "signupApproveBatch": api.AuthSignupApproveBatch, "impersonationDefaultMinutes": api.AuthImpersonationDefaultMinutes, "impersonationMaxMinutes": api.AuthImpersonationMaxMinutes, "reauthenticationSeconds": api.AuthReauthenticationSeconds, "sessionMinMinutes": api.AuthSessionMinMinutes, "sessionMaxMinutes": api.AuthSessionMaxMinutes, "emailSubjectChars": api.AuthEmailSubjectMaxChars, "emailBodyBytes": api.AuthEmailBodyMaxBytes, "signingKeys": api.AuthMaxSigningKeys,
 		"emailGrantSeconds": api.ProductControlEmailGrantSeconds,
 		"teamMembers":       api.ProductControlTeamMaxMembers, "teamInvitations": api.ProductControlTeamMaxInvitations,
 		"teamEmailBytes": api.ProductControlTeamEmailMaxBytes, "teamContextBytes": api.ProductControlTeamContextMaxBytes,
@@ -382,8 +382,8 @@ func TestDataAPIAuthFlagReplacesManualIssuer(t *testing.T) {
 	if code := main.CmdDataAPI([]string{"create", "notes-data", "--database", "db", "--auth", "shop-auth", "--issuer", "https://other.example"}); code == 0 {
 		t.Fatal("--auth combined with an explicit issuer")
 	}
-	if code := main.CmdDataAPI([]string{"create", "notes-data", "--database", "db"}); code == 0 {
-		t.Fatal("create accepted without an issuer or --auth")
+	if code := main.CmdDataAPI([]string{"create", "notes-data", "--database", "db", "--issuer", "https://id.example"}); code == 0 {
+		t.Fatal("create accepted a partial issuer without --jwks-url and --audience")
 	}
 	t.Setenv("HOME", t.TempDir())
 	resolved := false
@@ -608,5 +608,52 @@ func TestAuthConfigAnonymousUsersAndLinking(t *testing.T) {
 	}
 	if code := main.CmdAuth([]string{"config", "shop-auth", "--web3", "bitcoin"}); code == 0 {
 		t.Fatal("accepted an unknown chain")
+	}
+}
+
+// auth init does not run auth config, so email flags for an app that exists
+// are refused with the command that sets them, not dropped.
+func TestAuthInitRefusesEmailFlagsForAnExistingApp(t *testing.T) {
+	t.Setenv("FAAS_APPLICATION_AUTH_ENABLED", "1")
+	resetJSONEnv(t)
+	authIssuerServer(t, func(http.ResponseWriter, *http.Request) bool { return false })
+	dir := writeAuthProject(t, map[string]string{"package.json": "{\n  \"dependencies\": {\n    \"next\": \"^15.0.0\"\n  }\n}\n", "app/page.tsx": ""})
+	previous := (*main.OsStdin)
+	(*main.OsStdin) = strings.NewReader("re_test_key_123\n")
+	t.Cleanup(func() { (*main.OsStdin) = previous })
+	_, stderr, restore := main.SwapIO(t)
+	defer restore()
+	code := main.Run([]string{"auth", "init", "shop-auth", "--dir", dir, "--yes", "--email-provider", "resend", "--email-from", "auth@shop.example.com", "--email-api-key-stdin"})
+	if code == 0 || !strings.Contains(stderr(), "init does not change its email provider") || !strings.Contains(stderr(), "gregale auth config shop-auth --email-provider resend") {
+		t.Fatalf("auth init = %d: %s", code, stderr())
+	}
+}
+
+// Verifiers must use the issuer the app signs with, which a custom domain
+// added later does not change.
+func TestAuthSigningIssuer(t *testing.T) {
+	var settings main.AuthPublicSettings
+	if got := main.AuthSigningIssuer(settings, "https://shop-auth.gregale.app/auth/v1"); got != "https://shop-auth.gregale.app/auth/v1" {
+		t.Errorf("without the field = %q", got)
+	}
+	settings.Issuer = "https://shop-auth.gregale.app/auth/v1"
+	if got := main.AuthSigningIssuer(settings, "https://auth.shop.example/auth/v1"); got != settings.Issuer {
+		t.Errorf("moved = %q", got)
+	}
+}
+
+// An Auth flag registered before the account's view is known is checked
+// only when passed: unknown for an account without Auth and never offered
+// as a suggestion.
+func TestUnreleasedFlagIsCheckedOnlyWhenPassed(t *testing.T) {
+	resetJSONEnv(t)
+	_, stderr, restore := main.SwapIO(t)
+	defer restore()
+	if code := main.Run([]string{"data-api", "create", "notes", "--database", "db", "--auht", "shop-auth"}); code == 0 || strings.Contains(stderr(), "--auth") {
+		t.Fatalf("a typo suggested the hidden flag: %d: %s", code, stderr())
+	}
+	before := len(stderr())
+	if code := main.Run([]string{"data-api", "create", "notes", "--database", "db", "--auth", "shop-auth"}); code == 0 || !strings.Contains(stderr()[before:], "unknown flag --auth") || strings.Contains(stderr()[before:], "Did you mean") {
+		t.Fatalf("hidden flag = %d: %s", code, stderr()[before:])
 	}
 }

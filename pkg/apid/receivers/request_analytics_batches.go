@@ -2,6 +2,7 @@ package receivers
 
 import (
 	"context"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -30,8 +31,9 @@ func (r *requestTelemetryReceiver) AddRequestAnalyticsRollups(ctx context.Contex
 		// The gateway keeps leaving the counting to apid.
 		return nil, status.Error(codes.Unimplemented, "this apid keeps no analytics rollups")
 	}
-	if len(req.GetRows()) > api.RequestAnalyticsRollupBatchRowsMax {
-		return nil, status.Errorf(codes.InvalidArgument, "a batch carries at most %d rows, got %d", api.RequestAnalyticsRollupBatchRowsMax, len(req.GetRows()))
+	size := len(req.GetRows()) + len(req.GetExecutionPathRows())
+	if size > api.RequestAnalyticsRollupBatchRowsMax {
+		return nil, status.Errorf(codes.InvalidArgument, "a batch carries at most %d rows, got %d", api.RequestAnalyticsRollupBatchRowsMax, size)
 	}
 	batchID, err := uuid.Parse(req.GetBatchId())
 	if err != nil || batchID == uuid.Nil {
@@ -42,9 +44,9 @@ func (r *requestTelemetryReceiver) AddRequestAnalyticsRollups(ctx context.Contex
 		return nil, status.Error(codes.InvalidArgument, "node_id is longer than 255 bytes")
 	}
 	out := &apidpb.AddRequestAnalyticsRollupsResponse{}
-	agg := requestanalytics.NewAggregator(len(req.GetRows()) + 1)
+	agg := requestanalytics.NewAggregator(size + 1)
 	first := map[uuid.UUID]time.Time{}
-	for _, p := range req.GetRows() {
+	for _, p := range slices.Concat(req.GetRows(), req.GetExecutionPathRows()) {
 		row, ok := rollupFromProto(p)
 		if !ok {
 			out.Rejected++
@@ -57,8 +59,10 @@ func (r *requestTelemetryReceiver) AddRequestAnalyticsRollups(ctx context.Contex
 		}
 		// One statement cannot update a row twice: merge repeated keys.
 		agg.Restore([]state.RequestAnalyticsRollup{row})
-		if at, seen := first[row.AppID]; !seen || row.BucketStart.Before(at) {
-			first[row.AppID] = row.BucketStart
+		if state.RequestAnalyticsExecutionPath(row.DimensionKind) == "" {
+			if at, seen := first[row.AppID]; !seen || row.BucketStart.Before(at) {
+				first[row.AppID] = row.BucketStart
+			}
 		}
 	}
 	rows := agg.Take(0, true)
@@ -84,8 +88,8 @@ func (r *requestTelemetryReceiver) AddRequestAnalyticsRollups(ctx context.Contex
 	return out, nil
 }
 
-// rollupFromProto validates one gateway rollup row against the
-// request_analytics_minutes contract.
+// rollupFromProto validates one gateway rollup row before it reaches either
+// storage tier.
 func rollupFromProto(p *apidpb.RequestAnalyticsRollupRow) (state.RequestAnalyticsRollup, bool) {
 	var row state.RequestAnalyticsRollup
 	accountID, err1 := uuid.Parse(p.GetAccountId())
@@ -100,14 +104,18 @@ func rollupFromProto(p *apidpb.RequestAnalyticsRollupRow) (state.RequestAnalytic
 	}
 	kind, dimension, method := p.GetDimensionKind(), p.GetDimension(), p.GetMethod()
 	route := kind == requestanalytics.KindRoute
-	if !route && !validFoldedKind(kind) {
+	path := state.RequestAnalyticsExecutionPath(kind) != ""
+	if !route && !path && !validFoldedKind(kind) {
 		return row, false
 	}
 	if dimension == "" || len(dimension) > 512 || !utf8.ValidString(dimension) || len(method) > 16 || !utf8.ValidString(method) {
 		return row, false
 	}
 	httpStatus := p.GetStatus()
-	if route && (httpStatus < 100 || httpStatus > 599) || !route && (httpStatus != requestanalytics.FoldedStatus || method != "" || deploymentID != uuid.Nil) {
+	if route && (httpStatus < 100 || httpStatus > 599) ||
+		!route && (httpStatus != requestanalytics.FoldedStatus || deploymentID != uuid.Nil) ||
+		path && method != api.NormalizeRequestAnalyticsMethod(method) ||
+		!route && !path && method != "" {
 		return row, false
 	}
 	requests := p.GetRequests()

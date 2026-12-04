@@ -33,6 +33,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -307,7 +308,7 @@ func scanPlainColumns(schemaPath string) ([]string, error) {
 		return nil, err
 	}
 	known := map[string]bool{}
-	for _, c := range append(append([]sealdomain.Column{}, sealdomain.ProbeColumns...), sealdomain.PlaintextSecretColumns...) {
+	for _, c := range slices.Concat(sealdomain.ProbeColumns, sealdomain.PlaintextSecretColumns, sealdomain.NonSecretColumns) {
 		known[c.String()] = true
 	}
 	var out []string

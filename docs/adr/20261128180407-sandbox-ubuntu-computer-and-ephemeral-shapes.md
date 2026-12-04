@@ -1,0 +1,115 @@
+# ADR-20261128180407 · An Ubuntu sandbox computer, and hot-configured ephemeral session shapes
+
+- **Status:** accepted (owner decisions, 2026-11-28; everything ships dark)
+- **Date:** 2026-11-28
+- **Scope:** `images/sandbox-ubuntu.Dockerfile`, apid `pkg/apid/sandboxes`, apid runtime config, agentd session vCPUs
+- **Amends:** ADR-20261027090013 §2 (a second platform image for sessions) and §7 (ephemeral RAM and vCPU caps become operator-tunable)
+- **Builds on:** ADR-20261027090013 step 14 (preset `code-interpreter` boots a platform image as an image session), ADR-20261122132055 §5 (large shapes run only on declared nodes), ADR-20261101215228 (hot runtime config)
+
+## Context
+
+Every preset session boots agent-base, which is Alpine (musl). That base was chosen because the harness presets ship musl builds and it was the base the memory experiments measured. As a general-purpose computer it fails common agent work:
+
+- manylinux Python wheels, Playwright's bundled browsers, and many vendor CLIs and prebuilt binaries need glibc;
+- people moving from E2B, Daytona or Modal expect Debian or Ubuntu and `apt`.
+
+A customer can already boot any OCI image (`image: ubuntu:24.04`). That image lacks what sessions expect, though: the `app` user at uid 1000 with passwordless `sudo`, `/workspace`, git and a toolchain.
+
+Ephemeral sessions are also small: 1/2/2 vCPU and 1/2/4 GB (Hobby/Pro/Scale), from `AgentRunVCPUMax` and `AgentRunRAMMBMax`, shared with agent runs. Builds and test suites are CPU-bound. Sizes belong in hot config so the operator can raise them during launch without a release (the owner's rule for operator limits).
+
+## Decision
+
+### 1. The `sandbox-ubuntu` platform image
+
+- `images/sandbox-ubuntu.Dockerfile` is built from Ubuntu 24.04 (glibc) and published with the runtime bases (`ghcr.io/poyrazk/sandbox-ubuntu`). It carries:
+  - Node 22, copied from the official Debian build;
+  - Python 3 with `pip` and `venv`, with the PEP 668 marker removed so `pip install` works as in other sandboxes;
+  - `build-essential`, git, curl, ripgrep, jq, and common archive and network tools;
+  - the user `app` (uid 1000, home `/home/app`) with passwordless `sudo` (ADR-20261027090013 §10);
+  - `/workspace`, owned by `app`.
+- guest-init stays PID 1, as for every image session.
+
+### 2. Preset `ubuntu`
+
+- `POST /v1/sandboxes {preset: "ubuntu"}` becomes an image session of the image named by apid's `FAAS_SANDBOX_UBUNTU_IMAGE`, pinned by digest. This is the same path as `code-interpreter`.
+- While the variable is empty (the default), the preset answers `sandbox_unsupported`. That is how it ships dark.
+- It takes no `image`, `template`, `pull`, `registry_auth` or `browser`. The browser stays an agent-base preset feature.
+- Its default RAM is `SandboxImageDefaultRAMMB`.
+- agent-base and agent runs are unchanged.
+
+### 3. Hot ephemeral shapes: `sandbox_ephemeral_shape`
+
+- A new apid runtime-config key holds `{"enabled": bool, "plans": {"<plan>": {"ram_mb": N, "vcpu": N}}}`. The default is `{"enabled": false, "plans": {}}`.
+- **Off:** admission is exactly today's. RAM is capped by `AgentRunRAMMBMax`, and `vcpu` on an ephemeral session is refused.
+- **On:**
+  - An ephemeral session's RAM is capped by the plan's `ram_mb`, and `vcpu` is accepted up to the plan's `vcpu`.
+  - A plan left out keeps today's values (`AgentRunRAMMBMax`, `AgentRunVCPUMax`).
+  - Values are bounded by `SandboxEphemeralRAMMBBound` and `SandboxEphemeralVCPUBound` in `pkg/api/limits.go`.
+- The session records the vCPUs it asked for, and agentd boots it with them. A session that names none keeps the plan default.
+- Sessions above `SandboxLargeShapeRAMMB` or `SandboxLargeShapeVCPU` still start only on the nodes in `FAAS_SCHEDD_SANDBOX_LARGE_NODES` (ADR-20261122132055 §5).
+- Agent runs keep `AgentRunVCPUMax` and `AgentRunRAMMBMax`.
+
+## Rollout
+
+1. Merge. The image publishes on main; nothing changes for customers.
+2. Release agentd and schedd before apid. Every agentd must boot an ephemeral session with its recorded vCPUs, and every schedd must admit an ephemeral session above the agent-run caps (within the policy's bounds), before apid admits one: an older schedd refuses it as invalid and the session fails.
+3. Set `FAAS_SANDBOX_UBUNTU_IMAGE` to the published digest on a test fleet and run the sandbox journey.
+4. Set `sandbox_ephemeral_shape` with `gregalectl config set` on a test fleet.
+
+Customer release follows the sandbox release plan, with docs and SDK preset names at that time.
+
+## Consequences
+
+- One more platform image to scan, refresh and keep small.
+- The Ubuntu preset starts through the image-run cache, not agent-base's shared warm drive. Startup is measured before release, and a shared Ubuntu drive0 is the follow-up if it is too slow.
+- Operators can raise session sizes without a release. Billing follows the session's RAM as today.
+
+## Rejected alternatives
+
+- **A second shared drive0 staged by imaged.** Faster starts, but it touches imaged, schedd, vmmd and the snapshot shapes. It is a later step if measurements call for it.
+- **Switching agent-base to Ubuntu.** This changes every run and session at once and cannot ship dark.
+- **New size values in `limits.go` behind a flag.** Each change would need a release; the owner chose hot config.
+
+## Amendment 1 (2026-11-28): startup metric
+
+Startup is measured before a warm pool or a shared Ubuntu drive0 is built. agentd records `sandbox_session_start_seconds{stage, source, method}` for every fresh session start (not resumes or reattaches):
+
+- `stage`: `queue` (created to claimed), `place` (claimed to placed), `relay` (placed to booted, less vmm), `vmm` (vmmd's `boot_ms`: drive or image prep plus boot or restore) and `total` (created to ready).
+- `source`: `preset`, `image` (including platform images such as `ubuntu`), `template`, `browser` or `fork`.
+- `method`: `restore` (vmmd's `WAKE_RESTORE`) or `cold`.
+
+`created` is the session row's `created_at`, written by Postgres; a stage whose instants are out of order (clock skew) is skipped rather than recorded negative. The metric is internal telemetry and changes nothing customers see. The agent runs dashboard shows its p95.
+
+## Amendment 2 (2026-11-29): Ubuntu as a shared base, and pre-captured warm snapshots
+
+### Measurements
+
+`TestMetalSandboxStartBench` (pkg/fcvm, nested virtualization, so relative numbers only; 1 GB, 1 vCPU, 10 starts each, ready p50/p95):
+
+| source | cold | restore |
+|---|---|---|
+| preset (Alpine agent base) | 679 / 1159 ms | 293 / 328 ms |
+| Debian seller image | 4.05 / 4.33 s | 290 / 327 ms |
+| `ubuntu` as an image session (this ADR's first design) | 8.72 / 10.4 s | 487 / 498 ms |
+| Ubuntu as a drive0 under the platform sandbox layer | 677 / 704 ms | 295 / 321 ms |
+
+An image session's cold start grows with the image, and each account's first `ubuntu` session also waits for its own image run (pull and conversion). Warm snapshots are per account for image sessions, and schedd captures one only after a shape's first cold session on a node ends cleanly; it keeps them in memory, so every schedd restart starts cold.
+
+### Decision
+
+1. **Ubuntu is a platform base.** On agent-pool nodes, imaged stages `FAAS_SANDBOX_UBUNTU_BASE_REF` (the digest-pinned `images/sandbox-ubuntu.Dockerfile` publication) through the same digest-verified base path as the agent base: guest-init as PID 1, the Grype sidecar vmmd's admission gate reads, at `storagekey.BaseForArch("sandbox-ubuntu", arch)`. Unset stages nothing. The Ubuntu base is optional: imaged stages it after the agent base and layers, and a failure is logged without stopping imaged, so agent runs and other sessions keep their drives.
+2. **`ubuntu` is a preset session.** With `FAAS_SANDBOX_UBUNTU_BASE=1`, apid admits `preset: "ubuntu"` as a preset session (no image run), which takes precedence over `FAAS_SANDBOX_UBUNTU_IMAGE`. The session row already records its preset; agentd's claim reads it and sends `SandboxRunStart.base = "ubuntu"`. The browser goes only with the agent base.
+3. **schedd maps base names to keys.** `FAAS_SCHEDD_SANDBOX_BASES` names the bases schedd boots besides the agent base (`ubuntu`); a session naming another is refused as invalid. schedd sets the spec's `BaseKey` from the name, so the warm-snapshot shape, which already includes the base, keeps the two apart. Snapshots stay in the platform `sandbox-preset` namespace: they hold no session data, like the agent preset's. Bases are node-local (`base/` is a local storage prefix), so `FAAS_SCHEDD_SANDBOX_BASE_NODES` lists the agent-pool nodes whose imaged stages them: base sessions, their resumes and prewarm captures are placed only there, and with none a base session is refused. A reattach boots nothing, so it skips the base check and keeps a running VM even after its base is turned off.
+4. **Fails closed across versions.** schedd echoes the base it booted in `AgentRunBooted.base`; agentd closes a session whose requested base is not echoed, so an older schedd can never hand an `ubuntu` session the Alpine base. vmmd needs no change: it already boots any signed base.
+5. **Pre-captured warm snapshots.** `FAAS_SCHEDD_SANDBOX_PREWARM` lists shapes as `base:ram_mb:vcpu:network` (for example `agent:1024:1:registries,ubuntu:2048:2:registries`). At start and every five minutes, schedd captures each listed shape on each active agent-pool node whose slot is empty: it admits the capture VM pinned to that node like a session, under a platform account ID (the nil UUID), and skips a node without room, so a capture never displaces a session. A cold session's capture still fills the slots nobody listed. Slots stay in memory and count against `SandboxWarmSnapshotsMax`; a restart re-captures (the owner chose this over a table). A capture holds its reservation until it ends (up to three minutes), so schedd prewarms a node only while its admitted RAM, the capture included, stays within `SandboxPrewarmMaxResidencyPct` (50%) of its ceiling. schedds elect no leader, so the operator sets the prewarm list on one agent-run schedd; a per-process salt in each capture's instance ID keeps a second one from booting the same instance. imaged retries a failed Ubuntu base staging in the background with backoff (30 s doubling to 10 min).
+
+### Rollout (all dark)
+
+Migrations: none. Release imaged, then schedd, then agentd, then apid. Then on a test fleet: set the imaged ref, `FAAS_SCHEDD_SANDBOX_BASES=ubuntu` with `FAAS_SCHEDD_SANDBOX_BASE_NODES` naming those nodes, and the prewarm list, and finally `FAAS_SANDBOX_UBUNTU_BASE=1` on apid.
+
+### Consequences
+
+- The first `ubuntu` session of every account starts like a preset: no image run, no per-account snapshot.
+- Each prewarmed shape costs one snapshot's disk per node (about the shape's RAM), and its capture briefly holds the shape's RAM on that node.
+- The Ubuntu base is a second large drive0 on agent-pool nodes (about 1.2 GB), kept fresh by the same base refresh and scan as the agent base.
+- `code-interpreter` keeps its image path; it can move to a base the same way later.

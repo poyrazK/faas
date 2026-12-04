@@ -42,6 +42,12 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   agent's request, need a signed-in dashboard session. Set
   `GREGALE_E2E_SESSION` to the value of the browser's `__Host-faas_sid`
   cookie for the same account; without it those steps skip.
+- **Authenticator** (optional): `TestEnvExec/exec_runs` opens values with
+  the account's authenticator code. Set `GREGALE_E2E_TOTP_SECRET` to the
+  base32 secret the test account enrolled with; the journey computes the
+  current code. Without it only the checks that send no code run, so the
+  account's code attempts are never spent; with it, a wrong code is
+  followed by a correct one, which resets the count.
 - **Second account** (optional): `TestAppNameTakenByAnotherAccount` needs
   an API key of a different account in `GREGALE_E2E_OTHER_TOKEN`. That
   account holds a name for the journey; the journey deletes and purges it

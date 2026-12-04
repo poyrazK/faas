@@ -29,12 +29,20 @@ type ProjectDeploymentCheckRequest struct {
 	Managed           []string                         `json:"managed,omitempty"`
 }
 
+// AtomicImageSourceManifestMessage is shared by preflight and apply.
+const AtomicImageSourceManifestMessage = "atomic image releases require a Compose source without gregale.yaml, gregale.yml, or gregale.toml"
+
 type ProjectDeploymentCheckWorkload struct {
 	Workload            PlanWorkload `json:"workload"`
 	CommandShell        bool         `json:"command_shell,omitempty"`
 	ReleaseCommand      []string     `json:"release_command,omitempty"`
 	ReleaseCommandShell bool         `json:"release_command_shell,omitempty"`
 	ProvidedKeys        []string     `json:"provided_keys,omitempty"`
+	// ReadinessCheck and InternalPorts are not exposed by PlanWorkload JSON.
+	ReadinessCheck *DeploymentHealthcheck `json:"readiness_check,omitempty"`
+	InternalPorts  []WorkloadPort         `json:"internal_ports,omitempty"`
+	// Nil means the caller did not inspect the selected source for a manifest.
+	SourceManifestPresent *bool `json:"source_manifest_present,omitempty"`
 }
 
 // Checks contain only bounded public messages, identities and key names.

@@ -147,6 +147,13 @@ func cmdEdgeRulesRecipe(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(out))
 	}
+	if recipe.Kind == "waf" {
+		// The WAF recipe is enforced in observe mode whatever --enforce says
+		// (a log-mode WAF rule is never scored).
+		PrintOK(osStdout, "Added %q on %s %s (rule %s) in observe mode: it records detections and never blocks.", recipe.Title, recipeHostLabel(host), req.MatchPath, out.ID)
+		_, _ = fmt.Fprintf(osStdout, "  Review: gregale edge rule waf review --app %s\n  Block:  gregale edge rule suggest --app %s offers it once the review is clean\n", slug, slug)
+		return 0
+	}
 	if *enforce {
 		PrintOK(osStdout, "Added %q on %s %s (rule %s), enforced.", recipe.Title, recipeHostLabel(host), req.MatchPath, out.ID)
 		return 0

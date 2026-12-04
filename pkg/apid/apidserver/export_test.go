@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/onebox-faas/faas/pkg/apid/attention"
+	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
@@ -87,6 +88,12 @@ import (
 )
 
 var ResolveAlertmanagerURL = resolveAlertmanagerURL
+
+var DeploymentChangeSummary = deploymentChangeSummary
+
+var AuditChangeLabel = auditChangeLabel
+
+var HealthConfidenceFlap = healthConfidenceFlap
 
 var ValidateWebhookURL = validateWebhookURL
 
@@ -269,10 +276,13 @@ const RouteCostByRequestTime = routeCostByRequestTime
 const RouteCostByRequests = routeCostByRequests
 const RuntimeConfigAppNameBlocklist = runtimeConfigAppNameBlocklist
 const RuntimeConfigAppTaskConcurrency = runtimeConfigAppTaskConcurrency
+
+const RuntimeConfigAppTaskQueueDepth = runtimeConfigAppTaskQueueDepth
 const RuntimeConfigDataPlacement = runtimeConfigDataPlacement
 const RuntimeConfigDomainDoctor = runtimeConfigDomainDoctor
 const RuntimeConfigDomainDoctorTTL = runtimeConfigDomainDoctorTTL
 const RuntimeConfigHSTS = runtimeConfigHSTS
+const RuntimeConfigMixedCaseSecretKeys = runtimeConfigMixedCaseSecretKeys
 const RuntimeConfigS3 = runtimeConfigS3
 const RuntimeConfigPlatformReleasePause = runtimeConfigPlatformReleasePause
 const SafeReleaseEmergencyGrace = safeReleaseEmergencyGrace
@@ -702,6 +712,12 @@ var NewRuntimeConfigManager = newRuntimeConfigManager
 func (s *server) ConfigureHostingForTest(getenv func(string) string) error {
 	return s.configureHosting(getenv)
 }
+
+// EnvExecOpener is the env exec opener (env_exec.go).
+type EnvExecOpener = envvars.Opener
+
+// SetEnvExecForTest installs an env exec opener.
+func (s *server) SetEnvExecForTest(o EnvExecOpener) { s.envExec = o }
 
 func (s *server) InboundWebhookURLForTest(token string) string { return s.inboundWebhookURL(token) }
 
@@ -2776,6 +2792,21 @@ func (s *server) PrivatePublicationReplicaClientForTest(ctx context.Context, tar
 // (ADR-20261113160000); nil lookups leave the facts empty.
 func (s *server) SetSignupGeoForTest(country func(net.IP) string, asn func(net.IP) (uint32, string)) {
 	s.signupGeo = &signupGeo{country: country, asn: asn}
+}
+
+// SetWebProxySecretForTest configures the web tier's shared secret
+// (ADR-20261129074240) as FAAS_WEB_PROXY_SECRET would, and with limits
+// FAAS_WEB_PROXY_TRUST_LIMITS=1 (amendment 1).
+func (s *server) SetWebProxySecretForTest(secret string, limits bool) {
+	s.webProxy = openWebProxy(func(k string) string {
+		switch {
+		case k == "FAAS_WEB_PROXY_SECRET":
+			return secret
+		case k == "FAAS_WEB_PROXY_TRUST_LIMITS" && limits:
+			return "1"
+		}
+		return ""
+	}, s.log)
 }
 
 func (r pgHandlerEnv) DoSession(p0 *testing.T, p1, p2, p3 string, p4 any, p5 map[string]string) *httptest.ResponseRecorder {

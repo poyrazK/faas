@@ -35,15 +35,16 @@ import (
 	"unicode"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/dataapievents"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // appWebhookSecretSealLabel is the secretbox namespace for outbound
 // webhook secrets. Must match the dispatcher's namespace check
-// (pkg/webhook/dispatcher.go:376). Single uppercase form mirrors
+// (pkg/webhook/dispatcher.go:376). The key shape mirrors
 // the SecretKeyPattern contract (api.SecretKeyPattern =
-// `^[A-Z][A-Z0-9_]*$`).
+// `^[A-Za-z][A-Za-z0-9_]*$`).
 const appWebhookSecretSealLabel = api.AppWebhookSecretNamespace
 
 // sealAppWebhookSecret seals a webhook signing secret for schedd's
@@ -220,6 +221,15 @@ func validateWebhookURL(rawURL string) *api.Problem {
 		return api.ErrAppWebhookInvalid("target_url must not contain credentials (user:password@); " +
 			"verify deliveries with the webhook signing secret, or check a token in the URL path")
 	}
+	// Gregale app hosts serve only HTTPS to the delivery worker, so an
+	// http:// target there failed every delivery on a port-80 timeout
+	// (prod hunt r88).
+	if u, err := url.Parse(rawURL); err == nil && u.Scheme == "http" {
+		host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+		if apex := strings.ToLower(strings.TrimSuffix(appsDomainFunc(), ".")); apex != "" && (host == apex || strings.HasSuffix(host, "."+apex)) {
+			return api.ErrAppWebhookInvalid("target_url on " + apex + " must use https://; Gregale apps are not reachable over plain HTTP from webhook delivery")
+		}
+	}
 	return nil
 }
 
@@ -319,6 +329,10 @@ func (s *server) createAppWebhook(w http.ResponseWriter, r *http.Request, acct s
 		api.WriteProblem(w, prob)
 		return
 	}
+	if prob := dataapievents.DataChangeProblem(req.EventFilter, req.DataChange); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if prob := validateWebhookRetryPolicy(req.RetryPolicy); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -376,6 +390,7 @@ func (s *server) createAppWebhook(w http.ResponseWriter, r *http.Request, acct s
 		RetryPolicy:        state.AppWebhookRetryPolicy(retryPolicy),
 		DeliveryFormat:     state.AppWebhookDeliveryFormat(deliveryFormat),
 		Enabled:            enabled,
+		DataChange:         req.DataChange,
 	}, limits)
 	if err != nil {
 		var quotaErr *state.AppWebhookQuotaError
@@ -616,6 +631,10 @@ func (s *server) updateAppWebhook(w http.ResponseWriter, r *http.Request, acct s
 	}
 	if req.Enabled != nil {
 		params.Enabled = req.Enabled
+	}
+	if prob := dataapievents.UpdatedDataChange(existing, req, &params); prob != nil {
+		api.WriteProblem(w, prob)
+		return
 	}
 	switching := params.DeliveryFormat != nil && string(*params.DeliveryFormat) == api.AppWebhookDeliveryFormatDatadog &&
 		string(existing.DeliveryFormat) != api.AppWebhookDeliveryFormatDatadog
@@ -1009,6 +1028,7 @@ func appWebhookResponse(r state.AppWebhook) api.AppWebhookResponse {
 		Enabled:        r.Enabled,
 		CreatedAt:      r.CreatedAt,
 		UpdatedAt:      r.UpdatedAt,
+		DataChange:     r.DataChange,
 	})
 }
 

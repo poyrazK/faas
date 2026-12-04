@@ -52,7 +52,9 @@ type Result struct {
 	// such a cookie in a visitor's browser (ADR-831 amendment 18).
 	CookiesOnly bool
 	// Oversized is true when the URI was longer than a check scores
-	// (api.EdgeWAFURIExceedsInspection, ADR-831 amendment 21).
+	// (api.EdgeWAFURIExceedsInspection, ADR-831 amendment 21) and that
+	// alone made the request a detection: what was scored stayed below the
+	// threshold.
 	Oversized bool
 }
 
@@ -163,6 +165,35 @@ var txSeq atomic.Uint64
 func evaluate(waf coraza.WAF, s gateway.WAFSample) (Result, error) {
 	tx := waf.NewTransactionWithID(rxTransactionID(s.AppID, txSeq.Add(1)))
 	defer func() { _ = tx.Close() }()
+	if err := processRequest(tx, s); err != nil {
+		return Result{}, err
+	}
+	res := score(tx.MatchedRules(), s.ExcludeRuleIDs)
+	res.Detected = res.Score >= s.AnomalyThreshold
+	if s.Strict && api.EdgeWAFURIExceedsInspection(s.URI) {
+		// Only the prefix was scored. Report it as warn and block would
+		// treat it, so observe shows what block would refuse and a payload
+		// past the cut does not go unreported (ADR-831 amendment 21).
+		// Oversized (never boxes) only when the length alone made it a
+		// detection: an attack scored in the prefix, headers or body still
+		// counts as one (ADR-831 amendment 24).
+		if !res.Detected {
+			res.Oversized, res.CookiesOnly = true, false
+		}
+		res.Detected = true
+		if !slices.Contains(res.Categories, api.EdgeWAFCategoryUninspectedURI) {
+			res.Categories = append(res.Categories, api.EdgeWAFCategoryUninspectedURI)
+			slices.Sort(res.Categories)
+		}
+	}
+	tx.ProcessLogging()
+	return res, nil
+}
+
+// processRequest feeds a sample's request line, headers and body prefix to
+// tx and runs the request phases. The URI and headers are bounded as every
+// check bounds them.
+func processRequest(tx types.Transaction, s gateway.WAFSample) error {
 	tx.ProcessConnection(s.ClientIP, 0, "", 0)
 	tx.SetServerName(s.Host)
 	tx.ProcessURI(boundURI(s.URI), s.Method, s.Proto)
@@ -175,26 +206,13 @@ func evaluate(waf coraza.WAF, s gateway.WAFSample) (Result, error) {
 	tx.ProcessRequestHeaders()
 	if len(s.Body) > 0 {
 		if _, _, err := tx.WriteRequestBody(s.Body); err != nil {
-			return Result{}, fmt.Errorf("write request body: %w", err)
+			return fmt.Errorf("write request body: %w", err)
 		}
 	}
 	if _, err := tx.ProcessRequestBody(); err != nil {
-		return Result{}, fmt.Errorf("process request body: %w", err)
+		return fmt.Errorf("process request body: %w", err)
 	}
-	res := score(tx.MatchedRules(), s.ExcludeRuleIDs)
-	res.Detected = res.Score >= s.AnomalyThreshold
-	if s.Strict && api.EdgeWAFURIExceedsInspection(s.URI) {
-		// Only the prefix was scored. Report it as warn and block would
-		// treat it, so observe shows what block would refuse and a payload
-		// past the cut does not go unreported (ADR-831 amendment 21).
-		res.Detected, res.Oversized, res.CookiesOnly = true, true, false
-		if !slices.Contains(res.Categories, api.EdgeWAFCategoryUninspectedURI) {
-			res.Categories = append(res.Categories, api.EdgeWAFCategoryUninspectedURI)
-			slices.Sort(res.Categories)
-		}
-	}
-	tx.ProcessLogging()
-	return res, nil
+	return nil
 }
 
 // boundURI returns the URI a check scores: at most its first

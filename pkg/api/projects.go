@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"net/http"
 	"time"
 )
 
@@ -454,6 +455,21 @@ func DeriveProjectEnvironmentApprovalStatus(consumedAt *time.Time, expiresAt, no
 // canonicalizes it and returns the resulting version and hash.
 type UpdateProjectEnvironmentConfigRequest struct {
 	Values json.RawMessage `json:"values"`
+	// ExpectedVersion, when set, is the version the caller read; the write
+	// answers 409 project_environment_config_changed if another version was
+	// stored since. 0 means the environment had no configuration.
+	ExpectedVersion *int64 `json:"expected_version,omitempty"`
+}
+
+// CodeProjectEnvironmentConfigChanged: the configuration changed after the
+// caller read it (UpdateProjectEnvironmentConfigRequest.ExpectedVersion).
+const CodeProjectEnvironmentConfigChanged = "project_environment_config_changed"
+
+// ErrProjectEnvironmentConfigChanged answers a stale ExpectedVersion.
+func ErrProjectEnvironmentConfigChanged() *Problem {
+	return NewProblem(http.StatusConflict, CodeProjectEnvironmentConfigChanged, "Environment configuration changed",
+		"Someone changed this environment's configuration after you read it; nothing was written.").
+		WithHint("Retry the command; it reads the latest configuration first.")
 }
 
 // ProjectEnvironmentConfigResponse is the latest immutable configuration
@@ -487,6 +503,25 @@ type ProjectEnvironmentConfigDiffResponse struct {
 	FromHash        string                           `json:"from_hash"`
 	ToHash          string                           `json:"to_hash"`
 	Changes         []ProjectEnvironmentConfigChange `json:"changes"`
+}
+
+// ProjectEnvironmentConfigVersion is one stored version of an environment's
+// configuration and the keys it changed from the version before it
+// (ADR-20261128195037 §1.6). Sealed keys are not configuration and are not
+// listed.
+type ProjectEnvironmentConfigVersion struct {
+	Version    int64                            `json:"version"`
+	ConfigHash string                           `json:"config_hash"`
+	CreatedAt  string                           `json:"created_at"`
+	Changes    []ProjectEnvironmentConfigChange `json:"changes"`
+}
+
+// ProjectEnvironmentConfigVersionsResponse lists an environment's
+// configuration versions, newest first.
+type ProjectEnvironmentConfigVersionsResponse struct {
+	ProjectSlug string                            `json:"project_slug"`
+	Environment string                            `json:"environment"`
+	Versions    []ProjectEnvironmentConfigVersion `json:"versions"`
 }
 
 // ProjectEnvironmentPromotionChange describes one workload's source and

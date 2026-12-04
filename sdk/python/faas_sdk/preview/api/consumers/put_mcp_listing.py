@@ -99,7 +99,8 @@ def sync_detailed(
     listing also serves an MCP registry server.json. The tools are
     scanned for prompt injection; high-severity findings refuse the
     publish (422 `mcp_tool_scan_blocked`, with `tool_scan_findings`)
-    unless scan_review_reason says why they are safe.
+    unless scan_review_reason says why they are safe. behavior_checks
+    stores example calls every production deploy must pass.
 
     Args:
         slug (str):
@@ -141,7 +142,8 @@ def sync(
     listing also serves an MCP registry server.json. The tools are
     scanned for prompt injection; high-severity findings refuse the
     publish (422 `mcp_tool_scan_blocked`, with `tool_scan_findings`)
-    unless scan_review_reason says why they are safe.
+    unless scan_review_reason says why they are safe. behavior_checks
+    stores example calls every production deploy must pass.
 
     Args:
         slug (str):
@@ -178,7 +180,8 @@ async def asyncio_detailed(
     listing also serves an MCP registry server.json. The tools are
     scanned for prompt injection; high-severity findings refuse the
     publish (422 `mcp_tool_scan_blocked`, with `tool_scan_findings`)
-    unless scan_review_reason says why they are safe.
+    unless scan_review_reason says why they are safe. behavior_checks
+    stores example calls every production deploy must pass.
 
     Args:
         slug (str):
@@ -218,7 +221,8 @@ async def asyncio(
     listing also serves an MCP registry server.json. The tools are
     scanned for prompt injection; high-severity findings refuse the
     publish (422 `mcp_tool_scan_blocked`, with `tool_scan_findings`)
-    unless scan_review_reason says why they are safe.
+    unless scan_review_reason says why they are safe. behavior_checks
+    stores example calls every production deploy must pass.
 
     Args:
         slug (str):

@@ -1681,3 +1681,183 @@ the in-path check and is scored and reported by the sampled check.
 Tests: `third_party/coraza/internal/collections/findall_cache_test.go`
 (cache follows every write, caller-owned slices, concatenation does not
 rename its parts), `TestCheckInlineBoundsBodyFields` (now at 12).
+
+## Amendment 24 (2026-11-29): a block rule's sampled detections count toward its penalty
+
+**Context.** A block rule refuses what its in-path check detects, and with a
+penalty (ADR-20261022105846) each refusal counts toward boxing the client.
+The in-path check is bounded: the first 12 fields of an uncompressed body
+(amendment 23), and under load it can be skipped (amendment 12). An attacker
+who puts the payload in the thirteenth field, compresses the body, or sends
+while checks are being skipped gets through every time. The sampled check
+still scores the rule's whole `inspect_body_bytes`, but only after the
+request has been served, so until now its detections were reported and
+nothing more.
+
+**Decision.** When a block rule with an enforced penalty lets a request
+through and the request is sampled, the gateway arms the sample with what a
+penalty count needs, taken while the request is served: the penalty, the
+client, and whether the request was cross-site. If the
+off-path check then detects an attack, the inspector calls
+`WAFSample.PenalizeDetection`, which counts one hit toward the rule's
+penalty exactly like an in-path refusal: the same threshold and window, a
+cross-site-only box capped at `api.EdgePenaltyCrossSiteMaxSeconds`, the same
+`boxed` event and metric. The event is built only when a box is made, from
+the request's match context (the country is looked up then), and stamped
+with the time of the box, so a request that never boxes costs no GeoIP
+lookup or event. The request itself was already served; the box refuses the
+client's next requests.
+
+Not counted: detections whose every match was in a cookie (amendment 18) or
+that only an oversized URI made (amendment 21), which never box in-path
+either. `Result.Oversized` now means the URI's length alone made the
+detection: an attack scored in the URI prefix, headers or body of a request
+with an oversized URI counts, in-path as well; warn and
+observe rules; rules without a penalty; and requests the in-path check
+refused, which already counted and are not sampled.
+
+Released by the platform flag `edge_waf_sampled_penalty` (off by default),
+on top of `edge_waf_blocking`, `edge_penalty_box`,
+`edge_waf_strict_inspection` and `edge_waf_inline_body`. Without the last
+two the in-path check reads no body and leaves out rule families the sampled
+check runs, so a sample could box a client for what the rule never refuses.
+Off by default because existing penalties start boxing clients they did not
+box before.
+
+**Consequences.** A client that keeps sending attacks past the in-path
+bounds is boxed after the rule's threshold, as far as the sample sees it.
+Under load fewer requests are sampled, so it may take more attempts, and a
+backed-up queue counts a hit when it is inspected, not when the request
+arrived. A rule's off-path false positives, past what the in-path check
+reads, can now box a client: review a rule's sampled detections before
+turning the flag on for its account.
+
+Tests: `TestSampledWAFDetectionCountsTowardPenalty` (clean and skipped
+in-path checks, cross-site, cookie-only, oversized, warn, observe, no
+penalty, each of the five flags off),
+`TestBlockedWAFRequestIsNotSampledForPenalty`, `TestInspectorPenalizesDetection`
+(including an oversized URI alone and with a body attack).
+
+## Amendment 25 (2026-11-29): a documented false positive needs evidence before the review offers to exclude it
+
+**Context.** Amendment 21 stopped the review from calling a group a likely
+false positive just because several clients sent it. One path remained: a
+CRS rule in the documented false-positive catalog
+(`api.EdgeWAFKnownFalsePositive`) made its group `likely_false_positive`
+whatever sent it, unless most of it came from scanners (clients flagged on
+`EdgeWAFReviewScannerPaths` or more paths). The CLI then printed an
+`exclude` command and the dashboard showed an Exclude button. The catalog
+includes 942100 (libinjection SQLi) and 941160 (XSS): one attacker sending
+SQL injection to one endpoint got the owner told to switch off SQL-injection
+detection for the whole rule. The dashboard also showed the Exclude button
+on every group, `likely_attack` included.
+
+**Decision.** The catalog says which signatures real traffic trips; it
+cannot say that this traffic is real. A catalog group is
+`likely_false_positive` only when its traffic also looks like real users:
+
+- at least `api.EdgeWAFReviewMinClients` (3) clients,
+- on at least `api.EdgeWAFReviewMinNetworks` (3) distinct /24 (IPv6 /48)
+  networks,
+- none sending more than half of the group's detections,
+- spread over at least `api.EdgeWAFReviewMinSpan` (2 hours),
+- and fewer than half of its clients flagged, in the review window, by a
+  CRS rule outside the catalog or by catalog rules of more than one kind.
+  The kinds are GraphQL (942190 in URLs, 932235 and 942290 in bodies, one
+  client trips all three), SQL text (942100, 942350) and HTML (941160).
+  Real users send one kind of legitimate content; an attacker's probes
+  usually trip other rules, or mix SQL injection with XSS.
+
+Otherwise the group is `review`, and its reason names the catalog entry,
+what is missing and the `gregale edge rule waf update <rule> --add <crs>`
+command that excludes it once the owner has read the examples. The response
+gains `networks` and `other_signature_clients` per group. The dashboard
+shows the Exclude button on `likely_false_positive` groups only (the view's
+`CanExclude`), as the CLI already printed its command only for them.
+
+**Consequences.** A real false positive from a small app (one office, one
+afternoon) stays `review` until more traffic arrives, so its owner reads the
+example requests and excludes it by hand. An attacker who wants a signature
+excluded must now look like several unrelated users over hours, and still
+only gets the owner shown the evidence; nothing is excluded without the
+owner.
+
+Tests: `TestWAFReviewFalsePositiveNeedsEvidence` (real users; IPv6 /48s; one
+attacker; one /24; one IPv6 /48; one burst; one dominant client; clients
+tripping other signatures; GraphQL's two catalog rules),
+`TestWAFReviewGroupsAndAssesses`, `TestWAFReviewSpreadIsNotAFalsePositive`,
+`TestEdgeWAFReviewAndExclusionsAPI`, `TestDashboardEdgeWAFReview`.
+
+## Amendment 26 (2026-11-30): score a GraphQL request's values, not its query text
+
+**Context.** GraphQL query text is the most common false positive in the
+catalog (amendment 6): 942190 fires on `GET /graphql?query={...}`, and 932235
+and 942290 on GraphQL request bodies. Under `block` the first refuses every
+GraphQL GET, and the second is why `edge_waf_inline_body` (amendment 22)
+cannot be widened: GraphQL bodies would start answering 403. The owner's
+only fix was to exclude the three rules, which also stops them catching
+SQL injection in that route's values.
+
+**Decision.** On a GraphQL endpoint a check scores the request's values:
+
+- Each query text (the `query` URL parameter, the `query` member of a JSON
+  body or of each request in a batch array, or a whole `application/graphql`
+  body) is replaced by the string literals it contains, quoted and block
+  strings, decoded. Names, numbers, punctuation and comments are dropped.
+  `variables`, `operationName` and `extensions` are kept as sent.
+- A GraphQL endpoint is a path in `api.EdgeWAFGraphQLDefaultPaths`
+  (`/graphql`, `/api/graphql`) or in the rule's new `graphql_paths` (exact
+  decoded paths with no `%`-escapes or white space, at most
+  `api.MaxEdgeWAFGraphQLPaths`, trailing slashes ignored; CLI
+  `--waf-graphql-paths`). The user chose detection plus configuration
+  (2026-11-30). The first draft also treated any `application/graphql`
+  body as GraphQL; review dropped that, because a client picks its own
+  `Content-Type`, and on a REST route it would have stopped the check
+  scoring the `query` URL parameter's names and comments. The path decides;
+  on a GraphQL path an `application/graphql` body is still read as a
+  query.
+- Dropping names loses no attack surface on a real GraphQL server, which
+  rejects any name outside its schema before a resolver runs. A path that
+  only looks like GraphQL is the risk, so query text holding a byte GraphQL
+  has no token for (a quote mark `'`, a semicolon, a slash, a line break in a
+  string) is not GraphQL and is scored as sent. SQL injection written in
+  GraphQL's own alphabet on a path that is not GraphQL (`query x union
+  select ...` to `/graphql` of a REST app) would be dropped; the auto paths
+  are named for GraphQL, and other paths need the owner to say so.
+- The rewrite applies to the in-path check (before the body field bound of
+  amendment 22, so the literals and variables are what it counts) and to the
+  sampled check alike, so a sampled detection and its penalty (amendment
+  24) agree with what block would have done. A body cut by the check's
+  prefix keeps what it holds: a cut query keeps its literals so far, and a
+  member cut inside its value is kept as a string of its raw bytes. Only a
+  body the check cut may end early: a body with bytes after its JSON value,
+  or invalid JSON, is scored as sent, so nothing a lenient parser behind
+  the gateway reads goes unscored, and so is a body with a second `query`
+  key. Rewritten strings are not HTML-escaped, so rules reading the raw
+  body see a tag as sent, and the rewritten body keeps a Content-Length
+  (CRS 920180 scores a POST without one). The query's literals are written
+  after `variables` and the other members, so the in-path field bound
+  (amendment 22) reaches the variables before a long literal list. A URI
+  past the inspection bound is left alone, so it is still reported as
+  uninspected (amendment 21), and so is one the rewrite's re-escaping
+  would push past it. `graphql_paths` are normalized like request paths
+  (dot segments, duplicate slashes).
+- Platform flag `edge_waf_graphql_values` (off by default) releases it per
+  account, because it changes what existing rules score on those paths.
+
+**Consequences.** The benign corpus's GraphQL GET and POST stop tripping
+942190, 932235 and 942290, sampled and in-path, so `edge_waf_inline_body`
+can be widened to GraphQL apps. SQL injection or XSS in a string literal or
+in variables is still detected, and `application/graphql` on a REST path
+changes nothing. Persisted queries (a hash, no query text) are
+scored as before. The false-positive catalog keeps the three rules: they
+still fire where the flag is off or on a GraphQL path the rule does not
+know. Tests: `TestGraphQLLiterals`, `TestGraphQLJSONBody`, `TestGraphQLURI`,
+`TestGraphQLValues` (pkg/edgewaf), `TestWAFGraphQLRequest` (pkg/gateway),
+`TestEdgeRuleWAFActionGraphQLPaths` (pkg/api).
+
+Release: `graphql_paths` is a new optional field. An N-1 apid beside N
+rebuilds the action without it (an update, or accepting a review
+exclusion), dropping paths an N apid stored, and an N-1 gateway ignores it.
+Set `graphql_paths` only once every apid runs N; the default paths need no
+configuration.

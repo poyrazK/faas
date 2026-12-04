@@ -452,6 +452,27 @@ contact; notification channels stay with account budgets. Strict budgets are
 not available to organizations, and an organization that does not own its
 resources cannot have budgets: its usage is billed to its members.
 
+#### Usage by project and by member
+
+`--by` groups the month's attributed usage instead of listing it per app:
+
+```bash
+gregale billing costs --org acme --by project    # every member
+gregale billing costs --org acme --by creator    # owner, admin, billing
+gregale billing costs --org acme --by deployer   # owner, admin, billing
+```
+
+`project` puts each app's usage under its project, or "No project". `creator`
+puts it under the member who created the app. `deployer` puts it under the
+member who deployed the release that ran; a deploy with no member (GitHub,
+API key automation) is grouped by how it was deployed, and usage with no
+deployment (caches, previews, sandboxes) is "No deployment". Jobs billed on
+their own and the account's object storage are separate lines. The groups add up to the known usage; plan fees and
+seats are not included. The API takes the same `by` query parameter on
+`GET /v1/billing/costs` and `GET /v1/orgs/{slug}/billing/costs` and returns a
+`breakdown` with one group per row. The dashboard shows the same report at
+`/dashboard/orgs/{slug}/usage`.
+
 ### Budget alerts on Slack, PagerDuty and email channels
 
 A budget's threshold alerts always go to the account email. They can also go to

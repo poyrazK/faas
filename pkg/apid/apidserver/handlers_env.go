@@ -307,6 +307,10 @@ func writeEnvListAll(w http.ResponseWriter, rows []state.AppEnv, quota int, with
 func (s *server) setEnv(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	slug := r.PathValue("slug")
 	key := r.PathValue("key")
+	if prob := singleSupabaseBindingWriteProblem(key); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if prob := api.ValidateEnvKey(key); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -330,6 +334,10 @@ func (s *server) setEnv(w http.ResponseWriter, r *http.Request, acct state.Accou
 	var req api.PutAppEnvRequest
 	if err := decodeJSON(r, &req); err != nil {
 		api.WriteProblem(w, api.ErrValidation("invalid JSON body"))
+		return
+	}
+	replaceKind, ok := s.plainWriteKindPlan(w, r, acct, app, scope, key)
+	if !ok {
 		return
 	}
 	limits := api.MustLimitsFor(acct.Plan)
@@ -491,6 +499,11 @@ func (s *server) setEnv(w http.ResponseWriter, r *http.Request, acct state.Accou
 		s.recordAppActivity(r.Context(), r, acct, app, activity)
 	}
 	s.notifyRuntimeConfigChange(r.Context(), db.NotifyAppEnvChanged, acct, app, "set", scope, key)
+	// The other kind goes last, so a failure here never skips the plain
+	// value's snapshot invalidation, classification or audit above.
+	if replaceKind && !s.replaceSealedAfterPlainWrite(w, r, acct, app, scope, key) {
+		return
+	}
 	writeJSON(w, http.StatusOK, struct {
 		Key          string                   `json:"key"`
 		Scope        string                   `json:"scope"`

@@ -58,6 +58,14 @@ type Inspector struct {
 	baselineInlineEngine lazyEngine
 
 	engines [api.MaxEdgeWAFParanoiaLevel + 1]lazyEngine
+
+	// emergency is the WAF emergency rule set (ADR-20261202210153); nil
+	// checks none. Its checks have slots and per-app budgets of their own,
+	// so they never spend what an app's kind=waf rule needs.
+	emergency        *EmergencyRules
+	emergencySlots   *slotPool
+	emergencyMu      sync.Mutex
+	emergencyBudgets budgets
 }
 
 // job is a queued sample with the worker time charged for it on admission.
@@ -87,6 +95,9 @@ func New(obs Observer, log *slog.Logger) *Inspector {
 		inlineSlots:   newSlotPool(api.EdgeWAFInlineSlots(runtime.GOMAXPROCS(0)), api.EdgeWAFInlineAccountSharePercent),
 		inlineWait:    api.EdgeWAFInlineSlotWait,
 		inlineBudgets: newBudgets(inlineRate),
+
+		emergencySlots:   newSlotPool(api.EdgeWAFEmergencySlots(runtime.GOMAXPROCS(0)), api.EdgeWAFInlineAccountSharePercent),
+		emergencyBudgets: newBudgets(emergencyRate),
 	}
 }
 
@@ -168,7 +179,7 @@ func (i *Inspector) inspect(s gateway.WAFSample) time.Duration {
 		return 0
 	}
 	start := time.Now()
-	res, err := evaluate(waf, s)
+	res, err := evaluate(waf, graphqlValues(s))
 	took := time.Since(start)
 	elapsed := took.Seconds()
 	if err != nil {
@@ -187,6 +198,9 @@ func (i *Inspector) inspect(s gateway.WAFSample) time.Duration {
 	for _, id := range res.RuleIDs {
 		i.obs.ObserveWAFRuleMatch(s.AppID, id)
 	}
+	// A block rule let this request through; the detection counts toward the
+	// rule's penalty box when the gateway armed it (ADR-831 amendment 24).
+	s.PenalizeDetection(res.CookiesOnly, res.Oversized)
 	if i.events != nil && i.events.SampleEdgeRuleDetection(s.RuleID) {
 		i.events.RecordEdgeRuleEvent(gateway.NewWAFDetectionEvent(s, gateway.EdgeRuleEventDetected,
 			gateway.WAFDetection{RuleIDs: res.RuleIDs, Categories: res.Categories, Score: res.Score}, i.now()))

@@ -16,6 +16,9 @@ type Registration struct {
 	AccountID string
 	SandboxID string
 	Expires   time.Time
+	// Upstream is the customer proxy the VM leaves through, if any
+	// (ADR-20261202083459 §1). It lives only in memory.
+	Upstream *Upstream
 }
 
 // Slices maps agent tunnel addresses to the node slices they belong to:
@@ -65,7 +68,7 @@ var ErrNotYourSlice = errors.New("the address is not in the registering node's s
 // Register adds or renews addr's registration on behalf of peer, the
 // node's tunnel address. A node registers only its own slice's VMs, never
 // its own address.
-func (r *Registry) Register(peer, addr netip.Addr, accountID, sandboxID string) (Registration, error) {
+func (r *Registry) Register(peer, addr netip.Addr, accountID, sandboxID string, upstream *Upstream) (Registration, error) {
 	node, ok := r.slices.nodeOf(addr)
 	if !ok || node != peer || addr == node {
 		return Registration{}, ErrNotYourSlice
@@ -73,7 +76,7 @@ func (r *Registry) Register(peer, addr netip.Addr, accountID, sandboxID string) 
 	if accountID == "" || len(accountID) > 64 || sandboxID == "" || len(sandboxID) > 64 {
 		return Registration{}, fmt.Errorf("a registration needs an account and a sandbox of at most 64 bytes")
 	}
-	reg := Registration{Addr: addr, Node: node, AccountID: accountID, SandboxID: sandboxID, Expires: r.now().Add(r.ttl)}
+	reg := Registration{Addr: addr, Node: node, AccountID: accountID, SandboxID: sandboxID, Expires: r.now().Add(r.ttl), Upstream: upstream}
 	r.mu.Lock()
 	r.regs[addr] = reg
 	r.mu.Unlock()

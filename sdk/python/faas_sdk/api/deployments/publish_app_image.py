@@ -72,6 +72,11 @@ def _parse_response(
 
         return response_404
 
+    if response.status_code == 409:
+        response_409 = Problem.from_dict(response.json())
+
+        return response_409
+
     if response.status_code == 422:
         response_422 = Problem.from_dict(response.json())
 
@@ -114,6 +119,10 @@ def sync_detailed(
     workload's declared registry and repository. A digest-pinned declaration
     accepts only its declared digest. Tags are rejected; send the digest
     returned by the build/push step after publication completes.
+
+    For image workloads in an active production project release,
+    the active member's digest returns that existing deployment without
+    changing it. Other digests must use an atomic project release.
 
     App, normalized deployment scope, and image reference form a durable
     delivery identity. First delivery creates one pending OCI deployment
@@ -178,6 +187,10 @@ def sync(
     accepts only its declared digest. Tags are rejected; send the digest
     returned by the build/push step after publication completes.
 
+    For image workloads in an active production project release,
+    the active member's digest returns that existing deployment without
+    changing it. Other digests must use an atomic project release.
+
     App, normalized deployment scope, and image reference form a durable
     delivery identity. First delivery creates one pending OCI deployment
     without a source build. Repeated deliveries return the original row and
@@ -235,6 +248,10 @@ async def asyncio_detailed(
     workload's declared registry and repository. A digest-pinned declaration
     accepts only its declared digest. Tags are rejected; send the digest
     returned by the build/push step after publication completes.
+
+    For image workloads in an active production project release,
+    the active member's digest returns that existing deployment without
+    changing it. Other digests must use an atomic project release.
 
     App, normalized deployment scope, and image reference form a durable
     delivery identity. First delivery creates one pending OCI deployment
@@ -296,6 +313,10 @@ async def asyncio(
     workload's declared registry and repository. A digest-pinned declaration
     accepts only its declared digest. Tags are rejected; send the digest
     returned by the build/push step after publication completes.
+
+    For image workloads in an active production project release,
+    the active member's digest returns that existing deployment without
+    changing it. Other digests must use an atomic project release.
 
     App, normalized deployment scope, and image reference form a durable
     delivery identity. First delivery creates one pending OCI deployment
