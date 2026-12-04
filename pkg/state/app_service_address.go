@@ -229,7 +229,15 @@ func (s *PgStore) ServiceAddressCallerByHostIP(ctx context.Context, nodeName, ho
 	if err := rows.Err(); err != nil {
 		return ServiceAddressCaller{}, fmt.Errorf("state: service address caller rows: %w", err)
 	}
-	return singleServiceAddressCaller(found)
+	// App task VMs (`gregale app exec`, `gregale redis exec`) call the app's
+	// services as the app (ADR-20261118070000). The service proxy already
+	// admitted them; without this, their DNS got the bridge answer for every
+	// service name and the bridge refused the connection (prod rc.391).
+	tasks, err := s.appTaskServiceAddressCallers(ctx, nodeName, address.String())
+	if err != nil {
+		return ServiceAddressCaller{}, err
+	}
+	return singleServiceAddressCaller(append(found, tasks...))
 }
 
 // ServiceAddressCallerByHostIP implements Store (ADR-576).
@@ -262,6 +270,7 @@ func (m *MemStore) ServiceAddressCallerByHostIP(_ context.Context, nodeName, hos
 		}
 		found = append(found, caller)
 	}
+	found = append(found, m.appTaskServiceAddressCallersLocked(nodeName, address)...)
 	slices.SortFunc(found, func(a, b ServiceAddressCaller) int { return a.StartedAt.Compare(b.StartedAt) })
 	return singleServiceAddressCaller(found)
 }

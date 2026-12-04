@@ -68,6 +68,21 @@ func TestDebugIncidentMergeFollowUpTransitions(t *testing.T) {
 	step := save(output.dir, debugIncidentNote{Kind: "next_step", Text: "Check the checkout timeout"})
 	peer := clone(output.dir)
 	local := save(output.dir, debugIncidentNote{Kind: "test_result", Completes: step.NoteID, Text: "The timeout stopped"})
+	t.Run("comparison accounts for a local follow-up completion", func(t *testing.T) {
+		returnedArchive := archive(peer)
+		returned, err := returnedArchive.handoff()
+		if err != nil {
+			t.Fatal(err)
+		}
+		comparison, err := compareDebugIncidentDirectory(output.dir.path, "returned.json", returnedArchive, returned, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !comparison.SameCapture || comparison.FirstDifference != nil || comparison.Next.Kind != "up_to_date" ||
+			comparison.Next.Summary != "The incident directory is up to date with the archive's mergeable changes." {
+			t.Fatalf("comparison reported full sync while the archive still had the follow-up open: %+v", comparison)
+		}
+	})
 	remote := save(peer, debugIncidentNote{Kind: "test_result", Completes: step.NoteID, Text: "The timeout still occurs"})
 	divergent := archive(peer)
 	for _, dryRun := range []bool{true, false} {

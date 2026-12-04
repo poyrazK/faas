@@ -2604,6 +2604,16 @@ const RollbackOutcomeBatchSize = 100
 // Plan-independent: it bounds a wait, it does not price anything.
 const CanaryLowTrafficMaxHold = 5 * time.Minute
 
+// An idle app has no users for a canary to protect (ADR-1321 amendment 1).
+// Once its first stage has advanced on evidence, a rollout whose candidate
+// and predecessor together served fewer than CanaryIdleAppMaxRequests real
+// requests since CanaryIdleAppLookback before the rollout started goes to
+// 100% at once instead of holding each later stage for synthetic probes.
+const (
+	CanaryIdleAppLookback    = 15 * time.Minute
+	CanaryIdleAppMaxRequests = 20
+)
+
 // Explained rollout decisions (ADR-1447). A decision record is aggregate-only
 // evidence, bounded so a malformed worker request cannot grow the deployment
 // row or its audit timeline. A held canary records its hold again only after

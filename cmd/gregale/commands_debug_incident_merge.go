@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,6 +48,7 @@ type debugIncidentMergePreview struct {
 	Fingerprint      string                       `json:"plan_fingerprint"`
 	Command          string                       `json:"planned_command,omitempty"`
 	Outcome          string                       `json:"outcome,omitempty"`
+	sameArtifacts    bool
 }
 
 type debugIncidentMergeArtifactPin struct {
@@ -410,6 +412,7 @@ func (d *debugIncidentDirectory) planIncidentMerge(input string, incoming []debu
 		artifacts = append([]debugIncidentArchiveFile{baseline}, artifacts...)
 	}
 	preview.WouldAddBaseline = baseline.Name != ""
+	preview.sameArtifacts = debugIncidentArtifactDigestsMatch(saved, incoming)
 	preview.setPlanFingerprint(saved, incoming)
 	return preview, artifacts, nil
 }
@@ -469,6 +472,18 @@ func debugFollowUpTransitionIDs(notes []debugHandoffNote) map[string]string {
 		}
 	}
 	return ids
+}
+
+func debugIncidentArtifactDigestsMatch(saved []debugIncidentMergeArtifactPin, incoming []debugIncidentArchiveFile) bool {
+	directoryDigests := make(map[string]struct{}, len(saved))
+	for _, artifact := range saved {
+		directoryDigests[artifact.SHA256] = struct{}{}
+	}
+	archiveDigests := make(map[string]struct{}, len(incoming))
+	for _, artifact := range incoming {
+		archiveDigests[artifact.SHA256] = struct{}{}
+	}
+	return maps.Equal(directoryDigests, archiveDigests)
 }
 
 func (preview *debugIncidentMergePreview) setPlanFingerprint(saved []debugIncidentMergeArtifactPin, incoming []debugIncidentArchiveFile) {

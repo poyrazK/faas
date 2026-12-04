@@ -291,7 +291,7 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 	for _, mode := range []string{"native", "explicit time", "same release", "split traffic", "rolling out", "missing completion", "pending service handoff",
 		"pinned ongoing", "pinned split after completion", "pinned completed", "pinned aborted", "pinned failed", "pinned replaced",
 		"recent promotion", "pinned recent promotion", "earlier promotion", "explicit recent promotion", "rollback recent promotion",
-		"explicit recent rollout",
+		"explicit recent rollout", "explicit stable split", "explicit split serving period unconfirmed",
 		"explicit pending service promotion", "explicit recent service handoff", "explicit settled service handoff",
 		"recreated environment", "explicit environment replaced during verification", "health access denied",
 		"default rollback target replaced", "MCP release replaced", "MCP allowed", "MCP denied"} {
@@ -319,7 +319,7 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 			health := recoveryHealthFixture(now, d, 100, 0)
 			health.Scope, health.EnvironmentID, health.ProjectID = prior.Scope, prior.EnvironmentID, prior.ProjectID
 			switch mode {
-			case "split traffic", "pinned ongoing", "pinned split after completion":
+			case "split traffic", "pinned ongoing", "pinned split after completion", "explicit stable split", "explicit split serving period unconfirmed":
 				health.ServingDeploymentIDs = []string{d, "old-release"}
 				health.Requests.DeploymentIDs = health.ServingDeploymentIDs
 			case "pinned aborted", "pinned failed", "pinned replaced":
@@ -361,13 +361,18 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 						return
 					}
 					current := health
-					healthReads.Add(1)
+					read := healthReads.Add(1)
 					if mode == "explicit environment replaced during verification" && rolloutReads.Load() != 0 {
 						current.EnvironmentID = "replacement-env"
 					}
 					if servingChanged && rolloutReads.Load() != 0 {
 						current = recoveryHealthFixture(time.Now().UTC(), "replacement-release", 100, 50)
 						current.Scope, current.EnvironmentID, current.ProjectID = prior.Scope, prior.EnvironmentID, prior.ProjectID
+					}
+					if mode == "explicit split serving period unconfirmed" && read == 2 {
+						current.MetricsAsOf = ""
+						current.Requests = &api.AppHealthRequests{Coverage: "serving_deployments", DeploymentIDs: current.ServingDeploymentIDs}
+						current.Checks = []api.AppHealthCheck{{Code: "requests", Reason: "serving_period_unconfirmed"}}
 					}
 					_ = enc.Encode(current)
 				case "/v1/apps/checkout/rollbacks/" + rollbackID:
@@ -484,6 +489,15 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 				}
 				if err != nil {
 					t.Fatal(err)
+				}
+				if mode == "explicit split serving period unconfirmed" {
+					if out.Verdict != "inconclusive" || out.Reason != "serving_period_unconfirmed" ||
+						out.RetryAt == nil || out.Next == nil || out.Current != nil || out.Change != nil ||
+						!slices.Equal(out.ServingDeploymentIDs, health.ServingDeploymentIDs) || healthReads.Load() != 2 || rolloutReads.Load() != 0 {
+						t.Fatalf("verification used traffic from an unconfirmed serving period: health=%d deployment=%d result=%+v",
+							healthReads.Load(), rolloutReads.Load(), out)
+					}
+					return
 				}
 				if mode == "explicit pending service promotion" {
 					if out.Verdict != "inconclusive" || out.Reason != "serving_period_unconfirmed" || out.RetryAt == nil || rolloutReads.Load() != 1 {

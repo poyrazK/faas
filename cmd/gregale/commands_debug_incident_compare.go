@@ -175,7 +175,7 @@ func compareDebugIncidentDirectory(localPath, inputPath string, archive debugInc
 	comparison.Directory.Path, comparison.Archive.Path = localPath, inputPath
 	comparison.MergePlan = preview
 	comparison.Selection = selection
-	comparison.Next = nextDebugIncidentComparisonAction(preview, comparison.SameCapture && comparison.FirstDifference == nil)
+	comparison.Next = nextDebugIncidentComparisonAction(preview, comparison.SameCapture && comparison.FirstDifference == nil && preview.sameArtifacts)
 	return comparison, nil
 }
 

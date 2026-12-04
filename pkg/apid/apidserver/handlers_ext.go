@@ -3732,6 +3732,10 @@ func (s *server) createDomain(w http.ResponseWriter, r *http.Request, acct state
 			"Previews cannot have custom domains", "attach the domain to the production app; a preview answers on its own pr-<N>-<app> host"))
 		return
 	}
+	if problem := s.managedCacheDomainProblem(r.Context(), app); problem != nil {
+		s.refuseRedis(w, r, problem, nil, "app_id", app.ID)
+		return
+	}
 	if !s.domainOutsideForeignWildcard(r.Context(), w, domain, app) {
 		return
 	}

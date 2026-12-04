@@ -487,15 +487,14 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 			if !matchesScope(current) {
 				return invalid("baseline_scope_changed", "the app or environment changed during verification")
 			}
-			if out.Verdict != "inconclusive" &&
-				!slices.Equal(sortedDeploymentIDs(health.ServingDeploymentIDs), sortedDeploymentIDs(current.ServingDeploymentIDs)) {
+			if reason, summary := recoveryServingIssue(health, current); out.Verdict != "inconclusive" && reason != "" {
 				fresh, err := m.prepareRecoveryBaseline(args.appArgs, baseline, out.CheckedAt)
 				if err != nil {
 					return err
 				}
 				fresh.CheckedAt, fresh.StartupGroup = time.Now().UTC(), out.StartupGroup
 				fresh.ServingDeploymentIDs = current.ServingDeploymentIDs
-				fresh.inconclusive("serving_releases_changed", "The serving releases changed during verification. Check recovery again.")
+				fresh.inconclusive(reason, summary)
 				*out = *fresh
 			}
 		}
@@ -527,6 +526,18 @@ func (m *management) verifyRecovery(ctx context.Context, args verifyRecoveryArgs
 		out.Next = out.inconclusiveNextAction(args.appArgs, recapture)
 		return nil
 	}}, nil
+}
+
+func recoveryServingIssue(before, current api.AppHealthResponse) (reason, summary string) {
+	if !slices.Equal(sortedDeploymentIDs(before.ServingDeploymentIDs), sortedDeploymentIDs(current.ServingDeploymentIDs)) {
+		return "serving_releases_changed", "The serving releases changed during verification. Check recovery again."
+	}
+	for _, check := range current.Checks {
+		if check.Code == "requests" && check.Reason == "serving_period_unconfirmed" {
+			return check.Reason, cmp.Or(check.Detail, "Wait for a full request window after the service routing handoff.")
+		}
+	}
+	return "", ""
 }
 
 func (m *management) prepareRecoveryBaseline(args appArgs, baseline recoveryBaseline, now time.Time) (*RecoveryVerification, error) {
