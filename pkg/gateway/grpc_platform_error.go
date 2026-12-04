@@ -205,10 +205,13 @@ func (w *grpcPlatformErrorWriter) Unwrap() http.ResponseWriter { return w.Respon
 // non-zero grpc-status trailer, so the HTTP status alone counted every failed
 // RPC as a success (microservices-demo, 2026-11-16: failing Python services
 // logged as 200). A non-zero status maps to its HTTP equivalent
-// (grpc-gateway's table). A missing or malformed terminal status means the
-// upstream did not complete the RPC. Only status zero proves success.
-func grpcObservedStatus(ctx context.Context, h http.Header) (int, bool) {
+// (grpc-gateway's table). A native request needs native response framing,
+// and only a terminal status of zero proves success.
+func grpcObservedStatus(r *http.Request, h http.Header) (int, bool) {
 	if !isGRPCContentType(h.Get("Content-Type")) {
+		if isGRPCRequest(r) {
+			return http.StatusBadGateway, true
+		}
 		return 0, false
 	}
 	value := h.Get(http.TrailerPrefix + "Grpc-Status")
@@ -217,7 +220,7 @@ func grpcObservedStatus(ctx context.Context, h http.Header) (int, bool) {
 	}
 	code, err := strconv.Atoi(strings.TrimSpace(value))
 	if err != nil {
-		if errors.Is(ctx.Err(), context.Canceled) {
+		if errors.Is(r.Context().Err(), context.Canceled) {
 			return statusClientClosedRequest, true
 		}
 		return http.StatusBadGateway, true

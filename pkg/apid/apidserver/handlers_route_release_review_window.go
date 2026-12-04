@@ -76,7 +76,8 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 	if !ok {
 		return out, api.ErrCapacity("canary traffic history is unavailable")
 	}
-	_, gaps, err := readRouteReleaseCoverage(ctx, reader, target.app.ID, requestAnalyticsWindow{From: start, Until: end, AsOf: now})
+	from, until := wholeRouteMinutes(start, end)
+	_, gaps, err := readRouteReleaseCoverage(ctx, reader, target.app.ID, requestAnalyticsWindow{From: from, Until: until, AsOf: now})
 	if err != nil {
 		return out, routeAnalyticsProblem(err, "canary telemetry coverage")
 	}
@@ -87,7 +88,6 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 		}
 		return out, nil
 	}
-	from, until := wholeRouteMinutes(start, end)
 	rows, err := readRouteReviewServingOverlap(ctx, reader, acct, target, from, until, now)
 	if err != nil {
 		return out, routeAnalyticsProblem(err, "canary traffic history")

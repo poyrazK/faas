@@ -23,16 +23,18 @@ func TestServiceRequestObservationUsesCompletedOutcomeAndAuthoritativeIdentity(t
 		status, observedStatus        int
 		handled, scenario, appTimeout bool
 		grpcStatus                    *string
+		grpcResponseType              string
 	}{
-		{"guest success", 200, 200, true, true, false, nil},
-		{"guest error", 503, 503, true, true, false, nil},
-		{"production guest", 200, 200, true, false, false, nil},
-		{"platform error", 503, 503, false, true, false, nil},
-		{"target timeout", 504, 504, false, true, true, nil},
-		{"unattributed timeout", 504, 504, false, true, false, nil},
-		{"successful gRPC", 200, 200, true, false, false, new("0")},
-		{"missing gRPC status", 200, 502, true, false, false, new("")},
-		{"malformed gRPC status", 200, 502, true, false, false, new("invalid")},
+		{"guest success", 200, 200, true, true, false, nil, ""},
+		{"guest error", 503, 503, true, true, false, nil, ""},
+		{"production guest", 200, 200, true, false, false, nil, ""},
+		{"platform error", 503, 503, false, true, false, nil, ""},
+		{"target timeout", 504, 504, false, true, true, nil, ""},
+		{"unattributed timeout", 504, 504, false, true, false, nil, ""},
+		{"successful gRPC", 200, 200, true, false, false, new("0"), "application/grpc"},
+		{"missing gRPC status", 200, 502, true, false, false, new(""), "application/grpc"},
+		{"malformed gRPC status", 200, 502, true, false, false, new("invalid"), "application/grpc"},
+		{"wrong gRPC response content type", 200, 502, true, false, false, new(""), "text/html"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			accountID, appID, deploymentID := uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -62,8 +64,8 @@ func TestServiceRequestObservationUsesCompletedOutcomeAndAuthoritativeIdentity(t
 						if tc.appTimeout {
 							markAppBudgetExpired(r)
 						}
-						if tc.grpcStatus != nil {
-							w.Header().Set("Content-Type", "application/grpc")
+						if tc.grpcResponseType != "" {
+							w.Header().Set("Content-Type", tc.grpcResponseType)
 						}
 						w.WriteHeader(tc.status)
 						if tc.grpcStatus != nil && *tc.grpcStatus != "" {

@@ -33,7 +33,7 @@ func observedStatus(r *http.Request, status int) int {
 		return http.StatusBadGateway
 	}
 	if rec != nil && rec.ResponseWriter != nil && rec.wroteHeader && status == http.StatusOK {
-		if mapped, ok := grpcObservedStatus(r.Context(), rec.Header()); ok {
+		if mapped, ok := grpcObservedStatus(r, rec.Header()); ok {
 			return mapped
 		}
 	}

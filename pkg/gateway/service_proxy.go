@@ -2557,7 +2557,7 @@ func (w *serviceProxyResponseWriter) serveObserved(forward http.Handler, r *http
 	status := w.status
 	// An HTTP 200 for an RPC still needs a successful terminal status.
 	if status == http.StatusOK {
-		if mapped, ok := grpcObservedStatus(r.Context(), w.header); ok {
+		if mapped, ok := grpcObservedStatus(r, w.header); ok {
 			status = mapped
 		}
 	}

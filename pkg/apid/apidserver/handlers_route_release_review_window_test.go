@@ -56,8 +56,10 @@ func (s *routeReleaseTestStore) ReadRouteReleaseWindow(_ context.Context, arg sq
 
 func TestRouteReviewWindowWaitsForPendingDelivery(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-	started := now.Add(-api.RouteReleaseEvidenceSettleLag - 10*time.Minute).Truncate(time.Minute)
-	completed := started.Add(5 * time.Minute)
+	from := now.Add(-api.RouteReleaseEvidenceSettleLag - 10*time.Minute).Truncate(time.Minute)
+	until := from.Add(5 * time.Minute)
+	started := from.Add(-15 * time.Second)
+	completed := until.Add(20 * time.Second)
 	target := routeReleaseReviewTarget{
 		app: state.App{ID: testRouteBaseline}, scope: api.DefaultEnvScope,
 		candidate: state.Deployment{ID: testRouteCandidate, Scope: api.DefaultEnvScope, RolloutStartedAt: &started, RolloutCompletedAt: &completed},
@@ -84,7 +86,7 @@ func TestRouteReviewWindowWaitsForPendingDelivery(t *testing.T) {
 		store.args = nil
 		if tc.sharedMinutes != 0 {
 			store.windowRows = []sqlc.ReadRouteReleaseWindowRow{{BaselineID: testRouteBaseline, SharedMinutes: tc.sharedMinutes,
-				WindowFrom: pgtype.Timestamptz{Time: started.Add(time.Minute), Valid: true}, WindowUntil: pgtype.Timestamptz{Time: started.Add(time.Duration(tc.sharedMinutes+1) * time.Minute), Valid: true}}}
+				WindowFrom: pgtype.Timestamptz{Time: from.Add(time.Minute), Valid: true}, WindowUntil: pgtype.Timestamptz{Time: from.Add(time.Duration(tc.sharedMinutes+1) * time.Minute), Valid: true}}}
 		}
 		out, problem := s.readRouteReleaseReviewWindow(t.Context(), state.Account{}, target, now, 24*time.Hour)
 		if problem != nil || out.Status != tc.want {
@@ -93,10 +95,13 @@ func TestRouteReviewWindowWaitsForPendingDelivery(t *testing.T) {
 		if len(store.args) != 0 {
 			t.Fatalf("preparation should not read per-route evidence under a budget that can change: %+v", store.args)
 		}
+		if want := [3]time.Time{from, until, until.Add(api.CustomerRequestEnvelopeTimeout)}; store.coverageTimes != want {
+			t.Fatalf("preparation checked coverage for %v, want %v", store.coverageTimes, want)
+		}
 		if out.Status == api.RouteReleaseWindowReady {
 			if out.BaselineDeployment != testRouteBaseline || out.From == nil || out.Until == nil ||
-				!out.From.Equal(started) || !out.Until.Equal(completed) {
-				t.Fatalf("ready review did not return the full bounds %s through %s: %+v", started, completed, out)
+				!out.From.Equal(from) || !out.Until.Equal(until) {
+				t.Fatalf("ready review did not return the full bounds %s through %s: %+v", from, until, out)
 			}
 		}
 	}

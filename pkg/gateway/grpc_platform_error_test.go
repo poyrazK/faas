@@ -125,19 +125,25 @@ func TestGRPCWrapperKeepsInnerStatusForTelemetry(t *testing.T) {
 func TestObservedStatusCountsFailedGRPCCalls(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
+		native bool
 		header map[string]string
 		want   int
 	}{
-		{"unavailable trailer", map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "14"}, http.StatusServiceUnavailable},
-		{"trailers-only internal", map[string]string{"Content-Type": "application/grpc+proto", "Grpc-Status": "13"}, http.StatusInternalServerError},
-		{"not found", map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "5"}, http.StatusNotFound},
-		{"ok", map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "0"}, http.StatusOK},
-		{"missing grpc-status", map[string]string{"Content-Type": "application/grpc"}, http.StatusBadGateway},
-		{"malformed grpc-status", map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "invalid"}, http.StatusBadGateway},
-		{"plain http 200", map[string]string{"Content-Type": "text/plain", "Grpc-Status": "14"}, http.StatusOK},
+		{"unavailable trailer", true, map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "14"}, http.StatusServiceUnavailable},
+		{"trailers-only internal", true, map[string]string{"Content-Type": "application/grpc+proto", "Grpc-Status": "13"}, http.StatusInternalServerError},
+		{"not found observed from response alone", false, map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "5"}, http.StatusNotFound},
+		{"ok", true, map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "0"}, http.StatusOK},
+		{"missing grpc-status", true, map[string]string{"Content-Type": "application/grpc"}, http.StatusBadGateway},
+		{"malformed grpc-status", true, map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "invalid"}, http.StatusBadGateway},
+		{"missing native response content type", true, nil, http.StatusBadGateway},
+		{"wrong native response content type", true, map[string]string{"Content-Type": "text/html", "Grpc-Status": "0"}, http.StatusBadGateway},
+		{"plain http 200", false, map[string]string{"Content-Type": "text/plain", "Grpc-Status": "14"}, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/svc/M", nil)
+			if tc.native {
+				req.Header.Set("Content-Type", "application/grpc")
+			}
 			rec := &statusRecorder{ResponseWriter: httptest.NewRecorder(), status: http.StatusOK, request: req}
 			req = req.WithContext(withResponseRecorder(req.Context(), rec))
 			rec.WriteHeader(http.StatusOK)

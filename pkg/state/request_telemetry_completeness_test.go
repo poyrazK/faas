@@ -146,3 +146,36 @@ func TestRouteReleaseTelemetryCompletenessAcceptsCleanDrainPG(t *testing.T) {
 		VALUES($1,$2,$3,$4)`, node, app.ID, admissionUntil.Add(time.Minute), drainedAt)
 	check("app loss before drain", "telemetry_window_incomplete")
 }
+
+func TestRouteReleaseTelemetryCompletenessSpansCleanRestartsPG(t *testing.T) {
+	store, pool, ctx, _, app, _, _, _ := routeRemovalFixture(t)
+	from := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
+	admissionUntil := from.Add(10 * time.Minute)
+	completionUntil := admissionUntil.Add(api.CustomerRequestEnvelopeTimeout)
+	firstDrained, firstDelivered, firstResumed := from.Add(2*time.Minute), from.Add(3*time.Minute), from.Add(5*time.Minute)
+	secondDrained, secondDelivered, secondResumed := from.Add(7*time.Minute), from.Add(8*time.Minute), from.Add(9*time.Minute)
+	const node = "restarting-gateway"
+	productionMonitorExec(t, pool, `INSERT INTO request_analytics_clean_drains(node_name,drained_at,delivered_until,resumed_at)
+		VALUES($1,$2,$3,$4),($1,$5,$6,$7)`, node, firstDrained, firstDelivered, firstResumed, secondDrained, secondDelivered, secondResumed)
+	productionMonitorExec(t, pool, `INSERT INTO request_analytics_coverage_intervals(node_name,covered_since,covered_until)
+		VALUES($1,$2,$3),($1,$4,$5),($1,$6,$7)`, node, from.Add(-time.Minute), firstDelivered, firstResumed, secondDelivered, secondResumed, completionUntil)
+
+	check := func(label string, start time.Time, want ...string) {
+		t.Helper()
+		gaps, err := store.RouteReleaseTelemetryCompleteness(ctx, app.ID, start, admissionUntil, completionUntil)
+		if err != nil || !slices.Equal(gaps, want) {
+			t.Fatalf("%s: gaps = %v (%v), want %v", label, gaps, err, want)
+		}
+	}
+	check("two verified restarts during admissions", from)
+	check("canary began during a drain", from.Add(4*time.Minute))
+
+	productionMonitorExec(t, pool, `UPDATE request_analytics_coverage_intervals SET covered_since=$3
+		WHERE node_name=$1 AND covered_since=$2`, node, firstResumed, firstResumed.Add(time.Second))
+	check("coverage starts late after the first restart", from, "telemetry_coverage_unknown")
+	productionMonitorExec(t, pool, `UPDATE request_analytics_coverage_intervals SET covered_since=$2
+		WHERE node_name=$1 AND covered_since=$3`, node, firstResumed, firstResumed.Add(time.Second))
+	productionMonitorExec(t, pool, `INSERT INTO request_analytics_coverage_gaps(node_name,app_id,gap_from,gap_until)
+		VALUES($1,$2,$3,$4)`, node, app.ID, firstResumed, secondDrained)
+	check("app loss between clean drains", from, "telemetry_window_incomplete")
+}

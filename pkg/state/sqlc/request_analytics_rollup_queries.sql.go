@@ -323,22 +323,34 @@ WITH scope AS (
  SELECT name AS node_name FROM compute_nodes WHERE active AND created_at < (SELECT until FROM admissions)
  UNION
  SELECT node_name FROM request_analytics_coverage_intervals WHERE covered_since < (SELECT until FROM admissions) AND covered_until>=$4::timestamptz
-), evidence AS (
- SELECT n.node_name, CASE WHEN $5::boolean AND EXISTS(
- SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=n.node_name AND i.source_kind='analytics'
- AND i.covered_since<=$4::timestamptz AND i.covered_until>=$3::timestamptz
- ) THEN 'analytics' ELSE 'raw' END::text AS source_kind,
- least($3::timestamptz, d.delivered_until) AS required_until
+), drains AS (
+ -- Each verified drain closes one serving period. Keep later drains too
+ -- when a gateway resumed in time to admit more requests for this release.
+ SELECT h.node_name,h.drained_at,h.delivered_until,h.resumed_at,
+  row_number() OVER history AS drain_order,
+  lead(h.delivered_until) OVER history AS next_delivery
  FROM participating_nodes n CROSS JOIN admissions a
- -- A drain that lasted through the end of admissions closed this cohort on
- -- the node. A node already out of service at the start is irrelevant.
- LEFT JOIN LATERAL (
-  SELECT h.drained_at,h.delivered_until FROM request_analytics_clean_drains h
-  WHERE h.node_name=n.node_name AND h.drained_at<$3::timestamptz
-   AND (h.resumed_at IS NULL OR h.resumed_at>=a.until)
-  ORDER BY h.drained_at LIMIT 1
- ) d ON a.until<$3::timestamptz AND NOT $5::boolean
+ JOIN request_analytics_clean_drains h ON h.node_name=n.node_name
+ WHERE a.until<$3::timestamptz AND NOT $5::boolean
+  AND h.drained_at<$3::timestamptz
+  AND (h.resumed_at IS NULL OR h.resumed_at>$4::timestamptz)
+ WINDOW history AS (PARTITION BY h.node_name ORDER BY h.drained_at)
+), serving_periods AS (
+ -- Start at the requested bound unless a verified drain was already in
+ -- effect. Require delivery through the terminal heartbeat of each period.
+ SELECT n.node_name,$4::timestamptz AS required_from,
+  least($3::timestamptz,d.delivered_until) AS required_until
+ FROM participating_nodes n LEFT JOIN drains d ON d.node_name=n.node_name AND d.drain_order=1
  WHERE d.drained_at IS NULL OR d.drained_at>$4::timestamptz
+ UNION ALL
+ SELECT d.node_name,d.resumed_at,least($3::timestamptz,d.next_delivery)
+ FROM drains d CROSS JOIN admissions a WHERE d.resumed_at<a.until
+), evidence AS (
+ SELECT p.node_name, CASE WHEN $5::boolean AND EXISTS(
+ SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=p.node_name AND i.source_kind='analytics'
+ AND i.covered_since<=p.required_from AND i.covered_until>=p.required_until
+ ) THEN 'analytics' ELSE 'raw' END::text AS source_kind,
+ p.required_from,p.required_until FROM serving_periods p
 ), pending_app_gaps AS (
  SELECT node_name,'raw'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_telemetry_app_gaps WHERE pending_count>0
  UNION ALL
@@ -351,7 +363,7 @@ WITH scope AS (
  WHERE g.app_id=scope.app_id AND g.history_incomplete AND g.gap_from>$4::timestamptz)
  OR EXISTS(SELECT 1 FROM evidence e WHERE NOT EXISTS(
  SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=e.node_name AND i.source_kind=e.source_kind
- AND i.covered_since<=$4::timestamptz AND i.covered_until>=e.required_until))
+ AND i.covered_since<=e.required_from AND i.covered_until>=e.required_until))
  UNION
  SELECT scope.app_id, 'telemetry_window_incomplete'::text FROM scope WHERE EXISTS(
  SELECT 1 FROM request_analytics_coverage_gaps g JOIN evidence e USING(node_name,source_kind)
