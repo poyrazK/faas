@@ -6757,6 +6757,10 @@ type Querier interface {
 	PlainReplayIdentity(ctx context.Context, db DBTX, parentInvocationID pgtype.UUID) (PlainReplayIdentityRow, error)
 	PlainReplayParent(ctx context.Context, db DBTX, arg PlainReplayParentParams) (Invocation, error)
 	PlainReplayRecordChild(ctx context.Context, db DBTX, arg PlainReplayRecordChildParams) error
+	// Records an attempt that waited on a lock too long. The item keeps its state,
+	// wait reason and capacity wait, so a capacity wait stays on the slot-release
+	// wake path; only when it is next tried changes.
+	PostponeReleaseEventRoutingHandlerRetrySelectionItem(ctx context.Context, db DBTX, arg PostponeReleaseEventRoutingHandlerRetrySelectionItemParams) error
 	PrepareCheckedRollbackTarget(ctx context.Context, db DBTX, arg PrepareCheckedRollbackTargetParams) error
 	PrepareEnvironmentWorkloadRetirementGateways(ctx context.Context, db DBTX, arg PrepareEnvironmentWorkloadRetirementGatewaysParams) (EnvironmentWorkloadRetirement, error)
 	PrepareMigrationContractRuntime(ctx context.Context, db DBTX, arg PrepareMigrationContractRuntimeParams) (int64, error)
@@ -8775,6 +8779,10 @@ type Querier interface {
 	ResetLoginFailures(ctx context.Context, db DBTX, emailHash string) error
 	ResetManagedPostgresCutoverVerification(ctx context.Context, db DBTX, id string) error
 	ResetManagedPostgresReconciliationCoverage(ctx context.Context, db DBTX, databaseID pgtype.UUID) error
+	// Restores the server's lock_timeout for a worker's own writes after the item
+	// is locked (its outcome, a delivery start) and for wake reconciles, so only
+	// the waits that contention handling covers use the short worker timeout.
+	ResetRoutingRetryWorkerLockTimeout(ctx context.Context, db DBTX) error
 	ResetRuntimeUpgradeGatewayHeartbeats(ctx context.Context, db DBTX) error
 	ResetRuntimeUpgradePublicEdgeActivity(ctx context.Context, db DBTX) error
 	ResetRuntimeUpgradePublicEdgeGuards(ctx context.Context, db DBTX) error

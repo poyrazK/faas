@@ -185,7 +185,7 @@ WHERE pg_try_advisory_xact_lock(hashtextextended(
 LIMIT 1;
 
 -- name: LockReleaseEventRoutingRetryBatchItem :one
-SELECT state,failed_attempts FROM release_event_routing_retry_batch_items
+SELECT state,failed_attempts,contended_attempts FROM release_event_routing_retry_batch_items
 WHERE batch_id=sqlc.arg(batch_id)::uuid AND position=sqlc.arg(position)::integer
     AND state IN ('pending','waiting') AND next_attempt_at<=sqlc.arg(now_at)::timestamptz
 FOR UPDATE;
@@ -193,7 +193,7 @@ FOR UPDATE;
 -- name: FinishReleaseEventRoutingRetryBatchItem :exec
 UPDATE release_event_routing_retry_batch_items
 SET state=sqlc.arg(state)::text,reason=sqlc.arg(reason)::text,next_attempt_at=sqlc.arg(next_attempt_at)::timestamptz,
-    failed_attempts=sqlc.arg(failed_attempts)::integer
+    failed_attempts=sqlc.arg(failed_attempts)::integer,contended_attempts=sqlc.arg(contended_attempts)::integer
 WHERE batch_id=sqlc.arg(batch_id)::uuid AND position=sqlc.arg(position)::integer;
 
 -- name: StartReleaseEventRoutingRetryBatchDelivery :exec

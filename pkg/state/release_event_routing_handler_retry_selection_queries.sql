@@ -138,7 +138,7 @@ SELECT c.* FROM claimed c;
 -- claim: the trigger of this attempt and whether it rechecks capacity.
 -- name: LockReleaseEventRoutingHandlerRetrySelectionItem :one
 WITH locked AS (
-    SELECT i.selection_id,i.position,i.failed_attempts,
+    SELECT i.selection_id,i.position,i.failed_attempts,i.contended_attempts,
            coalesce(CASE WHEN i.pending_wake_at=i.followup_due_at THEN i.pending_wake_trigger END,'scheduled_check')::text AS attempt_trigger,
            (i.state='waiting' AND i.wait_reason='delivery_capacity')::boolean AS capacity_recheck,
            CASE WHEN i.pending_wake_at=i.followup_due_at THEN coalesce(i.pending_wake_recorded_at,i.pending_wake_at)
@@ -148,7 +148,7 @@ WITH locked AS (
         AND i.state IN ('pending','waiting') AND (i.next_attempt_at<=sqlc.arg(now_at)::timestamptz OR i.followup_due_at<=sqlc.arg(now_at)::timestamptz)
     FOR UPDATE
 )
-SELECT l.failed_attempts,l.attempt_trigger,l.capacity_recheck,l.wake_recorded_at,
+SELECT l.failed_attempts,l.contended_attempts,l.attempt_trigger,l.capacity_recheck,l.wake_recorded_at,
     CASE WHEN l.capacity_recheck AND l.attempt_trigger='scheduled_check' THEN EXISTS (
         SELECT 1 FROM release_event_routing_handler_retry_slot_release_wait_matches m
         WHERE m.selection_id=l.selection_id AND m.position=l.position
@@ -423,7 +423,7 @@ WITH capacity_slot AS (
         next_attempt_at=CASE WHEN followup_due_at IS NULL THEN sqlc.arg(next_attempt_at)::timestamptz ELSE next_attempt_at END,
         followup_due_at=CASE WHEN followup_due_at IS NOT NULL THEN sqlc.arg(next_attempt_at)::timestamptz END,
         last_attempt_at=coalesce(sqlc.narg(last_attempt_at)::timestamptz,i.last_attempt_at),
-        failed_attempts=sqlc.arg(failed_attempts)::integer,
+        failed_attempts=sqlc.arg(failed_attempts)::integer,contended_attempts=sqlc.arg(contended_attempts)::integer,
         last_attempt_trigger=CASE WHEN sqlc.narg(last_attempt_at)::timestamptz IS NOT NULL
             THEN sqlc.arg(last_attempt_trigger)::text ELSE i.last_attempt_trigger END,
         pending_wake_trigger=NULL,pending_wake_at=NULL,pending_wake_recorded_at=NULL,
@@ -438,6 +438,18 @@ WITH capacity_slot AS (
     RETURNING i.capacity_wait_snapshot
 )
 SELECT pg_notify(sqlc.arg(channel)::text, '') WHERE EXISTS (SELECT 1 FROM saved WHERE capacity_wait_snapshot IS NOT NULL);
+
+-- Records an attempt that waited on a lock too long. The item keeps its state,
+-- wait reason and capacity wait, so a capacity wait stays on the slot-release
+-- wake path; only when it is next tried changes.
+-- name: PostponeReleaseEventRoutingHandlerRetrySelectionItem :exec
+UPDATE release_event_routing_handler_retry_selection_items
+SET next_attempt_at=CASE WHEN followup_due_at IS NULL THEN sqlc.arg(next_attempt_at)::timestamptz ELSE next_attempt_at END,
+    followup_due_at=CASE WHEN followup_due_at IS NOT NULL THEN sqlc.arg(next_attempt_at)::timestamptz END,
+    failed_attempts=sqlc.arg(failed_attempts)::integer,contended_attempts=sqlc.arg(contended_attempts)::integer,
+    last_attempt_at=sqlc.arg(last_attempt_at)::timestamptz,last_attempt_trigger=sqlc.arg(last_attempt_trigger)::text,
+    pending_wake_trigger=NULL,pending_wake_at=NULL,pending_wake_recorded_at=NULL
+WHERE selection_id=sqlc.arg(selection_id)::uuid AND position=sqlc.arg(position)::integer;
 
 -- name: ScheduleReleaseEventRoutingHandlerRetrySelectionNotice :exec
 INSERT INTO release_event_routing_handler_retry_selection_notices(selection_id,publisher_org_id,next_check_at,followup_due_at)

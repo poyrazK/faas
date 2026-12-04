@@ -255,18 +255,18 @@ WITH capacity_slot AS (
         next_attempt_at=CASE WHEN followup_due_at IS NULL THEN $6::timestamptz ELSE next_attempt_at END,
         followup_due_at=CASE WHEN followup_due_at IS NOT NULL THEN $6::timestamptz END,
         last_attempt_at=coalesce($7::timestamptz,i.last_attempt_at),
-        failed_attempts=$8::integer,
+        failed_attempts=$8::integer,contended_attempts=$9::integer,
         last_attempt_trigger=CASE WHEN $7::timestamptz IS NOT NULL
-            THEN $9::text ELSE i.last_attempt_trigger END,
+            THEN $10::text ELSE i.last_attempt_trigger END,
         pending_wake_trigger=NULL,pending_wake_at=NULL,pending_wake_recorded_at=NULL,
         capacity_wait_account_id=slot.account_id,
-        capacity_wait_app_id=CASE WHEN $10::text IN ('consumer','app') THEN slot.app_id END,
-        capacity_wait_subscription_id=CASE WHEN $10::text='consumer' THEN slot.subscription_id END,
+        capacity_wait_app_id=CASE WHEN $11::text IN ('consumer','app') THEN slot.app_id END,
+        capacity_wait_subscription_id=CASE WHEN $11::text='consumer' THEN slot.subscription_id END,
         capacity_wait_started_at=CASE WHEN slot.account_id IS NOT NULL THEN coalesce(i.capacity_wait_started_at,clock_timestamp()) END,
-        capacity_wait_snapshot=CASE WHEN slot.account_id IS NOT NULL AND $10::text IN ('consumer','app','account')
-            THEN $11::text::pg_snapshot END
+        capacity_wait_snapshot=CASE WHEN slot.account_id IS NOT NULL AND $11::text IN ('consumer','app','account')
+            THEN $12::text::pg_snapshot END
     FROM capacity_slot slot
-    WHERE i.selection_id=$12::uuid AND i.position=$13::integer
+    WHERE i.selection_id=$13::uuid AND i.position=$14::integer
     RETURNING i.capacity_wait_snapshot
 )
 SELECT pg_notify($1::text, '') WHERE EXISTS (SELECT 1 FROM saved WHERE capacity_wait_snapshot IS NOT NULL)
@@ -281,6 +281,7 @@ type FinishReleaseEventRoutingHandlerRetrySelectionItemParams struct {
 	NextAttemptAt        pgtype.Timestamptz
 	LastAttemptAt        pgtype.Timestamptz
 	FailedAttempts       int32
+	ContendedAttempts    int32
 	LastAttemptTrigger   string
 	CapacityWaitScope    string
 	ClaimSnapshot        string
@@ -298,6 +299,7 @@ func (q *Queries) FinishReleaseEventRoutingHandlerRetrySelectionItem(ctx context
 		arg.NextAttemptAt,
 		arg.LastAttemptAt,
 		arg.FailedAttempts,
+		arg.ContendedAttempts,
 		arg.LastAttemptTrigger,
 		arg.CapacityWaitScope,
 		arg.ClaimSnapshot,
@@ -402,7 +404,7 @@ func (q *Queries) LockReleaseEventRoutingHandlerRetrySelectionForCancellation(ct
 
 const lockReleaseEventRoutingHandlerRetrySelectionItem = `-- name: LockReleaseEventRoutingHandlerRetrySelectionItem :one
 WITH locked AS (
-    SELECT i.selection_id,i.position,i.failed_attempts,
+    SELECT i.selection_id,i.position,i.failed_attempts,i.contended_attempts,
            coalesce(CASE WHEN i.pending_wake_at=i.followup_due_at THEN i.pending_wake_trigger END,'scheduled_check')::text AS attempt_trigger,
            (i.state='waiting' AND i.wait_reason='delivery_capacity')::boolean AS capacity_recheck,
            CASE WHEN i.pending_wake_at=i.followup_due_at THEN coalesce(i.pending_wake_recorded_at,i.pending_wake_at)
@@ -412,7 +414,7 @@ WITH locked AS (
         AND i.state IN ('pending','waiting') AND (i.next_attempt_at<=$3::timestamptz OR i.followup_due_at<=$3::timestamptz)
     FOR UPDATE
 )
-SELECT l.failed_attempts,l.attempt_trigger,l.capacity_recheck,l.wake_recorded_at,
+SELECT l.failed_attempts,l.contended_attempts,l.attempt_trigger,l.capacity_recheck,l.wake_recorded_at,
     CASE WHEN l.capacity_recheck AND l.attempt_trigger='scheduled_check' THEN EXISTS (
         SELECT 1 FROM release_event_routing_handler_retry_slot_release_wait_matches m
         WHERE m.selection_id=l.selection_id AND m.position=l.position
@@ -428,6 +430,7 @@ type LockReleaseEventRoutingHandlerRetrySelectionItemParams struct {
 
 type LockReleaseEventRoutingHandlerRetrySelectionItemRow struct {
 	FailedAttempts     int32
+	ContendedAttempts  int32
 	AttemptTrigger     string
 	CapacityRecheck    bool
 	WakeRecordedAt     pgtype.Timestamptz
@@ -441,6 +444,7 @@ func (q *Queries) LockReleaseEventRoutingHandlerRetrySelectionItem(ctx context.C
 	var i LockReleaseEventRoutingHandlerRetrySelectionItemRow
 	err := row.Scan(
 		&i.FailedAttempts,
+		&i.ContendedAttempts,
 		&i.AttemptTrigger,
 		&i.CapacityRecheck,
 		&i.WakeRecordedAt,
@@ -455,6 +459,42 @@ UPDATE release_event_routing_handler_retry_selection_notices SET processed_at=cl
 
 func (q *Queries) MarkReleaseEventRoutingHandlerRetrySelectionNoticeProcessed(ctx context.Context, db DBTX, selectionID pgtype.UUID) error {
 	_, err := db.Exec(ctx, markReleaseEventRoutingHandlerRetrySelectionNoticeProcessed, selectionID)
+	return err
+}
+
+const postponeReleaseEventRoutingHandlerRetrySelectionItem = `-- name: PostponeReleaseEventRoutingHandlerRetrySelectionItem :exec
+UPDATE release_event_routing_handler_retry_selection_items
+SET next_attempt_at=CASE WHEN followup_due_at IS NULL THEN $1::timestamptz ELSE next_attempt_at END,
+    followup_due_at=CASE WHEN followup_due_at IS NOT NULL THEN $1::timestamptz END,
+    failed_attempts=$2::integer,contended_attempts=$3::integer,
+    last_attempt_at=$4::timestamptz,last_attempt_trigger=$5::text,
+    pending_wake_trigger=NULL,pending_wake_at=NULL,pending_wake_recorded_at=NULL
+WHERE selection_id=$6::uuid AND position=$7::integer
+`
+
+type PostponeReleaseEventRoutingHandlerRetrySelectionItemParams struct {
+	NextAttemptAt      pgtype.Timestamptz
+	FailedAttempts     int32
+	ContendedAttempts  int32
+	LastAttemptAt      pgtype.Timestamptz
+	LastAttemptTrigger string
+	SelectionID        pgtype.UUID
+	Position           int32
+}
+
+// Records an attempt that waited on a lock too long. The item keeps its state,
+// wait reason and capacity wait, so a capacity wait stays on the slot-release
+// wake path; only when it is next tried changes.
+func (q *Queries) PostponeReleaseEventRoutingHandlerRetrySelectionItem(ctx context.Context, db DBTX, arg PostponeReleaseEventRoutingHandlerRetrySelectionItemParams) error {
+	_, err := db.Exec(ctx, postponeReleaseEventRoutingHandlerRetrySelectionItem,
+		arg.NextAttemptAt,
+		arg.FailedAttempts,
+		arg.ContendedAttempts,
+		arg.LastAttemptAt,
+		arg.LastAttemptTrigger,
+		arg.SelectionID,
+		arg.Position,
+	)
 	return err
 }
 

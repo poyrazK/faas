@@ -31,6 +31,7 @@ CREATE TABLE release_event_routing_retry_batch_items (
     next_attempt_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     -- Unexpected failures in a row; the worker backs off on each.
     failed_attempts integer NOT NULL DEFAULT 0 CHECK (failed_attempts >= 0),
+    contended_attempts integer NOT NULL DEFAULT 0 CHECK (contended_attempts >= 0),
     PRIMARY KEY (batch_id,position),
     CHECK ((state='stopped') = (reason<>''))
 );

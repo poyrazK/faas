@@ -91,7 +91,7 @@ JOIN event_fanout_recipients r ON r.outbox_id=i.outbox_id AND r.backfill_job_id=
 WHERE i.job_id=sqlc.arg(job_id)::uuid AND i.outbox_id=sqlc.arg(outbox_id)::bigint
     AND i.accepted_at=sqlc.arg(accepted_at)::timestamptz AND i.state='failed' AND i.retryable
 ON CONFLICT (job_id,outbox_id,generation) DO UPDATE
-    SET state='waiting',reason='',next_attempt_at=clock_timestamp(),confirmed_access=excluded.confirmed_access,failed_attempts=0
+    SET state='waiting',reason='',next_attempt_at=clock_timestamp(),confirmed_access=excluded.confirmed_access,failed_attempts=0,contended_attempts=0
     WHERE d.state='stopped';
 
 -- name: ReadReleaseEventRoutingDeferredRetry :one
@@ -101,6 +101,12 @@ SELECT state FROM release_event_routing_deferred_retries WHERE job_id=$1 AND out
 -- attempt fails while the worker can still record the attempt and back off.
 -- name: SetRoutingRetryWorkerLockTimeout :exec
 SELECT set_config('lock_timeout',sqlc.arg(lock_timeout)::text,true);
+
+-- Restores the server's lock_timeout for a worker's own writes after the item
+-- is locked (its outcome, a delivery start) and for wake reconciles, so only
+-- the waits that contention handling covers use the short worker timeout.
+-- name: ResetRoutingRetryWorkerLockTimeout :exec
+SELECT set_config('lock_timeout',(SELECT reset_val FROM pg_catalog.pg_settings WHERE name='lock_timeout'),true);
 
 -- Claims the next due retry with a transaction advisory lock, skipping ones
 -- other workers hold, and takes no row lock: the worker locks the grant, then
@@ -128,7 +134,7 @@ LIMIT 1;
 -- Returns what the worker acts on, so it can tell whether a request re-armed
 -- the retry with a new grant after the claim.
 -- name: LockReleaseEventRoutingDeferredRetry :one
-SELECT failed_attempts,confirmed_access,accepted_at FROM release_event_routing_deferred_retries
+SELECT failed_attempts,contended_attempts,confirmed_access,accepted_at FROM release_event_routing_deferred_retries
 WHERE job_id=sqlc.arg(job_id)::uuid AND outbox_id=sqlc.arg(outbox_id)::bigint AND generation=sqlc.arg(generation)::bigint
     AND state='waiting' AND next_attempt_at<=sqlc.arg(now_at)::timestamptz
 FOR UPDATE;
@@ -136,7 +142,7 @@ FOR UPDATE;
 -- name: FinishReleaseEventRoutingDeferredRetry :exec
 UPDATE release_event_routing_deferred_retries
 SET state=sqlc.arg(state)::text,reason=sqlc.arg(reason)::text,next_attempt_at=sqlc.arg(next_attempt_at)::timestamptz,
-    failed_attempts=sqlc.arg(failed_attempts)::integer
+    failed_attempts=sqlc.arg(failed_attempts)::integer,contended_attempts=sqlc.arg(contended_attempts)::integer
 WHERE job_id=sqlc.arg(job_id)::uuid AND outbox_id=sqlc.arg(outbox_id)::bigint AND generation=sqlc.arg(generation)::bigint AND state='waiting';
 
 -- name: LockReleaseEventRoutingRetryActor :one

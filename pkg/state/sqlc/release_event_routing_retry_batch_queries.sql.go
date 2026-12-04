@@ -245,17 +245,18 @@ func (q *Queries) FindReleaseEventRoutingRetryBatchSubmission(ctx context.Contex
 const finishReleaseEventRoutingRetryBatchItem = `-- name: FinishReleaseEventRoutingRetryBatchItem :exec
 UPDATE release_event_routing_retry_batch_items
 SET state=$1::text,reason=$2::text,next_attempt_at=$3::timestamptz,
-    failed_attempts=$4::integer
-WHERE batch_id=$5::uuid AND position=$6::integer
+    failed_attempts=$4::integer,contended_attempts=$5::integer
+WHERE batch_id=$6::uuid AND position=$7::integer
 `
 
 type FinishReleaseEventRoutingRetryBatchItemParams struct {
-	State          string
-	Reason         string
-	NextAttemptAt  pgtype.Timestamptz
-	FailedAttempts int32
-	BatchID        pgtype.UUID
-	Position       int32
+	State             string
+	Reason            string
+	NextAttemptAt     pgtype.Timestamptz
+	FailedAttempts    int32
+	ContendedAttempts int32
+	BatchID           pgtype.UUID
+	Position          int32
 }
 
 func (q *Queries) FinishReleaseEventRoutingRetryBatchItem(ctx context.Context, db DBTX, arg FinishReleaseEventRoutingRetryBatchItemParams) error {
@@ -264,6 +265,7 @@ func (q *Queries) FinishReleaseEventRoutingRetryBatchItem(ctx context.Context, d
 		arg.Reason,
 		arg.NextAttemptAt,
 		arg.FailedAttempts,
+		arg.ContendedAttempts,
 		arg.BatchID,
 		arg.Position,
 	)
@@ -638,7 +640,7 @@ func (q *Queries) LockReleaseEventRoutingRetryBatchHandlerReceipt(ctx context.Co
 }
 
 const lockReleaseEventRoutingRetryBatchItem = `-- name: LockReleaseEventRoutingRetryBatchItem :one
-SELECT state,failed_attempts FROM release_event_routing_retry_batch_items
+SELECT state,failed_attempts,contended_attempts FROM release_event_routing_retry_batch_items
 WHERE batch_id=$1::uuid AND position=$2::integer
     AND state IN ('pending','waiting') AND next_attempt_at<=$3::timestamptz
 FOR UPDATE
@@ -651,14 +653,15 @@ type LockReleaseEventRoutingRetryBatchItemParams struct {
 }
 
 type LockReleaseEventRoutingRetryBatchItemRow struct {
-	State          string
-	FailedAttempts int32
+	State             string
+	FailedAttempts    int32
+	ContendedAttempts int32
 }
 
 func (q *Queries) LockReleaseEventRoutingRetryBatchItem(ctx context.Context, db DBTX, arg LockReleaseEventRoutingRetryBatchItemParams) (LockReleaseEventRoutingRetryBatchItemRow, error) {
 	row := db.QueryRow(ctx, lockReleaseEventRoutingRetryBatchItem, arg.BatchID, arg.Position, arg.NowAt)
 	var i LockReleaseEventRoutingRetryBatchItemRow
-	err := row.Scan(&i.State, &i.FailedAttempts)
+	err := row.Scan(&i.State, &i.FailedAttempts, &i.ContendedAttempts)
 	return i, err
 }
 

@@ -19,7 +19,7 @@ type eventDeliveryMetrics struct {
 	handlerRetryScheduledWithPendingSlotRelease prometheus.Counter
 }
 
-var handlerRetryCapacityOutcomes = []string{"queued", "capacity_blocked", "retry_backoff", "already_linked", "skipped"}
+var handlerRetryCapacityOutcomes = []string{"queued", "capacity_blocked", "retry_backoff", "lock_contended", "already_linked", "skipped"}
 
 // EventRoutingOutcome labels schedd_event_routing_outcomes_total. A routing
 // pass that fails every claim still completes, so the sweep counter alone

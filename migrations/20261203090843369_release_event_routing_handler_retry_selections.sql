@@ -31,6 +31,7 @@ CREATE TABLE release_event_routing_handler_retry_selection_items (
     replay_invocation_id uuid,
     next_attempt_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     failed_attempts integer NOT NULL DEFAULT 0 CHECK (failed_attempts >= 0),
+    contended_attempts integer NOT NULL DEFAULT 0 CHECK (contended_attempts >= 0),
     PRIMARY KEY (selection_id, position)
 );
 

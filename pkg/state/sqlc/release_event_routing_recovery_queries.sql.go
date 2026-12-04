@@ -80,18 +80,19 @@ func (q *Queries) AuthorizeReleaseEventRoutingRecoveryAdmission(ctx context.Cont
 const finishReleaseEventRoutingDeferredRetry = `-- name: FinishReleaseEventRoutingDeferredRetry :exec
 UPDATE release_event_routing_deferred_retries
 SET state=$1::text,reason=$2::text,next_attempt_at=$3::timestamptz,
-    failed_attempts=$4::integer
-WHERE job_id=$5::uuid AND outbox_id=$6::bigint AND generation=$7::bigint AND state='waiting'
+    failed_attempts=$4::integer,contended_attempts=$5::integer
+WHERE job_id=$6::uuid AND outbox_id=$7::bigint AND generation=$8::bigint AND state='waiting'
 `
 
 type FinishReleaseEventRoutingDeferredRetryParams struct {
-	State          string
-	Reason         string
-	NextAttemptAt  pgtype.Timestamptz
-	FailedAttempts int32
-	JobID          pgtype.UUID
-	OutboxID       int64
-	Generation     int64
+	State             string
+	Reason            string
+	NextAttemptAt     pgtype.Timestamptz
+	FailedAttempts    int32
+	ContendedAttempts int32
+	JobID             pgtype.UUID
+	OutboxID          int64
+	Generation        int64
 }
 
 func (q *Queries) FinishReleaseEventRoutingDeferredRetry(ctx context.Context, db DBTX, arg FinishReleaseEventRoutingDeferredRetryParams) error {
@@ -100,6 +101,7 @@ func (q *Queries) FinishReleaseEventRoutingDeferredRetry(ctx context.Context, db
 		arg.Reason,
 		arg.NextAttemptAt,
 		arg.FailedAttempts,
+		arg.ContendedAttempts,
 		arg.JobID,
 		arg.OutboxID,
 		arg.Generation,
@@ -220,7 +222,7 @@ func (q *Queries) ListReleaseEventRoutingRecoveryStatusItems(ctx context.Context
 }
 
 const lockReleaseEventRoutingDeferredRetry = `-- name: LockReleaseEventRoutingDeferredRetry :one
-SELECT failed_attempts,confirmed_access,accepted_at FROM release_event_routing_deferred_retries
+SELECT failed_attempts,contended_attempts,confirmed_access,accepted_at FROM release_event_routing_deferred_retries
 WHERE job_id=$1::uuid AND outbox_id=$2::bigint AND generation=$3::bigint
     AND state='waiting' AND next_attempt_at<=$4::timestamptz
 FOR UPDATE
@@ -234,9 +236,10 @@ type LockReleaseEventRoutingDeferredRetryParams struct {
 }
 
 type LockReleaseEventRoutingDeferredRetryRow struct {
-	FailedAttempts  int32
-	ConfirmedAccess []byte
-	AcceptedAt      pgtype.Timestamptz
+	FailedAttempts    int32
+	ContendedAttempts int32
+	ConfirmedAccess   []byte
+	AcceptedAt        pgtype.Timestamptz
 }
 
 // Returns what the worker acts on, so it can tell whether a request re-armed
@@ -249,7 +252,12 @@ func (q *Queries) LockReleaseEventRoutingDeferredRetry(ctx context.Context, db D
 		arg.NowAt,
 	)
 	var i LockReleaseEventRoutingDeferredRetryRow
-	err := row.Scan(&i.FailedAttempts, &i.ConfirmedAccess, &i.AcceptedAt)
+	err := row.Scan(
+		&i.FailedAttempts,
+		&i.ContendedAttempts,
+		&i.ConfirmedAccess,
+		&i.AcceptedAt,
+	)
 	return i, err
 }
 
@@ -792,7 +800,7 @@ JOIN event_fanout_recipients r ON r.outbox_id=i.outbox_id AND r.backfill_job_id=
 WHERE i.job_id=$3::uuid AND i.outbox_id=$4::bigint
     AND i.accepted_at=$5::timestamptz AND i.state='failed' AND i.retryable
 ON CONFLICT (job_id,outbox_id,generation) DO UPDATE
-    SET state='waiting',reason='',next_attempt_at=clock_timestamp(),confirmed_access=excluded.confirmed_access,failed_attempts=0
+    SET state='waiting',reason='',next_attempt_at=clock_timestamp(),confirmed_access=excluded.confirmed_access,failed_attempts=0,contended_attempts=0
     WHERE d.state='stopped'
 `
 
@@ -851,6 +859,18 @@ func (q *Queries) ReleaseEventRoutingRecoveryReceiptStillUnique(ctx context.Cont
 	var column_1 pgtype.Bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const resetRoutingRetryWorkerLockTimeout = `-- name: ResetRoutingRetryWorkerLockTimeout :exec
+SELECT set_config('lock_timeout',(SELECT reset_val FROM pg_catalog.pg_settings WHERE name='lock_timeout'),true)
+`
+
+// Restores the server's lock_timeout for a worker's own writes after the item
+// is locked (its outcome, a delivery start) and for wake reconciles, so only
+// the waits that contention handling covers use the short worker timeout.
+func (q *Queries) ResetRoutingRetryWorkerLockTimeout(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, resetRoutingRetryWorkerLockTimeout)
+	return err
 }
 
 const setRoutingRetryWorkerLockTimeout = `-- name: SetRoutingRetryWorkerLockTimeout :exec

@@ -413,10 +413,13 @@ func (s *PgStore) processNextRoutingRetryBatchItem(ctx context.Context, now time
 	if retryErr != nil || routingRetryLockContended(err) {
 		status = locked.State
 	}
-	next, failedAttempts := routingRetryNextAttempt(now, locked.FailedAttempts, err, retryErr)
+	next, attempts, retryErr := routingRetryNextAttempt(now, routingRetryAttempts{locked.FailedAttempts, locked.ContendedAttempts}, err, retryErr)
+	if err := resetRoutingRetryWorkerLockTimeout(ctx, q, tx); err != nil {
+		return false, err
+	}
 	if err := q.FinishReleaseEventRoutingRetryBatchItem(ctx, tx, sqlc.FinishReleaseEventRoutingRetryBatchItemParams{
 		BatchID: item.BatchID, Position: item.Position, State: status, Reason: reason, NextAttemptAt: pgtypeFromTime(next),
-		FailedAttempts: failedAttempts,
+		FailedAttempts: attempts.failed, ContendedAttempts: attempts.contended,
 	}); err != nil {
 		return false, err
 	}

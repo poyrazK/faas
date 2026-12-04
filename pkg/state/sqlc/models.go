@@ -16344,15 +16344,16 @@ type ReleaseEventRecoveryExecution struct {
 }
 
 type ReleaseEventRoutingDeferredRetry struct {
-	JobID           pgtype.UUID
-	OutboxID        int64
-	Generation      int64
-	AcceptedAt      pgtype.Timestamptz
-	ConfirmedAccess []byte
-	State           string
-	Reason          string
-	NextAttemptAt   pgtype.Timestamptz
-	FailedAttempts  int32
+	JobID             pgtype.UUID
+	OutboxID          int64
+	Generation        int64
+	AcceptedAt        pgtype.Timestamptz
+	ConfirmedAccess   []byte
+	State             string
+	Reason            string
+	NextAttemptAt     pgtype.Timestamptz
+	FailedAttempts    int32
+	ContendedAttempts int32
 }
 
 type ReleaseEventRoutingFence struct {
@@ -16454,6 +16455,7 @@ type ReleaseEventRoutingHandlerRetrySelectionItem struct {
 	ReplayInvocationID         pgtype.UUID
 	NextAttemptAt              pgtype.Timestamptz
 	FailedAttempts             int32
+	ContendedAttempts          int32
 	CancelledByOperator        bool
 	FollowupDueAt              pgtype.Timestamptz
 	ProtectedOutboxID          pgtype.Int8
@@ -16590,18 +16592,19 @@ type ReleaseEventRoutingRetryBatchHandlerReplay struct {
 }
 
 type ReleaseEventRoutingRetryBatchItem struct {
-	BatchID        pgtype.UUID
-	Position       int32
-	JobID          pgtype.UUID
-	OutboxID       int64
-	Generation     int64
-	AcceptedAt     pgtype.Timestamptz
-	EventSource    pgtype.Text
-	EventID        pgtype.Text
-	State          string
-	Reason         string
-	NextAttemptAt  pgtype.Timestamptz
-	FailedAttempts int32
+	BatchID           pgtype.UUID
+	Position          int32
+	JobID             pgtype.UUID
+	OutboxID          int64
+	Generation        int64
+	AcceptedAt        pgtype.Timestamptz
+	EventSource       pgtype.Text
+	EventID           pgtype.Text
+	State             string
+	Reason            string
+	NextAttemptAt     pgtype.Timestamptz
+	FailedAttempts    int32
+	ContendedAttempts int32
 }
 
 type ReleaseEventRoutingRetryBatchNotice struct {

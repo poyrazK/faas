@@ -19843,6 +19843,7 @@
     "columns": [
       "accepted_at",
       "confirmed_access",
+      "contended_attempts",
       "failed_attempts",
       "generation",
       "job_id",
@@ -19873,6 +19874,7 @@
     "columns": [
       "accepted_at",
       "batch_id",
+      "contended_attempts",
       "event_id",
       "event_source",
       "failed_attempts",
@@ -19954,8 +19956,9 @@
       "capacity_wait_snapshot",
       "capacity_wait_started_at",
       "capacity_wait_subscription_id",
-      "followup_due_at",
+      "contended_attempts",
       "failed_attempts",
+      "followup_due_at",
       "invocation_created_at",
       "invocation_id",
       "last_attempt_at",

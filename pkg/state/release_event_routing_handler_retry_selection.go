@@ -508,13 +508,14 @@ func (s *PgStore) processNextRoutingHandlerRetrySelectionItem(ctx context.Contex
 	}
 	defer rollbackOrgAccess(ctx, tx)
 	q := sqlc.New()
-	if err := setRoutingRetryWorkerLockTimeout(ctx, q, tx); err != nil {
-		return false, err
-	}
+	// Wake reconciles run with the server's lock timeout, not the worker's.
 	if priority == HandlerRetryReconcileFirst {
 		if worked, err := wakes.reconcile(ctx, q, tx); worked || err != nil {
 			return worked, err
 		}
+	}
+	if err := setRoutingRetryWorkerLockTimeout(ctx, q, tx); err != nil {
+		return false, err
 	}
 	var eventWakeFirst pgtype.Bool
 	switch priority {
@@ -529,6 +530,9 @@ func (s *PgStore) processNextRoutingHandlerRetrySelectionItem(ctx context.Contex
 	if errors.Is(err, pgx.ErrNoRows) {
 		if priority == HandlerRetryReconcileFirst {
 			return false, nil
+		}
+		if err := resetRoutingRetryWorkerLockTimeout(ctx, q, tx); err != nil {
+			return false, err
 		}
 		return wakes.reconcile(ctx, q, tx)
 	}
@@ -577,10 +581,25 @@ func (s *PgStore) processNextRoutingHandlerRetrySelectionItem(ctx context.Contex
 		}
 	}
 	status, reason, retryErr := routingHandlerRetrySelectionOutcome(linked, err)
-	next, failedAttempts := routingRetryNextAttempt(now, locked.FailedAttempts, err, retryErr)
-	if err := q.FinishReleaseEventRoutingHandlerRetrySelectionItem(ctx, tx, sqlc.FinishReleaseEventRoutingHandlerRetrySelectionItemParams{
+	contended := routingRetryLockContended(err)
+	next, attempts, retryErr := routingRetryNextAttempt(now, routingRetryAttempts{locked.FailedAttempts, locked.ContendedAttempts}, err, retryErr)
+	if err := resetRoutingRetryWorkerLockTimeout(ctx, q, tx); err != nil {
+		return false, err
+	}
+	if contended {
+		// The attempt never reached the delivery decision: keep the item's
+		// state, wait reason and any capacity wait, and only move its next try.
+		if err := q.PostponeReleaseEventRoutingHandlerRetrySelectionItem(ctx, tx, sqlc.PostponeReleaseEventRoutingHandlerRetrySelectionItemParams{
+			SelectionID: item.SelectionID, Position: item.Position, NextAttemptAt: pgtypeFromTime(next),
+			FailedAttempts: attempts.failed, ContendedAttempts: attempts.contended,
+			LastAttemptAt: item.AttemptAt, LastAttemptTrigger: locked.AttemptTrigger,
+		}); err != nil {
+			return false, fmt.Errorf("postpone handler retry selection item: %w", err)
+		}
+		status, reason = "waiting", "lock_contended"
+	} else if err := q.FinishReleaseEventRoutingHandlerRetrySelectionItem(ctx, tx, sqlc.FinishReleaseEventRoutingHandlerRetrySelectionItemParams{
 		SelectionID: item.SelectionID, Position: item.Position, State: status, Reason: reason, ReplayInvocationID: replayID,
-		NextAttemptAt: pgtypeFromTime(next), FailedAttempts: failedAttempts,
+		NextAttemptAt: pgtypeFromTime(next), FailedAttempts: attempts.failed, ContendedAttempts: attempts.contended,
 		CapacityWaitSourceID: capacityWaitSource, CapacityWaitScope: capacityWaitScope,
 		ClaimSnapshot: item.ClaimSnapshot, Channel: db.NotifyReleaseEventRoutingHandlerRetryReady,
 		LastAttemptAt: item.AttemptAt, LastAttemptTrigger: locked.AttemptTrigger,
@@ -697,7 +716,9 @@ func routingHandlerRetrySelectionOutcome(linked bool, err error) (status, reason
 	case errors.Is(err, ErrEventDeliveryCapacity):
 		return "waiting", "delivery_capacity", nil
 	case routingRetryLockContended(err):
-		return "waiting", "retry_backoff", nil
+		// Recorded by PostponeReleaseEventRoutingHandlerRetrySelectionItem,
+		// which keeps the item's wait reason.
+		return "waiting", "lock_contended", nil
 	default:
 		return "waiting", "retry_backoff", fmt.Errorf("retry selected subscriber handler: %w", err)
 	}

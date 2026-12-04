@@ -2471,9 +2471,13 @@ const RoutingRetryClaimWindow = 64
 // Each unexpected retry failure doubles the wait after
 // PostReleaseWatchCheckIntervalSeconds, at most RoutingRetryBackoffMaxDoublings
 // times and never past RoutingRetryBackoffMax. Waiting on a lock another
-// worker or request holds is not a failure.
+// worker or request holds is not a failure, until a retry has done so
+// RoutingRetryContentionLimit attempts in a row: from then on each such
+// attempt also counts as a failure and is logged, so a retry that never gets
+// its locks backs off and shows up instead of polling silently.
 const RoutingRetryBackoffMaxDoublings = 8
 const RoutingRetryBackoffMax = time.Hour
+const RoutingRetryContentionLimit = 4
 
 const ReleaseEventRoutingReceiptWatchMaxActive = 100
 
