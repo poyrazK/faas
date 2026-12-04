@@ -100,11 +100,7 @@ func TestRedisBindRecordsAConfigRevision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	revisions, ok := store.(state.ConfigRevisionStore)
-	if !ok {
-		t.Fatal("store does not record config revisions")
-	}
-	got, err := revisions.ListConfigRevisions(t.Context(), web.ID, api.DefaultEnvScope, 10)
+	got, err := store.ListConfigRevisions(t.Context(), web.ID, api.DefaultEnvScope, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
