@@ -109,3 +109,30 @@ func TestProcessRoutingRetryClaimsSkipsTakenRetries(t *testing.T) {
 		t.Fatalf("taken then out of budget: calls=%d worked=%v err=%v", calls, worked, err)
 	}
 }
+
+func TestRoutingRecoveryRetryAuthorizationKeepsOrgKey(t *testing.T) {
+	saved := RoutingRecoveryRetryAuthorization{
+		AppOrgID: "org-1", Actor: OrgAccessFence{OrgID: "org-1", AccountID: "minter"},
+		OrgKey: &OrgKeyPrincipal{KeyID: "key-1", OrgID: "org-1", AccountID: "minter", Role: OrgRoleDeveloper},
+	}
+	encoded, err := json.Marshal(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded RoutingRecoveryRetryAuthorization
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.OrgKey == nil || *decoded.OrgKey != *saved.OrgKey {
+		t.Fatalf("org key lost in %s: %+v", encoded, decoded.OrgKey)
+	}
+
+	// Authorizations saved before OrgKey existed decode without one.
+	var legacy RoutingRecoveryRetryAuthorization
+	if err := json.Unmarshal([]byte(`{"AppOrgID":"org-1","Actor":{"OrgID":"org-1","AccountID":"minter"}}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.OrgKey != nil || legacy.Actor.AccountID != "minter" {
+		t.Fatalf("legacy authorization decoded as %+v", legacy)
+	}
+}
