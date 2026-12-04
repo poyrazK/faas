@@ -142,6 +142,11 @@ const (
 	// Gregale support access to the organization's apps
 	// (ADR-20261116163508). Owner and admin.
 	OrgActionManageSupportAccess OrgAction = "org.manage_support_access"
+
+	// OrgActionViewMemberUsage reads the organization's usage costs grouped
+	// by the member who created or deployed each app (ADR-20261203075738).
+	// Owner, admin and billing: the roles that manage members or money.
+	OrgActionViewMemberUsage OrgAction = "org.view_member_usage"
 )
 
 // AllOrgActions is the closed vocabulary in iteration order. Used by
@@ -197,6 +202,7 @@ var AllOrgActions = []OrgAction{
 	OrgActionManagePreviews,
 	OrgActionManageSecurity,
 	OrgActionManageSupportAccess,
+	OrgActionViewMemberUsage,
 }
 
 // AllOrgRoles is the closed role vocabulary in priority order. The

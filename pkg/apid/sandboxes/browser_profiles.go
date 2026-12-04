@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
@@ -62,14 +63,28 @@ func (h *Handler) validBrowserProfile(ctx context.Context, acct state.Account, a
 	return nil
 }
 
+// browserProfileProblem answers a profile a session could not hold, in
+// its kind's terms: a browser or a desktop profile (ADR-20261124075005
+// amendment 10).
 func browserProfileProblem(err error) *api.Problem {
-	var inUse *agentstore.BrowserProfileInUseError
-	if errors.As(err, &inUse) {
-		return api.NewProblem(http.StatusConflict, api.CodeBrowserProfileInUse, "Browser profile in use",
-			fmt.Sprintf("session %s holds the browser profile; close it first, or hold the profile read_only", inUse.SessionID))
+	code, what := api.CodeBrowserProfileInUse, "browser profile"
+	var pe *agentstore.ProfileError
+	if errors.As(err, &pe) && pe.Kind == agentstore.ProfileKindDesktop {
+		code, what = api.CodeDesktopProfileInUse, "desktop profile"
 	}
-	return api.NewProblem(http.StatusConflict, api.CodeBrowserProfileInUse, "Browser profile being deleted",
-		"the browser profile is being deleted; use another name")
+	title := strings.ToUpper(what[:1]) + what[1:]
+	var inUse *agentstore.BrowserProfileInUseError
+	var other *agentstore.ProfileKindError
+	switch {
+	case errors.As(err, &inUse):
+		return api.NewProblem(http.StatusConflict, code, title+" in use",
+			fmt.Sprintf("session %s holds the %s; close it first, or hold the profile read_only", inUse.SessionID, what))
+	case errors.As(err, &other):
+		return api.NewProblem(http.StatusConflict, code, "Profile name taken",
+			fmt.Sprintf("the name is the account's %s profile; browser and desktop profiles share names, so use another", other.Kind))
+	}
+	return api.NewProblem(http.StatusConflict, code, title+" being deleted",
+		fmt.Sprintf("the %s is being deleted; use another name", what))
 }
 
 func (h *Handler) profileStore(w http.ResponseWriter) (ProfileStore, bool) {

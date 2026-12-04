@@ -1,4 +1,4 @@
--- filename: 20261203195815100_sandbox_browser_org_profiles_caps.sql
+-- filename: 20261204101334100_sandbox_browser_org_profiles_caps.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 

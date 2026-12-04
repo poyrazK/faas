@@ -430,7 +430,8 @@ CREATE TABLE sandbox_browser_profiles (
  delete_requested_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
- last_used_at timestamptz NOT NULL DEFAULT now()
+ last_used_at timestamptz NOT NULL DEFAULT now(),
+ kind text NOT NULL DEFAULT 'browser'
 );
 CREATE TABLE sandbox_browser_profile_saves (
  id uuid PRIMARY KEY,

@@ -63,7 +63,7 @@ func (s *Sandboxes) profileStore() browserProfileStore {
 // plan's size bounds new saves.
 func (s *Sandboxes) sessionBrowserProfile(ctx context.Context, claim agentstore.SandboxClaim) (*agentstore.SessionBrowserProfile, *scheddpb.SandboxBrowserProfile, error) {
 	store := s.profileStore()
-	if store == nil || !claim.Browser {
+	if store == nil || (!claim.Browser && claim.DesktopResolution == "") {
 		return nil, nil, nil
 	}
 	p, err := store.SessionBrowserProfile(ctx, claim.ID)
@@ -73,7 +73,11 @@ func (s *Sandboxes) sessionBrowserProfile(ctx context.Context, claim agentstore.
 	if err != nil {
 		return nil, nil, fmt.Errorf("read session browser profile: %w", err)
 	}
-	out := &scheddpb.SandboxBrowserProfile{ProfileId: p.ProfileID, Mode: p.Mode, MaxBytes: browserProfileLoadMaxBytes(), OwnerId: p.OwnerID}
+	out := &scheddpb.SandboxBrowserProfile{ProfileId: p.ProfileID, Mode: p.Mode, MaxBytes: browserProfileLoadMaxBytes(p.Kind),
+		OwnerId: p.OwnerID}
+	if p.Kind == agentstore.ProfileKindDesktop {
+		out.Kind = agentstore.ProfileKindDesktop
+	}
 	if bootsNewBrowser(claim) {
 		out.StorageKey, out.SealedKey = p.StorageKey, p.SealedKey
 	}
@@ -81,9 +85,21 @@ func (s *Sandboxes) sessionBrowserProfile(ctx context.Context, claim agentstore.
 }
 
 // browserProfileLoadMaxBytes bounds a profile load: the largest plan's
-// profile size, which any save fit under.
-func browserProfileLoadMaxBytes() int64 {
+// profile size of its kind (ADR-20261124075005 amendment 10), which any
+// save of that kind fit under.
+func browserProfileLoadMaxBytes(kind string) int64 {
+	if kind == agentstore.ProfileKindDesktop {
+		return int64(slices.Max(api.SandboxDesktopProfileMaxMB[:])) << 20
+	}
 	return int64(slices.Max(api.SandboxBrowserProfileMaxMB[:])) << 20
+}
+
+// profileSaveMaxMB is the plan's size for a save of the profile's kind.
+func profileSaveMaxMB(kind string, idx int) int {
+	if kind == agentstore.ProfileKindDesktop {
+		return api.SandboxDesktopProfileMaxMB[idx]
+	}
+	return api.SandboxBrowserProfileMaxMB[idx]
 }
 
 // bootsNewBrowser reports whether a claim starts a browser with nothing in
@@ -126,7 +142,7 @@ func (s *Sandboxes) reserveProfileSave(ctx context.Context, ss *session) (agents
 	}
 	save, err := store.ReserveBrowserProfileSave(ctx, agentstore.BrowserProfileSaveReservation{SaveID: uuid.NewString(),
 		AccountID: owner, ProfileID: ss.profile.ProfileID, SandboxID: ss.claim.ID,
-		MaxBytes: int64(api.SandboxBrowserProfileMaxMB[idx]) << 20, QuotaBytes: quota})
+		MaxBytes: int64(profileSaveMaxMB(ss.profile.Kind, idx)) << 20, QuotaBytes: quota})
 	var limit *agentstore.LimitError
 	switch {
 	case errors.As(err, &limit):

@@ -1596,6 +1596,22 @@ $$;
 
 
 --
+-- Name: app_waf_emergency_exclusions_notify(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.app_waf_emergency_exclusions_notify() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    changed_app uuid := CASE WHEN TG_OP = 'DELETE' THEN OLD.app_id ELSE NEW.app_id END;
+BEGIN
+    PERFORM pg_notify('app_changed', json_build_object('kind', 'updated', 'app_id', changed_app::text)::text);
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: app_workflow_definitions(uuid, jsonb); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -37565,6 +37581,19 @@ COMMENT ON TABLE public.app_verification_contracts IS 'Per-app gregale.verify.ya
 
 
 --
+-- Name: app_waf_emergency_exclusions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_waf_emergency_exclusions (
+    app_id uuid NOT NULL,
+    rule_id text NOT NULL,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT app_waf_emergency_exclusions_rule_id_shape CHECK (((rule_id ~ '^GM-[0-9]{4}$'::text) AND (rule_id <> 'GM-0000'::text)))
+);
+
+
+--
 -- Name: app_wake_transitions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -51762,6 +51791,36 @@ COMMENT ON TABLE public.managed_postgres_live_logins IS 'ADR-20261016151947 repl
 
 
 --
+-- Name: managed_postgres_local_logins; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_local_logins (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    database_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    workspace_id text NOT NULL,
+    actor_user_id uuid,
+    state text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone,
+    retry_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    CONSTRAINT managed_postgres_local_logins_expiry_check CHECK ((expires_at > created_at)),
+    CONSTRAINT managed_postgres_local_logins_revoked_check CHECK (((state = 'revoked'::text) = (revoked_at IS NOT NULL))),
+    CONSTRAINT managed_postgres_local_logins_state_check CHECK ((state = ANY (ARRAY['issuing'::text, 'open'::text, 'revoking'::text, 'revoked'::text]))),
+    CONSTRAINT managed_postgres_local_logins_workspace_id_check CHECK (((char_length(workspace_id) >= 1) AND (char_length(workspace_id) <= 128)))
+);
+
+
+--
+-- Name: TABLE managed_postgres_local_logins; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.managed_postgres_local_logins IS 'ADR-20261203140817 developer-database logins for gregale dev --local; apid is the only writer; no secrets.';
+
+
+--
 -- Name: managed_postgres_migration_rehearsals; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -65575,8 +65634,10 @@ CREATE TABLE public.sandbox_browser_profiles (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    kind text DEFAULT 'browser'::text NOT NULL,
     CONSTRAINT sandbox_browser_profiles_bytes_check CHECK ((bytes >= 0)),
     CONSTRAINT sandbox_browser_profiles_generation_check CHECK ((generation >= 0)),
+    CONSTRAINT sandbox_browser_profiles_kind_check CHECK ((kind = ANY (ARRAY['browser'::text, 'desktop'::text]))),
     CONSTRAINT sandbox_browser_profiles_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9_-]{0,62}$'::text)),
     CONSTRAINT sandbox_browser_profiles_saved_check CHECK ((((generation = 0) = (storage_key IS NULL)) AND ((storage_key IS NULL) = (sealed_key IS NULL)) AND ((storage_key IS NULL) = (sha256 IS NULL)))),
     CONSTRAINT sandbox_browser_profiles_sealed_key_check CHECK (((sealed_key IS NULL) OR ((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 4096)))),
@@ -65590,6 +65651,13 @@ CREATE TABLE public.sandbox_browser_profiles (
 --
 
 COMMENT ON TABLE public.sandbox_browser_profiles IS 'ADR-20261128180713 §2 browser profiles; apid inserts rows, sets writer_session_id and delete_requested_at; agentd records saves and deletes rows.';
+
+
+--
+-- Name: COLUMN sandbox_browser_profiles.kind; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_browser_profiles.kind IS 'ADR-20261124075005 amendment 10: browser (a browser session''s Chromium profile) or desktop (a desktop session''s home); apid sets it at insert.';
 
 
 --
@@ -71219,6 +71287,14 @@ ALTER TABLE ONLY public.app_udp_listeners
 
 ALTER TABLE ONLY public.app_verification_contracts
     ADD CONSTRAINT app_verification_contracts_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: app_waf_emergency_exclusions app_waf_emergency_exclusions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_waf_emergency_exclusions
+    ADD CONSTRAINT app_waf_emergency_exclusions_pkey PRIMARY KEY (app_id, rule_id);
 
 
 --
@@ -77731,6 +77807,14 @@ ALTER TABLE ONLY public.managed_postgres_live_login_attempts
 
 ALTER TABLE ONLY public.managed_postgres_live_logins
     ADD CONSTRAINT managed_postgres_live_logins_pkey PRIMARY KEY (database_id);
+
+
+--
+-- Name: managed_postgres_local_logins managed_postgres_local_logins_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_local_logins
+    ADD CONSTRAINT managed_postgres_local_logins_pkey PRIMARY KEY (id);
 
 
 --
@@ -92587,6 +92671,20 @@ CREATE INDEX managed_postgres_live_keys_database_idx ON public.managed_postgres_
 
 
 --
+-- Name: managed_postgres_local_logins_app_live_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_local_logins_app_live_idx ON public.managed_postgres_local_logins USING btree (account_id, app_id) WHERE (state <> 'revoked'::text);
+
+
+--
+-- Name: managed_postgres_local_logins_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_local_logins_due_idx ON public.managed_postgres_local_logins USING btree (retry_at) WHERE (state <> 'revoked'::text);
+
+
+--
 -- Name: managed_postgres_migration_rehearsals_active; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -99476,6 +99574,13 @@ CREATE TRIGGER app_tasks_status_transition BEFORE UPDATE ON public.app_tasks FOR
 --
 
 CREATE TRIGGER app_usage_owner BEFORE INSERT ON public.usage_minutes FOR EACH ROW EXECUTE FUNCTION public.bind_app_usage_owner();
+
+
+--
+-- Name: app_waf_emergency_exclusions app_waf_emergency_exclusions_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER app_waf_emergency_exclusions_notify AFTER INSERT OR DELETE ON public.app_waf_emergency_exclusions FOR EACH ROW EXECUTE FUNCTION public.app_waf_emergency_exclusions_notify();
 
 
 --
@@ -109494,6 +109599,14 @@ ALTER TABLE ONLY public.app_verification_contracts
 
 
 --
+-- Name: app_waf_emergency_exclusions app_waf_emergency_exclusions_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_waf_emergency_exclusions
+    ADD CONSTRAINT app_waf_emergency_exclusions_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: app_wake_transitions app_wake_transitions_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -116827,6 +116940,14 @@ ALTER TABLE ONLY public.managed_postgres_live_login_attempts
 
 ALTER TABLE ONLY public.managed_postgres_live_logins
     ADD CONSTRAINT managed_postgres_live_logins_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: managed_postgres_local_logins managed_postgres_local_logins_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_local_logins
+    ADD CONSTRAINT managed_postgres_local_logins_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

@@ -134,6 +134,7 @@ touch them. The tables below map each earlier name.
 | `gregale routes` | `gregale api route` |
 | `gregale runs` | `gregale sandbox` |
 | `gregale sandbox-browser` | `gregale sandbox browser` |
+| `gregale sandbox-desktop` | `gregale sandbox desktop` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
 | `gregale sandbox-templates` | `gregale sandbox template` |
 | `gregale scan` | `gregale deploy --plan` |
@@ -315,6 +316,9 @@ touch them. The tables below map each earlier name.
 | `gregale edge-rules attack-mode` | `gregale edge rule attack-mode get` |
 | `gregale edge-rules attack-mode` | `gregale edge rule attack-mode set` |
 | `gregale edge-rules recipe` | `gregale edge rule recipe apply` |
+| `gregale edge-rules waf-emergency-exclude` | `gregale edge rule emergency disable` |
+| `gregale edge-rules waf-emergency-include` | `gregale edge rule emergency enable` |
+| `gregale edge-rules waf-emergency` | `gregale edge rule emergency list` |
 | `gregale edge-rules waf-exclude` | `gregale edge rule waf update` |
 | `gregale edge-rules waf-review` | `gregale edge rule waf review` |
 | `gregale events backfill-cancel` | `gregale event backfill cancel` |
@@ -644,6 +648,7 @@ touch them. The tables below map each earlier name.
 | `gregale run environments build` | `gregale sandbox environment publish` |
 | `gregale run tasks invoke` | `gregale sandbox task call` |
 | `gregale runs workflow rerun` | `gregale sandbox workflow retry` |
+| `gregale sandbox-browser captcha-channels` | `gregale sandbox browser captcha` |
 | `gregale sandbox-browser live` | `gregale sandbox browser watch` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
 | `gregale secrets audit` | `gregale env audit` |

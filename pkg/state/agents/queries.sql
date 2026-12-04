@@ -1609,17 +1609,20 @@ SELECT a.id, a.account_id, sqlc.arg(decision)::text, sqlc.arg(note)::text, sqlc.
 ON CONFLICT (approval_id) DO NOTHING;
 
 -- name: CountSandboxBrowserProfiles :one
--- ADR-20261128180713 §2: an account's profiles, against SandboxBrowserProfilesMax.
+-- ADR-20261128180713 §2: an account's profiles of one kind, against
+-- SandboxBrowserProfilesMax or SandboxDesktopProfilesMax (ADR-20261124075005
+-- amendment 10).
 SELECT count(*)::integer FROM sandbox_browser_profiles
- WHERE account_id=sqlc.arg(account_id)::text::uuid AND delete_requested_at IS NULL;
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND kind=sqlc.arg(kind)::text AND delete_requested_at IS NULL;
 
 -- name: LockSandboxBrowserProfile :one
 -- A profile by name, held for the transaction.
-SELECT id::text AS id, (delete_requested_at IS NOT NULL)::boolean AS deleting FROM sandbox_browser_profiles
+SELECT id::text AS id, (delete_requested_at IS NOT NULL)::boolean AS deleting, kind FROM sandbox_browser_profiles
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text FOR UPDATE;
 
 -- name: InsertSandboxBrowserProfile :one
-INSERT INTO sandbox_browser_profiles (account_id, name) VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text)
+INSERT INTO sandbox_browser_profiles (account_id, name, kind)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text, sqlc.arg(kind)::text)
 RETURNING id::text AS id;
 
 -- name: SandboxBrowserProfileHolders :many
@@ -1639,12 +1642,12 @@ UPDATE sandbox_sessions SET browser_profile_id=sqlc.arg(profile_id)::text::uuid,
  WHERE id=sqlc.arg(session_id)::text::uuid;
 
 -- name: ListSandboxBrowserProfiles :many
--- An account's profiles by name, with the live session writing each.
+-- An account's profiles of one kind by name, with the live session writing each.
 SELECT p.id::text AS id, p.name, p.bytes, p.generation, p.created_at, p.updated_at, p.last_used_at,
   coalesce((SELECT s.id::text FROM sandbox_sessions s WHERE s.id=p.writer_session_id
     AND s.state NOT IN ('closed', 'expired', 'failed')), '')::text AS in_use_by
  FROM sandbox_browser_profiles p
- WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.delete_requested_at IS NULL
+ WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.kind=sqlc.arg(kind)::text AND p.delete_requested_at IS NULL
  ORDER BY p.name LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: RequestSandboxBrowserProfileDelete :execrows
@@ -1656,7 +1659,7 @@ UPDATE sandbox_browser_profiles SET delete_requested_at=coalesce(delete_requeste
 -- What agentd boots a session's profile from.
 -- Its owner is the session's account or an organization, whose plan bounds
 -- its saves (ADR-20261203195815 §1).
-SELECT p.id::text AS profile_id, coalesce(sb.browser_profile_mode, '')::text AS mode, p.generation,
+SELECT p.id::text AS profile_id, coalesce(sb.browser_profile_mode, '')::text AS mode, p.kind, p.generation,
   coalesce(p.storage_key, '')::text AS storage_key, p.sealed_key, p.bytes, p.account_id::text AS owner_id,
   coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id), (SELECT o.plan FROM orgs o WHERE o.id=p.account_id),
     'free')::text AS owner_plan

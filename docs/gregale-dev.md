@@ -159,8 +159,8 @@ gregale dev --local --offline --reset  # same, with their data wiped first
   source) runs on this machine like a [local HTTP app](#run-http-apps-locally),
   with its development or start command.
 - **Datastores.** By default a Compose Postgres service is replaced by your
-  developer session's Postgres (start one with `gregale dev --postgres`), and
-  the session's buckets are given to every service. Any other datastore, and
+  developer session's Postgres (see [the session's data](#the-sessions-data-for-a-compose-project)
+  below), and the session's buckets are given to every service. Any other datastore, and
   Postgres when the session has none, runs from its Compose definition in a
   local container. `--offline` (or `--no-remote`) runs every datastore
   locally. Local datastores keep their data in a Docker volume between runs;
@@ -182,8 +182,30 @@ and there is no pause, snapshot or memory accounting: check those with
 (`API_URL: http://api:8080`) works between containers but not from a
 source service; use `GREGALE_SERVICE_API_URL` there. `--watch-command`,
 `--postgres` and `--bucket` are for a single app or functions and are refused
-in a Compose project. A Compose file of datastores only keeps the single-app
-behaviour above.
+by `gregale dev --local` in a Compose project. A Compose file of datastores
+only keeps the single-app behaviour above.
+
+### The session's data for a Compose project
+
+Without `--local`, `gregale dev --postgres` or `gregale dev --bucket NAME` in
+the Compose project's directory creates (or renews) that directory's
+developer session with a database and buckets, and deploys nothing:
+
+```sh
+gregale dev --postgres --bucket uploads   # once, or to renew the session
+gregale dev --local                       # runs the project against them
+gregale dev --stop                        # removes the session, its database and buckets
+```
+
+`gregale dev --local` then connects to the session's database with a login
+of its own: a `read_write` login as `DATABASE_URL` and a `migration` login as
+`MIGRATION_DATABASE_URL`, through a local relay that verifies the database's
+TLS. The logins are dropped when you stop, and expire at the end of the
+session's lease or after 12 hours, whichever is first. A session holds at
+most 4 of them at a time. The session expires at the end of its lease (set
+it with `--ttl`) and takes its database and buckets with it; run the command
+again to renew it. `--debug`, `--watch`, `--go-command`, `--postgres-seed`
+and `--once` need a deployed app and are refused here.
 
 ## Run functions locally
 

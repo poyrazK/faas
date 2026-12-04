@@ -266,6 +266,11 @@ var roleMatrixCells = []struct {
 	{OrgActionManageSupportAccess, state.OrgRoleDeveloper, false},
 	{OrgActionManageSupportAccess, state.OrgRoleViewer, false},
 	{OrgActionManageSupportAccess, state.OrgRoleBilling, false},
+	{OrgActionViewMemberUsage, state.OrgRoleOwner, true},
+	{OrgActionViewMemberUsage, state.OrgRoleAdmin, true},
+	{OrgActionViewMemberUsage, state.OrgRoleDeveloper, false},
+	{OrgActionViewMemberUsage, state.OrgRoleViewer, false},
+	{OrgActionViewMemberUsage, state.OrgRoleBilling, true},
 	{OrgActionSetApplicationStandardLocalIntent, state.OrgRoleOwner, true},
 	{OrgActionSetApplicationStandardLocalIntent, state.OrgRoleAdmin, true},
 	{OrgActionSetApplicationStandardLocalIntent, state.OrgRoleDeveloper, true},
@@ -667,6 +672,7 @@ func TestAllOrgActions_Complete(t *testing.T) {
 		OrgActionManagePreviews:                    true,
 		OrgActionManageSecurity:                    true,
 		OrgActionManageSupportAccess:               true,
+		OrgActionViewMemberUsage:                   true,
 	}
 	got := map[OrgAction]bool{}
 	for _, a := range AllOrgActions {

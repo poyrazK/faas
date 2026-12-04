@@ -388,6 +388,8 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/live":                              true, // dark behind FAAS_SANDBOX_BROWSER_LIVE
 	"GET /v1/browser-profiles":                                  true, // dark behind FAAS_SANDBOX_BROWSER_PROFILES
 	"DELETE /v1/browser-profiles/{name}":                        true,
+	"GET /v1/desktop-profiles":                                  true, // dark behind FAAS_SANDBOX_DESKTOP_PROFILES
+	"DELETE /v1/desktop-profiles/{name}":                        true,
 	"GET /v1/browser-recordings":                                true, // dark behind FAAS_SANDBOX_BROWSER_RECORDING
 	"GET /v1/sandboxes/{id}/recording":                          true,
 	"GET /v1/sandboxes/{id}/recording/timeline":                 true,
@@ -2117,16 +2119,19 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/mcp-task-compatibility":                                   "GetAppMCPTaskCompatibilityReport",
 	"PUT /v1/apps/{slug}/mcp-task-compatibility":                                   "PutAppMCPTaskCompatibilityReport",
 	"POST /v1/deployments/{id}/mcp-task-hold/retry":                                "RetryDeploymentMCPTaskHold",
-	"GET /v1/apps/{slug}/image-base":                                               "GetAppImageBase",         // literal hyphen; operationId getAppImageBase (ADR-20261127120000 amendment 1)
-	"GET /v1/apps/{slug}/edge-protection":                                          "GetAppEdgeProtection",    // literal hyphen, like env-diff; follows the spec operationId `getAppEdgeProtection`.
-	"GET /v1/apps/{slug}/env-diff":                                                 "GetAppEnvDiff",           // ADR-117 PR-C: env vars + secrets × scopes matrix; matches operationId `getAppEnvDiff` (auto-derivation would produce `GetAppsSlugEnv-diff` because of the literal hyphen in the path segment — the explicit map drops the slug placeholder + the hyphen for Go SDK hygiene, mirroring the `GetAppMetrics` / `GetAppSLO` / `GetAppDataUpstream` precedent above)
-	"GET /v1/apps/{slug}/openapi":                                                  "GetAppOpenAPI",           // issue #975 item #2 / ADR-126 — imported or auto-generated OpenAPI doc per app
-	"POST /v1/apps/{slug}/openapi":                                                 "ImportAppOpenAPI",        // manual upload (item #2 D2/D6); persists via UpsertAppOpenAPIDoc
-	"DELETE /v1/apps/{slug}/openapi":                                               "DeleteAppOpenAPI",        // idempotent wipe of the imported doc (item #2 D5 emits pg_notify)
-	"POST /v1/apps/{slug}/openapi/dry-run":                                         "DryRunAppOpenAPI",        // read-only edge-rule suggestions (item #2 D3)
-	"GET /v1/apps/{slug}/openapi/preview":                                          "PreviewAppOpenAPIPolicy", // read-only declared-vs-observed route-policy preview (roadmap item 11)
-	"POST /v1/apps/{slug}/openapi/apply":                                           "ApplyAppOpenAPIPolicy",   // explicit plan/confirm policy apply
-	"GET /v1/apps/{slug}/openapi/diff":                                             "DiffAppOpenAPIContract",  // ADR-121 production contract gate preview
+	"GET /v1/apps/{slug}/image-base":                                               "GetAppImageBase",              // literal hyphen; operationId getAppImageBase (ADR-20261127120000 amendment 1)
+	"GET /v1/apps/{slug}/edge-rules/waf-emergency":                                 "GetEdgeWAFEmergency",          // literal hyphens; ADR-20261202210153
+	"PUT /v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion":                "SetEdgeWAFEmergencyExclusion", // exclude=true
+	"DELETE /v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion":             "SetEdgeWAFEmergencyExclusion", // exclude=false
+	"GET /v1/apps/{slug}/edge-protection":                                          "GetAppEdgeProtection",         // literal hyphen, like env-diff; follows the spec operationId `getAppEdgeProtection`.
+	"GET /v1/apps/{slug}/env-diff":                                                 "GetAppEnvDiff",                // ADR-117 PR-C: env vars + secrets × scopes matrix; matches operationId `getAppEnvDiff` (auto-derivation would produce `GetAppsSlugEnv-diff` because of the literal hyphen in the path segment — the explicit map drops the slug placeholder + the hyphen for Go SDK hygiene, mirroring the `GetAppMetrics` / `GetAppSLO` / `GetAppDataUpstream` precedent above)
+	"GET /v1/apps/{slug}/openapi":                                                  "GetAppOpenAPI",                // issue #975 item #2 / ADR-126 — imported or auto-generated OpenAPI doc per app
+	"POST /v1/apps/{slug}/openapi":                                                 "ImportAppOpenAPI",             // manual upload (item #2 D2/D6); persists via UpsertAppOpenAPIDoc
+	"DELETE /v1/apps/{slug}/openapi":                                               "DeleteAppOpenAPI",             // idempotent wipe of the imported doc (item #2 D5 emits pg_notify)
+	"POST /v1/apps/{slug}/openapi/dry-run":                                         "DryRunAppOpenAPI",             // read-only edge-rule suggestions (item #2 D3)
+	"GET /v1/apps/{slug}/openapi/preview":                                          "PreviewAppOpenAPIPolicy",      // read-only declared-vs-observed route-policy preview (roadmap item 11)
+	"POST /v1/apps/{slug}/openapi/apply":                                           "ApplyAppOpenAPIPolicy",        // explicit plan/confirm policy apply
+	"GET /v1/apps/{slug}/openapi/diff":                                             "DiffAppOpenAPIContract",       // ADR-121 production contract gate preview
 	"GET /v1/apps/{slug}/github":                                                   "GetGitHubConnection",
 	"GET /v1/preview/{slug}/environment":                                           "GetPreviewEnvironmentStatus", // full recorded PR workload set, not one app's latest deployment
 	"GET /v1/apps/{slug}/github/deployment-policy":                                 "GetGitHubDeploymentPolicy",
@@ -3456,6 +3461,11 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/run-artifact-deliveries/{route}":                         "DeliverRunArtifact",
 	"GET /v1/apps/{slug}/run-artifact-deliveries/{route}/{delivery}":               "GetRunArtifactDelivery",
 	"POST /v1/apps/{slug}/run-artifact-deliveries/{route}/{delivery}/download-url": "SignRunArtifactDelivery",
+
+	// Literal hyphen; follows operationIds issueDevPostgresLocalLogin and
+	// revokeDevPostgresLocalLogin (ADR-20261203140817).
+	"POST /v1/dev/sessions/{project}/postgres/local-logins":        "IssueDevPostgresLocalLogin",
+	"DELETE /v1/dev/sessions/{project}/postgres/local-logins/{id}": "RevokeDevPostgresLocalLogin",
 }
 
 func main() {

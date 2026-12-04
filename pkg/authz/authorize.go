@@ -69,6 +69,7 @@ var allowRoleMatrix = map[OrgAction]map[state.OrgRole]bool{
 	OrgActionManagePreviews:            {state.OrgRoleOwner: true, state.OrgRoleAdmin: true},
 	OrgActionManageSecurity:            {state.OrgRoleOwner: true},
 	OrgActionManageSupportAccess:       {state.OrgRoleOwner: true, state.OrgRoleAdmin: true},
+	OrgActionViewMemberUsage:           {state.OrgRoleOwner: true, state.OrgRoleAdmin: true, state.OrgRoleBilling: true},
 	OrgActionSetApplicationStandardLocalIntent: {
 		state.OrgRoleOwner:     true,
 		state.OrgRoleAdmin:     true,

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/guest/runners/local"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // gregale dev --local (ADR-20261107210000).
@@ -147,3 +148,15 @@ func DevLocalListeningServerForTest(t *testing.T, projectDir string) (string, er
 
 // FunctionLimitsLine exposes functionLimitsLine.
 var FunctionLimitsLine = functionLimitsLine
+
+// AttachPostgresLocalLoginForTest connects the session's database through a
+// local login (ADR-20261203140817). It returns whether a login was used, the
+// injected env, the notes, and a cleanup that revokes the login.
+func AttachPostgresLocalLoginForTest(ctx context.Context, client *api.Client, project, workspaceID string, pg api.DevPostgresResponse) (bool, map[string]string, []string, func()) {
+	r := &devLocalRemote{Env: map[string]string{}}
+	used := r.attachPostgresLocalLogin(ctx, client, project, workspaceID, pg)
+	return used, r.Env, r.notes, r.close
+}
+
+// DevComposeDataOnlyConflictsForTest refuses flags that need a deployed app.
+var DevComposeDataOnlyConflictsForTest = devComposeDataOnlyConflicts

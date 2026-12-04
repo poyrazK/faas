@@ -60,11 +60,24 @@ them together with the rest of the project. One deploy supplies at most 32
 services this way, and each image counts against the app layer limit of your
 plan. Running the deploy again after rebuilding an image deploys the new
 image even when the Compose source did not change. `--local-images` cannot be combined with the other
-image or source flags, with `--diff` or `--dry-run`, or with an atomic release
-(`--atomic`, `--safe`, `--verify`, `--migrate`); deploy those projects through
-a registry. An `image:` service that sets `command:` or `entrypoint:` is
-refused for now: build it with `build:` and set the command in its
-Dockerfile instead.
+image or source flags.
+
+An atomic release (`--atomic`, `--safe`, `--verify`, `--migrate` and the
+other release flags) works with `--local-images`: each uploaded image is
+staged dark with the rest of the project and cut over together, and a
+`--migrate` release command runs in the uploaded image. As with any atomic
+release, every service must be a `build:` service: an `image:` service, local
+or from a registry, is refused. `--dry-run` and
+`--diff` show the plan, with each local-image service marked
+`image=from this machine (--local-images)`, without building or uploading
+anything; check the images themselves with `gregale doctor --boot`. An
+`image:` service's Compose `command:` and `entrypoint:` apply to its uploaded
+image as they would to a pulled one.
+
+```sh
+gregale deploy --local-images --dry-run          # the plan, nothing built
+gregale deploy --local-images --atomic --verify  # one coordinated release
+```
 
 Add `--boot` to check the image on your machine first:
 

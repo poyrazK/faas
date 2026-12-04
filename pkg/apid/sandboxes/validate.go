@@ -78,6 +78,7 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 			return validDesktop(acct, h.ephemeralShape(acct.Plan), &a, in, body.desktop, h.PreviewDomain != "")
 		},
 		func() *api.Problem { return h.validBrowserProfile(ctx, acct, &a, in.BrowserProfile) },
+		func() *api.Problem { return h.validDesktopProfile(acct, &a, in.DesktopProfile, body.desktop) },
 		func() *api.Problem { return h.validRecord(acct, &a, in.Record) },
 		func() *api.Problem { return validMaxActions(acct.Plan, &a, in.MaxActions) },
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },

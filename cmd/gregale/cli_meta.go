@@ -2135,7 +2135,7 @@ var cliCommands = []cliCommand{
 			}},
 			{Name: "status", Short: "Show subscription status"},
 			{Name: "egress-overage", Short: "Show or set billing for egress above the monthly allowance", Positionals: []string{"[on|off]"}, Flags: []cliFlag{{Name: "org", Short: "Use the election of an organization that owns its resources", Value: "SLUG"}}, Examples: []string{"gregale billing egress-overage", "gregale billing egress-overage on", "gregale billing egress-overage off --org acme"}},
-			{Name: "costs", Short: "Explain retained usage costs and source coverage", Flags: []cliFlag{{Name: "month", Short: "UTC usage month (defaults to current)", Value: "YYYY-MM"}, {Name: "org", Short: "Read the costs of an organization that owns its resources", Value: "SLUG"}, {Name: "json", Short: "Print the machine-readable cost report"}}, Examples: []string{"gregale billing costs --month 2026-10 --json", "gregale billing costs --org acme"}},
+			{Name: "costs", Short: "Explain retained usage costs and source coverage", Flags: []cliFlag{{Name: "month", Short: "UTC usage month (defaults to current)", Value: "YYYY-MM"}, {Name: "org", Short: "Read the costs of an organization that owns its resources", Value: "SLUG"}, {Name: "by", Short: "Group the costs by project, the member who created each app, or the member who deployed it", Value: "project|creator|deployer"}, {Name: "json", Short: "Print the machine-readable cost report"}}, Examples: []string{"gregale billing costs --month 2026-10 --json", "gregale billing costs --org acme", "gregale billing costs --org acme --by project"}},
 			{Name: "forecast", Short: "Show usage cost forecasts and their availability", Flags: []cliFlag{{Name: "month", Short: "UTC usage month (defaults to current)", Value: "YYYY-MM"}, {Name: "json", Short: "Print the machine-readable forecast"}}, Examples: []string{"gregale billing forecast --json"}},
 			{Name: "budget-preview", Short: "Preview a budget's cost and workload consequences without writes", Flags: []cliFlag{{Name: "file", Short: "Budget spec JSON file", Value: "PATH"}, {Name: "org", Short: "Preview an organization budget", Value: "SLUG"}, {Name: "json", Short: "Print the machine-readable preview"}}, Examples: []string{"gregale billing budget-preview --file budget.json --json"}},
 			{Name: "budgets", Short: "Manage monitored alerts, preview stopping and budget drafts", Subcommands: []cliSub{
@@ -4646,6 +4646,24 @@ var cliCommands = []cliCommand{
 				{Name: "add", Short: "CRS rule IDs to exclude, comma-separated", Value: "IDS"},
 				{Name: "remove", Short: "CRS rule IDs to stop excluding, comma-separated", Value: "IDS"},
 			}},
+			{Name: "waf-emergency", Short: "List the Gregale WAF emergency rules that check the app's requests", Notes: []string{
+				"Gregale emergency rules are virtual patches for newly published exploits, checked for every app on every plan before its own rules. observe records matches; block answers 403.",
+				"Their matches appear in edge rule events as \"Gregale emergency rule GM-NNNN\".",
+			}, Examples: []string{
+				"gregale edge rule emergency list --app my-api",
+			}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "slug"},
+			}},
+			{Name: "waf-emergency-exclude", Short: "Stop one Gregale WAF emergency rule checking the app's requests", Positionals: []string{"<GM-NNNN>"}, Examples: []string{
+				"gregale edge rule emergency disable GM-0001 --app my-api",
+			}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "slug"},
+			}},
+			{Name: "waf-emergency-include", Short: "Let an excluded Gregale WAF emergency rule check the app's requests again", Positionals: []string{"<GM-NNNN>"}, Examples: []string{
+				"gregale edge rule emergency enable GM-0001 --app my-api",
+			}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug (defaults to linked project context)", Value: "slug"},
+			}},
 			{Name: "rollback", Short: "Restore an app's edge rules to a recorded version", Notes: []string{"The restore is recorded as a new version."}, Examples: []string{
 				"gregale edge rule rollback --app my-api --to 12",
 			}, Flags: []cliFlag{
@@ -5322,8 +5340,20 @@ var cliCommands = []cliCommand{
 			{Name: "captcha-channels", Short: "Choose the notification channels that get CAPTCHA alerts, beside the email", Subcommands: []cliSub{
 				{Name: subList, Short: "List the channels that get CAPTCHA alerts"},
 				{Name: "set", Short: "Replace them with these channels, by name", Positionals: []string{"<channel>..."},
-					Examples: []string{"gregale sandbox browser captcha-channels set ops-slack"}},
+					Examples: []string{"gregale sandbox browser captcha set ops-slack"}},
 				{Name: "clear", Short: "Send CAPTCHA alerts by email only"},
+			}},
+		},
+	},
+	{
+		// ADR-20261124075005 amendment 10: saved desktop profiles.
+		Name:    "sandbox-desktop",
+		DocSlug: "sandbox-desktop",
+		Short:   "Manage sandbox desktop profiles",
+		Subcommands: []cliSub{
+			{Name: "profiles", Short: "List or delete saved desktop profiles (a desktop's home between sessions)", Subcommands: []cliSub{
+				{Name: subList, Short: "List saved desktop profiles and the session holding each"},
+				{Name: subRm, Short: "Delete a profile; refused while a live session holds it", Positionals: []string{"<name>"}},
 			}},
 		},
 	},

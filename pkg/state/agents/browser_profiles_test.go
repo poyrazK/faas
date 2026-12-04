@@ -66,6 +66,56 @@ func TestBrowserProfileHolders(t *testing.T) {
 	}
 }
 
+// TestDesktopProfileKinds: desktop profiles (ADR-20261124075005 amendment
+// 10) are rows of their own kind, counted, listed and deleted apart from
+// browser profiles, with names both kinds share.
+func TestDesktopProfileKinds(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	desktop := func(name string) (agents.Sandbox, error) {
+		return s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{DesktopResolution: "1024x768",
+			BrowserProfile: &agents.BrowserProfileClaim{Name: name, Mode: agents.BrowserProfileReadWrite, Kind: agents.ProfileKindDesktop, Max: 1}}))
+	}
+	if _, err := profileSession(t, s, "shop", agents.BrowserProfileReadOnly); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := desktop("work")
+	if err != nil {
+		t.Fatalf("a desktop profile beside a browser one, each within its own count: %v", err)
+	}
+	if got, err := s.SessionBrowserProfile(ctx, sb.ID); err != nil || got.Kind != agents.ProfileKindDesktop {
+		t.Fatalf("desktop session's profile %+v, %v", got, err)
+	}
+	var kind *agents.ProfileKindError
+	var pe *agents.ProfileError
+	if _, err := desktop("shop"); !errors.As(err, &kind) || kind.Kind != agents.ProfileKindBrowser || !errors.As(err, &pe) ||
+		pe.Kind != agents.ProfileKindDesktop {
+		t.Fatalf("a desktop session naming a browser profile = %v", err)
+	}
+	if _, err := profileSession(t, s, "work", agents.BrowserProfileReadOnly); !errors.As(err, &kind) || kind.Kind != agents.ProfileKindDesktop {
+		t.Fatalf("a browser session naming a desktop profile = %v", err)
+	}
+	var limit *agents.LimitError
+	if _, err := desktop("home"); !errors.As(err, &limit) || limit.Limit != "SandboxDesktopProfilesMax" {
+		t.Fatalf("past the plan's desktop profiles = %v", err)
+	}
+	if list, err := s.Profiles(ctx, account, agents.ProfileKindDesktop, 10); err != nil || len(list) != 1 || list[0].Name != "work" ||
+		list[0].InUseBy != sb.ID {
+		t.Fatalf("desktop profiles %+v, %v", list, err)
+	}
+	if list, err := s.BrowserProfiles(ctx, account, 10); err != nil || len(list) != 1 || list[0].Name != "shop" {
+		t.Fatalf("browser profiles %+v, %v", list, err)
+	}
+	if err := s.DeleteProfile(ctx, account, agents.ProfileKindDesktop, "shop"); !errors.Is(err, agents.ErrNotFound) {
+		t.Fatalf("a desktop delete of a browser profile = %v", err)
+	}
+	var inUse *agents.BrowserProfileInUseError
+	if err := s.DeleteProfile(ctx, account, agents.ProfileKindDesktop, "work"); !errors.As(err, &inUse) || !errors.As(err, &pe) ||
+		pe.Kind != agents.ProfileKindDesktop {
+		t.Fatalf("delete a held desktop profile = %v", err)
+	}
+}
+
 func TestBrowserProfileSaves(t *testing.T) {
 	pool, s := agentdFixture(t)
 	ctx := context.Background()

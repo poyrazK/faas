@@ -18,6 +18,7 @@ import (
 // links statically. Use the same checkout's real vmmd, built by make test-metal.
 func newMetalVMM(t *testing.T, timeout time.Duration) *JailerVMM {
 	t.Helper()
+	requireMetalFirecrackerVersion(t)
 	path := os.Getenv("FAAS_TEST_VMMD_BINARY")
 	if path == "" {
 		t.Fatal("set FAAS_TEST_VMMD_BINARY to a static vmmd built from this checkout (make test-metal does this)")

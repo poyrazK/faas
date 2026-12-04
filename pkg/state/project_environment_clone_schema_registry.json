@@ -3098,6 +3098,20 @@
     }
   },
   {
+    "table": "app_waf_emergency_exclusions",
+    "columns": [
+      "app_id",
+      "created_at",
+      "created_by",
+      "rule_id"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app"
+    }
+  },
+  {
     "table": "app_wake_transitions",
     "columns": [
       "app_id",
@@ -11750,6 +11764,23 @@
       "sealed_login",
       "sealed_login_sig",
       "slot"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_postgres_local_logins",
+    "columns": [
+      "account_id",
+      "actor_user_id",
+      "app_id",
+      "created_at",
+      "database_id",
+      "expires_at",
+      "id",
+      "retry_at",
+      "revoked_at",
+      "state",
+      "workspace_id"
     ],
     "kind": "operational"
   },
@@ -24618,6 +24649,7 @@
       "delete_requested_at",
       "generation",
       "id",
+      "kind",
       "last_used_at",
       "name",
       "sealed_key",

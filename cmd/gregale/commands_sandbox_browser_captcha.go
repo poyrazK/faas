@@ -12,7 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const sandboxBrowserCaptchaUsage = "usage: gregale sandbox browser captcha-channels <list|set <channel>...|clear>"
+const sandboxBrowserCaptchaUsage = "usage: gregale sandbox browser captcha <list|set <channel>...|clear>"
 
 func cmdSandboxBrowserCaptchaChannels(args []string) int {
 	if len(args) == 0 {
@@ -42,7 +42,7 @@ func cmdSandboxBrowserCaptchaChannels(args []string) int {
 		return jsonOut(writeNDJSON(out.Channels))
 	}
 	if len(out.Channels) == 0 {
-		printEmptyResult("CAPTCHA alert channels", "CAPTCHA alerts go by email only; bind channels with gregale sandbox browser captcha-channels set <channel>", "")
+		printEmptyResult("CAPTCHA alert channels", "CAPTCHA alerts go by email only; bind channels with gregale sandbox browser captcha set <channel>", "")
 		return 0
 	}
 	for _, ch := range out.Channels {

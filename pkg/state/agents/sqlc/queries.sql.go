@@ -695,12 +695,19 @@ func (q *Queries) CountQueuedSandboxSessions(ctx context.Context, db DBTX, accou
 
 const countSandboxBrowserProfiles = `-- name: CountSandboxBrowserProfiles :one
 SELECT count(*)::integer FROM sandbox_browser_profiles
- WHERE account_id=$1::text::uuid AND delete_requested_at IS NULL
+ WHERE account_id=$1::text::uuid AND kind=$2::text AND delete_requested_at IS NULL
 `
 
-// ADR-20261128180713 §2: an account's profiles, against SandboxBrowserProfilesMax.
-func (q *Queries) CountSandboxBrowserProfiles(ctx context.Context, db DBTX, accountID string) (int32, error) {
-	row := db.QueryRow(ctx, countSandboxBrowserProfiles, accountID)
+type CountSandboxBrowserProfilesParams struct {
+	AccountID string
+	Kind      string
+}
+
+// ADR-20261128180713 §2: an account's profiles of one kind, against
+// SandboxBrowserProfilesMax or SandboxDesktopProfilesMax (ADR-20261124075005
+// amendment 10).
+func (q *Queries) CountSandboxBrowserProfiles(ctx context.Context, db DBTX, arg CountSandboxBrowserProfilesParams) (int32, error) {
+	row := db.QueryRow(ctx, countSandboxBrowserProfiles, arg.AccountID, arg.Kind)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -3066,17 +3073,19 @@ func (q *Queries) InsertSandboxAction(ctx context.Context, db DBTX, arg InsertSa
 }
 
 const insertSandboxBrowserProfile = `-- name: InsertSandboxBrowserProfile :one
-INSERT INTO sandbox_browser_profiles (account_id, name) VALUES ($1::text::uuid, $2::text)
+INSERT INTO sandbox_browser_profiles (account_id, name, kind)
+VALUES ($1::text::uuid, $2::text, $3::text)
 RETURNING id::text AS id
 `
 
 type InsertSandboxBrowserProfileParams struct {
 	AccountID string
 	Name      string
+	Kind      string
 }
 
 func (q *Queries) InsertSandboxBrowserProfile(ctx context.Context, db DBTX, arg InsertSandboxBrowserProfileParams) (string, error) {
-	row := db.QueryRow(ctx, insertSandboxBrowserProfile, arg.AccountID, arg.Name)
+	row := db.QueryRow(ctx, insertSandboxBrowserProfile, arg.AccountID, arg.Name, arg.Kind)
 	var id string
 	err := row.Scan(&id)
 	return id, err
@@ -4035,12 +4044,13 @@ SELECT p.id::text AS id, p.name, p.bytes, p.generation, p.created_at, p.updated_
   coalesce((SELECT s.id::text FROM sandbox_sessions s WHERE s.id=p.writer_session_id
     AND s.state NOT IN ('closed', 'expired', 'failed')), '')::text AS in_use_by
  FROM sandbox_browser_profiles p
- WHERE p.account_id=$1::text::uuid AND p.delete_requested_at IS NULL
- ORDER BY p.name LIMIT $2::integer
+ WHERE p.account_id=$1::text::uuid AND p.kind=$2::text AND p.delete_requested_at IS NULL
+ ORDER BY p.name LIMIT $3::integer
 `
 
 type ListSandboxBrowserProfilesParams struct {
 	AccountID string
+	Kind      string
 	MaxRows   int32
 }
 
@@ -4055,9 +4065,9 @@ type ListSandboxBrowserProfilesRow struct {
 	InUseBy    string
 }
 
-// An account's profiles by name, with the live session writing each.
+// An account's profiles of one kind by name, with the live session writing each.
 func (q *Queries) ListSandboxBrowserProfiles(ctx context.Context, db DBTX, arg ListSandboxBrowserProfilesParams) ([]ListSandboxBrowserProfilesRow, error) {
-	rows, err := db.Query(ctx, listSandboxBrowserProfiles, arg.AccountID, arg.MaxRows)
+	rows, err := db.Query(ctx, listSandboxBrowserProfiles, arg.AccountID, arg.Kind, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -5371,7 +5381,7 @@ func (q *Queries) LockPendingSandboxBrowserProfileSave(ctx context.Context, db D
 }
 
 const lockSandboxBrowserProfile = `-- name: LockSandboxBrowserProfile :one
-SELECT id::text AS id, (delete_requested_at IS NOT NULL)::boolean AS deleting FROM sandbox_browser_profiles
+SELECT id::text AS id, (delete_requested_at IS NOT NULL)::boolean AS deleting, kind FROM sandbox_browser_profiles
  WHERE account_id=$1::text::uuid AND name=$2::text FOR UPDATE
 `
 
@@ -5383,13 +5393,14 @@ type LockSandboxBrowserProfileParams struct {
 type LockSandboxBrowserProfileRow struct {
 	ID       string
 	Deleting bool
+	Kind     string
 }
 
 // A profile by name, held for the transaction.
 func (q *Queries) LockSandboxBrowserProfile(ctx context.Context, db DBTX, arg LockSandboxBrowserProfileParams) (LockSandboxBrowserProfileRow, error) {
 	row := db.QueryRow(ctx, lockSandboxBrowserProfile, arg.AccountID, arg.Name)
 	var i LockSandboxBrowserProfileRow
-	err := row.Scan(&i.ID, &i.Deleting)
+	err := row.Scan(&i.ID, &i.Deleting, &i.Kind)
 	return i, err
 }
 
@@ -7159,7 +7170,7 @@ func (q *Queries) SandboxEgressProxyInUse(ctx context.Context, db DBTX, arg Sand
 }
 
 const sandboxSessionBrowserProfile = `-- name: SandboxSessionBrowserProfile :one
-SELECT p.id::text AS profile_id, coalesce(sb.browser_profile_mode, '')::text AS mode, p.generation,
+SELECT p.id::text AS profile_id, coalesce(sb.browser_profile_mode, '')::text AS mode, p.kind, p.generation,
   coalesce(p.storage_key, '')::text AS storage_key, p.sealed_key, p.bytes, p.account_id::text AS owner_id,
   coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id), (SELECT o.plan FROM orgs o WHERE o.id=p.account_id),
     'free')::text AS owner_plan
@@ -7170,6 +7181,7 @@ SELECT p.id::text AS profile_id, coalesce(sb.browser_profile_mode, '')::text AS 
 type SandboxSessionBrowserProfileRow struct {
 	ProfileID  string
 	Mode       string
+	Kind       string
 	Generation int32
 	StorageKey string
 	SealedKey  []byte
@@ -7187,6 +7199,7 @@ func (q *Queries) SandboxSessionBrowserProfile(ctx context.Context, db DBTX, ses
 	err := row.Scan(
 		&i.ProfileID,
 		&i.Mode,
+		&i.Kind,
 		&i.Generation,
 		&i.StorageKey,
 		&i.SealedKey,

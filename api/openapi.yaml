@@ -27514,6 +27514,64 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/dev/sessions/{project}/postgres/local-logins:
+    parameters:
+      - name: project
+        in: path
+        required: true
+        description: Local project label of the developer session whose database gets the login, as for PUT /v1/dev/sessions/{project}.
+        schema: { type: string, pattern: '^[a-z0-9]([a-z0-9-]{1,38})[a-z0-9]$', minLength: 3, maxLength: 40 }
+    post:
+      tags: [dev]
+      operationId: issueDevPostgresLocalLogin
+      summary: Issue a local login for the developer session's database.
+      description: Creates a read_write login and a migration login on the session's own developer database, for `gregale dev --local`. The connection URLs are returned once and never stored. A login expires at the session lease end or after 12 hours, whichever comes first; a session holds at most 4 open logins.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DevPostgresLocalLoginRequest' }
+      responses:
+        '201':
+          description: The login's connection URLs.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevPostgresLocalLoginResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/dev/sessions/{project}/postgres/local-logins/{id}:
+    parameters:
+      - name: project
+        in: path
+        required: true
+        description: Local project label of the developer session that holds the login.
+        schema: { type: string, pattern: '^[a-z0-9]([a-z0-9-]{1,38})[a-z0-9]$', minLength: 3, maxLength: 40 }
+      - name: id
+        in: path
+        required: true
+        description: The local login's ID.
+        schema: { type: string, minLength: 1, maxLength: 64 }
+      - name: workspace_id
+        in: query
+        required: true
+        description: Workspace ID of the developer session.
+        schema: { type: string, pattern: '^[a-f0-9]{32}$' }
+    delete:
+      tags: [dev]
+      operationId: revokeDevPostgresLocalLogin
+      summary: Revoke a local login.
+      description: Drops both logins of a local login on the developer database.
+      responses:
+        '204': { description: Both logins of the local login were dropped. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/dev/sessions/{project}/seed:
     parameters:
       - name: project
@@ -51806,6 +51864,77 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/apps/{slug}/edge-rules/waf-emergency:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [edge_rules]
+      operationId: getEdgeWAFEmergency
+      summary: The Gregale WAF emergency rules that check the app's requests.
+      description: |
+        Gregale emergency rules are virtual patches for newly published
+        exploits. They check every app's requests before the app's own edge
+        rules, on every plan. A rule in observe records its matches; a rule in
+        block answers 403. Lists the active rules and the rules this app
+        excludes. A rule's matches appear in the app's edge rule events as
+        "Gregale emergency rule GM-NNNN".
+      responses:
+        '200':
+          description: The active rules and the app's exclusions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EdgeWAFEmergencyAppResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: rule
+        in: path
+        required: true
+        description: Emergency rule id, GM-0001 to GM-9999.
+        schema: { type: string, pattern: '^GM-[0-9]{4}$' }
+    put:
+      tags: [edge_rules]
+      operationId: excludeEdgeWAFEmergencyRule
+      summary: Stop one Gregale WAF emergency rule checking the app's requests.
+      description: |
+        Excludes the rule for this app; repeating it changes nothing. The
+        rule must be a current emergency rule. An app excludes at most 50.
+        Gateways apply the change within seconds.
+      responses:
+        '200':
+          description: The app's rules and exclusions after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EdgeWAFEmergencyAppResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The app already excludes 50 emergency rules (`edge_waf_emergency_exclusion_limit`, with `limit` and `observed`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [edge_rules]
+      operationId: includeEdgeWAFEmergencyRule
+      summary: Let an excluded Gregale WAF emergency rule check the app's requests again.
+      description: Removes the app's exclusion of the rule; removing one the app does not have changes nothing.
+      responses:
+        '200':
+          description: The app's rules and exclusions once the exclusion is removed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EdgeWAFEmergencyAppResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/apps/{slug}/edge-rules/stats:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -66178,6 +66307,12 @@ paths:
           in: query
           description: Current or historical UTC usage month; defaults to the current month.
           schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' }
+        - name: by
+          in: query
+          description: >-
+            Also group the account's usage: `project`, `creator` (who created each
+            app) or `deployer` (who made the deployment that ran).
+          schema: { type: string, enum: [project, creator, deployer] }
       responses:
         '200':
           description: Account-owned cost breakdown, coverage, forecasts, and separate invoice facts.
@@ -77558,6 +77693,13 @@ paths:
           in: query
           description: UTC usage month of the organization's report; defaults to the current month.
           schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' }
+        - name: by
+          in: query
+          description: >-
+            Also group the organization's usage: `project`, `creator` (the member
+            who created each app) or `deployer` (the member who made the deployment
+            that ran). `creator` and `deployer` need an owner, admin or billing member.
+          schema: { type: string, enum: [project, creator, deployer] }
       responses:
         '200':
           description: Organization-owned cost breakdown, coverage, forecasts, and separate invoice facts.
@@ -100348,6 +100490,33 @@ components:
           type: array
           items: { type: string }
           description: The account's managed Redis cache apps among the report's applications, so a listing can show caches on their own lines. Their cost is already in the meters. Omitted when the account has none.
+        breakdown: { $ref: '#/components/schemas/FinancialCostBreakdown' }
+    FinancialCostBreakdown:
+      type: object
+      description: The report's allocations summed by the requested grouping; present only when the request named `by`. The groups add up to the meters' allocated totals.
+      required: [by, groups]
+      properties:
+        by: { type: string, enum: [project, creator, deployer] }
+        groups: { type: array, items: { $ref: '#/components/schemas/FinancialCostGroup' } }
+    FinancialCostGroup:
+      type: object
+      description: One project, member or other bucket, largest net cost first. `id` is the project or account ID and is absent for a bucket that names no row.
+      required: [name, kind, net_millicents, meters]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [project, member, automation, job, none, deleted, account] }
+        net_millicents: { type: integer, format: int64 }
+        meters: { type: array, items: { $ref: '#/components/schemas/FinancialCostGroupMeter' } }
+    FinancialCostGroupMeter:
+      type: object
+      description: One meter's quantity and net cost within a cost group.
+      required: [meter, unit, quantity, net_millicents]
+      properties:
+        meter: { type: string }
+        unit: { type: string }
+        quantity: { type: integer, format: int64 }
+        net_millicents: { type: integer, format: int64 }
     FinancialForecastResponse:
       type: object
       description: Meter projections; a complete bill forecast requires all bill components.
@@ -116107,6 +116276,24 @@ components:
         status: { type: string, enum: [completed, failed, in_progress] }
         duration_ms: { type: integer, minimum: 0, maximum: 3600000 }
         reason: { type: string, maxLength: 512 }
+
+    DevPostgresLocalLoginRequest:
+      description: Selects the developer session whose database gets a local login.
+      type: object
+      required: [workspace_id]
+      properties:
+        workspace_id: { type: string, pattern: '^[a-f0-9]{32}$' }
+
+    DevPostgresLocalLoginResponse:
+      description: A local login on a developer database. The URLs are returned once.
+      type: object
+      required: [id, database_id, expires_at, database_url, migration_database_url]
+      properties:
+        id: { type: string }
+        database_id: { type: string }
+        expires_at: { type: string, format: date-time }
+        database_url: { type: string, description: A read_write login, as the session app's DATABASE_URL. }
+        migration_database_url: { type: string, description: A login that can change the schema, as the session app's MIGRATION_DATABASE_URL. }
 
     RecordDevSyncRequest:
       description: Redacted edit-to-live receipt written by the developer CLI.
@@ -135015,6 +135202,33 @@ components:
           items: { type: string }
         waf_score: { type: integer, minimum: 0, maximum: 10000, description: CRS inbound anomaly score of a kind=waf detection. }
 
+    EdgeWAFEmergencyAppResponse:
+      description: The Gregale WAF emergency rules that check an app's requests, and the ones it excludes.
+      type: object
+      required: [app_id, rules, exclusions, max_exclusions]
+      properties:
+        app_id: { type: string, format: uuid }
+        rules:
+          type: array
+          maxItems: 50
+          description: Active rules (observe or block).
+          items: { $ref: '#/components/schemas/EdgeWAFEmergencyAppRule' }
+        exclusions:
+          type: array
+          maxItems: 50
+          description: Every rule the app excludes, including rules Gregale has since retired.
+          items: { type: string, pattern: '^GM-[0-9]{4}$' }
+        max_exclusions: { type: integer, minimum: 1, description: Most rules one app can exclude. }
+    EdgeWAFEmergencyAppRule:
+      description: One active Gregale WAF emergency rule.
+      type: object
+      required: [id, title, reference, mode, excluded]
+      properties:
+        id: { type: string, pattern: '^GM-[0-9]{4}$' }
+        title: { type: string, description: What the rule stops. }
+        reference: { type: string, description: CVE or advisory the rule answers. }
+        mode: { type: string, enum: [observe, block], description: 'observe records matches; block answers 403.' }
+        excluded: { type: boolean, description: 'The app excludes the rule, so it does not run for this app.' }
     EdgeWAFReviewResponse:
       description: An app's sampled kind=waf detections grouped for a false-positive review.
       type: object

@@ -95,8 +95,10 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261202085353200_sandbox_actions_desktop.sql", "20261202085353300_sandbox_actions_desktop_validate.sql",
 		// ADR-20261202083459: browser challenges, egress proxies.
 		"20261203080756100_sandbox_browser_challenges.sql", "20261203080756200_sandbox_egress_proxies.sql",
+		// ADR-20261124075005 amendment 10: desktop profiles.
+		"20261204070303100_sandbox_desktop_profiles.sql", "20261204070303200_sandbox_desktop_profiles_validate.sql",
 		// ADR-20261203195815: organization profiles and session caps.
-		"20261203195815100_sandbox_browser_org_profiles_caps.sql"} {
+		"20261204101334100_sandbox_browser_org_profiles_caps.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

@@ -96,6 +96,11 @@ type Handler struct {
 	// loads and saves profiles and agentd reserves their saves. Off, they
 	// are sandbox_unsupported.
 	BrowserProfiles bool
+	// DesktopProfiles is FAAS_SANDBOX_DESKTOP_PROFILES: desktop_profile at
+	// create and the /v1/desktop-profiles routes (ADR-20261124075005
+	// amendment 10), once the desktop image, vmmd and agentd load and save
+	// them. Off, they are sandbox_unsupported.
+	DesktopProfiles bool
 	// BrowserRecording is FAAS_SANDBOX_BROWSER_RECORDING: record at create
 	// and the recording routes (ADR-20261201081510), once vmmd uploads
 	// recordings and agentd reserves their segments. Off, they are
@@ -583,7 +588,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrSandboxNotForkable):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotForkable, "Sandbox cannot be forked",
 			"only a running session, or a paused one with a capture, forks; not a task or a closing session")
-	case errors.As(err, new(*agentstore.BrowserProfileInUseError)), errors.Is(err, agentstore.ErrBrowserProfileDeleting):
+	case errors.As(err, new(*agentstore.BrowserProfileInUseError)), errors.Is(err, agentstore.ErrBrowserProfileDeleting),
+		errors.As(err, new(*agentstore.ProfileKindError)):
 		return browserProfileProblem(err)
 	case errors.Is(err, agentstore.ErrBrowserProfileNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeBrowserProfileNotFound, "Browser profile not found",

@@ -43,6 +43,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`github`](#github) | Connect GitHub and bind apps to repositories |
 | [`registry`](#registry) | Manage registry credentials, signing keys and published images |
 | [`app`](#app) | Inspect, change, scale and operate apps |
+| [`sandbox`](#sandbox) | Run code in disposable sandboxes and inspect past runs |
 | [`invocation`](#invocation) | Run apps and functions, inspect calls and wait for results |
 | [`function`](#function) | Generate typed clients for calls between a project&#39;s functions |
 | [`env`](#env) | Set, list and sync an app&#39;s sealed variables |
@@ -3416,6 +3417,35 @@ Show policy convergence and fresh gateway traffic wiring
 `gregale app traffic-status [<app>]`
 
 
+## sandbox
+
+Run code in disposable sandboxes and inspect past runs
+
+`gregale sandbox [<subcommand>]`
+
+### sandbox desktop
+
+Manage sandbox desktop profiles
+
+#### sandbox desktop profiles
+
+List or delete saved desktop profiles (a desktop&#39;s home between sessions)
+
+`gregale sandbox desktop profiles <list|rm>`
+
+##### sandbox desktop profiles list
+
+List saved desktop profiles and the session holding each
+
+`gregale sandbox desktop profiles list`
+
+##### sandbox desktop profiles rm
+
+Delete a profile; refused while a live session holds it
+
+`gregale sandbox desktop profiles rm <name>`
+
+
 ## invocation
 
 Run apps and functions, inspect calls and wait for results
@@ -4328,7 +4358,7 @@ Manage edge rules, rule lists, caching and CORS
 
 Route, rewrite, protect or rate-limit an app&#39;s requests at the edge
 
-`gregale edge rule [waf|attack-mode|recipe|list|summary|trace|create|get|update|delete|history|recipes|suggest|stats|review|events|rollback] [--app <slug>] [--kind <value>]`
+`gregale edge rule [waf|attack-mode|recipe|emergency|list|summary|trace|create|get|update|delete|history|recipes|suggest|stats|review|events|rollback] [--app <slug>] [--kind <value>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -4498,6 +4528,64 @@ gregale edge rule recipe apply allow-ips-only --app my-api --set cidrs=203.0.113
 ```
 
 Use --enforce to enforce it immediately.
+
+#### edge rule emergency
+
+list · disable · enable
+
+`gregale edge rule emergency <list|disable|enable>`
+
+##### edge rule emergency list
+
+List the Gregale WAF emergency rules that check the app&#39;s requests
+
+`gregale edge rule emergency list [--app <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project context) |  |
+
+Examples:
+
+```sh
+gregale edge rule emergency list --app my-api
+```
+
+Gregale emergency rules are virtual patches for newly published exploits, checked for every app on every plan before its own rules. observe records matches; block answers 403.
+
+Their matches appear in edge rule events as &#34;Gregale emergency rule GM-NNNN&#34;.
+
+##### edge rule emergency disable
+
+Stop one Gregale WAF emergency rule checking the app&#39;s requests
+
+`gregale edge rule emergency disable [--app <slug>] <GM-NNNN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project context) |  |
+
+Examples:
+
+```sh
+gregale edge rule emergency disable GM-0001 --app my-api
+```
+
+##### edge rule emergency enable
+
+Let an excluded Gregale WAF emergency rule check the app&#39;s requests again
+
+`gregale edge rule emergency enable [--app <slug>] <GM-NNNN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project context) |  |
+
+Examples:
+
+```sh
+gregale edge rule emergency enable GM-0001 --app my-api
+```
 
 #### edge rule list
 
@@ -12738,12 +12826,13 @@ Show subscription status
 
 Explain retained usage costs and source coverage
 
-`gregale billing costs [--month <YYYY-MM>] [--org <SLUG>] [--json]`
+`gregale billing costs [--month <YYYY-MM>] [--org <SLUG>] [--by <project|creator|deployer>] [--json]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--month <YYYY-MM>` | UTC usage month (defaults to current) |  |
 | `--org <SLUG>` | Read the costs of an organization that owns its resources |  |
+| `--by <project|creator|deployer>` | Group the costs by project, the member who created each app, or the member who deployed it |  |
 | `--json` | Print the machine-readable cost report |  |
 
 Examples:
@@ -12751,6 +12840,7 @@ Examples:
 ```sh
 gregale billing costs --month 2026-10 --json
 gregale billing costs --org acme
+gregale billing costs --org acme --by project
 ```
 
 ### billing forecast

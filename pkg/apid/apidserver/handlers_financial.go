@@ -5,9 +5,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/costbreakdown"
 	"github.com/onebox-faas/faas/pkg/apid/orgbilling"
 	"github.com/onebox-faas/faas/pkg/billing"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -15,8 +18,13 @@ import (
 
 func (s *server) getFinancialCosts(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	now := time.Now().UTC()
-	start, problem := financialMonth(r, now)
+	start, problem := financialMonth(r, now, "by")
 	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	by := r.URL.Query().Get("by")
+	if problem := s.financialBreakdownAllowed(r, acct, by); problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
@@ -24,6 +32,12 @@ func (s *server) getFinancialCosts(w http.ResponseWriter, r *http.Request, acct 
 	if err != nil {
 		api.WriteProblem(w, s.financialFailure(r, "costs", err))
 		return
+	}
+	if by != "" {
+		if report.Breakdown, err = costbreakdown.Build(r.Context(), s.store, report, by); err != nil {
+			api.WriteProblem(w, s.financialFailure(r, "costs", err))
+			return
+		}
 	}
 	report.RedisCacheAppIDs = s.redisCacheAppIDs(r, acct)
 	if orgbilling.CanReadInvoices(r, acct) {
@@ -44,6 +58,19 @@ func (s *server) getFinancialCosts(w http.ResponseWriter, r *http.Request, acct 
 	writeJSON(w, http.StatusOK, report)
 }
 
+// financialBreakdownAllowed checks a costs request's ?by= grouping
+// (ADR-20261203075738): a known grouping, and by member only for a role that
+// may see members' usage.
+func (s *server) financialBreakdownAllowed(r *http.Request, acct state.Account, by string) *api.Problem {
+	if problem := costbreakdown.ParseBy(by); problem != nil {
+		return problem
+	}
+	if costbreakdown.NamesMembers(by) {
+		return orgbilling.AuthorizeMemberUsage(r, acct, s.audit)
+	}
+	return nil
+}
+
 func (s *server) getFinancialForecast(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	now := time.Now().UTC()
 	start, problem := financialMonth(r, now)
@@ -62,14 +89,16 @@ func (s *server) getFinancialForecast(w http.ResponseWriter, r *http.Request, ac
 		ProjectedSubtotalMillicents: subtotal, MissingBillComponents: billing.ForecastMissingComponents(report.MissingBillComponents, subtotal)})
 }
 
-func financialMonth(r *http.Request, now time.Time) (time.Time, *api.Problem) {
+// financialMonth reads the month parameter. extra names the other
+// single-valued parameters the route takes (costs: by, ADR-20261203075738).
+func financialMonth(r *http.Request, now time.Time, extra ...string) (time.Time, *api.Problem) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return time.Time{}, api.ErrValidation("invalid billing query")
 	}
 	for key, values := range q {
-		if key != "month" || len(values) != 1 {
-			return time.Time{}, api.ErrValidation("expected at most one month parameter")
+		if (key != "month" && !slices.Contains(extra, key)) || len(values) != 1 {
+			return time.Time{}, api.ErrValidation(financialQueryHint(extra))
 		}
 	}
 	month := q.Get("month")
@@ -147,4 +176,11 @@ func (s *server) redisCacheAppIDs(r *http.Request, acct state.Account) []string 
 		ids = append(ids, cache.AppID)
 	}
 	return ids
+}
+
+func financialQueryHint(extra []string) string {
+	if len(extra) == 0 {
+		return "expected at most one month parameter"
+	}
+	return "expected at most one each of month, " + strings.Join(extra, ", ")
 }
