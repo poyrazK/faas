@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"time"
@@ -120,11 +121,34 @@ func (c *Client) SaveAppRouteReleaseReview(ctx context.Context, slug, deployment
 }
 
 func (c *Client) ListAppRouteReleaseReviews(ctx context.Context, slug, deploymentID, environment, scope, before string) (RouteReleaseReviewSnapshotPage, error) {
+	return c.listAppRouteReleaseReviews(ctx, slug, deploymentID, environment, scope, "before", before)
+}
+
+// GetSavedAppRouteReleaseReview reads the review with the given digest, or
+// returns nil when that digest has no match in the selected release and scope.
+func (c *Client) GetSavedAppRouteReleaseReview(ctx context.Context, slug, deploymentID, environment, scope, digest string) (*RouteReleaseReviewSnapshot, error) {
+	if digest == "" {
+		return nil, errors.New("saved route review digest is required")
+	}
+	page, err := c.listAppRouteReleaseReviews(ctx, slug, deploymentID, environment, scope, "evidence_sha256", digest)
+	if err != nil {
+		return nil, err
+	}
+	if page.NextBefore != "" || len(page.Items) > 1 || (len(page.Items) == 1 && page.Items[0].EvidenceSHA256 != digest) {
+		return nil, errors.New("response did not contain the requested saved route review digest")
+	}
+	if len(page.Items) == 0 {
+		return nil, nil
+	}
+	return &page.Items[0], nil
+}
+
+func (c *Client) listAppRouteReleaseReviews(ctx context.Context, slug, deploymentID, environment, scope, filter, value string) (RouteReleaseReviewSnapshotPage, error) {
 	var out RouteReleaseReviewSnapshotPage
 	query := url.Values{}
-	for name, value := range map[string]string{"environment": environment, "scope": scope, "before": before} {
-		if value != "" {
-			query.Set(name, value)
+	for name, entry := range map[string]string{"environment": environment, "scope": scope, filter: value} {
+		if entry != "" {
+			query.Set(name, entry)
 		}
 	}
 	path := "/v1/apps/" + url.PathEscape(slug) + "/deployments/" + url.PathEscape(deploymentID) + "/route-reviews?" + query.Encode()

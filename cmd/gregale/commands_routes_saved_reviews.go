@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -73,16 +72,37 @@ func cmdRoutesSavedReviews(args []string) int {
 	if args[0] == "prepare" {
 		return prepareRouteReview(ctx, client, app, *candidate, *environment, *scope, selectedScope)
 	}
+	matchesScope := func(snapshot api.RouteReleaseReviewSnapshot) bool {
+		evidence := snapshot.Evidence
+		return validSavedRouteReviewDigest(snapshot.EvidenceSHA256) && !snapshot.SavedAt.IsZero() &&
+			evidence.AppID != "" && evidence.CandidateDeployment == *candidate && evidence.Scope == selectedScope &&
+			(evidence.EnvironmentID != "") == (*environment != "")
+	}
+	if show {
+		snapshot, err := client.GetSavedAppRouteReleaseReview(ctx, app, *candidate, *environment, *scope, digest)
+		if err != nil {
+			return printErr("Could not read saved route review", err)
+		}
+		if snapshot == nil {
+			return printErr("Saved route review not found", errors.New("check the candidate, scope, and digest from the saved review"))
+		}
+		if !matchesScope(*snapshot) {
+			return printErr("Invalid saved route review", errors.New("response did not match the selected release and scope"))
+		}
+		if jsonOutput {
+			return jsonOut(writeJSON(*snapshot))
+		}
+		renderRouteReleaseReview(app, snapshot.Evidence, "")
+		_, _ = fmt.Fprintf(osStdout, "\nSaved review  %s\nSaved at      %s\n", snapshot.EvidenceSHA256, snapshot.SavedAt.Format(time.RFC3339Nano))
+		return 0
+	}
 	fetch := func(ctx context.Context, cursor string) ([]api.RouteReleaseReviewSnapshot, string, error) {
 		page, err := client.ListAppRouteReleaseReviews(ctx, app, *candidate, *environment, *scope, cursor)
 		if err != nil {
 			return nil, "", err
 		}
 		for _, snapshot := range page.Items {
-			evidence := snapshot.Evidence
-			if !validSavedRouteReviewDigest(snapshot.EvidenceSHA256) || snapshot.SavedAt.IsZero() ||
-				evidence.AppID == "" || evidence.CandidateDeployment != *candidate || evidence.Scope != selectedScope ||
-				(evidence.EnvironmentID != "") != (*environment != "") {
+			if !matchesScope(snapshot) {
 				return nil, "", errors.New("response did not contain valid saved reviews for the selected release and scope")
 			}
 		}
@@ -90,9 +110,6 @@ func cmdRoutesSavedReviews(args []string) int {
 			return nil, "", errors.New("response did not contain a valid saved review cursor")
 		}
 		return page.Items, page.NextBefore, nil
-	}
-	if show {
-		return showSavedRouteReview(ctx, app, digest, fetch)
 	}
 	items, next, err := collectListPages(ctx, before, false, fetch)
 	if err != nil {
@@ -151,33 +168,6 @@ func validSavedRouteReviewDigest(value string) bool {
 	}
 	_, err := hex.DecodeString(value)
 	return err == nil
-}
-
-func showSavedRouteReview(ctx context.Context, app, digest string, fetch func(context.Context, string) ([]api.RouteReleaseReviewSnapshot, string, error)) int {
-	found := errors.New("saved review found")
-	var snapshot api.RouteReleaseReviewSnapshot
-	_, err := walkListPages(ctx, "", true, fetch, func(items []api.RouteReleaseReviewSnapshot) error {
-		index := slices.IndexFunc(items, func(item api.RouteReleaseReviewSnapshot) bool {
-			return item.EvidenceSHA256 == digest
-		})
-		if index == -1 {
-			return nil
-		}
-		snapshot = items[index]
-		return found
-	})
-	if err == nil {
-		return printErr("Saved route review not found", errors.New("check the candidate, scope, and digest from the saved review"))
-	}
-	if !errors.Is(err, found) {
-		return printErr("Could not read saved route review", err)
-	}
-	if jsonOutput {
-		return jsonOut(writeJSON(snapshot))
-	}
-	renderRouteReleaseReview(app, snapshot.Evidence, "")
-	_, _ = fmt.Fprintf(osStdout, "\nSaved review  %s\nSaved at      %s\n", snapshot.EvidenceSHA256, snapshot.SavedAt.Format(time.RFC3339Nano))
-	return 0
 }
 
 func renderSavedRouteReviewList(app, scope, candidate string, items []api.RouteReleaseReviewSnapshot, next string) {

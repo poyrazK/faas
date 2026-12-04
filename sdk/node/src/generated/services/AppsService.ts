@@ -5232,7 +5232,7 @@ export class AppsService {
   /**
    * List saved budgeted route reviews for a candidate release.
    * Select an environment or scope=default to read the candidate's saved reviews for that scope.
-   * @returns RouteReleaseReviewSnapshotPage Up to 10 saved route reviews ordered newest first.
+   * @returns RouteReleaseReviewSnapshotPage Up to 10 saved route reviews ordered newest first, or at most one review with no continuation when filtering by digest.
    * @throws ApiError
    */
   public static listAppRouteReleaseReviews({
@@ -5241,6 +5241,7 @@ export class AppsService {
     environment,
     scope,
     before,
+    evidenceSha256,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -5262,6 +5263,10 @@ export class AppsService {
      * Cursor returned with the preceding page of saved route reviews.
      */
     before?: string,
+    /**
+     * Exact evidence digest to look up within the selected release and scope. Mutually exclusive with before.
+     */
+    evidenceSha256?: string,
   }): CancelablePromise<RouteReleaseReviewSnapshotPage> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -5274,6 +5279,7 @@ export class AppsService {
         'environment': environment,
         'scope': scope,
         'before': before,
+        'evidence_sha256': evidenceSha256,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,

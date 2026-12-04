@@ -40,9 +40,11 @@ func TestRouteSavedReviewsCLI(t *testing.T) {
 		name, verb  string
 		flags       []string
 		wantCursors []string
+		wantDigest  string
 		want        any
 		wantText    []string
-		repeat      bool
+		wrongDigest bool
+		wrongScope  bool
 		defaultLane bool
 		wantExit    int
 		wantErr     string
@@ -51,14 +53,16 @@ func TestRouteSavedReviewsCLI(t *testing.T) {
 			wantText: []string{baseline, candidate, "1 within policy, 1 regressed, 1 unknown", "--before " + first.EvidenceSHA256}},
 		{name: "list returns the selected page", verb: "list", flags: []string{"--before", first.EvidenceSHA256, "--json"},
 			wantCursors: []string{first.EvidenceSHA256}, want: api.RouteReleaseReviewSnapshotPage{Items: []api.RouteReleaseReviewSnapshot{second}}},
-		{name: "show opens the exact digest on the second page", verb: "show", flags: []string{"--digest", second.EvidenceSHA256, "--json"},
-			wantCursors: []string{"", first.EvidenceSHA256}, want: second},
+		{name: "show opens an older digest in one request", verb: "show", flags: []string{"--digest", second.EvidenceSHA256, "--json"},
+			wantCursors: []string{""}, wantDigest: second.EvidenceSHA256, want: second},
 		{name: "show renders a saved verdict without gating", verb: "show", flags: []string{"--digest", first.EvidenceSHA256},
-			wantCursors: []string{""}, wantText: []string{"GET /checkout", "Regressed", "insufficient requests", first.EvidenceSHA256}},
+			wantCursors: []string{""}, wantDigest: first.EvidenceSHA256, wantText: []string{"GET /checkout", "Regressed", "insufficient requests", first.EvidenceSHA256}},
 		{name: "show fails when the digest is absent", verb: "show", flags: []string{"--digest", strings.Repeat("f", 64)},
-			wantCursors: []string{"", first.EvidenceSHA256}, wantExit: 1, wantErr: "Saved route review not found"},
-		{name: "show stops when the cursor repeats", verb: "show", flags: []string{"--digest", second.EvidenceSHA256},
-			wantCursors: []string{"", first.EvidenceSHA256}, repeat: true, wantExit: 1, wantErr: "pagination cursor repeated"},
+			wantCursors: []string{""}, wantDigest: strings.Repeat("f", 64), wantExit: 1, wantErr: "Saved route review not found"},
+		{name: "show rejects a different digest", verb: "show", flags: []string{"--digest", second.EvidenceSHA256},
+			wantCursors: []string{""}, wantDigest: second.EvidenceSHA256, wrongDigest: true, wantExit: 1, wantErr: "requested saved route review digest"},
+		{name: "show rejects a different scope", verb: "show", flags: []string{"--digest", second.EvidenceSHA256},
+			wantCursors: []string{""}, wantDigest: second.EvidenceSHA256, wrongScope: true, wantExit: 1, wantErr: "selected release and scope"},
 		{name: "empty default lane has a JSON page", verb: "list", flags: []string{"--json"},
 			wantCursors: []string{""}, defaultLane: true, want: api.RouteReleaseReviewSnapshotPage{Items: []api.RouteReleaseReviewSnapshot{}}},
 		{name: "show requires a complete digest", verb: "show", flags: []string{"--digest", "abc"},
@@ -75,6 +79,9 @@ func TestRouteSavedReviewsCLI(t *testing.T) {
 				if call >= len(tt.wantCursors) || query.Get("before") != tt.wantCursors[call] {
 					t.Errorf("unexpected cursor at request %d: %s", call+1, r.URL)
 				}
+				if query.Get("evidence_sha256") != tt.wantDigest || (tt.wantDigest != "" && query.Has("before")) {
+					t.Errorf("unexpected digest or cursor at request %d: %s", call+1, r.URL)
+				}
 				if tt.defaultLane {
 					if query.Get("scope") != "default" || query.Has("environment") {
 						t.Errorf("request did not use the default lane: %s", r.URL)
@@ -85,8 +92,26 @@ func TestRouteSavedReviewsCLI(t *testing.T) {
 				if query.Get("environment") != "staging" || query.Has("scope") {
 					t.Errorf("request did not use staging: %s", r.URL)
 				}
+				if tt.wantDigest != "" {
+					page := api.RouteReleaseReviewSnapshotPage{Items: []api.RouteReleaseReviewSnapshot{}}
+					switch tt.wantDigest {
+					case first.EvidenceSHA256:
+						page.Items = append(page.Items, first)
+					case second.EvidenceSHA256:
+						snapshot := second
+						if tt.wrongDigest {
+							snapshot.EvidenceSHA256 = first.EvidenceSHA256
+						}
+						if tt.wrongScope {
+							snapshot.Evidence.Scope = "production"
+						}
+						page.Items = append(page.Items, snapshot)
+					}
+					main.WriteJSONTest(w, page)
+					return
+				}
 				page := api.RouteReleaseReviewSnapshotPage{Items: []api.RouteReleaseReviewSnapshot{first}, NextBefore: first.EvidenceSHA256}
-				if query.Has("before") && !tt.repeat {
+				if query.Has("before") {
 					page = api.RouteReleaseReviewSnapshotPage{Items: []api.RouteReleaseReviewSnapshot{second}}
 				}
 				main.WriteJSONTest(w, page)

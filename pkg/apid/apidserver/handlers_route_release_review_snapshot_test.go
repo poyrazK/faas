@@ -2,9 +2,11 @@ package apidserver
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +19,8 @@ type routeReviewSnapshotTestStore struct {
 	routeReviewTestStore
 	saved     api.RouteReleaseReviewSnapshot
 	writes    int
+	lookups   int
+	listReads int
 	onOverlap func()
 	overlap   *state.RouteReleaseOverlapMeasurement
 }
@@ -29,6 +33,7 @@ func (s *routeReviewSnapshotTestStore) ReadRouteReleaseOverlap(ctx context.Conte
 }
 
 func (s *routeReviewSnapshotTestStore) GetRouteReleaseReviewSnapshot(_ context.Context, _, _, digest string) (api.RouteReleaseReviewSnapshot, error) {
+	s.lookups++
 	if s.saved.EvidenceSHA256 != digest {
 		return api.RouteReleaseReviewSnapshot{}, state.ErrNotFound
 	}
@@ -55,7 +60,82 @@ func (s *routeReviewSnapshotTestStore) SaveRouteReleaseReviewSnapshot(_ context.
 }
 
 func (s *routeReviewSnapshotTestStore) ListRouteReleaseReviewSnapshots(context.Context, string, string, string, string, string, string, int32) ([]api.RouteReleaseReviewSnapshot, error) {
+	s.listReads++
 	return []api.RouteReleaseReviewSnapshot{s.saved}, nil
+}
+
+type savedRouteReviewHTTPStore struct {
+	*state.MemStore // teststorecheck:allow lookup handler uses optional snapshot and workload readers
+	*routeReviewSnapshotTestStore
+}
+
+func TestRouteReleaseReviewSnapshotDigestLookupHTTP(t *testing.T) {
+	e := setup(t, api.PlanPro)
+	ctx := t.Context()
+	project, err := e.store.CreateProject(ctx, state.Project{AccountID: e.acct.ID, Slug: "saved-reviews"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := e.store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: e.acct.ID, ProjectID: project.ID, Slug: "staging"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := e.store.CreateApp(ctx, state.App{AccountID: e.acct.ID, ProjectID: project.ID, Slug: "saved-review-app",
+		Type: state.AppTypeApp, RAMMB: 256, MaxConcurrency: 1, Status: state.AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deployment, err := e.store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Scope: env.Slug,
+		Kind: state.DeploymentKindImage, ImageDigest: "sha256:saved-review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := strings.Repeat("a", 64)
+	evidence := api.RouteReleaseReviewEvidence{AppID: app.ID, CandidateDeployment: deployment.ID, Scope: env.Slug, EnvironmentID: env.ID}
+	store := &routeReviewSnapshotTestStore{}
+	e.s.store = savedRouteReviewHTTPStore{MemStore: e.store, routeReviewSnapshotTestStore: store}
+	endpoint := "/v1/apps/" + app.Slug + "/deployments/" + deployment.ID + "/route-reviews?environment=staging"
+	for _, tc := range []struct {
+		name, digest, extra string
+		update              func(*api.RouteReleaseReviewEvidence)
+		status, items       int
+	}{
+		{name: "exact", digest: digest, status: http.StatusOK, items: 1},
+		{name: "missing", digest: strings.Repeat("b", 64), status: http.StatusOK},
+		{name: "other candidate", digest: digest, status: http.StatusOK, update: func(e *api.RouteReleaseReviewEvidence) { e.CandidateDeployment = testRouteCandidate }},
+		{name: "other scope", digest: digest, status: http.StatusOK, update: func(e *api.RouteReleaseReviewEvidence) { e.Scope = "production" }},
+		{name: "previous environment identity", digest: digest, status: http.StatusOK, update: func(e *api.RouteReleaseReviewEvidence) { e.EnvironmentID = testRouteEnvID }},
+		{name: "other app", digest: digest, status: http.StatusOK, update: func(e *api.RouteReleaseReviewEvidence) { e.AppID = testRouteBaseline }},
+		{name: "cursor rejected", digest: digest, extra: "&before=" + digest, status: http.StatusBadRequest},
+		{name: "duplicate digest rejected", digest: digest, extra: "&evidence_sha256=" + digest, status: http.StatusBadRequest},
+		{name: "invalid digest rejected", digest: "bad", status: http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store.saved = api.RouteReleaseReviewSnapshot{EvidenceSHA256: digest, Evidence: evidence, SavedAt: time.Now().UTC()}
+			store.lookups, store.listReads = 0, 0
+			if tc.update != nil {
+				tc.update(&store.saved.Evidence)
+			}
+			r := e.do(t, http.MethodGet, endpoint+"&evidence_sha256="+tc.digest+tc.extra, nil, nil)
+			if r.Code != tc.status || store.listReads != 0 {
+				t.Fatalf("status/body = %d %s, list reads = %d", r.Code, r.Body, store.listReads)
+			}
+			if tc.status != http.StatusOK {
+				if store.lookups != 0 {
+					t.Fatalf("looked up evidence for invalid query")
+				}
+				return
+			}
+			var page api.RouteReleaseReviewSnapshotPage
+			if err := json.Unmarshal(r.Body.Bytes(), &page); err != nil || page.Items == nil ||
+				len(page.Items) != tc.items || page.NextBefore != "" || store.lookups != 1 {
+				t.Fatalf("digest lookup = %s, lookups = %d: %v", r.Body, store.lookups, err)
+			}
+			if tc.items == 1 && page.Items[0].EvidenceSHA256 != digest {
+				t.Fatalf("returned wrong review: %s", r.Body)
+			}
+		})
+	}
 }
 
 func TestRouteReleaseReviewSnapshotPinsBudgetAndWindow(t *testing.T) {

@@ -143,7 +143,13 @@ func (s *server) listAppRouteReleaseReviews(w http.ResponseWriter, r *http.Reque
 		api.WriteProblem(w, api.ErrValidation("before must be the previous page cursor"))
 		return
 	}
+	digest := query.Get("evidence_sha256")
+	if query.Has("evidence_sha256") && (len(query["evidence_sha256"]) != 1 || !validRouteVerdictDigest(digest) || query.Has("before")) {
+		api.WriteProblem(w, api.ErrValidation("evidence_sha256 must be a lowercase SHA256 digest and cannot be combined with before"))
+		return
+	}
 	query.Del("before")
+	query.Del("evidence_sha256")
 	target, ok := s.loadRouteReleaseReviewTarget(w, r, acct, query, true)
 	if !ok {
 		return
@@ -153,19 +159,32 @@ func (s *server) listAppRouteReleaseReviews(w http.ResponseWriter, r *http.Reque
 		api.WriteProblem(w, api.ErrCapacity("saved route reviews unavailable"))
 		return
 	}
-	rows, err := store.ListRouteReleaseReviewSnapshots(r.Context(), acct.ID, target.app.ID, target.candidate.ID, target.scope, target.env.ID, before, routeReviewSnapshotPageSize+1)
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not read saved route reviews"))
-		return
+	page := api.RouteReleaseReviewSnapshotPage{Items: []api.RouteReleaseReviewSnapshot{}}
+	if digest != "" {
+		snapshot, err := store.GetRouteReleaseReviewSnapshot(r.Context(), acct.ID, target.app.ID, digest)
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			api.WriteProblem(w, api.ErrCapacity("could not read saved route review"))
+			return
+		}
+		if evidence := snapshot.Evidence; err == nil && evidence.AppID == target.app.ID &&
+			evidence.CandidateDeployment == target.candidate.ID && evidence.Scope == target.scope && evidence.EnvironmentID == target.env.ID {
+			page.Items = append(page.Items, snapshot)
+		}
+	} else {
+		rows, err := store.ListRouteReleaseReviewSnapshots(r.Context(), acct.ID, target.app.ID, target.candidate.ID, target.scope, target.env.ID, before, routeReviewSnapshotPageSize+1)
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not read saved route reviews"))
+			return
+		}
+		if len(rows) > routeReviewSnapshotPageSize {
+			rows = rows[:routeReviewSnapshotPageSize]
+			page.NextBefore = rows[len(rows)-1].EvidenceSHA256
+		}
+		page.Items = rows
 	}
 	if problem := s.scopedTelemetryIdentity(r.Context(), acct, target.app, target.env); problem != nil {
 		api.WriteProblem(w, problem)
 		return
-	}
-	page := api.RouteReleaseReviewSnapshotPage{Items: rows}
-	if len(rows) > routeReviewSnapshotPageSize {
-		page.Items = rows[:routeReviewSnapshotPageSize]
-		page.NextBefore = page.Items[len(page.Items)-1].EvidenceSHA256
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, page)

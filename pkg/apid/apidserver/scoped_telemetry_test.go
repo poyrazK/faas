@@ -21,6 +21,38 @@ type scopedRoutesTestStore struct {
 	extraRoutes     int
 }
 
+type scopedTelemetryIdentityTestStore struct {
+	state.Store
+	environment state.ProjectEnvironment
+	err         error
+}
+
+func (s scopedTelemetryIdentityTestStore) ProjectEnvironmentBySlug(context.Context, string, string, string) (state.ProjectEnvironment, error) {
+	return s.environment, s.err
+}
+
+func TestScopedTelemetryIdentityClassifiesLookupErrors(t *testing.T) {
+	env := state.ProjectEnvironment{ID: "selected-environment", Slug: "staging"}
+	for _, tc := range []struct {
+		name   string
+		store  scopedTelemetryIdentityTestStore
+		status int
+	}{
+		{name: "same environment", store: scopedTelemetryIdentityTestStore{environment: env}},
+		{name: "replaced", store: scopedTelemetryIdentityTestStore{environment: state.ProjectEnvironment{ID: "replacement"}}, status: http.StatusConflict},
+		{name: "deleted", store: scopedTelemetryIdentityTestStore{err: fmt.Errorf("environment lookup: %w", state.ErrNotFound)}, status: http.StatusConflict},
+		{name: "temporary lookup failure", store: scopedTelemetryIdentityTestStore{err: context.DeadlineExceeded}, status: http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &server{store: tc.store}
+			problem := s.scopedTelemetryIdentity(t.Context(), state.Account{}, state.App{}, env)
+			if tc.status == 0 && problem != nil || tc.status != 0 && (problem == nil || problem.Status != tc.status) {
+				t.Fatalf("identity problem = %+v, want status %d", problem, tc.status)
+			}
+		})
+	}
+}
+
 type routeComparisonHTTPStore struct {
 	*state.MemStore // teststorecheck:allow route traffic type-asserts the optional routeTrafficReader
 	previousUntil   time.Time

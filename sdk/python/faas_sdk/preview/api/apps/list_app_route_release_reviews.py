@@ -22,6 +22,7 @@ def _get_kwargs(
     environment: str | Unset = UNSET,
     scope: ListAppRouteReleaseReviewsScope | Unset = UNSET,
     before: str | Unset = UNSET,
+    evidence_sha256: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -35,6 +36,8 @@ def _get_kwargs(
     params["scope"] = json_scope
 
     params["before"] = before
+
+    params["evidence_sha256"] = evidence_sha256
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -118,6 +121,7 @@ def sync_detailed(
     environment: str | Unset = UNSET,
     scope: ListAppRouteReleaseReviewsScope | Unset = UNSET,
     before: str | Unset = UNSET,
+    evidence_sha256: str | Unset = UNSET,
 ) -> Response[Problem | RouteReleaseReviewSnapshotPage]:
     """List saved budgeted route reviews for a candidate release.
 
@@ -129,6 +133,7 @@ def sync_detailed(
         environment (str | Unset):
         scope (ListAppRouteReleaseReviewsScope | Unset):
         before (str | Unset):
+        evidence_sha256 (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -144,6 +149,7 @@ def sync_detailed(
         environment=environment,
         scope=scope,
         before=before,
+        evidence_sha256=evidence_sha256,
     )
 
     response = client.get_httpx_client().request(
@@ -161,6 +167,7 @@ def sync(
     environment: str | Unset = UNSET,
     scope: ListAppRouteReleaseReviewsScope | Unset = UNSET,
     before: str | Unset = UNSET,
+    evidence_sha256: str | Unset = UNSET,
 ) -> Problem | RouteReleaseReviewSnapshotPage | None:
     """List saved budgeted route reviews for a candidate release.
 
@@ -172,6 +179,7 @@ def sync(
         environment (str | Unset):
         scope (ListAppRouteReleaseReviewsScope | Unset):
         before (str | Unset):
+        evidence_sha256 (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -188,6 +196,7 @@ def sync(
         environment=environment,
         scope=scope,
         before=before,
+        evidence_sha256=evidence_sha256,
     ).parsed
 
 
@@ -199,6 +208,7 @@ async def asyncio_detailed(
     environment: str | Unset = UNSET,
     scope: ListAppRouteReleaseReviewsScope | Unset = UNSET,
     before: str | Unset = UNSET,
+    evidence_sha256: str | Unset = UNSET,
 ) -> Response[Problem | RouteReleaseReviewSnapshotPage]:
     """List saved budgeted route reviews for a candidate release.
 
@@ -210,6 +220,7 @@ async def asyncio_detailed(
         environment (str | Unset):
         scope (ListAppRouteReleaseReviewsScope | Unset):
         before (str | Unset):
+        evidence_sha256 (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -225,6 +236,7 @@ async def asyncio_detailed(
         environment=environment,
         scope=scope,
         before=before,
+        evidence_sha256=evidence_sha256,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -240,6 +252,7 @@ async def asyncio(
     environment: str | Unset = UNSET,
     scope: ListAppRouteReleaseReviewsScope | Unset = UNSET,
     before: str | Unset = UNSET,
+    evidence_sha256: str | Unset = UNSET,
 ) -> Problem | RouteReleaseReviewSnapshotPage | None:
     """List saved budgeted route reviews for a candidate release.
 
@@ -251,6 +264,7 @@ async def asyncio(
         environment (str | Unset):
         scope (ListAppRouteReleaseReviewsScope | Unset):
         before (str | Unset):
+        evidence_sha256 (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -268,5 +282,6 @@ async def asyncio(
             environment=environment,
             scope=scope,
             before=before,
+            evidence_sha256=evidence_sha256,
         )
     ).parsed

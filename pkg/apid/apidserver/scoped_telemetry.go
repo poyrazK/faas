@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -54,6 +55,9 @@ func (s *server) scopedTelemetryIdentity(ctx context.Context, acct state.Account
 		return nil
 	}
 	current, err := s.store.ProjectEnvironmentBySlug(ctx, acct.ID, app.ProjectID, env.Slug)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return api.ErrCapacity("could not verify the selected environment")
+	}
 	if err != nil || current.ID != env.ID {
 		return api.NewProblem(409, api.CodeConflict, "Environment changed", "Inspect the environment again")
 	}

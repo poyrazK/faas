@@ -30148,9 +30148,13 @@ paths:
           in: query
           description: Cursor returned with the preceding page of saved route reviews.
           schema: { type: string, pattern: '^[a-f0-9]{64}$' }
+        - name: evidence_sha256
+          in: query
+          description: Exact evidence digest to look up within the selected release and scope. Mutually exclusive with before.
+          schema: { type: string, pattern: '^[a-f0-9]{64}$' }
       responses:
         '200':
-          description: Up to 10 saved route reviews ordered newest first.
+          description: Up to 10 saved route reviews ordered newest first, or at most one review with no continuation when filtering by digest.
           content:
             application/json:
               schema:
