@@ -414,6 +414,10 @@ const (
 	ObsWAFEmergencyPrometheusBudget = 5 * time.Second
 )
 
+// ObsWAFEmergencyDocsURL documents the WAF emergency rule report and its
+// window bounds.
+const ObsWAFEmergencyDocsURL = "https://github.com/poyrazK/faas/blob/main/docs/ops/waf-emergency-rules.md"
+
 // ObsEgressDocsURL documents the egress report and its window bounds.
 const ObsEgressDocsURL = "https://github.com/poyrazK/faas/blob/main/docs/adr/20261127100000-operator-egress-denials-report.md"
 

@@ -6,6 +6,7 @@ package apidserver
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
@@ -42,13 +43,15 @@ func (s *server) obsWAFEmergency(w http.ResponseWriter, r *http.Request, acct st
 		return app.Slug, app.AccountID, true
 	}
 	in.Excluded = s.wafEmergencyExcludedFunc(ctx)
-	in.Events = func(appID, ruleUUID string, since time.Time) []state.EdgeRuleEvent {
-		events, err := s.store.ListEdgeRuleEvents(ctx, state.EdgeRuleEventQuery{AppID: appID, RuleID: ruleUUID, Since: since, Limit: api.ObsWAFEmergencyEventsPerApp})
-		if err != nil {
-			s.log.Warn("waf emergency report: read events", "app_id", appID, "err", err)
-			return nil
+	if events, ok := s.store.(state.EdgeRuleEventStore); ok {
+		in.Events = func(appID, ruleUUID string, since time.Time) []state.EdgeRuleEvent {
+			rows, err := events.ListEdgeRuleEvents(ctx, state.EdgeRuleEventQuery{AppID: appID, RuleID: ruleUUID, Since: since, Limit: api.ObsWAFEmergencyEventsPerApp})
+			if err != nil {
+				s.log.Warn("waf emergency report: read events", "app_id", appID, "err", err)
+				return nil
+			}
+			return rows
 		}
-		return events
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, edgerules.BuildEmergencyStats(in))
@@ -83,8 +86,20 @@ func parseWAFEmergencyWindow(r *http.Request) (time.Duration, *api.Problem) {
 		return api.ObsWAFEmergencyWindowDefault, nil
 	}
 	d, err := time.ParseDuration(raw)
-	if err != nil || d < api.ObsWAFEmergencyWindowMin || d > api.ObsWAFEmergencyWindowMax {
-		return 0, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad window", "window must be a duration from 5m to 168h, such as 24h")
+	if err == nil && d >= api.ObsWAFEmergencyWindowMin && d <= api.ObsWAFEmergencyWindowMax {
+		return d, nil
 	}
-	return d, nil
+	detail := fmt.Sprintf("window must be a duration from %dm to %dh, such as %dh; got %q",
+		int(api.ObsWAFEmergencyWindowMin.Minutes()), int(api.ObsWAFEmergencyWindowMax.Hours()), int(api.ObsWAFEmergencyWindowDefault.Hours()), raw)
+	prob := api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad window", detail)
+	prob.DocsURL = api.ObsWAFEmergencyDocsURL
+	if err == nil {
+		// Out of range: the bound crossed and the value, in seconds.
+		limit := api.ObsWAFEmergencyWindowMax
+		if d < api.ObsWAFEmergencyWindowMin {
+			limit = api.ObsWAFEmergencyWindowMin
+		}
+		prob = prob.WithLimit(int64(limit.Seconds()), int64(d.Seconds()))
+	}
+	return 0, prob
 }
