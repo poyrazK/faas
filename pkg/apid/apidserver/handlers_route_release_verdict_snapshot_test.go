@@ -88,9 +88,11 @@ func TestRouteVerdictSnapshotSavesReviewedEvidenceOnce(t *testing.T) {
 	if problem != nil || saved.EvidenceSHA256 != digest || store.writes != 1 {
 		t.Fatalf("reviewed evidence did not save after a traffic weight change: %+v %v", saved, problem)
 	}
-	store.currentSaveErr = state.ErrRouteHealthRevision
-	if _, problem := save(digest, true); problem == nil || problem.Status != http.StatusConflict || store.writes != 1 {
-		t.Fatalf("gate reused a saved verdict after the store rejected the budget: %v, writes %d", problem, store.writes)
+	for _, changed := range []error{state.ErrRouteHealthRevision, state.ErrRouteReleaseCoverageChanged} {
+		store.currentSaveErr = changed
+		if _, problem := save(digest, true); problem == nil || problem.Status != http.StatusConflict || store.writes != 1 {
+			t.Fatalf("gate reused a saved verdict after %v: %v, writes %d", changed, problem, store.writes)
+		}
 	}
 	store.currentSaveErr = nil
 	window.AsOf = window.From.Add(retention + time.Minute)

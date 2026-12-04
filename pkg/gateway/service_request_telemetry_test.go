@@ -35,6 +35,8 @@ func TestServiceRequestObservationUsesCompletedOutcomeAndAuthoritativeIdentity(t
 		{"missing gRPC status", 200, 502, true, false, false, new(""), "application/grpc"},
 		{"malformed gRPC status", 200, 502, true, false, false, new("invalid"), "application/grpc"},
 		{"wrong gRPC response content type", 200, 502, true, false, false, new(""), "text/html"},
+		{"gRPC received HTTP no content", 204, 502, true, false, false, new(""), ""},
+		{"HTTP no content", 204, 204, true, false, false, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			accountID, appID, deploymentID := uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -72,7 +74,9 @@ func TestServiceRequestObservationUsesCompletedOutcomeAndAuthoritativeIdentity(t
 							w.Header().Set(http.TrailerPrefix+"Grpc-Status", *tc.grpcStatus)
 						}
 						now = at.Add(5 * time.Second)
-						_, _ = io.WriteString(w, "response")
+						if tc.status != http.StatusNoContent {
+							_, _ = io.WriteString(w, "response")
+						}
 					})
 				},
 			})

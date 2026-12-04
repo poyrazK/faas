@@ -11,64 +11,108 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const insertRouteReleaseReviewSnapshot = `-- name: InsertRouteReleaseReviewSnapshot :exec
-INSERT INTO route_release_review_snapshots(app_id,account_id,candidate_deployment_id,scope,environment_id,evidence_sha256,evidence)
-SELECT a.id,a.account_id,d.id,$1,$2::uuid,$3,$4::jsonb
-FROM apps a JOIN deployments d ON d.app_id=a.id
-WHERE a.id=$5 AND a.account_id=$6 AND a.status<>'deleted'
-AND d.id=$7 AND d.deleted_at IS NULL
-ON CONFLICT(app_id,evidence_sha256) DO NOTHING
+const insertRouteReleaseReviewSnapshot = `-- name: InsertRouteReleaseReviewSnapshot :one
+WITH coverage AS MATERIALIZED (
+ SELECT CASE WHEN $1::boolean THEN
+  ARRAY(SELECT g.reason FROM request_analytics_coverage_gaps(ARRAY[$2::uuid],
+   $3::timestamptz, $4::timestamptz,
+   $5::timestamptz, false) g ORDER BY g.reason)
+  = coalesce($6::text[],'{}'::text[])
+ ELSE true END AS matches
+), inserted AS (
+ INSERT INTO route_release_review_snapshots(app_id,account_id,candidate_deployment_id,scope,environment_id,evidence_sha256,evidence)
+ SELECT a.id,a.account_id,d.id,$7,$8::uuid,$9,$10::jsonb
+ FROM apps a JOIN deployments d ON d.app_id=a.id CROSS JOIN coverage
+ WHERE a.id=$2 AND a.account_id=$11 AND a.status<>'deleted'
+ AND d.id=$12 AND d.deleted_at IS NULL AND coverage.matches
+ ON CONFLICT(app_id,evidence_sha256) DO NOTHING
+)
+SELECT matches::boolean FROM coverage
 `
 
 type InsertRouteReleaseReviewSnapshotParams struct {
+	RequireCurrent        bool
+	AppID                 pgtype.UUID
+	AdmissionUntil        pgtype.Timestamptz
+	CompletionUntil       pgtype.Timestamptz
+	WindowFrom            pgtype.Timestamptz
+	ExpectedGaps          []string
 	Scope                 string
 	EnvironmentID         pgtype.UUID
 	EvidenceSha256        string
 	Evidence              []byte
-	AppID                 pgtype.UUID
 	AccountID             pgtype.UUID
 	CandidateDeploymentID pgtype.UUID
 }
 
-func (q *Queries) InsertRouteReleaseReviewSnapshot(ctx context.Context, db DBTX, arg InsertRouteReleaseReviewSnapshotParams) error {
-	_, err := db.Exec(ctx, insertRouteReleaseReviewSnapshot,
+func (q *Queries) InsertRouteReleaseReviewSnapshot(ctx context.Context, db DBTX, arg InsertRouteReleaseReviewSnapshotParams) (bool, error) {
+	row := db.QueryRow(ctx, insertRouteReleaseReviewSnapshot,
+		arg.RequireCurrent,
+		arg.AppID,
+		arg.AdmissionUntil,
+		arg.CompletionUntil,
+		arg.WindowFrom,
+		arg.ExpectedGaps,
 		arg.Scope,
 		arg.EnvironmentID,
 		arg.EvidenceSha256,
 		arg.Evidence,
-		arg.AppID,
 		arg.AccountID,
 		arg.CandidateDeploymentID,
 	)
-	return err
+	var matches bool
+	err := row.Scan(&matches)
+	return matches, err
 }
 
-const insertRouteReleaseVerdictSnapshot = `-- name: InsertRouteReleaseVerdictSnapshot :exec
-INSERT INTO route_release_verdict_snapshots(app_id,account_id,candidate_deployment_id,evidence_sha256,evidence)
-SELECT a.id,a.account_id,d.id,$1,$2::jsonb
-FROM apps a JOIN deployments d ON d.app_id=a.id
-WHERE a.id=$3 AND a.account_id=$4 AND a.status<>'deleted'
-AND d.id=$5 AND d.deleted_at IS NULL
-ON CONFLICT(app_id,evidence_sha256) DO NOTHING
+const insertRouteReleaseVerdictSnapshot = `-- name: InsertRouteReleaseVerdictSnapshot :one
+WITH coverage AS MATERIALIZED (
+ SELECT CASE WHEN $1::boolean THEN
+  ARRAY(SELECT g.reason FROM request_analytics_coverage_gaps(ARRAY[$2::uuid],
+   $3::timestamptz, $4::timestamptz,
+   $5::timestamptz, false) g ORDER BY g.reason)
+  = coalesce($6::text[],'{}'::text[])
+ ELSE true END AS matches
+), inserted AS (
+ INSERT INTO route_release_verdict_snapshots(app_id,account_id,candidate_deployment_id,evidence_sha256,evidence)
+ SELECT a.id,a.account_id,d.id,$7,$8::jsonb
+ FROM apps a JOIN deployments d ON d.app_id=a.id CROSS JOIN coverage
+ WHERE a.id=$2 AND a.account_id=$9 AND a.status<>'deleted'
+ AND d.id=$10 AND d.deleted_at IS NULL AND coverage.matches
+ ON CONFLICT(app_id,evidence_sha256) DO NOTHING
+)
+SELECT matches::boolean FROM coverage
 `
 
 type InsertRouteReleaseVerdictSnapshotParams struct {
+	RequireCurrent        bool
+	AppID                 pgtype.UUID
+	AdmissionUntil        pgtype.Timestamptz
+	CompletionUntil       pgtype.Timestamptz
+	WindowFrom            pgtype.Timestamptz
+	ExpectedGaps          []string
 	EvidenceSha256        string
 	Evidence              []byte
-	AppID                 pgtype.UUID
 	AccountID             pgtype.UUID
 	CandidateDeploymentID pgtype.UUID
 }
 
-func (q *Queries) InsertRouteReleaseVerdictSnapshot(ctx context.Context, db DBTX, arg InsertRouteReleaseVerdictSnapshotParams) error {
-	_, err := db.Exec(ctx, insertRouteReleaseVerdictSnapshot,
+func (q *Queries) InsertRouteReleaseVerdictSnapshot(ctx context.Context, db DBTX, arg InsertRouteReleaseVerdictSnapshotParams) (bool, error) {
+	row := db.QueryRow(ctx, insertRouteReleaseVerdictSnapshot,
+		arg.RequireCurrent,
+		arg.AppID,
+		arg.AdmissionUntil,
+		arg.CompletionUntil,
+		arg.WindowFrom,
+		arg.ExpectedGaps,
 		arg.EvidenceSha256,
 		arg.Evidence,
-		arg.AppID,
 		arg.AccountID,
 		arg.CandidateDeploymentID,
 	)
-	return err
+	var matches bool
+	err := row.Scan(&matches)
+	return matches, err
 }
 
 const listRouteReleaseReviewSnapshots = `-- name: ListRouteReleaseReviewSnapshots :many

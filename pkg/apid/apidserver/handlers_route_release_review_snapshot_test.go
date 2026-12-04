@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -38,6 +39,9 @@ func (s *routeReviewSnapshotTestStore) SaveRouteReleaseReviewSnapshot(_ context.
 		verdict := evidence.Routes[0].Verdict
 		if verdict.BudgetSource != s.policy.BudgetSource || verdict.BudgetRevision == nil || *verdict.BudgetRevision != s.policy.Config.Revision {
 			return api.RouteReleaseReviewSnapshot{}, state.ErrRouteHealthRevision
+		}
+		if !slices.Equal(verdict.TelemetryGaps, s.gaps) {
+			return api.RouteReleaseReviewSnapshot{}, state.ErrRouteReleaseCoverageChanged
 		}
 	}
 	if s.saved.EvidenceSHA256 == digest {
@@ -109,6 +113,13 @@ func TestRouteReleaseReviewSnapshotPinsBudgetAndWindow(t *testing.T) {
 	}
 	store.onOverlap = nil
 	store.policy.Config.Revision--
+	store.onOverlap = func() { store.gaps = []string{"telemetry_window_incomplete"} }
+	if _, problem := save(digest, true); problem == nil || problem.Status != http.StatusConflict ||
+		problem.Title != "Route review evidence changed" || store.writes != 0 {
+		t.Fatalf("gate saved a review after coverage changed during the overlap read: %v, writes %d", problem, store.writes)
+	}
+	store.onOverlap = nil
+	store.gaps = nil
 	store.markers[1].TrafficPercent = 50
 	saved, problem := save(digest, false)
 	if problem != nil || saved.EvidenceSHA256 != digest || store.writes != 1 ||

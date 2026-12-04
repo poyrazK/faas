@@ -117,7 +117,7 @@ func (s *server) saveRouteReviewSnapshot(ctx context.Context, acct state.Account
 		return empty, problem
 	}
 	saved, err := store.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, digest, evidence, request.RequireCurrent)
-	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrRouteHealthRevision) {
+	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrRouteHealthRevision) || errors.Is(err, state.ErrRouteReleaseCoverageChanged) {
 		return empty, staleRouteReview()
 	}
 	if err != nil {

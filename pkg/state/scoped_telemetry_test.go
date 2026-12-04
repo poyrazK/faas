@@ -392,9 +392,12 @@ func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 	}
 }
 
-func TestRouteReleaseSnapshotsRequireCurrentBudgetPG(t *testing.T) {
-	s, _, ctx := pgStoreWithPool(t)
+func TestRouteReleaseSnapshotsRequireCurrentEvidencePG(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
 	acct, app, baseline, candidate := checkedRollbackFixture(t, s, false)
+	seedHealthyRouteCoverage(t, pool, ctx)
+	from := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
+	until := from.Add(5 * time.Minute)
 	config, err := s.SetRouteMonitor(ctx, acct.ID, app.ID, api.SetRouteMonitorRequest{
 		Enabled: true, ExpectedRevision: new(int64),
 		Routes: []api.RouteMonitorRoute{{Method: "GET", Path: "/checkout", Max5xxRateBPS: new(int64(1000))}},
@@ -404,11 +407,11 @@ func TestRouteReleaseSnapshotsRequireCurrentBudgetPG(t *testing.T) {
 	}
 	verdict := api.RouteReleaseVerdict{BudgetSource: "app_policy", BudgetRevision: &config.Revision}
 	reviewEvidence := api.RouteReleaseReviewEvidence{
-		AppID: app.ID, Scope: api.DefaultEnvScope, BaselineDeployment: baseline.ID, CandidateDeployment: candidate.ID,
+		AppID: app.ID, Scope: api.DefaultEnvScope, BaselineDeployment: baseline.ID, CandidateDeployment: candidate.ID, From: from, Until: until,
 		Routes: []api.RouteReleaseReviewRow{{Method: "GET", Path: "/checkout", Verdict: verdict}},
 	}
 	verdictEvidence := api.RouteReleaseVerdictEvidence{
-		AppID: app.ID, Scope: api.DefaultEnvScope, Method: "GET", Path: "/checkout",
+		AppID: app.ID, Scope: api.DefaultEnvScope, Method: "GET", Path: "/checkout", From: from, Until: until,
 		Comparison: api.RouteReleaseComparison{BaselineDeployment: baseline.ID, CandidateDeployment: candidate.ID, Verdict: &verdict},
 	}
 	digest := strings.Repeat("a", 64)
@@ -419,6 +422,29 @@ func TestRouteReleaseSnapshotsRequireCurrentBudgetPG(t *testing.T) {
 	exact, err := s.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, digest, verdictEvidence, true)
 	if err != nil {
 		t.Fatalf("save verdict under current policy: %v", err)
+	}
+	// Simulate the coverage writer reporting a loss after the review read
+	// its evidence and before the gated write runs.
+	productionMonitorExec(t, pool, `INSERT INTO request_analytics_coverage_gaps(node_name,app_id,gap_from,gap_until)
+		VALUES($1,$2,$3,$4)`, state.DefaultLocalNodeName, app.ID, from.Add(time.Minute), until)
+	for _, key := range []string{digest, strings.Repeat("b", 64)} {
+		if _, err := s.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, key, reviewEvidence, true); !errors.Is(err, state.ErrRouteReleaseCoverageChanged) {
+			t.Fatalf("gated review accepted stale coverage for %s: %v", key, err)
+		}
+		if _, err := s.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, key, verdictEvidence, true); !errors.Is(err, state.ErrRouteReleaseCoverageChanged) {
+			t.Fatalf("gated verdict accepted stale coverage for %s: %v", key, err)
+		}
+	}
+	gappedReview := reviewEvidence
+	gappedReview.Routes = slices.Clone(gappedReview.Routes)
+	gappedReview.Routes[0].Verdict.TelemetryGaps = []string{"telemetry_window_incomplete"}
+	gappedVerdict := verdictEvidence
+	gappedVerdict.Comparison.Baseline.TelemetryGaps = gappedReview.Routes[0].Verdict.TelemetryGaps
+	if _, err := s.SaveRouteReleaseReviewSnapshot(ctx, acct.ID, strings.Repeat("c", 64), gappedReview, true); err != nil {
+		t.Fatalf("save review with current incomplete coverage: %v", err)
+	}
+	if _, err := s.SaveRouteReleaseVerdictSnapshot(ctx, acct.ID, strings.Repeat("c", 64), gappedVerdict, true); err != nil {
+		t.Fatalf("save verdict with current incomplete coverage: %v", err)
 	}
 	if _, err := s.SetRouteMonitor(ctx, acct.ID, app.ID, api.SetRouteMonitorRequest{
 		Enabled: true, ExpectedRevision: &config.Revision,

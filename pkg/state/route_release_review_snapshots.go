@@ -3,12 +3,16 @@ package state
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
+
+// ErrRouteReleaseCoverageChanged means the telemetry proof no longer matches the review.
+var ErrRouteReleaseCoverageChanged = errors.New("route release telemetry coverage changed")
 
 func (s *PgStore) GetRouteReleaseReviewSnapshot(ctx context.Context, accountID, appID, digest string) (api.RouteReleaseReviewSnapshot, error) {
 	return getRouteReleaseReviewSnapshot(ctx, s.pool, accountID, appID, digest)
@@ -36,12 +40,22 @@ func (s *PgStore) SaveRouteReleaseReviewSnapshot(ctx context.Context, accountID,
 	}
 	return saveRouteReleaseSnapshotWithBudget(ctx, s, accountID, evidence.AppID, evidence.Scope, evidence.EnvironmentID, verdict, requireCurrent,
 		func(db sqlc.DBTX) (api.RouteReleaseReviewSnapshot, error) {
-			if err := sqlc.New().InsertRouteReleaseReviewSnapshot(ctx, db, sqlc.InsertRouteReleaseReviewSnapshotParams{
+			var gaps []string
+			if verdict != nil {
+				gaps = verdict.TelemetryGaps
+			}
+			matches, err := sqlc.New().InsertRouteReleaseReviewSnapshot(ctx, db, sqlc.InsertRouteReleaseReviewSnapshotParams{
 				AccountID: mustPgUUID(accountID), AppID: mustPgUUID(evidence.AppID),
 				CandidateDeploymentID: mustPgUUID(evidence.CandidateDeployment), Scope: evidence.Scope,
 				EnvironmentID: nullablePgUUID(evidence.EnvironmentID), EvidenceSha256: digest, Evidence: data,
-			}); err != nil {
+				RequireCurrent: requireCurrent, ExpectedGaps: gaps, WindowFrom: NewPgtypeTime(evidence.From),
+				AdmissionUntil: NewPgtypeTime(evidence.Until), CompletionUntil: NewPgtypeTime(evidence.Until.Add(api.CustomerRequestEnvelopeTimeout)),
+			})
+			if err != nil {
 				return api.RouteReleaseReviewSnapshot{}, mapErr(err)
+			}
+			if !matches {
+				return api.RouteReleaseReviewSnapshot{}, ErrRouteReleaseCoverageChanged
 			}
 			// A concurrent identical save can win the insert and retain its timestamp.
 			return getRouteReleaseReviewSnapshot(ctx, db, accountID, evidence.AppID, digest)

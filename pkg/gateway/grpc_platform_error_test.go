@@ -167,6 +167,27 @@ func TestObservedStatusCountsFailedGRPCCalls(t *testing.T) {
 			t.Fatalf("observedStatus = %d, want client closed", got)
 		}
 	})
+	t.Run("non-200 responses", func(t *testing.T) {
+		for _, tc := range []struct {
+			contentType  string
+			status, want int
+		}{
+			{"application/grpc", http.StatusNoContent, http.StatusBadGateway},
+			{"application/grpc", http.StatusFound, http.StatusBadGateway},
+			{"application/grpc", http.StatusNotFound, http.StatusNotFound},
+			{"application/json", http.StatusNoContent, http.StatusNoContent},
+			{"application/grpc-web", http.StatusNoContent, http.StatusNoContent},
+		} {
+			req := httptest.NewRequest(http.MethodPost, "/svc/M", nil)
+			req.Header.Set("Content-Type", tc.contentType)
+			rec := &statusRecorder{ResponseWriter: httptest.NewRecorder(), status: http.StatusOK, request: req}
+			req = req.WithContext(withResponseRecorder(req.Context(), rec))
+			rec.WriteHeader(tc.status)
+			if got := observedStatus(req, tc.status); got != tc.want {
+				t.Errorf("%s with response %d was recorded as %d, want %d", tc.contentType, tc.status, got, tc.want)
+			}
+		}
+	})
 }
 
 func TestGRPCPercentEncode(t *testing.T) {

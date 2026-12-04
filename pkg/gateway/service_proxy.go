@@ -2554,14 +2554,7 @@ func (w *serviceProxyResponseWriter) serveObserved(forward http.Handler, r *http
 	if w.abortStatus != 0 || w.clientWriteFailed {
 		return
 	}
-	status := w.status
-	// An HTTP 200 for an RPC still needs a successful terminal status.
-	if status == http.StatusOK {
-		if mapped, ok := grpcObservedStatus(r, w.header); ok {
-			status = mapped
-		}
-	}
-	observe(r, status, eventStreamHeadersAt)
+	observe(r, grpcObservedStatus(r, w.status, w.header), eventStreamHeadersAt)
 }
 
 func (w *serviceProxyResponseWriter) Header() http.Header { return w.header }

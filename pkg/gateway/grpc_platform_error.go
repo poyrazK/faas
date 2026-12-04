@@ -207,12 +207,18 @@ func (w *grpcPlatformErrorWriter) Unwrap() http.ResponseWriter { return w.Respon
 // logged as 200). A non-zero status maps to its HTTP equivalent
 // (grpc-gateway's table). A native request needs native response framing,
 // and only a terminal status of zero proves success.
-func grpcObservedStatus(r *http.Request, h http.Header) (int, bool) {
+func grpcObservedStatus(r *http.Request, status int, h http.Header) int {
+	if status != http.StatusOK {
+		if status > http.StatusOK && status < http.StatusBadRequest && isGRPCRequest(r) {
+			return http.StatusBadGateway
+		}
+		return status
+	}
 	if !isGRPCContentType(h.Get("Content-Type")) {
 		if isGRPCRequest(r) {
-			return http.StatusBadGateway, true
+			return http.StatusBadGateway
 		}
-		return 0, false
+		return status
 	}
 	value := h.Get(http.TrailerPrefix + "Grpc-Status")
 	if value == "" {
@@ -221,14 +227,14 @@ func grpcObservedStatus(r *http.Request, h http.Header) (int, bool) {
 	code, err := strconv.Atoi(strings.TrimSpace(value))
 	if err != nil {
 		if errors.Is(r.Context().Err(), context.Canceled) {
-			return statusClientClosedRequest, true
+			return statusClientClosedRequest
 		}
-		return http.StatusBadGateway, true
+		return http.StatusBadGateway
 	}
 	if code == 0 {
-		return 0, false
+		return status
 	}
-	return httpStatusForGRPC(code), true
+	return httpStatusForGRPC(code)
 }
 
 func httpStatusForGRPC(code int) int {

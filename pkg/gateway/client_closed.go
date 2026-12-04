@@ -32,10 +32,8 @@ func observedStatus(r *http.Request, status int) int {
 		// (truncated_response_telemetry.go): the client never got this response.
 		return http.StatusBadGateway
 	}
-	if rec != nil && rec.ResponseWriter != nil && rec.wroteHeader && status == http.StatusOK {
-		if mapped, ok := grpcObservedStatus(r, rec.Header()); ok {
-			return mapped
-		}
+	if rec != nil && rec.ResponseWriter != nil && rec.wroteHeader {
+		return grpcObservedStatus(r, status, rec.Header())
 	}
 	if rec == nil || rec.wroteHeader {
 		return status

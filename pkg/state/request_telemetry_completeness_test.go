@@ -179,3 +179,35 @@ func TestRouteReleaseTelemetryCompletenessSpansCleanRestartsPG(t *testing.T) {
 		VALUES($1,$2,$3,$4)`, node, app.ID, firstResumed, secondDrained)
 	check("app loss between clean drains", from, "telemetry_window_incomplete")
 }
+
+func TestRouteReleaseTelemetryCompletenessIgnoresPostDrainActivityPG(t *testing.T) {
+	store, pool, ctx, _, app, _, _, _ := routeRemovalFixture(t)
+	from := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
+	admissionUntil := from.Add(10 * time.Minute)
+	completionUntil := admissionUntil.Add(api.CustomerRequestEnvelopeTimeout)
+	drained, delivered, resumed := admissionUntil.Add(time.Minute), admissionUntil.Add(2*time.Minute), admissionUntil.Add(7*time.Minute)
+	const node = "late-restart"
+	productionMonitorExec(t, pool, `INSERT INTO request_analytics_clean_drains(node_name,drained_at,delivered_until,resumed_at)
+		VALUES($1,$2,$3,$4)`, node, drained, delivered, resumed)
+	productionMonitorExec(t, pool, `INSERT INTO request_analytics_coverage_intervals(node_name,covered_since,covered_until)
+		VALUES($1,$2,$3),($1,$4,$5)`, node, from.Add(-time.Minute), delivered, resumed, completionUntil)
+
+	laterBacklog := resumed.Add(time.Minute)
+	productionMonitorExec(t, pool, `INSERT INTO request_telemetry_app_gaps(node_name,app_id,last_gap_at,updated_at,pending_since,pending_count,dropped_total)
+		VALUES($1,$2,$3,$3,$3,1,0)`, node, app.ID, laterBacklog)
+	productionMonitorExec(t, pool, `INSERT INTO request_analytics_coverage_gaps(node_name,app_id,gap_from,gap_until)
+		VALUES($1,$2,$3,$4)`, node, app.ID, laterBacklog, laterBacklog.Add(time.Minute))
+	gaps, err := store.RouteReleaseTelemetryCompleteness(ctx, app.ID, from, admissionUntil, completionUntil)
+	if err != nil || len(gaps) != 0 {
+		t.Fatalf("post-drain activity changed the canary's evidence: gaps = %v (%v)", gaps, err)
+	}
+
+	productionMonitorExec(t, pool, `UPDATE request_telemetry_app_gaps SET pending_since=$3 WHERE node_name=$1 AND app_id=$2`,
+		node, app.ID, drained)
+	productionMonitorExec(t, pool, `UPDATE request_analytics_coverage_gaps SET gap_from=$3 WHERE node_name=$1 AND app_id=$2`,
+		node, app.ID, drained)
+	gaps, err = store.RouteReleaseTelemetryCompleteness(ctx, app.ID, from, admissionUntil, completionUntil)
+	if want := []string{"telemetry_ingestion_pending", "telemetry_window_incomplete"}; err != nil || !slices.Equal(gaps, want) {
+		t.Fatalf("activity before the delivery cutoff: gaps = %v (%v), want %v", gaps, err, want)
+	}
+}

@@ -30,12 +30,27 @@ func (s *PgStore) SaveRouteReleaseVerdictSnapshot(ctx context.Context, accountID
 	}
 	return saveRouteReleaseSnapshotWithBudget(ctx, s, accountID, evidence.AppID, evidence.Scope, evidence.EnvironmentID, evidence.Comparison.Verdict, requireCurrent,
 		func(db sqlc.DBTX) (api.RouteReleaseVerdictSnapshot, error) {
-			if err := sqlc.New().InsertRouteReleaseVerdictSnapshot(ctx, db, sqlc.InsertRouteReleaseVerdictSnapshotParams{
+			// The comparison's baseline reports app coverage even when the
+			// route has no budget. Its route-specific gaps are separate.
+			var gaps []string
+			for _, gap := range evidence.Comparison.Baseline.TelemetryGaps {
+				switch gap {
+				case "telemetry_coverage_unknown", "telemetry_window_incomplete", "telemetry_ingestion_pending":
+					gaps = append(gaps, gap)
+				}
+			}
+			matches, err := sqlc.New().InsertRouteReleaseVerdictSnapshot(ctx, db, sqlc.InsertRouteReleaseVerdictSnapshotParams{
 				AccountID: mustPgUUID(accountID), AppID: mustPgUUID(evidence.AppID),
 				CandidateDeploymentID: mustPgUUID(evidence.Comparison.CandidateDeployment),
 				EvidenceSha256:        digest, Evidence: data,
-			}); err != nil {
+				RequireCurrent: requireCurrent, ExpectedGaps: gaps, WindowFrom: NewPgtypeTime(evidence.From),
+				AdmissionUntil: NewPgtypeTime(evidence.Until), CompletionUntil: NewPgtypeTime(evidence.Until.Add(api.CustomerRequestEnvelopeTimeout)),
+			})
+			if err != nil {
 				return api.RouteReleaseVerdictSnapshot{}, mapErr(err)
+			}
+			if !matches {
+				return api.RouteReleaseVerdictSnapshot{}, ErrRouteReleaseCoverageChanged
 			}
 			// A concurrent identical save can win the insert and retain its timestamp.
 			return getRouteReleaseVerdictSnapshot(ctx, db, accountID, evidence.AppID, digest)

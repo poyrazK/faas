@@ -300,13 +300,23 @@ WHERE t.app_id=sqlc.arg(app_id)::uuid AND t.account_id=sqlc.arg(account_id)::uui
 GROUP BY d.id
 LIMIT 2;
 
--- name: InsertRouteReleaseVerdictSnapshot :exec
-INSERT INTO route_release_verdict_snapshots(app_id,account_id,candidate_deployment_id,evidence_sha256,evidence)
-SELECT a.id,a.account_id,d.id,sqlc.arg(evidence_sha256),sqlc.arg(evidence)::jsonb
-FROM apps a JOIN deployments d ON d.app_id=a.id
-WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
-AND d.id=sqlc.arg(candidate_deployment_id) AND d.deleted_at IS NULL
-ON CONFLICT(app_id,evidence_sha256) DO NOTHING;
+-- name: InsertRouteReleaseVerdictSnapshot :one
+WITH coverage AS MATERIALIZED (
+ SELECT CASE WHEN sqlc.arg(require_current)::boolean THEN
+  ARRAY(SELECT g.reason FROM request_analytics_coverage_gaps(ARRAY[sqlc.arg(app_id)::uuid],
+   sqlc.arg(admission_until)::timestamptz, sqlc.arg(completion_until)::timestamptz,
+   sqlc.arg(window_from)::timestamptz, false) g ORDER BY g.reason)
+  = coalesce(sqlc.arg(expected_gaps)::text[],'{}'::text[])
+ ELSE true END AS matches
+), inserted AS (
+ INSERT INTO route_release_verdict_snapshots(app_id,account_id,candidate_deployment_id,evidence_sha256,evidence)
+ SELECT a.id,a.account_id,d.id,sqlc.arg(evidence_sha256),sqlc.arg(evidence)::jsonb
+ FROM apps a JOIN deployments d ON d.app_id=a.id CROSS JOIN coverage
+ WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
+ AND d.id=sqlc.arg(candidate_deployment_id) AND d.deleted_at IS NULL AND coverage.matches
+ ON CONFLICT(app_id,evidence_sha256) DO NOTHING
+)
+SELECT matches::boolean FROM coverage;
 
 -- name: ReadRouteReleaseVerdictSnapshot :one
 SELECT evidence_sha256,saved_at,evidence FROM route_release_verdict_snapshots
@@ -321,13 +331,23 @@ AND (sqlc.arg(before_digest)::text='' OR (v.saved_at,v.evidence_sha256) <
    AND b.evidence_sha256=sqlc.arg(before_digest)::text))
 ORDER BY v.saved_at DESC,v.evidence_sha256 DESC LIMIT sqlc.arg(row_limit);
 
--- name: InsertRouteReleaseReviewSnapshot :exec
-INSERT INTO route_release_review_snapshots(app_id,account_id,candidate_deployment_id,scope,environment_id,evidence_sha256,evidence)
-SELECT a.id,a.account_id,d.id,sqlc.arg(scope),sqlc.narg(environment_id)::uuid,sqlc.arg(evidence_sha256),sqlc.arg(evidence)::jsonb
-FROM apps a JOIN deployments d ON d.app_id=a.id
-WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
-AND d.id=sqlc.arg(candidate_deployment_id) AND d.deleted_at IS NULL
-ON CONFLICT(app_id,evidence_sha256) DO NOTHING;
+-- name: InsertRouteReleaseReviewSnapshot :one
+WITH coverage AS MATERIALIZED (
+ SELECT CASE WHEN sqlc.arg(require_current)::boolean THEN
+  ARRAY(SELECT g.reason FROM request_analytics_coverage_gaps(ARRAY[sqlc.arg(app_id)::uuid],
+   sqlc.arg(admission_until)::timestamptz, sqlc.arg(completion_until)::timestamptz,
+   sqlc.arg(window_from)::timestamptz, false) g ORDER BY g.reason)
+  = coalesce(sqlc.arg(expected_gaps)::text[],'{}'::text[])
+ ELSE true END AS matches
+), inserted AS (
+ INSERT INTO route_release_review_snapshots(app_id,account_id,candidate_deployment_id,scope,environment_id,evidence_sha256,evidence)
+ SELECT a.id,a.account_id,d.id,sqlc.arg(scope),sqlc.narg(environment_id)::uuid,sqlc.arg(evidence_sha256),sqlc.arg(evidence)::jsonb
+ FROM apps a JOIN deployments d ON d.app_id=a.id CROSS JOIN coverage
+ WHERE a.id=sqlc.arg(app_id) AND a.account_id=sqlc.arg(account_id) AND a.status<>'deleted'
+ AND d.id=sqlc.arg(candidate_deployment_id) AND d.deleted_at IS NULL AND coverage.matches
+ ON CONFLICT(app_id,evidence_sha256) DO NOTHING
+)
+SELECT matches::boolean FROM coverage;
 
 -- name: ReadRouteReleaseReviewSnapshot :one
 SELECT evidence_sha256,saved_at,evidence FROM route_release_review_snapshots
