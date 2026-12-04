@@ -469,11 +469,11 @@ func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *i
 		return false
 	}
 	*budget -= 1 + len(resolved.Properties) + len(resolved.Required) + len(resolved.prefixItems) + len(resolved.patternProperties) +
-		len(resolved.dependentSchemas) + len(resolved.OneOf)*len(resolved.OneOf) + len(resolved.AnyOf)*len(resolved.AnyOf) + len(resolved.allOf)*len(resolved.allOf)
+		len(resolved.dependentSchemas) + len(resolved.conditionals) + len(resolved.OneOf)*len(resolved.OneOf) + len(resolved.AnyOf)*len(resolved.AnyOf) + len(resolved.allOf)*len(resolved.allOf)
 	if *budget < 0 || depth >= 8 {
 		return false
 	}
-	for _, group := range []map[string]*Schema{resolved.Properties, resolved.patternProperties, resolved.dependentSchemas, resolved.unevaluated} {
+	for _, group := range []map[string]*Schema{resolved.Properties, resolved.patternProperties, resolved.dependentSchemas, resolved.conditionals, resolved.unevaluated} {
 		for _, key := range requestSortedKeys(group) {
 			if !releaseResponseSchemaReady(spec, group[key], depth+1, budget) {
 				return false

@@ -696,6 +696,35 @@ func TestDeploymentContractResponseRequiredGuarantees(t *testing.T) {
 	}
 }
 
+func TestDeploymentContractIgnoresOpenAPI30WriteOnlyResponseRequirements(t *testing.T) {
+	document := func(property, required string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":"3.0.4","components":{"schemas":{"Hint":{"type":"string","writeOnly":true}}},
+			"paths":{"/orders":{"get":{"responses":{"200":{"description":"ok","content":{
+				"application/json":{"schema":{"type":"object","properties":{"requestHint":%s}%s}}
+			}}}}}}
+		}`, property, required))
+	}
+	for _, tc := range []struct {
+		name, schema string
+	}{
+		{name: "inline", schema: `{"type":"string","writeOnly":true}`},
+		{name: "reference", schema: `{"$ref":"#/components/schemas/Hint"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			optional := document(tc.schema, "")
+			required := document(tc.schema, `,"required":["requestHint"]`)
+			for _, pair := range [][2]*Spec{{optional, required}, {required, optional}} {
+				var out api.ReleaseDiffAPIContract
+				CompareDeploymentContracts(pair[0], pair[1], true, &out)
+				if out.Status != api.ReleaseDiffContractComplete || out.BreakingCount+out.AdditionCount+out.UnknownCount != 0 {
+					t.Fatalf("request-only requirements should leave the response contract unchanged: %+v", out)
+				}
+			}
+		})
+	}
+}
+
 func TestDeploymentContractComparesSecurityRequirements(t *testing.T) {
 	document := func(requirements string) *Spec {
 		return deploymentContractFixture(t, fmt.Sprintf(`{
@@ -746,6 +775,10 @@ func TestDeploymentContractComparesReferencedSubschemas(t *testing.T) {
 	const dependent = `{"type":"object","dependentSchemas":{"detail":` + ref + `}}`
 	const withID = `{"required":["orderId"]}`
 	const withReference = `{"required":["reference"]}`
+	const condition = `{"required":["detail"]}`
+	const conditionalIf = `{"type":"object","if":` + ref + `,"then":` + withID + `}`
+	const conditionalThen = `{"type":"object","if":` + condition + `,"then":` + ref + `}`
+	const conditionalElse = `{"type":"object","if":` + condition + `,"else":` + ref + `}`
 	for _, tc := range []struct {
 		name, before, after, fromComponent, toComponent string
 		location, kind                                  string
@@ -765,6 +798,13 @@ func TestDeploymentContractComparesReferencedSubschemas(t *testing.T) {
 		{name: "changed dependent schema reference", before: dependent, after: dependent, fromComponent: withID, toComponent: withReference, location: "dependentSchemas", kind: "unsupported_schema_change"},
 		{name: "unchanged dependent schema reference", before: dependent, after: dependent, fromComponent: withID, toComponent: withID},
 		{name: "unresolved dependent schema", before: dependent, after: `{"type":"object","dependentSchemas":{"detail":{"$ref":"#/components/schemas/Missing"}}}`, fromComponent: withID, toComponent: withID, location: "application/json", kind: "response_comparison_incomplete"},
+		{name: "referenced condition changes", before: conditionalIf, after: conditionalIf, fromComponent: withID, toComponent: withReference, location: "if", kind: "unsupported_schema_change"},
+		{name: "referenced then branch changes", before: conditionalThen, after: conditionalThen, fromComponent: withID, toComponent: withReference, location: "then", kind: "unsupported_schema_change"},
+		{name: "referenced else branch changes", before: conditionalElse, after: conditionalElse, fromComponent: withID, toComponent: withReference, location: "else", kind: "unsupported_schema_change"},
+		{name: "unresolved conditional branch", before: conditionalThen, after: `{"type":"object","if":` + condition + `,"then":{"$ref":"#/components/schemas/Missing"}}`, fromComponent: withID, toComponent: withID, location: "application/json", kind: "response_comparison_incomplete"},
+		{name: "conditional branch inside a union", before: `{"anyOf":[` + conditionalThen + `]}`, after: `{"anyOf":[` + conditionalThen + `]}`, fromComponent: withID, toComponent: withReference, kind: "unsupported_union_change"},
+		{name: "response schema title only", before: `{"type":"string","title":"Order code"}`, after: `{"type":"string","title":"Customer order code"}`, fromComponent: text, toComponent: text},
+		{name: "referenced conditional schema title only", before: conditionalThen, after: conditionalThen, fromComponent: `{"type":"string","title":"Order code"}`, toComponent: `{"type":"string","title":"Customer order code"}`},
 		{name: "pattern property values", before: pattern, after: pattern, fromComponent: text, toComponent: number, location: "patternProperties", kind: "unsupported_schema_change"},
 		{name: "pattern property inside a union", before: `{"anyOf":[` + pattern + `]}`, after: `{"anyOf":[` + pattern + `]}`, fromComponent: text, toComponent: number, kind: "unsupported_union_change"},
 		{name: "explicitly open object", before: open, after: explicitOpen, fromComponent: text, toComponent: text},

@@ -120,6 +120,39 @@ func TestCompareReportsEachSection(t *testing.T) {
 	}
 }
 
+func TestCompareCommandArgumentsAndExecutionMode(t *testing.T) {
+	from := release("from", t0, func(d *state.Deployment) {
+		d.ReleaseCommand = []string{"bin/migrate", "--label", "phase one"}
+		d.OverrideEntrypoint = []string{"bin/server", "phase one"}
+		d.OverrideCmd = []string{"--label", "phase one"}
+	})
+	to := release("to", t0.Add(time.Hour), func(d *state.Deployment) {
+		d.ReleaseCommand = []string{"bin/migrate", "--label", "phase", "one"}
+		d.OverrideEntrypoint = []string{"bin/server", "phase", "one"}
+		d.OverrideCmd = []string{"--label", "phase", "one"}
+	})
+	d := Compare(Inputs{From: &from, To: to})
+	if !d.Database.Changed || d.Database.FromReleaseCommand != `bin/migrate --label "phase one"` ||
+		d.Database.ToReleaseCommand != "bin/migrate --label phase one" {
+		t.Fatalf("release argument boundaries = %+v", d.Database)
+	}
+	want := []api.ReleaseDiffField{
+		{Field: "entrypoint", From: `bin/server "phase one"`, To: "bin/server phase one"},
+		{Field: "command", From: `--label "phase one"`, To: "--label phase one"},
+	}
+	if !reflect.DeepEqual(d.Runtime, want) {
+		t.Fatalf("runtime argument boundaries = %+v, want %+v", d.Runtime, want)
+	}
+
+	from.ReleaseCommand, to.ReleaseCommand = []string{"bin/migrate"}, []string{"bin/migrate"}
+	to.ReleaseCommandShell = true
+	d = Compare(Inputs{From: &from, To: to})
+	if !d.Database.Changed || d.Database.FromReleaseCommand != "bin/migrate" ||
+		d.Database.ToReleaseCommand != `(shell) "bin/migrate"` {
+		t.Fatalf("release shell mode = %+v", d.Database)
+	}
+}
+
 func TestCompareStartupConfigurationReportsOriginsWithoutTokens(t *testing.T) {
 	from, to := release("from", t0, nil), release("to", t0.Add(time.Hour), nil)
 	startup := func(origin api.ReleaseDiffConfigOrigin, version string) *state.DeploymentRuntimeConfig {

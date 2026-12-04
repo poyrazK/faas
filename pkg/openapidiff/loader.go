@@ -293,6 +293,7 @@ type Schema struct {
 	not                  *Schema
 	patternProperties    map[string]*Schema
 	dependentSchemas     map[string]*Schema
+	conditionals         map[string]*Schema
 	unevaluated          map[string]*Schema
 	// Ref is the unresolved $ref string ("#/components/schemas/Foo").
 	// Empty when inlined.
@@ -665,6 +666,20 @@ func (parser schemaParser) parseSchemaFields(sch *Schema, m map[string]any) erro
 				return fmt.Errorf("%s: %w", entry.keyword, err)
 			}
 			*entry.schemas = children
+		}
+		for _, keyword := range []string{"if", "then", "else"} {
+			raw := m[keyword]
+			if !supportedSchemaValue(raw) {
+				continue
+			}
+			child, err := parser.parseSchema(raw)
+			if err != nil {
+				return fmt.Errorf("%s: %w", keyword, err)
+			}
+			if sch.conditionals == nil {
+				sch.conditionals = make(map[string]*Schema)
+			}
+			sch.conditionals[keyword] = child
 		}
 		for _, keyword := range []string{"unevaluatedItems", "unevaluatedProperties"} {
 			// Boolean assertions remain in the opaque fingerprint. Object

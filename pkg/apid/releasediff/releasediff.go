@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -54,7 +55,7 @@ func Compare(in Inputs) api.ReleaseDiff {
 		Dependencies: api.ReleaseDiffDependencies{Added: []api.ReleaseDiffPackage{}, Removed: []api.ReleaseDiffPackage{}, Changed: []api.ReleaseDiffPackage{}},
 	}
 	out.Code.ToCommit = in.To.CommitSHA
-	out.Database.ToReleaseCommand = strings.Join(in.To.ReleaseCommand, " ")
+	out.Database.ToReleaseCommand = releaseCommandText(in.To)
 	out.Database.ToRun = in.ToReleaseRun
 	if in.Retained != nil {
 		return compareRetained(out, in)
@@ -84,7 +85,7 @@ func Compare(in Inputs) api.ReleaseDiff {
 		out.Code.Changed = true
 		out.Config.Note = "this is the app's first release"
 		out.Dependencies.Note = "this is the app's first release"
-		out.Database.Changed = out.Database.ToReleaseCommand != ""
+		out.Database.Changed = len(in.To.ReleaseCommand) != 0
 		out.Summary = "first release"
 		return out
 	}
@@ -94,9 +95,10 @@ func Compare(in Inputs) api.ReleaseDiff {
 	out.Config = config(in)
 	out.Dependencies = dependencies(in)
 	out.Runtime = RuntimeChanges(*in.From, in.To)
-	out.Database.FromReleaseCommand = strings.Join(in.From.ReleaseCommand, " ")
+	out.Database.FromReleaseCommand = releaseCommandText(*in.From)
 	out.Database.FromRun = in.FromReleaseRun
-	out.Database.Changed = out.Database.FromReleaseCommand != out.Database.ToReleaseCommand
+	out.Database.Changed = !slices.Equal(in.From.ReleaseCommand, in.To.ReleaseCommand) ||
+		in.From.ReleaseCommandShell != in.To.ReleaseCommandShell
 	out.Summary = Summary(out)
 	if clause := unknownRuntimeClause(*in.From, in.To); clause != "" {
 		out.Summary += "; " + clause
@@ -299,8 +301,17 @@ func RuntimeChanges(from, to state.Deployment) []api.ReleaseDiffField {
 		add("runtime_base", from.RuntimeBase, to.RuntimeBase)
 	}
 	add("port", portText(from.OverridePort), portText(to.OverridePort))
-	add("entrypoint", strings.Join(from.OverrideEntrypoint, " "), strings.Join(to.OverrideEntrypoint, " "))
-	add("command", strings.Join(from.OverrideCmd, " "), strings.Join(to.OverrideCmd, " "))
+	for _, command := range []struct {
+		field    string
+		from, to []string
+	}{
+		{field: "entrypoint", from: from.OverrideEntrypoint, to: to.OverrideEntrypoint},
+		{field: "command", from: from.OverrideCmd, to: to.OverrideCmd},
+	} {
+		if !slices.Equal(command.from, command.to) {
+			out = append(out, api.ReleaseDiffField{Field: command.field, From: argvText(command.from), To: argvText(command.to)})
+		}
+	}
 	add("min_instances", strconv.Itoa(from.MinInstances), strconv.Itoa(to.MinInstances))
 	for _, f := range []struct {
 		field    string
@@ -318,6 +329,27 @@ func RuntimeChanges(from, to state.Deployment) []api.ReleaseDiffField {
 	}
 	add("env_override_keys", strings.Join(jsonKeys(from.OverrideEnv), ","), strings.Join(jsonKeys(to.OverrideEnv), ","))
 	return out
+}
+
+func releaseCommandText(deployment state.Deployment) string {
+	if deployment.ReleaseCommandShell && len(deployment.ReleaseCommand) != 0 {
+		return "(shell) " + strconv.Quote(deployment.ReleaseCommand[0])
+	}
+	return argvText(deployment.ReleaseCommand)
+}
+
+// Keep argument boundaries visible while preserving the usual display for
+// simple commands.
+func argvText(argv []string) string {
+	args := slices.Clone(argv)
+	for i, arg := range args {
+		if arg == "" || strings.ContainsAny(arg, "\"'\\()") || strings.IndexFunc(arg, func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.IsControl(r)
+		}) >= 0 {
+			args[i] = strconv.Quote(arg)
+		}
+	}
+	return strings.Join(args, " ")
 }
 
 func portText(p int) string {

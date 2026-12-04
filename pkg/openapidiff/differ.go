@@ -216,9 +216,11 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 	}
 	// 4. A required response property is a guarantee clients can rely on.
 	// Removed declarations already receive a field_removed finding.
-	baseReq := keySetString(base.Required)
-	propReq := keySetString(prop.Required)
-	for _, name := range prop.Required {
+	baseRequired := responseRequiredProperties(base, baseSpec)
+	propRequired := responseRequiredProperties(prop, propSpec)
+	baseReq := keySetString(baseRequired)
+	propReq := keySetString(propRequired)
+	for _, name := range propRequired {
 		if _, alreadyRequired := baseReq[name]; alreadyRequired {
 			continue
 		}
@@ -239,7 +241,7 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 			Kind: SchemaKindRequiredAdded, PathInSchema: location, After: name,
 		})
 	}
-	for _, name := range base.Required {
+	for _, name := range baseRequired {
 		if _, stillRequired := propReq[name]; stillRequired {
 			continue
 		}
@@ -444,7 +446,8 @@ func schemaUnsupportedFacetUnknown(base, prop *Schema) SchemaUnknownCode {
 func changedResponseSubschemas(base, prop *Schema, baseSpec, propSpec *Spec) []string {
 	var changed []string
 	activeRefs := make(map[schemaRefPair]bool)
-	if !schemaAdditionalPropertiesEqual(base, prop, baseSpec, propSpec, 0, schemaAnnotations{}.at(base, prop), activeRefs) {
+	annotations := schemaAnnotations{}.at(base, prop)
+	if !schemaAdditionalPropertiesEqual(base, prop, baseSpec, propSpec, 0, annotations, activeRefs) {
 		changed = append(changed, "additionalProperties")
 	}
 	if !schemaPrefixItemsEqual(base.prefixItems, prop.prefixItems, baseSpec, propSpec, 0, activeRefs) {
@@ -459,20 +462,28 @@ func changedResponseSubschemas(base, prop *Schema, baseSpec, propSpec *Spec) []s
 	if !schemaMapsEqual(base.patternProperties, prop.patternProperties, baseSpec, propSpec, 0, schemaAnnotations{}, activeRefs) {
 		changed = append(changed, "patternProperties")
 	}
-	if !schemaMapsEqual(base.dependentSchemas, prop.dependentSchemas, baseSpec, propSpec, 0, schemaAnnotations{}.at(base, prop), activeRefs) {
+	if !schemaMapsEqual(base.dependentSchemas, prop.dependentSchemas, baseSpec, propSpec, 0, annotations, activeRefs) {
 		changed = append(changed, "dependentSchemas")
 	}
-	for _, keyword := range unionSortedKeys(base.unevaluated, prop.unevaluated) {
-		before, after := base.unevaluated[keyword], prop.unevaluated[keyword]
-		_, baselineDeclared := base.Raw[keyword]
-		_, targetDeclared := prop.Raw[keyword]
-		// A declared value with no parsed schema is covered by the opaque
-		// fingerprint comparison.
-		if (baselineDeclared && before == nil) || (targetDeclared && after == nil) {
-			continue
-		}
-		if !schemaEquivalent(before, after, baseSpec, propSpec, 0, schemaAnnotations{}, activeRefs) {
-			changed = append(changed, keyword)
+	for _, group := range []struct {
+		before, after map[string]*Schema
+		annotations   schemaAnnotations
+	}{
+		{before: base.conditionals, after: prop.conditionals, annotations: annotations},
+		{before: base.unevaluated, after: prop.unevaluated},
+	} {
+		for _, keyword := range unionSortedKeys(group.before, group.after) {
+			before, after := group.before[keyword], group.after[keyword]
+			_, baselineDeclared := base.Raw[keyword]
+			_, targetDeclared := prop.Raw[keyword]
+			// A declared value with no parsed schema is covered by the opaque
+			// fingerprint comparison.
+			if (baselineDeclared && before == nil) || (targetDeclared && after == nil) {
+				continue
+			}
+			if !schemaEquivalent(before, after, baseSpec, propSpec, 0, group.annotations, activeRefs) {
+				changed = append(changed, keyword)
+			}
 		}
 	}
 	return changed
@@ -563,7 +574,7 @@ func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, a
 		return base == prop
 	}
 	if base.Type != prop.Type || base.Nullable != prop.Nullable || base.Ref != prop.Ref ||
-		!equalSchemaStrings(base.Required, prop.Required) ||
+		!equalSchemaStrings(responseRequiredProperties(base, baseSpec), responseRequiredProperties(prop, propSpec)) ||
 		(base.UnsupportedFacetsSHA256 != "" && prop.UnsupportedFacetsSHA256 != "" &&
 			base.UnsupportedFacetsSHA256 != prop.UnsupportedFacetsSHA256) ||
 		schemaDialectsDiffer(base, prop) ||
@@ -585,12 +596,28 @@ func schemaEquivalent(base, prop *Schema, baseSpec, propSpec *Spec, depth int, a
 		!schemaMapsEqual(base.patternProperties, prop.patternProperties, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) ||
 		!schemaMapsEqual(base.unevaluated, prop.unevaluated, baseSpec, propSpec, depth+1, schemaAnnotations{}, activeRefs) ||
 		!schemaMapsEqual(base.dependentSchemas, prop.dependentSchemas, baseSpec, propSpec, depth+1, annotations, activeRefs) ||
+		!schemaMapsEqual(base.conditionals, prop.conditionals, baseSpec, propSpec, depth+1, annotations, activeRefs) ||
 		!schemaAlternativesEqual(base.OneOf, prop.OneOf, baseSpec, propSpec, annotations, activeRefs) ||
 		!schemaAlternativesEqual(base.AnyOf, prop.AnyOf, baseSpec, propSpec, annotations, activeRefs) ||
 		!schemaAlternativesEqual(base.allOf, prop.allOf, baseSpec, propSpec, annotations, activeRefs) {
 		return false
 	}
 	return true
+}
+
+// In OpenAPI 3.0, a write-only property is required on requests only.
+func responseRequiredProperties(schema *Schema, spec *Spec) []string {
+	if schema.projection != releaseSchemaProjection || spec == nil || !strings.HasPrefix(spec.version, "3.0.") {
+		return schema.Required
+	}
+	return slices.DeleteFunc(slices.Clone(schema.Required), func(name string) bool {
+		child := resolveRef(schema.Properties[name], spec)
+		if child == nil {
+			return false
+		}
+		writeOnly, _ := child.Raw["writeOnly"].(bool)
+		return writeOnly
+	})
 }
 
 func equalSchemaStrings(a, b []string) bool {
@@ -698,7 +725,7 @@ func schemaUnconstrained(schema *Schema) bool {
 		len(schema.OneOf) == 0 && len(schema.AnyOf) == 0 && len(schema.allOf) == 0 &&
 		schema.additionalProperties == nil && len(schema.prefixItems) == 0 &&
 		schema.contains == nil && schema.not == nil && len(schema.patternProperties) == 0 && len(schema.unevaluated) == 0 && len(schema.dependentSchemas) == 0 &&
-		schema.UnsupportedFacetsSHA256 == emptyUnsupportedFacetsSHA256
+		len(schema.conditionals) == 0 && schema.UnsupportedFacetsSHA256 == emptyUnsupportedFacetsSHA256
 }
 
 func schemaUnsupportedFacets(schema *Schema) map[string]any {
@@ -740,6 +767,14 @@ func schemaUnsupportedFacets(schema *Schema) map[string]any {
 			}
 		case "dependentSchemas":
 			if len(schema.dependentSchemas) == 0 {
+				out[key] = value
+			}
+		case "if", "then", "else":
+			if schema.conditionals[key] == nil {
+				out[key] = value
+			}
+		case "title":
+			if schema.projection != releaseSchemaProjection {
 				out[key] = value
 			}
 		case "unevaluatedItems", "unevaluatedProperties":
