@@ -36,8 +36,9 @@ caller's personal account when the resources live in the caller's namespace
    locks, fit). Because they share the transaction, each fit check counts what
    the earlier moves added, so the personal plan must fit everything at once;
    either everything moves or nothing does.
-4. **Refusals name what to fix.** The conversion refuses, listing every case
-   at once, when:
+4. **Refusals name what to fix.** The conversion refuses, listing every
+   resource of the kind it hit (resources in other namespaces are checked
+   before anything moves, unbound data after the moves), when:
    - an app or project lives in another account's namespace (a member who has
      left created it; rule 9 of ADR-20261129140000): delete it or move it to
      another organization first;
@@ -55,9 +56,10 @@ caller's personal account when the resources live in the caller's namespace
    downgrading to Free does today; nothing is prorated.
 7. **After the moves.** The deletion runs after the moves commit. If it fails
    (billing provider down), the organization is left empty and the owner
-   retries: a conversion with nothing to move only deletes. Caches are told
-   of each move as for a single move, and the activity feeds and owner mail
-   record one `org.converted_to_personal` event naming what moved.
+   retries: a conversion with nothing to move only deletes. Each move is
+   announced as a single move is (activity feeds, owner mail); the audit log
+   records one `org.converted_to_personal` event, and each revoked key's
+   creator gets one mail naming their keys.
 8. **Rollout.** The route is behind the `org_resource_moves` flag, the same
    flag as moves, since a conversion is a set of moves.
 
