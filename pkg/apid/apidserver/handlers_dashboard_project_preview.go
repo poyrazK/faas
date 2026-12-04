@@ -52,7 +52,7 @@ func projectPreviewConfigurationNotes(hints []api.FeatureHint) []views.ProjectPr
 			for _, slug := range hint.Workloads {
 				notes = append(notes, views.ProjectPreviewConfigurationNote{Text: hint.Applied, Slug: slug})
 			}
-		case featurehints.IDProjectApplyOnlySecrets:
+		case featurehints.IDProjectApplyOnlySecrets, featurehints.IDProjectPathRoutes:
 			notes = append(notes, views.ProjectPreviewConfigurationNote{Text: hint.Applied})
 		}
 	}

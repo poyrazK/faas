@@ -37,3 +37,25 @@ func TestRenderProjectPreview_ShowsDeploymentProblems(t *testing.T) {
 		t.Error("partial apply must not report a clean completion")
 	}
 }
+
+func TestRenderProjectPreview_ShowsPathRouteRemovalBeforeApply(t *testing.T) {
+	page := dashboard.Page{
+		Title: "Affected workloads preview",
+		Body:  "project_preview",
+		Data: views.ProjectPreviewView{ProjectSlug: "demo", Preview: true, CanApply: true,
+			ConfigurationNotes: []views.ProjectPreviewConfigurationNote{
+				{Text: "routes: [] clears manifest-owned routes on selected project workloads"},
+				{Slug: "web", Text: "web: manifest-owned path rule removals"},
+			},
+		},
+	}
+	rec := httptest.NewRecorder()
+	if err := dashboard.Render(rec, slog.Default(), "", page); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"clears manifest-owned routes", "web: manifest-owned path rule removals", "Exclude web"} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}

@@ -2538,6 +2538,11 @@ func (s *server) scanService(
 		// the deploy with exclude_unknown_slug.
 		StalePersistedExclusions: stalePersistedSlugs,
 	}
+	if reconcileProductionEnvironment(req.Environment) {
+		if warning := projectPathRoutePlanWarning(resolvedManifest.Routes, resolvedManifest.RoutesPresent, noTriggers); warning != "" {
+			resp.FeatureHints = append(resp.FeatureHints, api.FeatureHint{ID: featurehints.IDProjectPathRoutes, Applied: warning})
+		}
+	}
 	// Keep admission and inventory based on the full selection; refine only
 	// the operator-facing build and configuration outcomes.
 	ordinaryProduction := reconcileProductionEnvironment(req.Environment) &&
@@ -2546,6 +2551,15 @@ func (s *server) scanService(
 	if ordinaryProduction && projectID != "" {
 		var err error
 		bindingNotes := projectBindingNotes(filteredW, resolvedManifest.PostgresBindings, manifestBuckets, composePostgres, composeRedis)
+		if resolvedManifest.RoutesPresent && !noTriggers {
+			routeNotes, problem := s.projectPathRouteNotes(r.Context(), acct, resolvedManifest.Routes, selectedProjectManifestApps(filteredW, projectApps))
+			if problem != nil {
+				return nil, state.Project{}, nil, nil, nil, nil, problem
+			}
+			for slug, notes := range routeNotes {
+				bindingNotes[slug] = append(bindingNotes[slug], notes...)
+			}
+		}
 		projectConfig, err = s.projectBuildConfigurations(r.Context(), acct, *req, resp, filteredW, projectApps, bindingNotes)
 		if err != nil {
 			return nil, state.Project{}, nil, nil, nil, nil, customerInternalProblem(s.log, "inspect configuration for project deploy",
@@ -3175,6 +3189,9 @@ func (s *server) scanService(
 	resp.Removed = removedSlugs
 	if ordinaryProduction {
 		recordProductionAcceptedBuilds(resp, builds, rec.Added, projectConfig)
+		if tracker := deploystaging.ProjectSubmissionFromContext(r.Context()); tracker != nil {
+			tracker.RecordConfigurationOnly(resp.FeatureHints, currentProjectApps)
+		}
 	}
 	return resp, project, rec.Added, rec.Changed, removedSlugs, builds, nil
 }

@@ -6,4 +6,5 @@ package featurehints
 const (
 	IDProjectConfigurationOnly = "project-configuration-only"
 	IDProjectApplyOnlySecrets  = "project-apply-only-secrets"
+	IDProjectPathRoutes        = "project-path-routes"
 )

@@ -3,7 +3,10 @@ package apidserver
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -124,7 +127,15 @@ func TestProductionProjectPreviewMatchesSelectiveApply(t *testing.T) {
 	if !hasHint(configPreview, featurehints.IDProjectConfigurationOnly, "web") {
 		t.Fatalf("configuration-only preview missing: %+v", configPreview.FeatureHints)
 	}
-	configApply := apply(configOnly)
+	attempt := strings.Repeat("c", 32)
+	resp := projectSourceTestRequest(t, s, key, "/v1/projects", "", map[string]string{"attempt_id": attempt}, configOnly)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("configuration-only apply: %d %s", resp.Code, resp.Body)
+	}
+	var configApply api.ApplyResponse
+	if err := json.Unmarshal(resp.Body.Bytes(), &configApply); err != nil {
+		t.Fatal(err)
+	}
 	assertRows(configApply.PlanResponse, nil, []string{"api"})
 	if !hasHint(configApply.PlanResponse, featurehints.IDProjectConfigurationOnly, "web") {
 		t.Fatalf("configuration-only receipt missing: %+v", configApply.FeatureHints)
@@ -143,6 +154,21 @@ func TestProductionProjectPreviewMatchesSelectiveApply(t *testing.T) {
 	if err != nil || wake.UpdatedAt.IsZero() || wake.Enabled || len(configApply.Builds) != 0 {
 		t.Fatalf("expected persisted config without build, got wake=%+v builds=%+v err=%v", wake, configApply.Builds, err)
 	}
+	req := httptest.NewRequest(http.MethodGet, "/v1/project-submissions/"+attempt, nil)
+	req.Header.Set("Authorization", "Bearer "+key)
+	saved := httptest.NewRecorder()
+	s.handler().ServeHTTP(saved, req)
+	var receipt api.ProjectSubmissionReceipt
+	if err := json.Unmarshal(saved.Body.Bytes(), &receipt); err != nil || saved.Code != http.StatusOK {
+		t.Fatalf("saved receipt: %d %s, err=%v", saved.Code, saved.Body, err)
+	}
+	if receipt.Status != "complete" || len(receipt.Apply.Builds) != 0 ||
+		!slices.Equal(receipt.Apply.Unchanged, []string{"web"}) ||
+		len(receipt.Apply.Apps) != 1 || receipt.Apply.Apps[0].Slug != "web" ||
+		!hasHint(receipt.Apply.PlanResponse, featurehints.IDProjectConfigurationOnly, "web") {
+		t.Fatalf("configuration-only apply lost when resuming: %+v", receipt)
+	}
+
 	assertPlan(configOnly, nil, both)
 	if got := buildSlugs(apply(base)); len(got) != 0 {
 		t.Fatalf("unchanged apply created %v", got)
