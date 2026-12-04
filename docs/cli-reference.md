@@ -4358,7 +4358,7 @@ Manage edge rules, rule lists, caching and CORS
 
 Route, rewrite, protect or rate-limit an app&#39;s requests at the edge
 
-`gregale edge rule [waf|attack-mode|recipe|list|summary|trace|create|get|update|delete|history|recipes|suggest|stats|review|events|rollback] [--app <slug>] [--kind <value>]`
+`gregale edge rule [waf|attack-mode|recipe|emergency|list|summary|trace|create|get|update|delete|history|recipes|suggest|stats|review|events|rollback] [--app <slug>] [--kind <value>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -4528,6 +4528,64 @@ gregale edge rule recipe apply allow-ips-only --app my-api --set cidrs=203.0.113
 ```
 
 Use --enforce to enforce it immediately.
+
+#### edge rule emergency
+
+list · disable · enable
+
+`gregale edge rule emergency <list|disable|enable>`
+
+##### edge rule emergency list
+
+List the Gregale WAF emergency rules that check the app&#39;s requests
+
+`gregale edge rule emergency list [--app <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project context) |  |
+
+Examples:
+
+```sh
+gregale edge rule emergency list --app my-api
+```
+
+Gregale emergency rules are virtual patches for newly published exploits, checked for every app on every plan before its own rules. observe records matches; block answers 403.
+
+Their matches appear in edge rule events as &#34;Gregale emergency rule GM-NNNN&#34;.
+
+##### edge rule emergency disable
+
+Stop one Gregale WAF emergency rule checking the app&#39;s requests
+
+`gregale edge rule emergency disable [--app <slug>] <GM-NNNN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project context) |  |
+
+Examples:
+
+```sh
+gregale edge rule emergency disable GM-0001 --app my-api
+```
+
+##### edge rule emergency enable
+
+Let an excluded Gregale WAF emergency rule check the app&#39;s requests again
+
+`gregale edge rule emergency enable [--app <slug>] <GM-NNNN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project context) |  |
+
+Examples:
+
+```sh
+gregale edge rule emergency enable GM-0001 --app my-api
+```
 
 #### edge rule list
 

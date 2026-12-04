@@ -19,6 +19,7 @@ import type { EdgeRuleRecipeSuggestionsResponse } from '../models/EdgeRuleRecipe
 import type { EdgeRuleResponse } from '../models/EdgeRuleResponse.js';
 import type { EdgeRuleSetVersionResponse } from '../models/EdgeRuleSetVersionResponse.js';
 import type { EdgeRuleStatsResponse } from '../models/EdgeRuleStatsResponse.js';
+import type { EdgeWAFEmergencyAppResponse } from '../models/EdgeWAFEmergencyAppResponse.js';
 import type { EdgeWAFExclusionsRequest } from '../models/EdgeWAFExclusionsRequest.js';
 import type { EdgeWAFReviewResponse } from '../models/EdgeWAFReviewResponse.js';
 import type { EnableEdgeAttackModeRequest } from '../models/EnableEdgeAttackModeRequest.js';
@@ -1471,6 +1472,129 @@ export class EdgeRulesService {
       query: {
         'rule': rule,
         'since': since,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * The Gregale WAF emergency rules that check the app's requests.
+   * Gregale emergency rules are virtual patches for newly published
+   * exploits. They check every app's requests before the app's own edge
+   * rules, on every plan. A rule in observe records its matches; a rule in
+   * block answers 403. Lists the active rules and the rules this app
+   * excludes. A rule's matches appear in the app's edge rule events as
+   * "Gregale emergency rule GM-NNNN".
+   *
+   * @returns EdgeWAFEmergencyAppResponse The active rules and the app's exclusions.
+   * @throws ApiError
+   */
+  public static getEdgeWafEmergency({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<EdgeWAFEmergencyAppResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/edge-rules/waf-emergency',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Stop one Gregale WAF emergency rule checking the app's requests.
+   * Excludes the rule for this app; repeating it changes nothing. The
+   * rule must be a current emergency rule. An app excludes at most 50.
+   * Gateways apply the change within seconds.
+   *
+   * @returns EdgeWAFEmergencyAppResponse The app's rules and exclusions after the change.
+   * @throws ApiError
+   */
+  public static excludeEdgeWafEmergencyRule({
+    slug,
+    rule,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Emergency rule id, GM-0001 to GM-9999.
+     */
+    rule: string,
+  }): CancelablePromise<EdgeWAFEmergencyAppResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion',
+      path: {
+        'slug': slug,
+        'rule': rule,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `The app already excludes 50 emergency rules (\`edge_waf_emergency_exclusion_limit\`, with \`limit\` and \`observed\`).`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Let an excluded Gregale WAF emergency rule check the app's requests again.
+   * Removes the app's exclusion of the rule; removing one the app does not have changes nothing.
+   * @returns EdgeWAFEmergencyAppResponse The app's rules and exclusions once the exclusion is removed.
+   * @throws ApiError
+   */
+  public static includeEdgeWafEmergencyRule({
+    slug,
+    rule,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Emergency rule id, GM-0001 to GM-9999.
+     */
+    rule: string,
+  }): CancelablePromise<EdgeWAFEmergencyAppResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion',
+      path: {
+        'slug': slug,
+        'rule': rule,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
