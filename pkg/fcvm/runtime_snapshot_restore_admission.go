@@ -136,6 +136,7 @@ func (m *Manager) coldBootSpecForWake(nc netns.Config, req WakeRequest, serviceD
 		Networkless:        req.networkless(),
 		GuestMAC:           nc.GuestMAC,
 		AppTask:            req.AppTaskOnly,
+		Sandbox:            req.sandboxID != "",
 		AgentInput:         req.agentRunOnly,
 		InputKey:           req.agentRunInputKey,
 		BuildKitSeedDrive:  builderSeedDrive(req),

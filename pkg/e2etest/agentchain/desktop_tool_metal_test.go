@@ -332,15 +332,23 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 	}
 	t.Logf("VM side channel: %q", got.Stdout)
 
+	if text, _, err := d.call(ctx, map[string]any{"action": "close", "session_id": session}, time.Minute); err != nil || !strings.Contains(text, `"closed":true`) {
+		t.Fatalf("close: %v %s", err, text)
+	}
 	if addr := os.Getenv("FAAS_E2E_DESKTOP_BRIDGE"); addr != "" {
-		if _, _, err := d.call(ctx, map[string]any{"action": "close", "session_id": session}, time.Minute); err != nil {
-			t.Fatalf("close the scripted session: %v", err)
-		}
 		serveDesktopBridge(t, ctx, d, addr)
 		return
 	}
-	if text, _, err := d.call(ctx, map[string]any{"action": "close", "session_id": session}, time.Minute); err != nil || !strings.Contains(text, `"closed":true`) {
-		t.Fatalf("close: %v %s", err, text)
+	// The node runs the next session from the same cached drives.
+	opened = time.Now()
+	text, _, err = d.call(ctx, map[string]any{"action": "open", "resolution": "1280x800"}, 6*time.Minute)
+	open.SessionID = ""
+	if err != nil || json.Unmarshal([]byte(text), &open) != nil || open.SessionID == "" {
+		t.Fatalf("open a second desktop after the first closed: %v %s", err, text)
+	}
+	t.Logf("second desktop %s open after %s", open.SessionID, time.Since(opened).Round(time.Millisecond))
+	if text, _, err := d.call(ctx, map[string]any{"action": "close", "session_id": open.SessionID}, time.Minute); err != nil || !strings.Contains(text, `"closed":true`) {
+		t.Fatalf("close the second desktop: %v %s", err, text)
 	}
 }
 

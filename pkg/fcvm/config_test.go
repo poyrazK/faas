@@ -78,6 +78,22 @@ func TestColdBootConfigAppTaskKeepsPrivateLayer(t *testing.T) {
 	}
 }
 
+// A networked sandbox session boots the node's cached sandbox layer and writes
+// its overlay upper into drive1. A hard link let the first session write into
+// the cached layer and hand it to the jail uid, so the next session on the
+// node could not boot: it must stage a private copy, as an app task does.
+func TestColdBootConfigSandboxKeepsPrivateLayer(t *testing.T) {
+	spec := validColdSpec()
+	spec.SkipReady = true
+	spec.Sandbox = true
+	if err := spec.Validate(); err != nil {
+		t.Fatalf("sandbox cold-boot spec rejected: %v", err)
+	}
+	if cfg := BuildColdBootConfig(spec, 0); cfg.EphemeralWritable {
+		t.Fatal("sandbox config hard-links the cached sandbox layer; it must stage a private copy")
+	}
+}
+
 // adr: 171 — a networkless execution guest must not reference a netns that
 // was never created, while ordinary app wakes keep the --netns argument.
 func TestJailerCommandNetworklessOmitsNetns(t *testing.T) {

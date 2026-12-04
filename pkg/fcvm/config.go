@@ -397,6 +397,11 @@ type ColdBootSpec struct {
 	// one command on the app-task vsock channel instead of starting the app.
 	// Unlike Networkless, it retains the deployment's normal network policy.
 	AppTask bool
+	// Sandbox boots a sandbox session (ADR-20261124075005). Its drive1 is
+	// the node's shared cached sandbox layer or session image, and the
+	// session writes into it (the overlay upper), so like an app task it
+	// needs a private copy even when it is networked.
+	Sandbox bool
 	// AgentInput attaches an agent run's read-only input drive (ADR-20261027090010
 	// §3), always agentrunproto.InputDriveBytes long. InputKey is the
 	// StorageBackend key of the image it holds; empty: zeros.
@@ -593,13 +598,15 @@ func BuildColdBootConfig(s ColdBootSpec, slot int) VMConfig {
 		NetworkInterfaces: network,
 		Entropy:           &Entropy{},
 		VsockDevice:       NewVsockDevice(slot),
-		// SkipReady is also used by networkless execution guests and app
-		// tasks. An execution layer is caller-supplied runtime state, and an
-		// app task boots the deployment's signed, node-cached layer: both must
-		// get a private copy. A hard link would let the task write into the
-		// cached layer, which the next prime then refuses as tampered. Only
-		// builder scratch images may use the hard-link optimization.
-		EphemeralWritable: s.SkipReady && !s.Networkless && !s.AppTask,
+		// SkipReady is also used by networkless execution guests, app tasks
+		// and sandbox sessions. An execution layer is caller-supplied runtime
+		// state, an app task boots the deployment's signed, node-cached layer
+		// and a networked sandbox session the node's cached sandbox layer: all
+		// must get a private copy. A hard link would let the guest write into
+		// the cached layer, which the next prime then refuses as tampered and
+		// the next session on the node would boot with. Only builder scratch
+		// images may use the hard-link optimization.
+		EphemeralWritable: s.SkipReady && !s.Networkless && !s.AppTask && !s.Sandbox,
 	}
 }
 
