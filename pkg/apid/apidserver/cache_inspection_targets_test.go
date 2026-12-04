@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/apid/responsecheck"
-
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -62,5 +61,24 @@ func TestCacheInspectionTargetsUseServingRoster(t *testing.T) {
 	}
 	if err != nil || !slices.Equal(targets, wantTargets) {
 		t.Fatalf("targets = %+v, %v, want %+v", targets, err, wantTargets)
+	}
+}
+
+func TestSameCacheInspectionRoster(t *testing.T) {
+	first := responsecheck.CacheInspectionTarget{GatewayID: "a", URL: "http://10.0.0.1:9097"}
+	second := responsecheck.CacheInspectionTarget{GatewayID: "b", URL: "http://10.0.0.2:9097"}
+	before := []responsecheck.CacheInspectionTarget{first, second}
+	if !sameCacheInspectionRoster(before, []responsecheck.CacheInspectionTarget{second, first}) {
+		t.Fatal("reordering changed the roster")
+	}
+	for _, after := range [][]responsecheck.CacheInspectionTarget{
+		{first},
+		{first, second, {GatewayID: "c", URL: "http://10.0.0.3:9097"}},
+		{first, {GatewayID: "c", URL: second.URL}},
+		{first, {GatewayID: second.GatewayID, URL: "http://10.0.0.3:9097"}},
+	} {
+		if sameCacheInspectionRoster(before, after) {
+			t.Errorf("changed roster was accepted: %+v", after)
+		}
 	}
 }

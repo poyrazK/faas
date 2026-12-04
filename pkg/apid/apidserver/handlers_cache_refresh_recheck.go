@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/apid/responsecheck"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -69,9 +68,9 @@ func (s *server) recheckCacheRefresh(w http.ResponseWriter, r *http.Request, acc
 		return
 	}
 	checkedAt := time.Now().UTC()
-	gateways := s.inspectCacheAcrossGateways(ctx, app, input.RuleID, input.CacheInspectRequest)
-	if len(gateways) == 0 {
-		api.WriteProblem(w, api.ErrCapacity("serving cache gateways"))
+	gateways, detail := s.inspectCacheAcrossGateways(ctx, app, input.RuleID, input.CacheInspectRequest)
+	if detail != "" {
+		api.WriteProblem(w, api.ErrCapacity(detail))
 		return
 	}
 	writeJSON(w, http.StatusOK, api.CacheRefreshRecheckResult{
@@ -115,14 +114,16 @@ func (s *server) recheckAllCacheRefreshRoutes(w http.ResponseWriter, r *http.Req
 	}
 	if len(inputs) > 0 {
 		targets, err := s.cacheInspectionTargets(ctx)
-		if err != nil || len(targets) == 0 {
-			for _, i := range indexes {
-				run.Routes[i].Detail = api.CacheRefreshGatewayDiscoveryDetail
+		detail := api.CacheRefreshGatewayDiscoveryDetail
+		var results [][]api.CacheSavedCheckGatewayResult
+		if err == nil && len(targets) > 0 {
+			results, detail = s.inspectCacheFleet(r.Context(), targets, app.Slug, inputs)
+		}
+		for offset, i := range indexes {
+			if detail != "" {
+				run.Routes[i].Detail = detail
 				run.Routes[i].Retryable = true
-			}
-		} else {
-			results := responsecheck.InspectCacheGatewayBatch(r.Context(), targets, app.Slug, inputs)
-			for offset, i := range indexes {
+			} else {
 				run.Routes[i].Gateways = results[offset]
 			}
 		}

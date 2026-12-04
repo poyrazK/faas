@@ -317,12 +317,13 @@ tests:
 }
 
 func TestCacheRefreshImpactCountsWakesBeforeFirstHourlyScrape(t *testing.T) {
-	query := cacheRefreshImpactQuery("app", "rule", time.Unix(24*3600, 0))
+	query := cacheRefreshImpactQuery("app", "rule", time.Unix(25*3600, 0))
 	// Scrapes occur every 15 seconds, offset 5 seconds from the hour.
 	// Each wake is reflected in the first scrape after its hour boundary.
+	// Start scrapes an hour before the measured window.
 	values := func(counter func(step int) int) string {
-		const stepsPerDay = 24 * 60 * 60 / 5
-		samples := make([]string, stepsPerDay+1)
+		const steps = 25 * 60 * 60 / 5
+		samples := make([]string, steps+1)
 		for step := range samples {
 			samples[step] = "_"
 			if step%3 == 1 {
@@ -347,7 +348,7 @@ tests:
     values: '%s'
   promql_expr_test:
   - expr: 'round(sum((%s) and on(outcome) gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="automatic_refresh_wake"}))'
-    eval_time: 24h
+    eval_time: 25h
     exp_samples:
     - labels: '{}'
       value: 23

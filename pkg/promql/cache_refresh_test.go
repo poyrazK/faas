@@ -260,6 +260,39 @@ tests:
 	testCacheActivityPromQL(t, fixture)
 }
 
+func TestCacheActivityRequiresScrapeHistoryAtWindowStart(t *testing.T) {
+	partial := time.Unix(900, 0)
+	complete := time.Unix(3600, 0)
+	fixture := fmt.Sprintf(`evaluation_interval: 15s
+tests:
+- interval: 15s
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
+    values: '_x240 1x240'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
+    values: '_x240 1x240'
+  promql_expr_test:
+  - expr: '%s'
+    eval_time: 75m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 75m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 2h
+    exp_samples:
+    - labels: '{}'
+      value: 0
+  - expr: '%s'
+    eval_time: 2h
+    exp_samples:
+    - labels: '{}'
+      value: 0
+`, CacheRefreshWakeAlertQuery("app", "rule", "1h", partial), CacheActivityQuery("app", "1h", partial),
+		CacheRefreshWakeAlertQuery("app", "rule", "1h", complete), CacheActivityQuery("app", "1h", complete))
+	testCacheActivityPromQL(t, fixture)
+}
+
 func TestCacheActivityRequiresRecentScrapes(t *testing.T) {
 	recent := CacheRefreshWakeAlertQuery("app", "rule", "1h", time.Unix(30, 0))
 	staleFrom := time.Unix(60, 0)
@@ -530,42 +563,42 @@ tests:
 }
 
 func TestCacheTelemetryDetectsRecoveredGapsAcrossWindowStart(t *testing.T) {
-	from := time.Unix(15*60, 0)
-	recovered := time.Unix(25*60, 0)
+	from := time.Unix(315*60, 0)
+	recovered := time.Unix(325*60, 0)
 	fixture := fmt.Sprintf(`evaluation_interval: 1m
 tests:
 - interval: 1m
   input_series:
   - series: 'up{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
-    values: '1x9 0x10 1x70'
+    values: '1x309 0x10 1x70'
   - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
-    values: '1x9 stale _x9 1x70'
+    values: '1x309 stale _x9 1x70'
   - series: 'faas_cache_activity_recovered_gap_start_timestamp_seconds{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
-    values: '_x20 540 stale'
+    values: '_x320 18540 stale'
   - series: 'gateway_response_cache_rule_activity_total{app="app",rule="rule",outcome="automatic_refresh_wake",cache_activity_generation="original"}'
-    values: '0x9 stale _x9 4x70'
+    values: '0x309 stale _x9 4x70'
   - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{app="app",rule="rule",cache_activity_generation="original"}'
-    values: '60x9 stale _x9 60x70'
+    values: '60x309 stale _x9 60x70'
   promql_expr_test:
   - expr: '%s'
-    eval_time: 75m
+    eval_time: 375m
     exp_samples: []
   - expr: '%s'
-    eval_time: 75m
+    eval_time: 375m
     exp_samples: []
   - expr: '%s'
-    eval_time: 85m
+    eval_time: 385m
     exp_samples:
     - labels: '{}'
       value: 0
   - expr: '%s'
-    eval_time: 75m
+    eval_time: 375m
     exp_samples:
     - labels: '{}'
       value: 4
 `, CacheRefreshWakeAlertQuery("app", "rule", "1h", from), CacheActivityQuery("app", "1h", from),
 		CacheRefreshWakeAlertQuery("app", "rule", "1h", recovered),
-		CacheRefreshWakeAlertQuery("app", "rule", "6h", time.Unix((75-360)*60, 0)))
+		CacheRefreshWakeAlertQuery("app", "rule", "6h", time.Unix((375-360)*60, 0)))
 	testCacheActivityPromQL(t, fixture)
 }
 

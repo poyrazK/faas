@@ -74,6 +74,11 @@ func cacheGatewayTelemetryCoverage(appID, window, start string) string {
 	// Instant selectors can reuse an old success while a silent outage is
 	// still in progress. Allow two of the gateway's 15-second scrape intervals.
 	const stale = `(time() - timestamp(` + targets + `) > 30)`
+	// Recent healthy scrapes alone cannot establish coverage after a collector
+	// starts with empty storage. Require a compatible scrape at the cutoff or
+	// just before it, within two normal scrape intervals.
+	windowStart := fmt.Sprintf(`((timestamp(%[1]s @ %[3]s) >= %[3]s - 30) and (%[1]s @ %[3]s == 1) and (%[2]s @ %[3]s == 1))`,
+		supported, targets, start)
 	// A compatible gateway emits one marker with value 1 per successful
 	// scrape. A surplus of successful scrapes means the window still spans
 	// an incompatible gateway, even if it has since upgraded or left.
@@ -88,7 +93,7 @@ func cacheGatewayTelemetryCoverage(appID, window, start string) string {
 	evictionGap := fmt.Sprintf(`(max_over_time(faas_cache_activity_eviction_gap[%s]) > 0)`, window)
 	discoveryGap := fmt.Sprintf(`(max_over_time(faas_cache_activity_discovery_gap[%s]) > 0)`, window)
 	dropGap := "(" + cacheActivityDropGap(dropped, window, start) + " or " + cacheActivityDropGap(appDropped, window, start) + ")"
-	return "((" + split + " or on() " + singleBox + ") unless on() (" +
+	return "((" + split + " or on() " + singleBox + ") and on() " + windowStart + " unless on() (" +
 		strings.Join([]string{stale, unsupported, historyGap, restartGap, departedGap, baselineGap, evictionGap, discoveryGap, dropGap}, " or on() ") + "))"
 }
 

@@ -129,10 +129,7 @@ func (s *server) inspectSavedCacheCheck(ctx context.Context, app state.App, chec
 		return run
 	}
 	if allGateways {
-		run.Gateways = s.inspectCacheAcrossGateways(ctx, app, rule.ID, check.Inspection)
-		if len(run.Gateways) == 0 {
-			run.Detail = "Gregale could not discover the serving gateways. Try again."
-		}
+		run.Gateways, run.Detail = s.inspectCacheAcrossGateways(ctx, app, rule.ID, check.Inspection)
 		return run
 	}
 	result := s.inspectCacheMetadata(ctx, app, rule.ID, check.Inspection)

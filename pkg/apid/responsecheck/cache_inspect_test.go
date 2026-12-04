@@ -21,6 +21,38 @@ func inspectionTargets(urls ...string) []CacheInspectionTarget {
 	return targets
 }
 
+func TestInspectCacheGatewayBatchConfirmsRosterBeforeFinalizingFreshness(t *testing.T) {
+	input := api.CacheInspectControlRequest{AppID: "app", RuleID: "rule"}
+	var age, freshFor int64 = 0, 1
+	remaining := 50 * time.Millisecond
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(api.CacheInspectControlResponse{
+			AppID: input.AppID, RuleID: input.RuleID,
+			Result:          api.CacheInspectResult{State: "fresh", Tier: "local", AgeSeconds: &age, FreshForSeconds: &freshFor, ContentVersion: "v1"},
+			FreshnessTiming: &api.CacheInspectFreshnessTiming{Remaining: remaining, UsableRemaining: &remaining},
+		})
+	}))
+	defer gateway.Close()
+	targets := inspectionTargets(gateway.URL)
+	inputs := []api.CacheInspectControlRequest{input}
+	if results := InspectCacheGatewayBatch(t.Context(), targets, "shop", inputs, func(context.Context) bool { return false }); results != nil {
+		t.Fatalf("observations from an unconfirmed roster: %+v", results)
+	}
+	var confirmedAt time.Time
+	results := InspectCacheGatewayBatch(t.Context(), targets, "shop", inputs, func(context.Context) bool {
+		time.Sleep(remaining)
+		confirmedAt = time.Now()
+		return true
+	})
+	if len(results) != 1 || len(results[0]) != 1 {
+		t.Fatalf("observations = %+v", results)
+	}
+	got := results[0][0]
+	if confirmedAt.IsZero() || got.CheckedAt.Before(confirmedAt) || !got.Responded || got.Result.Reason != "cache_changed" {
+		t.Fatalf("observation at roster confirmation = %+v, confirmed at %v", got, confirmedAt)
+	}
+}
+
 func TestInspectCacheGatewaysKeepsPartialResults(t *testing.T) {
 	input := api.CacheInspectControlRequest{
 		AppID: "app", RuleID: "rule",
@@ -188,7 +220,7 @@ func TestInspectCacheGatewayBatchChecksHealthyGatewayBeforeSlowGatewaysConsumeBu
 	for i := range inputs {
 		inputs[i] = api.CacheInspectControlRequest{AppID: "app", RuleID: "rule"}
 	}
-	results := InspectCacheGatewayBatch(ctx, inspectionTargets(slow.URL, slow.URL, healthy.URL), "shop", inputs)
+	results := InspectCacheGatewayBatch(ctx, inspectionTargets(slow.URL, slow.URL, healthy.URL), "shop", inputs, nil)
 	for i, observations := range results {
 		if observations[0].Responded || observations[1].Responded || !observations[2].Responded ||
 			observations[0].Result.Reason != "gateway_unavailable" || observations[0].CheckedAt.IsZero() {
@@ -232,7 +264,7 @@ func TestInspectCacheGatewayBatchStartsLegacyFallbackWhilePeerIsStalled(t *testi
 		{AppID: "app", RuleID: "pricing", CacheInspectRequest: api.CacheInspectRequest{Path: "/pricing"}},
 		{AppID: "app", RuleID: "catalog", CacheInspectRequest: api.CacheInspectRequest{Path: "/catalog"}},
 	}
-	results := InspectCacheGatewayBatch(ctx, inspectionTargets(legacy.URL, slow.URL), "shop", inputs)
+	results := InspectCacheGatewayBatch(ctx, inspectionTargets(legacy.URL, slow.URL), "shop", inputs, nil)
 	for i, observations := range results {
 		if !observations[0].Responded || observations[0].Result.ContentVersion != "older-release" || observations[1].Responded {
 			t.Fatalf("route %d lost a healthy legacy observation alongside a stalled probe: %+v", i, observations)
@@ -287,7 +319,7 @@ func TestInspectCacheGatewayBatchKeepsProgressWhileLegacyRoutesStall(t *testing.
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	results := InspectCacheGatewayBatch(ctx, inspectionTargets(targets...), "shop", inputs)
+	results := InspectCacheGatewayBatch(ctx, inspectionTargets(targets...), "shop", inputs, nil)
 	if legacyCalls.Load() == 0 {
 		t.Fatal("no legacy fallback started")
 	}
@@ -356,7 +388,7 @@ func TestInspectCacheGatewayBatchKeepsRouteAndGatewayOrder(t *testing.T) {
 		{AppID: "shop", RuleID: "pricing", CacheInspectRequest: api.CacheInspectRequest{Path: "/api/pricing"}},
 		{AppID: "shop", RuleID: "catalog", CacheInspectRequest: api.CacheInspectRequest{Path: "/api/catalog"}},
 	}
-	results := InspectCacheGatewayBatch(t.Context(), inspectionTargets(first.URL, "", third.URL), "shop", inputs)
+	results := InspectCacheGatewayBatch(t.Context(), inspectionTargets(first.URL, "", third.URL), "shop", inputs, nil)
 	if len(results) != len(inputs) || batchCalls.Load() != 1 || legacyCalls.Load() != int32(len(inputs)) {
 		t.Fatalf("got %d routes, %d batch requests, and %d legacy requests", len(results), batchCalls.Load(), legacyCalls.Load())
 	}
@@ -402,7 +434,7 @@ func TestInspectCacheGatewayBatchAccommodatesLargerServingRoster(t *testing.T) {
 	for i := range inputs {
 		inputs[i] = api.CacheInspectControlRequest{AppID: "app", RuleID: "rule"}
 	}
-	for i, route := range InspectCacheGatewayBatch(t.Context(), inspectionTargets(targets...), "shop", inputs) {
+	for i, route := range InspectCacheGatewayBatch(t.Context(), inspectionTargets(targets...), "shop", inputs, nil) {
 		for j, gateway := range route {
 			if !gateway.Responded {
 				t.Fatalf("route %d gateway %d did not respond: %+v", i, j, gateway)
@@ -443,7 +475,7 @@ func TestInspectCacheGatewayBatchBudgetsForLegacyNegotiation(t *testing.T) {
 		{AppID: "app", RuleID: "pricing", CacheInspectRequest: api.CacheInspectRequest{Path: "/pricing"}},
 		{AppID: "app", RuleID: "catalog", CacheInspectRequest: api.CacheInspectRequest{Path: "/catalog"}},
 	}
-	for route, observations := range InspectCacheGatewayBatch(t.Context(), inspectionTargets(targets...), "shop", inputs) {
+	for route, observations := range InspectCacheGatewayBatch(t.Context(), inspectionTargets(targets...), "shop", inputs, nil) {
 		for gateway, observation := range observations {
 			if !observation.Responded {
 				t.Fatalf("route %d gateway %d ran out of fallback time: %+v", route, gateway, observation)

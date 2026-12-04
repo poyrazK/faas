@@ -12,6 +12,7 @@ import (
 )
 
 const cacheInspectionTimeout = 8 * time.Second
+const cacheInspectionRosterChangedDetail = "The serving gateway roster changed during the check. Try again."
 
 func (s *server) inspectEdgeRuleCache(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	app, rule, ok := s.cacheCheckRule(w, r, acct)
@@ -50,16 +51,56 @@ func (s *server) inspectCacheMetadata(ctx context.Context, app state.App, ruleID
 	})
 }
 
-func (s *server) inspectCacheAcrossGateways(ctx context.Context, app state.App, ruleID string, input api.CacheInspectRequest) []api.CacheSavedCheckGatewayResult {
+func (s *server) inspectCacheAcrossGateways(ctx context.Context, app state.App, ruleID string, input api.CacheInspectRequest) ([]api.CacheSavedCheckGatewayResult, string) {
 	// Bound discovery separately so the probe scheduler can apply its
 	// roster-dependent budget within the caller's deadline.
 	discoveryCtx, cancel := context.WithTimeout(ctx, cacheInspectionTimeout)
 	targets, err := s.cacheInspectionTargets(discoveryCtx)
 	cancel()
 	if err != nil || len(targets) == 0 {
-		return nil
+		return nil, api.CacheRefreshGatewayDiscoveryDetail
 	}
-	return responsecheck.InspectCacheGateways(ctx, targets, app.Slug, api.CacheInspectControlRequest{
+	results, detail := s.inspectCacheFleet(ctx, targets, app.Slug, []api.CacheInspectControlRequest{{
 		CacheInspectRequest: input, AppID: app.ID, RuleID: ruleID,
+	}})
+	if detail != "" {
+		return nil, detail
+	}
+	return results[0], ""
+}
+
+func (s *server) inspectCacheFleet(ctx context.Context, targets []responsecheck.CacheInspectionTarget, slug string, inputs []api.CacheInspectControlRequest) ([][]api.CacheSavedCheckGatewayResult, string) {
+	var detail string
+	results := responsecheck.InspectCacheGatewayBatch(ctx, targets, slug, inputs, func(ctx context.Context) bool {
+		if !s.gatewaydControlFromRegistry {
+			return true
+		}
+		discoveryCtx, cancel := context.WithTimeout(ctx, cacheInspectionTimeout)
+		defer cancel()
+		latest, err := s.cacheInspectionTargets(discoveryCtx)
+		if err != nil {
+			detail = api.CacheRefreshGatewayDiscoveryDetail
+		} else if !sameCacheInspectionRoster(targets, latest) {
+			detail = cacheInspectionRosterChangedDetail
+		}
+		return detail == ""
 	})
+	return results, detail
+}
+
+func sameCacheInspectionRoster(before, after []responsecheck.CacheInspectionTarget) bool {
+	if len(before) != len(after) {
+		return false
+	}
+	remaining := make(map[string]string, len(before))
+	for _, target := range before {
+		remaining[target.GatewayID] = target.URL
+	}
+	for _, target := range after {
+		if endpoint, found := remaining[target.GatewayID]; !found || endpoint != target.URL {
+			return false
+		}
+		delete(remaining, target.GatewayID)
+	}
+	return true
 }
