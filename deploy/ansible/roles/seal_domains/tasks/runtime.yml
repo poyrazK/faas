@@ -275,6 +275,8 @@
       - --domain
       - runtime
       - --recipient-only
+      - --writes
+      - "{{ faas_seal_domain_runtime_writes }}"
       - --db-env
       - "{{ faas_seal_domain_db_env }}"
       - --json
