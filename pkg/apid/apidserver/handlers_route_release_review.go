@@ -133,7 +133,11 @@ func routeReleaseReviewWindow(r *http.Request, target routeReleaseReviewTarget, 
 			graphStart = graph.StartedAt
 		}
 	}
-	if !explicitUntil && end != nil && !end.After(now) {
+	if !explicitUntil {
+		if end == nil || end.After(now) {
+			settled := now.Add(-api.RouteReleaseEvidenceSettleLag).Truncate(time.Minute)
+			end = &settled
+		}
 		r = r.Clone(r.Context())
 		query.Set("until", end.UTC().Format(time.RFC3339Nano))
 		r.URL.RawQuery = query.Encode()
@@ -237,7 +241,7 @@ func (s *server) readBudgetedRouteReview(ctx context.Context, reader routeReleas
 		return out, routeAnalyticsProblem(err, "route review telemetry coverage")
 	}
 	complete, gaps = coverageUnknownVerdict(complete, gaps)
-	rows, reason, problem := s.readRouteReleaseOverlap(ctx, accountID, out.AppID, out.BaselineDeployment, out.CandidateDeployment, window, routes, complete)
+	rows, reason, problem := s.readRouteReleaseOverlap(ctx, accountID, out.AppID, out.Scope, out.BaselineDeployment, out.CandidateDeployment, window, routes, complete)
 	if problem != nil {
 		return out, problem
 	}

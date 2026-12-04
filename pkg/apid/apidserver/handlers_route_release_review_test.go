@@ -129,7 +129,7 @@ func TestRouteReleaseReviewSharesPolicyAndKeepsRouteSamplesSeparate(t *testing.T
 	if errors, latency := out.Routes[0].ErrorRateDeltaPP, out.Routes[0].P95DeltaMS; errors == nil || *errors != 8 || latency == nil || *latency != 30 {
 		t.Fatalf("review should show both measured changes: %+v", out.Routes[0])
 	}
-	if store.reads != 1 || len(store.args) != 1 || !reflect.DeepEqual(store.args[0].Paths, []string{"/quiet", "/orders"}) {
+	if store.reads != 1 || len(store.args) != 1 || store.args[0].Scope != input.Scope || !reflect.DeepEqual(store.args[0].Paths, []string{"/quiet", "/orders"}) {
 		t.Fatalf("expected one policy read and one batch: %d %+v", store.reads, store.args)
 	}
 	store.rows[0].RouteOrdinal, store.rows[1].RouteOrdinal = 1, 1
@@ -155,6 +155,16 @@ func TestRouteReleaseReviewWindowUsesCompletedRollout(t *testing.T) {
 	window, err := routeReleaseReviewWindow(request, routeReleaseReviewTarget{candidate: candidate}, now, 72*time.Hour)
 	if err != nil || !window.Until.Equal(completed) || !window.From.Equal(completed.Add(-time.Hour)) {
 		t.Fatalf("review missed the rollout: %+v %v", window, err)
+	}
+}
+
+func TestRouteReleaseReviewWindowDefaultsToSettledEvidence(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 30, 0, time.UTC)
+	request := httptest.NewRequest("GET", "/?since=1h", nil)
+	window, err := routeReleaseReviewWindow(request, routeReleaseReviewTarget{}, now, 72*time.Hour)
+	wantUntil := now.Add(-api.RouteReleaseEvidenceSettleLag).Truncate(time.Minute)
+	if err != nil || !window.Until.Equal(wantUntil) || !window.From.Equal(wantUntil.Add(-time.Hour)) {
+		t.Fatalf("review window = %+v (%v), want one hour ending at %s", window, err, wantUntil)
 	}
 }
 

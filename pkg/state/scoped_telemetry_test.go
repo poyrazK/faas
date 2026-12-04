@@ -313,6 +313,41 @@ func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 	if err != nil || len(releases) != 51 || releases[0].ID != named.ID {
 		t.Fatalf("selected candidate missing from release page: %+v (%v)", releases, err)
 	}
+
+	// Two settled minutes may support a verdict, but completions from the
+	// cutover minute still leave scope uncertain. Later admissions are excluded.
+	gateFrom, gateUntil := from.Add(-time.Minute), until.Add(time.Minute)
+	productionMonitorExec(t, pool, "UPDATE deployments SET created_at=$3 WHERE id IN ($1,$2)", legacy.ID, named.ID, gateFrom)
+	for _, bucket := range []time.Time{gateFrom, from, cutover, until} {
+		for _, deployment := range []string{legacy.ID, named.ID} {
+			productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,admitted_minute,count)
+				VALUES($1,$2,$3,'/gate','GET',200,10,$4,$5,100)`, account.ID, app.ID, deployment, bucket.Add(40*time.Second), bucket)
+		}
+	}
+	overlap, err := store.ReadRouteReleaseOverlap(ctx, sqlc.ReadRouteReleaseOverlapParams{
+		AccountID: state.NewPgtypeUUID(uuid.MustParse(account.ID)), AppID: state.NewPgtypeUUID(uuid.MustParse(app.ID)),
+		Scope: env.Slug, BaselineID: state.NewPgtypeUUID(uuid.MustParse(legacy.ID)), CandidateID: state.NewPgtypeUUID(uuid.MustParse(named.ID)),
+		Methods: []string{"GET"}, Paths: []string{"/gate"}, WindowFrom: state.NewPgtypeTime(gateFrom), WindowUntil: state.NewPgtypeTime(gateUntil),
+		CompletionUntil: state.NewPgtypeTime(gateUntil.Add(api.CustomerRequestEnvelopeTimeout)),
+	})
+	if err != nil || len(overlap) != 2 {
+		t.Fatalf("production gate overlap = %+v (%v)", overlap, err)
+	}
+	for _, row := range overlap {
+		if row.Requests != 200 || row.SharedMinutes != 2 || !row.AmbiguousScope || !row.LatencyAmbiguousScope {
+			t.Fatalf("cutover traffic was treated as proven gate evidence: %+v", row)
+		}
+	}
+
+	productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,admitted_minute,count)
+		VALUES($1,$2,$3,'GET __route_other__','GET',200,10,$4,$4,10)`, account.ID, app.ID, legacy.ID, from)
+	fallback, err := store.ReadRouteTraffic(ctx, sqlc.ReadRouteTrafficParams{
+		AccountID: state.NewPgtypeUUID(uuid.MustParse(account.ID)), AppID: state.NewPgtypeUUID(uuid.MustParse(app.ID)),
+		Scope: env.Slug, EnvironmentID: env.ID, Method: "GET", Path: "/label-cap", WindowFrom: state.NewPgtypeTime(from), WindowUntil: state.NewPgtypeTime(until),
+	})
+	if err != nil || fallback.Requests != 0 || !fallback.RouteUnknown {
+		t.Fatalf("fallback traffic was treated as proven zero requests: %+v (%v)", fallback, err)
+	}
 }
 
 func TestRouteReleaseSnapshotsRequireCurrentBudgetPG(t *testing.T) {

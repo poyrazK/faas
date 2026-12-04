@@ -56,14 +56,16 @@ func TestRouteTrafficEvidence(t *testing.T) {
 	settled := now.Add(-api.RequestAnalyticsSettleLag)
 	lastSeen := settled.Add(-time.Minute)
 	for _, tc := range []struct {
-		name  string
-		gaps  []string
-		row   sqlc.ReadRouteTrafficRow
-		known bool
+		name    string
+		gaps    []string
+		row     sqlc.ReadRouteTrafficRow
+		known   bool
+		wantGap string
 	}{
 		{name: "unknown delivery", gaps: []string{"telemetry_coverage_unknown"}},
 		{name: "known loss", gaps: []string{"gateway_buffer_overwrite"}},
-		{name: "ambiguous attribution", row: sqlc.ReadRouteTrafficRow{Requests: 5, AmbiguousScope: true}},
+		{name: "ambiguous attribution", row: sqlc.ReadRouteTrafficRow{Requests: 5, AmbiguousScope: true}, wantGap: "telemetry_scope_unknown"},
+		{name: "unclassified same-method traffic", row: sqlc.ReadRouteTrafficRow{RouteUnknown: true}, wantGap: "telemetry_route_unknown"},
 		{name: "zero requests", known: true},
 		{name: "last seen and error rate", row: sqlc.ReadRouteTrafficRow{
 			Requests: 10, ErrorRequests: 2, LatencyRequests: 10, P95Ms: 42, LastObservedAt: pgtype.Timestamptz{Time: lastSeen, Valid: true},
@@ -89,6 +91,9 @@ func TestRouteTrafficEvidence(t *testing.T) {
 			if !tc.known {
 				if out.Requests != nil || out.ErrorRatePct != nil || out.P95MS != nil {
 					t.Fatalf("reported incomplete route metrics: %+v", out)
+				}
+				if tc.wantGap != "" && (len(out.TelemetryGaps) != 1 || out.TelemetryGaps[0] != tc.wantGap) {
+					t.Fatalf("telemetry gaps = %v, want %s", out.TelemetryGaps, tc.wantGap)
 				}
 				return
 			}

@@ -49,7 +49,7 @@ func (s *server) routeReleaseVerdict(ctx context.Context, accountID string, wind
 		return &api.RouteReleaseVerdict{Status: routeVerdictUnknown, Reason: "budget_unconfigured",
 			BudgetSource: policy.BudgetSource, BudgetRevision: &policy.Config.Revision, Signals: []api.RouteReleaseVerdictSignal{}}, nil
 	}
-	rows, reason, problem := s.readRouteReleaseOverlap(ctx, accountID, report.AppID, baseline, candidate, window, []api.RouteMonitorRoute{*budget}, complete)
+	rows, reason, problem := s.readRouteReleaseOverlap(ctx, accountID, report.AppID, report.Scope, baseline, candidate, window, []api.RouteMonitorRoute{*budget}, complete)
 	if problem != nil {
 		return nil, problem
 	}
@@ -72,7 +72,7 @@ func (s *server) readRouteReleaseBudget(ctx context.Context, accountID, appID, s
 	return policy, nil
 }
 
-func (s *server) readRouteReleaseOverlap(ctx context.Context, accountID, appID, baseline, candidate string, window requestAnalyticsWindow, routes []api.RouteMonitorRoute, complete *bool) ([][]sqlc.ReadRouteReleaseOverlapRow, string, *api.Problem) {
+func (s *server) readRouteReleaseOverlap(ctx context.Context, accountID, appID, scope, baseline, candidate string, window requestAnalyticsWindow, routes []api.RouteMonitorRoute, complete *bool) ([][]sqlc.ReadRouteReleaseOverlapRow, string, *api.Problem) {
 	grouped := make([][]sqlc.ReadRouteReleaseOverlapRow, len(routes))
 	if complete == nil || !*complete {
 		return grouped, "telemetry_unavailable", nil
@@ -90,7 +90,7 @@ func (s *server) readRouteReleaseOverlap(ctx context.Context, accountID, appID, 
 		methods[i], paths[i] = route.Method, route.Path
 	}
 	rows, err := store.ReadRouteReleaseOverlap(ctx, sqlc.ReadRouteReleaseOverlapParams{
-		AccountID: stringToPgUUID(accountID), AppID: stringToPgUUID(appID),
+		AccountID: stringToPgUUID(accountID), AppID: stringToPgUUID(appID), Scope: scope,
 		BaselineID: stringToPgUUID(baseline), CandidateID: stringToPgUUID(candidate), Methods: methods, Paths: paths,
 		WindowFrom: pgtype.Timestamptz{Time: from, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: until, Valid: true},
 		CompletionUntil: pgtype.Timestamptz{Time: until.Add(api.CustomerRequestEnvelopeTimeout), Valid: true},
@@ -217,19 +217,23 @@ func checkRouteReleaseSignal(signal *api.RouteReleaseVerdictSignal, baseline, ca
 }
 
 func routeReleaseCoverageGap(metric string, rows ...sqlc.ReadRouteReleaseOverlapRow) string {
-	var routeUnknown, admissionUnknown, unattributed bool
+	var scopeUnknown, routeUnknown, admissionUnknown, unattributed bool
 	for _, row := range rows {
 		if metric == "p95_ms" {
+			scopeUnknown = scopeUnknown || row.LatencyAmbiguousScope
 			routeUnknown = routeUnknown || row.LatencyRouteUnknown
 			admissionUnknown = admissionUnknown || row.LatencyAdmissionUnknown
 			unattributed = unattributed || row.LatencyUnattributed
 		} else {
+			scopeUnknown = scopeUnknown || row.AmbiguousScope
 			routeUnknown = routeUnknown || row.RouteUnknown
 			admissionUnknown = admissionUnknown || row.AdmissionUnknown
 			unattributed = unattributed || row.Unattributed
 		}
 	}
 	switch {
+	case scopeUnknown:
+		return "telemetry_scope_unknown"
 	case routeUnknown:
 		return "telemetry_route_unknown"
 	case admissionUnknown:

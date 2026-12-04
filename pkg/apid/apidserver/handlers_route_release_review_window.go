@@ -109,7 +109,7 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 		// Keep the whole canary if narrowing it could hide uncertain
 		// evidence. The review applies the gate to each route's evidence.
 		canary := requestAnalyticsWindow{From: from, Until: until, AsOf: now}
-		byRoute, _, problem := s.readRouteReleaseOverlap(ctx, acct.ID, target.app.ID, row.BaselineID, d.ID, canary, routes, new(true))
+		byRoute, _, problem := s.readRouteReleaseOverlap(ctx, acct.ID, target.app.ID, target.scope, row.BaselineID, d.ID, canary, routes, new(true))
 		if problem != nil {
 			return out, problem
 		}

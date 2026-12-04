@@ -23,6 +23,7 @@ func TestRouteReleaseVerdictComparesOnlyCoveredSamples(t *testing.T) {
 		sessionsOnly           bool
 		unattributed           bool
 		routeUnknown           bool
+		scopeUnknown           bool
 		status, reason         string
 	}{
 		{name: "5xx exceeds limit and worsened", baselineErrors: 3, errors: 8, requests: 100, minutes: 2, p95: 112, status: routeVerdictRegressed, reason: "candidate_exceeds_budget_and_worsened"},
@@ -36,6 +37,7 @@ func TestRouteReleaseVerdictComparesOnlyCoveredSamples(t *testing.T) {
 		{name: "cutover in one minute", baselineErrors: 3, errors: 8, requests: 100, minutes: 1, p95: 180, status: routeVerdictUnknown, reason: "insufficient_shared_minutes"},
 		{name: "unattributed traffic", baselineErrors: 3, errors: 8, requests: 100, minutes: 2, p95: 180, unattributed: true, status: routeVerdictUnknown, reason: "telemetry_unattributed"},
 		{name: "unclassified requests", requests: 100, minutes: 2, p95: 120, routeUnknown: true, status: routeVerdictUnknown, reason: "telemetry_route_unknown"},
+		{name: "ambiguous production cutover", requests: 100, minutes: 2, p95: 120, scopeUnknown: true, status: routeVerdictUnknown, reason: "telemetry_scope_unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := api.RouteReleaseVerdict{Status: routeVerdictUnknown, Signals: newRouteVerdictSignals(budget)}
@@ -46,7 +48,7 @@ func TestRouteReleaseVerdictComparesOnlyCoveredSamples(t *testing.T) {
 			}
 			rows := []sqlc.ReadRouteReleaseOverlapRow{
 				{DeploymentID: "candidate", ServerErrorRatePct: requestErrorRatePct(tc.requests, tc.errors), Requests: tc.requests, WeightedSampleRequests: support, P95Ms: tc.p95, SharedMinutes: tc.minutes,
-					SharedFrom: start, SharedUntil: end, Unattributed: tc.unattributed, RouteUnknown: tc.routeUnknown},
+					SharedFrom: start, SharedUntil: end, Unattributed: tc.unattributed, RouteUnknown: tc.routeUnknown, AmbiguousScope: tc.scopeUnknown},
 				{DeploymentID: "baseline", ServerErrorRatePct: float64(tc.baselineErrors), Requests: 100, WeightedSampleRequests: 100, P95Ms: 110,
 					SharedMinutes: tc.minutes, SharedFrom: start, SharedUntil: end, Unattributed: tc.unattributed},
 			}
@@ -57,14 +59,15 @@ func TestRouteReleaseVerdictComparesOnlyCoveredSamples(t *testing.T) {
 					rows[i].LatencySharedMinutes = rows[i].SharedMinutes
 					rows[i].LatencyUnattributed = rows[i].Unattributed
 					rows[i].LatencyRouteUnknown = rows[i].RouteUnknown
+					rows[i].LatencyAmbiguousScope = rows[i].AmbiguousScope
 				}
 			}
 			evaluateRouteReleaseVerdict(&out, rows, "baseline", "candidate")
 			if out.Status != tc.status || out.Reason != tc.reason || out.SharedMinutes != tc.minutes {
 				t.Fatalf("bad verdict: %+v", out)
 			}
-			if (tc.unattributed || tc.routeUnknown) && (out.BaselineRequests != nil || out.Signals[0].Candidate != nil) {
-				t.Fatalf("unattributed telemetry exposed as proven: %+v", out)
+			if (tc.unattributed || tc.routeUnknown || tc.scopeUnknown) && (out.BaselineRequests != nil || out.Signals[0].Candidate != nil) {
+				t.Fatalf("uncertain telemetry exposed as proven: %+v", out)
 			}
 			if tc.errors == 8 && tc.baselineErrors == 3 && tc.minutes == 2 && !tc.unattributed {
 				errors := out.Signals[0]
