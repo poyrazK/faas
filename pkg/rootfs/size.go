@@ -3,6 +3,7 @@ package rootfs
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -78,11 +79,17 @@ const (
 	// ext4InodeBytes is mke2fs's default inode size.
 	ext4InodeBytes = 256
 	// blockHeadroomMB is the writable room BlockSizeMB keeps free beyond
-	// the tree and the filesystem's metadata: enough for guest boot's
-	// work directories (the ENOSPC regression had 52 free blocks). App
-	// images have no root-only reserve (AppMkfsCommand), so every byte of
-	// it is the workload's.
+	// the tree, the filesystem's metadata and any root-only reserve:
+	// enough for guest boot's work directories (the ENOSPC regression had
+	// 52 free blocks).
 	blockHeadroomMB = 8
+	// ext4ReservedPct is mke2fs's default root-only reserve, which
+	// two-drive app layers keep (MkfsCommand).
+	ext4ReservedPct = 5
+	// inodeHeadroom is the inodes the block-accurate admission keeps free
+	// beyond the tree: ext4's reserved inodes, lost+found, and room for
+	// the workload to create files.
+	inodeHeadroom = 1024
 )
 
 // DirSize returns the total apparent size in bytes of every regular file under
@@ -117,12 +124,15 @@ func DirSize(root string) (int64, error) {
 type SmallFileStats struct {
 	ContentBytes int64
 	SmallRatio   float64
-	// AllocatedBytes is what the tree's files and directories take in
-	// whole ext4 blocks: each regular file rounded up to ext4BlockBytes
-	// and one block per directory. Unlike ContentBytes × slack, it charges
-	// a small file its block and a large file almost nothing more. Zero
-	// when the caller did not walk the tree; ContentBytes stands in then.
+	// AllocatedBytes is what the tree takes in whole ext4 blocks
+	// (BlockTally): each regular file rounded up to ext4BlockBytes, long
+	// symlinks, and directories by their entries. Unlike ContentBytes ×
+	// slack, it charges a small file its block and a large file almost
+	// nothing more. Zero when the caller did not tally the tree; the
+	// block-accurate admission is then skipped.
 	AllocatedBytes int64
+	// Entries is the inodes the tree takes (BlockTally.Entries).
+	Entries int64
 }
 
 // InspectStaging walks `root` once, returning both the apparent-size total
@@ -133,16 +143,32 @@ type SmallFileStats struct {
 // away, and the cost is dwarfed by the mkfs.ext4 -d that follows.
 func InspectStaging(root string) (SmallFileStats, error) {
 	var stats SmallFileStats
-	var total, small, n, allocated int64
-	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+	var total, small, n int64
+	var tally BlockTally
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() {
-			allocated += ext4BlockBytes
-			return nil
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
 		}
-		if !d.Type().IsRegular() {
+		rel = filepath.ToSlash(rel)
+		switch {
+		case d.IsDir():
+			tally.Dir(rel)
+			return nil
+		case d.Type()&fs.ModeSymlink != 0:
+			// path is inside the staging tree WalkDir is walking; the
+			// link is read, never followed.
+			target, err := os.Readlink(path) //nolint:forbidigo
+			if err != nil {
+				return err
+			}
+			tally.Symlink(rel, target)
+			return nil
+		case !d.Type().IsRegular():
+			tally.Other(rel)
 			return nil
 		}
 		info, err := d.Info()
@@ -152,7 +178,7 @@ func InspectStaging(root string) (SmallFileStats, error) {
 		sz := info.Size()
 		n++
 		total += sz
-		allocated += (sz + ext4BlockBytes - 1) / ext4BlockBytes * ext4BlockBytes
+		tally.File(rel, sz)
 		if sz < smallFileThreshold {
 			small++
 		}
@@ -162,7 +188,8 @@ func InspectStaging(root string) (SmallFileStats, error) {
 		return SmallFileStats{}, fmt.Errorf("rootfs: inspect staging %s: %w", root, err)
 	}
 	stats.ContentBytes = total
-	stats.AllocatedBytes = allocated
+	stats.AllocatedBytes = tally.AllocatedBytes()
+	stats.Entries = tally.Entries()
 	if n > 0 {
 		stats.SmallRatio = float64(small) / float64(n)
 	}
@@ -247,6 +274,19 @@ func CheckCap(l api.Limits, contentBytes int64) (sizeMB int, err error) {
 // filesystem allocation failures with more room, enforcing the same cap on
 // every attempt and returning the completed image size.
 func CheckCapForStaging(l api.Limits, stats SmallFileStats) (sizeMB int, err error) {
+	return checkCapForStaging(l, stats, ext4ReservedPct)
+}
+
+// CheckCapForFullRootfsStaging is CheckCapForStaging for a full-rootfs
+// image, which FullRootfsMkfsCommand builds without the root-only reserve.
+func CheckCapForFullRootfsStaging(l api.Limits, stats SmallFileStats) (sizeMB int, err error) {
+	return checkCapForStaging(l, stats, 0)
+}
+
+// checkCapForStaging admits a tree when the padded estimate or, for a tree
+// that was tallied, the block-accurate one fits; reservedPct is the share
+// of the image mkfs keeps for root.
+func checkCapForStaging(l api.Limits, stats SmallFileStats, reservedPct int) (sizeMB int, err error) {
 	capMB := l.EphemeralDiskMaxMB()
 	// BasePaddedSizeMB protects trees dominated by small files. The app
 	// estimate also keeps PaddedSizeMB's larger absolute slack floor so a
@@ -267,8 +307,14 @@ func CheckCapForStaging(l api.Limits, stats SmallFileStats) (sizeMB int, err err
 	// capMB whatever this returns and mkfs refuses a tree that does not
 	// fit, so a block-accurate estimate that fits admits the tree. It only
 	// adds admissions: a tree the padded estimate admits stays admitted.
-	blocks := BlockSizeMB(stats, capMB)
-	if blocks <= capMB {
+	// The block estimate needs the tree's tally: apparent bytes alone
+	// undercount a tree of small files, so a caller that did not tally
+	// gets the padded answer only.
+	if stats.AllocatedBytes <= 0 {
+		return padded, api.ErrAppLayerTooLarge(l, int64(padded)*mib)
+	}
+	blocks := BlockSizeMB(stats, capMB, reservedPct)
+	if blocks <= capMB && stats.Entries+inodeHeadroom <= ext4InodeCount(capMB) {
 		return blocks, nil
 	}
 	sizeMB = min(padded, blocks)
@@ -277,11 +323,28 @@ func CheckCapForStaging(l api.Limits, stats SmallFileStats) (sizeMB int, err err
 
 // BlockSizeMB is the size in whole MB a tree needs inside an ext4 image of
 // fsMB: its files and directories in whole blocks, the filesystem's own
-// metadata at that size, and blockHeadroomMB of writable room.
-func BlockSizeMB(stats SmallFileStats, fsMB int) int {
+// metadata at that size, the reservedPct of it mkfs keeps for root, and
+// blockHeadroomMB of writable room.
+func BlockSizeMB(stats SmallFileStats, fsMB, reservedPct int) int {
 	allocated := max(stats.AllocatedBytes, stats.ContentBytes)
-	total := allocated + ext4MetadataBytes(fsMB) + int64(blockHeadroomMB)*mib
+	reserved := int64(max(fsMB, 0)) * mib * int64(reservedPct) / 100
+	total := allocated + ext4MetadataBytes(fsMB) + reserved + int64(blockHeadroomMB)*mib
 	return max(int((total+mib-1)/mib), MinLayerMB)
+}
+
+// ext4InodeCount is the inodes mkfs.ext4 gives an fsMB image at
+// mke2fs.conf's inode_ratio.
+func ext4InodeCount(fsMB int) int64 {
+	return int64(max(fsMB, 0)) * mib / ext4InodeRatio(fsMB)
+}
+
+// ext4InodeRatio is mke2fs.conf's bytes per inode: 4 KiB for the "small"
+// type (below 512 MB), else 16 KiB.
+func ext4InodeRatio(fsMB int) int64 {
+	if fsMB < 512 {
+		return 4096
+	}
+	return 16384
 }
 
 // ext4MetadataBytes is what mkfs.ext4 (e2fsprogs 1.47 defaults) keeps for
@@ -292,10 +355,6 @@ func BlockSizeMB(stats SmallFileStats, fsMB int) int {
 // 32.3 MB beyond its file blocks.
 func ext4MetadataBytes(fsMB int) int64 {
 	fs := int64(max(fsMB, 0)) * mib
-	inodeRatio := int64(16384)
-	if fsMB < 512 {
-		inodeRatio = 4096
-	}
 	blocks := fs / ext4BlockBytes
 	var journalBlocks int64 // ext2fs_default_journal_size
 	switch {
@@ -312,7 +371,7 @@ func ext4MetadataBytes(fsMB int) int64 {
 	default:
 		journalBlocks = 32768
 	}
-	return fs/inodeRatio*ext4InodeBytes + journalBlocks*ext4BlockBytes + fs/256
+	return fs/ext4InodeRatio(fsMB)*ext4InodeBytes + journalBlocks*ext4BlockBytes + fs/256
 }
 
 // BasePmemLabel is the volume label of a base that can boot as a pmem root
@@ -335,13 +394,14 @@ func BaseMkfsCommand(stagingDir, outImage string, sizeMB int, pmemReady bool) []
 	return append(cmd[:2:2], append([]string{"-b", "4096"}, cmd[2:]...)...)
 }
 
-// AppMkfsCommand is MkfsCommand for an app's own image (a two-drive app
-// layer or a full-rootfs image) with no root-only block reserve (`-m 0`).
-// mke2fs keeps 5% of a filesystem for root so system daemons can still
-// write on a full disk; a single workload's disk has no such daemons, and
-// on a 256 MB image the reserve hid 12.8 MB from a non-root app. Shared
-// bases keep MkfsCommand, so their bytes do not change.
-func AppMkfsCommand(stagingDir, outImage string, sizeMB int) []string {
+// FullRootfsMkfsCommand is MkfsCommand for a full-rootfs image, with no
+// root-only block reserve (`-m 0`). mke2fs keeps 5% of a filesystem for
+// root so system daemons can still write on a full disk; a full-rootfs
+// image is one workload's root, and on a 256 MB image the reserve hid
+// 12.8 MB from a non-root workload. Two-drive app layers, where guest-init
+// and the overlay write beside the app, and shared bases keep MkfsCommand,
+// so their bytes do not change.
+func FullRootfsMkfsCommand(stagingDir, outImage string, sizeMB int) []string {
 	cmd := MkfsCommand(stagingDir, outImage, sizeMB)
 	return append(cmd[:2:2], append([]string{"-m", "0"}, cmd[2:]...)...)
 }

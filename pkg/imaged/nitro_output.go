@@ -82,13 +82,23 @@ func (s sharedRuntimeSplit) overAppLayerCap(r *appLayerReport) bool {
 		small++
 	}
 	bytes := s.guestInitBytes + appLayerReserveBytes
-	for _, f := range r.keptSizes {
+	// The same block tally InspectStaging makes of the staged tree, so the
+	// split and the build admit the same layers.
+	var tally rootfs.BlockTally
+	tally.File("sbin/init", s.guestInitBytes)
+	for name, f := range r.keptSizes {
 		files++
 		bytes += f.size
+		tally.File(name, f.size)
 		if f.size < 4096 {
 			small++
 		}
 	}
-	_, err := rootfs.CheckCapForStaging(limits, rootfs.SmallFileStats{ContentBytes: bytes, SmallRatio: float64(small) / float64(files)})
+	_, err := rootfs.CheckCapForStaging(limits, rootfs.SmallFileStats{
+		ContentBytes:   bytes,
+		SmallRatio:     float64(small) / float64(files),
+		AllocatedBytes: tally.AllocatedBytes() + appLayerReserveBytes,
+		Entries:        tally.Entries(),
+	})
 	return err != nil
 }
