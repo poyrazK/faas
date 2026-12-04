@@ -19,6 +19,12 @@ type cacheRecheckTestStore struct {
 	cachePublicationStore
 	publish           state.ResponseCachePublication
 	unavailableRuleID string
+	undo              *api.CacheRefreshUndo
+	undoErr           error
+}
+
+func (s *cacheRecheckTestStore) ResponseCachePublicationUndoInfo(context.Context, string) (*api.CacheRefreshUndo, error) {
+	return s.undo, s.undoErr
 }
 
 func (s *cacheRecheckTestStore) GetEdgeRuleByID(ctx context.Context, id string) (state.EdgeRule, error) {
@@ -141,6 +147,29 @@ func TestCacheRefreshRecheckUsesConfirmedReceiptAndSelectedRoute(t *testing.T) {
 	if reads.Load() != 0 {
 		t.Fatalf("rejected requests made %d gateway reads", reads.Load())
 	}
+
+	t.Run("receipt survives unavailable undo details", func(t *testing.T) {
+		path := "/v1/apps/shop/edge-rules/" + primary.ID + "/cache-refresh?receipt_id=" + id
+		readReceipt := func() api.CacheRefreshReceipt {
+			t.Helper()
+			rec := env.do(t, http.MethodGet, path, nil, nil)
+			var receipt api.CacheRefreshReceipt
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &receipt) != nil ||
+				receipt.ID != id || receipt.State != "active" || receipt.ExpectedReleaseID != store.publish.ExpectedReleaseID {
+				t.Fatalf("confirmed receipt = %d %s", rec.Code, rec.Body)
+			}
+			return receipt
+		}
+		store.undo = &api.CacheRefreshUndo{ReleaseID: "pricing-41"}
+		t.Cleanup(func() { store.undo, store.undoErr = nil, nil })
+		if receipt := readReceipt(); receipt.Undo == nil || receipt.Undo.ReleaseID != store.undo.ReleaseID {
+			t.Fatalf("missing available undo details: %+v", receipt.Undo)
+		}
+		store.undoErr = errors.New("undo data unavailable")
+		if receipt := readReceipt(); receipt.Undo != nil {
+			t.Fatalf("unexpected undo details on lookup failure: %+v", receipt.Undo)
+		}
+	})
 
 	rec := recheck("shop", primary.ID, id, secondary.MatchPath)
 	var result api.CacheRefreshRecheckResult

@@ -133,31 +133,34 @@ func (c *ResponseCache) inspect(ctx context.Context, key CacheKey, host string, 
 	readKey := c.cachePublicationReadKey(key, host)
 	c.fillMu.RUnlock()
 
+	var result api.CacheInspectControlResponse
+	var present bool
 	if routing.CacheStageID != "" && routing.CacheStageRevision > 0 {
 		entry, stageGeneration, known := c.stagedCacheEntry(key, host, routing.CacheStageID, routing.CacheStageRevision)
 		if stageGeneration != generation {
 			return cacheInspectionUnavailable("cache_changed")
 		}
-		if result, ok := c.inspectedEntry(entry, host, "local"); ok {
-			return result
-		}
-		if !known {
+		result, present = c.inspectedEntry(entry, host, "local")
+		if !present && !known {
 			// Live traffic can recover the committed stage before trying the
 			// ordinary cache. Its response remains unknown to inspection.
 			return cacheInspectionUnavailable("prepared_cache_unavailable")
 		}
 	}
 
-	c.mu.Lock()
-	var entry *cacheEntry
-	if stored := c.data[readKey.String()]; stored != nil {
-		entry = stored.Value.(*cacheEntry)
-	}
-	c.mu.Unlock()
-	result, present := c.inspectedEntry(entry, host, "local")
 	tier := "local"
+	if !present {
+		c.mu.Lock()
+		var entry *cacheEntry
+		if stored := c.data[readKey.String()]; stored != nil {
+			entry = stored.Value.(*cacheEntry)
+		}
+		c.mu.Unlock()
+		result, present = c.inspectedEntry(entry, host, tier)
+	}
 	if !present && c.shared != nil {
 		tier = "shared"
+		var entry *cacheEntry
 		var err error
 		if store, ok := c.shared.(interface {
 			GetContext(context.Context, CacheKey) (*cacheEntry, error)

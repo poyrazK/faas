@@ -325,11 +325,11 @@ func (s *server) writeCacheRefreshReceipt(w http.ResponseWriter, r *http.Request
 			app.Visibility != api.AppVisibilityInternal && rule.ID != "" &&
 			s.cacheRefreshHost(r.Context(), app, rule, p.Host, p.TargetDeploymentID != "") == nil {
 			undo, undoErr := store.ResponseCachePublicationUndoInfo(r.Context(), p.ID)
-			if undoErr != nil {
-				api.WriteProblem(w, api.ErrCapacity("cache publish undo"))
-				return
+			// Undo is optional metadata. The receipt is still usable for
+			// verification if the undo lookup cannot complete.
+			if undoErr == nil {
+				out.Undo = undo
 			}
-			out.Undo = undo
 		}
 	case "publishing":
 		current, curErr := store.CachePublicationCurrent(r.Context(), p.Revision)

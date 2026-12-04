@@ -21,6 +21,10 @@ func TestCacheInspectionTargetsUseServingRoster(t *testing.T) {
 		{"e-unpublished", "compute-only", "", true},
 		{"f-bad-address", "compute-only", "unknown", true},
 		{"g-no-role", "", "tcp://10.10.0.7:8080", true},
+		{"h-same-host", "compute-only", "tcp://10.10.0.1:8180", true},
+		{"i-mapped-address", "compute-only", "tcp://[::ffff:10.10.0.1]:8280", true},
+		{"j-dns-host", "compute-only", "tcp://Gateway01.example.test:8080", true},
+		{"k-same-dns-host", "compute-only", "tcp://gateway01.example.test.:8180", true},
 	} {
 		var role *string
 		if node.role != "" {
@@ -42,7 +46,10 @@ func TestCacheInspectionTargetsUseServingRoster(t *testing.T) {
 	s := newServer(store, nil, "gregale.dev", nil).WithGatewaydControlFromRegistry(true)
 	targets, err := s.cacheInspectionTargets(ctx)
 	want := []string{
-		"http://10.10.0.1:9097", "http://10.10.0.2:9097", "http://10.10.0.3:9097", "", "http://10.10.0.7:9097",
+		"", "http://10.10.0.2:9097", "http://10.10.0.3:9097",
+		"", "http://10.10.0.7:9097",
+		"", "", // Both share the first gateway's control address.
+		"", "", // Both DNS spellings identify the same listener.
 	}
 	if err != nil || !slices.Equal(targets, want) {
 		t.Fatalf("targets = %q, %v, want %q", targets, err, want)

@@ -3,6 +3,9 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"net"
+	"net/netip"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -74,21 +77,34 @@ func (s *server) cacheInspectionTargets(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	resolve := daemonMetricsTarget(api.GatewaydPrivateControlPort)
+	firstByHost := make(map[string]int)
 	var urls []string
 	for _, node := range nodes {
 		if !node.Active || strings.TrimSpace(stringValue(node.GatewayTargetURL)) == "" {
 			continue
 		}
-		target, ok := resolve(*node.GatewayTargetURL)
-		if ok {
-			urls = append(urls, "http://"+target)
-		} else {
-			urls = append(urls, "")
-		}
-		if len(urls) > api.TrafficRuntimeObservationMaxNodes {
+		if len(urls) >= api.TrafficRuntimeObservationMaxNodes {
 			return nil, errors.New("cache inspection gateway roster exceeds limit")
 		}
+		index := len(urls)
+		urls = append(urls, "")
+		host, _, err := parseGatewayTargetURL(*node.GatewayTargetURL)
+		if err != nil {
+			continue
+		}
+		identity := strings.ToLower(strings.TrimSuffix(host, "."))
+		if addr, err := netip.ParseAddr(host); err == nil {
+			identity = addr.Unmap().String()
+		}
+		if previous, duplicate := firstByHost[identity]; duplicate {
+			// A shared listener cannot prove which registry entry answered.
+			// Keep every ambiguous gateway in the roster as unavailable.
+			urls[previous] = ""
+			continue
+		}
+		firstByHost[identity] = index
+		endpoint := url.URL{Scheme: "http", Host: net.JoinHostPort(host, api.GatewaydPrivateControlPort)}
+		urls[index] = endpoint.String()
 	}
 	return urls, nil
 }

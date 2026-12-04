@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -123,5 +124,55 @@ func TestInspectCachePreservesKeyAndKeepsAppParked(t *testing.T) {
 	}
 	if backend.admits != 0 || h.responseCache.Len() != 0 {
 		t.Fatalf("inspection admitted %d wakes or wrote entries", backend.admits)
+	}
+}
+
+func TestInspectPreparedCacheReportsConcurrentPurge(t *testing.T) {
+	const host = "shop.example.test"
+	const stage = "active-stage"
+	now := time.Now()
+	beforeClassify := make(chan struct{})
+	resume := make(chan struct{})
+	var samples atomic.Int32
+	cache := NewResponseCacheWithClock(DefaultResponseCacheMaxBytes, func() time.Time {
+		if samples.Add(1) == 2 {
+			close(beforeClassify)
+			<-resume
+		}
+		return now
+	})
+	key := CacheKey{AppID: "shop", DeploymentID: "prod", RuleID: "pricing", NormalizedPath: "/pricing"}
+	expiry := now.Add(time.Minute)
+	cache.stages = map[cacheStageKey]stagedCacheResponses{
+		{app: key.AppID, id: stage}: {
+			entries: map[CacheKey]*cacheEntry{key: {
+				key: key, productionHost: host, freshUntil: expiry, storedAt: now,
+				header: map[string][]string{api.CacheRefreshReleaseHeader: {"before-purge"}},
+			}},
+			expiresAt: expiry,
+		},
+	}
+	routing := PublicRoutingSnapshot{CacheStageID: stage, CacheStageRevision: 1}
+	done := make(chan api.CacheInspectControlResponse, 1)
+	go func() { done <- cache.inspect(t.Context(), key, host, routing) }()
+	select {
+	case <-beforeClassify:
+	case <-time.After(3 * time.Second):
+		close(resume)
+		t.Fatal("inspection did not reach classification")
+	}
+	err := cache.InvalidateByAppStrict(key.AppID)
+	close(resume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case response := <-done:
+		want := api.CacheInspectResult{State: "unavailable", Reason: "cache_changed"}
+		if response.Result != want {
+			t.Fatalf("inspected entry after purge = %+v, want %+v", response.Result, want)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("inspection did not complete after the purge")
 	}
 }
