@@ -33369,6 +33369,10 @@ paths:
         accepts only its declared digest. Tags are rejected; send the digest
         returned by the build/push step after publication completes.
 
+        For image workloads in an active production project release,
+        the active member's digest returns that existing deployment without
+        changing it. Other digests must use an atomic project release.
+
         App, normalized deployment scope, and image reference form a durable
         delivery identity. First delivery creates one pending OCI deployment
         without a source build. Repeated deliveries return the original row and
@@ -33394,7 +33398,7 @@ paths:
               $ref: '#/components/schemas/CreateDeploymentRequest'
       responses:
         '200':
-          description: The original deployment for an already accepted image delivery.
+          description: The original deployment for an accepted delivery or active project image.
           content:
             application/json:
               schema:
@@ -33410,6 +33414,7 @@ paths:
         '402': { $ref: '#/components/responses/PaymentRequired' }
         '403': { $ref: '#/components/responses/DeploymentForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/DeployFailed' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
@@ -116292,8 +116297,8 @@ components:
         id: { type: string }
         database_id: { type: string }
         expires_at: { type: string, format: date-time }
-        database_url: { type: string, description: A read_write login, as the session app's DATABASE_URL. }
-        migration_database_url: { type: string, description: A login that can change the schema, as the session app's MIGRATION_DATABASE_URL. }
+        database_url: { type: string, description: "A read_write login, as the session app's DATABASE_URL." }
+        migration_database_url: { type: string, description: "A login that can change the schema, as the session app's MIGRATION_DATABASE_URL." }
 
     RecordDevSyncRequest:
       description: Redacted edit-to-live receipt written by the developer CLI.
@@ -131166,6 +131171,14 @@ components:
       required: [workload]
       properties:
         workload: { $ref: '#/components/schemas/PlanWorkload' }
+        readiness_check:
+          $ref: '#/components/schemas/DeploymentHealthcheck'
+        internal_ports:
+          type: array
+          items: { $ref: '#/components/schemas/WorkloadPort' }
+        source_manifest_present:
+          description: Whether a Gregale manifest exists in the selected source. Omitted means this was not checked.
+          type: boolean
         command_shell: { type: boolean }
         release_command:
           type: array
