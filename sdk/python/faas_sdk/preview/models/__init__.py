@@ -1903,6 +1903,8 @@ from .edge_rule_validate_parameters_query import EdgeRuleValidateParametersQuery
 from .edge_rule_waf_action import EdgeRuleWAFAction
 from .edge_rule_waf_action_mode import EdgeRuleWAFActionMode
 from .edge_waf_emergency_app_response import EdgeWAFEmergencyAppResponse
+from .edge_waf_emergency_app_response_matches import EdgeWAFEmergencyAppResponseMatches
+from .edge_waf_emergency_app_response_window import EdgeWAFEmergencyAppResponseWindow
 from .edge_waf_emergency_app_rule import EdgeWAFEmergencyAppRule
 from .edge_waf_emergency_app_rule_mode import EdgeWAFEmergencyAppRuleMode
 from .edge_waf_exclusions_request import EdgeWAFExclusionsRequest
@@ -2702,6 +2704,7 @@ from .get_data_api_contract_task_output import GetDataAPIContractTaskOutput
 from .get_deployment_open_api_doc_response_200 import GetDeploymentOpenAPIDocResponse200
 from .get_durable_entity_readiness_response_200 import GetDurableEntityReadinessResponse200
 from .get_edge_rule_stats_window import GetEdgeRuleStatsWindow
+from .get_edge_waf_emergency_window import GetEdgeWAFEmergencyWindow
 from .get_environment_route_budget_receipt_scope import GetEnvironmentRouteBudgetReceiptScope
 from .get_environment_route_budgets_scope import GetEnvironmentRouteBudgetsScope
 from .get_event_backlog_capacity_scope import GetEventBacklogCapacityScope
@@ -9748,6 +9751,8 @@ __all__ = (
     "EdgeRuleWAFAction",
     "EdgeRuleWAFActionMode",
     "EdgeWAFEmergencyAppResponse",
+    "EdgeWAFEmergencyAppResponseMatches",
+    "EdgeWAFEmergencyAppResponseWindow",
     "EdgeWAFEmergencyAppRule",
     "EdgeWAFEmergencyAppRuleMode",
     "EdgeWAFExclusionsRequest",
@@ -10509,6 +10514,7 @@ __all__ = (
     "GetDeploymentOpenAPIDocResponse200",
     "GetDurableEntityReadinessResponse200",
     "GetEdgeRuleStatsWindow",
+    "GetEdgeWAFEmergencyWindow",
     "GetEnvironmentRouteBudgetReceiptScope",
     "GetEnvironmentRouteBudgetsScope",
     "GetEventBacklogCapacityScope",

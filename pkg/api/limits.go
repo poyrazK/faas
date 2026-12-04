@@ -398,6 +398,26 @@ const (
 	ObsEgressLongWindowBudget = 10 * time.Second
 )
 
+// Operator WAF emergency rule report (ADR-20261202210153 amendment 2). The
+// window runs from ObsWAFEmergencyWindowMin to ObsWAFEmergencyWindowMax
+// (default ObsWAFEmergencyWindowDefault). Each rule lists the
+// ObsWAFEmergencyAppsPerRule apps it matched most, and each of those apps'
+// sampled events (at most ObsWAFEmergencyEventsPerApp) give its
+// false-positive hint. Prometheus is read under
+// ObsWAFEmergencyPrometheusBudget.
+const (
+	ObsWAFEmergencyWindowDefault    = 24 * time.Hour
+	ObsWAFEmergencyWindowMin        = 5 * time.Minute
+	ObsWAFEmergencyWindowMax        = 7 * 24 * time.Hour
+	ObsWAFEmergencyAppsPerRule      = 5
+	ObsWAFEmergencyEventsPerApp     = 200
+	ObsWAFEmergencyPrometheusBudget = 5 * time.Second
+)
+
+// ObsWAFEmergencyDocsURL documents the WAF emergency rule report and its
+// window bounds.
+const ObsWAFEmergencyDocsURL = "https://github.com/poyrazK/faas/blob/main/docs/ops/waf-emergency-rules.md"
+
 // ObsEgressDocsURL documents the egress report and its window bounds.
 const ObsEgressDocsURL = "https://github.com/poyrazK/faas/blob/main/docs/adr/20261127100000-operator-egress-denials-report.md"
 
@@ -22060,3 +22080,18 @@ const (
 	SandboxDesktopMCPScreenshotMaxBytes = 3 << 20
 	SandboxDesktopMCPWindowsMax         = 100
 )
+
+// SandboxSessionActionsMax is the actions a session may run: the plan's
+// SandboxBrowserActionsMax, or the session's own max_actions when lower
+// (ADR-20261203195815 §4). sessionMax 0 is the plan's.
+func SandboxSessionActionsMax(plan Plan, sessionMax int) int {
+	return SessionActionsCap(SandboxBrowserActionsMax[plan.PlanIndex()], sessionMax)
+}
+
+// SessionActionsCap is limit, or sessionMax when it is set and lower.
+func SessionActionsCap(limit, sessionMax int) int {
+	if sessionMax > 0 && sessionMax < limit {
+		return sessionMax
+	}
+	return limit
+}

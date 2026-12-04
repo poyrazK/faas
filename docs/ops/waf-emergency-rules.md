@@ -45,8 +45,14 @@ gregalectl waf-emergency check --id GM-0001 --rule-file log4shell.conf
 
 1. Add it in observe:
    `gregalectl waf-emergency add --id GM-0001 --title "Log4Shell JNDI lookup" --reference CVE-2021-44228 --rule-file log4shell.conf --reason "..." --yes`
-2. Watch `gateway_waf_emergency_matches_total{rule="GM-0001"}` by app.
-   Look at the sampled events for false positives before blocking.
+2. Watch it: `gregalectl waf-emergency stats --id GM-0001 [--window 24h]`
+   lists its matches by action, the apps it matched most and a hint for
+   each from its sampled events: `likely_attack` (mostly clients that hit
+   many paths, as scanners do), `possible_false_positive` (many clients on
+   many networks over hours, none dominant: it looks like the app's real
+   traffic) or `review`. Open the examples of every
+   `possible_false_positive` app (the app's WAF review) before blocking.
+   The first line also gives the check's skips by reason and its p95.
 3. Block: `gregalectl waf-emergency mode --id GM-0001 --mode block --reason "..." --yes`.
 4. Kill switch: `--mode off` stops the rule within seconds and keeps it in
    the set. `remove` deletes it.

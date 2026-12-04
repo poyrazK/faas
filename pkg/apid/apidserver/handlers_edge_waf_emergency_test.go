@@ -3,12 +3,14 @@ package apidserver_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/promql"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -97,4 +99,70 @@ func TestEdgeWAFEmergencyExclusionsAPI(t *testing.T) {
 		t.Fatalf("exclude a stored rule the gateways do not run yet = %+v", got)
 	}
 	view("PUT", base+"/GM-0042/exclusion", http.StatusNotFound)
+}
+
+// adr: 20261202210153 amendment 3 — the list carries each active rule's
+// matches on the app over ?window from the gateways' per-app counter; no
+// metrics store leaves them unread (not_configured), and a window outside
+// 1h|24h|7d is refused.
+func TestEdgeWAFEmergencyListMatches(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	slug := apidserver.MustSeedEdgeRuleApp(t, e, "wafemergencym")
+	raw, err := json.Marshal(api.EdgeWAFEmergencyRuleSet{Rules: []api.EdgeWAFEmergencyRule{
+		{ID: "GM-0001", Title: "Log4Shell JNDI lookup", Reference: "CVE-2021-44228", Mode: api.EdgeWAFEmergencyModeBlock,
+			Rule: `SecRule REQUEST_HEADERS "@contains ${jndi:" "id:10001,phase:1"`},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (*(*e.S()).RuntimeConfig()).Apply(api.EdgeWAFEmergencyRulesKey, raw); err != nil {
+		t.Fatal(err)
+	}
+	base := "/v1/apps/" + slug + "/edge-rules/waf-emergency"
+	get := func(path string) api.EdgeWAFEmergencyAppResponse {
+		t.Helper()
+		rec := e.Do(t, "GET", path, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d %s", path, rec.Code, rec.Body.String())
+		}
+		var out api.EdgeWAFEmergencyAppResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := get(base); got.Window != "24h" || got.Matches != api.EdgeWAFEmergencyMatchesNotConfigured || got.Rules[0].Blocked != 0 {
+		t.Fatalf("without Prometheus = %+v", got)
+	}
+
+	var query string
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query = r.FormValue("query")
+		_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"vector","result":[` +
+			`{"metric":{"rule":"GM-0001","action":"blocked"},"value":[1,"41.6"]},` +
+			`{"metric":{"rule":"GM-0001","action":"observed"},"value":[1,"3"]},` +
+			`{"metric":{"rule":"GM-0009","action":"blocked"},"value":[1,"7"]}]}}`))
+	}))
+	t.Cleanup(prom.Close)
+	*(*e.S()).PromqlClient() = promql.NewClient(prom.URL, prom.Client())
+	got := get(base + "?window=7d")
+	if got.Window != "7d" || got.Matches != api.EdgeWAFEmergencyMatchesObserved || len(got.Rules) != 1 ||
+		got.Rules[0].Blocked != 42 || got.Rules[0].Observed != 3 {
+		t.Fatalf("with Prometheus = %+v", got)
+	}
+	app, err := (*e.Store()).AppBySlug(t.Context(), slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(query, `app="`+app.ID+`"`) || !strings.Contains(query, "[7d]") {
+		t.Fatalf("query = %s", query)
+	}
+
+	if rec := e.Do(t, "GET", base+"?window=2d", nil, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("window=2d = %d", rec.Code)
+	}
+	// An exclude answers with the list, without reading the counts.
+	if rec := e.Do(t, "PUT", base+"/GM-0001/exclusion", nil, nil); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"matches"`) {
+		t.Fatalf("exclude = %d %s", rec.Code, rec.Body.String())
+	}
 }
