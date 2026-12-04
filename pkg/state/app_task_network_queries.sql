@@ -22,3 +22,18 @@ WHERE c.active AND c.host_ip=sqlc.arg(host_ip)::text::inet AND (sqlc.arg(node_na
  AND t.status='running' AND a.status<>'deleted'
 LIMIT 2;
 
+
+-- name: AppTaskServiceAddressCallersByHostIP :many
+-- Service DNS's caller lookup for app task VMs (ADR-576): the same identity
+-- AppTaskCallersByHostIP gives the service proxy, with the account and the
+-- task's created_at for the node readiness gate. created_at precedes the task
+-- VM's namespace, so the gate stays conservative.
+SELECT t.app_id::text AS app_id,a.account_id::text AS account_id,t.deployment_id::text AS deployment_id,
+ t.created_at,n.service_address_ready_at
+FROM app_task_networks c JOIN app_tasks t ON t.id=c.task_id JOIN compute_nodes n ON n.id=c.node_id
+JOIN apps a ON a.id=t.app_id
+WHERE c.active AND c.host_ip=sqlc.arg(host_ip)::text::inet AND (sqlc.arg(node_name)::text='' OR n.name=sqlc.arg(node_name)::text)
+ AND t.lease_token=c.lease_token AND t.lease_expires_at>clock_timestamp() AND t.cancel_requested_at IS NULL
+ AND t.status='running' AND a.status<>'deleted'
+ORDER BY t.created_at,t.id
+LIMIT 2;
