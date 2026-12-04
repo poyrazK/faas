@@ -39,7 +39,7 @@ func (h *Handler) browserProfileSave(w http.ResponseWriter, r *http.Request) {
 // browserProfileSaveProblem maps a save failure like a persist's; a save
 // the node could not copy, seal or record is worth retrying.
 func browserProfileSaveProblem(err error) *api.Problem {
-	if p, ok := grpcerr.FromStatus(err); ok && p != nil && p.Code == api.CodeBrowserProfileUnavailable {
+	if p, ok := grpcerr.FromStatus(err); ok && p != nil && (p.Code == api.CodeBrowserProfileUnavailable || p.Code == api.CodeDesktopProfileUnavailable) {
 		p.Status = http.StatusServiceUnavailable
 		return p
 	}

@@ -2458,6 +2458,11 @@ const PostReleaseWatchBatchSize = 100
 // Plan-independent, like the first-wake rollback.
 const ConfigRevisionsRetained = 100
 const ConfigRevisionsListMax = 100
+
+// ProjectEnvironmentConfigVersionsListDefault is how many configuration
+// versions `environment env history` lists without --limit
+// (ADR-20261128195037 §1.6); at most ConfigRevisionsListMax.
+const ProjectEnvironmentConfigVersionsListDefault = 20
 const ConfigGuardWindowMinutes = 10
 const ConfigGuardMaxWait = 24 * time.Hour
 const ConfigGuardBaseline = time.Hour
@@ -2598,6 +2603,16 @@ const RollbackOutcomeBatchSize = 100
 // readable, zero OOM-kill signal. Unavailable signals still hold indefinitely.
 // Plan-independent: it bounds a wait, it does not price anything.
 const CanaryLowTrafficMaxHold = 5 * time.Minute
+
+// An idle app has no users for a canary to protect (ADR-1321 amendment 1).
+// Once its first stage has advanced on evidence, a rollout whose candidate
+// and predecessor together served fewer than CanaryIdleAppMaxRequests real
+// requests since CanaryIdleAppLookback before the rollout started goes to
+// 100% at once instead of holding each later stage for synthetic probes.
+const (
+	CanaryIdleAppLookback    = 15 * time.Minute
+	CanaryIdleAppMaxRequests = 20
+)
 
 // Explained rollout decisions (ADR-1447). A decision record is aggregate-only
 // evidence, bounded so a malformed worker request cannot grow the deployment
@@ -10681,6 +10696,32 @@ const (
 	// groups it returns (ADR-831 amendment 13).
 	EdgeWAFReviewMaxEvents = 5000
 	EdgeWAFReviewMaxGroups = 50
+	// EdgeWAFEmergencyRulesMax bounds the WAF emergency rules in the
+	// platform's set and EdgeWAFEmergencyRuleBytes the SecLang of each
+	// (ADR-20261202210153): every request to every app is checked against
+	// the active ones, so the set stays small.
+	EdgeWAFEmergencyRulesMax  = 50
+	EdgeWAFEmergencyRuleBytes = 8 << 10
+	// EdgeWAFEmergencyTitleMaxBytes and EdgeWAFEmergencyReferenceMaxBytes
+	// bound the title and reference customers see for each rule.
+	EdgeWAFEmergencyTitleMaxBytes     = 200
+	EdgeWAFEmergencyReferenceMaxBytes = 500
+	// EdgeWAFEmergencyMsPerAppPerSecond and EdgeWAFEmergencyMsPerAppBurst
+	// bound one app's in-path emergency checks in worker milliseconds. They
+	// are a budget of their own, with slots of their own
+	// (EdgeWAFEmergencySlots per node), so emergency checks never spend what an
+	// app's kind=waf rule needs (ADR-20261202210153 decision 5). The full
+	// 50-rule set costs about 0.06 ms a request without a body, so 250 ms/s
+	// checks a few thousand requests a second per app.
+	EdgeWAFEmergencyMsPerAppPerSecond = 250
+	EdgeWAFEmergencyMsPerAppBurst     = 500
+	// EdgeWAFEmergencyEventsPerRuleApp is how many matches of one emergency
+	// rule on one app a gateway keeps as events per minute, and
+	// EdgeWAFEmergencyEventsMax how many emergency events it keeps per
+	// minute in all: a quarter of its 2,000-event queue, so a fleet-wide
+	// exploit scan cannot crowd out the events of customers' own rules.
+	EdgeWAFEmergencyEventsPerRuleApp = 10
+	EdgeWAFEmergencyEventsMax        = 500
 	// EdgeWAFPromotionMinRuleAgeDays is how old an observe or warn WAF rule
 	// must be before suggestions offer to switch it to block
 	// (ADR-20261020105000 amendment 2). The review behind the offer reads
@@ -12250,6 +12291,20 @@ func EdgeWAFInlineSlots(procs int) int {
 	return min(max(procs-1, EdgeWAFInlineMinSlots), EdgeWAFInlineMaxSlots)
 }
 
+// EdgeWAFEmergencySlots is the number of in-path WAF emergency check slots
+// for a gatewayd-internal with procs processors: half the kind=waf in-path
+// slots (EdgeWAFInlineSlots), rounded up, at least two, in a pool of their
+// own (ADR-20261202210153 decision 5, amendment 1), so kind=waf load can
+// never switch emergency rules off. A single slot queued checks at 500
+// req/s on a 4-vCPU node and skipped up to 1% of them. The two pools
+// together exceed procs-1: under a flood of both, in-path checks can hold
+// every processor. Emergency checks are short (about 0.2 ms for the full
+// set) and budgeted per app (EdgeWAFEmergencyMsPerAppPerSecond), so that
+// takes a flood across many apps.
+func EdgeWAFEmergencySlots(procs int) int {
+	return max((EdgeWAFInlineSlots(procs)+1)/2, 2)
+}
+
 // EffectiveRetryMaxAttempts resolves a requested durable-invocation attempt
 // count against the account plan. Zero means "inherit" on input, never
 // "unlimited" on output. Plans without a retry allowance still receive one
@@ -12472,6 +12527,13 @@ var (
 	SandboxBrowserProfileMaxMB              = [4]int{0, 100, 250, 500}
 	SandboxBrowserProfileIdleDays           = [4]int{0, 30, 90, 90}
 	SandboxBrowserProfileDowngradeGraceDays = 30
+	// ADR-20261124075005 amendment 10: an account keeps at most
+	// SandboxDesktopProfilesMax desktop profiles (a desktop user's home
+	// without caches), each saved at most SandboxDesktopProfileMaxMB.
+	// Idle deletion, the downgrade grace and the stored-bytes quota are the
+	// browser profiles'.
+	SandboxDesktopProfilesMax  = [4]int{0, 5, 50, 200}
+	SandboxDesktopProfileMaxMB = [4]int{0, 250, 500, 1000}
 	// ADR-20261201081510 §4: a browser session started with record: true
 	// writes at most SandboxBrowserRecordingFPS frames a second, in segments
 	// of SandboxBrowserRecordingSegmentSec, up to SandboxBrowserRecordingMaxMB
@@ -12545,6 +12607,11 @@ var (
 	SandboxDesktopAppArgsMax         = 16
 	SandboxDesktopArgMaxBytes        = 1024
 	SandboxDesktopTargetMaxBytes     = 2048
+	// A desktop's accessibility tree (amendment 9) lists at most
+	// SandboxDesktopTreeMaxElements elements; gregale-desktop tree cuts the
+	// rest and says so. A tree's refs number its elements from 1, so an
+	// element action's ref is at most this too.
+	SandboxDesktopTreeMaxElements = 400
 	// SandboxWebDistinctDomains bounds the registrable domains one web-mode
 	// session may reach (ADR-20261112121456 §4); vmmd grants no new one past
 	// it. A browser touches many domains per page, so it is above the per-run
@@ -12584,8 +12651,26 @@ var (
 	// command.
 	SandboxExecTimeoutMaxSec  = [4]int{0, 300, 1800, 3600}
 	SandboxExecOutputMaxBytes = [4]int{0, 1 << 20, 4 << 20, 16 << 20}
-	// SandboxWorkspaceMaxMB sizes a session's /workspace scratch drive.
-	SandboxWorkspaceMaxMB = [4]int{0, 2048, 8192, 20_480}
+	// SandboxWorkspaceMaxMB is an ephemeral session's writable disk, which
+	// holds /workspace and every other write: vmmd sparse-extends its drive1
+	// to it (ADR-20261027090013 amendment "workspace disk").
+	SandboxWorkspaceMaxMB = [4]int{0, 2048, 4096, 10_240}
+	// SandboxWorkspaceArchiveMaxMB caps one workspace archive: an upload,
+	// a persisted snapshot and what starting from one unpacks. It keeps the
+	// caps from before the workspace disk amendment, so archives persisted
+	// under them (a session with a volume could fill one) still unpack, and
+	// volume sessions keep that room. An ephemeral session's archive cannot
+	// outgrow its disk anyway.
+	SandboxWorkspaceArchiveMaxMB = [4]int{0, 2048, 8192, 20_480}
+	// An ephemeral session's drive1 is sparse-extended on the node's disk,
+	// and nothing reserves that space: vmmd refuses a new session for
+	// capacity while the filesystem holding its drive1 has less than the
+	// operator's sandbox_node_min_free_disk_gb free (hot runtime config), so
+	// schedd places it elsewhere or later. 0 turns the floor off. The
+	// default is twice the largest workspace (Scale's 10 GB), low enough
+	// for small dev and test hosts.
+	SandboxNodeMinFreeDiskGBDefault = 20
+	SandboxNodeMinFreeDiskGBMax     = 10_000
 	// SandboxSnapshotBytesPerAccount and SandboxSnapshotRetentionDays bound
 	// persisted workspaces.
 	SandboxSnapshotBytesPerAccount = [4]int64{0, 1 << 30, 10 << 30, 50 << 30}
@@ -15518,6 +15603,15 @@ func (p Plan) RateLimitPerAccountRPM() int {
 const (
 	DeveloperLeaseDefault = 24 * time.Hour
 	DeveloperLeaseMin     = time.Hour
+)
+
+// DevPostgresLocalLoginMaxTTL is the longest a `gregale dev --local` login
+// on a developer database lives; it also ends with the session's lease.
+// DevPostgresLocalLoginsPerSession is how many such logins one developer
+// session may hold at once (ADR-20261203140817).
+const (
+	DevPostgresLocalLoginMaxTTL      = 12 * time.Hour
+	DevPostgresLocalLoginsPerSession = 4
 )
 
 // DeveloperLeaseMax returns the longest `gregale dev` lease the plan allows.
@@ -21956,3 +22050,18 @@ const (
 	SandboxDesktopMCPScreenshotMaxBytes = 3 << 20
 	SandboxDesktopMCPWindowsMax         = 100
 )
+
+// SandboxSessionActionsMax is the actions a session may run: the plan's
+// SandboxBrowserActionsMax, or the session's own max_actions when lower
+// (ADR-20261203195815 §4). sessionMax 0 is the plan's.
+func SandboxSessionActionsMax(plan Plan, sessionMax int) int {
+	return SessionActionsCap(SandboxBrowserActionsMax[plan.PlanIndex()], sessionMax)
+}
+
+// SessionActionsCap is limit, or sessionMax when it is set and lower.
+func SessionActionsCap(limit, sessionMax int) int {
+	if sessionMax > 0 && sessionMax < limit {
+		return sessionMax
+	}
+	return limit
+}

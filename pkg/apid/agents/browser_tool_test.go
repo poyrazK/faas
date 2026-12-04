@@ -76,10 +76,13 @@ func newBrowserFixture(t *testing.T) (*callbackFixture, *fakeBrowse, *fakeBrowse
 		"sbx-other": {State: "ready", EndpointID: "ep-1", ThreadID: "t-2", Actions: 1},
 		"sbx-ended": {State: "expired", EndpointID: "ep-1", ThreadID: "t-1", Actions: 3},
 		"sbx-full":  {State: "ready", EndpointID: "ep-1", ThreadID: "t-1", Actions: api.SandboxBrowserActionsMax[api.PlanPro.PlanIndex()]},
+		// ADR-20261203195815 §4: a session's own cap below the plan's.
+		"sbx-capped": {State: "ready", EndpointID: "ep-1", ThreadID: "t-1", Actions: 3, MaxActions: 3},
 	}}
-	f.h.BrowserOpen = func(ctx context.Context, acct state.Account, url string, maxChars int, _ bool,
+	f.h.BrowserOpen = func(ctx context.Context, acct state.Account, o agentstore.BrowserOpen,
 		call agentstore.SandboxTaskCall) (agentstore.Sandbox, bool, *api.Problem) {
-		return open.admit(ctx, acct, url, maxChars, call)
+		open.egressProxy, open.lifetimeS, open.maxActions = o.EgressProxy, o.LifetimeS, o.MaxActions
+		return open.admit(ctx, acct, o.URL, o.MaxChars, call)
 	}
 	f.h.BrowserSessions = sessions
 	f.h.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -96,7 +99,7 @@ func browserInvocation(token, thread, id string, args any) map[string]any {
 func TestBrowserOpensAndActsForItsThread(t *testing.T) {
 	f, open, sessions := newBrowserFixture(t)
 	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: "ep-1", ThreadID: "t-1"})
-	openArgs := map[string]any{"action": "open", "url": "https://example.com/"}
+	openArgs := map[string]any{"action": "open", "url": "https://example.com/", "egress_proxy": "office", "lifetime_s": 600, "max_actions": 40}
 	if code := f.invoke(t, browserInvocation(token, "t-1", "call_1", openArgs)); code != http.StatusUnauthorized || open.calls != 0 {
 		t.Fatalf("the callback URL alone: invoke = %d, opened %d", code, open.calls)
 	}
@@ -104,7 +107,7 @@ func TestBrowserOpensAndActsForItsThread(t *testing.T) {
 	if code := f.invokeAs(t, browserInvocation(token, "t-1", "call_1", openArgs), &caller); code != http.StatusOK {
 		t.Fatalf("open = %d", code)
 	}
-	if open.url != "https://example.com/" || open.maxChars != api.SandboxBrowserSnapshotDefaultChars || open.call.ToolCallID != "call_1" ||
+	if open.url != "https://example.com/" || open.egressProxy != "office" || open.lifetimeS != 600 || open.maxActions != 40 || open.maxChars != api.SandboxBrowserSnapshotDefaultChars || open.call.ToolCallID != "call_1" ||
 		open.call.ThreadID != "t-1" || len(f.inbox.messages) != 0 {
 		t.Fatalf("open %+v, inbox %d", open, len(f.inbox.messages))
 	}
@@ -140,6 +143,10 @@ func TestBrowserRefusalsAreToolResults(t *testing.T) {
 		{"an unknown argument", map[string]any{"action": "open", "url": "https://e.com", "js": "x"}, "gregale_browser: arguments must be"},
 		{"a private url", map[string]any{"action": "open", "url": "http://169.254.169.254/"}, "gregale_browser: url must be"},
 		{"no session", map[string]any{"action": "snapshot"}, "gregale_browser: snapshot needs the session_id"},
+		{"a proxy after open", map[string]any{"action": "navigate", "session_id": "sbx-1", "url": "https://e.com", "egress_proxy": "office"},
+			"gregale_browser: egress_proxy, lifetime_s and max_actions are open's"},
+		{"a cap after open", map[string]any{"action": "snapshot", "session_id": "sbx-1", "max_actions": 5},
+			"gregale_browser: egress_proxy, lifetime_s and max_actions are open's"},
 		{"a click without ref", map[string]any{"action": "click", "session_id": "sbx-1"}, "gregale_browser: click needs the ref"},
 		{"a type without text", map[string]any{"action": "type", "session_id": "sbx-1", "ref": 2}, "gregale_browser: type needs"},
 		{"a key it does not take", map[string]any{"action": "press", "session_id": "sbx-1", "key": "F12"}, "gregale_browser: key must be"},
@@ -149,6 +156,7 @@ func TestBrowserRefusalsAreToolResults(t *testing.T) {
 		{"an unknown session", map[string]any{"action": "back", "session_id": "sbx-none"}, "gregale_browser: no browser session"},
 		{"an ended session", map[string]any{"action": "snapshot", "session_id": "sbx-ended"}, "gregale_browser: the session ended"},
 		{"a full session", map[string]any{"action": "snapshot", "session_id": "sbx-full"}, "gregale_browser: the session ran its"},
+		{"a session at its own cap", map[string]any{"action": "snapshot", "session_id": "sbx-capped"}, "gregale_browser: the session ran its 3 actions"},
 		{"too much text", map[string]any{"action": "type", "session_id": "sbx-1", "ref": 1,
 			"text": strings.Repeat("y", api.SandboxBrowserTypeMaxChars+1)}, "gregale_browser: text is longer"},
 		// ADR-20261128180713 §3.

@@ -133,6 +133,7 @@ test('publishes only after requests that may change users', () => {
     ['GET', '/auth/v1/verify?token=x', true], ['PUT', '/auth/v1/user', true], ['GET', '/auth/v1/user', false],
     ['GET', '/auth/v1/.well-known/jwks.json', false], ['GET', '/auth/v1/settings', false], ['GET', '/healthz', false],
     ['GET', '/settings/v1', false], ['GET', '/ui/sign-in', false], ['POST', '/admin/v1/users/x/ban', true], ['GET', '/admin/v1/users', false],
+    ['DELETE', '/authz/v1/account', true], ['GET', '/authz/v1/orgs', false],
   ]) {
     assert.equal(publishesAfter({ method, url }), expected, `${method} ${url}`)
   }

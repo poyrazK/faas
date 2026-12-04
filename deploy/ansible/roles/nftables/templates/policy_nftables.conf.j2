@@ -89,6 +89,8 @@ table inet faas {
     iifname "br-tenants" tcp dport { 80,443 } accept
     iifname "br-tenants" meta l4proto { icmp, ipv6-icmp } accept
     iifname "br-tenants" drop
+    iifname "{{ public_iface }}" icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } ip6 hoplimit 255 accept comment "host IPv6 neighbor discovery"
+    iifname "{{ public_iface }}" icmpv6 type mld-listener-query ip6 saddr fe80::/10 accept comment "host IPv6 multicast listener queries"
 {% if faas_public_entry_addrs | default([]) %}{% for addr in faas_public_entry_addrs %}{% set fam = 'ip6' if ':' in addr else 'ip' %}{% set suffix = 'v6' if ':' in addr else 'v4' %}{% set ports = '{ 80, 443 }' if (faas_edge_http_redirect | default(true) | string | lower) in ['true', 'yes', 'on', '1'] else '443' %}{% set exempt = (' ' ~ fam ~ ' saddr != @public_entry_proxy_' ~ suffix) if (faas_entry_proxy_v6 if ':' in addr else faas_entry_proxy_v4) else '' %}    {{ fam }} daddr {{ addr }} tcp dport {{ ports }}{{ exempt }} ct state new add @public_entry_rate_{{ suffix }} { {{ fam }} saddr limit rate over 200/second burst 800 packets } counter drop comment "public entry new connections per source"
     {{ fam }} daddr {{ addr }} tcp dport {{ ports }}{{ exempt }} ct state new add @public_entry_conns_{{ suffix }} { {{ fam }} saddr ct count over 1024 } counter drop comment "public entry connections per source"
     {{ fam }} daddr {{ addr }} tcp dport {{ ports }} accept comment "public entry"

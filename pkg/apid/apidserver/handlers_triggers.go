@@ -800,7 +800,7 @@ func (s *server) updateTrigger(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	if req.Schedule != nil {
-		if problem := cronScheduleProblem(*req.Schedule); problem != nil {
+		if problem := s.triggerScheduleProblem(r.Context(), app, acct.Plan, *req.Schedule); problem != nil {
 			api.WriteProblem(w, problem)
 			return
 		}
@@ -1737,3 +1737,13 @@ const (
 	triggerRecordStateRetry      = "retry"
 	triggerRecordStateDeadLetter = "dead_letter"
 )
+
+// triggerScheduleProblem checks a cron trigger's new schedule: its syntax
+// first, then the plan's frequency cap, as cron create and update do
+// (ADR-20261130160000).
+func (s *server) triggerScheduleProblem(ctx context.Context, app state.App, plan api.Plan, schedule string) *api.Problem {
+	if problem := cronScheduleProblem(schedule); problem != nil {
+		return problem
+	}
+	return s.cronFrequencyProblem(ctx, app, plan, schedule)
+}

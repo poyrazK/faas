@@ -34,6 +34,7 @@ const result = await run(agent, 'Triage owner/name#42.', { sandbox: { client, ma
 | `session.browserAction(action)` (Gregale only) | `POST /v1/sandboxes/{id}/actions`, then `GET …/actions/{seq}?wait=` until it ends; answers the page snapshot or why it failed |
 | `session.openLiveView({ control })` (Gregale only) | `POST …/live`: a short-lived link for a person to watch, or take over (agent actions are refused while they hold control) |
 | `session.saveBrowserProfile()` (Gregale only) | `POST …/browser-profile:save` on a session created with `browserProfile` held `read_write` |
+| `session.saveDesktopProfile()` (Gregale only) | `POST …/desktop-profile:save` on a `preset: 'desktop'` session created with `desktopProfile` held `read_write` |
 | `client.listBrowserProfiles()`, `client.deleteBrowserProfile(name)` (Gregale only) | `GET` / `DELETE /v1/browser-profiles` |
 | `running`, `stop`, `shutdown`, `close`, `delete` | `GET` / `DELETE /v1/sandboxes/{id}`; `stop` pauses a persistent session instead |
 | `options.kind: 'persistent'` (with `volumeGb`, `vcpu`) | a session whose memory and `/workspace` survive pauses (ADR-20261122132055) |

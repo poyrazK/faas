@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/configguard"
+	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/previewconfig"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -276,10 +277,10 @@ func (s *server) planConfigRollback(ctx context.Context, acct state.Account, app
 		ExpectedVariables: variables, ExpectedSecrets: secrets,
 		Variables: configVariableRestores(configguard.VariablesToward(target.Variables, variables)), Secrets: restoredSecrets, ExpectedRevision: req.ExpectedRevision,
 		ExpectedAppID: req.ExpectedAppID, ExpectedEnvironmentID: req.ExpectedEnvironmentID, RequestID: req.RequestID, ReceiptProof: req.ReceiptProof}
-	if err := s.restoreOneKindPerKey(ctx, app, scope, &restore, variables, secrets, target.Secrets); err != nil {
+	if err := envvars.RestoreOneKindPerKey(ctx, s.store, app, scope, &restore, variables, secrets, target.Secrets); err != nil {
 		return state.ConfigRestore{}, api.ConfigRollbackResponse{}, api.ErrCapacity("could not read config")
 	}
-	if problem := s.restoreSecretQuota(ctx, acct, app, restore, secrets); problem != nil {
+	if problem := envvars.RestoreSecretQuota(ctx, s.store, acct, app, restore, secrets); problem != nil {
 		return state.ConfigRestore{}, api.ConfigRollbackResponse{}, problem
 	}
 	return restore, out, nil

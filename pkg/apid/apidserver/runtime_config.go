@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/edgerules"
 	"github.com/onebox-faas/faas/pkg/builderslots"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/httpsec"
@@ -108,6 +109,11 @@ const (
 	runtimeConfigSandboxEphemeralShape     = "sandbox_ephemeral_shape"
 	runtimeConfigKindSandboxEphemeralShape = "sandbox_ephemeral_shape"
 
+	// runtimeConfigKindEdgeWAFEmergencyRules is api.EdgeWAFEmergencyRulesKey's
+	// rule set (ADR-20261202210153). apid checks its shape; gregalectl and
+	// every gateway compile the SecLang.
+	runtimeConfigKindEdgeWAFEmergencyRules = "edge_waf_emergency_rules"
+
 	// pg_notify is deliberately only a wake-up signal. This repair interval
 	// bounds convergence when a notification is lost during a database or
 	// listener reconnect, while keeping the hot path independent of a polling
@@ -171,10 +177,12 @@ var runtimeConfigCatalog = []runtimeConfigDefinition{
 	{Key: runtimeconfig.KeySnapshotRefresh, Label: "Snapshot refresh after a release", Description: "After a node takes a release, find the snapshots of recently active apps that the release made stale (ADR-20261106214916). off does nothing; shadow logs and counts them without booting anything; on boots each one on its node, captures a fresh snapshot and parks it, unbilled.", Category: "Snapshots", Kind: "enum", Default: json.RawMessage(`"off"`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateSnapshotRefresh},
 	{Key: runtimeconfig.KeySnapshotCleanRecapture, Label: "Clean init snapshot recapture", Description: "When an instance parks and its deployment has no usable init snapshot on that node (ADR-20261115113000). on destroys the used instance instead of snapshotting its memory and boots, primes, snapshots and parks a fresh instance on the node in the background, unbilled, while the node keeps its headroom; wakes cold-boot until it lands. off snapshots the used instance at park, including the state its requests left in memory.", Category: "Snapshots", Kind: "enum", Default: json.RawMessage(`"on"`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateSnapshotCleanRecapture},
 	{Key: runtimeconfig.KeyBuilderElasticSlots, Label: "Elastic builder slots", Description: "Per-node builder slots that follow builder_slots without a restart (ADR-20261118154632). on lets each node run its reserved builds plus borrowed ones that use only memory its tenant slice is not using, and give it back: builderd cancels and requeues the newest borrowed build above 85% of the tenant slice and vmmd destroys one above 92%, so a build never OOM-kills, refuses or evicts a tenant. off keeps the fixed two-slot builder and the static build slices.", Category: "Builds", Kind: "enum", Default: json.RawMessage(`"` + api.DefaultBuilderElasticSlots + `"`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateBuilderElasticSlots},
+	{Key: runtimeconfig.KeySandboxNodeMinFreeDiskGB, Label: "Sandbox node free-disk floor (GB)", Description: "Free disk, in GB, a compute node keeps for ephemeral sandbox sessions (ADR-20261027090013, amendment workspace disk). Each session's drive1 is sparse-extended to its plan's workspace (2, 4 or 10 GB) and nothing reserves that space, so vmmd refuses a new session for capacity while the filesystem holding its drive1 has less than this free; schedd then tries again. Running sessions are not touched. 0 turns the floor off.", Category: "Operational policies", Kind: "integer", Default: json.RawMessage(strconv.Itoa(api.SandboxNodeMinFreeDiskGBDefault)), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateIntSetting(0, api.SandboxNodeMinFreeDiskGBMax, api.ValidSandboxNodeMinFreeDiskGB)},
 	{Key: runtimeConfigAppTaskConcurrency, Label: "App task concurrency", Description: "How many app tasks (`app exec`, interactive sessions, `app cp`, `app port-forward`) one account may have running at once, by plan: {\"free\": 2, \"hobby\": 4, \"pro\": 10, \"scale\": 25}. Past it, batch commands wait queued up to app_task_queue_depth and sessions are refused. A plan left out keeps its default; 0 refuses every new task on that plan. Release commands, command crons and platform probes (binding verification, Data API inspection) are not counted. Lowering a cap never cancels a running task.", Category: "Operational policies", Kind: runtimeConfigKindAppTaskConcurrency, Default: api.AppTaskConcurrencyDefaultsJSON(), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigAppTaskQueueDepth, Label: "App task queue depth", Description: "How many more batch `app exec` commands one account may have waiting queued once it has its app_task_concurrency cap running, by plan: {\"free\": 10, \"hobby\": 25, \"pro\": 100, \"scale\": 250}. schedd starts each as a slot frees; a queued task holds no VM. A plan left out keeps its default; 0 refuses at the cap. Interactive sessions, `app cp` and `app port-forward` never wait. Applies to new tasks: tasks already queued keep the cap they were admitted under.", Category: "Operational policies", Kind: runtimeConfigKindAppTaskQueueDepth, Default: api.AppTaskQueueDepthDefaultsJSON(), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigSandboxEphemeralShape, Label: "Sandbox ephemeral session shape", Description: "Raise ephemeral sandbox sessions' RAM and vCPU caps by plan: {\"enabled\": true, \"plans\": {\"pro\": {\"ram_mb\": 8192, \"vcpu\": 4}}}. Disabled, sessions keep the agent-run caps and may not name vcpu. A plan left out keeps those caps. Sessions above 4096 MB or 2 vCPU start only on FAAS_SCHEDD_SANDBOX_LARGE_NODES. Release agentd and schedd before enabling it (ADR-20261128180407).", Category: "Operational policies", Kind: runtimeConfigKindSandboxEphemeralShape, Default: api.SandboxEphemeralShapeDefaultJSON(), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigManagedPostgresPolicy, Label: "Managed PostgreSQL policy", Description: "Managed PostgreSQL operator policy, applied without a restart; a field left out keeps the provider registry file's value (FAAS_MANAGED_POSTGRES_CONFIG) or, for the approval, FAAS_MANAGED_POSTGRES_PRODUCTION_*: {\"provisioning_enabled\": true, \"max_databases_per_account\": 10, \"fleet\": {\"max_databases\": 80, \"max_monthly_cost_millicents\": 50000000}, \"usage\": {usage ceilings and provider rates}, \"production_approval\": {\"backend_id\", \"backend_fingerprint\", \"approved_at\", \"until\"} (at most 90 days), \"suspend_timeout_seconds\": 120 (scale-to-zero idle timeout, 60..604800, default 120; new databases take it at once, existing ones the next time their compute is suspended)}. A value this platform's registry would refuse (an unknown backend, an invalid merged usage policy) is not stored. Backends, usage metering on/off and its collection timing stay in the file.", Category: "Managed PostgreSQL", Kind: runtimeConfigKindManagedPostgresPolicy, Default: json.RawMessage(`{}`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: api.EdgeWAFEmergencyRulesKey, Label: "WAF emergency rules", Description: "Platform WAF rules for a new exploit, checked in-path for every app before its own rules (ADR-20261202210153): {\"rules\": [{\"id\": \"GM-0001\", \"title\", \"reference\" (CVE or advisory), \"mode\": \"observe\"|\"block\"|\"off\", \"rule\": one SecLang SecRule (a chain counts as one) whose id is 10000 + the GM number, phase 1 or 2, no disruptive actions}]}. At most 50 rules of 8 KiB. Use gregalectl waf-emergency, which compiles the set before it is stored; a gateway that cannot compile a value keeps its previous set and reports a failed apply. off is the kill switch.", Category: "Security", Kind: runtimeConfigKindEdgeWAFEmergencyRules, Default: json.RawMessage(`{"rules":[]}`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeconfig.KeyBuilderSlots, Label: "Builder slots per node", Description: "Each node's builder slots while builder_elastic_slots is on (ADR-20261118154632): {\"default\": {\"reserved\": 1, \"max\": 2}, \"nodes\": {\"<node>\": {\"reserved\": 1, \"max\": 8}}}. reserved slots are funded out of tenant capacity and never give a build back; each node runs the reserved slots it is provisioned with (the deploy manifest's builder_reserved_slots, ADR-20261118154632 amendment 1), so reserved (1 to 4) cannot change that count. max includes them; the slots above reserved borrow idle tenant memory. A node runs at most its online CPUs / 2 builds and reports what it applied. Lowering max never cancels a running build.", Category: "Builds", Kind: runtimeConfigKindBuilderSlots, Default: builderslots.DefaultJSON(), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateBuilderSlots},
 	{Key: runtimeconfig.KeyObjectInventoryQuiet, Label: "Quiet bucket inventory", Description: "How long a bucket's inventory stays fresh when nothing was written to it since its last listing, under gateway-safety accounting (ADR-20261110151628). off holds every bucket to 900 s; shadow still does, but classifies quiet buckets and counts drift when one's listing changes (faas_object_storage_inventory_drift_total); on keeps a quiet bucket's inventory for 24 h and lists it once a day. Move to on only after a shadow week with no drift.", Category: "Object storage", Kind: "enum", Default: json.RawMessage(`"off"`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateObjectInventoryQuiet},
 	{Key: runtimeconfig.KeySnapshotRefreshWindowHours, Label: "Snapshot refresh window (hours)", Description: "An app that parked on a node within this many hours is a snapshot refresh candidate on that node (ADR-20261106214916).", Category: "Snapshots", Kind: "integer", Default: json.RawMessage("168"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateIntSetting(api.SnapshotRefreshWindowHoursMin, api.SnapshotRefreshWindowHoursMax, api.ValidSnapshotRefreshWindowHours)},
@@ -708,6 +716,10 @@ func validateRuntimeConfigValue(def runtimeConfigDefinition, value json.RawMessa
 		if _, err := api.ParseSandboxEphemeralShapePolicy(value); err != nil {
 			return fmt.Errorf("%s: %w", def.Key, err)
 		}
+	case runtimeConfigKindEdgeWAFEmergencyRules:
+		if _, err := api.ParseEdgeWAFEmergencyRuleSet(value); err != nil {
+			return err
+		}
 	case runtimeConfigKindManagedPostgresPolicy:
 		if _, err := managedpostgres.ParseLivePolicy(value); err != nil {
 			return fmt.Errorf("%s: %w", def.Key, err)
@@ -729,6 +741,24 @@ func validateRuntimeConfigValue(def runtimeConfigDefinition, value json.RawMessa
 		}
 	}
 	return nil
+}
+
+// wafEmergencyRuleSet is the WAF emergency rule set the gateways run
+// (edgerules.GatewayWAFEmergencyRuleSet, ADR-20261202210153).
+func (s *server) wafEmergencyRuleSet(ctx context.Context) api.EdgeWAFEmergencyRuleSet {
+	stored := s.configuredWAFEmergencyRuleSet()
+	if s.runtimeConfig == nil || s.store == nil {
+		return stored
+	}
+	return edgerules.GatewayWAFEmergencyRuleSet(ctx, s.store, stored, s.runtimeConfig.version(api.EdgeWAFEmergencyRulesKey), s.log)
+}
+
+// configuredWAFEmergencyRuleSet is the stored edge_waf_emergency_rules value.
+func (s *server) configuredWAFEmergencyRuleSet() api.EdgeWAFEmergencyRuleSet {
+	if s.runtimeConfig == nil {
+		return api.EdgeWAFEmergencyRuleSet{}
+	}
+	return edgerules.StoredWAFEmergencyRuleSet(s.runtimeConfig.Value(api.EdgeWAFEmergencyRulesKey))
 }
 
 // validateIntSetting checks an integer setting against its bounds and shape.

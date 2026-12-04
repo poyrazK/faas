@@ -212,7 +212,7 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	audience := fs.String("audience", "", "required application JWT audience")
 	origins := fs.String("origins", "", "comma-separated allowed browser origins")
 	resume := fs.Bool("resume", false, "resume configuration and deployment of an existing app")
-	authApp := unreleasedStringFlag(fs, "auth", "Auth app whose tokens to verify (default: the database's or account's only Auth app)")
+	authApp := unreleasedStringFlagContext(ctx, fs, "auth", "Auth app whose tokens to verify (default: the database's or account's only Auth app)")
 	publicRead := fs.String("public-read", "", "comma-separated schema.relation list readable without a token")
 	publicRPC := fs.String("public-rpc", "", "comma-separated schema.function list callable without a token by GET")
 	aggregates := fs.Bool("aggregates", false, "enable aggregate queries (also enables the SQL deadline)")
@@ -238,7 +238,7 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	// With application Auth on and no verifier named, the API verifies the
 	// account's Gregale Auth app (ADR-20261129120500). Partial issuer flags
 	// stay a usage error rather than silently switching to Auth.
-	defaultAuth := applicationAuthCLI() && *authApp == "" && *issuer == "" && *jwks == "" && *audience == "" && !*resume
+	defaultAuth := applicationAuthForAccountContext(ctx) && *authApp == "" && *issuer == "" && *jwks == "" && *audience == "" && !*resume
 	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || *database == "" || (!*readOnly && *schema != "api") || (*readOnly && *schema != "public") || api.ValidateScope(*scope) != nil || (*authApp == "" && !explicitIssuer && !defaultAuth) {
 		PrintUsage(os.Stderr, dataAPICreateUsage(), "data-api")
 		return 1
@@ -366,7 +366,7 @@ func configureDataAPI(ctx context.Context, client *api.Client, app api.AppRespon
 	if settings["DATA_API_READ_ONLY"] == "true" {
 		access = "read_only"
 	}
-	binding, err := client.CreateManagedPostgresBinding(api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("data-api", app.ID, database, scope)), database, api.CreateManagedPostgresBindingRequest{AppID: app.ID, Scope: scope, EnvironmentKey: "DATABASE_URL", Access: access})
+	binding, err := createDataAPIBinding(ctx, client, database, addResourceIdempotencyKey("data-api", app.ID, database, scope), api.CreateManagedPostgresBindingRequest{AppID: app.ID, Scope: scope, EnvironmentKey: "DATABASE_URL", Access: access})
 	if err != nil {
 		return err
 	}

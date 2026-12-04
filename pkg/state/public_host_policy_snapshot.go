@@ -20,6 +20,7 @@ import (
 // credentials, application env and deployment artifacts are never loaded.
 type PublicHostPolicyReader interface {
 	AppByID(context.Context, string) (App, error)
+	WAFEmergencyExclusionReader
 	AppBySlug(context.Context, string) (App, error)
 	AccountByID(context.Context, string) (Account, error)
 	OrgByID(context.Context, string) (Org, error)

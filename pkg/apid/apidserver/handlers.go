@@ -833,6 +833,9 @@ func (s *server) createImageDeployment(w http.ResponseWriter, r *http.Request, a
 	}
 	var publishedPrevious state.Deployment
 	if published {
+		if handled := s.replyActiveProjectImagePublication(w, r, app, req); handled {
+			return
+		}
 		image, p := validatePublishedImage(app, req.Image)
 		if p != nil {
 			api.WriteProblem(w, p)

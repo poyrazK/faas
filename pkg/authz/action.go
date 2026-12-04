@@ -95,29 +95,33 @@ const (
 	OrgActionManageAppSecrets OrgAction = "org.manage_app_secrets"
 	// OrgActionReadAppSecretValues returns a non-production scope's sealed
 	// values in plaintext for `gregale env exec` (ADR-20261128195037 §3).
-	OrgActionReadAppSecretValues               OrgAction = "org.read_app_secret_values"
-	OrgActionManageAppSecurity                 OrgAction = "org.manage_app_security"
-	OrgActionDeleteApp                         OrgAction = "org.delete_app"
-	OrgActionApproveAppRelease                 OrgAction = "org.approve_app_release"
-	ReadObjectStorage                          OrgAction = "org.read_object_storage"
-	ManageObjectStorage                        OrgAction = "org.manage_object_storage"
-	BindObjectStorage                          OrgAction = "org.bind_object_storage"
-	ReadObjectStorageUsage                     OrgAction = "org.read_object_storage_usage"
-	OrgActionReadQueues                        OrgAction = "org.read_queues"
-	OrgActionConfigureQueues                   OrgAction = "org.configure_queues"
-	OrgActionOperateQueues                     OrgAction = "org.operate_queues"
-	OrgActionReplayQueues                      OrgAction = "org.replay_queues"
-	OrgActionReadQueueUsage                    OrgAction = "org.read_queue_usage"
-	OrgActionReadPostgres                      OrgAction = "org.read_postgres"
-	OrgActionManagePostgres                    OrgAction = "org.manage_postgres"
-	OrgActionBindPostgres                      OrgAction = "org.bind_postgres"
-	OrgActionReadPostgresUsage                 OrgAction = "org.read_postgres_usage"
-	OrgActionReadProject                       OrgAction = "org.read_project"
-	OrgActionConfigureProject                  OrgAction = "org.configure_project"
-	OrgActionDeployProject                     OrgAction = "org.deploy_project"
-	OrgActionManageProjectSecurity             OrgAction = "org.manage_project_security"
-	OrgActionManageProjectSecrets              OrgAction = "org.manage_project_secrets" // ADR-1139
-	OrgActionManageSecretGroups                OrgAction = "org.manage_secret_groups"   // ADR-20261130214124
+	OrgActionReadAppSecretValues   OrgAction = "org.read_app_secret_values"
+	OrgActionManageAppSecurity     OrgAction = "org.manage_app_security"
+	OrgActionDeleteApp             OrgAction = "org.delete_app"
+	OrgActionApproveAppRelease     OrgAction = "org.approve_app_release"
+	ReadObjectStorage              OrgAction = "org.read_object_storage"
+	ManageObjectStorage            OrgAction = "org.manage_object_storage"
+	BindObjectStorage              OrgAction = "org.bind_object_storage"
+	ReadObjectStorageUsage         OrgAction = "org.read_object_storage_usage"
+	OrgActionReadQueues            OrgAction = "org.read_queues"
+	OrgActionConfigureQueues       OrgAction = "org.configure_queues"
+	OrgActionOperateQueues         OrgAction = "org.operate_queues"
+	OrgActionReplayQueues          OrgAction = "org.replay_queues"
+	OrgActionReadQueueUsage        OrgAction = "org.read_queue_usage"
+	OrgActionReadPostgres          OrgAction = "org.read_postgres"
+	OrgActionManagePostgres        OrgAction = "org.manage_postgres"
+	OrgActionBindPostgres          OrgAction = "org.bind_postgres"
+	OrgActionReadPostgresUsage     OrgAction = "org.read_postgres_usage"
+	OrgActionReadProject           OrgAction = "org.read_project"
+	OrgActionConfigureProject      OrgAction = "org.configure_project"
+	OrgActionDeployProject         OrgAction = "org.deploy_project"
+	OrgActionManageProjectSecurity OrgAction = "org.manage_project_security"
+	OrgActionManageProjectSecrets  OrgAction = "org.manage_project_secrets" // ADR-1139
+	OrgActionManageSecretGroups    OrgAction = "org.manage_secret_groups"   // ADR-20261130214124
+	// ADR-20261203195815 §2–3: an organization's sandbox browser profiles.
+	OrgActionReadBrowserProfiles               OrgAction = "org.read_browser_profiles"
+	OrgActionManageBrowserProfiles             OrgAction = "org.manage_browser_profiles"
+	OrgActionUseBrowserProfiles                OrgAction = "org.use_browser_profiles"
 	OrgActionApproveProjectEnvironment         OrgAction = "org.approve_project_environment"
 	OrgActionDeleteProject                     OrgAction = "org.delete_project"
 	OrgActionViewApplicationStandards          OrgAction = "org.view_application_standards"
@@ -138,6 +142,11 @@ const (
 	// Gregale support access to the organization's apps
 	// (ADR-20261116163508). Owner and admin.
 	OrgActionManageSupportAccess OrgAction = "org.manage_support_access"
+
+	// OrgActionViewMemberUsage reads the organization's usage costs grouped
+	// by the member who created or deployed each app (ADR-20261203075738).
+	// Owner, admin and billing: the roles that manage members or money.
+	OrgActionViewMemberUsage OrgAction = "org.view_member_usage"
 )
 
 // AllOrgActions is the closed vocabulary in iteration order. Used by
@@ -181,6 +190,9 @@ var AllOrgActions = []OrgAction{
 	OrgActionManageProjectSecurity,
 	OrgActionManageProjectSecrets,
 	OrgActionManageSecretGroups,
+	OrgActionReadBrowserProfiles,
+	OrgActionManageBrowserProfiles,
+	OrgActionUseBrowserProfiles,
 	OrgActionApproveProjectEnvironment,
 	OrgActionDeleteProject,
 	OrgActionViewApplicationStandards,
@@ -190,6 +202,7 @@ var AllOrgActions = []OrgAction{
 	OrgActionManagePreviews,
 	OrgActionManageSecurity,
 	OrgActionManageSupportAccess,
+	OrgActionViewMemberUsage,
 }
 
 // AllOrgRoles is the closed role vocabulary in priority order. The

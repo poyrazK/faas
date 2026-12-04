@@ -58,7 +58,11 @@ type projectWaitProgressEvent struct {
 	// (ADR-20261123230000).
 	FixCommands  []string         `json:"fix_commands,omitempty"`
 	RelevantLogs []api.LogExcerpt `json:"relevant_logs,omitempty"`
-	ElapsedS     int64            `json:"elapsed_s"`
+	// Hint names the fix for a startup crash cause the server's generic
+	// remedy cannot, e.g. a schema change refused on the serving
+	// DATABASE_URL (startupCrashCauseHint).
+	Hint     string `json:"hint,omitempty"`
+	ElapsedS int64  `json:"elapsed_s"`
 }
 
 // projectWaitHeartbeat is how often human mode summarises a wait with no
@@ -117,7 +121,8 @@ func (p *projectWaitProgress) observe(build api.AppliedBuild, dep api.Deployment
 	}
 	p.services[build.DeploymentID] = projectServiceProgress{service: service, stage: stage, done: done}
 	elapsed := time.Since(p.start).Truncate(time.Second)
-	errText, errCode, fix := failure, "", ""
+	errText, errCode, fix, hint := failure, "", "", ""
+	var excerpt []string
 	if stage == "failed" {
 		if errText == "" {
 			errText = dep.Error
@@ -130,11 +135,24 @@ func (p *projectWaitProgress) observe(build api.AppliedBuild, dep api.Deployment
 		// The server fills what it knew; this service's app and deployment
 		// fill the rest, so no step says <slug> (ADR-20261123230000).
 		fix = whycopy.Fill(fix, whycopy.Values{App: build.Slug, Deployment: build.DeploymentID})
+		// A single-app deploy shows the crash's error line and names known
+		// causes; a project deploy printed only the raw last log lines, which
+		// for a JVM service are stack frames below the error, and the
+		// retail and voting agents never learned that SQLSTATE 42501 needs a
+		// migration credential (agent eval rc.381).
+		messages := make([]string, 0, len(logs))
+		for _, line := range logs {
+			messages = append(messages, line.Message)
+		}
+		if excerpt = startupCrashExcerpt(errText); len(excerpt) == 0 {
+			excerpt = crashExcerptLines(messages)
+		}
+		hint = startupCrashCauseHint(errCode, errText+"\n"+strings.Join(messages, "\n"))
 	}
 	if p.json {
 		line, _ := json.Marshal(projectWaitProgressEvent{
 			Event: "service_stage_changed", Service: service, DeploymentID: build.DeploymentID,
-			Stage: stage, Status: dep.Status, Error: errText, ErrorCode: errCode, Fix: fix, ElapsedS: int64(elapsed / time.Second),
+			Stage: stage, Status: dep.Status, Error: errText, ErrorCode: errCode, Fix: fix, Hint: hint, ElapsedS: int64(elapsed / time.Second),
 			FixCommands: whycopy.Commands(fix), RelevantLogs: logs,
 		})
 		_, _ = fmt.Fprintf(p.w, "%s\n", line)
@@ -143,12 +161,14 @@ func (p *projectWaitProgress) observe(build api.AppliedBuild, dep api.Deployment
 	switch stage {
 	case "failed":
 		_, _ = fmt.Fprintf(p.w, "  %s: failed after %s: %s\n", service, elapsed, oneLine(errText))
-		if len(logs) > 0 {
-			shown := logs[max(0, len(logs)-failureLogShown):]
-			_, _ = fmt.Fprintf(p.w, "    last log lines:\n")
-			for _, line := range shown {
-				_, _ = fmt.Fprintf(p.w, "      | %s\n", terminalSafe(oneLine(line.Message)))
+		if len(excerpt) > 0 {
+			_, _ = fmt.Fprintf(p.w, "    last output from your app:\n")
+			for _, line := range excerpt {
+				_, _ = fmt.Fprintf(p.w, "      | %s\n", terminalSafe(oneLine(line)))
 			}
+		}
+		if hint != "" {
+			_, _ = fmt.Fprintf(p.w, "    %s\n", terminalSafe(hint))
 		}
 		if fix != "" {
 			_, _ = fmt.Fprintf(p.w, "    fix:\n")

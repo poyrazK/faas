@@ -120,7 +120,9 @@ public actor AuthClient {
         do {
             let data = try await call("POST", "/auth/v1/token", query: [("grant_type", "refresh_token")], body: ["refresh_token": .string(current.refreshToken)])
             return try await save(Self.parseSession(data), .tokenRefreshed)
-        } catch let error as AuthError where (400..<500).contains(error.status) {
+        } catch let error as AuthError where (400..<500).contains(error.status) && error.status != 408 && error.status != 429 {
+            // A rate limit (429) or timeout (408) says nothing about the
+            // refresh token, so only other refusals end the session.
             try await clear()
             throw error
         }
