@@ -2520,6 +2520,13 @@ type AppVerificationContract struct {
 	UpdatedAt      pgtype.Timestamptz
 }
 
+type AppWafEmergencyExclusion struct {
+	AppID     pgtype.UUID
+	RuleID    string
+	CreatedBy pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
 type AppWakeTransition struct {
 	ID           pgtype.UUID
 	AppID        pgtype.UUID
@@ -10104,6 +10111,21 @@ type ManagedPostgresLiveLoginAttempt struct {
 	AttemptedAt pgtype.Timestamptz
 }
 
+// ADR-20261203140817 developer-database logins for gregale dev --local; apid is the only writer; no secrets.
+type ManagedPostgresLocalLogin struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	DatabaseID  pgtype.UUID
+	AppID       pgtype.UUID
+	WorkspaceID string
+	ActorUserID pgtype.UUID
+	State       string
+	ExpiresAt   pgtype.Timestamptz
+	RevokedAt   pgtype.Timestamptz
+	RetryAt     pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
+}
+
 type ManagedPostgresMigrationRehearsal struct {
 	AccountID           pgtype.UUID
 	AppID               pgtype.UUID
@@ -16885,6 +16907,7 @@ type RequestTelemetry struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 }
 
 type RequestTelemetry202612 struct {
@@ -16930,6 +16953,7 @@ type RequestTelemetry202612 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 }
 
 type RequestTelemetry202701 struct {
@@ -16975,6 +16999,7 @@ type RequestTelemetry202701 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 }
 
 type RequestTelemetry202702 struct {
@@ -17020,6 +17045,7 @@ type RequestTelemetry202702 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 }
 
 type RequestTelemetryAppGap struct {
@@ -17092,6 +17118,7 @@ type RequestTelemetryDefault struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
 }
 
 type ReservedIpInventory struct {
@@ -18031,18 +18058,27 @@ type SandboxAction struct {
 
 // ADR-20261202083459 CAPTCHAs browser sessions reached; agentd inserts, meterd delivers and records the outcome.
 type SandboxBrowserChallenge struct {
-	ID          pgtype.UUID
-	AccountID   pgtype.UUID
-	SandboxID   pgtype.UUID
-	Provider    string
-	PageOrigin  string
-	State       string
-	Attempts    int32
-	AvailableAt pgtype.Timestamptz
-	LeaseUntil  pgtype.Timestamptz
-	FinishedAt  pgtype.Timestamptz
-	LastError   pgtype.Text
-	CreatedAt   pgtype.Timestamptz
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	SandboxID          pgtype.UUID
+	Provider           string
+	PageOrigin         string
+	State              string
+	Attempts           int32
+	AvailableAt        pgtype.Timestamptz
+	LeaseUntil         pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	LastError          pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	ChannelsNotifiedAt pgtype.Timestamptz
+	ChannelsDelivered  bool
+}
+
+// ADR-20261202083459 notification channels that get sandbox browser CAPTCHA alerts; apid is the only writer.
+type SandboxBrowserChallengeChannel struct {
+	AccountID pgtype.UUID
+	ChannelID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
 }
 
 // ADR-20261128180713 §2 browser profiles; apid inserts rows, sets writer_session_id and delete_requested_at; agentd records saves and deletes rows.
@@ -18060,6 +18096,8 @@ type SandboxBrowserProfile struct {
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
 	LastUsedAt        pgtype.Timestamptz
+	// ADR-20261124075005 amendment 10: browser (a browser session's Chromium profile) or desktop (a desktop session's home); apid sets it at insert.
+	Kind string
 }
 
 // ADR-20261128180713 §2 browser profile saves agentd reserved (pending) or replaced (old); agentd inserts and deletes rows.
@@ -18203,6 +18241,7 @@ type SandboxSession struct {
 	DesktopResolution pgtype.Text
 	// ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.
 	EgressProxyID pgtype.UUID
+	MaxActions    pgtype.Int4
 }
 
 type SandboxSessionCapture struct {

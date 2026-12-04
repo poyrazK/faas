@@ -183,7 +183,9 @@ var cliTreeAliases = []cliTreeAlias{
 	// `sandbox` alone is the agent runs group (owner's call).
 	{"sandbox session", "sandbox-sessions"},
 	{"sandbox browser watch", "sandbox-browser live"},
+	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	{"sandbox browser", "sandbox-browser"},
+	{"sandbox desktop", "sandbox-desktop"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},
@@ -733,6 +735,10 @@ var cliTreeAliases = []cliTreeAlias{
 	// billing-connection's modes are manifest verbs, and status reads a
 	// stored record.
 	{"edge rule waf update", "edge-rules waf-exclude"},
+	// ADR-20261202210153: Gregale WAF emergency rules an app can exclude.
+	{"edge rule emergency list", "edge-rules waf-emergency"},
+	{"edge rule emergency disable", "edge-rules waf-emergency-exclude"},
+	{"edge rule emergency enable", "edge-rules waf-emergency-include"},
 	{"account billing-connection get", "account billing-connection status"},
 	// Round 12 (2026-10-31): the postgres verbs. Overage shows or sets a
 	// setting, so it gets both verbs; a compute policy is set, and the

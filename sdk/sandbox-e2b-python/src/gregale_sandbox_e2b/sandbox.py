@@ -179,6 +179,7 @@ class Sandbox:
         request_timeout: Optional[float] = None,
         *,
         network: Optional[str] = None,
+        egress_proxy: Optional[str] = None,
         ram_mb: Optional[int] = None,
         lifetime: Optional[float] = None,
         ports: Optional[List[int]] = None,
@@ -191,7 +192,9 @@ class Sandbox:
         browser: bool = False,
         browser_profile: Optional[str] = None,
         browser_profile_mode: Optional[str] = None,
+        browser_profile_org: Optional[str] = None,
         record: bool = False,
+        max_actions: Optional[int] = None,
         ready_timeout: float = 120.0,
         transport: Optional[Transport] = None,
         _conn: Optional[Connection] = None,
@@ -207,6 +210,7 @@ class Sandbox:
             metadata=metadata,
             allow_internet_access=allow_internet_access,
             network=network,
+            egress_proxy=egress_proxy,
             ram_mb=ram_mb,
             lifetime=lifetime,
             snapshot_id=snapshot_id,
@@ -216,8 +220,19 @@ class Sandbox:
             resolution=resolution,
         )
         body["browser"] = True if browser else None
-        body["browser_profile"] = {"name": browser_profile, **({"mode": browser_profile_mode} if browser_profile_mode else {})} if browser_profile else None
+        if not browser_profile and (browser_profile_org or browser_profile_mode):
+            raise InvalidArgumentException("browser_profile_org and browser_profile_mode need browser_profile")
+        body["browser_profile"] = (
+            {
+                "name": browser_profile,
+                **({"mode": browser_profile_mode} if browser_profile_mode else {}),
+                **({"org": browser_profile_org} if browser_profile_org else {}),
+            }
+            if browser_profile
+            else None
+        )
         body["record"] = True if record else None
+        body["max_actions"] = max_actions or None
         api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
         try:
             view = api.control("POST", "/v1/sandboxes", json_body=body)
@@ -644,6 +659,7 @@ def _create_body(
     metadata: Optional[Dict[str, str]] = None,
     allow_internet_access: Optional[bool] = None,
     network: Optional[str] = None,
+    egress_proxy: Optional[str] = None,
     ram_mb: Optional[int] = None,
     lifetime: Optional[float] = None,
     snapshot_id: Optional[str] = None,
@@ -658,10 +674,18 @@ def _create_body(
     source = {"preset": name} if name in PRESETS else {"preset": "codex"} if name in DEFAULT_TEMPLATES else {"template": name}
     if network is None and allow_internet_access is not None:
         network = "web" if allow_internet_access else "none"
+    if egress_proxy:
+        # A customer egress proxy is for web sessions (ADR-20261202083459 §1).
+        if network not in (None, "web"):
+            raise InvalidArgumentException("egress_proxy needs network='web'")
+        network = "web"
+    net: Optional[Dict[str, Any]] = None
+    if network:
+        net = {"mode": network, **({"egress_proxy": egress_proxy} if egress_proxy else {})}
     return {
         **source,
         "ram_mb": ram_mb,
-        "network": {"mode": network} if network else None,
+        "network": net,
         "idle_timeout_s": math.ceil(timeout) if timeout else None,
         "lifetime_s": math.ceil(lifetime) if lifetime else None,
         "labels": metadata,

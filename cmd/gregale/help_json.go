@@ -53,7 +53,7 @@ func runJSONHelp(args []string) int {
 	}
 	// Read the existing account cache or tier defaults without refreshing it.
 	// Discovery must work offline, including with broken saved configuration.
-	commands := offlineCapabilityView().discoverableCommands(visibleCliCommands())
+	commands := offlineDiscoverableCliCommands()
 	manifest := cliTreeManifest(commands)
 	if len(words) == 0 {
 		root := jsonHelpRoot(manifest, commands, operator)

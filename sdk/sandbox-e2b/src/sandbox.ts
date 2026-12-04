@@ -37,6 +37,11 @@ export type SandboxOpts = ConnectionOpts & {
   // Gregale options.
   /** none, registries (the default) or web. Overrides allowInternetAccess. */
   network?: 'none' | 'registries' | 'web';
+  /**
+   * The account's egress proxy a web session leaves through, by name
+   * (gregale sandbox browser proxies). Implies network web.
+   */
+  egressProxy?: string;
   /** VM memory, a multiple of 512 within the plan's limit. */
   ramMb?: number;
   /** The session's lifetime in ms, within the plan's limit. */
@@ -67,6 +72,11 @@ export type SandboxOpts = ConnectionOpts & {
    * windows and actions, kept for the plan's retention days.
    */
   record?: boolean;
+  /**
+   * The most desktop or browser actions the session runs, below the plan's
+   * SandboxBrowserActionsMax; the plan's when omitted.
+   */
+  maxActions?: number;
 };
 
 export type ForkOpts = ConnectionOpts & Pick<SandboxOpts, 'portVisibility' | 'readyTimeoutMs'> & {
@@ -524,11 +534,16 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
   const template = opts.template ?? 'base';
   // A name that is not a preset is one of the account's templates.
   const source = PRESETS.has(template) ? { preset: template } : DEFAULT_TEMPLATES.has(template) ? { preset: 'codex' } : { template };
-  const network = opts.network ?? (opts.allowInternetAccess === true ? 'web' : opts.allowInternetAccess === false ? 'none' : undefined);
+  let network = opts.network ?? (opts.allowInternetAccess === true ? 'web' : opts.allowInternetAccess === false ? 'none' : undefined);
+  if (opts.egressProxy) {
+    // A customer egress proxy is for web sessions (ADR-20261202083459 §1).
+    if (network !== undefined && network !== 'web') throw new InvalidArgumentError("egressProxy needs network 'web'");
+    network = 'web';
+  }
   return {
     ...source,
     ram_mb: opts.ramMb,
-    network: network ? { mode: network } : undefined,
+    network: network ? { mode: network, egress_proxy: opts.egressProxy || undefined } : undefined,
     idle_timeout_s: opts.timeoutMs ? Math.ceil(opts.timeoutMs / 1000) : undefined,
     lifetime_s: opts.lifetimeMs ? Math.ceil(opts.lifetimeMs / 1000) : undefined,
     labels: opts.metadata,
@@ -538,5 +553,6 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     vcpu: opts.vcpu,
     resolution: opts.resolution ? `${opts.resolution[0]}x${opts.resolution[1]}` : undefined,
     record: opts.record || undefined,
+    max_actions: opts.maxActions || undefined,
   };
 }

@@ -3098,6 +3098,20 @@
     }
   },
   {
+    "table": "app_waf_emergency_exclusions",
+    "columns": [
+      "app_id",
+      "created_at",
+      "created_by",
+      "rule_id"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app"
+    }
+  },
+  {
     "table": "app_wake_transitions",
     "columns": [
       "app_id",
@@ -11771,6 +11785,23 @@
     "kind": "operational"
   },
   {
+    "table": "managed_postgres_local_logins",
+    "columns": [
+      "account_id",
+      "actor_user_id",
+      "app_id",
+      "created_at",
+      "database_id",
+      "expires_at",
+      "id",
+      "retry_at",
+      "revoked_at",
+      "state",
+      "workspace_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "managed_postgres_migration_rehearsals",
     "columns": [
       "account_id",
@@ -19340,6 +19371,7 @@
       "lease_expires_at",
       "lease_owner",
       "lease_token",
+      "max_actions",
       "network_mode",
       "node_id",
       "outcome_code",
@@ -20318,6 +20350,7 @@
       "image_digest",
       "instance_id",
       "latency_ms",
+      "latency_sum_ms",
       "long_lived",
       "method",
       "node_id",
@@ -25083,6 +25116,7 @@
       "delete_requested_at",
       "generation",
       "id",
+      "kind",
       "last_used_at",
       "name",
       "sealed_key",
@@ -25099,6 +25133,8 @@
       "account_id",
       "attempts",
       "available_at",
+      "channels_delivered",
+      "channels_notified_at",
       "created_at",
       "finished_at",
       "id",
@@ -25108,6 +25144,15 @@
       "provider",
       "sandbox_id",
       "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_browser_challenge_channels",
+    "columns": [
+      "account_id",
+      "channel_id",
+      "created_at"
     ],
     "kind": "operational"
   },

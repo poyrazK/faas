@@ -1,0 +1,88 @@
+# WAF emergency rules
+
+Platform WAF rules for a new exploit, checked in-path on every gateway for
+every app before the app's own rules (ADR-20261202210153). Use them for a
+virtual patch while customers upgrade. They are not a place for tuning or
+for one customer's traffic.
+
+## Write the rule
+
+Start from `deploy/waf-emergency/library.json` when the CVE is already
+there (Log4Shell, Spring4Shell, Text4Shell, the Next.js middleware bypass,
+React Server Components); `deploy/waf-emergency/README.md` says what each
+matches and what to watch for.
+
+One SecLang `SecRule` per rule (a chain counts as one):
+
+- its `id` is 10000 plus the GM number (`GM-0042` → `id:10042`);
+- `phase:1` (headers, URI) or `phase:2` (also the first 2 KiB of the body);
+- metadata, transforms and `chain` only. No `deny`, `block`, `ctl`,
+  `setvar`, `nolog` or file operators: the rule's mode decides what a match
+  does;
+- variables unquoted, the operator and the action list each in double
+  quotes, and no backslash or double quote inside the action list (Coraza
+  and the frame check read escapes there differently, so they are refused).
+
+A phase-2 rule sees the body only for accounts where `edge_waf_inline_body`
+is released, and only for apps that have not excluded it.
+
+```
+SecRule REQUEST_HEADERS|REQUEST_URI|ARGS "@rx (?i)\$\{jndi:" \
+  "id:10001,phase:2,t:none,t:urlDecodeUni,t:lowercase,msg:'JNDI lookup'"
+```
+
+Write rules with `gregalectl waf-emergency`, not `gregalectl config set`:
+apid checks each rule's frame but cannot compile SecLang, so a set with a
+bad regular expression written another way is stored and every gateway
+refuses it (customers keep seeing the rules the gateways still run, from
+their apply receipts). Check it compiles before writing anything:
+
+```
+gregalectl waf-emergency check --id GM-0001 --rule-file log4shell.conf
+```
+
+## Roll it out
+
+1. Add it in observe:
+   `gregalectl waf-emergency add --id GM-0001 --title "Log4Shell JNDI lookup" --reference CVE-2021-44228 --rule-file log4shell.conf --reason "..." --yes`
+2. Watch it: `gregalectl waf-emergency stats --id GM-0001 [--window 24h]`
+   lists its matches by action, the apps it matched most and a hint for
+   each from its sampled events: `likely_attack` (mostly clients that hit
+   many paths, as scanners do), `possible_false_positive` (many clients on
+   many networks over hours, none dominant: it looks like the app's real
+   traffic) or `review`. Open the examples of every
+   `possible_false_positive` app (the app's WAF review) before blocking.
+   The first line also gives the check's skips by reason and its p95.
+3. Block: `gregalectl waf-emergency mode --id GM-0001 --mode block --reason "..." --yes`.
+4. Kill switch: `--mode off` stops the rule within seconds and keeps it in
+   the set. `remove` deletes it.
+
+Every write compiles the whole set first, `off` rules included, and is
+stored with the version it read. A gateway that cannot compile a value keeps
+its previous set (just after a restart: the newest earlier version that
+compiles) and reports a failed apply that starts `[running vK]`;
+`gregalectl config show --key edge_waf_emergency_rules` shows the status. A
+gateway with `FAAS_EDGE_WAF_INLINE_DISABLED=1` reports every version failed
+with `[running v0]`.
+
+## Cost
+
+Emergency checks have their own check slots on each gateway (half the
+`kind=waf` in-path slots rounded up, at least two, in a pool of their own; under a flood
+of both kinds the checks can hold every processor) and their own
+budget per app (250 ms of checking a second), apart from the slots and budget
+of apps' `kind=waf` rules, so a flood of emergency checks never takes an app's own
+WAF rule's slots or budget. A check that cannot get a slot or budget lets the request
+through and counts `gateway_waf_emergency_checks_total{outcome="skipped"}`;
+`gateway_waf_emergency_skips_total{app,reason}` says why (`budget`, `busy` or
+`account_share`).
+`gatewayd_waf_emergency_exclusion_read_failures_total` counts failed reads of
+an app's exclusions; the gateway then serves the app as last read, within the
+stale window.
+`gateway_waf_emergency_check_seconds` is the latency the check adds. It
+grows with the number of active rules, a few microseconds per rule per
+request: with 50 rules on the 4-vCPU test box the in-path check is about
+0.19 ms at the median and 0.4–0.6 ms at p95 up to 250 req/s
+(`TestEdgeWAFInlineLoad_E2E` with `FAAS_E2E_WAF_LOAD_EMERGENCY=50`). Keep
+the active set small: retire a rule once its CVE is patched upstream. `FAAS_EDGE_WAF_INLINE_DISABLED=1` on a
+gateway turns these checks off with the other in-path WAF checks.

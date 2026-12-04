@@ -20,12 +20,15 @@ func orgBillingPath(slug, suffix string) string {
 // GetOrgFinancialCosts reads the organization's attributable usage costs for
 // a UTC month ("YYYY-MM"), or the current month when month is empty.
 func (c *Client) GetOrgFinancialCosts(ctx context.Context, slug, month string) (FinancialCostsResponse, error) {
+	return c.GetOrgFinancialCostsBy(ctx, slug, month, "")
+}
+
+// GetOrgFinancialCostsBy reads the organization's costs with a breakdown by
+// one of the FinancialCostsBy* groupings (ADR-20261203075738). Grouping by
+// creator or deployer needs an owner, admin or billing member.
+func (c *Client) GetOrgFinancialCostsBy(ctx context.Context, slug, month, by string) (FinancialCostsResponse, error) {
 	var out FinancialCostsResponse
-	path := orgBillingPath(slug, "/costs")
-	if month != "" {
-		path += "?month=" + url.QueryEscape(month)
-	}
-	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	err := c.do(ctx, http.MethodGet, orgBillingPath(slug, "/costs")+financialCostsQuery(month, by), nil, &out)
 	return out, err
 }
 

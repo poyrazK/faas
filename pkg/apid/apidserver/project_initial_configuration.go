@@ -1,7 +1,6 @@
 package apidserver
 
 import (
-	"context"
 	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -28,11 +27,12 @@ func (s *server) validateProjectInitialSecrets(r *http.Request, values api.Proje
 	return nil
 }
 
-func (s *server) persistProjectInitialSecret(ctx context.Context, acct state.Account, app state.App, scope, key, value string, limits api.Limits) *api.Problem {
+func (s *server) persistProjectInitialSecret(r *http.Request, acct state.Account, app state.App, scope, key, value string, limits api.Limits) *api.Problem {
+	ctx := r.Context()
 	if problem := s.checkSecretQuota(ctx, acct, app, scope, key, limits); problem != nil {
 		return problem
 	}
-	if problem := s.sealAndPersist(ctx, acct, app, scope, key, value, "", limits); problem != nil {
+	if problem := s.sealAndPersistRecorded(r, acct, app, scope, key, value, "", limits); problem != nil {
 		return problem
 	}
 	invalidated, err := s.invalidateAppSnapshots(ctx, app.ID)

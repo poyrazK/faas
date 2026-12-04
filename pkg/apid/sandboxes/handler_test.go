@@ -67,6 +67,9 @@ type fakeStore struct {
 	domains map[string][]agentstore.SandboxDomain
 	// profiles are the account's browser profiles, by name.
 	profiles []agentstore.BrowserProfile
+	// desktopProfiles are the account's desktop profiles (ADR-20261124075005
+	// amendment 10).
+	desktopProfiles []agentstore.BrowserProfile
 	// threads are browser sessions' threads by session, and apiActions the
 	// HTTP API actions recorded (ADR-20261128180713 §3); actionErr, when
 	// set, is what recording one returns.
@@ -83,6 +86,10 @@ type fakeStore struct {
 	// live session uses.
 	proxies    []agentstore.NewEgressProxy
 	proxyInUse map[string]bool
+	// challengeChannels are each account's CAPTCHA alert channel IDs.
+	challengeChannels map[string][]string
+	// orgProfiles are each organization namespace's browser profiles.
+	orgProfiles map[string][]agentstore.BrowserProfile
 }
 
 func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmission) (agentstore.Sandbox, error) {

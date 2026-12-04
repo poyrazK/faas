@@ -52,7 +52,7 @@ type SandboxSnapshot struct {
 }
 
 // SnapshotReservation asks for room for one archive. MaxBytes is the most
-// one archive may take (SandboxWorkspaceMaxMB); QuotaBytes the account's
+// one archive may take (SandboxWorkspaceArchiveMaxMB); QuotaBytes the account's
 // SandboxSnapshotBytesPerAccount.
 type SnapshotReservation struct {
 	SnapshotID string

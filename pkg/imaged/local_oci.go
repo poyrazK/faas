@@ -923,6 +923,9 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		return fmt.Errorf("imaged: Compose healthcheck: %w", err)
 	}
 	config = applySourceBuildProcess(config, *dep)
+	if config, err = applyUploadedImageCommand(config, *dep); err != nil {
+		return fmt.Errorf("imaged: frozen image command: %w", err)
+	}
 	if app.SandboxTemplate && len(config.Entrypoint) == 0 && len(config.Cmd) == 0 {
 		// A template image never runs its own command: sessions run
 		// guest-init's sandbox server, and their commands need a shell.

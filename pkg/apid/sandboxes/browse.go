@@ -129,11 +129,12 @@ type BrowserStore interface {
 // POST /v1/sandboxes with browser: true and network web, so the same
 // switches, plan limits and concurrency apply. It closes after the plan's
 // SandboxBrowserIdleCloseSec without an action and lives at most the
-// plan's SandboxMaxLifetimeSec (ADR-20261201180101 §3). A call already
-// linked returns its session
-// with existing set.
-func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, url string, maxChars int, record bool,
+// plan's SandboxMaxLifetimeSec (ADR-20261201180101 §3), or the lifetime and
+// actions open asked for (ADR-20261203195815 §4). A call already linked
+// returns its session with existing set.
+func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, open agentstore.BrowserOpen,
 	call agentstore.SandboxTaskCall) (sb agentstore.Sandbox, existing bool, prob *api.Problem) {
+	url := open.URL
 	store, ok := h.Store.(BrowserStore)
 	if !ok || h.Store == nil {
 		return sb, false, api.ErrCapacity("browser sessions are unavailable on this control-plane host")
@@ -146,14 +147,19 @@ func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, u
 	if idle == 0 || lifetime == 0 {
 		return sb, false, api.ErrAgentLimit(acct.Plan, "SandboxMaxLifetimeSec", 0, 1)
 	}
+	if open.LifetimeS != 0 {
+		// admission checks it against the plan.
+		lifetime = open.LifetimeS
+	}
 	a, prob := h.admission(ctx, acct, createBody{CreateSandboxRequest: api.CreateSandboxRequest{Preset: agentpresets.Names()[0],
-		Browser: true, Record: record, Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb}, IdleTimeoutS: idle, LifetimeS: lifetime}})
+		Browser: true, Record: open.Record, Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb, EgressProxy: open.EgressProxy},
+		IdleTimeoutS: idle, LifetimeS: lifetime, MaxActions: open.MaxActions}})
 	if prob != nil {
 		return sb, false, prob
 	}
 	// The session is driven by its actions, not over a preview.
 	a.Ports = nil
-	sb, existing, err := store.CreateBrowserSession(ctx, a, agentstore.SandboxActionArgs{URL: url, MaxChars: maxChars}, call)
+	sb, existing, err := store.CreateBrowserSession(ctx, a, agentstore.SandboxActionArgs{URL: url, MaxChars: open.MaxChars}, call)
 	if err != nil {
 		return sb, false, h.problem(acct, "sandbox.browser.create", err)
 	}

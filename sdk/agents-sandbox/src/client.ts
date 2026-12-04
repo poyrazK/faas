@@ -27,6 +27,11 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
   ramMb?: number;
   /** Egress: none, registries (default: package registries over 443) or web. */
   network?: 'none' | 'registries' | 'web';
+  /**
+   * The account's egress proxy a web session leaves through, by name
+   * (gregale sandbox browser proxies). Implies network web.
+   */
+  egressProxy?: string;
   /** Idle seconds before the session freezes, within the plan's limits. */
   idleTimeoutS?: number;
   /** Seconds the session may live, within SandboxMaxLifetimeSec. */
@@ -48,7 +53,20 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * and when a person hands back control in the live view; one live session
    * at a time may hold a profile read_write.
    */
-  browserProfile?: { name: string; mode?: 'read_write' | 'read_only' };
+  browserProfile?: {
+    name: string;
+    mode?: 'read_write' | 'read_only';
+    /** The organization that owns the profile, by slug; yours when omitted. */
+    org?: string;
+  };
+  /**
+   * Start a preset desktop session on a saved desktop profile, the desktop
+   * user's home without caches (ADR-20261124075005 amendment 10). read_write
+   * (default) saves it back at close, on saveDesktopProfile() and when a
+   * person leaves the live view; one live session at a time may hold a
+   * profile read_write. Desktop and browser profiles share names.
+   */
+  desktopProfile?: { name: string; mode?: 'read_write' | 'read_only' };
   /**
    * Record the browser session (needs browser), or the desktop of a preset
    * desktop session: its frames, paused while a person holds control, and a
@@ -56,6 +74,11 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * session.recording() reads it.
    */
   record?: boolean;
+  /**
+   * The most browser or desktop actions the session runs, below the plan's
+   * SandboxBrowserActionsMax; the plan's when omitted.
+   */
+  maxActions?: number;
   /** Visibility of ports resolveExposedPort exposes; private by default. */
   portVisibility?: 'private' | 'public';
   /** How long create and resume wait for the VM; 120 s by default. */
@@ -204,20 +227,23 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
   /** The account's saved browser profiles, by name. */
   async listBrowserProfiles(): Promise<GregaleBrowserProfile[]> {
     const list = await this.#api.control<{ items: BrowserProfileView[] }>('GET', '/v1/browser-profiles');
-    return list.items.map((p) => ({
-      name: p.name,
-      bytes: p.bytes,
-      generation: p.generation,
-      createdAt: p.created_at,
-      updatedAt: p.updated_at,
-      lastUsedAt: p.last_used_at,
-      ...(p.in_use_by ? { inUseBy: p.in_use_by } : {}),
-    }));
+    return list.items.map(profileView);
   }
 
   /** Deletes a saved browser profile; refused while a live session holds it. */
   async deleteBrowserProfile(name: string): Promise<void> {
     await this.#api.control('DELETE', `/v1/browser-profiles/${encodeURIComponent(name)}`);
+  }
+
+  /** The account's saved desktop profiles, by name. */
+  async listDesktopProfiles(): Promise<GregaleBrowserProfile[]> {
+    const list = await this.#api.control<{ items: BrowserProfileView[] }>('GET', '/v1/desktop-profiles');
+    return list.items.map(profileView);
+  }
+
+  /** Deletes a saved desktop profile; refused while a live session holds it. */
+  async deleteDesktopProfile(name: string): Promise<void> {
+    await this.#api.control('DELETE', `/v1/desktop-profiles/${encodeURIComponent(name)}`);
   }
 
   /**
@@ -284,12 +310,31 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
   }
 }
 
+/** A browser or desktop profile as the API lists it. */
+function profileView(p: BrowserProfileView): GregaleBrowserProfile {
+  return {
+    name: p.name,
+    bytes: p.bytes,
+    generation: p.generation,
+    createdAt: p.created_at,
+    updatedAt: p.updated_at,
+    lastUsedAt: p.last_used_at,
+    ...(p.in_use_by ? { inUseBy: p.in_use_by } : {}),
+  };
+}
+
 /** The create request for options, as POST /v1/sandboxes takes it. */
 function createBody(options: GregaleSandboxClientOptions): Record<string, unknown> {
+  let network = options.network;
+  if (options.egressProxy) {
+    // A customer egress proxy is for web sessions (ADR-20261202083459 §1).
+    if (network !== undefined && network !== 'web') throw new TypeError("egressProxy needs network 'web'");
+    network = 'web';
+  }
   return {
     preset: options.preset ?? 'codex',
     ram_mb: options.ramMb,
-    network: options.network ? { mode: options.network } : undefined,
+    network: network ? { mode: network, egress_proxy: options.egressProxy || undefined } : undefined,
     idle_timeout_s: options.idleTimeoutS,
     lifetime_s: options.lifetimeS,
     labels: options.labels,
@@ -300,7 +345,9 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     volume_gb: options.volumeGb,
     vcpu: options.vcpu,
     browser_profile: options.browserProfile,
+    desktop_profile: options.desktopProfile,
     record: options.record || undefined,
+    max_actions: options.maxActions || undefined,
   };
 }
 

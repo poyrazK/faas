@@ -123,6 +123,22 @@ final class AuthClientTests: XCTestCase {
         XCTAssertEqual(Stub.calls.last?.body["resource"], "org/o1/doc/42")
     }
 
+    func testRateLimitedRefreshKeepsTheSession() async throws {
+        let store: SessionStore = MemorySessionStore()
+        let auth = try client([
+            "POST /auth/v1/token": { _ in (429, ["error_code": "over_request_rate_limit"]) },
+        ], store: store)
+        try await store.save(JSONEncoder().encode(["accessToken": jwt(["sub": "u1"]), "refreshToken": "refresh-0", "expiresAt": "\(Date().timeIntervalSince1970 + 5)"].mapValues { $0 }) .replacingExpiresAt(), for: "session")
+        do {
+            try await auth.refreshSession()
+            XCTFail("rate-limited refresh succeeded")
+        } catch let error as AuthError {
+            XCTAssertEqual(error.status, 429)
+        }
+        let kept = try await store.load("session")
+        XCTAssertNotNil(kept)
+    }
+
     func testRefreshesOnceForConcurrentCallersAndSignsOutOnRejection() async throws {
         let store: SessionStore = MemorySessionStore()
         let auth = try client([

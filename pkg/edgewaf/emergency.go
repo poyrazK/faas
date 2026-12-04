@@ -1,0 +1,305 @@
+package edgewaf
+
+// WAF emergency rules (ADR-20261202210153): operator SecLang rules checked
+// in-path for every app. CompileEmergency checks each rule's frame (one
+// SecRule, its GM id, request phases, no actions or operators that act
+// beyond matching) and compiles the active rules into one engine; Check runs
+// a request through it. The engine runs DetectionOnly: a match never
+// disrupts here, the gateway decides from the rule's mode.
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	coreruleset "github.com/corazawaf/coraza-coreruleset/v4"
+	"github.com/corazawaf/coraza/v3"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gateway"
+)
+
+// EmergencyMatch is one active emergency rule a request matched.
+type EmergencyMatch struct {
+	Rule api.EdgeWAFEmergencyRule
+	// UUID is the rule_id its event is recorded under.
+	UUID string
+}
+
+// EmergencyEngine is a compiled emergency rule set. The zero value and nil
+// match nothing.
+type EmergencyEngine struct {
+	waf    coraza.WAF
+	byID   map[int]api.EdgeWAFEmergencyRule
+	active int
+	// activeIDs are the GM ids of the rules in observe or block, and
+	// bodyIDs those of them in phase 2 (the request body).
+	activeIDs []string
+	bodyIDs   []string
+	// version is the edge_waf_emergency_rules version it was compiled
+	// from; 0 when unknown.
+	version int64
+}
+
+// Active is the number of rules in observe or block.
+func (e *EmergencyEngine) Active() int {
+	if e == nil {
+		return 0
+	}
+	return e.active
+}
+
+// CompileEmergency validates set and compiles its active rules. A rule that
+// is off is framed and compiled too (and then dropped), so switching it on
+// cannot fail on every gateway; an error names the rule.
+func CompileEmergency(set api.EdgeWAFEmergencyRuleSet) (*EmergencyEngine, error) {
+	if prob := set.Validate(); prob != nil {
+		return nil, errors.New(prob.Detail)
+	}
+	e := &EmergencyEngine{byID: map[int]api.EdgeWAFEmergencyRule{}}
+	var rules []string
+	for _, r := range set.Rules {
+		phase, err := api.EdgeWAFEmergencyRuleFrame(r)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", r.ID, err)
+		}
+		if !r.Active() {
+			if err := compileEmergencyRules([]string{r.Rule}); err != nil {
+				return nil, fmt.Errorf("%s: %w", r.ID, err)
+			}
+			continue
+		}
+		e.byID[r.SecLangID()] = r
+		e.active++
+		e.activeIDs = append(e.activeIDs, r.ID)
+		if phase == 2 {
+			e.bodyIDs = append(e.bodyIDs, r.ID)
+		}
+		rules = append(rules, r.Rule)
+	}
+	if e.active == 0 {
+		return e, nil
+	}
+	waf, err := newEmergencyWAF(rules)
+	if err != nil {
+		return nil, err
+	}
+	e.waf = waf
+	return e, nil
+}
+
+// newEmergencyWAF compiles rules into a Coraza WAF that only detects, with
+// the inspector's engine options: @rx runs as @grx, whose pre-filter skips
+// the regex for a value without the literals any match needs (a 50-rule set
+// spends most of a check in regexes that cannot match), with verdicts equal
+// to stock @rx (TestEmergencyGrxEquivalence).
+func newEmergencyWAF(rules []string) (coraza.WAF, error) {
+	return newEmergencyWAFWith(rules, engine)
+}
+
+func newEmergencyWAFWith(rules []string, opts engineOptions) (coraza.WAF, error) {
+	directives := fmt.Sprintf(`Include @coraza.conf-recommended
+SecRuleEngine DetectionOnly
+SecAuditEngine Off
+SecResponseBodyAccess Off
+SecRequestBodyLimit %d
+SecRequestBodyInMemoryLimit %d
+SecRequestBodyLimitAction ProcessPartial
+%s`, api.EdgeWAFMaxInlineBodyBytes, api.EdgeWAFMaxInlineBodyBytes, opts.rules(strings.Join(rules, "\n")))
+	waf, err := coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(coreruleset.FS).WithDirectives(directives))
+	if err != nil {
+		return nil, fmt.Errorf("compile WAF emergency rules: %w", err)
+	}
+	return waf, nil
+}
+
+// compileEmergencyRules only checks that rules compile.
+func compileEmergencyRules(rules []string) error {
+	_, err := newEmergencyWAF(rules)
+	return err
+}
+
+// Check returns the active rules s matches, leaving out the GM ids in
+// exclude (the app's exclusions).
+func (e *EmergencyEngine) Check(s gateway.WAFSample, exclude []string) ([]EmergencyMatch, error) {
+	if e == nil || e.waf == nil {
+		return nil, nil
+	}
+	tx := e.waf.NewTransactionWithID(rxTransactionID(s.AppID, txSeq.Add(1)))
+	defer func() { _ = tx.Close() }()
+	// A body that fails to process must not lose what the phases that ran
+	// matched: a header match of a block rule still refuses the request.
+	procErr := processRequest(tx, s)
+	var out []EmergencyMatch
+	for _, m := range tx.MatchedRules() {
+		id := m.Rule().ID()
+		r, ok := e.byID[id]
+		if !ok || slices.Contains(exclude, r.ID) || slices.ContainsFunc(out, func(x EmergencyMatch) bool { return x.Rule.ID == r.ID }) {
+			continue
+		}
+		out = append(out, EmergencyMatch{Rule: r, UUID: api.EdgeWAFEmergencyRuleUUID(r.ID)})
+	}
+	return out, procErr
+}
+
+// EmergencyRules holds the compiled WAF emergency rule set. The runtime
+// config watcher sets it and an Inspector reads it, so it can be made before
+// either exists. The zero value has no rules.
+type EmergencyRules struct {
+	engine atomic.Pointer[EmergencyEngine]
+	log    *slog.Logger
+}
+
+// NewEmergencyRules returns an empty set that logs each apply to log.
+func NewEmergencyRules(log *slog.Logger) *EmergencyRules {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &EmergencyRules{log: log}
+}
+
+// Set compiles the edge_waf_emergency_rules runtime config value and makes
+// it the set checks run. A value that does not compile is refused whole and
+// the previous set stays, so the gateway's apply receipt reports the failure
+// (ADR-20261202210153 decision 4).
+func (r *EmergencyRules) Set(raw json.RawMessage) error {
+	return r.SetVersion(raw, 0)
+}
+
+// SetVersion is Set for the stored version version, which Running reports.
+func (r *EmergencyRules) SetVersion(raw json.RawMessage, version int64) error {
+	set, err := api.ParseEdgeWAFEmergencyRuleSet(raw)
+	if err != nil {
+		return err
+	}
+	e, err := CompileEmergency(set)
+	if err != nil {
+		return err
+	}
+	e.version = version
+	r.engine.Store(e)
+	if r.log != nil {
+		r.log.Info("edge waf emergency rules applied", "version", version, "rules", len(set.Rules), "active", e.Active())
+	}
+	return nil
+}
+
+// Running is the version of the set checks run, and whether any set was
+// loaded since the gateway started.
+func (r *EmergencyRules) Running() (int64, bool) {
+	e := r.load()
+	if e == nil {
+		return 0, false
+	}
+	return e.version, true
+}
+
+func (r *EmergencyRules) load() *EmergencyEngine {
+	if r == nil {
+		return nil
+	}
+	return r.engine.Load()
+}
+
+// WithEmergencyRules makes the Inspector check rules in-path
+// (gateway.WAFEmergencyChecker).
+func (i *Inspector) WithEmergencyRules(r *EmergencyRules) *Inspector {
+	i.emergency = r
+	return i
+}
+
+// EmergencyRulesActive implements gateway.WAFEmergencyChecker: whether a
+// rule the app has not excluded is active, and whether one of those reads
+// the body, so an app that excluded every phase-2 rule is not made to have
+// its body read.
+func (i *Inspector) EmergencyRulesActive(exclude []string) (active, body bool) {
+	e := i.emergency.load()
+	if e.Active() == 0 {
+		return false, false
+	}
+	return anyNotExcluded(e.activeIDs, exclude), anyNotExcluded(e.bodyIDs, exclude)
+}
+
+// anyNotExcluded reports whether ids has an id exclude does not list. It is
+// on every request's path, so it allocates nothing.
+func anyNotExcluded(ids, exclude []string) bool {
+	for _, id := range ids {
+		if !slices.Contains(exclude, id) {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckEmergency implements gateway.WAFEmergencyChecker. Emergency checks
+// have their own slots and per-app budget, apart from kind=waf checks, so an
+// active emergency rule never makes an app's own block rule skip more often.
+// A check that finds no slot, or whose app has spent its emergency budget, is
+// skipped and the request passes.
+func (i *Inspector) CheckEmergency(s gateway.WAFSample, exclude []string) gateway.WAFEmergencyResult {
+	e := i.emergency.load()
+	if e.Active() == 0 {
+		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineClean}
+	}
+	if len(s.Body) > api.EdgeWAFMaxInlineBodyBytes {
+		s.Body, s.BodyTruncated = s.Body[:api.EdgeWAFMaxInlineBodyBytes], true
+	}
+	if b, cut := boundBodyFields(s.Body, s.Header.Get("Content-Type"), api.EdgeWAFMaxInlineBodyFields); cut {
+		s.Body, s.BodyTruncated = b, true
+	}
+	estimate := estimateEmergency()
+	if !i.admitEmergency(s.AppID, estimate) {
+		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineSkipped, SkipReason: gateway.WAFInlineSkipBudget}
+	}
+	start := time.Now()
+	tenant := inlineTenant(s)
+	if ok, overShare := i.emergencySlots.acquire(tenant, i.inlineWait); !ok {
+		i.settleEmergency(s.AppID, estimate, 0)
+		reason := gateway.WAFInlineSkipBusy
+		if overShare {
+			reason = gateway.WAFInlineSkipAccountShare
+		}
+		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineSkipped, SkipReason: reason}
+	}
+	defer i.emergencySlots.release(tenant)
+	checkStart := time.Now()
+	matches, err := e.Check(s, exclude)
+	i.settleEmergency(s.AppID, estimate, time.Since(checkStart))
+	return emergencyResult(matches, err, time.Since(start).Seconds())
+}
+
+// emergencyResult is a check's outcome. Matches win over an error: an error
+// processing the body leaves what the earlier phases matched to act on.
+func emergencyResult(matches []EmergencyMatch, err error, seconds float64) gateway.WAFEmergencyResult {
+	out := gateway.WAFEmergencyResult{Seconds: seconds, Outcome: gateway.WAFInlineClean}
+	switch {
+	case len(matches) > 0:
+		out.Outcome = gateway.WAFInlineDetected
+		for _, m := range matches {
+			out.Matches = append(out.Matches, gateway.WAFEmergencyMatch{
+				ID: m.Rule.ID, Title: m.Rule.Title, Reference: m.Rule.Reference, Mode: m.Rule.Mode,
+				RuleUUID: m.UUID, SecLangID: m.Rule.SecLangID(),
+			})
+		}
+	case err != nil:
+		out.Outcome = gateway.WAFInlineError
+	}
+	return out
+}
+
+func (i *Inspector) admitEmergency(appID string, estimateMs float64) bool {
+	i.emergencyMu.Lock()
+	defer i.emergencyMu.Unlock()
+	return i.emergencyBudgets.admit(appID, i.now(), estimateMs)
+}
+
+func (i *Inspector) settleEmergency(appID string, estimateMs float64, took time.Duration) {
+	i.emergencyMu.Lock()
+	defer i.emergencyMu.Unlock()
+	i.emergencyBudgets.settle(appID, i.now(), estimateMs, took)
+}

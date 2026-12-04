@@ -579,6 +579,7 @@ var GitPipeWaitDelay = &gitPipeWaitDelay
 var WithProjectWaitProgress = withProjectWaitProgress
 var ProjectBuildStepInterval = &projectBuildStepInterval
 var WaitForProjectApplyTimeouts = waitForProjectApplyTimeouts
+var CrashExcerptLines = crashExcerptLines
 var OsStdin = &osStdin
 var OsStdout = &osStdout
 var ProfileOverride = &profileOverride
@@ -2033,6 +2034,10 @@ var ScaffoldTestHTTPRequests = scaffoldTestHTTPRequests
 var ScanEnvRefs = scanEnvRefs
 var ScanSource = scanSource
 var ScenarioInternalServiceURLs = scenarioInternalServiceURLs
+
+type TestInvocationEvidence = testInvocationEvidence
+
+var CompletedTestInvocation = completedTestInvocation
 var ScheduledReleaseLines = scheduledReleaseLines
 var SecondsOrDurationFlag = secondsOrDurationFlag
 var SecretAckProgress = secretAckProgress
@@ -3102,6 +3107,15 @@ func RealtimePreviewInView(tier bool, hidden ...string) bool {
 	return realtimePreviewInView(accountCapabilityView(hidden))
 }
 
+// ApplicationAuthInView is applicationAuthInView for the tier defaults (tier)
+// or for an account view that hides hidden.
+func ApplicationAuthInView(tier bool, hidden ...string) bool {
+	if tier {
+		return applicationAuthInView(capabilityView{tier: true})
+	}
+	return applicationAuthInView(accountCapabilityView(hidden))
+}
+
 // MonetizationInView is monetizationInView for the tier defaults (tier) or
 // for an account view that hides hidden.
 func MonetizationInView(tier bool, hidden ...string) bool {
@@ -3116,7 +3130,7 @@ func MonetizationInView(tier bool, hidden ...string) bool {
 func VerbsDiscoveredBy(command string, hidden ...string) []string {
 	view := accountCapabilityView(hidden)
 	var names []string
-	for _, c := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
+	for _, c := range view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view))) {
 		if c.Name == command {
 			for _, sub := range c.Subcommands {
 				names = append(names, sub.Name)
@@ -3131,7 +3145,7 @@ func VerbsDiscoveredBy(command string, hidden ...string) []string {
 func RealtimeVerbsDiscoveredBy(hidden ...string) []string {
 	view := accountCapabilityView(hidden)
 	var names []string
-	for _, command := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
+	for _, command := range view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view))) {
 		if command.Name == "realtime" {
 			for _, sub := range command.Subcommands {
 				names = append(names, sub.Name)
@@ -3359,14 +3373,19 @@ type AuthFile = authFile
 type AuthInitResult = authInitResult
 
 var (
-	DetectAuthProject     = detectAuthProject
-	AuthProjectFiles      = authProjectFiles
-	AddPackageDependency  = addPackageDependency
-	AuthDatabaseCost      = authDatabaseCost
-	WireAuthProject       = wireAuthProject
-	AuthNextSteps         = authNextSteps
-	DefaultAuthAppName    = defaultAuthAppName
-	AuthAllowsRedirectURL = func(siteURL string, redirects []string, target string) bool {
+	DetectAuthProject      = detectAuthProject
+	AuthProjectFiles       = authProjectFiles
+	AddPackageDependency   = addPackageDependency
+	AuthDatabaseCost       = authDatabaseCost
+	AuthAppRoom            = authAppRoom
+	AuthNeedsEmailProvider = authNeedsEmailProvider
+	AuthEmailStep          = authEmailStep
+	AuthIssuerMoved        = authIssuerMoved
+	AuthSigningIssuer      = authSigningIssuer
+	WireAuthProject        = wireAuthProject
+	AuthNextSteps          = authNextSteps
+	DefaultAuthAppName     = defaultAuthAppName
+	AuthAllowsRedirectURL  = func(siteURL string, redirects []string, target string) bool {
 		return authAllowsRedirect(authPublicSettings{SiteURL: siteURL, RedirectURLs: redirects}, target)
 	}
 	AuthPathTaken         = authPathTaken
@@ -3526,3 +3545,12 @@ func DevComposeSessionEnv(dir string, cfgJSON []byte, sessionEnv map[string]stri
 
 // DataAPIPgvectorHint is the generated migration's pgvector hint.
 const DataAPIPgvectorHint = dataAPIPgvectorHint
+
+// CreateDataAPIBinding is createDataAPIBinding with a test-sized retry
+// budget and delay.
+func CreateDataAPIBinding(ctx context.Context, client *api.Client, database, key string, req api.CreateManagedPostgresBindingRequest, budget, delay time.Duration) (api.ManagedPostgresBinding, error) {
+	oldBudget, oldDelay := dataAPIBindingRetryBudget, dataAPIBindingRetryDelay
+	dataAPIBindingRetryBudget, dataAPIBindingRetryDelay = budget, delay
+	defer func() { dataAPIBindingRetryBudget, dataAPIBindingRetryDelay = oldBudget, oldDelay }()
+	return createDataAPIBinding(ctx, client, database, key, req)
+}

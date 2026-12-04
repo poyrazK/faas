@@ -19,7 +19,7 @@ import (
 
 const (
 	sandboxSessionsUsage      = "usage: gregale sandbox session <create|list|get|pause|resume|fork|port-forward|rm> [args]"
-	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--ram-mb N] [--label K=V]..."
+	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--lifetime DURATION] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N]"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--no-wait] [--wait-timeout D]"
 	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--no-wait] [--wait-timeout D]"
@@ -68,6 +68,15 @@ func cmdSandboxSessionCreate(args []string) int {
 	template := fs.String("template", "", "start from this sandbox template's newest build")
 	kind := fs.String("kind", "", "ephemeral (default) or persistent")
 	ramMB := fs.Int("ram-mb", 0, "VM memory in MB, within the plan")
+	network := fs.String("network", "", "egress: none, registries (default) or web")
+	egressProxy := fs.String("egress-proxy", "", "a web session leaves through this egress proxy")
+	browser := fs.Bool("browser", false, "boot the sandbox browser in the session")
+	record := fs.Bool("record", false, "record the browser session")
+	maxActions := fs.Int("max-actions", 0, "the most browser actions the session runs (default: the plan's)")
+	lifetime := fs.Duration("lifetime", 0, "end the session after this long (default: the plan's longest)")
+	profile := fs.String("profile", "", "start the browser with this saved browser profile")
+	profileOrg := fs.String("profile-org", "", "the organization that owns --profile")
+	profileMode := fs.String("profile-mode", "", "read_write (default) or read_only")
 	var labelArgs multiFlag
 	fs.Var(&labelArgs, "label", "label K=V (repeatable)")
 	if err := fs.Parse(flags); err != nil {
@@ -77,12 +86,30 @@ func cmdSandboxSessionCreate(args []string) int {
 		PrintUsage(os.Stderr, sandboxSessionCreateUsage, "sandbox-sessions")
 		return 1
 	}
+	if *egressProxy != "" && *network == "" {
+		*network = api.SandboxNetworkWeb
+	}
+	if *egressProxy != "" && *network != api.SandboxNetworkWeb {
+		printCommandValidation(os.Stderr, "--egress-proxy needs --network web\n")
+		return 1
+	}
+	if problem := sandboxBrowserFlagsProblem(*browser, *preset == "desktop", *record, *maxActions, *profile, *profileOrg, *profileMode, *lifetime); problem != "" {
+		printCommandValidation(os.Stderr, "%s\n", problem)
+		return 1
+	}
 	labels, err := sandboxSessionLabels(labelArgs)
 	if err != nil {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
 	}
-	req := api.CreateSandboxRequest{Preset: *preset, Template: *template, Kind: *kind, RAMMB: *ramMB, Labels: labels}
+	req := api.CreateSandboxRequest{Preset: *preset, Template: *template, Kind: *kind, RAMMB: *ramMB, Labels: labels,
+		Browser: *browser, Record: *record, MaxActions: *maxActions, LifetimeS: int((*lifetime + time.Second - 1) / time.Second)}
+	if *profile != "" {
+		req.BrowserProfile = &api.SandboxBrowserProfileRef{Name: *profile, Mode: *profileMode, Org: *profileOrg}
+	}
+	if *network != "" {
+		req.Network = &api.SandboxNetwork{Mode: *network, EgressProxy: *egressProxy}
+	}
 	if req.Preset == "" && req.Template == "" {
 		req.Preset = "codex"
 	}
@@ -114,6 +141,25 @@ func cmdSandboxSessionCreate(args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "%s  %s  %s\n", s.ID, s.State, s.Kind)
 	}
 	return 0
+}
+
+// sandboxBrowserFlagsProblem refuses --profile without --browser, --record
+// without --browser or --preset desktop, and a negative cap; apid checks
+// them against the plan.
+func sandboxBrowserFlagsProblem(browser, desktop, record bool, maxActions int, profile, profileOrg, profileMode string, lifetime time.Duration) string {
+	switch {
+	case !browser && profile != "":
+		return "--profile needs --browser"
+	case !browser && !desktop && record:
+		return "--record needs --browser or --preset desktop"
+	case maxActions < 0:
+		return "--max-actions must be at least 1"
+	case lifetime < 0:
+		return "--lifetime must be positive"
+	case profile == "" && (profileOrg != "" || profileMode != ""):
+		return "--profile-org and --profile-mode go with --profile"
+	}
+	return ""
 }
 
 // sandboxSessionLabels parses repeated K=V flags.

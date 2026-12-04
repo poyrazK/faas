@@ -818,6 +818,24 @@ HTTP 409 Conflict · A database variable is already set in this developer enviro
 
 See [`gregale dev`](gregale-dev.md).
 
+### `dev_postgres_local_login_limit`
+
+HTTP 409 Conflict · Local database login limit reached
+
+See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
+
+### `dev_postgres_not_provisioned`
+
+HTTP 404 Not Found · No developer database
+
+See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
+
+### `dev_session_lease_ended`
+
+HTTP 409 Conflict · Developer session expired
+
+See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
+
 ### `dev_session_tearing_down`
 
 HTTP 409 Conflict · Developer environment is being removed
@@ -914,6 +932,12 @@ HTTP 404 Not Found · Edge rule not found
 
 HTTP 412 Precondition Failed · Edge rules changed
 
+### `edge_waf_emergency_exclusion_limit`
+
+HTTP 409 Conflict · WAF emergency rule exclusion limit reached
+
+See [Security](security.md#gregale-emergency-rules).
+
 ### `egress_allowlist_too_long`
 
 HTTP 400 Bad Request · Egress allowlist too long
@@ -925,6 +949,10 @@ See [Networking](networking.md#outbound-connections).
 HTTP 400 Bad Request · Too many egress ports
 
 See [Networking](networking.md#outbound-connections).
+
+### `egress_proxy_unavailable`
+
+HTTP 409 Conflict · Egress proxy unavailable
 
 ### `email_missing`
 
@@ -1161,6 +1189,14 @@ HTTP 503 Service Unavailable · Compute admission unavailable
 ### `forged`
 
 HTTP 403 Forbidden · GitHub installation could not be verified
+
+### `function_handler_not_found`
+
+HTTP 422 Unprocessable Entity · Function handler not found
+
+This app is a function, and its source has no handler file
+
+See [Functions and runtimes](functions.md), [Errors](errors.md).
 
 ### `function_init_failed`
 
