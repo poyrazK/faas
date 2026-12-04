@@ -14,7 +14,8 @@ import desktop_eval as de  # noqa: E402
 class TasksTest(unittest.TestCase):
     def test_the_task_file_loads_and_covers_each_kind(self):
         tasks = de.load_tasks()
-        self.assertEqual({t["kind"] for t in tasks}, {"native app editing", "browser form", "settings navigation", "file round trip"})
+        self.assertEqual({t["kind"] for t in tasks}, {"native app editing", "browser form", "settings navigation", "file round trip",
+                                                     "dense browser list", "file manager", "nested menus"})
         for t in tasks:
             for step in t["setup"]:
                 if "content_file" in step:
@@ -39,6 +40,23 @@ class ChecksTest(unittest.TestCase):
         self.assertTrue(de.check_jsonl_last('{"plan":"starter"}\n{"plan":"team"}\n', check)[0])
         self.assertFalse(de.check_jsonl_last('{"plan":"team","newsletter":"on"}\n', check)[0])
         self.assertFalse(de.check_jsonl_last("", check)[0])
+
+    def test_file_line_ending_crlf(self):
+        check = {"path": "/p", "lines": ["a", "b"], "line_ending": "crlf"}
+        self.assertTrue(de.check_file("a\r\nb\r\n", check)[0])
+        self.assertFalse(de.check_file("a\nb\n", check)[0])
+
+    def test_jsonl_last_keys_is_the_exact_set(self):
+        check = {"path": "/s", "keys": ["a", "b"]}
+        self.assertTrue(de.check_jsonl_last('{"b":"on","a":"on"}\n', check)[0])
+        self.assertFalse(de.check_jsonl_last('{"a":"on","b":"on","c":"on"}\n', check)[0])
+        self.assertFalse(de.check_jsonl_last('{"a":"on"}\n', check)[0])
+
+    def test_paths(self):
+        check = {"exist": ["/n"], "absent": ["/o"]}
+        self.assertTrue(de.check_paths({"/n": True, "/o": False}, check)[0])
+        self.assertFalse(de.check_paths({"/n": True, "/o": True}, check)[0])
+        self.assertFalse(de.check_paths({"/n": False, "/o": False}, check)[0])
 
     def test_xfconf_compares_the_value(self):
         check = {"channel": "c", "property": "/p", "equals": "5000"}
@@ -73,6 +91,10 @@ class CommandTest(unittest.TestCase):
         allowed = cmd[cmd.index("--allowedTools") + 1:cmd.index("--strict-mcp-config")]
         self.assertEqual(tuple(allowed), de.TOOLS)
         self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-pixels", "-ssh", "u@h", "-sudo"])
+        with tempfile.TemporaryDirectory() as d:
+            de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "tree-default", 2.0, None)
+            config = json.loads((Path(d) / "mcp.json").read_text())
+        self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-tree-default"])
 
 
 class SummaryTest(unittest.TestCase):

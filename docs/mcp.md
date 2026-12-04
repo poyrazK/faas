@@ -681,7 +681,8 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
   the open windows and the focused one. Read-only connections get it too;
   like every session call, it keeps the session from closing idle.
 - `gregale_act_sandbox_desktop` uses the mouse and keyboard: `click`,
-  `double_click`, `right_click`, `middle_click`, `move` and `drag` at pixel
+  `double_click`, `triple_click` (selects a line or field), `right_click`,
+  `middle_click`, `move` and `drag` at pixel
   coordinates from the last screenshot, `mouse_down`/`mouse_up`, `scroll`
   (optionally at `x`,`y`), `type` (up to 4,096 characters per call), `key`
   (keys or chords such as `ctrl+l`), `launch` (a program such as `firefox`)

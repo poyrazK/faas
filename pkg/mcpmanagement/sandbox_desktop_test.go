@@ -205,6 +205,7 @@ func TestDesktopActionArgv(t *testing.T) {
 	}{
 		{"click", actSandboxDesktopArgs{Action: "click", X: n(1), Y: n(2)}, [][]string{{"click", "1", "2"}}, ""},
 		{"double", actSandboxDesktopArgs{Action: "double_click", X: n(1), Y: n(2)}, [][]string{{"click", "1", "2", "--double"}}, ""},
+		{"triple", actSandboxDesktopArgs{Action: "triple_click", X: n(3), Y: n(4)}, [][]string{{"click", "3", "4", "--triple"}}, ""},
 		{"right", actSandboxDesktopArgs{Action: "right_click", X: n(1), Y: n(2)}, [][]string{{"click", "1", "2", "--button", "right"}}, ""},
 		{"drag", actSandboxDesktopArgs{Action: "drag", X: n(1), Y: n(2), ToX: n(3), ToY: n(4)}, [][]string{{"drag", "1", "2", "3", "4"}}, ""},
 		{"down", actSandboxDesktopArgs{Action: "mouse_down"}, [][]string{{"down", "--button", "left"}}, ""},

@@ -38,6 +38,10 @@ class InputArgv(unittest.TestCase):
             ("click", "10", "20", "--button", "right", "--double"):
                 ["xdotool", "mousemove", "10", "20", "mousedown", "3", "sleep", "0.02", "mouseup", "3",
                  "sleep", "0.08", "mousedown", "3", "sleep", "0.02", "mouseup", "3"],
+            ("click", "5", "6", "--triple"):
+                ["xdotool", "mousemove", "5", "6", "mousedown", "1", "sleep", "0.02", "mouseup", "1",
+                 "sleep", "0.08", "mousedown", "1", "sleep", "0.02", "mouseup", "1",
+                 "sleep", "0.08", "mousedown", "1", "sleep", "0.02", "mouseup", "1"],
             ("move", "0", "767"): ["xdotool", "mousemove", "0", "767"],
             ("down", "--button", "middle"): ["xdotool", "mousedown", "2"],
             ("up",): ["xdotool", "mouseup", "1"],
@@ -58,6 +62,7 @@ class InputArgv(unittest.TestCase):
         refused = [
             ("click", "1024", "0"),
             ("click", "-1", "0"),
+            ("click", "1", "2", "--double", "--triple"),
             ("click", "1.5", "2"),
             ("move", "0", "768"),
             ("drag", "0", "0", "2000", "0"),

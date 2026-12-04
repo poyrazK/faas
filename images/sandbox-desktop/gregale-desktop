@@ -8,7 +8,7 @@ operation with an argv, never shell text:
 
   screenshot [--format png|jpeg] [--quality N] [--base64]
                                                  the screen on stdout
-  click X Y [--button left|right|middle] [--double]
+  click X Y [--button left|right|middle] [--double|--triple]
   move X Y
   down [--button B] / up [--button B]
   drag X1 Y1 X2 Y2
@@ -163,7 +163,9 @@ def xdotool_argv(cmd, args, size):
     if cmd == "click":
         x, y = parse_point(args.x, args.y, size)
         argv = ["xdotool", "mousemove", x, y] + press(BUTTONS[args.button])
-        if args.double:
+        # A double or triple click repeats the press 80 ms apart, inside every
+        # toolkit's multi-click interval; a triple click selects a line or field.
+        for _ in range(2 if args.triple else 1 if args.double else 0):
             argv += ["sleep", "0.08"] + press(BUTTONS[args.button])
         return argv
     if cmd == "move":
@@ -1868,7 +1870,9 @@ def parser():
     s.add_argument("x")
     s.add_argument("y")
     s.add_argument("--button", choices=sorted(BUTTONS), default="left")
-    s.add_argument("--double", action="store_true")
+    clicks = s.add_mutually_exclusive_group()
+    clicks.add_argument("--double", action="store_true")
+    clicks.add_argument("--triple", action="store_true")
     s = sub.add_parser("move")
     s.add_argument("x")
     s.add_argument("y")

@@ -13,6 +13,8 @@ turns, tool use, tokens, cost and time. The variants:
   tree    gregale_screenshot_sandbox_desktop with tree and the act tool's
           element action, as Gregale serves them
   pixels  the same tools without the tree fields and the element action
+  tree-default  every screenshot and act answer carries the focused
+          window's tree, so the agent need not ask for it
 
   python3 scripts/agent-eval/desktop_eval.py run --variants tree,pixels \\
       --ssh ubuntu@host --ssh-key key.pem --sudo --image gregale/sandbox-desktop:eval
@@ -41,7 +43,7 @@ import agent_eval  # noqa: E402  (shares the Claude command parsing and runner)
 
 TASKS = HERE / "desktop_tasks.json"
 REPO = HERE.parent.parent
-VARIANTS = ("tree", "pixels")
+VARIANTS = ("tree", "pixels", "tree-default")
 SERVER = "desktop"
 TOOLS = (f"mcp__{SERVER}__gregale_screenshot_sandbox_desktop", f"mcp__{SERVER}__gregale_act_sandbox_desktop")
 DESKTOP_USER = "1000:1000"
@@ -50,7 +52,7 @@ PROMPT = ("You are using a Linux desktop (Xfce) through the gregale desktop tool
           "Work only through those tools: look at the screen, then act on it.\n\nTask: {task}\n\n"
           "When the task is done, reply with DONE and one line on what you did.")
 SETUP_KINDS = ("mkdir", "write", "start", "wait_http")
-CHECK_KINDS = ("file", "jsonl_last", "xfconf")
+CHECK_KINDS = ("file", "jsonl_last", "xfconf", "paths")
 
 
 class EvalError(Exception):
@@ -142,7 +144,10 @@ def _read(docker: Docker, name: str, path: str) -> str | None:
 def check_file(text: str | None, check: dict) -> tuple[bool, str]:
     if text is None:
         return False, f"{check['path']} is missing"
-    lines = [line.rstrip() for line in text.rstrip("\n").split("\n")]
+    raw = text.rstrip("\n").split("\n")
+    if check.get("line_ending") == "crlf" and not all(line.endswith("\r") for line in raw):
+        return False, f"{check['path']} does not end every line with CRLF"
+    lines = [line.rstrip() for line in raw]
     if lines != check["lines"]:
         return False, f"{check['path']} has {lines!r}"
     return True, f"{check['path']} matches"
@@ -152,6 +157,10 @@ def check_jsonl_last(text: str | None, check: dict) -> tuple[bool, str]:
     if not text or not text.strip():
         return False, f"nothing was submitted ({check['path']} is empty)"
     last = json.loads(text.strip().splitlines()[-1])
+    if "keys" in check:
+        if sorted(last) != sorted(check["keys"]):
+            return False, f"last submission has {sorted(last)!r}, want {sorted(check['keys'])!r}"
+        return True, "the last submission matches"
     wrong = {k: last.get(k) for k, v in check["fields"].items() if last.get(k) != v}
     present = [k for k in check.get("absent", []) if k in last]
     if wrong or present:
@@ -174,10 +183,22 @@ def check_xfconf(value: str | None, check: dict) -> tuple[bool, str]:
     return True, f"{check['channel']} {check['property']} = {check['equals']}"
 
 
+def check_paths(present: dict, check: dict) -> tuple[bool, str]:
+    missing = [p for p in check.get("exist", []) if not present.get(p)]
+    left = [p for p in check.get("absent", []) if present.get(p)]
+    if missing or left:
+        return False, f"missing {missing!r}, still there {left!r}"
+    return True, "every path is where it should be"
+
+
 def run_checks(docker: Docker, name: str, checks: list[dict]) -> list[dict]:
     results = []
     for check in checks:
-        if check["kind"] == "file":
+        if check["kind"] == "paths":
+            paths = check.get("exist", []) + check.get("absent", [])
+            present = {p: docker.exec(name, ["test", "-e", p], check=False).returncode == 0 for p in paths}
+            ok, why = check_paths(present, check)
+        elif check["kind"] == "file":
             ok, why = check_file(_read(docker, name, check["path"]), check)
         elif check["kind"] == "jsonl_last":
             ok, why = check_jsonl_last(_read(docker, name, check["path"]), check)
@@ -217,6 +238,8 @@ def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, 
     args = ["-sandbox", sandbox]
     if variant == "pixels":
         args.append("-pixels")
+    elif variant == "tree-default":
+        args.append("-tree-default")
     if docker.ssh:
         args += ["-ssh", docker.ssh] + (["-ssh-key", docker.ssh_key] if docker.ssh_key else [])
     if docker.sudo:

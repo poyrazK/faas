@@ -141,6 +141,40 @@ func TestDesktopEvalServerRunsTheToolsThroughExec(t *testing.T) {
 	}
 }
 
+func TestDesktopEvalTreeByDefaultAnswersWithTheTree(t *testing.T) {
+	fake := &fakeEvalDesktop{}
+	s, err := NewDesktopEvalServer(DesktopEvalOptions{Exec: fake.exec, TreeByDefault: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, st := mcp.NewInMemoryTransports()
+	ss, err := s.Connect(t.Context(), st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ss.Close() })
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "desktop-eval-test", Version: "1"}, nil).Connect(t.Context(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	for _, call := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "gde-1"}},
+		{"gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "gde-1", "action": "click", "x": 1, "y": 2, "settle_ms": 0}},
+	} {
+		res, text := evalCall(t, cs, call.name, call.args)
+		if res.IsError || !strings.Contains(text, "push button") {
+			t.Fatalf("%s: error=%v %s", call.name, res.IsError, text)
+		}
+	}
+	if _, err := NewDesktopEvalServer(DesktopEvalOptions{Exec: fake.exec, TreeByDefault: true, PixelsOnly: true}); err == nil {
+		t.Fatal("PixelsOnly with TreeByDefault was accepted")
+	}
+}
+
 func TestDesktopEvalPixelsRefusesTheTree(t *testing.T) {
 	cs, fake := connectDesktopEval(t, true)
 	res, _ := evalCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "gde-1", "action": "element", "screenshot": false})
