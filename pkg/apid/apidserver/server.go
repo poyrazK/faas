@@ -5319,6 +5319,9 @@ func (s *server) handler() http.Handler {
 	// Egress denials and abuse signals, fleet-wide (ADR-20261127100000).
 	mux.HandleFunc("GET /v1/admin/obs/egress",
 		s.authLimited(s.requireOperatorSessionRead(s.obsEgress)))
+	// WAF emergency rule matches by rule and app (ADR-20261202210153 amendment 2).
+	mux.HandleFunc("GET /v1/admin/obs/waf-emergency",
+		s.authLimited(s.requireOperatorSessionRead(s.obsWAFEmergency)))
 	mux.HandleFunc("GET /v1/admin/obs/nodes/{name}/heartbeats",
 		s.authLimited(s.requireOperatorRead(s.obsNodeHeartbeats)))
 	mux.HandleFunc("GET /v1/admin/obs/nodes/{name}/probe-notifications",
