@@ -416,6 +416,48 @@ tests:
 	testCacheActivityPromQL(t, fixture)
 }
 
+func TestCacheWakeTelemetryDetectsDropsByScrapeTime(t *testing.T) {
+	alert := func(app string, cutoff int64) string {
+		return CacheRefreshWakeAlertQuery(app, "rule", "1h", time.Unix(cutoff, 0))
+	}
+	fixture := fmt.Sprintf(`evaluation_interval: 15s
+tests:
+- interval: 15s
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
+    values: '1x244'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="local",gateway_topology="single-box"}'
+    values: '1x244'
+  - series: 'gateway_response_cache_activity_app_last_drop_timestamp_seconds{job="gatewayd-internal",instance="local",gateway_topology="single-box",app="new-marker"}'
+    values: '_x3 29x241'
+  - series: 'gateway_response_cache_activity_app_last_drop_timestamp_seconds{job="gatewayd-internal",instance="local",gateway_topology="single-box",app="changed-marker"}'
+    values: '29x2 28x241'
+  promql_expr_test:
+  - expr: '%s'
+    eval_time: 3630s
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 3630s
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 3630s
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 3645s
+    exp_samples:
+    - labels: '{}'
+      value: 0
+  - expr: '%s'
+    eval_time: 3645s
+    exp_samples:
+    - labels: '{}'
+      value: 0
+`, alert("new-marker", 30), alert("changed-marker", 30),
+		CacheActivityQuery("new-marker", "1h", time.Unix(30, 0)),
+		alert("new-marker", 45), alert("changed-marker", 45))
+	testCacheActivityPromQL(t, fixture)
+}
+
 func TestCacheTelemetryDetectsRecoveredGapsAcrossWindowStart(t *testing.T) {
 	from := time.Unix(15*60, 0)
 	recovered := time.Unix(25*60, 0)

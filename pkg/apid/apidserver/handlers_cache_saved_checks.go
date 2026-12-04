@@ -109,12 +109,15 @@ func (s *server) runCacheSavedCheck(w http.ResponseWriter, r *http.Request, acct
 		s.writeCacheSavedCheckError(w, err)
 		return
 	}
+	// The store retains the latest run for the saved check. This response
+	// belongs to the request that ran the inspection, even when it finishes later.
+	check.LastRun = &run
 	writeJSON(w, http.StatusOK, check)
 }
 
 func (s *server) inspectSavedCacheCheck(ctx context.Context, app state.App, check api.CacheSavedCheck, allGateways bool) api.CacheSavedCheckRun {
 	run := api.CacheSavedCheckRun{
-		CheckedAt: time.Now().UTC(), ExpectedContentVersion: check.ExpectedContentVersion,
+		CheckedAt: time.Now().UTC().Truncate(time.Microsecond), ExpectedContentVersion: check.ExpectedContentVersion,
 	}
 	rule, problem := s.findCacheCheckRule(ctx, app, check.RuleID)
 	if problem == nil {

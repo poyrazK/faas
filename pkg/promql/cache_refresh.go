@@ -82,10 +82,18 @@ func cacheGatewayTelemetryCoverage(appID, window, start string) string {
 	baselineGap := cacheActivityBaselineGap(window, start)
 	evictionGap := fmt.Sprintf(`(max_over_time(faas_cache_activity_eviction_gap[%s]) > 0)`, window)
 	discoveryGap := fmt.Sprintf(`(max_over_time(faas_cache_activity_discovery_gap[%s]) > 0)`, window)
-	dropGap := fmt.Sprintf(`((max_over_time(%s[%s]) > %s) or (max_over_time(%s[%s]) > %s))`,
-		dropped, window, start, appDropped, window, start)
+	dropGap := "(" + cacheActivityDropGap(dropped, window, start) + " or " + cacheActivityDropGap(appDropped, window, start) + ")"
 	return "((" + split + " or on() " + singleBox + ") unless on() (" +
 		strings.Join([]string{stale, unsupported, historyGap, restartGap, departedGap, baselineGap, evictionGap, discoveryGap, dropGap}, " or on() ") + "))"
+}
+
+// Compare drop markers across collector samples using their values as change
+// markers. Gateway wall time can differ from the collector's window cutoffs.
+func cacheActivityDropGap(selector, window, start string) string {
+	return fmt.Sprintf(
+		`((changes(%[1]s[%[2]s]) > 0) or (last_over_time(%[1]s[%[2]s]) != (%[1]s @ %[3]s))`+
+			` or ((last_over_time(%[1]s[%[2]s]) > 0) unless (%[1]s @ %[3]s)))`,
+		selector, window, start)
 }
 
 func cacheActivityBaselineGap(window, start string) string {

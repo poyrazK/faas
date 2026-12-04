@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
@@ -138,5 +140,83 @@ func TestCacheSavedChecksRunMetadataAndRevalidateDeletedRule(t *testing.T) {
 	}
 	if rec := env.Do(t, http.MethodPost, runPath, nil, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("deleted check was still runnable: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestCacheSavedCheckReturnsRequestedRunDuringConcurrentRuns(t *testing.T) {
+	env := apidserver.Setup(t, api.PlanPro)
+	appID := apidserver.MustSeedApp(t, env, "shop")
+	store := *env.Store()
+	rule, err := store.CreateEdgeRule(t.Context(), state.CreateEdgeRuleParams{
+		AccountID: (*env.Acct()).ID, AppID: appID, Enabled: true,
+		Kind: state.EdgeRuleKindCache, MatchHost: "*", MatchPath: "/api/pricing",
+		Action: state.EdgeRuleAction{Kind: state.EdgeRuleKindCache, Cache: &state.EdgeRuleCacheAction{MaxAgeSeconds: 60}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspection := api.CacheSavedCheckRequest{RuleID: rule.ID, Inspection: api.CacheInspectRequest{Host: "shop.gregale.dev", Path: rule.MatchPath}}
+	saved, err := store.CreateCacheSavedCheck(t.Context(), appID, inspection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetCacheSavedCheckVersion(t.Context(), appID, saved.ID, "pricing-42"); err != nil {
+		t.Fatal(err)
+	}
+
+	started, resume := make(chan struct{}), make(chan struct{})
+	resumeFleet := sync.OnceFunc(func() { close(resume) })
+	var reads atomic.Int32
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		version := "pricing-42"
+		if reads.Add(1) == 1 {
+			close(started)
+			select {
+			case <-resume:
+			case <-r.Context().Done():
+				return
+			}
+			version = "pricing-41"
+		}
+		_ = json.NewEncoder(w).Encode(api.CacheInspectControlResponse{
+			AppID: appID, RuleID: rule.ID,
+			Result: api.CacheInspectResult{State: "fresh", Tier: "local", ContentVersion: version,
+				AgeSeconds: new(int64), FreshForSeconds: new(int64)},
+		})
+	}))
+	defer gateway.Close()
+	defer resumeFleet()
+	(*env.S()).WithGatewaydControlURL(gateway.URL)
+	runPath := "/v1/apps/shop/cache-saved-checks/" + saved.ID + "/run"
+
+	fleet := make(chan *httptest.ResponseRecorder, 1)
+	go func() { fleet <- env.Do(t, http.MethodPost, runPath+"?all_gateways=true", nil, nil) }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("fleet inspection did not start")
+	}
+	single := env.Do(t, http.MethodPost, runPath, nil, nil)
+	resumeFleet()
+	var result api.CacheSavedCheck
+	if single.Code != http.StatusOK || json.Unmarshal(single.Body.Bytes(), &result) != nil ||
+		result.LastRun == nil || result.LastRun.Result == nil || result.LastRun.Result.ContentVersion != "pricing-42" {
+		t.Fatalf("single inspection = %d %s", single.Code, single.Body)
+	}
+	select {
+	case response := <-fleet:
+		var result api.CacheSavedCheck
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &result) != nil ||
+			result.LastRun == nil || result.LastRun.Result != nil || len(result.LastRun.Gateways) != 1 ||
+			result.LastRun.Gateways[0].Result.ContentVersion != "pricing-41" {
+			t.Fatalf("fleet inspection = %d %s", response.Code, response.Body)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("fleet inspection did not finish")
+	}
+	current, err := store.GetCacheSavedCheck(t.Context(), appID, saved.ID)
+	if err != nil || current.LastRun == nil || current.LastRun.Result == nil ||
+		!current.LastRun.CheckedAt.Equal(result.LastRun.CheckedAt) || current.LastRun.Result.ContentVersion != "pricing-42" {
+		t.Fatalf("latest recorded inspection = %+v, error = %v", current.LastRun, err)
 	}
 }

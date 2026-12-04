@@ -185,6 +185,52 @@ func TestCacheRefreshImpactRejectsUnprovenBaselines(t *testing.T) {
 	}
 }
 
+func TestCacheRefreshImpactChecksChangesToCompetingRules(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		before, after string
+		priority      int
+		changeAfter   bool
+		expires       bool
+		wantBaseline  bool
+	}{
+		{name: "a higher priority rule takes different routes", before: "/api/catalog", after: "/api/pricing", priority: 10},
+		{name: "equal priority can still compete", before: "/api/catalog", after: "/api/pricing", priority: 50},
+		{name: "a change after both measurement windows", before: "/api/catalog", after: "/api/pricing", priority: 10, changeAfter: true, wantBaseline: true},
+		{name: "a lower priority rule cannot take traffic", before: "/api/catalog", after: "/api/pricing", priority: 60, wantBaseline: true},
+		{name: "an unrelated glob", before: "/pages/*", after: "/beta/*", priority: 10, wantBaseline: true},
+		{name: "a competing rule expires during the after window", before: "/api/catalog", after: "/api/catalog", priority: 10, expires: true},
+		{name: "stable competing rule", before: "/api/catalog", after: "/api/catalog", priority: 10, wantBaseline: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rule, history, switchAt := refreshImpactTestHistory()
+			rule.MatchPath, rule.Priority = "/api/*", 50
+			if tc.changeAfter {
+				history.versions[0].CreatedAt = switchAt.Add(26 * time.Hour)
+			}
+			for i := range history.versions {
+				version := &history.versions[i]
+				version.Rules[0].MatchPath, version.Rules[0].Priority = rule.MatchPath, rule.Priority
+				competing := version.Rules[0]
+				competing.ID, competing.Priority, competing.MatchPath = "specific", tc.priority, tc.before
+				if i == 0 || (!tc.changeAfter && i == 1) {
+					competing.MatchPath = tc.after
+				}
+				if tc.expires {
+					expiresAt := switchAt.Add(8 * time.Hour)
+					competing.ExpiresAt = &expiresAt
+				}
+				version.Rules = append(version.Rules, competing)
+				version.RuleCount++
+			}
+			change, _, err := recordedCacheRefreshChange(t.Context(), history, rule, switchAt.Add(48*time.Hour))
+			if err != nil || (change != nil) != tc.wantBaseline {
+				t.Fatalf("recorded change = %+v, err = %v, want usable baseline = %v", change, err, tc.wantBaseline)
+			}
+		})
+	}
+}
+
 func TestEdgeRuleStatsScopesCacheRefreshImpact(t *testing.T) {
 	store := state.NewMemStore()
 	ctx := t.Context()

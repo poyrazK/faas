@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -91,6 +93,7 @@ func recordedCacheRefreshChange(ctx context.Context, history state.EdgeRuleSetVe
 	previousVersion := versions[0].Version + 1
 	var change *api.CacheRefreshImpactChange
 	var beforeStart time.Time
+	var snapshots []state.EdgeRuleSetVersion
 	for _, recorded := range versions {
 		if recorded.Version != previousVersion-1 || recorded.CreatedAt.IsZero() || recorded.CreatedAt.After(previousTime) {
 			return nil, 0, nil
@@ -103,6 +106,7 @@ func recordedCacheRefreshChange(ctx context.Context, history state.EdgeRuleSetVe
 			snapshot.AppID != current.AppID || len(snapshot.Rules) != snapshot.RuleCount {
 			return nil, 0, nil
 		}
+		snapshots = append(snapshots, snapshot)
 		i := slices.IndexFunc(snapshot.Rules, func(r state.EdgeRule) bool { return r.ID == current.ID })
 		if i < 0 {
 			return nil, 0, nil
@@ -126,11 +130,111 @@ func recordedCacheRefreshChange(ctx context.Context, history state.EdgeRuleSetVe
 			expected = historical
 		}
 		if change != nil && !snapshot.CreatedAt.After(beforeStart) {
+			if !stableCacheRefreshCompetitors(snapshots, current, beforeStart) {
+				return nil, 0, nil
+			}
 			return change, versions[0].Version, nil
 		}
 		previousVersion, previousTime = recorded.Version, snapshot.CreatedAt
 	}
 	return nil, 0, nil
+}
+
+// Compare rules that could take GETs from the measured rule. The two
+// windows must see the same competing selectors, including their priority.
+func stableCacheRefreshCompetitors(snapshots []state.EdgeRuleSetVersion, selected state.EdgeRule, beforeStart time.Time) bool {
+	afterStart := beforeStart.Add(cacheRefreshImpactWindow + time.Hour)
+	var baseline []state.EdgeRule
+	var haveBaseline bool
+	for _, start := range []time.Time{beforeStart, afterStart} {
+		until := start.Add(cacheRefreshImpactWindow)
+		for _, snapshot := range snapshots {
+			if !snapshot.CreatedAt.Before(until) {
+				continue
+			}
+			from := snapshot.CreatedAt
+			if from.Before(start) {
+				from = start
+			}
+			var competitors []state.EdgeRule
+			for _, rule := range snapshot.Rules {
+				if !cacheRefreshRuleCanCompete(rule, selected) || rule.EdgeRuleExpired(from) {
+					continue
+				}
+				if rule.ExpiresAt != nil && rule.ExpiresAt.Before(until) {
+					return false
+				}
+				competitors = append(competitors, rule)
+			}
+			if !haveBaseline {
+				baseline, haveBaseline = competitors, true
+			} else if !slices.EqualFunc(baseline, competitors, sameCacheRefreshCompetitor) {
+				return false
+			}
+			if !snapshot.CreatedAt.After(start) {
+				break
+			}
+			until = snapshot.CreatedAt
+		}
+	}
+	return haveBaseline
+}
+
+func cacheRefreshRuleCanCompete(rule, selected state.EdgeRule) bool {
+	if rule.ID == selected.ID || rule.Kind != state.EdgeRuleKindCache ||
+		!rule.Enabled || rule.Mode == state.EdgeRuleModeLog || rule.Action.Cache == nil ||
+		rule.Priority > selected.Priority ||
+		(len(rule.MatchMethods) != 0 && !slices.Contains(rule.MatchMethods, http.MethodGet)) ||
+		(len(rule.Action.Cache.Methods) != 0 && !slices.Contains(rule.Action.Cache.Methods, http.MethodGet)) {
+		return false
+	}
+	return cacheRefreshHostsMayOverlap(rule.MatchHost, selected.MatchHost) &&
+		cacheRefreshPathsMayOverlap(rule.MatchPath, selected.MatchPath)
+}
+
+func sameCacheRefreshCompetitor(a, b state.EdgeRule) bool {
+	return a.ID == b.ID && a.Priority == b.Priority && a.CreatedAt.Equal(b.CreatedAt) &&
+		strings.EqualFold(a.MatchHost, b.MatchHost) && a.MatchPath == b.MatchPath &&
+		maps.Equal(a.MatchHeaders, b.MatchHeaders) && reflect.DeepEqual(a.Match, b.Match)
+}
+
+func cacheRefreshHostsMayOverlap(a, b string) bool {
+	if api.IsEdgeRuleAppHosts(a) || api.IsEdgeRuleAppHosts(b) {
+		return true
+	}
+	const wildcard = "*?%_\\"
+	if !strings.ContainsAny(a, wildcard) {
+		return api.EdgeRuleHostMatches(b, a)
+	}
+	if !strings.ContainsAny(b, wildcard) {
+		return api.EdgeRuleHostMatches(a, b)
+	}
+	// When neither pattern escapes characters, their literal suffixes
+	// can establish that they cannot match the same hostname.
+	if strings.Contains(a, "\\") || strings.Contains(b, "\\") {
+		return true
+	}
+	a, b = strings.ToLower(strings.TrimSpace(a)), strings.ToLower(strings.TrimSpace(b))
+	a, b = a[strings.LastIndexAny(a, wildcard)+1:], b[strings.LastIndexAny(b, wildcard)+1:]
+	return strings.HasSuffix(a, b) || strings.HasSuffix(b, a)
+}
+
+func cacheRefreshPathsMayOverlap(a, b string) bool {
+	if a == "" || b == "" {
+		return true
+	}
+	const wildcard = "*?[\\"
+	i, j := strings.IndexAny(a, wildcard), strings.IndexAny(b, wildcard)
+	if i < 0 {
+		match, err := api.MatchEdgeRulePath(b, a)
+		return match || err != nil
+	}
+	if j < 0 {
+		match, err := api.MatchEdgeRulePath(a, b)
+		return match || err != nil
+	}
+	// Disjoint literal prefixes prove the globs cannot share a path.
+	return strings.HasPrefix(a[:i], b[:j]) || strings.HasPrefix(b[:j], a[:i])
 }
 
 func sameCacheRefreshPolicy(a, b state.EdgeRule, allowModeChange bool) bool {
