@@ -32,7 +32,7 @@ boot must always work.
 2. Admission, billing, metering and invariant 2 are unchanged: they keep
    `BillableRAMMB` (`ram_mb + 8`). The headroom is a kill fence, not a
    reservation. Measured admission (ADR-909) already sees what VMs really use.
-3. No `memory.high` below the fence. Database VMs use one (ADR-1027) because
+3. ~~No `memory.high` below the fence.~~ Reversed by amendment "app memory.high" below. Database VMs use one (ADR-1027) because
    their excess is reclaimable page cache; an app guest's excess is hot
    anonymous memory and VMM pages, which `memory.high` would only throttle.
 4. Builder VMs (`BuilderMemoryMaxMB`) and database VMs keep their own fences.
@@ -57,3 +57,30 @@ boot must always work.
   customers chose; rejected.
 - **Raise `PerVMOverheadMB`.** Moves billing and admission for every VM to fix
   a fence problem; rejected.
+
+## Amendment "app memory.high" (2026-12-04)
+
+Decision 3 is reversed: an app, job or sandbox VM's `memory.high` is its
+billed RAM, `ram_mb + 8` (`memory.max` less `AppVMHeadroomMB`), the value
+database VMs already use. vmmd writes it in the pre-boot fence, before
+Firecracker runs. Builders keep none. Nodes running the native launcher keep
+none either: the native capture allowance widens only `memory.max`, and a
+capture held at the ordinary `memory.high` would be throttled.
+
+**Why.** The guest's disk writes reach its drives through the host page
+cache, which cgroup v2 charges to the VM's scope. With only `memory.max`, a
+guest that has touched its RAM and then writes more than the headroom kills
+Firecracker. Measured on metal (EC2 nested KVM, 2026-12-04, writes of 1.5×
+guest RAM): with `memory.high` unset, both a 256 MB and a 1 GB VM were
+OOM-killed on the first write. At `ram_mb + 8`, three writes each passed,
+peaking 22 MB (256 MB) and 15 MB (1 GB) under `memory.max`. At `ram_mb + 24`
+they passed too, but the 1 GB VM reached 1 MB under `memory.max`.
+
+**The cost decision 3 feared did not show.** Filling a 256 MB guest's RAM
+five times took 1.3 s unset and 1.4 s at `ram_mb + 8`: the kernel stays
+under `memory.high` by reclaiming Firecracker's file-backed pages, which do
+not slow the guest. A snapshot-restore bench (1 GB guest, 30 cycles, A/B/A/B)
+showed no difference beyond the test host's noise (p50 290–494 ms with and
+332–422 ms without). The kill fence (`memory.max`), admission and billing are
+unchanged. A snapshot capture's wider `memory.max` raises `memory.high` with
+it and restores it afterwards.
