@@ -2353,6 +2353,7 @@ func (s *server) scanService(
 		pw.UnsetEnvKeys, pw.ImportedEnvKeys, pw.UnsetEnvKeyReasons = projectsetup.SplitEnvImport(
 			withoutRedisProvidedKeys(w.Name, withoutProvidedKeys(w.Name, unset, composePostgres), composeRedis), envImport)
 		warnings = append(warnings, projectsetup.RewrittenEnvNotes(w.Name, pw.ImportedEnvKeys, envImport)...)
+		warnings = append(warnings, projectsetup.ReservedEnvNotes(w.Name, envImport)...)
 		slug := w.AppSlug
 		if slug == "" {
 			slug = w.Name

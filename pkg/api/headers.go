@@ -427,6 +427,19 @@ const (
 // (ADR-20261018101500 amendment 2026-10-31).
 const PublicAPIURLEnv = "GREGALE_API_URL"
 
+// DefaultPublicAPIURL is the GREGALE_API_URL schedd hands workloads when the
+// installation configures no FAAS_PUBLIC_API_URL. The SDK docs read the key,
+// and the Flags SDK has no default of its own.
+const DefaultPublicAPIURL = "https://api.gregale.dev"
+
+// AppSettablePlatformEnvKey reports the platform keys an app may set itself,
+// which then replace Gregale's value: GREGALE_API_URL, so an app can call
+// another installation's API. A Compose `environment:` value of one imports
+// like any plain value (ADR-20261023085230).
+func AppSettablePlatformEnvKey(key string) bool {
+	return key == PublicAPIURLEnv
+}
+
 // IsPlatformIdentityEnvKey identifies keys that are owned by Gregale rather
 // than by the customer app. It is shared by the scheduler and guest-init so
 // the precedence rule remains explicit at both ends of the wake pipeline.

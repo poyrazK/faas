@@ -32,7 +32,9 @@ const (
 )
 
 // EnvImport is one service's import decision: the values to write and, for
-// each other key, why it is not imported. Rewritten maps a key whose Compose
+// each other key, why it is not imported. Reserved lists the GREGALE_* and
+// FAAS_* keys the service sets that Gregale sets itself, so their Compose
+// values are never used; the plan says so. Rewritten maps a key whose Compose
 // value called another project service over HTTP to the Docker host it named
 // (ADR-20261026181020); its value in Values is the Gregale address.
 // Plaintext marks rewritten keys whose https or wss value imports as the
@@ -40,6 +42,7 @@ const (
 type EnvImport struct {
 	Values    map[string]string
 	Skipped   map[string]string
+	Reserved  []string
 	Rewritten map[string]string
 	Plaintext map[string]bool
 }
@@ -67,7 +70,12 @@ func PlanEnvImport(env reposcan.ComposeEnv, service string, callable []string, l
 		services = append(services, strings.ToLower(name))
 	}
 	for key, value := range env.Services[service] {
-		if PlatformProvidedEnvKey(key) {
+		if PlatformProvidedEnvKey(key) && !api.AppSettablePlatformEnvKey(key) {
+			// PORT follows the service's port, which a Compose file
+			// usually repeats; other platform keys are worth a note.
+			if key != "PORT" {
+				out.Reserved = append(out.Reserved, key)
+			}
 			continue
 		}
 		if value != nil {
@@ -107,7 +115,26 @@ func PlanEnvImport(env reposcan.ComposeEnv, service string, callable []string, l
 			out.Skipped[key] = EnvSkipSecretRef
 		}
 	}
+	slices.Sort(out.Reserved)
 	return out
+}
+
+// ReservedEnvNotes is the plan note for a service whose `environment:` sets
+// keys Gregale sets itself, whose Compose values are not used. Without it the
+// values vanished: the plan neither imported them nor listed them as unset.
+func ReservedEnvNotes(service string, plan EnvImport) []string {
+	if len(plan.Reserved) == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("%s: %s in environment: %s set by Gregale; the Compose %s not used",
+		service, strings.Join(plan.Reserved, ", "), pluralVerb(len(plan.Reserved), "is", "are"), pluralVerb(len(plan.Reserved), "value is", "values are"))}
+}
+
+func pluralVerb(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // RewrittenEnvNotes are the plan notes for imported keys whose Compose value

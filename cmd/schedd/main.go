@@ -799,7 +799,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		go grantor.Run(ctx)
 	}
 	// Workloads reach this installation's API through GREGALE_API_URL; unset
-	// leaves the SDK default, https://api.gregale.dev.
+	// hands them api.DefaultPublicAPIURL (https://api.gregale.dev).
 	engine.WithPublicAPIURL(os.Getenv("FAAS_PUBLIC_API_URL"))
 	engine.WithWorkloadS3(os.Getenv("FAAS_PUBLIC_S3_ENDPOINT"), os.Getenv("FAAS_PUBLIC_S3_REGION"))
 	if leaseGuard != nil {

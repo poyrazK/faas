@@ -197,3 +197,19 @@ gaps. The owner decided the three marked *decision* on 2026-10-31.
   its own.
 - **Docs.** The guide named `worker.source` for external brokers; nothing
   applies that field. Brokers are declared under `triggers:`.
+
+## Amendment 2026-12-04 — GREGALE_API_URL always set
+
+Prod configured no `FAAS_PUBLIC_API_URL`, so apps there had no
+`GREGALE_API_URL`, while the SDK docs read it
+(`createClient(process.env.GREGALE_API_URL!, …)`) and the Flags SDK has no
+default. schedd now hands `api.DefaultPublicAPIURL`
+(`https://api.gregale.dev`) when the variable is unset, as it does for the
+S3 endpoint; other installations still set `FAAS_PUBLIC_API_URL`. An app's
+own value wins whether it is a variable or in its manifest (api_env outranks
+manifest env in the guest, so schedd checks both).
+
+A Compose `environment:` value of `GREGALE_API_URL` now imports like any
+plain value (ADR-20261023085230); the deploy plan used to drop every
+`GREGALE_*` value without a word. Other `GREGALE_*` and `FAAS_*` keys stay
+Gregale's, and the plan names any a service sets.
