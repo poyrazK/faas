@@ -335,10 +335,13 @@ func releaseResponseContent(spec *Spec, response *Response, hasDocuments bool, b
 			}
 		}
 		_, duplicate := normalized[media]
-		if duplicate || !releaseResponseSchemaReady(spec, schema, 0, budget) {
+		if duplicate {
 			return nil, false
 		}
 		normalized[media] = schema
+		if !releaseResponseSchemaReady(spec, schema, 0, budget) {
+			opaqueMedia[media] = true
+		}
 	}
 	return normalized, true
 }
@@ -349,6 +352,11 @@ func releaseResponseSchemaReady(spec *Spec, schema *Schema, depth int, budget *i
 	}
 	resolved := schema
 	for hops := 0; resolved.Ref != ""; hops++ {
+		// OpenAPI 3.1 applies adjacent constraints alongside the reference.
+		// Retained snapshots omit the raw keywords on the referencing schema.
+		if strings.HasPrefix(spec.OpenAPIVersion(), "3.1.") && (resolved.Raw == nil || schemaReferenceHasConstraints(resolved.Raw)) {
+			return false
+		}
 		name, local := strings.CutPrefix(resolved.Ref, "#/components/schemas/")
 		if !local || hops >= 8 || spec.Components[name] == nil {
 			return false

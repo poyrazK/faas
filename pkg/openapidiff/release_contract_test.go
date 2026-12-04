@@ -347,6 +347,63 @@ func TestDeploymentContractResolvesResponseReferencesForAdditions(t *testing.T) 
 	})
 }
 
+func TestDeploymentContractHandlesReferenceSiblings(t *testing.T) {
+	document := func(version, response, textType string) *Spec {
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":%q,"info":{"title":"Orders","version":"1"},
+			"components":{"schemas":{"Order":{"type":"object","properties":{"id":{"type":"string"}}}}},
+			"paths":{"/orders":{"get":{"responses":{"200":{"description":"ok","content":{
+				"application/json":{"schema":%s},
+				"text/plain":{"schema":{"type":%q}}
+			}}}}}}
+		}`, version, response, textType))
+	}
+	const ref = `{"$ref":"#/components/schemas/Order"}`
+	const constrained = `{"$ref":"#/components/schemas/Order","required":["id"]}`
+	const annotated = `{"$ref":"#/components/schemas/Order","description":"An order"}`
+	for _, tc := range []struct {
+		name, version, baseline, target string
+		snapshot, incomplete            bool
+	}{
+		{name: "constraint removed", version: "3.1.0", baseline: constrained, target: ref, incomplete: true},
+		{name: "constraint added", version: "3.1.0", baseline: ref, target: constrained, incomplete: true},
+		{name: "annotation", version: "3.1.0", baseline: annotated, target: ref},
+		{name: "OpenAPI 3.0", version: "3.0.3", baseline: constrained, target: ref},
+		{name: "retained reference", version: "3.1.0", baseline: constrained, target: ref, snapshot: true, incomplete: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			baseline := document(tc.version, tc.baseline, "string")
+			target := document(tc.version, tc.target, "integer")
+			var out api.ReleaseDiffAPIContract
+			if tc.snapshot {
+				for _, spec := range []**Spec{&baseline, &target} {
+					raw, _, err := MarshalSnapshot(*spec)
+					if err != nil {
+						t.Fatal(err)
+					}
+					*spec, err = UnmarshalSnapshot(raw)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				out.RequestStatus = api.ReleaseDiffContractUnavailable
+			}
+			CompareDeploymentContracts(baseline, target, !tc.snapshot, &out)
+			if out.BreakingCount != 1 || out.Breaking[0].Kind != "type_change" || out.Breaking[0].MediaType != "text/plain" || out.AdditionCount != 0 {
+				t.Fatalf("unrelated text response change must remain visible: %+v", out)
+			}
+			if tc.incomplete {
+				if out.Status != api.ReleaseDiffContractPartial || out.UnknownCount != 1 ||
+					out.Unknowns[0].Kind != "response_comparison_incomplete" || out.Unknowns[0].MediaType != "application/json" {
+					t.Fatalf("reference should make only its media type incomplete: %+v", out)
+				}
+			} else if out.Status != api.ReleaseDiffContractComplete || out.UnknownCount != 0 {
+				t.Fatalf("reference should be comparable: %+v", out)
+			}
+		})
+	}
+}
+
 func TestDeploymentContractCapsDetailsAndKeepsDeterministicCounts(t *testing.T) {
 	paths := make([]string, 0, api.ReleaseDiffContractFindingsMax+3)
 	for i := api.ReleaseDiffContractFindingsMax + 2; i >= 0; i-- {

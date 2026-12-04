@@ -259,13 +259,9 @@ func (parser *requestParser) resolve(raw any, category, location string, depth i
 		parser.unknown("unresolved_local_reference", location)
 		return nil, false
 	}
-	if category == "schemas" && strings.HasPrefix(parser.spec.version, "3.1.") {
-		for key := range value {
-			if key != "$ref" && !requestAnnotation(key) {
-				parser.unknown("reference_siblings_not_compared", location)
-				return nil, false
-			}
-		}
+	if category == "schemas" && strings.HasPrefix(parser.spec.version, "3.1.") && schemaReferenceHasConstraints(value) {
+		parser.unknown("reference_siblings_not_compared", location)
+		return nil, false
 	}
 	if refs[name] {
 		parser.unknown("recursive_reference_not_compared", location)
@@ -304,6 +300,15 @@ func requestDecodePointer(value string) (string, bool) {
 		}
 	}
 	return strings.NewReplacer("~1", "/", "~0", "~").Replace(value), true
+}
+
+func schemaReferenceHasConstraints(schema map[string]any) bool {
+	for key := range schema {
+		if key != "$ref" && !requestAnnotation(key) {
+			return true
+		}
+	}
+	return false
 }
 
 func requestAnnotation(key string) bool {

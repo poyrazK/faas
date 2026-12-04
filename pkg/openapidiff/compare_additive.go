@@ -184,11 +184,17 @@ func CompareAdditive(baseline, proposed *Spec) []AdditiveChange {
 
 // appendAdditiveProperties walks the schema body and emits one
 // AdditivePropertyAdded per property present in proposed but not
-// in baseline. Recursion mirrors [Compare]'s traversal so the
-// additive walks the same surface as the break signal.
-func appendAdditiveProperties(out []AdditiveChange, location AdditiveChange, base, prop *Schema, baseline, proposed *Spec, depth int) []AdditiveChange {
-	if depth >= maxSchemaComparisonDepth {
+// in baseline. Bound expansion of references, which may be recursive.
+// Inline properties and items are finite and keep their full traversal.
+func appendAdditiveProperties(out []AdditiveChange, location AdditiveChange, base, prop *Schema, baseline, proposed *Spec, referenceDepth int) []AdditiveChange {
+	if base == nil || prop == nil {
 		return out
+	}
+	if base.Ref != "" || prop.Ref != "" {
+		if referenceDepth >= maxSchemaComparisonDepth {
+			return out
+		}
+		referenceDepth++
 	}
 	base, prop = resolveRef(base, baseline), resolveRef(prop, proposed)
 	if base == nil || prop == nil || base.Ref != "" || prop.Ref != "" {
@@ -199,7 +205,7 @@ func appendAdditiveProperties(out []AdditiveChange, location AdditiveChange, bas
 		child.PathInSchema = joinPath(location.PathInSchema, "properties."+name)
 		child.Field = child.PathInSchema
 		if baseChild, ok := base.Properties[name]; ok {
-			out = appendAdditiveProperties(out, child, baseChild, propChild, baseline, proposed, depth+1)
+			out = appendAdditiveProperties(out, child, baseChild, propChild, baseline, proposed, referenceDepth)
 		} else {
 			out = append(out, child)
 		}
@@ -211,7 +217,7 @@ func appendAdditiveProperties(out []AdditiveChange, location AdditiveChange, bas
 		if base.Items == nil {
 			out = append(out, items)
 		} else {
-			out = appendAdditiveProperties(out, items, base.Items, prop.Items, baseline, proposed, depth+1)
+			out = appendAdditiveProperties(out, items, base.Items, prop.Items, baseline, proposed, referenceDepth)
 		}
 	}
 	return out
