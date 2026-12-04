@@ -13,6 +13,7 @@ bridge's toolset manifest's, so the agent sees what a stateless agent sees.
 import argparse
 import json
 import sys
+import urllib.error
 import urllib.request
 
 TOOL = "gregale_desktop"
@@ -25,7 +26,15 @@ def http(bridge: str, method: str, path: str, body: dict | None = None, timeout:
         with urllib.request.urlopen(req, timeout=timeout) as res:
             return json.loads(res.read())
     except urllib.error.HTTPError as e:
-        return json.loads(e.read() or b"{}") | {"error": f"bridge HTTP {e.code}"}
+        try:
+            body = json.loads(e.read() or b"{}")
+        except ValueError:
+            body = {}
+        return (body if isinstance(body, dict) else {}) | {"error": f"bridge HTTP {e.code}"}
+    except (OSError, ValueError) as e:
+        # A bridge that restarted, a call past the timeout or an answer that
+        # is not JSON is one failed tool call, not the end of the server.
+        return {"error": f"bridge: {e}"}
 
 
 def tool_definition(bridge: str) -> dict:

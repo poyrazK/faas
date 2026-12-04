@@ -3,6 +3,7 @@ package mcpmanagement
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"image"
@@ -214,6 +215,27 @@ func TestTreeByDefault(t *testing.T) {
 	}
 	if res, _ = desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "tree": true}); !res.IsError {
 		t.Fatal("a tree asked for by name that fails did not fail the call")
+	}
+	if res, _ = desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "tree_scope": "all"}); !res.IsError {
+		t.Fatal("a tree asked for by its scope that fails did not fail the call")
+	}
+}
+
+// TestTreeAfterActionNeverFails: once an action ran, a tree that cannot be
+// read, even because the call ran out of time, is tree_error: a failed call
+// would have the agent run the action again.
+func TestTreeAfterActionNeverFails(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m := &management{desktopExec: func(ctx context.Context, _ string, _ []string, _ map[string]string, _ time.Duration, _ int) (DesktopExecResult, error) {
+		return DesktopExecResult{}, ctx.Err()
+	}}
+	out := map[string]any{}
+	if err := m.desktopTree(ctx, "sbx-desktop", []string{"tree", "--scope", "window"}, false, true, out); err != nil || out["tree_error"] == nil {
+		t.Fatalf("after an action: err %v, answer %v; want tree_error", err, out)
+	}
+	if err := m.desktopTree(ctx, "sbx-desktop", []string{"tree", "--scope", "window"}, false, false, map[string]any{}); err == nil {
+		t.Fatal("a screenshot whose time ran out answered")
 	}
 }
 

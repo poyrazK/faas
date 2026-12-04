@@ -10,11 +10,13 @@
 // checkout's guest-init and gregale-desktop). The test stages it where an
 // agent-pool imaged would, with the platform sandbox layer and a fixture
 // scan sidecar, runs a scripted session, and then, with
-// FAAS_E2E_DESKTOP_BRIDGE=host:port, serves the tool to an agent outside
-// the host (scripts/agent-eval/desktop_eval.py --backend gregale) until it
-// posts /done: POST /call runs one gregale_desktop call and answers its
-// result and screenshot, POST /exec runs a command in the session's VM over
-// vmmd's SandboxCall (task setup and checks only, never the agent's path).
+// FAAS_E2E_DESKTOP_BRIDGE=127.0.0.1:port, serves the tool to an agent
+// outside the host, over an ssh tunnel (scripts/agent-eval/desktop_eval.py
+// --variants hosted --bridge URL), until it posts /done: POST /call runs one
+// gregale_desktop call and answers its result and screenshot, POST /exec
+// runs a command in the session's VM over vmmd's SandboxCall (task setup and
+// checks only, never the agent's path). The bridge has no authentication
+// and /exec runs as root in the VM, so it listens on loopback only.
 package agentchain_test
 
 import (
@@ -477,6 +479,10 @@ func serveDesktopBridge(t *testing.T, ctx context.Context, d *desktopTool, addr 
 		once.Do(func() { close(done) })
 		writeJSON(w, map[string]bool{"done": true}, nil)
 	})
+	// No authentication and a root /exec: reachable only from the host.
+	if host, _, err := net.SplitHostPort(addr); err != nil || !net.ParseIP(host).IsLoopback() {
+		t.Fatalf("FAAS_E2E_DESKTOP_BRIDGE=%q: the bridge listens on a loopback address only (127.0.0.1:port), reached over an ssh tunnel", addr)
+	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Fatalf("bridge listen: %v", err)

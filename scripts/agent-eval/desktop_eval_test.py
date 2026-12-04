@@ -76,6 +76,16 @@ class ToolUseTest(unittest.TestCase):
         use = de.tool_use(metrics)
         self.assertEqual(use, {"screenshots": 2, "tree_reads": 1, "actions": 3, "element_actions": 1, "pixel_actions": 1, "other_tools": 1})
 
+    def test_tree_variant_counts_the_default_tree_and_triple_clicks(self):
+        metrics = {"tool_calls": {de.TOOLS[0]: 2, de.TOOLS[1]: 3},
+                   "tool_inputs": [json.dumps(x) for x in (
+                       {"sandbox_id": "s"}, {"sandbox_id": "s", "tree": False},
+                       {"sandbox_id": "s", "action": "triple_click", "x": 1, "y": 2},
+                       {"sandbox_id": "s", "action": "key", "keys": ["Return"], "tree": False},
+                       {"sandbox_id": "s", "action": "type", "text": "hi", "screenshot": False})]}
+        use = de.tool_use(metrics, "tree")
+        self.assertEqual((use["screenshots"], use["tree_reads"], use["actions"], use["pixel_actions"]), (2, 2, 3, 1))
+
 
 class CommandTest(unittest.TestCase):
     def test_ssh_quotes_the_remote_docker_command(self):

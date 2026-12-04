@@ -38,6 +38,8 @@ type sandboxRunVMM struct {
 	busy      bool
 	// duringWake runs inside WakeSandbox.
 	duringWake func(fcvm.SandboxWakeRequest)
+	// wakeErr fails WakeSandbox.
+	wakeErr error
 }
 
 func newSandboxRunVMM() *sandboxRunVMM {
@@ -50,6 +52,9 @@ func (v *sandboxRunVMM) WakeSandbox(_ context.Context, req fcvm.SandboxWakeReque
 	v.woken = append(v.woken, req)
 	if v.duringWake != nil {
 		v.duringWake(req)
+	}
+	if v.wakeErr != nil {
+		return nil, v.wakeErr
 	}
 	return &fcvm.Instance{SandboxID: req.SandboxID, ExecutionOnly: true, Method: fcvm.WakeColdBoot}, nil
 }
@@ -301,9 +306,6 @@ func TestRunSandboxTakesOnlyJobImages(t *testing.T) {
 	}
 }
 
-// A template's commands reach the wake with its image, and the desktop
-// base's without one (ADR-20261124075005 amendment 2); commands without an
-// image on another base, or a ready command without a timeout, are refused.
 // TestRunSandboxWakeIsActivity: the boot and the desktop's or browser's
 // start commands are in flight while WakeSandbox runs, so quiet pause
 // cannot freeze a session that is still starting; it is idle once booted.
@@ -323,6 +325,47 @@ func TestRunSandboxWakeIsActivity(t *testing.T) {
 	}
 }
 
+// TestRunSandboxForgetsActivity: the tracker entry the wake makes goes with
+// the VM, whether the session ends or its wake fails, so vmmd's activity map
+// does not grow with every sandbox session it has run.
+func TestRunSandboxForgetsActivity(t *testing.T) {
+	for _, wakeErr := range []error{nil, errors.New("boot failed")} {
+		tracker := activity.New(nil)
+		vmm := newSandboxRunVMM()
+		vmm.wakeErr = wakeErr
+		cli := sandboxRunClientFor(t, vmmdgrpc.NewWithCPUAndNetAndActivity(vmm, wire.NewOpsMetrics("vmmd_sandbox_forget_activity_test"), "1.0.0", nil,
+			nil, nil, tracker).WithAgentRuns(true))
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		stream, err := cli.RunSandbox(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := stream.Send(sandboxRunStart()); err != nil {
+			t.Fatal(err)
+		}
+		if wakeErr == nil {
+			if ev, err := stream.Recv(); err != nil || ev.GetBooted() == nil {
+				t.Fatalf("first event = %v, %v; want booted", ev, err)
+			}
+			if err := stream.CloseSend(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for {
+			if _, err := stream.Recv(); err != nil {
+				break
+			}
+		}
+		if n := tracker.Size(); n != 0 {
+			t.Errorf("wake error %v: %d activity entries left after the session, want 0", wakeErr, n)
+		}
+		cancel()
+	}
+}
+
+// A template's commands reach the wake with its image, and the desktop
+// base's without one (ADR-20261124075005 amendment 2); commands without an
+// image on another base, or a ready command without a timeout, are refused.
 func TestRunSandboxRelaysTemplateCommands(t *testing.T) {
 	const image = "apps/sbt-0123456789ab/0b6f5c6e-3b0a-4f43-9a55-2f6c1b9d7e10.ext4"
 	desktop := storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64")

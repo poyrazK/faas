@@ -279,6 +279,8 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	inst, err := sandboxVMM.WakeSandbox(ctx, wake)
 	s.endActivity(wake.Instance)
 	if err != nil {
+		// The wake made the instance's tracker entry; no VM keeps it.
+		s.ForgetActivity(wake.Instance)
 		opErr = err
 		return grpcerr.ToStatus(toProblem(err))
 	}
@@ -290,6 +292,9 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		destroyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandboxDestroyTimeout)
 		defer cancel()
 		_ = sandboxVMM.Destroy(destroyCtx, wake.Instance)
+		// The tracker entry the wake made would outlive the VM: nothing
+		// else forgets a sandbox instance.
+		s.ForgetActivity(wake.Instance)
 	}()
 	// A session from a persisted workspace is booted only once its archive
 	// is unpacked: a session without its files is not the one asked for.

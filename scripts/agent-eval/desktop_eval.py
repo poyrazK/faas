@@ -278,10 +278,14 @@ def run_checks(docker: Docker, name: str, checks: list[dict]) -> list[dict]:
     return results
 
 
-def tool_use(metrics: dict) -> dict:
-    """The desktop tools' calls by what they asked for."""
+def tool_use(metrics: dict, variant: str = "tree-opt-in") -> dict:
+    """The desktop tools' calls by what they asked for. In the tree variant
+    (the product default) every screenshot, and every act that answers with
+    one, carries the tree unless the call says tree false: each counts as a
+    tree read."""
     use = {"screenshots": 0, "tree_reads": 0, "actions": 0, "element_actions": 0, "pixel_actions": 0}
-    pixel = {"click", "double_click", "right_click", "middle_click", "move", "drag", "mouse_down", "mouse_up"}
+    pixel = {"click", "double_click", "triple_click", "right_click", "middle_click", "move", "drag", "mouse_down", "mouse_up"}
+    default_tree = variant == "tree"
     names = [n for n, count in (metrics.get("tool_calls") or {}).items() for _ in range(count)]
     inputs = metrics.get("tool_inputs") or []
     for raw in inputs:
@@ -299,9 +303,11 @@ def tool_use(metrics: dict) -> dict:
                 use["element_actions"] += 1
             elif args["action"] in pixel:
                 use["pixel_actions"] += 1
+            if default_tree and args.get("screenshot", True) and args.get("tree", True):
+                use["tree_reads"] += 1
         elif "sandbox_id" in args:
             use["screenshots"] += 1
-            if args.get("tree"):
+            if args.get("tree", default_tree):
                 use["tree_reads"] += 1
     use["other_tools"] = sum(1 for n in names if n not in TOOLS + HOSTED_TOOLS)
     return use
@@ -361,7 +367,7 @@ def run_one(task: dict, variant: str, docker: Docker, options) -> dict:
         record.update({k: metrics[k] for k in ("completed", "turns", "cost_usd", "input_tokens", "output_tokens",
                                                 "cache_read_tokens", "cache_write_tokens", "error")})
         record["answer"] = metrics["answer"][-300:]
-        record["tools"] = tool_use(metrics)
+        record["tools"] = tool_use(metrics, variant)
         record["checks"] = run_checks(backend, sandbox, task["checks"])
         record["success"] = all(c["ok"] for c in record["checks"])
     except (EvalError, subprocess.TimeoutExpired) as e:

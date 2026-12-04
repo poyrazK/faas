@@ -161,9 +161,11 @@ func (m *management) screenshotSandboxDesktop(ctx context.Context, a screenshotS
 		shot.value["windows"], shot.value["focused_window"] = windows, focused
 	}
 	if treeArgv != nil {
-		// Asked for by name, a tree that cannot be read fails the call; by
-		// default the screen still answers (amendment 11).
-		if err := m.desktopTree(ctx, a.SandboxID, treeArgv, a.Tree != nil, shot.value); err != nil {
+		// Asked for by name, or by its scope or app, a tree that cannot be
+		// read fails the call; by default the screen still answers
+		// (amendment 11).
+		asked := a.Tree != nil || a.TreeScope != "" || a.TreeApp != ""
+		if err := m.desktopTree(ctx, a.SandboxID, treeArgv, asked, false, shot.value); err != nil {
 			return nil, err
 		}
 	}
@@ -171,15 +173,17 @@ func (m *management) screenshotSandboxDesktop(ctx context.Context, a screenshotS
 }
 
 // desktopTree reads the tree into value's tree. A tree that cannot be read
-// is an error when the call asked for it, and otherwise value's
-// tree_error, so a program without accessibility still answers with its
-// screen.
-func (m *management) desktopTree(ctx context.Context, id string, argv []string, asked bool, value map[string]any) error {
+// is an error when the call asked for it, or when the call ran out of time
+// before anything happened; otherwise it is value's tree_error, so a program
+// without accessibility still answers with its screen. After an action
+// (afterAction) it is always tree_error: the action ran, and a failed call
+// would have the agent run it again.
+func (m *management) desktopTree(ctx context.Context, id string, argv []string, asked, afterAction bool, value map[string]any) error {
 	tree, err := m.desktopRun(ctx, id, argv, desktopTextOutputMax)
 	switch {
 	case err == nil:
 		value["tree"] = tree
-	case asked || ctx.Err() != nil:
+	case !afterAction && (asked || ctx.Err() != nil):
 		return err
 	default:
 		value["tree_error"] = err.Error()
@@ -269,7 +273,7 @@ func (m *management) actSandboxDesktop(ctx context.Context, a actSandboxDesktopA
 	if a.Tree == nil || *a.Tree {
 		// The action happened: a tree that cannot be read is tree_error,
 		// never the call's failure.
-		if err := m.desktopTree(ctx, a.SandboxID, []string{"tree", "--scope", "window"}, false, out); err != nil {
+		if err := m.desktopTree(ctx, a.SandboxID, []string{"tree", "--scope", "window"}, false, true, out); err != nil {
 			return nil, err
 		}
 	}
