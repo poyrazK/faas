@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { options } from '../migrations/rpc-permissions.mjs'
+import { releaseFailureCause } from '../migrations/release.mjs'
 
 test('RPC permission setup previews by default and accepts an explicit role without SQL interpolation', () => {
   assert.deepEqual(options([]), { apply: false })
@@ -27,4 +28,13 @@ test('release CLI redacts connection failures and reports retained migrations', 
   assert.match(result.stderr, /Migration release failed/)
   assert.match(result.stderr, /Committed migrations are retained/)
   assert.doesNotMatch(result.stdout + result.stderr, /release-secret-sentinel|postgres:\/\//)
+  assert.match(result.stderr, /Migration release failed: .*ECONNREFUSED/)
+})
+
+test('release failure cause keeps the SQLSTATE and drops the connection string and password', () => {
+  const url = 'postgres://owner:s%40cret@db.example/app'
+  assert.equal(releaseFailureCause(Object.assign(new Error('permission denied to create extension "vector"'), { code: '42501' }), url),
+    '42501 permission denied to create extension "vector"')
+  assert.equal(releaseFailureCause(new Error(`password s@cret rejected for ${url}`), url), 'password <redacted> rejected for <redacted-url>')
+  assert.equal(releaseFailureCause(Object.assign(new Error('x'), { code: 'ECONNREFUSED' }), url), 'x')
 })
