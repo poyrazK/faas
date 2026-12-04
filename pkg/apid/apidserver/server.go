@@ -333,6 +333,10 @@ type server struct {
 	managedPostgresReconciler     *managedpostgres.Reconciler
 	managedPostgresBindings       *managedpostgres.BindingService
 	managedPostgresCutovers       *managedpostgres.CutoverService
+	// devLocalLogins issues developer-database local logins
+	// (ADR-20261203140817); built on first use by devPostgresLocalLogins.
+	devLocalLoginsMu sync.Mutex
+	devLocalLogins   *managedpostgres.LocalLoginService
 	// logArchive reaches the runtime-log archive bucket; nil when this apid
 	// has none configured. The grace sweep erases archived logs through it.
 	logArchive logerasure.Objects
@@ -2636,6 +2640,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/dev/test-runs/{run_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteScenarioTest))))
 	mux.HandleFunc("POST /v1/dev/sessions/{project}/syncs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.recordDevSync)))))
 	mux.HandleFunc("POST /v1/dev/sessions/{project}/seed", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.seedDevSessionFromEnvironmentBranch)))))
+	mux.HandleFunc("POST /v1/dev/sessions/{project}/postgres/local-logins", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.issueDevPostgresLocalLogin)))))
+	mux.HandleFunc("DELETE /v1/dev/sessions/{project}/postgres/local-logins/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.revokeDevPostgresLocalLogin)))))
 	mux.HandleFunc("GET /v1/dev/sessions/{project}/history", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listDevSyncHistory))))
 	mux.HandleFunc("GET /v1/apps/{slug}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployTargetReadSurface...)(s.getApp))))
 	// App-owned raw TCP listeners. The public port is stable and the
