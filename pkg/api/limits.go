@@ -10743,6 +10743,16 @@ const (
 	// checks a few thousand requests a second per app.
 	EdgeWAFEmergencyMsPerAppPerSecond = 250
 	EdgeWAFEmergencyMsPerAppBurst     = 500
+	// EdgeWAFEmergencyMsPerNetworkPerSecond and
+	// EdgeWAFEmergencyMsPerNetworkBurst are one client network's share
+	// (/24, IPv6 /48) of an app's emergency budget, a fifth of it, so one
+	// network's flood cannot use up the checks of the app's other clients.
+	// While a block-mode rule applies to the app, a network over its share
+	// gets 429 for EdgeWAFEmergencyNetworkRetryAfterSeconds instead of
+	// passing unchecked (ADR-20261202210153 amendment 4).
+	EdgeWAFEmergencyMsPerNetworkPerSecond    = 50
+	EdgeWAFEmergencyMsPerNetworkBurst        = 100
+	EdgeWAFEmergencyNetworkRetryAfterSeconds = 1
 	// EdgeWAFEmergencyEventsPerRuleApp is how many matches of one emergency
 	// rule on one app a gateway keeps as events per minute, and
 	// EdgeWAFEmergencyEventsMax how many emergency events it keeps per
