@@ -1,4 +1,4 @@
--- filename: 20261204061636100_sandbox_desktop_profiles.sql
+-- filename: 20261204070303100_sandbox_desktop_profiles.sql
 -- migration-compat: expand
 
 -- +goose Up
@@ -8,7 +8,7 @@ SET LOCAL lock_timeout = '5s';
 -- sandbox_browser_profiles with kind desktop. A constant default adds the
 -- column without rewriting the table, and older binaries, which never name
 -- the kind, keep inserting browser profiles. The CHECK is validated by
--- 20261204061636200_sandbox_desktop_profiles_validate.
+-- 20261204070303200_sandbox_desktop_profiles_validate.
 ALTER TABLE sandbox_browser_profiles ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'browser';
 DO $profiles$
 BEGIN

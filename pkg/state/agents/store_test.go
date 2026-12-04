@@ -83,7 +83,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261203080756100_sandbox_browser_challenges.sql", "20261203080756200_sandbox_egress_proxies.sql",
 		"20261203101757100_sandbox_browser_challenge_channels.sql",
 		// ADR-20261124075005 amendment 10: desktop profiles.
-		"20261204061636100_sandbox_desktop_profiles.sql", "20261204061636200_sandbox_desktop_profiles_validate.sql"} {
+		"20261204070303100_sandbox_desktop_profiles.sql", "20261204070303200_sandbox_desktop_profiles_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
