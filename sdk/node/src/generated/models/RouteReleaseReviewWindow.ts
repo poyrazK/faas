@@ -16,11 +16,11 @@ export type RouteReleaseReviewWindow = {
    */
   baseline_deployment_id?: string;
   /**
-   * Inclusive start of the observed overlap when ready.
+   * Inclusive start of the selected canary window when ready.
    */
   from?: string;
   /**
-   * Exclusive end of the observed overlap when ready.
+   * Exclusive end of the selected canary window when ready.
    */
   until?: string;
 };

@@ -29,9 +29,9 @@ class RouteReleaseReviewWindow:
     baseline_deployment_id: UUID | Unset = UNSET
     """Unique baseline when ready."""
     from_: datetime.datetime | Unset = UNSET
-    """Inclusive start of the observed overlap when ready."""
+    """Inclusive start of the selected canary window when ready."""
     until: datetime.datetime | Unset = UNSET
-    """Exclusive end of the observed overlap when ready."""
+    """Exclusive end of the selected canary window when ready."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

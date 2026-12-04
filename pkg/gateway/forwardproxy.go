@@ -1157,7 +1157,12 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 		frame, err := stream.Recv()
 		touch()
 		if errors.Is(err, io.EOF) {
-			break
+			if refusalRemaining <= 0 && (refusalChunked == nil || refusalChunked.done) {
+				break
+			}
+			// The raw RPC can finish cleanly when the guest closes its socket
+			// before sending the complete HTTP response body.
+			err = io.ErrUnexpectedEOF
 		}
 		if err != nil {
 			streamErr := ctx.Err()
@@ -1268,9 +1273,14 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 				w.WriteHeader(int(init.GetStatus()))
 				upgradeReader <- nil
 				if isUpgradeRequest(r) && init.Error == "" {
-					refusalRemaining = rawResponseContentLength(init.GetHeaders())
-					if refusalRemaining < 0 && rawResponseChunked(init.GetHeaders()) {
-						refusalChunked = &chunkedRefusal{}
+					switch {
+					case r.Method == http.MethodHead, init.GetStatus() == http.StatusNoContent, init.GetStatus() == http.StatusNotModified:
+						refusalRemaining = 0
+					case init.GetStatus() >= http.StatusOK:
+						refusalRemaining = rawResponseContentLength(init.GetHeaders())
+						if refusalRemaining < 0 && rawResponseChunked(init.GetHeaders()) {
+							refusalChunked = &chunkedRefusal{}
+						}
 					}
 				}
 			}

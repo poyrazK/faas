@@ -30092,7 +30092,7 @@ paths:
       tags: [apps]
       operationId: getAppRouteReleaseReviewWindow
       summary: Prepare a closed canary window for a route review.
-      description: Select an environment or scope=default. Gregale uses retained requests attributed to the candidate and one baseline in whole shared minutes of the closed rollout. The bounds and baseline are returned when a unique comparison is ready.
+      description: Select an environment or scope=default. Gregale uses retained requests attributed to the candidate and one baseline in whole shared minutes of the closed rollout. The bounds and baseline are returned when a unique comparison is ready. The review evaluates evidence sufficiency for each budgeted route.
       parameters:
         - name: id
           in: path
@@ -116694,8 +116694,8 @@ components:
         id: { type: string }
         database_id: { type: string }
         expires_at: { type: string, format: date-time }
-        database_url: { type: string, description: A read_write login, as the session app's DATABASE_URL. }
-        migration_database_url: { type: string, description: A login that can change the schema, as the session app's MIGRATION_DATABASE_URL. }
+        database_url: { type: string, description: "A read_write login, as the session app's DATABASE_URL." }
+        migration_database_url: { type: string, description: "A login that can change the schema, as the session app's MIGRATION_DATABASE_URL." }
 
     RecordDevSyncRequest:
       description: Redacted edit-to-live receipt written by the developer CLI.
@@ -141041,8 +141041,8 @@ components:
         candidate_deployment_id: { type: string, format: uuid }
         status: { type: string, enum: [ready, open_window, window_unavailable, missing_baseline, ambiguous_baseline, insufficient_shared_minutes, budgets_unconfigured] }
         baseline_deployment_id: { type: string, format: uuid, description: Unique baseline when ready. }
-        from: { type: string, format: date-time, description: Inclusive start of the observed overlap when ready. }
-        until: { type: string, format: date-time, description: Exclusive end of the observed overlap when ready. }
+        from: { type: string, format: date-time, description: Inclusive start of the selected canary window when ready. }
+        until: { type: string, format: date-time, description: Exclusive end of the selected canary window when ready. }
 
     RouteReleaseReviewEvidence:
       type: object

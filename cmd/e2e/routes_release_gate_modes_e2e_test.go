@@ -160,10 +160,11 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 	exec(`INSERT INTO request_telemetry(account_id,app_id,deployment_id,method,route,status,latency_ms,count,received_at,admitted_minute)
 		SELECT $1,$2,d.id,'GET',r.path,
 		       200,
-		       10,CASE WHEN r.path='/sparse' THEN 1 ELSE $7 END,at,date_bin('1 minute',at,'epoch'::timestamptz)
+		       10,$7,at,date_bin('1 minute',at,'epoch'::timestamptz)
 		FROM (VALUES ($3::uuid),($4::uuid)) d(id)
 		CROSS JOIN (VALUES ('/checkout'),('/health'),('/sparse')) r(path)
-		CROSS JOIN generate_series($5::timestamptz+interval '5 seconds',$6::timestamptz,interval '1 minute') AS buckets(at)`,
+		CROSS JOIN generate_series($5::timestamptz+interval '5 seconds',$6::timestamptz,interval '1 minute') AS buckets(at)
+		WHERE r.path<>'/sparse' OR at<$5::timestamptz+interval '1 minute'`,
 		owner.ID, app.ID, stable.ID, candidate.ID, firstFrom, secondUntil, api.RouteHealthMinRequests)
 	// Smoke tests and platform refusals are excluded from both signals.
 	// Successful sessions count for 5xx, and failed sessions on the
@@ -194,7 +195,7 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 
 	prepared := checkWindow(api.RouteReleaseWindowReady)
 	if prepared.BaselineDeployment != stable.ID || prepared.From == nil || prepared.Until == nil ||
-		!prepared.From.Equal(firstFrom) || !prepared.Until.Equal(secondUntil) {
+		!prepared.From.Equal(rolloutFrom) || !prepared.Until.Equal(rolloutUntil) {
 		t.Fatalf("staging preparation picked different releases or bounds: %+v", prepared)
 	}
 	compactID := strings.ReplaceAll(candidate.ID, "-", "")
@@ -204,12 +205,12 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 	}
 	outputs := readRouteReviewActionOutputs(t, outputPath)
 	if outputs["status"] != "ready" || outputs["baseline"] != stable.ID || outputs["candidate"] != candidate.ID ||
-		outputs["from"] != firstFrom.Format(time.RFC3339) || outputs["until"] != secondUntil.Format(time.RFC3339) {
+		outputs["from"] != rolloutFrom.Format(time.RFC3339) || outputs["until"] != rolloutUntil.Format(time.RFC3339) {
 		t.Fatalf("prepare Action emitted wrong staged review inputs: %v", outputs)
 	}
 	preparedSnapshot := runRouteReleaseReviewAction(t, h.APIDURL, key, cli, canary, routeReviewActionCase{
 		environment: staging.Slug, mode: "report-only", from: outputs["from"], until: outputs["until"],
-		wantRows: []string{"GET /checkout | Regressed |", "GET /health | Within policy |", "GET /sparse | Unknown | insufficient requests"},
+		wantRows: []string{"GET /checkout | Regressed |", "GET /health | Within policy |", "GET /sparse | Unknown | insufficient shared minutes"},
 	})
 	snapshots := []api.RouteReleaseReviewSnapshot{preparedSnapshot}
 	for _, window := range []struct {
@@ -230,7 +231,7 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 					environment: staging.Slug, mode: mode.name, wantExit: mode.exit,
 					from: window.from.Format(time.RFC3339), until: window.until.Format(time.RFC3339),
 					wantRows: []string{"GET /checkout | " + window.checkout + " |", "GET /health | Within policy |",
-						"GET /sparse | Unknown | insufficient requests"},
+						"GET /sparse | Unknown | insufficient shared minutes"},
 				})
 				if snapshot.Evidence.Scope != staging.Slug || snapshot.Evidence.EnvironmentID != staging.ID ||
 					!snapshot.Evidence.From.Equal(window.from) || !snapshot.Evidence.Until.Equal(window.until) {

@@ -38,10 +38,10 @@ outputs:
     description: "Canonical candidate deployment UUID"
     value: ${{ steps.prepare.outputs.candidate }}
   from:
-    description: "Inclusive RFC3339 start of the observed overlap"
+    description: "Inclusive RFC3339 start of the selected canary window"
     value: ${{ steps.prepare.outputs.from }}
   until:
-    description: "Exclusive RFC3339 end of the observed overlap"
+    description: "Exclusive RFC3339 end of the selected canary window"
     value: ${{ steps.prepare.outputs.until }}
 
 runs:

@@ -36,7 +36,7 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
             "REVIEW_UNTIL": UNTIL,
             "REVIEW_CLI": "gregale",
             "GREGALE_TOKEN": TOKEN,
-            "GREGALE_API_URL": "https://api.example.test",
+            "GREGALE_API_URL": "https://api.gregale.dev",
             "GITHUB_OUTPUT": str(self.outputs),
             "GITHUB_STEP_SUMMARY": str(self.summary),
             "RUNNER_TEMP": str(self.temp),
@@ -145,6 +145,15 @@ class RouteReleaseReviewActionTest(unittest.TestCase):
         self.assertIn("--scope", self.cli.call_args.args[0])
         self.assertNotIn("--environment", self.cli.call_args.args[0])
         self.assertIn("status=passed", self.outputs.read_text())
+
+    def test_release_link_uses_the_selected_installation(self):
+        origin = "https://gregale-staging.example:9443"
+        expected = f"{origin}/dashboard/releases/{CANDIDATE}"
+        self.cli.side_effect = [self.reply(self.ready), self.reply(self.snapshot)]
+        with patch.dict(review.os.environ, {"GREGALE_API_URL": origin + "/", "REVIEW_MODE": "report-only"}):
+            self.assertEqual(review.main(), 0)
+        self.assertIn(f"release-url={expected}\n", self.outputs.read_text())
+        self.assertIn(f"[Candidate release]({expected})", self.summary.read_text())
 
     def test_selects_gate_flags_and_keeps_the_saved_findings(self):
         artifact_names = set()

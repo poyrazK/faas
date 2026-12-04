@@ -146,22 +146,43 @@ func TestRawUpgradeRequiresSocketOwnership(t *testing.T) {
 
 func TestRawUpgradeFallbackRecordsTerminalHTTPOutcome(t *testing.T) {
 	appID, accountID, deploymentID := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	const body = "fallback body"
 	for _, tc := range []struct {
 		name        string
+		method      string
+		wireStatus  int32
+		framing     *vmmdpb.Header
+		wireBody    string
+		wantBody    string
 		terminalErr error
-		wantStatus  int
+		wantAbort   bool
 	}{
-		{name: "completed", wantStatus: http.StatusOK},
-		{name: "interrupted", terminalErr: status.Error(codes.Internal, "guest connection reset"), wantStatus: http.StatusBadGateway},
+		{name: "completed", wireStatus: http.StatusOK, wireBody: body, wantBody: body},
+		{name: "interrupted", wireStatus: http.StatusOK, wireBody: body, wantBody: body, wantAbort: true,
+			terminalErr: status.Error(codes.Internal, "guest connection reset")},
+		{name: "short content length", wireStatus: http.StatusOK, wireBody: body, wantBody: body, wantAbort: true,
+			framing: &vmmdpb.Header{Name: "Content-Length", Value: "20"}},
+		{name: "missing final chunk", wireStatus: http.StatusOK, wireBody: "d\r\n" + body + "\r\n", wantBody: body, wantAbort: true,
+			framing: &vmmdpb.Header{Name: "Transfer-Encoding", Value: "chunked"}},
+		{name: "completed chunked", wireStatus: http.StatusOK, wireBody: "d\r\n" + body + "\r\n0\r\n\r\n", wantBody: body,
+			framing: &vmmdpb.Header{Name: "Transfer-Encoding", Value: "chunked"}},
+		{name: "head response", method: http.MethodHead, wireStatus: http.StatusOK,
+			framing: &vmmdpb.Header{Name: "Content-Length", Value: "20"}},
+		{name: "not modified", wireStatus: http.StatusNotModified,
+			framing: &vmmdpb.Header{Name: "Content-Length", Value: "20"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := func(target Target) http.Handler {
+				headers := []*vmmdpb.Header{{Name: "Content-Type", Value: "text/plain"}}
+				if tc.framing != nil {
+					headers = append(headers, tc.framing)
+				}
 				stream := &queuedInitStream[vmmdpb.ForwardRawRequest, vmmdpb.ForwardRawResponse]{
 					frames: []*vmmdpb.ForwardRawResponse{
 						{Frame: &vmmdpb.ForwardRawResponse_Init{Init: &vmmdpb.ForwardRawResponseInit{
-							Status: http.StatusOK, Headers: []*vmmdpb.Header{{Name: "Content-Type", Value: "text/plain"}},
+							Status: tc.wireStatus, Headers: headers,
 						}}},
-						{Frame: &vmmdpb.ForwardRawResponse_BodyChunk{BodyChunk: []byte("fallback body")}},
+						{Frame: &vmmdpb.ForwardRawResponse_BodyChunk{BodyChunk: []byte(tc.wireBody)}},
 					},
 					terminalErr: tc.terminalErr,
 				}
@@ -170,7 +191,11 @@ func TestRawUpgradeFallbackRecordsTerminalHTTPOutcome(t *testing.T) {
 			recorder := makeTestRecorder()
 			check := func(t *testing.T, handler http.Handler, uri string) {
 				t.Helper()
-				req := httptest.NewRequest(http.MethodGet, uri, nil)
+				method := tc.method
+				if method == "" {
+					method = http.MethodGet
+				}
+				req := httptest.NewRequest(method, uri, nil)
 				req.Header.Set("Connection", "Upgrade")
 				req.Header.Set("Upgrade", "websocket")
 				req.Header.Set(ServiceProxyCallerAppHeader, "caller")
@@ -181,14 +206,16 @@ func TestRawUpgradeFallbackRecordsTerminalHTTPOutcome(t *testing.T) {
 					handler.ServeHTTP(w, req)
 				}()
 				var wantAbort any
-				if tc.terminalErr != nil {
+				wantStatus := int(tc.wireStatus)
+				if tc.wantAbort {
 					wantAbort = http.ErrAbortHandler
+					wantStatus = http.StatusBadGateway
 				}
-				if abort != wantAbort || w.Code != http.StatusOK || w.Body.String() != "fallback body" {
+				if abort != wantAbort || w.Code != int(tc.wireStatus) || w.Body.String() != tc.wantBody {
 					t.Fatalf("unexpected fallback wire outcome: abort=%v status=%d body=%q", abort, w.Code, w.Body)
 				}
 				rows := recorder.DrainBatch(10)
-				if len(rows) != 1 || rows[0].Status != tc.wantStatus || rows[0].LongLived || rows[0].PlatformRefusal ||
+				if len(rows) != 1 || rows[0].Status != wantStatus || rows[0].LongLived || rows[0].PlatformRefusal ||
 					rows[0].DeploymentID.String() != deploymentID {
 					t.Fatalf("unexpected fallback outcome: %+v", rows)
 				}

@@ -81,9 +81,9 @@ func TestRouteReviewWindowWaitsForPendingDelivery(t *testing.T) {
 		{gaps: []string{"telemetry_ingestion_pending", "telemetry_coverage_unknown"}, want: api.RouteReleaseWindowOpen},
 		{gaps: []string{"telemetry_ingestion_pending", "telemetry_window_incomplete"}, want: api.RouteReleaseWindowUnavailable},
 		{want: api.RouteReleaseWindowMissingBaseline},
-		{sharedMinutes: 1, want: api.RouteReleaseWindowInsufficientOverlap},
+		{sharedMinutes: 1, want: api.RouteReleaseWindowReady},
 		{sharedMinutes: 2, want: api.RouteReleaseWindowReady},
-		{sharedMinutes: 2, unattributed: true, want: api.RouteReleaseWindowUnavailable},
+		{sharedMinutes: 2, unattributed: true, want: api.RouteReleaseWindowReady},
 	} {
 		store.gaps = tc.gaps
 		store.windowRows = nil
@@ -98,18 +98,19 @@ func TestRouteReviewWindowWaitsForPendingDelivery(t *testing.T) {
 		if problem != nil || out.Status != tc.want {
 			t.Fatalf("gaps %v produced %q (%v), want %q", tc.gaps, out.Status, problem, tc.want)
 		}
-		if out.Status == api.RouteReleaseWindowInsufficientOverlap && (out.BaselineDeployment != "" || out.From != nil || out.Until != nil) {
-			t.Fatalf("short overlap advertised a ready review: %+v", out)
-		}
 		if tc.sharedMinutes == 2 {
 			if len(store.args) != 1 || !store.args[0].WindowFrom.Time.Equal(started) || !store.args[0].WindowUntil.Time.Equal(completed) {
 				t.Fatalf("budgeted routes must check the full canary before trimming: %+v", store.args)
 			}
-			if tc.unattributed && (out.From != nil || out.Until != nil) {
-				t.Fatalf("uncertain edge minutes produced review bounds: %+v", out)
+		}
+		if out.Status == api.RouteReleaseWindowReady {
+			wantUntil := started.Add(2 * time.Minute)
+			if tc.unattributed || tc.sharedMinutes < api.RouteHealthWindows {
+				wantUntil = completed
 			}
-			if !tc.unattributed && (out.From == nil || out.Until == nil || !out.From.Equal(started) || !out.Until.Equal(started.Add(2*time.Minute))) {
-				t.Fatalf("ready review did not return the shared bounds: %+v", out)
+			if out.BaselineDeployment != testRouteBaseline || out.From == nil || out.Until == nil ||
+				!out.From.Equal(started) || !out.Until.Equal(wantUntil) {
+				t.Fatalf("ready review did not return bounds %s through %s: %+v", started, wantUntil, out)
 			}
 		}
 	}
@@ -129,10 +130,10 @@ func TestRouteReviewWindowRejectsUnconfiguredBudgetsBeforeWaiting(t *testing.T) 
 	}
 }
 
-func TestRouteReviewWindowRequiresOverlapOnBudgetedRoutes(t *testing.T) {
+func TestRouteReviewWindowKeepsCanaryForQuietBudgetedRoutes(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	started := now.Add(-time.Hour)
-	completed := started.Add(2 * time.Minute)
+	completed := started.Add(3 * time.Minute)
 	target := routeReleaseReviewTarget{
 		app: state.App{ID: testRouteEnvID}, scope: api.DefaultEnvScope,
 		candidate: state.Deployment{ID: testRouteCandidate, Scope: api.DefaultEnvScope, RolloutStartedAt: &started, RolloutCompletedAt: &completed},
@@ -140,7 +141,7 @@ func TestRouteReviewWindowRequiresOverlapOnBudgetedRoutes(t *testing.T) {
 	store := &routeReviewTestStore{
 		routeReleaseTestStore: routeReleaseTestStore{windowRows: []sqlc.ReadRouteReleaseWindowRow{{
 			BaselineID: testRouteBaseline, SharedMinutes: 2,
-			WindowFrom: pgtype.Timestamptz{Time: started, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: completed, Valid: true},
+			WindowFrom: pgtype.Timestamptz{Time: started, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: started.Add(2 * time.Minute), Valid: true},
 		}}},
 		policy: api.EnvironmentRouteBudgets{AppID: target.app.ID, Scope: target.scope, Config: api.RouteMonitorConfig{
 			AppID: target.app.ID, Enabled: true, Routes: []api.RouteMonitorRoute{{Method: "GET", Path: "/checkout", MaxP95MS: 150}},
@@ -148,9 +149,10 @@ func TestRouteReviewWindowRequiresOverlapOnBudgetedRoutes(t *testing.T) {
 	}
 	s := &server{store: store}
 	out, problem := s.readRouteReleaseReviewWindow(t.Context(), state.Account{}, target, now, 24*time.Hour)
-	if problem != nil || out.Status != api.RouteReleaseWindowInsufficientOverlap || out.From != nil || len(store.args) != 1 ||
+	if problem != nil || out.Status != api.RouteReleaseWindowReady || out.BaselineDeployment != testRouteBaseline ||
+		out.From == nil || out.Until == nil || !out.From.Equal(started) || !out.Until.Equal(completed) || len(store.args) != 1 ||
 		len(store.args[0].Paths) != 1 || store.args[0].Paths[0] != "/checkout" {
-		t.Fatalf("app-level overlap was treated as route evidence: %+v (%v), overlap reads %+v", out, problem, store.args)
+		t.Fatalf("quiet budgeted route lost the prepared canary: %+v (%v), overlap reads %+v", out, problem, store.args)
 	}
 }
 
@@ -166,7 +168,8 @@ func (s *routeProjectReviewTestStore) ReadProjectCanaryTrafficWindow(context.Con
 func TestRouteReviewWindowUsesProjectCanaryBounds(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	started := now.Add(-time.Hour)
-	completed := started.Add(2 * time.Minute)
+	sharedEnd := started.Add(2 * time.Minute)
+	completed := sharedEnd.Add(time.Minute)
 	target := routeReleaseReviewTarget{
 		app: state.App{ID: testRouteEnvID, ProjectID: testRouteBaseline}, scope: "production",
 		candidate: state.Deployment{ID: testRouteCandidate, Scope: api.DefaultEnvScope, Status: state.DeployLive},
@@ -175,7 +178,7 @@ func TestRouteReviewWindowUsesProjectCanaryBounds(t *testing.T) {
 		routeReviewTestStore: &routeReviewTestStore{
 			routeReleaseTestStore: routeReleaseTestStore{windowRows: []sqlc.ReadRouteReleaseWindowRow{{
 				BaselineID: testRouteBaseline, SharedMinutes: 2,
-				WindowFrom: pgtype.Timestamptz{Time: started, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: completed, Valid: true},
+				WindowFrom: pgtype.Timestamptz{Time: started, Valid: true}, WindowUntil: pgtype.Timestamptz{Time: sharedEnd, Valid: true},
 			}}},
 			policy: api.EnvironmentRouteBudgets{AppID: target.app.ID, Scope: target.scope, Config: api.RouteMonitorConfig{
 				AppID: target.app.ID, Enabled: true, Routes: []api.RouteMonitorRoute{{Method: "GET", Path: "/checkout", MaxP95MS: 150}},
@@ -190,7 +193,7 @@ func TestRouteReviewWindowUsesProjectCanaryBounds(t *testing.T) {
 	s := &server{store: store}
 	out, problem := s.readRouteReleaseReviewWindow(t.Context(), state.Account{}, target, now, 24*time.Hour)
 	if problem != nil || out.Status != api.RouteReleaseWindowReady || out.BaselineDeployment != testRouteBaseline ||
-		out.From == nil || out.Until == nil || !out.From.Equal(started) || !out.Until.Equal(completed) {
+		out.From == nil || out.Until == nil || !out.From.Equal(started) || !out.Until.Equal(sharedEnd) {
 		t.Fatalf("graph canary window without deployment milestones: %+v (%v)", out, problem)
 	}
 
@@ -207,7 +210,7 @@ func TestRouteReviewWindowUsesProjectCanaryBounds(t *testing.T) {
 
 	store.rows[0].LatencyRouteUnknown = true
 	out, problem = s.readRouteReleaseReviewWindow(t.Context(), state.Account{}, target, now, 24*time.Hour)
-	if problem != nil || out.Status != api.RouteReleaseWindowUnavailable {
-		t.Fatalf("uncertain latency coverage prepared a latency window: %+v (%v)", out, problem)
+	if problem != nil || out.Status != api.RouteReleaseWindowReady || out.Until == nil || !out.Until.Equal(completed) {
+		t.Fatalf("uncertain latency coverage was trimmed out of the project canary: %+v (%v)", out, problem)
 	}
 }

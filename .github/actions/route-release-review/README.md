@@ -34,17 +34,19 @@ Use `environment: default` for a standalone app. Provide a credential
 authorized to read the window and save reviews for the app and environment.
 Enable route budgets in the selected environment before running preparation.
 Either step accepts an optional `api-base` for a trusted alternate API and
-`cli` for an installed executable outside the runner's PATH.
+`cli` for an installed executable outside the runner's PATH. For an
+alternate API, the release link uses that installation's origin.
 
 Preparation allows 20 minutes for the remaining rollout, plus 33 minutes
 for requests admitted during the rollout to finish and for their telemetry
 to arrive. Set `rollout-timeout-seconds` on the preparation step to allow
 more rollout time. Preparation requires complete retained coverage of the
-rollout and at least two shared whole minutes for each budgeted route.
-It returns the bounds in which a single
-baseline and the candidate both served traffic. When the window is open,
-unavailable, missing a baseline, ambiguous, or too short, the step fails
-with the corresponding `status`.
+rollout and traffic from the candidate and a single baseline in a shared
+whole UTC minute. It keeps the full closed window when narrowing it could
+hide uncertain evidence. The review records routes with insufficient
+samples and applies the selected gate mode. When the window is open,
+unavailable, missing a baseline, or ambiguous, preparation fails with the
+corresponding `status`.
 To make an explicit comparison, supply the deployment IDs and RFC3339
 bounds aligned to whole UTC minutes directly to the review step.
 

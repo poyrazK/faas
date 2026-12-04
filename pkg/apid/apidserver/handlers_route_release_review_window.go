@@ -100,12 +100,14 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 		out.Status = api.RouteReleaseWindowMissingBaseline
 	case 1:
 		row := rows[0]
-		if row.SharedMinutes < api.RouteHealthWindows {
-			out.Status = api.RouteReleaseWindowInsufficientOverlap
+		out.BaselineDeployment = row.BaselineID
+		out.From, out.Until = &from, &until
+		if row.SharedMinutes < api.RouteHealthWindows ||
+			(row.WindowFrom.Time.Equal(from) && row.WindowUntil.Time.Equal(until)) {
 			return out, nil
 		}
-		// Unattributed requests can supply another shared minute before or
-		// after the span found using attributable traffic alone.
+		// Keep the whole canary if narrowing it could hide uncertain
+		// evidence. The review applies the gate to each route's evidence.
 		canary := requestAnalyticsWindow{From: from, Until: until, AsOf: now}
 		byRoute, _, problem := s.readRouteReleaseOverlap(ctx, acct.ID, target.app.ID, row.BaselineID, d.ID, canary, routes, new(true))
 		if problem != nil {
@@ -113,21 +115,14 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 		}
 		for i, samples := range byRoute {
 			if len(samples) != 2 || samples[0].SharedMinutes < api.RouteHealthWindows {
-				out.Status = api.RouteReleaseWindowInsufficientOverlap
 				return out, nil
 			}
 			for _, signal := range newRouteVerdictSignals(routes[i]) {
 				if routeReleaseCoverageGap(signal.Metric, samples...) != "" {
-					out.Status = api.RouteReleaseWindowUnavailable
-					return out, nil
-				}
-				if signal.Metric == "p95_ms" && samples[0].LatencySharedMinutes < api.RouteHealthWindows {
-					out.Status = api.RouteReleaseWindowInsufficientOverlap
 					return out, nil
 				}
 			}
 		}
-		out.BaselineDeployment = row.BaselineID
 		out.From, out.Until = new(row.WindowFrom.Time.UTC()), new(row.WindowUntil.Time.UTC())
 	default:
 		out.Status = api.RouteReleaseWindowAmbiguousBaseline

@@ -124,7 +124,8 @@ def sync_detailed(
 
      Select an environment or scope=default. Gregale uses retained requests attributed to the candidate
     and one baseline in whole shared minutes of the closed rollout. The bounds and baseline are returned
-    when a unique comparison is ready.
+    when a unique comparison is ready. The review evaluates evidence sufficiency for each budgeted
+    route.
 
     Args:
         slug (str):
@@ -166,7 +167,8 @@ def sync(
 
      Select an environment or scope=default. Gregale uses retained requests attributed to the candidate
     and one baseline in whole shared minutes of the closed rollout. The bounds and baseline are returned
-    when a unique comparison is ready.
+    when a unique comparison is ready. The review evaluates evidence sufficiency for each budgeted
+    route.
 
     Args:
         slug (str):
@@ -203,7 +205,8 @@ async def asyncio_detailed(
 
      Select an environment or scope=default. Gregale uses retained requests attributed to the candidate
     and one baseline in whole shared minutes of the closed rollout. The bounds and baseline are returned
-    when a unique comparison is ready.
+    when a unique comparison is ready. The review evaluates evidence sufficiency for each budgeted
+    route.
 
     Args:
         slug (str):
@@ -243,7 +246,8 @@ async def asyncio(
 
      Select an environment or scope=default. Gregale uses retained requests attributed to the candidate
     and one baseline in whole shared minutes of the closed rollout. The bounds and baseline are returned
-    when a unique comparison is ready.
+    when a unique comparison is ready. The review evaluates evidence sufficiency for each budgeted
+    route.
 
     Args:
         slug (str):

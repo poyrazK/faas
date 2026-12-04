@@ -5170,7 +5170,7 @@ export class AppsService {
   }
   /**
    * Prepare a closed canary window for a route review.
-   * Select an environment or scope=default. Gregale uses retained requests attributed to the candidate and one baseline in whole shared minutes of the closed rollout. The bounds and baseline are returned when a unique comparison is ready.
+   * Select an environment or scope=default. Gregale uses retained requests attributed to the candidate and one baseline in whole shared minutes of the closed rollout. The bounds and baseline are returned when a unique comparison is ready. The review evaluates evidence sufficiency for each budgeted route.
    * @returns RouteReleaseReviewWindow The comparison window or its readiness status.
    * @throws ApiError
    */

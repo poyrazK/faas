@@ -10,7 +10,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 
@@ -262,11 +262,11 @@ def review_target():
         if environment == "default"
         else ["--environment", environment]
     )
-    return app, environment, token, selector
+    return app, environment, token, selector, api
 
 
 def prepare():
-    app, environment, token, selector = review_target()
+    app, environment, token, selector, _ = review_target()
     supplied = required("REVIEW_CANDIDATE")
     try:
         parsed = UUID(supplied)
@@ -323,7 +323,7 @@ def prepare():
         "window_unavailable": "The candidate needs a closed rollout window with whole minutes and complete retained telemetry.",
         "missing_baseline": "No baseline served alongside the candidate in the retained window.",
         "ambiguous_baseline": "Multiple releases served alongside the candidate. Supply an explicit baseline and window.",
-        "insufficient_shared_minutes": "The candidate and baseline shared too few whole minutes on at least one budgeted route. Let both releases serve those routes together for longer.",
+        "insufficient_shared_minutes": "The candidate and baseline shared too few whole minutes to prepare a review.",
     }
     if isinstance(status, str) and status in reasons:
         write_outputs(status=status)
@@ -367,7 +367,7 @@ def run():
     if mode not in GATE_FLAGS:
         raise ReviewError("Select report-only, regression-only, or strict mode.")
     gate_flags = GATE_FLAGS[mode]
-    app, environment, token, selector = review_target()
+    app, environment, token, selector, api = review_target()
     baseline, candidate = required("REVIEW_BASELINE"), required("REVIEW_CANDIDATE")
     if not validate_id(baseline) or not validate_id(candidate) or baseline == candidate:
         raise ReviewError("Select two different canonical deployment UUIDs.")
@@ -378,7 +378,10 @@ def run():
     now = datetime.now(timezone.utc)
     if not start < end <= (now.replace(microsecond=0), now.microsecond * 1000):
         raise ReviewError("Select a closed window with a start earlier than its end.")
-    release_url = f"https://gregale.dev/dashboard/releases/{candidate}"
+    console_origin = f"{api.scheme}://{api.netloc}"
+    if console_origin.lower() in ("https://api.gregale.dev", "https://api.gregale.dev:443"):
+        console_origin = "https://gregale.dev"
+    release_url = quote(f"{console_origin}/dashboard/releases/{candidate}", safe=":/[]%")
     write_outputs(release_url=release_url)
     command = [
         required("REVIEW_CLI"),
