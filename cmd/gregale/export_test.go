@@ -2033,6 +2033,10 @@ var ScaffoldTestHTTPRequests = scaffoldTestHTTPRequests
 var ScanEnvRefs = scanEnvRefs
 var ScanSource = scanSource
 var ScenarioInternalServiceURLs = scenarioInternalServiceURLs
+
+type TestInvocationEvidence = testInvocationEvidence
+
+var CompletedTestInvocation = completedTestInvocation
 var ScheduledReleaseLines = scheduledReleaseLines
 var SecondsOrDurationFlag = secondsOrDurationFlag
 var SecretAckProgress = secretAckProgress
