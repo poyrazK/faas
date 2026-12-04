@@ -73,6 +73,10 @@ through and counts `gateway_waf_emergency_checks_total{outcome="skipped"}`;
 `gatewayd_waf_emergency_exclusion_read_failures_total` counts failed reads of
 an app's exclusions; the gateway then serves the app as last read, within the
 stale window.
-`gateway_waf_emergency_check_seconds` is the latency the check adds (50
-rules: about 60 µs on an M3 Pro). `FAAS_EDGE_WAF_INLINE_DISABLED=1` on a
+`gateway_waf_emergency_check_seconds` is the latency the check adds. It
+grows with the number of active rules, a few microseconds per rule per
+request: with 50 rules on the 4-vCPU test box the in-path check is about
+0.19 ms at the median and 0.4–0.6 ms at p95 up to 250 req/s
+(`TestEdgeWAFInlineLoad_E2E` with `FAAS_E2E_WAF_LOAD_EMERGENCY=50`). Keep
+the active set small: retire a rule once its CVE is patched upstream. `FAAS_EDGE_WAF_INLINE_DISABLED=1` on a
 gateway turns these checks off with the other in-path WAF checks.
