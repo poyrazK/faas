@@ -16,7 +16,9 @@ import (
 // capture wrote when it was set. Since ADR-633 a capture also freezes the
 // instance's private drive, a clone of its app layer, and publishes it
 // through the storage backend. With FAAS_STORAGE_DRIVE_DELTA off (the
-// default) that upload is the whole layer, zstd-compressed, in the same RPC.
+// default until ADR-20261115213230 amendment 2), or for a guest whose layer
+// key is unknown, that upload is the whole layer, zstd-compressed, in the
+// same RPC.
 // On production-us (OVH S3, 2026-11-27) publishing a 555 MB layer took 24 s
 // of a Rails prime's 44.7 s capture against a 45 s budget, and the same app
 // with Thruster in front of Puma, a 770 MB Ruby image and the 1.2 GB Umami
