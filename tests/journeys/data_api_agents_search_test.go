@@ -201,7 +201,9 @@ func (j *dataAPIAgentsSearchJourney) backfillReported(t *testing.T) {
 func (j *dataAPIAgentsSearchJourney) mcpOn(t *testing.T) {
 	j.tg.ok(t, 5*time.Minute, "data-api", "configure", j.app, "--mcp", "on")
 	key, _ := j.tg.scopedKeyWithID(t, j.root, "data-agent", "agent", "data:read", "deploy:write")
-	j.mcp = openMCP(t, strings.TrimRight(j.tg.api, "/")+"/mcp", key)
+	// The data reads are diagnose tools and the writes operate tools; a
+	// session without toolsets lists only the core set.
+	j.mcp = openMCP(t, strings.TrimRight(j.tg.api, "/")+"/mcp", key, "diagnose,operate")
 	tools := j.mcp.toolNames(t)
 	for _, want := range []string{"gregale_get_data_schema", "gregale_query_data", "gregale_call_data_function", "gregale_insert_data"} {
 		if !tools[want] {

@@ -848,6 +848,14 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
   }
 
   /**
+   * Saves the desktop profile this desktop session holds read_write now,
+   * rather than at close or hand-back.
+   */
+  async saveDesktopProfile(): Promise<{ bytes: number; sha256: string }> {
+    return await this.#json<{ bytes: number; sha256: string }>('POST', '/desktop-profile:save');
+  }
+
+  /**
    * This session's browser recording, for a session created with record:
    * its segments and the replay page (playerUrl, relative to the API base).
    */
