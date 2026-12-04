@@ -251,6 +251,9 @@ type RestoreSpec struct {
 	// session's workspace volume, bound in under the name its capture
 	// recorded.
 	SandboxVolume string
+	// SandboxLayerBytes is the restore counterpart of ColdBootSpec's: the
+	// staged drive1 is sparse-extended to it before the load.
+	SandboxLayerBytes int64
 	// sandboxTrackDirty marks a sandbox session's restore from a snapshot,
 	// its own capture or a warm one; vmmd loads it with dirty page tracking
 	// when diff captures are on (ADR-20261122132055, ADR-20261124075005

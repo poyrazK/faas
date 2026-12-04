@@ -7,6 +7,8 @@ package sqlc
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const appTaskCallersByHostIP = `-- name: AppTaskCallersByHostIP :many
@@ -40,6 +42,61 @@ func (q *Queries) AppTaskCallersByHostIP(ctx context.Context, db DBTX, arg AppTa
 	for rows.Next() {
 		var i AppTaskCallersByHostIPRow
 		if err := rows.Scan(&i.InstanceID, &i.AppID, &i.DeploymentID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const appTaskServiceAddressCallersByHostIP = `-- name: AppTaskServiceAddressCallersByHostIP :many
+SELECT t.app_id::text AS app_id,a.account_id::text AS account_id,t.deployment_id::text AS deployment_id,
+ t.created_at,n.service_address_ready_at
+FROM app_task_networks c JOIN app_tasks t ON t.id=c.task_id JOIN compute_nodes n ON n.id=c.node_id
+JOIN apps a ON a.id=t.app_id
+WHERE c.active AND c.host_ip=$1::text::inet AND ($2::text='' OR n.name=$2::text)
+ AND t.lease_token=c.lease_token AND t.lease_expires_at>clock_timestamp() AND t.cancel_requested_at IS NULL
+ AND t.status='running' AND a.status<>'deleted'
+ORDER BY t.created_at,t.id
+LIMIT 2
+`
+
+type AppTaskServiceAddressCallersByHostIPParams struct {
+	HostIp   string
+	NodeName string
+}
+
+type AppTaskServiceAddressCallersByHostIPRow struct {
+	AppID                 string
+	AccountID             string
+	DeploymentID          string
+	CreatedAt             pgtype.Timestamptz
+	ServiceAddressReadyAt pgtype.Timestamptz
+}
+
+// Service DNS's caller lookup for app task VMs (ADR-576): the same identity
+// AppTaskCallersByHostIP gives the service proxy, with the account and the
+// task's created_at for the node readiness gate. created_at precedes the task
+// VM's namespace, so the gate stays conservative.
+func (q *Queries) AppTaskServiceAddressCallersByHostIP(ctx context.Context, db DBTX, arg AppTaskServiceAddressCallersByHostIPParams) ([]AppTaskServiceAddressCallersByHostIPRow, error) {
+	rows, err := db.Query(ctx, appTaskServiceAddressCallersByHostIP, arg.HostIp, arg.NodeName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AppTaskServiceAddressCallersByHostIPRow{}
+	for rows.Next() {
+		var i AppTaskServiceAddressCallersByHostIPRow
+		if err := rows.Scan(
+			&i.AppID,
+			&i.AccountID,
+			&i.DeploymentID,
+			&i.CreatedAt,
+			&i.ServiceAddressReadyAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
