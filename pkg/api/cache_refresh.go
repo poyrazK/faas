@@ -274,8 +274,11 @@ func (c *Client) RecheckAllCacheRefreshRoutes(ctx context.Context, slug, id, rec
 type cacheRefreshRecheckKey struct{}
 
 func (c *Client) doCacheRefreshRecheck(ctx context.Context, path string, in, out any) error {
-	ctx = context.WithValue(ctx, cacheRefreshRecheckKey{}, true)
-	client := c.operationHTTP(CacheRefreshRecheckTimeout)
+	client := c.http
+	if !c.requestTimeoutExplicit && client.Timeout == DefaultClientTimeout {
+		ctx = context.WithValue(ctx, cacheRefreshRecheckKey{}, true)
+		client = c.operationHTTP(CacheRefreshRecheckTimeout)
+	}
 	return c.doWithClientAndHeadersAndIdempotencyKeyPolicy(ctx, client, http.MethodPost, path, in, out, "", nil, false)
 }
 

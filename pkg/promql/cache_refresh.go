@@ -114,9 +114,9 @@ func cacheGatewayTelemetryCoverage(appID, window, start string) string {
 // the process survives but cannot establish a complete count.
 func cacheActivityUnscrapedGatewayGap(window, start string, lookback int64) string {
 	const series = "faas_cache_activity_unscraped_gateway_process_start_timestamp_seconds"
-	current := `(gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",gateway_topology!="single-box"} > 0) and ((up{job="gatewayd-internal",gateway_topology!="single-box"} == 1) and (time() - timestamp(up{job="gatewayd-internal",gateway_topology!="single-box"}) <= 30))`
+	current := `max by (node_id, instance) ((gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",gateway_topology!="single-box"} > 0) and ((up{job="gatewayd-internal",gateway_topology!="single-box"} == 1) and (time() - timestamp(up{job="gatewayd-internal",gateway_topology!="single-box"}) <= 30)))`
 	unresolved := func(samples string) string {
-		return fmt.Sprintf(`((min_over_time(%[1]s) unless (min_over_time(%[1]s) == (%[2]s))) or (max_over_time(%[1]s) unless (max_over_time(%[1]s) == (%[2]s))))`, samples, current)
+		return fmt.Sprintf(`((min_over_time(%[1]s) unless (min_over_time(%[1]s) == on (node_id, instance) group_left() (%[2]s))) or (max_over_time(%[1]s) unless (max_over_time(%[1]s) == on (node_id, instance) group_left() (%[2]s))))`, samples, current)
 	}
 	return "(" + unresolved(series+"["+window+"]") + " or " + unresolved(fmt.Sprintf("%s[%ds] @ %s", series, lookback, start)) + ")"
 }

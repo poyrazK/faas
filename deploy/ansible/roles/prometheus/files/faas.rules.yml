@@ -140,33 +140,33 @@ groups:
             or faas_cache_activity_first_silent_gap_end_timestamp_seconds
           )
           and (timestamp(faas_cache_activity_silent_gap_start_timestamp_seconds) == time())
-      # Retain target identity while an edge may still be using a cached
-      # gateway roster (ten minutes plus two scrape intervals).
-      - record: faas_cache_activity_recent_split_gateway
-        expr: present_over_time(up{job="gatewayd-internal",gateway_topology!="single-box"}[10m30s])
+      # Match HTTP-SD identities to scrape labels. A recently removed
+      # gateway cannot supply coverage for its replacement.
+      - record: faas_cache_activity_expected_split_gateway
+        expr: |
+          group by (node_id, instance) (
+            label_replace(apid_metrics_discovery_gateway_target{job="apid"}, "instance", "$1", "target", "(.+)")
+          )
       - record: faas_cache_activity_unscraped_split_gateway
         expr: |
-          faas_cache_activity_recent_split_gateway
-          unless (time() - timestamp(up{job="gatewayd-internal",gateway_topology!="single-box"}) <= 30)
-      # Retain the process identity for a known target that goes silent while
-      # discovery still expects more scrapes. A recovered process can certify
-      # its own gap. Missing process markers and departed targets cannot.
+          faas_cache_activity_expected_split_gateway
+          unless on (node_id, instance) (
+            time() - timestamp(up{job="gatewayd-internal",gateway_topology!="single-box"}) <= 30
+          )
+      # Preserve the expected identity during an outage. Only a previously
+      # observed process can later account for its missed scrapes.
       - record: faas_cache_activity_unscraped_gateway_process_start_timestamp_seconds
         expr: |
           (
-            last_over_time(gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",gateway_topology!="single-box"}[10m30s])
+            max by (node_id, instance) (
+              last_over_time(gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",gateway_topology!="single-box"}[10m30s])
+            )
             or (faas_cache_activity_unscraped_split_gateway * 0)
           )
           and faas_cache_activity_unscraped_split_gateway
-          and on (job) (
-            faas_compute_metrics_discovery_targets:by_job{job="gatewayd-internal"}
-            > on (job) (
-              count by (job) (time() - timestamp(up{job="gatewayd-internal",gateway_topology!="single-box"}) <= 30)
-              or on (job) (faas_compute_metrics_discovery_targets:by_job{job="gatewayd-internal"} * 0)
-            )
-          )
-      # A stale or invalid discovery snapshot, or an expected target without
-      # recent scrape history, has no target-level proof of recovery.
+      # A stale or invalid discovery snapshot or an incomplete inventory
+      # cannot certify coverage. Missing identity metrics during a rollout
+      # are treated the same way as an incomplete snapshot.
       - record: faas_cache_activity_discovery_gap
         expr: |
           (
@@ -180,11 +180,8 @@ groups:
           )
           or group(faas_compute_metrics_discovery_invalid_targets:by_job{job="gatewayd-internal"} > 0)
           or group(
-            faas_compute_metrics_discovery_targets:by_job{job="gatewayd-internal"}
-            > on (job) (
-              count by (job) (faas_cache_activity_recent_split_gateway)
-              or on (job) (faas_compute_metrics_discovery_targets:by_job{job="gatewayd-internal"} * 0)
-            )
+            apid_metrics_discovery_targets{job="apid",exported_job="gatewayd-internal"}
+            != on() group_left() (count(faas_cache_activity_expected_split_gateway) or on() vector(0))
           )
           or (group(up{job="gatewayd-internal",gateway_topology!="single-box"}) * 0)
       # A failure can sit between the checkpoint and several healthy scrapes

@@ -65,7 +65,7 @@ func (s *server) cacheInspectionLeaseTargets() []string {
 	if s.cacheInspectionEdgeTargetsFile == "" {
 		return s.cacheInspectionEdgeTargets
 	}
-	file, err := os.Open(s.cacheInspectionEdgeTargetsFile)
+	file, err := os.Open(s.cacheInspectionEdgeTargetsFile) //nolint:forbidigo // APID reads only the fixed operator-managed inventory; requests supply no path.
 	if err != nil {
 		return nil
 	}

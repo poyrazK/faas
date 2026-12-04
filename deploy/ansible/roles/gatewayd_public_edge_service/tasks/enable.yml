@@ -310,6 +310,26 @@
   ansible.builtin.systemd_service:
     daemon_reload: true
 
+# A reprovisioned host may reuse an inventory name from a failed join.
+# Restore its entry before enabling ingress if this machine has no fence.
+- name: gatewayd_public_edge_service — check the failed join's ingress fence
+  ansible.builtin.stat:
+    path: /var/lib/faas/bootstrap/cache-edge-join-fenced
+  register: faas_compute_edge_join_fence
+  when:
+    - not (faas_image_seed | default(false) | bool)
+    - not (faas_join_defer_service_handlers | default(false) | bool)
+    - groups['control_plane'] | default([]) | length > 0
+
+- name: gatewayd_public_edge_service — restore an unfenced host to the verification inventory
+  ansible.builtin.include_tasks: ../../_shared/tasks/cache_inspection_join_edge.yml
+  vars:
+    faas_join_edge_action: restore
+    faas_join_edge_control_planes: "{{ groups['control_plane'] }}"
+  when:
+    - faas_compute_edge_join_fence.stat is defined
+    - not faas_compute_edge_join_fence.stat.exists
+
 # Enable always, so the edge comes back after a reboot; start only outside a
 # node join that defers service starts to its own activation step. The
 # connector starts only once the token exists (ConditionPathExists); until

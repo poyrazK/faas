@@ -1,10 +1,16 @@
 ---
-# APID reads this inventory for every verification, including after probing.
-# Publish it at the control plane before a joining edge can accept requests.
-- name: Write the public edge inventory used for cache verification
-  ansible.builtin.template:
-    src: "{{ playbook_dir }}/roles/_shared/templates/cache-inspection-edge-targets.j2"
-    dest: /etc/faas/cache-inspection-edge-targets
-    owner: root
-    group: root
-    mode: "0644"
+# Use the same lock and withdrawal records as the node join. Re-rendering a
+# declared topology must keep any ingress host that is still fenced withdrawn.
+- name: Reconcile the public edge inventory used for cache verification
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - "{{ lookup('ansible.builtin.file', playbook_dir ~ '/roles/_shared/files/cache_inspection_join_edge.py') }}"
+      - /etc/faas/cache-inspection-edge-targets
+      - reconcile
+      - ""
+      - ""
+    stdin: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/roles/_shared/templates/cache-inspection-edge-targets.j2') }}"
+  register: faas_cache_inspection_inventory_reconcile
+  changed_when: (faas_cache_inspection_inventory_reconcile.stdout | default('')) == 'updated'

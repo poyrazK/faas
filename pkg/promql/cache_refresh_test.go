@@ -867,6 +867,10 @@ tests:
     values: '1x480'
   - series: 'apid_metrics_discovery_targets{job="apid",exported_job="gatewayd-internal"}'
     values: '2x140 1x339'
+  - series: 'apid_metrics_discovery_gateway_target{job="apid",target="a"}'
+    values: '1x140 stale'
+  - series: 'apid_metrics_discovery_gateway_target{job="apid",target="b"}'
+    values: '1x480'
   - series: 'apid_metrics_discovery_invalid_targets{job="apid",exported_job="gatewayd-internal"}'
     values: '0x480'
   - series: 'apid_metrics_discovery_last_success_timestamp_seconds{job="apid",exported_job="gatewayd-internal"}'
@@ -875,7 +879,7 @@ tests:
   - expr: 'faas_cache_activity_unscraped_gateway_process_start_timestamp_seconds'
     eval_time: 34m
     exp_samples:
-    - labels: 'faas_cache_activity_unscraped_gateway_process_start_timestamp_seconds{instance="a",job="gatewayd-internal"}'
+    - labels: 'faas_cache_activity_unscraped_gateway_process_start_timestamp_seconds{instance="a"}'
       value: 0
   - expr: '%s'
     eval_time: 102m
@@ -925,6 +929,10 @@ tests:
     values: '10x120 _x7 10x181'
   - series: 'apid_metrics_discovery_targets{job="apid",exported_job="gatewayd-internal"}'
     values: '2x310'
+  - series: 'apid_metrics_discovery_gateway_target{job="apid",target="a"}'
+    values: '1x310'
+  - series: 'apid_metrics_discovery_gateway_target{job="apid",target="b"}'
+    values: '1x310'
   - series: 'apid_metrics_discovery_invalid_targets{job="apid",exported_job="gatewayd-internal"}'
     values: '0x310'
   - series: 'apid_metrics_discovery_last_success_timestamp_seconds{job="apid",exported_job="gatewayd-internal"}'
@@ -941,6 +949,55 @@ tests:
 			testCacheActivityPromQL(t, fixture)
 		})
 	}
+}
+
+func TestCacheTelemetryRejectsAnUnscrapedReplacementGateway(t *testing.T) {
+	rules, err := filepath.Abs("../../deploy/ansible/roles/prometheus/files/faas.rules.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The roster changes from a+b to c+b and back. C may serve traffic
+	// while discovery lists it, but Prometheus never scrapes it.
+	fixture := fmt.Sprintf(`rule_files: [%q]
+evaluation_interval: 15s
+tests:
+- interval: 15s
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="a:8080",node_id="node-a"}'
+    values: '1x120 stale _x6 1x185'
+  - series: 'up{job="gatewayd-internal",instance="b:8080",node_id="node-b"}'
+    values: '1x315'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="a:8080",node_id="node-a"}'
+    values: '1x120 stale _x6 1x185'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="b:8080",node_id="node-b"}'
+    values: '1x315'
+  - series: 'gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",instance="a:8080",node_id="node-a"}'
+    values: '10x120 stale _x6 10x185'
+  - series: 'gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",instance="b:8080",node_id="node-b"}'
+    values: '20x315'
+  - series: 'apid_metrics_discovery_gateway_target{job="apid",target="a:8080",node_id="node-a"}'
+    values: '1x120 stale _x6 1x185'
+  - series: 'apid_metrics_discovery_gateway_target{job="apid",target="b:8080",node_id="node-b"}'
+    values: '1x315'
+  - series: 'apid_metrics_discovery_gateway_target{job="apid",target="c:8080",node_id="node-c"}'
+    values: '_x120 1x7 stale'
+  - series: 'apid_metrics_discovery_targets{job="apid",exported_job="gatewayd-internal"}'
+    values: '2x315'
+  - series: 'apid_metrics_discovery_invalid_targets{job="apid",exported_job="gatewayd-internal"}'
+    values: '0x315'
+  - series: 'apid_metrics_discovery_last_success_timestamp_seconds{job="apid",exported_job="gatewayd-internal"}'
+    values: '0+15x315'
+  promql_expr_test:
+  - expr: 'faas_cache_activity_unscraped_gateway_process_start_timestamp_seconds'
+    eval_time: 31m
+    exp_samples:
+    - labels: 'faas_cache_activity_unscraped_gateway_process_start_timestamp_seconds{instance="c:8080",node_id="node-c"}'
+      value: 0
+  - expr: '%s'
+    eval_time: 75m
+    exp_samples: []
+`, rules, CacheRefreshWakeAlertQuery("shop", "pricing", "1h", time.Unix(900, 0)))
+	testCacheActivityPromQL(t, fixture)
 }
 
 func TestCacheActivityChecksForCounterChangesAcrossTheCutoff(t *testing.T) {

@@ -133,19 +133,29 @@ func TestCacheRefreshRecheckUsesItsOperationBudget(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		override time.Duration
+		direct   *time.Duration
 		caller   time.Duration
 		want     time.Duration
 	}{
-		{"default", 0, 0, api.CacheRefreshRecheckTimeout},
-		{"explicit", 5 * time.Second, 0, 5 * time.Second},
-		{"caller", 0, time.Second, time.Second},
+		{"default", 0, nil, 0, api.CacheRefreshRecheckTimeout},
+		{"explicit", 5 * time.Second, nil, 0, 5 * time.Second},
+		{"direct", 0, new(4 * time.Second), 0, 4 * time.Second},
+		{"disabled", 0, new(time.Duration), 0, 0},
+		{"caller", 0, nil, time.Second, time.Second},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			client := api.NewClientWithRequestTimeout("https://example.test", "", test.override)
+			if test.direct != nil {
+				client.HTTPClient().Timeout = *test.direct
+			}
 			client.SetCompletionCache(nil).WrapTransport(func(http.RoundTripper) http.RoundTripper {
 				return timeoutRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 					deadline, ok := r.Context().Deadline()
-					if remaining := time.Until(deadline); !ok || remaining > test.want || remaining < test.want-time.Second/2 {
+					if test.want == 0 {
+						if ok {
+							t.Error("recheck installed a deadline on a client with its timeout disabled")
+						}
+					} else if remaining := time.Until(deadline); !ok || remaining > test.want || remaining < test.want-time.Second/2 {
 						t.Errorf("request budget = %s, want %s", remaining, test.want)
 					}
 					if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/recheck-all") || r.Header.Get("Idempotency-Key") != "" {

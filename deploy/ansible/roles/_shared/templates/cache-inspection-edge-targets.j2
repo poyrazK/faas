@@ -1,10 +1,12 @@
-{%- set lease_targets = [faas_public_control_addr | default('127.0.0.1:9092', true)] -%}
+{%- set fixed = [faas_public_control_addr | default('127.0.0.1:9092', true)] -%}
+{%- set compute = {} -%}
 {%- if faas_edge_on_compute_nodes | default(false) | bool -%}
 {%- for edge in groups['compute_nodes'] | default([]) -%}
 {%- set private = hostvars[edge].faas_gateway_target_url | default('') -%}
-{%- set _ = lease_targets.append(private | regex_replace('^tcp://', '') | regex_replace(':[0-9]+$', ':9109') or 'missing') -%}
+{%- set address = private | regex_replace('^tcp://', '') | regex_replace(':[0-9]+$', ':9109') or 'missing' -%}
+{%- set _ = compute.update({edge: address}) -%}
 {%- else -%}
-{%- set _ = lease_targets.append('missing') -%}
+{%- set _ = fixed.append('missing') -%}
 {%- endfor -%}
 {%- endif -%}
-{{ (lease_targets + (faas_cache_inspection_additional_edge_targets | default([]))) | join(',') }}
+{{ {'fixed': fixed + (faas_cache_inspection_additional_edge_targets | default([])), 'compute': compute} | to_json }}
