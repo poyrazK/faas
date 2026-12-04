@@ -3082,7 +3082,7 @@ func (s *server) scanService(
 		}
 		problem := projectsetup.Apply(r.Context(), s.store, acct.ID, scope, apps, req.InitialSecrets, limits,
 			func(ctx context.Context, app state.App, scope, key, value string) *api.Problem {
-				return s.persistProjectInitialSecret(ctx, acct, app, scope, key, value, limits)
+				return s.persistProjectInitialSecret(r.WithContext(ctx), acct, app, scope, key, value, limits)
 			})
 		if problem != nil {
 			return postReconcileProblem(problem)
