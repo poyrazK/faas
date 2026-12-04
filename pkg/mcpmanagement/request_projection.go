@@ -79,6 +79,7 @@ type requestTimelineView struct {
 }
 
 type requestEvidenceView struct {
+	Summary                    requestEvidenceSummary              `json:"summary"`
 	Request                    requestView                         `json:"request"`
 	Timeline                   []requestTimelineView               `json:"timeline"`
 	TimelineTruncated          bool                                `json:"timeline_truncated"`
@@ -129,5 +130,6 @@ func (m *management) projectRequestEvidence(request requestView, e api.DebugRequ
 	var refs map[string]int
 	view.CriticalPath, refs = projectRequestPath(e.CriticalPath, e.SpansTruncated)
 	view.Explanation = projectRequestExplanation(view, e.Explanation, linkRequestPath(e, view.CriticalPath, refs), linkRequestDependencyComparison(e, view.DependencyComparison))
+	view.Summary = summarizeRequestEvidence(view)
 	return view
 }

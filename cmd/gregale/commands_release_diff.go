@@ -76,24 +76,11 @@ func releaseDiffLines(d api.ReleaseDiff) []string {
 	if !d.Config.Known {
 		lines = append(lines, "Config: unknown ("+d.Config.Note+")")
 	}
-	for _, k := range d.Config.Variables {
-		lines = append(lines, fmt.Sprintf("Variable %s %s", k.Key, k.Change))
-	}
-	for _, k := range d.Config.Secrets {
-		lines = append(lines, fmt.Sprintf("Secret %s %s", k.Key, k.Change))
-	}
+	lines = append(lines, releaseDiffKeyLines(d.Config)...)
 	if !d.Dependencies.Known {
 		lines = append(lines, "Packages: unknown ("+d.Dependencies.Note+")")
 	}
-	for _, p := range d.Dependencies.Changed {
-		lines = append(lines, fmt.Sprintf("Package %s %s → %s", p.Name, p.From, p.To))
-	}
-	for _, p := range d.Dependencies.Added {
-		lines = append(lines, fmt.Sprintf("Package %s added (%s)", p.Name, p.To))
-	}
-	for _, p := range d.Dependencies.Removed {
-		lines = append(lines, fmt.Sprintf("Package %s removed (was %s)", p.Name, p.From))
-	}
+	lines = append(lines, releaseDiffPackageLines(d.Dependencies)...)
 	if d.Dependencies.Truncated {
 		lines = append(lines, fmt.Sprintf("Packages: lists cut at %d; use --json for what was returned", api.ReleaseDiffPackagesMax))
 	}
@@ -102,6 +89,31 @@ func releaseDiffLines(d api.ReleaseDiff) []string {
 	}
 	if d.Database.Changed {
 		lines = append(lines, fmt.Sprintf("Release command: %s → %s", orDash(d.Database.FromReleaseCommand), orDash(d.Database.ToReleaseCommand)))
+	}
+	return lines
+}
+
+func releaseDiffKeyLines(config api.ReleaseDiffConfig) []string {
+	var lines []string
+	for _, k := range config.Variables {
+		lines = append(lines, fmt.Sprintf("Variable %s %s", k.Key, k.Change))
+	}
+	for _, k := range config.Secrets {
+		lines = append(lines, fmt.Sprintf("Secret %s %s", k.Key, k.Change))
+	}
+	return lines
+}
+
+func releaseDiffPackageLines(dependencies api.ReleaseDiffDependencies) []string {
+	var lines []string
+	for _, p := range dependencies.Changed {
+		lines = append(lines, fmt.Sprintf("Package %s %s → %s", p.Name, p.From, p.To))
+	}
+	for _, p := range dependencies.Added {
+		lines = append(lines, fmt.Sprintf("Package %s added (%s)", p.Name, p.To))
+	}
+	for _, p := range dependencies.Removed {
+		lines = append(lines, fmt.Sprintf("Package %s removed (was %s)", p.Name, p.From))
 	}
 	return lines
 }

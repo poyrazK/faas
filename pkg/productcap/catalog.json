@@ -98,6 +98,7 @@
       "cli": [
         "agents",
         "sandbox-browser",
+        "sandbox-desktop",
         "sandbox-sessions",
         "sandbox-templates"
       ],
@@ -491,6 +492,10 @@
       ],
       "cli": [
         "app health",
+        "debug bundle",
+        "debug start",
+        "debug status",
+        "debug verify",
         "inspect"
       ]
     },
@@ -4754,11 +4759,9 @@
         "/v1/apps/{}/debug/status"
       ],
       "cli": [
-        "debug bundle",
         "debug compare",
         "debug requests",
-        "debug rollout",
-        "debug status"
+        "debug rollout"
       ]
     },
     {

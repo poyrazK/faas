@@ -8,6 +8,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/appmetrics"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func assessRequests(out *api.AppHealthResponse, e Evidence) {
@@ -26,11 +27,35 @@ func assessRequests(out *api.AppHealthResponse, e Evidence) {
 		requestCheck(out, Unknown, "request_scope_unavailable", "No confirmed serving releases are available to scope request evidence.", "deployments")
 		return
 	}
+	if state.ServiceAbortPending(e.Live, e.Scope) {
+		requestCheck(out, Unknown, "serving_period_unconfirmed", "Wait for the service abort routing handoff to complete before using request telemetry.", "deployments")
+		return
+	}
+	var splitServingSince time.Time
+	if len(out.ServingDeploymentIDs) > 1 {
+		for _, deployment := range servingDeploymentsInScope(e.Live, e.Scope) {
+			if deployment.DeletedAt != nil {
+				continue
+			}
+			since, confirmed := deployment.ServiceRolloutHandoff.PromotionServingSince(deployment.TrafficPercent)
+			if !confirmed {
+				requestCheck(out, Unknown, "serving_period_unconfirmed", "Wait for the gateways to acknowledge the service traffic split before using request telemetry.", "deployments")
+				return
+			}
+			if since.After(splitServingSince) {
+				splitServingSince = since
+			}
+		}
+	}
 	if e.Metrics.Source != appmetrics.SourcePrometheus && e.Metrics.Reason == appmetrics.RequestsUnobservedReason {
 		requestCheck(out, NotApplicable, appmetrics.RequestsUnobservedReason, "No requests have reached the current serving releases since their request counters started (after a deploy or gateway restart); request success has not been exercised.", "")
 		return
 	}
 	if e.Metrics.Source != appmetrics.SourcePrometheus {
+		if e.Metrics.Reason == "serving_period_unconfirmed" {
+			requestCheck(out, Unknown, e.Metrics.Reason, "Refresh app health to confirm the request window still matches the serving releases and traffic weights.", "deployments")
+			return
+		}
 		reason, detail := "request_evidence_unavailable", "Scoped request telemetry could not be read. Zero values are not treated as successful requests."
 		switch e.Metrics.Reason {
 		case "request_scope_unavailable":
@@ -44,6 +69,10 @@ func assessRequests(out *api.AppHealthResponse, e Evidence) {
 	at, err := time.Parse(time.RFC3339Nano, e.Metrics.AsOf)
 	if err != nil || e.Now.Sub(at) > api.AppHealthEvidenceMaxAge || at.After(e.Now.Add(api.AppHealthEvidenceMaxAge)) {
 		requestCheck(out, Unknown, "request_evidence_stale", "Scoped request telemetry has no current sample timestamp for every serving release.", "metrics")
+		return
+	}
+	if at.Add(-api.AppHealthMetricsWindow).Before(splitServingSince) {
+		requestCheck(out, Unknown, "serving_period_unconfirmed", "Wait for a full request window after the gateways acknowledged the service traffic split.", "deployments")
 		return
 	}
 	m := e.Metrics

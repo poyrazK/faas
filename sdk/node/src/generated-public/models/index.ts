@@ -119,9 +119,11 @@ export type { AppHealthCheck } from './AppHealthCheck.js';
 export type { AppHealthFinding } from './AppHealthFinding.js';
 export type { AppHealthHistoryEntry } from './AppHealthHistoryEntry.js';
 export type { AppHealthHistoryPage } from './AppHealthHistoryPage.js';
+export type { AppHealthNextAction } from './AppHealthNextAction.js';
 export type { AppHealthRequestPolicy } from './AppHealthRequestPolicy.js';
 export type { AppHealthRequests } from './AppHealthRequests.js';
 export type { AppHealthResponse } from './AppHealthResponse.js';
+export type { AppHealthTriage } from './AppHealthTriage.js';
 export type { AppLogDrainAnalyticsBucket } from './AppLogDrainAnalyticsBucket.js';
 export type { AppLogDrainAnalyticsResponse } from './AppLogDrainAnalyticsResponse.js';
 export type { AppLogDrainAnalyticsSummary } from './AppLogDrainAnalyticsSummary.js';
@@ -400,6 +402,7 @@ export type { DeploymentCronActivationStatus } from './DeploymentCronActivationS
 export type { DeploymentDependencyGate } from './DeploymentDependencyGate.js';
 export type { DeploymentDependencyPin } from './DeploymentDependencyPin.js';
 export type { DeploymentFailedWebhookPayload } from './DeploymentFailedWebhookPayload.js';
+export type { DeploymentFailureEvidence } from './DeploymentFailureEvidence.js';
 export type { DeploymentGRPCHealthcheck } from './DeploymentGRPCHealthcheck.js';
 export type { DeploymentGRPCLivenessProbe } from './DeploymentGRPCLivenessProbe.js';
 export type { DeploymentHealthcheck } from './DeploymentHealthcheck.js';
@@ -418,6 +421,7 @@ export type { DeploymentResponseCheckRequest } from './DeploymentResponseCheckRe
 export type { DeploymentResponseCheckResult } from './DeploymentResponseCheckResult.js';
 export type { DeploymentRetryIntent } from './DeploymentRetryIntent.js';
 export type { DeploymentRuntimeResponse } from './DeploymentRuntimeResponse.js';
+export type { DeploymentServingRelease } from './DeploymentServingRelease.js';
 export type { DeploymentStageHistoryEntry } from './DeploymentStageHistoryEntry.js';
 export type { DeploymentStageState } from './DeploymentStageState.js';
 export type { DeploymentSubmissionReceipt } from './DeploymentSubmissionReceipt.js';

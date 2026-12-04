@@ -148,8 +148,11 @@ func TestManagementMCPJourney(t *testing.T) {
 			defer backend.Close()
 			cs, ctx := connectTestServer(t, backend, 0, version)
 			catalog, err := cs.ListTools(ctx, nil)
-			if err != nil || len(catalog.Tools) != 189 {
-				t.Fatalf("catalog count=%d catalog=%+v error=%v", len(catalog.Tools), catalog, err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(catalog.Tools) != 192 {
+				t.Fatalf("catalog count=%d catalog=%+v", len(catalog.Tools), catalog)
 			}
 			for _, tool := range catalog.Tools {
 				if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || tool.InputSchema == nil || tool.OutputSchema == nil {

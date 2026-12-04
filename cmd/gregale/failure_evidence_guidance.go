@@ -5,9 +5,34 @@ import (
 	"io"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
+
+func printDeployFailureEvidence(w io.Writer, slug string, dep api.DeploymentResponse) {
+	if dep.Status != deploymentStatusFailed {
+		return
+	}
+	if stage := api.FailedDeploymentStage(dep); stage != "" {
+		_, _ = fmt.Fprintf(w, "  Failed stage: %s\n", compactInspectFailureText(strings.ReplaceAll(stage, "_", " ")))
+	}
+	if evidence := dep.FailureEvidence; evidence != nil && evidence.ServingReleases != nil {
+		if len(*evidence.ServingReleases) == 0 {
+			_, _ = fmt.Fprintln(w, "  Serving now: no release receiving traffic in this environment")
+		}
+		for _, release := range *evidence.ServingReleases {
+			label := renderRevision(release.Revision)
+			if label == "" {
+				label = compactInspectFailureText(release.DeploymentID)
+			}
+			_, _ = fmt.Fprintf(w, "  Serving now: %s (%d%% traffic)\n", label, release.TrafficPercent)
+		}
+	}
+	if slug != "" && dep.ID != "" {
+		_, _ = fmt.Fprintf(w, "  full build log: %s\n", failedDeploymentRecovery(slug, dep).NextCommand)
+	}
+}
 
 func printDeploymentLogCommand(w io.Writer, app, deployment string) {
 	_, _ = fmt.Fprintf(w, "  Deployment logs (POSIX shells):\n    %s logs %s --deployment %s\n", recoveryCLI(), recoveryArgument(app), recoveryArgument(deployment))
