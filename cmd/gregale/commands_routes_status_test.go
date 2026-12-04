@@ -17,6 +17,7 @@ import (
 
 type routeStatusTestOptions struct {
 	telemetryErr                  bool
+	contractTruncated             bool
 	graphUnavailable              bool
 	graphDeploymentID, selectedID string
 	graphCandidateID              string
@@ -84,7 +85,11 @@ func routeStatusTestServer(t *testing.T, opts routeStatusTestOptions) *httptest.
 				{Route: "GET /debug", Method: "GET", Requests: 50, PlatformTenantCount: 1},
 			}})
 		case "/v1/apps/demo/deployments/" + serving + "/openapi":
-			main.WriteJSONTest(w, api.OpenAPIDocResponse{Doc: map[string]any{"paths": map[string]any{"/checkout": map[string]any{"post": map[string]any{"operationId": "checkout"}}}}})
+			doc := map[string]any{"openapi": "3.1.0", "paths": map[string]any{"/checkout": map[string]any{"post": map[string]any{"operationId": "checkout"}}}}
+			if opts.contractTruncated {
+				w.Header().Set("X-OpenAPI-Doc-Truncated", "1")
+			}
+			main.WriteJSONTest(w, doc)
 		case "/v1/apps/demo/route-health/gate":
 			if opts.graphUnavailable {
 				t.Error("unavailable Production graph fell back to the current canary gate")
@@ -185,6 +190,29 @@ func TestRoutesStatusCLIJoinsReadOnlySources(t *testing.T) {
 	}
 	if s.Summary.Advice != 1 || !slices.Contains(s.Routes[1].Gaps, routestatus.GapAdviceAvailable) {
 		t.Fatalf("advice summary = %d, /debug gaps = %v", s.Summary.Advice, s.Routes[1].Gaps)
+	}
+	if !slices.Contains(s.Routes[1].Gaps, routestatus.GapOutsideContract) {
+		t.Fatalf("complete contract did not flag /debug: %+v", s.Routes[1])
+	}
+}
+
+func TestRoutesStatusCLITruncatedContractKeepsKnownMatches(t *testing.T) {
+	server := routeStatusTestServer(t, routeStatusTestOptions{contractTruncated: true})
+	defer server.Close()
+	code, out := runRouteStatusCLI(t, server, "--json")
+	var status routestatus.Status
+	if err := json.Unmarshal([]byte(out), &status); code != 0 || err != nil {
+		t.Fatalf("exit %d, decode error %v: %s", code, err, out)
+	}
+	if !strings.Contains(status.Unavailable["contract"], "truncated") {
+		t.Fatalf("missing partial contract diagnostic: %v", status.Unavailable)
+	}
+	if len(status.Routes) != 2 || status.Routes[0].Path != "/checkout" || !status.Routes[0].InContract {
+		t.Fatalf("truncated contract lost a known operation: %+v", status.Routes)
+	}
+	debug := status.Routes[1]
+	if debug.Path != "/debug" || debug.Requests != 50 || slices.Contains(debug.Gaps, routestatus.GapOutsideContract) {
+		t.Fatalf("truncated contract should preserve /debug traffic with unknown contract coverage: %+v", debug)
 	}
 }
 

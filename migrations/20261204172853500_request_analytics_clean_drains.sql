@@ -194,6 +194,13 @@ WITH route_rows AS (
                 WHERE ds.deployment_id=d.id AND spec.app_id=d.app_id
                 AND spec.environment_id=nullif(p_environment_id::text,'')::uuid
               ) THEN true
+              -- Deletion removes the spec binding but retains the deployment.
+              -- A deployment predating this environment cannot belong to it.
+              WHEN d.created_at < (
+                SELECT e.created_at FROM project_environments e
+                WHERE e.id=nullif(p_environment_id::text,'')::uuid
+                AND e.account_id=p_account_id AND e.slug=p_scope::text
+              ) THEN false
               ELSE NULL END AS in_scope
   FROM request_telemetry t
   LEFT JOIN deployments d ON p_scope::text<>'' AND d.id=t.deployment_id AND d.app_id=t.app_id

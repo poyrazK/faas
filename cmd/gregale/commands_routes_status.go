@@ -175,7 +175,11 @@ func fetchRouteStatusDeploymentEvidence(ctx context.Context, client *api.Client,
 	if doc, err := client.GetAppsDeploymentOpenAPIDoc(ctx, slug, target); err != nil {
 		unavailable("contract", err)
 	} else {
-		in.Contract, in.ContractCaptured = routestatus.OperationsFromDoc(doc.Doc), true
+		in.Contract = routestatus.OperationsFromDoc(doc.Doc)
+		in.ContractCaptured = !doc.Truncated
+		if doc.Truncated {
+			unavailable("contract", errors.New("captured OpenAPI contract is truncated"))
+		}
 	}
 }
 

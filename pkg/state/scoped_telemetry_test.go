@@ -176,6 +176,100 @@ func TestScopedTelemetryPGFiltersBeforeLimitAndExcludesUnattributed(t *testing.T
 	}
 }
 
+func TestRouteTrafficPGSeparatesRecreatedEnvironment(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	account, err := store.CreateAccount(ctx, "recreated-staging@example.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := store.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "recreated-staging"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{
+		AccountID: account.ID, ProjectID: project.ID, Slug: "recreated-staging", Type: state.AppTypeApp,
+		RAMMB: 256, MaxConcurrency: 1, Status: state.AppActive,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := state.WorkloadSettingsFromApp(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const scope = "staging"
+	createEnvironment := func() state.ProjectEnvironment {
+		t.Helper()
+		env, err := store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: account.ID, ProjectID: project.ID, Slug: scope})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.PutProjectEnvironmentWorkloadSpec(ctx, account.ID, project.ID, scope, app.ID, 0, settings); err != nil {
+			t.Fatal(err)
+		}
+		return env
+	}
+	createDeployment := func(createdAt time.Time) state.Deployment {
+		t.Helper()
+		deployment, err := store.CreateDeployment(ctx, state.Deployment{
+			AppID: app.ID, Scope: scope, Kind: state.DeploymentKindImage, Status: state.DeployPending, ImageDigest: "sha256:" + uuid.NewString(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		productionMonitorExec(t, pool, "UPDATE deployments SET created_at=$2 WHERE id=$1", deployment.ID, createdAt)
+		return deployment
+	}
+	recreatedAt := time.Now().UTC().Truncate(time.Minute).Add(-5 * time.Minute)
+	from, until := recreatedAt.Add(-time.Minute), recreatedAt.Add(time.Minute)
+	insertRequest := func(deployment state.Deployment, status int, admittedAt, receivedAt time.Time) {
+		t.Helper()
+		productionMonitorExec(t, pool, `INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,admitted_minute,received_at)
+			VALUES($1,$2,$3,'/orders','GET',$4,10,$5,$6)`, account.ID, app.ID, deployment.ID, status, admittedAt, receivedAt)
+	}
+	oldEnv := createEnvironment()
+	oldDeployment := createDeployment(from.Add(-time.Minute))
+	if err := store.MarkDeploymentSuperseded(ctx, oldDeployment.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The old environment's request completes after recreation.
+	insertRequest(oldDeployment, 500, from, recreatedAt.Add(10*time.Second))
+	if err := store.DeleteProjectEnvironment(ctx, account.ID, project.ID, scope); err != nil {
+		t.Fatal(err)
+	}
+	currentEnv := createEnvironment()
+	if currentEnv.ID == oldEnv.ID {
+		t.Fatal("recreated environment reused the old ID")
+	}
+	productionMonitorExec(t, pool, "UPDATE project_environments SET created_at=$2 WHERE id=$1", currentEnv.ID, recreatedAt)
+	currentDeployment := createDeployment(recreatedAt.Add(time.Second))
+	insertRequest(currentDeployment, 200, recreatedAt, recreatedAt.Add(20*time.Second))
+
+	params := sqlc.ReadRouteTrafficParams{
+		AccountID: state.NewPgtypeUUID(uuid.MustParse(account.ID)), AppID: state.NewPgtypeUUID(uuid.MustParse(app.ID)),
+		Scope: scope, EnvironmentID: currentEnv.ID, Method: "GET", Path: "/orders",
+		WindowFrom: state.NewPgtypeTime(from), WindowUntil: state.NewPgtypeTime(until),
+		CohortCompletedUntil: state.NewPgtypeTime(until.Add(api.CustomerRequestEnvelopeTimeout)),
+	}
+	row, err := store.ReadRouteTraffic(ctx, params)
+	if err != nil || row.AmbiguousScope || row.Requests != 1 || row.ErrorRequests != 0 {
+		t.Fatalf("recreated staging traffic = %+v (%v), want one confirmed current request", row, err)
+	}
+	appWide := params
+	appWide.Scope, appWide.EnvironmentID = "", ""
+	row, err = store.ReadRouteTraffic(ctx, appWide)
+	if err != nil || row.AmbiguousScope || row.Requests != 2 || row.ErrorRequests != 1 {
+		t.Fatalf("app-wide traffic = %+v (%v), want requests from both environment incarnations", row, err)
+	}
+	unknownDeployment := createDeployment(recreatedAt.Add(2 * time.Second))
+	productionMonitorExec(t, pool, "DELETE FROM project_environment_workload_deployment_specs WHERE deployment_id=$1", unknownDeployment.ID)
+	insertRequest(unknownDeployment, 500, recreatedAt, recreatedAt.Add(30*time.Second))
+	row, err = store.ReadRouteTraffic(ctx, params)
+	if err != nil || !row.AmbiguousScope || row.Requests != 1 || row.ErrorRequests != 0 {
+		t.Fatalf("recreated staging with a newer unbound deployment = %+v (%v), want ambiguous scope", row, err)
+	}
+}
+
 func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 	store, pool, ctx := pgStoreWithPool(t)
 	account, err := store.CreateAccount(ctx, "production-route-cutover@example.test", api.PlanPro)
