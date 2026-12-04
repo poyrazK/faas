@@ -3915,6 +3915,18 @@ func ErrStatelessOnlyViolation(kind, detail string) *Problem {
 		WithDocs(docsBase + "/storage")
 }
 
+// ErrStatelessDatastore is the stateless_only_violation for a deploy whose
+// image or final Dockerfile stage runs a datastore (postgres, redis, …).
+// detail already names the datastore and carries its remediation hint from
+// pkg/statefuldenylist, so unlike ErrStatelessOnlyViolation it adds no
+// generic managed-service advice that would repeat the hint.
+func ErrStatelessDatastore(kind, detail string) *Problem {
+	return NewProblem(http.StatusUnprocessableEntity, CodeStatelessOnlyViolation,
+		"Stateless-only platform",
+		fmt.Sprintf("%s: %s.", kind, detail)).
+		WithDocs(docsBase + "/storage")
+}
+
 // Error-explanations cluster constructors (spec §6.4 amendment 1,
 // ADR-110 amendment 1). Each constructor returns the canonical Problem
 // shape (status 422, code in the family, Title stable, Detail carries

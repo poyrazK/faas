@@ -47,7 +47,7 @@ package statefuldenylist
 // convention): this list is constant code at ~8 entries. If it grows
 // past ~20 or needs per-plan control, move it then.
 var Set = map[string]string{
-	"postgres":   "use Gregale managed PostgreSQL (`gregale add postgres --app <slug>`, Hobby plan and up), or Neon (https://neon.tech) or Supabase Postgres",
+	"postgres":   "use Gregale managed PostgreSQL on the Hobby plan and up (gregale add postgres --app <slug>), or Neon (https://neon.tech) or Supabase Postgres",
 	"redis":      "use Upstash Redis (https://upstash.com)",
 	"mysql":      "use PlanetScale (https://planetscale.com)",
 	"mariadb":    "use PlanetScale (https://planetscale.com)",

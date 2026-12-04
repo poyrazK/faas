@@ -77,9 +77,19 @@ func TestSet_AllKeysHaveHint(t *testing.T) {
 // the refusal sending paying-plan users to outside vendors only.
 func TestSet_PostgresHintNamesManagedPostgres(t *testing.T) {
 	hint := Set["postgres"]
-	for _, want := range []string{"gregale add postgres --app <slug>", "Hobby plan and up", "Neon"} {
+	for _, want := range []string{"gregale add postgres --app <slug>", "Hobby plan and up", "Neon", "use Gregale managed PostgreSQL"} {
 		if !strings.Contains(hint, want) {
 			t.Errorf("Set[postgres] = %q, want it to contain %q", hint, want)
+		}
+	}
+}
+
+// TestSet_HintsArePlainText: hints render verbatim in the /dashboard/stateless
+// HTML table and inside other sentences, so they carry no Markdown.
+func TestSet_HintsArePlainText(t *testing.T) {
+	for name, hint := range Set {
+		if strings.Contains(hint, "`") {
+			t.Errorf("Set[%q] = %q contains a backtick; the dashboard prints it literally", name, hint)
 		}
 	}
 }

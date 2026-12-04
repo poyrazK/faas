@@ -158,7 +158,7 @@ func TestAnalyzeDockerfileWarnsForRawTCPServer(t *testing.T) {
 		mention    string
 	}{
 		{"redis inherits its port", "FROM redis:7-alpine\nCMD [\"redis-server\"]\n", true, "Upstash"},
-		{"registry path and digest", "FROM --platform=linux/amd64 docker.io/library/postgres:16@sha256:abc\n", true, "gregale postgres create"},
+		{"registry path and digest", "FROM --platform=linux/amd64 docker.io/library/postgres:16@sha256:abc\n", true, "gregale add postgres --app <app>"},
 		{"own EXPOSE of a raw port", "FROM alpine:3.20\nEXPOSE 9092\n", true, "gregale deploy --image"},
 		{"stateless TCP server", "FROM rabbitmq:3\n", true, "gregale deploy --image"},
 		// apid refuses a datastore build whatever it exposes (2026-11-15 agent eval).
