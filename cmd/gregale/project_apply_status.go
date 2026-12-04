@@ -201,11 +201,7 @@ func reportProjectApplyFailure(w io.Writer, status projectApplyStatus) {
 		_, _ = fmt.Fprintf(w, ", images queued=%d", status.imagesQueued)
 	}
 	if status.unchanged > 0 {
-		if len(configOnly) > 0 {
-			_, _ = fmt.Fprintf(w, ", no deployment=%d", status.unchanged)
-		} else {
-			_, _ = fmt.Fprintf(w, ", unchanged=%d", status.unchanged)
-		}
+		_, _ = fmt.Fprintf(w, ", unchanged=%d", status.unchanged)
 	}
 	_, _ = fmt.Fprintln(w)
 }
