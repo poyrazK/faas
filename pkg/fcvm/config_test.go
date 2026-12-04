@@ -71,26 +71,18 @@ func TestColdBootConfigAppTaskKeepsPrivateLayer(t *testing.T) {
 	if cfg := BuildColdBootConfig(spec, 0); cfg.EphemeralWritable {
 		t.Fatal("app task config hard-links the cached app layer; it must stage a private copy")
 	}
+	// A networked sandbox session boots the node's shared sandbox layer:
+	// a hard link would hand every session the same drive1.
+	session := validColdSpec()
+	session.SkipReady = true
+	session.ExecutionGuest = true
+	if cfg := BuildColdBootConfig(session, 0); cfg.EphemeralWritable {
+		t.Fatal("networked execution guest config hard-links the shared layer; it must stage a private copy")
+	}
 	builder := validColdSpec()
 	builder.SkipReady = true
 	if cfg := BuildColdBootConfig(builder, 0); !cfg.EphemeralWritable {
 		t.Fatal("builder config must keep the scratch-image hard-link optimization")
-	}
-}
-
-// A networked sandbox session boots the node's cached sandbox layer and writes
-// its overlay upper into drive1. A hard link let the first session write into
-// the cached layer and hand it to the jail uid, so the next session on the
-// node could not boot: it must stage a private copy, as an app task does.
-func TestColdBootConfigSandboxKeepsPrivateLayer(t *testing.T) {
-	spec := validColdSpec()
-	spec.SkipReady = true
-	spec.Sandbox = true
-	if err := spec.Validate(); err != nil {
-		t.Fatalf("sandbox cold-boot spec rejected: %v", err)
-	}
-	if cfg := BuildColdBootConfig(spec, 0); cfg.EphemeralWritable {
-		t.Fatal("sandbox config hard-links the cached sandbox layer; it must stage a private copy")
 	}
 }
 

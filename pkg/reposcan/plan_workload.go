@@ -2,6 +2,7 @@ package reposcan
 
 import (
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -57,6 +58,19 @@ func PlanWorkload(w Workload) api.PlanWorkload {
 		Source:      w.Source,
 		Tier:        w.Tier.String(),
 		DetectedBy:  planDetection(w.DetectedBy),
+	}
+}
+
+// DeploymentCheckWorkload preserves raw scan intent for an existing workload.
+// The generic plan uses the new-app default for a missing binding policy;
+// an atomic release must instead keep the policy already set on the app.
+func DeploymentCheckWorkload(w Workload) api.ProjectDeploymentCheckWorkload {
+	plan := PlanWorkload(w)
+	plan.ServiceBindingPolicy = api.ServiceBindingPolicy(w.ServiceBindingPolicy)
+	return api.ProjectDeploymentCheckWorkload{
+		Workload: plan, CommandShell: w.CommandShell, ReleaseCommand: slices.Clone(w.ReleaseCommand),
+		ReleaseCommandShell: w.ReleaseCommandShell, ReadinessCheck: w.ReadinessCheck.Clone(),
+		InternalPorts: slices.Clone(w.InternalPorts),
 	}
 }
 

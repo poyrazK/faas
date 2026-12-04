@@ -105,3 +105,82 @@ func TestDeployCheckPromotionsSkipLocalSourceAndFailClosedOnOlderServer(t *testi
 		t.Fatal("older server was reported ready")
 	}
 }
+
+func TestDeployCheckAtomicImageCollectsRuntimeAndManifestPresence(t *testing.T) {
+	root := t.TempDir()
+	compose := "services:\n  api:\n    image: ghcr.io/example/api@sha256:" + strings.Repeat("a", 64) + "\n    ports: ['8080:8080']\n    expose: ['9090']\n    user: '1000'\n    healthcheck:\n      test: ['CMD', 'curl', '-f', 'http://localhost:8080/ready']\n"
+	if err := os.WriteFile(filepath.Join(root, "compose.yaml"), []byte(compose), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, present := range []bool{false, true} {
+		if present {
+			if err := os.WriteFile(filepath.Join(root, "gregale.yml"), []byte("runtime: nodejs\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		req := api.ProjectDeploymentCheckRequest{Atomic: true}
+		if err := deploymentCheckWorkloads(root, "", func() api.Limits { return api.MustLimitsFor(api.PlanPro) }, &req); err != nil {
+			t.Fatal(err)
+		}
+		if len(req.Workloads) != 1 {
+			t.Fatalf("wrong workloads: %+v", req.Workloads)
+		}
+		item := req.Workloads[0]
+		if item.SourceManifestPresent == nil || *item.SourceManifestPresent != present || item.ReadinessCheck == nil || item.ReadinessCheck.Path != "/ready" || len(item.InternalPorts) != 1 || item.Workload.ImageProcess == nil || item.Workload.ImageProcess.User != "1000" {
+			t.Fatalf("runtime or manifest metadata lost: %+v", item)
+		}
+	}
+}
+
+func TestDeployCheckAtomicImageUsesPackedManifestSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		ignore  bool
+		symlink bool
+		head    bool
+		want    bool
+	}{
+		{name: "worktree excludes ignored manifest", ignore: true},
+		{name: "worktree includes in-tree symlink", symlink: true, want: true},
+		{name: "committed source excludes ignored manifest", ignore: true, head: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			compose := "services:\n  api:\n    image: ghcr.io/example/api@sha256:" + strings.Repeat("a", 64) + "\n    ports: ['8080:8080']\n"
+			files := map[string]string{"compose.yaml": compose, "gregale.yaml": "# existing manifest\n"}
+			if tc.ignore {
+				files[".gregaleignore"] = "/gregale.yaml\n"
+			}
+			if tc.symlink {
+				files["manifest.txt"] = files["gregale.yaml"]
+				delete(files, "gregale.yaml")
+			}
+			for name, body := range files {
+				if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.symlink {
+				if err := os.Symlink("manifest.txt", filepath.Join(root, "gregale.yaml")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var gitArchive string
+			if tc.head {
+				gitArchive = writeGitArchiveFixture(t, files)
+			}
+			selected, cleanup, err := atomicDeploymentCheckSource(root, gitArchive)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cleanup()
+			req := api.ProjectDeploymentCheckRequest{Atomic: true}
+			if err := deploymentCheckWorkloads(selected, "", func() api.Limits { return api.MustLimitsFor(api.PlanPro) }, &req); err != nil {
+				t.Fatal(err)
+			}
+			if len(req.Workloads) != 1 || req.Workloads[0].SourceManifestPresent == nil || *req.Workloads[0].SourceManifestPresent != tc.want {
+				t.Fatalf("packed manifest presence = %+v", req.Workloads)
+			}
+		})
+	}
+}

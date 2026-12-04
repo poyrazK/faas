@@ -20,6 +20,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/resourcelabels"
+	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/labels"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -73,6 +74,11 @@ type Handler struct {
 	// Channels reads the account's notification channels, which CAPTCHA
 	// alerts bind to (ADR-20261202083459 §3).
 	Channels ChannelLister
+	// Orgs resolves an organization and the caller's membership for its
+	// browser profiles (ADR-20261203195815 §2); nil refuses them.
+	Orgs OrgProfileOrgs
+	// OrgAudit records organization authorization denials (authz.denied).
+	OrgAudit authz.AuditEmitter
 	// Browser is FAAS_SANDBOX_BROWSER: it admits browser: true
 	// (ADR-20261116182615 §1). Off, browser is sandbox_unsupported.
 	Browser bool
@@ -545,7 +551,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	token, err := h.Tokens.Sign(sandboxtoken.Claims{SandboxID: sb.ID, AccountID: sb.AccountID, TenantID: sb.TenantID,
 		NodeID: sb.NodeID, InstanceID: sb.InstanceID, IssuedAt: now, ExpiresAt: expires,
 		ExecTimeoutMaxMillis: int64(api.SandboxExecTimeoutMaxSec[idx]) * 1000, ExecOutputMaxBytes: int64(api.SandboxExecOutputMaxBytes[idx]),
-		WorkspaceMaxBytes: int64(api.SandboxWorkspaceMaxMB[idx]) << 20})
+		WorkspaceMaxBytes: int64(api.SandboxWorkspaceArchiveMaxMB[idx]) << 20})
 	if err != nil {
 		if h.Log != nil {
 			h.Log.Error("sign sandbox token", "sandbox_id", sb.ID, "err", err)
@@ -585,6 +591,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.As(err, new(*agentstore.BrowserProfileInUseError)), errors.Is(err, agentstore.ErrBrowserProfileDeleting),
 		errors.As(err, new(*agentstore.ProfileKindError)):
 		return browserProfileProblem(err)
+	case errors.Is(err, agentstore.ErrBrowserProfileNotFound):
+		return api.NewProblem(http.StatusNotFound, api.CodeBrowserProfileNotFound, "Browser profile not found",
+			"the organization has no such browser profile; an owner or admin creates it first")
 	case errors.Is(err, agentstore.ErrSandboxNotPausable):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotPausable, "Sandbox cannot be paused or resumed",
 			"only a running persistent session pauses, and only a paused one resumes")

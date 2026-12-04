@@ -3889,6 +3889,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/actions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CreateAction)))))
 	mux.HandleFunc("GET /v1/browser-profiles", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListBrowserProfiles)))))
 	mux.HandleFunc("DELETE /v1/browser-profiles/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteBrowserProfile)))))
+	// ADR-20261203195815 §3: an organization's browser profiles.
+	mux.HandleFunc("GET /v1/orgs/{organization}/browser-profiles", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListOrgBrowserProfiles)))))
+	mux.HandleFunc("POST /v1/orgs/{organization}/browser-profiles", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreateOrgBrowserProfile))))))
+	mux.HandleFunc("DELETE /v1/orgs/{organization}/browser-profiles/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteOrgBrowserProfile)))))
 	mux.HandleFunc("GET /v1/desktop-profiles", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListDesktopProfiles)))))
 	mux.HandleFunc("DELETE /v1/desktop-profiles/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteDesktopProfile)))))
 	// ADR-20261201081510 §5: browser session recordings.
@@ -5315,6 +5319,9 @@ func (s *server) handler() http.Handler {
 	// Egress denials and abuse signals, fleet-wide (ADR-20261127100000).
 	mux.HandleFunc("GET /v1/admin/obs/egress",
 		s.authLimited(s.requireOperatorSessionRead(s.obsEgress)))
+	// WAF emergency rule matches by rule and app (ADR-20261202210153 amendment 2).
+	mux.HandleFunc("GET /v1/admin/obs/waf-emergency",
+		s.authLimited(s.requireOperatorSessionRead(s.obsWAFEmergency)))
 	mux.HandleFunc("GET /v1/admin/obs/nodes/{name}/heartbeats",
 		s.authLimited(s.requireOperatorRead(s.obsNodeHeartbeats)))
 	mux.HandleFunc("GET /v1/admin/obs/nodes/{name}/probe-notifications",

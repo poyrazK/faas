@@ -9,6 +9,7 @@ import (
 
 	"github.com/onebox-faas/faas/cmd/gregale"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/featurehints"
 )
 
 func projectApplyPlan(actions ...string) api.PlanResponse {
@@ -364,6 +365,25 @@ func TestSummarizeProjectApply_UnchangedWorkloadIsNotAFailure(t *testing.T) {
 	apply.Unchanged = nil
 	if status := main.SummarizeProjectApply(apply); (*status.MissingBuilds()) != 1 || (*status.BuildsFailed()) != 1 {
 		t.Fatalf("legacy response status = %+v, want 1 missing build", status)
+	}
+}
+
+func TestRenderProjectApplyResult_ConfigurationOnlyNotCalledUnchanged(t *testing.T) {
+	plan := projectApplyPlan("update")
+	apply := api.ApplyResponse{
+		ProjectID: "project-1",
+		Apps:      []api.ApplyResponseApp{{Slug: "app-a"}},
+		Unchanged: []string{"app-a"},
+		PlanResponse: api.PlanResponse{FeatureHints: []api.FeatureHint{{
+			ID: featurehints.IDProjectConfigurationOnly, Workloads: []string{"app-a"},
+			Applied: "app-a: configuration change without a deployment: streaming.",
+		}}},
+	}
+	var out bytes.Buffer
+	if code := main.RenderProjectApplyResult(&out, plan, apply); code != 0 ||
+		!strings.Contains(out.String(), "configuration change without a deployment: streaming") ||
+		strings.Contains(out.String(), "app-a: unchanged") {
+		t.Fatalf("exit=%d misleading receipt: %s", code, out.String())
 	}
 }
 

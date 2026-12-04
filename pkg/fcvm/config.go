@@ -91,6 +91,11 @@ type Drive struct {
 	// CacheType is empty (Firecracker's "Unsafe") for app layers, which are
 	// disposable. Database volumes set DriveCacheWriteback (ADR-1027).
 	CacheType string `json:"cache_type,omitempty"`
+	// GrowToBytes, when larger than the staged copy, sparse-extends the
+	// staged writable drive to this size before the VM starts; the guest
+	// grows its filesystem online (a sandbox session's drive1,
+	// ADR-20261027090013 amendment). Never sent to Firecracker.
+	GrowToBytes int64 `json:"-"`
 }
 
 // DriveCacheWriteback makes Firecracker advertise flush support and fsync
@@ -367,6 +372,11 @@ type ColdBootSpec struct {
 	// Networkless execution guests use the vsock execution protocol instead of
 	// binding port 8080.
 	SkipReady bool
+	// ExecutionGuest marks a disposable execution or sandbox session guest
+	// (WakeRequest.ExecutionOnly). Its drive1 is the node-cached execution
+	// or sandbox layer, shared by every session on the node, so it always
+	// gets a private copy, networked or not.
+	ExecutionGuest bool `json:"-"`
 	// Workloads (issue #463 / ADR-069 / PR-B) is the per-workload
 	// drive set. Non-empty → BootColdBoot emits one FC Drive per
 	// entry (in addition to the base drive); the manager threads
@@ -397,11 +407,6 @@ type ColdBootSpec struct {
 	// one command on the app-task vsock channel instead of starting the app.
 	// Unlike Networkless, it retains the deployment's normal network policy.
 	AppTask bool
-	// Sandbox boots a sandbox session (ADR-20261124075005). Its drive1 is
-	// the node's shared cached sandbox layer or session image, and the
-	// session writes into it (the overlay upper), so like an app task it
-	// needs a private copy even when it is networked.
-	Sandbox bool
 	// AgentInput attaches an agent run's read-only input drive (ADR-20261027090010
 	// §3), always agentrunproto.InputDriveBytes long. InputKey is the
 	// StorageBackend key of the image it holds; empty: zeros.
@@ -416,6 +421,10 @@ type ColdBootSpec struct {
 	// sandbox layer; guest-init mounts it at /workspace. The file is bound
 	// into the jail, never copied.
 	SandboxVolume string
+	// SandboxLayerBytes sparse-extends an ephemeral sandbox session's drive1
+	// to its plan's workspace size (SandboxWorkspaceMaxMB); 0 keeps the
+	// layer's own size.
+	SandboxLayerBytes int64
 	// Backing is the ADR-510 backing check that ran before this boot, when a
 	// restore was attempted first; it rides wake.cold_boot_breakdown.
 	Backing BackingCheckTimings
@@ -532,7 +541,7 @@ func BuildColdBootConfig(s ColdBootSpec, slot int) VMConfig {
 	if len(s.Workloads) == 0 {
 		// Legacy single-workload path. DriveLayer is the
 		// alias for DriveLayerMain (see const block).
-		drives = append(drives, Drive{DriveID: DriveLayer, PathOnHost: s.LayerKey, IsRootDevice: false, IsReadOnly: false})
+		drives = append(drives, Drive{DriveID: DriveLayer, PathOnHost: s.LayerKey, IsRootDevice: false, IsReadOnly: false, GrowToBytes: s.SandboxLayerBytes})
 	} else {
 		// PR-B: one drive per workload, in spec order.
 		// Workloads[0] is always the main workload
@@ -598,15 +607,15 @@ func BuildColdBootConfig(s ColdBootSpec, slot int) VMConfig {
 		NetworkInterfaces: network,
 		Entropy:           &Entropy{},
 		VsockDevice:       NewVsockDevice(slot),
-		// SkipReady is also used by networkless execution guests, app tasks
-		// and sandbox sessions. An execution layer is caller-supplied runtime
-		// state, an app task boots the deployment's signed, node-cached layer
-		// and a networked sandbox session the node's cached sandbox layer: all
-		// must get a private copy. A hard link would let the guest write into
-		// the cached layer, which the next prime then refuses as tampered and
-		// the next session on the node would boot with. Only builder scratch
-		// images may use the hard-link optimization.
-		EphemeralWritable: s.SkipReady && !s.Networkless && !s.AppTask && !s.Sandbox,
+		// SkipReady is also used by execution guests (sandbox sessions among
+		// them, networked or not) and app tasks. Their layers are node-cached
+		// and shared: an execution or sandbox layer serves every session on
+		// the node, and an app task boots the deployment's signed layer. All
+		// must get a private copy. A hard link would let one session write
+		// into the layer the next session boots, and the next prime refuse an
+		// app layer as tampered. Only builder scratch images may use the
+		// hard-link optimization.
+		EphemeralWritable: s.SkipReady && !s.Networkless && !s.AppTask && !s.ExecutionGuest,
 	}
 }
 

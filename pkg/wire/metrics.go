@@ -650,6 +650,9 @@ type OpsMetrics struct {
 	// Single-registry: registered on every daemon; only apid
 	// increments via IncrementRequestTelemetryRecorded.
 	requestTelemetryRecorded *prometheus.CounterVec
+	// requestTelemetryReceivedRequests counts the requests apid accepted
+	// for good, per gateway node; see AddRequestTelemetryReceivedRequests.
+	requestTelemetryReceivedRequests *prometheus.CounterVec
 	// gatewaydPublicOtelSpansIngested (ADR-127 PR-D) — counter
 	// the gatewayd-public POST /v1/otel/v1/traces handler
 	// increments per outcome. outcome ∈ {inserted, rate_limited,
@@ -4404,6 +4407,11 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		Help: "Production debugger per-request telemetry ingest outcomes (ADR-127 PR-B), labelled by outcome ∈ {inserted, rate_limited, not_retained, invalid, db_error, analytics_backpressure}. `invalid` is a row apid will never accept (malformed field, app or account gone); the gateway drops it as the app's loss. `inserted` is the customer-telemetry-ingest panel (rate over 5m). `rate_limited` is the per-account token-bucket overflow path (DebugTelemetryRequestsPerMinute exceeded). `db_error` is the per-row INSERT failure path. Single-registry: registered on every daemon; only apid increments via IncrementRequestTelemetryRecorded.",
 	}, []string{"outcome"})
 	commonCollectors = append(commonCollectors, requestTelemetryRecorded)
+	requestTelemetryReceivedRequests := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: prefix + "_request_telemetry_received_requests_total",
+		Help: "Requests apid accepted for good from gateway request telemetry, by the gateway's node_id: rows inserted, rows whose plan keeps no telemetry, and rows the debugger ingest cap turned away (all counted toward usage and analytics). Rows apid asks the gateway to retry, and invalid rows, are not counted; a row resent after its answer was lost counts again, so this can read slightly high. Compare with gateway_requests_total by node_id: unlike the gateway's own shipped counter it survives gateway restarts, whose final drain ships after the last scrape. Single-registry: only apid increments.",
+	}, []string{"node_id"})
+	commonCollectors = append(commonCollectors, requestTelemetryReceivedRequests)
 	// ADR-127 PR-D: gatewayd-public OTel spans writer ingest
 	// outcomes. outcome ∈ {inserted, rate_limited, db_error,
 	// shape_invalid}. `inserted` is the customer-telemetry-spans
@@ -5723,6 +5731,7 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 		appErrorsDedupeMerges:                      appErrorsDedupeMerges,
 		appErrorsFlushDuration:                     appErrorsFlushDuration,
 		requestTelemetryRecorded:                   requestTelemetryRecorded,
+		requestTelemetryReceivedRequests:           requestTelemetryReceivedRequests,
 		gatewaydPublicOtelSpansIngested:            gatewaydPublicOtelSpansIngested,
 		gatewaydPublicOtelSpansTruncated:           gatewaydPublicOtelSpansTruncated,
 		gatewaydPublicOtelAuthFailures:             gatewaydPublicOtelAuthFailures,
@@ -6700,6 +6709,19 @@ func (m *OpsMetrics) IncrementRequestTelemetryRecorded(outcome string) {
 		return
 	}
 	m.requestTelemetryRecorded.WithLabelValues(outcome).Inc()
+}
+
+// AddRequestTelemetryReceivedRequests adds n requests apid accepted for good
+// from the gateway on nodeID ("unknown" when the row names none). Node ids
+// are compute-node UUIDs, so the label stays bounded by the fleet. nil-safe.
+func (m *OpsMetrics) AddRequestTelemetryReceivedRequests(nodeID string, n int64) {
+	if m == nil || m.requestTelemetryReceivedRequests == nil || n <= 0 {
+		return
+	}
+	if nodeID == "" {
+		nodeID = "unknown"
+	}
+	m.requestTelemetryReceivedRequests.WithLabelValues(nodeID).Add(float64(n))
 }
 
 // IncrementGatewaydPublicOtelSpansIngested increments the OTel

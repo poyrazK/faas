@@ -987,6 +987,12 @@ var cliCommands = []cliCommand{
 		Short:   "Platform WAF rules for a new exploit, checked in-path for every app (ADR-20261202210153)",
 		Subcommands: []cliSub{
 			{Name: "list", Short: "List the emergency rules, their modes and the setting's apply status"},
+			{Name: "stats", Short: "Show each rule's matches by action and app, with a hint per app, and the check's skips and p95", Flags: []cliFlag{
+				{Name: "window", Short: "window to report, 5m to 168h (default 24h)"},
+				{Name: "id", Short: "show one rule only"},
+				{Name: "admin-token", Short: obsAdminTokenUsage},
+				{Name: "timeout", Short: "HTTP timeout (default 30s)"},
+			}},
 			{Name: "check", Short: "Compile one rule file without writing it", Flags: []cliFlag{
 				{Name: "id", Short: "rule id, GM-0001 to GM-9999", Req: true},
 				{Name: "rule-file", Short: "file holding one SecRule (- for stdin)", Req: true},

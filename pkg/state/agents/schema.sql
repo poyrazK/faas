@@ -7,6 +7,10 @@ CREATE TABLE accounts (
  id uuid NOT NULL,
  plan text NOT NULL
 );
+CREATE TABLE orgs (
+ id uuid NOT NULL,
+ plan text NOT NULL
+);
 CREATE TABLE notification_channels (
  id uuid NOT NULL,
  account_id uuid NOT NULL
@@ -277,7 +281,8 @@ CREATE TABLE sandbox_sessions (
  resumed_cold boolean NOT NULL DEFAULT false,
  forked_from uuid,
  resume_not_before timestamptz,
- egress_proxy_id uuid
+ egress_proxy_id uuid,
+ max_actions integer
 );
 
 CREATE TABLE sandbox_session_captures (

@@ -4049,6 +4049,11 @@ message RunSandboxBrowserProfile {
   // (ADR-20261124075005 amendment 10); empty is a browser profile. vmmd
   // refuses a kind that does not match the session.
   string kind = 6;
+  // owner_id is the profile's owner namespace: the session's account for a
+  // personal profile, the organization for an org one
+  // (ADR-20261203195815 §1). storage_key sits under it. Empty means the
+  // session's account (callers before the field).
+  string owner_id = 7;
 }
 
 // A browser session's recording (ADR-20261201081510 §1): max_bytes is what

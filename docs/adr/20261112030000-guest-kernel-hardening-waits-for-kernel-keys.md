@@ -75,3 +75,28 @@ Status: proposed. Unblocks the no-module kernel; does not ship it.
   for running nodes except the key they read. The no-module build returns in
   a later release, and its rollout makes every app snapshot stale once: plan
   it outside launch week, with the cold-boot wave watched.
+
+## Amendment 2 (2026-11-21): the no-module build returns
+
+Status: proposed; ships only after a release carrying amendment 1 runs on every compute node, so each node already reads content-addressed keys.
+
+- The release script, the Ansible fallback and the packer prebuild turn off
+  `CONFIG_MODULES` and `CONFIG_KEXEC_FILE` again, as #6970 did, and
+  `TestGuestKernelBuildsLoadNoKernelCode` runs again.
+- The new kernel publishes under its own content-addressed key (amendment 1),
+  so `cd-compute` no longer collides with `kernel/<fc_version>`.
+- Every app snapshot captured on the old kernel is refused by the backing check
+  and cold-boots once, then re-snapshots. Roll it out with the cold-boot rate
+  and `gateway_wake_latency_seconds` watched, node by node.
+- Sandbox sessions may be switched on in production only after this kernel
+  runs on every agent node and `TestMetalSandboxRootStaysInsideTheVM` passes
+  on it.
+- **Tested (2026-12-03, gregale-test, Firecracker 1.17.0).** The release
+  script builds 6.18.54 from the pinned config with both guards passing
+  (nothing built as a module; `olddefconfig` enables neither option). On that
+  kernel `TestMetalSandboxRootStaysInsideTheVM/loads_no_kernel_code` and
+  `TestMetalSandboxPauseAndResume` pass. Two checks fail on it and equally on
+  the current rc.337 kernel, so they are not this change's: the anti-spoof
+  guard drops ordinary frames during a ping, and an 8 MiB public TCP echo is
+  reset while Firecracker logs signal 13. Both block switching sessions on
+  and are tracked apart.

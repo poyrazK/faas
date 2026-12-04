@@ -5992,7 +5992,12 @@ type SandboxBrowserProfile struct {
 	MaxBytes   int64                  `protobuf:"varint,5,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
 	// "desktop" for a desktop profile (ADR-20261124075005 amendment 10);
 	// empty is a browser profile.
-	Kind          string `protobuf:"bytes,6,opt,name=kind,proto3" json:"kind,omitempty"`
+	Kind string `protobuf:"bytes,6,opt,name=kind,proto3" json:"kind,omitempty"`
+	// owner_id is the profile's owner namespace: the session's account for a
+	// personal profile, the organization for an org one
+	// (ADR-20261203195815 §1). storage_key sits under it. Empty means the
+	// session's account (callers before the field).
+	OwnerId       string `protobuf:"bytes,7,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6065,6 +6070,13 @@ func (x *SandboxBrowserProfile) GetMaxBytes() int64 {
 func (x *SandboxBrowserProfile) GetKind() string {
 	if x != nil {
 		return x.Kind
+	}
+	return ""
+}
+
+func (x *SandboxBrowserProfile) GetOwnerId() string {
+	if x != nil {
+		return x.OwnerId
 	}
 	return ""
 }
@@ -12185,7 +12197,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x10SandboxRunFrozen\"1\n" +
 	"\x17SandboxRunFreezeRefused\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"\x12\n" +
-	"\x10SandboxRunThawed\"\xbb\x01\n" +
+	"\x10SandboxRunThawed\"\xd6\x01\n" +
 	"\x15SandboxBrowserProfile\x12\x1d\n" +
 	"\n" +
 	"profile_id\x18\x01 \x01(\tR\tprofileId\x12\x12\n" +
@@ -12195,7 +12207,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\n" +
 	"sealed_key\x18\x04 \x01(\fR\tsealedKey\x12\x1b\n" +
 	"\tmax_bytes\x18\x05 \x01(\x03R\bmaxBytes\x12\x12\n" +
-	"\x04kind\x18\x06 \x01(\tR\x04kind\"x\n" +
+	"\x04kind\x18\x06 \x01(\tR\x04kind\x12\x19\n" +
+	"\bowner_id\x18\a \x01(\tR\aownerId\"x\n" +
 	"\x17SandboxBrowserRecording\x12\x1b\n" +
 	"\tmax_bytes\x18\x01 \x01(\x03R\bmaxBytes\x12#\n" +
 	"\rfirst_segment\x18\x02 \x01(\x05R\ffirstSegment\x12\x1b\n" +

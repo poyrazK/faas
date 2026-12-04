@@ -398,6 +398,26 @@ const (
 	ObsEgressLongWindowBudget = 10 * time.Second
 )
 
+// Operator WAF emergency rule report (ADR-20261202210153 amendment 2). The
+// window runs from ObsWAFEmergencyWindowMin to ObsWAFEmergencyWindowMax
+// (default ObsWAFEmergencyWindowDefault). Each rule lists the
+// ObsWAFEmergencyAppsPerRule apps it matched most, and each of those apps'
+// sampled events (at most ObsWAFEmergencyEventsPerApp) give its
+// false-positive hint. Prometheus is read under
+// ObsWAFEmergencyPrometheusBudget.
+const (
+	ObsWAFEmergencyWindowDefault    = 24 * time.Hour
+	ObsWAFEmergencyWindowMin        = 5 * time.Minute
+	ObsWAFEmergencyWindowMax        = 7 * 24 * time.Hour
+	ObsWAFEmergencyAppsPerRule      = 5
+	ObsWAFEmergencyEventsPerApp     = 200
+	ObsWAFEmergencyPrometheusBudget = 5 * time.Second
+)
+
+// ObsWAFEmergencyDocsURL documents the WAF emergency rule report and its
+// window bounds.
+const ObsWAFEmergencyDocsURL = "https://github.com/poyrazK/faas/blob/main/docs/ops/waf-emergency-rules.md"
+
 // ObsEgressDocsURL documents the egress report and its window bounds.
 const ObsEgressDocsURL = "https://github.com/poyrazK/faas/blob/main/docs/adr/20261127100000-operator-egress-denials-report.md"
 
@@ -2603,6 +2623,16 @@ const RollbackOutcomeBatchSize = 100
 // readable, zero OOM-kill signal. Unavailable signals still hold indefinitely.
 // Plan-independent: it bounds a wait, it does not price anything.
 const CanaryLowTrafficMaxHold = 5 * time.Minute
+
+// An idle app has no users for a canary to protect (ADR-1321 amendment 1).
+// Once its first stage has advanced on evidence, a rollout whose candidate
+// and predecessor together served fewer than CanaryIdleAppMaxRequests real
+// requests since CanaryIdleAppLookback before the rollout started goes to
+// 100% at once instead of holding each later stage for synthetic probes.
+const (
+	CanaryIdleAppLookback    = 15 * time.Minute
+	CanaryIdleAppMaxRequests = 20
+)
 
 // Explained rollout decisions (ADR-1447). A decision record is aggregate-only
 // evidence, bounded so a malformed worker request cannot grow the deployment
@@ -12282,16 +12312,17 @@ func EdgeWAFInlineSlots(procs int) int {
 }
 
 // EdgeWAFEmergencySlots is the number of in-path WAF emergency check slots
-// for a gatewayd-internal with procs processors: a quarter of the kind=waf
-// in-path slots (EdgeWAFInlineSlots), at least one, in a pool of their own
-// (ADR-20261202210153 decision 5), so kind=waf load can never switch
-// emergency rules off. The two pools together exceed procs-1: under a flood
-// of both, in-path checks can hold every processor. Emergency checks are
-// short (about 0.06 ms for the full set) and budgeted per app
-// (EdgeWAFEmergencyMsPerAppPerSecond), so that takes a flood across many
-// apps.
+// for a gatewayd-internal with procs processors: half the kind=waf in-path
+// slots (EdgeWAFInlineSlots), rounded up, at least two, in a pool of their
+// own (ADR-20261202210153 decision 5, amendment 1), so kind=waf load can
+// never switch emergency rules off. A single slot queued checks at 500
+// req/s on a 4-vCPU node and skipped up to 1% of them. The two pools
+// together exceed procs-1: under a flood of both, in-path checks can hold
+// every processor. Emergency checks are short (about 0.2 ms for the full
+// set) and budgeted per app (EdgeWAFEmergencyMsPerAppPerSecond), so that
+// takes a flood across many apps.
 func EdgeWAFEmergencySlots(procs int) int {
-	return max(EdgeWAFInlineSlots(procs)/4, 1)
+	return max((EdgeWAFInlineSlots(procs)+1)/2, 2)
 }
 
 // EffectiveRetryMaxAttempts resolves a requested durable-invocation attempt
@@ -12640,8 +12671,26 @@ var (
 	// command.
 	SandboxExecTimeoutMaxSec  = [4]int{0, 300, 1800, 3600}
 	SandboxExecOutputMaxBytes = [4]int{0, 1 << 20, 4 << 20, 16 << 20}
-	// SandboxWorkspaceMaxMB sizes a session's /workspace scratch drive.
-	SandboxWorkspaceMaxMB = [4]int{0, 2048, 8192, 20_480}
+	// SandboxWorkspaceMaxMB is an ephemeral session's writable disk, which
+	// holds /workspace and every other write: vmmd sparse-extends its drive1
+	// to it (ADR-20261027090013 amendment "workspace disk").
+	SandboxWorkspaceMaxMB = [4]int{0, 2048, 4096, 10_240}
+	// SandboxWorkspaceArchiveMaxMB caps one workspace archive: an upload,
+	// a persisted snapshot and what starting from one unpacks. It keeps the
+	// caps from before the workspace disk amendment, so archives persisted
+	// under them (a session with a volume could fill one) still unpack, and
+	// volume sessions keep that room. An ephemeral session's archive cannot
+	// outgrow its disk anyway.
+	SandboxWorkspaceArchiveMaxMB = [4]int{0, 2048, 8192, 20_480}
+	// An ephemeral session's drive1 is sparse-extended on the node's disk,
+	// and nothing reserves that space: vmmd refuses a new session for
+	// capacity while the filesystem holding its drive1 has less than the
+	// operator's sandbox_node_min_free_disk_gb free (hot runtime config), so
+	// schedd places it elsewhere or later. 0 turns the floor off. The
+	// default is twice the largest workspace (Scale's 10 GB), low enough
+	// for small dev and test hosts.
+	SandboxNodeMinFreeDiskGBDefault = 20
+	SandboxNodeMinFreeDiskGBMax     = 10_000
 	// SandboxSnapshotBytesPerAccount and SandboxSnapshotRetentionDays bound
 	// persisted workspaces.
 	SandboxSnapshotBytesPerAccount = [4]int64{0, 1 << 30, 10 << 30, 50 << 30}
@@ -22021,3 +22070,18 @@ const (
 	SandboxDesktopMCPScreenshotMaxBytes = 3 << 20
 	SandboxDesktopMCPWindowsMax         = 100
 )
+
+// SandboxSessionActionsMax is the actions a session may run: the plan's
+// SandboxBrowserActionsMax, or the session's own max_actions when lower
+// (ADR-20261203195815 §4). sessionMax 0 is the plan's.
+func SandboxSessionActionsMax(plan Plan, sessionMax int) int {
+	return SessionActionsCap(SandboxBrowserActionsMax[plan.PlanIndex()], sessionMax)
+}
+
+// SessionActionsCap is limit, or sessionMax when it is set and lower.
+func SessionActionsCap(limit, sessionMax int) int {
+	if sessionMax > 0 && sessionMax < limit {
+		return sessionMax
+	}
+	return limit
+}

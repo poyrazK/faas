@@ -200,8 +200,8 @@ func (h *Handler) startDesktop(ctx context.Context, grant CallbackToken, inv rap
 		text, _ := json.Marshal(map[string]any{"session_id": args.SessionID, "action": "close", "closed": true})
 		return h.answerTool(ctx, grant, inv, string(text))
 	}
-	if limit := api.SandboxBrowserActionsMax[caller.Account.Plan.PlanIndex()]; th.Actions >= limit {
-		return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: the session ran its %d actions (SandboxBrowserActionsMax); open a new one",
+	if limit := api.SandboxSessionActionsMax(caller.Account.Plan, th.MaxActions); th.Actions >= limit {
+		return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: the session ran its %d actions (max_actions or SandboxBrowserActionsMax); open a new one",
 			toolDesktop, limit))
 	}
 	if _, _, err := h.BrowserSessions.CreateSandboxAction(ctx, caller.Account.ID, args.SessionID, kind, act, call); err != nil {

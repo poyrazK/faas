@@ -326,7 +326,7 @@ func (s *Server) hydrateSandboxWorkspace(ctx context.Context, wake fcvm.SandboxW
 		return unavailable("the session's VM is unreachable")
 	}
 	req := sandboxproto.Request{Op: sandboxproto.OpArchiveExtract, Path: ".",
-		MaxBytes: int64(api.SandboxWorkspaceMaxMB[wake.Plan.PlanIndex()]) << 20, MaxEntries: api.SandboxArchiveEntriesMax}
+		MaxBytes: int64(api.SandboxWorkspaceArchiveMaxMB[wake.Plan.PlanIndex()]) << 20, MaxEntries: api.SandboxArchiveEntriesMax}
 	client, err := sandboxproto.Start(ctx, conn, req)
 	if err != nil {
 		_ = conn.Close()
