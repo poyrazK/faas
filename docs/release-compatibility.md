@@ -31,7 +31,9 @@ Three consequences:
 - **The guest protocol is stricter: never remove a key.** A parked app's
   snapshot contains the guest-init that captured it, and a snapshot can be
   much older than N-1. Snapshots are only invalidated when the Firecracker
-  version changes (ADR-005). Only retire a guest key after confirming that
+  version (ADR-005) or the guest kernel's bytes change (the backing check,
+  ADR-510; kernel keys are content-addressed, ADR-20261112030000
+  amendment 1). Only retire a guest key after confirming that
   no live snapshot carries a guest-init that reads it. Record that check in
   the allowlist entry (below).
 
