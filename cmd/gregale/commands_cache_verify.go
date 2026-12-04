@@ -19,9 +19,9 @@ import (
 )
 
 const (
-	cacheVerifyUsage          = "usage: gregale edge cache verify [<slug>] --rule ID --receipt UUID [--min-fresh-for DURATION] [--wait DURATION] [--json]"
-	cacheVerifyRetryInterval  = 2 * time.Second
-	cacheVerifyRequestTimeout = 40 * time.Second
+	cacheVerifyUsage         = "usage: gregale edge cache verify [<slug>] --rule ID --receipt UUID [--min-fresh-for DURATION] [--wait DURATION] [--json]"
+	cacheVerifyRetryInterval = 2 * time.Second
+	cacheVerifySetupTimeout  = 40 * time.Second
 
 	cacheVerifyMismatchExit        = 10
 	cacheVerifyIncompleteExit      = 11
@@ -113,7 +113,7 @@ func cmdCacheVerify(args []string) int {
 		Status: cacheVerifyIncomplete, RuleID: strings.ToLower(*rule), ReceiptID: id.String(),
 		MinFreshForSeconds: minFreshForSeconds, Routes: []cacheVerifyRoute{},
 	}
-	setupCtx, cancelSetup := context.WithTimeout(ctx, cacheVerifyRequestTimeout)
+	setupCtx, cancelSetup := context.WithTimeout(ctx, cacheVerifySetupTimeout)
 	saved, err := client.GetCacheRefresh(setupCtx, slug, report.RuleID, report.ReceiptID)
 	cancelSetup()
 	if err != nil {
@@ -150,7 +150,7 @@ func cmdCacheVerify(args []string) int {
 
 	recheckTimeout := *wait
 	if recheckTimeout == 0 {
-		recheckTimeout = cacheVerifyRequestTimeout
+		recheckTimeout = api.CacheRefreshRecheckTimeout
 	}
 	recheckCtx, cancelRecheck := context.WithTimeout(ctx, recheckTimeout)
 	defer cancelRecheck()

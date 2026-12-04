@@ -872,11 +872,11 @@ tests:
   - series: 'apid_metrics_discovery_last_success_timestamp_seconds{job="apid",exported_job="gatewayd-internal"}'
     values: '0+15x480'
   promql_expr_test:
-  - expr: 'faas_cache_activity_discovery_gap'
+  - expr: 'faas_cache_activity_unscraped_gateway_process_start_timestamp_seconds'
     eval_time: 34m
     exp_samples:
-    - labels: 'faas_cache_activity_discovery_gap'
-      value: 1
+    - labels: 'faas_cache_activity_unscraped_gateway_process_start_timestamp_seconds{instance="a",job="gatewayd-internal"}'
+      value: 0
   - expr: '%s'
     eval_time: 102m
     exp_samples: []
@@ -888,6 +888,59 @@ tests:
 `, rules, CacheRefreshWakeAlertQuery("shop", "pricing", "1h", time.Unix(42*60, 0)),
 		CacheRefreshWakeAlertQuery("shop", "pricing", "1h", time.Unix(47*60, 0)))
 	testCacheActivityPromQL(t, fixture)
+}
+
+func TestCacheTelemetryRecoversAfterSilentScrapeGap(t *testing.T) {
+	rules, err := filepath.Abs("../../deploy/ansible/roles/prometheus/files/faas.rules.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, process, samples string
+	}{
+		{"same process", "10", "\n    - labels: '{}'\n      value: 4"},
+		{"restarted process", "11", " []"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := fmt.Sprintf(`rule_files: [%q]
+evaluation_interval: 15s
+tests:
+- interval: 15s
+  input_series:
+  - series: 'up{job="gatewayd-internal",instance="a"}'
+    values: '1x120 _x7 1x181'
+  - series: 'up{job="gatewayd-internal",instance="b"}'
+    values: '1x310'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="a"}'
+    values: '1x120 _x7 1x181'
+  - series: 'gateway_response_cache_automatic_wake_telemetry_supported{job="gatewayd-internal",instance="b"}'
+    values: '1x310'
+  - series: 'gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",instance="a"}'
+    values: '10x120 _x7 %sx181'
+  - series: 'gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",instance="b"}'
+    values: '20x310'
+  - series: 'gateway_response_cache_rule_activity_total{job="gatewayd-internal",instance="a",app="shop",rule="pricing",outcome="automatic_refresh_wake",cache_activity_generation="same"}'
+    values: '0x120 _x7 4x181'
+  - series: 'gateway_response_cache_rule_activity_created_timestamp_seconds{job="gatewayd-internal",instance="a",app="shop",rule="pricing",cache_activity_generation="same"}'
+    values: '10x120 _x7 10x181'
+  - series: 'apid_metrics_discovery_targets{job="apid",exported_job="gatewayd-internal"}'
+    values: '2x310'
+  - series: 'apid_metrics_discovery_invalid_targets{job="apid",exported_job="gatewayd-internal"}'
+    values: '0x310'
+  - series: 'apid_metrics_discovery_last_success_timestamp_seconds{job="apid",exported_job="gatewayd-internal"}'
+    values: '0+15x310'
+  promql_expr_test:
+  - expr: '%s'
+    eval_time: 31m
+    exp_samples: []
+  - expr: '%s'
+    eval_time: 75m
+    exp_samples:%s
+`, rules, test.process, CacheRefreshWakeAlertQuery("shop", "pricing", "30m", time.Unix(60, 0)),
+				CacheRefreshWakeAlertQuery("shop", "pricing", "1h", time.Unix(900, 0)), test.samples)
+			testCacheActivityPromQL(t, fixture)
+		})
+	}
 }
 
 func TestCacheActivityChecksForCounterChangesAcrossTheCutoff(t *testing.T) {

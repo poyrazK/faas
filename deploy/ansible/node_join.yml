@@ -3040,44 +3040,87 @@
       ansible.builtin.systemd:
         daemon_reload: true
 
-    # `gregalectl release install` flips /opt/faas/current, but systemd keeps
-    # an already-running process on the old executable until it is restarted.
-    # A join is an explicit adopt/roll operation, so restart every compute
-    # daemon after the signed release and manifest have been published. This
-    # also lets imaged reconcile and stage a changed builder-base digest.
-    - name: Enable and restart the compute-only daemon set
-      ansible.builtin.systemd:
-        name: "{{ item }}"
-        enabled: true
-        state: restarted
-      loop:
-        - faas-vmmd.service
-        - faas-schedd.service
-        - faas-realtimed.service
-        - faas-gatewayd-internal.service
-        - faas-builderd.service
-        - faas-imaged.service
-
-    # The app edge is not in the set above; a no-drain rollout keeps it
-    # serving. Restart it only when its database login changed.
-    - name: Restart the app edge onto its changed database login
-      ansible.builtin.command: systemctl try-restart faas-gatewayd-public-edge.service  # noqa: command-instead-of-module
-      changed_when: true
-      when: >-
-        (faas_join_db_role_envs.results | default([]) + faas_join_db_role_dropins.results | default([])
-         + faas_join_db_role_removed.results | default([]))
-        | selectattr('changed', 'defined') | selectattr('changed')
-        | map(attribute='item') | select('search', 'faas-gatewayd-public-edge') | list | length > 0
-
-    # The restarted gatewayd-internal already wants the edge; the connector
-    # (and the socket, on a node whose edge was taken out above) come back
-    # here. The connector stays inactive without its tunnel token.
-    - name: Return the node's app edge to the tunnel
-      ansible.builtin.systemd:
-        name: "{{ item }}"
-        state: started
+    # An edge may start with gatewayd-internal. Register it just before the
+    # restart, after the earlier join steps have succeeded.
+    - name: Inspect whether the app edge already serves ingress
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - --quiet
+          - faas-gatewayd-public-edge.socket
+          - faas-gatewayd-public-edge.service
+      register: faas_join_app_edge_previous
       when: faas_edge_on_compute_nodes | default(false) | bool
-      loop: "{{ ['faas-gatewayd-public-edge.socket', 'faas-gatewayd-public-edge.service'] + (['faas-cloudflared.service'] if (faas_edge_tunnel | default(true) | bool) else []) }}"
+      changed_when: false
+      failed_when: faas_join_app_edge_previous.rc not in [0, 3, 4]
+
+    - name: Activate the compute services
+      block:
+        - name: Register the app edge on each control plane before it can serve
+          ansible.builtin.include_tasks: roles/_shared/tasks/cache_inspection_join_edge.yml
+          vars:
+            faas_join_edge_action: add
+            faas_join_edge_control_planes: "{{ groups['control_plane'] | default([]) }}"
+          when: faas_edge_on_compute_nodes | default(false) | bool
+
+        - name: Clear the ingress fence from a previously failed join
+          ansible.builtin.file:
+            path: /var/lib/faas/bootstrap/cache-edge-join-fenced
+            state: absent
+          when: faas_edge_on_compute_nodes | default(false) | bool
+
+        # `gregalectl release install` flips /opt/faas/current, but systemd keeps
+        # an already-running process on the old executable until it is restarted.
+        # A join is an explicit adopt/roll operation, so restart every compute
+        # daemon after the signed release and manifest have been published. This
+        # also lets imaged reconcile and stage a changed builder-base digest.
+        - name: Enable and restart the compute-only daemon set
+          ansible.builtin.systemd:
+            name: "{{ item }}"
+            enabled: true
+            state: restarted
+          loop:
+            - faas-vmmd.service
+            - faas-schedd.service
+            - faas-realtimed.service
+            - faas-gatewayd-internal.service
+            - faas-builderd.service
+            - faas-imaged.service
+
+        # The app edge is not in the set above; a no-drain rollout keeps it
+        # serving. Restart it only when its database login changed.
+        - name: Restart the app edge onto its changed database login
+          ansible.builtin.command: systemctl try-restart faas-gatewayd-public-edge.service  # noqa: command-instead-of-module
+          changed_when: true
+          when: >-
+            (faas_join_db_role_envs.results | default([]) + faas_join_db_role_dropins.results | default([])
+             + faas_join_db_role_removed.results | default([]))
+            | selectattr('changed', 'defined') | selectattr('changed')
+            | map(attribute='item') | select('search', 'faas-gatewayd-public-edge') | list | length > 0
+
+        # The restarted gatewayd-internal already wants the edge; the connector
+        # (and the socket, on a node whose edge was taken out above) come back
+        # here. The connector stays inactive without its tunnel token.
+        - name: Return the node's app edge to the tunnel
+          ansible.builtin.systemd:
+            name: "{{ item }}"
+            state: started
+          when: faas_edge_on_compute_nodes | default(false) | bool
+          loop: "{{ ['faas-gatewayd-public-edge.socket', 'faas-gatewayd-public-edge.service'] + (['faas-cloudflared.service'] if (faas_edge_tunnel | default(true) | bool) else []) }}"
+
+      rescue:
+        - name: Stop and withdraw the app edge first introduced by this join
+          when:
+            - (faas_join_app_edge_previous.rc | default(0)) in [3, 4]
+            - (faas_join_edge_inventory_update.results | default([]) | selectattr('changed') | list | length) > 0
+          ansible.builtin.include_tasks: roles/_shared/tasks/node_join_withdraw_edge.yml
+          vars:
+            faas_join_app_edge_units: "{{ (['faas-cloudflared.service'] if (faas_edge_tunnel | default(true) | bool) else []) + ['faas-gatewayd-public-edge.socket', 'faas-gatewayd-public-edge.service'] }}"
+
+        - name: Report the node activation failure
+          ansible.builtin.fail:
+            msg: "{{ ansible_failed_task.name }} failed: {{ ansible_failed_result.msg | default('see the failing task output') }}"
 
     - name: Wait for vmmd's local socket on single-box targets
       ansible.builtin.wait_for:

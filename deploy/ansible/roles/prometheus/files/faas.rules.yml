@@ -140,10 +140,33 @@ groups:
             or faas_cache_activity_first_silent_gap_end_timestamp_seconds
           )
           and (timestamp(faas_cache_activity_silent_gap_start_timestamp_seconds) == time())
-      # Coverage requires a current HTTP-SD snapshot with no rejected targets.
-      # Also record silent targets while discovery still expects them. A
-      # failed scrape still counts here because it has a fresh up sample.
-      # Keep the gaps so a repaired roster cannot certify the previous window.
+      # Retain target identity while an edge may still be using a cached
+      # gateway roster (ten minutes plus two scrape intervals).
+      - record: faas_cache_activity_recent_split_gateway
+        expr: present_over_time(up{job="gatewayd-internal",gateway_topology!="single-box"}[10m30s])
+      - record: faas_cache_activity_unscraped_split_gateway
+        expr: |
+          faas_cache_activity_recent_split_gateway
+          unless (time() - timestamp(up{job="gatewayd-internal",gateway_topology!="single-box"}) <= 30)
+      # Retain the process identity for a known target that goes silent while
+      # discovery still expects more scrapes. A recovered process can certify
+      # its own gap. Missing process markers and departed targets cannot.
+      - record: faas_cache_activity_unscraped_gateway_process_start_timestamp_seconds
+        expr: |
+          (
+            last_over_time(gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",gateway_topology!="single-box"}[10m30s])
+            or (faas_cache_activity_unscraped_split_gateway * 0)
+          )
+          and faas_cache_activity_unscraped_split_gateway
+          and on (job) (
+            faas_compute_metrics_discovery_targets:by_job{job="gatewayd-internal"}
+            > on (job) (
+              count by (job) (time() - timestamp(up{job="gatewayd-internal",gateway_topology!="single-box"}) <= 30)
+              or on (job) (faas_compute_metrics_discovery_targets:by_job{job="gatewayd-internal"} * 0)
+            )
+          )
+      # A stale or invalid discovery snapshot, or an expected target without
+      # recent scrape history, has no target-level proof of recovery.
       - record: faas_cache_activity_discovery_gap
         expr: |
           (
@@ -159,7 +182,7 @@ groups:
           or group(
             faas_compute_metrics_discovery_targets:by_job{job="gatewayd-internal"}
             > on (job) (
-              count by (job) (time() - timestamp(up{job="gatewayd-internal",gateway_topology!="single-box"}) <= 30)
+              count by (job) (faas_cache_activity_recent_split_gateway)
               or on (job) (faas_compute_metrics_discovery_targets:by_job{job="gatewayd-internal"} * 0)
             )
           )

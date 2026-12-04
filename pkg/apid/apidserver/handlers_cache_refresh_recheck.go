@@ -51,12 +51,17 @@ func (s *server) loadConfirmedCacheRefreshReceipt(w http.ResponseWriter, r *http
 	return app, publish, true
 }
 
+// Leave time for decoding and delivering the response within the SDK budget.
+const cacheRefreshRecheckServerTimeout = api.CacheRefreshRecheckTimeout - 3*time.Second
+
 func (s *server) recheckCacheRefresh(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	ctx, cancel := context.WithTimeout(r.Context(), cacheRefreshRecheckServerTimeout)
+	defer cancel()
+	r = r.WithContext(ctx)
 	app, publish, ok := s.loadConfirmedCacheRefreshReceipt(w, r, acct)
 	if !ok {
 		return
 	}
-	ctx := r.Context()
 	var request api.CacheRefreshRecheckRequest
 	if err := decodeJSONSized(r, &request, 8<<10); err != nil || request.Path == "" {
 		api.WriteProblem(w, cacheCheckValidation("select one route from this receipt"))
@@ -80,6 +85,9 @@ func (s *server) recheckCacheRefresh(w http.ResponseWriter, r *http.Request, acc
 }
 
 func (s *server) recheckAllCacheRefreshRoutes(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	ctx, cancel := context.WithTimeout(r.Context(), cacheRefreshRecheckServerTimeout)
+	defer cancel()
+	r = r.WithContext(ctx)
 	app, publish, ok := s.loadConfirmedCacheRefreshReceipt(w, r, acct)
 	if !ok {
 		return
@@ -94,13 +102,13 @@ func (s *server) recheckAllCacheRefreshRoutes(w http.ResponseWriter, r *http.Req
 		ReceiptID: publish.ID, Host: publish.Host, ExpectedContentVersion: publish.ExpectedReleaseID,
 		CheckedAt: time.Now().UTC(), Routes: make([]api.CacheRefreshRouteRecheckResult, len(routes)),
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), cacheInspectionTimeout)
-	defer cancel()
+	validationCtx, cancelValidation := context.WithTimeout(ctx, cacheInspectionTimeout)
+	defer cancelValidation()
 	var inputs []api.CacheInspectControlRequest
 	var indexes []int
 	for i, route := range routes {
 		run.Routes[i].Path = route.Path
-		input, problem := s.validateCacheRefreshReceiptRoute(ctx, app, publish.Host, route)
+		input, problem := s.validateCacheRefreshReceiptRoute(validationCtx, app, publish.Host, route)
 		if problem != nil {
 			run.Routes[i].Retryable = problem.Code == api.CodeCapacity
 			run.Routes[i].Detail = problem.Detail
@@ -112,12 +120,13 @@ func (s *server) recheckAllCacheRefreshRoutes(w http.ResponseWriter, r *http.Req
 		inputs = append(inputs, input)
 		indexes = append(indexes, i)
 	}
+	cancelValidation()
 	if len(inputs) > 0 {
-		roster, err := s.cacheInspectionTargets(r.Context())
+		roster, err := s.cacheInspectionTargets(ctx)
 		detail := cacheInspectionDiscoveryDetail(err)
 		var results [][]api.CacheSavedCheckGatewayResult
 		if err == nil && len(roster.targets) > 0 {
-			results, detail = s.inspectCacheFleet(r.Context(), roster, app.Slug, inputs)
+			results, detail = s.inspectCacheFleet(ctx, roster, app.Slug, inputs)
 		}
 		for offset, i := range indexes {
 			if detail != "" {

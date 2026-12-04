@@ -19,6 +19,28 @@ import (
 
 // --- Constructors --------------------------------------------------
 
+func TestCacheRefreshRecheckSelectsExtendedHeaderTimeout(t *testing.T) {
+	c := NewClient("https://example.test", "").SetCompletionCache(nil)
+	transport := c.http.Transport.(agentReasonTransport)
+	if got := transport.next.(*http.Transport).ResponseHeaderTimeout; got != DefaultClientTimeout {
+		t.Fatalf("ordinary header timeout = %s", got)
+	}
+	if got := transport.cacheRecheck.(*http.Transport).ResponseHeaderTimeout; got != CacheRefreshRecheckTimeout {
+		t.Fatalf("recheck header timeout = %s", got)
+	}
+	transport.next = hostingOIDCRoundTrip(func(*http.Request) (*http.Response, error) {
+		t.Fatal("cache recheck used the ordinary header timeout")
+		return nil, nil
+	})
+	transport.cacheRecheck = hostingOIDCRoundTrip(func(*http.Request) (*http.Response, error) {
+		return hostingOIDCJSON(CacheRefreshGroupRecheckResult{}), nil
+	})
+	c.http.Transport = transport
+	if _, err := c.RecheckAllCacheRefreshRoutes(t.Context(), "app", "rule", "receipt"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestNewClient_BaseFields(t *testing.T) {
 	c := NewClient("https://api.example.com", "tok-1")
 	if c.BaseURL() != "https://api.example.com" {

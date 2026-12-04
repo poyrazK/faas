@@ -129,6 +129,44 @@ func TestRequestTimeoutOperationBudgets(t *testing.T) {
 	}
 }
 
+func TestCacheRefreshRecheckUsesItsOperationBudget(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		override time.Duration
+		caller   time.Duration
+		want     time.Duration
+	}{
+		{"default", 0, 0, api.CacheRefreshRecheckTimeout},
+		{"explicit", 5 * time.Second, 0, 5 * time.Second},
+		{"caller", 0, time.Second, time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := api.NewClientWithRequestTimeout("https://example.test", "", test.override)
+			client.SetCompletionCache(nil).WrapTransport(func(http.RoundTripper) http.RoundTripper {
+				return timeoutRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					deadline, ok := r.Context().Deadline()
+					if remaining := time.Until(deadline); !ok || remaining > test.want || remaining < test.want-time.Second/2 {
+						t.Errorf("request budget = %s, want %s", remaining, test.want)
+					}
+					if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/recheck-all") || r.Header.Get("Idempotency-Key") != "" {
+						t.Errorf("unexpected recheck request: %s %s", r.Method, r.URL.Path)
+					}
+					return &http.Response{StatusCode: http.StatusOK, ContentLength: 2, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+				})
+			})
+			ctx := t.Context()
+			if test.caller > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, test.caller)
+				defer cancel()
+			}
+			if _, err := client.RecheckAllCacheRefreshRoutes(ctx, "shop", "rule", "receipt"); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestRequestTimeoutStreamHeaderWait(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	defer server.Close()

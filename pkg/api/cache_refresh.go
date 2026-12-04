@@ -12,6 +12,10 @@ const (
 	CacheRefreshMaxRoutes         = 5
 	CacheRefreshReleaseIDMaxBytes = 128
 	CacheRefreshReleaseHeader     = "X-Content-Version"
+
+	// CacheRefreshRecheckTimeout allows route validation, a gateway probe batch
+	// and the ingress roster checks on both sides of the batch to finish.
+	CacheRefreshRecheckTimeout = 60 * time.Second
 )
 
 // ValidCacheRefreshReleaseID uses visible ASCII and excludes the comma that
@@ -257,14 +261,22 @@ func (c *Client) GetCacheRefresh(ctx context.Context, slug, id, receiptID string
 func (c *Client) RecheckCacheRefresh(ctx context.Context, slug, id, receiptID string, req CacheRefreshRecheckRequest) (CacheRefreshRecheckResult, error) {
 	var out CacheRefreshRecheckResult
 	path := cacheRefreshPath(slug, id) + "/" + url.PathEscape(receiptID) + "/recheck"
-	return out, c.doWithoutIdempotencyKey(ctx, http.MethodPost, path, req, &out)
+	return out, c.doCacheRefreshRecheck(ctx, path, req, &out)
 }
 
 // RecheckAllCacheRefreshRoutes inspects all routes on a confirmed grouped receipt.
 func (c *Client) RecheckAllCacheRefreshRoutes(ctx context.Context, slug, id, receiptID string) (CacheRefreshGroupRecheckResult, error) {
 	var out CacheRefreshGroupRecheckResult
 	path := cacheRefreshPath(slug, id) + "/" + url.PathEscape(receiptID) + "/recheck-all"
-	return out, c.doWithoutIdempotencyKey(ctx, http.MethodPost, path, nil, &out)
+	return out, c.doCacheRefreshRecheck(ctx, path, nil, &out)
+}
+
+type cacheRefreshRecheckKey struct{}
+
+func (c *Client) doCacheRefreshRecheck(ctx context.Context, path string, in, out any) error {
+	ctx = context.WithValue(ctx, cacheRefreshRecheckKey{}, true)
+	client := c.operationHTTP(CacheRefreshRecheckTimeout)
+	return c.doWithClientAndHeadersAndIdempotencyKeyPolicy(ctx, client, http.MethodPost, path, in, out, "", nil, false)
 }
 
 type CacheSavedCheckVersionConfirmation struct {

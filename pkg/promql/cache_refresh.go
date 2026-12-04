@@ -102,10 +102,23 @@ func cacheGatewayTelemetryCoverage(appID, window, start string) string {
 	evictionGap := fmt.Sprintf(`(max_over_time(faas_cache_activity_eviction_gap[%s]) > 0)`, window)
 	// Discovery can keep an unsampled target in service until it is removed.
 	// Its last known discovery gap can therefore outlast its last up sample.
+	unscrapedGap := cacheActivityUnscrapedGatewayGap(window, start, departureLookback)
 	discoveryGap := fmt.Sprintf(`((max_over_time(faas_cache_activity_discovery_gap[%s]) > 0) or (max_over_time(faas_cache_activity_discovery_gap[%ds] @ %s) > 0))`, window, departureLookback, start)
 	dropGap := "(" + cacheActivityDropGap(dropped, window, start) + " or " + cacheActivityDropGap(appDropped, window, start) + ")"
 	return "((" + split + " or on() " + singleBox + ") and on() " + windowStart + " unless on() (" +
-		strings.Join([]string{stale, unsupported, historyGap, restartGap, departedGap, baselineGap, evictionGap, discoveryGap, dropGap}, " or on() ") + "))"
+		strings.Join([]string{stale, unsupported, historyGap, restartGap, departedGap, baselineGap, evictionGap, discoveryGap, unscrapedGap, dropGap}, " or on() ") + "))"
+}
+
+// The gateway's current process must match every retained identity from the
+// gap. The separate restart, cutoff and eviction checks still apply when
+// the process survives but cannot establish a complete count.
+func cacheActivityUnscrapedGatewayGap(window, start string, lookback int64) string {
+	const series = "faas_cache_activity_unscraped_gateway_process_start_timestamp_seconds"
+	current := `(gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",gateway_topology!="single-box"} > 0) and ((up{job="gatewayd-internal",gateway_topology!="single-box"} == 1) and (time() - timestamp(up{job="gatewayd-internal",gateway_topology!="single-box"}) <= 30))`
+	unresolved := func(samples string) string {
+		return fmt.Sprintf(`((min_over_time(%[1]s) unless (min_over_time(%[1]s) == (%[2]s))) or (max_over_time(%[1]s) unless (max_over_time(%[1]s) == (%[2]s))))`, samples, current)
+	}
+	return "(" + unresolved(series+"["+window+"]") + " or " + unresolved(fmt.Sprintf("%s[%ds] @ %s", series, lookback, start)) + ")"
 }
 
 // Compare drop markers across collector samples using their values as change
