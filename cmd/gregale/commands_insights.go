@@ -20,7 +20,7 @@ import (
 // insightsVerbs spells the subcommands as help lists them; the dispatcher
 // still takes the legacy plurals the CLI tree rewrites to (prod hunt r60:
 // `insight list` answered "events|...|requests").
-const insightsVerbs = "event|funnel|retention|request|cohorts|saved"
+const insightsVerbs = "event|funnel|retention|request|cohorts|saved|keys|settings|export|destinations"
 
 type insightsFlags struct {
 	project, environment, from, until, unit, by *string
@@ -90,6 +90,18 @@ func cmdInsights(args []string) int {
 	}
 	if verb == "saved" {
 		return cmdInsightSaved(args)
+	}
+	if verb == "keys" || verb == "key" {
+		return cmdInsightKeys(args)
+	}
+	if verb == "settings" || verb == "setting" {
+		return cmdInsightSettings(args)
+	}
+	if verb == "export" {
+		return cmdInsightExport(args)
+	}
+	if verb == "destinations" || verb == "destination" {
+		return cmdInsightDestinations(args)
 	}
 	fs := newFlagSet("insights-"+verb, flag.ContinueOnError)
 	f := newInsightsFlags(fs)

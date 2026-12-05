@@ -175,7 +175,9 @@ func (m *MemStore) RequestTelemetryForAnalytics(context.Context, AnalyticsReques
 }
 
 // AdvanceAnalyticsRequestCursor implements AnalyticsSourceStore.
-func (m *MemStore) AdvanceAnalyticsRequestCursor(context.Context, string, time.Time, string) error { return nil }
+func (m *MemStore) AdvanceAnalyticsRequestCursor(context.Context, string, time.Time, string) error {
+	return nil
+}
 
 // ExportAnalyticsEvents implements AnalyticsSourceStore.
 func (m *MemStore) ExportAnalyticsEvents(_ context.Context, q AnalyticsExportQuery) ([]AnalyticsExportRow, error) {

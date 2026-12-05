@@ -90212,6 +90212,13 @@ CREATE INDEX analytics_events_customer_at_idx ON public.analytics_events USING b
 
 
 --
+-- Name: analytics_events_env_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_events_env_id_idx ON public.analytics_events USING btree (environment_id, id);
+
+
+--
 -- Name: analytics_events_env_name_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 

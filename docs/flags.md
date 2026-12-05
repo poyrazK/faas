@@ -978,6 +978,93 @@ flags.TrackWith(ctx, "order_completed", preview.TrackOptions{Value: 4200, Proper
 SDKs that send these fields advertise the `track-v2` capability; older SDKs
 keep working without them.
 
+### Send events from any backend or a browser
+
+`track()` sends events from apps that run on Gregale. Events from anywhere
+else go to `POST https://api.gregale.dev/v1/events` with an ingest key
+([ADR-20261205221000](adr/20261205221000-analytics-event-sources-and-export.md)):
+
+```
+gregale insight key create backend                      # server key, secret
+gregale insight key create shop --kind browser \
+  --origin https://shop.example                         # browser key, publishable
+gregale insight key list
+gregale insight key delete KEY_ID
+```
+
+A key is shown once, when it is created. A **server key** (`gik_s_…`) is a
+secret for your backends, jobs and other clouds; its events count for
+experiments and analytics. A **browser key** (`gik_p_…`) is publishable: it
+sends analytics events only, and only from its 1 to 10 allowed origins
+(`https` only, `http` only for localhost). A server key sent from a page with
+an `Origin` header is refused, so it is not pasted into front-end code by
+mistake. An environment holds 10 active keys; each key sends at most 20
+batches a second (bursts of 40).
+
+The body is the `track()` batch, up to 100 events. Name the customer by its
+Gregale tenant ID (`customer_id`) or by your own reference for it
+(`customer_ref`, the tenant's external reference):
+
+```
+curl -X POST https://api.gregale.dev/v1/events \
+  -H "Authorization: Bearer $GREGALE_INGEST_KEY" -H "Content-Type: application/json" \
+  -d '{"events":[{"name":"order_completed","customer_ref":"acct_42","value":4900,
+                  "properties":{"plan":"pro"},"subject":"user_17"}]}'
+```
+
+The response counts accepted and dropped events as `track()` does; an unknown
+customer is dropped as `unknown_customer`. Names starting `gregale.` are
+reserved for events Gregale records itself.
+
+#### Browser events
+
+Paste this into your pages with a browser key; it sends events in the
+background and never throws:
+
+```html
+<script>
+  window.gregaleTrack = (function (key, customerRef) {
+    var queue = [], timer = null;
+    function flush() {
+      timer = null;
+      if (!queue.length) return;
+      var body = JSON.stringify({ events: queue.splice(0, 100) });
+      fetch("https://api.gregale.dev/v1/events", {
+        method: "POST", keepalive: true, body: body,
+        headers: { "Authorization": "Bearer " + key, "Content-Type": "application/json" }
+      }).catch(function () {});
+    }
+    addEventListener("pagehide", flush);
+    return function (name, properties, value) {
+      queue.push({ name: name, customer_ref: customerRef, value: value || 0,
+                   properties: properties || {}, at: new Date().toISOString() });
+      if (!timer) timer = setTimeout(flush, 1000);
+    };
+  })("gik_p_YOUR_KEY", "CUSTOMER_REF");
+  gregaleTrack("page_viewed", { path: location.pathname });
+</script>
+```
+
+Browser events never feed experiment results: a publishable key can be copied
+by anyone on the page.
+
+#### Automatic request events
+
+An environment can also turn every request its apps serve to a verified
+customer into a `gregale.request` event, with no code:
+
+```
+gregale insight setting set --request-events on
+```
+
+Each event carries `route`, `method` and `status` properties, the latency in
+milliseconds as its value and the request's flag decisions, so funnels and
+breakdowns can start from real traffic (for example
+`gregale insight funnel get gregale.request order_completed`).
+Up to 100 events are kept per telemetry row; they count toward the monthly
+event quota. Turning it on starts from that moment; past traffic is not
+backfilled. Preview apps are left out.
+
 ### Query
 
 ```bash
@@ -1080,6 +1167,61 @@ An environment holds at most 50 saved insights. The API routes are under
 (`GET /{key}/run?format=csv` exports). MCP agents use
 `gregale_list_saved_insights` and `gregale_run_saved_insight` (diagnose
 toolset).
+
+### Export raw events
+
+Raw events leave Gregale three ways
+([ADR-20261205221000](adr/20261205221000-analytics-event-sources-and-export.md) §5).
+Each event is one JSON object per line: `id`, `name`, `at`, `customer_id`,
+`subject_hash`, `value`, `properties`, `flags` and `source` (`app`, `server`,
+`browser` or `request`).
+
+**Download.** `gregale insight export` fetches pages of 10,000 events until the
+range is done (default the last 7 days, never past the plan's retention):
+
+```
+gregale insight export --from 2026-12-01T00:00:00Z --output events.ndjson
+gregale insight export --event order_completed > orders.ndjson
+```
+
+The API is `GET /v1/projects/{slug}/environments/{environment}/insights/export`
+with `from`, `until`, `event` and `cursor`; a full page carries the next
+`cursor` in the `X-Gregale-Next-Cursor` header.
+
+**Daily files to your bucket.** Any S3-compatible bucket (AWS S3, R2, GCS
+interop, MinIO) gets each complete UTC day after 00:15 UTC as gzipped NDJSON,
+100,000 events a file:
+
+```
+AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... \
+  gregale insight destination create warehouse --kind bucket \
+  --endpoint https://s3.us-east-1.amazonaws.com --region us-east-1 \
+  --bucket acme-events --prefix gregale
+```
+
+Files land at
+`<prefix>/environment=<slug>/date=YYYY-MM-DD/events-<n>.ndjson.gz`, a layout
+BigQuery, Snowflake, Athena and DuckDB read as partitions. The first file is
+yesterday's; a day without events writes no file. Give the key write access
+(`s3:PutObject`) to the prefix only. The secret is read from
+`$AWS_SECRET_ACCESS_KEY` or `--secret-access-key-stdin`, never from a flag,
+and is sealed at rest.
+
+**Webhook stream.** A webhook gets new events every minute in batches of up to
+500, signed like app webhooks (`X-Faas-Webhook-Signature`, with the signing
+secret shown once at creation):
+
+```
+gregale insight destination create stream --kind webhook --url https://hooks.example.com/gregale
+gregale insight destination list
+gregale insight destination delete stream
+```
+
+The body's `payload` holds `environment` and `events`; a delivery's
+`X-Faas-Delivery-Id` is stable across retries, so a receiver can drop
+duplicates. A webhook starts with events received after it was created. A
+failed run is retried every 30 minutes and shown under `LAST ERROR`; it
+resumes where the last success stopped. An environment holds 5 destinations.
 
 ## Promote a guarded rollout stage
 

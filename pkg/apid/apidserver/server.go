@@ -2706,6 +2706,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/insights/keys/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.revokeAnalyticsIngestKey))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/settings", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getAnalyticsSettings)))
 	mux.HandleFunc("PATCH /v1/projects/{slug}/environments/{environment}/insights/settings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.updateAnalyticsSettings))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/export", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.exportAnalyticsEvents)))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/export/destinations", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listAnalyticsExportDestinations)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/export/destinations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createAnalyticsExportDestination))))
+	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/insights/export/destinations/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteAnalyticsExportDestination))))
 	// Ingest-key authenticated (ADR 20261205221000 §2); no account token.
 	mux.HandleFunc("OPTIONS /v1/events", ingestAnalyticsEventsPreflight)
 	mux.Handle("POST /v1/events", middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log}, s.apiAuthLimiter)(http.HandlerFunc(s.ingestAnalyticsEvents)))

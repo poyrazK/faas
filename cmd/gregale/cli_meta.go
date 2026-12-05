@@ -6241,6 +6241,45 @@ var cliCommands = []cliCommand{
 					cliFlag{Name: "format", Short: "table (default), json or csv", Value: "FORMAT"})},
 				{Name: "delete", Short: "Delete a saved insight; its digests and alert stop", Positionals: []string{"<key>"}, Flags: insightCohortMetaScope()},
 			}},
+			{Name: "keys", Short: "Create ingest keys to send events from any backend or browser", Notes: []string{
+				"A server key is secret and sends events from any backend to POST https://api.gregale.dev/v1/events. A browser key is publishable: it sends analytics events only, only from its allowed origins. 10 keys per environment; 20 batches a second per key."}, Subcommands: []cliSub{
+				{Name: "list", Short: "List the environment's ingest keys and when each was last used", Flags: insightCohortMetaScope()},
+				{Name: "create", Short: "Create a server or browser ingest key; the key is shown once", Positionals: []string{"<name>"}, Examples: []string{
+					"gregale insight key create backend",
+					"gregale insight key create shop --kind browser --origin https://shop.example"}, Flags: append(insightCohortMetaScope(),
+					cliFlag{Name: "kind", Short: "server (default) or browser", Value: "KIND"},
+					cliFlag{Name: "origin", Short: "browser: allowed page origin (repeatable, 1 to 10)", Value: "ORIGIN", Repeatable: true})},
+				{Name: "delete", Short: "Revoke an ingest key; events sent with it are refused", Positionals: []string{"<id>"}, Flags: insightCohortMetaScope()},
+			}},
+			{Name: "settings", Short: "Turn automatic request events on or off", Notes: []string{
+				"With request events on, each request your apps serve to a verified customer becomes a gregale.request event (route, method, status; latency as the value), up to 100 per telemetry row. Request events count toward the monthly event quota."}, Subcommands: []cliSub{
+				{Name: "get", Short: "Show the environment's analytics settings", Flags: insightCohortMetaScope()},
+				{Name: "set", Short: "Change the environment's analytics settings", Examples: []string{"gregale insight setting set --request-events on"}, Flags: append(insightCohortMetaScope(),
+					cliFlag{Name: "request-events", Short: "on or off", Value: "on|off", Req: true})},
+			}},
+			{Name: "export", Short: "Download the environment's raw events as NDJSON", Notes: []string{
+				"Pages of 10,000 events are fetched until the range is done; one JSON object per line with id, name, at, customer_id, subject_hash, value, properties, flags and source. The range stays within the plan's analytics retention."},
+				Examples: []string{"gregale insight export --from 2026-12-01T00:00:00Z --output events.ndjson"}, Flags: append(insightCohortMetaScope(),
+					cliFlag{Name: "from", Short: "RFC 3339 start (default 7 days ago)", Value: "TIME"},
+					cliFlag{Name: "until", Short: "RFC 3339 end (default now)", Value: "TIME"},
+					cliFlag{Name: "event", Short: "only this event", Value: "EVENT"},
+					cliFlag{Name: "output", Short: "write to this file instead of stdout", Value: "FILE"})},
+			{Name: "destinations", Short: "Send events daily to a bucket or continuously to a webhook", Notes: []string{
+				"A bucket gets each complete UTC day as gzipped NDJSON at PREFIX/environment=ENV/date=YYYY-MM-DD/events-N.ndjson.gz (100,000 events a file) after 00:15 UTC. A webhook gets new events every minute in signed batches of up to 500. Failed runs retry every 30 minutes. 5 destinations per environment."}, Subcommands: []cliSub{
+				{Name: "list", Short: "List export destinations, their progress and last error", Flags: insightCohortMetaScope()},
+				{Name: "create", Short: "Create a bucket or webhook export destination", Positionals: []string{"<name>"}, Examples: []string{
+					"gregale insight destination create warehouse --kind bucket --endpoint https://s3.us-east-1.amazonaws.com --region us-east-1 --bucket acme-events --prefix gregale",
+					"gregale insight destination create stream --kind webhook --url https://hooks.example.com/gregale"}, Flags: append(insightCohortMetaScope(),
+					cliFlag{Name: "kind", Short: "bucket or webhook", Value: "KIND", Req: true},
+					cliFlag{Name: "url", Short: "webhook: the https URL", Value: "URL"},
+					cliFlag{Name: "endpoint", Short: "bucket: the S3-compatible service URL", Value: "URL"},
+					cliFlag{Name: "region", Short: "bucket: region (default auto)", Value: "REGION"},
+					cliFlag{Name: "bucket", Short: "bucket: bucket name", Value: "NAME"},
+					cliFlag{Name: "prefix", Short: "bucket: key prefix", Value: "PREFIX"},
+					cliFlag{Name: "access-key-id", Short: "bucket: access key ID (default $AWS_ACCESS_KEY_ID)", Value: "ID"},
+					cliFlag{Name: "secret-access-key-stdin", Short: "bucket: read the secret access key from stdin (default $AWS_SECRET_ACCESS_KEY)"})},
+				{Name: "delete", Short: "Delete an export destination; nothing more is sent to it", Positionals: []string{"<name>"}, Flags: insightCohortMetaScope()},
+			}},
 		},
 	},
 	{

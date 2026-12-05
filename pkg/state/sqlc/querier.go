@@ -3315,8 +3315,6 @@ type Querier interface {
 	InsertAlertRuleChannels(ctx context.Context, db DBTX, arg InsertAlertRuleChannelsParams) error
 	// Members must be platform tenants of the cohort's account.
 	InsertAnalyticsCohortMembers(ctx context.Context, db DBTX, arg InsertAnalyticsCohortMembersParams) error
-	// The arrays are parallel; an empty subject hash is no subject.
-	InsertAnalyticsEvents(ctx context.Context, db DBTX, arg InsertAnalyticsEventsParams) error
 	// InsertAnalyticsEvents with the events' source. The arrays are parallel; an
 	// empty subject hash is no subject.
 	InsertAnalyticsEventsFrom(ctx context.Context, db DBTX, arg InsertAnalyticsEventsFromParams) error
