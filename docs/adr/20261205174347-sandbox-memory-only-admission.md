@@ -80,44 +80,46 @@ Findings 3–11 come from throwaway sessions on bhs-3 on 2026-12-05. The balloon
 
 ### 1. Sandbox nodes
 
-A **sandbox node** is an agent-pool node that takes no app placement. The manifest marks it, and it's listed in `FAAS_SCHEDD_AGENT_RUN_NODES` (and `FAAS_SCHEDD_SANDBOX_*` where relevant). Everything below applies only to sessions on sandbox nodes. Agent runs, and sessions on mixed nodes, keep today's rules until a later ADR.
+A **sandbox node** is an agent-pool node that takes no app placement. It's listed in `FAAS_SCHEDD_AGENT_RUN_NODES` (and `FAAS_SCHEDD_SANDBOX_*` where relevant), and its host settings (zswap sizing, §5.2; pmem, §8) come from the manifest. Admission needs no separate marker: sessions are admitted only on the agent pool already, and §4 applies to every session (`Request.Sandbox`). Other agent runs keep today's rules until a later ADR.
 
 ### 2. CPU never gates a session
 
-On a sandbox node, a session books **no vCPU and no CPU millicores** in the node ledger.
-- It skips the vCPU budget and the physical CPU budget.
+Already true; no change is needed. Since ADR-20261109172421 the vCPU and physical CPU budgets decide where, never whether: placement prefers a node within them and retries without them (`ignoreCPUBudgets`), and `ledger.Admit` only counts an admission past them in `schedd_cpu_admission_would_refuse_total`.
 - Each VM keeps its own `cpu.max`, its vCPU count × 100%, so no session takes more than its vCPUs.
 - Under contention the kernel shares CPU by cgroup weight: sessions slow down, and none is refused.
-- Node CPU pressure becomes a metric and an alert (§8), not an admission gate.
+- Node CPU pressure stays a metric and an alert, not an admission gate.
 
 **Why:** the owner's decision. Sessions are mostly idle, and CPU contention degrades latency where memory contention kills processes (the reasoning ADR-909 gives for keeping RAM un-overcommitted).
 
 ### 3. No count caps below memory
 
-- **Node VM count.** `compute_nodes.max_concurrency` does not apply to sessions on a sandbox node. The hard limit is the jailer uid range (20000–29999, 10,000 VMs per node).
-- **agentd.** The per-replica session cap becomes a setting, `FAAS_AGENTD_SANDBOX_CONCURRENCY` (default 64, max 4,000), rendered by `agentd_service` as `faas_agentd_sandbox_concurrency`. A deployment sizes it to its sandbox nodes.
+- **Node VM count.** Already none: placement does not enforce `compute_nodes.max_concurrency`, and vmmd's `MaxSlots` is 10,000, the jailer uid range (20000–29999).
+- **agentd.** The per-replica session cap, 64 and hard-coded, was the only count cap. It becomes a setting, `FAAS_AGENTD_SANDBOX_CONCURRENCY` (default 64, max 4,000), rendered by `agentd_service` as `faas_agentd_sandbox_concurrency` (#8487). A deployment sizes it to its sandbox nodes.
 
 ### 4. Measured charge and reservation for sessions
 
-These terms replace `ram_mb + 8` for a session on a sandbox node. They have the same form as ADR-20261027090015 §3.
+These terms replace `ram_mb + 8` for a session, behind schedd `FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE=1` with measured admission on (#8490). They have the same form as ADR-20261027090015 §3, and are independent of its switch: other agent runs keep it, and with only it on, sessions are charged as before.
 
 **Charge**, the ADR-909 term, with Σ charges ≤ ceiling × (1 − `SandboxThawHeadroomPercent`):
 
 | Session state | Charge |
 |---|---|
-| running or frozen | max(anon + shmem of its VM cgroup, `SandboxChargeFloorMB`) + 8 MB |
-| compressed (§5) | anon + shmem + zswap pool bytes of its cgroup + 8 MB |
+| sampled (running, frozen or compressed) | max(anon + shmem + zswap pool bytes of its VM cgroup, `SandboxChargeFloorMB`) + 8 MB |
 | admitted, no sample yet | `SandboxStartChargeMB` + 8 MB |
 
 The charge is capped at `ram_mb` + 8 MB.
 - Host page cache (`file`) is excluded: it's reclaimable, and finding 4 shows it overstates a session by up to 450 MB.
-- vmmd already samples each VM's `memory.stat` for the agent charge. Session VMs are added to that sample, keyed by `SandboxInstanceID`.
+- vmmd reports the figure as `InstanceStats.charge_bytes` from each VM's `memory.stat`, forwarded on the capacity stream (#8488). schedd keeps it per VM for every VM, VMs without an instances row included (`Reader.VMCharge`), and uses `memory.current` for a VM whose vmmd predates the field.
+- vmmd streams to its own schedd only, so samples reach the schedd local to the session's node. A schedd admitting for another node charges its sessions `SandboxStartChargeMB` + 8 MB: the switch goes on the pool node's local schedd.
+- Without a fresh node measurement, the node falls back to reservations and every session counts at `ram_mb` + 8 MB again.
 
 **Reservation**, the ADR-909 overcommit term:
 
 > Σ(reservation + 8) ≤ `MeasuredAdmissionMaxOvercommitPercent` × ceiling
 
-Here reservation = min(`ram_mb`, max(`SandboxReservationFloorMB`, current charge − 8)). A session's reservation follows its charge up, and falls back once reclaim (§5) brings the charge down. With the floor at 256 MB, the bound allows about 950 sessions on a 100,238 MB node.
+Here reservation = min(`ram_mb`, `SandboxReservationFloorMB`), fixed at admission. With the floor at 256 MB, the bound allows about 950 sessions on a 100,238 MB node. A reservation that follows the charge is left for later: the ledger books a reservation once, and the charge already holds Σ charges under the ceiling.
+
+**Thaw headroom.** A frozen or squeezed session grows back when it resumes, with no admission. A new session is admitted only while the node's measured figure plus its start charge stays within ceiling × (1 − `SandboxThawHeadroomPercent`).
 
 **Unchanged:**
 - `memory.max = ram_mb + 8 + 24` (`api.AppVMMemoryMaxMB`): no session can exceed its configured RAM.
@@ -208,19 +210,19 @@ The table shows charges on a 100,238 MB ceiling with a 10% headroom (90,214 MB u
 
 Rows 1–4 come from measured sessions (findings 5, 6, 9, 10, 11; one to three sessions each); row 5 is an estimate. The mix is an assumption; §6's soak replaces both.
 
-## Limits (`pkg/api/limits.go`, proposed)
+## Limits (`pkg/api/limits.go`)
 
 | Name | Value | Meaning |
 |---|---|---|
 | `SandboxRunningSqueezeSec` | 120 | interval between squeezes of a running session (added in #8481) |
-| `SandboxChargeFloorMB` | 64 | least charge for a sampled session |
-| `SandboxStartChargeMB` | 256 | charge before the first sample |
-| `SandboxReservationFloorMB` | 256 | least reservation in the overcommit bound |
-| `SandboxThawHeadroomPercent` | 10 | ceiling share kept for sessions growing back after reclaim |
+| `SandboxChargeFloorMB` | 64 | least charge for a sampled session (#8490) |
+| `SandboxStartChargeMB` | 256 | charge before the first sample (#8490) |
+| `SandboxReservationFloorMB` | 256 | a session's reservation, at most `ram_mb` (#8490) |
+| `SandboxThawHeadroomPercent` | 10 | ceiling share kept for sessions growing back after reclaim (#8490) |
 | `SandboxCompressAfterSec` | 120 | frozen time before compression |
 | `SandboxCompressWatermarkPercent` | 60 | measured charge share of the ceiling above which compression runs |
 | `SandboxPressurePauseWatermarkPercent` | 85 | above this, idle sessions pause to a snapshot |
-| `AgentdSandboxConcurrencyMax` | 4,000 | upper bound for `FAAS_AGENTD_SANDBOX_CONCURRENCY` |
+| `AgentdSandboxConcurrencyMax` | 4,000 | upper bound for `FAAS_AGENTD_SANDBOX_CONCURRENCY` (#8487) |
 
 ## Metrics (§12 additions)
 
@@ -234,8 +236,8 @@ Rows 1–4 come from measured sessions (findings 5, 6, 9, 10, 11; one to three s
 Each step is a PR behind its own switch, off by default. A step goes on in production only after the check that covers it passes.
 
 1. **Reclaim §5.1 and §5.2:** the balloon squeeze and compression on freeze (#8481, `FAAS_SANDBOX_FREEZE_RECLAIM`), plus zswap sizing for sandbox nodes (zswap role and manifest).
-2. **CPU and count gates (§2, §3):** the sandbox-node marker, ledger exemption, `max_concurrency` exemption, and `FAAS_AGENTD_SANDBOX_CONCURRENCY`.
-3. **Measured session charge and reservation (§4):** session VMs join vmmd's memory sample.
+2. **Count gate (§3):** `FAAS_AGENTD_SANDBOX_CONCURRENCY` (#8487). §2 and the node VM count need no change.
+3. **Measured session charge and reservation (§4):** vmmd `charge_bytes` and schedd's per-VM sample of every VM (#8488), then the ledger terms behind `FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE` (#8490).
 4. **pmem base for sessions (§8):** the metal check, then `FAAS_PMEM_BASE_DIR` on sandbox nodes.
 5. **Pause on pressure (§5.3)** for ephemeral sessions on sandbox nodes.
 6. **Production:** mark bhs-3 as a sandbox node, move its apps off, and turn on steps 1–5 in order, with the soak (§6) at the end. Step 1 can go on before the rest: by itself it only shrinks frozen sessions, and admission still books `ram_mb + 8`.
