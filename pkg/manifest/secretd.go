@@ -1,0 +1,41 @@
+// adr: 20261110210000
+package manifest
+
+// Secretd turns on secretd, the control plane's opener of customer runtime
+// secrets (ADR-20261110210000 §3), on the control-plane host. It listens on
+// the control plane's fleet address at SecretdPort, and apid then verifies
+// staged managed PostgreSQL credentials through it, which a database
+// rollback (`gregale rollback --restore-databases`) and a cutover need once
+// runtime credentials are sealed to the runtime domain
+// (docs/runbooks/secretd.md). Compute nodes keep opening runtime secrets
+// themselves until each is switched over on its own.
+//
+// secretd also needs the runtime seal domain's identity on the control
+// plane: set the GitHub environment variable
+// SEAL_DOMAIN_RUNTIME_ON_CONTROL_PLANE=true before the release that turns
+// this on; without it the secretd_service role stops the converge, naming
+// the missing /etc/faas/secrets/domains/runtime.age. Omitted, secretd stays
+// off. Hand-set role variables are not kept across a rollout, so this block
+// is how it stays on.
+type Secretd struct {
+	Enabled bool `yaml:"enabled,omitempty"`
+}
+
+// SecretdPort is secretd's mutual-TLS listener port on the control plane;
+// the nftables role opens it to the compute hosts.
+const SecretdPort = 8098
+
+// RoleControlPlane is the fleet role of the control-plane host.
+const RoleControlPlane = "control-plane"
+
+func (m *Manifest) validateSecretd() []Error {
+	if m.Secretd == nil || !m.Secretd.Enabled {
+		return nil
+	}
+	for _, host := range m.Fleet.Hosts {
+		if host.Role == RoleControlPlane {
+			return nil
+		}
+	}
+	return []Error{{"secretd.enabled", "requires a control-plane host: secretd runs on the control plane"}}
+}
