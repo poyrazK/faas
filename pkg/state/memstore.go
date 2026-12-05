@@ -157,6 +157,9 @@ type jobRegistryCredentialKey struct {
 }
 
 type MemStore struct {
+	// deploymentLayerUploads holds developer layers handed off before their
+	// upload (ADR-20261204195146), keyed by deployment id.
+	deploymentLayerUploads         map[string]DeploymentLayerUpload
 	apiSandboxOperations           map[string]APISandboxOperation
 	apiSandboxRuns                 map[string]APISandboxRun
 	apiSandboxComparisons          map[string]apiSandboxComparison
@@ -13715,6 +13718,9 @@ func (m *MemStore) ClaimQueuedBuildWithNodeAffinity(ctx context.Context, id, nod
 func (m *MemStore) buildEligibleOnNodeLocked(build Build, nodeID string, affinityGrace time.Duration, now time.Time) bool {
 	if affinityGrace <= 0 {
 		return true
+	}
+	if eligible, developer := m.developerBuildEligibleOnNodeLocked(build, nodeID, affinityGrace, now); developer {
+		return eligible
 	}
 	if eligible, coalesced := m.coalescedBuildEligibleOnNodeLocked(build, nodeID, affinityGrace, now); coalesced {
 		return eligible

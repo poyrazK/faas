@@ -1,9 +1,9 @@
 # ADR 20261204195146 · A developer environment does not wait for its app layer upload
 
-- **Status:** proposed (owner decisions 2026-12-04: scope, placement, failure handling)
+- **Status:** proposed (owner decisions 2026-12-04: scope, placement, failure handling; 2026-12-05: build developer apps on the owner's node)
 - **Date:** 2026-12-04
 - **Amends:** ADR-005 (cold boot always works) for developer environments only, for the time a layer upload is in flight
-- **Related:** ADR-20261122200000 (a developer environment goes live from its prime), ADR-063 (the shared store is authoritative), ADR-20261115213230 (snapshot drives as deltas against their app layer), ADR-038 (signed layers)
+- **Related:** ADR-20261122200000 (a developer environment goes live from its prime), ADR-063 (the shared store is authoritative), ADR-20261115213230 (snapshot drives as deltas against their app layer), ADR-038 (signed layers), ADR-20261122132055 §2 (node-first cache entries)
 
 This record has a date-and-time identifier because numbered ADRs collide
 when parallel changes pick the next number.
@@ -35,31 +35,38 @@ environment's own request or service deployment; not environment branches,
 branch seeds, rehearsal members, PR previews or production), behind the hot
 runtime setting `dev_layer_upload_async_enabled` (default off):
 
-1. **Hand off before the upload.** imaged installs the layer in its node's
-   cache, signs it (ADR-038; the signature is small and is still written
-   synchronously), records the deployment's layer as *pending on* its node,
-   hands the deployment off, and uploads the layer in the background. When
-   the parent accepts it, imaged clears the pending mark. The node cache
-   does not evict a layer that is pending.
-2. **Boot where the layer is, else wait.** While a deployment's layer is
-   pending, schedd places every cold boot of it (the prime, wakes,
-   scale-out) on the pending node. If that node has no room, the cold boot
-   waits for the upload and then places normally. It is never slower than
-   today.
-3. **No snapshot of a pending layer.** A snapshot drive is a delta against
-   its app layer (ADR-20261115213230), so a snapshot taken before the layer
-   is in the shared store would not restore on another node. While a
-   deployment's layer is pending, schedd parks its instances without a
-   capture, and clean recapture skips it. With uploads measured in seconds
-   and the first idle park minutes away, this window is normally closed
-   before it matters.
+1. **Build on the owner's node.** A developer deployment's build prefers
+   the app's owner node (`apps.node_id`) for the builders' existing
+   affinity grace, in place of the cache affinity other builds use. The
+   owner schedd primes the app and verifies its layer (ADR-038) from its
+   own node's storage, so a layer that exists only on another node could
+   not be verified there.
+2. **Hand off before the upload, on the owner's node only.** When the
+   layer was made on the app's owner node, imaged installs it in that
+   node's cache as a local-only entry (the node-first write of
+   ADR-20261122132055 §2, which the cache never evicts), signs it (ADR-038;
+   the signature is small and is still written to the shared store
+   synchronously), records the deployment's layer as *pending on* the node
+   (`deployment_layer_uploads`), hands the deployment off, and uploads the
+   layer in the background. When the shared store accepts it, imaged
+   deletes the pending row. A layer made on another node (the owner's
+   builders were busy past the grace) is uploaded synchronously, as today.
+3. **Boot where the layer is, else wait.** While a deployment's layer is
+   pending, schedd places every boot of it (the prime, wakes, restores,
+   scale-out) on the pending node. If that node has no room, or the app's
+   owner has moved to another node, the boot waits for the upload and then
+   places normally. It is never slower than today. Restores are pinned too,
+   so a snapshot captured while the upload runs needs no gate: until the
+   upload completes it restores only where its layer is, and after it
+   anywhere.
 4. **Failure: retry, then rebuild on the next sync.** imaged retries a
-   failed upload with backoff, and on start it resumes the uploads pending
-   on its own node from the local cache. If the layer is lost (the cache
-   entry is gone, or the node is gone), the deployment can cold boot
-   nowhere. It is marked `layer_lost`; wakes are refused with a problem that
-   tells the developer to sync again, and the developer's next sync builds a
-   new deployment. No automatic rebuild is added.
+   failed upload with backoff (2 s up to 5 min, as node-first sandbox
+   captures do), and on start it resumes the uploads pending on its node.
+   If the layer is lost (its cache entry is gone, the upload gave up after
+   `DevLayerUploadGiveUp`, or the node is gone), the row becomes `lost`;
+   wakes are refused with `layer_lost`, a problem that tells the developer
+   to sync again, and the developer's next sync builds a new deployment. No
+   automatic rebuild is added.
 
 Production deployments, PR previews and environment branches keep the
 synchronous upload: their traffic may land on any node from the moment they
@@ -78,22 +85,26 @@ are live.
 - Invariant 3 (an app always has a live snapshot or a cold-bootable rootfs)
   holds while the pending node is up; a lost layer breaks it for that
   developer environment until the next sync, and the refusal says so.
-- schedd gains a placement constraint and a capture gate keyed on one
-  deployment column, imaged gains a background uploader with restart
-  recovery, and the node cache gains a pin. Release order: data (the
-  column), then imaged and schedd, then the setting.
+- schedd gains a placement constraint keyed on one row per pending
+  deployment; imaged gains a background uploader with restart recovery,
+  reusing the node cache's local-only entries; builderd prefers the owner's
+  node for developer builds. Release order: data (the table), then
+  builderd, schedd and imaged, then the setting.
 
 ## Rollout
 
-1. Expand migration: `deployments.layer_pending_node_id` (nullable,
-   references `compute_nodes`) and the `layer_lost` reason.
-2. schedd honours a pending layer (placement and capture gate) before any
-   writer exists, so a later imaged never meets a schedd that ignores it.
+1. Expand migration: `deployment_layer_uploads` (one row per deployment
+   whose layer is pending on a node or lost; no row means the shared store
+   has it). A separate table keeps the hot `deployments` row and its scans
+   unchanged.
+2. schedd honours a pending layer (placement pin, wait, `layer_lost`)
+   and builderd prefers the owner's node, before any writer exists, so a
+   later imaged never meets a schedd that ignores it.
 3. imaged writes the pending mark and uploads in the background, behind
    `dev_layer_upload_async_enabled`.
 4. Metal test: a developer deployment hands off before its upload, boots on
-   the build node, a second node's cold boot waits for the upload, and a
-   park during the upload captures nothing.
+   the build node, a wake while that node is full waits for the upload,
+   and a restart resumes the upload.
 5. Enable on prod, remeasure the Next.js first sync against 56.4 s.
 
 ## Alternatives considered
@@ -101,6 +112,12 @@ are live.
 - **Every deployment uploads in the background.** Saves 3–33 s on every
   deploy, but production traffic may land on any node as soon as it is
   live, and ADR-005 is load-bearing there. Rejected.
+- **Gate snapshot capture while the upload runs.** The first draft of this
+  record parked without a capture while a layer was pending. Pinning
+  restores as well as cold boots makes the gate unnecessary.
+- **Verify the layer on the build node.** The owner schedd verifies every
+  layer it primes; moving verification to the build node's schedd would
+  split ADR-038's single gate. Building on the owner's node keeps it whole.
 - **Always pin to the build node.** Simpler, but a full build node would
   make a developer wait for capacity instead of booting elsewhere a few
   seconds later. Rejected for "pin, else wait".

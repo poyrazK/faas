@@ -42398,6 +42398,22 @@ CREATE TABLE public.deployment_image_preparations (
 
 
 --
+-- Name: deployment_layer_uploads; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_layer_uploads (
+    deployment_id uuid NOT NULL,
+    node_id uuid NOT NULL,
+    layer_key text NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT deployment_layer_uploads_layer_key_check CHECK (((octet_length(layer_key) >= 1) AND (octet_length(layer_key) <= 1024))),
+    CONSTRAINT deployment_layer_uploads_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'lost'::text])))
+);
+
+
+--
 -- Name: deployment_logs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -73701,6 +73717,14 @@ ALTER TABLE ONLY public.deployment_image_preparations
 
 
 --
+-- Name: deployment_layer_uploads deployment_layer_uploads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_layer_uploads
+    ADD CONSTRAINT deployment_layer_uploads_pkey PRIMARY KEY (deployment_id);
+
+
+--
 -- Name: deployment_logs deployment_logs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -89231,6 +89255,13 @@ CREATE INDEX deployment_event_subscription_intents_prepared_idx ON public.deploy
 --
 
 CREATE INDEX deployment_image_preparations_pending_idx ON public.deployment_image_preparations USING btree (updated_at, deployment_id) WHERE (phase <> 'handed_off'::text);
+
+
+--
+-- Name: deployment_layer_uploads_pending_node_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_layer_uploads_pending_node_idx ON public.deployment_layer_uploads USING btree (node_id, created_at) WHERE (state = 'pending'::text);
 
 
 --
@@ -112301,6 +112332,14 @@ ALTER TABLE ONLY public.deployment_event_subscription_intents
 
 ALTER TABLE ONLY public.deployment_image_preparations
     ADD CONSTRAINT deployment_image_preparations_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deployment_layer_uploads deployment_layer_uploads_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_layer_uploads
+    ADD CONSTRAINT deployment_layer_uploads_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --

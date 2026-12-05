@@ -1013,7 +1013,10 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		return h.ensureDeploymentRuntimeBase(ctx, selected)
 	})
 	ctx = withImageProgress(ctx, h.store, dep.ID, "app image")
-	result, err := h.localOCIAppLayer(ctx, app, *dep, acct, source, runtime, manifest, rootfs.BuildInput{
+	// ADR-20261204195146: a developer layer built on its owner's node is
+	// written to this node's cache only and uploaded after the hand-off.
+	buildCtx, devLayerNode := h.devLayerBuildContext(ctx, be, app, *dep, appsKey)
+	result, err := h.localOCIAppLayer(buildCtx, app, *dep, acct, source, runtime, manifest, rootfs.BuildInput{
 		GuestInitPath:  h.guestInitPath,
 		Plan:           acct.Plan,
 		Storage:        be,
@@ -1045,11 +1048,20 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 			return fmt.Errorf("imaged: stamp runtime base: %w", err)
 		}
 	}
+	// The pending record goes before the rootfs stamp, so no boot of the
+	// deployment can be placed without it.
+	pendingLayer, err := h.holdDevLayerUpload(ctx, be, dep.ID, devLayerNode, appsKey)
+	if err != nil {
+		return err
+	}
 	if err := h.publishSourceRootfs(ctx, app, *dep, appsKey, result, source); err != nil {
 		return fmt.Errorf("imaged: stamp local OCI rootfs: %w", err)
 	}
-	if err := h.replicateLayer(ctx, appsKey); err != nil {
-		return err
+	if !pendingLayer {
+		// A pending layer is replicated after its upload.
+		if err := h.replicateLayer(ctx, appsKey); err != nil {
+			return err
+		}
 	}
 	markLayerPhase(ctx, "publish_rootfs")
 	h.log.Info("imaged: build local OCI app layer", "app", app.Slug, "bytes", result.ContentBytes)

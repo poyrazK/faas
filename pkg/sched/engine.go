@@ -3845,6 +3845,12 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 	if err != nil {
 		return WakeResult{}, err
 	}
+	// ADR-20261204195146: a developer layer still uploading boots only where
+	// it is.
+	placementRequest, err = e.withPendingLayerPlacement(ctx, placementRequest, app, dep)
+	if err != nil {
+		return WakeResult{}, err
+	}
 	var placement Placement
 	var ins state.Instance
 	// ADR-1741: the boot's reads of the app and deployment alone run while
@@ -3871,6 +3877,11 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		return e.store.CreateInstanceWithMode(admitCtx, appID, dep.ID, string(initState), app.RAMMB, p.NodeID, wakeID, mode)
 	}
 	ins, placement, releaseRestorePressure, err = e.createWithNodePlacement(withPlacementPrefetch(ctx, placementAhead), placementRequest, restore, createInstance)
+	if retry, werr := e.retryPendingLayerPlacement(ctx, &placementRequest, dep.ID, err); werr != nil {
+		return WakeResult{}, werr
+	} else if retry {
+		ins, placement, releaseRestorePressure, err = e.createWithNodePlacement(ctx, placementRequest, restore, createInstance)
+	}
 	if err != nil && restore && isCapacityProblem(err) && e.snapshotExcludesNodes(ctx, snap) {
 		// ADR-20261024225612 amendment 1: another CPU platform's live row
 		// may restore on the nodes that still have room.
@@ -7208,6 +7219,10 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 	if err != nil {
 		return err
 	}
+	primePlacementRequest, err = e.withPendingLayerPlacement(ctx, primePlacementRequest, app, dep)
+	if err != nil {
+		return err
+	}
 	// Prime is a wake-shape event (gaps analysis 2026-07-23): the
 	// instance is being created for the first time as part of a fresh
 	// deploy, so it earns its own wake_id just like Engine.Wake
@@ -7224,9 +7239,15 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 			"app", appID, "err", err)
 	}
 	primeWakeID := primeWakeUUID.String()
-	ins, placement, _, err := e.createWithNodePlacement(ctx, primePlacementRequest, false, func(admitCtx context.Context, p Placement) (state.Instance, error) {
+	createPrime := func(admitCtx context.Context, p Placement) (state.Instance, error) {
 		return e.store.CreateInstanceWithMode(admitCtx, appID, deploymentID, string(state.StateColdBooting), app.RAMMB, p.NodeID, primeWakeID, instanceModeForApp(app))
-	})
+	}
+	ins, placement, _, err := e.createWithNodePlacement(ctx, primePlacementRequest, false, createPrime)
+	if retry, werr := e.retryPendingLayerPlacement(ctx, &primePlacementRequest, deploymentID, err); werr != nil {
+		return werr
+	} else if retry {
+		ins, placement, _, err = e.createWithNodePlacement(ctx, primePlacementRequest, false, createPrime)
+	}
 	if err != nil {
 		if errors.Is(err, state.ErrAccountWorkerCapacity) {
 			return api.ErrCapacity("The account worker replica limit is reached")

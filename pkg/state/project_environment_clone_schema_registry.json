@@ -6756,6 +6756,18 @@
     }
   },
   {
+    "table": "deployment_layer_uploads",
+    "columns": [
+      "created_at",
+      "deployment_id",
+      "layer_key",
+      "node_id",
+      "state",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "dev_bridge_sessions",
     "columns": [
       "account_id",

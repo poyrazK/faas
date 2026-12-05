@@ -510,6 +510,9 @@ func (c *LocalCacheBackend) Put(ctx context.Context, key string, r io.Reader) er
 	if err := validateKey(key); err != nil {
 		return err
 	}
+	if c.nodeFirstPutFor(ctx, key) {
+		return c.PutLocal(ctx, key, r)
+	}
 	// Hard pre-check spans two cases:
 	//   1. Caller already knows the size (e.g. via SizeReader).
 	//   2. Caller passes the raw bytes (Put-from-stream).
