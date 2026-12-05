@@ -27,8 +27,10 @@ import (
 const sandboxDeviceProbe = `
 const http = require('http');
 let ua = '';
-const page = '<script>' +
-  'const o = {w: innerWidth, h: innerHeight, dpr: devicePixelRatio, touch: navigator.maxTouchPoints,' +
+// The viewport meta tag makes the layout viewport the device's width: a
+// mobile page without one lays out at 980 px, as on a real phone.
+const page = '<meta name="viewport" content="width=device-width,initial-scale=1"><script>' +
+  'const o = {w: innerWidth, h: innerHeight, sw: screen.width, dpr: devicePixelRatio, touch: navigator.maxTouchPoints,' +
   ' coarse: matchMedia("(pointer: coarse)").matches, ua: navigator.userAgent, platform: navigator.platform};' +
   'document.title = "R" + JSON.stringify(o);' +
   '</script>';
@@ -94,6 +96,7 @@ func TestMetalSandboxBrowserDevice(t *testing.T) {
 	var got struct {
 		W        int     `json:"w"`
 		H        int     `json:"h"`
+		SW       int     `json:"sw"`
 		DPR      float64 `json:"dpr"`
 		Touch    int     `json:"touch"`
 		Coarse   bool    `json:"coarse"`
@@ -105,8 +108,9 @@ func TestMetalSandboxBrowserDevice(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
 		t.Fatalf("probe output %q: %v", out, err)
 	}
-	if got.W != 412 || got.H != 915 || got.DPR != 2.625 || got.Touch < 1 || !got.Coarse {
-		t.Errorf("viewport %dx%d @%g touch %d coarse %v; want 412x915 @2.625 with touch", got.W, got.H, got.DPR, got.Touch, got.Coarse)
+	if got.W != 412 || got.H != 915 || got.SW != 412 || got.DPR != 2.625 || got.Touch < 1 || !got.Coarse {
+		t.Errorf("viewport %dx%d screen %d @%g touch %d coarse %v; want 412x915, screen 412, @2.625 with touch",
+			got.W, got.H, got.SW, got.DPR, got.Touch, got.Coarse)
 	}
 	version := regexp.MustCompile(`Chrome/\d+\.\d+\.\d+\.\d+ Mobile`)
 	if !strings.Contains(got.UA, "Pixel 8") || !version.MatchString(got.UA) || got.Header != got.UA || got.Platform != "Linux armv8l" {
