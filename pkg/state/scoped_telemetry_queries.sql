@@ -37,6 +37,16 @@ FROM route_traffic_measurements(
  sqlc.narg(cohort_completed_until)::timestamptz
 ) m;
 
+-- name: RouteReleaseCandidateInEnvironment :one
+SELECT EXISTS (
+  SELECT 1 FROM deployments d
+  WHERE d.id=sqlc.arg(deployment_id)::uuid AND d.app_id=sqlc.arg(app_id)::uuid
+    AND d.scope=sqlc.arg(scope)::text
+    AND route_release_environment_attribution(
+      d.id, sqlc.arg(environment_id)::uuid, d.scope, statement_timestamp()
+    ) IS TRUE
+) AS eligible;
+
 -- name: ListRouteTrafficReleases :many
 -- Weighted traffic and project graph receipts both retain the original handoff.
 WITH releases AS (
@@ -58,9 +68,6 @@ WITH releases AS (
   LEFT JOIN project_environments e ON e.project_id=a.project_id AND e.account_id=a.account_id
     AND e.slug=CASE WHEN sqlc.arg(scope)::text='default' THEN 'production' ELSE sqlc.arg(scope)::text END
     AND (sqlc.arg(environment_id)::uuid IS NULL OR e.id=sqlc.arg(environment_id)::uuid)
-  LEFT JOIN deployment_runtime_environment_owners owner ON owner.deployment_id=d.id AND e.id IS NOT NULL
-  LEFT JOIN project_environment_workload_deployment_specs ds ON ds.deployment_id=d.id AND e.id IS NOT NULL
-  LEFT JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id AND spec.app_id=d.app_id
   LEFT JOIN LATERAL (
     SELECT min(r.recorded_at) AS recorded_at
     FROM project_release_activation_receipts r
@@ -78,12 +85,9 @@ WITH releases AS (
   AND (f.deployment_id IS NOT NULL OR graph.recorded_at IS NOT NULL OR d.status IN ('live', 'superseded')
        OR d.promoted_at IS NOT NULL OR d.rollout_started_at IS NOT NULL)
   AND (d.scope=sqlc.arg(scope)::text OR (sqlc.arg(scope)::text='production' AND d.scope='default'))
-  AND (d.scope='default' OR (e.id IS NOT NULL
-    AND (owner.deployment_id IS NULL OR owner.environment_id=e.id)
-    AND (spec.environment_id IS NULL OR spec.environment_id=e.id)
-    AND (graph.recorded_at IS NOT NULL OR active_graph.serving OR spec.environment_id=e.id
-      OR (e.slug<>'production' AND owner.deployment_id IS NULL AND ds.deployment_id IS NULL AND d.created_at>=e.created_at)
-    )))
+  AND (d.scope='default' OR route_release_environment_attribution(
+    d.id, e.id, e.slug, statement_timestamp()
+  ) IS TRUE)
 )
 SELECT id::text AS id, scope, revision, commit_sha, status, traffic_percent, marker_at, marker_kind
 FROM releases
@@ -126,6 +130,9 @@ WITH candidate_minutes AS MATERIALIZED (
     AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal
     AND (sqlc.arg(scope)::text<>'production' OR c.scope<>'default'
          OR route_legacy_production_attribution(c.route_production_serving_gaps,c.serving_ended_at,t.admitted_minute,t.received_at))
+    AND (c.scope IN ('', 'default') OR (c.scope=sqlc.arg(scope)::text AND route_release_environment_attribution(
+      c.id, nullif(sqlc.arg(environment_id)::text,'')::uuid, sqlc.arg(scope)::text, t.received_at
+    ) IS TRUE))
 )
 SELECT d.id::text AS baseline_id, min(m.bucket)::timestamptz AS window_from,
        (max(m.bucket) + interval '1 minute')::timestamptz AS window_until,

@@ -262,7 +262,8 @@ func toolSuccessSchema(name string) map[string]any {
 		add("boolean", "code_changed", "image_changed", "release_command_changed", "details_truncated")
 	case name == "gregale_get_release_review":
 		required = []string{"project", "environment", "workspace", "activation_id", "activated_at", "through", "review_path", "sources", "events", "page_counts"}
-		add("string", "project", "environment", "workspace", "activation_id", "review_path", "review_url", "change_kind")
+		add("string", "project", "environment", "workspace", "activation_id", "review_path", "review_url", "change_kind", "workload")
+		add("boolean", "config_details_truncated")
 		add("object", "page_counts", "environment_config", "feature_flags", "gateway_policy", "sealed_variables", "workload_config", "workload_config_adoption", "effective_config")
 		for _, field := range []string{"activated_at", "through"} {
 			props[field] = map[string]any{"type": "string", "format": "date-time"}

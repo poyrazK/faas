@@ -2,6 +2,7 @@ package mcpmanagement
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -259,5 +260,63 @@ func TestReleaseReviewWorkloadConfigProjection(t *testing.T) {
 	m.opts.AllowedApps["worker"] = "worker-recreated"
 	if _, err := m.releaseReviewPage(selection, path, args, diff); err == nil {
 		t.Fatal("exposed configuration from an app outside the connection's consent")
+	}
+}
+
+func TestReleaseReviewRecoversTruncatedConfigurationDetails(t *testing.T) {
+	args := releaseReviewArgs{ReviewURL: strings.Replace(reviewTestLink, "projectReviewKind=sealed", "projectReviewKind=workload_config", 1)}
+	selection, path, err := parseReleaseReviewURL(args.ReviewURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeline := &api.ProjectReleaseChangeTimeline{
+		Through: &selection.Through, NextBefore: "timeline-next",
+		EffectiveConfig:        &api.ProjectReleaseEffectiveConfigSummary{Coverage: api.ProjectReleaseImpactComplete},
+		WorkloadConfig:         &api.ProjectReleaseWorkloadConfigSummary{Coverage: api.ProjectReleaseImpactComplete},
+		WorkloadConfigAdoption: &api.ProjectReleaseWorkloadConfigAdoption{Status: api.ProjectReleaseConfigAdoptionObserved},
+	}
+	const workloads = 6
+	const keysPerWorkload = 20
+	for i := range workloads {
+		appID, slug := fmt.Sprintf("app-%d", i), fmt.Sprintf("worker-%d", i)
+		effective := api.ProjectReleaseEffectiveConfigDiff{AppID: appID, AppSlug: slug, Coverage: api.ProjectReleaseImpactComplete, ChangedCount: keysPerWorkload}
+		saved := api.ProjectReleaseWorkloadConfigDiff{AppID: appID, AppSlug: slug, Coverage: api.ProjectReleaseImpactComplete, ChangeCount: keysPerWorkload}
+		adoption := api.ProjectReleaseWorkloadConfigAdoptionCounts{AppID: appID, AppSlug: slug, KeyCount: keysPerWorkload, CheckedKeyCount: keysPerWorkload}
+		for j := range keysPerWorkload {
+			key := fmt.Sprintf("KEY_%d", j)
+			effective.Keys = append(effective.Keys, api.ProjectReleaseEffectiveConfigKey{Key: key, Kind: api.ProjectEffectiveConfigChanged})
+			saved.Changes = append(saved.Changes, api.ProjectReleaseEnvironmentConfigChange{Key: key})
+			adoption.Keys = append(adoption.Keys, key)
+		}
+		timeline.EffectiveConfig.Workloads = append(timeline.EffectiveConfig.Workloads, effective)
+		timeline.WorkloadConfig.Workloads = append(timeline.WorkloadConfig.Workloads, saved)
+		timeline.WorkloadConfigAdoption.Workloads = append(timeline.WorkloadConfigAdoption.Workloads, adoption)
+	}
+	diff := api.ProjectReleaseActivationDiff{Project: selection.Project, Environment: selection.Environment,
+		Activation: api.ProjectReleaseActivation{ID: selection.Activation, RecordedAt: selection.Through.Add(-time.Minute)}, ChangeTimeline: timeline}
+	m := &management{}
+	page, err := m.releaseReviewPage(selection, path, args, diff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := workloads - 1
+	if !page.ConfigDetailsTruncated || len(page.EffectiveConfig.Workloads[last].Keys) != 0 ||
+		page.EffectiveConfig.Workloads[last].ChangedCount != keysPerWorkload || page.NextArguments == nil || page.NextArguments.Before != timeline.NextBefore {
+		t.Fatalf("expected reported truncation with project-wide counts and event pagination: %+v", page)
+	}
+	args.Workload = timeline.EffectiveConfig.Workloads[last].AppSlug
+	page, err = m.releaseReviewPage(selection, path, args, diff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Workload != args.Workload || page.ConfigDetailsTruncated || page.NextArguments == nil || page.NextArguments.Workload != args.Workload ||
+		len(page.EffectiveConfig.Workloads[last].Keys) != keysPerWorkload || len(page.WorkloadConfig.Workloads[last].Changes) != keysPerWorkload ||
+		len(page.WorkloadConfigAdoption.Workloads[last].Keys) != keysPerWorkload || len(page.EffectiveConfig.Workloads[0].Keys) != 0 ||
+		page.EffectiveConfig.Workloads[0].ChangedCount != keysPerWorkload {
+		t.Fatalf("expected selected workload details and project-wide counts: %+v", page)
+	}
+	args.Workload = "missing"
+	if _, err := m.releaseReviewPage(selection, path, args, diff); err == nil {
+		t.Fatal("expected an error for an unknown workload")
 	}
 }

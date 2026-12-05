@@ -294,9 +294,6 @@ WITH releases AS (
   LEFT JOIN project_environments e ON e.project_id=a.project_id AND e.account_id=a.account_id
     AND e.slug=CASE WHEN $4::text='default' THEN 'production' ELSE $4::text END
     AND ($5::uuid IS NULL OR e.id=$5::uuid)
-  LEFT JOIN deployment_runtime_environment_owners owner ON owner.deployment_id=d.id AND e.id IS NOT NULL
-  LEFT JOIN project_environment_workload_deployment_specs ds ON ds.deployment_id=d.id AND e.id IS NOT NULL
-  LEFT JOIN project_environment_workload_specs spec ON spec.id=ds.spec_id AND spec.app_id=d.app_id
   LEFT JOIN LATERAL (
     SELECT min(r.recorded_at) AS recorded_at
     FROM project_release_activation_receipts r
@@ -314,12 +311,9 @@ WITH releases AS (
   AND (f.deployment_id IS NOT NULL OR graph.recorded_at IS NOT NULL OR d.status IN ('live', 'superseded')
        OR d.promoted_at IS NOT NULL OR d.rollout_started_at IS NOT NULL)
   AND (d.scope=$4::text OR ($4::text='production' AND d.scope='default'))
-  AND (d.scope='default' OR (e.id IS NOT NULL
-    AND (owner.deployment_id IS NULL OR owner.environment_id=e.id)
-    AND (spec.environment_id IS NULL OR spec.environment_id=e.id)
-    AND (graph.recorded_at IS NOT NULL OR active_graph.serving OR spec.environment_id=e.id
-      OR (e.slug<>'production' AND owner.deployment_id IS NULL AND ds.deployment_id IS NULL AND d.created_at>=e.created_at)
-    )))
+  AND (d.scope='default' OR route_release_environment_attribution(
+    d.id, e.id, e.slug, statement_timestamp()
+  ) IS TRUE)
 )
 SELECT id::text AS id, scope, revision, commit_sha, status, traffic_percent, marker_at, marker_kind
 FROM releases
@@ -887,6 +881,9 @@ WITH candidate_minutes AS MATERIALIZED (
     AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal
     AND ($7::text<>'production' OR c.scope<>'default'
          OR route_legacy_production_attribution(c.route_production_serving_gaps,c.serving_ended_at,t.admitted_minute,t.received_at))
+    AND (c.scope IN ('', 'default') OR (c.scope=$7::text AND route_release_environment_attribution(
+      c.id, nullif($8::text,'')::uuid, $7::text, t.received_at
+    ) IS TRUE))
 )
 SELECT d.id::text AS baseline_id, min(m.bucket)::timestamptz AS window_from,
        (max(m.bucket) + interval '1 minute')::timestamptz AS window_until,
@@ -1091,6 +1088,36 @@ func (q *Queries) ReadWorkerRolloutObservation(ctx context.Context, db DBTX, arg
 		&i.OtherResidents,
 	)
 	return i, err
+}
+
+const routeReleaseCandidateInEnvironment = `-- name: RouteReleaseCandidateInEnvironment :one
+SELECT EXISTS (
+  SELECT 1 FROM deployments d
+  WHERE d.id=$1::uuid AND d.app_id=$2::uuid
+    AND d.scope=$3::text
+    AND route_release_environment_attribution(
+      d.id, $4::uuid, d.scope, statement_timestamp()
+    ) IS TRUE
+) AS eligible
+`
+
+type RouteReleaseCandidateInEnvironmentParams struct {
+	DeploymentID  pgtype.UUID
+	AppID         pgtype.UUID
+	Scope         string
+	EnvironmentID pgtype.UUID
+}
+
+func (q *Queries) RouteReleaseCandidateInEnvironment(ctx context.Context, db DBTX, arg RouteReleaseCandidateInEnvironmentParams) (bool, error) {
+	row := db.QueryRow(ctx, routeReleaseCandidateInEnvironment,
+		arg.DeploymentID,
+		arg.AppID,
+		arg.Scope,
+		arg.EnvironmentID,
+	)
+	var eligible bool
+	err := row.Scan(&eligible)
+	return eligible, err
 }
 
 const scopedOpenMonitorIncident = `-- name: ScopedOpenMonitorIncident :one

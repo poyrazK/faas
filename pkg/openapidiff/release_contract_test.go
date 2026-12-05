@@ -1095,6 +1095,9 @@ func TestDeploymentContractReportsResponseTypeDirection(t *testing.T) {
 	}{
 		{name: "output narrows from number to integer", baseline: number, target: integer, additions: 1},
 		{name: "output widens from integer to number", baseline: integer, target: number, breakingKind: "type_change"},
+		{name: "conjunct keeps widened output integral", baseline: `{"type":"integer","allOf":[{"type":"integer"}]}`, target: `{"type":"number","allOf":[{"type":"integer"}]}`},
+		{name: "conjunct already restricted narrowed output to integers", baseline: `{"type":"number","allOf":[{"type":"integer"}]}`, target: `{"type":"integer","allOf":[{"type":"integer"}]}`},
+		{name: "alternatives can restrict a widened type", baseline: `{"type":"integer","anyOf":[{"type":"integer"}]}`, target: `{"type":"number","anyOf":[{"type":"integer"}]}`, unknowns: 1},
 		{name: "numeric bounds permit only one integer", baseline: `{"type":"integer","minimum":1,"maximum":1}`, target: `{"type":"number","minimum":1,"maximum":1}`},
 		{name: "numeric interval permits fractional values", baseline: `{"type":"integer","minimum":1,"maximum":2}`, target: `{"type":"number","minimum":1,"maximum":2}`, breakingKind: "type_change"},
 		{name: "whole multiple excludes fractional outputs", baseline: `{"type":"integer","multipleOf":2}`, target: `{"type":"number","multipleOf":2}`},

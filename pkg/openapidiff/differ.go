@@ -215,8 +215,8 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 			(!baseKnown || !propKnown) && !(baseKnown && baseNullable)
 	}
 	if release && base.Type != "" && prop.Type != "" {
-		typeBreak = responseTypeWidens(base, prop)
-		if typeBreak && responseSnapshotHasOpaqueFacets(prop) {
+		typeBreak = responseTypeWidens(base, prop, propSpec)
+		if typeBreak && (responseSnapshotHasOpaqueFacets(prop) || responseHasTypeComposition(prop)) {
 			typeBreak, typeUnverified = false, true
 		}
 		if !typeBreak && !nullabilityBreak && !typeUnverified && releaseSchemaPair(base, prop) && responseSchemaNarrows(base, prop, baseSpec, propSpec) {
@@ -403,11 +403,11 @@ func responseAllowsType(schema *Schema, kind string) bool {
 }
 
 // An enum can rule out every value of a newly declared response type.
-func responseTypeWidens(base, prop *Schema) bool {
+func responseTypeWidens(base, prop *Schema, propSpec *Spec) bool {
 	if responseAllowsType(base, prop.Type) {
 		return false
 	}
-	if base.Type == "integer" && prop.Type == "number" && responseNumbersAreIntegral(prop) {
+	if base.Type == "integer" && prop.Type == "number" && responseNumbersAreIntegral(prop, propSpec, 0) {
 		return false
 	}
 	values, hasEnum := prop.Raw["enum"].([]any)
@@ -424,12 +424,30 @@ func responseTypeWidens(base, prop *Schema) bool {
 	return false
 }
 
-func responseNumbersAreIntegral(schema *Schema) bool {
+func responseNumbersAreIntegral(schema *Schema, spec *Spec, depth int) bool {
+	schema = resolveRef(schema, spec)
+	if schema == nil || schema.Ref != "" || depth >= maxSchemaComparisonDepth {
+		return false
+	}
+	if schema.Type == "integer" {
+		return true
+	}
 	if multiple := requestNumber(schema.Raw["multipleOf"]); multiple != nil && multiple.Sign() > 0 && multiple.IsInt() {
 		return true
 	}
 	minimum, maximum := requestNumber(schema.Raw["minimum"]), requestNumber(schema.Raw["maximum"])
-	return minimum != nil && maximum != nil && minimum.IsInt() && minimum.Cmp(maximum) == 0
+	if minimum != nil && maximum != nil && minimum.IsInt() && minimum.Cmp(maximum) == 0 {
+		return true
+	}
+	// A single conjunct restricting numeric values to integers is enough.
+	return slices.ContainsFunc(schema.allOf, func(child *Schema) bool {
+		return responseNumbersAreIntegral(child, spec, depth+1)
+	})
+}
+
+func responseHasTypeComposition(schema *Schema) bool {
+	return len(schema.allOf) != 0 || len(schema.OneOf) != 0 || len(schema.AnyOf) != 0 ||
+		schema.not != nil || len(schema.conditionals) != 0
 }
 
 func responseEnumValueType(value any) string {
@@ -504,7 +522,7 @@ func responseSchemaNarrows(base, prop *Schema, baseSpec, propSpec *Spec) bool {
 	baseNullable, baseKnown := responseDeclaredNullability(base, baseSpec)
 	propNullable, propKnown := responseDeclaredNullability(prop, propSpec)
 	nullRemoved := baseKnown && propKnown && baseNullable && !propNullable
-	if !responseTypeWidens(prop, base) && !nullRemoved {
+	if !nullRemoved && (!responseTypeWidens(prop, base, baseSpec) || responseHasTypeComposition(base)) {
 		return false
 	}
 	narrowed := *base

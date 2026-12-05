@@ -14,6 +14,7 @@ import (
 type releaseReviewArgs struct {
 	ReviewURL string `json:"review_url" jsonschema:"URL from Copy review link in Changes since last activation"`
 	Before    string `json:"before,omitempty" jsonschema:"Opaque cursor from next_arguments for this same review"`
+	Workload  string `json:"workload,omitempty" jsonschema:"Workload slug whose configuration key details to return, while retaining project-wide counts and events"`
 }
 
 type releaseReviewSelection struct {
@@ -151,6 +152,8 @@ type releaseReviewPage struct {
 	WorkloadConfig         *api.ProjectReleaseWorkloadConfigSummary  `json:"workload_config,omitempty"`
 	WorkloadConfigAdoption *api.ProjectReleaseWorkloadConfigAdoption `json:"workload_config_adoption,omitempty"`
 	EffectiveConfig        *api.ProjectReleaseEffectiveConfigSummary `json:"effective_config,omitempty"`
+	Workload               string                                    `json:"workload,omitempty"`
+	ConfigDetailsTruncated bool                                      `json:"config_details_truncated,omitempty"`
 	NextArguments          *releaseReviewArgs                        `json:"next_arguments,omitempty"`
 }
 
@@ -161,6 +164,14 @@ func (m *management) getReleaseReview(ctx context.Context, args releaseReviewArg
 	}
 	if len(args.Before) > 2048 {
 		return nil, invalid("invalid_argument", "use the cursor from next_arguments for this review")
+	}
+	if args.Workload != "" {
+		if err := validateSegment(args.Workload, "workload"); err != nil {
+			return nil, err
+		}
+		if selection.Kind != "" && selection.Kind != api.ProjectReleaseChangeConfig && selection.Kind != api.ProjectReleaseChangeWorkloadConfig {
+			return nil, invalid("invalid_argument", "workload details require a configuration or unfiltered review link")
+		}
 	}
 	if (m.opts.Environments != nil || m.opts.Org != "") && selection.Org != m.opts.Org ||
 		m.client.ProjectOrganization() != "" && selection.Org != m.client.ProjectOrganization() {
@@ -212,7 +223,7 @@ func (m *management) releaseReviewPage(selection releaseReviewSelection, path st
 		activatedAt.IsZero() || activatedAt.After(selection.Through) || timeline == nil || timeline.Through == nil || !timeline.Through.Equal(selection.Through) {
 		return releaseReviewPage{}, invalid("invalid_response", "the API did not return the pinned release review")
 	}
-	page := releaseReviewPage{releaseReviewSelection: selection, ActivatedAt: activatedAt, ReviewPath: path,
+	page := releaseReviewPage{releaseReviewSelection: selection, ActivatedAt: activatedAt, ReviewPath: path, Workload: args.Workload,
 		Sources: make([]api.ProjectReleaseChangeSource, 0, len(timeline.Sources)), Events: make([]releaseReviewEvent, 0, len(timeline.Items)),
 		PageCounts: map[api.ProjectReleaseChangeKind]int{}, SealedVariables: diff.SealedVariables}
 	for _, source := range timeline.Sources {
@@ -226,7 +237,7 @@ func (m *management) releaseReviewPage(selection releaseReviewSelection, path st
 		page.ReviewURL = "https://gregale.dev" + path
 	}
 	if timeline.NextBefore != "" {
-		page.NextArguments = &releaseReviewArgs{ReviewURL: path, Before: timeline.NextBefore}
+		page.NextArguments = &releaseReviewArgs{ReviewURL: path, Before: timeline.NextBefore, Workload: args.Workload}
 		if page.ReviewURL != "" {
 			page.NextArguments.ReviewURL = page.ReviewURL
 		}
@@ -247,6 +258,17 @@ func (m *management) releaseReviewPage(selection releaseReviewSelection, path st
 				releaseReviewCount: releaseReviewCount{Coverage: item.Diff.Status, ChangeCount: item.Diff.ChangeCount}, UnknownCount: item.Diff.UnknownCount})
 		}
 	}
+	matchedWorkload := false
+	includeConfigDetails := func(slug string) bool {
+		if args.Workload == "" {
+			return true
+		}
+		if args.Workload == slug {
+			matchedWorkload = true
+			return true
+		}
+		return false
+	}
 	if config := timeline.WorkloadConfig; config != nil {
 		page.WorkloadConfig = &api.ProjectReleaseWorkloadConfigSummary{Coverage: config.Coverage, Workloads: make([]api.ProjectReleaseWorkloadConfigDiff, 0, len(config.Workloads))}
 		remainingKeys := 100
@@ -254,8 +276,8 @@ func (m *management) releaseReviewPage(selection releaseReviewSelection, path st
 			if err := m.releaseReviewWorkloadAccess(selection, workload.AppSlug, workload.AppID); err != nil {
 				return releaseReviewPage{}, err
 			}
-			workload.Changes = workload.Changes[:min(len(workload.Changes), remainingKeys)]
-			remainingKeys -= len(workload.Changes)
+			workload.Changes = releaseReviewConfigDetails(workload.Changes, workload.ChangeCount,
+				includeConfigDetails(workload.AppSlug), &remainingKeys, &page.ConfigDetailsTruncated)
 			page.WorkloadConfig.Workloads = append(page.WorkloadConfig.Workloads, workload)
 		}
 	}
@@ -267,8 +289,9 @@ func (m *management) releaseReviewPage(selection releaseReviewSelection, path st
 			if err := m.releaseReviewWorkloadAccess(selection, workload.AppSlug, workload.AppID); err != nil {
 				return releaseReviewPage{}, err
 			}
-			workload.Keys = workload.Keys[:min(len(workload.Keys), remainingKeys)]
-			remainingKeys -= len(workload.Keys)
+			keyCount := workload.ChangedCount + workload.SourceChangeCount + workload.MaskedCount + workload.UnknownCount
+			workload.Keys = releaseReviewConfigDetails(workload.Keys, keyCount,
+				includeConfigDetails(workload.AppSlug), &remainingKeys, &page.ConfigDetailsTruncated)
 			page.EffectiveConfig.Workloads = append(page.EffectiveConfig.Workloads, workload)
 		}
 	}
@@ -280,10 +303,13 @@ func (m *management) releaseReviewPage(selection releaseReviewSelection, path st
 			if err := m.releaseReviewWorkloadAccess(selection, workload.AppSlug, workload.AppID); err != nil {
 				return releaseReviewPage{}, err
 			}
-			workload.Keys = workload.Keys[:min(len(workload.Keys), remainingKeys)]
-			remainingKeys -= len(workload.Keys)
+			workload.Keys = releaseReviewConfigDetails(workload.Keys, workload.KeyCount,
+				includeConfigDetails(workload.AppSlug), &remainingKeys, &page.ConfigDetailsTruncated)
 			page.WorkloadConfigAdoption.Workloads = append(page.WorkloadConfigAdoption.Workloads, workload)
 		}
+	}
+	if args.Workload != "" && !matchedWorkload {
+		return releaseReviewPage{}, invalid("invalid_argument", "no configuration summary for this workload in the pinned review")
 	}
 	for _, item := range timeline.Items {
 		if !validReleaseReviewKind(item.Kind) || selection.Kind != "" && selection.Kind != item.Kind ||
@@ -318,6 +344,16 @@ func (m *management) releaseReviewPage(selection releaseReviewSelection, path st
 		page.PageCounts[item.Kind]++
 	}
 	return page, nil
+}
+
+func releaseReviewConfigDetails[T any](keys []T, total int, include bool, remaining *int, truncated *bool) []T {
+	if !include {
+		return keys[:0]
+	}
+	count := min(len(keys), *remaining)
+	*remaining -= count
+	*truncated = *truncated || count < len(keys) || count < total
+	return keys[:count]
 }
 
 func (m *management) releaseReviewWorkloadAccess(selection releaseReviewSelection, slug, id string) error {

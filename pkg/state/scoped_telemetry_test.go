@@ -1062,6 +1062,42 @@ func TestScopedTelemetryPGLegacyEnvironmentAttribution(t *testing.T) {
 	if err != nil || len(markers) != 1 || markers[0].ID != active.ID {
 		t.Fatalf("legacy stage release markers: %+v, %v", markers, err)
 	}
+
+	candidate := sqlc.RouteReleaseCandidateInEnvironmentParams{AppID: trafficQuery.AppID, DeploymentID: mustPgUUID(t, active.ID),
+		EnvironmentID: mustPgUUID(t, stage.ID), Scope: stage.Slug}
+	if eligible, err := s.RouteReleaseCandidateInEnvironment(ctx, candidate); err != nil || !eligible {
+		t.Fatalf("legacy staging candidate was listed but cannot be reviewed: %t %v", eligible, err)
+	}
+	candidate.DeploymentID = mustPgUUID(t, retired.ID)
+	if eligible, err := s.RouteReleaseCandidateInEnvironment(ctx, candidate); err != nil || eligible {
+		t.Fatalf("retired staging candidate was accepted in the replacement environment: %t %v", eligible, err)
+	}
+	candidate.DeploymentID = mustPgUUID(t, active.ID)
+	candidate.EnvironmentID = mustPgUUID(t, retiredStage.ID)
+	if eligible, err := s.RouteReleaseCandidateInEnvironment(ctx, candidate); err != nil || eligible {
+		t.Fatalf("current staging candidate was accepted under the retired environment ID: %t %v", eligible, err)
+	}
+
+	peer := createDeployment(stage.Slug)
+	admitted := time.Now().UTC().Add(time.Minute).Truncate(time.Minute)
+	for _, deployment := range []state.Deployment{active, peer, retired} {
+		productionMonitorExec(t, pool, `INSERT INTO request_telemetry
+			(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,admitted_minute)
+			VALUES($1,$2,$3,'GET /cohort','GET',200,10,$4,$5)`, acct.ID, scopedApp.ID, deployment.ID, admitted.Add(time.Second), admitted)
+	}
+	windowParams := sqlc.ReadRouteReleaseWindowParams{
+		AccountID: trafficQuery.AccountID, AppID: trafficQuery.AppID, CandidateID: mustPgUUID(t, active.ID),
+		Scope: stage.Slug, EnvironmentID: stage.ID, WindowFrom: state.NewPgtypeTime(admitted),
+		WindowUntil: state.NewPgtypeTime(admitted.Add(time.Minute)), CompletionUntil: state.NewPgtypeTime(admitted.Add(time.Minute)),
+	}
+	shared, err := s.ReadRouteReleaseWindow(ctx, windowParams)
+	if err != nil || len(shared) != 1 || shared[0].BaselineID != peer.ID || shared[0].SharedMinutes != 1 {
+		t.Fatalf("named comparison did not use the same environment attribution for both releases: %+v, %v", shared, err)
+	}
+	windowParams.CandidateID = mustPgUUID(t, retired.ID)
+	if shared, err := s.ReadRouteReleaseWindow(ctx, windowParams); err != nil || len(shared) != 0 {
+		t.Fatalf("retired candidate contributed shared minutes in the replacement environment: %+v, %v", shared, err)
+	}
 	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'GET /stage','GET',200,1,$4)", acct.ID, scopedApp.ID, uuid.NewString(), now)
 	traffic, err = s.ReadRouteTraffic(ctx, trafficQuery)
 	if err != nil || !traffic.AmbiguousScope {

@@ -8974,6 +8974,7 @@ type Querier interface {
 	// Read only exact production route windows. If the batch exceeds the
 	// retained-row budget, the receipt still keeps its proven route totals.
 	RouteRegressionEvidencePaths(ctx context.Context, db DBTX, arg RouteRegressionEvidencePathsParams) ([]RouteRegressionEvidencePathsRow, error)
+	RouteReleaseCandidateInEnvironment(ctx context.Context, db DBTX, arg RouteReleaseCandidateInEnvironmentParams) (bool, error)
 	// ADR-20261028110044 amendment 6: the captured contract of the deployment an
 	// app's route removal policy holds as its baseline. The gateway labels
 	// requests with its templates when the app's current document no longer

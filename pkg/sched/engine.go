@@ -1559,9 +1559,8 @@ func (e *Engine) WithOwnerNodeID(nodeID string) *Engine {
 }
 
 // WithPublicAPIURL sets the public API URL workloads receive as
-// GREGALE_API_URL. The SDK queue consumers otherwise call
-// https://api.gregale.dev, which does not accept another installation's
-// workload tokens (ADR-20261018101500 amendment 2026-10-31).
+// GREGALE_API_URL (ADR-20261018101500 amendments 2026-10-31, 2026-12-04).
+// Empty adds nothing.
 func (e *Engine) WithPublicAPIURL(url string) *Engine {
 	if e != nil {
 		e.publicAPIURL = strings.TrimRight(strings.TrimSpace(url), "/")
@@ -1617,9 +1616,14 @@ func (e *Engine) withWorkloadS3Env(app state.App, env []fcvm.APIEnvEntry) []fcvm
 }
 
 // withPublicAPIURL adds GREGALE_API_URL to a workload's platform env unless
-// the app sets it itself.
-func (e *Engine) withPublicAPIURL(env []fcvm.APIEnvEntry) []fcvm.APIEnvEntry {
+// the app sets it itself, as a variable (env) or in its manifest: api_env
+// outranks manifest env in the guest, so the manifest is checked too. The
+// manifest is the app's current one; schedd has no other, as for the S3 keys.
+func (e *Engine) withPublicAPIURL(app state.App, env []fcvm.APIEnvEntry) []fcvm.APIEnvEntry {
 	if e == nil || e.publicAPIURL == "" {
+		return env
+	}
+	if _, ok := app.Manifest.Env[api.PublicAPIURLEnv]; ok {
 		return env
 	}
 	for _, entry := range env {
@@ -4227,7 +4231,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		// sealed secrets surface but stores non-sensitive runtime
 		// config. Precedence at the guest layer is "secrets >
 		// api_env > manifest_env > os.environ".
-		APIEnv: e.withWorkloadS3Env(app, e.withPublicAPIURL(appendPlatformIdentity(
+		APIEnv: e.withWorkloadS3Env(app, e.withPublicAPIURL(app, appendPlatformIdentity(
 			runtimeValues.APIEnv,
 			app, dep, acct, placement.NodeID, ins.ID, placement.Region,
 		))),
@@ -6435,7 +6439,7 @@ func (e *Engine) buildAppSpecForMigrationWithValues(ctx context.Context, instanc
 		MainDependsOn:          mainDependencies,
 		// ADR-590: plaintext and sealed inputs share one owned snapshot.
 		// A lookup failure aborts migration before booting incomplete config.
-		APIEnv: e.withPublicAPIURL(appendPlatformIdentity(
+		APIEnv: e.withPublicAPIURL(app, appendPlatformIdentity(
 			runtimeValues.APIEnv,
 			app, dep, acct, ins.NodeID, ins.ID, func() string {
 				if node, err := e.store.ComputeNodeByID(ctx, ins.NodeID); err == nil {
