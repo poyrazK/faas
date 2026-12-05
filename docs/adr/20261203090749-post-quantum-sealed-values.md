@@ -1,6 +1,6 @@
 # ADR-20261203090749: Sealed values move to hybrid post-quantum age keys
 
-- **Status:** proposed (slice 1 implemented)
+- **Status:** proposed (slices 1 and 2 implemented)
 - **Date:** 2026-12-03
 - **Amends:** ADR-020 (customer secrets: the sealing key type), ADR-057
   (host.age rotation: a rotation may change the key type), ADR
@@ -113,7 +113,11 @@ every write. Readers still open hybrid envelopes. The refusal covers values
 sealed through `pkg/secretbox`, the ones stored in CHECKed columns. Files
 encrypted with age directly (control-plane state backups, Postgres exports,
 crash captures, run files) are not refused; slice 1 generates no hybrid key
-for them. Slice 2 removes the refusal. Slice 3 flips `gregalectl seal-domain init` to hybrid
+for them. Slice 2 removes the refusal. Disk-encryption recovery recipients
+(`disk_encryption.recovery_recipients`) stay classic: hosts seal each
+volume's recovery key with the distribution's `age` CLI, which predates
+post-quantum keys, so the manifest refuses `age1pq1…` there with that reason
+until hosts ship age 1.3 or later. Slice 3 flips `gregalectl seal-domain init` to hybrid
 (`--kind`, default `pq`), and with it the escrow `rotate` workflow
 (ADR-20261110210000 §2), which generates keys through it. It ships only once
 slice 1 has left the rollback window. `--kind classic` remains for a domain
@@ -201,24 +205,35 @@ What changes are the limits that assume a 62-character classic recipient:
   `^age1[0-9a-z]{58}$`, `^age1[a-z0-9]+$ AND length(kid) <= 128`, and
   `length(...)` caps of 200, 255 and 256. One migration replaces each with
   `^age1(pq1)?[0-9a-z]+$` and a length of at most
-  `api.AgeRecipientMaxBytes` (2,048). The new constraint is added `NOT VALID`,
-  then validated. Every existing row already satisfies it.
+  `api.AgeRecipientMaxBytes` (2,048). The new constraint is added `NOT VALID`
+  under a temporary name and validated; the old one is dropped and the new
+  one takes its name, because apid's mail readiness queries and later
+  migrations look constraints up by name. Every existing row already
+  satisfies it. The rename is a contract change, so the slice 2 migrations
+  ship in a full release.
 - Go validators with the same assumption: `executionpayload` caps a kid at
   255 bytes. It moves to `api.AgeRecipientMaxBytes`.
 
 ### 4. Ciphertext caps grow before any writer switches
 
-Hybrid sealing adds 1,459 bytes per recipient. 34 registered sealed columns
-have a size cap of 64 KiB or less: 19 at 4,096 bytes, 7 at 8,192, 5 at
-16,384 and 3 at 65,536. Six Go limits in `pkg/api/limits.go` mirror them,
-for example `PostgresCheckpointCredentialCiphertextMaxBytes`. A value near
-any of these caps today would not fit once it is sealed to a hybrid key.
+Hybrid sealing adds 1,459 bytes per recipient. 35 registered sealed columns
+have a size cap of 64 KiB or less: 19 at 4,096 bytes, 8 at 8,192, 5 at
+16,384 and 3 at 65,536. Seven Go limits in `pkg/api` mirror them, for
+example `PostgresCheckpointCredentialCiphertextMaxBytes` and
+`InternalMailVerificationCipherMaxBytes`. A value near any of these caps
+today would not fit once it is sealed to a hybrid key.
 
 - `api.SealedHybridOverheadBytes` (3,072: two hybrid stanzas add 2,918) is
-  added to every such cap: the 32 `CHECK (octet_length(...))` constraints in
-  the slice 2 migration, the six limits.go constants, and the
-  outbound-credential check in `pkg/state`. Plaintext caps, which customers
-  see, do not change.
+  added to every such cap: the 33 `CHECK (octet_length(...))` constraints in
+  the slice 2 migrations, the seven `pkg/api` constants, and the
+  outbound-credential and snapshot sealed-key checks in `pkg/state`, which
+  move to `api.OutboundCredentialKeySealedMaxBytes` and
+  `api.SnapshotSealedKeyMaxBytes`. Plaintext caps, which customers see, do
+  not change.
+- Rolling the slice 2 migrations back is refused while any row needs the
+  wider CHECKs: Postgres checks a `NOT VALID` CHECK on every `UPDATE`, so a
+  restored narrow CHECK would fail each later update of a hybrid row.
+  Re-seal those rows to a classic key first.
 - `secretbox.TestHybridOverheadFitsEveryClassicValue` seals the largest value
   that fit each old cap (4 KiB, 8 KiB, 16 KiB, 64 KiB) to one and two classic
   recipients. It checks that the same value sealed to as many hybrid
@@ -226,7 +241,9 @@ any of these caps today would not fit once it is sealed to a hybrid key.
 - `sealdomain.TestSealedColumnCapsLeaveHybridRoom` reads `schema.sql`. It
   fails when a registered sealed column has an `octet_length` cap below
   4,096 + `SealedHybridOverheadBytes`, so a new sealed column cannot merge
-  with a cap too small for a hybrid envelope.
+  with a cap too small for a hybrid envelope, or a cap of 64 KiB or less
+  that is still a power of two (every old cap was one), so a missed column
+  cannot either.
 
 ### 5. Order and target
 
@@ -320,7 +337,7 @@ No code changes for TLS. The custom lint check of §1 also fails on:
 |---|---|---|
 | 0 | cp-state operator recipients to `age1pq1…` (config) | — |
 | 1 | `pkg/agekey` (`*agekey.Identity`/`*agekey.Recipient`, both kinds), every caller moved to it, generation still classic, `dual`/mixed-kind refusal, `pqcryptocheck`, escrow, CD and manifest-credential checks accept `AGE-SECRET-KEY-PQ-1…` (§1, §7) | — |
-| 2 | One migration widening 57 CHECKs (25 kid/recipient, 32 sealed-value caps over 34 columns), `api.AgeRecipientMaxBytes` and `api.SealedHybridOverheadBytes` in limits.go and the Go validators, size tests (§3, §4) | 1 |
+| 2 | Two contract migrations widening 58 CHECKs under their existing names (25 kid/recipient, 33 sealed-value caps over 35 columns; the two `platform_mail_producer_outbox` caps in their own migration), `api.AgeRecipientMaxBytes` and `api.SealedHybridOverheadBytes` in limits.go and the Go validators, size tests, and secretbox and `sealdomain.Recipients` seal to hybrid recipients (`ErrHybridSealing` removed) (§3, §4) | 1 |
 | 3 | Probe per kind (`<d>-pq` row), `migrate --check --previous` and `faas_seal_domain_classical_envelopes{domain}`, re-seal classical to hybrid through the rotation path, `seal-domain init --kind` defaulting to `pq` (so escrow `rotate` too) | 1 out of the rollback window, 2 |
 | 4 | `outbound`: rotate, switch writers, re-seal, contract | 1–3, slice 1 out of the rollback window |
 | 5 | `runtime`, then the §5 order, one domain per release | 4 |
