@@ -260,24 +260,35 @@ func (i *Inspector) CheckEmergency(s gateway.WAFSample, exclude []string) gatewa
 	}
 	estimate := estimateEmergency()
 	network := emergencyNetworkKey(s.AppID, s.ClientIP)
+	// A network over its share of the app's budget or, while every slot is
+	// busy, of the slots is refused, not waved through, while a block rule
+	// applies: otherwise a flood from it would carry its exploit past the
+	// check (ADR-20261202210153 amendments 4 and 5).
+	refuseNetwork := func() gateway.WAFEmergencyResult {
+		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineSkipped, SkipReason: gateway.WAFInlineSkipNetworkBudget,
+			Refuse: anyNotExcluded(e.blockIDs, exclude)}
+	}
 	if reason := i.admitEmergency(s.AppID, network, estimate); reason != "" {
-		// A network over its share is refused, not waved through, while a
-		// block rule applies: otherwise a flood from it would carry its
-		// exploit past the check (ADR-20261202210153 amendment 4).
-		refuse := reason == gateway.WAFInlineSkipNetworkBudget && anyNotExcluded(e.blockIDs, exclude)
-		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineSkipped, SkipReason: reason, Refuse: refuse}
+		if reason == gateway.WAFInlineSkipNetworkBudget {
+			return refuseNetwork()
+		}
+		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineSkipped, SkipReason: reason}
 	}
 	start := time.Now()
 	tenant := inlineTenant(s)
-	if ok, overShare := i.emergencySlots.acquire(tenant, i.inlineWait); !ok {
+	ok, overShare, overNetwork := i.emergencySlots.acquireFor(tenant, network, i.inlineWait)
+	if !ok {
 		i.settleEmergency(s.AppID, network, estimate, 0)
+		if overNetwork {
+			return refuseNetwork()
+		}
 		reason := gateway.WAFInlineSkipBusy
 		if overShare {
 			reason = gateway.WAFInlineSkipAccountShare
 		}
 		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineSkipped, SkipReason: reason}
 	}
-	defer i.emergencySlots.release(tenant)
+	defer i.emergencySlots.releaseFor(tenant, network)
 	checkStart := time.Now()
 	matches, err := e.Check(s, exclude)
 	i.settleEmergency(s.AppID, network, estimate, time.Since(checkStart))

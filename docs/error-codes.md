@@ -1712,6 +1712,10 @@ See [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubles
 
 ## J
 
+### `job_artifact_verification_limit`
+
+HTTP 422 Unprocessable Entity · Artifact exceeds verification limit
+
 ### `job_command_invalid`
 
 HTTP 422 Unprocessable Entity · Job command invalid

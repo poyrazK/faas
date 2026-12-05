@@ -1,4 +1,4 @@
--- filename: 20261205130230210_project_environment_sealed_variable_history.sql
+-- filename: 20261205142100210_project_environment_sealed_variable_history.sql
 
 -- migration-compat: expand
 -- +goose Up

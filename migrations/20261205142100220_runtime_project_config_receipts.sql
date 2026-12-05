@@ -1,4 +1,4 @@
--- filename: 20261205130230220_runtime_project_config_receipts.sql
+-- filename: 20261205142100220_runtime_project_config_receipts.sql
 
 -- migration-compat: expand
 -- +goose Up

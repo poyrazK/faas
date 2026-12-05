@@ -1,4 +1,4 @@
--- filename: 20261205130230250_record_secret_group_release_presence.sql
+-- filename: 20261205142100250_record_secret_group_release_presence.sql
 
 -- migration-compat: expand
 -- +goose Up
