@@ -131,17 +131,40 @@ func (q *Queries) InsertPostgresDatabaseTask(ctx context.Context, db DBTX, arg I
 	return i, err
 }
 
+const lockPostgresDatabaseTaskAccount = `-- name: LockPostgresDatabaseTaskAccount :one
+SELECT id FROM accounts
+WHERE id = $1
+FOR KEY SHARE
+`
+
+// Taken before the database row, in the order the environment-clone path
+// takes them (the account, then its database), so the two cannot deadlock.
+// KEY SHARE is what the task's account foreign key takes anyway.
+func (q *Queries) LockPostgresDatabaseTaskAccount(ctx context.Context, db DBTX, accountID pgtype.UUID) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, lockPostgresDatabaseTaskAccount, accountID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const lockPostgresDatabaseTaskDatabase = `-- name: LockPostgresDatabaseTaskDatabase :one
 SELECT state FROM managed_postgres_databases
 WHERE id = $1
+  AND account_id = $2
 FOR UPDATE
 `
 
+type LockPostgresDatabaseTaskDatabaseParams struct {
+	DatabaseID pgtype.UUID
+	AccountID  pgtype.UUID
+}
+
 // FOR UPDATE conflicts with the FOR KEY SHARE lock a binding reservation
 // holds on the database row, so a task and a binding of one database are
-// admitted one after the other, never at once.
-func (q *Queries) LockPostgresDatabaseTaskDatabase(ctx context.Context, db DBTX, databaseID pgtype.UUID) (string, error) {
-	row := db.QueryRow(ctx, lockPostgresDatabaseTaskDatabase, databaseID)
+// admitted one after the other, never at once. The account scope means a
+// task can only be recorded against a database of its own account.
+func (q *Queries) LockPostgresDatabaseTaskDatabase(ctx context.Context, db DBTX, arg LockPostgresDatabaseTaskDatabaseParams) (string, error) {
+	row := db.QueryRow(ctx, lockPostgresDatabaseTaskDatabase, arg.DatabaseID, arg.AccountID)
 	var state string
 	err := row.Scan(&state)
 	return state, err

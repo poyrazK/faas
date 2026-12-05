@@ -194,8 +194,10 @@ func (s *server) postgresDatabaseTaskCreateProblem(w http.ResponseWriter, r *htt
 	case errors.Is(err, state.ErrPostgresDatabaseTaskActive):
 		api.WriteProblem(w, api.ErrPostgresDatabaseTaskActive())
 	case errors.Is(err, state.ErrPostgresDatabaseTaskBound):
+		// Name the apps when the binding list answers; the refusal stays a 409
+		// whatever the list does.
 		problem := s.refuseBoundDatabase(r, acct, r.PathValue("id"))
-		if problem == nil {
+		if problem == nil || problem.Code != api.CodePostgresDatabaseBound {
 			problem = api.ErrPostgresDatabaseBound("an app")
 		}
 		api.WriteProblem(w, problem)

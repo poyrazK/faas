@@ -53,17 +53,26 @@ VALUES($1,$2,$3,'eu',17,'development','single_zone','test',$4,$5,$6,1)`, id, acc
 	if _, err := s.CreatePostgresDatabaseTask(ctx, params(uuid.NewString())); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("unknown database: err = %v, want ErrNotFound", err)
 	}
+	stranger, err := s.CreateAccount(ctx, "db-tasks-stranger-"+uuid.NewString()[:8]+"@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreatePostgresDatabaseTask(ctx, params(insertDatabase(stranger.ID, "ready"))); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("another account's database: err = %v, want ErrNotFound", err)
+	}
 	app, err := s.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "tasks-" + uuid.NewString()[:8], Status: state.AppActive})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for bindingState, refused := range map[string]bool{"provisioning": true, "ready": true, "retiring": true, "deleting": true, "failed": false} {
 		database := insertDatabase(account.ID, "ready")
-		if _, err := pool.Exec(ctx, `INSERT INTO managed_postgres_bindings(id,account_id,database_id,app_id,scope,environment_key,access) VALUES($1,$2,$3,$4,'default','DATABASE_URL','read_write')`,
-			uuid.NewString(), account.ID, database, app.ID); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pool.Exec(ctx, `UPDATE managed_postgres_bindings SET state=$2, provider_identity_id='identity', credential_ref='credential' WHERE database_id=$1`, database, bindingState); err != nil {
+		// Inserted in its state, as app_purge_retained_pg_test does: no CHECK
+		// constrains retiring or deleting, and ready needs an identity and a
+		// credential reference. Each binding gets its own env key: one app's
+		// live bindings are unique per scope and key.
+		if _, err := pool.Exec(ctx, `INSERT INTO managed_postgres_bindings(id,account_id,database_id,app_id,scope,environment_key,access,state,provider_identity_id,credential_ref)
+VALUES($1,$2,$3,$4,'default',$6,'read_write',$5,'identity','credential')`,
+			uuid.NewString(), account.ID, database, app.ID, bindingState, strings.ToUpper(bindingState)+"_DATABASE_URL"); err != nil {
 			t.Fatalf("binding state %s: %v", bindingState, err)
 		}
 		_, err := s.CreatePostgresDatabaseTask(ctx, params(database))

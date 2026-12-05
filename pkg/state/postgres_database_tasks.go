@@ -123,10 +123,12 @@ type PostgresDatabaseTaskStore interface {
 
 const postgresDatabaseTaskOneActiveIndex = "postgres_database_tasks_one_active_idx"
 
-// CreatePostgresDatabaseTask locks the database row, refuses a database that
-// is not ready or that an app is bound to, and inserts the task, all in one
-// transaction. The row lock conflicts with the one a binding reservation
-// takes, so the binding check cannot race a new binding.
+// CreatePostgresDatabaseTask locks the account and then the account's
+// database row, refuses a database that is not ready or that an app is bound
+// to, and inserts the task, all in one transaction. The database row lock
+// conflicts with the one a binding reservation takes, so the binding check
+// cannot race a new binding; taking the account first keeps the lock order
+// of the environment-clone path, so the two cannot deadlock.
 func (s *PgStore) CreatePostgresDatabaseTask(ctx context.Context, p CreatePostgresDatabaseTaskParams) (PostgresDatabaseTask, error) {
 	if err := p.validate(); err != nil {
 		return PostgresDatabaseTask{}, err
@@ -139,7 +141,12 @@ func (s *PgStore) CreatePostgresDatabaseTask(ctx context.Context, p CreatePostgr
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	q := taskdb.New()
-	databaseState, err := q.LockPostgresDatabaseTaskDatabase(ctx, tx, databaseID)
+	if _, err := q.LockPostgresDatabaseTaskAccount(ctx, tx, accountID); err != nil {
+		return PostgresDatabaseTask{}, mapErr(err)
+	}
+	databaseState, err := q.LockPostgresDatabaseTaskDatabase(ctx, tx, taskdb.LockPostgresDatabaseTaskDatabaseParams{
+		DatabaseID: databaseID, AccountID: accountID,
+	})
 	if err != nil {
 		return PostgresDatabaseTask{}, mapErr(err)
 	}
