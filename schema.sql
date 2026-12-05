@@ -25732,8 +25732,22 @@ CREATE FUNCTION public.valid_object_conditional_url_request(r jsonb) RETURNS boo
     AS $_$
 DECLARE part_checksum jsonb := r #> '{multipart,checksum_sha256}';
         resume jsonb;
+        job_artifact jsonb;
 BEGIN
  IF octet_length(r::text)>32768 THEN RETURN false; END IF;
+ -- Job proofs are exact-key, whole-object reads, not client checksum or
+ -- multipart capabilities. Retain the existing validation for the request.
+ IF r ? 'job_artifact' THEN
+  job_artifact:=r->'job_artifact';
+  IF r->>'method' IS DISTINCT FROM 'GET' OR r ?| ARRAY['multipart','checksum_mode','verify_multipart','resume_range'] OR
+   jsonb_typeof(job_artifact) IS DISTINCT FROM 'object' OR job_artifact-ARRAY['size_bytes','sha256']<>'{}'::jsonb OR
+   jsonb_typeof(job_artifact->'size_bytes') IS DISTINCT FROM 'number' OR
+   (job_artifact->>'size_bytes') COLLATE "C" !~ '^(0|[1-9][0-9]{0,7})$' OR
+   (job_artifact->>'size_bytes')::bigint>67108864 OR
+   jsonb_typeof(job_artifact->'sha256') IS DISTINCT FROM 'string' OR
+   (job_artifact->>'sha256') COLLATE "C" !~ '^[0-9a-f]{64}$' THEN RETURN false; END IF;
+  r:=r-'job_artifact';
+ END IF;
  IF r ? 'resume_range' THEN
   resume:=r->'resume_range';
   IF r->'verify_multipart' IS DISTINCT FROM 'true'::jsonb OR jsonb_typeof(resume) IS DISTINCT FROM 'object' OR
@@ -61425,6 +61439,19 @@ CREATE TABLE public.project_binding_verification_runs (
 
 
 --
+-- Name: project_compose_datastores; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_compose_datastores (
+    project_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    names text[] DEFAULT '{}'::text[] NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT project_compose_datastores_names_bound CHECK ((cardinality(names) <= 256))
+);
+
+
+--
 -- Name: project_deploy_rollback_members; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -68292,6 +68319,8 @@ CREATE TABLE public.sandbox_egress_proxies (
     aup_accepted_by uuid NOT NULL,
     aup_accepted_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    country text,
+    CONSTRAINT sandbox_egress_proxies_country_check CHECK (((country IS NULL) OR (country ~ '^[A-Z]{2}$'::text))),
     CONSTRAINT sandbox_egress_proxies_host_check CHECK (((char_length(host) >= 1) AND (char_length(host) <= 253))),
     CONSTRAINT sandbox_egress_proxies_name_check CHECK ((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text)),
     CONSTRAINT sandbox_egress_proxies_port_check CHECK ((((port >= 1) AND (port <= 65535)) AND (port <> ALL (ARRAY[25, 465, 587])))),
@@ -68502,10 +68531,16 @@ CREATE TABLE public.sandbox_sessions (
     desktop_resolution text,
     egress_proxy_id uuid,
     max_actions integer,
+    locale text,
+    timezone text,
+    geo_latitude double precision,
+    geo_longitude double precision,
+    geo_accuracy_m integer,
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
     CONSTRAINT sandbox_sessions_desktop_resolution_check CHECK (((desktop_resolution IS NULL) OR (desktop_resolution ~ '^[1-9][0-9]{2,3}x[1-9][0-9]{2,3}$'::text))),
     CONSTRAINT sandbox_sessions_durability_check CHECK (((durability IS NULL) OR (durability = ANY (ARRAY['node'::text, 'remote'::text])))),
+    CONSTRAINT sandbox_sessions_geolocation_check CHECK ((((geo_latitude IS NULL) AND (geo_longitude IS NULL) AND (geo_accuracy_m IS NULL)) OR ((geo_latitude IS NOT NULL) AND (geo_longitude IS NOT NULL) AND (geo_accuracy_m IS NOT NULL) AND ((geo_latitude >= ('-90'::integer)::double precision) AND (geo_latitude <= (90)::double precision)) AND ((geo_longitude >= ('-180'::integer)::double precision) AND (geo_longitude <= (180)::double precision)) AND ((geo_accuracy_m >= 1) AND (geo_accuracy_m <= 100000))))),
     CONSTRAINT sandbox_sessions_idle_timeout_sec_check CHECK (((idle_timeout_sec >= 1) AND (idle_timeout_sec <= 86400))),
     CONSTRAINT sandbox_sessions_image_ref_check CHECK (((image_ref IS NULL) OR ((char_length(image_ref) >= 1) AND (char_length(image_ref) <= 512)))),
     CONSTRAINT sandbox_sessions_instance_id_check CHECK (((instance_id IS NULL) OR ((char_length(instance_id) >= 1) AND (char_length(instance_id) <= 128)))),
@@ -68514,6 +68549,7 @@ CREATE TABLE public.sandbox_sessions (
     CONSTRAINT sandbox_sessions_lease_check CHECK (((lease_token IS NULL) = (lease_expires_at IS NULL))),
     CONSTRAINT sandbox_sessions_lease_owner_check CHECK (((lease_owner IS NULL) OR ((char_length(lease_owner) >= 1) AND (char_length(lease_owner) <= 128)))),
     CONSTRAINT sandbox_sessions_lease_token_check CHECK (((lease_token IS NULL) OR ((char_length(lease_token) >= 1) AND (char_length(lease_token) <= 128)))),
+    CONSTRAINT sandbox_sessions_locale_check CHECK (((locale IS NULL) OR (locale ~ '^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$'::text))),
     CONSTRAINT sandbox_sessions_max_actions_check CHECK (((max_actions IS NULL) OR (max_actions > 0))),
     CONSTRAINT sandbox_sessions_network_mode_check CHECK ((network_mode = ANY (ARRAY['none'::text, 'registries'::text, 'web'::text]))),
     CONSTRAINT sandbox_sessions_node_id_check CHECK (((node_id IS NULL) OR ((char_length(node_id) >= 1) AND (char_length(node_id) <= 128)))),
@@ -68523,6 +68559,7 @@ CREATE TABLE public.sandbox_sessions (
     CONSTRAINT sandbox_sessions_preset_check CHECK (((char_length(preset) >= 1) AND (char_length(preset) <= 64))),
     CONSTRAINT sandbox_sessions_ram_mb_v2_check CHECK ((((ram_mb >= 512) AND (ram_mb <= 32768)) AND ((ram_mb % 512) = 0))),
     CONSTRAINT sandbox_sessions_state_v2_check CHECK ((state = ANY (ARRAY['queued'::text, 'starting'::text, 'ready'::text, 'frozen'::text, 'pausing'::text, 'paused'::text, 'resuming'::text, 'closed'::text, 'expired'::text, 'failed'::text]))),
+    CONSTRAINT sandbox_sessions_timezone_check CHECK (((timezone IS NULL) OR ((char_length(timezone) <= 64) AND (timezone ~ '^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$'::text)))),
     CONSTRAINT sandbox_sessions_vcpu_check CHECK (((vcpu IS NULL) OR ((vcpu >= 1) AND (vcpu <= 16)))),
     CONSTRAINT sandbox_sessions_volume_gb_v2_check CHECK (((volume_gb IS NULL) OR (((kind = 'persistent'::text) OR (forked_from IS NOT NULL)) AND ((volume_gb >= 1) AND (volume_gb <= 1024)))))
 );
@@ -83811,6 +83848,14 @@ ALTER TABLE ONLY public.project_app_stage_admissions
 
 ALTER TABLE ONLY public.project_binding_verification_runs
     ADD CONSTRAINT project_binding_verification_runs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: project_compose_datastores project_compose_datastores_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_compose_datastores
+    ADD CONSTRAINT project_compose_datastores_pkey PRIMARY KEY (project_id);
 
 
 --
@@ -124283,6 +124328,14 @@ ALTER TABLE ONLY public.project_binding_verification_runs
 
 ALTER TABLE ONLY public.project_binding_verification_runs
     ADD CONSTRAINT project_binding_verification_runs_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id);
+
+
+--
+-- Name: project_compose_datastores project_compose_datastores_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_compose_datastores
+    ADD CONSTRAINT project_compose_datastores_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
 
 
 --

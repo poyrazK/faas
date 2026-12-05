@@ -3098,6 +3098,16 @@
     }
   },
   {
+    "table": "project_compose_datastores",
+    "columns": [
+      "account_id",
+      "names",
+      "project_id",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "app_waf_emergency_exclusions",
     "columns": [
       "app_id",
@@ -19370,6 +19380,9 @@
       "fork_local_refused_at",
       "fork_requested_at",
       "forked_from",
+      "geo_accuracy_m",
+      "geo_latitude",
+      "geo_longitude",
       "id",
       "idle_timeout_sec",
       "image_job_id",
@@ -19381,6 +19394,7 @@
       "lease_expires_at",
       "lease_owner",
       "lease_token",
+      "locale",
       "max_actions",
       "network_mode",
       "node_id",
@@ -19403,6 +19417,7 @@
       "task_url",
       "template_id",
       "tenant_id",
+      "timezone",
       "updated_at",
       "vcpu",
       "volume_gb",
@@ -25225,6 +25240,7 @@
       "account_id",
       "aup_accepted_at",
       "aup_accepted_by",
+      "country",
       "created_at",
       "host",
       "id",

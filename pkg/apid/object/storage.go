@@ -210,6 +210,8 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		detail = "Object storage is not enabled on this Gregale installation; `gregale capabilities` shows feature availability."
 	case errors.Is(err, ErrObjectStorageProviderRefused):
 		detail = "Object storage is unavailable on this Gregale installation: its storage provider is refusing the platform's credentials. No bucket was created; `gregale capabilities` shows it as unavailable until an operator fixes the credentials."
+	case errors.Is(err, state.ErrObjectStorageRestoreFenced):
+		status, code, detail = 503, "object_storage_restore_fenced", "Object storage is paused until an operator accepts the restored database timeline."
 	case errors.Is(err, state.ErrObjectBucketWriteFenced):
 		status, code, detail = 503, "object_storage_checkpoint_active", "Bucket writes are temporarily paused for checkpoint capture."
 	case errors.Is(err, state.ErrObjectUsageStale):

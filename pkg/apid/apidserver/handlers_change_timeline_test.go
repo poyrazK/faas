@@ -259,3 +259,47 @@ func TestAppChangesDashboard_RequiresSession(t *testing.T) {
 		t.Fatalf("unauthenticated GET = %d %q, want redirect to %s", rec.Code, rec.Header().Get("Location"), loginPath)
 	}
 }
+
+// Rechecked on rc.391: a tarball deploy writes its "deploy.local_tarball"
+// row to the account audit, never to deployment_audit, so an app's first
+// deploy was missing from the timeline. It shows once, also when
+// deployment_audit records the same kind.
+func TestAppChangeTimeline_ShowsDeploysFromTheAuditLog(t *testing.T) {
+	e := changeTimelineEnv(t)
+	ctx := context.Background()
+	app := createApp(t, e, "first-deploy")
+	dep, err := e.store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Status: state.DeploymentStatus("active")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	data, _ := json.Marshal(map[string]any{"app_id": app.ID, "deployment_id": dep.ID})
+	if err := e.store.AppendEventAt(ctx, "user", "deploy.local_tarball", &e.acct.ID, data, now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	out := e.s.appChangeTimeline(ctx, e.acct, app, now.Add(-24*time.Hour), now, now)
+	var deploys []api.AppChangeEvent
+	for _, ev := range out.Events {
+		if ev.Source == api.ChangeSourceDeployment {
+			deploys = append(deploys, ev)
+		}
+	}
+	if len(deploys) != 1 || deploys[0].Kind != "deploy.local_tarball" || deploys[0].DeploymentID != dep.ID ||
+		!strings.HasPrefix(deploys[0].Summary, "Deployment "+dep.ID[:8]+" uploaded from local source") {
+		t.Fatalf("deployment events = %+v, want the tarball deploy", deploys)
+	}
+
+	if _, err := e.store.AppendDeploymentAudit(ctx, state.DeploymentAudit{DeploymentID: uuid.MustParse(dep.ID), Kind: state.DeployLocalTarball, Actor: "system", At: now.Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	out = e.s.appChangeTimeline(ctx, e.acct, app, now.Add(-24*time.Hour), now, now)
+	n := 0
+	for _, ev := range out.Events {
+		if ev.Kind == "deploy.local_tarball" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("tarball deploy recorded in both sources shows %d times, want once: %+v", n, out.Events)
+	}
+}

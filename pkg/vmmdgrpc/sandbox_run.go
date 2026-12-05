@@ -116,6 +116,37 @@ type sandboxActivity struct {
 	closing atomic.Bool
 	// usageStopped: the final usage record was taken.
 	usageStopped bool
+	// owner is the VM's claim on the instance's activity tracker entry.
+	owner *sandboxActivityOwner
+}
+
+// sandboxActivityOwner is one session VM's claim on its instance's activity
+// tracker entry. It is compared by address, so it is not zero-sized.
+type sandboxActivityOwner struct{ _ byte }
+
+// claimSandboxActivity makes this VM the owner of instance's activity entry
+// and marks its boot in flight.
+func (s *Server) claimSandboxActivity(instance string) *sandboxActivityOwner {
+	owner := &sandboxActivityOwner{}
+	s.sandboxActivityMu.Lock()
+	defer s.sandboxActivityMu.Unlock()
+	s.sandboxActivityOwners.Store(instance, owner)
+	s.beginActivity(instance)
+	return owner
+}
+
+// forgetSandboxActivity drops instance's activity entry when owner still
+// owns it: the entry would otherwise outlive the VM, as nothing else forgets
+// a sandbox instance, but a newer VM of the instance keeps its own.
+func (s *Server) forgetSandboxActivity(instance string, owner *sandboxActivityOwner) {
+	if owner == nil {
+		return
+	}
+	s.sandboxActivityMu.Lock()
+	defer s.sandboxActivityMu.Unlock()
+	if s.sandboxActivityOwners.CompareAndDelete(instance, owner) {
+		s.ForgetActivity(instance)
+	}
 }
 
 func newSandboxActivity(sandboxID string, plan api.Plan) *sandboxActivity {
@@ -270,8 +301,17 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 			return err
 		}
 	}
+	// The boot and the desktop's or browser's start commands, which fcvm
+	// runs over its own dial rather than SandboxCall, are in flight until
+	// the session is ready: a quiet pause QuietPauseAfter into them would
+	// freeze a guest that is still starting, and its ready wait would time
+	// out (ADR-20261124075005 amendment 11 §5).
+	owner := s.claimSandboxActivity(wake.Instance)
 	inst, err := sandboxVMM.WakeSandbox(ctx, wake)
+	s.endActivity(wake.Instance)
 	if err != nil {
+		// The wake made the instance's tracker entry; no VM keeps it.
+		s.forgetSandboxActivity(wake.Instance, owner)
 		opErr = err
 		return grpcerr.ToStatus(toProblem(err))
 	}
@@ -283,6 +323,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		destroyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandboxDestroyTimeout)
 		defer cancel()
 		_ = sandboxVMM.Destroy(destroyCtx, wake.Instance)
+		s.forgetSandboxActivity(wake.Instance, owner)
 	}()
 	// A session from a persisted workspace is booted only once its archive
 	// is unpacked: a session without its files is not the one asked for.
@@ -310,7 +351,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		}
 	}
 	act := newSandboxActivity(wake.SandboxID, wake.Plan)
-	act.accountID = wake.AccountID
+	act.accountID, act.owner = wake.AccountID, owner
 	act.volume, act.volumeBackupEvery = volumeGB > 0, volumeEvery
 	if meter, ok := s.vmm.(sandboxMeter); ok {
 		act.usage = meter.MeterSandbox(wake.Instance)
@@ -810,6 +851,17 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		return fcvm.SandboxWakeRequest{}, invalid("browser goes with a preset session, not image_key")
 	}
 	wake.EgressProxyID, wake.EgressProxySealed = start.GetEgressProxyId(), start.GetEgressProxySealed()
+	if l := start.GetLocale(); l != nil {
+		// ADR-20261204171327 §3: the values reach a shell, so each is
+		// checked against its pattern again here.
+		wake.Locale = api.SandboxLocaleSettings{Locale: l.GetLocale(), Timezone: l.GetTimezone()}
+		if l.GetHasGeo() {
+			wake.Locale.Geo = &api.SandboxGeolocation{Latitude: l.GetLatitude(), Longitude: l.GetLongitude(), Accuracy: int(l.GetAccuracyM())}
+		}
+		if msg := wake.Locale.Problem(); msg != "" || !wake.Browser {
+			return fcvm.SandboxWakeRequest{}, invalid("locale goes with a browser session and must be valid: " + msg)
+		}
+	}
 	if len(wake.EgressProxySealed) > 0 && wake.Network != api.SandboxNetworkWeb {
 		return fcvm.SandboxWakeRequest{}, invalid("egress_proxy needs network_mode web")
 	}

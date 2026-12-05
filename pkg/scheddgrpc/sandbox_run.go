@@ -62,6 +62,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		EgressAllow: start.GetEgressAllow(), EgressDeny: start.GetEgressDeny(), WebDomainLog: start.GetWebDomainLog(),
 		Persistent: start.GetPersistent(), Base: start.GetBase(),
 		EgressProxyID: start.GetEgressProxyId(), EgressProxySealed: start.GetEgressProxySealed(),
+		Locale: sandboxLocaleFromProto(start.GetLocale()),
 		Volume: sched.SandboxVolume{GB: int(start.GetVolumeGb()), BackupID: start.GetVolumeBackupId(),
 			BackupEvery: time.Duration(start.GetVolumeBackupIntervalMs()) * time.Millisecond,
 			NodeID:      start.GetVolumeNodeId(), StoredBackupID: start.GetVolumeStoredBackupId(),
@@ -269,7 +270,7 @@ func desktopActionFromProto(d *scheddpb.SandboxRunDesktopAction) *sched.SandboxD
 		return nil
 	}
 	return &sched.SandboxDesktopAction{X: int(d.GetX()), Y: int(d.GetY()), HasPoint: d.GetHasPoint(), ToX: int(d.GetToX()), ToY: int(d.GetToY()),
-		Button: d.GetButton(), Double: d.GetDouble(), Amount: int(d.GetAmount()), Keys: d.GetKeys(), App: d.GetApp(), AppArgs: d.GetAppArgs(),
+		Button: d.GetButton(), Double: d.GetDouble(), Triple: d.GetTriple(), Amount: int(d.GetAmount()), Keys: d.GetKeys(), App: d.GetApp(), AppArgs: d.GetAppArgs(),
 		Target: d.GetTarget(), SettleMS: int(d.GetSettleMs()), Ref: int(d.GetRef()), ElementAction: d.GetElementAction(), Scope: d.GetScope()}
 }
 
@@ -301,6 +302,19 @@ func persistRequestToProto(r sched.SandboxPersistRequest) *scheddpb.SandboxRunPe
 	if g := r.Segment; g != nil {
 		out.Segment = &scheddpb.SandboxRecordingSegment{N: int32(g.N), StartMs: g.StartMS, EndMs: g.EndMS, Frames: int32(g.Frames),
 			Bytes: g.Bytes, Truncated: g.Truncated}
+	}
+	return out
+}
+
+// sandboxLocaleFromProto is a browser session's locale settings
+// (ADR-20261204171327 §3).
+func sandboxLocaleFromProto(l *scheddpb.SandboxLocale) api.SandboxLocaleSettings {
+	if l == nil {
+		return api.SandboxLocaleSettings{}
+	}
+	out := api.SandboxLocaleSettings{Locale: l.GetLocale(), Timezone: l.GetTimezone()}
+	if l.GetHasGeo() {
+		out.Geo = &api.SandboxGeolocation{Latitude: l.GetLatitude(), Longitude: l.GetLongitude(), Accuracy: int(l.GetAccuracyM())}
 	}
 	return out
 }

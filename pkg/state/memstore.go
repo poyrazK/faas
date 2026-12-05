@@ -1661,6 +1661,7 @@ type MemStore struct {
 	secretGroupVersions                       map[string][]SecretGroupValueVersion
 	secretGroupLinks                          map[string]SecretGroupLink
 	wafEmergencyExclusions                    map[string]map[string]AppWAFEmergencyExclusion
+	projectComposeDatastores                  map[string][]string // project ID → names (ADR-20261019120004 am. 2)
 	projectSharedSecretGenerations            map[string]int64
 	projectAppStageAdmissions                 map[string]string
 	projectEnvironmentRoutePolicies           map[string]ProjectEnvironmentRoutePolicy
@@ -4342,6 +4343,7 @@ func (m *MemStore) deleteProjectLocked(projectID string) error {
 		}
 	}
 	delete(m.projects, projectID)
+	delete(m.projectComposeDatastores, projectID)
 	for id, operation := range m.projectRollbackOperations {
 		if operation.ProjectID == projectID {
 			delete(m.projectRollbackOperations, id)

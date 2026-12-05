@@ -73,6 +73,9 @@ type SandboxAdmission struct {
 	// egress proxy, sealed by apid; vmmd opens it (ADR-20261202083459 §1).
 	EgressProxyID     string
 	EgressProxySealed []byte
+	// Locale is a browser session's locale, timezone and location
+	// (ADR-20261204171327 §3).
+	Locale api.SandboxLocaleSettings
 	// ImageKey is the seller image's full-rootfs artifact the session
 	// boots in place of the platform sandbox layer; vmmd checks its shape.
 	ImageKey string
@@ -256,6 +259,7 @@ type SandboxDesktopAction struct {
 	HasPoint       bool
 	Button         string
 	Double         bool
+	Triple         bool
 	Amount         int
 	Keys           []string
 	App            string
@@ -326,6 +330,9 @@ type SandboxSpec struct {
 	// egress proxy (ADR-20261202083459 §1).
 	EgressProxyID     string
 	EgressProxySealed []byte
+	// Locale is the browser's locale, timezone and location
+	// (ADR-20261204171327 §3).
+	Locale api.SandboxLocaleSettings
 	// Task is the session's sandbox task, if it is one.
 	Task *SandboxTask
 	// EgressAllow and EgressDeny are the session's domain policy.
@@ -651,7 +658,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		WorkspaceKey: a.WorkspaceKey, ImageKey: a.ImageKey, StartCmd: a.StartCmd, ReadyCmd: a.ReadyCmd, ReadyTimeout: a.ReadyTimeout,
 		Browser: a.Browser, BrowserProfile: a.BrowserProfile, BrowserRecording: a.BrowserRecording, Task: a.Task,
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume,
-		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed,
+		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale,
 		Persistent: a.Persistent && a.Task == nil}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
@@ -849,6 +856,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		BrowserProfile: browserProfileToVMMProto(spec.BrowserProfile),
 		Recording:      browserRecordingToVMMProto(spec.BrowserRecording),
 		EgressProxyId:  spec.EgressProxyID, EgressProxySealed: spec.EgressProxySealed,
+		Locale:      sandboxLocaleToVMMProto(spec.Locale),
 		Task:        sandboxTaskToProto(spec.Task),
 		EgressAllow: spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
 		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom,
@@ -1134,6 +1142,19 @@ func persistRequestFromVMMProto(p *vmmdpb.RunSandboxPersistRequested) SandboxPer
 	return r
 }
 
+// sandboxLocaleToVMMProto is a browser's settings on vmmd's start, nil
+// when none is set.
+func sandboxLocaleToVMMProto(l api.SandboxLocaleSettings) *vmmdpb.RunSandboxLocale {
+	if l.IsZero() {
+		return nil
+	}
+	out := &vmmdpb.RunSandboxLocale{Locale: l.Locale, Timezone: l.Timezone}
+	if l.Geo != nil {
+		out.HasGeo, out.Latitude, out.Longitude, out.AccuracyM = true, l.Geo.Latitude, l.Geo.Longitude, int32(l.Geo.Accuracy) //nolint:gosec // G115: at most 100000.
+	}
+	return out
+}
+
 func browserProfileToVMMProto(p *SandboxBrowserProfile) *vmmdpb.RunSandboxBrowserProfile {
 	if p == nil {
 		return nil
@@ -1149,7 +1170,7 @@ func desktopActionToVMMD(d *SandboxDesktopAction) *vmmdpb.RunSandboxDesktopActio
 		return nil
 	}
 	return &vmmdpb.RunSandboxDesktopAction{X: int32(d.X), Y: int32(d.Y), HasPoint: d.HasPoint, ToX: int32(d.ToX), ToY: int32(d.ToY), //nolint:gosec // G115: agentd bounds points to the screen.
-		Button: d.Button, Double: d.Double, Amount: int32(d.Amount), Keys: d.Keys, App: d.App, AppArgs: d.AppArgs, //nolint:gosec // G115: bounded scroll amount.
+		Button: d.Button, Double: d.Double, Triple: d.Triple, Amount: int32(d.Amount), Keys: d.Keys, App: d.App, AppArgs: d.AppArgs, //nolint:gosec // G115: bounded scroll amount.
 		Target: d.Target, SettleMs: int32(d.SettleMS), //nolint:gosec // G115: bounded settle wait.
 		Ref: int32(d.Ref), ElementAction: d.ElementAction, Scope: d.Scope} //nolint:gosec // G115: agentd bounds the tree ref.
 }

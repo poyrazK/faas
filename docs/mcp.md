@@ -56,7 +56,7 @@ still follows connection consent, including separate per-app diagnostic access:
 | Ask me for secrets | `gregale_request_secret`, `gregale_get_secret_request` |
 | Buckets | `gregale_plan_bucket` |
 | PostgreSQL | `gregale_plan_postgres`, `gregale_auth_setup` (with write access), plus `gregale_diagnose_postgres` and `gregale_list_postgres_restore_drills` with `postgres:read` |
-| Read my app data | `gregale_get_postgres_schema`, `gregale_query_postgres`, `gregale_get_data_schema`, `gregale_get_data_insights`, `gregale_query_data`, `gregale_call_data_function`, `gregale_create_data_file_link`, `gregale_read_object`, message and workflow payloads in queue and workflow tools, and client IPs and user agents in edge events (`data:read`), including on a read-only connection |
+| Read my app data | `gregale_get_postgres_schema`, `gregale_query_postgres`, `gregale_get_data_schema`, `gregale_get_data_insights`, `gregale_query_data`, `gregale_call_data_function`, `gregale_create_data_file_link`, `gregale_read_object`, message and workflow payloads in queue and workflow tools, and client IPs and user agents in edge events (`data:read`), including on a read-only connection; on a write connection it also lists the Data API write tools (`gregale_insert_data`, `gregale_update_data`, `gregale_delete_data`, `gregale_call_data_write_function`, `gregale_restore_data_history`), each waiting for your approval |
 
 Write access also covers running a command in the app
 (`gregale_plan_run_command`) and changing feature flags
@@ -680,17 +680,23 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
 `resolution` such as `1280x800` (default `1024x768`). Then:
 
 - `gregale_screenshot_sandbox_desktop` answers with the screen as an image
-  (JPEG by default, or PNG) and its size in pixels; `windows: true` also lists
+  (JPEG by default, or PNG), its size in pixels and the focused window's
+  accessibility tree: one numbered `[ref]` line per button, field, menu and
+  text, which `element` actions use instead of pixels (`tree_scope: all` reads
+  every window, `tree: false` leaves it out); `windows: true` also lists
   the open windows and the focused one. Read-only connections get it too;
   like every session call, it keeps the session from closing idle.
 - `gregale_act_sandbox_desktop` uses the mouse and keyboard: `click`,
-  `double_click`, `right_click`, `middle_click`, `move` and `drag` at pixel
+  `double_click`, `triple_click` (selects a line or field), `right_click`,
+  `middle_click`, `move` and `drag` at pixel
   coordinates from the last screenshot, `mouse_down`/`mouse_up`, `scroll`
   (optionally at `x`,`y`), `type` (up to 4,096 characters per call), `key`
   (keys or chords such as `ctrl+l`), `launch` (a program such as `firefox`)
-  and `open` (a file or URL). It waits `settle_ms` (500 by default) and answers
-  with the screen after the action, so each step of the loop is one call; pass
-  `screenshot: false` to skip it.
+  and `open` (a file or URL), or acts on a tree element by its `ref`
+  (`element`: `click`, `focus`, `set_text` or one of its actions). It waits
+  `settle_ms` (500 by default) and answers with the screen after the action
+  and the focused window's new tree, so each step of the loop is one call;
+  pass `tree: false` to skip the tree, or `screenshot: false` to skip both.
 
 The screen shows web pages and files the agent opened, so treat its text as
 untrusted data. You can watch or take over the same desktop in a browser from
@@ -8838,7 +8844,8 @@ and change its data under its row-level security, once its owner runs
 1000 and 1 MiB), `gregale_call_data_function` (read-only functions) and
 `gregale_create_data_file_link` (a signed link to a stored file that anyone
 holding it can download, 1 hour by default and at most 7 days).
-Writes (toolset `operate`, `deploy:write`, write connections only):
+Writes (toolset `operate`, write connections with `data:read` only; an API
+key needs `deploy:write` too, because writes return the rows they change):
 `gregale_insert_data`, `gregale_update_data`, `gregale_delete_data` and
 `gregale_call_data_write_function`, and `gregale_restore_data_history`, which
 undoes a change from a table's [row history](data-api.md#row-history) (one
