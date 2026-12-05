@@ -3461,6 +3461,12 @@ var (
 	DataAPIHistoryTarget      = parseDataAPIHistoryTarget
 )
 
+// Data API signed file links (ADR-20261021101510 amendment 4).
+var (
+	DataAPIStorageLink        = dataAPIStorageLink
+	DataAPIStorageLinkOptions = dataAPIStorageLinkOptions
+)
+
 type (
 	DataAPIHistoryTargetSpec     = dataAPIHistoryTarget
 	DataAPIHistoryRestoreReceipt = dataAPIHistoryRestoreReceipt

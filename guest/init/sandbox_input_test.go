@@ -12,6 +12,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
+// exitedZero reports whether c finished with exit code 0, reported as such.
+func exitedZero(c sandboxproto.Command) bool {
+	code, ok := c.Exited()
+	return ok && code == 0
+}
+
 // pollUntilExit reads a background command's output until it exits.
 func pollUntilExit(t *testing.T, f *sandboxFixture, handle string) sandboxproto.ExecOutput {
 	t.Helper()
@@ -61,8 +67,8 @@ func TestSandboxBackgroundInput(t *testing.T) {
 	}
 	input(sandboxproto.Request{Input: []byte("world\n"), CloseInput: true}).decode(t, &cmd)
 	out := pollUntilExit(t, f, handle)
-	if string(out.Stdout) != "hello world\n" || out.ExitCode != 0 {
-		t.Fatalf("cat answered %q, exit %d", out.Stdout, out.ExitCode)
+	if string(out.Stdout) != "hello world\n" || !exitedZero(out.Command) {
+		t.Fatalf("cat answered %q, exit %v", out.Stdout, out.ExitCode)
 	}
 	if r := input(sandboxproto.Request{Input: []byte("late")}); r.code() != sandboxproto.CodeCommandEnded {
 		t.Fatalf("input after the end: %v", r.err)

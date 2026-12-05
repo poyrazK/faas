@@ -700,6 +700,7 @@ from .data_api_inspection_response_binding_identity import DataAPIInspectionResp
 from .data_api_inspection_response_binding_identity_status import DataAPIInspectionResponseBindingIdentityStatus
 from .data_api_inspection_response_observation import DataAPIInspectionResponseObservation
 from .data_api_inspection_response_task_status import DataAPIInspectionResponseTaskStatus
+from .data_api_signed_link import DataAPISignedLink
 from .database_switch import DatabaseSwitch
 from .database_switch_drain import DatabaseSwitchDrain
 from .database_switch_list import DatabaseSwitchList
@@ -4202,6 +4203,7 @@ __all__ = (
     "DataAPIInspectionResponseBindingIdentityStatus",
     "DataAPIInspectionResponseObservation",
     "DataAPIInspectionResponseTaskStatus",
+    "DataAPISignedLink",
     "DatabaseSwitch",
     "DatabaseSwitchDrain",
     "DatabaseSwitchList",

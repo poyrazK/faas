@@ -72,18 +72,19 @@ type RequestTelemetryRow struct {
 	// EventID identifies the collapsed usage increment represented by this
 	// row. It is generated once at the recorder boundary and retained through
 	// publisher retries for idempotent apid ledger writes.
-	EventID      uuid.UUID
-	AccountID    uuid.UUID
-	AppID        uuid.UUID
-	DeploymentID uuid.UUID
-	Route        string // route template (e.g. "GET /v1/users/{id}"), NOT expanded URL
-	Method       string // closed enum: GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS
-	Status       int    // 100-599 (CHECK constraint)
-	LatencyMS    int    // wall-clock from Handler.ServeHTTP entry to observe exit
-	ColdBoot     bool   // true when this request woke a fresh instance
-	TraceID      string // W3C trace-id hex (32 chars); "" when unset
-	ReceivedAt   time.Time
-	Count        int // PR-B: collapse aggregate; >= 1 (CHECK in 00428). Recorder sets to 1.
+	EventID        uuid.UUID
+	AccountID      uuid.UUID
+	AppID          uuid.UUID
+	DeploymentID   uuid.UUID
+	Route          string // route template (e.g. "GET /v1/users/{id}"), NOT expanded URL
+	Method         string // closed enum: GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS
+	Status         int    // 100-599 (CHECK constraint)
+	LatencyMS      int    // wall-clock from Handler.ServeHTTP entry to observe exit
+	ColdBoot       bool   // true when this request woke a fresh instance
+	TraceID        string // W3C trace-id hex (32 chars); "" when unset
+	ReceivedAt     time.Time
+	AdmittedMinute time.Time // Public request start minute used by release comparisons.
+	Count          int       // PR-B: collapse aggregate; >= 1 (CHECK in 00428). Recorder sets to 1.
 	// AnalyticsCounted is set when the gateway counted the row into its own
 	// analytics rollups, so apid must not count it again
 	// (ADR-20261103113952 amendment 5).

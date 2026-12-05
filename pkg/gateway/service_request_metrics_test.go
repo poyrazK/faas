@@ -27,6 +27,8 @@ func deploymentSampleCount(t *testing.T, m *Metrics, app, class, deployment stri
 // call's evidence must carry the failure, not the 200.
 func TestServiceProxyObservesGRPCStatusFromTrailers(t *testing.T) {
 	observed := make(chan ServiceRequestObservation, 1)
+	recorder := NewRequestTelemetryRecorder(RequestTelemetryConfig{Enabled: true}, nopLog())
+	handler := &Handler{requestTelemetry: recorder}
 	appID := "44444444-4444-4444-8444-444444444444"
 	proxy := NewServiceProxy(ServiceProxyConfig{
 		Provider: &serviceProxyProvider{snapshot: ServiceEndpointsSnapshot{AppID: appID, Endpoints: []ServiceEndpoint{{InstanceID: "grpc-instance", NodeID: "node-1", Port: 8080}}}},
@@ -36,12 +38,16 @@ func TestServiceProxyObservesGRPCStatusFromTrailers(t *testing.T) {
 		Authorize: func(context.Context, string, string) (ServiceCaller, error) {
 			return ServiceCaller{AppID: "caller", AccountID: "55555555-5555-4555-8555-555555555555"}, nil
 		},
-		ObserveRequest: func(_ *http.Request, o ServiceRequestObservation) { observed <- o },
+		ObserveRequest: func(r *http.Request, o ServiceRequestObservation) {
+			handler.RecordServiceRequest(r, o)
+			observed <- o
+		},
 		Forward: func(Target) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				recordForwardedFirstByte(r.Context())
 				w.Header().Set("Content-Type", "application/grpc")
 				w.WriteHeader(http.StatusOK)
+				recordTrafficLongLivedSession(r.Context())
 				w.Header().Set(http.TrailerPrefix+"Grpc-Status", "14")
 			})
 		},
@@ -57,6 +63,9 @@ func TestServiceProxyObservesGRPCStatusFromTrailers(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("no observation")
+	}
+	if rows := recorder.DrainBatch(2); len(rows) != 1 || !rows[0].LongLived || rows[0].Status != http.StatusServiceUnavailable {
+		t.Fatalf("gRPC session evidence lost its stream classification or final status: %+v", rows)
 	}
 }
 

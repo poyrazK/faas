@@ -31,6 +31,7 @@ import (
 // deployments are both live and running, 50% each.
 type routeHealthCanary struct {
 	slug, host, appID string
+	candidateInstance string
 	stable, candidate state.Deployment
 }
 
@@ -60,7 +61,7 @@ func startRouteHealthCanary(t *testing.T, f *routesFixture, slug, appID, stableI
 	f.vmmd.SetResponseForPath(instance.ID, "/health", e2etest.FakeResponse{Status: http.StatusOK, Body: []byte("health:candidate")})
 	notifyRoutesApp(t, f, appID, candidate.ID, instance.ID)
 
-	c := routeHealthCanary{slug: slug, host: slug + ".apps.test.example", appID: appID, candidate: candidate}
+	c := routeHealthCanary{slug: slug, host: slug + ".apps.test.example", appID: appID, candidateInstance: instance.ID, candidate: candidate}
 	if c.stable, err = f.store.DeploymentByID(f.ctx, stableID); err != nil {
 		t.Fatalf("read %s stable deployment: %v", slug, err)
 	}

@@ -76,6 +76,11 @@ type callState struct {
 	// handler may have started its response, and a fresh token set on it
 	// now would never reach the client.
 	answered bool
+	// cancel ends the request's context; admitted, cleanups: the request's
+	// traffic security enrollment (Handler.admit).
+	cancel   context.CancelCauseFunc
+	admitted bool
+	cleanups []func()
 }
 
 type callStateKey struct{}
@@ -83,7 +88,15 @@ type callStateKey struct{}
 // withCallState gives each request a callState.
 func withCallState(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		next(w, r.WithContext(context.WithValue(r.Context(), callStateKey{}, &callState{w: w})))
+		ctx, cancel := context.WithCancelCause(r.Context())
+		st := &callState{w: w, cancel: cancel}
+		defer func() {
+			for i := len(st.cleanups) - 1; i >= 0; i-- {
+				st.cleanups[i]()
+			}
+			cancel(nil)
+		}()
+		next(w, r.WithContext(context.WithValue(ctx, callStateKey{}, st)))
 	}
 }
 

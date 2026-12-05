@@ -97,8 +97,8 @@ func TestMetalSandboxInputAndEnv(t *testing.T) {
 			t.Fatalf("exec_input: %v", err)
 		}
 		out, done := backgroundOutput(t, m, instance, sandboxID, handle)
-		if out != "hello from stdin\n" || done.ExitCode != 0 {
-			t.Fatalf("cat wrote %q, exit %d", out, done.ExitCode)
+		if code, ok := done.Exited(); out != "hello from stdin\n" || !ok || code != 0 {
+			t.Fatalf("cat wrote %q, exit %v", out, done.ExitCode)
 		}
 		// Its input has ended: more is refused.
 		_, err := run(sandboxproto.Request{Op: sandboxproto.OpExecInput, Handle: handle, Input: []byte("late\n")}, &cmd)
@@ -117,8 +117,8 @@ func TestMetalSandboxInputAndEnv(t *testing.T) {
 			t.Fatalf("the command is not on a terminal: %+v", cmd)
 		}
 		out, done := backgroundOutput(t, m, instance, sandboxID, handle)
-		if !strings.Contains(out, "30 100") || !strings.Contains(out, "got:typed") || done.ExitCode != 0 {
-			t.Fatalf("terminal output %q, exit %d; want the new size and the typed line", out, done.ExitCode)
+		if code, ok := done.Exited(); !strings.Contains(out, "30 100") || !strings.Contains(out, "got:typed") || !ok || code != 0 {
+			t.Fatalf("terminal output %q, exit %v; want the new size and the typed line", out, done.ExitCode)
 		}
 		// ^D ends a terminal's input without closing its output.
 		handle = start(sandboxproto.Request{Argv: []string{"/bin/sh", "-c", "cat; echo after-eof"}, TTY: true, Rows: 24, Cols: 80})

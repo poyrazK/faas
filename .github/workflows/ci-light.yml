@@ -342,6 +342,7 @@ jobs:
           make release-scripts-check
           make deploy-action-head-check
           make environment-preflight-action-check
+          make route-release-review-action-check
       - name: release-safety tool tests (migration lint, SLO gate, deploy preflight, post-deploy watch)
         run: |
           python3 scripts/ci/check_migration_expand_contract_test.py

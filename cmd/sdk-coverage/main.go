@@ -3218,7 +3218,15 @@ var methodRouteMap = map[string]string{
 	// (Swagger-style); the SDK names it GetAppRoutes to match the
 	// sibling per-app family (GetAppMetrics, GetAppSLO, GetApp,
 	// ListApps) — drop the slug placeholder from the verb.
-	"GET /v1/apps/{slug}/routes": "GetAppRoutes",
+	"GET /v1/apps/{slug}/routes":                               "GetAppRoutes",
+	"GET /v1/apps/{slug}/routes/traffic":                       "GetAppRouteTraffic",
+	"GET /v1/apps/{slug}/routes/releases":                      "GetAppRouteReleases",
+	"POST /v1/apps/{slug}/routes/verdicts":                     "SaveAppRouteReleaseVerdict",
+	"GET /v1/apps/{slug}/deployments/{id}/route-verdicts":      "ListAppRouteReleaseVerdicts",
+	"GET /v1/apps/{slug}/deployments/{id}/route-review":        "GetAppRouteReleaseReview",
+	"POST /v1/apps/{slug}/deployments/{id}/route-review":       "SaveAppRouteReleaseReview",
+	"GET /v1/apps/{slug}/deployments/{id}/route-reviews":       "ListAppRouteReleaseReviews",
+	"GET /v1/apps/{slug}/deployments/{id}/route-review-window": "GetAppRouteReleaseReviewWindow",
 	// ADR-270: the hyphenated endpoint needs an explicit legal Go method name.
 	"GET /v1/apps/{slug}/discovered-routes": "GetAppsSlugDiscoveredRoutes",
 

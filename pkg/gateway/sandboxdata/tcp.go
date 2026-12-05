@@ -18,6 +18,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxstream"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
@@ -107,7 +108,9 @@ func (h *Handler) tcpTunnel(w http.ResponseWriter, r *http.Request) {
 func upgradeTunnel(w http.ResponseWriter, r *http.Request) (*websocket.Conn, bool) {
 	upgrader := websocket.Upgrader{Subprotocols: []string{api.SandboxTCPSubprotocol}, ReadBufferSize: tcpReadBytes, WriteBufferSize: tcpReadBytes}
 	header := http.Header{}
-	for _, k := range []string{api.SandboxTokenHeader, api.SandboxTokenExpiresHeader} {
+	// The upgrade answers on the hijacked connection, so the security
+	// snapshot Handler.admit stamped must travel in it explicitly.
+	for _, k := range []string{api.SandboxTokenHeader, api.SandboxTokenExpiresHeader, gateway.TrafficSecurityHeader} {
 		if v := w.Header().Get(k); v != "" {
 			header.Set(k, v)
 		}

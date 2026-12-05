@@ -690,6 +690,7 @@ func requestTelemetryBucketed(row RequestTelemetryRow) (RequestTelemetryRow, str
 		LatencyBucket:                        row.LatencyMS,
 		ContentOutcome:                       row.ContentOutcome,
 		AnalyticsCounted:                     row.AnalyticsCounted,
+		AdmittedMinute:                       row.AdmittedMinute,
 		bucket:                               bucket,
 	}.String()
 	row.ReceivedAt = bucket
@@ -758,6 +759,7 @@ type bucketKey struct {
 	LatencyBucket                        int
 	ContentOutcome                       string
 	AnalyticsCounted                     bool
+	AdmittedMinute                       time.Time
 	bucket                               time.Time
 }
 
