@@ -367,8 +367,8 @@ const server = http.createServer((req, res) => {
       return res.end(JSON.stringify({ cacheable: true, version }));
     case "/secret": {
       const key = url.searchParams.get("key") || "";
-      if (!/^E2E_[A-Z0-9_]{1,40}$/.test(key)) {
-        return json(res, 400, { error: "key must match E2E_[A-Z0-9_]+" });
+      if (!/^E2E_[A-Za-z0-9_]{1,40}$/.test(key)) {
+        return json(res, 400, { error: "key must match E2E_[A-Za-z0-9_]+" });
       }
       const { value, source } = secretValue(key);
       if (value === undefined) {
@@ -423,8 +423,8 @@ const server = http.createServer((req, res) => {
       return json(res, 200, { ok: true });
     case "/env": {
       const key = url.searchParams.get("key") || "";
-      if (!/^E2E_[A-Z0-9_]{1,40}$/.test(key)) {
-        return json(res, 400, { error: "key must match E2E_[A-Z0-9_]+" });
+      if (!/^E2E_[A-Za-z0-9_]{1,40}$/.test(key)) {
+        return json(res, 400, { error: "key must match E2E_[A-Za-z0-9_]+" });
       }
       const value = process.env[key];
       if (value === undefined) {
