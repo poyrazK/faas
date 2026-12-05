@@ -24900,8 +24900,22 @@ CREATE FUNCTION public.valid_object_conditional_url_request(r jsonb) RETURNS boo
     AS $_$
 DECLARE part_checksum jsonb := r #> '{multipart,checksum_sha256}';
         resume jsonb;
+        job_artifact jsonb;
 BEGIN
  IF octet_length(r::text)>32768 THEN RETURN false; END IF;
+ -- Job proofs are exact-key, whole-object reads, not client checksum or
+ -- multipart capabilities. Retain the existing validation for the request.
+ IF r ? 'job_artifact' THEN
+  job_artifact:=r->'job_artifact';
+  IF r->>'method' IS DISTINCT FROM 'GET' OR r ?| ARRAY['multipart','checksum_mode','verify_multipart','resume_range'] OR
+   jsonb_typeof(job_artifact) IS DISTINCT FROM 'object' OR job_artifact-ARRAY['size_bytes','sha256']<>'{}'::jsonb OR
+   jsonb_typeof(job_artifact->'size_bytes') IS DISTINCT FROM 'number' OR
+   (job_artifact->>'size_bytes') COLLATE "C" !~ '^(0|[1-9][0-9]{0,7})$' OR
+   (job_artifact->>'size_bytes')::bigint>67108864 OR
+   jsonb_typeof(job_artifact->'sha256') IS DISTINCT FROM 'string' OR
+   (job_artifact->>'sha256') COLLATE "C" !~ '^[0-9a-f]{64}$' THEN RETURN false; END IF;
+  r:=r-'job_artifact';
+ END IF;
  IF r ? 'resume_range' THEN
   resume:=r->'resume_range';
   IF r->'verify_multipart' IS DISTINCT FROM 'true'::jsonb OR jsonb_typeof(resume) IS DISTINCT FROM 'object' OR
@@ -60175,6 +60189,19 @@ CREATE TABLE public.project_binding_verification_runs (
 
 
 --
+-- Name: project_compose_datastores; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_compose_datastores (
+    project_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    names text[] DEFAULT '{}'::text[] NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT project_compose_datastores_names_bound CHECK ((cardinality(names) <= 256))
+);
+
+
+--
 -- Name: project_deploy_rollback_members; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -81822,6 +81849,14 @@ ALTER TABLE ONLY public.project_app_stage_admissions
 
 ALTER TABLE ONLY public.project_binding_verification_runs
     ADD CONSTRAINT project_binding_verification_runs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: project_compose_datastores project_compose_datastores_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_compose_datastores
+    ADD CONSTRAINT project_compose_datastores_pkey PRIMARY KEY (project_id);
 
 
 --
@@ -121356,6 +121391,14 @@ ALTER TABLE ONLY public.project_binding_verification_runs
 
 ALTER TABLE ONLY public.project_binding_verification_runs
     ADD CONSTRAINT project_binding_verification_runs_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id);
+
+
+--
+-- Name: project_compose_datastores project_compose_datastores_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_compose_datastores
+    ADD CONSTRAINT project_compose_datastores_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
 
 
 --

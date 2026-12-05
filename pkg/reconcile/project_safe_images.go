@@ -20,7 +20,16 @@ type ProjectReleaseSources struct {
 	// ImagePins maps a workload whose image is a tag to the digest the CLI
 	// resolved it to when it planned the release.
 	ImagePins map[string]api.ProjectImagePin
+	// DatastoresVerified says the caller checked the project's Compose
+	// datastores against the current release: each one it provides is
+	// already bound, none was added or removed (amendment 2). Without it a
+	// release that declares datastores is refused.
+	DatastoresVerified bool
 }
+
+// errUnverifiedDatastores refuses an atomic release whose datastores no
+// caller checked.
+var errUnverifiedDatastores = fmt.Errorf("atomic releases of a project with datastores need every datastore already provided and unchanged")
 
 // NewProjectReleaseSources builds the lookup from request fields.
 func NewProjectReleaseSources(localImages []string, pins map[string]api.ProjectImagePin) ProjectReleaseSources {
@@ -50,6 +59,14 @@ func (s ProjectReleaseSources) local(w reposcan.Workload) bool {
 // registry image or a local upload — and every candidate shares one cutover.
 // Validation never modifies the serving application settings.
 func ProjectSafeReleaseApps(existing []state.App, scan reposcan.Result, migrate, workers bool, sources ProjectReleaseSources) ([]state.App, error) {
+	if len(scan.Managed) > 0 {
+		// Datastores are not release members: a verified release leaves
+		// them exactly as they are (ADR-20261019120004 amendment 2).
+		if !sources.DatastoresVerified {
+			return nil, errUnverifiedDatastores
+		}
+		scan.Managed = nil
+	}
 	if !ProjectReleaseHasImages(scan) {
 		return ProjectSafeSourceApps(existing, scan, migrate, workers)
 	}
@@ -73,9 +90,6 @@ func ProjectSafeReleaseApps(existing []state.App, scan reposcan.Result, migrate,
 		if !api.ValidDeploymentImage(pin.Digest) {
 			return nil, fmt.Errorf("image pin for %q must be an immutable digest reference", name)
 		}
-	}
-	if len(scan.Managed) != 0 {
-		return nil, fmt.Errorf("atomic image releases require unchanged project membership without managed resource changes")
 	}
 	byKey := make(map[string]state.App, len(existing))
 	for _, app := range existing {

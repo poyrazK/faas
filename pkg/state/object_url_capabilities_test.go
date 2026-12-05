@@ -241,6 +241,7 @@ func jobArtifactURLAdmissionSuite(t *testing.T, st objectURLTestStore) {
 	p.AccountingMode, p.GatewayMeteringSince, p.MaxMonthlyCostMillicents = api.ObjectStorageGatewaySafetyV1, &since, 0
 	p.MaxMonthlyAuthorizations = 2
 	proof := state.ObjectURLJobArtifact{SizeBytes: 3, SHA256: strings.Repeat("a", 64)}
+	var issuedAccess string
 	issue := func() error {
 		t.Helper()
 		access, _, err := api.GenerateObjectS3Credential()
@@ -254,6 +255,9 @@ func jobArtifactURLAdmissionSuite(t *testing.T, st objectURLTestStore) {
 				ExpiresAt: time.Now().UTC().Add(4 * time.Minute), JobArtifact: &proof,
 			}}
 		_, _, err = st.IssueObjectURLCredential(ctx, c, state.ObjectUploadCompletion{}, p)
+		if err == nil {
+			issuedAccess = access
+		}
 		return err
 	}
 	if mem, ok := st.(*state.MemStore); ok {
@@ -268,7 +272,11 @@ func jobArtifactURLAdmissionSuite(t *testing.T, st objectURLTestStore) {
 	if err := issue(); err != nil {
 		t.Fatalf("two authorizations should admit issue plus redemption: %v", err)
 	}
-	err := issue()
+	got, _, err := st.ResolveObjectS3Credential(ctx, issuedAccess)
+	if err != nil || got.URL == nil || got.URL.JobArtifact == nil || *got.URL.JobArtifact != proof {
+		t.Fatalf("Job proof did not round trip through credential storage: %v", err)
+	}
+	err = issue()
 	var limit *state.ObjectStorageLimitError
 	if !errors.Is(err, state.ErrObjectBudget) || !errors.As(err, &limit) || limit.Kind != "authorizations" {
 		t.Fatalf("one authorization should refuse link issuance: %v", err)
