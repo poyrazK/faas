@@ -1416,6 +1416,12 @@ from .data_api_usage_report import DataAPIUsageReport
 from .data_api_usage_report_response import DataAPIUsageReportResponse
 from .data_api_usage_report_version import DataAPIUsageReportVersion
 from .data_api_user_auth import DataAPIUserAuth
+from .data_apimcp_agent_scope import DataAPIMCPAgentScope
+from .data_apimcp_agent_scope_request import DataAPIMCPAgentScopeRequest
+from .data_apimcp_agents_mode_request import DataAPIMCPAgentsModeRequest
+from .data_apimcp_agents_mode_request_mode import DataAPIMCPAgentsModeRequestMode
+from .data_apimcp_agents_response import DataAPIMCPAgentsResponse
+from .data_apimcp_agents_response_mode import DataAPIMCPAgentsResponseMode
 from .data_apimcp_request import DataAPIMCPRequest
 from .data_apimcp_request_operation import DataAPIMCPRequestOperation
 from .data_apimcp_response import DataAPIMCPResponse
@@ -9612,6 +9618,12 @@ __all__ = (
     "DataAPIInspectionResponseBindingIdentityStatus",
     "DataAPIInspectionResponseObservation",
     "DataAPIInspectionResponseTaskStatus",
+    "DataAPIMCPAgentScope",
+    "DataAPIMCPAgentScopeRequest",
+    "DataAPIMCPAgentsModeRequest",
+    "DataAPIMCPAgentsModeRequestMode",
+    "DataAPIMCPAgentsResponse",
+    "DataAPIMCPAgentsResponseMode",
     "DataAPIMCPRequest",
     "DataAPIMCPRequestOperation",
     "DataAPIMCPResponse",
