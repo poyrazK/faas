@@ -569,6 +569,7 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 		WithProfilingOnDemand(getenv("FAAS_PROFILING_ON_DEMAND") == "1").
 		WithProfileCapturesRelease(profileCapturesReleased).
 		WithPostgresPoolSizingRelease(releases.postgresPoolSizing).
+		WithUpstreamBasesRelease(releases.upstreamBases).
 		WithContinuousProfiling(getenv("FAAS_PROFILING_ENABLED") == "1").
 		WithStorage(storageBackend).
 		WithExecutionEnvironments(os.Getenv("FAAS_EXECUTION_ENVIRONMENTS_ENABLED") == "1").
@@ -1018,6 +1019,10 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 			log.Warn("imaged: durable notification replay exited", "err", err)
 		}
 	}()
+	// ADR-20261205152258: poll the upstream base catalog so a digest stays
+	// matchable for 90 days after its tag moves on. Only while the flag's
+	// kill switch is on: dark, imaged makes no registry calls for it.
+	go h.RunUpstreamBaseIndex(ctx, releases.upstreamBasesOn)
 
 	return loop.Run(ctx)
 }
