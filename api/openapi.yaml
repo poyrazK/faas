@@ -11134,8 +11134,8 @@ paths:
       summary: Run SQL on a database no app is bound to, as a database task.
       description: |
         Requires the data:read scope (or admin) and MFA; write mode also
-        requires postgres:manage. Admits a database task
-        (ADR-20261204214006): the script runs in a task VM that belongs to
+        requires postgres:manage. Admits a database task: the script runs
+        in a task VM that belongs to
         the database, as a per-task platform login, and its results stream
         back over the attach session. The request names only the script's
         SHA-256 and size; the script itself travels over the session.
@@ -81351,8 +81351,8 @@ paths:
       summary: Run SQL on a database no app is bound to, as a database task.
       description: |
         Requires the data:read scope (or admin) and MFA; write mode also
-        requires postgres:manage. On the organization's database. Admits a database task
-        (ADR-20261204214006): the script runs in a task VM that belongs to
+        requires postgres:manage. On the organization's database. Admits a database task: the script runs
+        in a task VM that belongs to
         the database, as a per-task platform login, and its results stream
         back over the attach session. The request names only the script's
         SHA-256 and size; the script itself travels over the session.
@@ -105738,7 +105738,7 @@ components:
           format: date-time
           description: "Time at which the bounds were evaluated. The upper bound is exclusive."
     CreatePostgresDatabaseTaskRequest:
-      description: A database task request (ADR-20261204214006). The script travels over the attach session; the request names its SHA-256 and size.
+      description: A database task request. The script travels over the attach session; the request names its SHA-256 and size.
       type: object
       additionalProperties: false
       required: [mode, script_sha256, script_bytes]
