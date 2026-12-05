@@ -13,13 +13,15 @@ import (
 // migration and tasks. Legacy artifacts retain the legacy logical base.
 // deploymentBaseKey is the drive0 base for a deployment's layer. A source-built
 // container app whose layer was built for a shared runner base boots that
-// base (docs/adr/1500-shared-runtime-source-apps.md, H10-140); every other
-// deployment keeps artifactBaseKey's runtime-release or app-runtime rule.
+// base (docs/adr/1500-shared-runtime-source-apps.md, H10-140), and a registry
+// image split over an upstream base boots that base (ADR-20261205152258);
+// every other deployment keeps artifactBaseKey's runtime-release or
+// app-runtime rule.
 func (e *Engine) deploymentBaseKey(ctx context.Context, app state.App, dep state.Deployment, key string) (string, error) {
 	if dep.RuntimeBase == "" {
 		return e.artifactBaseKey(ctx, app, key)
 	}
-	if app.Type == state.AppTypeFunction || app.Runtime != "" || !state.SharedSourceAppRuntime(dep.RuntimeBase) {
+	if app.Type == state.AppTypeFunction || app.Runtime != "" || !state.DeploymentRuntimeBaseAllowed(dep.RuntimeBase) {
 		return "", errors.New("sched: deployment runtime base does not match its app")
 	}
 	return baseKey(dep.RuntimeBase), nil

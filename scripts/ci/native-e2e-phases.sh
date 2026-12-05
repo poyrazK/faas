@@ -81,6 +81,7 @@ native_e2e_phase_files() {
       direct_oci_fullrootfs_metal_test.go \
       direct_oci_port_metal_test.go \
       real_image_smoke_metal_test.go \
+      upstream_shared_base_metal_test.go \
       function_concurrency_metal_test.go \
       guest_tracing_metal_test.go \
       route_resource_peaks_metal_test.go \

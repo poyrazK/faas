@@ -12702,7 +12702,8 @@ var (
 	// A gregale_desktop action (ADR-20261124075005 amendment 4) types at
 	// most SandboxDesktopActionTypeMaxChars, which gregale-desktop's 8 ms a
 	// key enters well within SandboxBrowserActionTimeoutSec; waits at most
-	// SandboxDesktopSettleMaxMS after its input before the screenshot; and
+	// SandboxDesktopSettleMaxMS after its input before the screenshot (since
+	// amendment 14 the settle wait ends early once the screen is quiet); and
 	// presses at most SandboxDesktopActionKeysMax keys or chords. Every
 	// desktop action, from gregale_desktop or the MCP act tool (amendment 3),
 	// scrolls at most SandboxDesktopScrollMax wheel clicks, launches a program
@@ -13097,6 +13098,16 @@ const (
 	// FrozenTTLSeconds and bounds a session's idle timeout.
 	SandboxIdleFreezeSec = 30
 	SandboxIdleExpirySec = 600
+	// AgentdSandboxConcurrencyDefault is the sessions one agentd replica
+	// holds at once unless FAAS_AGENTD_SANDBOX_CONCURRENCY sets it, up to
+	// AgentdSandboxConcurrencyMax (ADR-20261205174347 §3). A deployment
+	// sizes it to its sandbox nodes' memory, not to a fixed count. The max
+	// is what agentd's Postgres pool carries: it has no DaemonMaxConnections
+	// entry (4 connections), and every held session renews its lease each
+	// LeaseTTL/3, so 1,000 sessions are ~100 short UPDATEs a second. A higher
+	// max needs a pool budget for agentd first.
+	AgentdSandboxConcurrencyDefault = 64
+	AgentdSandboxConcurrencyMax     = 1000
 	// SandboxTokenTTLSec is a session token's life. Reading the session
 	// mints a fresh one (ADR-20261027090013 §3).
 	SandboxTokenTTLSec = 900
