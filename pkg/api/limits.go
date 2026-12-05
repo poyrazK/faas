@@ -10769,18 +10769,22 @@ const (
 	// of them (at most the share above, with a burst of
 	// EdgeWAFEmergencyFairShareBurstSeconds of it), so a flood spread over
 	// many networks is refused network by network instead of spending the
-	// checks of the app's lighter clients. A network below the minimum is
-	// not counted and keeps the share above, so a sprinkle of one request
-	// each from many networks cannot shrink a real user's share
-	// (ADR-20261202210153 amendment 6). EdgeWAFEmergencyActiveNetworksPerApp
-	// bounds what one app's networks may hold of the gateway's tracking, so
-	// a flood rotating through fresh networks on one app cannot crowd out
-	// the counts of others.
+	// checks of the app's lighter clients. The counted networks share the
+	// app's rate less what the networks below the minimum spend and less
+	// EdgeWAFEmergencyFairShareReservePercent, left for the budget to
+	// recover. A network below the minimum is not counted and keeps the
+	// share above, so a sprinkle of one request each from many networks
+	// cannot shrink a real user's share (ADR-20261202210153 amendment 6).
+	// EdgeWAFEmergencyActiveNetworksPerApp bounds the networks one app may
+	// track over both windows; past it the app's new networks count as
+	// active untracked, so fresh networks cannot slip under its fair share,
+	// and a gateway whose tracking is full forgets its largest app first.
 	EdgeWAFEmergencyFairSharePressurePercent = 50
 	EdgeWAFEmergencyActiveNetworkWindow      = 10 * time.Second
 	EdgeWAFEmergencyActiveNetworkMinChecks   = 20
 	EdgeWAFEmergencyFairShareBurstSeconds    = 2
-	EdgeWAFEmergencyActiveNetworksPerApp     = 10000
+	EdgeWAFEmergencyFairShareReservePercent  = 10
+	EdgeWAFEmergencyActiveNetworksPerApp     = 2000
 	// EdgeWAFEmergencyEventsPerRuleApp is how many matches of one emergency
 	// rule on one app a gateway keeps as events per minute, and
 	// EdgeWAFEmergencyEventsMax how many emergency events it keeps per

@@ -108,14 +108,17 @@ func newEmergencyWAF(rules []string) (coraza.WAF, error) {
 	return newEmergencyWAFWith(rules, engine)
 }
 
-// emergencyXMLAsRaw makes the emergency engine read an XML body as raw text
-// in REQUEST_BODY instead of parsing it (coraza.conf-recommended's rule
-// 200000 picks the XML parser, which drops every value of a body with one
-// syntax error, so a stray end tag would hide a payload). Rules read XML
-// bodies through REQUEST_BODY; t:htmlEntityDecode undoes entities. Only the
-// emergency engine does this: customers' kind=waf rules keep CRS's XML
-// parsing.
-const emergencyXMLAsRaw = `SecRule REQUEST_HEADERS:Content-Type "@rx ^(?:application/(?:[a-z0-9.+-]*\+)?xml|text/xml)" "id:200100,phase:1,t:none,t:lowercase,pass,nolog,ctl:requestBodyProcessor=RAW"`
+// emergencyBodyAsRaw makes the emergency engine see every body it does not
+// parse as JSON, a form or multipart as raw text in REQUEST_BODY. An XML
+// body is read raw instead of parsed (coraza.conf-recommended's rule 200000
+// picks the XML parser, which drops every value of a body with one syntax
+// error, so a stray end tag would hide a payload), and a body under a
+// Content-Type no parser claims (text/plain, octet-stream, none) gets
+// REQUEST_BODY set as well. Rules read such bodies through REQUEST_BODY;
+// t:htmlEntityDecode undoes XML entities. Only the emergency engine does
+// this: customers' kind=waf rules keep CRS's parsing.
+const emergencyBodyAsRaw = `SecRule REQUEST_HEADERS:Content-Type "@rx ^(?:application/(?:[a-z0-9.+-]*\+)?xml|text/xml)" "id:200100,phase:1,t:none,t:lowercase,pass,nolog,ctl:requestBodyProcessor=RAW"
+SecAction "id:200101,phase:1,pass,nolog,ctl:forceRequestBodyVariable=On"`
 
 func newEmergencyWAFWith(rules []string, opts engineOptions) (coraza.WAF, error) {
 	directives := fmt.Sprintf(`Include @coraza.conf-recommended
@@ -125,8 +128,7 @@ SecResponseBodyAccess Off
 SecRequestBodyLimit %d
 SecRequestBodyInMemoryLimit %d
 SecRequestBodyLimitAction ProcessPartial
-%s
-%s`, api.EdgeWAFMaxInlineBodyBytes, api.EdgeWAFMaxInlineBodyBytes, emergencyXMLAsRaw, opts.rules(strings.Join(rules, "\n")))
+%s`, api.EdgeWAFMaxInlineBodyBytes, api.EdgeWAFMaxInlineBodyBytes, opts.rules(emergencyBodyAsRaw+"\n"+strings.Join(rules, "\n")))
 	waf, err := coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(coreruleset.FS).WithDirectives(directives))
 	if err != nil {
 		return nil, fmt.Errorf("compile WAF emergency rules: %w", err)
@@ -353,11 +355,11 @@ func (i *Inspector) admitEmergency(appID, network string, estimateMs float64) st
 // a network sending too little to count keeps the usual fifth. Called with
 // emergencyMu held.
 func (i *Inspector) emergencyNetworkShare(appID, network string, now time.Time) budgetRate {
-	active, counted := i.emergencyActive.seen(appID, network, now)
-	if !counted || !emergencyUnderPressure(i.emergencyBudgets.balance(appID, now)) {
+	act := i.emergencyActive.seen(appID, network, now)
+	if !act.counted || !emergencyUnderPressure(i.emergencyBudgets.balance(appID, now)) {
 		return emergencyNetworkRate
 	}
-	return fairNetworkRate(active)
+	return fairNetworkRate(act.active, act.lightPerSecond*estimateEmergency())
 }
 
 func (i *Inspector) settleEmergency(appID, network string, estimateMs float64, took time.Duration) {

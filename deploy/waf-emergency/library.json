@@ -33,7 +33,7 @@
       "title": "React Server Components prototype reference",
       "reference": "CVE-2025-55182",
       "mode": "observe",
-      "rule": "SecRule REQUEST_BODY|ARGS_POST \"@rx (?:^|[^$])\\$[0-9]+(?::[^\\\":\\s]*)*:(?:__proto__|constructor)\\b\" \"id:10005,phase:2,t:none,t:urlDecodeUni,t:jsDecode,msg:'React flight payload reaching a prototype'\""
+      "rule": "SecRule REQUEST_BODY|ARGS_POST \"@rx (?:^|[^$])\\$[0-9]+(?:(?::[^\\\":\\s]*)*:(?:__proto__|constructor:constructor)|:constructor)\\b\" \"id:10005,phase:2,t:none,t:urlDecodeUni,t:jsDecode,msg:'React flight payload reaching a prototype'\""
     }
   ]
 }

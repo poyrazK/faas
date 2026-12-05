@@ -333,13 +333,17 @@ whole app, borrowing a node-wide spare and passing, or only alerting.
    check, so a network stops counting 10 to 20 s after it goes quiet.
 2. While the app's budget is below
    `EdgeWAFEmergencyFairSharePressurePercent` (50%) of its burst, an active
-   network's share is the app's rate divided by the active networks, never
-   more than amendment 4's fifth, with a burst of
-   `EdgeWAFEmergencyFairShareBurstSeconds` (2) seconds of it. A network over
-   that share is a `network_budget` skip as in amendment 4: refused with 429
-   while a block rule applies, passed unchecked with only observe rules.
-   Refusals cost no check time, so the app's budget recovers and its light
-   networks keep being checked.
+   network's share is the app's rate, less what the networks below the
+   minimum (point 3) asked for over the same windows and less
+   `EdgeWAFEmergencyFairShareReservePercent` (10%) for the budget to
+   recover, divided by the active networks; never more than amendment 4's
+   fifth, with a burst of `EdgeWAFEmergencyFairShareBurstSeconds` (2)
+   seconds of it. When the networks below the minimum alone ask for the
+   rest, the active networks get nothing until the pressure ends. A network
+   over its share is a `network_budget` skip as in amendment 4: refused
+   with 429 while a block rule applies, passed unchecked with only observe
+   rules. Refusals cost no check time, so the app's budget recovers and its
+   light networks keep being checked.
 3. A network below the minimum is neither counted nor held to the fair
    share: it keeps the fifth. Without the minimum, one request every 20 s
    from each of thousands of networks (cheap from an IPv6 /32, which holds
@@ -348,11 +352,14 @@ whole app, borrowing a node-wide spare and passing, or only alerting.
 4. Outside pressure nothing changes: an app with many quiet visitors and
    one busy network keeps the fifth per network.
 5. Counting is bounded per app (`EdgeWAFEmergencyActiveNetworksPerApp`,
-   10,000 networks a window; past it the app's count only saturates) and in
-   all (100,000 networks, 10,000 apps; past them new networks go uncounted,
-   which only leaves shares larger). Apps idle for two windows are dropped
-   once a window. One app's flood of fresh networks therefore cannot reset
-   or crowd out another app's counts.
+   2,000 networks over both windows). Past it the app is saturated: a
+   network it does not track counts as one more active network, so a flood
+   cannot slip fresh networks under the fair share by filling the table.
+   Apps idle for two windows are dropped once a window. Past 100,000
+   networks or 10,000 apps in all, the app tracking the most networks is
+   forgotten (its count restarts) rather than new networks going uncounted,
+   so floods on a few apps cannot stop another app's networks from being
+   counted.
 
 In a simulation (`TestAdmitEmergencyFairShare`: ten networks at 40 ms/s
 each and forty at 1 ms/s against the 250 ms/s budget) the light networks'
@@ -361,20 +368,23 @@ to its whole rate.
 
 Consequences: under a flood from many networks, the networks sending most
 get 429s while a block rule applies, and the app's other clients stay
-checked and served. Two floods still spend the app's budget, and then
+checked and served. One flood still spends the app's budget, and then
 requests pass unchecked (`budget`) as before: one made only of networks
-each sending under the minimum (about 1,300 networks at 2 req/s each to
-reach 250 ms/s, traffic that looks like that many real users), and one
-that keeps adding networks it has not used before, each of which gets its
-fifth until it counts. A botnet whose counted networks are so many that
-the share drops below one check every few seconds also gives 429s to the
-real users who send enough to count; excluding the rule for the app, or
-switching it to observe, are the remedies, as in amendment 4.
+each sending under the minimum, about 1,100 networks at 2 req/s each to
+ask for the shared 225 ms/s, which is traffic that looks like that many
+real users. A botnet whose counted networks are so many that the share
+drops below one check every few seconds, or one that saturates an app,
+also gives 429s to the real users of that app who send enough to count
+(or, saturated, who arrive from networks the app does not track);
+excluding the rule for the app, or switching it to observe, are the
+remedies, as in amendment 4.
 
-Emergency checks also read an XML body as raw text (`REQUEST_BODY`) rather
-than through Coraza's XML parser, which drops every value of a body with a
-single syntax error; GM-0001 and GM-0003 target it. Customers' `kind=waf`
-rules keep CRS's XML parsing.
+Emergency checks also read as raw text (`REQUEST_BODY`) every body they
+do not parse as JSON, a form or multipart: an XML body, rather than
+through Coraza's XML parser, which drops every value of a body with a
+single syntax error, and a body under a Content-Type no parser claims
+(`text/plain`, `application/octet-stream`, none). GM-0001 and GM-0003
+target it. Customers' `kind=waf` rules keep CRS's parsing.
 
 Rejected: failing closed for the whole app (a distributed flood becomes an
 outage for every user), borrowing from a node-wide spare and then passing

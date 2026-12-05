@@ -97,11 +97,11 @@ func TestFairNetworkRate(t *testing.T) {
 	}{
 		{0, api.EdgeWAFEmergencyMsPerNetworkPerSecond, api.EdgeWAFEmergencyMsPerNetworkBurst, "no networks yet"},
 		{1, api.EdgeWAFEmergencyMsPerNetworkPerSecond, api.EdgeWAFEmergencyMsPerNetworkBurst, "capped at the usual share"},
-		{5, api.EdgeWAFEmergencyMsPerNetworkPerSecond, api.EdgeWAFEmergencyMsPerNetworkBurst, "five networks: a fifth each"},
-		{50, 5, 10, "fifty networks"},
-		{1000, 0.25, 0.5, "a thousand networks"},
+		{5, 45, 90, "five networks: 90% of the rate between them"},
+		{50, 4.5, 9, "fifty networks"},
+		{1000, 0.225, 0.45, "a thousand networks"},
 	} {
-		got := fairNetworkRate(tc.active)
+		got := fairNetworkRate(tc.active, 0)
 		if got.perSecond != tc.perSecond || got.burst != tc.burst {
 			t.Errorf("%s: fairNetworkRate(%d) = %+v, want %v/s burst %v", tc.description, tc.active, got, tc.perSecond, tc.burst)
 		}
@@ -129,7 +129,7 @@ func TestActiveNetworks(t *testing.T) {
 		{"a", "n3", 22 * time.Second, 2}, // window 20-30 s: n2 has aged out
 		{"a", "n4", 45 * time.Second, 1}, // two windows idle: all aged out
 	} {
-		if got, _ := a.seen(step.app, step.network, at(step.at)); got != step.want {
+		if got := a.seen(step.app, step.network, at(step.at)).active; got != step.want {
 			t.Fatalf("seen(%s, %s) at %v = %d, want %d", step.app, step.network, step.at, got, step.want)
 		}
 	}
@@ -138,7 +138,7 @@ func TestActiveNetworks(t *testing.T) {
 	w := newActiveNetworks(10*time.Second, 1, 100, 100, 100)
 	w.seen("a", "n1", at(0))
 	w.seen("a", "n2", at(19900*time.Millisecond))
-	if got, _ := w.seen("a", "n2", at(20100*time.Millisecond)); got != 1 {
+	if got := w.seen("a", "n2", at(20100*time.Millisecond)).active; got != 1 {
 		t.Errorf("at 20.1 s = %d active, want 1 (n1 aged out)", got)
 	}
 }
@@ -153,20 +153,20 @@ func TestActiveNetworksMinChecks(t *testing.T) {
 		active  int
 		counted bool
 	}{{0, false}, {0, false}, {1, true}, {1, true}} {
-		if active, counted := a.seen("a", "n1", now); active != want.active || counted != want.counted {
-			t.Fatalf("check %d: active %d counted %v, want %d %v", k+1, active, counted, want.active, want.counted)
+		if act := a.seen("a", "n1", now); act.active != want.active || act.counted != want.counted {
+			t.Fatalf("check %d: active %d counted %v, want %d %v", k+1, act.active, act.counted, want.active, want.counted)
 		}
 	}
 	for k := range 50 {
 		a.seen("a", fmt.Sprintf("sprinkle-%d", k), now)
 	}
-	if active, _ := a.seen("a", "n1", now); active != 1 {
+	if active := a.seen("a", "n1", now).active; active != 1 {
 		t.Errorf("after 50 one-check networks active = %d, want 1", active)
 	}
 	// Counted in the previous window, n1 stays counted from its first check
 	// in the next.
-	if active, counted := a.seen("a", "n1", now.Add(11*time.Second)); active != 1 || !counted {
-		t.Errorf("next window: active %d counted %v, want 1 true", active, counted)
+	if act := a.seen("a", "n1", now.Add(11*time.Second)); act.active != 1 || !act.counted {
+		t.Errorf("next window: active %d counted %v, want 1 true", act.active, act.counted)
 	}
 }
 
@@ -182,19 +182,32 @@ func TestActiveNetworksBounds(t *testing.T) {
 	for k := range 4 {
 		a.seen("other", fmt.Sprintf("y%d", k), now)
 	}
-	if got, _ := a.seen("other", "y0", now); got != 4 {
+	if got := a.seen("other", "y0", now).active; got != 4 {
 		t.Errorf("other app = %d active, want 4 despite the flood on another app", got)
 	}
-	if got, _ := a.seen("flooded", "x0", now); got != 5 {
+	if got := a.seen("flooded", "x0", now).active; got != 5 {
 		t.Errorf("flooded app = %d active, want its cap 5", got)
 	}
+	// Saturated, the flooded app counts a fresh network as active anyway, so
+	// fresh networks cannot slip under its fair share.
+	if act := a.seen("flooded", "x-fresh", now); act.active != 6 || !act.counted {
+		t.Errorf("fresh network on a saturated app = %d active counted %v, want 6 true", act.active, act.counted)
+	}
 	a.seen("third", "z0", now)
-	if got, _ := a.seen("fourth", "w0", now); got != 0 {
-		t.Errorf("past maxApps a new app = %d active, want 0 (untracked: usual share)", got)
+	// Past maxApps the largest app (the flooded one) is forgotten, not the
+	// new one.
+	if got := a.seen("fourth", "w0", now).active; got != 1 {
+		t.Errorf("past maxApps a new app = %d active, want 1", got)
+	}
+	if _, ok := a.apps["flooded"]; ok {
+		t.Errorf("the largest app was kept past maxApps")
+	}
+	if got := a.seen("other", "y1", now).active; got != 4 {
+		t.Errorf("other app = %d active after the eviction, want 4", got)
 	}
 	// Two windows later the idle apps are swept and their entries freed.
 	later := now.Add(25 * time.Second)
-	if got, _ := a.seen("fourth", "w0", later); got != 1 {
+	if got := a.seen("fourth", "w0", later).active; got != 1 {
 		t.Errorf("after the sweep a new app = %d active, want 1", got)
 	}
 	if a.entries != 1 || len(a.apps) != 1 {
@@ -229,5 +242,40 @@ func TestAdmitEmergencyFairShareIgnoresSprinkle(t *testing.T) {
 	}
 	if n := userGot[gateway.WAFInlineSkipNetworkBudget]; n > 0 {
 		t.Errorf("the user was refused %d times by a share shrunk by one-request networks: %v", n, userGot)
+	}
+	// The reserve left by the counted networks' shares covers the sprinkle,
+	// so the app's budget never runs out and the user is always checked.
+	if n := userGot[gateway.WAFInlineSkipBudget]; n > 0 {
+		t.Errorf("the app's budget ran out: the user's checks were skipped %d times: %v", n, userGot)
+	}
+}
+
+// adr: 20261202210153 amendment 6 — heavy networks mixed with many networks
+// each just under the counting minimum: the counted networks share only
+// what the uncounted ones leave, so the app's budget does not run out and
+// the uncounted networks keep being checked.
+func TestAdmitEmergencyFairShareSubtractsLight(t *testing.T) {
+	i, clock := newClockedInspector(&recordingObserver{})
+	const app = "app-1"
+	lightGot := map[string]int{}
+	for tick := 0; tick < 2000; tick++ { // 20 s
+		clock.advance(10 * time.Millisecond)
+		late := tick >= 1000
+		for k := range 6 { // 270 ms/s from six heavy networks
+			for range 4 {
+				_ = i.admitEmergency(app, emergencyNetworkKey(app, fmt.Sprintf("198.51.%d.1", k)), estimateEmergency()*45/40)
+			}
+		}
+		for k := range 400 { // 400 networks at 1.5 checks/s: 60 ms/s, 15 a window
+			if (tick+k)%67 != 0 {
+				continue
+			}
+			if r := i.admitEmergency(app, emergencyNetworkKey(app, fmt.Sprintf("10.%d.%d.1", k/256, k%256)), estimateEmergency()); late {
+				lightGot[r]++
+			}
+		}
+	}
+	if n := lightGot[gateway.WAFInlineSkipBudget] + lightGot[gateway.WAFInlineSkipNetworkBudget]; n > 0 {
+		t.Errorf("uncounted networks skipped %d of %d checks: %v", n, n+lightGot[""], lightGot)
 	}
 }
