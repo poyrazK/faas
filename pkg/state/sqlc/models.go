@@ -4536,13 +4536,27 @@ type DataApiInspectionExecution struct {
 	FinishedAt      pgtype.Timestamptz
 }
 
+// ADR-20261205134954 per-agent limits (tables, functions, subject, read-only) on a Data API's MCP data tools.
+type DataApiMcpAgentScope struct {
+	AppID        pgtype.UUID
+	ConnectionID pgtype.UUID
+	Name         string
+	Relations    []string
+	Functions    []string
+	Subject      string
+	ReadOnly     bool
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 // ADR-20261129150000 sealed Data API server key (slot m) apid uses for MCP data tools.
 type DataApiMcpKey struct {
-	AppID     pgtype.UUID
-	SealedKey []byte
-	Subject   string
-	ReadOnly  bool
-	UpdatedAt pgtype.Timestamptz
+	AppID            pgtype.UUID
+	SealedKey        []byte
+	Subject          string
+	ReadOnly         bool
+	UpdatedAt        pgtype.Timestamptz
+	AgentsOnlyListed bool
 }
 
 type DataApiRuntimeConnectionObservation struct {

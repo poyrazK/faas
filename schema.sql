@@ -43815,6 +43815,36 @@ CREATE TABLE public.data_api_inspection_executions (
 
 
 --
+-- Name: data_api_mcp_agent_scopes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.data_api_mcp_agent_scopes (
+    app_id uuid NOT NULL,
+    connection_id uuid NOT NULL,
+    name text NOT NULL,
+    relations text[] DEFAULT '{}'::text[] NOT NULL,
+    functions text[] DEFAULT '{}'::text[] NOT NULL,
+    subject text DEFAULT ''::text NOT NULL,
+    read_only boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT data_api_mcp_agent_scopes_created_at_check CHECK (isfinite(created_at)),
+    CONSTRAINT data_api_mcp_agent_scopes_functions_check CHECK ((cardinality(functions) <= 50)),
+    CONSTRAINT data_api_mcp_agent_scopes_name_check CHECK ((name ~ '^[a-z][a-z0-9-]{0,62}$'::text)),
+    CONSTRAINT data_api_mcp_agent_scopes_relations_check CHECK ((cardinality(relations) <= 50)),
+    CONSTRAINT data_api_mcp_agent_scopes_subject_check CHECK (((octet_length(subject) <= 255) AND (strpos(subject, chr(10)) = 0) AND (strpos(subject, chr(13)) = 0))),
+    CONSTRAINT data_api_mcp_agent_scopes_updated_at_check CHECK (isfinite(updated_at))
+);
+
+
+--
+-- Name: TABLE data_api_mcp_agent_scopes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.data_api_mcp_agent_scopes IS 'ADR-20261205134954 per-agent limits (tables, functions, subject, read-only) on a Data API''s MCP data tools.';
+
+
+--
 -- Name: data_api_mcp_keys; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -43824,6 +43854,7 @@ CREATE TABLE public.data_api_mcp_keys (
     subject text DEFAULT ''::text NOT NULL,
     read_only boolean DEFAULT false NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    agents_only_listed boolean DEFAULT false NOT NULL,
     CONSTRAINT data_api_mcp_keys_sealed_key_check CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 8192))),
     CONSTRAINT data_api_mcp_keys_subject_check CHECK (((octet_length(subject) <= 255) AND (strpos(subject, chr(10)) = 0) AND (strpos(subject, chr(13)) = 0))),
     CONSTRAINT data_api_mcp_keys_updated_at_check CHECK (isfinite(updated_at))
@@ -76728,6 +76759,22 @@ ALTER TABLE ONLY public.data_api_inspection_admissions
 
 ALTER TABLE ONLY public.data_api_inspection_executions
     ADD CONSTRAINT data_api_inspection_executions_pkey PRIMARY KEY (task_id);
+
+
+--
+-- Name: data_api_mcp_agent_scopes data_api_mcp_agent_scopes_app_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_mcp_agent_scopes
+    ADD CONSTRAINT data_api_mcp_agent_scopes_app_id_name_key UNIQUE (app_id, name);
+
+
+--
+-- Name: data_api_mcp_agent_scopes data_api_mcp_agent_scopes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_mcp_agent_scopes
+    ADD CONSTRAINT data_api_mcp_agent_scopes_pkey PRIMARY KEY (app_id, connection_id);
 
 
 --
@@ -116620,6 +116667,14 @@ ALTER TABLE ONLY public.data_api_inspection_admissions
 
 ALTER TABLE ONLY public.data_api_inspection_executions
     ADD CONSTRAINT data_api_inspection_executions_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.app_tasks(id) ON DELETE CASCADE;
+
+
+--
+-- Name: data_api_mcp_agent_scopes data_api_mcp_agent_scopes_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_mcp_agent_scopes
+    ADD CONSTRAINT data_api_mcp_agent_scopes_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.data_api_mcp_keys(app_id) ON DELETE CASCADE;
 
 
 --

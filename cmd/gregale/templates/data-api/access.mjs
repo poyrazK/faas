@@ -55,6 +55,14 @@ export function serverSubject(value) {
   return { subject: value }
 }
 
+// A listed MCP agent's name (ADR-20261205134954), which becomes the
+// gregale_agent claim. Only a server key may name one.
+export function serverAgent(value) {
+  if (value === undefined) return { agent: null }
+  if (typeof value !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(value)) return { invalid: true }
+  return { agent: value }
+}
+
 const aggregateFunctions = new Set(['sum', 'avg', 'min', 'max', 'count'])
 
 // Lists every relation a PostgREST select parameter embeds. Returns null for

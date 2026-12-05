@@ -5632,6 +5632,9 @@ func (e *Engine) choosePlacementLocked(ctx context.Context, r Request) (Placemen
 	if err != nil {
 		return Placement{}, err
 	}
+	if charge, headroom, ok := e.ledger.SandboxPlacementTerms(r); ok {
+		r.placementChargeMB, r.placementHeadroomPercent = charge, headroom
+	}
 	return snapshot.choose(e.withAppInstances(r))
 }
 
