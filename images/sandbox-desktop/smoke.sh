@@ -30,6 +30,16 @@ docker run -d --name "${name}" --platform "${platform}" --network none --user 10
   --entrypoint /usr/local/bin/gregale-desktop "${image_ref}" start --resolution 1280x800 >/dev/null
 
 gd() { docker exec "${name}" /usr/local/bin/gregale-desktop "$@"; }
+# vnc_settled waits until no client holds the live view's input VNC port
+# (5900, 170C in /proc/net/tcp), then past start's hand-back watch, which
+# samples it every second, so a hand-back the client made is already marked.
+vnc_settled() {
+  for _ in $(seq 1 60); do
+    docker exec "${name}" awk '$2 ~ /:170C$/ && $4 == "01" {found=1} END {exit found ? 0 : 1}' /proc/net/tcp /proc/net/tcp6 || break
+    sleep 0.25
+  done
+  sleep 2
+}
 
 started=$(date +%s%N)
 gd wait --timeout 45
@@ -123,6 +133,11 @@ echo "recording: segments ${segments}, ${frames} frames"
 
 # The live view ports (amendment 8): page, VNC bridge, file drop.
 docker exec -i "${name}" python3 -I - < "$(dirname "$0")/view_smoke.py"
+# The check's own WebSocket held the input VNC port for a moment, which the
+# hand-back watch may have seen as a person leaving: clear it, so the
+# hand-back checks below start from none.
+vnc_settled
+gd profile-handback >/dev/null
 # Clipboard: what an agent sets is what the desktop's clipboard holds.
 gd clipboard set -- "copied by smoke"
 clip=$(gd clipboard get)
@@ -176,6 +191,25 @@ docker exec "${name}" sh -c 'test ! -e ~/extra.txt && test ! -e /tmp/profile-are
 [[ $(docker exec "${name}" pgrep -x Xvfb) == "${xvfb}" ]] || { echo "the X server restarted on a profile load" >&2; exit 1; }
 gd wait --timeout 1
 [[ $(gd profile-handback) == '{"handback":false}' ]] || { echo "a hand-back with no viewer" >&2; exit 1; }
+# A viewer that holds the input port and leaves is a hand-back, reported
+# once.
+docker exec "${name}" python3 -I -c '
+import socket, time
+s = socket.create_connection(("127.0.0.1", 6080), timeout=10)
+s.sendall(b"GET /websockify HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+          b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: binary\r\n\r\n")
+data = b""
+while b"RFB 003." not in data:
+    chunk = s.recv(4096)
+    if not chunk:
+        raise SystemExit("the live view closed before the VNC banner")
+    data += chunk
+time.sleep(2.5)
+s.close()
+'
+vnc_settled
+[[ $(gd profile-handback) == '{"handback":true}' ]] || { echo "a viewer left without a hand-back" >&2; exit 1; }
+[[ $(gd profile-handback) == '{"handback":false}' ]] || { echo "a hand-back was reported twice" >&2; exit 1; }
 
 echo "processes (RSS MB):"
 docker exec "${name}" ps -eo rss=,comm= | awk '{t+=$1; printf "  %6.1f %s\n", $1/1024, $2} END {printf "  %6.1f total\n", t/1024}' | sort -n | tail -12
