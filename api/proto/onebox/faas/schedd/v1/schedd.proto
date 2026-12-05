@@ -1263,6 +1263,10 @@ message InstanceTelemetry {
   // vmmd's InstanceStats.open_conns_unavailable: conntrack could not be read,
   // so open_conns is not a real zero.
   bool open_conns_unavailable = 28;
+  // vmmd's InstanceStats.charge_bytes: the VM's guest memory (anon + shmem +
+  // zswap pool), without the host page cache resident_bytes counts
+  // (ADR-20261205174347 §4). Absent on older nodes. Additive.
+  google.protobuf.Int64Value charge_bytes = 29;
 }
 
 // ReportCapacityAck is the typed "I consumed all your messages"

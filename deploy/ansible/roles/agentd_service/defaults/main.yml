@@ -39,6 +39,12 @@ faas_agentd_schedd_target: ""
 # (FAAS_SCHEDD_SANDBOXES=1 with agent runs and an agent node pool); see
 # docs/runbooks/SandboxSessionsSwitchOn.md.
 faas_agentd_sandboxes: false
+# Sessions this replica holds at once (ADR-20261205174347 §3), 1-1000
+# (api.AgentdSandboxConcurrencyMax). Empty leaves agentd's default
+# (api.AgentdSandboxConcurrencyDefault, 64). Size it to the sandbox nodes'
+# memory: a node with squeeze and compression on holds ~1,000 sessions at an
+# average of ~70 MB.
+faas_agentd_sandbox_concurrency: ""
 # Persisted sandbox workspaces (ADR-20261027090013 step 7), stored in the
 # artifact store (storage.env). Needs faas_agentd_sandboxes.
 faas_agentd_sandbox_workspaces: false
