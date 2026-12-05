@@ -57,6 +57,12 @@ func parseJobManagedObjectURI(raw string) (appID, bucketID, key string, err erro
 }
 
 func (s *server) loadJobManagedObject(w http.ResponseWriter, r *http.Request, acct state.Account, uri string) (state.ObjectBucket, objectstorage.Provider, string, bool) {
+	// Input manifests still use a native provider reader. Do not allow that
+	// unmetered path under gateway safety.
+	return s.resolveJobManagedObject(w, r, acct, uri, false)
+}
+
+func (s *server) resolveJobManagedObject(w http.ResponseWriter, r *http.Request, acct state.Account, uri string, gatewayRead bool) (state.ObjectBucket, objectstorage.Provider, string, bool) {
 	appID, bucketID, key, err := parseJobManagedObjectURI(uri)
 	if err != nil {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
@@ -67,9 +73,7 @@ func (s *server) loadJobManagedObject(w http.ResponseWriter, r *http.Request, ac
 		object.BucketProblem(w, object.ErrObjectStorageDisabled)
 		return state.ObjectBucket{}, nil, "", false
 	}
-	if s.objectStorage.Accounting.GatewaySafety() {
-		// These paths read directly and can return reusable native URLs;
-		// neither is covered by the prospective gateway safety meter.
+	if s.objectStorage.Accounting.GatewaySafety() && !gatewayRead {
 		object.BucketProblem(w, objectstorage.ErrUnsupported)
 		return state.ObjectBucket{}, nil, "", false
 	}
@@ -141,6 +145,10 @@ func verifyJobManagedArtifact(ctx context.Context, reader objectstorage.ObjectRe
 	if err != nil {
 		return 0, err
 	}
+	return verifyJobArtifactStream(stream, artifact)
+}
+
+func verifyJobArtifactStream(stream io.ReadCloser, artifact jobresult.Artifact) (int64, error) {
 	hasher := sha256.New()
 	// One byte past the declared size is enough to reject an oversized object.
 	// This keeps a bogus small manifest from forcing a full read of a very
@@ -212,37 +220,134 @@ func (s *server) downloadJobArtifact(w http.ResponseWriter, r *http.Request, acc
 			"Externally managed artifact", "download links are available for obj:// artifacts"))
 		return
 	}
-	bucket, provider, key, ok := s.loadJobManagedObject(w, r, acct, artifact.URI)
+	gatewayRead := s.objectStorage != nil && s.objectStorage.Accounting.GatewaySafety()
+	bucket, provider, key, ok := s.resolveJobManagedObject(w, r, acct, artifact.URI, gatewayRead)
 	if !ok {
 		return
 	}
-	reader, ok := provider.(objectstorage.ObjectReader)
-	if !ok {
-		object.BucketProblem(w, objectstorage.ErrUnsupported)
-		return
+	sign := objectstorage.SignRequest{Method: http.MethodGet, Key: key, ExpiresIn: api.JobArtifactDownloadURLExpiresSec}
+	var signed objectstorage.SignedRequest
+	if gatewayRead {
+		if err = s.verifyMeteredJobArtifact(r.Context(), bucket, provider, key, *artifact); err == nil {
+			signed, err = s.object.IssueJobArtifactReadCapability(r, bucket, sign, state.ObjectURLJobArtifact{
+				SizeBytes: artifact.SizeBytes, SHA256: strings.TrimPrefix(artifact.SHA256, "sha256:"),
+			})
+		}
+	} else {
+		signed, err = s.verifyAndSignNativeJobArtifact(r.Context(), bucket, provider, sign, *artifact)
 	}
-	size, err := verifyJobManagedArtifact(r.Context(), reader, bucket.PhysicalName, key, *artifact)
 	if err != nil {
-		if errors.Is(err, errJobManagedArtifactMismatch) {
+		var problem *api.Problem
+		switch {
+		case errors.Is(err, errJobManagedArtifactMismatch):
 			api.WriteProblem(w, api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
 				"Output artifact verification failed", "the object bytes differ from the task's output manifest"))
-		} else {
+		case errors.As(err, &problem):
+			api.WriteProblem(w, problem)
+		default:
 			object.BucketProblem(w, err)
 		}
 		return
 	}
-	sign := objectstorage.SignRequest{Method: http.MethodGet, Key: key, ExpiresIn: api.JobArtifactDownloadURLExpiresSec}
-	if err := s.object.AdmitObjectURL(r.Context(), bucket, sign); err != nil {
-		object.BucketProblem(w, err)
-		return
-	}
-	signed, err := provider.Presign(r.Context(), bucket.PhysicalName, sign)
-	if err != nil {
-		object.BucketProblem(w, err)
-		return
-	}
 	writeJSON(w, http.StatusOK, api.JobArtifactDownloadResponse{
-		Name: artifact.Name, SizeBytes: size, SHA256: artifact.SHA256,
+		Name: artifact.Name, SizeBytes: artifact.SizeBytes, SHA256: artifact.SHA256,
 		VerifiedAt: time.Now().UTC().Format(time.RFC3339Nano), Download: signed,
 	})
+}
+
+func (s *server) verifyAndSignNativeJobArtifact(ctx context.Context, bucket state.ObjectBucket, provider objectstorage.Provider, sign objectstorage.SignRequest, artifact jobresult.Artifact) (objectstorage.SignedRequest, error) {
+	reader, ok := provider.(objectstorage.ObjectReader)
+	if !ok {
+		return objectstorage.SignedRequest{}, objectstorage.ErrUnsupported
+	}
+	if _, err := verifyJobManagedArtifact(ctx, reader, bucket.PhysicalName, sign.Key, artifact); err != nil {
+		return objectstorage.SignedRequest{}, err
+	}
+	if err := s.object.AdmitObjectURL(ctx, bucket, sign); err != nil {
+		return objectstorage.SignedRequest{}, err
+	}
+	return provider.Presign(ctx, bucket.PhysicalName, sign)
+}
+
+var jobArtifactVerificationSlots = make(chan struct{}, api.JobArtifactVerificationSlots)
+
+// Verification is a control-plane provider read, not customer-facing egress.
+// It still reserves a provider request, and cannot issue native download URLs.
+// Size and concurrency limits bound work even for objects that later fail
+// verification. The gateway independently binds redemption to these bytes.
+func (s *server) verifyMeteredJobArtifact(ctx context.Context, bucket state.ObjectBucket, provider objectstorage.Provider, key string, artifact jobresult.Artifact) error {
+	timelines, ok := s.store.(state.ObjectStorageTimelineStore)
+	if !ok {
+		return state.ErrObjectStorageRestoreFenced
+	}
+	if err := state.CheckObjectStorageServingTimeline(ctx, timelines); err != nil {
+		return err
+	}
+	if artifact.SizeBytes > api.JobArtifactVerificationMaxBytes {
+		return api.NewProblem(http.StatusUnprocessableEntity, "job_artifact_verification_limit", "Artifact exceeds verification limit", "Use the bucket download command and verify the result against the manifest.")
+	}
+	select {
+	case jobArtifactVerificationSlots <- struct{}{}:
+		defer func() { <-jobArtifactVerificationSlots }()
+	default:
+		return api.ErrCapacity("Artifact verification is busy; retry later.")
+	}
+	admission, ok := s.store.(state.ObjectReadAdmissionStore)
+	if !ok {
+		return state.ErrObjectUsageStale
+	}
+	policy := s.objectStorage.Accounting
+	checkDownload := func(needsVerification bool) error {
+		d, err := admission.ObjectReadAdmission(ctx, bucket.AccountID, bucket.ID, time.Now().UTC(), policy)
+		if err != nil {
+			return err
+		}
+		return d.CheckJobArtifactDownload(artifact.SizeBytes, needsVerification)
+	}
+	if err := checkDownload(true); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	signed, err := objectstorage.PresignObjectRead(ctx, provider, bucket.PhysicalName, http.MethodGet, key, 60)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, signed.URL, nil)
+	if err != nil {
+		return objectstorage.ErrUnavailable
+	}
+	for name, value := range signed.Headers {
+		req.Header.Set(name, value)
+	}
+	req.Header.Set("Accept-Encoding", "identity")
+	metrics, _ := s.store.(state.ObjectStorageProviderUsageStore)
+	if err := objectstorage.RecordGatewayProviderRequest(ctx, metrics, bucket.ID, time.Now().UTC(), policy); err != nil {
+		return err
+	}
+	// Check again immediately before dispatch. Issuance checks the fence
+	// inside the store transaction after verification, including on failover.
+	if err := state.CheckObjectStorageServingTimeline(ctx, timelines); err != nil {
+		return err
+	}
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return objectstorage.ErrUnavailable // Never surface a provider URL.
+	}
+	if resp.StatusCode == http.StatusOK && resp.ContentLength == artifact.SizeBytes && !resp.Uncompressed {
+		if _, err := verifyJobArtifactStream(resp.Body, artifact); err != nil {
+			return err
+		}
+		return checkDownload(false)
+	}
+	_ = resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return errJobManagedArtifactMismatch
+	case http.StatusNotFound:
+		return objectstorage.ErrNotFound
+	default:
+		return objectstorage.ErrUnavailable
+	}
 }
