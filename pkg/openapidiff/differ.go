@@ -205,15 +205,21 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 	typeBreak := base.Type != prop.Type && base.Type != "" && prop.Type != ""
 	baseNullable, propNullable := base.Nullable, prop.Nullable
 	nullabilityBreak := baseNullable != propNullable
+	typeUnverified := false
 	if release {
 		var baseKnown, propKnown bool
 		baseNullable, baseKnown = responseDeclaredNullability(base, baseSpec)
 		propNullable, propKnown = responseDeclaredNullability(prop, propSpec)
 		nullabilityBreak = baseKnown && propKnown && !baseNullable && propNullable && prop.Type != "null"
+		typeUnverified = (base.Type != prop.Type || base.Nullable != prop.Nullable) && propNullable &&
+			(!baseKnown || !propKnown) && !(baseKnown && baseNullable)
 	}
 	if release && base.Type != "" && prop.Type != "" {
 		typeBreak = responseTypeWidens(base, prop)
-		if !typeBreak && !nullabilityBreak && releaseSchemaPair(base, prop) && responseSchemaNarrows(base, prop, baseSpec, propSpec) {
+		if typeBreak && responseSnapshotHasOpaqueFacets(prop) {
+			typeBreak, typeUnverified = false, true
+		}
+		if !typeBreak && !nullabilityBreak && !typeUnverified && releaseSchemaPair(base, prop) && responseSchemaNarrows(base, prop, baseSpec, propSpec) {
 			result.narrowings = append(result.narrowings, AdditiveChange{
 				Kind: AdditiveResponseSchemaNarrowed, Path: path, Method: method, Status: status, MediaType: ct,
 			})
@@ -312,8 +318,14 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 			Code: unknownCode,
 		})
 	}
+	if typeUnverified && unknownCode == "" {
+		result.Unknowns = append(result.Unknowns, SchemaUnknown{
+			Path: path, Method: method, Status: status, MediaType: ct,
+			PathInSchema: "type", Code: SchemaUnknownUnsupportedSchemaChange,
+		})
+	}
 	if releaseSchemaPair(base, prop) {
-		if unknownCode == "" && (base.Type == "") != (prop.Type == "") {
+		if unknownCode == "" && !typeUnverified && (base.Type == "") != (prop.Type == "") {
 			result.Unknowns = append(result.Unknowns, SchemaUnknown{
 				Path: path, Method: method, Status: status, MediaType: ct,
 				PathInSchema: "type", Code: SchemaUnknownUnsupportedSchemaChange,
@@ -354,6 +366,14 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 	}
 	if base.Items != nil && prop.Items != nil && (!release || comparableResponseArrayItems(base, prop)) {
 		child := diffSchemaDepth(path, method, status, ct, base.Items, prop.Items, baseSpec, propSpec, depth+1, active)
+		if release && len(child.Breaks) != 0 && (responseSnapshotHasOpaqueFacets(base) || responseSnapshotHasOpaqueFacets(prop)) {
+			// Opaque array assertions may rule out the affected elements.
+			result.Unknowns = append(result.Unknowns, SchemaUnknown{
+				Path: path, Method: method, Status: status, MediaType: ct,
+				PathInSchema: "items", Code: SchemaUnknownUnsupportedSchemaChange,
+			})
+			child.Breaks = nil
+		}
 		result.narrowings = appendNestedNarrowings(result.narrowings, child.narrowings, "items")
 		for _, b := range child.Breaks {
 			b.PathInSchema = joinPath("items", b.PathInSchema)
@@ -387,6 +407,9 @@ func responseTypeWidens(base, prop *Schema) bool {
 	if responseAllowsType(base, prop.Type) {
 		return false
 	}
+	if base.Type == "integer" && prop.Type == "number" && responseNumbersAreIntegral(prop) {
+		return false
+	}
 	values, hasEnum := prop.Raw["enum"].([]any)
 	if !hasEnum {
 		return true
@@ -399,6 +422,14 @@ func responseTypeWidens(base, prop *Schema) bool {
 		}
 	}
 	return false
+}
+
+func responseNumbersAreIntegral(schema *Schema) bool {
+	if multiple := requestNumber(schema.Raw["multipleOf"]); multiple != nil && multiple.Sign() > 0 && multiple.IsInt() {
+		return true
+	}
+	minimum, maximum := requestNumber(schema.Raw["minimum"]), requestNumber(schema.Raw["maximum"])
+	return minimum != nil && maximum != nil && minimum.IsInt() && minimum.Cmp(maximum) == 0
 }
 
 func responseEnumValueType(value any) string {
@@ -425,25 +456,46 @@ func responseEnumValueType(value any) string {
 }
 
 func responseDeclaredNullability(schema *Schema, spec *Spec) (nullable, known bool) {
+	nullable, known = responseNullability(schema, spec, 0)
+	declared := schema.Type != "" || len(schemaTypeList(schema.Raw["type"])) != 0
+	return nullable, known && (!nullable || declared)
+}
+
+func responseNullability(schema *Schema, spec *Spec, depth int) (nullable, known bool) {
+	schema = resolveRef(schema, spec)
+	if schema == nil || schema.Ref != "" || depth >= maxSchemaComparisonDepth {
+		return true, false
+	}
+	openAPI31 := strings.HasPrefix(spec.OpenAPIVersion(), "3.1.")
 	if values, hasEnum := schema.Raw["enum"].([]any); hasEnum && !slices.Contains(values, nil) {
 		return false, true
 	}
+	if value, hasConst := schema.Raw["const"]; openAPI31 && hasConst && value != nil {
+		return false, true
+	}
 	if schema.Type != "" {
-		return responseAllowsType(schema, "null"), true
-	}
-	if strings.HasPrefix(spec.OpenAPIVersion(), "3.1.") {
-		// Larger unions retain their types in the document's raw schema.
-		types := schemaTypeList(schema.Raw["type"])
-		if !slices.Contains(types, "null") {
-			return false, len(types) > 0
+		if !responseAllowsType(schema, "null") {
+			return false, true
 		}
-		facets := schemaUnsupportedFacets(schema)
-		delete(facets, "type")
-		// Other assertions can still exclude null from a declared union.
-		return true, len(facets) == 0 && len(schema.OneOf) == 0 && len(schema.AnyOf) == 0 &&
-			len(schema.allOf) == 0 && schema.not == nil && len(schema.conditionals) == 0
+	} else if types := schemaTypeList(schema.Raw["type"]); openAPI31 && len(types) != 0 && !slices.Contains(types, "null") {
+		return false, true
 	}
-	return false, false
+	if schema.not != nil {
+		excluded, known := responseNullability(schema.not, spec, depth+1)
+		if !known || excluded {
+			return !known, known
+		}
+	}
+	if responseSnapshotHasOpaqueFacets(schema) || len(schema.OneOf) != 0 || len(schema.AnyOf) != 0 ||
+		len(schema.allOf) != 0 || len(schema.conditionals) != 0 {
+		return true, false
+	}
+	return true, true
+}
+
+func responseSnapshotHasOpaqueFacets(schema *Schema) bool {
+	return schema.projection == snapshotSchemaProjection && schema.Raw == nil &&
+		schema.UnsupportedFacetsSHA256 != emptyUnsupportedFacetsSHA256
 }
 
 // Record a compatible refinement when the response's declared types narrow

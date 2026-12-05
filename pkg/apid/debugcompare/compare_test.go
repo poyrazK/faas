@@ -100,10 +100,14 @@ func TestBuildRetainedComparison(t *testing.T) {
 
 func TestBuildRejectsInvalidWindowsBeforeReads(t *testing.T) {
 	now := time.Date(2026, 10, 17, 12, 0, 0, 0, time.UTC)
-	for _, mode := range []string{"source", "target", "nil_uuid", "zero", "negative", "malformed", "overflow_days", "invalid_until", "future_until", "expired_until"} {
+	for _, mode := range []string{"source", "target", "nil_uuid", "zero", "negative", "malformed", "overflow_days", "invalid_until", "future_until", "expired_until", "partial_minute_until", "subminute_duration"} {
 		t.Run(mode, func(t *testing.T) {
 			req := api.DebugCompareRequest{Source: sourceID, Mirror: targetID}
 			switch mode {
+			case "partial_minute_until":
+				req.Until = now.Add(-30 * time.Second).Format(time.RFC3339Nano)
+			case "subminute_duration":
+				req.Since = "30s"
 			case "source":
 				req.Source = "bad"
 			case "target":
@@ -133,5 +137,25 @@ func TestBuildRejectsInvalidWindowsBeforeReads(t *testing.T) {
 				t.Fatalf("expected validation: %+v", problem)
 			}
 		})
+	}
+}
+
+func TestBuildUsesCompleteMinutesAfterRetention(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 3, 30, 0, time.UTC)
+	wantEnd := now.Add(-api.RequestAnalyticsSettleLag).Truncate(time.Minute)
+	wantStart := now.Add(-24 * time.Hour).Truncate(time.Minute).Add(time.Minute)
+	req := api.DebugCompareRequest{Source: sourceID, Mirror: targetID, Since: "2d"}
+	calls := 0
+	out, problem := debugcompare.Build(t.Context(), "app-1", req, 1, now,
+		func(_ context.Context, _ string, start, end time.Time, _ string) (map[string]debugcompare.Stats, error) {
+			calls++
+			if !start.Equal(wantStart) || !end.Equal(wantEnd) {
+				t.Fatalf("queried [%s, %s), want [%s, %s)", start, end, wantStart, wantEnd)
+			}
+			return nil, nil
+		}, nil)
+	if problem != nil || calls != 2 || out.WindowStart != wantStart.Format(time.RFC3339) ||
+		out.WindowEnd != wantEnd.Format(time.RFC3339) || out.RetentionClamped == nil || !*out.RetentionClamped {
+		t.Fatalf("wrong window evidence: %+v, %+v", out, problem)
 	}
 }

@@ -1746,11 +1746,11 @@ func debugTelemetryRowToItem(row sqlc.ListRequestTelemetryByAppRow) api.DebugTel
 	)
 }
 
-// The gateway writes summary buckets on minute boundaries. A singleton can
-// also fall exactly on a boundary, so require an unambiguous time before
-// offering individual evidence from a release comparison.
+// The gateway writes summary buckets on minute boundaries. A singleton with
+// retained trace evidence still supports an individual request drill-down.
 func isDebugTelemetrySummary(row sqlc.ListRequestTelemetryByAppRow) bool {
-	return row.Count > 1 || !row.ReceivedAt.Valid || row.ReceivedAt.Time.Equal(row.ReceivedAt.Time.Truncate(time.Minute))
+	return row.Count > 1 || !row.ReceivedAt.Valid ||
+		!row.HasTraceEvidence && row.ReceivedAt.Time.Equal(row.ReceivedAt.Time.Truncate(time.Minute))
 }
 
 func debugTelemetryGetRowToItem(row sqlc.GetRequestTelemetryByAppAndIdentifierRow) api.DebugTelemetryRequestItem {

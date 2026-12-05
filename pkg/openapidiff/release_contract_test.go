@@ -1095,11 +1095,17 @@ func TestDeploymentContractReportsResponseTypeDirection(t *testing.T) {
 	}{
 		{name: "output narrows from number to integer", baseline: number, target: integer, additions: 1},
 		{name: "output widens from integer to number", baseline: integer, target: number, breakingKind: "type_change"},
+		{name: "numeric bounds permit only one integer", baseline: `{"type":"integer","minimum":1,"maximum":1}`, target: `{"type":"number","minimum":1,"maximum":1}`},
+		{name: "numeric interval permits fractional values", baseline: `{"type":"integer","minimum":1,"maximum":2}`, target: `{"type":"number","minimum":1,"maximum":2}`, breakingKind: "type_change"},
+		{name: "whole multiple excludes fractional outputs", baseline: `{"type":"integer","multipleOf":2}`, target: `{"type":"number","multipleOf":2}`},
 		{name: "integer enum keeps the same outputs after widening", baseline: `{"type":"integer","enum":[1,2]}`, target: `{"type":"number","enum":[1,2]}`},
 		{name: "integer enum keeps the same outputs after narrowing", baseline: `{"type":"number","enum":[1,2]}`, target: `{"type":"integer","enum":[1,2]}`},
 		{name: "numeric widening admits a fractional enum value", baseline: `{"type":"integer","enum":[1,1.5]}`, target: `{"type":"number","enum":[1,1.5]}`, breakingKind: "type_change"},
 		{name: "output no longer permits null", baseline: nullableText, target: text, additions: 1},
 		{name: "output starts permitting null", baseline: text, target: nullableText, breakingKind: "nullability_change"},
+		{name: "negation excludes newly declared null", baseline: `{"type":"string","not":{"type":"null"}}`, target: `{"type":["string","null"],"not":{"type":"null"}}`},
+		{name: "negation still allows newly declared null", baseline: `{"type":"string","not":{"type":"integer"}}`, target: `{"type":["string","null"],"not":{"type":"integer"}}`, breakingKind: "nullability_change"},
+		{name: "opaque composition makes declared nullability unverified", baseline: `{"type":"string","allOf":[{"type":"string"}]}`, target: `{"type":["string","null"],"allOf":[{"type":"string"}]}`, unknowns: 1},
 		{name: "enum excludes the newly declared null type", baseline: `{"type":"string","enum":["ready"]}`, target: `{"type":["string","null"],"enum":["ready"]}`},
 		{name: "enum already excluded the removed null type", baseline: `{"type":["string","null"],"enum":["ready"]}`, target: `{"type":"string","enum":["ready"]}`},
 		{name: "nullable widening admits an enum's null value", baseline: `{"type":"string","enum":["ready",null]}`, target: `{"type":["string","null"],"enum":["ready",null]}`, breakingKind: "nullability_change"},
@@ -1176,6 +1182,27 @@ func TestDeploymentContractSnapshotNarrowingKeepsPromotionBehavior(t *testing.T)
 	CompareDeploymentContracts(base, target, false, &out)
 	if out.Status != api.ReleaseDiffContractPartial || out.BreakingCount+out.AdditionCount+out.UnknownCount != 0 {
 		t.Fatalf("array keywords cannot change a retained string response schema: %+v", out)
+	}
+	for _, tc := range []struct {
+		name, before, after, location string
+		breaks, unknowns              int
+	}{
+		{name: "enum may constrain declared type", before: `{"type":"integer","enum":[1,2]}`, after: `{"type":"number","enum":[1,2]}`, location: "type", unknowns: 1},
+		{name: "enum may constrain nullability", before: `{"type":"string","enum":["ready"]}`, after: `{"type":["string","null"],"enum":["ready"]}`, location: "type", unknowns: 1},
+		{name: "array limit may prevent any items", before: `{"type":"array","maxItems":0,"items":{"type":"string"}}`, after: `{"type":"array","maxItems":0,"items":{"type":"integer"}}`, location: "items", unknowns: 1},
+		{name: "concrete type widening", before: `{"type":"integer"}`, after: `{"type":"number"}`, breaks: 1},
+		{name: "concrete item type change", before: `{"type":"array","items":{"type":"string"}}`, after: `{"type":"array","items":{"type":"integer"}}`, breaks: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, _ := snapshot(tc.before)
+			target, _ := snapshot(tc.after)
+			out := api.ReleaseDiffAPIContract{RequestStatus: api.ReleaseDiffContractUnavailable}
+			CompareDeploymentContracts(base, target, false, &out)
+			if out.Status != api.ReleaseDiffContractPartial || out.BreakingCount != tc.breaks || out.UnknownCount != tc.unknowns ||
+				(tc.unknowns > 0 && out.Unknowns[0].Location != tc.location) {
+				t.Fatalf("unexpected snapshot comparison: %+v", out)
+			}
+		})
 	}
 }
 

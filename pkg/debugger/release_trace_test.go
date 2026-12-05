@@ -57,11 +57,16 @@ func TestReleaseTraceBreakdownCapsBeforeReadingLookahead(t *testing.T) {
 func TestReleaseTraceBreakdownRecognizesAppIngress(t *testing.T) {
 	for _, tc := range []struct {
 		name, serverKind   string
+		parentRemote       *bool
+		separateRoot       bool
 		missingChildParent bool
 		wantUsable         int
 	}{
 		{name: "OTLP server", serverKind: "SPAN_KIND_SERVER", wantUsable: 1},
 		{name: "retained server", serverKind: "SERVER", wantUsable: 1},
+		{name: "known remote caller", serverKind: "SPAN_KIND_SERVER", parentRemote: new(true), wantUsable: 1},
+		{name: "known local caller", serverKind: "SPAN_KIND_SERVER", parentRemote: new(false)},
+		{name: "multiple roots with unknown caller", serverKind: "SPAN_KIND_SERVER", separateRoot: true},
 		{name: "non-server root", serverKind: "SPAN_KIND_INTERNAL"},
 		{name: "missing local parent", serverKind: "SPAN_KIND_SERVER", missingChildParent: true},
 	} {
@@ -73,6 +78,11 @@ func TestReleaseTraceBreakdownRecognizesAppIngress(t *testing.T) {
 			}
 			spans[0].Kind = tc.serverKind
 			spans[0].ParentSpanID = "upstream-caller"
+			spans[0].ParentRemote = tc.parentRemote
+			if tc.separateRoot {
+				spans = append(spans, StoredSpan{TraceID: row.TraceID, SpanID: "other-root", Kind: "SERVER",
+					StartTimeUnixNano: spans[0].StartTimeUnixNano, EndTimeUnixNano: spans[0].EndTimeUnixNano})
+			}
 			if tc.missingChildParent {
 				spans[1].ParentSpanID = "missing-internal-span"
 			}

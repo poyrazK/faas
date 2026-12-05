@@ -14,6 +14,11 @@ func selectSavedComparison(ctx context.Context, out *api.DebugCompareResponse, r
 	if problem != nil {
 		return bounds{}, bounds{}, problem
 	}
+	if !isCompleteMinute(before.start) || !isCompleteMinute(before.end) ||
+		!isCompleteMinute(after.start) || !isCompleteMinute(after.end) {
+		return bounds{}, bounds{}, api.NewProblem(http.StatusConflict, "release_comparison_window_unaligned",
+			"Saved window cuts through telemetry minutes", "Choose a new comparison window using complete telemetry minutes.")
+	}
 	if !paired {
 		setSharedWindow(out, before, false)
 		return before, before, nil

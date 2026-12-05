@@ -92,29 +92,35 @@ func sharedWindow(req api.DebugCompareRequest, retentionDays int, now time.Time)
 	if !ok {
 		return bounds{}, false, api.ErrValidation("since must be a positive duration or whole days")
 	}
-	end := now.UTC().Add(-api.RequestAnalyticsSettleLag)
+	end := now.UTC().Add(-api.RequestAnalyticsSettleLag).Truncate(time.Minute)
 	if req.Until != "" {
 		var err error
 		end, err = time.Parse(time.RFC3339Nano, req.Until)
-		if err != nil || end.After(now) {
-			return bounds{}, false, api.ErrValidation("until must be an RFC3339 timestamp at or before now")
+		if err != nil || end.After(now) || !isCompleteMinute(end) {
+			return bounds{}, false, api.ErrValidation("until must be an RFC3339 minute boundary at or before now")
 		}
 	}
 	return retainedWindow(bounds{start: end.Add(-duration), end: end}, retentionDays, now, "comparison")
 }
 
 func retainedWindow(window bounds, retentionDays int, now time.Time, label string) (bounds, bool, *api.Problem) {
+	retentionClamped := false
 	if retentionDays > 0 {
 		floor := now.Add(-time.Duration(retentionDays) * 24 * time.Hour)
 		if !window.end.After(floor) {
 			return bounds{}, false, api.ErrValidation(label + " window ends outside retained telemetry")
 		}
 		if window.start.Before(floor) {
-			window.start = floor
-			return window, true, nil
+			window.start, retentionClamped = floor, true
 		}
 	}
-	return window, false, nil
+	// The recorder timestamps collapsed rows at the beginning of the minute.
+	// Only complete buckets belong to the advertised interval.
+	window.start = nextCompleteMinute(window.start)
+	if !window.start.Before(window.end) {
+		return bounds{}, false, api.ErrValidation(label + " window must contain at least one complete telemetry minute")
+	}
+	return window, retentionClamped, nil
 }
 
 func lookback(raw string) (time.Duration, bool) {

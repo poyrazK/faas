@@ -58,8 +58,9 @@ func selectBeforeAfter(ctx context.Context, out *api.DebugCompareResponse, req a
 	} else {
 		baselineEnd, baselineErr := time.Parse(time.RFC3339Nano, req.BeforeAfter.BaselineUntil)
 		targetEnd, targetErr := time.Parse(time.RFC3339Nano, req.BeforeAfter.TargetUntil)
-		if baselineErr != nil || targetErr != nil || baselineEnd.After(now) || targetEnd.After(now) {
-			return bounds{}, bounds{}, api.ErrValidation("baseline_until and target_until must both be RFC3339 timestamps at or before now")
+		if baselineErr != nil || targetErr != nil || baselineEnd.After(now) || targetEnd.After(now) ||
+			!isCompleteMinute(baselineEnd) || !isCompleteMinute(targetEnd) {
+			return bounds{}, bounds{}, api.ErrValidation("baseline_until and target_until must both be RFC3339 minute boundaries at or before now")
 		}
 		before = bounds{start: baselineEnd.Add(-duration), end: baselineEnd}
 		after = bounds{start: targetEnd.Add(-duration), end: targetEnd}

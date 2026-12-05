@@ -90,11 +90,21 @@ func releaseTraceCriticalPath(spans []api.DebugTelemetrySpan) *api.DebugRequestC
 	for _, span := range spans {
 		spanIDs[span.SpanID] = true
 	}
+	roots := 0
+	for _, span := range spans {
+		if !spanIDs[span.ParentSpanID] {
+			roots++
+		}
+	}
 	for i := range spans {
 		span := &spans[i]
-		// Release evidence is app-scoped. A server span whose caller is
-		// outside the retained graph serves as an app-local root.
-		if !spanIDs[span.ParentSpanID] && (strings.EqualFold(span.Kind, "SERVER") || strings.EqualFold(span.Kind, "SPAN_KIND_SERVER")) {
+		if span.ParentSpanID == "" || spanIDs[span.ParentSpanID] ||
+			!(strings.EqualFold(span.Kind, "SERVER") || strings.EqualFold(span.Kind, "SPAN_KIND_SERVER")) {
+			continue
+		}
+		// Allow an off-process caller as a boundary. Older summaries lack
+		// the hint, so only infer ingress for a graph with one root.
+		if span.ParentRemote != nil && *span.ParentRemote || span.ParentRemote == nil && roots == 1 {
 			span.ParentSpanID = ""
 		}
 	}

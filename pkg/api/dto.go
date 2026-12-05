@@ -12400,9 +12400,11 @@ type DebugRunningResponse struct {
 // request evidence endpoint. Attributes and status messages are intentionally
 // omitted; DBStatement is a sanitized fingerprint rather than raw SQL.
 type DebugTelemetrySpan struct {
-	TraceID       string `json:"trace_id"`
-	SpanID        string `json:"span_id"`
-	ParentSpanID  string `json:"parent_span_id,omitempty"`
+	TraceID      string `json:"trace_id"`
+	SpanID       string `json:"span_id"`
+	ParentSpanID string `json:"parent_span_id,omitempty"`
+	// ParentRemote is an internal OTLP hint. Nil means the producer did not supply it.
+	ParentRemote  *bool  `json:"-"`
 	Name          string `json:"name"`
 	Kind          string `json:"kind"`
 	StartTime     string `json:"start_time,omitempty"`

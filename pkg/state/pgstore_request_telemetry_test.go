@@ -529,6 +529,53 @@ func TestPgStoreRequestTelemetry_PerDeployment(t *testing.T) {
 	}
 }
 
+func TestPgStoreReleaseCompareTraceSamplesIncludesMinuteBoundary(t *testing.T) {
+	store, _, ctx := pgStoreWithPool(t)
+	account, app, deployment := uuid.New(), uuid.New(), uuid.New()
+	accountID := pgtype.UUID{Bytes: account, Valid: true}
+	appID := pgtype.UUID{Bytes: app, Valid: true}
+	deploymentID := pgtype.UUID{Bytes: deployment, Valid: true}
+	minute := time.Now().UTC().Truncate(time.Minute)
+	traceAtBoundary := "00000000000000000000000000000001"
+	traceAfterBoundary := "00000000000000000000000000000002"
+	for _, row := range []struct {
+		trace string
+		at    time.Time
+		count int32
+		spans bool
+	}{
+		{traceAtBoundary, minute, 1, true},
+		{traceAfterBoundary, minute.Add(time.Microsecond), 1, false},
+		{"00000000000000000000000000000003", minute, 1, false},
+		{"00000000000000000000000000000004", minute, 2, true},
+	} {
+		err := store.InsertRequestTelemetry(ctx, sqlc.InsertRequestTelemetryParams{
+			AccountID: accountID, AppID: appID, DeploymentID: deploymentID,
+			Route: "GET /checkout", Method: "GET", Status: 200, LatencyMs: 2000, Count: row.count,
+			ReceivedAt: pgtype.Timestamptz{Time: row.at, Valid: true}, TraceID: pgtype.Text{String: row.trace, Valid: true},
+			UaFamily: "__unknown__", ReferrerHost: "__none__", Country: "__unknown__",
+		})
+		if err != nil {
+			t.Fatalf("insert telemetry: %v", err)
+		}
+		if row.spans {
+			if err := store.UpdateSpansSummary(ctx, state.SpansSummaryTarget{TraceID: row.trace, AccountID: account},
+				[]byte(`[{"span_id":"ingress","duration_nanos":2000000000}]`), 20); err != nil {
+				t.Fatalf("write span summary: %v", err)
+			}
+		}
+	}
+	rows, err := store.ListReleaseCompareTraceSamples(ctx, sqlc.ListReleaseCompareTraceSamplesParams{
+		AccountID: accountID, AppID: appID, DeploymentID: deploymentID, Route: "GET /checkout",
+		WindowStart:  pgtype.Timestamptz{Time: minute, Valid: true},
+		WindowEnd:    pgtype.Timestamptz{Time: minute.Add(time.Minute), Valid: true},
+		MinLatencyMs: 1000, SampleLimit: 20,
+	})
+	if err != nil || len(rows) != 2 || rows[0].TraceID.String != traceAfterBoundary || rows[1].TraceID.String != traceAtBoundary {
+		t.Fatalf("unexpected trace sample rows: %+v, %v", rows, err)
+	}
+}
+
 // TestPgStoreRequestTelemetry_BaselineP95 pins the regression-
 // detector's per-route p95 baseline path. Three rows with
 // different latencies → the baseline query returns ONE row

@@ -114,3 +114,18 @@ func TestSavedRolloutKeepsTheOriginalCutoff(t *testing.T) {
 		})
 	}
 }
+
+func TestSavedPartialMinuteWindowRequiresNewComparison(t *testing.T) {
+	now := time.Date(2026, 12, 5, 13, 0, 0, 0, time.UTC)
+	req := api.DebugCompareRequest{Source: sourceID, Mirror: targetID, Windows: &api.DebugCompareSavedWindows{
+		Baseline: api.DebugCompareInterval{Start: "2026-12-05T12:00:30Z", End: "2026-12-05T12:01:30Z"},
+	}}
+	_, problem := debugcompare.Build(t.Context(), "app-1", req, 1, now,
+		func(context.Context, string, time.Time, time.Time, string) (map[string]debugcompare.Stats, error) {
+			t.Fatal("legacy partial-minute interval reached telemetry")
+			return nil, nil
+		}, nil)
+	if problem == nil || problem.Status != http.StatusConflict || problem.Code != "release_comparison_window_unaligned" {
+		t.Fatalf("expected an unaligned-window conflict: %+v", problem)
+	}
+}

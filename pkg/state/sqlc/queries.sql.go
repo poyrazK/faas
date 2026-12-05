@@ -58973,7 +58973,8 @@ WHERE app_id = $1
   AND (NOT $8::boolean
        OR (NOT platform_refusal AND NOT deployment_pinned AND NOT long_lived AND NOT cold_boot))
   AND count = 1
-  AND received_at <> date_trunc('minute', received_at)
+  AND (received_at <> date_trunc('minute', received_at)
+       OR (trace_id IS NOT NULL AND NOT trace_inferred AND spans_summary IS NOT NULL))
 ORDER BY received_at DESC, id DESC
 LIMIT $9::int
 `
@@ -58999,7 +59000,7 @@ type ListReleaseCompareTraceSamplesRow struct {
 
 // Release trace breakdowns compare the newest individually retained slow
 // requests, including rows with missing spans so coverage remains visible.
-// The publisher writes summary buckets at minute boundaries.
+// At minute boundaries, retain single-request rows with span evidence.
 func (q *Queries) ListReleaseCompareTraceSamples(ctx context.Context, db DBTX, arg ListReleaseCompareTraceSamplesParams) ([]ListReleaseCompareTraceSamplesRow, error) {
 	rows, err := db.Query(ctx, listReleaseCompareTraceSamples,
 		arg.AppID,
@@ -59309,7 +59310,8 @@ SELECT id, app_id, deployment_id, route, method, status, latency_ms, count,
        cold_boot, trace_id, received_at, wake_id, instance_id,
        guest_duration_ms, guest_runtime, guest_outcome, guest_error_class,
        consumer_id, node_id, region, commit_sha, deployment_tag,
-       deployment_created_at, image_digest
+       deployment_created_at, image_digest,
+       (trace_id IS NOT NULL AND NOT trace_inferred AND spans_summary IS NOT NULL)::boolean AS has_trace_evidence
 FROM request_telemetry
 WHERE account_id = $1
   AND platform_tenant_id = $2
@@ -59363,6 +59365,7 @@ type ListRequestTelemetryByPlatformTenantRow struct {
 	DeploymentTag       string
 	DeploymentCreatedAt string
 	ImageDigest         string
+	HasTraceEvidence    bool
 }
 
 // Cross-app support view for a platform customer. Always constrain by both
@@ -59412,6 +59415,7 @@ func (q *Queries) ListRequestTelemetryByPlatformTenant(ctx context.Context, db D
 			&i.DeploymentTag,
 			&i.DeploymentCreatedAt,
 			&i.ImageDigest,
+			&i.HasTraceEvidence,
 		); err != nil {
 			return nil, err
 		}

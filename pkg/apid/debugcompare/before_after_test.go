@@ -79,7 +79,7 @@ func TestBuildManualWindowsAndUnavailableHandoffs(t *testing.T) {
 	now := time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC)
 	baselineEnd := now.Add(-2 * time.Hour)
 	targetEnd := now.Add(-20 * time.Minute)
-	manual := api.DebugCompareRequest{Source: sourceID, Mirror: targetID, Since: "15m",
+	manual := api.DebugCompareRequest{Source: sourceID, Mirror: targetID, Since: "15m30s",
 		BeforeAfter: &api.DebugCompareBeforeAfterRequest{
 			BaselineUntil: baselineEnd.Format(time.RFC3339), TargetUntil: targetEnd.Format(time.RFC3339),
 		}}
@@ -111,6 +111,7 @@ func TestBuildManualWindowsAndUnavailableHandoffs(t *testing.T) {
 		{"unknown", api.DebugCompareBeforeAfterRequest{}, time.Time{}, http.StatusConflict, "release_cutover_unavailable"},
 		{"pending", api.DebugCompareBeforeAfterRequest{}, now.Add(-10 * time.Second), http.StatusConflict, "release_cutover_telemetry_pending"},
 		{"one manual end", api.DebugCompareBeforeAfterRequest{BaselineUntil: baselineEnd.Format(time.RFC3339)}, time.Time{}, http.StatusBadRequest, ""},
+		{"partial manual minute", api.DebugCompareBeforeAfterRequest{BaselineUntil: baselineEnd.Format(time.RFC3339), TargetUntil: targetEnd.Add(30 * time.Second).Format(time.RFC3339)}, time.Time{}, http.StatusBadRequest, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, problem := debugcompare.Build(t.Context(), "app-1", api.DebugCompareRequest{Source: sourceID, Mirror: targetID, BeforeAfter: &tc.ends}, 1, now,
