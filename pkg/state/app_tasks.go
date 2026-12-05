@@ -310,6 +310,11 @@ func resolveCreateAppTask(params CreateAppTaskParams) (CreateAppTaskParams, erro
 	if err := validateAppTaskCommand(params.Command); err != nil {
 		return CreateAppTaskParams{}, err
 	}
+	// ADR-20261204214006: the database task SQL built-in never runs as an app
+	// task; only a database task, which owns no app, may run it.
+	if api.IsPostgresTaskSQLCommand(params.Command) {
+		return CreateAppTaskParams{}, fmt.Errorf("%w: the database task SQL built-in never runs as an app task", ErrAppTaskInvalid)
+	}
 	// ADR-20261201151132: a schema task runs only the SQL built-in, without a
 	// tty, and the SQL built-in runs only as a schema task, because the task
 	// receives a migration credential.
