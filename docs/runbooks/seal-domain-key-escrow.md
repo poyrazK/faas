@@ -103,10 +103,10 @@ with three differences:
 - If a move to a post-quantum key is abandoned after readers published
   `<d>-pq`, and no writer was ever switched to that recipient, a later attempt
   with a new post-quantum key fails verify: only the abandoned key could move
-  that probe. Delete the row from the control-plane database, then publish
-  again: `DELETE FROM seal_domain_probe WHERE domain = '<d>-pq';`. Never do
-  this while a writer seals to the recipient in that row: values sealed to it
-  would be stranded.
+  that probe. Remove that row with the break-glass recipe
+  [Clear an abandoned post-quantum seal-domain probe](../break-glass/database-repair.md#clear-an-abandoned-post-quantum-seal-domain-probe),
+  then publish again. Never do this while a writer seals to the recipient in
+  that row: values sealed to it would be stranded.
 
 The fleet identity is not rotated. It is retired
 (`faas_compute_fleet_key_retired`, then the control-plane contract).
