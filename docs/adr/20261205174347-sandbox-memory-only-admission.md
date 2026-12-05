@@ -104,7 +104,7 @@ These terms replace `ram_mb + 8` for a session, behind schedd `FAAS_SCHEDD_SANDB
 
 | Session state | Charge |
 |---|---|
-| sampled (running, frozen or compressed) | max(anon + shmem + zswap pool bytes of its VM cgroup, `SandboxChargeFloorMB`) + 8 MB |
+| sampled (running, frozen or compressed) | max(anon + shmem + file_mapped + zswap pool bytes of its VM cgroup, `SandboxChargeFloorMB`) + 8 MB. file_mapped is the guest memory a VM restored from a snapshot has read but not written: the restore maps the snapshot file privately. |
 | admitted, no sample yet | `SandboxStartChargeMB` + 8 MB |
 
 The charge is capped at `ram_mb` + 8 MB.
