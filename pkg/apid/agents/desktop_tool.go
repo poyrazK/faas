@@ -113,7 +113,7 @@ func desktopTool() rapTool {
 				"screenshot": map[string]any{"type": "boolean",
 					"description": "Keep a screenshot of the screen after the action; true when omitted"},
 				"settle_ms": map[string]any{"type": "integer", "minimum": 0, "maximum": api.SandboxDesktopSettleMaxMS,
-					"description": fmt.Sprintf("At most this many milliseconds to wait after the action for the screen to stop changing before the screenshot; %d when omitted, none for screenshot, windows and tree", api.SandboxDesktopSettleDefaultMS)},
+					"description": fmt.Sprintf("At most this many milliseconds to wait after the action for the screen to stop changing before the screenshot; %d when omitted, none for screenshot, windows and tree; give it there to let the screen redraw after an action taken with screenshot false", api.SandboxDesktopSettleDefaultMS)},
 			},
 			"required":             []string{"action"},
 			"additionalProperties": false,

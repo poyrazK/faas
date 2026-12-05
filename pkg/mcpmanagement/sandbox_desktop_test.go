@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/jpeg"
 	"net/http"
@@ -471,6 +472,48 @@ func TestCreateSandboxPassesTheDesktopResolution(t *testing.T) {
 // action runs, the longest settle, a screenshot and the tree, each run up to
 // desktopActionTimeout; the screenshot tool's covers the screen and the
 // window list (ADR-20261124075005 amendment 3).
+// TestActOnceLimits: the one act command gets the action's time, the settle
+// bound and a screenshot margin; its action output keeps the text cap; and
+// an older image's refusal is known by the flag, whatever argparse's
+// language.
+func TestActOnceLimits(t *testing.T) {
+	var gotTimeout time.Duration
+	stdout := `{"output":"","screenshot":""}`
+	m := &management{desktopExec: func(_ context.Context, _ string, _ []string, _ map[string]string, timeout time.Duration, _ int) (DesktopExecResult, error) {
+		gotTimeout = timeout
+		return DesktopExecResult{Stdout: stdout}, nil
+	}}
+	argv := []string{"act", "--settle-ms", "5000", "--print-screenshot", "png", "--", "type", "--", "x"}
+	if _, _, err := m.desktopActOnce(context.Background(), "sbx-desktop", argv, 5000); err != nil {
+		t.Fatal(err)
+	}
+	if want := desktopActionTimeout + 5*time.Second + desktopActOnceMargin; gotTimeout != want {
+		t.Fatalf("act timeout %s, want %s", gotTimeout, want)
+	}
+	if act := managementToolTimeout("gregale_act_sandbox_desktop", 0); act < gotTimeout+desktopActionTimeout {
+		t.Fatalf("act tool timeout %s does not cover the act command and a tree", act)
+	}
+
+	line, _ := json.Marshal(map[string]string{"output": strings.Repeat("x", desktopTextOutputMax+1), "screenshot": ""})
+	stdout = string(line)
+	_, _, err := m.desktopActOnce(context.Background(), "sbx-desktop", []string{"act", "--", "element", "2", "press"}, 0)
+	var in *inputError
+	if !errors.As(err, &in) || in.code != "response_too_large" || !strings.Contains(in.message, "element") || strings.Contains(in.message, "jpeg") {
+		t.Fatalf("large output = %v", err)
+	}
+
+	for msg, want := range map[string]bool{
+		"unrecognized arguments: --print-screenshot":         true,
+		"argumentos no reconocidos: --print-screenshot jpeg": true,
+		"x must be within the 1024-pixel screen; got 1500":   false,
+		"screenshot and print-screenshot do not go together": false,
+	} {
+		if got := desktopActOnceUnknown(invalid("invalid_argument", msg)); got != want {
+			t.Errorf("desktopActOnceUnknown(%q) = %v, want %v", msg, got, want)
+		}
+	}
+}
+
 func TestDesktopToolTimeoutsCoverEveryRun(t *testing.T) {
 	fallback := 30 * time.Second
 	act := managementToolTimeout("gregale_act_sandbox_desktop", fallback)

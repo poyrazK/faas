@@ -51,14 +51,18 @@ const (
 	desktopWindowsMax    = api.SandboxDesktopMCPWindowsMax
 )
 
-// desktopActToolTimeout covers the act tool's runs: up to two for the action
+// desktopActOnceMargin is the act command's time for its screenshot, beyond
+// the action's own time and the settle wait (amendment 15).
+const desktopActOnceMargin = 10 * time.Second
+
+// desktopActToolTimeout covers the act tool's runs: the one act command, or up to two for the action
 // (a move before a scroll at a point), the settle wait, the screenshot and
 // the tree.
 // desktopScreenshotToolTimeout covers a screenshot, the window list and
 // focused window, and the tree.
 // sandboxToolTimeout covers only one run.
 var (
-	desktopActToolTimeout        = 4*desktopActionTimeout + time.Duration(api.SandboxDesktopSettleMaxMS)*time.Millisecond + 10*time.Second
+	desktopActToolTimeout        = 4*desktopActionTimeout + time.Duration(api.SandboxDesktopSettleMaxMS)*time.Millisecond + desktopActOnceMargin + 10*time.Second
 	desktopScreenshotToolTimeout = 4*desktopActionTimeout + 10*time.Second
 )
 
@@ -241,7 +245,7 @@ func (m *management) actSandboxDesktop(ctx context.Context, a actSandboxDesktopA
 		// (ADR-20261124075005 amendment 15); a desktop whose image predates
 		// it refuses the flag before running anything, and gets the steps.
 		if argv := desktopActOnceArgv(steps, shot); argv != nil {
-			output, screen, err := m.desktopActOnce(ctx, a.SandboxID, argv)
+			output, screen, err := m.desktopActOnce(ctx, a.SandboxID, argv, shot.settle)
 			if err == nil {
 				return m.actAnswer(ctx, a.SandboxID, shot, out, output, screen)
 			}
@@ -300,8 +304,13 @@ func desktopActOnceArgv(steps [][]string, shot *actShot) []string {
 
 // desktopActOnce runs an act --print-screenshot command and returns the
 // action's output and the base64 screen.
-func (m *management) desktopActOnce(ctx context.Context, id string, argv []string) (string, string, error) {
-	raw, err := m.desktopRun(ctx, id, argv, desktopScreenshotMax+desktopTextOutputMax)
+// Its exec gets the action's own time, the settle wait's bound and
+// desktopActOnceMargin for the screenshot, so a long type is not cut off by
+// the wait after it; the action's output stays within desktopTextOutputMax,
+// as when it ran alone.
+func (m *management) desktopActOnce(ctx context.Context, id string, argv []string, settle int) (string, string, error) {
+	timeout := desktopActionTimeout + time.Duration(settle)*time.Millisecond + desktopActOnceMargin
+	raw, err := m.desktopRunFor(ctx, id, argv, desktopScreenshotMax+desktopTextOutputMax, timeout)
 	if err != nil {
 		return "", "", err
 	}
@@ -312,15 +321,32 @@ func (m *management) desktopActOnce(ctx context.Context, id string, argv []strin
 	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &answer); err != nil {
 		return "", "", invalid("invalid_response", "the desktop answered an unreadable screenshot")
 	}
+	if len(answer.Output) > desktopTextOutputMax {
+		name := desktopCommandName(argv)
+		return "", "", invalid("response_too_large", "the desktop's "+name+" answer is larger than this tool takes; "+desktopTooLargeHint(name))
+	}
 	return answer.Output, answer.Screenshot, nil
 }
 
 // desktopActOnceUnknown reports whether err is gregale-desktop refusing
 // act's --print-screenshot: an image older than amendment 15, which parsed
-// nothing further and ran nothing.
+// nothing further and ran nothing. It matches argparse's refusal by the
+// flag alone, as argparse translates the rest of its message; a newer image
+// takes every --print-screenshot value this tool sends.
 func desktopActOnceUnknown(err error) bool {
 	var in *inputError
-	return errors.As(err, &in) && in.code == "invalid_argument" && strings.Contains(in.message, "unrecognized arguments: --print-screenshot")
+	return errors.As(err, &in) && in.code == "invalid_argument" && strings.Contains(in.message, "--print-screenshot")
+}
+
+// desktopCommandName is the command a gregale-desktop argv runs: act's
+// inner command, or argv's first.
+func desktopCommandName(argv []string) string {
+	if argv[0] == "act" {
+		if i := slices.Index(argv, "--"); i >= 0 && i+1 < len(argv) {
+			return argv[i+1]
+		}
+	}
+	return argv[0]
 }
 
 // actShotOptions checks an act call's screenshot fields, and is nil when the
@@ -652,29 +678,31 @@ func (m *management) desktopWindows(ctx context.Context, id string) ([]map[strin
 // stdout. Its usage refusals (exit 2) are the agent's to fix; a session
 // without gregale-desktop is not a desktop.
 func (m *management) desktopRun(ctx context.Context, id string, argv []string, maxOutput int) (string, error) {
+	return m.desktopRunFor(ctx, id, argv, maxOutput, desktopActionTimeout)
+}
+
+// desktopRunFor is desktopRun with its own time limit.
+func (m *management) desktopRunFor(ctx context.Context, id string, argv []string, maxOutput int, timeout time.Duration) (string, error) {
 	cmd := append([]string{desktopCommand}, argv...)
 	env := map[string]string{"DISPLAY": ":0"}
 	exec := m.desktopExec
 	if exec == nil {
 		exec = m.desktopExecData
 	}
-	res, err := exec(ctx, id, cmd, env, desktopActionTimeout, maxOutput)
+	res, err := exec(ctx, id, cmd, env, timeout, maxOutput)
 	if err != nil {
 		return "", err
 	}
 	stderr := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(res.Stderr), "gregale-desktop: "))
 	// act runs its command and answers the screen (amendment 15): it fails
 	// as its command does, and is too large as a screenshot is.
-	name, answer := argv[0], argv[0]
-	if name == "act" {
+	name, answer := desktopCommandName(argv), argv[0]
+	if answer == "act" {
 		answer = "screenshot"
-		if i := slices.Index(argv, "--"); i >= 0 && i+1 < len(argv) {
-			name = argv[i+1]
-		}
 	}
 	switch {
 	case res.TimedOut:
-		return "", invalid("desktop_timeout", fmt.Sprintf("the desktop did not finish %s within %d s", name, api.SandboxDesktopMCPRunTimeoutSec))
+		return "", invalid("desktop_timeout", fmt.Sprintf("the desktop did not finish %s within %d s", name, int(timeout.Seconds())))
 	case res.OutputTruncated:
 		return "", invalid("response_too_large", "the desktop's "+answer+" answer is larger than this tool takes; "+desktopTooLargeHint(answer))
 	case res.ExitCode == desktopNotADesktop:
