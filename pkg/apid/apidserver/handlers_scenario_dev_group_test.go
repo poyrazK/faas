@@ -43,6 +43,11 @@ func TestDevGroupJoinWorksWithoutScenarioTests(t *testing.T) {
 	if r := e.Do(t, http.MethodGet, path+"/efficiency", nil, nil); !missingRoute(r) {
 		t.Fatalf("test-run sub-route with scenario tests off = %d %s, want the missing-route answer", r.Code, r.Body)
 	}
+	// A basic `gregale test` run registers members only too, but marks itself
+	// as a scenario test, so it stays behind the flag.
+	if r := e.Do(t, http.MethodPut, path, api.RegisterScenarioTestRequest{ScenarioTest: true, Members: members}, nil); !missingRoute(r) {
+		t.Fatalf("marked scenario test with scenario tests off = %d %s, want the missing-route answer", r.Code, r.Body)
+	}
 	if r := e.Do(t, http.MethodPut, path, api.RegisterScenarioTestRequest{Members: members}, nil); r.Code != http.StatusNoContent {
 		t.Fatalf("dev group join with scenario tests off = %d %s, want 204", r.Code, r.Body)
 	}

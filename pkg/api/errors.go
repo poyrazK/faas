@@ -6236,7 +6236,7 @@ func ErrAPIKeyExpired() *Problem {
 func ErrAPIKeyRevoked() *Problem {
 	return NewProblem(http.StatusUnauthorized, CodeAPIKeyRevoked,
 		"API key revoked",
-		"this API key has been revoked; create a new one with `gregale key create`").
+		"this API key has been revoked; sign in again with `gregale login` (or, for a CI or automation key, create a new one with `gregale key create`)").
 		WithDocs(docsBase + "/auth#expiry-and-rotation")
 }
 

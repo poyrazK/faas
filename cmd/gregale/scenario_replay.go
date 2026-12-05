@@ -278,5 +278,7 @@ func cmdTestReplay(args []string) int {
 	plans := prepareTestRunPlans([]testPreparedScenario{prepared}, 1)
 	plans[0].ReplayCase, plans[0].ReplayOf = original.Replay.MatrixCase, original.RunID
 	plans[0].ReplayManifest = original.Replay
+	testReplayManifestPath = *manifest
+	defer func() { testReplayManifestPath = "" }()
 	return executeTestReplayPlans(client, plans, *report, *junit, *html)
 }

@@ -996,6 +996,11 @@ type RegisterScenarioTestRequest struct {
 	Members               []ScenarioTestWorkload  `json:"members"`
 	WebhookMode           string                  `json:"webhook_mode,omitempty"`
 	ActionEvidenceVersion int                     `json:"action_evidence_version,omitempty"`
+	// ScenarioTest marks a `gregale test` run, which needs the
+	// scenario-tests capability even with members only. A `gregale dev
+	// --all` group registers members only and omits it, so it stays open to
+	// every developer environment.
+	ScenarioTest bool `json:"scenario_test,omitempty"`
 }
 
 // RegisterScenarioTestResponse acknowledges durable capture before deployment.
