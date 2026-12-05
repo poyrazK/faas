@@ -82,7 +82,7 @@ DO $pq7$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'deployment_sidecar_env_reseals'::regclass AND conname = 'deployment_sidecar_env_reseals_kid_check_pq') THEN
     ALTER TABLE deployment_sidecar_env_reseals ADD CONSTRAINT deployment_sidecar_env_reseals_kid_check_pq
-      CHECK ((kid ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
+      CHECK ((kid ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)) NOT VALID;
   END IF;
 END
 $pq7$;
@@ -192,7 +192,7 @@ DO $pq18$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'managed_postgres_live_keys'::regclass AND conname = 'managed_postgres_live_keys_recipient_check_pq') THEN
     ALTER TABLE managed_postgres_live_keys ADD CONSTRAINT managed_postgres_live_keys_recipient_check_pq
-      CHECK ((recipient ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
+      CHECK ((recipient ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)) NOT VALID;
   END IF;
 END
 $pq18$;
@@ -212,7 +212,7 @@ DO $pq20$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'managed_postgres_live_logins'::regclass AND conname = 'managed_postgres_live_logins_recipient_check_pq') THEN
     ALTER TABLE managed_postgres_live_logins ADD CONSTRAINT managed_postgres_live_logins_recipient_check_pq
-      CHECK ((recipient ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
+      CHECK ((recipient ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)) NOT VALID;
   END IF;
 END
 $pq20$;
@@ -402,7 +402,7 @@ DO $pq39$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_archives'::regclass AND conname = 'project_environment_clone_postgres_archives_key_id_check_pq') THEN
     ALTER TABLE project_environment_clone_postgres_archives ADD CONSTRAINT project_environment_clone_postgres_archives_key_id_check_pq
-      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
+      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)) NOT VALID;
   END IF;
 END
 $pq39$;
@@ -422,7 +422,7 @@ DO $pq41$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_contents'::regclass AND conname = 'project_environment_clone_postgres_contents_key_id_check_pq') THEN
     ALTER TABLE project_environment_clone_postgres_contents ADD CONSTRAINT project_environment_clone_postgres_contents_key_id_check_pq
-      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
+      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)) NOT VALID;
   END IF;
 END
 $pq41$;
@@ -432,7 +432,7 @@ DO $pq42$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_database_plans'::regclass AND conname = 'project_environment_clone_postgres_database_plans_key_id_che_pq') THEN
     ALTER TABLE project_environment_clone_postgres_database_plans ADD CONSTRAINT project_environment_clone_postgres_database_plans_key_id_che_pq
-      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
+      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)) NOT VALID;
   END IF;
 END
 $pq42$;
@@ -442,7 +442,7 @@ DO $pq43$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_database_sql_pins'::regclass AND conname = 'project_environment_clone_postgres_database_sql_pi_key_id_ch_pq') THEN
     ALTER TABLE project_environment_clone_postgres_database_sql_pins ADD CONSTRAINT project_environment_clone_postgres_database_sql_pi_key_id_ch_pq
-      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
+      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)) NOT VALID;
   END IF;
 END
 $pq43$;
@@ -452,7 +452,7 @@ DO $pq44$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_inventories'::regclass AND conname = 'project_environment_clone_postgres_inventories_key_id_check_pq') THEN
     ALTER TABLE project_environment_clone_postgres_inventories ADD CONSTRAINT project_environment_clone_postgres_inventories_key_id_check_pq
-      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
+      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)) NOT VALID;
   END IF;
 END
 $pq44$;
@@ -462,7 +462,7 @@ DO $pq45$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_membership_plans'::regclass AND conname = 'project_environment_clone_postgres_membership_plan_key_id_ch_pq') THEN
     ALTER TABLE project_environment_clone_postgres_membership_plans ADD CONSTRAINT project_environment_clone_postgres_membership_plan_key_id_ch_pq
-      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
+      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)) NOT VALID;
   END IF;
 END
 $pq45$;
@@ -472,7 +472,7 @@ DO $pq46$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_role_plans'::regclass AND conname = 'project_environment_clone_postgres_role_plans_key_id_check_pq') THEN
     ALTER TABLE project_environment_clone_postgres_role_plans ADD CONSTRAINT project_environment_clone_postgres_role_plans_key_id_check_pq
-      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
+      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)) NOT VALID;
   END IF;
 END
 $pq46$;
@@ -482,7 +482,7 @@ DO $pq47$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_target_sql_pins'::regclass AND conname = 'project_environment_clone_postgres_target_sql_pins_key_id_ch_pq') THEN
     ALTER TABLE project_environment_clone_postgres_target_sql_pins ADD CONSTRAINT project_environment_clone_postgres_target_sql_pins_key_id_ch_pq
-      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
+      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)) NOT VALID;
   END IF;
 END
 $pq47$;
@@ -492,7 +492,7 @@ DO $pq48$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_verification_attempts'::regclass AND conname = 'project_environment_clone_postgres_verification_at_key_id_ch_pq') THEN
     ALTER TABLE project_environment_clone_postgres_verification_attempts ADD CONSTRAINT project_environment_clone_postgres_verification_at_key_id_ch_pq
-      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
+      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)) NOT VALID;
   END IF;
 END
 $pq48$;
@@ -502,7 +502,7 @@ DO $pq49$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'project_environment_clone_postgres_verifications'::regclass AND conname = 'project_environment_clone_postgres_verifications_key_id_chec_pq') THEN
     ALTER TABLE project_environment_clone_postgres_verifications ADD CONSTRAINT project_environment_clone_postgres_verifications_key_id_chec_pq
-      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
+      CHECK ((key_id ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)) NOT VALID;
   END IF;
 END
 $pq49$;
@@ -522,7 +522,7 @@ DO $pq51$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'release_secret_key_retirements'::regclass AND conname = 'release_secret_key_retirements_kid_check_pq') THEN
     ALTER TABLE release_secret_key_retirements ADD CONSTRAINT release_secret_key_retirements_kid_check_pq
-      CHECK ((kid ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2040})$'::text)) NOT VALID;
+      CHECK ((kid ~ '^age1([0-9a-z]{58}|pq1[0-9a-z]{1,2041})$'::text)) NOT VALID;
   END IF;
 END
 $pq51$;
