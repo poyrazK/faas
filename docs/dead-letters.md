@@ -57,3 +57,25 @@ Reading needs a key with read scope. Replaying and purging need
 **Failed events** lists the dead letters of every app you can see, newest
 first. Filter it to one app, replay or discard one entry, a selection, or
 everything shown.
+
+For an internal event, open **View event receipt** to see which subscriptions
+were considered, each routing outcome and any recorded reason, and the retained
+handler attempts. **Find an event by source and ID** looks up other receipts
+from the same dashboard. Receipts and attempt history follow their retention
+windows.
+
+For an eligible dead-lettered handler, open **Recover this recipient**, review
+the app and subscription, and select **Replay handler**. **Replay queued**
+confirms the request was accepted. Follow the handler state and attempt history
+on the receipt to see the outcome.
+
+For an eligible routing failure on a recipient captured at publish time, open
+**Retry routing** on the receipt, review the app and subscription, and select
+**Queue routing retry**. The retry affects that recipient and uses its original
+delivery deadline. **View routing attempts** shows recorded failures and retries
+for the same event acceptance.
+
+The receipt and routing history explain when an event failed the content filter,
+its schema version was unsupported, or its subscription was disabled or removed
+after acceptance. The receipt shows **Detailed filter reason unavailable** when
+the reason was never recorded.

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -167,6 +168,14 @@ func processEventExecutionRecoveryTx(ctx context.Context, q *sqlc.Queries, tx pg
 	if parent.AppID != app || !identity.matches(parent) {
 		return "skipped", "changed", nil
 	}
+	var restoredWindow pgtype.UUID
+	if job.ReleaseEventWindowID.Valid {
+		var reason string
+		restoredWindow, reason, err = checkReleaseExecutionRecoveryItem(ctx, replayTx, job, row.ID, now)
+		if err != nil || reason != "" {
+			return "skipped", reason, err
+		}
+	}
 	if parent.WorkExpiresAt != nil && !parent.WorkExpiresAt.After(now) || parent.StartDeadlineAt != nil && !parent.StartDeadlineAt.After(now) {
 		return "skipped", "expired", nil
 	}
@@ -201,7 +210,7 @@ func processEventExecutionRecoveryTx(ctx context.Context, q *sqlc.Queries, tx pg
 		if ev.Source != "invocation" || ev.SourceID != parent.ID || ev.ReplayedAt != nil {
 			return "skipped", "changed", nil
 		}
-		_, err = replayDeadLetterEventTx(ctx, replayTx, account, app, ev)
+		_, err = replayDeadLetterEventTx(ctx, replayTx, account, app, ev, pgtype.Int8{Int64: parent.ReplayGeneration, Valid: true})
 		replay = parent
 		replay.ReplayGeneration++
 	case parent.WorkPolicyName != "":
@@ -214,6 +223,13 @@ func processEventExecutionRecoveryTx(ctx context.Context, q *sqlc.Queries, tx pg
 	}
 	if err != nil {
 		return executionRecoveryError(err)
+	}
+	if restoredWindow.Valid {
+		if err = q.GuardReleaseEventExecutionReplay(ctx, replayTx, sqlc.GuardReleaseEventExecutionReplayParams{
+			InvocationID: mustPgUUID(replay.ID), ReplayGeneration: replay.ReplayGeneration, WindowID: restoredWindow,
+		}); err != nil {
+			return "", "", err
+		}
 	}
 	if err = q.EventRecoveryRecordReplay(ctx, replayTx, sqlc.EventRecoveryRecordReplayParams{JobID: job.ID, Position: item.Position, ReplayInvocationID: mustPgUUID(replay.ID), ReplayGeneration: replay.ReplayGeneration, ReplayCreatedAt: pgtypeFromTime(replay.CreatedAt)}); err != nil {
 		return "", "", err

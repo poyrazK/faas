@@ -94,6 +94,23 @@
 - [ADR-20261112180000: Local management MCP execution tools](20261112180000-management-mcp-execution-tools.md) — accepted; opt-in local-account job dispatch/status/cancellation and verified artifact downloads, caller-retained request identities and explicit hosted-consent boundaries
 # Architecture Decision Records
 
+- [ADR-20261201163000 Attribute delivery impact to a routing drift incident](20261201163000-release-event-routing-impact.md) — report retained receipt evidence for the publisher’s tested route.
+- [ADR-20261201160000 Watch for event routing drift after cutover](20261201160000-release-event-routing-watch.md) — notify operators when a tested production event route changes or is restored.
+- [ADR-20261201153000 Recheck one-hop event routing at promotion](20261201153000-release-event-promotion-routing.md) — hold traffic when the tested production subscriber or match set drifts.
+- [ADR-20261201150000 Check one isolated subscriber before promotion](20261201150000-release-event-handler-hops.md) — route a captured output through one exact downstream build.
+- [ADR-20261201143000 Assert output events before production promotion](20261201143000-release-event-output-assertions.md) — count accepted publishes across a fixture's attempts.
+- [ADR-20261201133000 Check staged event handlers before production promotion](20261201133000-pre-promotion-event-handler-check.md) — require passing fixtures for the exact candidate artifact.
+- [ADR-20261201130000 Recover confirmed handler failures after a checked rollback](20261201130000-release-handler-recovery.md) — approve retained failures and guard dispatch with the restored release window.
+- [ADR-20261201123000: Roll back on confirmed terminal event handler failures](20261201123000-terminal-event-handler-rollback.md) — recheck terminal outcomes and share the checked action across event watches.
+
+- [ADR-20261201120000: Watch event handler outcomes after production cutover](20261201120000-post-cutover-event-execution-watch.md) — alert on confirmed event handler failures attributed to a release.
+
+- [ADR-20261203091000: Verify handler outcomes for release recovery backfills](20261203091000-release-event-recovery-verification.md) — link approved jobs to the release and record exact handler results.
+
+- [ADR-20261130170000: Automatically roll back a confirmed post-cutover event-loss breach](20261130170000-automatic-event-loss-rollback.md) — opt into checked rollback to the exact predecessor after a fully checked sample confirms a breach.
+
+- [ADR-20261129192000: Event subscriptions follow production releases](20261129192000-release-owned-event-subscriptions.md) — stage source manifest subscriptions and apply the retained set at cutover or rollback.
+
 - [ADR-20261115173752: Explicit ignored paths in offline export diffs](20261115173752-cli-export-diff-ignore-paths.md) — accepted; reviewable field exclusions preserve record identity and strict input validation.
 - [ADR-20261115170835: Field explanations for offline export diffs](20261115170835-cli-export-diff-explanations.md) — accepted; opt-in JSON Pointer paths and change kinds without field values.
 - [ADR-20261115163305: Offline comparison of CLI export inventories](20261115163305-cli-offline-export-diff.md) — accepted; deterministic keyed JSON comparisons, exact decimal values and opt-in CI failures without API reads.

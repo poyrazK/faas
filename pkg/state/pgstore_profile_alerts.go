@@ -66,7 +66,7 @@ func publishProfileAlertsTx(ctx context.Context, tx pgx.Tx, o profileAlertObserv
 			return err
 		}
 		if plan.Event != "" && (o.Source != "periodic" || o.Config.NotifyRouteRegressions) {
-			if err := q.EnqueueProfileAlertNotification(ctx, tx, sqlc.EnqueueProfileAlertNotificationParams{AppID: o.AppID, AccountID: o.AccountID, Event: string(plan.Event), SourceID: plan.SourceID, Payload: plan.Payload}); err != nil {
+			if err := q.EnqueueAppWebhookNotification(ctx, tx, sqlc.EnqueueAppWebhookNotificationParams{AppID: o.AppID, AccountID: o.AccountID, Event: string(plan.Event), SourceID: plan.SourceID, Payload: plan.Payload}); err != nil {
 				return err
 			}
 		}

@@ -2,11 +2,17 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { EventRecoveryExecutionSummary } from './EventRecoveryExecutionSummary.js';
 import type { EventReplayBackfillProgress } from './EventReplayBackfillProgress.js';
 /**
  * Progress and immutable selection details for one durable event backfill.
  */
 export type EventReplayBackfillJobResponse = {
+  /**
+   * Rolled-back deployment whose recovery approved this job.
+   */
+  release_deployment_id?: string;
+  execution?: EventRecoveryExecutionSummary;
   id: string;
   app_slug: string;
   consumer_kind: 'application' | 'workflow';

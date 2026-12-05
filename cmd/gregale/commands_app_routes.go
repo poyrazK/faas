@@ -16,7 +16,7 @@ import (
 // observations for one selected scope.
 func cmdAppsRoutes(slug string, args []string) int {
 	if slug == "" {
-		PrintUsage(os.Stderr, "usage: gregale app list routes <slug> [--environment ENV | --scope default]", "apps")
+		PrintUsage(os.Stderr, "usage: gregale app list routes <slug> [--env ENV | --scope default]", "apps")
 		return 1
 	}
 	fs := newFlagSet("apps routes", flag.ContinueOnError)
