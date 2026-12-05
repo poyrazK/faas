@@ -12702,7 +12702,8 @@ var (
 	// A gregale_desktop action (ADR-20261124075005 amendment 4) types at
 	// most SandboxDesktopActionTypeMaxChars, which gregale-desktop's 8 ms a
 	// key enters well within SandboxBrowserActionTimeoutSec; waits at most
-	// SandboxDesktopSettleMaxMS after its input before the screenshot; and
+	// SandboxDesktopSettleMaxMS after its input before the screenshot (since
+	// amendment 14 the settle wait ends early once the screen is quiet); and
 	// presses at most SandboxDesktopActionKeysMax keys or chords. Every
 	// desktop action, from gregale_desktop or the MCP act tool (amendment 3),
 	// scrolls at most SandboxDesktopScrollMax wheel clicks, launches a program

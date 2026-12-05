@@ -1,0 +1,137 @@
+# ADR-20261205152258 · Shared upstream base images
+
+- **Status:** accepted (owner decisions, 2026-12-05: curated list; lazy matching on any digest seen in the last ~90 days; only the customer's layers count; dark behind a platform flag)
+- **Date:** 2026-12-05
+- **Amends:** spec §4.6 (two-drive rootfs) and ADR-147 (full-rootfs fallback): an image built on an indexed upstream base takes the two-drive path instead of the full-rootfs fallback.
+- **Builds on:** ADR-1500 (`deployments.runtime_base` selects drive0), ADR-435/595 (base producers and registry rootfs records), ADR-20261026181418 (generation-addressed runtime bases).
+
+## Context
+
+The two-drive path stores only the layers above a Gregale runner base. An
+image built `FROM node:22-alpine` or `FROM python:3.12-slim` does not start
+with a runner base, so ADR-147 stores it as one self-contained ext4 with all
+its layers. That has two costs:
+
+- The whole image counts toward the plan's image size. The Node Alpine base is
+  about 130–160 MB unpacked, so on Free (256 MB) a Node image has about 100 MB
+  left for the app, and Free needs the explicit full-rootfs override at all.
+- Every deployment re-extracts, scans and replicates the same base bytes.
+
+On production (2026-12-05, both compute nodes) only 6 distinct full-rootfs
+images were cached, so the disk saving is small today. The plan-limit and
+deploy-time gains are the reason to do this.
+
+## Decision
+
+### 1. A curated catalog
+
+`api.UpstreamBaseCatalog` lists the bases: `node:22-alpine`,
+`node:24-alpine` (also `node:lts-alpine`), `python:3.12-slim` and
+`python:3.13-slim`, linux/amd64 only. Adding an image is a code change. A
+base never comes from customer input.
+
+### 2. A rolling digest index
+
+Tags move every few weeks; an image matches only the digest it was built
+on. imaged resolves every catalog tag every 6 hours and writes one object per
+linux/amd64 manifest under `base/index/upstream/<name>/<digest>.json`: the
+reference (`repository@digest`), its DiffIDs, and when it was first and last
+seen. A digest stays matchable for 90 days after a tag last pointed at it.
+Every node polls; the objects are keyed by digest, so concurrent writers only
+race on `last_seen`. The poll runs only while the flag's kill switch is on,
+and a deployment refreshes a stale index (older than 6 hours) before matching.
+
+The index is a hint. Staging re-resolves the digest it names and builds the
+base through the verified-base path, and the registry rootfs record must
+still prove the customer image's chain extends the base producer's chain
+(`checkRegistryRootfsBase`).
+
+### 3. Matching and conversion
+
+When a registry image does not sit on the app's runtime base
+(`oci.ErrLayersNotAboveBase`), the account is released, the deployment did
+not ask for full-rootfs explicitly, and the image has a resolved chain,
+imaged looks for the indexed entry with the longest chain that is a prefix of
+the image's DiffIDs. On a match it:
+
+1. records the base as the deployment's `runtime_base`:
+   `upstream-<catalog name>-<first 24 hex of the manifest digest>`;
+2. stages the base (or reuses another node's publication) under
+   `base/upstream-<name>-<hex>-amd64.ext4`, with guest-init and the boot
+   layout like every base, through `EnsureBaseExt4` serialized with runtime
+   bases;
+3. converts only the layers above it, the same `app-layer` record and
+   `rootfs.BuildInput` an image on a runner base gets, with the upstream
+   producer as its base evidence.
+
+Any failure clears `runtime_base` and falls back to the full-rootfs path,
+unchanged. A layer over an upstream base is not recorded for layer reuse,
+whose key assumes the app's own base.
+
+### 4. Booting
+
+schedd's `deploymentBaseKey` boots a container app's recorded
+`runtime_base`, now either a shared runner base or an upstream base. Forks
+use the same rule (they used the app runtime's base). vmmd needs no allow-list
+change: a base key with no configured generation is read directly, and its
+key names one immutable digest.
+
+`EnsureAssignedBases` stages assigned upstream bases from their producer's
+source reference, and only warns on failure: one customer image's base must
+not keep imaged from serving every other app.
+
+### 5. Plan limit
+
+Only the converted layers count toward `AppLayerMaxMB`, as for an image on a
+runner base. The shared base is the platform's.
+
+### 6. Scans and provenance
+
+The base is scanned at staging like every base. vmmd still refuses a base
+whose scan sidecar is missing or incomplete, but admits an upstream base's
+findings, including a failed scan: they belong to the image the customer
+chose, which boots unrefused as a full rootfs today, and the per-deploy scan
+reports them. The platform provenance policy (signatures from images.yml)
+does not apply to an upstream base, as it does not to a full rootfs.
+
+### 7. Garbage collection
+
+imaged's GC tick removes a staged upstream base (ext4, sidecars and scan)
+when no deployment that is not failed or cancelled records it and its
+producer is older than 7 days, and removes index entries past the 90-day
+window. Live and superseded deployments keep their base, so rollbacks and
+restores still find it. Collection holds the lock that staging takes, keeps a
+base whose producer is not recorded yet, and reads the deployments again
+before deleting; an index entry it cannot read for a storage error is kept.
+
+### 8. Rollout
+
+Platform flag `upstream_shared_bases` (imaged, plan and org attributes),
+off. Migration `20261205182316100` widens `deployments_runtime_base_check`
+to accept `upstream-…` ids. Before enabling it for an account, a metal run
+must boot an image `FROM node:22-alpine` over the staged base and wake it
+from a snapshot (done: `TestUpstreamSharedBaseMetal`).
+
+Enable the flag only once imaged, schedd and every compute node's vmmd run
+the release that carries this ADR: an earlier schedd refuses an `upstream-…`
+`runtime_base`, and an earlier vmmd refuses an upstream base with fixable
+CRITICAL findings, with no full-rootfs fallback at boot.
+
+## Consequences
+
+- An image on a listed base deploys on Free without the full-rootfs override
+  when its own layers fit in 256 MB.
+- Deploys of such images skip extracting and scanning the base.
+- An image built on a digest older than 90 days, or seen before the first
+  poll, still takes the full-rootfs path until it is rebuilt.
+- A customer's image now shares drive0 with other accounts' images on the same
+  digest. The base is read-only and built by imaged from a verified public
+  digest, as runner bases are.
+
+## Not done
+
+- Auto-promoting any layer prefix several apps share (owner chose the
+  curated list).
+- arm64.
+- Sidecar images on upstream bases still take the full-rootfs sidecar path.
+- Layer reuse for images on upstream bases.

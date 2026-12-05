@@ -1599,7 +1599,9 @@ message SandboxRunDesktopAction {
   repeated string app_args = 11;
   // target is open's file path or URL.
   string target = 12;
-  // settle_ms is the wait after the command before the screenshot.
+  // settle_ms bounds the wait after the command before the screenshot; the
+  // guest ends it early once the screen is quiet (ADR-20261124075005
+  // amendment 14).
   int32 settle_ms = 13;
   // ADR-20261124075005 amendment 9: ref is an element of the last tree and
   // element_action what an element action does to it (set_text's text is
