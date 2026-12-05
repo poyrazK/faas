@@ -2779,6 +2779,10 @@ func (s *server) DeliverPipelineCallbacksForTest(ctx context.Context) (int, erro
 // AppOOMRecommendation is the operational-summary OOM recommendation (2026-11-13).
 var AppOOMRecommendation = appOOMRecommendation
 
+// AppStatelessRecommendation is the operational-summary local-disk write
+// recommendation (2026-12-05).
+var AppStatelessRecommendation = appStatelessRecommendation
+
 func (s *server) PrivatePublicationReplicaClientForTest(ctx context.Context, target api.ToolInvocationTarget, instance, host, token, version string) (*mcphosting.Client, error) {
 	app, err := s.store.AppByID(ctx, target.AppID)
 	if err != nil {
