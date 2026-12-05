@@ -38,6 +38,10 @@ class InputArgv(unittest.TestCase):
             ("click", "10", "20", "--button", "right", "--double"):
                 ["xdotool", "mousemove", "10", "20", "mousedown", "3", "sleep", "0.02", "mouseup", "3",
                  "sleep", "0.08", "mousedown", "3", "sleep", "0.02", "mouseup", "3"],
+            ("click", "5", "6", "--triple"):
+                ["xdotool", "mousemove", "5", "6", "mousedown", "1", "sleep", "0.02", "mouseup", "1",
+                 "sleep", "0.08", "mousedown", "1", "sleep", "0.02", "mouseup", "1",
+                 "sleep", "0.08", "mousedown", "1", "sleep", "0.02", "mouseup", "1"],
             ("move", "0", "767"): ["xdotool", "mousemove", "0", "767"],
             ("down", "--button", "middle"): ["xdotool", "mousedown", "2"],
             ("up",): ["xdotool", "mouseup", "1"],
@@ -47,6 +51,9 @@ class InputArgv(unittest.TestCase):
             ("scroll", "left", "2"): ["xdotool", "mousedown", "6", "sleep", "0.02", "mouseup", "6",
                                       "sleep", "0.03", "mousedown", "6", "sleep", "0.02", "mouseup", "6"],
             ("type", "--", "-rf /; $(reboot)"): ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", "-rf /; $(reboot)"],
+            # A line break goes as Return: this xdotool types a newline as
+            # Linefeed, which GTK text fields drop.
+            ("type", "--", "a\nb\r\nc"): ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", "a\rb\rc"],
             ("key", "enter", "ctrl+c", "ctrl+shift+T", "+"):
                 ["xdotool", "key", "--clearmodifiers", "--", "Return", "ctrl+c", "ctrl+shift+T", "plus"],
         }
@@ -58,6 +65,7 @@ class InputArgv(unittest.TestCase):
         refused = [
             ("click", "1024", "0"),
             ("click", "-1", "0"),
+            ("click", "1", "2", "--double", "--triple"),
             ("click", "1.5", "2"),
             ("move", "0", "768"),
             ("drag", "0", "0", "2000", "0"),
@@ -102,6 +110,69 @@ class Launch(unittest.TestCase):
     def test_open_refuses_options(self):
         with self.assertRaises(gd.UsageError):
             gd.cmd_open(gd.parse(["open", "--", "--help"]))
+
+    def test_waits_for_the_new_window_to_take_focus(self):
+        # The program maps its window on the third look and focus moves to
+        # it on the fourth; the window that was already there never counts.
+        looks = [["1\tthunar.Thunar\tHome"], ["1\tthunar.Thunar\tHome"],
+                 ["1\tthunar.Thunar\tHome", "2\tmousepad.Mousepad\tUntitled"]]
+        focus = ["1", "1", "1", "2"]
+        clock = [0.0]
+
+        def lines():
+            return looks[min(len(focus_seen), len(looks) - 1)]
+
+        focus_seen = []
+
+        def active():
+            focus_seen.append(1)
+            return focus[min(len(focus_seen) - 1, len(focus) - 1)]
+
+        def sleep(d):
+            clock[0] += d
+
+        line = gd.wait_new_window({"1": "1\tthunar.Thunar\tHome"}, "mousepad", timeout=5, lines=lines, active=active, now=lambda: clock[0], sleep=sleep)
+        self.assertEqual(line, "2\tmousepad.Mousepad\tUntitled")
+        self.assertLess(clock[0], 1)
+
+    def test_a_program_that_reuses_its_window(self):
+        # Chromium already runs: the launch opens a tab in its focused window.
+        clock = [0.0]
+
+        def sleep(d):
+            clock[0] += d
+
+        line = gd.wait_new_window({"7": "7\tchromium.Chromium\tPage"}, "chromium", timeout=8, lines=lambda: ["7\tchromium.Chromium\tPage"],
+                                  active=lambda: "7", now=lambda: clock[0], sleep=sleep)
+        self.assertEqual(line, "7\tchromium.Chromium\tPage")
+        self.assertGreaterEqual(clock[0], gd.LAUNCH_REUSE_S)
+        self.assertLess(clock[0], gd.LAUNCH_REUSE_S + 0.5)
+
+    def test_open_in_a_running_browser(self):
+        # open has no program name: the browser's tab retitles its window.
+        clock = [0.0]
+
+        def sleep(d):
+            clock[0] += d
+
+        def lines():
+            return ["7\tchromium.Chromium\t" + ("Page" if clock[0] < 0.5 else "Other")]
+
+        line = gd.wait_new_window({"7": "7\tchromium.Chromium\tPage"}, timeout=8, lines=lines,
+                                  active=lambda: "7", now=lambda: clock[0], sleep=sleep)
+        self.assertEqual(line, "7\tchromium.Chromium\tOther")
+        self.assertLess(clock[0], gd.LAUNCH_REUSE_S + 0.5)
+
+    def test_gives_up_at_the_deadline(self):
+        clock = [0.0]
+
+        def sleep(d):
+            clock[0] += d
+
+        line = gd.wait_new_window({"1": "1\tthunar.Thunar\tHome"}, timeout=2, lines=lambda: ["1\tthunar.Thunar\tHome"], active=lambda: "1",
+                                  now=lambda: clock[0], sleep=sleep)
+        self.assertEqual(line, "")
+        self.assertGreaterEqual(clock[0], 2)
 
     def test_launch_args_after_dashes(self):
         args = gd.parse(["launch", "chromium", "--", "--incognito", "https://example.com"])

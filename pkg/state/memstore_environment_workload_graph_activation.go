@@ -136,7 +136,7 @@ func (m *MemStore) ActivateEnvironmentGitOpsWorkloadGraph(ctx context.Context, l
 	if err := m.activateWorkloadRetirementsLocked(memory, lease); err != nil {
 		return ProjectReleaseSet{}, false, err
 	}
-	release, err := m.publishProjectReleaseSetLocked(memory.source.AccountID, memory.source.ProjectID, memory.source.EnvironmentSlug, ttl, members, true, &environmentBindingPublication{graph: graph, members: candidateBindingMemberIDs(members), validUntil: bindingDeadline})
+	release, err := m.publishProjectReleaseSetLocked(memory.source.AccountID, memory.source.ProjectID, memory.source.EnvironmentSlug, ttl, members, true, nil, &environmentBindingPublication{graph: graph, members: candidateBindingMemberIDs(members), validUntil: bindingDeadline})
 	if err != nil {
 		for id, deployment := range previous {
 			m.deployments[id] = deployment

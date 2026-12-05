@@ -27,6 +27,8 @@ def _get_kwargs(
     method: ExportAppDebugRequestsMethod | Unset = UNSET,
     min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
+    exact_route: bool | Unset = False,
+    warm_only: bool | Unset = False,
     route: None | str | Unset = UNSET,
     format_: ExportAppDebugRequestsFormat | Unset = "ndjson",
     limit: int | None | Unset = 10000,
@@ -63,6 +65,10 @@ def _get_kwargs(
     else:
         json_since = since
     params["since"] = json_since
+
+    params["exact_route"] = exact_route
+
+    params["warm_only"] = warm_only
 
     json_route: None | str | Unset
     if isinstance(route, Unset):
@@ -189,6 +195,8 @@ def sync_detailed(
     method: ExportAppDebugRequestsMethod | Unset = UNSET,
     min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
+    exact_route: bool | Unset = False,
+    warm_only: bool | Unset = False,
     route: None | str | Unset = UNSET,
     format_: ExportAppDebugRequestsFormat | Unset = "ndjson",
     limit: int | None | Unset = 10000,
@@ -219,6 +227,8 @@ def sync_detailed(
         method (ExportAppDebugRequestsMethod | Unset):
         min_status (int | Unset):
         since (None | str | Unset):
+        exact_route (bool | Unset):  Default: False.
+        warm_only (bool | Unset):  Default: False.
         route (None | str | Unset):
         format_ (ExportAppDebugRequestsFormat | Unset):  Default: 'ndjson'.
         limit (int | None | Unset):  Default: 10000.
@@ -243,6 +253,8 @@ def sync_detailed(
         method=method,
         min_status=min_status,
         since=since,
+        exact_route=exact_route,
+        warm_only=warm_only,
         route=route,
         format_=format_,
         limit=limit,
@@ -269,6 +281,8 @@ def sync(
     method: ExportAppDebugRequestsMethod | Unset = UNSET,
     min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
+    exact_route: bool | Unset = False,
+    warm_only: bool | Unset = False,
     route: None | str | Unset = UNSET,
     format_: ExportAppDebugRequestsFormat | Unset = "ndjson",
     limit: int | None | Unset = 10000,
@@ -299,6 +313,8 @@ def sync(
         method (ExportAppDebugRequestsMethod | Unset):
         min_status (int | Unset):
         since (None | str | Unset):
+        exact_route (bool | Unset):  Default: False.
+        warm_only (bool | Unset):  Default: False.
         route (None | str | Unset):
         format_ (ExportAppDebugRequestsFormat | Unset):  Default: 'ndjson'.
         limit (int | None | Unset):  Default: 10000.
@@ -324,6 +340,8 @@ def sync(
         method=method,
         min_status=min_status,
         since=since,
+        exact_route=exact_route,
+        warm_only=warm_only,
         route=route,
         format_=format_,
         limit=limit,
@@ -344,6 +362,8 @@ async def asyncio_detailed(
     method: ExportAppDebugRequestsMethod | Unset = UNSET,
     min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
+    exact_route: bool | Unset = False,
+    warm_only: bool | Unset = False,
     route: None | str | Unset = UNSET,
     format_: ExportAppDebugRequestsFormat | Unset = "ndjson",
     limit: int | None | Unset = 10000,
@@ -374,6 +394,8 @@ async def asyncio_detailed(
         method (ExportAppDebugRequestsMethod | Unset):
         min_status (int | Unset):
         since (None | str | Unset):
+        exact_route (bool | Unset):  Default: False.
+        warm_only (bool | Unset):  Default: False.
         route (None | str | Unset):
         format_ (ExportAppDebugRequestsFormat | Unset):  Default: 'ndjson'.
         limit (int | None | Unset):  Default: 10000.
@@ -398,6 +420,8 @@ async def asyncio_detailed(
         method=method,
         min_status=min_status,
         since=since,
+        exact_route=exact_route,
+        warm_only=warm_only,
         route=route,
         format_=format_,
         limit=limit,
@@ -422,6 +446,8 @@ async def asyncio(
     method: ExportAppDebugRequestsMethod | Unset = UNSET,
     min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
+    exact_route: bool | Unset = False,
+    warm_only: bool | Unset = False,
     route: None | str | Unset = UNSET,
     format_: ExportAppDebugRequestsFormat | Unset = "ndjson",
     limit: int | None | Unset = 10000,
@@ -452,6 +478,8 @@ async def asyncio(
         method (ExportAppDebugRequestsMethod | Unset):
         min_status (int | Unset):
         since (None | str | Unset):
+        exact_route (bool | Unset):  Default: False.
+        warm_only (bool | Unset):  Default: False.
         route (None | str | Unset):
         format_ (ExportAppDebugRequestsFormat | Unset):  Default: 'ndjson'.
         limit (int | None | Unset):  Default: 10000.
@@ -478,6 +506,8 @@ async def asyncio(
             method=method,
             min_status=min_status,
             since=since,
+            exact_route=exact_route,
+            warm_only=warm_only,
             route=route,
             format_=format_,
             limit=limit,

@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -11,6 +12,7 @@ import (
 )
 
 type sourceManifestSkipCronsKey struct{}
+type sourceManifestSkipEventsKey struct{}
 
 func (s *server) stageSourceDeploymentManifest(r *http.Request, acct state.Account, app state.App, m *gregalemanifest.Manifest, rollout state.Deployment, applyTriggers bool) (sourceRefManifestStaged, *api.Problem) {
 	// Priced before any manifest row is written (ADR-20261111114059).
@@ -26,8 +28,33 @@ func (s *server) stageSourceDeploymentManifest(r *http.Request, acct state.Accou
 	if deferQueueBindings {
 		ctx = context.WithValue(ctx, deferPostgresQueueBindingsKey{}, true)
 	}
-	var intent *api.DeploymentCronStagingRequest
 	dark := rollout.TrafficPercentExplicit && rollout.TrafficPercent == 0 && rollout.CanaryTotalSteps == 0
+	if m != nil && m.EventHandlerCheck != nil && state.IsProductionScope(rollout.Scope) {
+		if !applyTriggers || !dark || m.EventTriggers == nil || len(m.Functions) != 0 || !app.AcceptsRequestInvocations() || rollout.EnvironmentWorkloadRuntime != "" {
+			return sourceRefManifestStaged{}, invalidEventSubscriptionManifest(errors.New("event_handler_check requires a staged 0% production candidate with event triggers enabled"))
+		}
+		if !s.rehearsalNetworkEnabled {
+			return sourceRefManifestStaged{}, api.ErrRehearsalNotEnabled("Release event handler check containment")
+		}
+		if _, ok := s.store.(state.ReleaseEventHandlerCheckStore); !ok {
+			return sourceRefManifestStaged{}, api.ErrCapacity("release event handler checks are unavailable")
+		}
+	}
+	if m != nil && m.EventLossPolicy != nil && m.EventLossPolicy.Mode == api.EventLossModeCumulative &&
+		state.IsProductionScope(rollout.Scope) && rollout.CanaryTotalSteps < 2 {
+		return sourceRefManifestStaged{}, invalidEventSubscriptionManifest(errors.New("cumulative event loss requires a production canary with a serving predecessor"))
+	}
+	if m != nil && m.EventLossPolicy != nil && state.IsProductionScope(rollout.Scope) &&
+		(!applyTriggers || (rollout.CanaryTotalSteps < 2 && !dark)) {
+		return sourceRefManifestStaged{}, invalidEventSubscriptionManifest(errors.New("event_loss_policy requires a production canary or a 0% production candidate, with event triggers enabled"))
+	}
+	if m != nil && m.EventLossWatch != nil && state.IsProductionScope(rollout.Scope) && !applyTriggers {
+		return sourceRefManifestStaged{}, invalidEventSubscriptionManifest(errors.New("event_loss_watch requires production event triggers enabled"))
+	}
+	if m != nil && m.EventExecutionWatch != nil && state.IsProductionScope(rollout.Scope) && !applyTriggers {
+		return sourceRefManifestStaged{}, invalidEventSubscriptionManifest(errors.New("event_execution_watch requires production event triggers enabled"))
+	}
+	var intent *api.DeploymentCronStagingRequest
 	if dark || rollout.Scope != state.DefaultEnvScope {
 		ctx = context.WithValue(ctx, sourceManifestSkipCronsKey{}, true)
 	} else if applyTriggers && m != nil {
@@ -44,14 +71,17 @@ func (s *server) stageSourceDeploymentManifest(r *http.Request, acct state.Accou
 	// Never fall back to early cron writes if another deploy supersedes the
 	// prepared intent between preparation and manifest ingestion.
 	ctx = context.WithValue(ctx, sourceManifestSkipCronsKey{}, true)
-	// A production deploy's manifest is the app's whole set of event
-	// subscriptions (ADR-20261031130000); a stage deploy only adds. The named
-	// "production" scope is production too, as for staged crons: its deploys
-	// only added before, so a trigger dropped from gregale.yaml never stopped.
-	if applyTriggers && m != nil && state.IsProductionScope(rollout.Scope) {
+	production := state.IsProductionScope(rollout.Scope)
+	if production {
 		ctx = context.WithValue(ctx, sourceManifestReconcileEventsKey{}, true)
+	} else if app.ProjectID == "" {
+		ctx = context.WithValue(ctx, sourceManifestSkipEventsKey{}, true)
 	}
-	staged, problem := s.applySourceRefManifest(ctx, acct, app, m, rollout.Scope, applyTriggers)
+	staged, problem := s.applySourceRefManifest(ctx, acct, app, m, rollout.Scope, applyTriggers && (!dark || !production))
+	if problem == nil && dark && applyTriggers && m != nil && sourceManifestReconcilesEvents(ctx) {
+		// A production graph can add and remove subscriptions in one cutover.
+		problem = s.stageReleaseEventSubscriptions(ctx, acct, app, m, &staged, app.ProjectID != "")
+	}
 	staged.cronIntent = intent
 	// Capture feeds the app-wide queue and is only a production concern.
 	if problem == nil && !dark && applyTriggers {

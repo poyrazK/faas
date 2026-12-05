@@ -61,6 +61,9 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		}
 		a.WorkspaceSnapshotID = id.String()
 	}
+	// proxyCountry is the named egress proxy's country, whose locale and
+	// timezone are the session's defaults (ADR-20261204171327 §2).
+	var proxyCountry string
 	checks := []func() *api.Problem{
 		func() *api.Problem { return h.validKind(acct.Plan, &a) },
 		func() *api.Problem {
@@ -71,7 +74,7 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		func() *api.Problem { return validTenant(&a, in.Tenant) },
 		func() *api.Problem { return validNetwork(&a, in.Network, h.WebNetwork) },
 		func() *api.Problem { return h.applyEgress(ctx, acct, &a, in.Network) },
-		func() *api.Problem { return h.applyEgressProxy(ctx, acct, &a, in.Network) },
+		func() *api.Problem { return h.applyEgressProxy(ctx, acct, &a, in.Network, &proxyCountry) },
 		func() *api.Problem { return h.validPorts(acct, &a, in.Ports) },
 		func() *api.Problem { return h.validBrowser(acct, &a, in) },
 		func() *api.Problem {
@@ -81,6 +84,9 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		func() *api.Problem { return h.validDesktopProfile(acct, &a, in.DesktopProfile, body.desktop) },
 		func() *api.Problem { return h.validRecord(acct, &a, in.Record) },
 		func() *api.Problem { return validMaxActions(acct.Plan, &a, in.MaxActions) },
+		func() *api.Problem {
+			return validLocale(&a, sessionLocaleInput{Locale: in.Locale, Timezone: in.Timezone, Geolocation: in.Geolocation}, proxyCountry)
+		},
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },
 	}
 	for _, check := range checks {

@@ -63,6 +63,27 @@ func (s *PgStore) IssueObjectURLCredential(ctx context.Context, c ObjectS3Creden
 	if _, err = q.ObjectURLCredentialLockBucket(ctx, tx, sqlc.ObjectURLCredentialLockBucketParams{ID: mustPgUUID(c.BucketID), AccountID: mustPgUUID(c.AccountID)}); err != nil {
 		return ObjectS3Credential{}, ObjectUploadCompletion{}, mapErr(err)
 	}
+	if proof := c.URL.JobArtifact; proof != nil {
+		timelines, err := q.ObjectStorageTimelines(ctx, tx)
+		if err != nil {
+			return ObjectS3Credential{}, ObjectUploadCompletion{}, ErrObjectStorageRestoreFenced
+		}
+		if err := checkObjectStorageServingTimeline(timelines.Accepted, timelines.Current); err != nil {
+			return ObjectS3Credential{}, ObjectUploadCompletion{}, err
+		}
+		subject, err := q.ObjectStorageSubject(ctx, tx, sqlc.ObjectStorageSubjectParams{BucketID: mustPgUUID(c.BucketID), AccountID: mustPgUUID(c.AccountID)})
+		if err != nil {
+			return ObjectS3Credential{}, ObjectUploadCompletion{}, mapErr(err)
+		}
+		at := time.Now().UTC()
+		snapshot, err := readObjectUsage(ctx, tx, pgUUIDString(subject), at)
+		if err != nil {
+			return ObjectS3Credential{}, ObjectUploadCompletion{}, err
+		}
+		if err := objectReadAdmission(snapshot, c.BucketID, at, p).CheckJobArtifactDownload(proof.SizeBytes, false); err != nil {
+			return ObjectS3Credential{}, ObjectUploadCompletion{}, err
+		}
+	}
 	if c.URL.Request.Method == http.MethodPut {
 		_, fenceErr := q.ObjectBucketWriteFenceRead(ctx, tx, mustPgUUID(c.BucketID))
 		if fenceErr == nil {

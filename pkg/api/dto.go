@@ -346,6 +346,20 @@ type SendAppMessageResponse struct {
 	TraceID        string `json:"trace_id,omitempty"`
 }
 
+// EventSubscriptionSpec is the declarative configuration owned by a release.
+type EventSubscriptionSpec struct {
+	Source             string                   `json:"source"`
+	Type               string                   `json:"type"`
+	Filter             json.RawMessage          `json:"filter"`
+	SchemaVersions     []string                 `json:"schema_versions,omitempty"`
+	RoutingRetryPolicy *EventRoutingRetryPolicy `json:"routing_retry_policy,omitempty"`
+	WorkPolicy         string                   `json:"work_policy,omitempty"`
+	WorkKey            string                   `json:"work_key,omitempty"`
+	WorkFairnessKey    string                   `json:"work_fairness_key,omitempty"`
+	WorkAction         string                   `json:"work_action,omitempty"`
+	Ordered            bool                     `json:"ordered,omitempty"`
+}
+
 // EventSubscriptionResponse is one manifest-declared subscription currently
 // reconciled for an app. Filter is the normalized JSON object used by the
 // router when matching published events.
@@ -415,6 +429,7 @@ type EventFanoutFailureResponse struct {
 // operator replay request for an event recipient.
 type EventFanoutAttemptResponse struct {
 	FilterReason      string    `json:"filter_reason,omitempty"`
+	FilterReasonCode  string    `json:"filter_reason_code,omitempty"`
 	RetryStopReason   string    `json:"retry_stop_reason,omitempty"`
 	CapacityScope     string    `json:"capacity_scope,omitempty"`
 	CapacityDeferrals int64     `json:"capacity_deferrals,omitempty"`
@@ -981,6 +996,11 @@ type RegisterScenarioTestRequest struct {
 	Members               []ScenarioTestWorkload  `json:"members"`
 	WebhookMode           string                  `json:"webhook_mode,omitempty"`
 	ActionEvidenceVersion int                     `json:"action_evidence_version,omitempty"`
+	// ScenarioTest marks a `gregale test` run, which needs the
+	// scenario-tests capability even with members only. A `gregale dev
+	// --all` group registers members only and omits it, so it stays open to
+	// every developer environment.
+	ScenarioTest bool `json:"scenario_test,omitempty"`
 }
 
 // RegisterScenarioTestResponse acknowledges durable capture before deployment.
@@ -3586,6 +3606,7 @@ type DeploymentResponse struct {
 	// StartupProbeFailure is omitted unless the startup probe recorded a non-2xx HTTP response.
 	StartupProbeFailure *StartupProbeFailure `json:"startup_probe_failure,omitempty"`
 
+	EventLossPromotion     *EventLossPromotionReport      `json:"event_loss_promotion,omitempty"`
 	CanaryCachePreflight   *DeploymentCachePreflight      `json:"canary_cache_preflight,omitempty"`
 	CanaryCachePreparation *CanaryCachePreparation        `json:"canary_cache_preparation,omitempty"`
 	Configuration          *DeploymentConfigurationStatus `json:"configuration,omitempty"`
@@ -4051,9 +4072,10 @@ type DeploymentAliasListResponse struct {
 // its own "min_instances required" presence rule. Splitting the
 // DTOs keeps each handler's contract crisp.
 type UpdateDeploymentTrafficRequest struct {
-	ExpectedMCPReadiness *MCPReadinessExpectation `json:"expected_mcp_readiness,omitempty"`
-	ExpectedReview       *AppReleaseReview        `json:"expected_review,omitempty"`
-	TrafficPercent       int                      `json:"traffic_percent"`
+	EventLossPolicy      *EventLossPromotionPolicy `json:"event_loss_policy,omitempty"`
+	ExpectedMCPReadiness *MCPReadinessExpectation  `json:"expected_mcp_readiness,omitempty"`
+	ExpectedReview       *AppReleaseReview         `json:"expected_review,omitempty"`
+	TrafficPercent       int                       `json:"traffic_percent"`
 	// An explicit empty id requires no live sibling with positive traffic.
 	ExpectedServingDeploymentID *string                     `json:"expected_serving_deployment_id,omitempty"`
 	ExpectedMCPAccessPolicy     *MCPAccessPolicyExpectation `json:"expected_mcp_access_policy,omitempty"`
@@ -12201,6 +12223,9 @@ type DebugGuestExecutionEvidence struct {
 // verify which subset a cursor represents. ConsumerID accepts the special
 // value "__anonymous__" for requests without a stable consumer identity.
 type DebugTelemetryListFilters struct {
+	Route        string `json:"route,omitempty"`
+	ExactRoute   bool   `json:"exact_route,omitempty"`
+	WarmOnly     bool   `json:"warm_only,omitempty"`
 	DeploymentID string `json:"deployment_id,omitempty"`
 	Status       int    `json:"status,omitempty"`
 	MinStatus    int    `json:"min_status,omitempty"`
@@ -12219,6 +12244,8 @@ type DebugTelemetryListOptions struct {
 	Until        string
 	Since        string
 	Route        string
+	ExactRoute   bool
+	WarmOnly     bool
 	DeploymentID string
 	Status       int
 	MinStatus    int
@@ -12234,12 +12261,14 @@ type DebugTelemetryListOptions struct {
 // server applies the plan retention cap before reading rows and accepts only
 // ndjson or csv as the format.
 type DebugTelemetryExportOptions struct {
-	From   string
-	Until  string
-	Since  string
-	Route  string
-	Format string
-	Limit  int
+	From       string
+	Until      string
+	Since      string
+	Route      string
+	ExactRoute bool
+	WarmOnly   bool
+	Format     string
+	Limit      int
 	// The request list's filters, with the same meaning.
 	DeploymentID string
 	Status       int
@@ -12257,8 +12286,7 @@ type DebugTelemetryExportOptions struct {
 // a customer asks for a longer window than their plan permits. WindowStart
 // and WindowEnd are pinned across cursor pages. Complete is true only when
 // the current page contains every retained row in that bounded window.
-// Filters echoes the normalized server-side subset (deployment, status,
-// cold_boot, consumer, and minimum latency) that shaped the page.
+// Filters echoes the normalized server-side subset that shaped the page.
 type DebugTelemetryListResponse struct {
 	Since            string                      `json:"since"`
 	WindowStart      string                      `json:"window_start"`
@@ -12408,9 +12436,11 @@ type DebugRunningResponse struct {
 // request evidence endpoint. Attributes and status messages are intentionally
 // omitted; DBStatement is a sanitized fingerprint rather than raw SQL.
 type DebugTelemetrySpan struct {
-	TraceID       string `json:"trace_id"`
-	SpanID        string `json:"span_id"`
-	ParentSpanID  string `json:"parent_span_id,omitempty"`
+	TraceID      string `json:"trace_id"`
+	SpanID       string `json:"span_id"`
+	ParentSpanID string `json:"parent_span_id,omitempty"`
+	// ParentRemote is an internal OTLP hint. Nil means the producer did not supply it.
+	ParentRemote  *bool  `json:"-"`
 	Name          string `json:"name"`
 	Kind          string `json:"kind"`
 	StartTime     string `json:"start_time,omitempty"`
@@ -13265,28 +13295,74 @@ func AllowedDebugRegressionAction(action string) bool {
 // deployment_ids; route is optional (empty = all routes); since
 // and until constrain the window.
 type DebugCompareRequest struct {
-	Source string `json:"source"`
-	Mirror string `json:"mirror"`
-	Route  string `json:"route,omitempty"`
-	Since  string `json:"since,omitempty"` // duration string ("3h", "7d")
-	Until  string `json:"until,omitempty"` // RFC3339 or empty for now
+	Source         string                           `json:"source"`
+	Mirror         string                           `json:"mirror"`
+	Route          string                           `json:"route,omitempty"`
+	Since          string                           `json:"since,omitempty"` // duration string ("3h", "7d")
+	Until          string                           `json:"until,omitempty"` // RFC3339 or empty for the settled telemetry cutoff
+	BeforeAfter    *DebugCompareBeforeAfterRequest  `json:"before_after,omitempty"`
+	RolloutStage   *DebugCompareRolloutStageRequest `json:"rollout_stage,omitempty"`
+	Windows        *DebugCompareSavedWindows        `json:"windows,omitempty"`
+	TraceBreakdown bool                             `json:"trace_breakdown,omitempty"`
 }
+
+// DebugCompareBeforeAfterRequest selects independent comparison windows. Two
+// empty ends use the recorded handoff, and two supplied ends select windows.
+type DebugCompareBeforeAfterRequest struct {
+	BaselineUntil string `json:"baseline_until,omitempty"`
+	TargetUntil   string `json:"target_until,omitempty"`
+}
+
+// DebugCompareSavedWindows reopens the exact effective intervals of a comparison.
+// A shared or rollout comparison uses Baseline for both releases.
+type DebugCompareSavedWindows struct {
+	Baseline DebugCompareInterval  `json:"baseline"`
+	Target   *DebugCompareInterval `json:"target,omitempty"`
+}
+
+type DebugCompareInterval struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+type DebugCompareWindow struct {
+	Start            string `json:"start"`
+	End              string `json:"end"`
+	RetentionClamped bool   `json:"retention_clamped"`
+	SettlingClamped  bool   `json:"settling_clamped,omitempty"`
+}
+
+type DebugCompareBeforeAfter struct {
+	Source         string             `json:"source"`
+	CutoverAt      string             `json:"cutover_at,omitempty"`
+	BaselineWindow DebugCompareWindow `json:"baseline_window"`
+	TargetWindow   DebugCompareWindow `json:"target_window"`
+}
+
+// DebugSlowRequestThresholdMS is the inclusive recorded latency cutoff used
+// by the debugger's slow request filter and release comparisons.
+const DebugSlowRequestThresholdMS = 1000
 
 // DebugCompareRouteStats is the per-route stats row in the
 // compare response. P50/P95/P99 are computed from the same
 // count-weighted percentile aggregate as
 // RequestTelemetryBaselineP95ByRoute (PR-A). Count is the
-// represented request count in the window for that route.
+// represented request count in the window for that route. Server error and
+// slow-request counts use the same samples. An omitted count means unavailable.
 type DebugCompareRouteStats struct {
-	Route     string `json:"route"`
-	SourceP50 int    `json:"source_p50_ms"`
-	SourceP95 int    `json:"source_p95_ms"`
-	SourceP99 int    `json:"source_p99_ms"`
-	SourceN   int64  `json:"source_count"`
-	MirrorP50 int    `json:"mirror_p50_ms"`
-	MirrorP95 int    `json:"mirror_p95_ms"`
-	MirrorP99 int    `json:"mirror_p99_ms"`
-	MirrorN   int64  `json:"mirror_count"`
+	Route              string `json:"route"`
+	SourceP50          int    `json:"source_p50_ms"`
+	SourceP95          int    `json:"source_p95_ms"`
+	SourceP99          int    `json:"source_p99_ms"`
+	SourceN            int64  `json:"source_count"`
+	SourceServerErrors *int64 `json:"source_server_errors,omitempty"`
+	SourceSlowRequests *int64 `json:"source_slow_requests,omitempty"`
+	MirrorP50          int    `json:"mirror_p50_ms"`
+	MirrorP95          int    `json:"mirror_p95_ms"`
+	MirrorP99          int    `json:"mirror_p99_ms"`
+	MirrorN            int64  `json:"mirror_count"`
+	MirrorServerErrors *int64 `json:"mirror_server_errors,omitempty"`
+	MirrorSlowRequests *int64 `json:"mirror_slow_requests,omitempty"`
 }
 
 // DebugCompareResponse is the wire envelope for the debug compare
@@ -13295,15 +13371,51 @@ type DebugCompareRouteStats struct {
 type DebugCompareResponse struct {
 	// Optional on older servers; diagnostic clients must require these fields
 	// before claiming an effective retained window (ADR-1623).
-	AppID            string                   `json:"app_id,omitempty"`
-	Since            string                   `json:"since,omitempty"`
-	WindowStart      string                   `json:"window_start,omitempty"`
-	WindowEnd        string                   `json:"window_end,omitempty"`
-	RetentionClamped *bool                    `json:"retention_clamped,omitempty"`
-	RouteFilter      string                   `json:"route_filter,omitempty"`
-	Source           string                   `json:"source"`
-	Mirror           string                   `json:"mirror"`
-	Routes           []DebugCompareRouteStats `json:"routes"`
+	AppID                  string                          `json:"app_id,omitempty"`
+	Since                  string                          `json:"since,omitempty"`
+	WindowStart            string                          `json:"window_start,omitempty"`
+	WindowEnd              string                          `json:"window_end,omitempty"`
+	RetentionClamped       *bool                           `json:"retention_clamped,omitempty"`
+	ServerErrorMinRequests int64                           `json:"server_error_min_requests,omitempty"`
+	SlowRequestThresholdMS int                             `json:"slow_request_threshold_ms,omitempty"`
+	RouteFilter            string                          `json:"route_filter,omitempty"`
+	Source                 string                          `json:"source"`
+	Mirror                 string                          `json:"mirror"`
+	Routes                 []DebugCompareRouteStats        `json:"routes"`
+	BeforeAfter            *DebugCompareBeforeAfter        `json:"before_after,omitempty"`
+	RolloutStage           *DebugCompareRolloutStageResult `json:"rollout_stage,omitempty"`
+	TraceBreakdown         *DebugCompareTraceBreakdown     `json:"trace_breakdown,omitempty"`
+	SnapshotProof          string                          `json:"snapshot_proof,omitempty"`
+}
+
+// DebugCompareTraceBreakdown reports observed critical paths in a bounded sample
+// of individually retained slow requests. The comparison envelope holds the
+// deployment pair and effective intervals.
+type DebugCompareTraceBreakdown struct {
+	Route                  string                     `json:"route"`
+	SlowRequestThresholdMS int                        `json:"slow_request_threshold_ms"`
+	SampleLimit            int                        `json:"sample_limit"`
+	Baseline               DebugCompareTraceCoverage  `json:"baseline"`
+	Target                 DebugCompareTraceCoverage  `json:"target"`
+	Patterns               []DebugCompareTracePattern `json:"patterns"`
+}
+
+type DebugCompareTraceCoverage struct {
+	RetainedSlowRequests int64 `json:"retained_slow_requests"`
+	InspectedRequests    int   `json:"inspected_requests"`
+	UsableTraces         int   `json:"usable_traces"`
+	SampleTruncated      bool  `json:"sample_truncated"`
+}
+
+type DebugCompareTracePattern struct {
+	Kind     string                       `json:"kind"`
+	Baseline DebugCompareTraceOccurrences `json:"baseline"`
+	Target   DebugCompareTraceOccurrences `json:"target"`
+}
+
+type DebugCompareTraceOccurrences struct {
+	Traces           int    `json:"traces"`
+	ExampleRequestID string `json:"example_request_id,omitempty"`
 }
 
 // DebugReplayRequest is the optional body for POST
@@ -14176,6 +14288,7 @@ type EventReceiptRoutingResponse struct {
 	RoutingRetryPolicy          *EventRoutingRetryPolicy `json:"routing_retry_policy,omitempty"`
 	RetrySpentMS                int64                    `json:"retry_spent_ms,omitempty"`
 	FilterReason                string                   `json:"filter_reason,omitempty"`
+	FilterReasonCode            string                   `json:"filter_reason_code,omitempty"`
 	RetryStopReason             string                   `json:"retry_stop_reason,omitempty"`
 	GenerationCapacityDeferrals *int                     `json:"generation_capacity_deferrals,omitempty"`
 	CapacityDeferrals           int                      `json:"capacity_deferrals"`

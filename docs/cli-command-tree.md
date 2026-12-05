@@ -282,6 +282,8 @@ touch them. The tables below map each earlier name.
 | `gregale data-api hooks sql` | `gregale data-api hooks export` |
 | `gregale data-api storage sql` | `gregale data-api storage export` |
 | `gregale debug capture-diff` | `gregale debug capture diff` |
+| `gregale debug continue` | `gregale debug incident advance` |
+| `gregale debug incidents note` | `gregale debug incident note create` |
 | `gregale debug rollout` | `gregale debug explain` |
 | `gregale delayed-task add` | `gregale cron create --at` |
 | `gregale delayed-task cancel` | `gregale cron cancel` |
@@ -296,6 +298,9 @@ touch them. The tables below map each earlier name.
 | `gregale deploy retry` | `gregale release attempt retry` |
 | `gregale deploy status` | `gregale release attempt get` |
 | `gregale deployment diff` | `gregale release diff` |
+| `gregale deployment event-check` | `gregale release event check` |
+| `gregale deployment event-recovery preview` | `gregale release event-recovery list` |
+| `gregale deployment event-recovery` | `gregale release event-recovery` |
 | `gregale deployment resolve` | `gregale release resolve` |
 | `gregale deployment runtime` | `gregale release runtime` |
 | `gregale deployment status` | `gregale release status` |

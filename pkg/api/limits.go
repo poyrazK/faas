@@ -933,6 +933,12 @@ const (
 	ProjectMigrationPersistTimeout        = 5 * time.Second
 	ProjectMigrationLeaseGrace            = 15 * time.Second
 
+	// ProjectEnvironmentCloneCopyWait bounds how long `environment create
+	// --from` waits, inside the request, for its isolated PostgreSQL copies to
+	// finish restoring. Neon copies take a few seconds; under Cloudflare's
+	// ~100 s origin timeout and apid's write timeout.
+	ProjectEnvironmentCloneCopyWait = 60 * time.Second
+
 	MigrationCutoverMaxHostnameBytes       = 253
 	MigrationCutoverMaxLabelBytes          = 63
 	MigrationCutoverMaxRecords             = 16
@@ -2300,6 +2306,7 @@ const (
 	StoredWorkflowRecoveryPreviewMaxLimit      = 25
 	EventReplayPreviewPageDefault              = 50
 	EventReplayPreviewPageMax                  = 100
+	EventRoutingImpactExampleMax               = 5
 	EventReplayPreviewCursorMaxBytes           = 4096
 	EventReplayPreviewReadTimeout              = 5 * time.Second
 )
@@ -2317,6 +2324,7 @@ const (
 	EventReplayBackfillItemsPageMax        = 100
 	EventReplayBackfillItemsCursorMaxBytes = 4096
 	EventReplayBackfillRequestTimeout      = 5 * time.Second
+	ReleaseEventRecoveryRecentJobsMax      = 10
 )
 
 // Invocation retention (ADR-20261029012000). Each minute's pass reaps,
@@ -2474,6 +2482,38 @@ const PostReleaseWatchWindow = 30 * time.Minute
 const PostReleaseWatchBaseline = 30 * time.Minute
 const PostReleaseWatchCheckIntervalSeconds = 15
 const PostReleaseWatchBatchSize = 100
+
+// Release event routing retry workers (deferred retries, retry batch items
+// and handler retry selection items). A worker bounds each lock wait by
+// RoutingRetryWorkerLockTimeout; one attempt waits on at most about a dozen
+// locks (the grant's actor, org, membership and credential, the replay job,
+// the item, then the routing scope, receipt and recipient while it applies),
+// so it settles in under RoutingRetryAttemptBudget. A worker starts an attempt
+// only while its context has that budget left, so an attempt is never cut off
+// before it records its outcome. RoutingRetryAttemptBudget stays below
+// EventReplayBackfillRequestTimeout, the deadline the sweep gives each call.
+const RoutingRetryWorkerLockTimeout = 200 * time.Millisecond
+const RoutingRetryAttemptBudget = 3 * time.Second
+
+// A retry whose claim a request changed is skipped, and the worker claims the
+// next due one, up to RoutingRetryClaimAttempts times per call. A claim
+// considers the RoutingRetryClaimWindow earliest-due retries, skipping those
+// other workers hold.
+const RoutingRetryClaimAttempts = 3
+const RoutingRetryClaimWindow = 64
+
+// Each unexpected retry failure doubles the wait after
+// PostReleaseWatchCheckIntervalSeconds, at most RoutingRetryBackoffMaxDoublings
+// times and never past RoutingRetryBackoffMax. Waiting on a lock another
+// worker or request holds is not a failure, until a retry has done so
+// RoutingRetryContentionLimit attempts in a row: from then on each such
+// attempt also counts as a failure and is logged, so a retry that never gets
+// its locks backs off and shows up instead of polling silently.
+const RoutingRetryBackoffMaxDoublings = 8
+const RoutingRetryBackoffMax = time.Hour
+const RoutingRetryContentionLimit = 4
+
+const ReleaseEventRoutingReceiptWatchMaxActive = 100
 
 // Guarded, reversible config changes (ADR-1451). Each customer write to an
 // app scope's variables or secrets records a revision; apid keeps the newest
@@ -10753,6 +10793,14 @@ const (
 	EdgeWAFEmergencyMsPerNetworkPerSecond    = 50
 	EdgeWAFEmergencyMsPerNetworkBurst        = 100
 	EdgeWAFEmergencyNetworkRetryAfterSeconds = 1
+	// EdgeWAFEmergencyNetworkSlotSharePercent is the share of a gateway's
+	// emergency check slots (at least one) one client network may hold for
+	// an app while every slot is busy. Without it a flood's checks under
+	// its time share queue for a slot and some pass unchecked after the
+	// slot wait; with it the flood's checks beyond its share get the same
+	// 429 (ADR-20261202210153 amendment 5). A free slot still goes to any
+	// check.
+	EdgeWAFEmergencyNetworkSlotSharePercent = 25
 	// EdgeWAFEmergencyEventsPerRuleApp is how many matches of one emergency
 	// rule on one app a gateway keeps as events per minute, and
 	// EdgeWAFEmergencyEventsMax how many emergency events it keeps per
@@ -12373,6 +12421,9 @@ func EffectiveRetryMaxAttempts(requested, planLimit int) int {
 const (
 	JobInputManifestMaxBytes         int64 = 16 << 20
 	JobArtifactDownloadURLExpiresSec int64 = 300
+	// Gateway-safe verification is bounded at both the control plane and the gateway.
+	JobArtifactVerificationMaxBytes int64 = 64 << 20
+	JobArtifactVerificationSlots          = 4
 )
 
 var (
@@ -16868,6 +16919,31 @@ const AttestationWarmRetryBackoff = 5 * time.Minute
 // caller that gives up, so the next wake finds the layer verified.
 const LayerVerifyTimeout = 2 * time.Minute
 
+// DevLayerUploadWait bounds how long a boot of a developer deployment waits
+// for its layer's background upload when the node holding the layer cannot
+// take it (ADR-20261204195146 §3). The wait holds the app's lock, so it stays
+// under the gateway's 30 s wake queue; a longer upload (3–33 s on prod) is
+// refused with a retryable 503.
+const DevLayerUploadWait = 20 * time.Second
+
+// DevLayerUploadAttemptTimeout bounds one attempt of a developer layer's
+// background upload, so a stalled transfer is retried and the give-up
+// deadline is honoured.
+const DevLayerUploadAttemptTimeout = 10 * time.Minute
+
+// DevLayerUploadGiveUp is how long imaged retries a developer layer's
+// background upload before it marks the layer lost and unpins the node's
+// copy (ADR-20261204195146 §4).
+const DevLayerUploadGiveUp = time.Hour
+
+// DevLayerUploadRetryMin and DevLayerUploadRetryMax bound the backoff between
+// attempts of a developer layer's background upload, as for node-first
+// sandbox captures (ADR-20261122132055 §2).
+const (
+	DevLayerUploadRetryMin = 2 * time.Second
+	DevLayerUploadRetryMax = 5 * time.Minute
+)
+
 // LayerAttestationRecordMaxAgeHours is how long schedd trusts a remembered
 // layer verification across restarts (ADR-038 amendment, 2026-10-24). A
 // record only stands for the exact node-cache file that was hashed; past
@@ -19907,6 +19983,29 @@ const EventExecutionLedgerRetention = 30 * 24 * time.Hour
 const EventExecutionLedgerPruneBatchDefault = 500
 const EventExecutionLedgerPruneBatchMax = 5000
 
+const ReleaseEventExecutionWatchMaxDeliveries = 1000
+const ReleaseEventExecutionWatchMaxAttempts = 5000
+
+// gatewayd-internal records which deployment answered an event subscription
+// delivery off the delivery path: at most ReleaseEventExecutionAnswerWriters
+// writes run in the background, each bounded by
+// ReleaseEventExecutionAnswerTimeout, and a delivery records inline when all
+// are busy. The execution watch counts an attempt that finished less than
+// ReleaseEventExecutionAnswerGrace ago with no answer yet as still running,
+// so a background write that lands after the attempt finished is not counted
+// as an unknown answer.
+const ReleaseEventExecutionAnswerWriters = 64
+const ReleaseEventExecutionAnswerTimeout = 500 * time.Millisecond
+const ReleaseEventExecutionAnswerGrace = 5 * time.Second
+
+const (
+	ReleaseEventHandlerCheckMaxFixtures           = 10
+	ReleaseEventHandlerCheckJSONMaxBytes          = 16 << 10
+	ReleaseEventHandlerCheckTimeoutDefault        = 180
+	ReleaseEventHandlerCheckTimeoutMax            = 900
+	ReleaseEventHandlerCheckAcknowledgmentSeconds = 30
+)
+
 // Native recovery execution monitoring is advisory (ADR-1006).
 const (
 	WorkflowRecoveryExecutionStallDefaultSeconds   = 900
@@ -22113,3 +22212,11 @@ func SessionActionsCap(limit, sessionMax int) int {
 	}
 	return limit
 }
+
+// Sandbox session locations (ADR-20261204171327 §1): a browser session's
+// geolocation is at most SandboxGeoAccuracyMaxM metres uncertain, and one
+// that names none is SandboxGeoAccuracyDefaultM.
+var (
+	SandboxGeoAccuracyMaxM     = 100000
+	SandboxGeoAccuracyDefaultM = 100
+)

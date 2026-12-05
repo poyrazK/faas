@@ -179,6 +179,7 @@ func chooseAmongNodes(nodes []state.ComputeNode, usedMB map[string]int64, usedVC
 		snapshotF                           []state.ComputeNode
 		refusedRAM, refusedVCPU, refusedCPU bool
 		refusedStaticEgress                 bool
+		refusedPendingLayer                 bool
 	)
 	for i := range nodes {
 		n := nodes[i]
@@ -207,6 +208,12 @@ func chooseAmongNodes(nodes []state.ComputeNode, usedMB map[string]int64, usedVC
 		// one node, so the app may run only where the address is.
 		if r.StaticEgressPinned && !containsNodeID(r.StaticEgressNodeIDs, n.ID) {
 			refusedStaticEgress = true
+			continue
+		}
+		// ADR-20261204195146: until its upload completes, a developer
+		// layer exists only in one node's cache.
+		if r.PendingLayerNodeID != "" && n.ID != r.PendingLayerNodeID {
+			refusedPendingLayer = true
 			continue
 		}
 		if n.AdmissionCeilingMB <= 0 {
@@ -341,6 +348,9 @@ func chooseAmongNodes(nodes []state.ComputeNode, usedMB map[string]int64, usedVC
 		}
 		if refusedStaticEgress {
 			blockers = append(blockers, api.WorkerAdmissionBlocker{Code: "static_egress_node"})
+		}
+		if refusedPendingLayer {
+			blockers = append(blockers, api.WorkerAdmissionBlocker{Code: "pending_layer_node"})
 		}
 		if len(blockers) == 0 {
 			blockers = append(blockers, api.WorkerAdmissionBlocker{Code: "no_admitting_nodes"})

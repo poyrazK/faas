@@ -77,6 +77,8 @@ type OrgResourceMove struct {
 	DatabaseNames []string
 	// DryRun is set when nothing was committed.
 	DryRun bool
+	// SubjectName is the project or app slug; only a conversion sets it.
+	SubjectName string
 }
 
 // OrgResourceMoveBlocker is one thing that keeps a move from happening:

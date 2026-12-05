@@ -2035,6 +2035,27 @@ func looksLikeFlag(s string) bool {
 	if _, err := strconv.ParseFloat(s, 64); err == nil {
 		return false
 	}
+	// So is a comma-separated list of numbers, such as a southern
+	// coordinate (--geolocation -33.86,151.2).
+	if indexByte(s, ',') > 0 && numberList(s) {
+		return false
+	}
+	return true
+}
+
+// numberList reports whether every comma-separated part of s is a number.
+func numberList(s string) bool {
+	for s != "" {
+		part := s
+		if i := indexByte(s, ','); i >= 0 {
+			part, s = s[:i], s[i+1:]
+		} else {
+			s = ""
+		}
+		if _, err := strconv.ParseFloat(part, 64); err != nil {
+			return false
+		}
+	}
 	return true
 }
 

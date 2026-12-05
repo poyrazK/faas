@@ -37,6 +37,7 @@ type StoredSpan struct {
 	TraceID           string            `json:"trace_id"`
 	SpanID            string            `json:"span_id"`
 	ParentSpanID      string            `json:"parent_span_id"`
+	ParentRemote      *bool             `json:"parent_remote,omitempty"`
 	Name              string            `json:"name"`
 	Kind              string            `json:"kind"`
 	StartTimeUnixNano uint64            `json:"start_time_unix_nano"`
@@ -83,6 +84,7 @@ func ParseSpans(raw []byte) ([]api.DebugTelemetrySpan, bool) {
 			TraceID:        boundDebugEvidenceText(span.TraceID, api.DebugEvidenceMaxSpanTextBytes),
 			SpanID:         boundDebugEvidenceText(span.SpanID, api.DebugEvidenceMaxSpanTextBytes),
 			ParentSpanID:   boundDebugEvidenceText(span.ParentSpanID, api.DebugEvidenceMaxSpanTextBytes),
+			ParentRemote:   span.ParentRemote,
 			Name:           boundDebugEvidenceText(span.Name, api.DebugEvidenceMaxSpanTextBytes),
 			Kind:           boundDebugEvidenceText(span.Kind, api.DebugEvidenceMaxSpanTextBytes),
 			StartTime:      debugEvidenceTime(span.StartTimeUnixNano),

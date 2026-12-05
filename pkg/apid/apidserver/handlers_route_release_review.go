@@ -214,7 +214,7 @@ func (s *server) readAppRouteReleaseReview(ctx context.Context, acct state.Accou
 }
 
 func (s *server) routeReviewTrafficBaseline(ctx context.Context, acct state.Account, target routeReleaseReviewTarget, window requestAnalyticsWindow) (string, *api.Problem) {
-	if problem := s.verifyRouteReviewCandidate(ctx, acct, target); problem != nil {
+	if problem := s.verifyRouteReviewCandidate(ctx, target); problem != nil {
 		return "", problem
 	}
 	whole := wholeSettledRouteTrafficWindow(window, api.RequestAnalyticsSettleLag)

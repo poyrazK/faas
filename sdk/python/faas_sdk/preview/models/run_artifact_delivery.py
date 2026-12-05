@@ -26,7 +26,7 @@ class RunArtifactDelivery:
     size_bytes: int
     content_type: str
     receipt_url: str
-    """Authenticated app-owned receipt locator"""
+    """Authenticated app-owned receipt locator, not a bearer capability."""
     created_at: datetime.datetime
     error_code: str | Unset = UNSET
     object_: RunArtifactObject | Unset = UNSET

@@ -38,9 +38,9 @@ func (m *MemStore) publishProjectReleaseSet(ctx context.Context, accountID, proj
 	return m.publishGuardedProjectReleaseSetLocked(ctx, accountID, projectID, environment, expectedActiveID, expectedFallback, ttlSeconds, members)
 }
 func (m *MemStore) publishGuardedProjectReleaseSetLocked(ctx context.Context, accountID, projectID, environment string, expectedActiveID *string, expectedFallback []ProjectReleaseMember, ttlSeconds int, members []ProjectReleaseMember) (ProjectReleaseSet, error) {
-	return m.publishProjectReleaseWithIDLocked(ctx, accountID, projectID, environment, expectedActiveID, expectedFallback, ttlSeconds, members, "")
+	return m.publishProjectReleaseWithIDLocked(ctx, accountID, projectID, environment, expectedActiveID, expectedFallback, ttlSeconds, members, "", true)
 }
-func (m *MemStore) publishProjectReleaseWithIDLocked(ctx context.Context, accountID, projectID, environment string, expectedActiveID *string, expectedFallback []ProjectReleaseMember, ttlSeconds int, members []ProjectReleaseMember, activateID string, changes ...*releaseAdditionChange) (ProjectReleaseSet, error) {
+func (m *MemStore) publishProjectReleaseWithIDLocked(ctx context.Context, accountID, projectID, environment string, expectedActiveID *string, expectedFallback []ProjectReleaseMember, ttlSeconds int, members []ProjectReleaseMember, activateID string, recordActivation bool, changes ...*releaseAdditionChange) (ProjectReleaseSet, error) {
 	if !validReleaseTTL(ttlSeconds) || len(members) == 0 || len(members) > api.ProjectReleaseSetMaxMembers {
 		return ProjectReleaseSet{}, ErrInvalidArgument
 	}
@@ -210,6 +210,9 @@ func (m *MemStore) publishProjectReleaseWithIDLocked(ctx context.Context, accoun
 	}
 	m.projectReleaseSets[release.ID] = release
 	m.activeProjectReleaseSets[key] = release.ID
+	if recordActivation {
+		m.recordProjectReleaseActivationLocked(release, previousID, now, nil)
+	}
 	if change != nil {
 		for _, addition := range change.Safe.Additions {
 			record := m.projectReleaseAdditions[addition.AppID]
@@ -282,6 +285,7 @@ func (m *MemStore) deactivateProjectReleaseSet(ctx context.Context, accountID, p
 	}
 	m.projectReleaseSets[activeID] = release
 	delete(m.activeProjectReleaseSets, key)
+	m.recordProjectReleaseEndLocked(activeID, now)
 	return cloneProjectReleaseSet(release), nil
 }
 
@@ -337,7 +341,7 @@ func (m *MemStore) validateProjectReleaseFallbackForAppsLocked(appIDs []string, 
 
 var _ ProjectReleaseSetPromotionStore = (*MemStore)(nil)
 
-func (m *MemStore) publishProjectReleaseSetLocked(accountID, projectID, environment string, ttlSeconds int, members []ProjectReleaseMember, allowGitOpsReplacement bool, bindingGrants ...*environmentBindingPublication) (ProjectReleaseSet, error) {
+func (m *MemStore) publishProjectReleaseSetLocked(accountID, projectID, environment string, ttlSeconds int, members []ProjectReleaseMember, allowGitOpsReplacement bool, stagedFlags *FeatureFlagVersion, bindingGrants ...*environmentBindingPublication) (ProjectReleaseSet, error) {
 	if !validReleaseTTL(ttlSeconds) || len(members) == 0 && !allowGitOpsReplacement || len(members) > api.ProjectReleaseSetMaxMembers || !api.ValidProjectEnvironmentSlug(environment) {
 		return ProjectReleaseSet{}, ErrInvalidArgument
 	}
@@ -449,6 +453,7 @@ func (m *MemStore) publishProjectReleaseSetLocked(accountID, projectID, environm
 	}
 	m.projectReleaseSets[release.ID] = release
 	m.activeProjectReleaseSets[key] = release.ID
+	m.recordProjectReleaseActivationLocked(release, previousID, now, stagedFlags)
 	return release, nil
 }
 
@@ -551,7 +556,7 @@ func (m *MemStore) PublishProjectEnvironmentPromotionReleaseSet(ctx context.Cont
 	if err != nil {
 		return ProjectReleaseSet{}, err
 	}
-	release, err := m.publishProjectReleaseSetLocked(accountID, promotion.ProjectID, promotion.ToEnvironment, ttlSeconds, members, false)
+	release, err := m.publishProjectReleaseSetLocked(accountID, promotion.ProjectID, promotion.ToEnvironment, ttlSeconds, members, false, &flagVersion)
 	if err != nil {
 		return ProjectReleaseSet{}, err
 	}
@@ -636,7 +641,7 @@ func (m *MemStore) RollbackProjectEnvironmentPromotionReleaseSet(ctx context.Con
 	if err != nil {
 		return ProjectReleaseSet{}, err
 	}
-	release, err := m.publishProjectReleaseSetLocked(accountID, promotion.ProjectID, promotion.ToEnvironment, ttlSeconds, members, false)
+	release, err := m.publishProjectReleaseSetLocked(accountID, promotion.ProjectID, promotion.ToEnvironment, ttlSeconds, members, false, &flagVersion)
 	if err != nil {
 		return ProjectReleaseSet{}, err
 	}
