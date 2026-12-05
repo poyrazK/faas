@@ -2883,6 +2883,15 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 				}
 			}
 		}
+		// An earlier attempt that died between recording an upstream base and
+		// its fallback leaves runtime_base set; this attempt (reused layer,
+		// full rootfs, flag now off) must not boot over it.
+		if upstreamRuntime == "" && api.IsUpstreamBaseRuntime(dep.RuntimeBase) {
+			if clearErr := h.stampUpstreamRuntimeBase(ctx, dep, ""); clearErr != nil {
+				_ = h.markDeployFailed(ctx, dep.ID, clearErr, "clear stale upstream base")
+				return clearErr
+			}
+		}
 		if err != nil {
 			// ADR-141 §Decision 3 + §Decision 2: when the app image is
 			// not built FROM our runner-* base, dispatch on the

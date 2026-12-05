@@ -200,11 +200,16 @@ func readUpstreamIndexEntry(ctx context.Context, be upstreamIndexStorage, key st
 // upstreamIndexEntries is the matchable index: catalog entries only, seen
 // within api.UpstreamBaseIndexRetention. A refresh runs first when this
 // process has not refreshed within api.UpstreamBaseIndexRefresh, so the first
-// deployment after a quiet period still sees a digest pushed since.
-func (h *Handler) upstreamIndexEntries(ctx context.Context) ([]upstreamIndexEntry, error) {
+// deployment after a quiet period still sees a digest pushed since. One
+// caller claims the refresh; concurrent callers read the stored index.
+// refresh=false only reads (assigned-base reconcile runs with the flag off).
+func (h *Handler) upstreamIndexEntries(ctx context.Context, refresh bool) ([]upstreamIndexEntry, error) {
 	now := time.Now()
 	h.upstreamIndex.mu.Lock()
-	stale := now.Sub(h.upstreamIndex.refreshed) >= api.UpstreamBaseIndexRefresh
+	stale := refresh && now.Sub(h.upstreamIndex.refreshed) >= api.UpstreamBaseIndexRefresh
+	if stale {
+		h.upstreamIndex.refreshed = now // claim it
+	}
 	h.upstreamIndex.mu.Unlock()
 	if stale {
 		refreshCtx, cancel := context.WithTimeout(ctx, upstreamIndexRefreshTimeout)
@@ -310,7 +315,7 @@ func (h *Handler) upstreamBaseFor(ctx context.Context, app state.App, acct state
 	if err != nil {
 		return upstreamMatch{}, false
 	}
-	entries, err := h.upstreamIndexEntries(ctx)
+	entries, err := h.upstreamIndexEntries(ctx, true)
 	if err != nil {
 		h.log.Warn("imaged: upstream base index unavailable", "app", app.Slug, "err", err)
 		return upstreamMatch{}, false
@@ -370,7 +375,10 @@ func (h *Handler) EnsureUpstreamBase(ctx context.Context, runtime, ref, arch str
 		return BaseStageResult{}, fmt.Errorf("imaged: %q is not an upstream base", runtime)
 	}
 	parsed, err := oci.ParseReference(ref)
-	if err != nil || parsed.Digest == "" {
+	if err != nil {
+		return BaseStageResult{}, fmt.Errorf("imaged: upstream base %s reference %q: %w", runtime, ref, err)
+	}
+	if parsed.Digest == "" {
 		return BaseStageResult{}, fmt.Errorf("imaged: upstream base %s needs a digest reference", runtime)
 	}
 	if base, prefix, ok := api.ParseUpstreamBaseRuntime(runtime); !ok || !strings.HasPrefix(strings.TrimPrefix(parsed.Digest, "sha256:"), prefix) ||
@@ -399,7 +407,7 @@ func (h *Handler) ensureAssignedUpstreamBase(ctx context.Context, runtime, arch 
 		}
 	}
 	if ref == "" {
-		entries, err := h.upstreamIndexEntries(ctx)
+		entries, err := h.upstreamIndexEntries(ctx, false)
 		if err != nil {
 			return err
 		}
@@ -437,29 +445,45 @@ func (h *Handler) CollectUpstreamBases(ctx context.Context, now time.Time) error
 	if len(keys) == 0 {
 		return nil
 	}
-	deps, err := h.store.ListAllDeployments(ctx)
+	// Serialize with this node's staging (EnsureUpstreamBase takes the same
+	// lock after a deployment records its base), and read the deployments
+	// only once holding it: a deployment that records a base after this read
+	// waits for the lock and restages anything deleted here.
+	h.runtimeBaseMu.Lock()
+	defer h.runtimeBaseMu.Unlock()
+	used, err := h.usedUpstreamBases(ctx)
 	if err != nil {
-		return fmt.Errorf("imaged: list deployments for upstream base gc: %w", err)
-	}
-	used := make(map[string]bool)
-	for _, d := range deps {
-		if api.IsUpstreamBaseRuntime(d.RuntimeBase) && d.Status != state.DeployFailed && d.Status != state.DeployCancelled {
-			used[d.RuntimeBase] = true
-		}
+		return err
 	}
 	producers, _ := h.store.(state.BaseImageProducerStore)
 	byBase := upstreamBaseObjects(keys)
+	candidates := make(map[string][]string)
 	for baseKey, objects := range byBase {
 		runtime, ok := upstreamRuntimeOfBaseKey(baseKey)
 		if !ok || used[runtime] {
 			continue
 		}
-		if producers != nil {
-			if p, err := producers.GetCurrentBaseImageProducer(ctx, baseKey); err == nil && now.Sub(p.PublishedAt) < api.UpstreamBaseUnusedRetention {
-				continue
-			} else if err != nil && !errors.Is(err, state.ErrNotFound) {
-				continue // unknown age: keep
-			}
+		if producers == nil {
+			continue // no age to judge by: keep
+		}
+		// A base with no producer yet may be mid-stage on another node:
+		// keep it, as one of unknown age.
+		p, err := producers.GetCurrentBaseImageProducer(ctx, baseKey)
+		if err != nil || now.Sub(p.PublishedAt) < api.UpstreamBaseUnusedRetention {
+			continue
+		}
+		candidates[baseKey] = objects
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	// Another node may have recorded a candidate since the first read.
+	if used, err = h.usedUpstreamBases(ctx); err != nil {
+		return err
+	}
+	for baseKey, objects := range candidates {
+		if runtime, _ := upstreamRuntimeOfBaseKey(baseKey); used[runtime] {
+			continue
 		}
 		// The scan sidecar lives under scans/, not beside the ext4.
 		objects = append(objects, wire.ScanKeyForBaseKey(baseKey))
@@ -473,6 +497,22 @@ func (h *Handler) CollectUpstreamBases(ctx context.Context, now time.Time) error
 	return nil
 }
 
+// usedUpstreamBases is every upstream base a deployment that can still boot
+// (anything but failed or cancelled) records.
+func (h *Handler) usedUpstreamBases(ctx context.Context) (map[string]bool, error) {
+	deps, err := h.store.ListAllDeployments(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("imaged: list deployments for upstream base gc: %w", err)
+	}
+	used := make(map[string]bool)
+	for _, d := range deps {
+		if api.IsUpstreamBaseRuntime(d.RuntimeBase) && d.Status != state.DeployFailed && d.Status != state.DeployCancelled {
+			used[d.RuntimeBase] = true
+		}
+	}
+	return used, nil
+}
+
 func (h *Handler) collectUpstreamIndex(ctx context.Context, now time.Time) error {
 	be, err := h.storageFor()
 	if err != nil {
@@ -484,7 +524,13 @@ func (h *Handler) collectUpstreamIndex(ctx context.Context, now time.Time) error
 	}
 	for _, key := range keys {
 		entry, err := readUpstreamIndexEntry(ctx, be, key)
-		if err == nil && now.Sub(entry.LastSeen) <= api.UpstreamBaseIndexRetention {
+		var syntaxErr *json.SyntaxError
+		var typeErr *json.UnmarshalTypeError
+		corrupt := errors.As(err, &syntaxErr) || errors.As(err, &typeErr) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF)
+		switch {
+		case err != nil && !corrupt:
+			continue // a storage error says nothing about the entry: keep it
+		case err == nil && now.Sub(entry.LastSeen) <= api.UpstreamBaseIndexRetention:
 			continue
 		}
 		if err := be.Delete(ctx, key); err != nil {

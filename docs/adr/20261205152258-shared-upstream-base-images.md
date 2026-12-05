@@ -100,7 +100,9 @@ imaged's GC tick removes a staged upstream base (ext4, sidecars and scan)
 when no deployment that is not failed or cancelled records it and its
 producer is older than 7 days, and removes index entries past the 90-day
 window. Live and superseded deployments keep their base, so rollbacks and
-restores still find it.
+restores still find it. Collection holds the lock that staging takes, keeps a
+base whose producer is not recorded yet, and reads the deployments again
+before deleting; an index entry it cannot read for a storage error is kept.
 
 ### 8. Rollout
 
@@ -108,7 +110,12 @@ Platform flag `upstream_shared_bases` (imaged, plan and org attributes),
 off. Migration `20261205182316100` widens `deployments_runtime_base_check`
 to accept `upstream-…` ids. Before enabling it for an account, a metal run
 must boot an image `FROM node:22-alpine` over the staged base and wake it
-from a snapshot.
+from a snapshot (done: `TestUpstreamSharedBaseMetal`).
+
+Enable the flag only once imaged, schedd and every compute node's vmmd run
+the release that carries this ADR: an earlier schedd refuses an `upstream-…`
+`runtime_base`, and an earlier vmmd refuses an upstream base with fixable
+CRITICAL findings, with no full-rootfs fallback at boot.
 
 ## Consequences
 

@@ -17,6 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -232,13 +233,38 @@ func TestEnsureUpstreamBaseRefusesAMismatchedReference(t *testing.T) {
 	}
 }
 
+// producerAgeStore reports a producer published at published[key] for the
+// bases it lists and none for the rest.
+type producerAgeStore struct {
+	MemStore  *state.MemStore
+	published map[string]time.Time
+}
+
+func (s *producerAgeStore) GetCurrentBaseImageProducer(_ context.Context, key string) (state.BaseImageProducer, error) {
+	at, ok := s.published[key]
+	if !ok {
+		return state.BaseImageProducer{}, state.ErrNotFound
+	}
+	return state.BaseImageProducer{PublishedAt: at}, nil
+}
+
 func TestCollectUpstreamBases(t *testing.T) {
 	ctx := context.Background()
-	store := state.NewMemStore()
-	h, be := newUpstreamTestHandler(t, &upstreamTestResolver{}, store)
+	mem := state.NewMemStore()
 	used := api.UpstreamBaseRuntime("node22-alpine", "sha256:"+strings.Repeat("ab", 32))
 	unused := api.UpstreamBaseRuntime("python312-slim", "sha256:"+strings.Repeat("cd", 32))
 	failedOnly := api.UpstreamBaseRuntime("python313-slim", "sha256:"+strings.Repeat("ef", 32))
+	young := api.UpstreamBaseRuntime("node24-alpine", "sha256:"+strings.Repeat("12", 32))
+	unrecorded := api.UpstreamBaseRuntime("node24-alpine", "sha256:"+strings.Repeat("34", 32))
+	old := time.Now().Add(-api.UpstreamBaseUnusedRetention - time.Hour)
+	fake := &producerAgeStore{MemStore: mem, published: map[string]time.Time{
+		storagekey.BaseForArch(used, "amd64"):       old,
+		storagekey.BaseForArch(unused, "amd64"):     old,
+		storagekey.BaseForArch(failedOnly, "amd64"): old,
+		storagekey.BaseForArch(young, "amd64"):      time.Now(),
+	}}
+	store := statetest.NewMem(fake)
+	h, be := newUpstreamTestHandler(t, &upstreamTestResolver{}, store)
 
 	acct, err := store.CreateAccount(ctx, "u@example.com", api.PlanHobby)
 	if err != nil {
@@ -266,7 +292,7 @@ func TestCollectUpstreamBases(t *testing.T) {
 		}
 	}
 	objects := map[string][]string{}
-	for _, runtime := range []string{used, unused, failedOnly} {
+	for _, runtime := range []string{used, unused, failedOnly, young, unrecorded} {
 		key := storagekey.BaseForArch(runtime, "amd64")
 		objects[runtime] = []string{key, key + ".digest", wire.ScanKeyForBaseKey(key)}
 		for _, k := range objects[runtime] {
@@ -277,6 +303,8 @@ func TestCollectUpstreamBases(t *testing.T) {
 	staleKey := storagekey.UpstreamBaseIndexEntry("node22-alpine", strings.Repeat("99", 32))
 	putIndexEntry(t, be, freshKey, upstreamIndexEntry{Name: "node22-alpine", LastSeen: time.Now()})
 	putIndexEntry(t, be, staleKey, upstreamIndexEntry{Name: "node22-alpine", LastSeen: time.Now().Add(-api.UpstreamBaseIndexRetention - time.Hour)})
+	corruptKey := storagekey.UpstreamBaseIndexEntry("node22-alpine", strings.Repeat("88", 32))
+	put(corruptKey)
 
 	if err := h.CollectUpstreamBases(ctx, time.Now()); err != nil {
 		t.Fatalf("CollectUpstreamBases: %v", err)
@@ -289,9 +317,13 @@ func TestCollectUpstreamBases(t *testing.T) {
 		_ = rc.Close()
 		return true
 	}
-	for _, k := range objects[used] {
-		if !exists(k) {
-			t.Fatalf("a superseded deployment's base object %s was removed", k)
+	// Kept: recorded by a superseded deployment; unused but published
+	// recently; unused with no producer yet (it may be mid-stage elsewhere).
+	for _, runtime := range []string{used, young, unrecorded} {
+		for _, k := range objects[runtime] {
+			if !exists(k) {
+				t.Fatalf("base object %s was removed", k)
+			}
 		}
 	}
 	for _, runtime := range []string{unused, failedOnly} {
@@ -301,9 +333,63 @@ func TestCollectUpstreamBases(t *testing.T) {
 			}
 		}
 	}
-	if !exists(freshKey) || exists(staleKey) {
-		t.Fatalf("index gc: fresh kept=%v stale kept=%v", exists(freshKey), exists(staleKey))
+	if !exists(freshKey) || exists(staleKey) || exists(corruptKey) {
+		t.Fatalf("index gc: fresh kept=%v stale kept=%v corrupt kept=%v", exists(freshKey), exists(staleKey), exists(corruptKey))
 	}
+}
+
+// A deployment that records a base after collection's first read keeps it:
+// the deployments are read again before anything is deleted.
+func TestCollectUpstreamBasesRereadsDeploymentsBeforeDeleting(t *testing.T) {
+	ctx := context.Background()
+	mem := state.NewMemStore()
+	runtime := api.UpstreamBaseRuntime("node22-alpine", "sha256:"+strings.Repeat("ab", 32))
+	key := storagekey.BaseForArch(runtime, "amd64")
+	acct, err := mem.CreateAccount(ctx, "u@example.com", api.PlanHobby)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := mem.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "shop", Type: state.AppTypeApp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, err := mem.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Status: state.DeployImaging})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &recordingProducerStore{producerAgeStore: producerAgeStore{MemStore: mem,
+		published: map[string]time.Time{key: time.Now().Add(-api.UpstreamBaseUnusedRetention - time.Hour)}}}
+	// The producer lookup sits between the two reads: record the base there.
+	fake.onLookup = func() {
+		if err := mem.SetDeploymentRuntimeBase(ctx, dep.ID, runtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h, be := newUpstreamTestHandler(t, &upstreamTestResolver{}, statetest.NewMem(fake))
+	if err := be.Put(ctx, key, bytes.NewReader([]byte("x"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.CollectUpstreamBases(ctx, time.Now()); err != nil {
+		t.Fatalf("CollectUpstreamBases: %v", err)
+	}
+	rc, err := be.Get(ctx, key)
+	if err != nil {
+		t.Fatalf("a base recorded during collection was removed: %v", err)
+	}
+	_ = rc.Close()
+}
+
+type recordingProducerStore struct {
+	producerAgeStore
+	onLookup func()
+}
+
+func (s *recordingProducerStore) GetCurrentBaseImageProducer(ctx context.Context, key string) (state.BaseImageProducer, error) {
+	if s.onLookup != nil {
+		s.onLookup()
+		s.onLookup = nil
+	}
+	return s.producerAgeStore.GetCurrentBaseImageProducer(ctx, key)
 }
 
 func TestUpstreamRuntimeOfBaseKey(t *testing.T) {

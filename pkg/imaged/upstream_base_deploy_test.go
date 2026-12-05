@@ -203,6 +203,13 @@ func TestHandleDeployment_UpstreamBaseSplitsTheImage(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if !released {
+				// An earlier attempt recorded the base, then died before its
+				// fallback: this attempt must clear it, not boot over it.
+				if err := store.SetDeploymentRuntimeBase(ctx, dep.ID, api.UpstreamBaseRuntime("node22-alpine", upstream.Digest)); err != nil {
+					t.Fatal(err)
+				}
+			}
 
 			guestInit := filepath.Join(t.TempDir(), "guest-init")
 			if err := os.WriteFile(guestInit, []byte("INIT"), 0o755); err != nil {

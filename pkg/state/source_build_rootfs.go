@@ -143,7 +143,7 @@ func SharedSourceAppRuntime(runtime string) bool { return sharedSourceAppRuntime
 // DeploymentRuntimeBaseAllowed reports whether runtime may be stamped as a
 // deployment's runtime_base: a shared runner base (ADR-1500) or an upstream
 // base a registry image's layers sit on (ADR-20261205152258). Migration
-// 20261205152258000 widens deployments_runtime_base_check to match.
+// 20261205182316100 widens deployments_runtime_base_check to match.
 func DeploymentRuntimeBaseAllowed(runtime string) bool {
 	return SharedSourceAppRuntime(runtime) || api.IsUpstreamBaseRuntime(runtime)
 }
