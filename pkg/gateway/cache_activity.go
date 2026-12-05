@@ -4,17 +4,27 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 const (
-	cacheActivityEdgeResponse      = "edge_response"
-	cacheActivityOriginRequest     = "origin_request"
-	cacheActivityRefreshWake       = "refresh_wake"
+	cacheActivityEdgeResponse  = "edge_response"
+	cacheActivityOriginRequest = "origin_request"
+	// Older refresh_wake samples combined automatic refreshes and publishes.
+	cacheActivityRefreshWake       = "automatic_refresh_wake"
+	cacheActivityPublicationWake   = "publication_wake"
 	cacheActivityBypassCredentials = "bypass_credentials"
 	cacheActivityBypassRequest     = "bypass_request"
 	cacheActivityEligibleGET       = "eligible_get"
 	cacheActivityRouteWake         = "route_wake"
+	cacheActivityWakeExpired       = "route_wake_expired"
+	cacheActivityWakeMissing       = "route_wake_missing"
+	cacheActivityWakeStoreDown     = "route_wake_store_unavailable"
 	cacheActivityWakeRefilled      = "wake_refilled"
 	cacheActivityWakeRefillSkipped = "wake_refill_skipped"
 	cacheActivityWakeRefillOrigin  = "wake_refill_origin"
@@ -22,31 +32,112 @@ const (
 )
 
 var cacheActivityOutcomes = [...]string{
-	cacheActivityEdgeResponse, cacheActivityOriginRequest, cacheActivityRefreshWake,
+	cacheActivityEdgeResponse, cacheActivityOriginRequest, cacheActivityRefreshWake, cacheActivityPublicationWake,
 	cacheActivityBypassCredentials, cacheActivityBypassRequest,
-	cacheActivityEligibleGET, cacheActivityRouteWake, cacheActivityWakeRefilled, cacheActivityWakeRefillSkipped, cacheActivityWakeRefillOrigin, cacheActivityWakeRefillUsed,
+	cacheActivityEligibleGET, cacheActivityRouteWake, cacheActivityWakeExpired, cacheActivityWakeMissing, cacheActivityWakeStoreDown,
+	cacheActivityWakeRefilled, cacheActivityWakeRefillSkipped, cacheActivityWakeRefillOrigin, cacheActivityWakeRefillUsed,
+}
+
+type cacheWakeReason uint8
+
+const (
+	cacheWakeUnknown cacheWakeReason = iota
+	cacheWakeExpired
+	cacheWakeMissing
+	cacheWakeStoreUnavailable
+)
+
+func (r cacheWakeReason) activityOutcome() string {
+	switch r {
+	case cacheWakeExpired:
+		return cacheActivityWakeExpired
+	case cacheWakeMissing:
+		return cacheActivityWakeMissing
+	case cacheWakeStoreUnavailable:
+		return cacheActivityWakeStoreDown
+	default:
+		return ""
+	}
 }
 
 func (m *Metrics) recordCacheActivity(appID, ruleID, outcome string, count int64) {
 	if m == nil || m.cacheActivitySeries == nil || appID == "" || ruleID == "" || count <= 0 {
 		return
 	}
-	ok, fresh := m.cacheActivitySeries.admit(appID, routeSeriesKey{}, ruleID, time.Now())
-	if !ok {
+	now := time.Now()
+	admitted, _ := m.cacheActivitySeries.withRoute(appID, ruleID, now, func(keys map[routeSeriesKey]struct{}, fresh bool) {
+		if fresh {
+			generation := uuid.NewString()
+			keys[routeSeriesKey{generation: generation}] = struct{}{}
+			m.responseCacheRuleActivityCreated.WithLabelValues(appID, ruleID, generation).
+				Set(float64(time.Now().UnixNano()) / float64(time.Second))
+			for _, known := range cacheActivityOutcomes {
+				m.responseCacheRuleActivity.WithLabelValues(appID, ruleID, known, generation)
+			}
+		}
+		for key := range keys {
+			m.responseCacheRuleActivity.WithLabelValues(appID, ruleID, outcome, key.generation).Add(float64(count))
+		}
+	})
+	if !admitted {
+		m.cacheActivityDrops.record(appID)
+	}
+}
+
+type cacheActivityDrops struct {
+	mu       sync.Mutex
+	latest   map[string]time.Time
+	limit    int
+	byApp    *prometheus.GaugeVec
+	overflow prometheus.Gauge
+}
+
+func newCacheActivityDrops(limit int) *cacheActivityDrops {
+	return &cacheActivityDrops{
+		latest: make(map[string]time.Time),
+		limit:  limit,
+		byApp: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "gateway_response_cache_activity_app_last_drop_timestamp_seconds",
+			Help: "Unix time of the latest cache activity update rejected by this gateway's series limit, by app.",
+		}, []string{"app"}),
+		overflow: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "gateway_response_cache_activity_last_drop_timestamp_seconds",
+			Help: "Unix time of the latest cache activity update rejected when app-specific drop tracking was full.",
+		}),
+	}
+}
+
+func (d *cacheActivityDrops) record(appID string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if _, tracked := d.latest[appID]; !tracked && len(d.latest) >= d.limit {
+		d.overflow.SetToCurrentTime()
 		return
 	}
-	if fresh {
-		for _, known := range cacheActivityOutcomes {
-			m.responseCacheRuleActivity.WithLabelValues(appID, ruleID, known)
+	now := time.Now()
+	d.latest[appID] = now
+	d.byApp.WithLabelValues(appID).Set(float64(now.UnixNano()) / float64(time.Second))
+}
+
+func (d *cacheActivityDrops) sweep(now time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	cutoff := now.Add(-api.RouteMetricsObservedWindow)
+	for appID, last := range d.latest {
+		if !last.After(cutoff) {
+			d.byApp.DeleteLabelValues(appID)
+			delete(d.latest, appID)
 		}
 	}
-	m.responseCacheRuleActivity.WithLabelValues(appID, ruleID, outcome).Add(float64(count))
 }
 
 func (m *Metrics) dropCacheActivitySeries(appID string, rules map[string]map[routeSeriesKey]struct{}) {
-	for ruleID := range rules {
-		for _, outcome := range cacheActivityOutcomes {
-			m.responseCacheRuleActivity.DeleteLabelValues(appID, ruleID, outcome)
+	for ruleID, keys := range rules {
+		for key := range keys {
+			m.responseCacheRuleActivityCreated.DeleteLabelValues(appID, ruleID, key.generation)
+			for _, outcome := range cacheActivityOutcomes {
+				m.responseCacheRuleActivity.DeleteLabelValues(appID, ruleID, outcome, key.generation)
+			}
 		}
 	}
 }
@@ -63,6 +154,9 @@ func (m *Metrics) observeCacheRuleResponse(rec *statusRecorder, decision traffic
 			m.recordCacheActivity(appID, ruleID, cacheActivityEligibleGET, 1)
 			if rec.cacheCutoverWoke {
 				m.recordCacheActivity(appID, ruleID, cacheActivityRouteWake, 1)
+				if outcome := rec.cacheWakeReason.activityOutcome(); outcome != "" {
+					m.recordCacheActivity(appID, ruleID, outcome, 1)
+				}
 			}
 		}
 	}

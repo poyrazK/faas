@@ -154,7 +154,17 @@ func (h Handler) Request(w http.ResponseWriter, r *http.Request, acct state.Acco
 		return
 	}
 	out.App = app.Slug
-	if route != "read" {
+	switch {
+	case req.Operation == api.DataAPIMCPSignFile:
+		// A signed link is a bearer share of the file for up to 7 days, so
+		// it is audited although it travels the read route
+		// (ADR-20261021101510 amendment 4).
+		data := map[string]any{"app": app.Slug, "operation": req.Operation, "bucket": req.Bucket, "file": req.File, "status": out.Status}
+		if len(req.Body) > 0 {
+			data["options"] = req.Body
+		}
+		h.audit(r.Context(), "data_api.mcp_sign_file", acct.ID, data)
+	case route != "read":
 		h.audit(r.Context(), "data_api.mcp_"+route, acct.ID, map[string]any{"app": app.Slug, "operation": req.Operation, "relation": req.Relation, "function": req.Function, "status": out.Status})
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)

@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+	"encoding/binary"
+	"io"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -13,6 +15,59 @@ import (
 
 func isLongLivedForward(r *http.Request) bool {
 	return r.Header.Get("X-Faas-Stream") == "true" || r.Header.Get("X-Faas-Protocol") == "grpc"
+}
+
+// grpcSessionMessages detects more than one native gRPC message in one
+// direction. Transport chunks can split either the header or the payload.
+type grpcSessionMessages struct {
+	header    [5]byte
+	headerLen int
+	remaining uint32
+	seen      bool
+	done      bool
+}
+
+func (m *grpcSessionMessages) observe(chunk []byte) bool {
+	for len(chunk) != 0 && !m.done {
+		if m.remaining > 0 {
+			skip := min(uint64(len(chunk)), uint64(m.remaining))
+			m.remaining -= uint32(skip)
+			chunk = chunk[int(skip):]
+			continue
+		}
+		copied := copy(m.header[m.headerLen:], chunk)
+		m.headerLen += copied
+		chunk = chunk[copied:]
+		if m.headerLen != len(m.header) {
+			continue
+		}
+		if m.header[0] > 1 {
+			m.done = true
+			return false
+		}
+		if m.seen {
+			m.done = true
+			return true
+		}
+		m.seen = true
+		m.remaining = binary.BigEndian.Uint32(m.header[1:])
+		m.headerLen = 0
+	}
+	return false
+}
+
+type grpcSessionBody struct {
+	io.ReadCloser
+	ctx      context.Context
+	messages grpcSessionMessages
+}
+
+func (b *grpcSessionBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if b.messages.observe(p[:n]) {
+		recordTrafficLongLivedSession(b.ctx)
+	}
+	return n, err
 }
 
 func newHTTPForwardSession(parent context.Context, longLived bool) (context.Context, func(), func(), context.CancelFunc) {

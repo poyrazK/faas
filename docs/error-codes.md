@@ -500,6 +500,10 @@ The response's `title` and `detail` describe the failure.
 
 HTTP 409 Conflict · Cache preparation paused promotion
 
+### `cache_saved_check_limit`
+
+HTTP 409 Conflict · Saved cache check limit reached
+
 ### `cache_shrink_needs_evict`
 
 HTTP 409 Conflict · Shrinking needs --evict
@@ -4070,6 +4074,10 @@ See [Synthetic checks](synthetic-checks.md).
 
 ## T
 
+### `temporarily_unavailable`
+
+HTTP 503 Service Unavailable · Automatic capture is waiting
+
 ### `traffic_change_during_canary`
 
 HTTP 409 Conflict · Canary rollout controls traffic
@@ -4289,6 +4297,12 @@ See [Authentication](auth.md#email-verification), [Errors](errors.md).
 HTTP 403 Forbidden · Request blocked
 
 See [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+
+### `waf_emergency_network_limited`
+
+HTTP 429 Too Many Requests · Too many requests from this network
+
+See [Security](security.md#gregale-emergency-rules).
 
 ### `wait_for_warm`
 

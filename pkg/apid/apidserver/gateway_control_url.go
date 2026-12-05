@@ -2,9 +2,17 @@ package apidserver
 
 import (
 	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"net/url"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/responsecheck"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // gatewayControlFromRegistryEnv makes apid reach gatewayd-internal's private
@@ -57,4 +65,94 @@ func (s *server) gatewayControlURL(ctx context.Context) string {
 	sort.Strings(hosts)
 	next := s.gatewayControlNext.Add(1) - 1
 	return "http://" + hosts[next%uint64(len(hosts))]
+}
+
+type cacheInspectionRoster struct {
+	generation int64
+	targets    []responsecheck.CacheInspectionTarget
+}
+
+var errCacheInspectionRosterSettling = errors.New("serving gateway roster change is still settling")
+
+// cacheInspectionTargets admits a roster only after older public routing
+// snapshots have expired. Gateway roles do not control public eligibility.
+func (s *server) cacheInspectionTargets(ctx context.Context) (cacheInspectionRoster, error) {
+	if !s.gatewaydControlFromRegistry {
+		if s.gatewaydControlURL == "" {
+			return cacheInspectionRoster{}, nil
+		}
+		return cacheInspectionRoster{targets: []responsecheck.CacheInspectionTarget{{GatewayID: "local", URL: s.gatewaydControlURL}}}, nil
+	}
+	store, ok := s.store.(interface {
+		ReadCacheInspectionRoster(context.Context) (state.CacheInspectionRoster, error)
+	})
+	if !ok {
+		return cacheInspectionRoster{}, errors.New("cache inspection roster observation unavailable")
+	}
+	discoveryCtx, cancel := context.WithTimeout(ctx, cacheInspectionTimeout)
+	observed, err := store.ReadCacheInspectionRoster(discoveryCtx)
+	cancel()
+	if err != nil {
+		return cacheInspectionRoster{}, err
+	}
+	if !observed.Stable {
+		return cacheInspectionRoster{}, errCacheInspectionRosterSettling
+	}
+	if !s.cacheInspectionEdgeLeasesCurrent(ctx) {
+		return cacheInspectionRoster{}, errCacheInspectionEdgeLeaseUnavailable
+	}
+	firstByHost := make(map[string]int)
+	var targets []responsecheck.CacheInspectionTarget
+	for _, node := range observed.Nodes {
+		if !node.Active || strings.TrimSpace(stringValue(node.GatewayTargetURL)) == "" {
+			continue
+		}
+		if len(targets) >= api.TrafficRuntimeObservationMaxNodes {
+			return cacheInspectionRoster{}, errors.New("cache inspection gateway roster exceeds limit")
+		}
+		index := len(targets)
+		targets = append(targets, responsecheck.CacheInspectionTarget{GatewayID: node.ID})
+		host, _, err := parseGatewayTargetURL(*node.GatewayTargetURL)
+		if err != nil {
+			continue
+		}
+		identity := strings.ToLower(strings.TrimSuffix(host, "."))
+		if addr, err := netip.ParseAddr(host); err == nil {
+			identity = addr.Unmap().String()
+		}
+		if previous, duplicate := firstByHost[identity]; duplicate {
+			// A shared listener cannot prove which registry entry answered.
+			// Keep every ambiguous gateway in the roster as unavailable.
+			targets[previous].URL = ""
+			continue
+		}
+		firstByHost[identity] = index
+		endpoint := url.URL{Scheme: "http", Host: net.JoinHostPort(host, api.GatewaydPrivateControlPort)}
+		targets[index].URL = endpoint.String()
+	}
+	return cacheInspectionRoster{generation: observed.Generation, targets: targets}, nil
+}
+
+func (s *server) observeCacheInspectionRoster(ctx context.Context) {
+	store, ok := s.store.(interface {
+		ObserveCacheInspectionRoster(context.Context) error
+	})
+	if !s.gatewaydControlFromRegistry || !ok {
+		return
+	}
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		observationCtx, cancel := context.WithTimeout(ctx, cacheInspectionTimeout)
+		err := store.ObserveCacheInspectionRoster(observationCtx)
+		cancel()
+		if err != nil && ctx.Err() == nil && s.log != nil {
+			s.log.Debug("cache inspection: observe serving roster", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }

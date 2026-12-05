@@ -489,6 +489,14 @@ func TestIsLongWaitRequest(t *testing.T) {
 		{http.MethodPost, "/v1/invoices/in_1/refresh", true},
 		{http.MethodGet, "/v1/apps/demo/profiles/heap", true},
 		{http.MethodGet, "/v1/apps/demo/health", true},
+		{http.MethodGet, "/v1/apps/demo/deployments/d1/route-review", true},
+		{http.MethodGet, "/v1/apps/demo/deployments/d1/route-review-window", true},
+		{http.MethodGet, "/v1/apps/demo/routes/releases", true},
+		{http.MethodGet, "/v1/apps/demo/routes/traffic", true},
+		{http.MethodPost, "/v1/apps/demo/deployments/d1/route-review", true},
+		{http.MethodPost, "/v1/apps/demo/routes/verdicts", true},
+		{http.MethodPost, "/v1/apps/demo/deployments/d1/route-review-window", false},
+		{http.MethodGet, "/v1/apps/demo/routes/verdicts", false},
 		{http.MethodGet, "/oauth/slack/callback", true},
 		{http.MethodPost, "/v1/deployments/d1/promote", true},
 		{http.MethodPost, "/v1/apps/demo/issues/i1/native-tickets", true},
@@ -510,9 +518,7 @@ func TestIsLongWaitRequest(t *testing.T) {
 	}
 }
 
-// Through the real middleware, a lease that waits past the default with
-// nothing to return still answers 200 with its empty list, while the same
-// wait on an ordinary route gets the 504.
+// Long-wait routes can answer after the default request budget expires.
 func TestMiddleware_LongWaitRouteOutlastsTheDefault(t *testing.T) {
 	cfg, _, _ := newCfg(t, 50*time.Millisecond, time.Second)
 	cfg.DefaultFor = func(r *http.Request) time.Duration {
@@ -530,14 +536,23 @@ func TestMiddleware_LongWaitRouteOutlastsTheDefault(t *testing.T) {
 		}
 	})
 	handler := cfg.Middleware(waits)
-	for path, want := range map[string]int{
-		"/v1/apps/demo/queues/jobs/leases": http.StatusOK,
-		"/v1/apps/demo/queues/jobs/stats":  http.StatusGatewayTimeout,
+	for _, tc := range []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodPost, "/v1/apps/demo/queues/jobs/leases", http.StatusOK},
+		{http.MethodGet, "/v1/apps/demo/deployments/d1/route-review", http.StatusOK},
+		{http.MethodGet, "/v1/apps/demo/deployments/d1/route-review-window", http.StatusOK},
+		{http.MethodGet, "/v1/apps/demo/routes/releases", http.StatusOK},
+		{http.MethodGet, "/v1/apps/demo/routes/traffic", http.StatusOK},
+		{http.MethodPost, "/v1/apps/demo/deployments/d1/route-review", http.StatusOK},
+		{http.MethodPost, "/v1/apps/demo/routes/verdicts", http.StatusOK},
+		{http.MethodGet, "/v1/apps/demo/routes", http.StatusGatewayTimeout},
 	} {
 		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))
-		if rec.Code != want {
-			t.Fatalf("POST %s = %d, want %d", path, rec.Code, want)
+		handler.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+		if rec.Code != tc.want {
+			t.Errorf("%s %s = %d, want %d", tc.method, tc.path, rec.Code, tc.want)
 		}
 	}
 }

@@ -109,12 +109,24 @@ func (c *Client) BaseURL() string { return c.baseURL }
 // §12 degraded flag depends on this). The Value[0] is a timestamp in
 // both shapes; the parsed scalar lives at Value[1].
 func (c *Client) QueryScalar(ctx context.Context, query string) (float64, error) {
+	return c.queryScalarAt(ctx, query, nil)
+}
+
+// QueryScalarAt evaluates related scalar queries at the same instant.
+func (c *Client) QueryScalarAt(ctx context.Context, query string, at time.Time) (float64, error) {
+	return c.queryScalarAt(ctx, query, &at)
+}
+
+func (c *Client) queryScalarAt(ctx context.Context, query string, at *time.Time) (float64, error) {
 	if c == nil || c.baseURL == "" {
 		return 0, fmt.Errorf("promql: client not configured")
 	}
 	qctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	u := c.baseURL + "/api/v1/query?query=" + url.QueryEscape(query)
+	if at != nil {
+		u += "&time=" + url.QueryEscape(at.UTC().Format(time.RFC3339Nano))
+	}
 	req, err := http.NewRequestWithContext(qctx, http.MethodGet, u, nil)
 	if err != nil {
 		return 0, err

@@ -19,6 +19,28 @@ import (
 
 // --- Constructors --------------------------------------------------
 
+func TestCacheRefreshRecheckSelectsExtendedHeaderTimeout(t *testing.T) {
+	c := NewClient("https://example.test", "").SetCompletionCache(nil)
+	transport := c.http.Transport.(agentReasonTransport)
+	if got := transport.next.(*http.Transport).ResponseHeaderTimeout; got != DefaultClientTimeout {
+		t.Fatalf("ordinary header timeout = %s", got)
+	}
+	if got := transport.cacheRecheck.(*http.Transport).ResponseHeaderTimeout; got != CacheRefreshRecheckTimeout {
+		t.Fatalf("recheck header timeout = %s", got)
+	}
+	transport.next = hostingOIDCRoundTrip(func(*http.Request) (*http.Response, error) {
+		t.Fatal("cache recheck used the ordinary header timeout")
+		return nil, nil
+	})
+	transport.cacheRecheck = hostingOIDCRoundTrip(func(*http.Request) (*http.Response, error) {
+		return hostingOIDCJSON(CacheRefreshGroupRecheckResult{}), nil
+	})
+	c.http.Transport = transport
+	if _, err := c.RecheckAllCacheRefreshRoutes(t.Context(), "app", "rule", "receipt"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestNewClient_BaseFields(t *testing.T) {
 	c := NewClient("https://api.example.com", "tok-1")
 	if c.BaseURL() != "https://api.example.com" {
@@ -496,5 +518,101 @@ func TestClient_DoBytes_BodyOver4MiBReturnsTypedError(t *testing.T) {
 	}
 	if len(out) != 0 {
 		t.Errorf("len = %d, want no partial body", len(out))
+	}
+}
+
+func TestClientRecheckAllCacheRefreshRoutesAcceptsFullRoster(t *testing.T) {
+	// HTML-sensitive bytes exercise the largest JSON encoding of a valid
+	// content version. A complete group uses every route and gateway slot.
+	version := strings.Repeat("<", CacheRefreshReleaseIDMaxBytes)
+	checkedAt := time.Date(2026, 12, 3, 12, 1, 1, 123456789, time.UTC)
+	age, freshness := int64(3), int64(120)
+	gateways := make([]CacheSavedCheckGatewayResult, TrafficRuntimeObservationMaxNodes)
+	for i := range gateways {
+		gateways[i] = CacheSavedCheckGatewayResult{CheckedAt: checkedAt, Responded: true,
+			Result: CacheInspectResult{State: "fresh", Tier: "local", ContentVersion: version,
+				AgeSeconds: &age, FreshForSeconds: &freshness},
+		}
+	}
+	result := CacheRefreshGroupRecheckResult{
+		ReceiptID: "receipt", Host: "shop.example.com", ExpectedContentVersion: version, CheckedAt: checkedAt,
+	}
+	for i := range CacheRefreshMaxRoutes {
+		result.Routes = append(result.Routes, CacheRefreshRouteRecheckResult{
+			Path: "/api/route-" + string(rune('a'+i)), Gateways: gateways,
+		})
+	}
+	body, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int64(len(body)) <= maxResponseBodyBytes {
+		t.Fatalf("fixture has only %d bytes", len(body))
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(body)
+	}))
+	defer server.Close()
+
+	got, err := NewClient(server.URL, "test").RecheckAllCacheRefreshRoutes(t.Context(), "shop", "rule", "receipt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Routes) != CacheRefreshMaxRoutes {
+		t.Fatalf("got %d routes", len(got.Routes))
+	}
+	for _, route := range got.Routes {
+		if len(route.Gateways) != TrafficRuntimeObservationMaxNodes ||
+			route.Gateways[len(route.Gateways)-1].Result.ContentVersion != version {
+			t.Fatalf("route %s returned an incomplete gateway roster", route.Path)
+		}
+	}
+}
+
+func TestClientListCacheSavedChecksAcceptsFullRosters(t *testing.T) {
+	checkedAt := time.Date(2026, 12, 3, 12, 1, 1, 123456789, time.UTC)
+	version := strings.Repeat("c", CacheRefreshReleaseIDMaxBytes)
+	age, freshness := int64(3), int64(120)
+	gateways := make([]CacheSavedCheckGatewayResult, TrafficRuntimeObservationMaxNodes)
+	for i := range gateways {
+		gateways[i] = CacheSavedCheckGatewayResult{CheckedAt: checkedAt, Responded: true, Result: CacheInspectResult{
+			ContentVersion: version, State: "fresh", Tier: "local", AgeSeconds: &age, FreshForSeconds: &freshness,
+		}}
+	}
+	checks := make([]CacheSavedCheck, CacheSavedChecksMaxPerApp)
+	for i := range checks {
+		checks[i] = CacheSavedCheck{
+			ID: "check-" + string(rune('a'+i)),
+			CacheSavedCheckRequest: CacheSavedCheckRequest{
+				RuleID: "rule", Inspection: CacheInspectRequest{Host: "shop.example.com", Path: "/api/route-" + string(rune('a'+i))},
+			},
+			ExpectedContentVersion: version,
+			LastRun:                &CacheSavedCheckRun{ExpectedContentVersion: version, CheckedAt: checkedAt, Gateways: gateways},
+		}
+	}
+	body, err := json.Marshal(checks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int64(len(body)) <= maxResponseBodyBytes {
+		t.Fatalf("fixture has only %d bytes", len(body))
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(body)
+	}))
+	defer server.Close()
+
+	got, err := NewClient(server.URL, "test").ListCacheSavedChecks(t.Context(), "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != CacheSavedChecksMaxPerApp {
+		t.Fatalf("got %d saved checks", len(got))
+	}
+	for _, check := range got {
+		if check.LastRun == nil || len(check.LastRun.Gateways) != TrafficRuntimeObservationMaxNodes ||
+			check.LastRun.Gateways[len(check.LastRun.Gateways)-1].Result.ContentVersion != version {
+			t.Fatalf("check %s returned an incomplete gateway roster", check.ID)
+		}
 	}
 }

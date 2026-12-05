@@ -1,13 +1,19 @@
 package apphealth
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/appmetrics"
+	"github.com/onebox-faas/faas/pkg/promql"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -110,6 +116,122 @@ func TestRequestHealthSeverity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRequestsWaitForServiceTrafficSplit(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		age   time.Duration
+		known bool
+	}{
+		{name: "awaiting acknowledgement"},
+		{name: "window crosses acknowledgement", age: time.Minute},
+		{name: "complete post-acknowledgement window", age: api.AppHealthMetricsWindow, known: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := healthEvidence()
+			e.Live[0].TrafficPercent = 75
+			e.Live[0].ServiceRolloutHandoff = state.ServiceRolloutHandoff{
+				Action: state.ServiceRolloutActionPromote, Phase: state.ServiceRolloutPhaseComplete,
+				CompletedAt: new(e.Now.Add(-time.Hour)),
+			}
+			candidate := e.Live[0]
+			candidate.ID, candidate.TrafficPercent = "candidate", 25
+			candidate.ServiceRolloutHandoff = state.ServiceRolloutHandoff{
+				Action: state.ServiceRolloutActionPromote, Phase: state.ServiceRolloutPhaseRouting,
+				MissingGateways: []string{"gateway-one"},
+			}
+			if tc.age > 0 {
+				candidate.ServiceRolloutHandoff.Phase = state.ServiceRolloutPhaseDraining
+				candidate.ServiceRolloutHandoff.AcknowledgedAt = new(e.Now.Add(-tc.age))
+				candidate.ServiceRolloutHandoff.MissingGateways = nil
+			}
+			e.Live = append(e.Live, candidate)
+			out := Evaluate(e)
+			check := out.Checks[len(out.Checks)-1]
+			if out.Requests == nil || out.Requests.Known != tc.known || len(out.ServingDeploymentIDs) != 2 ||
+				(!tc.known && check.Reason != "serving_period_unconfirmed") || (tc.known && check.Reason != "requests_observed") {
+				t.Fatalf("incorrect request evidence across service traffic split: check=%+v requests=%+v", check, out.Requests)
+			}
+		})
+	}
+}
+
+func TestCollectScopeRechecksTrafficSplitAfterRequestMetrics(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		weightsChange  bool
+		generationBump bool
+		wantReason     string
+	}{
+		{name: "same split in a different order", wantReason: "requests_observed"},
+		{name: "next step with the same releases", weightsChange: true, wantReason: "serving_period_unconfirmed"},
+		{name: "new handoff with the same weights", generationBump: true, wantReason: "serving_period_unconfirmed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := healthEvidence()
+			primary := e.Live[0]
+			primary.TrafficPercent = 75
+			candidate := primary
+			candidate.ID, candidate.TrafficPercent = "candidate", 25
+			candidate.ServiceRolloutHandoff = state.ServiceRolloutHandoff{
+				Action: state.ServiceRolloutActionPromote, Phase: state.ServiceRolloutPhaseDraining,
+				AcknowledgedAt: new(time.Now().Add(-10 * time.Minute)),
+			}
+			store := &splitRequestEvidenceStore{before: []state.Deployment{primary, candidate}}
+			if tc.weightsChange {
+				primary.TrafficPercent, candidate.TrafficPercent = 50, 50
+				candidate.ServiceRolloutHandoff.Phase = state.ServiceRolloutPhaseRouting
+			}
+			if tc.generationBump {
+				candidate.ServiceRolloutHandoff.Generation++
+			}
+			store.after = []state.Deployment{candidate, primary}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				store.metricsStarted.Store(true)
+				query := r.FormValue("query")
+				value := int64(100)
+				switch {
+				case strings.Contains(query, "timestamp("):
+					value = time.Now().Add(-time.Second).Unix()
+				case strings.Contains(query, "count(count by"):
+					value = 2
+				case strings.Contains(query, `class="5xx"`), strings.Contains(query, "__other__"):
+					value = 0
+				}
+				_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":[{"value":[0,"%d"]}]}}`, value)
+			}))
+			defer server.Close()
+			out := CollectScopeWith(t.Context(), store, promql.NewClient(server.URL, server.Client()), e.App, e.Scope, Options{MetricsAllowed: true})
+			check := out.Checks[len(out.Checks)-1]
+			if store.reads != 2 || check.Reason != tc.wantReason || out.Requests == nil ||
+				out.Requests.Known != (tc.wantReason == "requests_observed") {
+				t.Fatalf("reads=%d check=%+v requests=%+v", store.reads, check, out.Requests)
+			}
+		})
+	}
+}
+
+type splitRequestEvidenceStore struct {
+	before, after  []state.Deployment
+	metricsStarted atomic.Bool
+	reads          int
+}
+
+func (s *splitRequestEvidenceStore) LiveDeployments(context.Context, string) ([]state.Deployment, error) {
+	s.reads++
+	if s.metricsStarted.Load() {
+		return s.after, nil
+	}
+	return s.before, nil
+}
+
+func (*splitRequestEvidenceStore) ListDeploymentsForApp(context.Context, string, int, int) ([]state.Deployment, error) {
+	return nil, nil
+}
+
+func (*splitRequestEvidenceStore) ComputeNodeByID(context.Context, string) (state.ComputeNode, error) {
+	return state.ComputeNode{}, nil
 }
 
 // A release nobody has called since its deploy has no request series; with

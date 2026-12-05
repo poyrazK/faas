@@ -187,6 +187,7 @@ type MemStore struct {
 	toolPublicationTestCredentials map[string]*toolPublicationTestCredential
 	toolGrants                     map[string]api.ToolGrantRecord
 	toolOAuthConnections           map[string]ToolOAuthConnection
+	cacheSavedChecks               map[string][]memCacheSavedCheck
 	// ownerReleaseRequests are app_owner_release_requests by app id
 	// (ADR-20261110210000 §4); allocated on first use under mu.
 	ownerReleaseRequests map[string]AppOwnerReleaseRequest
@@ -1039,12 +1040,9 @@ type MemStore struct {
 	routeMonitorNextCheck     map[string]time.Time
 	routeMonitorIncidents     map[string][]api.RouteMonitorIncident
 	// routeProbeData holds ADR-847 probe rounds and results; lazily created.
-	routeProbeOnce   sync.Once
-	routeProbeData   *memRouteProbes
-	routeHealthGates map[string]api.RouteHealthGate
-	// deploymentPromotedAt mirrors deployments.promoted_at
-	// (ADR-20261028110044 amendment 4).
-	deploymentPromotedAt       map[string]time.Time
+	routeProbeOnce             sync.Once
+	routeProbeData             *memRouteProbes
+	routeHealthGates           map[string]api.RouteHealthGate
 	promotionRecoveries        map[string]map[string]promotionRecoveryRecord
 	promotionMigrationRuntimes map[string]promotionMigrationRuntime
 	promotionMigrations        map[string]promotionMigrationCapture
@@ -6883,16 +6881,9 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 	if err != nil {
 		return Deployment{}, err
 	}
-	promotedAt := time.Now().UTC()
-	if newPercent == 100 && priorPercent < 100 {
-		m.markDeploymentPromotedLocked(id, promotedAt)
-	}
 	m.putDeploymentLocked(id, d)
 	for i, sibling := range siblings {
 		other := m.deployments[sibling.ID]
-		if newWeights[i] == 100 && other.TrafficPercent < 100 {
-			m.markDeploymentPromotedLocked(sibling.ID, promotedAt)
-		}
 		other.TrafficPercentExplicit = manualTrafficExplicit(other.TrafficPercent, newWeights[i], other.TrafficPercentExplicit)
 		other.TrafficPercent = newWeights[i]
 		m.putDeploymentLocked(sibling.ID, other)
@@ -6908,7 +6899,7 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 		g := taskRecoveryTrafficFrom(ctx)
 		m.taskToolReleaseIntents[g.account+":"+g.intent] = cloneTaskToolRelease(*recovery)
 	}
-	return d, nil
+	return m.deployments[id], nil
 }
 
 // ListInstancesByNodeID mirrors pkg/state/pgstore.go:875. Same
@@ -8281,6 +8272,7 @@ func (m *MemStore) DeleteAppPermanently(ctx context.Context, id string) error {
 			delete(m.apiSandboxSuiteScenarios, runID)
 		}
 	}
+	delete(m.cacheSavedChecks, id)
 	for key, connection := range m.toolOAuthConnections {
 		if connection.Record.AppID == id {
 			delete(m.toolOAuthConnections, key)

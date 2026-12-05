@@ -118,6 +118,7 @@ func newServiceProxyResolver(store servicePolicyApps) gateway.ServiceProxyResolv
 func serviceTargetFromApp(app state.App, isPreview bool) gateway.ServiceTarget {
 	return gateway.ServiceTarget{
 		AppID:            app.ID,
+		ProjectID:        app.ProjectID,
 		PreviewScoped:    isPreview,
 		AppProtocol:      app.AppProtocol,
 		WebSocketEnabled: app.WebSocketEnabled,
@@ -150,6 +151,7 @@ func newServiceProxyEnvironmentBindingResolver(store state.Store) gateway.Servic
 			return gateway.ServiceProxyEnvironmentBinding{}, true, false, gateway.ErrServiceProxyBindingDenied
 		}
 		resolvedTarget := serviceTargetFromApp(target, false)
+		resolvedTarget.Scope = route.Scope
 		if projectPolicy {
 			resolvedTarget.AppProtocol, resolvedTarget.WebSocketEnabled = route.AppProtocol, route.WebSocketEnabled
 		}

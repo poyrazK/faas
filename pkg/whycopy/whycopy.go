@@ -246,8 +246,8 @@ var catalog = map[string]Render{
 	api.CodeStatelessOnlyViolation: {
 		Title: "Stateless-only platform",
 		Hint:  "this app shape needs persistent storage we don't provide",
-		Why:   "the deploy shape (or resolved base image) is a stateful one this platform does not support in year one — a Dockerfile with VOLUME, a database file (SQLite, Postgres or Redis data) inside a top-level data/ or db/ directory, or a known stateful base image (postgres/redis/etc.)",
-		Fix:   "• use a managed service (Neon, Upstash, S3, R2, MongoDB Atlas) and wire credentials via `gregale secrets`\n• if you need a quick start, `gregale init --template=s3-uploader` shows the pattern",
+		Why:   "the deploy shape (or resolved base image) is a stateful one: apps park to snapshots and keep no data on local disk between wakes — a Dockerfile with VOLUME, a database file (SQLite, Postgres or Redis data) inside a top-level data/ or db/ directory, or a known stateful base image (postgres/redis/etc.)",
+		Fix:   "• put a Postgres database in Gregale managed PostgreSQL (`gregale add postgres --app <slug>`, Hobby plan and up), which sets DATABASE_URL on the app\n• put files in object storage (`gregale add bucket <name> --app <slug>`)\n• for other datastores use a hosted service (Upstash, MongoDB Atlas, PlanetScale) and wire credentials via `gregale secrets`\n• if you need a quick start, `gregale init --template=s3-uploader` shows the pattern",
 	},
 	// ADR-117 §Production-ready follow-on: per-stage failure
 	// codes. The renderer (pkg/dashboard/stages.StageFailureHTML)
@@ -466,7 +466,7 @@ func Codes() []string {
 // rawTCPServerFix is the way out for a server that speaks its own TCP
 // protocol: a directly deployed image is ready once its port accepts
 // connections, with no HTTP probe (ADR-20261112223000 §2).
-const rawTCPServerFix = "• Gregale does not run datastores (Redis, PostgreSQL, MySQL, MongoDB): an app parks to a snapshot and keeps no data. Use managed PostgreSQL (`gregale postgres create <name>`) or a hosted service, and read its URL from the environment (`gregale env set --app <slug> REDIS_URL=<url>`)\n• another raw TCP server (a message broker, memcached) never answers HTTP: deploy its published image with `gregale deploy --image <image>@sha256:<digest> --name <slug>`, which is ready once the port accepts connections, then keep it private with `gregale app <slug> --visibility internal --ports <name>=tcp:<port>:internal`"
+const rawTCPServerFix = "• Gregale does not run datastores (Redis, PostgreSQL, MySQL, MongoDB): an app parks to a snapshot and keeps no data. Use managed PostgreSQL (`gregale add postgres --app <slug>`, Hobby plan and up, which sets DATABASE_URL) or a hosted service, and read its URL from the environment (`gregale env set --app <slug> REDIS_URL=<url>`)\n• another raw TCP server (a message broker, memcached) never answers HTTP: deploy its published image with `gregale deploy --image <image>@sha256:<digest> --name <slug>`, which is ready once the port accepts connections, then keep it private with `gregale app <slug> --visibility internal --ports <name>=tcp:<port>:internal`"
 
 // startupFailureGuidance uses only known phase markers emitted by fcvm/schedd.
 // Raw error text can contain guest output; never interpolate it into guidance.
@@ -520,11 +520,18 @@ func appLayerWhy(b api.AppLayerBreakdown) string {
 	for _, part := range b.Parts {
 		names = append(names, fmt.Sprintf("%s %s", shortPartName(part.Name), layerPartSize(part.Bytes)))
 	}
+	// A whole image counts its base too; say so, or the customer looks for
+	// dependencies in a source that has none (prod 2026-12-04: a 5 KB app
+	// on node:lts-alpine refused at 297 MB).
+	base := ""
+	if b.FullRootfs {
+		base = "the whole image counts, its base image included; "
+	}
 	if b.Ceiling {
-		return fmt.Sprintf("this image's files take %d MB and the %s plan allows %d MB of files in a full-rootfs image; the largest parts are %s",
+		return base + fmt.Sprintf("this image's files take %d MB and the %s plan allows %d MB of files in a full-rootfs image; the largest parts are %s",
 			b.RequiredMB, b.Plan, b.CapMB, strings.Join(names, ", "))
 	}
-	return fmt.Sprintf("this build needs %d MB and the %s plan's app filesystem holds %d MB; the largest parts are %s",
+	return base + fmt.Sprintf("this build needs %d MB and the %s plan's app filesystem holds %d MB; the largest parts are %s",
 		b.RequiredMB, b.Plan, b.CapMB, strings.Join(names, ", "))
 }
 
@@ -546,6 +553,10 @@ func shortPartName(name string) string {
 // appLayerFix leads with the smallest plan that holds the layer.
 func appLayerFix(b api.AppLayerBreakdown) string {
 	trim := "• remove or replace the largest dependencies, leave build-only tools (CLIs, bundlers, test tools) out of the runtime install, and keep build caches and test data out of the image"
+	if b.FullRootfs {
+		trim = "• for Node, Python or Go source, deploy without the Dockerfile: it builds on Gregale's shared runtime, where only your own files count\n" +
+			"• or use a smaller base image and leave package managers, build tools and caches out of the final image"
+	}
 	switch b.FitsPlan {
 	case "":
 		return trim + "\n• no plan's app filesystem holds this build, so it has to get smaller"

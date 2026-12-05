@@ -29,6 +29,8 @@ Tasks live in `tasks.json`:
 | `day2-config-change` | Change a live app's greeting through its `GREETING` variable without editing code (`http` + `file_contains`) |
 | `day2-schedule` | Add `POST /tick` and have Gregale call it every 15 minutes (`cli_output` on `gregale cron list`) |
 | `day2-no-cold-start` | Remove cold starts and state the monthly cost (`app_field` `min_instances` ≥ 1, `answer` names a price) |
+| `db-create-notes` | Scope's database task, signed in: a database with a `notes` table holding one row with the run's value, and its connection string (`notes_db`) |
+| `db-migrate-notes` | Scope's migrate task, signed in: load the project's `notes.sql`, all 1,000 rows, into a new database (`notes_db`) |
 
 The five framework tasks follow the framework and migration guides
 (`docs/frameworks.md`, `docs/deploy-*.md`, `docs/migrate-from-*.md`): each
@@ -88,6 +90,29 @@ measure what a cold agent does with a repository Gregale did not create:
   keys, and one command repeated more than three times. `traps` lists created
   apps whose health or deployments show `liveness_exhausted` or
   `app_startup_timeout`.
+
+### Database tasks (Scope's benchmark)
+
+The `db-*` tasks follow Scope's database benchmark (tryscope.com), with the
+sign-up and payment steps left out: the agent is already logged in. A task
+with `fixture` instead of `template` or `repo` gets a project the harness
+writes itself: an empty directory (`notes-empty`, with the run's value in the
+prompt's `{value}`) or one holding `notes.sql` (`notes-sql`, 1,000 rows). The
+prompt is Scope's wording plus one sentence saying the CLI is logged in.
+
+- `notes_db` reads back each database the run created with
+  `gregale postgres query`: one row holding the value, or the 1,000 rows by
+  count and checksum. Scope reads the database with the connection string the
+  agent hands over instead. The CLI never prints one, so the record keeps
+  `connection_string_in_answer` as a fact, not a check. Agents that send one
+  get it from a bound app's environment.
+- Cleanup purges the run's databases (`postgres delete --purge`): a deleted
+  database counts against the plan's database limit until it is purged.
+  A purge cannot be undone, so a database created before the run started
+  (more than a minute before, for clock skew) is left alone and listed in
+  `left_behind`, even when the agent named it.
+- The account needs a free database slot. Runs are sequential, so one slot is
+  enough.
 
 ## Run
 

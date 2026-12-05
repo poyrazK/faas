@@ -147,6 +147,10 @@ const (
 	// (api.EdgeWAFInlineAccountSharePercent), so other accounts were served
 	// first. One account's own load, not a node capacity shortfall.
 	WAFInlineSkipAccountShare = "account_share"
+	// WAFInlineSkipNetworkBudget: the client's network (/24, IPv6 /48) had
+	// used its share of the app's WAF emergency budget (ADR-20261202210153
+	// amendment 4). Emergency checks only.
+	WAFInlineSkipNetworkBudget = "network_budget"
 )
 
 // WAFInlineChecker scores a sample's headers and URI on the request

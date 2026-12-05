@@ -2411,7 +2411,16 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/edge-rules/{id}":      "DeleteEdgeRule",
 
 	"POST /v1/apps/{slug}/edge-rules/{id}/cache-check":                            "CheckEdgeRuleCache",
+	"POST /v1/apps/{slug}/edge-rules/{id}/cache-inspect":                          "InspectEdgeRuleCache",
+	"GET /v1/apps/{slug}/cache-saved-checks":                                      "ListCacheSavedChecks",
+	"POST /v1/apps/{slug}/cache-saved-checks":                                     "CreateCacheSavedCheck",
+	"POST /v1/apps/{slug}/cache-saved-checks/{check_id}/run":                      "RunCacheSavedCheck",
+	"PATCH /v1/apps/{slug}/cache-saved-checks/{check_id}":                         "SetCacheSavedCheckVersion",
+	"DELETE /v1/apps/{slug}/cache-saved-checks/{check_id}":                        "DeleteCacheSavedCheck",
 	"POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh":                          "CreateCacheRefresh",
+	"POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/recheck":     "RecheckCacheRefresh",
+	"POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/recheck-all": "RecheckAllCacheRefreshRoutes",
+	"POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/save-check":  "SaveCacheRefreshCheck",
 	"GET /v1/apps/{slug}/edge-rules/{id}/cache-refresh":                           "GetCacheRefresh",
 	"GET /v1/apps/{slug}/cache-refresh-plan":                                      "GetCacheDeployPlan",
 	"PUT /v1/apps/{slug}/cache-refresh-plan":                                      "SetCacheDeployPlan",
@@ -3163,6 +3172,8 @@ var methodRouteMap = map[string]string{
 	// — drop the slug placeholder from the verb.
 	"GET /v1/apps/{slug}/debug/requests":                   "ListAppDebugRequests",
 	"GET /v1/apps/{slug}/debug/requests/export":            "ExportAppDebugRequests",
+	"GET /v1/apps/{slug}/debug/requests/route-discovery":   "GetAppDebugRouteDiscovery",
+	"GET /v1/apps/{slug}/debug/requests/route-recovery":    "GetAppDebugRouteRecovery",
 	"GET /v1/apps/{slug}/debug/requests/{req_id}":          "GetAppDebugRequest",
 	"GET /v1/apps/{slug}/debug/requests/{req_id}/evidence": "GetAppDebugRequestEvidence",
 	"GET /v1/apps/{slug}/debug/coverage":                   "GetAppDebugCoverage",
@@ -3207,7 +3218,15 @@ var methodRouteMap = map[string]string{
 	// (Swagger-style); the SDK names it GetAppRoutes to match the
 	// sibling per-app family (GetAppMetrics, GetAppSLO, GetApp,
 	// ListApps) — drop the slug placeholder from the verb.
-	"GET /v1/apps/{slug}/routes": "GetAppRoutes",
+	"GET /v1/apps/{slug}/routes":                               "GetAppRoutes",
+	"GET /v1/apps/{slug}/routes/traffic":                       "GetAppRouteTraffic",
+	"GET /v1/apps/{slug}/routes/releases":                      "GetAppRouteReleases",
+	"POST /v1/apps/{slug}/routes/verdicts":                     "SaveAppRouteReleaseVerdict",
+	"GET /v1/apps/{slug}/deployments/{id}/route-verdicts":      "ListAppRouteReleaseVerdicts",
+	"GET /v1/apps/{slug}/deployments/{id}/route-review":        "GetAppRouteReleaseReview",
+	"POST /v1/apps/{slug}/deployments/{id}/route-review":       "SaveAppRouteReleaseReview",
+	"GET /v1/apps/{slug}/deployments/{id}/route-reviews":       "ListAppRouteReleaseReviews",
+	"GET /v1/apps/{slug}/deployments/{id}/route-review-window": "GetAppRouteReleaseReviewWindow",
 	// ADR-270: the hyphenated endpoint needs an explicit legal Go method name.
 	"GET /v1/apps/{slug}/discovered-routes": "GetAppsSlugDiscoveredRoutes",
 

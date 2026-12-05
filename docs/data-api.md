@@ -1436,8 +1436,10 @@ permissions, usage caps and request logs (`server_key_slot: m`).
 - `--mcp off` removes Gregale's copy of the key and then the key itself.
 - `--mcp` works on the API's default scope only.
 
-The tools are `gregale_get_data_schema`, `gregale_query_data` and
-`gregale_call_data_function` for reads, and `gregale_insert_data`,
+The tools are `gregale_get_data_schema`, `gregale_query_data`,
+`gregale_call_data_function` and `gregale_create_data_file_link` (a
+[signed link](#file-storage) to a stored file, 1 hour by default) for reads,
+and `gregale_insert_data`,
 `gregale_update_data`, `gregale_delete_data` and
 `gregale_call_data_write_function` for writes. A person approves every write
 before it runs, and updates and deletes need a filter. Queries default to 100
@@ -1593,6 +1595,7 @@ and server keys apply as for REST.
    await files.upload(`${userId}/avatar.png`, file)            // a Blob brings its type
    const image = await (await files.download(`${userId}/avatar.png`)).blob()
    const { url } = await files.signedUrl(`${userId}/avatar.png`) // 60 seconds, no token, for <img src>
+   const shared = await files.signedUrl(`${userId}/invoice.pdf`, { expiresIn: 7 * 86400, download: true })
    await files.remove(`${userId}/avatar.png`)
    ```
 
@@ -1614,6 +1617,19 @@ Each route asks PostgreSQL first, as the caller:
 - **List files with queries.** Query `storage_objects` like any table: REST,
   generated types and [live reads](#live-reads) all follow your policies.
   Only the storage routes can change its rows; REST writes to it are refused.
+- **Signed links.** A signed link downloads the file straight from the bucket,
+  without a token, until it expires. Links last 60 seconds unless the sign
+  request's JSON body asks otherwise: `{"expires_in": 86400}` for up to
+  604800 seconds (7 days, `storage_invalid_expiry` beyond), and
+  `{"download": true}` or `{"download": "Q4 report.pdf"}` to make browsers
+  save the file instead of showing it (`storage_invalid_download_name` for a
+  name with quotes, slashes or control characters, or over 255 bytes). Anyone
+  who can read the file can make a link of any length, and a link keeps
+  working after your policies change. Links cannot be revoked one by one:
+  replacing or removing the file ends every link to it, because each upload
+  stores new bytes. From a terminal, `gregale data-api storage link NAME
+  uploads/alice/invoice.pdf --expires 7d --download` signs as the
+  [MCP data tools'](#agent-access-through-mcp) subject.
 - **Visitors.** They can download and sign files when
   `api.storage_objects` is in the [public-read allowlist](#public-reads);
   policies still decide which files. Visitors cannot upload or remove files.
