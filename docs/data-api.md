@@ -1441,7 +1441,9 @@ The tools are `gregale_get_data_schema`, `gregale_query_data`,
 [signed link](#file-storage) to a stored file, 1 hour by default) for reads,
 and `gregale_insert_data`,
 `gregale_update_data`, `gregale_delete_data` and
-`gregale_call_data_write_function` for writes. A person approves every write
+`gregale_call_data_write_function` for writes. Reads need `data:read`. Writes
+need `data:read` and a write connection (an API key needs `deploy:write`),
+because a write returns the rows it changed. A person approves every write
 before it runs, and updates and deletes need a filter. Queries default to 100
 rows and return at most 1000 rows and 1 MiB. Bodies are at most 256 KiB.
 
