@@ -26509,7 +26509,8 @@ func (s *PgStore) ListAppSecretsForAccount(ctx context.Context, accountID string
 	rows, err := s.pool.Query(ctx,
 		`select s.account_id, s.app_id, a.slug, s.key, s.scope, s.ciphertext, coalesce(s.value_hash, '') as value_hash, coalesce(s.secret_class, 'persistent'), s.created_at, s.updated_at,
 		        coalesce(s.value_changed_at, s.updated_at),
-		        (s.managed_postgres_binding_id is not null or s.managed_credential_ref is not null or s.managed_object_storage_credential_id is not null)
+		        (s.managed_postgres_binding_id is not null or s.managed_credential_ref is not null or s.managed_object_storage_credential_id is not null),
+		        a.status = 'deleted'
 		 from app_secrets s
 		 join apps a on a.id = s.app_id
 		 where s.account_id = $1
@@ -26523,7 +26524,7 @@ func (s *PgStore) ListAppSecretsForAccount(ctx context.Context, accountID string
 	var out []AccountAppSecret
 	for rows.Next() {
 		var r AccountAppSecret
-		if err := rows.Scan(&r.AccountID, &r.AppID, &r.AppSlug, &r.Key, &r.Scope, &r.Ciphertext, &r.ValueHash, &r.SecretClass, &r.CreatedAt, &r.UpdatedAt, &r.ValueChangedAt, &r.Managed); err != nil {
+		if err := rows.Scan(&r.AccountID, &r.AppID, &r.AppSlug, &r.Key, &r.Scope, &r.Ciphertext, &r.ValueHash, &r.SecretClass, &r.CreatedAt, &r.UpdatedAt, &r.ValueChangedAt, &r.Managed, &r.AppDeleted); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

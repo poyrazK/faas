@@ -179,6 +179,31 @@ func (m *MemStore) secretRotationTargetLiveLocked(p SecretRotationPolicy) bool {
 	return true
 }
 
+// deleteSecretRotationPoliciesOfEnvironmentLocked mirrors the
+// project_environments delete trigger: a deleted environment takes the
+// policies of its keys and of its project's apps in its scope with it.
+// Callers hold m.mu.
+func (m *MemStore) deleteSecretRotationPoliciesOfEnvironmentLocked(env ProjectEnvironment) {
+	if env.ProjectID == "" || env.Slug == "" {
+		return
+	}
+	for id, p := range m.secretRotationPolicies {
+		if p.Scope != env.Slug {
+			continue
+		}
+		switch p.TargetKind {
+		case SecretRotationTargetProjectEnvironment:
+			if p.TargetID == env.ProjectID {
+				delete(m.secretRotationPolicies, id)
+			}
+		case SecretRotationTargetApp:
+			if app, ok := m.apps[p.TargetID]; ok && app.ProjectID == env.ProjectID {
+				delete(m.secretRotationPolicies, id)
+			}
+		}
+	}
+}
+
 func sortSecretRotationPolicies(out []SecretRotationPolicy) {
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]

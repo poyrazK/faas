@@ -8358,6 +8358,7 @@ var cliCommands = []cliCommand{
 				{Name: "file", Value: "PATH", Short: "read KEY=VALUE pairs from a private file"},
 				{Name: "restart", Bool: true, Short: "restart linked apps still running an older value"},
 				{Name: "undo", Bool: true, Short: "restore each named key's previous value instead of setting a new one"},
+				{Name: "rotate-every", Value: "INTERVAL", Short: "also set a rotation policy for each key, such as 90d (not with --undo)"},
 			}, secretGroupOrgFlags...), Examples: []string{"printf 'STRIPE_KEY=%s\\n' \"$KEY\" | gregale secret-group rotate stripe-live --from-stdin --restart", "gregale secret-group rotate stripe-live --undo STRIPE_KEY --restart"}},
 			{Name: "history", Short: "List a key's retained earlier values (metadata only)", Positionals: []string{"<name>", "<KEY>"}, Flags: secretGroupOrgFlags,
 				Examples: []string{"gregale secret-group history stripe-live STRIPE_KEY"}},

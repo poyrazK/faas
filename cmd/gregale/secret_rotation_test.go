@@ -125,3 +125,13 @@ func TestSecretGroupSetRotateEvery(t *testing.T) {
 		t.Fatalf("out = %q", out)
 	}
 }
+
+// --undo restores an earlier value and sets no policy, so --rotate-every is
+// refused before anything is written instead of being dropped silently.
+func TestSecretGroupUndoRefusesRotateEvery(t *testing.T) {
+	calls := secretRotationServer(t)
+	code, _ := runSecrets(t, "secret-group", "rotate", "stripe-live", "--undo", "STRIPE_KEY", "--rotate-every", "30d")
+	if code == 0 || len(*calls) != 0 {
+		t.Fatalf("undo with --rotate-every = exit %d, calls %v; want refused with no request", code, *calls)
+	}
+}

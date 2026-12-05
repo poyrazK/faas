@@ -411,7 +411,8 @@ func TestPgCloneEnvironmentCleanupScopeColumnInventory(t *testing.T) {
 		"runtime_environment_scaling_states.scope",
 		"runtime_instance_config_proofs.environment_id",
 		"runtime_instance_config_proofs.scope",
-		"saved_insights.environment_id", // Saved insights cascade with the environment row, like analytics cohorts.
+		"saved_insights.environment_id",  // Saved insights cascade with the environment row, like analytics cohorts.
+		"secret_rotation_policies.scope", // An app scope or environment slug of a rotation policy; the environment delete trigger removes them.
 		"snapshot_runtime_config_receipts.scope",
 		"triggers.queue_binding_environment_id",
 		"triggers.queue_binding_scope",

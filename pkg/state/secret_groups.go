@@ -180,9 +180,11 @@ func (m *MemStore) SetSecretGroupValue(_ context.Context, name string, value Sec
 	if exists {
 		value.SecretVersion, value.CreatedAt = previous.SecretVersion+1, previous.CreatedAt
 		value.ValueChangedAt = previous.ValueChangedAt
+		if sealedValueChanged(previous.ValueHash, value.ValueHash, previous.Ciphertext, value.Ciphertext, previous.Kid, value.Kid) {
+			value.ValueChangedAt = m.priorSecretGroupValueChangedAtLocked(id, value.ValueHash, now)
+		}
 		if !bytes.Equal(previous.Ciphertext, value.Ciphertext) && previous.ValueHash != value.ValueHash {
 			m.recordSecretGroupVersionLocked(previous, "set")
-			value.ValueChangedAt = now
 		}
 	} else {
 		if value.MustExist {
@@ -194,7 +196,8 @@ func (m *MemStore) SetSecretGroupValue(_ context.Context, name string, value Sec
 		if err := m.secretGroupKeyConflictLocked(group.ID, value.Key); err != nil {
 			return SecretGroupValue{}, err
 		}
-		value.SecretVersion, value.CreatedAt, value.ValueChangedAt = 1, now, now
+		value.SecretVersion, value.CreatedAt = 1, now
+		value.ValueChangedAt = m.priorSecretGroupValueChangedAtLocked(id, value.ValueHash, now)
 	}
 	value.UpdatedAt, value.MustExist = now, false
 	value.Ciphertext = append([]byte(nil), value.Ciphertext...)
@@ -262,4 +265,16 @@ func (m *MemStore) secretGroupValuesLocked(groupID string) []SecretGroupValue {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
+}
+
+// priorSecretGroupValueChangedAtLocked is when the key first held this value,
+// from its retained versions, or now for a value it never held; it mirrors
+// the secret_value_changed_at trigger (ADR-20261205144951). Callers hold m.mu.
+func (m *MemStore) priorSecretGroupValueChangedAtLocked(id, valueHash string, now time.Time) time.Time {
+	for _, v := range m.secretGroupVersions[id] {
+		if valueHash != "" && v.ValueHash == valueHash && !v.ValueChangedAt.IsZero() {
+			return v.ValueChangedAt
+		}
+	}
+	return now
 }

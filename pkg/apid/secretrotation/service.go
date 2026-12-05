@@ -45,7 +45,7 @@ func (s Service) Set(w http.ResponseWriter, r *http.Request, acct state.Account)
 	if !ok {
 		return
 	}
-	policy, problem := s.resolve(r.Context(), acct.ID, req.SecretRotationTarget)
+	policy, problem := s.resolve(r.Context(), acct.ID, req.SecretRotationTarget, false)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -77,7 +77,7 @@ func (s Service) Delete(w http.ResponseWriter, r *http.Request, acct state.Accou
 	if !ok {
 		return
 	}
-	policy, problem := s.resolve(r.Context(), acct.ID, target)
+	policy, problem := s.resolve(r.Context(), acct.ID, target, true)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return

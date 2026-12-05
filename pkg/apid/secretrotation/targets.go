@@ -11,8 +11,10 @@ import (
 )
 
 // resolve turns a slug target into a policy in owner's namespace. Exactly one
-// of default, app, group or project+environment names the target.
-func (s Service) resolve(ctx context.Context, owner string, t api.SecretRotationTarget) (state.SecretRotationPolicy, *api.Problem) {
+// of default, app, group or project+environment names the target. A clear
+// (clearing true) also finds an app in its delete grace period, so a policy
+// it left behind can be removed.
+func (s Service) resolve(ctx context.Context, owner string, t api.SecretRotationTarget, clearing bool) (state.SecretRotationPolicy, *api.Problem) {
 	p := state.SecretRotationPolicy{AccountID: owner, Key: t.Key}
 	named := 0
 	for _, set := range []bool{t.Default, t.App != "", t.Group != "", t.Project != "" || t.Environment != ""} {
@@ -37,6 +39,9 @@ func (s Service) resolve(ctx context.Context, owner string, t api.SecretRotation
 	switch {
 	case t.App != "":
 		app, err := store.AppBySlug(ctx, t.App)
+		if clearing && (errors.Is(err, state.ErrNotFound) || err == nil && app.AccountID != owner) {
+			app, err = store.AppBySlugIncludingDeleted(ctx, t.App)
+		}
 		if err != nil || app.AccountID != owner {
 			return p, targetNotFound(err, "no app named "+t.App+" belongs to this owner")
 		}

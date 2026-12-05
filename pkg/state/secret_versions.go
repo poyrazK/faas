@@ -30,6 +30,9 @@ type SecretVersion struct {
 	// removed).
 	ReplacedBy string
 	ReplacedAt time.Time
+	// ValueChangedAt is when this value was first set (ADR-20261205144951):
+	// a value restored from history keeps it.
+	ValueChangedAt time.Time
 }
 
 // GuardSecret is the restore form of a retained version.
@@ -114,7 +117,8 @@ func (m *MemStore) recordSecretVersionLocked(old AppSecret, replacedBy string) {
 		class = SecretClassPersistent
 	}
 	v := SecretVersion{ID: m.secretVersionSeq, Scope: old.Scope, Key: old.Key, Ciphertext: append([]byte(nil), old.Ciphertext...),
-		Kid: old.Kid, ValueHash: old.ValueHash, SecretClass: class, ReplacedBy: replacedBy, ReplacedAt: time.Now().UTC()}
+		Kid: old.Kid, ValueHash: old.ValueHash, SecretClass: class, ReplacedBy: replacedBy, ReplacedAt: time.Now().UTC(),
+		ValueChangedAt: old.ValueChangedAt}
 	list := append([]SecretVersion{v}, m.secretVersions[k]...)
 	if len(list) > SecretVersionsPerKey {
 		list = list[:SecretVersionsPerKey]
@@ -173,8 +177,32 @@ func (m *MemStore) SweepSecretVersions(_ context.Context, before time.Time) (int
 // hold m.mu.
 func (m *MemStore) withValueChangedAt(k secretKey, next AppSecret) AppSecret {
 	old, existed := m.secrets[k]
-	next.ValueChangedAt = secretValueChangedAt(old, existed, next, time.Now())
+	now := time.Now()
+	next.ValueChangedAt = secretValueChangedAt(old, existed, next, now)
+	if next.ValueChangedAt.Equal(now) {
+		// A value the key held before keeps the time it was first set.
+		for _, v := range m.secretVersions[k] {
+			same := v.ValueHash != "" && next.ValueHash != "" && v.ValueHash == next.ValueHash
+			if v.ValueHash == "" || next.ValueHash == "" {
+				same = bytes.Equal(v.Ciphertext, next.Ciphertext)
+			}
+			if same && !v.ValueChangedAt.IsZero() {
+				next.ValueChangedAt = v.ValueChangedAt
+				break
+			}
+		}
+	}
 	return next
+}
+
+// sealedValueChanged mirrors the secret_value_changed_at trigger's rule: a
+// different value hash, or, without a hash on either side, a new ciphertext
+// under the same key id. A reseal under a new key id keeps the value.
+func sealedValueChanged(oldHash, newHash string, oldCiphertext, newCiphertext []byte, oldKid, newKid string) bool {
+	if oldHash != "" && newHash != "" {
+		return oldHash != newHash
+	}
+	return !bytes.Equal(oldCiphertext, newCiphertext) && oldKid == newKid
 }
 
 // secretValueChangedAt is when next's value last changed: now for a new row
@@ -188,11 +216,7 @@ func secretValueChangedAt(old AppSecret, existed bool, next AppSecret, now time.
 		}
 		return next.ValueChangedAt
 	}
-	changed := old.ValueHash != next.ValueHash
-	if old.ValueHash == "" || next.ValueHash == "" {
-		changed = !bytes.Equal(old.Ciphertext, next.Ciphertext) && old.Kid == next.Kid
-	}
-	if changed {
+	if sealedValueChanged(old.ValueHash, next.ValueHash, old.Ciphertext, next.Ciphertext, old.Kid, next.Kid) {
 		return now
 	}
 	return old.ValueChangedAt

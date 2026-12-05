@@ -512,8 +512,8 @@ func (s *InternalSender) WithManagedPostgresAwakeOutbox(enabled func() bool) *In
 	return copy
 }
 
-// WithSecretRotationDueOutbox gates the weekly managed PostgreSQL awake
-// notices (ADR-20261205144951) on their own switch.
+// WithSecretRotationDueOutbox gates the weekly secret rotation digest
+// (ADR-20261205144951 §5) on its own switch.
 func (s *InternalSender) WithSecretRotationDueOutbox(enabled func() bool) *InternalSender {
 	copy := s.WithManagedPostgresRestoreSlotOutbox(nil)
 	copy.secretRotationDueEnabled = enabled

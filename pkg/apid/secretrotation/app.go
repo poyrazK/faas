@@ -3,8 +3,11 @@ package secretrotation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -79,14 +82,110 @@ func linkedGroupKeys(ctx context.Context, store state.Store, app state.App, scop
 	return out, nil
 }
 
+// EvaluateApp is ForApp(Evaluate(...)) without reading the rest of the
+// owner's secrets: only app's secrets, the groups linked to it in scope and
+// its project environment's secrets. The CLI reads it after every deploy and
+// env list, so its cost must not grow with the owner's other apps.
+func EvaluateApp(ctx context.Context, store state.Store, app state.App, scope string, now time.Time) ([]api.SecretRotationItem, error) {
+	policyStore, ok := store.(state.SecretRotationPolicyStore)
+	if !ok {
+		return nil, nil
+	}
+	policies, err := policyStore.ListSecretRotationPolicies(ctx, app.AccountID)
+	if err != nil || len(policies) == 0 {
+		return nil, err
+	}
+	e := newEvaluation(policies, now)
+	scope = state.SecretGroupAppScope(scope)
+	if e.covers(state.SecretRotationTargetApp, app.ID) {
+		rows, err := store.ListAllAppSecrets(ctx, app.AccountID, app.ID)
+		if err != nil {
+			return nil, fmt.Errorf("secret rotation: secrets of %s: %w", app.Slug, err)
+		}
+		for _, row := range rows {
+			if state.SecretGroupAppScope(row.Scope) != scope || row.ManagedPostgresBindingID != "" || row.ManagedCredentialRef != "" ||
+				row.ManagedObjectStorageCredentialID != "" {
+				continue
+			}
+			e.add(state.SecretRotationTargetApp, app.ID, scope, api.SecretRotationTarget{App: app.Slug, Scope: row.Scope, Key: row.Key},
+				row.ValueChangedAt, row.UpdatedAt)
+		}
+	}
+	environment, project := "", ""
+	if app.ProjectID != "" && app.PreviewOfSlug == "" {
+		environment = scope
+		if state.IsProductionScope(scope) {
+			environment = "production"
+		}
+		p, err := store.ProjectByID(ctx, app.ProjectID)
+		if err != nil {
+			return nil, fmt.Errorf("secret rotation: project of %s: %w", app.Slug, err)
+		}
+		project = p.Slug
+	}
+	if err := e.linkedGroupValues(ctx, store, app, scope, project, environment); err != nil {
+		return nil, err
+	}
+	if secrets, ok := store.(state.ProjectEnvironmentSecretStore); ok && project != "" &&
+		e.covers(state.SecretRotationTargetProjectEnvironment, app.ProjectID) {
+		rows, err := secrets.ListProjectEnvironmentSecrets(ctx, app.AccountID, app.ProjectID, environment)
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			return nil, fmt.Errorf("secret rotation: secrets of %s/%s: %w", project, environment, err)
+		}
+		for _, row := range rows {
+			e.add(state.SecretRotationTargetProjectEnvironment, app.ProjectID, environment,
+				api.SecretRotationTarget{Project: project, Environment: environment, Key: row.Key}, row.ValueChangedAt, row.UpdatedAt)
+		}
+	}
+	sort.SliceStable(e.items, func(i, j int) bool { return e.items[i].DueAt < e.items[j].DueAt })
+	return e.items, nil
+}
+
+// linkedGroupValues adds the values of the groups linked to app in scope or
+// to its project environment.
+func (e *evaluation) linkedGroupValues(ctx context.Context, store state.Store, app state.App, scope, project, environment string) error {
+	groups, ok := store.(state.SecretGroupStore)
+	if !ok || e.defaultDays == 0 && !e.anyTarget(state.SecretRotationTargetGroup) {
+		return nil
+	}
+	linked, err := linkedGroupKeys(ctx, store, app, scope, project, environment)
+	if err != nil || len(linked) == 0 {
+		return err
+	}
+	list, err := groups.ListSecretGroups(ctx, app.AccountID)
+	if err != nil {
+		return fmt.Errorf("secret rotation: list secret groups: %w", err)
+	}
+	for _, group := range list {
+		if !e.covers(state.SecretRotationTargetGroup, group.ID) || !linkedGroup(linked, group.Name) {
+			continue
+		}
+		values, err := groups.ListSecretGroupValues(ctx, app.AccountID, group.Name)
+		if err != nil {
+			return fmt.Errorf("secret rotation: list group %s: %w", group.Name, err)
+		}
+		for _, v := range values {
+			if linked[group.Name+"\x00"+v.Key] {
+				e.add(state.SecretRotationTargetGroup, group.ID, "", api.SecretRotationTarget{Group: group.Name, Key: v.Key}, v.ValueChangedAt, v.UpdatedAt)
+			}
+		}
+	}
+	return nil
+}
+
+func linkedGroup(linked map[string]bool, name string) bool {
+	for k := range linked {
+		if strings.HasPrefix(k, name+"\x00") {
+			return true
+		}
+	}
+	return false
+}
+
 // AppReport serves GET /v1/apps/{slug}/secrets/rotation?scope=: the keys
 // with a policy that app reads in scope. The caller has loaded app.
 func (s Service) AppReport(w http.ResponseWriter, r *http.Request, app state.App) {
-	store := s.Host.Store()
-	items, err := Evaluate(r.Context(), store, app.AccountID, time.Now().UTC(), nil)
-	if err == nil {
-		items, err = ForApp(r.Context(), store, app, r.URL.Query().Get("scope"), items)
-	}
+	items, err := EvaluateApp(r.Context(), s.Host.Store(), app, r.URL.Query().Get("scope"), time.Now().UTC())
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not build the rotation report"))
 		return

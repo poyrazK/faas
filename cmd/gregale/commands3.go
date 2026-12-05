@@ -646,7 +646,7 @@ func secretsSet(args []string) int {
 	}
 	if *interactive {
 		if *fromStdin || len(positionals) != 0 || *restart || *dryRun || *waitForAck || timeoutSpecified || rotateDays > 0 {
-			return printErr("Invalid interactive secret flags", errors.New("--interactive takes no KEY=VALUE pairs, --from-stdin, --restart, --dry-run, --wait-for-ack, or --timeout; the flow offers a restart after saving"))
+			return printErr("Invalid interactive secret flags", errors.New("--interactive takes no KEY=VALUE pairs, --from-stdin, --restart, --dry-run, --wait-for-ack, --timeout, or --rotate-every; the flow offers a restart after saving, and gregale secrets rotation set adds a policy"))
 		}
 		return secretsSetInteractive(*app, *scope, *secretClass)
 	}

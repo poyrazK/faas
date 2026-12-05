@@ -74,7 +74,7 @@ func (m *MemStore) SetProjectEnvironmentSecret(_ context.Context, secret Project
 	if exists {
 		secret.SecretVersion, secret.CreatedAt = previous.SecretVersion+1, previous.CreatedAt
 		secret.ValueChangedAt = previous.ValueChangedAt
-		if previous.ValueHash != secret.ValueHash {
+		if sealedValueChanged(previous.ValueHash, secret.ValueHash, previous.Ciphertext, secret.Ciphertext, previous.Kid, secret.Kid) {
 			secret.ValueChangedAt = now
 		}
 	} else {

@@ -247,6 +247,9 @@ func cmdSecretGroupWrite(args []string, rotate bool) int {
 		return secretGroupUsageErr()
 	}
 	if undo != nil && *undo {
+		if *rotateEvery != "" {
+			return printErr("Invalid --rotate-every", errors.New("--undo restores earlier values and sets no rotation policy; run gregale secrets rotation set separately"))
+		}
 		return secretGroupUndo(org, positional, *restart)
 	}
 	pairs, err := projectSecretPairs(positional[1:], *fromStdin, *file)

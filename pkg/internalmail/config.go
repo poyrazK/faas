@@ -68,8 +68,8 @@ const (
 	// ManagedPostgresAwakeOutboxEnableEnv sends the managed PostgreSQL
 	// awake notices (ADR-20261125231222); off by default.
 	ManagedPostgresAwakeOutboxEnableEnv = "FAAS_INTERNAL_MAIL_MANAGED_POSTGRES_AWAKE_OUTBOX_ENABLED"
-	// SecretRotationDueOutboxEnableEnv sends the managed PostgreSQL
-	// awake notices (ADR-20261205144951); off by default.
+	// SecretRotationDueOutboxEnableEnv sends the weekly secret rotation
+	// digest (ADR-20261205144951 §5); off by default.
 	SecretRotationDueOutboxEnableEnv = "FAAS_INTERNAL_MAIL_SECRET_ROTATION_DUE_OUTBOX_ENABLED"
 )
 

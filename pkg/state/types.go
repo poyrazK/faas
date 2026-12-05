@@ -8173,6 +8173,9 @@ type AccountAppSecret struct {
 	// Managed marks a credential the platform rotates (managed Postgres,
 	// object storage); rotation reports leave it out.
 	Managed bool
+	// AppDeleted marks a secret of an app in its delete grace period;
+	// rotation reports leave it out (ADR-20261205144951).
+	AppDeleted bool
 }
 
 // AppEnv is one row of customer runtime env vars (issue #395 / ADR-045).

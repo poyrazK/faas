@@ -4409,6 +4409,7 @@ func (m *MemStore) deleteProjectLocked(projectID string) error {
 			m.deleteEnvironmentWorkloadIntentsLocked("", environmentID)
 			m.deleteEnvironmentBudgetConfigsLocked(environmentID)
 			delete(m.projectEnvironmentSecretChanges, environmentID)
+			m.deleteSecretRotationPoliciesOfEnvironmentLocked(m.projectEnvironments[environmentID])
 			delete(m.projectEnvironments, environmentID)
 		}
 	}
@@ -4728,6 +4729,7 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 	})
 	m.deleteProjectEnvironmentBranchLocked(environmentID)
 	delete(m.projectEnvironmentSecretChanges, environmentID)
+	m.deleteSecretRotationPoliciesOfEnvironmentLocked(m.projectEnvironments[environmentID])
 	delete(m.projectEnvironments, environmentID)
 	for sourceID, memory := range m.environmentGitOps {
 		if memory.source.EnvironmentID == environmentID {
@@ -24348,13 +24350,19 @@ func (m *MemStore) ListAppSecretsForAccount(_ context.Context, accountID string,
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	slugOf := make(map[string]string, len(m.apps))
+	deleted := map[string]bool{}
 	for _, a := range m.apps {
 		slugOf[a.ID] = a.Slug
+		deleted[a.ID] = a.Status == AppDeleted
 	}
-	var beforeSlug, beforeKey string
+	// The cursor is slug|scope|key, as PgStore reads it.
+	var beforeSlug, beforeScope, beforeKey string
 	if before != "" {
-		parts := strings.SplitN(before, "|", 2)
-		beforeSlug, beforeKey = parts[0], parts[1]
+		parts := strings.SplitN(before, "|", 3)
+		for len(parts) < 3 {
+			parts = append(parts, "")
+		}
+		beforeSlug, beforeScope, beforeKey = parts[0], parts[1], parts[2]
 	}
 	var out []AccountAppSecret
 	for _, s := range m.secrets {
@@ -24365,10 +24373,8 @@ func (m *MemStore) ListAppSecretsForAccount(_ context.Context, accountID string,
 		if !ok {
 			continue
 		}
-		if before != "" {
-			if slug < beforeSlug || (slug == beforeSlug && s.Key <= beforeKey) {
-				continue
-			}
+		if before != "" && !accountAppSecretAfter(slug, s.Scope, s.Key, beforeSlug, beforeScope, beforeKey) {
+			continue
 		}
 		out = append(out, AccountAppSecret{
 			AccountID:      s.AccountID,
@@ -24383,18 +24389,28 @@ func (m *MemStore) ListAppSecretsForAccount(_ context.Context, accountID string,
 			UpdatedAt:      s.UpdatedAt,
 			ValueChangedAt: valueChangedAtOr(s.ValueChangedAt, s.UpdatedAt),
 			Managed:        s.ManagedPostgresBindingID != "" || s.ManagedCredentialRef != "" || s.ManagedObjectStorageCredentialID != "",
+			AppDeleted:     deleted[s.AppID],
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].AppSlug != out[j].AppSlug {
-			return out[i].AppSlug < out[j].AppSlug
-		}
-		return out[i].Key < out[j].Key
+		return accountAppSecretAfter(out[j].AppSlug, out[j].Scope, out[j].Key, out[i].AppSlug, out[i].Scope, out[i].Key)
 	})
 	if len(out) > limit {
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// accountAppSecretAfter reports whether (slug, scope, key) sorts after the
+// cursor row, in ListAppSecretsForAccount's order.
+func accountAppSecretAfter(slug, scope, key, afterSlug, afterScope, afterKey string) bool {
+	if slug != afterSlug {
+		return slug > afterSlug
+	}
+	if scope != afterScope {
+		return scope > afterScope
+	}
+	return key > afterKey
 }
 
 // CountAppSecrets is the quota helper. Mirrors PgStore.CountAppSecrets.

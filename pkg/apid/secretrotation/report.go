@@ -128,7 +128,7 @@ func (e *evaluation) appSecrets(ctx context.Context, store state.Store, owner st
 			}
 		}
 		for _, row := range rows {
-			if row.Managed || !e.covers(state.SecretRotationTargetApp, row.AppID) {
+			if row.Managed || row.AppDeleted || !e.covers(state.SecretRotationTargetApp, row.AppID) {
 				continue
 			}
 			e.add(state.SecretRotationTargetApp, row.AppID, state.SecretGroupAppScope(row.Scope),

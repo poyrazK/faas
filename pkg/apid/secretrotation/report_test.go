@@ -123,6 +123,80 @@ func TestEvaluateAndForApp(t *testing.T) {
 	if got := summarize(forStaging); got != "app api/staging STAGING_ONLY ok 0 default" {
 		t.Fatalf("for app in staging = %s", got)
 	}
+
+	// EvaluateApp reads only what the app reads and agrees with ForApp.
+	for _, scope := range []string{"production", "staging"} {
+		at := start.Add(85 * 24 * time.Hour)
+		all, err := secretrotation.Evaluate(ctx, s, account.ID, at, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := secretrotation.ForApp(ctx, s, app, scope, all)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := secretrotation.EvaluateApp(ctx, s, app, scope, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if summarize(got) != summarize(want) {
+			t.Fatalf("EvaluateApp(%s) =\n%s\nwant\n%s", scope, summarize(got), summarize(want))
+		}
+	}
+}
+
+// Every app secret is reported however many pages it spans, and secrets of a
+// deleted app are not.
+func TestEvaluatePagesAndSkipsDeletedApps(t *testing.T) {
+	ctx, s := t.Context(), state.NewMemStore()
+	account, err := s.CreateAccount(ctx, "rotation-pages@example.test", api.PlanScale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kid := identity.Recipient().String()
+	app, err := s.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "big", Type: state.AppTypeApp, RAMMB: 256, MaxConcurrency: 1, Status: state.AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two scopes of 70 keys each: the first page ends inside the
+	// lexically smaller scope.
+	for _, scope := range []string{"default", "staging"} {
+		for i := range 70 {
+			key := "KEY_" + strconv.Itoa(100+i)
+			if err := s.UpsertAppSecretWithClassInScope(ctx, account.ID, app.ID, scope, key, kid, "", "", []byte("sealed-"+scope+key)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	gone, err := s.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "gone", Type: state.AppTypeApp, RAMMB: 256, MaxConcurrency: 1, Status: state.AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertAppSecretWithClassInScope(ctx, account.ID, gone.ID, "default", "OLD_KEY", kid, "", "", []byte("sealed")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetSecretRotationPolicy(ctx, state.SecretRotationPolicy{AccountID: account.ID, TargetKind: state.SecretRotationTargetDefault, EveryDays: 30}, 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteApp(ctx, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	items, err := secretrotation.Evaluate(ctx, s, account.ID, time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 140 {
+		t.Fatalf("reported %d keys, want 140", len(items))
+	}
+	for _, item := range items {
+		if item.App != "big" {
+			t.Fatalf("reported a key of a deleted app: %+v", item)
+		}
+	}
 }
 
 // summarize renders items in report order, ties broken by target for a

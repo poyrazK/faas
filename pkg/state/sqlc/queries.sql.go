@@ -38593,10 +38593,14 @@ func (q *Queries) InsertProjectEnvironmentCloneCapturedRoutePolicy(ctx context.C
 }
 
 const insertProjectEnvironmentCloneCapturedSecret = `-- name: InsertProjectEnvironmentCloneCapturedSecret :exec
-INSERT INTO app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class)
+INSERT INTO app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class, value_changed_at)
 VALUES ($1::uuid, $2::uuid, $3::text,
         $4::text, $5::bytea, nullif($6::text, ''),
-        nullif($7::text, ''), nullif($8::bigint, 0), $9::text)
+        nullif($7::text, ''), nullif($8::bigint, 0), $9::text,
+        (SELECT coalesce(src.value_changed_at, src.updated_at) FROM app_secrets src
+          WHERE src.app_id = $2::uuid AND src.key = $4::text
+            AND src.ciphertext = $5::bytea
+          ORDER BY src.value_changed_at NULLS LAST LIMIT 1))
 `
 
 type InsertProjectEnvironmentCloneCapturedSecretParams struct {
@@ -38613,6 +38617,8 @@ type InsertProjectEnvironmentCloneCapturedSecretParams struct {
 
 // Managed ownership columns are deliberately absent: provider credentials
 // must be recreated against isolated target bindings by their owner.
+// The copy keeps the age of the source value it was captured from: the same
+// sealed envelope in another scope of the app (ADR-20261205144951).
 func (q *Queries) InsertProjectEnvironmentCloneCapturedSecret(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneCapturedSecretParams) error {
 	_, err := db.Exec(ctx, insertProjectEnvironmentCloneCapturedSecret,
 		arg.AccountID,
