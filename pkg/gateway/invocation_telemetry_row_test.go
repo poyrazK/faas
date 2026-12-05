@@ -33,4 +33,8 @@ func TestServiceRequestTelemetryRow_InvocationSourceFamily(t *testing.T) {
 			t.Fatalf("source %q: row = %+v, ok=%v; want family %q, no usage", tt.source, row, ok, tt.want)
 		}
 	}
+	base.DeploymentPinned = true
+	if row, ok := serviceRequestTelemetryRow(r, base); !ok || !row.DeploymentPinned {
+		t.Fatalf("verified invocation pin was lost: %+v, ok=%v", row, ok)
+	}
 }

@@ -3,6 +3,7 @@ package receivers
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
@@ -20,8 +21,9 @@ func TestRequestTelemetryReceiverStoresExactLatencySum(t *testing.T) {
 		sum, max *int64
 		want     int64
 		valid    bool
+		admitted int64
 	}{
-		{name: "exact sum", sum: proto.Int64(12), max: proto.Int64(6), want: 12, valid: true},
+		{name: "exact sum and admission minute", sum: proto.Int64(12), max: proto.Int64(6), want: 12, valid: true, admitted: time.Minute.Milliseconds()},
 		{name: "older gateway"},
 		{name: "sum past the bucket", sum: proto.Int64(40), max: proto.Int64(10)},
 	} {
@@ -30,7 +32,8 @@ func TestRequestTelemetryReceiverStoresExactLatencySum(t *testing.T) {
 			r := NewRequestTelemetryReceiver(store, nil, nil, true)
 			req := &apidpb.IncrementRequestTelemetryRequest{
 				AccountId: uuid.NewString(), AppId: uuid.NewString(), DeploymentId: uuid.NewString(),
-				RouteTemplate: "other", Method: "GET", HttpStatus: 200, LatencyMs: 10, Count: 3, ReceivedAtUnixMs: 1,
+				RouteTemplate: "other", Method: "GET", HttpStatus: 200, LatencyMs: 10, Count: 3,
+				ReceivedAtUnixMs: time.Minute.Milliseconds() + 1, AdmittedMinuteUnixMs: tc.admitted,
 			}
 			if tc.sum != nil {
 				req.LatencySumMs, req.LatencyMaxMs = tc.sum, proto.Int32(int32(*tc.max))
@@ -41,6 +44,9 @@ func TestRequestTelemetryReceiverStoresExactLatencySum(t *testing.T) {
 			}
 			if got := store.inserted[0].LatencySumMs; got.Valid != tc.valid || got.Int64 != tc.want {
 				t.Fatalf("latency_sum_ms stored as %+v, want %d (valid %v)", got, tc.want, tc.valid)
+			}
+			if got := store.inserted[0].AdmittedMinute; got.Valid != (tc.admitted != 0) || (got.Valid && got.Time.UnixMilli() != tc.admitted) {
+				t.Fatalf("admitted_minute stored as %+v, want %d", got, tc.admitted)
 			}
 		})
 	}

@@ -20,6 +20,8 @@ type InvocationVersion struct {
 	DeploymentID string
 	ReleaseID    string
 	Scope        string
+	// ProjectID is the owning project of a verified delivery target.
+	ProjectID string
 }
 
 // InvocationTarget is a scheduler delivery claim, verified against its running
@@ -95,6 +97,9 @@ func resolveInvocationDispatch(ctx context.Context, snapshot InvocationVersionSn
 			}
 			if !allowed {
 				return ErrNotFound
+			}
+			if app.PreviewOfSlug == "" {
+				version.ProjectID = app.ProjectID
 			}
 		}
 		owner = app.AccountID

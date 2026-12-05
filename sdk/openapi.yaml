@@ -8202,6 +8202,10 @@ paths:
           in: query
           schema: {type: string, format: date-time}
           description: RFC3339Nano cursor from a previous response's next_before.
+        - name: include_production_graph
+          in: query
+          schema: {type: boolean}
+          description: Include the app's deployment from the active Production release graph on the first page, when one exists.
       responses:
         '200':
           description: A paginated list of deployments for the app.
@@ -8213,6 +8217,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
     post:
       tags: [deployments]
       operationId: createDeployment
@@ -38075,6 +38080,13 @@ components:
         migration_headroom: {type: integer, format: int64, minimum: 0}
         modeled_peak_connections: {type: integer, format: int64, minimum: 0}
         runtime_observations: {$ref: '#/components/schemas/ConnectionBudgetRuntimeObservations'}
+    DataAPISignedLink:
+      description: A signed link to a stored file, as a sign_file operation's body carries it. Anyone holding the link can download the file until expires_at.
+      type: object
+      required: [url, expires_at]
+      properties:
+        url: {type: string, format: uri}
+        expires_at: {type: string, format: date-time}
     ConnectionBudgetRuntimeObservations:
       description: Authenticated workload reports of configured resident Data API pools, including the refresh reader. Not live SQL sessions or independent guest attestation. Parked runtimes and future wakes remain estimates; this does not verify Auth or external consumers.
       type: object
@@ -43887,6 +43899,14 @@ components:
           type: array
           items: {$ref: '#/components/schemas/DeploymentResponse'}
         next_before: {type: [string, "null"], format: date-time}
+        production_graph_deployment_id:
+          type: string
+          format: uuid
+          description: The app's deployment in the active Production release graph, when requested on an app's first deployment page.
+        production_graph_candidate_deployment_id:
+          type: string
+          format: uuid
+          description: The app's deployment in the Production canary graph while it is receiving traffic.
     LatestDeploymentsByAppResponse:
       description: "At most one newest deployment for each non-deleted app owned by the authenticated account."
       type: object

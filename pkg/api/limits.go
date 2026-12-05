@@ -18693,6 +18693,13 @@ const (
 	DataAPIChangeEventsOwnerRequests = 1
 	DataAPIStorageTransferTimeout    = 120 * time.Second
 	DataAPIStorageSignedURLTTL       = 60 * time.Second
+	// A caller may ask for a longer signed link, up to SigV4's own 7-day
+	// cap, and name the file a browser saves it as (ADR-20261021101510
+	// amendment 4). The sign request's JSON body is at most
+	// DataAPIStorageSignBodyMaxBytes.
+	DataAPIStorageSignedURLMaxTTL      = 7 * 24 * time.Hour
+	DataAPIStorageSignBodyMaxBytes     = 4 << 10
+	DataAPIStorageDownloadNameMaxBytes = 255
 	// One signed-in user or anonymous visitor holds at most this many of an
 	// instance's transfers, so one slow client cannot keep storage busy for
 	// everyone. Server keys (trusted backends) are bounded only by the total.

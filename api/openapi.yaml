@@ -29758,7 +29758,7 @@ paths:
       - name: environment
         in: query
         schema: { type: string }
-        description: Registered named environment; mutually exclusive with scope.
+        description: Registered named environment. Production follows the serving production lane, including the legacy default lane when it still serves. Mutually exclusive with scope.
       - name: scope
         in: query
         schema: { type: string, enum: [default] }
@@ -29770,15 +29770,12 @@ paths:
       summary: Per-route breakdown for opt-in apps.
       description: |
         Returns the `routes` array of the per-app metrics surface.
-        Production reads the fleet Prometheus aggregate; single-box
-        development may use the gateway loopback listener.
-        The array is empty when `route_metrics_enabled` is false
-        on the app (the gateway handler returns 200 + empty
-        rows rather than 404 — the customer-facing "feature off"
-        state is not a 404). Labels use declared templates when available,
-        otherwise common numeric/UUID/long-hex segments become `{id}`.
-        Unrecognized slug segments remain literal, and `__route_other__`
-        marks the per-app metrics cardinality overflow.
+        Without a selector, reads the app-wide fleet Prometheus aggregate
+        and merges retained discoveries. Single-box development may use
+        the gateway loopback snapshot. Explicit selectors read deployment-
+        attributed history for the selected scope. Labels use declared
+        templates when available. Common numeric, UUID and long hex
+        segments otherwise become `{id}`.
       responses:
         '200':
           description: The per-route rows for the app.
@@ -29796,6 +29793,414 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/routes/traffic:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppRouteTraffic
+      summary: Read settled traffic for one HTTP method and route.
+      description: Environment selectors use deployment-attributed telemetry. Omitting both selectors reads all environments. Requests count in the UTC minute they were admitted. The effective window contains only complete, settled minutes inside the requested bounds. Metrics are omitted when admission or delivery coverage is unconfirmed or incomplete. Windows allow time for requests to finish and their telemetry to arrive. Without an explicit end, a lookback is measured from the latest settled minute.
+      parameters:
+        - name: method
+          in: query
+          required: true
+          description: HTTP method of the route whose request traffic is being read.
+          schema: { type: string }
+        - name: path
+          in: query
+          required: true
+          description: Exact gateway route label without its method prefix.
+          schema: { type: string, maxLength: 256 }
+        - name: since
+          in: query
+          description: Lookback duration (default 24h) or RFC3339 timestamp.
+          schema: { type: string }
+        - name: until
+          in: query
+          description: Exclusive upper bound. Recent traffic is bounded by telemetry settlement.
+          schema: { type: string, format: date-time }
+        - name: environment
+          in: query
+          description: Registered environment slug. Mutually exclusive with scope.
+          schema: { type: string }
+        - name: scope
+          in: query
+          description: Select the default lane. Mutually exclusive with environment.
+          schema: { type: string, enum: [default] }
+        - name: compare
+          in: query
+          description: Include the immediately preceding window of the same effective duration for this route and scope.
+          schema: { type: string, enum: [previous] }
+      responses:
+        '200':
+          description: Traffic and coverage for the effective window.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteTraffic'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/apps/{slug}/routes/releases:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppRouteReleases
+      summary: List scoped release markers and compare exact route traffic by deployment.
+      description: Requires environment or scope=default. With two deployment IDs, reads the same settled window for both releases in that environment. The effective window contains only complete, settled UTC minutes inside the requested bounds. Error rate and p95 are omitted when their sample is too small.
+      parameters:
+        - name: method
+          in: query
+          required: true
+          description: HTTP method of the gateway route selected for release history.
+          schema: { type: string }
+        - name: path
+          in: query
+          required: true
+          description: Gateway path label selected for the release comparison.
+          schema: { type: string, maxLength: 256 }
+        - name: since
+          in: query
+          description: Start of the release traffic window as a lookback duration or an RFC3339 timestamp. Defaults to 24h.
+          schema: { type: string }
+        - name: until
+          in: query
+          description: Exclusive end of the release traffic window. Comparisons without an explicit end use the latest whole minute settled for release evidence.
+          schema: { type: string, format: date-time }
+        - name: environment
+          in: query
+          description: Registered environment slug for the release history and any comparison. Mutually exclusive with scope.
+          schema: { type: string }
+        - name: scope
+          in: query
+          description: Use the default release lane for comparison or marker history. Mutually exclusive with environment.
+          schema: { type: string, enum: [default] }
+        - name: baseline
+          in: query
+          description: Baseline deployment UUID. Requires candidate.
+          schema: { type: string, format: uuid }
+        - name: candidate
+          in: query
+          description: Candidate deployment UUID. Requires baseline.
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Release markers and any requested deployment comparison.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteReleaseTraffic'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/apps/{slug}/routes/verdicts:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [apps]
+      operationId: saveAppRouteReleaseVerdict
+      summary: Save the exact verdict for a candidate release.
+      description: Save a settled comparison using its evidence digest and exact time bounds. Repeated saves return the original record. Changed or expired evidence returns a conflict.
+      parameters:
+        - name: method
+          in: query
+          required: true
+          description: HTTP method from the comparison whose verdict is being saved.
+          schema: { type: string }
+        - name: path
+          in: query
+          required: true
+          description: Exact gateway path from the comparison being saved, with its method supplied separately.
+          schema: { type: string, maxLength: 256 }
+        - name: since
+          in: query
+          required: true
+          description: Inclusive RFC3339 lower bound returned by the comparison.
+          schema: { type: string, format: date-time }
+        - name: until
+          in: query
+          required: true
+          description: Exclusive RFC3339 upper bound returned by the comparison.
+          schema: { type: string, format: date-time }
+        - name: environment
+          in: query
+          description: Registered environment slug bound to the saved comparison. Mutually exclusive with scope.
+          schema: { type: string }
+        - name: scope
+          in: query
+          description: Use the default lane for the verdict being saved. Mutually exclusive with environment.
+          schema: { type: string, enum: [default] }
+        - name: baseline
+          in: query
+          required: true
+          description: Baseline deployment UUID.
+          schema: { type: string, format: uuid }
+        - name: candidate
+          in: query
+          required: true
+          description: Candidate deployment UUID.
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveRouteReleaseVerdictRequest'
+      responses:
+        '200':
+          description: The saved verdict.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteReleaseVerdictSnapshot'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+
+  /v1/apps/{slug}/deployments/{id}/route-review:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppRouteReleaseReview
+      summary: Review budgeted routes for one candidate release.
+      description: Select an environment or scope=default. The review uses a shared settled window and one budget revision. The default baseline is the single release that shared settled whole minutes with the candidate. Reviews with a selected pair and budgeted routes return an evidence digest when their window has settled.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the candidate deployment whose budgeted routes are evaluated.
+          schema: { type: string, format: uuid }
+        - name: baseline
+          in: query
+          description: Override the baseline deployment UUID.
+          schema: { type: string, format: uuid }
+        - name: environment
+          in: query
+          description: Registered environment slug for the budgeted route review. Mutually exclusive with scope.
+          schema: { type: string }
+        - name: scope
+          in: query
+          description: Read budgets and release evidence from the default lane. Mutually exclusive with environment.
+          schema: { type: string, enum: [default] }
+        - name: since
+          in: query
+          description: Lookback duration for the budgeted review, or an RFC3339 start time. Defaults to 24h.
+          schema: { type: string }
+        - name: until
+          in: query
+          description: Exclusive upper bound. Defaults to the rollout completion time when available.
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Scoped release options and advisory verdicts, with regressions first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteReleaseReview'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+    post:
+      tags: [apps]
+      operationId: saveAppRouteReleaseReview
+      summary: Save the exact budgeted route review for a candidate release.
+      description: Save a settled review using the digest, release pair and time bounds reported by the review endpoint. Repeated saves return the original record. Changed or expired evidence returns a conflict.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the candidate deployment that receives the saved review.
+          schema: { type: string, format: uuid }
+        - name: baseline
+          in: query
+          required: true
+          description: UUID of the baseline deployment used by the reviewed results.
+          schema: { type: string, format: uuid }
+        - name: environment
+          in: query
+          description: Registered environment slug bound to the review evidence. Mutually exclusive with scope.
+          schema: { type: string }
+        - name: scope
+          in: query
+          description: Save the reviewed evidence from the default lane. Mutually exclusive with environment.
+          schema: { type: string, enum: [default] }
+        - name: since
+          in: query
+          required: true
+          description: Exact inclusive RFC3339 start returned with the reviewed evidence.
+          schema: { type: string, format: date-time }
+        - name: until
+          in: query
+          required: true
+          description: Exact exclusive RFC3339 end returned with the reviewed evidence.
+          schema: { type: string, format: date-time }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveRouteReleaseReviewRequest'
+      responses:
+        '200':
+          description: The immutable saved budgeted route review.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteReleaseReviewSnapshot'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/apps/{slug}/deployments/{id}/route-review-window:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppRouteReleaseReviewWindow
+      summary: Prepare a closed canary window for a route review.
+      description: Select an environment or scope=default. Gregale uses retained requests attributed to the candidate and one baseline in whole shared minutes of the closed rollout. The bounds and baseline are returned when a unique comparison is ready. The review evaluates evidence sufficiency for each budgeted route.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Canonical candidate deployment UUID.
+          schema: { type: string, format: uuid }
+        - name: environment
+          in: query
+          description: Registered environment whose canary traffic is inspected. Supply either environment or scope.
+          schema: { type: string }
+        - name: scope
+          in: query
+          description: Explicit default lane. Mutually exclusive with environment.
+          schema: { type: string, enum: [default] }
+      responses:
+        '200':
+          description: The comparison window or its readiness status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RouteReleaseReviewWindow' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PlanFeatureGated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/apps/{slug}/deployments/{id}/route-reviews:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: listAppRouteReleaseReviews
+      summary: List saved budgeted route reviews for a candidate release.
+      description: Select an environment or scope=default to read the candidate's saved reviews for that scope. To read one review from its original environment, including after deletion, use environment_id and evidence_sha256.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the candidate deployment whose review history is being read.
+          schema: { type: string, format: uuid }
+        - name: environment
+          in: query
+          description: Registered environment slug used to filter saved route reviews. Mutually exclusive with scope.
+          schema: { type: string }
+        - name: scope
+          in: query
+          description: Read the default lane's saved route review history. Mutually exclusive with environment.
+          schema: { type: string, enum: [default] }
+        - name: before
+          in: query
+          description: Cursor returned with the preceding page of saved route reviews.
+          schema: { type: string, pattern: '^[a-f0-9]{64}$' }
+        - name: evidence_sha256
+          in: query
+          description: Exact evidence digest to look up within the selected release and scope. Mutually exclusive with before.
+          schema: { type: string, pattern: '^[a-f0-9]{64}$' }
+        - name: environment_id
+          in: query
+          description: UUID of the original environment for an exact digest lookup. Requires evidence_sha256 and replaces environment and scope.
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Up to 10 saved route reviews ordered newest first, or at most one review with no continuation when filtering by digest.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteReleaseReviewSnapshotPage'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/apps/{slug}/deployments/{id}/route-verdicts:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: listAppRouteReleaseVerdicts
+      summary: List saved route verdicts for the candidate release.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the candidate deployment associated with the stored verdicts.
+          schema: { type: string, format: uuid }
+        - name: before
+          in: query
+          description: Cursor returned by the preceding page.
+          schema: { type: string, pattern: '^[a-f0-9]{64}$' }
+      responses:
+        '200':
+          description: Up to 20 saved verdicts ordered newest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteReleaseVerdictSnapshotPage'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
   /v1/apps/{slug}/audit/requests:
     parameters:
@@ -33380,6 +33785,10 @@ paths:
           in: query
           schema: { type: string, format: date-time }
           description: RFC3339Nano cursor from a previous response's next_before.
+        - name: include_production_graph
+          in: query
+          schema: { type: boolean }
+          description: Include the app's deployment from the active Production release graph on the first page, when one exists.
       responses:
         '200':
           description: A paginated list of deployments for the app.
@@ -33391,6 +33800,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
     post:
       tags: [deployments]
       operationId: createDeployment
@@ -106714,13 +107124,22 @@ components:
       type: object
       required: [operation]
       properties:
-        operation: { type: string, enum: [schema, select, rpc, insert, update, write_rpc, delete, indexes] }
+        operation: { type: string, enum: [schema, select, rpc, insert, update, write_rpc, delete, indexes, sign_file] }
         schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,62}$', description: Exposed schema (Accept-Profile); omit for the first. }
         relation: { type: string, pattern: '^[A-Za-z_][A-Za-z0-9_]{0,62}$' }
         function: { type: string, pattern: '^[a-z][a-z0-9_]{0,62}$' }
         query: { type: string, maxLength: 4096, description: 'PostgREST query string: select=, filters, order=, limit= (select defaults to 100, at most 1000).' }
-        body: { description: "JSON rows or values to write, or a write RPC's arguments; at most 256 KiB." }
+        body: { description: "JSON rows or values to write, or a write RPC's arguments; at most 256 KiB. For sign_file, the optional sign options {expires_in, download}, at most 4 KiB." }
         upsert: { type: boolean }
+        bucket: { type: string, pattern: '^[a-z][a-z0-9_]{0,62}$', description: 'sign_file: the storage bucket name, as in storage_objects.bucket.' }
+        file: { type: string, minLength: 1, maxLength: 1024, description: 'sign_file: the stored file name, as in storage_objects.name.' }
+    DataAPISignedLink:
+      description: A signed link to a stored file, as a sign_file operation's body carries it. Anyone holding the link can download the file until expires_at.
+      type: object
+      required: [url, expires_at]
+      properties:
+        url: { type: string, format: uri }
+        expires_at: { type: string, format: date-time }
     DataAPIMCPResponse:
       description: The Data API's status and body for an MCP data tool operation.
       type: object
@@ -120926,6 +121345,14 @@ components:
           type: array
           items: { $ref: '#/components/schemas/DeploymentResponse' }
         next_before: { type: [string, "null"], format: date-time }
+        production_graph_deployment_id:
+          type: string
+          format: uuid
+          description: The app's deployment in the active Production release graph, when requested on an app's first deployment page.
+        production_graph_candidate_deployment_id:
+          type: string
+          format: uuid
+          description: The app's deployment in the Production canary graph while it is receiving traffic.
 
     LatestDeploymentsByAppResponse:
       description: "At most one newest deployment for each non-deleted app owned by the authenticated account."
@@ -143036,27 +143463,276 @@ components:
           type: object
           additionalProperties: true
 
+    RouteTraffic:
+      type: object
+      description: Observed traffic and delivery coverage for one gateway route in the effective window.
+      required: [app_id, method, path, from, until]
+      properties:
+        app_id: { type: string }
+        scope: { type: string }
+        environment_id: { type: string }
+        method: { type: string }
+        path: { type: string }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        telemetry_complete: { type: boolean }
+        telemetry_gaps:
+          type: array
+          items: { type: string }
+        requests: { type: integer, format: int64, minimum: 0 }
+        error_rate_pct: { type: number, minimum: 0, maximum: 100 }
+        p95_ms: { type: integer, minimum: 0 }
+        last_observed_at: { type: string, format: date-time }
+        previous:
+          $ref: '#/components/schemas/RouteTrafficWindow'
+
+    RouteTrafficWindow:
+      type: object
+      required: [from, until]
+      description: Half-open comparison window with independent coverage. The request count, error rate and p95 are omitted if the full window is unavailable.
+      properties:
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        telemetry_complete: { type: boolean }
+        telemetry_gaps:
+          type: array
+          items: { type: string }
+        requests: { type: integer, format: int64, minimum: 0 }
+        error_rate_pct: { type: number, minimum: 0, maximum: 100 }
+        p95_ms: { type: integer, minimum: 0 }
+
+    RouteTrafficRelease:
+      type: object
+      description: A deployment release marker with its configured traffic weight when the deployment is live.
+      required: [deployment_id, status, marker_at, marker_kind]
+      properties:
+        deployment_id: { type: string, format: uuid }
+        revision: { type: integer }
+        commit_sha: { type: string }
+        status: { type: string }
+        traffic_percent: { type: integer, minimum: 0, maximum: 100, description: Current configured weight for a live release. }
+        marker_at: { type: string, format: date-time }
+        marker_kind: { type: string, enum: [rollout_started, promoted, created] }
+
+    RouteReleaseComparison:
+      type: object
+      description: Observed traffic and an optional advisory verdict for an exact baseline and candidate deployment pair.
+      required: [baseline_deployment_id, candidate_deployment_id, baseline, candidate]
+      properties:
+        baseline_deployment_id: { type: string, format: uuid }
+        candidate_deployment_id: { type: string, format: uuid }
+        baseline: { $ref: '#/components/schemas/RouteTrafficWindow' }
+        candidate: { $ref: '#/components/schemas/RouteTrafficWindow' }
+        verdict: { $ref: '#/components/schemas/RouteReleaseVerdict' }
+        evidence_sha256: { type: string, pattern: '^[a-f0-9]{64}$', description: Digest of the settled comparison evidence. }
+
+    RouteReleaseVerdict:
+      type: object
+      description: Advisory assessment using the current configured route budget and complete observed minutes shared by both releases.
+      required: [status, reason, shared_minutes, signals]
+      properties:
+        status: { type: string, enum: [regressed, within_policy, unknown] }
+        reason: { type: string }
+        budget_source: { type: string }
+        budget_revision: { type: integer, format: int64 }
+        shared_minutes: { type: integer, format: int64, minimum: 0 }
+        minimum_shared_minutes: { type: integer, format: int64, minimum: 1, description: Shared settled minutes required before evaluating the budget. }
+        telemetry_gaps:
+          type: array
+          description: Reasons the selected window could not be confirmed, including pending ingestion or missing coverage.
+          items: { type: string }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        baseline_requests: { type: integer, format: int64, minimum: 0 }
+        candidate_requests: { type: integer, format: int64, minimum: 0 }
+        signals:
+          type: array
+          items: { $ref: '#/components/schemas/RouteReleaseVerdictSignal' }
+
+    RouteReleaseVerdictSignal:
+      type: object
+      description: For server errors the threshold and measured rates are percentages and the delta is in percentage points. Latency values are milliseconds.
+      required: [metric, status, reason, threshold, minimum_requests]
+      properties:
+        metric: { type: string, enum: [server_error_rate_pct, p95_ms] }
+        status: { type: string, enum: [regressed, within_policy, unknown] }
+        reason: { type: string }
+        threshold: { type: number }
+        minimum_requests: { type: integer, format: int64 }
+        baseline: { type: number }
+        candidate: { type: number }
+        delta: { type: number }
+
+    RouteReleaseReview:
+      type: object
+      description: Advisory results for budgeted routes evaluated across one scoped release pair and settled window.
+      required: [app_id, scope, candidate_deployment_id, from, until, releases, routes]
+      properties:
+        app_id: { type: string, format: uuid }
+        scope: { type: string }
+        environment_id: { type: string, format: uuid }
+        baseline_deployment_id: { type: string, format: uuid }
+        candidate_deployment_id: { type: string, format: uuid }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        reason: { type: string, enum: [baseline_unavailable, budgets_unconfigured] }
+        evidence_sha256: { type: string, pattern: '^[a-f0-9]{64}$', description: Digest of the settled review evidence when it can be saved. }
+        releases:
+          type: array
+          items: { $ref: '#/components/schemas/RouteTrafficRelease' }
+        routes:
+          type: array
+          items: { $ref: '#/components/schemas/RouteReleaseReviewRow' }
+
+    RouteReleaseReviewWindow:
+      type: object
+      description: Scoped candidate and readiness of the closed canary comparison.
+      required: [app_id, scope, candidate_deployment_id, status]
+      properties:
+        app_id: { type: string, format: uuid }
+        scope: { type: string }
+        environment_id: { type: string, format: uuid }
+        candidate_deployment_id: { type: string, format: uuid }
+        status: { type: string, enum: [ready, open_window, window_unavailable, missing_baseline, ambiguous_baseline, insufficient_shared_minutes, budgets_unconfigured] }
+        baseline_deployment_id: { type: string, format: uuid, description: Unique baseline when ready. }
+        from: { type: string, format: date-time, description: Inclusive start of the selected canary window when ready. }
+        until: { type: string, format: date-time, description: Exclusive end of the selected canary window when ready. }
+
+    RouteReleaseReviewEvidence:
+      type: object
+      description: Versioned review results and the exact scoped release pair and window that produced them.
+      required: [version, app_id, scope, baseline_deployment_id, candidate_deployment_id, from, until, routes]
+      properties:
+        version: { type: integer }
+        app_id: { type: string, format: uuid }
+        scope: { type: string }
+        environment_id: { type: string, format: uuid }
+        baseline_deployment_id: { type: string, format: uuid }
+        candidate_deployment_id: { type: string, format: uuid }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        routes:
+          type: array
+          items: { $ref: '#/components/schemas/RouteReleaseReviewRow' }
+
+    RouteReleaseReviewSnapshot:
+      type: object
+      description: Immutable snapshot of a candidate deployment's budgeted route review.
+      required: [evidence_sha256, saved_at, evidence]
+      properties:
+        evidence_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        saved_at: { type: string, format: date-time }
+        evidence: { $ref: '#/components/schemas/RouteReleaseReviewEvidence' }
+
+    RouteReleaseReviewSnapshotPage:
+      type: object
+      description: Page of saved budgeted route reviews for a candidate deployment and scope.
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/RouteReleaseReviewSnapshot' }
+        next_before: { type: string, pattern: '^[a-f0-9]{64}$' }
+
+    SaveRouteReleaseReviewRequest:
+      type: object
+      description: Digest returned by the settled budgeted route review to save.
+      required: [evidence_sha256]
+      properties:
+        evidence_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        require_current: { type: boolean, description: Revalidate the evidence digest against current budgets and telemetry even if the review is already saved. }
+
+    RouteReleaseReviewRow:
+      type: object
+      description: A budgeted route verdict with measured changes when the shared request samples are sufficient.
+      required: [method, path, verdict]
+      properties:
+        method: { type: string }
+        path: { type: string }
+        error_rate_delta_pp: { type: number, description: Candidate minus baseline 5xx rate in percentage points when both samples are large enough. }
+        p95_delta_ms: { type: number, description: Candidate minus baseline p95 latency in milliseconds when both samples are large enough. }
+        verdict: { $ref: '#/components/schemas/RouteReleaseVerdict' }
+
+    RouteReleaseVerdictEvidence:
+      type: object
+      description: Versioned route, scope, window, and comparison data captured for a saved verdict.
+      required: [version, app_id, scope, method, path, from, until, comparison]
+      properties:
+        version: { type: integer }
+        app_id: { type: string, format: uuid }
+        scope: { type: string }
+        environment_id: { type: string, format: uuid }
+        method: { type: string }
+        path: { type: string }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        comparison: { $ref: '#/components/schemas/RouteReleaseComparison' }
+
+    RouteReleaseVerdictSnapshot:
+      type: object
+      description: Immutable route release comparison evidence as saved for the candidate release.
+      required: [evidence_sha256, saved_at, evidence]
+      properties:
+        evidence_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        saved_at: { type: string, format: date-time }
+        evidence: { $ref: '#/components/schemas/RouteReleaseVerdictEvidence' }
+
+    RouteReleaseVerdictSnapshotPage:
+      type: object
+      description: One page of saved verdicts for a candidate release, with a cursor to older records when available.
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/RouteReleaseVerdictSnapshot' }
+        next_before: { type: string, pattern: '^[a-f0-9]{64}$' }
+
+    SaveRouteReleaseVerdictRequest:
+      type: object
+      description: Digest returned by the exact settled comparison to save.
+      required: [evidence_sha256]
+      properties:
+        evidence_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        require_current: { type: boolean, description: Revalidate the evidence digest against current budgets and telemetry even if the verdict is already saved. }
+
+    RouteReleaseTraffic:
+      type: object
+      description: Release markers for a scoped route window and an optional comparison of two selected deployments.
+      required: [app_id, scope, method, path, from, until, minimum_requests, minimum_latency_requests, releases]
+      properties:
+        app_id: { type: string }
+        scope: { type: string }
+        environment_id: { type: string }
+        method: { type: string }
+        path: { type: string }
+        from: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        minimum_requests: { type: integer, format: int64 }
+        minimum_latency_requests: { type: integer, format: int64 }
+        releases:
+          type: array
+          items: { $ref: '#/components/schemas/RouteTrafficRelease' }
+        releases_truncated: { type: boolean }
+        comparison: { $ref: '#/components/schemas/RouteReleaseComparison' }
+
     AppRoutesResponse:
       description: |
-        Fleet-wide per-route label snapshot. The control-plane
-        Prometheus instance aggregates every active, scrape-ready compute
-        gateway; collector counts distinguish complete, partial, and
-        unavailable observations from a healthy no-traffic result.
-        Each item is `"<METHOD> <PATH>"` (pre-edge-rule-rewrite) for
-        an admitted route, or the reserved `"__route_other__"` overflow
-        bucket label. The fleet union is bounded again at 50 distinct real
-        routes plus the reserved overflow bucket.
-
-        `cap_hit` is true when a compute collector emitted the overflow
-        bucket or the fleet union reached the 50-route bound. It is false
-        on `source: unavailable`, where cap state is unknown.
+        Bounded route inventory. With no selector, the app-wide response
+        combines fleet observations and retained discoveries. Scoped reads
+        use deployment-attributed history. Each route label is `"<METHOD> <PATH>"`
+        from before edge rewrites, or the reserved `"__route_other__"` bucket
+        for unclassified requests and routes beyond the observation limit.
+        Collector counts describe the fleet observations. When observations
+        are unavailable, retained routes may still be present.
       type: object
       required: [slug, routes, source, collectors_expected, collectors_healthy, cap_hit]
       properties:
         scope: { type: string }
         project_id: { type: string }
         environment_id: { type: string }
-        coverage: { type: string, description: Explicit scopes use deployment_attributed_history over the supplied observation window. }
+        coverage:
+          type: string
+          description: Source of the observation window, such as fleet_metrics, gateway_snapshot, or deployment_attributed_history.
         window_start: { type: string, format: date-time }
         window_end: { type: string, format: date-time }
         slug: {type: string, x-since: "2026-08", x-issue: "273"}
@@ -143066,6 +143742,10 @@ components:
           items: {type: string}
           x-since: "2026-08"
           x-issue: "273"
+        retained_only_routes:
+          type: array
+          items: { type: string }
+          description: Subset of routes supplied only by the durable discovery catalog.
         source:
           type: string
           enum: ["live", "partial", "unavailable"]
@@ -143089,9 +143769,13 @@ components:
           x-since: "2026-08"
           x-issue: "273"
           description: |
-            True when the fleet route union reaches `RouteMetricsPerAppCap`
-            (50) or a collector reports `__route_other__`. False on
-            `source: unavailable`, where cap state is unknown.
+            True when a route source is known to have been truncated.
+        observed_cap_hit:
+          type: boolean
+          description: The observed route inventory was truncated.
+        retained_cap_hit:
+          type: boolean
+          description: The durable discovery catalog was truncated.
 
     RequestAuditRecord:
       type: object

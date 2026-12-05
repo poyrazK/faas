@@ -111,16 +111,21 @@ func endInvocationSpan(span oteltrace.Span, status int, err error) {
 // observeInvocation records one delivered invocation. A delivery that got no
 // HTTP status (transport error, abort) is not a request and is left to the
 // invocation ledger.
-func (a *synthAdapter) observeInvocation(req *http.Request, target gateway.Target, inv state.Invocation, started time.Time, status int) {
+func (a *synthAdapter) observeInvocation(req *http.Request, target gateway.Target, inv state.Invocation, version state.InvocationVersion, started time.Time, status int) {
 	if a.requestObserver == nil || status < 100 || status > 599 {
 		return
 	}
+	// A verified deployment outside a release graph is an exact pin.
+	deploymentPinned := version.DeploymentID != "" && version.ReleaseID == ""
 	a.requestObserver.observe(req, gateway.ServiceRequestObservation{
 		AccountID:        inv.AccountID,
 		Target:           target,
+		ProjectID:        version.ProjectID,
+		Scope:            version.Scope,
 		ReceivedAt:       started,
 		LatencyMS:        int(max(time.Since(started), 0) / time.Millisecond),
 		Status:           status,
 		InvocationSource: string(inv.Source),
+		DeploymentPinned: deploymentPinned,
 	})
 }
