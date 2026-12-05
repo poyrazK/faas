@@ -27,6 +27,17 @@ func TestStateDirectoryWarning(t *testing.T) {
 		{name: "scratch path", dockerfile: "FROM python:3.12\nRUN mkdir -p /tmp/cache\n"},
 		{name: "warn-level daemon dir is left to the runtime check", dockerfile: "FROM debian:12\nRUN mkdir -p /var/lib/redis\n"},
 		{name: "EXPOSE and CMD are not data instructions", dockerfile: "FROM python:3.12\nCMD [\"serve\", \"--root\", \"/data\"]\n"},
+		{name: "removing a directory", dockerfile: "FROM python:3.12\nRUN rm -rf /data /var/lib/apt/lists/*\n"},
+		{name: "removing by full path and exec form", dockerfile: "FROM python:3.12\nRUN /bin/rm -rf /db\nRUN [\"rmdir\", \"/data\"]\n"},
+		{name: "test before create", dockerfile: "FROM python:3.12\nRUN [ -d /data ] || mkdir /data\n", dir: "/data"},
+		{name: "test alone", dockerfile: "FROM python:3.12\nRUN test -d /data && echo present\n"},
+		{name: "remove then create", dockerfile: "FROM python:3.12\nRUN rm -rf /data && sudo mkdir -p /data/files\n", dir: "/data/files"},
+		{name: "assignment ahead of the command", dockerfile: "FROM python:3.12\nRUN DEBIAN_FRONTEND=noninteractive rm -rf /data\n"},
+		{name: "chown keeps the directory", dockerfile: "FROM python:3.12\nRUN chown app:app /data\n", dir: "/data"},
+		{name: "COPY from another stage's /data", dockerfile: "FROM node:22 AS build\nRUN npm run build\nFROM node:22-slim\nCOPY --from=build /data/out /srv/www\n"},
+		{name: "ADD source under /data", dockerfile: "FROM python:3.12\nADD /data/seed.tar /app/\n"},
+		{name: "COPY into /data", dockerfile: "FROM python:3.12\nCOPY --chown=app:app seed/ /data/seed/\n", dir: "/data/seed"},
+		{name: "COPY exec form into /db", dockerfile: "FROM python:3.12\nCOPY [\"schema.sql\", \"/db/schema.sql\"]\n", dir: "/db/schema.sql"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
