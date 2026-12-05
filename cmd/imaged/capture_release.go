@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -34,6 +35,9 @@ type platformReleases struct {
 	// gates the catalog index refresh.
 	upstreamBases   func(platformflags.Subject) bool
 	upstreamBasesOn func() bool
+	// devLayerUploadAsync is dev_layer_upload_async_enabled
+	// (ADR-20261204195146).
+	devLayerUploadAsync *atomic.Bool
 }
 
 // startPlatformReleases keeps the platform flags current through the
@@ -49,7 +53,8 @@ func startPlatformReleases(ctx context.Context, getenv func(string) string, stor
 	if err != nil {
 		return platformReleases{}, fmt.Errorf("imaged: load capability catalog: %w", err)
 	}
-	keys, apply := runtimeKeys(flags, &runtimeconfig.RequestConcurrency{}, log)
+	devLayerUploadAsync := &atomic.Bool{}
+	keys, apply := runtimeKeys(flags, &runtimeconfig.RequestConcurrency{}, devLayerUploadAsync, log)
 	watcher := runtimeconfig.New(store, pool, keys, apply, log)
 	watcher.Daemon = "imaged" // ADR-1700 apply receipts
 	if err := watcher.Reconcile(ctx); err != nil {
@@ -76,6 +81,7 @@ func startPlatformReleases(ctx context.Context, getenv func(string) string, stor
 		upstreamBasesOn: func() bool {
 			return flags.Snapshot().GloballyEnabled(platformflags.UpstreamSharedBases)
 		},
+		devLayerUploadAsync: devLayerUploadAsync,
 	}, nil
 }
 
@@ -83,9 +89,19 @@ func startPlatformReleases(ctx context.Context, getenv func(string) string, stor
 // platform flags and the request-concurrency keys (ADR-20261101215228), which
 // set the per-instance limit api.Limits.PostgresPoolMax resolves for the pool
 // size imaged stamps (ADR-20261104141122).
-func runtimeKeys(flags *platformflags.Set, requestConcurrency *runtimeconfig.RequestConcurrency, log *slog.Logger) ([]string, runtimeconfig.ApplyFunc) {
-	return runtimeconfig.WithPlatformFlags(runtimeconfig.RequestConcurrencyKeys,
+func runtimeKeys(flags *platformflags.Set, requestConcurrency *runtimeconfig.RequestConcurrency, devLayerUploadAsync *atomic.Bool, log *slog.Logger) ([]string, runtimeconfig.ApplyFunc) {
+	keys := append([]string{runtimeconfig.KeyDevLayerUploadAsync}, runtimeconfig.RequestConcurrencyKeys...)
+	return runtimeconfig.WithPlatformFlags(keys,
 		func(_ context.Context, key string, value json.RawMessage, _ int64) error {
+			if key == runtimeconfig.KeyDevLayerUploadAsync {
+				var enabled bool
+				if err := json.Unmarshal(value, &enabled); err != nil {
+					return fmt.Errorf("imaged: %s: %w", key, err)
+				}
+				devLayerUploadAsync.Store(enabled)
+				log.Info("imaged: applied developer layer upload setting (ADR-20261204195146)", "enabled", enabled)
+				return nil
+			}
 			handled, err := requestConcurrency.Apply(key, value)
 			if handled && err == nil {
 				log.Info("imaged: applied request limit setting (ADR-20261101215228)", "key", key, "value", string(value))

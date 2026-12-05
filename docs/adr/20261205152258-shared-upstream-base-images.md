@@ -105,7 +105,7 @@ restores still find it.
 ### 8. Rollout
 
 Platform flag `upstream_shared_bases` (imaged, plan and org attributes),
-off. Migration `20261205152526452` widens `deployments_runtime_base_check`
+off. Migration `20261205182316100` widens `deployments_runtime_base_check`
 to accept `upstream-…` ids. Before enabling it for an account, a metal run
 must boot an image `FROM node:22-alpine` over the staged base and wake it
 from a snapshot.

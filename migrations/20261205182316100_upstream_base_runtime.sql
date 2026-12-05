@@ -1,4 +1,4 @@
--- filename: 20261205152526452_upstream_base_runtime.sql
+-- filename: 20261205182316100_upstream_base_runtime.sql
 -- migration-compat: expand
 -- ADR-20261205152258: a registry image whose layer chain starts with an
 -- indexed upstream base (node:22-alpine and friends) records that base as its

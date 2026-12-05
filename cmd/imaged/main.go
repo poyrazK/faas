@@ -577,6 +577,7 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 		WithPostgresPoolSizingRelease(releases.postgresPoolSizing).
 		WithUpstreamBasesRelease(releases.upstreamBases).
 		WithUpstreamBaseRegistry(upstreamRegistry).
+		WithDevLayerUploadAsync(releases.devLayerUploadAsync).
 		WithContinuousProfiling(getenv("FAAS_PROFILING_ENABLED") == "1").
 		WithStorage(storageBackend).
 		WithExecutionEnvironments(os.Getenv("FAAS_EXECUTION_ENVIRONMENTS_ENABLED") == "1").
@@ -1030,6 +1031,14 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 	// matchable for 90 days after its tag moves on. Only while the flag's
 	// kill switch is on: dark, imaged makes no registry calls for it.
 	go h.RunUpstreamBaseIndex(ctx, releases.upstreamBasesOn)
+
+	// ADR-20261204195146: finish the developer layer uploads a previous
+	// process handed off and did not complete.
+	if n, err := h.ResumeDevLayerUploads(ctx); err != nil {
+		log.Warn("imaged: resume developer layer uploads", "err", err)
+	} else if n > 0 {
+		log.Info("imaged: resumed developer layer uploads", "count", n)
+	}
 
 	return loop.Run(ctx)
 }
