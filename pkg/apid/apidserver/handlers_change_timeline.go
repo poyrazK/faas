@@ -85,6 +85,10 @@ func (s *server) appChangeTimeline(ctx context.Context, acct state.Account, app 
 		AppID: app.ID, AppSlug: app.Slug, Since: since, Until: until,
 		Events: []api.AppChangeEvent{}, UnavailableSources: []string{},
 	}
+	// A deploy the account audit records (auditDeploymentSummaries) shows
+	// only when deployment_audit, read first, has no row of that kind for
+	// the deployment.
+	recorded := map[deploymentChangeKey]bool{}
 	for _, src := range s.changeTimelineSources(acct, app, since, until, now) {
 		events, err := src.fetch(ctx)
 		if err != nil {
@@ -95,12 +99,19 @@ func (s *server) appChangeTimeline(ctx context.Context, acct state.Account, app 
 			continue
 		}
 		for _, e := range events {
+			if e.Source == api.ChangeSourceDeployment && e.DeploymentID != "" {
+				k := newDeploymentChangeKey(e)
+				if src.name == api.ChangeSourceDeployment {
+					recorded[k] = true
+				} else if recorded[k] {
+					continue
+				}
+			}
 			if !e.At.Before(since) && e.At.Before(until) {
 				resp.Events = append(resp.Events, e)
 			}
 		}
 	}
-	resp.Events = dedupeDeploymentChanges(resp.Events)
 	sort.SliceStable(resp.Events, func(i, j int) bool { return resp.Events[i].At.After(resp.Events[j].At) })
 	if len(resp.Events) > api.ChangeTimelineMaxEvents {
 		resp.Events, resp.Truncated = resp.Events[:api.ChangeTimelineMaxEvents], true
@@ -108,24 +119,16 @@ func (s *server) appChangeTimeline(ctx context.Context, acct state.Account, app 
 	return resp
 }
 
-// dedupeDeploymentChanges keeps one event per deployment and kind: a deploy
-// recorded in both deployment_audit and the account audit shows once, from
-// the source read first.
-func dedupeDeploymentChanges(events []api.AppChangeEvent) []api.AppChangeEvent {
-	type key struct{ kind, deployment string }
-	seen := map[key]bool{}
-	out := events[:0]
-	for _, e := range events {
-		if e.Source == api.ChangeSourceDeployment && e.DeploymentID != "" {
-			k := key{e.Kind, e.DeploymentID}
-			if seen[k] {
-				continue
-			}
-			seen[k] = true
-		}
-		out = append(out, e)
+type deploymentChangeKey struct{ kind, deployment string }
+
+// newDeploymentChangeKey normalizes the deployment id: deployment_audit and
+// the account audit spell the same UUID differently.
+func newDeploymentChangeKey(e api.AppChangeEvent) deploymentChangeKey {
+	id := e.DeploymentID
+	if parsed, err := uuid.Parse(id); err == nil {
+		id = parsed.String()
 	}
-	return out
+	return deploymentChangeKey{e.Kind, id}
 }
 
 // changeTimelineSourceRows reads one row past the response cap from each
