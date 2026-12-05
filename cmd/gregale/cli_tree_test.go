@@ -34,6 +34,9 @@ var cliTreeVerbs = []string{
 	"open", "fail", "move",
 	// `bucket sign` mints a signed URL (ADR-20261106114500).
 	"sign",
+	// `org convert` turns an organization into its owner's personal account
+	// (ADR-20261204061753).
+	"convert",
 	// `postgres query` runs one SQL query (alias `postgres sql`).
 	"query",
 	// `sandbox session fork` starts copies of a paused or running persistent
