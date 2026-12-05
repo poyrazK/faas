@@ -24,8 +24,9 @@ operation with an argv, never shell text:
   act [--settle-ms N] [--screenshot PATH] [-- COMMAND...]
                                                  runs one input, launch, open,
                                                  windows, window or cursor
-                                                 command, waits, then writes
-                                                 the screen as a JPEG to PATH
+                                                 command, waits for the screen
+                                                 to settle (N ms at most), then
+                                                 writes it as a JPEG to PATH
   record-on [--max-bytes N] [--fps N] [--segment-sec N] [--first-segment N] [--offset-ms N]
   recording-take [--final] / recording-ack N...  the session recording's
                                                  guest side, run by vmmd
@@ -76,7 +77,15 @@ HEIGHT_MIN, HEIGHT_MAX = 480, 1080
 TYPE_MAX_CHARS = 8192
 SCROLL_MAX = 50
 # act's settle wait and screenshot quality (ADR-20261124075005 amendment 4).
+# Since amendment 14 the settle wait is a bound: once the screen differs from
+# its frame before the command, act takes its screenshot when it has then not
+# changed for SETTLE_QUIET_S, sampled every SETTLE_POLL_S; a screen the command
+# has not changed waits the whole bound. The frame before the command may take
+# SETTLE_BEFORE_TIMEOUT_S at most; the local X server answers in about 2 ms.
 SETTLE_MAX_MS = 5000
+SETTLE_QUIET_S = 0.15
+SETTLE_POLL_S = 0.02
+SETTLE_BEFORE_TIMEOUT_S = 0.2
 ACT_JPEG_QUALITY = 70
 ACT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key",
                 "launch", "open", "windows", "window", "cursor", "tree", "element"}
@@ -261,25 +270,39 @@ class XScreen:
         self.xrgb = byte_order == 0 and bpp.get(depth) == 32 and masks == (0xFF0000, 0xFF00, 0xFF)
 
 
-def x_screen():
+def x_screen(timeout=10):
     """Connects to the desktop's X server without a client process. Xvfb is
-    started without -auth and listens only on its unix socket."""
+    started without -auth and listens only on its unix socket. The connect
+    and the setup reply share timeout seconds."""
+    deadline = time.monotonic() + timeout
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.settimeout(10)
-    sock.connect(X_SOCKET)
-    sock.sendall(struct.pack("<BxHHHHxx", ord("l"), 11, 0, 0, 0))
-    head = recv_exact(sock, 8)
-    body = recv_exact(sock, struct.unpack_from("<H", head, 6)[0] * 4)
-    if head[0] != 1:
+    try:
+        sock.settimeout(timeout)
+        sock.connect(X_SOCKET)
+        sock.sendall(struct.pack("<BxHHHHxx", ord("l"), 11, 0, 0, 0))
+        head = recv_exact(sock, 8, deadline)
+        body = recv_exact(sock, struct.unpack_from("<H", head, 6)[0] * 4, deadline)
+        if head[0] != 1:
+            raise RuntimeError("the X server refused the connection")
+        scr = XScreen(sock, body)
+        sock.settimeout(timeout)
+        return scr
+    except BaseException:
         sock.close()
-        raise RuntimeError("the X server refused the connection")
-    return XScreen(sock, body)
+        raise
 
 
-def recv_exact(sock, n):
+def recv_exact(sock, n, deadline=None):
+    """n bytes from sock; with deadline (time.monotonic), all of them by
+    then, however slowly they come."""
     buf = bytearray(n)
     view, got = memoryview(buf), 0
     while got < n:
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("the X server did not answer in time")
+            sock.settimeout(left)
         k = sock.recv_into(view[got:])
         if k == 0:
             raise RuntimeError("the X server closed the connection")
@@ -287,14 +310,14 @@ def recv_exact(sock, n):
     return buf
 
 
-def x_capture_raw(scr):
+def x_capture_raw(scr, deadline=None):
     """The root window's pixels as the X server holds them, by one GetImage
-    request in ZPixmap format."""
+    request in ZPixmap format; with deadline (time.monotonic), by then."""
     scr.sock.sendall(struct.pack("<BBHIhhHHI", 73, 2, 5, scr.root, 0, 0, scr.width, scr.height, 0xFFFFFFFF))
-    head = recv_exact(scr.sock, 32)
+    head = recv_exact(scr.sock, 32, deadline)
     if head[0] != 1:
         raise RuntimeError(f"GetImage failed with X error {head[1]}")
-    return recv_exact(scr.sock, struct.unpack_from("<I", head, 4)[0] * 4)
+    return recv_exact(scr.sock, struct.unpack_from("<I", head, 4)[0] * 4, deadline)
 
 
 def x_capture(scr):
@@ -375,19 +398,83 @@ def detach(argv, name):
                      start_new_session=True, cwd=os.environ.get("HOME", "/tmp"))
 
 
+# LAUNCH_WAIT_S bounds how long launch and open wait for the program's
+# window; it stays well inside every plan's action timeout. After
+# LAUNCH_REUSE_S a focused window that was already there counts too when it
+# is the program's or its title changed: a program that keeps one instance
+# (Chromium) opens a tab in its window instead.
+LAUNCH_WAIT_S = 8.0
+LAUNCH_REUSE_S = 1.5
+
+
+def window_ids():
+    """The desktop's windows' lines by id, or none when wmctrl cannot list
+    them."""
+    try:
+        return {line.split("\t", 1)[0]: line for line in window_lines(None)}
+    except RuntimeError:
+        return {}
+
+
+def active_window():
+    try:
+        return run(["xdotool", "getactivewindow"], capture=True).decode().strip()
+    except RuntimeError:
+        return ""
+
+
+def wait_new_window(before, app=None, timeout=LAUNCH_WAIT_S, lines=None, active=None, now=time.monotonic, sleep=time.sleep):
+    """Waits until a window that was not in before (lines by id) is the
+    focused one, and returns its windows line, or "" when none is by the
+    deadline. A program takes a moment to map its window, and an action
+    that follows a launch at once would otherwise land on the window behind
+    it. After LAUNCH_REUSE_S a focused window that was there already counts
+    as well when its class names app or its line changed since before: a
+    tab opened in a running browser retitles its window."""
+    lines = lines or (lambda: list(window_lines(None)))
+    active = active or active_window
+    started = now()
+    while True:
+        try:
+            windows = {line.split("\t", 1)[0]: line for line in lines()}
+        except RuntimeError:
+            windows = {}
+        focused = active()
+        line = windows.get(focused, "")
+        if line and focused not in before:
+            return line
+        if line and now() - started >= LAUNCH_REUSE_S:
+            ours = app and app.lower() in (line.split("\t") + [""])[1].lower()
+            if ours or line != before.get(focused):
+                return line
+        if now() - started >= timeout:
+            return ""
+        sleep(0.1)
+
+
+def launched(before, what, app=None):
+    """Prints the window the program opened, or that none came up."""
+    line = wait_new_window(before, app)
+    print(line if line else f"{what} started; no new window took focus within {LAUNCH_WAIT_S:g} s")
+
+
 def cmd_launch(args):
     if not APP_RE.match(args.app):
         raise UsageError(f"app must be a program name; got {args.app!r}")
     path = shutil.which(args.app)
     if path is None:
         raise UsageError(f"no program named {args.app}")
+    before = window_ids()
     detach([path] + args.args, args.app)
+    launched(before, args.app, args.app)
 
 
 def cmd_open(args):
     if not args.target or args.target.startswith("-"):
         raise UsageError("open needs a file or URL that does not start with -")
+    before = window_ids()
     detach(["xdg-open", args.target], "xdg-open")
+    launched(before, "xdg-open")
 
 
 def window_lines(app):
@@ -1940,8 +2027,8 @@ def parser():
 
 
 def cmd_act(args):
-    """Runs one command, waits settle-ms, then writes the screen as a JPEG
-    to --screenshot. vmmd runs a gregale_desktop action this way, so the
+    """Runs one command, waits for the screen to settle (settle-ms at most,
+    see settle), then writes the screen as a JPEG to --screenshot. vmmd runs a gregale_desktop action this way, so the
     action and its screenshot are one guest command; the command's stdout
     is the action's output."""
     if not 0 <= args.settle_ms <= SETTLE_MAX_MS:
@@ -1969,13 +2056,75 @@ def cmd_act(args):
             record_event("action_end", {"action_id": args.action_id, "exit_code": code})
 
 
+def screen_crc(timeout):
+    """The CRC32 of the screen, or None when it cannot be read in timeout."""
+    scr = None
+    try:
+        scr = x_screen(timeout=timeout)
+        return zlib.crc32(x_capture_raw(scr, deadline=time.monotonic() + timeout))
+    except Exception:  # noqa: BLE001 - no frame before; settle then waits for a change it sees
+        return None
+    finally:
+        if scr is not None:
+            scr.sock.close()
+
+
+def settle(bound, before=None, capture=None, now=None, sleep=None):
+    """Waits for the screen to settle after an action, bound seconds at most.
+    before is the screen's CRC32 from before the action, when known. Once the
+    screen has changed (from before, or between two samples) it returns when
+    it has then not changed for SETTLE_QUIET_S: most actions draw within a
+    few frames, well under a fixed wait, and have often drawn by the first
+    sample. Until the screen changes it waits the whole bound, as the fixed
+    wait did, so a program slow to start drawing (a command that prints
+    late, a dialog that opens after a moment) is still in the screenshot. A
+    screen that keeps changing gets the whole bound too. When the screen
+    cannot be read, for any reason, it waits out the bound; a stuck X server
+    costs no more than the bound."""
+    if bound <= 0:
+        return
+    now = now or time.monotonic
+    sleep = sleep or time.sleep
+    start = now()
+    deadline = start + bound
+    scr = None
+    try:
+        if capture is None:
+            scr = x_screen(timeout=bound)
+            wall_deadline = time.monotonic() + bound
+            capture = lambda: x_capture_raw(scr, deadline=wall_deadline)  # noqa: E731 - one screen's capture
+        last, changed = zlib.crc32(capture()), None
+        if before is not None and last != before:
+            changed = now()
+        while True:
+            t = now()
+            if t >= deadline or (changed is not None and t - changed >= SETTLE_QUIET_S):
+                return
+            sleep(min(SETTLE_POLL_S, deadline - t))
+            frame = zlib.crc32(capture())
+            if frame != last:
+                last, changed = frame, now()
+    except Exception:  # noqa: BLE001 - any read failure falls back to the fixed wait
+        rest = deadline - now()
+        if rest > 0:
+            sleep(rest)
+    finally:
+        if scr is not None:
+            scr.sock.close()
+
+
 def act_run(args, inner):
     """act's command, settle wait and screenshot."""
+    bound = args.settle_ms / 1000
+    before = None
     if inner:
-        dispatch(parse(inner))
+        command = parse(inner)
+        if args.screenshot and bound > 0:
+            before = screen_crc(min(bound, SETTLE_BEFORE_TIMEOUT_S))
+        dispatch(command)
         sys.stdout.flush()
     if args.screenshot:
-        time.sleep(args.settle_ms / 1000)
+        settle(bound, before=before)
         image = run(["import", "-silent", "-window", "root", "-quality", str(ACT_JPEG_QUALITY), "jpeg:-"], capture=True)
         tmp = args.screenshot + ".tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

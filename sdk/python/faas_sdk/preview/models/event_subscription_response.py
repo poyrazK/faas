@@ -28,32 +28,30 @@ class EventSubscriptionResponse:
     id: UUID
     app_id: UUID
     source: str
-    """Event source pattern, including supported wildcard forms."""
+    """Configured CloudEvents source pattern for the subscription, with wildcards when present."""
     type_: str
-    """Event type pattern, including supported wildcard forms."""
+    """Configured CloudEvents type pattern for the subscription, with wildcards when present."""
     filter_: EventSubscriptionResponseFilter
-    """Normalized JSON filter evaluated by the event matcher."""
+    """Normalized JSON predicate stored for this subscription."""
     enabled: bool
     created_at: datetime.datetime
     updated_at: datetime.datetime
     schema_versions: list[str] | Unset = UNSET
-    """Schema versions in the event subscription response: exact case-sensitive schema versions. Empty or omitted
-    accepts all versions; a nonempty selection excludes unversioned events. Selection is captured at publication or
-    backfill creation."""
+    """Schema versions this subscription currently accepts. An empty list accepts any version."""
     routing_retry_policy: EventRoutingRetryPolicy | Unset = UNSET
     """Routing policy before invocation admission. Duration budgets include routing attempt time and scheduled
     retry delays. Admission waits add no budget cost. API replacement accepts explicit settings; manifests and CLI
     default configured policies to jitter enabled."""
     work_policy: str | Unset = UNSET
-    """Named app policy for keyed event deliveries, when configured."""
+    """Name of the app work policy linked to this subscription."""
     work_key: str | Unset = UNSET
-    """Dot selector into the CloudEvents envelope for the work key."""
+    """Envelope selector the subscription uses to identify keyed work."""
     work_fairness_key: str | Unset = UNSET
-    """Optional dot selector for an application fairness group; defaults to work_key."""
+    """Envelope selector used for fairness groups. The work key is used by default."""
     work_action: EventSubscriptionResponseWorkAction | Unset = UNSET
-    """Action taken on a matching event."""
+    """Whether a matching event enqueues an invocation or cancels pending work."""
     ordered: bool | Unset = UNSET
-    """Whether this subscription waits for earlier matching keyed deliveries before routing."""
+    """Whether deliveries for the same work key wait for earlier matching events."""
     environment: str | Unset = UNSET
     """Project environment slug whose events the subscription receives; omitted is production."""
 

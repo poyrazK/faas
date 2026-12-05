@@ -294,6 +294,10 @@ func publishProjectReleaseWithIDTx(ctx context.Context, tx pgx.Tx, accountID, pr
 	if err := applyReleaseAdditionsDB(ctx, tx); err != nil {
 		return ProjectReleaseSet{}, err
 	}
+	eventRoutes, err := prepareProjectReleaseEventChecks(ctx, tx, accountID, environment, members)
+	if err != nil {
+		return ProjectReleaseSet{}, err
+	}
 	var existing ProjectReleaseSet
 	if activateID != "" {
 		var err error
@@ -318,6 +322,9 @@ func publishProjectReleaseWithIDTx(ctx context.Context, tx pgx.Tx, accountID, pr
 			return ProjectReleaseSet{}, ErrConflict
 		}
 		release.ID, release.CreatedAt = existing.ID, existing.CreatedAt
+		if err := checkProjectReleaseEventRoutes(ctx, tx, release, eventRoutes); err != nil {
+			return ProjectReleaseSet{}, err
+		}
 		if err := recordProjectFallbackWindowTx(ctx, tx, release.ID, activeID); err != nil {
 			return ProjectReleaseSet{}, err
 		}
@@ -349,6 +356,9 @@ func publishProjectReleaseWithIDTx(ctx context.Context, tx pgx.Tx, accountID, pr
 		if _, err := tx.Exec(ctx, `insert into project_release_members (release_id, app_id, deployment_id) values ($1, $2, $3)`, release.ID, member.AppID, member.DeploymentID); err != nil {
 			return ProjectReleaseSet{}, err
 		}
+	}
+	if err := checkProjectReleaseEventRoutes(ctx, tx, release, eventRoutes); err != nil {
+		return ProjectReleaseSet{}, err
 	}
 	if err := recordProjectFallbackWindowTx(ctx, tx, release.ID, activeID); err != nil {
 		return ProjectReleaseSet{}, err
@@ -759,6 +769,10 @@ func (s *PgStore) publishProjectReleaseSetTx(ctx context.Context, tx pgx.Tx, acc
 	if err := checkProjectRollbackReleasesTx(ctx, tx, accountID, projectID, environment, activeID, members, false); err != nil {
 		return ProjectReleaseSet{}, err
 	}
+	eventRoutes, err := prepareProjectReleaseEventChecks(ctx, tx, accountID, environment, members)
+	if err != nil {
+		return ProjectReleaseSet{}, err
+	}
 	// Retirement pins zero-traffic members through the graph's exact deadline.
 	if err := deactivateProjectReleaseSetsTx(ctx, tx, projectID, environment, ""); err != nil {
 		return ProjectReleaseSet{}, err
@@ -773,6 +787,9 @@ func (s *PgStore) publishProjectReleaseSetTx(ctx context.Context, tx pgx.Tx, acc
 		if _, err := tx.Exec(ctx, `insert into project_release_members (release_id, app_id, deployment_id) values ($1, $2, $3)`, release.ID, member.AppID, member.DeploymentID); err != nil {
 			return ProjectReleaseSet{}, err
 		}
+	}
+	if err := checkProjectReleaseEventRoutes(ctx, tx, release, eventRoutes); err != nil {
+		return ProjectReleaseSet{}, err
 	}
 	if err := recordProjectFallbackWindowTx(ctx, tx, release.ID, activeID); err != nil {
 		return ProjectReleaseSet{}, err
@@ -1006,8 +1023,8 @@ func (s *PgStore) rollbackProjectEnvironmentPromotionReleaseSetOnce(ctx context.
 	if err := promotionWorkloadActivationsTx(ctx, tx, promotion, members, true, false); err != nil {
 		return ProjectReleaseSet{}, err
 	}
-	release, err := s.publishProjectReleaseSetTx(ctx, tx, promotion.AccountID, promotion.ProjectID, promotion.ToEnvironment,
-		ttlSeconds, members, &promotion.TargetReleaseSetID)
+	release, err := s.publishProjectReleaseSetTx(context.WithValue(ctx, projectEventRestoreKey{}, true), tx,
+		promotion.AccountID, promotion.ProjectID, promotion.ToEnvironment, ttlSeconds, members, &promotion.TargetReleaseSetID)
 	if err != nil {
 		return ProjectReleaseSet{}, err
 	}

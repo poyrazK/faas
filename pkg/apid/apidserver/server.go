@@ -87,6 +87,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/profilecapture"
 	"github.com/onebox-faas/faas/pkg/apid/projectaccess"
 	"github.com/onebox-faas/faas/pkg/apid/queueleases"
+	"github.com/onebox-faas/faas/pkg/apid/releaseevents"
 	"github.com/onebox-faas/faas/pkg/apid/routejobs"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/apid/servicemap"
@@ -4036,6 +4037,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/event-schemas:preview-rollout", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.appEvents.PreviewEventSchemaRollout))))
 	mux.HandleFunc("GET /v1/apps/{slug}/event-subscriptions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.appEvents.ListEventSubscriptions))))
 	mux.HandleFunc("GET /v1/apps/{slug}/event-subscriptions/{subscriptionID}/replay-preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.appEvents.PreviewEventReplay))))
+	mux.HandleFunc("POST /v1/apps/{slug}/event-subscriptions/impact-preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.appEvents.PreviewEventRoutingImpact))))
 	mux.HandleFunc("GET /v1/apps/{slug}/workflow-event-replay-preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.previewWorkflowEventReplay))))
 	mux.HandleFunc("POST /v1/apps/{slug}/event-subscriptions/{subscriptionID}/replays", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.appEvents.CreateEventReplayBackfill)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/workflow-event-replays", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.appEvents.CreateWorkflowEventReplayBackfill)))))
@@ -5724,6 +5726,33 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/deployments/{id}/diff/activations", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listReleaseDiffActivations)))
 	// ADR-20261022120744: one release's phase and history.
 	mux.HandleFunc("GET /v1/deployments/{id}/timeline", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getReleaseTimeline)))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/impact", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.RoutingImpact)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.RoutingRecovery)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/status", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.RoutingRecoveryStatus)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-handlers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.ListIncidentHandlerRetrySelections)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.releaseEventsRoute(releaseevents.Handler.RetryRoutingRecoveryItem))))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.ListRetryBatches)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.CreateRetryBatch)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.RetryBatch)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.CancelRetryBatch)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handler", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.RetryBatchHandler)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.ListHandlerRetrySelections)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.CreateHandlerRetrySelection)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.HandlerRetrySelection)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/follow-up", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.PreviewHandlerFollowup)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/follow-up", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.CreateHandlerFollowup)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.CancelHandlerRetrySelection)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.RecheckRoutingReceipt)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt-watches", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.StartReceiptWatch)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt-watches/{watch_id}/review", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.ReviewReceiptWatch)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.RoutingRecovery)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-recovery", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.PreviewRecovery)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-handler-check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.HandlerCheck)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-handler-check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.HandlerCheck)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-recovery", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.releaseEventsRoute(releaseevents.Handler.ApplyRecovery))))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-recovery/executions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.PreviewExecutionRecovery)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-recovery/executions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.releaseEventsRoute(releaseevents.Handler.ApplyExecutionRecovery))))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-recovery/executions/{jobID}/items", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.ListExecutionRecoveryItems)))))
 	// Scheduled releases (ADR-20261021152201).
 	mux.HandleFunc("GET /v1/scheduled-releases", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listScheduledReleases)))
 	mux.HandleFunc("GET /v1/deployments/{id}/schedule", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getDeploymentSchedule)))
@@ -6417,6 +6446,8 @@ func (s *server) handler() http.Handler {
 	mux.Handle("POST /dashboard/jobs/{name}/runs/{id}/replay-failed", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardReplayFailedJobRun))))
 	// Unified customer failure inbox. These actions use the same named CSRF
 	// envelope and source transition as the app-scoped JSON DLQ endpoints.
+	mux.Handle("POST "+dashboardEventDetailReplayPath, s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardReplayEventRecipient))))
+	mux.Handle("POST "+dashboardEventRoutingRetryPath, s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardRetryEventRouting))))
 	mux.Handle("POST /dashboard/failed-events/replay-all", s.dashboardChain(s.sessionAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.dashboardFailedEventsBulkAction(w, r, "replay")
 	}))))

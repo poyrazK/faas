@@ -77,6 +77,15 @@ func validateEventReplayPreviewQuery(accountID string, q *EventReplayPreviewQuer
 	return nil
 }
 
+func eventReplayTargetSubscription(row sqlc.EventReplayPreviewTargetRow) EventSubscription {
+	return EventSubscription{
+		ID: uuidString(row.ID), AccountID: uuidString(row.AccountID), AppID: uuidString(row.AppID),
+		Source: row.Source, Type: row.Type, Filter: row.Filter, Enabled: row.Enabled,
+		SchemaVersions: append([]string(nil), row.SchemaVersions...), RoutingRetryPolicy: decodeEventRoutingRetryPolicy(row.RoutingRetryPolicy),
+		AcknowledgmentLeaseSeconds: int(row.AcknowledgmentLeaseSeconds), CreatedAt: timeFromPgtype(row.CreatedAt), UpdatedAt: timeFromPgtype(row.UpdatedAt),
+	}
+}
+
 func eventReplayPreviewRevision(s EventSubscription) string {
 	// The canonical filter, identity and timestamps bind a continuation to the
 	// current declaration, including disable/re-enable and delete/recreate.
@@ -168,15 +177,9 @@ func evaluateEventReplayPreview(ctx context.Context, out api.EventReplayPreviewR
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
-		var envelope eventcontract.Envelope
-		if err := json.Unmarshal(row.payload, &envelope); err != nil {
-			return out, fmt.Errorf("decode retained event: %w", err)
-		}
-		// Historical snake_case envelopes use the same normalization as routing;
-		// acceptance time supplies missing legacy time, never the wall clock.
-		envelope, err := envelope.Normalize(sub.AccountID, row.acceptedAt)
+		envelope, err := decodeRetainedEvent(row, sub.AccountID)
 		if err != nil {
-			return out, fmt.Errorf("normalize retained event: %w", err)
+			return out, err
 		}
 		reason, err := matcher.ExplainMatch(envelope)
 		if err != nil {
@@ -221,6 +224,19 @@ func evaluateEventReplayPreview(ctx context.Context, out api.EventReplayPreviewR
 	return out, ctx.Err()
 }
 
+func decodeRetainedEvent(row retainedEventCandidate, accountID string) (eventcontract.Envelope, error) {
+	var envelope eventcontract.Envelope
+	if err := json.Unmarshal(row.payload, &envelope); err != nil {
+		return envelope, fmt.Errorf("decode retained event: %w", err)
+	}
+	// Acceptance time supplies missing time on legacy envelopes.
+	envelope, err := envelope.Normalize(accountID, row.acceptedAt)
+	if err != nil {
+		return envelope, fmt.Errorf("normalize retained event: %w", err)
+	}
+	return envelope, nil
+}
+
 func (s *PgStore) PreviewEventReplay(ctx context.Context, accountID string, query EventReplayPreviewQuery) (api.EventReplayPreviewResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, api.EventReplayPreviewReadTimeout)
 	defer cancel()
@@ -244,7 +260,7 @@ func (s *PgStore) PreviewEventReplay(ctx context.Context, accountID string, quer
 	if err != nil {
 		return api.EventReplayPreviewResponse{}, fmt.Errorf("read replay preview target: %w", err)
 	}
-	sub := EventSubscription{AcknowledgmentLeaseSeconds: int(row.AcknowledgmentLeaseSeconds), SchemaVersions: append([]string(nil), row.SchemaVersions...), RoutingRetryPolicy: decodeEventRoutingRetryPolicy(row.RoutingRetryPolicy), ID: uuidFromPgtype(row.ID).String(), AccountID: uuidFromPgtype(row.AccountID).String(), AppID: uuidFromPgtype(row.AppID).String(), Source: row.Source, Type: row.Type, Filter: row.Filter, Enabled: row.Enabled, DeploymentScope: row.DeploymentScope, EnvironmentID: uuidString(row.EnvironmentID), CreatedAt: timeFromPgtype(row.CreatedAt), UpdatedAt: timeFromPgtype(row.UpdatedAt)}
+	sub := eventReplayTargetSubscription(row)
 	now := time.Now().UTC()
 	c, err := eventReplayPreviewWindow(accountID, query, sub, row.WorkBound, now)
 	if err != nil {
@@ -343,21 +359,23 @@ func (m *MemStore) PreviewEventReplay(ctx context.Context, accountID string, que
 				}
 			}
 		}
-		candidate := retainedEventCandidate{work.ID, work.CreatedAt, work.Payload, original}
-		// Keep only the bounded earliest page, even in this in-memory adapter.
-		i := sort.Search(len(candidates), func(i int) bool {
-			return candidates[i].acceptedAt.After(candidate.acceptedAt) || candidates[i].acceptedAt.Equal(candidate.acceptedAt) && candidates[i].id > candidate.id
-		})
-		if i > query.Limit {
-			continue
-		}
-		candidates = append(candidates, retainedEventCandidate{})
-		copy(candidates[i+1:], candidates[i:])
-		candidates[i] = candidate
-		if len(candidates) > query.Limit+1 {
-			candidates = candidates[:query.Limit+1]
-		}
+		candidates = retainEarliestEventCandidate(candidates, retainedEventCandidate{work.ID, work.CreatedAt, work.Payload, original}, query.Limit+1)
 	}
 	retention := m.eventSettledRetentionLocked(canonicalMemUUID(accountID))
 	return evaluateEventReplayPreview(ctx, newEventReplayPreview(sub, app.Slug, c, now, earliest, retention), sub, c, candidates, query.Limit)
+}
+
+func retainEarliestEventCandidate(candidates []retainedEventCandidate, candidate retainedEventCandidate, limit int) []retainedEventCandidate {
+	i := sort.Search(len(candidates), func(i int) bool {
+		return candidates[i].acceptedAt.After(candidate.acceptedAt) || candidates[i].acceptedAt.Equal(candidate.acceptedAt) && candidates[i].id > candidate.id
+	})
+	if i >= limit {
+		return candidates
+	}
+	if len(candidates) < limit {
+		candidates = append(candidates, retainedEventCandidate{})
+	}
+	copy(candidates[i+1:], candidates[i:])
+	candidates[i] = candidate
+	return candidates
 }

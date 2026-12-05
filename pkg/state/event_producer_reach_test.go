@@ -154,6 +154,12 @@ func TestEventFanoutKeepsCompanyBoundary(t *testing.T) {
 			if !slices.Equal(got, want) {
 				t.Fatalf("replay preview for %s offered %v, want %v", c.app.Slug, got, want)
 			}
+			impact, err := store.PreviewEventRoutingImpact(ctx, creator.ID, c.app.ID, api.EventRoutingImpactRequest{
+				From: start, Until: time.Now().UTC().Add(time.Minute), EventSubscriptions: []api.EventSubscriptionSpec{},
+			})
+			if err != nil || impact.ExaminedCount != len(want) || impact.ActiveMatchCount != len(want) || impact.LostEventCount != len(want) || impact.ProposedMatchCount != 0 {
+				t.Fatalf("routing impact for %s = %+v, %v, want %d reachable receipts", c.app.Slug, impact, err, len(want))
+			}
 		}
 
 		// The account routes read each event's producer and recipients' apps.

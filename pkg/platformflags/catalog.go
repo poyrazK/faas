@@ -76,6 +76,11 @@ const (
 	// instance can use, on the deployments imaged builds for the accounts it
 	// releases (ADR-20261104141122).
 	PostgresPoolSizing = "postgres_pool_sizing"
+	// UpstreamSharedBases keeps an image built on a popular public base
+	// (node:22-alpine, python:3.12-slim, ...) as its own layers over that
+	// base as a shared drive0, instead of a full rootfs, for the accounts it
+	// releases (ADR-20261205152258).
+	UpstreamSharedBases = "upstream_shared_bases"
 	// PostgresCustomRoles releases custom group roles on managed databases
 	// (ADR-20261116213000): the roles API and CLI.
 	PostgresCustomRoles = "postgres_custom_roles"
@@ -487,6 +492,15 @@ var catalog = []Spec{
 		Consumers:   []string{"imaged"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-03-31",
+	},
+	{
+		Key:         UpstreamSharedBases,
+		Label:       "Shared upstream base images",
+		Description: "Deploy an image built FROM node:22-alpine, node:24-alpine, python:3.12-slim or python:3.13-slim (any digest of those tags seen in the last 90 days) as only its own layers over a shared copy of that base, for the accounts it releases, so only the customer's layers count toward the plan's image size. Off, those images deploy as a full root filesystem, as before.",
+		ADR:         "ADR-20261205152258",
+		Consumers:   []string{"imaged"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
 	},
 	{
 		Key:         StrictBudgets,

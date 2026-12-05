@@ -30,7 +30,7 @@ func TestSourceRefManifestInstallsEventTriggersInTheirEnvironment(t *testing.T) 
 		t.Fatal(err)
 	}
 	created := gregalemanifest.EventTrigger{Source: "orders", Type: "order.created"}
-	apply := func(ctx context.Context, scope string, triggers ...gregalemanifest.EventTrigger) []string {
+	apply := func(ctx context.Context, scope string, triggers ...gregalemanifest.EventTrigger) *state.DeploymentEventSubscriptionConfig {
 		t.Helper()
 		staged, problem := srv.ApplySourceRefManifest(ctx, acct, app, &gregalemanifest.Manifest{EventTriggers: triggers}, scope, true)
 		if problem != nil {
@@ -42,7 +42,22 @@ func TestSourceRefManifestInstallsEventTriggersInTheirEnvironment(t *testing.T) 
 	if intent := apply(apidserver.WithEventSubscriptionReconcile(ctx), "staging", created); intent != nil {
 		t.Fatalf("a stage deploy recorded production intent %v", intent)
 	}
-	apply(apidserver.WithEventSubscriptionReconcile(ctx), "", created)
+	intent := apply(apidserver.WithEventSubscriptionReconcile(ctx), "", created)
+	if intent == nil || len(intent.Subscriptions) != 1 {
+		t.Fatalf("production intent = %+v, want one declared subscription", intent)
+	}
+	if staged, err := store.ListEventSubscriptionsForApp(ctx, app.ID); err != nil || len(staged) != 1 || staged[0].DeploymentScope != "staging" {
+		t.Fatalf("before production cutover = %+v, %v, want only the staging subscription", staged, err)
+	}
+	release, err := store.CreateDeployment(state.ContextWithDeploymentEventSubscriptionConfig(ctx, intent), state.Deployment{
+		AppID: app.ID, Kind: state.DeploymentKindImage, Status: state.DeployPending, TrafficPercent: 100, TrafficPercentExplicit: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateDeploymentStatus(ctx, release.ID, state.DeployLive, ""); err != nil {
+		t.Fatal(err)
+	}
 	subs, err := store.ListEventSubscriptionsForApp(ctx, app.ID)
 	if err != nil {
 		t.Fatal(err)

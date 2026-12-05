@@ -423,6 +423,7 @@ func cmdTestWithChaos(args []string, chaosOverride *testChaosSpec) int {
 	reportPath := fs.String("report", "", "write a JSON report to this path")
 	junitPath := fs.String("junit", "", "write a JUnit XML report to this path")
 	htmlPath := fs.String("html", "", "write a standalone HTML report to this path")
+	verbose := fs.Bool("verbose", false, "stream each test workload's full deploy output")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -432,6 +433,10 @@ func cmdTestWithChaos(args []string, chaosOverride *testChaosSpec) int {
 	if err := validateTestReportInputs([]string{*manifestPath, *dataPath, *baselinePath, *recoveryBaselinePath, *sweepBaselinePath}, *reportPath, *junitPath, *htmlPath); err != nil {
 		return printErr("Invalid test report paths", err)
 	}
+	testReportSourceExcludes = absoluteTestOutputPaths(*reportPath, *junitPath, *htmlPath)
+	testReplayManifestPath = *manifestPath
+	testVerboseDeploy = *verbose
+	defer func() { testReportSourceExcludes, testReplayManifestPath, testVerboseDeploy = nil, "", false }()
 	loadOverrides := testLoadOverrides{VUs: *vus, Iterations: *iterations, Rate: *rate, Duration: *duration, Pacing: *pacing}
 	fs.Visit(func(selected *flag.Flag) {
 		switch selected.Name {
@@ -582,6 +587,17 @@ func cmdTestWithChaos(args []string, chaosOverride *testChaosSpec) int {
 		}
 	}
 	if *validateOnly {
+		// `gregale test chaos --validate` also checks the command-line plan
+		// against the scenario's workloads, not only the manifest.
+		if chaosOverride != nil {
+			scenario, ok := scenarios[*scenarioName]
+			if !ok {
+				return printErr("Unknown scenario", fmt.Errorf("%q is not declared in %s", *scenarioName, *manifestPath))
+			}
+			if title, err := applyTestChaosOverride(&scenario, chaosOverride, *engine); err != nil {
+				return printErr(title, err)
+			}
+		}
 		return validateTestManifestForEngine(scenarios, sourceDir, *scenarioName, *engine, profiles...)
 	}
 	if *preflightOnly {
@@ -590,6 +606,13 @@ func cmdTestWithChaos(args []string, chaosOverride *testChaosSpec) int {
 		}
 		if _, err := collectTestValidation(scenarios, sourceDir, *scenarioName); err != nil {
 			return printErr("Invalid scenario source", err)
+		}
+		// A preflight answers "would this run start?", so it applies the same
+		// workload guard the run applies (suite preflights already did).
+		if *maxWorkloadMinutes > 0 {
+			if estimate := estimateTestWorkloadMinutes(scenarios[*scenarioName], len(profiles)*(*repeat)); estimate > *maxWorkloadMinutes {
+				return printErr("Test resource guard exceeded", fmt.Errorf("up to %d workload-minutes exceed --max-workload-minutes %d; select fewer profiles or attempts, or raise the limit", estimate, *maxWorkloadMinutes))
+			}
 		}
 		client, err := authedClient()
 		if err != nil {
@@ -601,20 +624,8 @@ func cmdTestWithChaos(args []string, chaosOverride *testChaosSpec) int {
 	if !ok {
 		return printErr("Unknown scenario", fmt.Errorf("%q is not declared in %s", *scenarioName, *manifestPath))
 	}
-	if chaosOverride != nil {
-		if len(scenario.Steps) > 0 {
-			return printErr("Invalid chaos plan", errors.New("gregale test chaos cannot override a staged scenario; edit the scenario steps instead"))
-		}
-		if scenario.Chaos != nil {
-			return printErr("Invalid chaos plan", errors.New("scenario already declares chaos rules; remove the manifest plan before using gregale test chaos"))
-		}
-		scenario.Chaos = chaosOverride
-	}
-	if err := validateScenarioChaos(scenario); err != nil {
-		return printErr("Invalid chaos plan", err)
-	}
-	if scenario.Chaos != nil && *engine != "real-vm" {
-		return printErr("Invalid chaos engine", errors.New("scenario chaos requires --engine real-vm; local and simulated runs do not apply proxy faults"))
+	if title, err := applyTestChaosOverride(&scenario, chaosOverride, *engine); err != nil {
+		return printErr(title, err)
 	}
 	if len(scenario.Steps) > 0 && *engine != "real-vm" {
 		return printErr("Invalid staged scenario engine", errors.New("staged scenarios require --engine real-vm"))
@@ -690,6 +701,9 @@ func readTestManifestDocument(path string, fieldsForScenario func(string, testSc
 		return testManifest{}, "", err
 	}
 	data, err := os.ReadFile(absolute)
+	if errors.Is(err, os.ErrNotExist) {
+		return testManifest{}, "", fmt.Errorf("%s not found; create one with `gregale test init --from openapi.yaml --project NAME` or `gregale test import --from collection.json --project NAME`, or pass --manifest PATH", path)
+	}
 	if err != nil {
 		return testManifest{}, "", err
 	}
@@ -705,7 +719,7 @@ func decodeTestManifestDocument(data []byte, absolute string, fieldsForScenario 
 	decoder := yaml.NewDecoder(strings.NewReader(string(data)))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&manifest); err != nil {
-		return testManifest{}, "", err
+		return testManifest{}, "", testManifestYAMLError(err)
 	}
 	var extra any
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
@@ -726,6 +740,13 @@ func decodeTestManifestDocument(data []byte, absolute string, fieldsForScenario 
 			return testManifest{}, "", fmt.Errorf("scenario %q: %w", name, err)
 		}
 		scenario = resolveTestCampaignGuidancePath(scenario, filepath.Dir(absolute))
+		// Chaos rules name the primary workload by its project; accept that
+		// name in restart steps too, as the documented `app`.
+		for i := range scenario.Steps {
+			if r := scenario.Steps[i].Restart; r != nil && r.Workload == scenario.Project {
+				r.Workload = "app"
+			}
+		}
 		scenario, err = expandTestOutageCycles(scenario)
 		if err != nil {
 			return testManifest{}, "", fmt.Errorf("scenario %q: %w", name, err)
@@ -738,8 +759,11 @@ func decodeTestManifestDocument(data []byte, absolute string, fieldsForScenario 
 			return testManifest{}, "", fmt.Errorf("scenario %q: %w", name, err)
 		}
 		manifest.Scenarios[name] = scenario
-		if len(name) < 3 || len(name) > 80 || !api.ValidAppSlug(scenario.Project) {
-			return testManifest{}, "", fmt.Errorf("scenario %q needs a valid project slug", name)
+		if len(name) < 3 || len(name) > 80 {
+			return testManifest{}, "", fmt.Errorf("scenario name %q must be 3 to 80 characters", name)
+		}
+		if !api.ValidAppSlug(scenario.Project) {
+			return testManifest{}, "", fmt.Errorf("scenario %q needs a valid project slug (3 to 40 lowercase letters, digits and hyphens, like my-api); got %q", name, scenario.Project)
 		}
 		if err := validateTestBehavior(scenario.Behavior); err != nil {
 			return testManifest{}, "", fmt.Errorf("scenario %q: %w", name, err)
@@ -819,8 +843,18 @@ func decodeTestManifestDocument(data []byte, absolute string, fieldsForScenario 
 			return testManifest{}, "", fmt.Errorf("scenario %q may declare at most 15 services", name)
 		}
 		for service, spec := range scenario.Services {
-			if !api.ValidAppSlug(service) ||
-				len(scenario.Project)+1+len(service) > 40 || service == scenario.Project || (spec.Source == "") == (spec.Fixture == "") {
+			switch {
+			case service == scenario.Project:
+				return testManifest{}, "", fmt.Errorf("scenario %q service %q has the project's name, which names the primary workload; rename the service", name, service)
+			case service == "app" && scenarioHasRestartSteps(scenario):
+				// Only ambiguous where restart steps name the primary `app`;
+				// manifests without restarts keep loading.
+				return testManifest{}, "", fmt.Errorf("scenario %q service name \"app\" is reserved for the primary workload in restart steps; rename the service", name)
+			case !api.ValidAppSlug(service):
+				return testManifest{}, "", fmt.Errorf("scenario %q service %q needs a name of 3 to 40 lowercase letters, digits and hyphens", name, service)
+			case len(scenario.Project)+1+len(service) > 40:
+				return testManifest{}, "", fmt.Errorf("scenario %q service %q is too long: project and service names together must fit in 39 characters", name, service)
+			case (spec.Source == "") == (spec.Fixture == ""):
 				return testManifest{}, "", fmt.Errorf("scenario %q service %q needs exactly one source or fixture", name, service)
 			}
 			if spec.Fixture != "" && !knownScenarioFixture(spec.Fixture) {
@@ -969,6 +1003,12 @@ func validateTestSecrets(workload string, secrets map[string]string, scenario te
 	for key, value := range secrets {
 		if api.ValidateSecretKey(key) != nil {
 			return fmt.Errorf("workload %q has invalid secret key %q", workload, key)
+		}
+		// The platform sets these in every workload and its value wins, so a
+		// declared one was dropped without a word at run time. Other
+		// GREGALE_* and FAAS_* names stay app-settable, as in `gregale env set`.
+		if key == "PORT" || api.IsPlatformIdentityEnvKey(key) {
+			return fmt.Errorf("workload %q secret %q is set by the platform (PORT and the app identity variables such as FAAS_APP_ID) and cannot be overridden; use another name", workload, key)
 		}
 		if _, err := expandTestSecretValueUsingEnv(value, serviceURLs, serviceSlugs, buckets, "0123456789abcdef0123456789abcdef", "example-run-secret", func(string) (string, bool) { return "example-environment-value", true }, tcpPorts); err != nil {
 			return fmt.Errorf("workload %q secret %q: %w", workload, key, err)
@@ -1271,7 +1311,7 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 		receipt.Error = fmt.Sprintf("detect app shape: %v", err)
 		return
 	}
-	session, err := client.UpsertDevSession(ctx, scenario.Project, config.sessionRequest(receipt.RunID, scenario.Postgres, "", 0, nil))
+	session, err := client.UpsertDevSession(ctx, scenario.Project, config.sessionRequest(receipt.RunID, scenario.Postgres, "", testSessionLease(timeout), nil))
 	if err != nil {
 		receipt.Error = fmt.Sprintf("create isolated test environment: %v", err)
 		releaseUnconfirmedTestSession(ctx, client, scenario.Project, receipt.RunID, err)
@@ -1350,7 +1390,7 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 		serviceDir := ""
 		if spec.FromBranch != nil {
 			projectName := scenario.Project + "-" + serviceName
-			serviceSession, err := client.UpsertDevSession(ctx, projectName, devSourceConfig{shape: shapeApp}.sessionRequest(receipt.RunID, false, "", 0, nil))
+			serviceSession, err := client.UpsertDevSession(ctx, projectName, devSourceConfig{shape: shapeApp}.sessionRequest(receipt.RunID, false, "", testSessionLease(timeout), nil))
 			if err != nil {
 				receipt.Error = fmt.Sprintf("create test workload %s: %v", serviceName, err)
 				releaseUnconfirmedTestSession(ctx, client, projectName, receipt.RunID, err)
@@ -1388,7 +1428,7 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 			return
 		}
 		projectName := scenario.Project + "-" + serviceName
-		serviceSession, err := client.UpsertDevSession(ctx, projectName, serviceConfig.sessionRequest(receipt.RunID, spec.Postgres, "", 0, nil))
+		serviceSession, err := client.UpsertDevSession(ctx, projectName, serviceConfig.sessionRequest(receipt.RunID, spec.Postgres, "", testSessionLease(timeout), nil))
 		if err != nil {
 			receipt.Error = fmt.Sprintf("create test workload %s: %v", serviceName, err)
 			releaseUnconfirmedTestSession(ctx, client, projectName, receipt.RunID, err)
@@ -1414,8 +1454,8 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 			registration.ActionEvidenceVersion = api.ScenarioSimulationSnapshotVersion
 		}
 	}
-	if err := client.RegisterScenarioTest(ctx, receipt.RunID, registration); err != nil {
-		receipt.Error = fmt.Sprintf("register isolated service namespace: %v", err)
+	if err := registerScenarioTestRun(ctx, client, receipt.RunID, registration); err != nil {
+		receipt.Error = fmt.Sprintf("register isolated service namespace: %v", err) + scenarioTestsOptInHint(err)
 		return
 	}
 	registered = true
@@ -1613,9 +1653,12 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 				return
 			}
 		} else {
+			capture := beginTestDeployCapture(previousStdout, workload.name)
 			deployResult = cmdDeployTarballToExisting(ctx, workload.config.deployArgs(workload.session.App.Slug, workload.sourceDir), true, deployExecution{
-				onQueued: func(dep api.DeploymentResponse) { deploymentID, sourceSHA256 = dep.ID, dep.SourceSHA256 },
+				onQueued:            func(dep api.DeploymentResponse) { deploymentID, sourceSHA256 = dep.ID, dep.SourceSHA256 },
+				extraSourceExcludes: testReportSourceExcludes,
 			})
+			capture.finish(deployResult == 0 && deploymentID != "")
 		}
 		if deployResult != 0 || deploymentID == "" {
 			osStdout = previousStdout
@@ -2597,6 +2640,25 @@ func verifyWakeBootMethod(ctx context.Context, client testWakeBootClient, slug, 
 		case <-ticker.C:
 		}
 	}
+}
+
+func scenarioHasRestartSteps(scenario testScenario) bool {
+	for _, step := range scenario.Steps {
+		if step.Restart != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// testSessionLease bounds how long a test workload outlives a CLI that was
+// killed before cleanup (SIGKILL, a CI job timeout). The CLI still destroys
+// every session itself; the lease is only the backstop, so it is the scenario
+// timeout plus a margin, never the 24-hour `gregale dev` default that held an
+// orphan's developer slot, databases and buckets for a day. The server
+// refuses leases below api.DeveloperLeaseMin.
+func testSessionLease(timeout time.Duration) time.Duration {
+	return max(timeout+30*time.Minute, api.DeveloperLeaseMin)
 }
 
 // releaseUnconfirmedTestSession destroys a test session whose create request

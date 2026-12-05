@@ -17,6 +17,14 @@ triage an alert. The heatmap trace click-through follows
 `docs/runbooks/FaasTraceExemplars.md`. The duration histogram continues to
 record all calls even when tracing is unsampled.
 
+The **Event delivery health** row shows handler retry wake-to-claim p95,
+queueing rate and outcomes by trigger, and the share of capacity rechecks
+that ran on schedule. A separate panel shows how often those scheduled
+checks found a pending slot release. Independent PostgreSQL reads show the
+ready-wake backlog and the wakes awaiting reconciliation by source, along
+with their oldest ages. The row uses the apid metrics described in
+[Event operations](../../docs/events-operations.md#monitor-handler-retry-wakeups).
+
 ## `runtime-diagnostics.json`
 
 **Gregale Runtime Diagnostics** shows active collections and capacity refusals

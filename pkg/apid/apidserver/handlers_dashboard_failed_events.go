@@ -89,21 +89,26 @@ func (s *server) renderFailedEvents(w http.ResponseWriter, r *http.Request, log 
 	if len(data.Events) > dashboardFailedEventsMax {
 		data.Events = data.Events[:dashboardFailedEventsMax]
 	}
-	if s.sessions != nil {
-		token, tokenErr := middleware.IssueForAuthenticatedNamed(s.sessions, dashboardFailedEventsAction, actorAccount(r, acct).ID, dashboardFailedEventsCSRFCookie)
-		if tokenErr != nil {
-			log.Warn("dashboard failed events: issue csrf", "account_id", acct.ID, "err", tokenErr)
-		} else {
-			data.ActionCSRF = token
-			http.SetCookie(w, &http.Cookie{Name: dashboardFailedEventsCSRFCookie, Value: token, Path: "/", HttpOnly: true,
-				Secure: s.domain != "", SameSite: http.SameSiteLaxMode, MaxAge: int(middleware.DefaultCSRFTTL.Seconds())})
-		}
-	}
+	data.ActionCSRF = s.issueDashboardFailedEventsCSRF(w, log, actorAccount(r, acct).ID)
 	view, _ := AccountFrom(ctx)
 	page := dashboard.Page{Title: "Failed Events", Body: "failed_events", Account: dashboardAccountView(view, len(apps)), Data: data}
 	if err := dashboard.Render(w, log, httpsec.NonceFromContext(ctx), page); err != nil {
 		renderProblem(w, log, err)
 	}
+}
+
+func (s *server) issueDashboardFailedEventsCSRF(w http.ResponseWriter, log *slog.Logger, accountID string) string {
+	if s.sessions == nil {
+		return ""
+	}
+	token, err := middleware.IssueForAuthenticatedNamed(s.sessions, dashboardFailedEventsAction, accountID, dashboardFailedEventsCSRFCookie)
+	if err != nil {
+		log.Warn("dashboard failed events: issue csrf", "account_id", accountID, "err", err)
+		return ""
+	}
+	http.SetCookie(w, &http.Cookie{Name: dashboardFailedEventsCSRFCookie, Value: token, Path: "/", HttpOnly: true,
+		Secure: s.domain != "", SameSite: http.SameSiteLaxMode, MaxAge: int(middleware.DefaultCSRFTTL.Seconds())})
+	return token
 }
 
 func projectFailedEvent(appSlug string, event state.DeadLetterEvent) dashboard.FailedEventPageItem {
@@ -119,7 +124,7 @@ func projectFailedEvent(appSlug string, event state.DeadLetterEvent) dashboard.F
 		Headers: dashboardFailedEventJSON(event.Headers), ErrorDetail: dashboardFailedEventJSON(event.ErrorDetail),
 		RetryCount: event.RetryCount, FirstFailed: dashboardJobsTime(event.FirstFailedAt),
 		LastFailed: dashboardJobsTime(event.LastFailedAt), ReplayedAt: replayedAt, Status: status,
-		Replayable: state.DeadLetterReplayable(event.Source),
+		Replayable: state.DeadLetterReplayable(event.Source), EventDetailURL: dashboardFailedEventReceiptURL(event),
 	}
 }
 
@@ -209,10 +214,7 @@ func (s *server) dashboardFailedEventAction(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		flash = "error"
 	} else if action == "replay" {
-		s.audit.Emit(r.Context(), "app.dlq.event_replayed", &actorID, map[string]any{
-			"app_id": app.ID, "event_id": event.ID, "source": event.Source,
-			"source_id": event.SourceID, "surface": "dashboard",
-		})
+		s.auditDashboardDeadLetterReplay(r, actorID, event)
 	} else {
 		s.audit.Emit(r.Context(), "app.dlq.purged", &actorID, map[string]any{
 			"app_id": app.ID, "event_id": event.ID, "count": 1,
@@ -220,6 +222,13 @@ func (s *server) dashboardFailedEventAction(w http.ResponseWriter, r *http.Reque
 		})
 	}
 	http.Redirect(w, r, failedEventsRedirect(slug, flash), http.StatusSeeOther)
+}
+
+func (s *server) auditDashboardDeadLetterReplay(r *http.Request, actorID string, event state.DeadLetterEvent) {
+	s.audit.Emit(r.Context(), "app.dlq.event_replayed", &actorID, map[string]any{
+		"app_id": event.AppID, "event_id": event.ID, "source": event.Source,
+		"source_id": event.SourceID, "surface": "dashboard",
+	})
 }
 
 func (s *server) dashboardAccountFailedEventAction(w http.ResponseWriter, r *http.Request, action string) {

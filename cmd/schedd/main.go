@@ -93,7 +93,7 @@ func loadHostAgeIdentities(path string) ([]*age.X25519Identity, error) {
 // scheddServerVerifier permits the registered compute-node identities and the
 // role-specific service leaves that legitimately call schedd. The
 // compute_nodes registry intentionally contains host identities, while the
-// gatewayd, meterd, and vmmd schedd-client leaves carry stable role CNs.
+// gatewayd, meterd, vmmd and agentd schedd-client leaves carry stable role CNs.
 // Applying the registry verifier alone rejects those clients after the
 // standard CA, SAN, and EKU checks have already succeeded.
 func scheddServerVerifier(nodeVerifier wire.NodeVerifier) wire.NodeVerifier {
@@ -102,6 +102,7 @@ func scheddServerVerifier(nodeVerifier wire.NodeVerifier) wire.NodeVerifier {
 	}
 	serviceVerifier := wire.NewInmemNodeVerifier()
 	serviceVerifier.Set([]string{
+		"agentd.faas", // ADR-20261027090013: agent runs and sandbox sessions (pkg/pki FeatureAgentd)
 		"gatewayd.faas",
 		"meterd.faas",
 		"pgproxyd.faas", // ADR-1027: wakes databases, records activity

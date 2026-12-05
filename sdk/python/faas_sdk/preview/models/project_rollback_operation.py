@@ -62,7 +62,7 @@ class ProjectRollbackOperation:
     pause_requested_at: datetime.datetime | Unset = UNSET
     """When an operator requested the current pause. Cleared on resume."""
     preparation_deadline: datetime.datetime | Unset = UNSET
-    """Deadline for preparation"""
+    """Deadline for preparation, cutover, and required verification."""
     created_at: datetime.datetime | Unset = UNSET
     updated_at: datetime.datetime | Unset = UNSET
     recovery_ms: int | Unset = UNSET

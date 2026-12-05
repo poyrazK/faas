@@ -349,6 +349,7 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 		t.Fatalf("exec in the VM: %v %+v", err, got)
 	}
 	t.Logf("VM side channel: %q", got.Stdout)
+	logActionPhases(t, ctx, d, session)
 
 	if text, _, err := d.call(ctx, map[string]any{"action": "close", "session_id": session}, time.Minute); err != nil || !strings.Contains(text, `"closed":true`) {
 		t.Fatalf("close: %v %s", err, text)
@@ -428,6 +429,34 @@ func newDesktopTool(t *testing.T, ctx context.Context, h *e2etest.Harness) *desk
 	}
 	d.callback = callback.URL
 	return d
+}
+
+// logActionPhases logs where each of the session's actions spent its time:
+// waiting for agentd to hand it to the VM (pickup), running in schedd, vmmd
+// and the guest (run), and waiting for apid to post its result (deliver).
+func logActionPhases(t *testing.T, ctx context.Context, d *desktopTool, session string) {
+	t.Helper()
+	rows, err := d.h.Pool.Query(ctx, `SELECT seq, kind,
+		extract(epoch FROM started_at - created_at) * 1000,
+		extract(epoch FROM finished_at - started_at) * 1000,
+		extract(epoch FROM delivered_at - finished_at) * 1000
+		FROM sandbox_actions WHERE session_id = $1::uuid AND delivered_at IS NOT NULL ORDER BY seq`, session)
+	if err != nil {
+		t.Fatalf("action phases: %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var seq int
+		var kind string
+		var pickup, run, deliver float64
+		if err := rows.Scan(&seq, &kind, &pickup, &run, &deliver); err != nil {
+			t.Fatalf("action phases: %v", err)
+		}
+		t.Logf("phases %2d %-22s pickup %5.0f ms  run %5.0f ms  deliver %5.0f ms", seq, kind, pickup, run, deliver)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("action phases: %v", err)
+	}
 }
 
 // serveDesktopBridge serves gregale_desktop to an agent outside the host
