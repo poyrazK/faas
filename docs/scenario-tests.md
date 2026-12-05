@@ -36,9 +36,10 @@ authentication remains the application's responsibility.
   `--report`; see [Replaying a failed isolated run](#replaying-a-failed-isolated-run).
 - Secrets cannot set names the platform sets in every workload: `PORT` and the
   app identity variables such as `FAAS_APP_ID`.
-- Service names must be valid workload slugs, cannot equal the project name and
-  cannot be `app`, which restart steps reserve for the primary workload. Restart
-  steps accept either `app` or the project name.
+- Service names must be valid workload slugs and cannot equal the project name.
+  In a scenario with restart steps a service also cannot be named `app`, which
+  restart steps use for the primary workload. Restart steps accept either `app`
+  or the project name.
 
 ## Scenario-scoped chaos
 
