@@ -39,12 +39,12 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/e2etest"
@@ -378,7 +378,7 @@ func ageKeyEnv(t *testing.T) []string {
 	dir := t.TempDir()
 	var env []string
 	for _, name := range []string{"HOST", "FLEET"} {
-		identity, err := age.GenerateX25519Identity()
+		identity, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatal(err)
 		}

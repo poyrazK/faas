@@ -70,7 +70,7 @@ func TestOpenWrongIdentity(t *testing.T) {
 // An invalid key must produce an error and NOT call age.
 func TestSealRejectsBadKey(t *testing.T) {
 	id := mustGenHostKey(t, "host.age")
-	for _, bad := range []string{"", "1STARTS_WITH_DIGIT", "lower", "WITH-DASH", "WITH SPACE"} {
+	for _, bad := range []string{"", "1STARTS_WITH_DIGIT", "_LEADING_UNDERSCORE", "WITH-DASH", "WITH SPACE"} {
 		if _, err := Seal(id.Recipient(), Envelope{bad: "v"}); err == nil {
 			t.Errorf("Seal(%q): expected error", bad)
 		}

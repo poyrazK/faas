@@ -119,7 +119,7 @@ func TestBoundEnvelopeRejectsMalformedPlaintext(t *testing.T) {
 		"missing account": `{"v":1,"binding":{"account_id":""},"values":{"A":"1"}}`,
 		"bad account":     `{"v":1,"binding":{"account_id":"a b"},"values":{"A":"1"}}`,
 		"unknown field":   `{"v":1,"binding":{"account_id":"acct-1"},"values":{"A":"1"},"extra":1}`,
-		"bad key":         `{"v":1,"binding":{"account_id":"acct-1"},"values":{"lower":"1"}}`,
+		"bad key":         `{"v":1,"binding":{"account_id":"acct-1"},"values":{"1A":"1"}}`,
 	} {
 		blob, err := sealPlaintext([]*agekey.Recipient{id.Recipient()}, []byte(plaintext))
 		if err != nil {
