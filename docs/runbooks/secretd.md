@@ -18,7 +18,13 @@ compute nodes can stop holding the runtime seal domain's identity.
    manifest ansible` then renders the variable on the control-plane host,
    listening on its fleet address. The role creates the
    `faas-secretd` user, issues the `secretd.faas` leaf and installs the unit
-   and its drop-in. The release activation starts it.
+   and its drop-in. The release activation starts it. The role stops the
+   converge if `runtime.age` is not staged (step 1) or if the listener's host
+   resolves to anything but a private or loopback address. A manifest change
+   moves the control plane's environment hash, so that release converges
+   every control-plane role, PostgreSQL's included; a role whose rendered
+   configuration changed restarts its service, so watch apid and schedd
+   through that rollout.
 3. Check: `systemctl status faas-secretd`, and
    `journalctl -u faas-secretd` shows `secretd: serving` with
    `identities=1` (2 during a rotation).

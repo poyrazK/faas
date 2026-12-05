@@ -13,8 +13,10 @@ package manifest
 // secretd also needs the runtime seal domain's identity on the control
 // plane: set the GitHub environment variable
 // SEAL_DOMAIN_RUNTIME_ON_CONTROL_PLANE=true before the release that turns
-// this on. Omitted, secretd stays off. Hand-set role variables are not kept
-// across a rollout, so this block is how it stays on.
+// this on; without it the secretd_service role stops the converge, naming
+// the missing /etc/faas/secrets/domains/runtime.age. Omitted, secretd stays
+// off. Hand-set role variables are not kept across a rollout, so this block
+// is how it stays on.
 type Secretd struct {
 	Enabled bool `yaml:"enabled,omitempty"`
 }
@@ -23,12 +25,15 @@ type Secretd struct {
 // the nftables role opens it to the compute hosts.
 const SecretdPort = 8098
 
+// RoleControlPlane is the fleet role of the control-plane host.
+const RoleControlPlane = "control-plane"
+
 func (m *Manifest) validateSecretd() []Error {
 	if m.Secretd == nil || !m.Secretd.Enabled {
 		return nil
 	}
 	for _, host := range m.Fleet.Hosts {
-		if host.Role == "control-plane" {
+		if host.Role == RoleControlPlane {
 			return nil
 		}
 	}

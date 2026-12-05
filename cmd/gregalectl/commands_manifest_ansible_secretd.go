@@ -15,7 +15,7 @@ import (
 // the role's refusal of a wildcard listener holds. The same variable gives
 // apid its staged PostgreSQL credential verifier (51-faas-postgres-verifier).
 func renderSecretdVars(s *manifest.Secretd, host manifest.Host) (string, error) {
-	if s == nil || !s.Enabled || host.Role != roleControlPlane {
+	if s == nil || !s.Enabled || host.Role != manifest.RoleControlPlane {
 		return "", nil
 	}
 	address, _, err := manifest.ParseHostPort(host.Address)
