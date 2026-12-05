@@ -65,6 +65,28 @@
   changed_when: true
   when: faas_zswap_enabled | bool and zswap_swapfile is changed
 
+# The slots swapfile (ADR-20261205174347 §5.2) follows the same rules. Its
+# size is fixed once written; to change it, see README.md.
+- name: zswap — write the slots swapfile
+  ansible.builtin.command:
+    cmd: dd if=/dev/zero of={{ faas_zswap_slots_swapfile }} bs=1M count={{ faas_zswap_slots_swapfile_size_mb }} status=none
+    creates: "{{ faas_zswap_slots_swapfile }}"
+  register: zswap_slots_swapfile
+  when: faas_zswap_enabled | bool and (faas_zswap_slots_swapfile_size_mb | int) > 0
+
+- name: zswap — restrict the slots swapfile to root
+  ansible.builtin.file:
+    path: "{{ faas_zswap_slots_swapfile }}"
+    owner: root
+    group: root
+    mode: "0600"
+  when: faas_zswap_enabled | bool and (faas_zswap_slots_swapfile_size_mb | int) > 0
+
+- name: zswap — format the slots swapfile
+  ansible.builtin.command: mkswap {{ faas_zswap_slots_swapfile }}
+  changed_when: true
+  when: faas_zswap_enabled | bool and zswap_slots_swapfile is changed
+
 - name: zswap — install the setup script
   ansible.builtin.template:
     src: faas-zswap-setup.sh.j2
