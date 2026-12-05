@@ -2385,7 +2385,7 @@ CREATE TABLE public.deployments (
     CONSTRAINT deployments_rollback_release_review_check CHECK (COALESCE(((jsonb_typeof(rollback_release_review) = 'object'::text) AND ((rollback_release_review = '{}'::jsonb) OR ((jsonb_typeof((rollback_release_review -> 'prepared_epoch'::text)) = 'number'::text) AND (jsonb_typeof((rollback_release_review -> 'runs'::text)) = 'array'::text)))), false)),
     CONSTRAINT deployments_rollout_decision_chk CHECK (((rollout_decision IS NULL) OR ((jsonb_typeof(rollout_decision) = 'object'::text) AND ((rollout_decision ->> 'kind'::text) = ANY (ARRAY['advance'::text, 'abort'::text])) AND (octet_length((rollout_decision)::text) <= 4096)))),
     CONSTRAINT deployments_rollout_state_chk CHECK ((rollout_state = ANY (ARRAY['pending'::text, 'rolling_out'::text, 'complete'::text, 'aborted'::text]))),
-    CONSTRAINT deployments_runtime_base_check CHECK ((runtime_base = ANY (ARRAY[''::text, 'node22'::text, 'node24'::text, 'python312'::text, 'python313'::text]))),
+    CONSTRAINT deployments_runtime_base_check CHECK (((runtime_base = ANY (ARRAY[''::text, 'node22'::text, 'node24'::text, 'python312'::text, 'python313'::text])) OR (runtime_base ~ '^upstream-[a-z0-9]+(-[a-z0-9]+)*-[a-f0-9]{24}$'::text))),
     CONSTRAINT deployments_runtime_upgrade_routing_token_check CHECK ((runtime_upgrade_routing_token <> '00000000-0000-0000-0000-000000000000'::uuid)),
     CONSTRAINT deployments_scan_status_chk CHECK (((scan_status IS NULL) OR (scan_status = ANY (ARRAY['pending'::text, 'complete'::text, 'failed'::text, 'skipped'::text, 'complete_with_redactions'::text])))),
     CONSTRAINT deployments_scope_shape CHECK ((scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)),
@@ -9504,6 +9504,23 @@ CREATE FUNCTION public.delete_project_environment_secrets() RETURNS trigger
 BEGIN
     DELETE FROM project_environment_secrets
      WHERE project_id = OLD.project_id AND environment_slug = OLD.slug;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: delete_secret_rotation_policies_of_environment(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.delete_secret_rotation_policies_of_environment() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    DELETE FROM secret_rotation_policies
+    WHERE target_kind = 'project_environment' AND target_id = OLD.project_id AND scope = OLD.slug;
+    DELETE FROM secret_rotation_policies p USING apps a
+    WHERE p.target_kind = 'app' AND p.target_id = a.id AND a.project_id = OLD.project_id AND p.scope = OLD.slug;
     RETURN NULL;
 END;
 $$;
@@ -29379,9 +29396,9 @@ BEGIN
        OR NOT EXISTS (SELECT 1 FROM apps WHERE id = OLD.app_id) THEN
         RETURN NULL;
     END IF;
-    INSERT INTO app_secret_versions (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_class, replaced_by)
+    INSERT INTO app_secret_versions (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_class, replaced_by, value_changed_at)
     VALUES (OLD.account_id, OLD.app_id, OLD.scope, OLD.key, OLD.ciphertext, OLD.kid, OLD.value_hash, OLD.secret_class,
-            CASE WHEN TG_OP = 'DELETE' THEN 'delete' ELSE 'set' END);
+            CASE WHEN TG_OP = 'DELETE' THEN 'delete' ELSE 'set' END, coalesce(OLD.value_changed_at, OLD.updated_at));
     DELETE FROM app_secret_versions v
      WHERE v.app_id = OLD.app_id AND v.scope = OLD.scope AND v.key = OLD.key
        AND v.id NOT IN (SELECT id FROM app_secret_versions
@@ -29926,9 +29943,9 @@ BEGIN
        OR NOT EXISTS (SELECT 1 FROM projects WHERE id = OLD.project_id) THEN
         RETURN NULL;
     END IF;
-    INSERT INTO project_environment_secret_versions (account_id, project_id, environment_slug, key, ciphertext, kid, value_hash, replaced_by)
+    INSERT INTO project_environment_secret_versions (account_id, project_id, environment_slug, key, ciphertext, kid, value_hash, replaced_by, value_changed_at)
     VALUES (OLD.account_id, OLD.project_id, OLD.environment_slug, OLD.key, OLD.ciphertext, OLD.kid, OLD.value_hash,
-            CASE WHEN TG_OP = 'DELETE' THEN 'delete' ELSE 'set' END);
+            CASE WHEN TG_OP = 'DELETE' THEN 'delete' ELSE 'set' END, coalesce(OLD.value_changed_at, OLD.updated_at));
     DELETE FROM project_environment_secret_versions v
      WHERE v.project_id = OLD.project_id AND v.environment_slug = OLD.environment_slug AND v.key = OLD.key
        AND v.id NOT IN (SELECT id FROM project_environment_secret_versions
@@ -30272,9 +30289,9 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM secret_groups WHERE id = OLD.group_id) THEN
         RETURN NULL;
     END IF;
-    INSERT INTO secret_group_value_versions (group_id, account_id, key, ciphertext, kid, value_hash, secret_version, replaced_by)
+    INSERT INTO secret_group_value_versions (group_id, account_id, key, ciphertext, kid, value_hash, secret_version, replaced_by, value_changed_at)
     VALUES (OLD.group_id, OLD.account_id, OLD.key, OLD.ciphertext, OLD.kid, OLD.value_hash, OLD.secret_version,
-            CASE WHEN TG_OP = 'DELETE' THEN 'delete' ELSE 'set' END);
+            CASE WHEN TG_OP = 'DELETE' THEN 'delete' ELSE 'set' END, coalesce(OLD.value_changed_at, OLD.updated_at));
     DELETE FROM secret_group_value_versions v
      WHERE v.group_id = OLD.group_id AND v.key = OLD.key
        AND v.id NOT IN (SELECT id FROM secret_group_value_versions
@@ -33509,17 +33526,44 @@ $$;
 CREATE FUNCTION public.secret_value_changed_at() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+DECLARE
+    prior timestamptz;
 BEGIN
-    IF TG_OP = 'INSERT' THEN
-        NEW.value_changed_at := coalesce(NEW.value_changed_at, now());
-    ELSIF (OLD.value_hash IS NOT NULL AND NEW.value_hash IS NOT NULL AND OLD.value_hash <> NEW.value_hash)
-       OR ((OLD.value_hash IS NULL OR NEW.value_hash IS NULL)
-           AND OLD.ciphertext IS DISTINCT FROM NEW.ciphertext
-           AND OLD.kid IS NOT DISTINCT FROM NEW.kid) THEN
-        NEW.value_changed_at := now();
-    ELSE
-        NEW.value_changed_at := OLD.value_changed_at;
+    IF TG_OP = 'UPDATE' THEN
+        -- A writer that sets the time carries the value's age (a copy).
+        IF NEW.value_changed_at IS NOT NULL AND NEW.value_changed_at IS DISTINCT FROM OLD.value_changed_at THEN
+            RETURN NEW;
+        END IF;
+        -- Same value (or a reseal under a new key id): same time.
+        IF NOT ((OLD.value_hash IS NOT NULL AND NEW.value_hash IS NOT NULL AND OLD.value_hash <> NEW.value_hash)
+            OR ((OLD.value_hash IS NULL OR NEW.value_hash IS NULL)
+                AND OLD.ciphertext IS DISTINCT FROM NEW.ciphertext
+                AND OLD.kid IS NOT DISTINCT FROM NEW.kid)) THEN
+            NEW.value_changed_at := OLD.value_changed_at;
+            RETURN NEW;
+        END IF;
+    ELSIF NEW.value_changed_at IS NOT NULL THEN
+        RETURN NEW;
     END IF;
+    -- A new value, unless the key held it before.
+    IF TG_TABLE_NAME = 'app_secrets' THEN
+        SELECT v.value_changed_at INTO prior FROM app_secret_versions v
+         WHERE v.app_id = NEW.app_id AND v.scope = NEW.scope AND v.key = NEW.key AND v.value_changed_at IS NOT NULL
+           AND CASE WHEN NEW.value_hash IS NOT NULL AND v.value_hash IS NOT NULL THEN v.value_hash = NEW.value_hash
+                    ELSE v.ciphertext = NEW.ciphertext END
+         ORDER BY v.id DESC LIMIT 1;
+    ELSIF TG_TABLE_NAME = 'secret_group_values' THEN
+        SELECT v.value_changed_at INTO prior FROM secret_group_value_versions v
+         WHERE v.group_id = NEW.group_id AND v.key = NEW.key AND v.value_changed_at IS NOT NULL
+           AND v.value_hash = NEW.value_hash
+         ORDER BY v.id DESC LIMIT 1;
+    ELSIF TG_TABLE_NAME = 'project_environment_secrets' THEN
+        SELECT v.value_changed_at INTO prior FROM project_environment_secret_versions v
+         WHERE v.project_id = NEW.project_id AND v.environment_slug = NEW.environment_slug AND v.key = NEW.key
+           AND v.value_changed_at IS NOT NULL AND v.value_hash = NEW.value_hash
+         ORDER BY v.id DESC LIMIT 1;
+    END IF;
+    NEW.value_changed_at := coalesce(prior, now());
     RETURN NEW;
 END;
 $$;
@@ -39699,6 +39743,7 @@ CREATE TABLE public.app_secret_versions (
     secret_class text NOT NULL,
     replaced_by text NOT NULL,
     replaced_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    value_changed_at timestamp with time zone,
     CONSTRAINT app_secret_versions_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
     CONSTRAINT app_secret_versions_key_check CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
     CONSTRAINT app_secret_versions_replaced_by_check CHECK ((replaced_by = ANY (ARRAY['set'::text, 'delete'::text]))),
@@ -64525,6 +64570,7 @@ CREATE TABLE public.project_environment_secret_versions (
     value_hash text NOT NULL,
     replaced_by text NOT NULL,
     replaced_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    value_changed_at timestamp with time zone,
     CONSTRAINT project_environment_secret_versions_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
     CONSTRAINT project_environment_secret_versions_environment_slug_check CHECK ((environment_slug ~ '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$'::text)),
     CONSTRAINT project_environment_secret_versions_key_check CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
@@ -70256,6 +70302,7 @@ CREATE TABLE public.secret_group_value_versions (
     secret_version bigint NOT NULL,
     replaced_by text NOT NULL,
     replaced_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    value_changed_at timestamp with time zone,
     CONSTRAINT secret_group_value_versions_ciphertext_check CHECK ((octet_length(ciphertext) > 0)),
     CONSTRAINT secret_group_value_versions_key_check CHECK (((key ~ '^[A-Za-z][A-Za-z0-9_]*$'::text) AND (length(key) <= 128))),
     CONSTRAINT secret_group_value_versions_replaced_by_check CHECK ((replaced_by = ANY (ARRAY['set'::text, 'delete'::text]))),
@@ -111218,6 +111265,13 @@ CREATE TRIGGER secret_key_retirement BEFORE INSERT OR UPDATE ON public.project_r
 --
 
 CREATE TRIGGER secret_rotation_policies_app_deleted AFTER DELETE ON public.apps FOR EACH ROW EXECUTE FUNCTION public.delete_secret_rotation_policies_of_target('app');
+
+
+--
+-- Name: project_environments secret_rotation_policies_environment_deleted; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_rotation_policies_environment_deleted AFTER DELETE ON public.project_environments FOR EACH ROW EXECUTE FUNCTION public.delete_secret_rotation_policies_of_environment();
 
 
 --

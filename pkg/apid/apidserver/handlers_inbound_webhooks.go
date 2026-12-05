@@ -585,6 +585,11 @@ func (s *server) acceptInboundWebhook(w http.ResponseWriter, r *http.Request, en
 		"x-gregale-webhook-event-id": providerEventID, "x-gregale-webhook-event-type": eventType,
 		"x-gregale-webhook-provider": string(endpoint.Provider), "x-gregale-webhook-body-sha256": hex.EncodeToString(bodyDigest[:]),
 	}
+	// The provider's own delivery headers the app needs: a Shopify payload
+	// does not name its store, X-Shopify-Shop-Domain does.
+	for name, value := range inboundverify.DeliveryHeaders(string(endpoint.Provider), r.Header) {
+		deliveryHeaders[name] = value
+	}
 	if sandboxRevision != "" {
 		deliveryHeaders[api.RevisionHeader] = sandboxRevision
 	}

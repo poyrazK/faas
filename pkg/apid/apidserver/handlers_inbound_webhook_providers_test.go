@@ -71,6 +71,8 @@ func TestInboundWebhookProvidersVerifyAndDeduplicate(t *testing.T) {
 				h := http.Header{}
 				h.Set("X-Shopify-Webhook-Id", "shop-webhook-1")
 				h.Set("X-Shopify-Topic", "orders/create")
+				h.Set("X-Shopify-Shop-Domain", "gregale-test.myshopify.com")
+				h.Set("X-Shopify-API-Version", "2026-10")
 				h.Set("X-Shopify-Hmac-Sha256", base64.StdEncoding.EncodeToString(providerTestHMAC([]byte(secret), body)))
 				return h
 			},
@@ -111,6 +113,30 @@ func TestInboundWebhookProvidersVerifyAndDeduplicate(t *testing.T) {
 				headers["x-gregale-webhook-event-id"] != c.eventID || headers["x-gregale-webhook-event-type"] != c.wantType ||
 				headers["x-gregale-webhook-provider"] != c.provider {
 				t.Fatalf("stored event metadata = %#v (%v), want id %s type %s", headers, err, c.eventID, c.wantType)
+			}
+			// A Shopify payload does not name its store, so the store and the
+			// rest of Shopify's delivery metadata travel with the delivery;
+			// the signature does not.
+			wantProviderHeaders := map[string]string{}
+			if c.provider == "shopify" {
+				wantProviderHeaders = map[string]string{
+					"x-gregale-webhook-shopify-shop-domain": "gregale-test.myshopify.com",
+					"x-gregale-webhook-shopify-topic":       "orders/create",
+					"x-gregale-webhook-shopify-api-version": "2026-10",
+				}
+			}
+			for name, value := range headers {
+				if _, want := wantProviderHeaders[name]; inboundverify.IsProviderDeliveryHeader(name) && !want {
+					t.Fatalf("stored headers carry unexpected provider header %s=%q: %#v", name, value, headers)
+				}
+				if strings.Contains(strings.ToLower(name), "hmac") || strings.Contains(strings.ToLower(name), "signature") {
+					t.Fatalf("stored headers carry the provider signature %s: %#v", name, headers)
+				}
+			}
+			for name, value := range wantProviderHeaders {
+				if headers[name] != value {
+					t.Fatalf("stored header %s = %q, want %q (all: %#v)", name, headers[name], value, headers)
+				}
 			}
 			retry := postProviderWebhook(t, e, endpoint.EndpointURL, body, c.sign(c.secret))
 			var retryReceipt api.InboundWebhookReceiptResponse

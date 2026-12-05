@@ -2347,17 +2347,18 @@ type AppSecretRuntimeReloadObservation struct {
 }
 
 type AppSecretVersion struct {
-	ID          int64
-	AccountID   pgtype.UUID
-	AppID       pgtype.UUID
-	Scope       string
-	Key         string
-	Ciphertext  []byte
-	Kid         pgtype.Text
-	ValueHash   pgtype.Text
-	SecretClass string
-	ReplacedBy  string
-	ReplacedAt  pgtype.Timestamptz
+	ID             int64
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	Scope          string
+	Key            string
+	Ciphertext     []byte
+	Kid            pgtype.Text
+	ValueHash      pgtype.Text
+	SecretClass    string
+	ReplacedBy     string
+	ReplacedAt     pgtype.Timestamptz
+	ValueChangedAt pgtype.Timestamptz
 }
 
 type AppServiceAddressCursor struct {
@@ -15908,6 +15909,7 @@ type ProjectEnvironmentSecretVersion struct {
 	ValueHash       string
 	ReplacedBy      string
 	ReplacedAt      pgtype.Timestamptz
+	ValueChangedAt  pgtype.Timestamptz
 }
 
 type ProjectEnvironmentWorkloadDeploymentSpec struct {
@@ -18943,16 +18945,17 @@ type SecretGroupValue struct {
 }
 
 type SecretGroupValueVersion struct {
-	ID            int64
-	GroupID       pgtype.UUID
-	AccountID     pgtype.UUID
-	Key           string
-	Ciphertext    []byte
-	Kid           string
-	ValueHash     string
-	SecretVersion int64
-	ReplacedBy    string
-	ReplacedAt    pgtype.Timestamptz
+	ID             int64
+	GroupID        pgtype.UUID
+	AccountID      pgtype.UUID
+	Key            string
+	Ciphertext     []byte
+	Kid            string
+	ValueHash      string
+	SecretVersion  int64
+	ReplacedBy     string
+	ReplacedAt     pgtype.Timestamptz
+	ValueChangedAt pgtype.Timestamptz
 }
 
 type SecretOpenAudit struct {
