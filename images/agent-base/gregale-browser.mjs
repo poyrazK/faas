@@ -427,18 +427,11 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings()) {
         // the default one.
         cdp.send('Target.getBrowserContexts')
           .then((r) => r.browserContextIds || [], () => [])
-          .then((created) => {
-            if (localeOwnsPage(targetInfo, created)) {
-              // Sent in order and not awaited: Chromium applies a session's
-              // commands in order, so the page has them before it runs, and
-              // a device override waits for a frame a paused page never
-              // draws (ADR-20261205144118 §3).
-              for (const [m, p] of commands) {
-                cdp.send(m, p, sessionId).catch(() => {});
-              }
-            }
-            run();
-          });
+          .then((created) => localeOwnsPage(targetInfo, created)
+            // The page runs once its overrides are applied, or after 5 s
+            // if one never answers, so no page stays paused for good.
+            && withinMs(Promise.all(commands.map(([m, p]) => cdp.send(m, p, sessionId).catch(() => {}))), 5_000))
+          .finally(run);
       });
       if (settings.geo) {
         await cdp.send('Browser.grantPermissions', { permissions: ['geolocation'] });
