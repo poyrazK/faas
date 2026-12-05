@@ -69,19 +69,32 @@ type postmanImportResult struct {
 	RequiredData   []postmanInput `json:"required_data"`
 	ScriptsOmitted int            `json:"scripts_omitted"`
 	StatusDefaults int            `json:"status_defaults"`
+	// Skipped lists requests --skip-unsupported left out, with the reason.
+	Skipped []postmanSkipped `json:"skipped,omitempty"`
+	// LocalOnly is true when the scenario uses ${data.*} case inputs, which
+	// only `--engine local --data FILE` supplies.
+	LocalOnly bool `json:"local_only"`
+}
+
+type postmanSkipped struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
 }
 
 type postmanImporter struct {
-	requestsOnly   bool
-	defaultStatus  int
-	explicitStatus bool
-	origin         string
-	steps          []testHTTPRequest
-	variables      map[string]string
-	fields         map[string]string
-	usedNames      map[string]bool
-	scripts        int
-	statusDefaults int
+	requestsOnly    bool
+	skipUnsupported bool
+	defaultStatus   int
+	explicitStatus  bool
+	origin          string
+	steps           []testHTTPRequest
+	variables       map[string]string
+	fields          map[string]string
+	usedNames       map[string]bool
+	scripts         int
+	statusDefaults  int
+	seen            int
+	skipped         []postmanSkipped
 }
 
 func cmdTestImport(args []string) int {
@@ -93,11 +106,12 @@ func cmdTestImport(args []string) int {
 	output := fs.String("output", "gregale-test.yaml", "new manifest path; must not exist")
 	requestsOnly := fs.Bool("requests-only", false, "explicitly omit Postman scripts and generate draft native checks")
 	status := fs.Int("status", 200, "fallback expected status for requests without one saved response status")
+	skipUnsupported := fs.Bool("skip-unsupported", false, "leave out requests that cannot be converted (form bodies, another origin) and list them")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
 	if rejectUnexpectedFlagArgs(fs) || fs.NArg() != 0 || *from == "" || *project == "" {
-		PrintUsage(osStderr, "usage: gregale test import --from collection.json --project PROJECT [--source DIR] [--scenario NAME] [--output PATH] [--requests-only] [--status CODE]", "test")
+		PrintUsage(osStderr, "usage: gregale test import --from collection.json --project PROJECT [--source DIR] [--scenario NAME] [--output PATH] [--requests-only] [--skip-unsupported] [--status CODE]", "test")
 		return 1
 	}
 	if !api.ValidAppSlug(*project) || len(*scenario) < 3 || !testHTTPNamePattern.MatchString(*scenario) || *source == "" || *output == "" || *status < 100 || *status > 599 {
@@ -117,7 +131,7 @@ func cmdTestImport(args []string) int {
 	}
 	explicitStatus := false
 	fs.Visit(func(selected *flag.Flag) { explicitStatus = explicitStatus || selected.Name == "status" })
-	importer := postmanImporter{requestsOnly: *requestsOnly, defaultStatus: *status, explicitStatus: explicitStatus,
+	importer := postmanImporter{requestsOnly: *requestsOnly, skipUnsupported: *skipUnsupported, defaultStatus: *status, explicitStatus: explicitStatus,
 		variables: map[string]string{}, fields: map[string]string{}, usedNames: map[string]bool{}}
 	if err := importer.load(body); err != nil {
 		return printErr("Could not import Postman collection", err)
@@ -125,11 +139,12 @@ func cmdTestImport(args []string) int {
 	if err := writeTestHTTPManifest(*output, *project, *source, *scenario, importer.steps); err != nil {
 		return printErr("Could not create test manifest", err)
 	}
-	result := postmanImportResult{Manifest: *output, Requests: len(importer.steps), RequiredData: []postmanInput{}, ScriptsOmitted: importer.scripts, StatusDefaults: importer.statusDefaults}
+	result := postmanImportResult{Manifest: *output, Requests: len(importer.steps), RequiredData: []postmanInput{}, ScriptsOmitted: importer.scripts, StatusDefaults: importer.statusDefaults, Skipped: importer.skipped}
 	for variable, field := range importer.variables {
 		result.RequiredData = append(result.RequiredData, postmanInput{Variable: variable, Field: field})
 	}
 	sort.Slice(result.RequiredData, func(i, j int) bool { return result.RequiredData[i].Field < result.RequiredData[j].Field })
+	result.LocalOnly = len(result.RequiredData) > 0
 	if jsonOutput {
 		return jsonOut(writeJSON(result))
 	}
@@ -137,8 +152,14 @@ func cmdTestImport(args []string) int {
 	if result.ScriptsOmitted > 0 {
 		_, _ = fmt.Fprintf(osStdout, "Omitted %d Postman scripts as requested; their assertions, captures, and setup must be added to the native scenario.\n", result.ScriptsOmitted)
 	}
+	for _, skipped := range result.Skipped {
+		_, _ = fmt.Fprintf(osStdout, "Skipped %q: %s\n", skipped.Name, skipped.Reason)
+	}
 	for _, input := range result.RequiredData {
 		_, _ = fmt.Fprintf(osStdout, "Case input: %s -> ${data.%s}\n", input.Variable, input.Field)
+	}
+	if result.LocalOnly {
+		_, _ = fmt.Fprintf(osStdout, "Case inputs come from a data file: run `gregale test --scenario %s --engine local --data cases.json`. Real-VM runs take no case data; replace each ${data.FIELD} with a literal value, a capture, or ${service.NAME.url} first.\n", *scenario)
 	}
 	return 0
 }
@@ -267,9 +288,14 @@ func (p *postmanImporter) items(items []postmanItem, auth json.RawMessage, defau
 		if len(p.steps) >= 100 {
 			return errors.New("collection exceeds 100 requests; split it into smaller scenarios")
 		}
+		p.seen++
 		step, err := p.request(item, itemAuth, itemDefaults)
 		if err != nil {
-			return fmt.Errorf("request %d: %w", len(p.steps)+1, err)
+			if p.skipUnsupported {
+				p.skipped = append(p.skipped, postmanSkipped{Name: item.Name, Reason: err.Error()})
+				continue
+			}
+			return fmt.Errorf("request %d %q: %w (rerun with --skip-unsupported to import the rest)", p.seen, item.Name, err)
 		}
 		p.steps = append(p.steps, step)
 	}

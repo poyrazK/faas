@@ -3694,6 +3694,7 @@ var cliCommands = []cliCommand{
 			{Name: "scenario", Short: "scenario name (default api-collection)", Value: "NAME"},
 			{Name: "output", Short: "new manifest path", Value: "PATH"},
 			{Name: "requests-only", Short: "explicitly omit Postman scripts; add their assertions and setup as native steps"},
+			{Name: "skip-unsupported", Short: "leave out requests that cannot be converted and list them"},
 			{Name: "status", Short: "fallback expected status without a unique saved response (default 200)", Value: "CODE"},
 		}}},
 		Flags: []cliFlag{
@@ -3722,6 +3723,7 @@ var cliCommands = []cliCommand{
 			{Name: "report", Short: "write a JSON report", Value: "PATH"},
 			{Name: "junit", Short: "write a JUnit XML report", Value: "PATH"},
 			{Name: "html", Short: "write a standalone HTML report", Value: "PATH"},
+			{Name: "verbose", Short: "stream each test workload's full deploy output"},
 		},
 	},
 	{
@@ -3758,6 +3760,7 @@ var cliCommands = []cliCommand{
 			{Name: "duration", Short: "maximum fault lease duration (1s..5m)", Value: "DURATION"},
 			{Name: "profile", Short: "real-VM lifecycle profile", Value: "PROFILE", ClosedSet: []string{"warm", "cold", "restored"}},
 			{Name: "seed", Short: "deterministic fault-selection seed", Value: "N"},
+			{Name: "validate", Short: "check the manifest and chaos plan without deploying"},
 		}}},
 	},
 	{
