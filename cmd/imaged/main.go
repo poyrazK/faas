@@ -559,6 +559,12 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// ADR-20261205152258: the metal acceptance serves the upstream catalog
+	// from its own registry; a named (production) node refuses the override.
+	upstreamRegistry := strings.TrimSpace(getenv(imaged.TestUpstreamBaseRegistryEnv))
+	if upstreamRegistry != "" && strings.TrimSpace(getenv("FAAS_NODE_NAME")) != "" {
+		return fmt.Errorf("imaged: %s is test-only and cannot be set on named node %q", imaged.TestUpstreamBaseRegistryEnv, getenv("FAAS_NODE_NAME"))
+	}
 	var profileCapturesReleased func(platformflags.Subject) bool
 	if getenv("FAAS_PROFILING_ON_DEMAND") == "1" {
 		profileCapturesReleased = releases.profileCaptures
@@ -569,6 +575,8 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 		WithProfilingOnDemand(getenv("FAAS_PROFILING_ON_DEMAND") == "1").
 		WithProfileCapturesRelease(profileCapturesReleased).
 		WithPostgresPoolSizingRelease(releases.postgresPoolSizing).
+		WithUpstreamBasesRelease(releases.upstreamBases).
+		WithUpstreamBaseRegistry(upstreamRegistry).
 		WithDevLayerUploadAsync(releases.devLayerUploadAsync).
 		WithContinuousProfiling(getenv("FAAS_PROFILING_ENABLED") == "1").
 		WithStorage(storageBackend).
@@ -1019,6 +1027,10 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 			log.Warn("imaged: durable notification replay exited", "err", err)
 		}
 	}()
+	// ADR-20261205152258: poll the upstream base catalog so a digest stays
+	// matchable for 90 days after its tag moves on. Only while the flag's
+	// kill switch is on: dark, imaged makes no registry calls for it.
+	go h.RunUpstreamBaseIndex(ctx, releases.upstreamBasesOn)
 
 	// ADR-20261204195146: finish the developer layer uploads a previous
 	// process handed off and did not complete.
