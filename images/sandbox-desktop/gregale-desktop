@@ -76,7 +76,12 @@ HEIGHT_MIN, HEIGHT_MAX = 480, 1080
 TYPE_MAX_CHARS = 8192
 SCROLL_MAX = 50
 # act's settle wait and screenshot quality (ADR-20261124075005 amendment 4).
+# Since amendment 14 the settle wait is a bound: act takes its screenshot
+# once the screen has not changed for SETTLE_QUIET_S, sampled every
+# SETTLE_POLL_S, or when the bound runs out.
 SETTLE_MAX_MS = 5000
+SETTLE_QUIET_S = 0.15
+SETTLE_POLL_S = 0.02
 ACT_JPEG_QUALITY = 70
 ACT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key",
                 "launch", "open", "windows", "window", "cursor", "tree", "element"}
@@ -2033,13 +2038,53 @@ def cmd_act(args):
             record_event("action_end", {"action_id": args.action_id, "exit_code": code})
 
 
+def settle(bound, capture=None, now=None, sleep=None):
+    """Waits until the screen has not changed for SETTLE_QUIET_S, or bound
+    seconds at most. Most actions draw within a few frames, so this is well
+    under a fixed wait; a page or a window that keeps changing gets the whole
+    bound, as before. Without a capture (the X server cannot be read) it
+    waits the whole bound."""
+    if bound <= 0:
+        return
+    now = now or time.monotonic
+    sleep = sleep or time.sleep
+    start = now()
+    scr = None
+    if capture is None:
+        try:
+            scr = x_screen()
+        except (OSError, RuntimeError):
+            sleep(bound)
+            return
+        # A stuck X server costs the bound, not x_screen's connect timeout.
+        scr.sock.settimeout(max(bound, 0.5))
+        capture = lambda: x_capture_raw(scr)  # noqa: E731 - one screen's capture
+    try:
+        last, quiet = zlib.crc32(capture()), start
+        while True:
+            t = now()
+            if t - quiet >= SETTLE_QUIET_S or t - start >= bound:
+                return
+            sleep(min(SETTLE_POLL_S, bound - (t - start)))
+            frame = zlib.crc32(capture())
+            if frame != last:
+                last, quiet = frame, now()
+    except (OSError, RuntimeError):
+        rest = bound - (now() - start)
+        if rest > 0:
+            sleep(rest)
+    finally:
+        if scr is not None:
+            scr.sock.close()
+
+
 def act_run(args, inner):
     """act's command, settle wait and screenshot."""
     if inner:
         dispatch(parse(inner))
         sys.stdout.flush()
     if args.screenshot:
-        time.sleep(args.settle_ms / 1000)
+        settle(args.settle_ms / 1000)
         image = run(["import", "-silent", "-window", "root", "-quality", str(ACT_JPEG_QUALITY), "jpeg:-"], capture=True)
         tmp = args.screenshot + ".tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
