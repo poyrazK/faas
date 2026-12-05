@@ -60,6 +60,7 @@ type SandboxActionArgs struct {
 	ToY      *int     `json:"to_y,omitempty"`
 	Button   string   `json:"button,omitempty"`
 	Double   bool     `json:"double,omitempty"`
+	Triple   bool     `json:"triple,omitempty"`
 	Amount   int      `json:"amount,omitempty"`
 	Keys     []string `json:"keys,omitempty"`
 	App      string   `json:"app,omitempty"`
