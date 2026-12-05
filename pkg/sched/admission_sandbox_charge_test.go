@@ -37,6 +37,7 @@ func TestSandboxMeasuredCharge(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		sandbox       bool
+		staleSamples  bool
 		agent         bool
 		fresh         bool
 		want          int
@@ -44,6 +45,8 @@ func TestSandboxMeasuredCharge(t *testing.T) {
 	}{
 		// 29 x 264 <= 7,733 < 30 x 264.
 		{name: "unsampled sessions are charged the start charge", sandbox: true, fresh: true, want: limit / start, wantBookedPer: 264},
+		// 7 x 1,032 <= 7,733 < 8 x 1,032: stale samples charge the plan.
+		{name: "stale samples charge the plan", sandbox: true, staleSamples: true, fresh: true, want: limit / full, wantBookedPer: 264},
 		// 8 x 1,032 <= 8,593 < 9 x 1,032.
 		{name: "switch off books the plan", fresh: true, want: measuredCeilingMB / full, wantBookedPer: full},
 		// Agent measured charge alone charges a session as a run with no peak.
@@ -55,7 +58,7 @@ func TestSandboxMeasuredCharge(t *testing.T) {
 			l, clock := newMeasuredLedger(m)
 			m.asOf = clock.now()
 			if tc.sandbox {
-				l.EnableSandboxMeasuredCharge((&fakeAgentMemory{}).read)
+				l.EnableSandboxMeasuredCharge((&fakeAgentMemory{ok: !tc.staleSamples, asOf: clock.now()}).read)
 			}
 			if tc.agent {
 				l.EnableAgentMeasuredCharge((&fakeAgentMemory{}).read)
@@ -118,7 +121,7 @@ func TestSandboxChargeLeavesAgentRunsAlone(t *testing.T) {
 	l, clock := newMeasuredLedger(m)
 	m.asOf = clock.now()
 	l.EnableAgentMeasuredCharge((&fakeAgentMemory{}).read)
-	l.EnableSandboxMeasuredCharge((&fakeAgentMemory{}).read)
+	l.EnableSandboxMeasuredCharge((&fakeAgentMemory{ok: true, asOf: clock.now()}).read)
 	clock.tick()
 	if err := l.Admit(agentChargeReq(0, 2048, 300)); err != nil {
 		t.Fatal(err)
@@ -137,5 +140,51 @@ func TestSandboxChargeLeavesAgentRunsAlone(t *testing.T) {
 	m.ok = false
 	if used := l.AdmissionUsedMB("n1"); used != api.BillableRAMMB(2048) {
 		t.Fatalf("after the session left, without a measurement the run counts %d MB, want its plan", used)
+	}
+}
+
+// A session the samples keep missing past SandboxStartChargeGraceSec (a
+// stalled stream, a peer's node) is charged its plan: the node measurement
+// never includes it.
+func TestSandboxChargeMissedSessionCountsThePlan(t *testing.T) {
+	m := &fakeMeasurement{mb: map[string]int{"n1": 0}, ok: true}
+	l, clock := newMeasuredLedger(m)
+	m.asOf = clock.now()
+	samples := &fakeAgentMemory{mb: map[string]float64{}, ok: true, asOf: clock.now()}
+	l.EnableSandboxMeasuredCharge(samples.read)
+	clock.tick()
+	if err := l.Admit(sandboxChargeReq(0, 1024)); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < api.SandboxStartChargeGraceSec; i++ {
+		clock.tick()
+	}
+	samples.asOf = clock.now() // the grace exactly
+	if used := l.AdmissionUsedMB("n1"); used != 264 {
+		t.Fatalf("within the grace a booting session counts %d MB, want 264", used)
+	}
+	clock.tick()
+	samples.asOf = clock.now()
+	if used, want := l.AdmissionUsedMB("n1"), api.BillableRAMMB(1024); used != want {
+		t.Fatalf("a session missed past the grace counts %d MB, want its plan %d", used, want)
+	}
+}
+
+// The placement chooser gets a session's start charge and the thaw headroom,
+// so it never picks a node Admit refuses (ADR-20261205174347 §4).
+func TestSandboxPlacementTerms(t *testing.T) {
+	m := &fakeMeasurement{mb: map[string]int{"n1": 0}, ok: true}
+	l, clock := newMeasuredLedger(m)
+	m.asOf = clock.now()
+	if _, _, ok := l.SandboxPlacementTerms(sandboxChargeReq(0, 1024)); ok {
+		t.Fatal("terms reported with sandbox measured charge off")
+	}
+	l.EnableSandboxMeasuredCharge((&fakeAgentMemory{ok: true}).read)
+	charge, headroom, ok := l.SandboxPlacementTerms(sandboxChargeReq(0, 1024))
+	if !ok || charge != 264 || headroom != api.SandboxThawHeadroomPercent {
+		t.Fatalf("terms = %d, %d, %v; want 264, %d, true", charge, headroom, ok, api.SandboxThawHeadroomPercent)
+	}
+	if _, _, ok := l.SandboxPlacementTerms(agentChargeReq(0, 1024, 0)); ok {
+		t.Fatal("terms reported for an agent run that is not a session")
 	}
 }

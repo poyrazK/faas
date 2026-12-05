@@ -453,6 +453,11 @@ type Request struct {
 	// cache under a generation the admission insert rechecks; placement's
 	// ownership check uses it instead of reading the app again (ADR-1741).
 	ownerApp *state.App
+	// placementChargeMB, when positive, is the RAM the chooser fits in place
+	// of ram_mb + 8, and placementHeadroomPercent the share of each node's
+	// ceiling it leaves free: a sandbox session's terms under sandbox
+	// measured charge (NodeLedger.SandboxPlacementTerms).
+	placementChargeMB, placementHeadroomPercent int
 	// agentPool restricts a KindAgentRun placement to these node IDs or names
 	// (AgentRunner's configured pool).
 	agentPool map[string]bool

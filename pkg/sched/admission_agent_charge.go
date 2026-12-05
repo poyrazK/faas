@@ -119,12 +119,45 @@ func (s agentSamples) sample(instance string, e *reservation) float64 {
 // reservation when measured charge is off, its measured charge when on.
 func (s agentSamples) charge(instance string, e *reservation) int {
 	if e.sandbox && s.sandbox != nil {
-		return api.SandboxChargeMB(e.agentRAMMB, s.sandbox.sample(instance, e))
+		return s.sandbox.sandboxCharge(instance, e)
 	}
 	if !s.on {
 		return e.admissionMB
 	}
 	return api.AgentChargeMB(e.agentRAMMB, e.agentPeakMB, s.sample(instance, e))
+}
+
+// sandboxCharge is a session's charge under sandbox measured charge: its
+// sampled guest memory; the start charge while its VM may still be booting
+// (admitted after the sample, or within SandboxStartChargeGraceSec before
+// it); and ram_mb + 8 when the samples are stale or have missed it for
+// longer, since the node measurement never includes it.
+func (s agentSamples) sandboxCharge(instance string, e *reservation) int {
+	full := api.BillableRAMMB(e.agentRAMMB)
+	if !s.ok {
+		return full
+	}
+	if mb, seen := s.mb[instance]; seen && !e.admittedAt.After(s.asOf) {
+		return api.SandboxChargeMB(e.agentRAMMB, mb)
+	}
+	if s.asOf.Sub(e.admittedAt) <= time.Duration(api.SandboxStartChargeGraceSec)*time.Second {
+		return api.SandboxChargeMB(e.agentRAMMB, math.NaN())
+	}
+	return full
+}
+
+// SandboxPlacementTerms is what the placement chooser must use for a
+// session so it agrees with Admit (ADR-20261205174347 §4): the session's
+// start charge in place of ram_mb + 8, against a ceiling
+// SandboxThawHeadroomPercent lower. ok is false unless r is a session under
+// sandbox measured charge.
+func (l *NodeLedger) SandboxPlacementTerms(r Request) (chargeMB, headroomPercent int, ok bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if r.Kind != KindAgentRun || !r.Sandbox || !l.sandboxChargeOn_locked() {
+		return 0, 0, false
+	}
+	return api.SandboxChargeMB(r.RAMMB, math.NaN()), api.SandboxThawHeadroomPercent, true
 }
 
 // agentRAMHeadroom_locked admits an agent run under measured charge. Its
@@ -139,6 +172,10 @@ func (l *NodeLedger) agentRAMHeadroom_locked(r Request, node *nodeReservation, c
 		// no admission: new sessions leave them room (ADR-20261205174347
 		// §4).
 		charge = api.SandboxChargeMB(r.RAMMB, math.NaN())
+		if _, _, fresh := l.sandboxMemory(r.NodeID); !fresh {
+			// Stale samples would never see it: charge it as they do.
+			charge = api.BillableRAMMB(r.RAMMB)
+		}
 		limit = ceiling * (100 - api.SandboxThawHeadroomPercent) / 100
 		what = "sandbox session limit below the per-node admission ceiling"
 	}

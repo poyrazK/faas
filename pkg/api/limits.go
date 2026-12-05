@@ -13025,8 +13025,13 @@ const (
 	// session is admitted only while the node's measured figure plus its
 	// charge stays SandboxThawHeadroomPercent below the ceiling, the room
 	// frozen and squeezed sessions grow back into.
+	// SandboxStartChargeGraceSec bounds the start charge: a session the
+	// latest sample still does not list this long after its admission (a
+	// stalled stream, a node whose samples this scheduler never receives) is
+	// charged ram_mb + 8, as is every session while the samples are stale.
 	SandboxChargeFloorMB       = 64
 	SandboxStartChargeMB       = 256
+	SandboxStartChargeGraceSec = 30
 	SandboxReservationFloorMB  = 256
 	SandboxThawHeadroomPercent = 10
 	// AgentModelIntegrationsMax bounds a version's model integrations: one
