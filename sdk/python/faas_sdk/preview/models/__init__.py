@@ -1646,6 +1646,8 @@ from .debug_telemetry_span import DebugTelemetrySpan
 from .debug_telemetry_span_dependency_type import DebugTelemetrySpanDependencyType
 from .debug_timeline_event import DebugTimelineEvent
 from .debug_timeline_event_phase import DebugTimelineEventPhase
+from .decide_environment_change_request import DecideEnvironmentChangeRequest
+from .decide_environment_change_response import DecideEnvironmentChangeResponse
 from .decide_release_approval_request import DecideReleaseApprovalRequest
 from .decide_release_approval_request_decision import DecideReleaseApprovalRequestDecision
 from .declared_route import DeclaredRoute
@@ -2007,6 +2009,10 @@ from .env_diff_row import EnvDiffRow
 from .env_diff_row_cells import EnvDiffRowCells
 from .env_exec_response import EnvExecResponse
 from .env_exec_response_variables import EnvExecResponseVariables
+from .environment_change import EnvironmentChange
+from .environment_change_kind import EnvironmentChangeKind
+from .environment_change_state import EnvironmentChangeState
+from .environment_change_summary import EnvironmentChangeSummary
 from .environment_definition import EnvironmentDefinition
 from .environment_definition_api_version import EnvironmentDefinitionApiVersion
 from .environment_definition_configuration import EnvironmentDefinitionConfiguration
@@ -3195,6 +3201,7 @@ from .list_edge_rule_events_outcome import ListEdgeRuleEventsOutcome
 from .list_edge_rule_lists_response import ListEdgeRuleListsResponse
 from .list_egress_flows_verdict import ListEgressFlowsVerdict
 from .list_env_values import ListEnvValues
+from .list_environment_changes_response import ListEnvironmentChangesResponse
 from .list_environment_git_releases_request import ListEnvironmentGitReleasesRequest
 from .list_environment_git_releases_response import ListEnvironmentGitReleasesResponse
 from .list_event_acknowledgment_history_page_kind import ListEventAcknowledgmentHistoryPageKind
@@ -9869,6 +9876,8 @@ __all__ = (
     "DebugTelemetrySpanDependencyType",
     "DebugTimelineEvent",
     "DebugTimelineEventPhase",
+    "DecideEnvironmentChangeRequest",
+    "DecideEnvironmentChangeResponse",
     "DecideReleaseApprovalRequest",
     "DecideReleaseApprovalRequestDecision",
     "DeclaredRoute",
@@ -10228,6 +10237,10 @@ __all__ = (
     "EnvDiffRowCells",
     "EnvExecResponse",
     "EnvExecResponseVariables",
+    "EnvironmentChange",
+    "EnvironmentChangeKind",
+    "EnvironmentChangeState",
+    "EnvironmentChangeSummary",
     "EnvironmentDefinition",
     "EnvironmentDefinitionApiVersion",
     "EnvironmentDefinitionConfiguration",
@@ -11365,6 +11378,7 @@ __all__ = (
     "ListEdgeRuleEventsOutcome",
     "ListEdgeRuleListsResponse",
     "ListEgressFlowsVerdict",
+    "ListEnvironmentChangesResponse",
     "ListEnvironmentGitReleasesRequest",
     "ListEnvironmentGitReleasesResponse",
     "ListEnvValues",

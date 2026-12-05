@@ -916,6 +916,8 @@ export type { DebugTelemetryListResponse } from './models/DebugTelemetryListResp
 export type { DebugTelemetryRequestItem } from './models/DebugTelemetryRequestItem.js';
 export type { DebugTelemetrySpan } from './models/DebugTelemetrySpan.js';
 export type { DebugTimelineEvent } from './models/DebugTimelineEvent.js';
+export type { DecideEnvironmentChangeRequest } from './models/DecideEnvironmentChangeRequest.js';
+export type { DecideEnvironmentChangeResponse } from './models/DecideEnvironmentChangeResponse.js';
 export type { DecideReleaseApprovalRequest } from './models/DecideReleaseApprovalRequest.js';
 export type { DeclaredRoute } from './models/DeclaredRoute.js';
 export type { DelayedTaskAfterRequest } from './models/DelayedTaskAfterRequest.js';
@@ -1103,6 +1105,7 @@ export type { EnvDiffKind } from './models/EnvDiffKind.js';
 export type { EnvDiffResponse } from './models/EnvDiffResponse.js';
 export type { EnvDiffRow } from './models/EnvDiffRow.js';
 export type { EnvExecResponse } from './models/EnvExecResponse.js';
+export type { EnvironmentChange } from './models/EnvironmentChange.js';
 export type { EnvironmentDefinition } from './models/EnvironmentDefinition.js';
 export type { EnvironmentDesiredRevision } from './models/EnvironmentDesiredRevision.js';
 export type { EnvironmentFieldOwnershipRequest } from './models/EnvironmentFieldOwnershipRequest.js';
@@ -1658,6 +1661,7 @@ export type { ListDeploymentAuditResponse } from './models/ListDeploymentAuditRe
 export type { ListDeployTokensResponse } from './models/ListDeployTokensResponse.js';
 export type { ListDevBridgesResponse } from './models/ListDevBridgesResponse.js';
 export type { ListEdgeRuleListsResponse } from './models/ListEdgeRuleListsResponse.js';
+export type { ListEnvironmentChangesResponse } from './models/ListEnvironmentChangesResponse.js';
 export type { ListEnvironmentGitReleasesRequest } from './models/ListEnvironmentGitReleasesRequest.js';
 export type { ListEnvironmentGitReleasesResponse } from './models/ListEnvironmentGitReleasesResponse.js';
 export type { ListInstancesResponse } from './models/ListInstancesResponse.js';
