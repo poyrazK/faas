@@ -10,12 +10,13 @@ cmd/desktop-eval-mcp (the management server's own handlers, over docker exec)
 and nothing else, then checks the desktop's end state and records success,
 turns, tool use, tokens, cost and time. The variants:
 
-  tree    the tools as Gregale serves them: every screenshot and act
-          answer carries the focused window's accessibility tree, and the
-          act tool has the element action
+  tree    the tools as Gregale serves them: the focused window's
+          accessibility tree when the agent asks for it (tree true), and
+          the element action
   pixels  the same tools without the tree fields and the element action
-  tree-opt-in  the tree only when the agent asks for it (amendment 9
-          before amendment 11 made it the default)
+  tree-always  every screenshot and act answer carries the tree unless the
+          call says tree false (amendment 11, before amendment 13 made it
+          opt-in again)
   hosted  gregale_desktop, the stateless agents' tool, through the real
           platform: TestMetalAgentDesktopTool's bridge (--bridge) runs each
           call through apid, agentd, schedd and vmmd in a desktop VM
@@ -50,7 +51,7 @@ import agent_eval  # noqa: E402  (shares the Claude command parsing and runner)
 
 TASKS = HERE / "desktop_tasks.json"
 REPO = HERE.parent.parent
-VARIANTS = ("tree", "pixels", "tree-opt-in", "hosted")
+VARIANTS = ("tree", "pixels", "tree-always", "hosted")
 SERVER = "desktop"
 TOOLS = (f"mcp__{SERVER}__gregale_screenshot_sandbox_desktop", f"mcp__{SERVER}__gregale_act_sandbox_desktop")
 HOSTED_TOOLS = (f"mcp__{SERVER}__gregale_desktop",)
@@ -278,14 +279,13 @@ def run_checks(docker: Docker, name: str, checks: list[dict]) -> list[dict]:
     return results
 
 
-def tool_use(metrics: dict, variant: str = "tree-opt-in") -> dict:
-    """The desktop tools' calls by what they asked for. In the tree variant
-    (the product default) every screenshot, and every act that answers with
-    one, carries the tree unless the call says tree false: each counts as a
-    tree read."""
+def tool_use(metrics: dict, variant: str = "tree") -> dict:
+    """The desktop tools' calls by what they asked for. In the tree-always
+    variant every screenshot, and every act that answers with one, carries
+    the tree unless the call says tree false: each counts as a tree read."""
     use = {"screenshots": 0, "tree_reads": 0, "actions": 0, "element_actions": 0, "pixel_actions": 0}
     pixel = {"click", "double_click", "triple_click", "right_click", "middle_click", "move", "drag", "mouse_down", "mouse_up"}
-    default_tree = variant == "tree"
+    default_tree = variant == "tree-always"
     names = [n for n, count in (metrics.get("tool_calls") or {}).items() for _ in range(count)]
     inputs = metrics.get("tool_inputs") or []
     for raw in inputs:
@@ -303,11 +303,11 @@ def tool_use(metrics: dict, variant: str = "tree-opt-in") -> dict:
                 use["element_actions"] += 1
             elif args["action"] in pixel:
                 use["pixel_actions"] += 1
-            if default_tree and args.get("screenshot", True) and args.get("tree", True):
+            if args.get("screenshot", True) and args.get("tree", default_tree):
                 use["tree_reads"] += 1
         elif "sandbox_id" in args:
             use["screenshots"] += 1
-            if args.get("tree", default_tree):
+            if args.get("tree", default_tree or bool(args.get("tree_scope") or args.get("tree_app"))):
                 use["tree_reads"] += 1
     use["other_tools"] = sum(1 for n in names if n not in TOOLS + HOSTED_TOOLS)
     return use
@@ -325,8 +325,8 @@ def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, 
     args = ["-sandbox", sandbox]
     if variant == "pixels":
         args.append("-pixels")
-    elif variant == "tree-opt-in":
-        args.append("-tree-opt-in")
+    elif variant == "tree-always":
+        args.append("-tree-always")
     if docker.ssh:
         args += ["-ssh", docker.ssh] + (["-ssh-key", docker.ssh_key] if docker.ssh_key else [])
     if docker.sudo:
