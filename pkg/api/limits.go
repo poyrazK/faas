@@ -933,6 +933,12 @@ const (
 	ProjectMigrationPersistTimeout        = 5 * time.Second
 	ProjectMigrationLeaseGrace            = 15 * time.Second
 
+	// ProjectEnvironmentCloneCopyWait bounds how long `environment create
+	// --from` waits, inside the request, for its isolated PostgreSQL copies to
+	// finish restoring. Neon copies take a few seconds; under Cloudflare's
+	// ~100 s origin timeout and apid's write timeout.
+	ProjectEnvironmentCloneCopyWait = 60 * time.Second
+
 	MigrationCutoverMaxHostnameBytes       = 253
 	MigrationCutoverMaxLabelBytes          = 63
 	MigrationCutoverMaxRecords             = 16
