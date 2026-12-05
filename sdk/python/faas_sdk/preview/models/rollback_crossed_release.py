@@ -15,7 +15,10 @@ T = TypeVar("T", bound="RollbackCrossedRelease")
 
 @_attrs_define
 class RollbackCrossedRelease:
-    """A release command that ran after a rollback target last served. A rollback does not undo it."""
+    """A release command included in rollback impact. Code-only rollback leaves its database changes in place. A managed
+    database restore can roll back past it.
+
+    """
 
     deployment_id: UUID
     status: str

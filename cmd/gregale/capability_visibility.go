@@ -405,7 +405,7 @@ func offlineDiscoverableCliCommands() []cliCommand {
 }
 
 func discoverableCliCommandsIn(view capabilityView) []cliCommand {
-	return view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view)))
+	return view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view), mcpGatewayInView(view)))
 }
 
 // publicReferenceCommands is the manifest the public reference documents:

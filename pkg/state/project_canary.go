@@ -318,7 +318,7 @@ func (m *MemStore) advanceProjectCanaryLocked(ctx context.Context, key string, r
 			c.Policy, err = advanceCanaryDecision(safe, c.Policy, round, ready, baselineReady, time.Now().UTC(), canaryEffects{
 				activate: func() error {
 					graph := m.projectReleaseSets[safe.ReleaseID]
-					if _, err := m.publishProjectReleaseWithIDLocked(ctx, c.AccountID, c.ProjectID, "production", &safe.PreviousReleaseID, nil, safe.TTLSeconds, graph.Members, graph.ID); err != nil {
+					if _, err := m.publishProjectReleaseWithIDLocked(ctx, c.AccountID, c.ProjectID, "production", &safe.PreviousReleaseID, nil, safe.TTLSeconds, graph.Members, graph.ID, true); err != nil {
 						return err
 					}
 					safe.Configuration.TargetVersion = configuration.Previous.Version

@@ -12,7 +12,7 @@ import (
 )
 
 func TestDebugDeploymentCompareValidationAndPlan(t *testing.T) {
-	for _, mode := range []string{"invalid_since", "invalid_until", "expired_until", "plan_gated"} {
+	for _, mode := range []string{"invalid_since", "invalid_until", "expired_until", "trace_without_route", "trace_with_stage_list", "plan_gated"} {
 		t.Run(mode, func(t *testing.T) {
 			plan := api.PlanPro
 			if mode == "plan_gated" {
@@ -30,6 +30,12 @@ func TestDebugDeploymentCompareValidationAndPlan(t *testing.T) {
 				req.Until = "invalid"
 			case "expired_until":
 				req.Until = time.Now().Add(-30 * 24 * time.Hour).Format(time.RFC3339Nano)
+			case "trace_without_route":
+				req.TraceBreakdown = true
+			case "trace_with_stage_list":
+				req.TraceBreakdown = true
+				req.Route = "/checkout"
+				req.RolloutStage = &api.DebugCompareRolloutStageRequest{List: true}
 			}
 			rec := e.Do(t, http.MethodPost, "/v1/apps/compare-validation/debug/compare", req, nil)
 			status := http.StatusBadRequest

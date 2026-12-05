@@ -8092,6 +8092,12 @@ func (c *Client) ListAppDebugRequestsWithOptions(ctx context.Context, slug strin
 	if opts.Route != "" {
 		q.Set("route", opts.Route)
 	}
+	if opts.ExactRoute {
+		q.Set("exact_route", "true")
+	}
+	if opts.WarmOnly {
+		q.Set("warm_only", "true")
+	}
 	if opts.DeploymentID != "" {
 		q.Set("deployment_id", opts.DeploymentID)
 	}
@@ -8191,6 +8197,12 @@ func (c *Client) ExportAppDebugRequestsWithInfo(ctx context.Context, slug string
 	}
 	if opts.Route != "" {
 		q.Set("route", opts.Route)
+	}
+	if opts.ExactRoute {
+		q.Set("exact_route", "true")
+	}
+	if opts.WarmOnly {
+		q.Set("warm_only", "true")
 	}
 	if opts.Format != "" {
 		q.Set("format", opts.Format)
@@ -8398,15 +8410,19 @@ func (c *Client) PatchAppsSlugDebugRegressions(ctx context.Context, slug string,
 // (empty = now). The response shape is stable across the dashboard
 // / API / CLI surfaces.
 func (c *Client) CompareAppDebugDeployments(ctx context.Context, slug, source, mirror, route, since, until string) (DebugCompareResponse, error) {
-	var out DebugCompareResponse
-	path := "/v1/apps/" + slug + "/debug/compare"
-	body := DebugCompareRequest{
+	return c.CompareAppDebugDeploymentWindows(ctx, slug, DebugCompareRequest{
 		Source: source,
 		Mirror: mirror,
 		Route:  route,
 		Since:  since,
 		Until:  until,
-	}
+	})
+}
+
+// CompareAppDebugDeploymentWindows reads a shared window or two cutover windows.
+func (c *Client) CompareAppDebugDeploymentWindows(ctx context.Context, slug string, body DebugCompareRequest) (DebugCompareResponse, error) {
+	var out DebugCompareResponse
+	path := "/v1/apps/" + url.PathEscape(slug) + "/debug/compare"
 	return out, c.do(ctx, "POST", path, body, &out)
 }
 

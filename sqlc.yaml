@@ -491,6 +491,7 @@ sql:
       - "pkg/state/project_compose_datastore_queries.sql"
       - "pkg/state/edge_rule_event_queries.sql"
       - "pkg/state/profile_investigation_queries.sql"
+      - "pkg/state/release_performance_snapshot_queries.sql"
       - "pkg/state/profile_periodic_queries.sql"
       - "pkg/state/project_binding_verification_run_queries.sql"
       - "pkg/state/project_migration_queries.sql"

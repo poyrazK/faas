@@ -1047,6 +1047,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// surface can be dark-launched with the ginstal kill-switch
 		// that the apid gRPC receiver (Stage 4) already honors.
 		startDebugRegressionCron(ctx, srv, log, deps.getenv)
+		startAutomaticReleasePerformanceSnapshots(ctx, srv, log, deps.getenv)
 		startProfileDeploymentChecks(ctx, srv, log)
 		// API monetization workers pause while no account has it
 		// (ADR-20261018090210) and skip accounts it is not released to

@@ -696,8 +696,9 @@ var catalog = []Spec{
 		RetireBy:   "2027-06-30",
 	},
 	{
-		Key:   MCPGatewayAuth,
-		Label: "MCP gateway auth modes",
+		Key:        MCPGatewayAuth,
+		Label:      "MCP gateway auth modes",
+		Capability: "mcp-gateway-auth",
 		Description: "Let hosted MCP servers authorize callers with consumer keys (api-key) or a Gregale Auth app (oauth-proxy), " +
 			"limit tool calls per caller, and give consumer keys mcp: scopes. Turn on only after the consumer-key scope contract migration and the gateway release. " +
 			"Off, apid refuses those policies and scopes; gateways enforce only policies already stored.",

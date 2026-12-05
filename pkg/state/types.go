@@ -7909,6 +7909,9 @@ type AppSecret struct {
 	// native credential sink retains it in memory; PostgreSQL qualification
 	// reads the authoritative binding catalog under row locks.
 	ManagedPostgresDatabaseID string
+	// ManagedPostgresDatabaseName is the owned resource name read with the
+	// delivered secret for release history.
+	ManagedPostgresDatabaseName string
 	// ManagedPostgresAccess is delivery metadata projected from the binding
 	// catalog by scoped reads. It is never inferred from an environment key.
 	ManagedPostgresAccess       string

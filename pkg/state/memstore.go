@@ -755,10 +755,16 @@ type MemStore struct {
 	deploymentCronBefore     map[string][]Cron
 	// deploymentServingEndedAt mirrors deployments.serving_ended_at; see
 	// putDeploymentLocked.
-	deploymentServingEndedAt map[string]time.Time
-	lastServingEndedAt       time.Time
-	deploymentAliases        map[string]DeploymentAlias
-	devSyncHistory           map[string]DevSyncHistory
+	deploymentServingEndedAt       map[string]time.Time
+	deploymentFirstTraffic         map[string]deploymentReleaseReceipt
+	projectReleaseActivations      map[string][]deploymentReleaseReceipt
+	projectReleaseActivationEvents map[string]projectReleaseActivationEvent
+	projectReleaseEndEvents        map[string][]time.Time
+	deploymentRuntimeConfig        map[string]DeploymentRuntimeConfig
+	releaseTaskPostgres            map[string]ReleasePostgresBindings
+	lastServingEndedAt             time.Time
+	deploymentAliases              map[string]DeploymentAlias
+	devSyncHistory                 map[string]DevSyncHistory
 	// statusIncidents (issue #599 / ADR-130) is the in-memory
 	// mirror of the status_incidents table (migrations/00412).
 	// Append-only + resolved_at-stamped; the partial-index read
@@ -1660,6 +1666,8 @@ type MemStore struct {
 	secretGroupValues                         map[string]SecretGroupValue
 	secretGroupVersions                       map[string][]SecretGroupValueVersion
 	secretGroupLinks                          map[string]SecretGroupLink
+	secretGroupPresenceChangedAt              map[SecretGroupLinkTarget]time.Time
+	projectEnvironmentSecretChanges           map[string][]api.ProjectReleaseSealedVariableChange
 	wafEmergencyExclusions                    map[string]map[string]AppWAFEmergencyExclusion
 	projectComposeDatastores                  map[string][]string // project ID → names (ADR-20261019120004 am. 2)
 	projectSharedSecretGenerations            map[string]int64
@@ -4396,6 +4404,7 @@ func (m *MemStore) deleteProjectLocked(projectID string) error {
 			m.deleteEnvironmentSecretRefsLocked("", environmentID)
 			m.deleteEnvironmentWorkloadIntentsLocked("", environmentID)
 			m.deleteEnvironmentBudgetConfigsLocked(environmentID)
+			delete(m.projectEnvironmentSecretChanges, environmentID)
 			delete(m.projectEnvironments, environmentID)
 		}
 	}
@@ -4714,6 +4723,7 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 		return rule.EnvironmentScopeID == environmentID
 	})
 	m.deleteProjectEnvironmentBranchLocked(environmentID)
+	delete(m.projectEnvironmentSecretChanges, environmentID)
 	delete(m.projectEnvironments, environmentID)
 	for sourceID, memory := range m.environmentGitOps {
 		if memory.source.EnvironmentID == environmentID {
@@ -6651,6 +6661,7 @@ func (m *MemStore) AdvanceCanary(ctx context.Context, id string, params CanaryAd
 	d.CanaryStepStartedAt = &now
 	d.TrafficPercent = params.TrafficPercent
 	d.RolloutDecision = cloneRawJSON(params.Decision)
+	m.recordFirstTrafficLocked(d)
 	if terminal {
 		d.RolloutState = "complete"
 		d.RolloutCompletedAt = &now
@@ -8429,6 +8440,8 @@ func (m *MemStore) DeleteAppPermanently(ctx context.Context, id string) error {
 		if d.AppID == id {
 			depIDs[key] = struct{}{}
 			delete(m.deployments, key)
+			delete(m.deploymentRuntimeConfig, key)
+			delete(m.releaseTaskPostgres, key)
 			delete(m.releaseEnvironmentPins, key)
 			m.deleteDeploymentSubmissionsLocked(key)
 			delete(m.publicBuildURLs, key)
@@ -11148,6 +11161,7 @@ func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLates
 		if err := m.enqueueDeploymentOutcomeActivityLocked(id, "live", ""); err != nil {
 			return err
 		}
+		m.recordFirstTrafficLocked(d)
 		for siblingID, other := range updatedSiblings {
 			m.putDeploymentLocked(siblingID, other)
 		}
@@ -11185,6 +11199,7 @@ func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLates
 		if err := m.enqueueDeploymentOutcomeActivityLocked(id, "live", ""); err != nil {
 			return err
 		}
+		m.recordFirstTrafficLocked(d)
 		for otherID, other := range m.deployments {
 			if otherID == id || other.AppID != d.AppID || !sameServingLane(other.Scope, d.Scope) || other.Status != DeployLive {
 				continue
@@ -11310,6 +11325,7 @@ func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLates
 	if err := m.startCanaryEventLossLocked(d, now); err != nil {
 		return err
 	}
+	m.recordFirstTrafficLocked(d)
 	for _, sibling := range inFlightCanaries {
 		before, other := m.deployments[sibling.ID], updatedSiblings[sibling.ID]
 		if m.deploymentRevisionRetainedLocked(sibling.ID) || m.deploymentInUsableReleaseLocked(sibling.ID) {
@@ -25468,6 +25484,8 @@ func (m *MemStore) DeleteAccount(ctx context.Context, id string) error {
 		if app, ok := m.apps[d.AppID]; ok && personalApps[app.ID] {
 			deletedDeployments[did] = struct{}{}
 			delete(m.deployments, did)
+			delete(m.deploymentRuntimeConfig, did)
+			delete(m.releaseTaskPostgres, did)
 			delete(m.releaseEnvironmentPins, did)
 			m.deleteDeploymentSubmissionsLocked(did)
 			delete(m.publicBuildURLs, did)
