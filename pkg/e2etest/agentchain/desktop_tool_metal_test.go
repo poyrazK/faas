@@ -48,6 +48,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/e2etest"
+	"github.com/onebox-faas/faas/pkg/runtimeconfig"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -280,6 +281,14 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 			h.DumpLogs(t)
 		}
 	}()
+	// A test host has far less free disk than the production floor keeps
+	// for sandbox workspaces (sandbox_node_min_free_disk_gb, 20 GB); vmmd
+	// applies the setting hot, and schedd retries a refused session.
+	if _, err := state.NewPgStore(h.Pool).UpsertRuntimeConfig(ctx, state.RuntimeConfigUpdate{Key: runtimeconfig.KeySandboxNodeMinFreeDiskGB,
+		Scope: state.RuntimeConfigScopeGlobal, DesiredValue: json.RawMessage("0"), ApplyMode: state.RuntimeConfigApplyHot,
+		Reason: "desktop metal test on a small test host"}); err != nil {
+		t.Fatalf("turn the sandbox disk floor off: %v", err)
+	}
 	d := newDesktopTool(t, ctx, h)
 
 	// The scripted session: open, an editor, typing, the tree, an element
@@ -301,7 +310,11 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 	steps := []map[string]any{
 		{"action": "launch", "app": "mousepad"},
 		{"action": "type", "text": "first line\nsecond line"},
-		{"action": "triple_click", "x": 200, "y": 120},
+		// A triple click on the first line (the editor's text starts at
+		// y 86, a line is about 17 px) selects all of it, so typing replaces
+		// it; a double or single click would leave part of it.
+		{"action": "triple_click", "x": 60, "y": 95},
+		{"action": "type", "text": "REPLACED"},
 		{"action": "tree"},
 		{"action": "screenshot"},
 	}
@@ -325,8 +338,11 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 		}
 		t.Logf("%-12v %6s screenshot %d bytes", step["action"], time.Since(began).Round(time.Millisecond), len(image))
 	}
-	if !strings.Contains(tree, "first line") {
+	if !strings.Contains(tree, "second line") || !strings.Contains(tree, "REPLACED") {
 		t.Fatalf("the tree does not show the typed text:\n%s", tree)
+	}
+	if strings.Contains(tree, "first") || strings.Contains(tree, "REPLACED line") {
+		t.Fatalf("triple_click did not select the whole first line:\n%s", tree)
 	}
 	got, err := d.exec(ctx, session, []string{"sh", "-c", "id -un; pgrep -c mousepad"}, false, false, 20*time.Second)
 	if err != nil || got.ExitCode != 0 {

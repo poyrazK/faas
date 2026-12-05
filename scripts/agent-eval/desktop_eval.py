@@ -372,14 +372,19 @@ def run_one(task: dict, variant: str, docker: Docker, options) -> dict:
         record["success"] = all(c["ok"] for c in record["checks"])
     except (EvalError, subprocess.TimeoutExpired) as e:
         record["success"], record["error"] = False, f"harness: {e}"
+    except Exception as e:  # noqa: BLE001 - one broken run must not end the whole eval
+        record["success"], record["error"] = False, f"harness: {type(e).__name__}: {e}"
     finally:
         record["wall_s"] = round(time.monotonic() - started, 1)
         record["log"] = str(run_dir / "agent.jsonl")
-        if hosted:
-            if not options.keep:
-                backend.close(sandbox)
-        elif not options.keep:
-            docker.run(["rm", "-f", sandbox], check=False)
+        try:
+            if hosted:
+                if not options.keep:
+                    backend.close(sandbox)
+            elif not options.keep:
+                docker.run(["rm", "-f", sandbox], check=False)
+        except Exception as e:  # noqa: BLE001
+            record["cleanup_error"] = f"{type(e).__name__}: {e}"
     return record
 
 

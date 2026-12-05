@@ -226,22 +226,9 @@ func (m *management) actSandboxDesktop(ctx context.Context, a actSandboxDesktopA
 	if err != nil {
 		return nil, err
 	}
-	screenshot := a.Screenshot == nil || *a.Screenshot
-	settle := api.SandboxDesktopSettleDefaultMS
-	if a.SettleMS != nil {
-		settle = *a.SettleMS
-	}
-	if settle < 0 || settle > api.SandboxDesktopSettleMaxMS {
-		return nil, invalid("invalid_argument", fmt.Sprintf("settle_ms must be from 0 to %d", api.SandboxDesktopSettleMaxMS))
-	}
-	var shotArgv []string
-	mime := ""
-	if screenshot {
-		if shotArgv, mime, err = desktopScreenshotArgv(a.Format, a.Quality); err != nil {
-			return nil, err
-		}
-	} else if a.Format != "" || a.Quality != 0 || a.SettleMS != nil || a.Tree != nil {
-		return nil, invalid("invalid_argument", "format, quality, settle_ms and tree go with screenshot")
+	shot, err := actShotOptions(a)
+	if err != nil {
+		return nil, err
 	}
 	output := ""
 	for _, argv := range steps {
@@ -253,14 +240,51 @@ func (m *management) actSandboxDesktop(ctx context.Context, a actSandboxDesktopA
 	if output = strings.TrimSpace(output); output != "" {
 		out["output"] = output
 	}
-	if !screenshot {
+	if shot == nil {
 		out["next"] = "See the result with gregale_screenshot_sandbox_desktop."
 		return out, nil
 	}
-	if err := sleepContext(ctx, time.Duration(settle)*time.Millisecond); err != nil {
+	return m.actScreen(ctx, a.SandboxID, shot, out)
+}
+
+// actShot is how an act call answers with the screen after its action.
+type actShot struct {
+	argv   []string
+	mime   string
+	settle int
+	tree   bool
+}
+
+// actShotOptions checks an act call's screenshot fields, and is nil when the
+// call answers without the screen.
+func actShotOptions(a actSandboxDesktopArgs) (*actShot, error) {
+	if a.Screenshot != nil && !*a.Screenshot {
+		if a.Format != "" || a.Quality != 0 || a.SettleMS != nil || a.Tree != nil {
+			return nil, invalid("invalid_argument", "format, quality, settle_ms and tree go with screenshot")
+		}
+		return nil, nil
+	}
+	shot := &actShot{settle: api.SandboxDesktopSettleDefaultMS, tree: a.Tree == nil || *a.Tree}
+	if a.SettleMS != nil {
+		shot.settle = *a.SettleMS
+	}
+	if shot.settle < 0 || shot.settle > api.SandboxDesktopSettleMaxMS {
+		return nil, invalid("invalid_argument", fmt.Sprintf("settle_ms must be from 0 to %d", api.SandboxDesktopSettleMaxMS))
+	}
+	var err error
+	if shot.argv, shot.mime, err = desktopScreenshotArgv(a.Format, a.Quality); err != nil {
 		return nil, err
 	}
-	shot, err := m.desktopScreenshot(ctx, a.SandboxID, shotArgv, mime)
+	return shot, nil
+}
+
+// actScreen answers an act call whose action ran with the screen once it
+// settled, and by default the focused window's tree.
+func (m *management) actScreen(ctx context.Context, id string, opts *actShot, out map[string]any) (any, error) {
+	if err := sleepContext(ctx, time.Duration(opts.settle)*time.Millisecond); err != nil {
+		return nil, err
+	}
+	shot, err := m.desktopScreenshot(ctx, id, opts.argv, opts.mime)
 	if err != nil {
 		return nil, err
 	}
@@ -270,14 +294,26 @@ func (m *management) actSandboxDesktop(ctx context.Context, a actSandboxDesktopA
 		}
 	}
 	shot.value = out
-	if a.Tree == nil || *a.Tree {
+	if opts.tree {
 		// The action happened: a tree that cannot be read is tree_error,
 		// never the call's failure.
-		if err := m.desktopTree(ctx, a.SandboxID, []string{"tree", "--scope", "window"}, false, true, out); err != nil {
+		if err := m.desktopTree(ctx, id, []string{"tree", "--scope", "window"}, false, true, out); err != nil {
 			return nil, err
 		}
 	}
 	return shot.toolImage(), nil
+}
+
+// desktopTooLargeHint is how to get a smaller answer from a command.
+func desktopTooLargeHint(command string) string {
+	switch command {
+	case "screenshot":
+		return "use a jpeg screenshot with a lower quality"
+	case "tree":
+		return "narrow the tree with tree_scope window or tree_app, or pass tree false"
+	default:
+		return "ask for less"
+	}
 }
 
 // desktopScreenshotArgv is gregale-desktop's screenshot argv for format
@@ -533,7 +569,7 @@ func (m *management) desktopRun(ctx context.Context, id string, argv []string, m
 	case res.TimedOut:
 		return "", invalid("desktop_timeout", fmt.Sprintf("the desktop did not finish %s within %d s", argv[0], api.SandboxDesktopMCPRunTimeoutSec))
 	case res.OutputTruncated:
-		return "", invalid("response_too_large", "the desktop's "+argv[0]+" answer is larger than this tool takes; use a jpeg screenshot with a lower quality")
+		return "", invalid("response_too_large", "the desktop's "+argv[0]+" answer is larger than this tool takes; "+desktopTooLargeHint(argv[0]))
 	case res.ExitCode == desktopNotADesktop:
 		return "", errNotADesktop
 	case res.ExitCode == 2:

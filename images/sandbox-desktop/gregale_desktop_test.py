@@ -51,6 +51,9 @@ class InputArgv(unittest.TestCase):
             ("scroll", "left", "2"): ["xdotool", "mousedown", "6", "sleep", "0.02", "mouseup", "6",
                                       "sleep", "0.03", "mousedown", "6", "sleep", "0.02", "mouseup", "6"],
             ("type", "--", "-rf /; $(reboot)"): ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", "-rf /; $(reboot)"],
+            # A line break goes as Return: this xdotool types a newline as
+            # Linefeed, which GTK text fields drop.
+            ("type", "--", "a\nb\r\nc"): ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", "a\rb\rc"],
             ("key", "enter", "ctrl+c", "ctrl+shift+T", "+"):
                 ["xdotool", "key", "--clearmodifiers", "--", "Return", "ctrl+c", "ctrl+shift+T", "plus"],
         }

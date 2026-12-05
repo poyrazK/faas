@@ -13,9 +13,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
+	"os"
 	"os/exec"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,15 +34,20 @@ func main() {
 	flag.StringVar(&d.sshKey, "ssh-key", "", "the ssh identity file")
 	flag.BoolVar(&d.sudo, "sudo", false, "run docker with sudo")
 	flag.Parse()
+	// stdout is the MCP transport: logs go to stderr.
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if d.sandbox == "" {
-		log.Fatal("desktop-eval-mcp: -sandbox is required")
+		logger.Error("desktop-eval-mcp: -sandbox is required")
+		os.Exit(2)
 	}
 	s, err := mcpmanagement.NewDesktopEvalServer(mcpmanagement.DesktopEvalOptions{Exec: d.exec, PixelsOnly: *pixels, TreeOptIn: *treeOptIn, Version: "eval"})
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("desktop-eval-mcp: start", "err", err)
+		os.Exit(1)
 	}
 	if err := s.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
-		log.Fatal(err)
+		logger.Error("desktop-eval-mcp: serve", "err", err)
+		os.Exit(1)
 	}
 }
 
@@ -57,10 +64,10 @@ func (d dockerDesktop) exec(ctx context.Context, id string, cmd []string, env ma
 	if id != d.sandbox {
 		return mcpmanagement.DesktopExecResult{ExitCode: notADesktop}, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	argv := d.argv(id, cmd, env)
-	c := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	argv := d.argv(id, cmd, env, timeout)
+	c := exec.CommandContext(runCtx, argv[0], argv[1:]...)
 	var stdout, stderr limitedBuffer
 	stdout.max, stderr.max = maxOutput, maxOutput
 	c.Stdout, c.Stderr = &stdout, &stderr
@@ -69,6 +76,10 @@ func (d dockerDesktop) exec(ctx context.Context, id string, cmd []string, env ma
 	var exitErr *exec.ExitError
 	switch {
 	case ctx.Err() != nil:
+		// The caller cancelled (or its own deadline passed): not the
+		// desktop's timeout.
+		return res, fmt.Errorf("run docker exec: %w", ctx.Err())
+	case runCtx.Err() != nil:
 		res.TimedOut = true
 	case errors.As(err, &exitErr):
 		res.ExitCode = exitErr.ExitCode()
@@ -79,7 +90,9 @@ func (d dockerDesktop) exec(ctx context.Context, id string, cmd []string, env ma
 }
 
 // argv is the docker exec command line, wrapped in ssh for a remote host.
-func (d dockerDesktop) argv(id string, cmd []string, env map[string]string) []string {
+// The command runs under timeout in the container: killing docker exec, or
+// the ssh in front of it, does not stop what it started there.
+func (d dockerDesktop) argv(id string, cmd []string, env map[string]string, timeout time.Duration) []string {
 	docker := []string{"docker", "exec"}
 	if d.sudo {
 		docker = append([]string{"sudo", "-n"}, docker...)
@@ -92,7 +105,10 @@ func (d dockerDesktop) argv(id string, cmd []string, env map[string]string) []st
 	for _, k := range keys {
 		docker = append(docker, "-e", k+"="+env[k])
 	}
-	docker = append(append(docker, id), cmd...)
+	// A little past the run's own deadline, which answers desktop_timeout
+	// first; timeout passes the command's exit code (127: not a desktop).
+	limit := []string{"timeout", "--kill-after=2", strconv.Itoa(int((timeout + 2*time.Second).Round(time.Second) / time.Second))}
+	docker = append(append(append(docker, id), limit...), cmd...)
 	if d.ssh == "" {
 		return docker
 	}

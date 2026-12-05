@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -58,11 +59,11 @@ func NewDesktopEvalServer(opts DesktopEvalOptions) (*mcp.Server, error) {
 	s := mcp.NewServer(&mcp.Implementation{Name: "gregale-desktop-eval", Version: opts.Version}, nil)
 	shotSchema, err := jsonschema.For[screenshotSandboxDesktopArgs](nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("desktop eval screenshot schema: %w", err)
 	}
 	actSchema, err := jsonschema.For[actSandboxDesktopArgs](nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("desktop eval act schema: %w", err)
 	}
 	shotDescription, actDescription := desktopScreenshotDescription, desktopActDescription
 	shot, act := m.screenshotSandboxDesktop, m.actSandboxDesktop

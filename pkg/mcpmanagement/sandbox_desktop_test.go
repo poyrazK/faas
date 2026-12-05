@@ -239,6 +239,21 @@ func TestTreeAfterActionNeverFails(t *testing.T) {
 	}
 }
 
+// TestTreeTooLargeSaysHowToNarrowIt: a tree over the output limit says how
+// to get a smaller tree, not a smaller screenshot.
+func TestTreeTooLargeSaysHowToNarrowIt(t *testing.T) {
+	m := &management{desktopExec: func(context.Context, string, []string, map[string]string, time.Duration, int) (DesktopExecResult, error) {
+		return DesktopExecResult{OutputTruncated: true}, nil
+	}}
+	out := map[string]any{}
+	if err := m.desktopTree(context.Background(), "sbx-desktop", []string{"tree", "--scope", "all"}, false, false, out); err != nil {
+		t.Fatal(err)
+	}
+	if msg, _ := out["tree_error"].(string); !strings.Contains(msg, "tree_app") || strings.Contains(msg, "jpeg") {
+		t.Fatalf("tree_error = %q", msg)
+	}
+}
+
 func TestTreeAndElement(t *testing.T) {
 	f := desktopFake(t)
 	cs, _ := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)

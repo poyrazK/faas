@@ -4,6 +4,7 @@
 import json
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -126,6 +127,20 @@ class HostedTest(unittest.TestCase):
                        {"action": "triple_click", "x": 1, "y": 2, "session_id": "s"})]}
         use = de.tool_use(metrics)
         self.assertEqual((use["screenshots"], use["tree_reads"], use["actions"], use["element_actions"], use["other_tools"]), (1, 1, 2, 1, 0))
+
+
+class RunOneTest(unittest.TestCase):
+    def test_an_unexpected_error_is_one_failed_run(self):
+        task = {"id": "t", "kind": "app", "setup": [], "prompt": "p", "budget_usd": 1.0, "timeout_s": 10, "checks": []}
+        options = types.SimpleNamespace(keep=True, bridge="", image="i", mcp_binary="m", model=None)
+        real = de.start_desktop
+        de.start_desktop = lambda *a: (_ for _ in ()).throw(ValueError("bad line"))
+        try:
+            record = de.run_one(task, "tree", de.Docker(), options)
+        finally:
+            de.start_desktop = real
+        self.assertFalse(record["success"])
+        self.assertIn("ValueError: bad line", record["error"])
 
 
 class SummaryTest(unittest.TestCase):

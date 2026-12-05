@@ -5,6 +5,7 @@ package vmmdgrpc_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -48,11 +49,15 @@ func newSandboxRunVMM() *sandboxRunVMM {
 
 func (v *sandboxRunVMM) WakeSandbox(_ context.Context, req fcvm.SandboxWakeRequest) (*fcvm.Instance, error) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	v.woken = append(v.woken, req)
-	if v.duringWake != nil {
-		v.duringWake(req)
+	during := v.duringWake
+	v.mu.Unlock()
+	// Outside the lock: a hook that waits lets other VMs of the fake go on.
+	if during != nil {
+		during(req)
 	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
 	if v.wakeErr != nil {
 		return nil, v.wakeErr
 	}
@@ -360,6 +365,56 @@ func TestRunSandboxForgetsActivity(t *testing.T) {
 			t.Errorf("wake error %v: %d activity entries left after the session, want 0", wakeErr, n)
 		}
 		cancel()
+	}
+}
+
+// TestRunSandboxOldSessionKeepsTheNewOnesActivity: an instance name is the
+// sandbox's, so a resumed session reuses it. An old VM's cleanup that ends
+// while the new VM is still starting leaves the new one's boot in flight,
+// or quiet pause would freeze it mid-start (ADR-20261124075005 amendment 11).
+func TestRunSandboxOldSessionKeepsTheNewOnesActivity(t *testing.T) {
+	tracker := activity.New(nil)
+	vmm := newSandboxRunVMM()
+	cli := sandboxRunClientFor(t, vmmdgrpc.NewWithCPUAndNetAndActivity(vmm, wire.NewOpsMetrics("vmmd_sandbox_owner_activity_test"), "1.0.0", nil,
+		nil, nil, tracker).WithAgentRuns(true))
+	old := bootSandbox(t, cli)
+
+	waking, release := make(chan struct{}), make(chan struct{})
+	vmm.mu.Lock()
+	vmm.duringWake = func(fcvm.SandboxWakeRequest) { close(waking); <-release }
+	vmm.mu.Unlock()
+	booted := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		stream, err := cli.RunSandbox(ctx)
+		if err == nil {
+			err = stream.Send(sandboxRunStart())
+		}
+		if err == nil {
+			var ev *vmmdpb.RunSandboxEvent
+			if ev, err = stream.Recv(); err == nil && ev.GetBooted() == nil {
+				err = fmt.Errorf("first event %v, want booted", ev)
+			}
+		}
+		booted <- err
+	}()
+	<-waking
+	if err := old.CloseSend(); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := old.Recv(); err != nil {
+			break
+		}
+	}
+	inflight, _, _ := tracker.Quiet("sbx-vm")
+	close(release)
+	if err := <-booted; err != nil {
+		t.Fatal(err)
+	}
+	if inflight != 1 {
+		t.Fatalf("the new VM's boot in flight after the old session ended = %d, want 1", inflight)
 	}
 }
 

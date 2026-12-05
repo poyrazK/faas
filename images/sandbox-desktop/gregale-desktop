@@ -150,6 +150,14 @@ def press(button):
     return ["mousedown", button, "sleep", "0.02", "mouseup", button]
 
 
+def type_argv(text):
+    """The xdotool argv that types text. This xdotool sends a newline as
+    Linefeed, which GTK and Qt text fields ignore, and a carriage return as
+    Return: every line break goes as a carriage return."""
+    text = text.replace("\r\n", "\r").replace("\n", "\r")
+    return ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", text]
+
+
 def xdotool_argv(cmd, args, size):
     """The xdotool argv for an input command; raises UsageError.
 
@@ -192,7 +200,7 @@ def xdotool_argv(cmd, args, size):
         text = args.text
         if len(text) > TYPE_MAX_CHARS:
             raise UsageError(f"type takes at most {TYPE_MAX_CHARS} characters; got {len(text)}")
-        return ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", text]
+        return type_argv(text)
     if cmd == "key":
         if not args.keys:
             raise UsageError("key needs at least one key")
@@ -1564,7 +1572,7 @@ def element_do(node, entry, action, text, screen, xdo):
             xdo(["xdotool", "mousemove", str(x), str(y), "click", "1"])
         xdo(["xdotool", "key", "--clearmodifiers", "ctrl+a"])
         if text:
-            xdo(["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", text])
+            xdo(type_argv(text))
         else:
             xdo(["xdotool", "key", "--clearmodifiers", "BackSpace"])
         return f"{label}: text typed"
