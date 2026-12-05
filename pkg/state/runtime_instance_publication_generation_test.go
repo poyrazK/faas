@@ -5,9 +5,12 @@ package state_test
 
 import (
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -17,8 +20,13 @@ func TestMemGenerationGuardedPublication(t *testing.T) {
 
 func testGenerationGuardedPublication(t *testing.T, store runtimeAppEnvTestStore) {
 	generations := store.(state.AppRuntimeGenerationReader)
+	configs := store.(state.DeploymentRuntimeConfigStore)
 	f := seedRuntimeAppEnv(t, store)
 	node := runtimeSecretNodeForTest(t, store)
+	startup := &state.DeploymentRuntimeConfig{
+		Variables: map[string]state.DeploymentRuntimeConfigEntry{"MODE": {Origin: api.ReleaseDiffProjectEnvironmentConfig, Fingerprint: strings.Repeat("a", 64)}},
+		Secrets:   map[string]state.DeploymentRuntimeConfigEntry{},
+	}
 	generation := func(t *testing.T) int64 {
 		t.Helper()
 		g, err := generations.AppRuntimeGeneration(t.Context(), f.app.ID)
@@ -40,6 +48,7 @@ func testGenerationGuardedPublication(t *testing.T, store runtimeAppEnvTestStore
 	t.Run("moved generation writes nothing", func(t *testing.T) {
 		p := seedRuntimeInstancePublication(t, store, f, f.deployments["stage"], node)
 		p.GenerationGuarded = true
+		p.ReleaseConfig = startup
 		ctx := state.WithRuntimeGenerationGuard(t.Context(), f.app.ID, generation(t))
 		// A new deployment moves the generation but neither this
 		// deployment's fence nor its plan, so only the generation can refuse
@@ -51,8 +60,12 @@ func testGenerationGuardedPublication(t *testing.T, store runtimeAppEnvTestStore
 			t.Fatalf("publication on a moved generation = %v, want ErrRuntimeGenerationMoved", err)
 		}
 		assertRuntimePublicationUnchanged(t.Context(), t, store, p)
+		if _, err := configs.DeploymentRuntimeConfig(t.Context(), p.Fence.DeploymentID); !errors.Is(err, state.ErrNotFound) {
+			t.Fatalf("refused publication left startup evidence: %v", err)
+		}
 		// The same publication through the fence still succeeds.
 		p.GenerationGuarded = false
+		p.ReleaseConfig = nil
 		if published, err := store.PublishOwnedInstanceRuntime(ctx, p); err != nil || published.State != string(state.StateRunning) {
 			t.Fatalf("fenced publication after the refusal = %+v, %v", published, err)
 		}
@@ -61,6 +74,7 @@ func testGenerationGuardedPublication(t *testing.T, store runtimeAppEnvTestStore
 	t.Run("held generation publishes", func(t *testing.T) {
 		p := seedRuntimeInstancePublication(t, store, f, f.deployments["stage"], node)
 		p.GenerationGuarded = true
+		p.ReleaseConfig = startup
 		// A boot publishes the inputs it delivered; the receipt commits with it.
 		inputs := state.RuntimeConfigInputs{Scope: "stage", Boundary: time.Now().UTC().Truncate(time.Microsecond),
 			Variables: map[string]string{"MODE": "guarded"}, SecretVersions: map[string]int64{}, SecretRefs: map[string]string{}, AllSecrets: true}
@@ -77,6 +91,19 @@ func testGenerationGuardedPublication(t *testing.T, store runtimeAppEnvTestStore
 		// Publishing the same instance again finds it RUNNING and changes nothing.
 		if _, err := store.PublishOwnedInstanceRuntime(ctx, p); !errors.Is(err, state.ErrConflict) {
 			t.Fatalf("second guarded publication = %v, want ErrConflict", err)
+		}
+		saved, err := configs.DeploymentRuntimeConfig(t.Context(), p.Fence.DeploymentID)
+		if err != nil || !saved.RecordedAt.Equal(published.StartedAt) || !reflect.DeepEqual(saved.Variables, startup.Variables) {
+			t.Fatalf("startup evidence = %+v, %v", saved, err)
+		}
+		restart := seedRuntimeInstancePublication(t, store, f, f.deployments["stage"], node)
+		restart.ReleaseConfig = &state.DeploymentRuntimeConfig{}
+		if _, err := store.PublishOwnedInstanceRuntime(t.Context(), restart); err != nil {
+			t.Fatal(err)
+		}
+		after, err := configs.DeploymentRuntimeConfig(t.Context(), p.Fence.DeploymentID)
+		if err != nil || !reflect.DeepEqual(saved, after) {
+			t.Fatalf("restart changed startup evidence: %+v, %v", after, err)
 		}
 	})
 }

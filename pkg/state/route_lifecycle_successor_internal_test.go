@@ -116,7 +116,7 @@ func TestLifecycleSuccessorTransactionFence(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback(ctx)
-			if err = state.PgAuthorizeProductionLifecycle(ctx, tx, candidate.ID, false); err != nil {
+			if err = state.PgAuthorizeProductionLifecycle(ctx, tx, candidate.ID, false, true); err != nil {
 				t.Fatal(err)
 			}
 			switch change {

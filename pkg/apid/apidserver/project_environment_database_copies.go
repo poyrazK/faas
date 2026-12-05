@@ -142,17 +142,26 @@ func (s *server) ensureProjectEnvironmentDatabaseClone(ctx context.Context, acct
 		SourceDefinition: &managedpostgres.RestoreSourceDefinition{Spec: copy.source.Spec, BackendID: copy.source.BackendID,
 			BackendFingerprint: copy.source.BackendFingerprint, ProviderResourceID: copy.source.ProviderResourceID, DataResourceID: copy.source.DataResourceID},
 	})
-	if err != nil {
-		// Restore persists its intent before provider I/O. Keep that row so a
-		// retry resumes the recorded recovery time and provider identity.
-		return managedpostgres.Database{}, projectEnvironmentDatabaseCopyRestoreError(cloned, copy, err)
-	}
-	if created {
+	compensate := func() {
 		cloneID := cloned.ID
 		*cleanup = append(*cleanup, func(cleanupCtx context.Context) error {
 			_, deleteErr := s.managedPostgres.Delete(cleanupCtx, acct.ID, cloneID)
 			return deleteErr
 		})
+	}
+	if err != nil {
+		// Restore persists its intent before provider I/O. Keep that row so a
+		// retry resumes the recorded recovery time and provider identity.
+		err = projectEnvironmentDatabaseCopyRestoreError(cloned, copy, err)
+		// A copy this call created that is still restoring is adopted by the
+		// next attempt with created=false, so it is compensated now or never.
+		if created && cloned.ID != "" && errors.Is(err, errDatabaseCopyInProgress) {
+			compensate()
+		}
+		return managedpostgres.Database{}, err
+	}
+	if created {
+		compensate()
 	}
 	if !projectEnvironmentDatabaseCopyMatches(cloned, copy) {
 		return managedpostgres.Database{}, fmt.Errorf("isolated PostgreSQL copy is not ready: %w", managedpostgres.ErrConflict)
@@ -165,6 +174,31 @@ func (s *server) ensureProjectEnvironmentDatabaseClone(ctx context.Context, acct
 		return managedpostgres.Database{}, fmt.Errorf("isolated PostgreSQL copy is not ready: %w", managedpostgres.ErrConflict)
 	}
 	return cloned, nil
+}
+
+// awaitProjectEnvironmentDatabaseClone makes the copy for a request that
+// commits the environment before it answers (environment create --from). The
+// provider restores a copy in seconds, but the first pass usually finds it
+// still provisioning; failing then rolled the copy back and answered
+// "resource conflict" (prod 2026-12-04, Neon). Re-ensuring adopts the same
+// copy, as the asynchronous branch path does every second, until it is ready
+// or the request's deadline passes. The deadline is shared by all of a
+// request's copies (api.ProjectEnvironmentCloneCopyWait in total), so several
+// databases still answer within the edge's origin timeout.
+func (s *server) awaitProjectEnvironmentDatabaseClone(ctx context.Context, acct state.Account, copy projectEnvironmentDatabaseCopy, deadline time.Time, cleanup *[]func(context.Context) error) (managedpostgres.Database, error) {
+	for {
+		database, err := s.ensureProjectEnvironmentDatabaseClone(ctx, acct, copy, cleanup)
+		if err == nil || !errors.Is(err, errDatabaseCopyInProgress) || !time.Now().Add(environmentBranchDataInProgressRetry).Before(deadline) {
+			return database, err
+		}
+		timer := time.NewTimer(environmentBranchDataInProgressRetry)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return database, err
+		case <-timer.C:
+		}
+	}
 }
 
 // errDatabaseCopyInProgress marks a copy the provider is still restoring: a

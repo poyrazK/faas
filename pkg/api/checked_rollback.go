@@ -28,7 +28,7 @@ type RollbackOperation struct {
 	ProjectRollbackID   string                `json:"project_rollback_id,omitempty"`
 	// Plain rollbacks (ADR-1446) also report what started them
 	// (manual, auto_5xx, alert), the measured time from request to serving,
-	// and a failure detail. Checked rollbacks leave these empty.
+	// and a failure detail. Event-watch checked rollbacks also report their trigger.
 	Trigger    string               `json:"trigger,omitempty"`
 	RecoveryMS *int64               `json:"recovery_ms,omitempty"`
 	Error      string               `json:"error,omitempty"`

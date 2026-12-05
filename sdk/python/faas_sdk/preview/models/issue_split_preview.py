@@ -38,7 +38,7 @@ class IssueSplitPreview:
     nonmatching_event_count: int
     unavailable_history_event_count: int
     matching_event_ids: list[UUID]
-    """Newest matching occurrence IDs"""
+    """Newest matching occurrence IDs, bounded independently of total matches."""
     eligible_event_count: int | Unset = UNSET
     """Current retained matches a new rule would move; zero when application_status is not new-rule."""
     shadowed_event_count: int | Unset = UNSET

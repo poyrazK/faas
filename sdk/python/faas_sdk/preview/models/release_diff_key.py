@@ -6,7 +6,9 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.release_diff_config_origin import ReleaseDiffConfigOrigin, check_release_diff_config_origin
 from ..models.release_diff_key_change import ReleaseDiffKeyChange, check_release_diff_key_change
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="ReleaseDiffKey")
 
@@ -17,12 +19,24 @@ class ReleaseDiffKey:
 
     key: str
     change: ReleaseDiffKeyChange
+    from_origin: ReleaseDiffConfigOrigin | Unset = UNSET
+    """Where the effective configuration key was supplied."""
+    to_origin: ReleaseDiffConfigOrigin | Unset = UNSET
+    """Where the effective configuration key was supplied."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         key = self.key
 
         change: str = self.change
+
+        from_origin: str | Unset = UNSET
+        if not isinstance(self.from_origin, Unset):
+            from_origin = self.from_origin
+
+        to_origin: str | Unset = UNSET
+        if not isinstance(self.to_origin, Unset):
+            to_origin = self.to_origin
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -32,6 +46,10 @@ class ReleaseDiffKey:
                 "change": change,
             }
         )
+        if from_origin is not UNSET:
+            field_dict["from_origin"] = from_origin
+        if to_origin is not UNSET:
+            field_dict["to_origin"] = to_origin
 
         return field_dict
 
@@ -42,9 +60,25 @@ class ReleaseDiffKey:
 
         change = check_release_diff_key_change(d.pop("change"))
 
+        _from_origin = d.pop("from_origin", UNSET)
+        from_origin: ReleaseDiffConfigOrigin | Unset
+        if isinstance(_from_origin, Unset):
+            from_origin = UNSET
+        else:
+            from_origin = check_release_diff_config_origin(_from_origin)
+
+        _to_origin = d.pop("to_origin", UNSET)
+        to_origin: ReleaseDiffConfigOrigin | Unset
+        if isinstance(_to_origin, Unset):
+            to_origin = UNSET
+        else:
+            to_origin = check_release_diff_config_origin(_to_origin)
+
         release_diff_key = cls(
             key=key,
             change=change,
+            from_origin=from_origin,
+            to_origin=to_origin,
         )
 
         release_diff_key.additional_properties = d

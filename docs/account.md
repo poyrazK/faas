@@ -360,6 +360,42 @@ There is no undo window. To undo a move, move the project or app back; the
 same checks apply. Both organizations' activity feeds record the move, and
 the owners of both organizations get an email about it.
 
+### Converting an organization to a personal account
+
+When you are the only member left, convert the organization instead of
+keeping it: everything in it moves into your personal account and the
+organization is deleted.
+
+```bash
+gregale org convert --org acme
+```
+
+The command opens a confirm page in your browser. You must be the
+organization's only member and its owner, signed in recently. The page lists
+every project and app that moves and asks you to type the organization's
+slug. One step moves them all, with the same things a single move carries;
+either everything moves or nothing does.
+
+- Your personal plan must fit everything at once: app count, RAM per app,
+  crons, alert rules and managed PostgreSQL databases. Upgrade it first if it
+  does not.
+- The organization's API keys and pending invitations are revoked, and the
+  people who created the keys get an email. Make new keys on your personal
+  account for CI.
+- The organization's subscription ends at the end of the billing period.
+  Usage up to the conversion stays with the organization.
+
+The conversion is refused, naming each one, while the organization holds:
+
+- an app or project another account created: a personal account holds only
+  its owner's apps. Delete it or move it to another organization first;
+- a managed PostgreSQL database or object bucket bound to no app, since
+  nothing carries it. Delete it or bind it to an app first;
+- anything that keeps a single move from happening (listed above).
+
+A conversion cannot be undone in one step. To go back, create an organization
+and move projects into it.
+
 ### Require two-factor authentication
 
 The owner can require every member to use two-factor authentication with

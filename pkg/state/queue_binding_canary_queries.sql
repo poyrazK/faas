@@ -84,8 +84,13 @@ SELECT EXISTS(SELECT 1 FROM queue_binding_canaries c JOIN invocations i ON i.id=
 SELECT coalesce(i.environment_id::text,'')::text AS environment_id, i.app_id, i.account_id,
  coalesce(i.queue_binding_id::text,'')::text AS queue_binding_id,i.queue_name,i.deployment_scope,
  EXISTS(SELECT 1 FROM queue_binding_canaries c WHERE c.id=i.id)::boolean AS queue_canary,
- coalesce(i.edge_jwt_issuer,'')::text AS edge_jwt_issuer, coalesce(i.edge_jwt_subject,'')::text AS edge_jwt_subject
-FROM invocations i WHERE i.id=sqlc.arg(invocation_id)::uuid;
+ coalesce(i.edge_jwt_issuer,'')::text AS edge_jwt_issuer, coalesce(i.edge_jwt_subject,'')::text AS edge_jwt_subject,
+ g.restored_window_id, i.replay_generation,
+ (EXISTS(SELECT 1 FROM release_event_handler_check_fixtures f WHERE f.invocation_id=i.id)
+  OR EXISTS(SELECT 1 FROM release_event_handler_check_hops h WHERE h.invocation_id=i.id))::bool AS handler_fixture
+FROM invocations i LEFT JOIN release_event_execution_replay_guards g
+  ON g.invocation_id=i.id AND g.replay_generation=i.replay_generation
+WHERE i.id=sqlc.arg(invocation_id)::uuid;
 
 -- name: QueueCanaryManagedAuthority :one
 SELECT release.id::text AS release_id, source.generation

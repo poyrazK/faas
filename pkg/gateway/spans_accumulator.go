@@ -72,6 +72,7 @@ type summarizedSpan struct {
 	TraceID           string            `json:"trace_id"`
 	SpanID            string            `json:"span_id"`
 	ParentSpanID      string            `json:"parent_span_id,omitempty"`
+	ParentRemote      *bool             `json:"parent_remote,omitempty"`
 	Name              string            `json:"name"`
 	Kind              string            `json:"kind"`
 	StartTimeUnixNano uint64            `json:"start_time_unix_nano"`

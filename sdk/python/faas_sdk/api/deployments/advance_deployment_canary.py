@@ -120,6 +120,9 @@ def sync_detailed(
     other rollout gates still apply. Worker-only opt-in profiling rollback
     atomically aborts the candidate and restores the exact stable predecessor
     after lease, stage, policy, evidence and binding checks.
+    A saved event loss policy can hold the final production stage with
+    HTTP 409 and retained-event evidence in `event_loss_promotion`.
+
     A cache recovery choice applies to the exact hold_id from this release.
     It returns 202 without moving traffic. Regular refresh is applied only
     when Safe Deploy can advance the same release through its usual checks.
@@ -175,6 +178,9 @@ def sync(
     other rollout gates still apply. Worker-only opt-in profiling rollback
     atomically aborts the candidate and restores the exact stable predecessor
     after lease, stage, policy, evidence and binding checks.
+    A saved event loss policy can hold the final production stage with
+    HTTP 409 and retained-event evidence in `event_loss_promotion`.
+
     A cache recovery choice applies to the exact hold_id from this release.
     It returns 202 without moving traffic. Regular refresh is applied only
     when Safe Deploy can advance the same release through its usual checks.
@@ -225,6 +231,9 @@ async def asyncio_detailed(
     other rollout gates still apply. Worker-only opt-in profiling rollback
     atomically aborts the candidate and restores the exact stable predecessor
     after lease, stage, policy, evidence and binding checks.
+    A saved event loss policy can hold the final production stage with
+    HTTP 409 and retained-event evidence in `event_loss_promotion`.
+
     A cache recovery choice applies to the exact hold_id from this release.
     It returns 202 without moving traffic. Regular refresh is applied only
     when Safe Deploy can advance the same release through its usual checks.
@@ -278,6 +287,9 @@ async def asyncio(
     other rollout gates still apply. Worker-only opt-in profiling rollback
     atomically aborts the candidate and restores the exact stable predecessor
     after lease, stage, policy, evidence and binding checks.
+    A saved event loss policy can hold the final production stage with
+    HTTP 409 and retained-event evidence in `event_loss_promotion`.
+
     A cache recovery choice applies to the exact hold_id from this release.
     It returns 202 without moving traffic. Regular refresh is applied only
     when Safe Deploy can advance the same release through its usual checks.

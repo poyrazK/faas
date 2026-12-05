@@ -44,7 +44,7 @@ class AgentApprovalWebhookPayload:
     expires_at: datetime.datetime
     """When the request stops being approvable or usable."""
     org_id: UUID | Unset = UNSET
-    """The organization the key acts in"""
+    """The organization the key acts in, when it acts in one."""
     review_url: str | Unset = UNSET
     """On agent.approval.requested: the page where a member who may decide opens it."""
     decided_at: datetime.datetime | Unset = UNSET
