@@ -2,10 +2,10 @@
 
 - **Status:** proposed.
 - **Date:** 2026-12-05
-- **Amends (when accepted), for sandbox sessions on sandbox nodes only:**
-  - ADR-20261027090013 §7: sessions are admitted like agent runs, at `ram_mb + 8` and with their vCPUs;
-  - ADR-20261027090014 §2 and §3: the agent pool's vCPU, CPU and per-node VM count gates;
+- **Amends (when accepted), for sandbox sessions only:**
+  - ADR-20261027090013 §7: sessions are admitted like agent runs, at `ram_mb + 8`;
   - ADR-909 proposals 1–2, and with them spec §6.2 invariant 2, in the agent-node wording ADR-20261027090015 §3 gives it.
+- **Confirms, without change:** ADR-20261027090014 §2 and §3 as the code runs them. The vCPU and CPU budgets already only steer placement (ADR-20261109172421), and no per-node VM count is enforced (§2, §3).
 - **Extends:** ADR-20261027090015 (agent memory tiering). Its measured charge, measured reservation, compress-on-wait and eviction order are written for agent runs. This ADR applies them to sandbox sessions, with session-specific terms.
 - **Builds on:**
   - ADR-907, balloon free page reporting;
@@ -50,7 +50,7 @@ Readings:
 3. **Free page reporting returns little of what the guest frees.** The balloon device is attached (virtio device type 5, `virtio_balloon` bound, guest kernel 6.18 with `PAGE_REPORTING` per ADR-907, `page_reporting_order=5`). Across four follow-up runs it returned between 0 and 30% of the memory a guest `drop_caches` freed. Free memory merged into large blocks after the drop, yet host memory didn't move for 40 s. Compacting guest memory and lowering the reporting order to 0 returned more, but not all. Reporting is not a mechanism to build on; the balloon itself is (finding 5).
 4. **`memory.current` overstates a session by 400–450 MB of host page cache.** That's the `file` pages from the VM's drive I/O, charged to its cgroup. It's reclaimable, so it must not count as the session's memory. It also sits against `memory.max`: the build peaked at 1,032 MB of a 1,056 MB limit.
 5. **Inflating the balloon returns the guest's page cache in about a second.** A session after the Vite build held 551 MB. Inflating its balloon to 850 MiB took about a second; deflating it to 0 afterwards left the host at 142 MB. Deflated pages stay unbacked until the guest touches them, and a rebuild afterwards worked. A balloon on a paused guest doesn't inflate: the squeeze must run before the freeze's pause.
-6. **zswap compresses a frozen session about 2.2× (lz4).**
+6. **zswap compresses a frozen session about 2.4× (lz4).**
    - Without a squeeze first: 572 MB → 239 MB.
    - After a squeeze: 142 MB → **58 MB** for the whole cgroup, in 0.4 s.
    - Resume: the first command answered in about 1 s, and a full rebuild took 950 ms. That command pulled 283 MB back out of zswap.
@@ -69,8 +69,8 @@ Readings:
    - Without a squeeze, zstd needed 5.3 s, past `ReclaimVMMemory`'s 2 s budget. The squeeze must come first.
 10. **Squeezing a running session works too.** Right after a build, with no idle time, a squeeze took a session from 547 to 163 MB in about a second. The next build ran 787 ms against ~630 ms without the squeeze, and grew the session back to 344 MB, not 574 MB. This matters because agentd never freezes a session with a call in flight (`inFlight > 0` holds its idle at 0). A long build, a test run or a dev server therefore keeps a session at full size for as long as it runs.
 11. **An unused session's floor is ~86 MB, and the squeeze can't lower it.**
-    - Inside the guest, only ~60 MB is in use: 18 MB page cache, 9 MB slab, 7 MB anon, and 40 MB of the 1 GB reserved for the kernel image and page metadata.
-    - The rest of the 86 MB is pages the kernel touched at boot, plus Firecracker itself.
+    - Inside the guest, ~74 MB is in use: 18 MB page cache, 9 MB slab, 7 MB anon, and 40 MB of the 1 GB reserved for the kernel image and page metadata.
+    - The remaining ~12 MB is pages the kernel touched at boot, plus Firecracker itself.
     - Compressing an unused session takes it to **26 MB** with lz4.
     - Sharing a warm snapshot's clean pages (finding 7) is the lever for this floor.
 
@@ -120,6 +120,8 @@ The charge is capped at `ram_mb` + 8 MB.
 Here reservation = min(`ram_mb`, `SandboxReservationFloorMB`), fixed at admission. With the floor at 256 MB, the bound allows about 950 sessions on a 100,238 MB node. A reservation that follows the charge is left for later: the ledger books a reservation once, and the charge already holds Σ charges under the ceiling.
 
 **Thaw headroom.** A frozen or squeezed session grows back when it resumes, with no admission. A new session is admitted only while the node's measured figure plus its start charge stays within ceiling × (1 − `SandboxThawHeadroomPercent`).
+- 10% of a 100,238 MB ceiling is ~10 GB. A resumed session grows by ~300–500 MB (findings 6 and 10), so the headroom covers 20–35 sessions resuming at once: 2–4% of a full node.
+- More simultaneous resumes than that push the node past its ceiling, into §5.3 (pause to snapshot) and §5.5. The headroom is a guess until §6's soak measures peak concurrent resume growth. If the soak fails, the headroom is sized from that measurement (concurrent resumes × growth per resume), not raised blindly.
 
 **Unchanged:**
 - `memory.max = ram_mb + 8 + 24` (`api.AppVMMemoryMaxMB`): no session can exceed its configured RAM.
@@ -138,7 +140,7 @@ Finding 2 makes reclaim the condition for density. Without it, a node of session
 
 1. **Squeeze the balloon before the freeze** (finding 5; #8481, `FAAS_SANDBOX_FREEZE_RECLAIM`). When a session freezes after `SandboxIdleFreezeSec` (30 s), vmmd first inflates its balloon and then deflates it.
    - Sandbox session balloons boot with statistics every 5 s, so vmmd knows the guest's free memory and page cache.
-   - **Target:** free memory + page cache − 64 MiB. The guest's balloon driver allocates without retrying or invoking the OOM killer, and the guest has no swap. So the balloon takes only free and reclaimable pages, and processes left running in the session keep their memory.
+   - **Target:** the guest's available memory (`available_memory`, its MemAvailable) − 64 MiB. Page cache in the balloon's `disk_caches` also counts shmem and tmpfs, which a guest without swap cannot free: a target built from it would push the guest into reclaiming a running build's executable pages. MemAvailable counts only free memory and reclaimable cache and slab. The balloon driver allocates without retrying or invoking the OOM killer, and the balloon boots with deflate-on-OOM, so a target the guest cannot meet stops short rather than killing anything.
    - vmmd waits up to 3 s for the guest to fill the balloon, then deflates it.
    - A request that arrives meanwhile keeps the guest running. A VM without balloon statistics, such as an older capture, freezes without a squeeze.
    - **Cost:** the next command re-reads its files, from the host's page cache or local NVMe. Measured: a rebuild ran in 950 ms after squeeze and compression.
@@ -193,20 +195,25 @@ Sandbox nodes run with ADR-908's pmem base (`FAAS_PMEM_BASE_DIR`), which is off 
 
 ## Capacity
 
-The table shows charges on a 100,238 MB ceiling with a 10% headroom (90,214 MB usable). Mix: 10% of sessions active, 40% idle and never used, 50% idle after doing work.
+Two §4 bounds limit a node with a 100,238 MB ceiling:
+- **Charge:** Σ charges ≤ 90,214 MB (10% headroom). Each session is charged max(memory, 64) + 8 MB, so a sampled session costs at least 72 MB.
+- **Reservation:** Σ(256 + 8) ≤ 250% of the ceiling, so at most **~950 sessions**, whatever their memory.
 
-| Configuration | Active (50) | Idle, never used (200) | Idle after work (250) | **Total for 500** | Average |
+The table shows §4 charges for 500 sessions, with the measured memory in brackets. Mix: 10% of sessions active, 40% idle and never used, 50% idle after doing work.
+
+| Configuration | Active (50) | Idle, never used (200) | Idle after work (250) | **Charged for 500** | Average charge |
 |---|---|---|---|---|---|
-| No reclaim (today) | 570 MB | 96 MB | 550 MB | **185,200 MB** (does not fit) | 370 MB |
-| Freeze squeeze only (§5.1) | 570 MB | 96 MB | 150 MB | **85,200 MB** | 170 MB |
-| + lz4 compression (§5.2) | 570 MB | 40 MB | 60 MB | **51,500 MB** | 103 MB |
-| + running squeeze (§5.1) and zstd (§5.2) | 350 MB | 20 MB | 54 MB | **35,000 MB** | 70 MB |
-| + pmem base (§8) and warm snapshots (§7) | ~250 MB (est.) | ~15 MB (est.) | ~50 MB (est.) | **~28,000 MB** | ~56 MB |
+| No reclaim (today) | 578 (570) MB | 104 (96) MB | 558 (550) MB | **189,200 MB** (does not fit) | 378 MB |
+| Freeze squeeze only (§5.1) | 578 (570) MB | 104 (96) MB | 158 (150) MB | **89,200 MB** | 178 MB |
+| + lz4 compression (§5.2) | 578 (570) MB | 72 (40) MB | 72 (60) MB | **61,300 MB** | 123 MB |
+| + running squeeze (§5.1) and zstd (§5.2) | 358 (350) MB | 72 (20) MB | 72 (54) MB | **50,300 MB** (35,000 measured) | 101 MB |
+| + pmem base (§8) and warm snapshots (§7) | ~258 (~250) MB (est.) | 72 (~15) MB | 72 (~50) MB | **~45,300 MB** | ~91 MB |
 
-- With everything in #8481 and #8482 (row 4), 500 sessions use 35 GB, under 40% of the usable 90 GB.
-- At the same mix, a node holds about **1,290 sessions** (90,214 / 70 MB).
-- With §7 and §8, about 1,600 sessions.
-- §5.3 covers bursts of active sessions beyond that.
+- With everything in #8481 and #8482 (row 4), 500 sessions are charged 50 GB, 56% of the usable 90 GB, and hold 35 GB.
+- At the same mix, the charge bound allows about **890 sessions** (90,214 / 101 MB). The reservation bound (~950) is close behind.
+- With §7 and §8 the charge bound passes 950, so the reservation bound decides: about **950 sessions**.
+- Past that, the 64 MB charge floor and the 256 MB reservation are the levers. Lowering either needs §6's soak to show the extra sessions are safe.
+- §5.3 covers bursts of active sessions beyond the headroom.
 
 Rows 1–4 come from measured sessions (findings 5, 6, 9, 10, 11; one to three sessions each); row 5 is an estimate. The mix is an assumption; §6's soak replaces both.
 
@@ -219,8 +226,7 @@ Rows 1–4 come from measured sessions (findings 5, 6, 9, 10, 11; one to three s
 | `SandboxStartChargeMB` | 256 | charge before the first sample (#8490) |
 | `SandboxReservationFloorMB` | 256 | a session's reservation, at most `ram_mb` (#8490) |
 | `SandboxThawHeadroomPercent` | 10 | ceiling share kept for sessions growing back after reclaim (#8490) |
-| `SandboxCompressAfterSec` | 120 | frozen time before compression |
-| `SandboxCompressWatermarkPercent` | 60 | measured charge share of the ceiling above which compression runs |
+| `SandboxCompressWatermarkPercent` | 60 | later step (§5.2): measured charge share of the ceiling above which compression runs; #8481 compresses on every freeze |
 | `SandboxPressurePauseWatermarkPercent` | 85 | above this, idle sessions pause to a snapshot |
 | `AgentdSandboxConcurrencyMax` | 1,000 | upper bound for `FAAS_AGENTD_SANDBOX_CONCURRENCY` (#8487) |
 
@@ -240,7 +246,7 @@ Each step is a PR behind its own switch, off by default. A step goes on in produ
 3. **Measured session charge and reservation (§4):** vmmd `charge_bytes` and schedd's per-VM sample of every VM (#8488), then the ledger terms behind `FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE` (#8490).
 4. **pmem base for sessions (§8):** the metal check, then `FAAS_PMEM_BASE_DIR` on sandbox nodes.
 5. **Pause on pressure (§5.3)** for ephemeral sessions on sandbox nodes.
-6. **Production:** mark bhs-3 as a sandbox node, move its apps off, and turn on steps 1–5 in order, with the soak (§6) at the end. Step 1 can go on before the rest: by itself it only shrinks frozen sessions, and admission still books `ram_mb + 8`.
+6. **Production:** mark bhs-3 as a sandbox node, move its apps off, and turn on steps 1–5 in order, with the soak (§6) at the end. Step 1 can go on before the rest: admission still books `ram_mb + 8`. It shrinks frozen sessions, and it also squeezes running sessions every `SandboxRunningSqueezeSec`, which costs an active build some latency (finding 10: 787 ms against ~630 ms).
 
 ## Rejected alternatives
 
@@ -254,4 +260,5 @@ Each step is a PR behind its own switch, off by default. A step goes on in produ
 ## Open questions
 
 - Should a sandbox node keep a small app reserve, or none? This ADR assumes none.
+- Is a fixed thaw headroom enough, or should admission also count how many sessions sit reclaimed, since those are what can grow back at once (§4)?
 - Does pause-on-pressure need a per-account fairness rule, so one account's idle sessions are paused before another's?
