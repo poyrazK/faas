@@ -1,4 +1,4 @@
--- filename: 20261205155609200_managed_valkey_cache_history.sql
+-- filename: 20261205214118400_managed_valkey_cache_history.sql
 -- migration-compat: expand
 -- Every app that has ever been a managed cache, kept after the cache is
 -- deleted and its app purged, so `gregale billing costs` still marks that

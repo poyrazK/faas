@@ -1,7 +1,7 @@
--- filename: 20261205155609120_backfill_managed_valkey_cache_grant_scope.sql
+-- filename: 20261205214118200_backfill_managed_valkey_cache_grant_scope.sql
 -- migration-compat: expand
 -- Gives existing cache bindings the environment they were made for
--- (ADR-20261116192126 amendment 5). 20261205155609100 gave every binding the
+-- (ADR-20261116192126 amendment 5). 20261205214118100 gave every binding the
 -- default (production) scope, but a Compose import into another environment
 -- granted its cache and wrote the variable in that environment's scope; with
 -- the default scope the service proxy would refuse that environment its own

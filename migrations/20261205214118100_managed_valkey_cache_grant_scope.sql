@@ -1,4 +1,4 @@
--- filename: 20261205155609100_managed_valkey_cache_grant_scope.sql
+-- filename: 20261205214118100_managed_valkey_cache_grant_scope.sql
 -- migration-compat: expand
 -- A cache binding names the environment it serves (ADR-20261116192126
 -- amendment 5). The service TCP proxy admits a caller to a cache only from a
@@ -18,7 +18,7 @@ DO $$ BEGIN
  END IF;
 END $$;
 -- +goose StatementEnd
--- 20261205155609150 validates the constraint, outside this transaction's lock.
+-- 20261205214118300 validates the constraint, outside this transaction's lock.
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
