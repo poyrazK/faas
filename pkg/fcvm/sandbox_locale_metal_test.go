@@ -18,9 +18,10 @@ import (
 // sandboxLocaleProbe serves one page on 127.0.0.1 (a secure context, which
 // the Geolocation API needs), opens it in the session's Chromium through
 // DevTools, and prints what the page reported in its title (which
-// /json/list HTML-escapes). Then, as a customer's Playwright would, it sets
-// its own timezone and locale overrides on the page over DevTools and
-// reports whether Chromium took them.
+// /json/list HTML-escapes). Then, as Playwright's newContext({locale,
+// timezoneId}) does, it creates a browser context, opens a page in it and
+// sets that page's own timezone and locale overrides, and reports whether
+// Chromium took them.
 const sandboxLocaleProbe = `
 const http = require('http');
 let accept = '';
@@ -35,16 +36,21 @@ async function clientOverrides(url) {
   const ws = new WebSocket(url);
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   let id = 0;
-  const send = (method, params) => new Promise((r) => {
+  const call = (method, params, sessionId) => new Promise((r) => {
     const n = ++id;
     ws.addEventListener('message', function on(ev) {
       const m = JSON.parse(ev.data);
-      if (m.id === n) { ws.removeEventListener('message', on); r(m.error ? m.error.message : 'ok'); }
+      if (m.id === n) { ws.removeEventListener('message', on); r(m); }
     });
-    ws.send(JSON.stringify({id: n, method, params}));
+    ws.send(JSON.stringify(sessionId ? {id: n, method, params, sessionId} : {id: n, method, params}));
   });
-  const tz = await send('Emulation.setTimezoneOverride', {timezoneId: 'America/New_York'});
-  const locale = await send('Emulation.setLocaleOverride', {locale: 'fr-FR'});
+  const ctx = (await call('Target.createBrowserContext', {})).result.browserContextId;
+  const target = (await call('Target.createTarget', {url: 'about:blank', browserContextId: ctx})).result.targetId;
+  const session = (await call('Target.attachToTarget', {targetId: target, flatten: true})).result.sessionId;
+  await new Promise((r) => setTimeout(r, 500));
+  const said = (m) => m.error ? m.error.message : 'ok';
+  const tz = said(await call('Emulation.setTimezoneOverride', {timezoneId: 'America/New_York'}, session));
+  const locale = said(await call('Emulation.setLocaleOverride', {locale: 'fr-FR'}, session));
   ws.close();
   return tz + ' ' + locale;
 }
@@ -56,7 +62,8 @@ http.createServer((req, res) => { accept = req.headers['accept-language'] || '';
     if (t) {
       const o = JSON.parse(t.title.slice(1).replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
       o.accept = accept;
-      o.client = await clientOverrides(t.webSocketDebuggerUrl);
+      const version = await (await fetch('http://127.0.0.1:9222/json/version')).json();
+      o.client = await clientOverrides(version.webSocketDebuggerUrl);
       console.log(JSON.stringify(o)); process.exit(0);
     }
     await new Promise((r) => setTimeout(r, 250));

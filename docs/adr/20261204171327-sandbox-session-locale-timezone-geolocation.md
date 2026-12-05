@@ -66,15 +66,19 @@ shell; a guest from before this ADR ignores the variables.
 
 `gregale-browser`:
 
-- starts Chromium with `TZ`, `LANG`/`LANGUAGE` (ICU's default locale,
-  which `Intl` formats with), `--lang` (`navigator.language`) and
-  `--accept-lang` (the `Accept-Language` header). They are not DevTools overrides, because Blink lets one
-  DevTools client hold a locale or timezone override and refuses a
-  second: a customer's Playwright `locale` or `timezoneId` keeps working.
-- with a location, keeps a browser-level DevTools session, as downloads do,
-  that grants the `geolocation` permission and sets
-  `Emulation.setGeolocationOverride` on every page before it runs. Pages
-  still ask through the Geolocation API and get the stated one.
+- starts Chromium with `TZ` (every page's zone), `--lang`
+  (`navigator.language`) and `--accept-lang` (the `Accept-Language`
+  header), and
+- keeps a browser-level DevTools session, as downloads do, that grants the
+  `geolocation` permission and, on every page of the browser's default
+  context, sets `Emulation.setLocaleOverride` (headless Chromium formats
+  `Intl` in en-US whatever `--lang` says) and
+  `Emulation.setGeolocationOverride` before the page runs. Pages still ask
+  through the Geolocation API and get the stated one.
+- leaves contexts a client creates alone: Blink lets one DevTools client
+  hold a locale or timezone override and refuses a second, so a customer's
+  Playwright `newContext({locale, timezoneId, geolocation})` keeps its own.
+  The zone is never an override, so it holds everywhere.
 - reports ready (starts its relay) only once that session has attached,
   and finishes a profile load only once it has re-attached, so no page runs
   without the location.
@@ -115,11 +119,13 @@ sessions.
   customer knows where their proxy exits.
 - **Derive geolocation from the proxy country.** Rejected: a location is a
   statement the caller makes, not one Gregale invents.
-- **DevTools overrides for locale and timezone too**, as Playwright's own
+- **Overrides on every page, timezone included**, as Playwright's own
   `locale`/`timezoneId` do. Rejected: Blink refuses a second client's
   override, so a customer's Playwright context with its own locale or
-  timezone would fail on a session that set one. There is no flag for a
-  location, so that one stays an override.
+  timezone would fail on a session that set one.
+- **Flags and environment only.** Rejected: headless Chromium's `Intl`
+  stays en-US whatever `--lang` or `LANG` say (checked on metal), and
+  there is no flag for a location.
 
 ## Rollout
 

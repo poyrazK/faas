@@ -254,22 +254,10 @@ export function localeSettings(env = process.env) {
   return out;
 }
 
-// localeEnv is Chromium's environment for settings: TZ for its zone, and
-// LANG and LANGUAGE, from which ICU takes the default locale Intl formats
-// with (--lang alone leaves it en-US in headless Chromium).
+// localeEnv is Chromium's environment for settings: TZ, every page's zone.
+// (LANG does not move headless Chromium's Intl locale: the override does.)
 export function localeEnv(settings) {
-  const out = {};
-  if (settings.timezone) {
-    out.TZ = settings.timezone;
-  }
-  if (settings.locale) {
-    const [lang, ...rest] = settings.locale.split('-');
-    const region = rest.find((p) => p.length === 2);
-    const posix = region ? `${lang.toLowerCase()}_${region.toUpperCase()}` : lang.toLowerCase();
-    out.LANG = `${posix}.UTF-8`;
-    out.LANGUAGE = posix;
-  }
-  return out;
+  return settings.timezone ? { TZ: settings.timezone } : {};
 }
 
 // localeArgs are Chromium's flags for settings: its UI language, which
@@ -283,13 +271,27 @@ export function localeArgs(settings) {
   return [`--lang=${settings.locale}`, `--accept-lang=${accept}`];
 }
 
-// localePageCommands are the DevTools commands that give one page the
-// session's settings before it runs. Only the location is one: the language
-// and zone are Chromium's own (--lang, TZ), because Blink lets one DevTools
-// client hold a locale or timezone override and refuses a second, which
-// would break a customer's Playwright locale or timezoneId.
+// localePageCommands are the DevTools commands that give one page of the
+// browser's default context the session's settings before it runs: the
+// locale (headless Chromium formats Intl in en-US whatever --lang says) and
+// the location. The zone needs none: TZ sets it for every page.
 export function localePageCommands(settings) {
-  return settings.geo ? [['Emulation.setGeolocationOverride', settings.geo]] : [];
+  const out = [];
+  if (settings.locale) {
+    out.push(['Emulation.setLocaleOverride', { locale: settings.locale }]);
+  }
+  if (settings.geo) {
+    out.push(['Emulation.setGeolocationOverride', settings.geo]);
+  }
+  return out;
+}
+
+// localeOwnsPage reports whether watchLocale sets a page's overrides: only
+// in the browser's default context. A context a client created (Playwright's
+// newContext) keeps its own locale and location, because Blink lets one
+// DevTools client hold a locale override and refuses a second.
+export function localeOwnsPage(targetInfo, createdContexts) {
+  return targetInfo?.type === 'page' && !createdContexts.includes(targetInfo.browserContextId);
 }
 
 // localeWatch is watchLocale's progress: attached() resolves once its
@@ -328,9 +330,14 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings()) {
       const closed = new Promise((r) => ws.addEventListener('close', r, { once: true }));
       const cdp = cdpSession(ws);
       cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo, waitingForDebugger }) => {
-        const apply = targetInfo?.type === 'page'
-          ? Promise.all(commands.map(([m, p]) => cdp.send(m, p, sessionId).catch(() => {})))
-          : Promise.resolve();
+        // Target.getBrowserContexts lists the contexts clients created, not
+        // the default one.
+        const apply = targetInfo?.type !== 'page'
+          ? Promise.resolve()
+          : cdp.send('Target.getBrowserContexts')
+            .then((r) => r.browserContextIds || [], () => [])
+            .then((created) => localeOwnsPage(targetInfo, created)
+              && Promise.all(commands.map(([m, p]) => cdp.send(m, p, sessionId).catch(() => {}))));
         apply.finally(() => {
           if (waitingForDebugger) {
             cdp.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
