@@ -32610,6 +32610,12 @@ func (s *PgStore) ListRequestTelemetryDependencySpans(ctx context.Context, arg s
 	})
 }
 
+func (s *PgStore) ListReleaseCompareTraceSamples(ctx context.Context, arg sqlc.ListReleaseCompareTraceSamplesParams) ([]sqlc.ListReleaseCompareTraceSamplesRow, error) {
+	return routeAnalyticsRead(ctx, s, func(db sqlc.DBTX) ([]sqlc.ListReleaseCompareTraceSamplesRow, error) {
+		return s.appErrorsQueries().ListReleaseCompareTraceSamples(ctx, db, arg)
+	})
+}
+
 // RequestTelemetryCoverage backs the debugger coverage endpoint. The
 // aggregate is weighted by collapsed-row count and remains bounded by the
 // caller's plan retention window.

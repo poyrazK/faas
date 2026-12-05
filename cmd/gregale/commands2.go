@@ -3179,6 +3179,13 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		if linkErr != nil {
 			return printErr("Could not read local project context", linkErr)
 		}
+		if linkedProject == "" {
+			// Prod hunt r89, rechecked on rc.391: in a checkout with no
+			// saved link, gregale.yaml's project.name fell through to the
+			// single-app lookup below, which refused the project-only
+			// manifest ("pass --app", which deploy then rejected).
+			linkedProject = committedProjectName(contextDir)
+		}
 		if linkedProject != "" {
 			slug = projectDeployPlaceholderSlug(contextDir, linkedProject)
 		}

@@ -149,7 +149,7 @@ func TestOpenRequestCostBench(t *testing.T) {
 	if bridge == "" {
 		t.Fatalf("%s must name a built cmd/vmmd-stream-bridge", openCostBridgeEnv)
 	}
-	if err := os.MkdirAll("/var/run/faas/stream", 0o770); err != nil {
+	if err := os.MkdirAll(streamBridgeSocketDirectory, 0o770); err != nil {
 		t.Fatalf("bridge socket dir (run as root): %v", err)
 	}
 	dir, err := os.MkdirTemp("", "opencost")

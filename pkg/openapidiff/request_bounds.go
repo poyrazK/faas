@@ -1,10 +1,13 @@
 package openapidiff
 
 import (
+	"encoding/json"
 	"math"
 	"math/big"
 	"strconv"
 	"strings"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Bounds and scalar values stay private. Findings contain only controlled
@@ -21,6 +24,23 @@ type requestConstraints struct {
 
 func requestNumber(raw any) *big.Rat {
 	switch value := raw.(type) {
+	case json.Number:
+		decimal := strings.ToLower(value.String())
+		limit := api.RequestCompatibilityMaxMetadataBytes
+		if len(decimal) > limit {
+			return nil
+		}
+		if _, exponent, ok := strings.Cut(decimal, "e"); ok {
+			// Rational parsing expands the exponent. Keep its work bounded
+			// even when the JSON token itself is short.
+			power, err := strconv.Atoi(exponent)
+			if err != nil || power < -limit || power > limit {
+				return nil
+			}
+		}
+		if number, ok := new(big.Rat).SetString(decimal); ok {
+			return number
+		}
 	case int:
 		return new(big.Rat).SetInt64(int64(value))
 	case int64:

@@ -19,6 +19,7 @@ type RuntimeInstancePublication struct {
 	Fence                                        RuntimeAppSecretFence
 	ConfigFence                                  RuntimeAppConfigFence
 	Inputs                                       *RuntimeConfigInputs
+	ReleaseConfig                                *DeploymentRuntimeConfig
 	AdmissionReceipt, PromotionReceipt           *runtimeadmission.Receipt
 	RuntimeUpgradeColdBoot                       *RuntimeUpgradeColdBoot
 	// Bookkeeping, when set, commits a wake's bookkeeping with the

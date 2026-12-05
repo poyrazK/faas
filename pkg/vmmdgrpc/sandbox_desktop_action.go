@@ -148,7 +148,10 @@ func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDeskt
 			return nil, p
 		}
 		argv := append(append([]string{"click"}, xy...), "--button", button)
-		if d.GetDouble() {
+		switch {
+		case d.GetTriple():
+			argv = append(argv, "--triple")
+		case d.GetDouble():
 			argv = append(argv, "--double")
 		}
 		return argv, ""

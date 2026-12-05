@@ -60,6 +60,7 @@ type SandboxActionArgs struct {
 	ToY      *int     `json:"to_y,omitempty"`
 	Button   string   `json:"button,omitempty"`
 	Double   bool     `json:"double,omitempty"`
+	Triple   bool     `json:"triple,omitempty"`
 	Amount   int      `json:"amount,omitempty"`
 	Keys     []string `json:"keys,omitempty"`
 	App      string   `json:"app,omitempty"`
@@ -484,6 +485,11 @@ type BrowserOpen struct {
 	EgressProxy string
 	LifetimeS   int
 	MaxActions  int
+	// Locale, Timezone and Geolocation are the session's
+	// (ADR-20261204171327 §1); apid checks them.
+	Locale      string
+	Timezone    string
+	Geolocation *api.SandboxGeolocation
 }
 
 // BrowserSessionThread reads the account's gregale_browser session id. A

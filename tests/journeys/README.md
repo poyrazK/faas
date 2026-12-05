@@ -359,6 +359,12 @@ managed PostgreSQL and cached-plan submission receipts. It creates two apps and
 a database, resumes a hard-stopped apply in another process, checks a public API
 read, and cleans up its resources. CLI-login-only runs skip this SDK journey.
 
+`TestDataAPIAgentsAndSearch` needs the AI gateway for its embedding steps. On a
+target where it is off, `GREGALE_E2E_DATA_API_NO_AI=1` skips the three steps that
+need an AI integration (binding one, the search backfill and search by text)
+and runs the rest: MCP data tools, query insights, the drain schedule,
+scheduled jobs, row history and signed file links.
+
 ## First-hour acceptance
 
 The opt-in `TestFirstHourCLI` uses one new private app for response verification,

@@ -55,7 +55,8 @@ func (m *MemStore) SetProjectEnvironmentSecret(_ context.Context, secret Project
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := m.projectEnvironmentOwnedLocked(secret.AccountID, secret.ProjectID, secret.EnvironmentSlug); err != nil {
+	env, err := m.ownedProjectEnvironmentLocked(secret.AccountID, secret.ProjectID, secret.EnvironmentSlug)
+	if err != nil {
 		return ProjectEnvironmentSecret{}, err
 	}
 	if !m.secretEncryptionKeyAllowedLocked(secret.Kid) {
@@ -78,6 +79,12 @@ func (m *MemStore) SetProjectEnvironmentSecret(_ context.Context, secret Project
 	secret.UpdatedAt = now
 	secret.Ciphertext = append([]byte(nil), secret.Ciphertext...)
 	m.projectEnvironmentSecrets[id] = secret
+	switch {
+	case !exists:
+		m.recordProjectEnvironmentSecretChangeLocked(env.ID, secret.Key, "added", now)
+	case previous.ValueHash != secret.ValueHash:
+		m.recordProjectEnvironmentSecretChangeLocked(env.ID, secret.Key, "rotated", now)
+	}
 	m.advanceProjectSharedSecretGenerationLocked(secret.ProjectID, secret.EnvironmentSlug)
 	m.projectRuntimeChangeLocked(secret.ProjectID, secret.EnvironmentSlug, now)
 	listed := secret
@@ -88,14 +95,20 @@ func (m *MemStore) SetProjectEnvironmentSecret(_ context.Context, secret Project
 func (m *MemStore) DeleteProjectEnvironmentSecret(_ context.Context, accountID, projectID, environmentSlug, key string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	env, err := m.ownedProjectEnvironmentLocked(accountID, projectID, environmentSlug)
+	if err != nil {
+		return err
+	}
 	id := projectEnvironmentSecretKey(projectID, environmentSlug, key)
 	secret, ok := m.projectEnvironmentSecrets[id]
 	if !ok || secret.AccountID != accountID {
 		return ErrNotFound
 	}
+	now := time.Now().UTC()
 	delete(m.projectEnvironmentSecrets, id)
+	m.recordProjectEnvironmentSecretChangeLocked(env.ID, key, "removed", now)
 	m.advanceProjectSharedSecretGenerationLocked(projectID, environmentSlug)
-	m.projectRuntimeChangeLocked(projectID, environmentSlug, time.Now().UTC())
+	m.projectRuntimeChangeLocked(projectID, environmentSlug, now)
 	return nil
 }
 
@@ -113,12 +126,16 @@ func (m *MemStore) ListProjectEnvironmentSecrets(_ context.Context, accountID, p
 }
 
 func (m *MemStore) projectEnvironmentOwnedLocked(accountID, projectID, environmentSlug string) error {
+	_, err := m.ownedProjectEnvironmentLocked(accountID, projectID, environmentSlug)
+	return err
+}
+
+func (m *MemStore) ownedProjectEnvironmentLocked(accountID, projectID, environmentSlug string) (ProjectEnvironment, error) {
 	project, ok := m.projects[projectID]
 	if !ok || project.AccountID != accountID {
-		return ErrNotFound
+		return ProjectEnvironment{}, ErrNotFound
 	}
-	_, err := m.projectEnvironmentBySlugLocked(projectID, environmentSlug)
-	return err
+	return m.projectEnvironmentBySlugLocked(projectID, environmentSlug)
 }
 
 // projectEnvironmentSecretsLocked returns copies, ciphertext included, ordered
@@ -153,7 +170,8 @@ func projectSecretRekeyRowOf(p ProjectEnvironmentSecret) projectSecretRekeyRow {
 
 // copyProjectEnvironmentSharedSecretsLocked mirrors CopyProjectEnvironmentSecrets
 // for an environment clone.
-func (m *MemStore) copyProjectEnvironmentSharedSecretsLocked(clone ProjectEnvironmentClone, at time.Time) int {
+func (m *MemStore) copyProjectEnvironmentSharedSecretsLocked(clone ProjectEnvironmentClone, target ProjectEnvironment) int {
+	at := target.CreatedAt
 	copied := 0
 	for _, secret := range m.projectEnvironmentSecretsLocked(clone.ProjectID, clone.SourceSlug) {
 		if secret.AccountID != clone.AccountID {
@@ -164,6 +182,7 @@ func (m *MemStore) copyProjectEnvironmentSharedSecretsLocked(clone ProjectEnviro
 			m.projectEnvironmentSecrets = map[string]ProjectEnvironmentSecret{}
 		}
 		m.projectEnvironmentSecrets[projectEnvironmentSecretKey(clone.ProjectID, clone.TargetSlug, secret.Key)] = secret
+		m.recordProjectEnvironmentSecretChangeLocked(target.ID, secret.Key, "added", at)
 		m.advanceProjectSharedSecretGenerationLocked(clone.ProjectID, clone.TargetSlug)
 		copied++
 	}

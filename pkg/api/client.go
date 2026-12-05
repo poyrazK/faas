@@ -7031,6 +7031,17 @@ func (c *Client) MoveIntoOrg(ctx context.Context, slug string, req OrgMoveReques
 	return out, c.do(ctx, "POST", "/v1/orgs/"+slug+"/moves", req, &out)
 }
 
+// ConvertOrgToPersonal moves every project and standalone app of an
+// organization whose only member is the caller into the caller's personal
+// account, revokes the organization's API keys and deletes it
+// (ADR-20261204061753). DryRun lists what would move. The API takes it only
+// from a signed-in browser session, so an API-key client gets
+// browser_session_required.
+func (c *Client) ConvertOrgToPersonal(ctx context.Context, slug string, req OrgConvertRequest) (OrgConvertResponse, error) {
+	var out OrgConvertResponse
+	return out, c.do(ctx, "POST", "/v1/orgs/"+slug+"/convert", req, &out)
+}
+
 // AddOrgOwner makes an active member another owner (ADR-20261201201442).
 // The API takes it only from a signed-in browser session, so an API-key
 // client gets browser_session_required.
@@ -8083,6 +8094,12 @@ func (c *Client) ListAppDebugRequestsWithOptions(ctx context.Context, slug strin
 	if opts.Route != "" {
 		q.Set("route", opts.Route)
 	}
+	if opts.ExactRoute {
+		q.Set("exact_route", "true")
+	}
+	if opts.WarmOnly {
+		q.Set("warm_only", "true")
+	}
 	if opts.DeploymentID != "" {
 		q.Set("deployment_id", opts.DeploymentID)
 	}
@@ -8182,6 +8199,12 @@ func (c *Client) ExportAppDebugRequestsWithInfo(ctx context.Context, slug string
 	}
 	if opts.Route != "" {
 		q.Set("route", opts.Route)
+	}
+	if opts.ExactRoute {
+		q.Set("exact_route", "true")
+	}
+	if opts.WarmOnly {
+		q.Set("warm_only", "true")
 	}
 	if opts.Format != "" {
 		q.Set("format", opts.Format)
@@ -8389,15 +8412,19 @@ func (c *Client) PatchAppsSlugDebugRegressions(ctx context.Context, slug string,
 // (empty = now). The response shape is stable across the dashboard
 // / API / CLI surfaces.
 func (c *Client) CompareAppDebugDeployments(ctx context.Context, slug, source, mirror, route, since, until string) (DebugCompareResponse, error) {
-	var out DebugCompareResponse
-	path := "/v1/apps/" + slug + "/debug/compare"
-	body := DebugCompareRequest{
+	return c.CompareAppDebugDeploymentWindows(ctx, slug, DebugCompareRequest{
 		Source: source,
 		Mirror: mirror,
 		Route:  route,
 		Since:  since,
 		Until:  until,
-	}
+	})
+}
+
+// CompareAppDebugDeploymentWindows reads a shared window or two cutover windows.
+func (c *Client) CompareAppDebugDeploymentWindows(ctx context.Context, slug string, body DebugCompareRequest) (DebugCompareResponse, error) {
+	var out DebugCompareResponse
+	path := "/v1/apps/" + url.PathEscape(slug) + "/debug/compare"
 	return out, c.do(ctx, "POST", path, body, &out)
 }
 

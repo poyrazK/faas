@@ -16,7 +16,7 @@ FROM mirror.gcr.io/library/debian:13-slim@sha256:7378260c0a098d27ac206225db5e7d9
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-      ca-certificates bash procps python3 dbus dbus-x11 \
+      ca-certificates bash procps python3 dbus dbus-x11 tzdata \
       xvfb x11-utils xauth xdg-utils \
       xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfconf thunar xfce4-terminal mousepad \
       adwaita-icon-theme-legacy hicolor-icon-theme \
