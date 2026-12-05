@@ -2836,6 +2836,21 @@ func (h *Harness) MeterdLogs() string {
 	return ""
 }
 
+// DaemonLogs returns the captured stdout/stderr of the named daemon
+// subprocess (its binary's base name, such as "imaged"), or "" when it was
+// not started. Like MeterdLogs, the buffer keeps growing: poll it.
+func (h *Harness) DaemonLogs(name string) string {
+	for _, p := range h.procs {
+		if filepath.Base(p.Path) != name {
+			continue
+		}
+		if buf, ok := p.Stdout.(*safeBuffer); ok {
+			return buf.String()
+		}
+	}
+	return ""
+}
+
 // VmmdLogs returns the captured stdout/stderr of the vmmd subprocess.
 // Mirrors MeterdLogs (the same shared-buffer pattern). The buffer is
 // shared with stop()/DumpLogs (cmd.Stdout == cmd.Stderr per startProc
