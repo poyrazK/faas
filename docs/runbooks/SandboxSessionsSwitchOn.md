@@ -68,6 +68,9 @@ systemctl daemon-reload && systemctl restart faas-schedd
 faas_agentd_managed: true
 faas_agentd_env_src: <controller-local file>   # DATABASE_URL=postgres:///faas?host=/run/postgresql&user=faas_shared
 faas_agentd_sandboxes: true
+# Optional: sessions this replica holds at once, 1-1000 (default 64). Size it
+# to the sandbox nodes' memory (ADR-20261205174347 §3).
+# faas_agentd_sandbox_concurrency: 500
 # faas_agentd_schedd_target comes from `make manifest-ansible` (the same
 # tcp:// schedd target meterd uses); set it by hand only without the generator.
 ```

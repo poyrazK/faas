@@ -783,10 +783,33 @@ class Act(unittest.TestCase):
     def test_refusals(self):
         for argv in (["act", "--", "start", "--resolution", "800x600"], ["act", "--", "act"],
                      ["act", "--settle-ms", "9000"], ["act", "--screenshot", "rel.jpg"],
-                     ["act", "--", "click", "5000", "1"]):
+                     ["act", "--", "click", "5000", "1"],
+                     ["act", "--screenshot", "/tmp/a.jpg", "--print-screenshot", "jpeg"],
+                     ["act", "--print-screenshot", "png", "--quality", "50"],
+                     ["act", "--print-screenshot", "jpeg", "--quality", "0"],
+                     ["act", "--print-screenshot", "gif"]):
             with self.subTest(argv):
                 self.assertEqual(gd.main(argv), 2)
         self.assertEqual(self.ran, [])
+
+    def test_print_screenshot_answers_one_json_line(self):
+        import json
+        out = gd.stdout_of(lambda: self.assertEqual(
+            gd.main(["act", "--settle-ms", "250", "--print-screenshot", "jpeg", "--quality", "80", "--", "click", "10", "20"]), 0))
+        answer = json.loads(out)
+        self.assertEqual(answer, {"output": "", "screenshot": "/9hqcGVn"})
+        self.assertEqual(self.ran[0][:4], ["xdotool", "mousemove", "10", "20"])
+        self.assertEqual(self.ran[-1][:6], ["import", "-silent", "-window", "root", "-quality", "80"])
+
+    def test_stdout_of_catches_programs_and_python(self):
+        import subprocess
+        import sys
+
+        def fn():
+            print("from python")
+            sys.stdout.flush()
+            subprocess.run(["echo", "from a program"], check=True)
+        self.assertEqual(gd.stdout_of(fn), b"from python\nfrom a program\n")
 
 
 class Recording(unittest.TestCase):

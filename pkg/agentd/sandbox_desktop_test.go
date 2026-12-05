@@ -73,7 +73,16 @@ func TestDesktopActionFrames(t *testing.T) {
 		t.Fatalf("element frame = %+v", d)
 	}
 	d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_tree", Args: agentstore.SandboxActionArgs{Scope: "all", App: "chromium"}})
-	if d.GetScope() != "all" || d.GetApp() != "chromium" {
+	if d.GetScope() != "all" || d.GetApp() != "chromium" || d.GetSettleMs() != 0 {
 		t.Fatalf("tree frame = %+v", d)
+	}
+	// An action that changes nothing waits for nothing unless asked
+	// (ADR-20261124075005 amendment 15).
+	if d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_screenshot"}); d.GetSettleMs() != 0 {
+		t.Fatalf("screenshot frame = %+v", d)
+	}
+	settle = 300
+	if d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_screenshot", Args: agentstore.SandboxActionArgs{SettleMS: &settle}}); d.GetSettleMs() != 300 {
+		t.Fatalf("screenshot frame with settle_ms = %+v", d)
 	}
 }

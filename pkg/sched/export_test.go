@@ -118,6 +118,7 @@ var BuildKafkaTLSConfig = buildKafkaTLSConfig
 var ChoosePlacementWithCPU = choosePlacementWithCPU
 var ClassifyServiceReplicas = classifyServiceReplicas
 var CompleteClaimedInvocation = completeClaimedInvocation
+var CompleteWithRetry = completeWithRetry
 var ConfigureExecutionMode = configureExecutionMode
 var CountReads = countReads
 var CreateGuardedRun = createGuardedRun
@@ -1525,4 +1526,12 @@ func SetPendingLayerPollForTest(d time.Duration) func() {
 	old := pendingLayerPoll
 	pendingLayerPoll = d
 	return func() { pendingLayerPoll = old }
+}
+
+// SetCompletionRetryDelays shortens the completion retry waits for a test.
+func SetCompletionRetryDelays(t *testing.T, delays ...time.Duration) {
+	t.Helper()
+	previous := completionRetryDelays
+	completionRetryDelays = delays
+	t.Cleanup(func() { completionRetryDelays = previous })
 }
