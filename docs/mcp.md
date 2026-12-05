@@ -461,6 +461,7 @@ failures are returned as MCP tool errors; the server never starts a login flow.
 | `gregale_get_action` | One recorded plan's attempts, redacted native receipts and recovery guidance; historical acceptance does not prove deployment completion. |
 | `gregale_list_environment_actions` | Connection-local promotion/rollback history for an exact project and target environment; requires consent for both environments and every project workload. |
 | `gregale_get_environment_action` | One environment plan's recorded approval/attempt, redacted promotion reference and recovery guidance; no approval credentials or automatic execution. |
+| `gregale_get_release_review` | Read a pinned **Changes since last activation** review from its copied `review_url`. The `release` toolset returns one page of recorded events, net change counts, evidence coverage, and timestamped workload adoption counts when available. Continue with `next_arguments`. |
 | `gregale_list_apps` | Apps sorted by slug; `limit` defaults to 20, maximum 100; continue with `next_offset`. |
 | `gregale_get_app` | One app's status, URLs, deployment availability, and resource settings. |
 

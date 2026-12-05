@@ -77,7 +77,7 @@ func (m *MemStore) linkCloneSecretGroupsLocked(clone ProjectEnvironmentClone, gr
 		}
 		link := SecretGroupLink{ID: newID(), GroupID: groupID, AccountID: clone.AccountID, Target: target, CreatedAt: now}
 		m.secretGroupLinks[link.ID] = link
-		m.secretGroupLinkChangedLocked(link)
+		m.secretGroupLinkChangedLocked(link, true)
 	}
 }
 
@@ -92,6 +92,7 @@ func (m *MemStore) materializeCloneSharedSecretsLocked(clone ProjectEnvironmentC
 		m.projectEnvironmentSecrets[projectEnvironmentSecretKey(clone.ProjectID, target.Slug, s.Key)] = ProjectEnvironmentSecret{
 			AccountID: clone.AccountID, ProjectID: clone.ProjectID, EnvironmentSlug: target.Slug, Key: s.Key,
 			Ciphertext: bytes.Clone(s.Ciphertext), Kid: s.Kid, ValueHash: s.ValueHash, SecretVersion: s.SecretVersion, CreatedAt: now, UpdatedAt: now}
+		m.recordProjectEnvironmentSecretChangeLocked(target.ID, s.Key, "added", now)
 		m.advanceProjectSharedSecretGenerationLocked(clone.ProjectID, target.Slug)
 	}
 	if len(captured.Secrets) > 0 {
@@ -106,7 +107,7 @@ func (m *MemStore) materializeCloneSharedSecretsLocked(clone ProjectEnvironmentC
 			m.appEnvironmentSecretRefs = map[environmentSecretRefKey]environmentSecretRef{}
 		}
 		m.appEnvironmentSecretRefs[environmentSecretRefKey{app.ID, target.ID, r.Key}] = environmentSecretRef{Ref: r.SecretName, UpdatedAt: now}
-		m.markEnvironmentRuntimeChangedAndSnapshotsLocked(app.ID, target.Slug, now)
+		m.markEnvironmentSecretIntentChangedLocked(app.ID, target.Slug, now)
 		refs++
 	}
 	for _, s := range captured.Suppressions {
@@ -118,7 +119,7 @@ func (m *MemStore) materializeCloneSharedSecretsLocked(clone ProjectEnvironmentC
 			m.appEnvironmentSecretSuppressions = map[environmentSecretRefKey]time.Time{}
 		}
 		m.appEnvironmentSecretSuppressions[environmentSecretRefKey{app.ID, target.ID, s.Key}] = now
-		m.markEnvironmentRuntimeChangedAndSnapshotsLocked(app.ID, target.Slug, now)
+		m.markEnvironmentSecretIntentChangedLocked(app.ID, target.Slug, now)
 	}
 	m.linkCloneSecretGroupsLocked(clone, captured.GroupLinks, now)
 	return len(captured.Secrets), refs

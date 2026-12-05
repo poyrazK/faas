@@ -678,6 +678,54 @@ func (q *Queries) ReadProjectEnvironmentCloneSecretGroupLinks(ctx context.Contex
 	return items, nil
 }
 
+const readSecretGroupReleasePresence = `-- name: ReadSecretGroupReleasePresence :one
+SELECT greatest(h.group_presence_recording_started_at, e.created_at, a.created_at,
+                e.secret_group_presence_changed_at, scope.secret_group_presence_changed_at)::timestamptz AS known_from,
+       ARRAY(
+           SELECT DISTINCT v.key FROM secret_group_links l
+           JOIN secret_groups g ON g.id = l.group_id AND g.account_id = e.account_id
+           JOIN secret_group_values v ON v.group_id = g.id AND v.account_id = e.account_id
+           WHERE l.account_id = e.account_id AND (
+               (l.target_kind = 'environment' AND l.project_id = e.project_id AND l.environment_slug = e.slug)
+               OR (l.target_kind = 'app' AND l.app_id = a.id AND l.scope = $1::text))
+       )::text[] AS keys
+FROM project_environments e
+JOIN apps a ON a.account_id = e.account_id AND a.project_id = e.project_id AND a.id = $2::uuid
+CROSS JOIN project_environment_secret_history_state h
+LEFT JOIN app_runtime_config_scope_changes scope ON scope.app_id = a.id AND scope.scope = $1::text
+WHERE e.id = $3::uuid AND e.account_id = $4::uuid
+  AND e.project_id = $5::uuid AND h.singleton AND h.group_presence_recording_started_at IS NOT NULL
+  AND a.status <> 'deleted' AND a.deleted_at IS NULL AND coalesce(a.preview_of_slug, '') = ''
+`
+
+type ReadSecretGroupReleasePresenceParams struct {
+	Scope         string
+	AppID         pgtype.UUID
+	EnvironmentID pgtype.UUID
+	AccountID     pgtype.UUID
+	ProjectID     pgtype.UUID
+}
+
+type ReadSecretGroupReleasePresenceRow struct {
+	KnownFrom pgtype.Timestamptz
+	Keys      []string
+}
+
+// Current key names describe a boundary only when it follows the latest
+// reachability change for both the environment and the captured app lane.
+func (q *Queries) ReadSecretGroupReleasePresence(ctx context.Context, db DBTX, arg ReadSecretGroupReleasePresenceParams) (ReadSecretGroupReleasePresenceRow, error) {
+	row := db.QueryRow(ctx, readSecretGroupReleasePresence,
+		arg.Scope,
+		arg.AppID,
+		arg.EnvironmentID,
+		arg.AccountID,
+		arg.ProjectID,
+	)
+	var i ReadSecretGroupReleasePresenceRow
+	err := row.Scan(&i.KnownFrom, &i.Keys)
+	return i, err
+}
+
 const secretGroupAppTarget = `-- name: SecretGroupAppTarget :one
 SELECT a.id FROM apps a
 WHERE a.id = $1::uuid AND a.account_id = $2::uuid AND a.status <> 'deleted'

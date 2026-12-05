@@ -16,9 +16,9 @@ export type DebugTelemetryRequestItem = {
    */
   request_id?: string;
   /**
-   * Set when the durable request-ID mapping exists but no detailed telemetry row was retained.
+   * A request-ID mapping without detailed telemetry or a summary without verified individual request evidence.
    */
-  evidence_status?: 'request_id_only';
+  evidence_status?: 'request_id_only' | 'summary_only';
   deployment_id?: string;
   /**
    * Route template (NOT expanded URL).

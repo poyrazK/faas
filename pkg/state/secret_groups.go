@@ -176,7 +176,8 @@ func (m *MemStore) SetSecretGroupValue(_ context.Context, name string, value Sec
 	value.GroupID = group.ID
 	id := secretGroupValueKey(group.ID, value.Key)
 	now := time.Now().UTC()
-	if previous, exists := m.secretGroupValues[id]; exists {
+	previous, exists := m.secretGroupValues[id]
+	if exists {
 		value.SecretVersion, value.CreatedAt = previous.SecretVersion+1, previous.CreatedAt
 		value.ValueChangedAt = previous.ValueChangedAt
 		if !bytes.Equal(previous.Ciphertext, value.Ciphertext) && previous.ValueHash != value.ValueHash {
@@ -198,7 +199,7 @@ func (m *MemStore) SetSecretGroupValue(_ context.Context, name string, value Sec
 	value.UpdatedAt, value.MustExist = now, false
 	value.Ciphertext = append([]byte(nil), value.Ciphertext...)
 	m.secretGroupValues[id] = value
-	m.secretGroupValuesChangedLocked(group.ID)
+	m.secretGroupValuesChangedLocked(group.ID, !exists)
 	group.UpdatedAt = now
 	m.secretGroups[group.ID] = group
 	listed := value
@@ -220,7 +221,7 @@ func (m *MemStore) DeleteSecretGroupValue(_ context.Context, accountID, name, ke
 	}
 	m.recordSecretGroupVersionLocked(previous, "delete")
 	delete(m.secretGroupValues, id)
-	m.secretGroupValuesChangedLocked(group.ID)
+	m.secretGroupValuesChangedLocked(group.ID, true)
 	group.UpdatedAt = time.Now().UTC()
 	m.secretGroups[group.ID] = group
 	return nil
