@@ -658,13 +658,18 @@ class ScrollAt(unittest.TestCase):
 class Act(unittest.TestCase):
     def setUp(self):
         self.ran = []
-        self.saved = (gd.run, gd.screen_size, gd.time.sleep)
+        self.saved = (gd.run, gd.screen_size, gd.time.sleep, gd.x_screen)
         gd.run = lambda argv, capture=False: (self.ran.append(argv), b"\xff\xd8jpeg" if capture else None)[1]
         gd.screen_size = lambda: (1024, 768)
-        gd.time.sleep = lambda s: self.ran.append(["sleep", s])
+        gd.time.sleep = lambda s: self.ran.append(["sleep", round(s, 2)])
+
+        # No X server, whatever the host runs: settle falls back to sleeping.
+        def no_x(timeout=10):
+            raise FileNotFoundError("no X server in the test")
+        gd.x_screen = no_x
 
     def tearDown(self):
-        gd.run, gd.screen_size, gd.time.sleep = self.saved
+        gd.run, gd.screen_size, gd.time.sleep, gd.x_screen = self.saved
 
     def test_click_then_screenshot(self):
         import tempfile
@@ -684,7 +689,7 @@ class Act(unittest.TestCase):
             self.assertEqual(gd.main(["act", "--screenshot", os.path.join(d, "s.jpg")]), 0)
         self.assertEqual([argv[0] for argv in self.ran], ["sleep", "import"])
 
-    def settle_with(self, frames, bound):
+    def settle_with(self, frames, bound, before=None):
         """Runs settle over frames (one per capture, the last repeating) on
         a fake clock; returns the seconds it waited."""
         clock, seen = [0.0], [0]
@@ -696,8 +701,27 @@ class Act(unittest.TestCase):
         def sleep(d):
             clock[0] += d
 
-        gd.settle(bound, capture=capture, now=lambda: clock[0], sleep=sleep)
+        gd.settle(bound, before=before, capture=capture, now=lambda: clock[0], sleep=sleep)
         return clock[0]
+
+    def test_settle_counts_a_draw_done_before_its_first_sample(self):
+        # The command drew before settle began: the screen differs from the
+        # frame before the command, so only the quiet time is waited.
+        waited = self.settle_with([b"b"], 0.5, before=gd.zlib.crc32(b"a"))
+        self.assertGreaterEqual(waited, gd.SETTLE_QUIET_S)
+        self.assertLess(waited, gd.SETTLE_QUIET_S + 2 * gd.SETTLE_POLL_S)
+
+    def test_settle_waits_the_bound_when_the_command_changed_nothing(self):
+        self.assertAlmostEqual(self.settle_with([b"a"], 0.5, before=gd.zlib.crc32(b"a")), 0.5, places=6)
+
+    def test_settle_catches_a_late_first_draw_after_an_unchanged_before(self):
+        frames = [b"a"] * 16 + [b"b"]
+        waited = self.settle_with(frames, 2.0, before=gd.zlib.crc32(b"a"))
+        self.assertGreaterEqual(waited, 0.3 + gd.SETTLE_QUIET_S)
+        self.assertLess(waited, 0.3 + gd.SETTLE_QUIET_S + 4 * gd.SETTLE_POLL_S)
+
+    def test_screen_crc_without_the_x_server_is_none(self):
+        self.assertIsNone(gd.screen_crc(0.2))
 
     def test_settle_returns_once_the_screen_is_quiet(self):
         # The screen changes on the first three captures, then holds.
@@ -708,6 +732,30 @@ class Act(unittest.TestCase):
     def test_settle_waits_the_bound_for_a_screen_that_keeps_changing(self):
         waited = self.settle_with([i.to_bytes(2, "big") for i in range(1000)], 0.5)
         self.assertAlmostEqual(waited, 0.5, places=6)
+
+    def test_settle_waits_the_bound_for_a_screen_that_never_changes(self):
+        # Nothing drew yet: the fixed wait's whole bound, not the quiet time.
+        self.assertAlmostEqual(self.settle_with([b"a"], 0.5), 0.5, places=6)
+
+    def test_settle_catches_a_late_first_draw(self):
+        # The program draws 300 ms after the input (15 polls), then holds.
+        frames = [b"a"] * 16 + [b"b"]
+        waited = self.settle_with(frames, 2.0)
+        self.assertGreaterEqual(waited, 0.3 + gd.SETTLE_QUIET_S)
+        self.assertLess(waited, 0.3 + gd.SETTLE_QUIET_S + 4 * gd.SETTLE_POLL_S)
+
+    def test_settle_whose_capture_raises_anything_sleeps_the_rest(self):
+        import struct
+        clock = [0.0]
+
+        def capture():
+            raise struct.error("unpack requires a buffer of 24 bytes")
+
+        def sleep(d):
+            clock[0] += d
+
+        gd.settle(0.5, capture=capture, now=lambda: clock[0], sleep=sleep)
+        self.assertAlmostEqual(clock[0], 0.5, places=6)
 
     def test_settle_zero_waits_nothing(self):
         self.assertEqual(self.settle_with([b"a"], 0), 0)
