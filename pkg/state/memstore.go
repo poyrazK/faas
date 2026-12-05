@@ -4341,6 +4341,7 @@ func (m *MemStore) deleteProjectLocked(projectID string) error {
 		}
 	}
 	delete(m.projects, projectID)
+	delete(m.projectComposeDatastores, projectID)
 	for id, operation := range m.projectRollbackOperations {
 		if operation.ProjectID == projectID {
 			delete(m.projectRollbackOperations, id)

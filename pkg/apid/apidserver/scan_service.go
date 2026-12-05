@@ -2338,9 +2338,10 @@ func (s *server) scanService(
 		callableServices = append(callableServices, w.Name)
 	}
 	planScope := req.Environment
-	if state.IsProductionScope(planScope) {
+	if planScope == "" || req.SafeRelease != nil {
 		// An atomic release names production explicitly; its configuration
-		// lives in the default scope a production deploy writes.
+		// lives in the default scope a production deploy writes. A normal
+		// deploy plans in the scope it applies to.
 		planScope = api.DefaultEnvScope
 	}
 	// Compose postgres services become managed databases where the account

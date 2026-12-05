@@ -12,9 +12,14 @@ import (
 
 // recordProjectComposeDatastores remembers the datastore services a
 // production project deploy declared, so a later atomic release can refuse
-// to add or remove one (ADR-20261019120004 amendment 2). A failed write is
-// logged: the deploy already happened, and an atomic release against a
-// stale record is refused unless the Compose file still matches it.
+// to add or remove one (ADR-20261019120004 amendment 2). It runs once the
+// deploy has provided and bound its datastores, before builds finish: a
+// failed build does not undo a database, a cache or a binding, so the record
+// follows the datastores that exist, not the release that serves. A
+// datastore removed by a deploy whose build then fails reads as removed;
+// the next atomic release that declares it again is refused until a normal
+// deploy, which errs on the safe side. A failed write is logged: the deploy
+// already happened.
 func (s *server) recordProjectComposeDatastores(ctx context.Context, acct state.Account, project state.Project, environment string, managed []reposcan.Managed) {
 	store, ok := s.store.(state.ProjectComposeDatastoreStore)
 	if !ok || project.ID == "" || !reconcileProductionEnvironment(environment) {
@@ -36,13 +41,20 @@ func (s *server) verifySafeReleaseDatastores(ctx context.Context, acct state.Acc
 		return api.ErrValidation("safe deploy requires an existing project")
 	}
 	var record releasedatastores.Record
-	if store, ok := s.store.(state.ProjectComposeDatastoreStore); ok {
-		names, known, err := store.ProjectComposeDatastores(ctx, acct.ID, project.ID)
-		if err != nil {
-			return api.ErrCapacity("the project's datastores could not be read")
+	store, ok := s.store.(state.ProjectComposeDatastoreStore)
+	if !ok {
+		if len(managed) == 0 {
+			return nil
 		}
-		record = releasedatastores.Record{Names: names, Known: known}
+		// A deploy cannot record datastores here either, so the usual
+		// remedy would not help.
+		return api.ErrCapacity("project datastore records are unavailable")
 	}
+	names, known, err := store.ProjectComposeDatastores(ctx, acct.ID, project.ID)
+	if err != nil {
+		return api.ErrCapacity("the project's datastores could not be read")
+	}
+	record = releasedatastores.Record{Names: names, Known: known}
 	pending := make([]string, 0, len(postgres)+len(redis))
 	for name := range postgres {
 		pending = append(pending, name)
