@@ -1,0 +1,36 @@
+-- ADR-20261205144951 §2: rotate-every policies for sealed keys.
+
+-- name: UpsertSecretRotationPolicy :one
+INSERT INTO secret_rotation_policies (account_id, target_kind, target_id, scope, key, every_days, created_by)
+VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(target_kind)::text, sqlc.narg(target_id)::uuid,
+    sqlc.arg(scope)::text, sqlc.arg(key)::text, sqlc.arg(every_days)::integer, sqlc.narg(created_by)::uuid)
+ON CONFLICT (account_id, target_kind, coalesce(target_id, '00000000-0000-0000-0000-000000000000'::uuid), scope, key)
+DO UPDATE SET every_days = excluded.every_days, updated_at = now()
+RETURNING account_id, target_kind, target_id, scope, key, every_days, created_at, updated_at;
+
+-- name: CountSecretRotationPolicies :one
+SELECT count(*)::integer FROM secret_rotation_policies WHERE account_id = sqlc.arg(account_id)::uuid;
+
+-- name: SecretRotationPolicyExists :one
+SELECT EXISTS (
+    SELECT 1 FROM secret_rotation_policies
+    WHERE account_id = sqlc.arg(account_id)::uuid AND target_kind = sqlc.arg(target_kind)::text
+      AND coalesce(target_id, '00000000-0000-0000-0000-000000000000'::uuid) = coalesce(sqlc.narg(target_id)::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+      AND scope = sqlc.arg(scope)::text AND key = sqlc.arg(key)::text
+)::boolean;
+
+-- name: DeleteSecretRotationPolicy :execrows
+DELETE FROM secret_rotation_policies
+WHERE account_id = sqlc.arg(account_id)::uuid AND target_kind = sqlc.arg(target_kind)::text
+  AND coalesce(target_id, '00000000-0000-0000-0000-000000000000'::uuid) = coalesce(sqlc.narg(target_id)::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+  AND scope = sqlc.arg(scope)::text AND key = sqlc.arg(key)::text;
+
+-- name: ListSecretRotationPolicies :many
+SELECT account_id, target_kind, target_id, scope, key, every_days, created_at, updated_at
+FROM secret_rotation_policies
+WHERE account_id = sqlc.arg(account_id)::uuid
+ORDER BY target_kind, target_id NULLS FIRST, scope, key;
+
+-- name: LockSecretRotationPolicies :exec
+-- Serializes one owner's policy writes so the count limit holds.
+SELECT pg_advisory_xact_lock(hashtextextended('secret_rotation_policies:' || sqlc.arg(account_id)::uuid::text, 0));

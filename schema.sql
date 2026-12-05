@@ -68313,6 +68313,23 @@ CREATE TABLE public.secret_groups (
 
 
 --
+-- Name: secret_rotation_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.secret_rotation_policies (
+    account_id uuid NOT NULL,
+    target_kind text NOT NULL,
+    target_id uuid,
+    scope text DEFAULT ''::text NOT NULL,
+    key text DEFAULT ''::text NOT NULL,
+    every_days integer NOT NULL,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: secret_open_audit; Type: TABLE; Schema: public; Owner: -
 --
 

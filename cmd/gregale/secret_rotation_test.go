@@ -1,0 +1,127 @@
+// adr: 20261205144951
+package main_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	main "github.com/onebox-faas/faas/cmd/gregale"
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+func secretRotationServer(t *testing.T) *[]secretGroupCall {
+	t.Helper()
+	var mu sync.Mutex
+	calls := []secretGroupCall{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body bytes.Buffer
+		_, _ = body.ReadFrom(r.Body)
+		mu.Lock()
+		calls = append(calls, secretGroupCall{r.Method, r.URL.RequestURI(), body.String()})
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch path := r.URL.Path; {
+		case strings.HasSuffix(path, "/secret-rotation-policies") && r.Method == http.MethodPut:
+			var req api.SetSecretRotationPolicyRequest
+			_ = json.Unmarshal(body.Bytes(), &req)
+			_ = json.NewEncoder(w).Encode(api.SecretRotationPolicy{Kind: "app", SecretRotationTarget: req.SecretRotationTarget, EveryDays: req.EveryDays})
+		case strings.HasSuffix(path, "/secret-rotation-policies") && r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		case strings.HasSuffix(path, "/secret-rotation-policies"):
+			_ = json.NewEncoder(w).Encode(api.SecretRotationPoliciesResponse{DefaultDays: 180, Limit: 5000, Policies: []api.SecretRotationPolicy{
+				{Kind: "default", SecretRotationTarget: api.SecretRotationTarget{Default: true}, EveryDays: 180},
+				{Kind: "group", SecretRotationTarget: api.SecretRotationTarget{Group: "stripe-live", Key: "STRIPE_KEY"}, EveryDays: 30},
+			}})
+		case strings.HasSuffix(path, "/reach"):
+			_ = json.NewEncoder(w).Encode(api.SecretGroupReachResponse{Group: "stripe-live"})
+		case strings.Contains(path, "/values/"):
+			key := path[strings.LastIndex(path, "/values/")+len("/values/"):]
+			_ = json.NewEncoder(w).Encode(api.SecretGroupValueResponse{Group: "stripe-live", Value: api.SecretGroupValue{Key: key, Version: 2}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "test-token")
+	return &calls
+}
+
+func runSecrets(t *testing.T, args ...string) (int, string) {
+	t.Helper()
+	out := &bytes.Buffer{}
+	old := *main.OsStdout
+	*main.OsStdout = out
+	defer func() { *main.OsStdout = old }()
+	code := main.Run(args)
+	return code, out.String()
+}
+
+func TestSecretRotationCLI(t *testing.T) {
+	calls := secretRotationServer(t)
+	for _, tc := range []struct {
+		args     []string
+		wantCall secretGroupCall
+		wantOut  string
+	}{
+		{[]string{"secrets", "rotation", "set", "STRIPE_KEY", "--app", "api", "--every", "12w"},
+			secretGroupCall{"PUT", "/v1/secret-rotation-policies", `{"app":"api","key":"STRIPE_KEY","every_days":84}`}, "app api (default) STRIPE_KEY: rotate every 84 days."},
+		{[]string{"secrets", "rotation", "set", "--default", "--every", "180d", "--org", "acme"},
+			secretGroupCall{"PUT", "/v1/orgs/acme/secret-rotation-policies", `{"default":true,"every_days":180}`}, "owner default: rotate every 180 days."},
+		{[]string{"secrets", "rotation", "clear", "DB_PASSWORD", "--project", "shop", "--env", "production"},
+			secretGroupCall{"DELETE", "/v1/secret-rotation-policies?environment=production&key=DB_PASSWORD&project=shop", ""}, "Cleared the rotation policy for shop/production DB_PASSWORD."},
+		{[]string{"secrets", "rotation", "list"},
+			secretGroupCall{"GET", "/v1/secret-rotation-policies", ""}, "Owner default: every 180 days\n  group stripe-live STRIPE_KEY  every 30 days\n"},
+	} {
+		*calls = (*calls)[:0]
+		code, out := runSecrets(t, tc.args...)
+		if code != 0 || len(*calls) != 1 || (*calls)[0] != tc.wantCall || !strings.Contains(out, tc.wantOut) {
+			t.Errorf("%v = %d %q, calls %+v; want %+v and %q", tc.args, code, out, *calls, tc.wantCall, tc.wantOut)
+		}
+	}
+	for _, bad := range [][]string{
+		{"secrets", "rotation", "set", "X", "--app", "api"},                    // no --every
+		{"secrets", "rotation", "set", "X", "--app", "api", "--every", "0d"},   // below one day
+		{"secrets", "rotation", "set", "X", "--app", "api", "--every", "11y"},  // over ten years
+		{"secrets", "rotation", "set", "X", "--default", "--every", "90d"},     // default takes no key
+		{"secrets", "rotation", "set", "--app", "api", "--every", "90d"},       // key needed
+		{"secrets", "rotation", "set", "X", "--app", "api", "--every", "soon"}, // not an interval
+	} {
+		*calls = (*calls)[:0]
+		if code, _ := runSecrets(t, bad...); code == 0 || len(*calls) != 0 {
+			t.Errorf("%v = %d with calls %+v; want a local refusal", bad, code, *calls)
+		}
+	}
+}
+
+// secret-group set --rotate-every writes the values, then one policy a key.
+func TestSecretGroupSetRotateEvery(t *testing.T) {
+	calls := secretRotationServer(t)
+	code, out := runSecrets(t, "secret-group", "set", "stripe-live", "STRIPE_KEY=sk", "WEBHOOK_SECRET=wh", "--rotate-every", "30d")
+	if code != 0 {
+		t.Fatalf("set = %d %q", code, out)
+	}
+	var puts []string
+	for _, c := range *calls {
+		if c.method == http.MethodPut {
+			puts = append(puts, c.path+" "+c.body)
+		}
+	}
+	want := []string{
+		`/v1/secret-groups/stripe-live/values/STRIPE_KEY {"value":"sk"}`,
+		`/v1/secret-groups/stripe-live/values/WEBHOOK_SECRET {"value":"wh"}`,
+		`/v1/secret-rotation-policies {"group":"stripe-live","key":"STRIPE_KEY","every_days":30}`,
+		`/v1/secret-rotation-policies {"group":"stripe-live","key":"WEBHOOK_SECRET","every_days":30}`,
+	}
+	if strings.Join(puts, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("PUTs:\n%s\nwant:\n%s", strings.Join(puts, "\n"), strings.Join(want, "\n"))
+	}
+	if !strings.Contains(out, "STRIPE_KEY: rotate every 30 days") {
+		t.Fatalf("out = %q", out)
+	}
+}

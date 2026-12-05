@@ -2997,6 +2997,10 @@ from .secret_revocation_target import SecretRevocationTarget
 from .secret_revocation_target_error_code import SecretRevocationTargetErrorCode
 from .secret_revocation_target_reload_support import SecretRevocationTargetReloadSupport
 from .secret_revocation_target_status import SecretRevocationTargetStatus
+from .secret_rotation_policies_response import SecretRotationPoliciesResponse
+from .secret_rotation_policy import SecretRotationPolicy
+from .secret_rotation_policy_kind import SecretRotationPolicyKind
+from .secret_rotation_target import SecretRotationTarget
 from .secret_runtime_reload_observation import SecretRuntimeReloadObservation
 from .secret_runtime_reload_observation_application_ack import SecretRuntimeReloadObservationApplicationAck
 from .secret_runtime_reload_observation_application_ack_error_code import (
@@ -3072,6 +3076,7 @@ from .set_object_storage_binding_release_policy_request import SetObjectStorageB
 from .set_password_request import SetPasswordRequest
 from .set_project_environment_shared_secret_request import SetProjectEnvironmentSharedSecretRequest
 from .set_secret_group_value_request import SetSecretGroupValueRequest
+from .set_secret_rotation_policy_request import SetSecretRotationPolicyRequest
 from .set_service_wake_ahead_request import SetServiceWakeAheadRequest
 from .set_stored_workflow_enabled_request import SetStoredWorkflowEnabledRequest
 from .set_stored_workflow_failure_policy_request import SetStoredWorkflowFailurePolicyRequest
@@ -6413,6 +6418,10 @@ __all__ = (
     "SecretRevocationTargetErrorCode",
     "SecretRevocationTargetReloadSupport",
     "SecretRevocationTargetStatus",
+    "SecretRotationPoliciesResponse",
+    "SecretRotationPolicy",
+    "SecretRotationPolicyKind",
+    "SecretRotationTarget",
     "SecretRuntimeReloadObservation",
     "SecretRuntimeReloadObservationApplicationAck",
     "SecretRuntimeReloadObservationApplicationAckErrorCode",
@@ -6484,6 +6493,7 @@ __all__ = (
     "SetPasswordRequest",
     "SetProjectEnvironmentSharedSecretRequest",
     "SetSecretGroupValueRequest",
+    "SetSecretRotationPolicyRequest",
     "SetServiceWakeAheadRequest",
     "SetStoredWorkflowEnabledRequest",
     "SetStoredWorkflowFailurePolicyRequest",

@@ -21394,6 +21394,21 @@
     "kind": "account_identity"
   },
   {
+    "table": "secret_rotation_policies",
+    "columns": [
+      "account_id",
+      "created_at",
+      "created_by",
+      "every_days",
+      "key",
+      "scope",
+      "target_id",
+      "target_kind",
+      "updated_at"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "secret_group_links",
     "columns": [
       "account_id",

@@ -90,6 +90,8 @@ func cmdSecrets(args []string) int {
 		return secretsRotate(args[1:])
 	case "refs":
 		return cmdSecretReferences(args[1:])
+	case "rotation":
+		return cmdSecretRotation(args[1:])
 	}
 	printCommandValidation(os.Stderr, "unknown secrets subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "secrets", parent, args[0])
@@ -585,6 +587,7 @@ func secretsSet(args []string) int {
 	restart := fs.Bool("restart", false, "restart app with the updated secrets")
 	noGuard := fs.Bool("no-guard", false, "do not open a config guard for this change (ADR-1451)")
 	plain := fs.Bool("plain", false, "store KEY=VALUE as a readable, non-secret variable instead of a sealed secret")
+	rotateEvery := fs.String("rotate-every", "", "also set a rotation policy for each key, such as 90d (ADR-20261205144951)")
 	orderedArgs, err := reorderSecretsSetArgs(args)
 	if err != nil {
 		return printErr("Invalid secret input", err)
@@ -624,9 +627,13 @@ func secretsSet(args []string) int {
 	}
 	appSource := targetValueSource(*app, resolvedApp)
 	*app = resolvedApp
+	rotateDays, rotateErr := parseRotateEveryFlag(*rotateEvery)
+	if rotateErr != nil {
+		return printErr("Invalid --rotate-every", rotateErr)
+	}
 	if *plain {
-		if *fromStdin || *interactive || fileSpecified || *secretClass != "" || *waitForAck || *restart || *dryRun {
-			return printErr("Invalid --plain", errors.New("--plain takes KEY=VALUE arguments only; it cannot be combined with --file, --from-stdin, --interactive, --class, --wait-for-ack, --restart or --dry-run"))
+		if *fromStdin || *interactive || fileSpecified || *secretClass != "" || *waitForAck || *restart || *dryRun || rotateDays > 0 {
+			return printErr("Invalid --plain", errors.New("--plain takes KEY=VALUE arguments only; it cannot be combined with --file, --from-stdin, --interactive, --class, --wait-for-ack, --restart, --rotate-every or --dry-run"))
 		}
 		return setPlainVariables(*app, *scope, positionals)
 	}
@@ -635,7 +642,7 @@ func secretsSet(args []string) int {
 		return printErr("Invalid secret class", errors.New("--class must be persistent or ephemeral"))
 	}
 	if *interactive {
-		if *fromStdin || len(positionals) != 0 || *restart || *dryRun || *waitForAck || timeoutSpecified {
+		if *fromStdin || len(positionals) != 0 || *restart || *dryRun || *waitForAck || timeoutSpecified || rotateDays > 0 {
 			return printErr("Invalid interactive secret flags", errors.New("--interactive takes no KEY=VALUE pairs, --from-stdin, --restart, --dry-run, --wait-for-ack, or --timeout; the flow offers a restart after saving"))
 		}
 		return secretsSetInteractive(*app, *scope, *secretClass)
@@ -726,7 +733,15 @@ func secretsSet(args []string) int {
 	}
 
 	printMutationTarget(*app, *scope, appSource, scopeSource)
-	return writeSecretsPairs(context.Background(), client, *app, pairs, *scope, *secretClass, *restart, secretSetWaitOptions{enabled: *waitForAck, timeout: *timeout})
+	code := writeSecretsPairs(context.Background(), client, *app, pairs, *scope, *secretClass, *restart, secretSetWaitOptions{enabled: *waitForAck, timeout: *timeout})
+	if code != 0 || rotateDays == 0 {
+		return code
+	}
+	keys := make([]string, len(pairs))
+	for i, pair := range pairs {
+		keys[i] = pair.Key
+	}
+	return setRotationPolicies(context.Background(), client, "", api.SecretRotationTarget{App: *app, Scope: *scope}, keys, rotateDays)
 }
 
 // warnPlatformOwnedEnvKey says when a saved key never reaches the app as
@@ -853,7 +868,8 @@ func reorderSecretsSetArgs(args []string) ([]string, error) {
 			break
 		}
 		switch {
-		case a == "--app" || a == "-app" || a == "--scope" || a == "-scope" || a == "--class" || a == "-class" || a == "--file" || a == "-file":
+		case a == "--app" || a == "-app" || a == "--scope" || a == "-scope" || a == "--class" || a == "-class" || a == "--file" || a == "-file" ||
+			a == "--rotate-every" || a == "-rotate-every":
 			if i+1 >= len(args) {
 				return nil, fmt.Errorf("%s requires a value", a)
 			}
@@ -869,6 +885,7 @@ func reorderSecretsSetArgs(args []string) ([]string, error) {
 			strings.HasPrefix(a, "--file=") || strings.HasPrefix(a, "-file=") ||
 			strings.HasPrefix(a, "--scope=") || strings.HasPrefix(a, "-scope=") ||
 			strings.HasPrefix(a, "--class=") || strings.HasPrefix(a, "-class=") ||
+			strings.HasPrefix(a, "--rotate-every=") || strings.HasPrefix(a, "-rotate-every=") ||
 			strings.HasPrefix(a, "--timeout=") || strings.HasPrefix(a, "-timeout=") ||
 			a == "--interactive" || a == "-interactive" ||
 			strings.HasPrefix(a, "--interactive=") || strings.HasPrefix(a, "-interactive=") ||

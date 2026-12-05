@@ -18541,6 +18541,18 @@ type SecretOpenAudit struct {
 	JobID    pgtype.UUID
 }
 
+type SecretRotationPolicy struct {
+	AccountID  pgtype.UUID
+	TargetKind string
+	TargetID   pgtype.UUID
+	Scope      string
+	Key        string
+	EveryDays  int32
+	CreatedBy  pgtype.UUID
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type SecretVerificationAudit struct {
 	ID           int64
 	AccountID    pgtype.UUID

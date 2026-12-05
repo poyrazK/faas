@@ -228,7 +228,7 @@ func cmdSecretGroupDelete(args []string) int {
 
 func cmdSecretGroupWrite(args []string, rotate bool) int {
 	var fromStdin, restart, undo *bool
-	var file *string
+	var file, rotateEvery *string
 	verb := "set"
 	if rotate {
 		verb = "rotate"
@@ -237,6 +237,7 @@ func cmdSecretGroupWrite(args []string, rotate bool) int {
 		fromStdin = fs.Bool("from-stdin", false, "read KEY=VALUE pairs from stdin (one per line)")
 		file = fs.String("file", "", "read KEY=VALUE pairs from a private file")
 		restart = fs.Bool("restart", false, "restart every linked app still running an older value")
+		rotateEvery = fs.String("rotate-every", "", "also set a rotation policy for each key, such as 90d")
 		if rotate {
 			undo = fs.Bool("undo", false, "restore each named key's previous value instead of setting a new one")
 		}
@@ -250,6 +251,10 @@ func cmdSecretGroupWrite(args []string, rotate bool) int {
 	pairs, err := projectSecretPairs(positional[1:], *fromStdin, *file)
 	if err != nil {
 		return printErr("Invalid secret input", err)
+	}
+	rotateDays, err := parseRotateEveryFlag(*rotateEvery)
+	if err != nil {
+		return printErr("Invalid --rotate-every", err)
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -268,6 +273,15 @@ func cmdSecretGroupWrite(args []string, rotate bool) int {
 			return printErr("Could not store "+pair.Key+" in secret group "+name, err)
 		}
 		written = append(written, out)
+	}
+	if rotateDays > 0 {
+		keys := make([]string, len(pairs))
+		for i, pair := range pairs {
+			keys[i] = pair.Key
+		}
+		if code := setRotationPolicies(context.Background(), client, org, api.SecretRotationTarget{Group: name}, keys, rotateDays); code != 0 {
+			return code
+		}
 	}
 	receipt, err := secretGroupWriteReceipt(client, org, name, written, *restart)
 	if err != nil {

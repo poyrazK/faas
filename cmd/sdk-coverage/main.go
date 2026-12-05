@@ -728,6 +728,12 @@ var methodRouteMap = map[string]string{
 	"POST /v1/orgs/{organization}/secret-groups/{name}/links":                "LinkSecretGroup",
 	"DELETE /v1/orgs/{organization}/secret-groups/{name}/links/{link}":       "UnlinkSecretGroup",
 	"GET /v1/orgs/{organization}/secret-groups/{name}/reach":                 "SecretGroupReach",
+	"GET /v1/secret-rotation-policies":                                       "ListSecretRotationPolicies",
+	"PUT /v1/secret-rotation-policies":                                       "SetSecretRotationPolicy",
+	"DELETE /v1/secret-rotation-policies":                                    "DeleteSecretRotationPolicy",
+	"GET /v1/orgs/{organization}/secret-rotation-policies":                   "ListSecretRotationPolicies",
+	"PUT /v1/orgs/{organization}/secret-rotation-policies":                   "SetSecretRotationPolicy",
+	"DELETE /v1/orgs/{organization}/secret-rotation-policies":                "DeleteSecretRotationPolicy",
 	// API sandbox management and scoped partner workflows.
 	"DELETE /v1/apps/{slug}/api-sandbox-scenarios/{scenario}":                              "DeleteAPISandboxLibraryScenario",
 	"DELETE /v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}":              "EndReleaseAPISandbox",

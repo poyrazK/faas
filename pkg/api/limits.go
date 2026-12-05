@@ -60,6 +60,19 @@ const (
 	ProjectImagePinsMaxBytes = 32 << 10
 )
 
+// Secret rotation hygiene (ADR-20261205144951). A rotation policy is whole
+// days in [SecretRotationEveryMinDays, SecretRotationEveryMaxDays]; one owner
+// keeps at most SecretRotationPolicyCountMax policies. A key is due soon
+// within SecretRotationDueSoonDays of its due date. The weekly digest names at
+// most SecretRotationDigestItemsMax keys.
+const (
+	SecretRotationEveryMinDays   = 1
+	SecretRotationEveryMaxDays   = 3650
+	SecretRotationPolicyCountMax = 5000
+	SecretRotationDueSoonDays    = 7
+	SecretRotationDigestItemsMax = 20
+)
+
 // Sealed value history (ADR-20261128195037 §2), on every plan: a replaced or
 // removed value is kept at most SecretVersionRetentionDays, and at most
 // SecretVersionsPerKey per key. The app_secrets version trigger and the

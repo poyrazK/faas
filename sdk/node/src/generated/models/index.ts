@@ -3877,6 +3877,9 @@ export type { SecretGroupsResponse } from './SecretGroupsResponse.js';
 export type { SecretKey } from './SecretKey.js';
 export type { SecretReferenceEnvironment } from './SecretReferenceEnvironment.js';
 export type { SecretRevocationTarget } from './SecretRevocationTarget.js';
+export type { SecretRotationPoliciesResponse } from './SecretRotationPoliciesResponse.js';
+export type { SecretRotationPolicy } from './SecretRotationPolicy.js';
+export type { SecretRotationTarget } from './SecretRotationTarget.js';
 export type { SecretRuntimeReloadObservation } from './SecretRuntimeReloadObservation.js';
 export type { SecretScanResult } from './SecretScanResult.js';
 export type { SecurityActivityEvent } from './SecurityActivityEvent.js';
@@ -3962,6 +3965,7 @@ export type { SetRouteRemovalPolicyRequest } from './SetRouteRemovalPolicyReques
 export type { SetRunAttributionBindingRequest } from './SetRunAttributionBindingRequest.js';
 export type { SetRunBudgetRequest } from './SetRunBudgetRequest.js';
 export type { SetSecretGroupValueRequest } from './SetSecretGroupValueRequest.js';
+export type { SetSecretRotationPolicyRequest } from './SetSecretRotationPolicyRequest.js';
 export type { SetServiceWakeAheadRequest } from './SetServiceWakeAheadRequest.js';
 export type { SetStoredWorkflowEnabledRequest } from './SetStoredWorkflowEnabledRequest.js';
 export type { SetStoredWorkflowFailurePolicyRequest } from './SetStoredWorkflowFailurePolicyRequest.js';

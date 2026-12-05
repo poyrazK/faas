@@ -1576,6 +1576,9 @@ export type { SecretGroupValueVersionsResponse } from './models/SecretGroupValue
 export type { SecretKey } from './models/SecretKey.js';
 export type { SecretReferenceEnvironment } from './models/SecretReferenceEnvironment.js';
 export type { SecretRevocationTarget } from './models/SecretRevocationTarget.js';
+export type { SecretRotationPoliciesResponse } from './models/SecretRotationPoliciesResponse.js';
+export type { SecretRotationPolicy } from './models/SecretRotationPolicy.js';
+export type { SecretRotationTarget } from './models/SecretRotationTarget.js';
 export type { SecretRuntimeReloadObservation } from './models/SecretRuntimeReloadObservation.js';
 export type { SecretScanResult } from './models/SecretScanResult.js';
 export type { SecurityActivityEvent } from './models/SecurityActivityEvent.js';
@@ -1620,6 +1623,7 @@ export type { SetObjectStorageBindingReleasePolicyRequest } from './models/SetOb
 export type { SetPasswordRequest } from './models/SetPasswordRequest.js';
 export type { SetProjectEnvironmentSharedSecretRequest } from './models/SetProjectEnvironmentSharedSecretRequest.js';
 export type { SetSecretGroupValueRequest } from './models/SetSecretGroupValueRequest.js';
+export type { SetSecretRotationPolicyRequest } from './models/SetSecretRotationPolicyRequest.js';
 export type { SetServiceWakeAheadRequest } from './models/SetServiceWakeAheadRequest.js';
 export type { SetStoredWorkflowEnabledRequest } from './models/SetStoredWorkflowEnabledRequest.js';
 export type { SetStoredWorkflowFailurePolicyRequest } from './models/SetStoredWorkflowFailurePolicyRequest.js';

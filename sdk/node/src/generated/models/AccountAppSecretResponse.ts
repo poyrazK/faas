@@ -13,6 +13,14 @@
  *
  */
 export type AccountAppSecretResponse = {
+  /**
+   * When the value last changed; a reseal or the same value set again does not count.
+   */
+  value_changed_at?: string;
+  /**
+   * Gregale provisions and rotates this credential; secret audits skip it.
+   */
+  managed?: boolean;
   app_id: string;
   app_slug: string;
   key: string;
