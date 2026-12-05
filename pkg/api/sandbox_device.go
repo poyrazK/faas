@@ -152,7 +152,7 @@ func (s SandboxDeviceSettings) Problem() string {
 func (s SandboxDeviceSettings) BrowserEnv() string {
 	var b strings.Builder
 	if v := s.Viewport; v != nil {
-		b.WriteString(fmt.Sprintf("GREGALE_BROWSER_VIEWPORT=%dx%d@%s ", v.Width, v.Height, strconv.FormatFloat(v.Scale, 'f', -1, 64)))
+		fmt.Fprintf(&b, "GREGALE_BROWSER_VIEWPORT=%dx%d@%s ", v.Width, v.Height, strconv.FormatFloat(v.Scale, 'f', -1, 64))
 		if v.Mobile {
 			b.WriteString("GREGALE_BROWSER_MOBILE=1 ")
 		}
