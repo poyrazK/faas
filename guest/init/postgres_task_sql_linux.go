@@ -76,35 +76,35 @@ func runPostgresTaskSQL(ctx context.Context, session *apptaskproto.InteractiveSe
 		defer cancel()
 		_ = conn.Close(closeCtx)
 	}()
-	run := postgresTaskSQLRun{ctx: ctx, runCtx: runCtx, conn: conn, timeout: timeout, stderr: stderr,
+	run := postgresTaskSQLRun{runCtx: runCtx, conn: conn, timeout: timeout, stderr: stderr,
 		out: newTaskSQLOutput(session.Stdout, args.MaxRows, api.PostgresDatabaseTaskMaxOutputBytes)}
 	if args.Mode == api.PostgresTaskSQLRead {
-		return run.read(string(script))
+		return run.read(ctx, string(script))
 	}
-	return run.write(string(script))
+	return run.write(ctx, string(script))
 }
 
-// postgresTaskSQLRun is one database task's connection and output. ctx is the
-// session's context; runCtx adds the client-side deadline.
+// postgresTaskSQLRun is one database task's connection and output. Its
+// methods take the session's context; runCtx adds the client-side deadline.
 type postgresTaskSQLRun struct {
-	ctx, runCtx context.Context
-	conn        *pgconn.PgConn
-	timeout     time.Duration
-	out         *taskSQLOutput
-	stderr      io.Writer
+	runCtx  context.Context
+	conn    *pgconn.PgConn
+	timeout time.Duration
+	out     *taskSQLOutput
+	stderr  io.Writer
 }
 
 // read runs exactly one statement in a READ ONLY transaction that is always
 // rolled back. The extended protocol refuses a second statement, so the query
 // cannot end the transaction and keep going; that, the rollback and the READ
 // ONLY mode are what keep it from writing.
-func (r postgresTaskSQLRun) read(query string) (apptaskproto.Result, error) {
+func (r postgresTaskSQLRun) read(ctx context.Context, query string) (apptaskproto.Result, error) {
 	begin := "BEGIN READ ONLY; SET LOCAL statement_timeout = " + strconv.FormatInt(r.timeout.Milliseconds(), 10)
 	if _, err := r.conn.Exec(r.runCtx, begin).ReadAll(); err != nil {
-		return r.failure(err, 0, false)
+		return r.failure(ctx, err, 0, false)
 	}
 	defer func() {
-		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), appTaskSQLCloseTimeout)
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), appTaskSQLCloseTimeout)
 		defer cancel()
 		_, _ = r.conn.Exec(rollbackCtx, "ROLLBACK").ReadAll()
 	}()
@@ -115,7 +115,7 @@ func (r postgresTaskSQLRun) read(query string) (apptaskproto.Result, error) {
 	}
 	tag, err := reader.Close()
 	if err != nil {
-		return r.failure(err, 0, false)
+		return r.failure(ctx, err, 0, false)
 	}
 	r.out.end(tag.String())
 	return postgresTaskSQLSucceeded(), nil
@@ -125,9 +125,9 @@ func (r postgresTaskSQLRun) read(query string) (apptaskproto.Result, error) {
 // several statements run in one implicit transaction unless the script
 // manages its own, and a lone statement that refuses a transaction block
 // (CREATE INDEX CONCURRENTLY, VACUUM) runs on its own.
-func (r postgresTaskSQLRun) write(script string) (apptaskproto.Result, error) {
+func (r postgresTaskSQLRun) write(ctx context.Context, script string) (apptaskproto.Result, error) {
 	if _, err := r.conn.Exec(r.runCtx, "SET statement_timeout = "+strconv.FormatInt(r.timeout.Milliseconds(), 10)).ReadAll(); err != nil {
-		return r.failure(err, 0, false)
+		return r.failure(ctx, err, 0, false)
 	}
 	results := r.conn.Exec(r.runCtx, script)
 	statements := 0
@@ -145,7 +145,7 @@ func (r postgresTaskSQLRun) write(script string) (apptaskproto.Result, error) {
 		r.out.end(tag.String())
 	}
 	if err := results.Close(); err != nil {
-		return r.failure(err, statements, true)
+		return r.failure(ctx, err, statements, true)
 	}
 	return postgresTaskSQLSucceeded(), nil
 }
@@ -153,14 +153,14 @@ func (r postgresTaskSQLRun) write(script string) (apptaskproto.Result, error) {
 // failure reports a SQL error with its SQLSTATE, a run past the client
 // deadline as a timeout, and a lost connection as such. Only write mode can
 // have committed part of a script before losing the connection.
-func (r postgresTaskSQLRun) failure(err error, statements int, write bool) (apptaskproto.Result, error) {
-	if ctxErr := r.ctx.Err(); ctxErr != nil {
+func (r postgresTaskSQLRun) failure(ctx context.Context, err error, statements int, write bool) (apptaskproto.Result, error) {
+	if ctxErr := ctx.Err(); ctxErr != nil {
 		return apptaskproto.Result{}, ctxErr
 	}
 	var pgErr *pgconn.PgError
 	switch {
 	case errors.As(err, &pgErr) || write && r.runCtx.Err() == nil:
-		return appTaskSQLFailure(r.ctx, err, statements, r.stderr)
+		return appTaskSQLFailure(ctx, err, statements, r.stderr)
 	case r.runCtx.Err() != nil:
 		uncommitted := ""
 		if write {
