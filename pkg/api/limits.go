@@ -10801,6 +10801,30 @@ const (
 	// 429 (ADR-20261202210153 amendment 5). A free slot still goes to any
 	// check.
 	EdgeWAFEmergencyNetworkSlotSharePercent = 25
+	// While an app's emergency budget is below
+	// EdgeWAFEmergencyFairSharePressurePercent of its burst, each client
+	// network's share shrinks to the app's rate divided by the networks
+	// that asked for at least EdgeWAFEmergencyActiveNetworkMinChecks checks
+	// within one EdgeWAFEmergencyActiveNetworkWindow in the last one to two
+	// of them (at most the share above, with a burst of
+	// EdgeWAFEmergencyFairShareBurstSeconds of it), so a flood spread over
+	// many networks is refused network by network instead of spending the
+	// checks of the app's lighter clients. The counted networks share the
+	// app's rate less what the networks below the minimum spend and less
+	// EdgeWAFEmergencyFairShareReservePercent, left for the budget to
+	// recover. A network below the minimum is not counted and keeps the
+	// share above, so a sprinkle of one request each from many networks
+	// cannot shrink a real user's share (ADR-20261202210153 amendment 6).
+	// EdgeWAFEmergencyActiveNetworksPerApp bounds the networks one app may
+	// track over both windows; past it the app's new networks count as
+	// active untracked, so fresh networks cannot slip under its fair share,
+	// and a gateway whose tracking is full forgets its largest app first.
+	EdgeWAFEmergencyFairSharePressurePercent = 50
+	EdgeWAFEmergencyActiveNetworkWindow      = 10 * time.Second
+	EdgeWAFEmergencyActiveNetworkMinChecks   = 20
+	EdgeWAFEmergencyFairShareBurstSeconds    = 2
+	EdgeWAFEmergencyFairShareReservePercent  = 10
+	EdgeWAFEmergencyActiveNetworksPerApp     = 2000
 	// EdgeWAFEmergencyEventsPerRuleApp is how many matches of one emergency
 	// rule on one app a gateway keeps as events per minute, and
 	// EdgeWAFEmergencyEventsMax how many emergency events it keeps per
@@ -12678,7 +12702,8 @@ var (
 	// A gregale_desktop action (ADR-20261124075005 amendment 4) types at
 	// most SandboxDesktopActionTypeMaxChars, which gregale-desktop's 8 ms a
 	// key enters well within SandboxBrowserActionTimeoutSec; waits at most
-	// SandboxDesktopSettleMaxMS after its input before the screenshot; and
+	// SandboxDesktopSettleMaxMS after its input before the screenshot (since
+	// amendment 14 the settle wait ends early once the screen is quiet); and
 	// presses at most SandboxDesktopActionKeysMax keys or chords. Every
 	// desktop action, from gregale_desktop or the MCP act tool (amendment 3),
 	// scrolls at most SandboxDesktopScrollMax wheel clicks, launches a program
