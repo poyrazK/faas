@@ -13015,6 +13015,20 @@ const (
 	AgentSizeHistoryMinRuns           = 20
 	AgentSizeHistoryWindowRuns        = 100
 	AgentSizeHistoryMaxGapPercent     = 20
+	// Measured charge of sandbox sessions (ADR-20261205174347 §4, schedd
+	// sandbox_measured_charge, needs measured admission). A session is
+	// charged its guest memory (vmmd charge_bytes: anon + shmem + zswap
+	// pool, no host page cache), at least SandboxChargeFloorMB, plus 8 MB,
+	// capped at ram_mb + 8; one the latest sample has not seen is charged
+	// SandboxStartChargeMB + 8. It books min(ram_mb,
+	// SandboxReservationFloorMB) + 8 against the overcommit bound. A new
+	// session is admitted only while the node's measured figure plus its
+	// charge stays SandboxThawHeadroomPercent below the ceiling, the room
+	// frozen and squeezed sessions grow back into.
+	SandboxChargeFloorMB       = 64
+	SandboxStartChargeMB       = 256
+	SandboxReservationFloorMB  = 256
+	SandboxThawHeadroomPercent = 10
 	// AgentModelIntegrationsMax bounds a version's model integrations: one
 	// per model provider a harness may point at the relay.
 	AgentModelIntegrationsMax = 2

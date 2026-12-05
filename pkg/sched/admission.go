@@ -72,7 +72,10 @@ type NodeLedger struct {
 	// agentMemory, when set with measured admission, charges agent run
 	// VMs their measured memory (admission_agent_charge.go).
 	agentMemory AgentMemory
-	now         func() time.Time // nil means time.Now; tests set it
+	// sandboxMemory, when set with measured admission, charges sandbox
+	// sessions their guest memory (ADR-20261205174347 §4).
+	sandboxMemory AgentMemory
+	now           func() time.Time // nil means time.Now; tests set it
 }
 
 func (l *NodeLedger) clock() time.Time {
@@ -151,6 +154,9 @@ type reservation struct {
 	// booked below ram_mb + 8 (admission_agent_charge.go).
 	agentRun                                 bool
 	agentRAMMB, agentPeakMB, agentDiscountMB int
+	// sandbox marks an agent run VM that is a sandbox session
+	// (Request.Sandbox).
+	sandbox bool
 }
 
 // NewNodeLedger returns an empty per-node ledger. Backwards-compat
@@ -324,6 +330,10 @@ type Request struct {
 	// (ADR-20261027090015 §3); 0 means its version has no history yet.
 	// Only measured charge (admission_agent_charge.go) reads it.
 	AgentPeakMB int
+	// Sandbox marks a KindAgentRun that is a sandbox session; only sandbox
+	// measured charge (admission_agent_charge.go, ADR-20261205174347 §4)
+	// reads it.
+	Sandbox bool
 	// FrozenChargeMB is the RAM a KindFrozen reservation books, at least
 	// FrozenChargeFloorMB (ADR 20261031143521).
 	FrozenChargeMB int
@@ -582,6 +592,7 @@ func (l *NodeLedger) Admit(r Request) error {
 		countsConc: kindCountsConcurrency(r.Kind),
 		admittedAt: l.clock(),
 		agentRun:   r.Kind == KindAgentRun, agentRAMMB: r.RAMMB, agentPeakMB: r.AgentPeakMB, agentDiscountMB: agentDiscount,
+		sandbox: r.Kind == KindAgentRun && r.Sandbox,
 	})
 	node.residentRAM += book
 	node.agentDiscountMB += agentDiscount
@@ -1016,7 +1027,7 @@ func (l *NodeLedger) NodeCount() int {
 func (l *NodeLedger) ramHeadroom_locked(r Request, node *nodeReservation, ramCeiling int) error {
 	want := r.admissionMB()
 	used, basis := l.admissionUsed_locked(r.NodeID, node.residentRAM, node.frozenRAM, node.agentDiscountMB, ramCeiling)
-	if r.Kind == KindAgentRun && l.agentChargeOn_locked() && basis != basisResident {
+	if r.Kind == KindAgentRun && l.measuredChargeFor_locked(r.Sandbox) && basis != basisResident {
 		return l.agentRAMHeadroom_locked(r, node, ramCeiling)
 	}
 	if used+want > ramCeiling {
