@@ -63,3 +63,8 @@ RUN usermod -l app -d /home/app -m ubuntu && \
     chown 1000:1000 /workspace
 
 WORKDIR /workspace
+
+# Layer extraction keeps only permission bits, so imaged restores setuid on
+# sudo when it stages this base (pkg/imaged baseSetuidPaths). The label
+# records that contract in the image config.
+LABEL dev.gregale.base.setuid="/usr/bin/sudo"
