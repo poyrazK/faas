@@ -21,6 +21,7 @@ type environmentClonePostgresProvider struct {
 	// provisioning, as Neon does while it creates the branch.
 	pendingRestores int
 	inspects        int
+	issueErr        error
 }
 
 func (p *environmentClonePostgresProvider) Capabilities() managedpostgres.Capabilities {
@@ -44,6 +45,13 @@ func (p *environmentClonePostgresProvider) Restore(_ context.Context, request ma
 	return managedpostgres.ObservedDatabase{ProviderResourceID: "restore-" + request.ResourceID, DataResourceID: "restore-" + request.ResourceID,
 		Status: status, ComputeState: managedpostgres.ComputeStateActive, Spec: request.Spec,
 		RestoreLineage: &managedpostgres.RestoreLineage{SourceResourceID: request.SourceResourceID, PointInTime: request.PointInTime}}, nil
+}
+
+func (p *environmentClonePostgresProvider) IssueCredentials(ctx context.Context, request managedpostgres.CredentialRequest) (managedpostgres.CredentialMaterial, error) {
+	if p.issueErr != nil {
+		return managedpostgres.CredentialMaterial{}, p.issueErr
+	}
+	return p.sourceRefManagedPostgresProvider.IssueCredentials(ctx, request)
 }
 
 // InspectRestore observes a copy on later passes, as Neon's provider does.
@@ -324,13 +332,12 @@ func TestProjectEnvironmentDatabaseCopiesAdoptOneLegacyCopy(t *testing.T) {
 	}
 }
 
-// environment create --from commits before it answers, so a copy whose first
-// restore pass is still provisioning must be waited for, not rolled back as a
-// conflict (prod 2026-12-04, Neon: "Managed PostgreSQL resource conflict").
-func TestProjectEnvironmentCloneWaitsForCopyStillRestoring(t *testing.T) {
+// cloneWaitFixture is a project whose production workload binds one managed
+// PostgreSQL database served by provider.
+func cloneWaitFixture(t *testing.T, provider *environmentClonePostgresProvider) (*server, state.Store, state.Account, state.App, *managedpostgres.Service) {
+	t.Helper()
 	srv, store, acct, _, app := newProjectLifecycleFixture(t)
 	ctx := context.Background()
-	provider := &environmentClonePostgresProvider{pendingRestores: 1}
 	registry, err := managedpostgres.NewRegistry(managedpostgres.Config{DefaultRegion: "eu", Defaults: map[string]string{"eu": "test"}, MaxDatabasesPerAccount: 3,
 		Backends: []managedpostgres.BackendConfig{{ID: "test", Driver: "test", Region: "eu", Namespace: "environment-clone"}}},
 		func(string) string { return "" }, map[string]managedpostgres.Factory{
@@ -370,7 +377,33 @@ func TestProjectEnvironmentCloneWaitsForCopyStillRestoring(t *testing.T) {
 		Scope: "default", EnvironmentKey: "DATABASE_URL", Access: managedpostgres.CredentialReadWrite}); err != nil {
 		t.Fatal(err)
 	}
+	// The copy recovers to one second ago, and no recovery point may precede
+	// the source database's creation.
 	time.Sleep(1100 * time.Millisecond)
+	return srv, store, acct, app, service
+}
+
+func liveManagedPostgresDatabases(t *testing.T, service *managedpostgres.Service, accountID string) int {
+	t.Helper()
+	databases, err := service.List(context.Background(), accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := 0
+	for _, database := range databases {
+		if database.DeletedAt == nil {
+			live++
+		}
+	}
+	return live
+}
+
+// environment create --from commits before it answers, so a copy whose first
+// restore pass is still provisioning must be waited for, not rolled back as a
+// conflict (prod 2026-12-04, Neon: "Managed PostgreSQL resource conflict").
+func TestProjectEnvironmentCloneWaitsForCopyStillRestoring(t *testing.T) {
+	provider := &environmentClonePostgresProvider{pendingRestores: 1}
+	srv, store, acct, app, service := cloneWaitFixture(t, provider)
 	req, rec := projectRequest(http.MethodPost, "/v1/projects/shop/environments", "shop", []byte(`{"slug":"staging","from_environment":"production"}`))
 	srv.createProjectEnvironment(rec, req, acct)
 	if rec.Code != http.StatusCreated {
@@ -379,21 +412,31 @@ func TestProjectEnvironmentCloneWaitsForCopyStillRestoring(t *testing.T) {
 	if len(provider.restores) != 1 || provider.inspects == 0 {
 		t.Fatalf("clone should make one copy and wait on it: restores=%d inspects=%d", len(provider.restores), provider.inspects)
 	}
-	secret, err := store.GetAppSecretInScope(ctx, acct.ID, app.ID, "staging", "DATABASE_URL")
+	secret, err := store.GetAppSecretInScope(context.Background(), acct.ID, app.ID, "staging", "DATABASE_URL")
 	if err != nil || secret.Key != "DATABASE_URL" {
 		t.Fatalf("cloned environment lacks its copy's binding: %+v %v", secret, err)
 	}
-	copies, err := service.List(ctx, acct.ID)
-	if err != nil {
-		t.Fatal(err)
+	if live := liveManagedPostgresDatabases(t, service, acct.ID); live != 2 {
+		t.Fatalf("want the source and one copy, got %d live databases", live)
 	}
-	live := 0
-	for _, database := range copies {
-		if database.DeletedAt == nil {
-			live++
-		}
+}
+
+// A copy created by the first pass while still restoring is adopted by the
+// next pass with created=false; if the clone then fails, its rollback must
+// still delete that copy instead of leaking it against the database quota.
+func TestProjectEnvironmentCloneRollsBackCopyAdoptedWhileRestoring(t *testing.T) {
+	provider := &environmentClonePostgresProvider{pendingRestores: 1}
+	srv, _, acct, _, service := cloneWaitFixture(t, provider)
+	provider.issueErr = managedpostgres.ErrUnavailable
+	req, rec := projectRequest(http.MethodPost, "/v1/projects/shop/environments", "shop", []byte(`{"slug":"staging","from_environment":"production"}`))
+	srv.createProjectEnvironment(rec, req, acct)
+	if rec.Code < 400 {
+		t.Fatalf("clone with a failing binding answered %d: %s", rec.Code, rec.Body.String())
 	}
-	if live != 2 {
-		t.Fatalf("want the source and one copy, got %d live databases: %+v", live, copies)
+	if provider.inspects == 0 {
+		t.Fatalf("copy was not waited on before the binding failed")
+	}
+	if live := liveManagedPostgresDatabases(t, service, acct.ID); live != 1 {
+		t.Fatalf("failed clone left its copy: %d live databases, want only the source", live)
 	}
 }
