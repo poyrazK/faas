@@ -146,6 +146,24 @@ func TestDesktopEvalServerRunsTheToolsThroughExec(t *testing.T) {
 func TestDesktopEvalTreeVariants(t *testing.T) {
 	for _, always := range []bool{false, true} {
 		cs := connectDesktopEvalOpts(t, DesktopEvalOptions{Exec: (&fakeEvalDesktop{}).exec, TreeAlways: always})
+		// The tree field tells the agent the variant's default.
+		list, err := cs.ListTools(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[bool]string{false: "default false", true: "default true"}[always]
+		for _, tool := range list.Tools {
+			raw, _ := json.Marshal(tool.InputSchema)
+			var schema struct {
+				Properties map[string]struct {
+					Description string `json:"description"`
+				} `json:"properties"`
+			}
+			_ = json.Unmarshal(raw, &schema)
+			if got := schema.Properties["tree"].Description; !strings.Contains(got, want) {
+				t.Errorf("always %v: %s tree description %q, want %q in it", always, tool.Name, got, want)
+			}
+		}
 		for _, call := range []struct {
 			name string
 			args map[string]any

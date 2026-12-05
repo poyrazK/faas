@@ -684,9 +684,10 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
   (JPEG by default, or PNG) and its size in pixels; `tree: true` adds the
   focused window's accessibility tree: one numbered `[ref]` line per button,
   field, menu and text, which `element` actions use instead of pixels
-  (`tree_scope: all` reads every window). It is worth it for forms and dense
-  windows; `windows: true` also lists the open windows and the focused one. Read-only connections get it too;
-  like every session call, it keeps the session from closing idle.
+  (`tree_scope: all` reads every window). The tree is worth it for forms and
+  dense windows. `windows: true` also lists the open windows and the focused
+  one. Read-only connections get it too; like every session call, it keeps
+  the session from closing idle.
 - `gregale_act_sandbox_desktop` uses the mouse and keyboard: `click`,
   `double_click`, `triple_click` (selects a line or field), `right_click`,
   `middle_click`, `move` and `drag` at pixel
