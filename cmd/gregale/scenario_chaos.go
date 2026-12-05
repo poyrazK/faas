@@ -96,10 +96,32 @@ func chaosManifestError(err error) error {
 		return fmt.Sprintf("%s must be between %s and %s", parts[1], time.Duration(low)*time.Millisecond, time.Duration(high)*time.Millisecond)
 	})
 	message = strings.NewReplacer("duration_ms", "duration", "latency_ms", "latency").Replace(message)
-	return errors.New(message)
+	return rewordedError{message: message, cause: err}
 }
 
 var chaosMillisRangeRE = regexp.MustCompile(`(duration|latency)_ms must be between (\d+) and (\d+)`)
+
+// applyTestChaosOverride installs a `gregale test chaos` plan on the scenario
+// and checks the whole chaos setup, so `--validate` and a real run refuse the
+// same plans. It returns the error title with the error.
+func applyTestChaosOverride(scenario *testScenario, override *testChaosSpec, engine string) (string, error) {
+	if override != nil {
+		if len(scenario.Steps) > 0 {
+			return "Invalid chaos plan", errors.New("gregale test chaos cannot override a staged scenario; edit the scenario steps instead")
+		}
+		if scenario.Chaos != nil {
+			return "Invalid chaos plan", errors.New("scenario already declares chaos rules; remove the manifest plan before using gregale test chaos")
+		}
+		scenario.Chaos = override
+	}
+	if err := validateScenarioChaos(*scenario); err != nil {
+		return "Invalid chaos plan", err
+	}
+	if scenario.Chaos != nil && engine != "real-vm" {
+		return "Invalid chaos engine", errors.New("scenario chaos requires --engine real-vm; local and simulated runs do not apply proxy faults")
+	}
+	return "", nil
+}
 
 func validateScenarioChaos(scenario testScenario) error {
 	if scenario.Chaos == nil {
@@ -121,7 +143,7 @@ func validateScenarioChaosSpec(scenario testScenario, spec *testChaosSpec) error
 	// Restart steps call the primary workload `app`; chaos rules name every
 	// workload as the platform registers it, the primary by its project.
 	for i, rule := range plan.Rules {
-		if rule.To == "app" || rule.From == "app" {
+		if _, declared := workloads["app"]; !declared && (rule.To == "app" || rule.From == "app") {
 			return fmt.Errorf("rule %d: chaos rules name the primary workload by its project, %q, not \"app\"", i+1, scenario.Project)
 		}
 	}

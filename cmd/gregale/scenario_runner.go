@@ -594,8 +594,8 @@ func cmdTestWithChaos(args []string, chaosOverride *testChaosSpec) int {
 			if !ok {
 				return printErr("Unknown scenario", fmt.Errorf("%q is not declared in %s", *scenarioName, *manifestPath))
 			}
-			if err := validateScenarioChaosSpec(scenario, chaosOverride); err != nil {
-				return printErr("Invalid chaos plan", err)
+			if title, err := applyTestChaosOverride(&scenario, chaosOverride, *engine); err != nil {
+				return printErr(title, err)
 			}
 		}
 		return validateTestManifestForEngine(scenarios, sourceDir, *scenarioName, *engine, profiles...)
@@ -624,20 +624,8 @@ func cmdTestWithChaos(args []string, chaosOverride *testChaosSpec) int {
 	if !ok {
 		return printErr("Unknown scenario", fmt.Errorf("%q is not declared in %s", *scenarioName, *manifestPath))
 	}
-	if chaosOverride != nil {
-		if len(scenario.Steps) > 0 {
-			return printErr("Invalid chaos plan", errors.New("gregale test chaos cannot override a staged scenario; edit the scenario steps instead"))
-		}
-		if scenario.Chaos != nil {
-			return printErr("Invalid chaos plan", errors.New("scenario already declares chaos rules; remove the manifest plan before using gregale test chaos"))
-		}
-		scenario.Chaos = chaosOverride
-	}
-	if err := validateScenarioChaos(scenario); err != nil {
-		return printErr("Invalid chaos plan", err)
-	}
-	if scenario.Chaos != nil && *engine != "real-vm" {
-		return printErr("Invalid chaos engine", errors.New("scenario chaos requires --engine real-vm; local and simulated runs do not apply proxy faults"))
+	if title, err := applyTestChaosOverride(&scenario, chaosOverride, *engine); err != nil {
+		return printErr(title, err)
 	}
 	if len(scenario.Steps) > 0 && *engine != "real-vm" {
 		return printErr("Invalid staged scenario engine", errors.New("staged scenarios require --engine real-vm"))
@@ -858,7 +846,9 @@ func decodeTestManifestDocument(data []byte, absolute string, fieldsForScenario 
 			switch {
 			case service == scenario.Project:
 				return testManifest{}, "", fmt.Errorf("scenario %q service %q has the project's name, which names the primary workload; rename the service", name, service)
-			case service == "app":
+			case service == "app" && scenarioHasRestartSteps(scenario):
+				// Only ambiguous where restart steps name the primary `app`;
+				// manifests without restarts keep loading.
 				return testManifest{}, "", fmt.Errorf("scenario %q service name \"app\" is reserved for the primary workload in restart steps; rename the service", name)
 			case !api.ValidAppSlug(service):
 				return testManifest{}, "", fmt.Errorf("scenario %q service %q needs a name of 3 to 40 lowercase letters, digits and hyphens", name, service)
@@ -2652,9 +2642,15 @@ func verifyWakeBootMethod(ctx context.Context, client testWakeBootClient, slug, 
 	}
 }
 
-// releaseUnconfirmedTestSession destroys a test session whose create request
-// may have committed without its response arriving: an interrupt, a timeout
-// or a lost connection. A request the API refused created nothing.
+func scenarioHasRestartSteps(scenario testScenario) bool {
+	for _, step := range scenario.Steps {
+		if step.Restart != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // testSessionLease bounds how long a test workload outlives a CLI that was
 // killed before cleanup (SIGKILL, a CI job timeout). The CLI still destroys
 // every session itself; the lease is only the backstop, so it is the scenario
@@ -2665,6 +2661,9 @@ func testSessionLease(timeout time.Duration) time.Duration {
 	return max(timeout+30*time.Minute, api.DeveloperLeaseMin)
 }
 
+// releaseUnconfirmedTestSession destroys a test session whose create request
+// may have committed without its response arriving: an interrupt, a timeout
+// or a lost connection. A request the API refused created nothing.
 func releaseUnconfirmedTestSession(ctx context.Context, client *Client, project, runID string, createErr error) {
 	var apiErr *APIError
 	if errors.As(createErr, &apiErr) {

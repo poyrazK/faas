@@ -23,7 +23,10 @@ const scenarioTestsJoinCommand = "gregale previews join scenario_tests"
 // request as a missing route, so a bare 404 is all the CLI sees.
 func scenarioTestsOptInHint(err error) string {
 	var apiErr *api.APIError
-	if !errors.As(err, &apiErr) || apiErr.Problem.Status != http.StatusNotFound {
+	// Only the gate's missing-route answer; a 404 for a reaped session has
+	// its own detail and nothing to do with the preview.
+	if !errors.As(err, &apiErr) || apiErr.Problem.Status != http.StatusNotFound ||
+		(apiErr.Problem.Detail != "" && apiErr.Problem.Detail != "no such API route") {
 		return ""
 	}
 	return "; scenario tests are a preview: join it with `" + scenarioTestsJoinCommand + "`, then rerun"

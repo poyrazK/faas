@@ -512,7 +512,11 @@ func finishTestRunReports(suite string, results []testRunReceipt, reportPath, ju
 			_, _ = fmt.Fprintf(osStdout, "  failed: %s (%s)%s\n", receipt.Scenario, testRunLabel(receipt), firstLineSuffix(receipt.Error))
 		}
 	}
-	printTestReplayHints(results, reportPath)
+	// A replay hint names the saved report, so it waits for every report to
+	// be written; an unsaved report would make the hint fail.
+	if len(outputErrors) == 0 {
+		printTestReplayHints(results, reportPath)
+	}
 	if err := errors.Join(outputErrors...); err != nil {
 		return printErr("Could not save test reports", &exitErr{msg: err.Error(), code: 1})
 	}

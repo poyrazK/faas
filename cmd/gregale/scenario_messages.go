@@ -1,10 +1,19 @@
 package main
 
 import (
-	"errors"
 	"regexp"
 	"strings"
 )
+
+// rewordedError shows a message rewritten in manifest terms while keeping
+// the original error in the chain for errors.Is and errors.As.
+type rewordedError struct {
+	message string
+	cause   error
+}
+
+func (e rewordedError) Error() string { return e.message }
+func (e rewordedError) Unwrap() error { return e.cause }
 
 // yaml.v3 reports an unknown key as "field members not found in type
 // main.testSuite" and a type mismatch as "... into Go struct field
@@ -51,5 +60,5 @@ func testManifestYAMLError(err error) error {
 	message := strings.Replace(err.Error(), "yaml: unmarshal errors:\n  ", "", 1)
 	message = testManifestUnknownFieldRE.ReplaceAllString(message, "unknown field $1")
 	message = testManifestStructFieldRE.ReplaceAllString(message, " into a $1 field")
-	return errors.New(message)
+	return rewordedError{message: message, cause: err}
 }

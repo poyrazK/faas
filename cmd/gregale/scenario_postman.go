@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -289,9 +290,16 @@ func (p *postmanImporter) items(items []postmanItem, auth json.RawMessage, defau
 			return errors.New("collection exceeds 100 requests; split it into smaller scenarios")
 		}
 		p.seen++
+		var saved postmanImporterState
+		if p.skipUnsupported {
+			saved = p.snapshot()
+		}
 		step, err := p.request(item, itemAuth, itemDefaults)
 		if err != nil {
 			if p.skipUnsupported {
+				// A skipped request must not leave its origin, variables,
+				// names or counters behind for the requests that follow.
+				p.restore(saved)
 				p.skipped = append(p.skipped, postmanSkipped{Name: item.Name, Reason: err.Error()})
 				continue
 			}
@@ -300,6 +308,23 @@ func (p *postmanImporter) items(items []postmanItem, auth json.RawMessage, defau
 		p.steps = append(p.steps, step)
 	}
 	return nil
+}
+
+// postmanImporterState is the part of the importer one request can change.
+type postmanImporterState struct {
+	origin                  string
+	variables, fields       map[string]string
+	usedNames               map[string]bool
+	scripts, statusDefaults int
+}
+
+func (p *postmanImporter) snapshot() postmanImporterState {
+	return postmanImporterState{origin: p.origin, variables: maps.Clone(p.variables), fields: maps.Clone(p.fields),
+		usedNames: maps.Clone(p.usedNames), scripts: p.scripts, statusDefaults: p.statusDefaults}
+}
+
+func (p *postmanImporter) restore(s postmanImporterState) {
+	p.origin, p.variables, p.fields, p.usedNames, p.scripts, p.statusDefaults = s.origin, s.variables, s.fields, s.usedNames, s.scripts, s.statusDefaults
 }
 
 func (p *postmanImporter) template(input string, escape func(string) string) (string, error) {

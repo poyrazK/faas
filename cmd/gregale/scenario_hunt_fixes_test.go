@@ -81,10 +81,10 @@ func TestRegisterScenarioTestRunMarksRunAndFallsBackForOlderServers(t *testing.T
 }
 
 func TestScenarioTestsOptInHintOnlyForNotFound(t *testing.T) {
-	if hint := main.ScenarioTestsOptInHint(problem(http.StatusNotFound, "not found")); !strings.Contains(hint, "gregale previews join scenario_tests") {
+	if hint := main.ScenarioTestsOptInHint(problem(http.StatusNotFound, "no such API route")); !strings.Contains(hint, "gregale previews join scenario_tests") {
 		t.Fatalf("404 hint = %q", hint)
 	}
-	for _, err := range []error{nil, errors.New("dial tcp: refused"), problem(http.StatusForbidden, "forbidden")} {
+	for _, err := range []error{nil, errors.New("dial tcp: refused"), problem(http.StatusForbidden, "forbidden"), problem(http.StatusNotFound, "test developer session is unavailable")} {
 		if hint := main.ScenarioTestsOptInHint(err); hint != "" {
 			t.Fatalf("hint for %v = %q, want none", err, hint)
 		}
@@ -193,7 +193,9 @@ scenarios:
 	cases := []struct {
 		name, body, wantErr string
 	}{
-		{"service named app", "    services:\n      app:\n        fixture: delivery-sink\n", `"app"`},
+		// `app` is reserved only when restart steps use it; manifests
+		// without restarts keep loading.
+		{"service named app without restarts", "    services:\n      app:\n        fixture: delivery-sink\n", ""},
 		{"service named like the project", "    services:\n      export-api:\n        fixture: delivery-sink\n", "project"},
 		{"unknown key", "    servicez: {}\n", "unknown field servicez"},
 	}
@@ -204,6 +206,12 @@ scenarios:
 				t.Fatal(err)
 			}
 			_, _, err := main.ReadTestManifestDocument(path, func(string, main.TestScenario) []string { return nil })
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("err = %v, want the manifest to load", err)
+				}
+				return
+			}
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("err = %v, want it to mention %s", err, tc.wantErr)
 			}

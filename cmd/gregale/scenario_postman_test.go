@@ -254,6 +254,24 @@ func TestPostmanImportSkipUnsupportedKeepsConvertibleRequests(t *testing.T) {
 	if len(importer.steps) != 1 || len(importer.skipped) != 1 || importer.skipped[0].Name != "upload" || importer.skipped[0].Reason == "" {
 		t.Fatalf("steps=%d skipped=%+v, want health imported and upload skipped with a reason", len(importer.steps), importer.skipped)
 	}
+
+	// A skipped first request must not fix the origin or add case inputs.
+	collection["item"] = []any{
+		map[string]any{"name": "token", "request": map[string]any{"method": "POST", "url": "https://auth.invalid/{{tenant}}/token", "body": map[string]any{"mode": "formdata"}}},
+		map[string]any{"name": "health", "request": map[string]any{"method": "GET", "url": "https://example.invalid/health"}},
+		map[string]any{"name": "ready", "request": map[string]any{"method": "GET", "url": "https://example.invalid/ready"}},
+	}
+	if body, err = json.Marshal(collection); err != nil {
+		t.Fatal(err)
+	}
+	importer = newPostmanTestImporter()
+	importer.skipUnsupported = true
+	if err := importer.load(body); err != nil {
+		t.Fatalf("skip-unsupported import with a skipped first request: %v", err)
+	}
+	if len(importer.steps) != 2 || len(importer.skipped) != 1 || len(importer.fields) != 0 {
+		t.Fatalf("steps=%d skipped=%+v fields=%v, want both API requests kept and no case inputs from the skipped one", len(importer.steps), importer.skipped, importer.fields)
+	}
 }
 
 func TestPostmanImportBoundsDocumentsFoldersRequestsAndInputs(t *testing.T) {
