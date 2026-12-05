@@ -203,7 +203,7 @@ func (s *Service) reservationLimit(ctx context.Context, accountID string) (int, 
 }
 
 func (s *Service) Create(ctx context.Context, request CreateRequest) (Database, error) {
-	return s.create(ctx, request, "")
+	return s.create(ctx, request, "", Backend{})
 }
 
 // CreateWithID is for durable workflows which reserve a resource identity
@@ -213,10 +213,10 @@ func (s *Service) CreateWithID(ctx context.Context, request CreateRequest, id st
 	if _, err := uuid.Parse(id); err != nil {
 		return Database{}, ErrInvalid
 	}
-	return s.create(ctx, request, id)
+	return s.create(ctx, request, id, Backend{})
 }
 
-func (s *Service) create(ctx context.Context, request CreateRequest, reservedID string) (Database, error) {
+func (s *Service) create(ctx context.Context, request CreateRequest, reservedID string, backend Backend) (Database, error) {
 	if !s.provisioningEnabled() {
 		return Database{}, ErrProvisioningClosed
 	}
@@ -226,6 +226,7 @@ func (s *Service) create(ctx context.Context, request CreateRequest, reservedID 
 	if !ValidName(request.Name) {
 		return Database{}, errInvalidName
 	}
+	rehearsal := backend.ID != "" && request.Name == migrationRehearsalDatabaseName(reservedID)
 	if err := request.Spec.Validate(); err != nil {
 		return Database{}, err
 	}
@@ -240,10 +241,12 @@ func (s *Service) create(ctx context.Context, request CreateRequest, reservedID 
 		if reservedID != "" && existing.ID != reservedID || !existing.Preview.IsZero() {
 			return Database{}, ErrConflict
 		}
-		if _, err := s.Get(ctx, existing.AccountID, existing.ID); err != nil {
-			return Database{}, err
+		if !rehearsal {
+			if _, err := s.Get(ctx, existing.AccountID, existing.ID); err != nil {
+				return Database{}, err
+			}
 		}
-		if existing.Spec != request.Spec {
+		if existing.Spec != request.Spec || rehearsal && (existing.BackendID != backend.ID || existing.BackendFingerprint != backend.Fingerprint) {
 			return Database{}, fmt.Errorf("%w: a database named %q already exists with a different configuration", ErrConflict, request.Name)
 		}
 		if existing.State == StateReady {
@@ -257,9 +260,11 @@ func (s *Service) create(ctx context.Context, request CreateRequest, reservedID 
 	// Resolve placement before admission: a region with no backend or an
 	// unsupported major is a request error, and must not surface as an
 	// account-wide usage rejection (production-us hunt #9, H9-P101).
-	backend, err := s.registry.Default(request.Spec.Region)
-	if err != nil {
-		return Database{}, err
+	if backend.ID == "" {
+		backend, err = s.registry.Default(request.Spec.Region)
+		if err != nil {
+			return Database{}, err
+		}
 	}
 	if err := backend.Capabilities.SupportsNewDatabase(request.Spec); err != nil {
 		return Database{}, err
@@ -322,6 +327,10 @@ func (s *Service) Restore(ctx context.Context, request RestoreDatabaseRequest) (
 // accepted it and it waits for its next check. That row is provisioning and
 // need not be leased.
 func (s *Service) RestoreWithResult(ctx context.Context, request RestoreDatabaseRequest) (Database, bool, error) {
+	return s.restoreWithResult(ctx, request, nil)
+}
+
+func (s *Service) restoreWithResult(ctx context.Context, request RestoreDatabaseRequest, drill *restoreDrillRun) (Database, bool, error) {
 	// A restore copies a database that exists, so it is recovery, not a new
 	// database: the operations gate decides (ADR-20261103091657).
 	if !s.operationsEnabled() {
@@ -356,6 +365,9 @@ func (s *Service) RestoreWithResult(ctx context.Context, request RestoreDatabase
 	if err != nil {
 		return Database{}, false, err
 	}
+	if drill != nil && !drill.matchesSource(source) {
+		return Database{}, false, errRestoreDrillSourceChanged
+	}
 	if !source.Preview.IsZero() {
 		return Database{}, false, ErrPreviewDatabase
 	}
@@ -375,7 +387,11 @@ func (s *Service) RestoreWithResult(ctx context.Context, request RestoreDatabase
 	// remain in retention: the durable target has already been reserved.
 	existing, err := s.store.FindByName(ctx, request.AccountID, request.Name)
 	if err == nil {
-		if _, err := s.Get(ctx, existing.AccountID, existing.ID); err != nil {
+		if drill != nil {
+			if !drill.ownsCopy(existing) {
+				return Database{}, false, errRestoreDrillCopyConflict
+			}
+		} else if _, err := s.Get(ctx, existing.AccountID, existing.ID); err != nil {
 			return Database{}, false, err
 		}
 		if existing.IsMaskedBranch() || existing.RestoreSourceDatabaseID != request.SourceDatabaseID || !request.Latest && !existing.RestorePointInTime.Equal(request.PointInTime) ||
@@ -464,8 +480,14 @@ func (s *Service) RestoreWithResult(ctx context.Context, request RestoreDatabase
 		}
 		ctx = reserveAsBranch(ctx, reservationLimit)
 	}
+	var targetID string
+	if drill != nil {
+		targetID = drill.targetID
+	} else {
+		targetID = s.newID()
+	}
 	database, created, err := s.store.Reserve(ctx, Database{
-		ID:                      s.newID(),
+		ID:                      targetID,
 		AccountID:               request.AccountID,
 		OrgID:                   source.OrgID,
 		Name:                    request.Name,
@@ -485,6 +507,9 @@ func (s *Service) RestoreWithResult(ctx context.Context, request RestoreDatabase
 	}, reservationLimit)
 	if err != nil {
 		return Database{}, false, quotaDetail(err, reservationLimit)
+	}
+	if drill != nil && !drill.ownsCopy(database) {
+		return Database{}, false, errRestoreDrillCopyConflict
 	}
 	if database.IsMaskedBranch() || database.RestoreSourceDatabaseID != request.SourceDatabaseID || !request.Latest && !database.RestorePointInTime.Equal(request.PointInTime.UTC()) ||
 		!branchExpiryMatches(database, request.TTL) || database.RestoreFromRecovery != regional ||
@@ -660,9 +685,16 @@ func (s *Service) Reconcile(ctx context.Context, accountID, databaseID string) (
 	if err := backend.Capabilities.Supports(database.Spec); err != nil {
 		return Database{}, s.releaseKnownError(ctx, database, StateFailed, "unsupported", err, time.Hour)
 	}
-	providerContext, cancel := context.WithTimeout(ctx, providerTimeout)
+	timedContext, stageTimes := WithStageTimes(ctx)
+	providerContext, cancel := context.WithTimeout(timedContext, providerTimeout)
 	defer cancel()
 	var observed ObservedDatabase
+	if database.RestoreSourceResourceID != "" {
+		defer logRestorePass(ctx, &database, &observed, time.Now(), stageTimes)
+	}
+	// hadVerification: the provider was handed a recorded verification, so
+	// any verification it returns is a confirmation, not a new proof.
+	hadVerification := false
 	if database.ProviderResourceID == "" {
 		if err := s.store.BeginAccounting(ctx, database.ID, leaseToken, s.now()); err != nil {
 			return Database{}, s.releaseProviderError(ctx, database, StateProvisioning, err)
@@ -675,11 +707,13 @@ func (s *Service) Reconcile(ctx context.Context, accountID, databaseID string) (
 			request := RestoreRequest{ResourceID: database.ID, SourceResourceID: database.RestoreSourceResourceID,
 				Spec: database.Spec, PointInTime: database.RestorePointInTime, IdempotencyKey: "restore-" + database.ID,
 				FromRecoveryArchive: database.RestoreFromRecovery, RecoveryTimeline: database.RestoreRecoveryTimeline}
+			restoreStarted := time.Now()
 			if receipts, ok := backend.Provider.(RestoreCreationProvider); ok {
 				observed, err = s.reconcileRestoreCreation(providerContext, receipts, database, request)
 			} else {
 				observed, err = backend.Provider.Restore(providerContext, request)
 			}
+			TimeStage(providerContext, "provider_restore", restoreStarted)
 		} else {
 			observed, err = backend.Provider.Provision(providerContext, ProvisionRequest{
 				ResourceID:     database.ID,
@@ -693,11 +727,14 @@ func (s *Service) Reconcile(ctx context.Context, accountID, databaseID string) (
 			if recordedErr != nil {
 				return Database{}, s.releaseProviderError(ctx, database, StateProvisioning, recordedErr)
 			}
+			hadVerification = recorded != nil
+			inspectStarted := time.Now()
 			observed, err = inspector.InspectRestore(providerContext, database.ProviderResourceID, RestoreRequest{
 				ResourceID: database.ID, SourceResourceID: database.RestoreSourceResourceID,
 				Spec: database.Spec, PointInTime: database.RestorePointInTime, IdempotencyKey: "restore-" + database.ID,
 				Verification: recorded,
 			})
+			TimeStage(providerContext, "provider_inspect", inspectStarted)
 		} else if inspector, ok := backend.Provider.(ProvisionInspector); ok && database.RestoreSourceResourceID == "" {
 			observed, err = inspector.InspectProvision(providerContext, database.ProviderResourceID)
 		} else {
@@ -732,8 +769,15 @@ func (s *Service) Reconcile(ctx context.Context, accountID, databaseID string) (
 		}
 		database.ProviderResourceID = observed.ProviderResourceID
 	}
+	recordStarted := time.Now()
 	if err := s.recordRestoreVerification(ctx, database, observed); err != nil {
 		return Database{}, s.releaseProviderError(ctx, database, StateProvisioning, err)
+	}
+	TimeStage(providerContext, "record_verification", recordStarted)
+	if !hadVerification {
+		confirmStarted := time.Now()
+		observed = s.confirmNewRestoreVerification(providerContext, backend, database, observed)
+		TimeStage(providerContext, "confirm_verification", confirmStarted)
 	}
 	switch observed.Status {
 	case ProviderStatusPending:

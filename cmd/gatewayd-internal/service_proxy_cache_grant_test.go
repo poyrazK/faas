@@ -64,7 +64,7 @@ func TestServiceProxyAuthorizerManagedCacheGrant(t *testing.T) {
 	before := check("no grant", worker, cache, gateway.ErrServiceProxyBindingDenied)
 	check("declared caller without a grant", declared, cache, gateway.ErrServiceProxyBindingDenied)
 	for _, app := range []state.App{worker, declared} {
-		if err := store.GrantManagedValkeyCache(ctx, cache.ID, app.ID, account.ID); err != nil {
+		if err := store.GrantManagedValkeyCache(ctx, state.ManagedValkeyCacheGrant{CacheAppID: cache.ID, AppID: app.ID, AccountID: account.ID}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -76,8 +76,8 @@ func TestServiceProxyAuthorizerManagedCacheGrant(t *testing.T) {
 	// A grant names one cache; it opens nothing else outside the project.
 	check("grant does not reach another app", worker, plain, gateway.ErrServiceProxyBindingDenied)
 
-	if revoked, err := store.RevokeManagedValkeyCacheGrant(ctx, cache.ID, worker.ID); err != nil || !revoked {
-		t.Fatalf("RevokeManagedValkeyCacheGrant = %v, %v; want true", revoked, err)
+	if _, err := store.RevokeManagedValkeyCacheGrant(ctx, cache.ID, worker.ID); err != nil {
+		t.Fatalf("RevokeManagedValkeyCacheGrant: %v", err)
 	}
 	check("revoked", worker, cache, gateway.ErrServiceProxyBindingDenied)
 	check("other grant kept", declared, cache, nil)

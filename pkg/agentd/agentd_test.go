@@ -38,6 +38,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 	pool := pgtest.Open(t)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
+		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
+		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
 			UNIQUE (account_id, id));
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id),
@@ -85,7 +87,18 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 	// Persistent sessions (ADR-20261122132055): the first is NO TRANSACTION,
 	// so each runs statement by statement as goose runs it.
 	for _, name := range []string{"20261126171607100_sandbox_sessions_persistent.sql", "20261126171607200_sandbox_session_captures.sql",
-		"20261126171607300_sandbox_volumes.sql", "20261127074004247_sandbox_session_forks.sql", "20261128170918790_sandbox_storage_hours.sql"} {
+		"20261126171607300_sandbox_volumes.sql", "20261127074004247_sandbox_session_forks.sql", "20261128170918790_sandbox_storage_hours.sql",
+		"20261130084554100_sandbox_browser_profiles.sql", "20261130084554200_sandbox_browser_profiles_idx.sql",
+		"20261130084554700_sandbox_storage_hours_browser_profiles.sql", "20261201164451100_sandbox_browser_recordings.sql",
+		"20261201164451200_sandbox_storage_hours_browser_recordings.sql",
+		"20261202085353100_sandbox_sessions_desktop.sql",
+		"20261202085353200_sandbox_actions_desktop.sql", "20261202085353300_sandbox_actions_desktop_validate.sql",
+		// ADR-20261202083459: browser challenges, egress proxies.
+		"20261203080756100_sandbox_browser_challenges.sql", "20261203080756200_sandbox_egress_proxies.sql",
+		// ADR-20261124075005 amendment 10: desktop profiles.
+		"20261204070303100_sandbox_desktop_profiles.sql", "20261204070303200_sandbox_desktop_profiles_validate.sql",
+		// ADR-20261203195815: organization profiles and session caps.
+		"20261204101334100_sandbox_browser_org_profiles_caps.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -95,6 +108,12 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		}
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id) VALUES ($1)`, account); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO orgs (id, plan) VALUES ($1, 'scale')`, agentdTestOrg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO resource_namespaces VALUES ($1), ($2)`, account, agentdTestOrg); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO github_installations (account_id, installation_id) VALUES ($1, 42)`, account); err != nil {

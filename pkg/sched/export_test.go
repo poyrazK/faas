@@ -339,8 +339,8 @@ var ReadWakeRPC = readWakeRPC
 // XWakeLeaderBudget is the deadline a coordinated wake's leader runs under.
 func (e *Engine) XWakeLeaderBudget() time.Duration { return e.wakeLeaderBudget() }
 
-func (e *Engine) XWithPublicAPIURL(env []fcvm.APIEnvEntry) []fcvm.APIEnvEntry {
-	return e.withPublicAPIURL(env)
+func (e *Engine) XWithPublicAPIURL(app state.App, env []fcvm.APIEnvEntry) []fcvm.APIEnvEntry {
+	return e.withPublicAPIURL(app, env)
 }
 
 // XSpendCapSubject is the billing subject whose spend cap governs app.
@@ -1498,4 +1498,12 @@ func (e *Engine) XWithWorkloadS3Env(app state.App, env []fcvm.APIEnvEntry) []fcv
 // (ADR-20261128090000).
 func StaticEgressNodesForTest(ctx context.Context, store state.Store, accountID, ip string) (bool, []string, error) {
 	return staticEgressNodes(ctx, store, accountID, ip)
+}
+
+// SandboxCaptureTimeout exposes sandboxCaptureTimeout (ADR-20261124075005 amendment 5).
+func SandboxCaptureTimeout(spec SandboxSpec) time.Duration { return sandboxCaptureTimeout(spec) }
+
+// PrewarmHasHeadroom exposes prewarmHasHeadroom (ADR-20261128180407 amendment 2 §5).
+func PrewarmHasHeadroom(residentMB, ceilingMB, ramMB int) bool {
+	return prewarmHasHeadroom(residentMB, ceilingMB, ramMB)
 }

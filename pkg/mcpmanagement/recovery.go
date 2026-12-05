@@ -265,6 +265,16 @@ func (m *management) toolErrorForCall(name string, args any, err error) *mcp.Cal
 		}
 		return errorResult(p)
 	}
+	if p.Code == api.CodePlanLimitApps && (name == "gregale_plan_upload_deploy" || name == "gregale_plan_local_deploy" ||
+		name == "gregale_apply_upload_deploy" || name == "gregale_apply_local_deploy") {
+		// Replaying unchanged inputs cannot create capacity. Never recommend
+		// a destructive cleanup or a different target automatically.
+		p.Recovery = Recovery{Action: "stop"}
+		if p.Hint == "" {
+			p.Hint = "Have the owner make capacity available before planning this new app again."
+		}
+		return errorResult(p)
+	}
 	if lookup.PlanID != "" {
 		m.mu.Lock()
 		plan := m.plans[lookup.PlanID]
@@ -292,6 +302,11 @@ func (m *management) toolErrorForCall(name string, args any, err error) *mcp.Cal
 	if !m.toolWrites[name] && p.Recovery.Action == "inspect" && p.Code != api.CodeQuotaExhausted && (p.Status == 429 || p.Status >= 500 || p.Code == "timeout") {
 		// Reads can be retried with their original selectors, which are not echoed.
 		p.Recovery = Recovery{Action: "retry_read", Tool: name, ReuseInputs: true}
+	}
+	var recheck *verificationRecheckError
+	if name == "gregale_verify_incident_recovery" && errors.As(err, &recheck) &&
+		(p.Recovery.Action == "retry_read" || p.Recovery.Action == "inspect" && p.Code != api.CodeQuotaExhausted) {
+		p.Recovery = *verificationRetry(recheck.rollout)
 	}
 	if p.Recovery.Action == "retry_same_plan" || p.Recovery.Action == "retry_read" {
 		p.Recovery.AfterSeconds = p.RetryAfterSeconds

@@ -26,6 +26,12 @@ func webhookSecretEnv(provider string) string {
 	return strings.ToUpper(provider) + "_WEBHOOK_SECRET"
 }
 
+// webhookName is the scaffold's endpoint name for provider; names allow
+// hyphens, not the underscore in standard_webhooks.
+func webhookName(provider string) string {
+	return strings.ReplaceAll(provider, "_", "-")
+}
+
 // nodeConfig is the handler's config literal (camelCase keys).
 func nodeConfig(o addFunctionOptions) string {
 	switch o.Trigger {
@@ -36,7 +42,7 @@ func nodeConfig(o addFunctionOptions) string {
 	case "bucket":
 		return fmt.Sprintf("{\n  bucketEvents: [{ bucket: %q, events: [\"s3:ObjectCreated:*\"] }],\n}", o.Bucket)
 	case "webhook":
-		return fmt.Sprintf("{\n  // Export %s when you deploy; the endpoint URL is printed once.\n  webhooks: [{ name: %q, provider: %q, signingSecretEnv: %q }],\n}", webhookSecretEnv(o.Provider), o.Provider, o.Provider, webhookSecretEnv(o.Provider))
+		return fmt.Sprintf("{\n  // Export %s when you deploy; the endpoint URL is printed once.\n  webhooks: [{ name: %q, provider: %q, signingSecretEnv: %q }],\n}", webhookSecretEnv(o.Provider), webhookName(o.Provider), o.Provider, webhookSecretEnv(o.Provider))
 	}
 	return "{\n  // Settings such as ramMb, requestTimeoutS, cron or queue go here.\n}"
 }
@@ -51,7 +57,7 @@ func pythonConfig(o addFunctionOptions) string {
 	case "bucket":
 		return fmt.Sprintf("{\n    \"bucket_events\": [{\"bucket\": %q, \"events\": [\"s3:ObjectCreated:*\"]}],\n}", o.Bucket)
 	case "webhook":
-		return fmt.Sprintf("{\n    # Export %s when you deploy; the endpoint URL is printed once.\n    \"webhooks\": [{\"name\": %q, \"provider\": %q, \"signing_secret_env\": %q}],\n}", webhookSecretEnv(o.Provider), o.Provider, o.Provider, webhookSecretEnv(o.Provider))
+		return fmt.Sprintf("{\n    # Export %s when you deploy; the endpoint URL is printed once.\n    \"webhooks\": [{\"name\": %q, \"provider\": %q, \"signing_secret_env\": %q}],\n}", webhookSecretEnv(o.Provider), webhookName(o.Provider), o.Provider, webhookSecretEnv(o.Provider))
 	}
 	return "{\n    # Settings such as ram_mb, request_timeout_s, cron or queue go here.\n}"
 }

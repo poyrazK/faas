@@ -45,6 +45,8 @@ var (
 	// ErrDatabaseBound means the database's outbox already belongs to another
 	// Commit source: one database feeds exactly one source.
 	ErrDatabaseBound = errors.New("commit: database outbox is bound to another source")
+	// ErrChangesBindingMissing means a restore found no previous outbox binding.
+	ErrChangesBindingMissing = errors.New("commit: database outbox has no existing source binding")
 	// ErrRelayRoleUnsafe means a role with the relay's name exists with
 	// attributes the relay must never hold.
 	ErrRelayRoleUnsafe = errors.New("commit: changes relay role holds elevated attributes")
@@ -113,6 +115,13 @@ type ChangesInstall struct {
 	Feeds    []ChangeFeed
 	// RelayPassword becomes the relay login's password (created or rotated).
 	RelayPassword string
+	// PreserveRelayPassword reuses an installed relay login and its credential.
+	PreserveRelayPassword bool
+	// RequireBoundSource is used for restore, which must keep the existing
+	// customer outbox identity before releasing any unactivated reservation.
+	RequireBoundSource bool
+	// CaptureID is the control-plane activation marker for self-managed capture.
+	CaptureID string
 	// SchemaOwner, when set, is assumed with SET LOCAL ROLE after the relay
 	// login is created, so the outbox and capture functions belong to the
 	// customer schema owner (managed PostgreSQL). BYO installs leave it empty
@@ -146,19 +155,27 @@ func InstallChanges(ctx context.Context, tx pgx.Tx, in ChangesInstall) (ChangesI
 	if err != nil {
 		return ChangesInstallResult{}, err
 	}
-	if len(in.RelayPassword) < 32 {
+	if !in.PreserveRelayPassword && len(in.RelayPassword) < 32 {
 		return ChangesInstallResult{}, errors.New("commit: relay password must be at least 32 characters")
 	}
-	if err := ensureRelayRole(ctx, tx, role, in.RelayPassword); err != nil {
+	if err := lockChangesInstall(ctx, tx); err != nil {
+		return ChangesInstallResult{}, err
+	}
+	if err := ensureRelayRole(ctx, tx, role, in.RelayPassword, in.PreserveRelayPassword); err != nil {
 		return ChangesInstallResult{}, err
 	}
 	if err := assumeSchemaOwner(ctx, tx, in.SchemaOwner); err != nil {
 		return ChangesInstallResult{}, err
 	}
+	// Capture writers take the application table before the outbox. Lock
+	// every affected table in the same order before the schema upgrade.
+	if err := lockChangesFeedTables(ctx, tx, in.Feeds); err != nil {
+		return ChangesInstallResult{}, err
+	}
 	if _, err := tx.Exec(ctx, Schema); err != nil {
 		return ChangesInstallResult{}, fmt.Errorf("commit: install outbox: %w", err)
 	}
-	if err := bindOutbox(ctx, tx, in.SourceID); err != nil {
+	if err := bindOutbox(ctx, tx, in.SourceID, in.RequireBoundSource); err != nil {
 		return ChangesInstallResult{}, err
 	}
 	var canInsert bool
@@ -185,6 +202,11 @@ func InstallChanges(ctx context.Context, tx pgx.Tx, in ChangesInstall) (ChangesI
 			return ChangesInstallResult{}, fmt.Errorf("commit: install feed %s on %s: %w", f.Name, f.Table, err)
 		}
 	}
+	if in.CaptureID != "" {
+		if _, err := tx.Exec(ctx, `UPDATE public.gregale_commit_binding SET changes_capture_id=$1::uuid WHERE singleton`, in.CaptureID); err != nil {
+			return ChangesInstallResult{}, fmt.Errorf("commit: record capture activation marker: %w", err)
+		}
+	}
 	if err := grantRelay(ctx, tx, role); err != nil {
 		return ChangesInstallResult{}, err
 	}
@@ -198,7 +220,7 @@ func InstallChanges(ctx context.Context, tx pgx.Tx, in ChangesInstall) (ChangesI
 // use. Managed credential roles and platform default privileges (Supabase's
 // anon and authenticated, a managed database's app logins) grant every table
 // in public; left in place, any of them could read, forge or delete changes.
-var CaptureTables = []string{"gregale_outbox", "gregale_commit_binding"}
+var CaptureTables = []string{"gregale_outbox", "gregale_commit_binding", "gregale_changes_heads", "gregale_changes_row_lanes"}
 
 // restrictCaptureTables revokes every grant on the capture tables except the
 // relay's, then proves no other role can touch them. Superusers and members
@@ -268,6 +290,23 @@ func assumeSchemaOwner(ctx context.Context, tx pgx.Tx, owner string) error {
 	return nil
 }
 
+// LockChangesConnection serializes the whole self-managed lifecycle against
+// other local installers, including the control-plane write after COMMIT.
+// The owner connection must be closed to release the session lock.
+func LockChangesConnection(ctx context.Context, conn *pgx.Conn) error {
+	_, err := conn.Exec(ctx, `SELECT pg_catalog.pg_advisory_lock(
+ pg_catalog.hashtextextended('gregale/postgres-changes/install',0))`)
+	return err
+}
+
+func lockChangesInstall(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_catalog.pg_advisory_xact_lock(
+ pg_catalog.hashtextextended('gregale/postgres-changes/install',0))`); err != nil {
+		return fmt.Errorf("commit: lock Postgres Changes installation: %w", err)
+	}
+	return nil
+}
+
 // RemoveChanges drops every capture trigger and the relay login of a source.
 // The outbox and any changes still in it are kept; the source's relay stops
 // when the source is paused.
@@ -276,8 +315,39 @@ func RemoveChanges(ctx context.Context, tx pgx.Tx, sourceID, schemaOwner string)
 	if err != nil {
 		return nil, err
 	}
+	if err := lockChangesInstall(ctx, tx); err != nil {
+		return nil, err
+	}
 	if err := assumeSchemaOwner(ctx, tx, schemaOwner); err != nil {
 		return nil, err
+	}
+	var bindingExists bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('public.gregale_commit_binding') IS NOT NULL`).Scan(&bindingExists); err != nil || !bindingExists {
+		return nil, err
+	}
+	var matches bool
+	err = tx.QueryRow(ctx, `SELECT source_id=$1::uuid FROM public.gregale_commit_binding WHERE singleton FOR SHARE`, sourceID).Scan(&matches)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !matches {
+		return nil, ErrDatabaseBound
+	}
+	if err := lockChangesFeedTables(ctx, tx, nil); err != nil {
+		return nil, err
+	}
+	var stamped bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_attribute
+ WHERE attrelid='public.gregale_commit_binding'::regclass AND attname='changes_capture_id' AND NOT attisdropped)`).Scan(&stamped); err != nil {
+		return nil, err
+	}
+	if stamped {
+		if _, err := tx.Exec(ctx, `UPDATE public.gregale_commit_binding SET changes_capture_id=NULL WHERE singleton`); err != nil {
+			return nil, err
+		}
 	}
 	var installed bool
 	if err := tx.QueryRow(ctx, `SELECT to_regprocedure('public.gregale_changes_capture()') IS NOT NULL`).Scan(&installed); err != nil {
@@ -295,7 +365,7 @@ func RemoveChanges(ctx context.Context, tx pgx.Tx, sourceID, schemaOwner string)
 	}
 	if exists {
 		r := pgx.Identifier{role}.Sanitize()
-		for _, table := range []string{"public.gregale_outbox", "public.gregale_commit_binding"} {
+		for _, table := range []string{"public.gregale_outbox", "public.gregale_commit_binding", "public.gregale_changes_heads"} {
 			var present bool
 			if err := tx.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&present); err != nil {
 				return nil, err
@@ -323,19 +393,25 @@ func RemoveChanges(ctx context.Context, tx pgx.Tx, sourceID, schemaOwner string)
 	return removed, nil
 }
 
-func ensureRelayRole(ctx context.Context, tx pgx.Tx, role, password string) error {
-	verifier, err := scramVerifier(password)
-	if err != nil {
-		return err
-	}
-	var exists, elevated bool
-	err = tx.QueryRow(ctx, `SELECT true, rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls
- FROM pg_catalog.pg_roles WHERE rolname = $1`, role).Scan(&exists, &elevated)
+func ensureRelayRole(ctx context.Context, tx pgx.Tx, role, password string, preserve bool) error {
+	var exists, elevated, canLogin bool
+	err := tx.QueryRow(ctx, `SELECT true, rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls, rolcanlogin
+ FROM pg_catalog.pg_roles WHERE rolname = $1`, role).Scan(&exists, &elevated, &canLogin)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("commit: inspect relay role: %w", err)
 	}
 	if elevated {
 		return ErrRelayRoleUnsafe
+	}
+	if preserve {
+		if !exists || !canLogin {
+			return errors.New("commit: existing relay login unavailable")
+		}
+		return nil
+	}
+	verifier, err := scramVerifier(password)
+	if err != nil {
+		return err
 	}
 	verb := "CREATE ROLE "
 	if exists {
@@ -354,16 +430,62 @@ func quoteLiteral(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
-func bindOutbox(ctx context.Context, tx pgx.Tx, sourceID string) error {
-	if _, err := tx.Exec(ctx, `INSERT INTO public.gregale_commit_binding(source_id) VALUES ($1::uuid) ON CONFLICT (singleton) DO NOTHING`, sourceID); err != nil {
-		return fmt.Errorf("commit: bind outbox: %w", err)
+func bindOutbox(ctx context.Context, tx pgx.Tx, sourceID string, requireBound bool) error {
+	if !requireBound {
+		if _, err := tx.Exec(ctx, `INSERT INTO public.gregale_commit_binding(source_id) VALUES ($1::uuid) ON CONFLICT (singleton) DO NOTHING`, sourceID); err != nil {
+			return fmt.Errorf("commit: bind outbox: %w", err)
+		}
 	}
 	var bound string
-	if err := tx.QueryRow(ctx, `SELECT source_id::text FROM public.gregale_commit_binding WHERE singleton`).Scan(&bound); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT source_id::text FROM public.gregale_commit_binding WHERE singleton FOR SHARE`).Scan(&bound); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrChangesBindingMissing
+		}
 		return fmt.Errorf("commit: read outbox binding: %w", err)
 	}
 	if !strings.EqualFold(bound, sourceID) {
 		return ErrDatabaseBound
+	}
+	return nil
+}
+
+// lockChangesFeedTables locks desired and previous tables before any
+// outbox DDL. The trigger replacement needs an exclusive table lock.
+func lockChangesFeedTables(ctx context.Context, tx pgx.Tx, feeds []ChangeFeed) error {
+	rows, err := tx.Query(ctx, `WITH targets(oid) AS (
+ SELECT to_regclass(f->>'table')::oid FROM jsonb_array_elements($1::jsonb) f
+ UNION
+ SELECT tgrelid FROM pg_catalog.pg_trigger
+ WHERE NOT tgisinternal AND tgfoid=to_regprocedure('public.gregale_changes_capture()')
+ )
+ SELECT n.nspname,c.relname FROM targets
+ JOIN pg_catalog.pg_class c USING(oid)
+ JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ WHERE c.relkind='r' AND c.relpersistence<>'t'
+ AND n.nspname NOT IN ('pg_catalog','information_schema','pg_toast')
+ AND NOT (n.nspname='public' AND c.relname IN ('gregale_outbox','gregale_commit_binding','gregale_changes_heads','gregale_changes_row_lanes'))
+ ORDER BY c.oid`, declaredFeeds(feeds))
+	if err != nil {
+		return fmt.Errorf("commit: resolve capture tables for locking: %w", err)
+	}
+	tables, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (pgx.Identifier, error) {
+		var schema, table string
+		err := row.Scan(&schema, &table)
+		return pgx.Identifier{schema, table}, err
+	})
+	if err != nil {
+		return fmt.Errorf("commit: read capture tables for locking: %w", err)
+	}
+	for i, table := range tables {
+		lock := "LOCK TABLE " + table.Sanitize() + " IN ACCESS EXCLUSIVE MODE"
+		if i != 0 {
+			// A writer can visit feed tables in any order. Once we hold a
+			// table lock, refuse contention so we cannot deadlock its writes.
+			lock += " NOWAIT"
+		}
+		if _, err := tx.Exec(ctx, lock); err != nil {
+			return fmt.Errorf("commit: lock capture table %s: %w", table.Sanitize(), err)
+		}
 	}
 	return nil
 }
@@ -400,9 +522,20 @@ func removeUndeclaredFeeds(ctx context.Context, tx pgx.Tx, feeds []ChangeFeed) (
 		return nil, err
 	}
 	var removed []string
+	var hasAliases bool
+	if len(stale) != 0 {
+		if err := tx.QueryRow(ctx, `SELECT to_regclass('public.gregale_changes_row_lanes') IS NOT NULL`).Scan(&hasAliases); err != nil {
+			return nil, err
+		}
+	}
 	for _, s := range stale {
 		if _, err := tx.Exec(ctx, "DROP TRIGGER IF EXISTS "+pgx.Identifier{s.name}.Sanitize()+" ON "+s.table); err != nil {
 			return nil, fmt.Errorf("commit: remove capture trigger %s: %w", s.name, err)
+		}
+		if hasAliases {
+			if _, err := tx.Exec(ctx, `DELETE FROM public.gregale_changes_row_lanes WHERE feed=$1`, strings.TrimPrefix(s.name, ChangesTriggerPrefix)); err != nil {
+				return nil, err
+			}
 		}
 		removed = append(removed, s.table+"."+s.name)
 	}
@@ -438,6 +571,7 @@ func grantRelay(ctx context.Context, tx pgx.Tx, role string) error {
 		"GRANT UPDATE (" + strings.Join(cols, ", ") + ") ON public.gregale_outbox TO " + r,
 		"REVOKE ALL ON public.gregale_commit_binding FROM " + r,
 		"GRANT SELECT ON public.gregale_commit_binding TO " + r,
+		"GRANT SELECT ON public.gregale_changes_heads TO " + r,
 	}
 	if !usage {
 		stmts = append([]string{"GRANT USAGE ON SCHEMA public TO " + r}, stmts...)

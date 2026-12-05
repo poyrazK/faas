@@ -17,12 +17,15 @@ def _get_kwargs(
     key: str,
     *,
     body: PutAppEnvRequest,
+    replace_kind: bool | Unset = UNSET,
     guard: bool | Unset = UNSET,
     scope: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
 
     params: dict[str, Any] = {}
+
+    params["replace_kind"] = replace_kind
 
     params["guard"] = guard
 
@@ -70,6 +73,11 @@ def _parse_response(
 
         return response_403
 
+    if response.status_code == 409:
+        response_409 = Problem.from_dict(response.json())
+
+        return response_409
+
     if response.status_code == 413:
         response_413 = Problem.from_dict(response.json())
 
@@ -103,6 +111,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: PutAppEnvRequest,
+    replace_kind: bool | Unset = UNSET,
     guard: bool | Unset = UNSET,
     scope: str | Unset = UNSET,
 ) -> Response[AppEnvResponse | Problem]:
@@ -124,6 +133,7 @@ def sync_detailed(
     Args:
         slug (str):
         key (str):
+        replace_kind (bool | Unset):
         guard (bool | Unset):
         scope (str | Unset):
         body (PutAppEnvRequest): Set an env var: plaintext value (persisted verbatim in app_envs,
@@ -141,6 +151,7 @@ def sync_detailed(
         slug=slug,
         key=key,
         body=body,
+        replace_kind=replace_kind,
         guard=guard,
         scope=scope,
     )
@@ -158,6 +169,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: PutAppEnvRequest,
+    replace_kind: bool | Unset = UNSET,
     guard: bool | Unset = UNSET,
     scope: str | Unset = UNSET,
 ) -> AppEnvResponse | Problem | None:
@@ -179,6 +191,7 @@ def sync(
     Args:
         slug (str):
         key (str):
+        replace_kind (bool | Unset):
         guard (bool | Unset):
         scope (str | Unset):
         body (PutAppEnvRequest): Set an env var: plaintext value (persisted verbatim in app_envs,
@@ -197,6 +210,7 @@ def sync(
         key=key,
         client=client,
         body=body,
+        replace_kind=replace_kind,
         guard=guard,
         scope=scope,
     ).parsed
@@ -208,6 +222,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: PutAppEnvRequest,
+    replace_kind: bool | Unset = UNSET,
     guard: bool | Unset = UNSET,
     scope: str | Unset = UNSET,
 ) -> Response[AppEnvResponse | Problem]:
@@ -229,6 +244,7 @@ async def asyncio_detailed(
     Args:
         slug (str):
         key (str):
+        replace_kind (bool | Unset):
         guard (bool | Unset):
         scope (str | Unset):
         body (PutAppEnvRequest): Set an env var: plaintext value (persisted verbatim in app_envs,
@@ -246,6 +262,7 @@ async def asyncio_detailed(
         slug=slug,
         key=key,
         body=body,
+        replace_kind=replace_kind,
         guard=guard,
         scope=scope,
     )
@@ -261,6 +278,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: PutAppEnvRequest,
+    replace_kind: bool | Unset = UNSET,
     guard: bool | Unset = UNSET,
     scope: str | Unset = UNSET,
 ) -> AppEnvResponse | Problem | None:
@@ -282,6 +300,7 @@ async def asyncio(
     Args:
         slug (str):
         key (str):
+        replace_kind (bool | Unset):
         guard (bool | Unset):
         scope (str | Unset):
         body (PutAppEnvRequest): Set an env var: plaintext value (persisted verbatim in app_envs,
@@ -301,6 +320,7 @@ async def asyncio(
             key=key,
             client=client,
             body=body,
+            replace_kind=replace_kind,
             guard=guard,
             scope=scope,
         )

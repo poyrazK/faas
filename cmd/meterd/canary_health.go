@@ -110,6 +110,7 @@ func (a *canaryStoreAdapter) CircuitBreakerObservation(ctx context.Context, row 
 		if parseErr != nil {
 			return canary.CircuitBreakerObservation{}, fmt.Errorf("canary health: parse stable deployment id: %w", parseErr)
 		}
+		out.WindowStart = since
 		out.StableDeploymentID = stable.ID
 		out.HasStable = true
 		out.Stable, err = a.deploymentHealthWindow(ctx, appID, stableID, since, now)

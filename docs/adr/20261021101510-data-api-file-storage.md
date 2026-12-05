@@ -200,3 +200,56 @@ One signed-in subject or anonymous visitor now holds at most
 `DataAPIStorageTransfersPerClient` (2), and is answered
 `429 storage_client_busy` with the limit beyond that. Server keys (trusted
 backends) are bounded by the instance total only.
+
+## Amendment 4 (2026-12-04): signed links up to 7 days, with a download name
+
+**Context.** A signed link worked for a fixed 60 seconds. That serves
+`<img>` and `<video>`, but not a link a person shares, emails or opens later.
+
+**Decision.**
+
+- `POST /storage/v1/sign/{bucket}/{name}` takes an optional JSON body
+  (at most `DataAPIStorageSignBodyMaxBytes`, 4 KiB):
+  `{"expires_in": seconds, "download": true | "name"}`. Without a body the
+  link lasts 60 seconds, as before.
+  - `expires_in` is whole seconds from 1 to `DataAPIStorageSignedURLMaxTTL`
+    (7 days, SigV4's own limit for query-signed URLs); anything else answers
+    `400 storage_invalid_expiry` with the limit.
+  - `download` signs `response-content-disposition` into the URL, so the
+    bucket serves the file as an attachment. `true` keeps the last segment of
+    the file's name, with the characters a download name refuses replaced by
+    `_` and cut to the byte limit (stored names may hold quotes and reach
+    1024 bytes); a string of 1 to `DataAPIStorageDownloadNameMaxBytes`
+    (255) bytes without control characters, quotes, slashes or backslashes
+    renames it (`400 storage_invalid_download_name` otherwise). The header
+    carries an ASCII fallback and the exact UTF-8 name (RFC 6266).
+  - Any other field answers `400 storage_invalid_sign_options`.
+- **Who may sign.** Unchanged: whoever may read the row (RLS SELECT) may sign
+  it, for any lifetime up to the cap. A link outlives later policy changes for
+  its lifetime.
+- **No revocation.** Links stay direct bucket URLs, so a view never wakes the
+  Data API or counts as a request. They cannot be revoked one by one; since
+  amendment 1 every upload stores new bytes, so replacing or removing the file
+  ends every link to it. Rotating the bucket binding's credentials ends all of
+  them.
+- **Surfaces.** The SDK's `signedUrl(name, { expiresIn, download })`;
+  `gregale data-api storage link NAME BUCKET/FILE --expires --download
+  --download-as`; the MCP tool `gregale_create_data_file_link` (`data:read`,
+  toolset `diagnose`, 1 hour by default). The CLI and the tool sign through
+  apid's MCP data read route with a new `sign_file` operation, so the
+  owner's MCP key and subject decide, as for `history show`.
+- **Audit.** MCP reads are not audited, but a signed link is a bearer share of
+  the file for up to 7 days: apid records `data_api.mcp_sign_file` (app,
+  bucket, file, the sign options and the Data API's status) for every
+  `sign_file`, read-only keys included.
+- **Skew.** A runtime from before this amendment ignores the body and signs
+  for 60 seconds. The CLI and the MCP tool compare the link's
+  `X-Amz-Expires` with what they asked for (`api.ParseDataAPISignedLink`)
+  and ask for a redeploy instead of returning a shorter link. apid N-1
+  refuses the `sign_file` operation, so apid ships before the CLI uses it.
+
+**Rejected.** Links served by the Data API from a links table (revocable, no
+7-day cap): every view would wake a parked API and count against its usage,
+for a need the delete/replace rule already covers. A smaller cap for signed-in
+users than for server keys: RLS already decides who may read the file, and a
+user who can read it can download and share it anyway.

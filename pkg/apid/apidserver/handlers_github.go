@@ -146,7 +146,7 @@ func (s *server) handleGitHubOAuthCallback(w http.ResponseWriter, r *http.Reques
 		// ip + user_agent). See the Google callback for the
 		// rationale.
 		s.audit.EmitFailedLogin(
-			middleware.ClientIP(r),
+			middleware.RateLimitClientIP(r),
 			"", r.UserAgent())
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, "invalid_state", "Invalid State", "missing CSRF state cookie"))
 		return
@@ -155,7 +155,7 @@ func (s *server) handleGitHubOAuthCallback(w http.ResponseWriter, r *http.Reques
 	if queryState == "" || queryState != stateCookie.Value {
 		// Issue #286: CSRF mismatch — see note above.
 		s.audit.EmitFailedLogin(
-			middleware.ClientIP(r),
+			middleware.RateLimitClientIP(r),
 			"", r.UserAgent())
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, "csrf_mismatch", "CSRF Error", "state token mismatch"))
 		return
@@ -167,7 +167,7 @@ func (s *server) handleGitHubOAuthCallback(w http.ResponseWriter, r *http.Reques
 		// backed out before granting the scopes. Same call
 		// shape as the other OAuth denial paths.
 		s.audit.EmitFailedLogin(
-			middleware.ClientIP(r),
+			middleware.RateLimitClientIP(r),
 			"", r.UserAgent())
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, "missing_code", "Authorization Error", "missing code parameter from GitHub"))
 		return

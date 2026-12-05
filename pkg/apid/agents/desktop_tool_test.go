@@ -1,0 +1,187 @@
+// adr: 20261124075005 amendment 4 — gregale_desktop opens a desktop only
+// for the app's own credential and only once desktops are on, records each
+// action as its desktop_ kind with a screenshot unless asked for none, acts
+// only on a live session of the calling thread, and answers each action
+// once with its screenshot_url.
+package agents_test
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+type fakeDesktop struct {
+	calls      int
+	resolution string
+	first      agentstore.SandboxActionArgs
+	call       agentstore.SandboxTaskCall
+}
+
+func (f *fakeDesktop) admit(_ context.Context, _ state.Account, resolution string, first agentstore.SandboxActionArgs,
+	call agentstore.SandboxTaskCall) (agentstore.Sandbox, bool, *api.Problem) {
+	f.calls++
+	f.resolution, f.first, f.call = resolution, first, call
+	return agentstore.Sandbox{ID: "sbx-new"}, false, nil
+}
+
+func desktopInvocation(token, thread, id string, args any) map[string]any {
+	inv := invocation(token, thread, id, args)
+	inv["operation"] = "gregale_desktop"
+	return inv
+}
+
+func intp(v int) *int { return &v }
+
+// desktopSessions makes the browser fixture's sessions desktops, and adds
+// sbx-browser, a gregale_browser session of the same thread.
+func desktopSessions(s *fakeBrowserSessions) {
+	for id, th := range s.threads {
+		th.Desktop = true
+		s.threads[id] = th
+	}
+	s.threads["sbx-browser"] = agentstore.SandboxThread{State: "ready", EndpointID: "ep-1", ThreadID: "t-1", Actions: 1}
+}
+
+func TestDesktopOpensAndActsForItsThread(t *testing.T) {
+	f, _, sessions := newBrowserFixture(t)
+	desktopSessions(sessions)
+	desk := &fakeDesktop{}
+	f.h.DesktopOpen = desk.admit
+	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: "ep-1", ThreadID: "t-1"})
+	openArgs := map[string]any{"action": "open", "resolution": "1280x800"}
+	if code := f.invoke(t, desktopInvocation(token, "t-1", "call_1", openArgs)); code != http.StatusUnauthorized || desk.calls != 0 {
+		t.Fatalf("the callback URL alone: invoke = %d, opened %d", code, desk.calls)
+	}
+	caller := keyCaller(callbackAccount)
+	if code := f.invokeAs(t, desktopInvocation(token, "t-1", "call_1", openArgs), &caller); code != http.StatusOK {
+		t.Fatalf("open = %d", code)
+	}
+	if desk.resolution != "1280x800" || !desk.first.Screenshot || desk.call.ToolCallID != "call_1" || len(f.inbox.messages) != 0 {
+		t.Fatalf("open %+v, inbox %d", desk, len(f.inbox.messages))
+	}
+
+	for i, tc := range []struct {
+		args map[string]any
+		kind string
+		want agentstore.SandboxActionArgs
+	}{
+		{map[string]any{"action": "click", "x": 10, "y": 20}, "desktop_click", agentstore.SandboxActionArgs{X: intp(10), Y: intp(20), Screenshot: true}},
+		{map[string]any{"action": "double_click", "x": 0, "y": 0, "settle_ms": 0}, "desktop_click",
+			agentstore.SandboxActionArgs{X: intp(0), Y: intp(0), Double: true, SettleMS: intp(0), Screenshot: true}},
+		{map[string]any{"action": "right_click", "x": 1, "y": 2}, "desktop_click", agentstore.SandboxActionArgs{X: intp(1), Y: intp(2), Button: "right", Screenshot: true}},
+		{map[string]any{"action": "type", "text": "hello", "screenshot": false}, "desktop_type", agentstore.SandboxActionArgs{Text: "hello"}},
+		{map[string]any{"action": "key", "keys": []string{"ctrl+l"}}, "desktop_key", agentstore.SandboxActionArgs{Keys: []string{"ctrl+l"}, Screenshot: true}},
+		{map[string]any{"action": "scroll", "direction": "down", "amount": 5}, "desktop_scroll", agentstore.SandboxActionArgs{Direction: "down", Amount: 5, Screenshot: true}},
+		{map[string]any{"action": "launch", "app": "firefox", "args": []string{"https://e.com"}}, "desktop_launch",
+			agentstore.SandboxActionArgs{App: "firefox", AppArgs: []string{"https://e.com"}, Screenshot: true}},
+		{map[string]any{"action": "open_target", "target": "/workspace/a.pdf"}, "desktop_open", agentstore.SandboxActionArgs{Target: "/workspace/a.pdf", Screenshot: true}},
+		{map[string]any{"action": "screenshot"}, "desktop_screenshot", agentstore.SandboxActionArgs{Screenshot: true}},
+		{map[string]any{"action": "tree", "scope": "all", "app": "chromium", "screenshot": false}, "desktop_tree",
+			agentstore.SandboxActionArgs{Scope: "all", App: "chromium"}},
+		{map[string]any{"action": "element", "ref": 12, "element_action": "set_text", "text": "Ada"}, "desktop_element",
+			agentstore.SandboxActionArgs{Ref: 12, ElementAction: "set_text", Text: "Ada", Screenshot: true}},
+	} {
+		tc.args["session_id"] = "sbx-1"
+		if code := f.invokeAs(t, desktopInvocation(token, "t-1", fmt.Sprintf("act_%d", i), tc.args), &caller); code != http.StatusOK {
+			t.Fatalf("%v = %d", tc.args, code)
+		}
+		got := sessions.actions[len(sessions.actions)-1]
+		if got.Kind != tc.kind || got.SessionID != "sbx-1" || !reflect.DeepEqual(got.Args, tc.want) {
+			t.Fatalf("%v recorded %s %+v", tc.args, got.Kind, got.Args)
+		}
+	}
+	if len(f.inbox.messages) != 0 {
+		t.Fatalf("an accepted action answered at once: %d", len(f.inbox.messages))
+	}
+}
+
+func TestDesktopRefusalsAreToolResults(t *testing.T) {
+	f, _, sessions := newBrowserFixture(t)
+	desktopSessions(sessions)
+	f.h.DesktopOpen = (&fakeDesktop{}).admit
+	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: "ep-1", ThreadID: "t-1"})
+	caller := keyCaller(callbackAccount)
+	for i, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"no action", map[string]any{"x": 1}, "gregale_desktop: action must be"},
+		{"an unknown argument", map[string]any{"action": "open", "shell": "x"}, "gregale_desktop: arguments must be"},
+		{"no session", map[string]any{"action": "screenshot"}, "gregale_desktop: screenshot needs the session_id"},
+		{"a click without a point", map[string]any{"action": "click", "session_id": "sbx-1", "x": 1}, "gregale_desktop: desktop_click needs x and y"},
+		{"off the screen", map[string]any{"action": "move", "session_id": "sbx-1", "x": 5000, "y": 1}, "gregale_desktop: x and y must be a pixel"},
+		{"a flag as a key", map[string]any{"action": "key", "session_id": "sbx-1", "keys": []string{"--delay"}}, "gregale_desktop: each key"},
+		{"a path as an app", map[string]any{"action": "launch", "session_id": "sbx-1", "app": "/bin/sh"}, "gregale_desktop: launch needs app"},
+		{"a flag as a target", map[string]any{"action": "open_target", "session_id": "sbx-1", "target": "-x"}, "gregale_desktop: open needs target"},
+		{"too much text", map[string]any{"action": "type", "session_id": "sbx-1",
+			"text": strings.Repeat("y", api.SandboxDesktopActionTypeMaxChars+1)}, "gregale_desktop: type needs text"},
+		{"a long settle", map[string]any{"action": "screenshot", "session_id": "sbx-1", "settle_ms": 9000}, "gregale_desktop: settle_ms must be"},
+		{"a tree of the screen", map[string]any{"action": "tree", "session_id": "sbx-1", "scope": "screen"}, "gregale_desktop: scope must be"},
+		{"an element without a ref", map[string]any{"action": "element", "session_id": "sbx-1", "element_action": "click"},
+			"gregale_desktop: element needs ref"},
+		{"a flag as an element action", map[string]any{"action": "element", "session_id": "sbx-1", "ref": 1, "element_action": "--x"},
+			"gregale_desktop: element needs element_action"},
+		{"another thread's session", map[string]any{"action": "screenshot", "session_id": "sbx-other"}, "gregale_desktop: no desktop session"},
+		{"an ended session", map[string]any{"action": "screenshot", "session_id": "sbx-ended"}, "gregale_desktop: the session ended"},
+		{"a full session", map[string]any{"action": "screenshot", "session_id": "sbx-full"}, "gregale_desktop: the session ran its"},
+		{"a browser session", map[string]any{"action": "screenshot", "session_id": "sbx-browser"}, `gregale_desktop: session "sbx-browser" is a gregale_browser session`},
+		{"closing a browser session", map[string]any{"action": "close", "session_id": "sbx-browser"}, `gregale_desktop: session "sbx-browser" is a gregale_browser session`},
+	} {
+		code := f.invokeAs(t, desktopInvocation(token, "t-1", fmt.Sprintf("c%d", i), tc.args), &caller)
+		if code != http.StatusOK || len(f.inbox.messages) != i+1 || !strings.HasPrefix(resultText(t, f.inbox.messages[i]), tc.want) {
+			got := ""
+			if len(f.inbox.messages) == i+1 {
+				got = resultText(t, f.inbox.messages[i])
+			}
+			t.Errorf("%s: invoke = %d, got %q, want a result starting %q", tc.name, code, got, tc.want)
+		}
+	}
+	if len(sessions.actions) != 0 || len(sessions.closed) != 0 {
+		t.Fatalf("a refused call acted: %+v, closed %v", sessions.actions, sessions.closed)
+	}
+	f.h.DesktopOpen = nil
+	f.invokeAs(t, desktopInvocation(token, "t-1", "c-off", map[string]any{"action": "open"}), &caller)
+	if got := resultText(t, f.inbox.messages[len(f.inbox.messages)-1]); !strings.HasPrefix(got, "gregale_desktop: desktops are not on") {
+		t.Fatalf("desktops off: %q", got)
+	}
+}
+
+func TestDesktopActionEndsCarryTheirScreenshot(t *testing.T) {
+	f, _, sessions := newBrowserFixture(t)
+	zero, one := 0, 1
+	opened := actionEnd("d-1", "sbx-1", "call_1", "desktop_screenshot", 1, &zero, "")
+	opened.Args.Screenshot, opened.ScreenshotBytes = true, 40_000
+	windows := actionEnd("d-2", "sbx-1", "call_2", "desktop_windows", 2, &zero, "4194\tfirefox.Firefox\tHome\n")
+	windows.Args.Screenshot = true
+	failed := actionEnd("d-3", "sbx-1", "call_3", "desktop_click", 3, &one, "gregale-desktop: x must be within the 1024-pixel screen; got 1500\n")
+	failed.Args.Screenshot = true
+	sessions.ends = []agentstore.SandboxActionEnd{opened, windows, failed}
+	for i := range sessions.ends {
+		sessions.ends[i].Call.IssuedAt = f.now
+	}
+	if settled, err := f.h.DeliverSandboxActions(context.Background()); err != nil || settled != 3 {
+		t.Fatalf("deliver = %d, %v", settled, err)
+	}
+	r := runResult(t, f.inbox.messages[0])
+	if r["action"] != "open" || r["screenshot_url"] != "https://api.example.test/v1/sandboxes/sbx-1/actions/1/screenshot" || r["elements"] != nil {
+		t.Fatalf("open %v", r)
+	}
+	r = runResult(t, f.inbox.messages[1])
+	if r["action"] != "windows" || !strings.Contains(r["output"].(string), "firefox.Firefox") ||
+		!strings.HasPrefix(r["screenshot_error"].(string), "the screenshot was not kept") {
+		t.Fatalf("windows %v", r)
+	}
+	r = runResult(t, f.inbox.messages[2])
+	if r["error"] != "x must be within the 1024-pixel screen; got 1500" || r["screenshot_error"] != nil {
+		t.Fatalf("failed click %v", r)
+	}
+}

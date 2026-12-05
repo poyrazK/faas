@@ -69,6 +69,17 @@ func TestFork(t *testing.T) {
 			t.Errorf("%s = %d %+v", name, code, p)
 		}
 	}
+	// adr: 20261128180407 §3 — under a raised ephemeral shape the source
+	// fits an ephemeral fork.
+	policy, err := api.ParseSandboxEphemeralShapePolicy([]byte(`{"enabled":true,"plans":{"pro":{"ram_mb":8192,"vcpu":4}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.EphemeralShape = policy.For
+	if code := f.call(t, f.h.Fork, pro(), http.MethodPost, "", `{}`, src.ID, &got); code != http.StatusAccepted ||
+		len(got.Forks) != 1 || got.Forks[0].Kind != api.SandboxKindEphemeral {
+		t.Fatalf("an ephemeral fork under the raised shape = %d %+v", code, got)
+	}
 	hobby := pro()
 	hobby.ID, hobby.Plan = "22222222-2222-2222-2222-222222222222", api.PlanHobby
 	if code := f.call(t, f.h.Fork, hobby, http.MethodPost, "", `{}`, small.ID, &p); code != http.StatusNotFound {

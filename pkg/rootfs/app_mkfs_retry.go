@@ -17,7 +17,7 @@ const appMkfsMaxAttempts = 4
 func (b *Builder) runAppMkfs(ctx context.Context, staging, output string, sizeMB int, limits api.Limits) (int, error) {
 	sizeMB = max(MinLayerMB, sizeMB)
 	if sizeMB > limits.AppLayerMaxMB {
-		return 0, api.ErrAppLayerTooLarge(limits, int64(sizeMB)*mib)
+		return 0, withLayerBreakdown(api.ErrAppLayerTooLarge(limits, int64(sizeMB)*mib), limits, staging, sizeMB, 0, false)
 	}
 	for attempt := 0; attempt < appMkfsMaxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -30,13 +30,12 @@ func (b *Builder) runAppMkfs(ctx context.Context, staging, output string, sizeMB
 			}
 			return sizeMB, nil
 		}
-		message := strings.ToLower(err.Error())
-		if !strings.Contains(message, "could not allocate block") && !strings.Contains(message, "could not allocate inode") {
+		if !mkfsOutOfSpace(err) {
 			return 0, fmt.Errorf("rootfs: mkfs: %w", err)
 		}
 		growth := max(slackFloorMB, sizeMB*perAppSlackPct/100)
 		if sizeMB == limits.AppLayerMaxMB {
-			return 0, api.ErrAppLayerTooLarge(limits, int64(sizeMB+1)*mib)
+			return 0, withLayerBreakdown(api.ErrAppLayerTooLarge(limits, int64(sizeMB+1)*mib), limits, staging, sizeMB+1, 0, false)
 		}
 		if attempt == appMkfsMaxAttempts-1 {
 			return 0, fmt.Errorf("rootfs: mkfs exhausted %d size attempts at %d MiB: %w", appMkfsMaxAttempts, sizeMB, err)
@@ -44,4 +43,11 @@ func (b *Builder) runAppMkfs(ctx context.Context, staging, output string, sizeMB
 		sizeMB = min(sizeMB+growth, limits.AppLayerMaxMB)
 	}
 	panic("unreachable app mkfs retry loop")
+}
+
+// mkfsOutOfSpace reports whether mkfs.ext4 -d failed because the tree did
+// not fit the image: it ran out of blocks or inodes while populating it.
+func mkfsOutOfSpace(err error) bool {
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "could not allocate block") || strings.Contains(message, "could not allocate inode")
 }

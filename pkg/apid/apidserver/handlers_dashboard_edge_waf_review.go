@@ -43,7 +43,8 @@ func (s *server) loadDashboardEdgeWAFReview(r *http.Request, log *slog.Logger, a
 		return data
 	}
 	query := edgerules.DefaultWAFReviewQuery(acct.Plan, app.ID, time.Now().UTC())
-	review, err := edgerules.ReviewWAFDetections(r.Context(), store, query, rules)
+	review, err := edgerules.ReviewWAFDetections(r.Context(), store, query, rules,
+		edgerules.EmergencyRuleUUIDs(s.wafEmergencyRuleSet(r.Context())))
 	if err != nil {
 		log.Warn("dashboard edge rules: waf review", "app_id", app.ID, "err", err)
 		data.ErrorMessage = "The WAF review is temporarily unavailable."
@@ -60,6 +61,7 @@ func (s *server) loadDashboardEdgeWAFReview(r *http.Request, log *slog.Logger, a
 			Category: g.Category, Path: g.Path, Events: g.Events, Clients: g.Clients,
 			Assessment: g.Assessment, AssessmentLabel: dashboardEdgeWAFReviewLabel(g.Assessment), Reason: g.Reason,
 			ExampleRequestID: example, Excluded: g.Excluded,
+			CanExclude: !g.Excluded && g.Assessment == api.EdgeWAFReviewLikelyFalsePositive,
 		})
 	}
 	return data

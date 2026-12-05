@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -181,6 +182,68 @@ func TestDeployResumeCompletesSettingsWithoutSource(t *testing.T) {
 	}
 	if f.submissions != 0 || f.patches != 2 || f.app.Manifest.RequestTimeoutS != 30 || f.app.ScalingPolicy.MaxInstances != 3 {
 		t.Fatalf("fixture=%+v", f)
+	}
+}
+
+func TestDeployResumeRecoversCaptureSetup(t *testing.T) {
+	fixture := newDeployResumeFixture()
+	fixture.dep.TrafficPercent = 100
+	var calls atomic.Int32
+	var ready atomic.Bool
+	deployReliabilityCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/apps/demo/postgres-changes" {
+			fixture.serve(w, r)
+			return
+		}
+		if r.Method != http.MethodPut || r.URL.Query().Get("deployment_id") != fixture.dep.ID {
+			t.Errorf("unexpected capture request: %s %s", r.Method, r.URL)
+		}
+		calls.Add(1)
+		if !ready.Load() {
+			api.WriteProblem(w, api.NewProblem(422, "fixture_pending", "Fixture unavailable", "capture setup needs a retry"))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.PostgresChangesResponse{Managed: true, Enabled: true, Connected: true})
+	})
+	dir := writePostgresChangesManifest(t, `postgres_changes:
+  database: shop
+  queue_name: order-changes
+  feeds: [{name: orders, table: public.orders, columns: [id]}]
+`)
+	client, err := authedClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	session, lock, err := newSavedDeploySession(ctx, client, "demo", fixture.app.ID, dir, "intent", nil, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.record.PostgresChanges, err = readDeployPostgresChanges(dir)
+	if err != nil {
+		_ = lock.Close()
+		t.Fatal(err)
+	}
+	if err := session.submitted(fixture.dep, nil); err != nil {
+		_ = lock.Close()
+		t.Fatal(err)
+	}
+	_ = lock.Close()
+	if err := session.applyActivatedPostgresChanges(ctx, client, fixture.dep); err == nil {
+		t.Fatal("expected a failed first capture request")
+	}
+	ready.Store(true)
+	out := &bytes.Buffer{}
+	osStdout = out
+	if code := cmdDeployTarball([]string{"resume", session.record.ID}); code != 0 {
+		t.Fatalf("resume exit=%d: %s", code, out)
+	}
+	var receipt DeployReceipt
+	if err := json.Unmarshal(out.Bytes(), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 || receipt.ConfigurationComplete == nil || !*receipt.ConfigurationComplete {
+		t.Fatalf("capture was not retried to completion: requests=%d receipt=%+v", calls.Load(), receipt)
 	}
 }
 

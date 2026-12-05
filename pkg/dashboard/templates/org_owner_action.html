@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>{{.Title}} — Gregale</title>
+  <style nonce="{{.Nonce}}">body { font: 16px/1.5 system-ui,sans-serif; max-width: 640px; margin: 3rem auto; padding: 0 1rem; } button, input { font: inherit; padding: .5rem; } .danger { color: #b42318; }</style>
+</head>
+<body>
+  <main>
+    <h1>{{.Title}}</h1>
+    <p>Signed in as <strong>{{.Account.Email}}</strong>.</p>
+    <p id="details" role="status">Reading the organization…</p>
+    <form id="confirm-form" hidden>
+      <p><label for="confirm-slug" id="confirm-label">Type the organization's slug to confirm:</label><br>
+        <input id="confirm-slug" autocomplete="off" spellcheck="false" required></p>
+      <button type="submit" id="confirm" class="danger"></button>
+    </form>
+    <ul id="moving" hidden></ul>
+    <p id="result" role="status" aria-live="polite"></p>
+    <p><a id="back" href="/dashboard/orgs">Back to organizations</a></p>
+  </main>
+  <script nonce="{{.Nonce}}">
+    (() => {
+      // ADR-20261128150000: the CLI hands transferring ownership and deleting
+      // an organization to this page, so a browser session (not the CLI's
+      // key) performs them. ADR-20261129140000 adds moving a project or a
+      // standalone app into the organization, and ADR-20261201201442 adding
+      // and removing an owner.
+      const data = {{.Data}};
+      const orgPath = '/v1/orgs/' + encodeURIComponent(data.slug);
+      const form = document.getElementById('confirm-form');
+      const input = document.getElementById('confirm-slug');
+      const button = document.getElementById('confirm');
+      const details = document.getElementById('details');
+      const result = document.getElementById('result');
+      document.getElementById('back').href = '/dashboard/orgs/' + encodeURIComponent(data.slug);
+      const here = location.pathname + location.search;
+      const confirmText = data.action === 'move' ? data.name : data.slug;
+      const moveBody = dryRun => JSON.stringify({kind: data.kind, name: data.name, from_org: data.from || undefined, dry_run: dryRun || undefined});
+      function listMoving(move) {
+        const list = document.getElementById('moving');
+        list.replaceChildren();
+        for (const app of move.apps || []) { const li = document.createElement('li'); li.textContent = 'App ' + app; list.append(li); }
+        for (const db of move.databases || []) { const li = document.createElement('li'); li.textContent = 'Managed PostgreSQL database ' + db; list.append(li); }
+        list.hidden = list.childElementCount === 0;
+      }
+      async function request(url, options) {
+        const response = await fetch(url, {credentials: 'same-origin', ...options});
+        if (response.status === 204) return null;
+        const body = await response.json();
+        if (!response.ok) {
+          if (body.code === 'step_up_required' || body.code === 'mfa_required') {
+            location.assign('/dashboard/mfa?next=' + encodeURIComponent(here));
+          } else if (body.code === 'recent_sign_in_required') {
+            location.assign('/login?reauth=1&next=' + encodeURIComponent(here));
+          }
+          throw new Error(body.detail || body.title || 'Please try again.');
+        }
+        return body;
+      }
+      async function load() {
+        if (data.action === 'move') {
+          const preview = await request(orgPath + '/moves', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: moveBody(true)});
+          details.textContent = 'Move ' + data.kind + ' ' + data.name + ' from ' + preview.from_org + ' into ' + data.slug + '. Its crons, domains, alert rules, buckets, queues, secrets and environment variables move with it; usage so far stays with ' + preview.from_org + '. To undo, move it back.';
+          listMoving(preview);
+          document.getElementById('confirm-label').textContent = 'Type the ' + data.kind + ' name to confirm:';
+          button.textContent = 'Move ' + data.kind;
+          button.className = '';
+          return;
+        }
+        if (data.action === 'delete') {
+          details.textContent = 'Delete the organization ' + data.slug + '. Its subscription ends and it cannot be restored. Delete its apps first.';
+          button.textContent = 'Delete organization';
+          return;
+        }
+        const listed = await request(orgPath + '/members');
+        const member = (listed.members || []).find(m => m.account_id === data.to);
+        if (!member) throw new Error('That account is not a member of ' + data.slug + '. Choose a member from gregale org members list --org ' + data.slug + '.');
+        if (data.action === 'add_owner') {
+          // ADR-20261201201442: owners are equal; nobody is demoted.
+          details.textContent = 'Make ' + member.email + ' an owner of ' + data.slug + '. Owners can do everything you can, including deleting the organization.';
+          button.textContent = 'Add owner';
+          return;
+        }
+        if (data.action === 'remove_owner') {
+          if (member.role !== 'owner') throw new Error(member.email + ' is not an owner of ' + data.slug + '.');
+          details.textContent = 'Make ' + member.email + ' an admin of ' + data.slug + ' instead of an owner. The last owner cannot step down.';
+          button.textContent = 'Remove as owner';
+          return;
+        }
+        details.textContent = 'Make ' + member.email + ' the owner of ' + data.slug + '. You become an admin.';
+        button.textContent = 'Transfer ownership';
+      }
+      load().then(() => { form.hidden = false; }).catch(error => { details.textContent = error.message; });
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (input.value.trim() !== confirmText) { result.textContent = 'Type ' + confirmText + ' to confirm.'; return; }
+        button.disabled = true;
+        try {
+          if (data.action === 'move') {
+            const moved = await request(orgPath + '/moves', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: moveBody(false)});
+            listMoving(moved);
+            result.textContent = data.kind[0].toUpperCase() + data.kind.slice(1) + ' ' + data.name + ' moved into ' + data.slug + '.';
+          } else if (data.action === 'delete') {
+            await request(orgPath, {method: 'DELETE'});
+            result.textContent = 'Organization ' + data.slug + ' deleted.';
+          } else if (data.action === 'add_owner') {
+            await request(orgPath + '/owners', {method: 'POST', headers: {'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID()}, body: JSON.stringify({account_id: data.to})});
+            result.textContent = 'Owner added to ' + data.slug + '.';
+          } else if (data.action === 'remove_owner') {
+            await request(orgPath + '/members/' + encodeURIComponent(data.to), {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({role: 'admin'})});
+            result.textContent = 'That member is now an admin of ' + data.slug + '.';
+          } else {
+            await request(orgPath + '/transfer_ownership', {method: 'POST', headers: {'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID()}, body: JSON.stringify({new_owner_account_id: data.to})});
+            result.textContent = 'Ownership transferred. You are now an admin of ' + data.slug + '.';
+          }
+          form.hidden = true;
+        } catch (error) { result.textContent = error.message; }
+        finally { button.disabled = false; }
+      });
+    })();
+  </script>
+</body>
+</html>

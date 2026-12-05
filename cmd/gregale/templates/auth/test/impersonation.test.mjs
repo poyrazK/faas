@@ -69,14 +69,19 @@ test('starting redeems a magic link, caps the session, records why, and hands ov
     'POST /token?grant_type=refresh_token': { status: 200, data: { access_token: jwt({ sub: user, session_id: session, act: { sub: 'admin:0A1B2C3D' } }), refresh_token: 'r2', expires_in: 600, expires_at: 1700000600 } },
   }
   const admin = async (method, path, body) => { calls.push([method, path, body]); return responses[`${method} ${path}`] ?? { status: 404, data: {} } }
-  const pool = { query: async (sql, args) => { queries.push(args); return { rows: [{ id: 'i1', expires_at: 'soon' }] } } }
+  const sqls = []
+  const pool = { query: async (sql, args) => { sqls.push(sql); queries.push(args); return { rows: [{ id: 'i1', expires_at: 'soon' }] } } }
   const ctx = { pool, admin, goTrueError: r => Object.assign(new Error('gotrue'), { status: r.status }), siteURL: 'https://shop.example.com/app', keyId: '0A1B2C3D' }
   const [status, body] = await startImpersonation(ctx, user, { reason: ' Ticket 4821: billing page blank ', minutes: 15 })
   assert.equal(status, 201)
   assert.deepEqual(calls.map(([m, p]) => `${m} ${p}`), ['GET /admin/users/' + user, 'POST /admin/generate_link', 'POST /verify', 'POST /token?grant_type=refresh_token'])
   assert.deepEqual(calls[1][2], { type: 'magiclink', email: 'ada@example.com' })
   assert.deepEqual(calls[3][2], { refresh_token: 'r1' }, 'the token handed over is the refreshed, marked one')
-  assert.deepEqual(queries[0], [user, session, 'admin:0A1B2C3D', 'Ticket 4821: billing page blank', 15])
+  assert.match(sqls[0], /INSERT INTO gregale_auth\.impersonation_holds/, 'the sign-in event is held before the link is redeemed')
+  assert.deepEqual(queries[0], [user, 30])
+  assert.deepEqual(queries[1], [user, session, 'admin:0A1B2C3D', 'Ticket 4821: billing page blank', 15])
+  assert.match(sqls[1], /UPDATE gregale_auth\.event_outbox SET data = data \|\| jsonb_build_object\('impersonated_by', \$3::text\), next_attempt_at = now\(\)/, 'the sign-in event names the operator and is released')
+  assert.match(sqls[1], /DELETE FROM gregale_auth\.impersonation_holds WHERE user_id = \$1/, 'the hold ends')
   const handoff = new URL(body.url)
   assert.equal(handoff.origin + handoff.pathname, 'https://shop.example.com/app')
   const params = new URLSearchParams(handoff.hash.slice(1))

@@ -54,7 +54,8 @@ func TestDataAPIOnboardingUsesCompleteAcceptanceAndLiteralPaths(t *testing.T) {
 }
 
 func TestDataAPIOnboardingInvalidInputsDoNotCreateProjects(t *testing.T) {
-	for _, args := range [][]string{{}, {"--path", t.TempDir()}, {"--path", t.TempDir(), "--bundle", "missing.json"}, {"--path", ".", "--bundle", "missing.json"}, {"--path", "x", "--bundle", "x", "unexpected"}, {"--path", "x", "--bundle", "x", "--template", "unknown"}} {
+	// --path alone is valid: the SDK version defaults (ADR-20261129120500).
+	for _, args := range [][]string{{}, {"--path", t.TempDir(), "--bundle", "missing.json"}, {"--path", ".", "--bundle", "missing.json"}, {"--path", "x", "--bundle", "x", "unexpected"}, {"--path", "x", "--bundle", "x", "--template", "unknown"}} {
 		if main.CmdDataAPIOnboard(args) == 0 {
 			t.Fatalf("accepted %v", args)
 		}

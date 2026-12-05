@@ -2,6 +2,8 @@ package mcpmanagement
 
 import (
 	"context"
+	"time"
+
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -53,7 +55,7 @@ func (m *management) scopedHealth(ctx context.Context, args appArgs) (api.AppHea
 		if err == nil && normalizedScope(health.Scope) != api.DefaultEnvScope {
 			return health, invalid("invalid_response", "API returned another health scope")
 		}
-		return health, err
+		return m.healthForCaller(args.App, health), err
 	}
 	app, env, err := m.appEnvironment(ctx, args.App, args.Project, args.Environment, false)
 	if err != nil {
@@ -71,5 +73,16 @@ func (m *management) scopedHealth(ctx context.Context, args appArgs) (api.AppHea
 	if health.AppID != app.ID || normalizedScope(health.Scope) != normalizedScope(args.Environment) || (env.ID != "" && (health.EnvironmentID != env.ID || health.ProjectID != env.ProjectID)) {
 		return health, invalid("invalid_response", "API returned inconsistent environment health identity")
 	}
-	return health, nil
+	return m.healthForCaller(args.App, health), nil
+}
+
+func (m *management) healthForCaller(slug string, health api.AppHealthResponse) api.AppHealthResponse {
+	if health.Triage != nil {
+		triage := health.CurrentTriage(time.Now())
+		if triage.Next != nil && triage.Next.Kind == api.AppHealthInspectRequest && !m.requestReadAllowed(slug, health.AppID) {
+			triage.Next = nil
+		}
+		health.Triage = &triage
+	}
+	return health
 }

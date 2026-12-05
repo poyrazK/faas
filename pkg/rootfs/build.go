@@ -365,8 +365,9 @@ func (b *Builder) Build(ctx context.Context, in BuildInput) (BuildResult, error)
 	if err != nil {
 		return BuildResult{}, err
 	}
-	if _, err := CheckCapForStaging(limits, stats); err != nil {
-		return BuildResult{}, err // *api.Problem naming cap + observed size
+	if sizeMB, err := CheckCapForStaging(limits, stats); err != nil {
+		// *api.Problem naming cap + observed size, with what fills the layer.
+		return BuildResult{}, withLayerBreakdown(err, limits, staging, sizeMB, stats.ContentBytes, false)
 	}
 	in.phase("stage")
 	// The public ephemeral_disk_max_mb contract is the logical capacity of
@@ -376,26 +377,6 @@ func (b *Builder) Build(ctx context.Context, in BuildInput) (BuildResult, error)
 	// avoids resize2fs work on every cold or snapshot wake.
 	sizeMB := limits.EphemeralDiskMaxMB()
 
-	// Issue #299 / ADR-038 Phase 3: SBOM emission runs on the staging
-	// dir BEFORE the drive1 wrapper is added and the cleanup defer fires (the staging dir is the only
-	// artefact that contains the customer's source tree, and the user
-	// wants the SBOM to enumerate the actual files present in the
-	// produced layer). emitSBOM is best-effort: a syft error or
-	// non-JSON output leaves SBOMKey empty and the build still
-	// succeeds. The build_provenance row builderd writes immediately
-	// after carries an empty sbom_storage_key in that case (schema
-	// §4.2 lets the deployment succeed without a provenance row).
-	sbomKey, sbomErr := b.emitSBOM(ctx, in, staging)
-	if sbomErr != nil {
-		// Mirror the storage-write Warn pattern below: best-effort,
-		// never fails the build. We do not surface the error to
-		// callers because the apid endpoint apid/handlers_ext.go's
-		// getBuildSbom will return 503 build_sbom_unavailable
-		// instead — the operator sees the missing SBOM and re-runs
-		// imaged to populate the column for future builds.
-		_ = sbomErr
-	}
-	in.phase("sbom")
 	// drive1 is mounted at /overlay by guest-init and its /upper directory
 	// is used as overlayfs' writable layer. The ext4 artifact therefore must
 	// carry the assembled app tree under /upper; Linux cannot see drive1's
@@ -405,10 +386,38 @@ func (b *Builder) Build(ctx context.Context, in BuildInput) (BuildResult, error)
 		return BuildResult{}, err
 	}
 
+	// Issue #299 / ADR-038 Phase 3: the SBOM enumerates the files of the
+	// produced layer, which stageAppUpper has moved, unchanged, below
+	// staging/upper. syft scans that tree while mkfs and publish read the
+	// same files (both only read them), and the staging cleanup waits for
+	// it; on prod the SBOM was 1–3 s of every deploy ahead of publish
+	// (2026-11-29). emitSBOM is best-effort: a syft error or non-JSON
+	// output leaves SBOMKey empty and the build still succeeds. The
+	// build_provenance row builderd writes immediately after carries an
+	// empty sbom_storage_key in that case (schema §4.2 lets the
+	// deployment succeed without a provenance row), and apid's
+	// getBuildSbom answers 503 build_sbom_unavailable.
+	sbomCtx, cancelSBOM := context.WithCancel(ctx)
+	sbomDone := make(chan struct{})
+	var sbomKey string
+	go func() {
+		defer close(sbomDone)
+		sbomKey, _ = b.emitSBOM(sbomCtx, in, filepath.Join(staging, "upper"))
+	}()
+	// Registered after the staging cleanup, so it runs first: syft never
+	// reads a tree that is being removed.
+	defer func() {
+		cancelSBOM()
+		<-sbomDone
+	}()
+
 	sizeMB, identity, err := b.publishExt4(ctx, in, staging, sizeMB, limits)
 	if err != nil {
 		return BuildResult{}, err
 	}
+	<-sbomDone
+	// sbom_ms is now only the wait left after publish and sign.
+	in.phase("sbom")
 
 	res := BuildResult{
 		SizeMB:          sizeMB,
@@ -935,6 +944,13 @@ func NormalizeFunctionHandler(staging, handlerPath string) error {
 	target := clean
 	if _, info, err := lstatStaging(staging, target); err == nil {
 		if info.IsDir() {
+			// Only Python's target is the customer's own file (handler.py is
+			// both source and manifest path). Node's target is the runner's
+			// node22.js, which the customer never wrote, so naming it in a
+			// customer-facing problem would point at the wrong file.
+			if filepath.Ext(target) == ".py" {
+				return api.ErrFunctionHandlerNotFound(target)
+			}
 			return fmt.Errorf("rootfs: function handler path %q is a directory", handlerPath)
 		}
 		// Python functions use /app/handler.py as both the public source
@@ -968,14 +984,25 @@ func NormalizeFunctionHandler(staging, handlerPath string) error {
 	}
 	source := filepath.Join(filepath.Dir(target), sourceName)
 	if source == target {
+		// Python's handler.py is both the source and the manifest path, so
+		// the stat above already found no customer file there.
+		if customerHandlerFile(target) {
+			return api.ErrFunctionHandlerNotFound(target)
+		}
 		return fmt.Errorf("rootfs: function handler %q not found", handlerPath)
 	}
 	if _, sourceInfo, err := lstatStaging(staging, source); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if customerHandlerFile(source) {
+				return api.ErrFunctionHandlerNotFound(source)
+			}
 			return fmt.Errorf("rootfs: function handler %q not found", handlerPath)
 		}
 		return fmt.Errorf("rootfs: stat function source %q: %w", source, err)
 	} else if sourceInfo.IsDir() {
+		if customerHandlerFile(source) {
+			return api.ErrFunctionHandlerNotFound(source)
+		}
 		return fmt.Errorf("rootfs: function source %q is a directory", source)
 	}
 	if clean == "/app/handler" {
@@ -1002,6 +1029,20 @@ func NormalizeFunctionHandler(staging, handlerPath string) error {
 	return nil
 }
 
+// customerHandlerFile reports whether a function handler path names a file
+// the customer writes: a Node (.js, .mjs) or Python (.py) handler, the
+// extensions api.FunctionHandlerFile accepts. A Go or binary function's
+// handler is /app/server, the build's own output, so a miss there is not the
+// customer's and keeps deploy_failed rather than the customer-caused
+// function_handler_not_found.
+func customerHandlerFile(handlerPath string) bool {
+	switch filepath.Ext(handlerPath) {
+	case ".js", ".mjs", ".py":
+		return true
+	}
+	return false
+}
+
 // NormalizeFunctionHandlerFrom makes an already-built handler agree with the
 // runtime runner's manifest path. Unlike NormalizeFunctionHandler, the source
 // and its dependencies have already been applied from an OCI build artifact;
@@ -1022,11 +1063,21 @@ func NormalizeFunctionHandlerFrom(staging, sourcePath, handlerPath string) error
 	_, info, err := lstatStaging(staging, sourceClean)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if customerHandlerFile(sourceClean) {
+				// The customer's source decides this, so it carries a
+				// stable code imaged keeps, not a raw rootfs error under
+				// deploy_failed. The detail names the cleaned guest path
+				// the build actually looked at.
+				return api.ErrFunctionHandlerNotFound(sourceClean)
+			}
 			return fmt.Errorf("rootfs: function handler source %q not found", sourcePath)
 		}
 		return fmt.Errorf("rootfs: stat function handler source %q: %w", sourcePath, err)
 	}
 	if info.IsDir() {
+		if customerHandlerFile(sourceClean) {
+			return api.ErrFunctionHandlerNotFound(sourceClean)
+		}
 		return fmt.Errorf("rootfs: function handler source %q is a directory", sourcePath)
 	}
 	if sourceClean == targetClean {

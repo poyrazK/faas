@@ -58,6 +58,7 @@ func repairDurableControlPlaneChanges(
 	}
 	apps := make(map[string]struct{}, len(changes))
 	trafficApps := make(map[string]struct{})
+	otherApps := make(map[string]struct{})
 	fromID := *lastID
 	nextID := *lastID
 	for _, change := range changes {
@@ -69,6 +70,8 @@ func repairDurableControlPlaneChanges(
 			apps[change.AppID] = struct{}{}
 			if change.ResourceType == "deployment_traffic" {
 				trafficApps[change.AppID] = struct{}{}
+			} else {
+				otherApps[change.AppID] = struct{}{}
 			}
 		}
 	}
@@ -80,8 +83,15 @@ func repairDurableControlPlaneChanges(
 	for _, appID := range appIDs {
 		inv.ResetApp(appID)
 		inv.InvalidateRoutesForApp(appID)
-		inv.InvalidateResponseCacheByApp(appID)
-		if _, changed := trafficApps[appID]; changed {
+		_, trafficChanged := trafficApps[appID]
+		_, otherChanged := otherApps[appID]
+		scoped, canPreserve := inv.(interface{ InvalidateResponseCacheForDeploymentChange(string) })
+		if trafficChanged && !otherChanged && canPreserve {
+			scoped.InvalidateResponseCacheForDeploymentChange(appID)
+		} else {
+			inv.InvalidateResponseCacheByApp(appID)
+		}
+		if trafficChanged {
 			// The target set must be hydrated before the new weight table is
 			// published, or a newly weighted deployment can briefly 503.
 			if err := refreshControlPlaneTargets(ctx, inv, appID); err != nil {

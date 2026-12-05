@@ -17,6 +17,7 @@ def _get_kwargs(
     *,
     limit: int | Unset = 50,
     before: datetime.datetime | str | Unset = UNSET,
+    include_production_graph: bool | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -29,6 +30,8 @@ def _get_kwargs(
     elif not isinstance(before, Unset):
         json_before = before.isoformat()
     params["before"] = json_before
+
+    params["include_production_graph"] = include_production_graph
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -66,6 +69,11 @@ def _parse_response(
 
         return response_429
 
+    if response.status_code == 503:
+        response_503 = Problem.from_dict(response.json())
+
+        return response_503
+
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
     else:
@@ -89,6 +97,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     limit: int | Unset = 50,
     before: datetime.datetime | str | Unset = UNSET,
+    include_production_graph: bool | Unset = UNSET,
 ) -> Response[DeploymentListResponse | Problem]:
     """List deployments for an app.
 
@@ -102,6 +111,7 @@ def sync_detailed(
         slug (str):
         limit (int | Unset):  Default: 50.
         before (datetime.datetime | str | Unset):
+        include_production_graph (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -115,6 +125,7 @@ def sync_detailed(
         slug=slug,
         limit=limit,
         before=before,
+        include_production_graph=include_production_graph,
     )
 
     response = client.get_httpx_client().request(
@@ -130,6 +141,7 @@ def sync(
     client: AuthenticatedClient | Client,
     limit: int | Unset = 50,
     before: datetime.datetime | str | Unset = UNSET,
+    include_production_graph: bool | Unset = UNSET,
 ) -> DeploymentListResponse | Problem | None:
     """List deployments for an app.
 
@@ -143,6 +155,7 @@ def sync(
         slug (str):
         limit (int | Unset):  Default: 50.
         before (datetime.datetime | str | Unset):
+        include_production_graph (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -157,6 +170,7 @@ def sync(
         client=client,
         limit=limit,
         before=before,
+        include_production_graph=include_production_graph,
     ).parsed
 
 
@@ -166,6 +180,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     limit: int | Unset = 50,
     before: datetime.datetime | str | Unset = UNSET,
+    include_production_graph: bool | Unset = UNSET,
 ) -> Response[DeploymentListResponse | Problem]:
     """List deployments for an app.
 
@@ -179,6 +194,7 @@ async def asyncio_detailed(
         slug (str):
         limit (int | Unset):  Default: 50.
         before (datetime.datetime | str | Unset):
+        include_production_graph (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -192,6 +208,7 @@ async def asyncio_detailed(
         slug=slug,
         limit=limit,
         before=before,
+        include_production_graph=include_production_graph,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -205,6 +222,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     limit: int | Unset = 50,
     before: datetime.datetime | str | Unset = UNSET,
+    include_production_graph: bool | Unset = UNSET,
 ) -> DeploymentListResponse | Problem | None:
     """List deployments for an app.
 
@@ -218,6 +236,7 @@ async def asyncio(
         slug (str):
         limit (int | Unset):  Default: 50.
         before (datetime.datetime | str | Unset):
+        include_production_graph (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -233,5 +252,6 @@ async def asyncio(
             client=client,
             limit=limit,
             before=before,
+            include_production_graph=include_production_graph,
         )
     ).parsed

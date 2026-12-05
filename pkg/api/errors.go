@@ -47,6 +47,9 @@ import (
 // pkg/api for api.Plans, creating a cycle).
 const docsBase = "https://gregale.dev/docs"
 
+// PlansDocsURL is the plan limits page every limit problem links to.
+const PlansDocsURL = docsBase + "/plans"
+
 const CodeApplicationStandardVersionStale = "application_standard_version_stale"
 
 const CodeApplicationStandardsPending = "application_standards_pending"
@@ -133,6 +136,8 @@ type Problem struct {
 	// Limit and Observed are set on quota/limit errors (spec §Conventions).
 	Limit    *int64 `json:"limit,omitempty"`
 	Observed *int64 `json:"observed,omitempty"`
+	// LimitKind identifies the quota whose limit and observed values are reported.
+	LimitKind string `json:"limit_kind,omitempty"`
 	// LimitBytes and ObservedBytes are explicit byte-oriented aliases used by
 	// request-body cap errors. The generic fields remain populated for older
 	// clients that only understand limit/observed.
@@ -141,9 +146,9 @@ type Problem struct {
 	// DocsURL points the user at the single next action.
 	DocsURL string `json:"docs_url,omitempty"`
 	// RetryAfterSeconds is populated by SDK clients from the HTTP Retry-After
-	// header when it contains a delta in seconds. Keeping the value in the
-	// decoded Problem lets JSON-mode callers act on back-pressure without
-	// reaching into transport-specific response headers.
+	// header, including HTTP dates converted to a delay. Keeping the value
+	// in the decoded Problem lets JSON-mode callers act on back-pressure
+	// without reaching into transport-specific response headers.
 	RetryAfterSeconds *int64 `json:"retry_after_seconds,omitempty"`
 	// CheckoutURL is the provider-neutral hosted checkout URL for a paid
 	// upgrade. PaddleCheckoutURL remains below for backwards compatibility
@@ -1255,6 +1260,12 @@ const (
 	CodeSecretInvalidKey    = "secret_invalid_key"
 	CodeSecretValueTooLarge = "secret_value_too_large"
 	CodeSecretNotFound      = "secret_not_found"
+	// CodeSecretVersionNotRetained: `env rotate --undo` found no earlier
+	// value of the key in its 30-day history (ADR-20261128195037).
+	CodeSecretVersionNotRetained = "secret_version_not_retained"
+	// CodeEnvKeyKindConflict: the key already exists in the other kind
+	// (sealed vs plain) in this scope (ADR-20261128195037 §1.3).
+	CodeEnvKeyKindConflict = "env_key_kind_conflict"
 
 	// CodeRekeyDisabled — ADR-089 PR-C. Returned with 503 by
 	// GET /v1/admin/secrets/rekey-progress when FAAS_REKEY_ENABLED
@@ -1987,6 +1998,13 @@ const (
 	// FunctionInitFailedMarker line in the workload output names it; it is
 	// otherwise an app_startup_crash, and customer-caused like one.
 	CodeFunctionInitFailed = "function_init_failed"
+	// CodeFunctionHandlerNotFound means a function deployment's source has
+	// no file at the handler path its runtime calls. Before it had a code,
+	// it reached the customer as deploy_failed with the raw rootfs error
+	// (prod 2026-11-30: a Python repository with a Dockerfile, created as a
+	// Node function, failed looking for /app/handler.js). Customer-caused:
+	// the source and the app's type decide the handler file.
+	CodeFunctionHandlerNotFound = "function_handler_not_found"
 	// CodeFunctionInputInvalid is a function adapter's 422 for a typed-client
 	// call whose body does not match the function's input schema
 	// (ADR-20261111150000); the detail names the failing path.
@@ -2027,6 +2045,11 @@ const (
 	// the listing was not published, or the candidate was not promoted
 	// (ADR-20261128135329). The problem or hosting receipt lists them.
 	CodeMCPToolScanBlocked = "mcp_tool_scan_blocked"
+	// CodeMCPBehaviorFailed means a sold MCP server's production candidate
+	// failed the behavior checks stored with its listing, so it was not
+	// promoted (ADR-20261129075023). The hosting receipt lists the failed
+	// checks.
+	CodeMCPBehaviorFailed = "mcp_behavior_failed"
 	// CodePromotionRolledBack means an environment promotion was rolled back
 	// and this release, the first in its environment, had no earlier release
 	// to restore, so it was retired. The release itself did not fail.
@@ -2197,9 +2220,12 @@ const (
 	CodeOrgAlreadyMember     = "org_already_member"
 	CodeOrgInvitationInvalid = "org_invitation_invalid"
 	CodeOrgInvitationExpired = "org_invitation_expired"
-	CodeOrgLastOwner         = "org_last_owner"
-	CodeOrgPersonalImmutable = "org_personal_immutable"
-	CodeOrgAPIKeyRequiresOrg = "org_api_key_requires_org"
+	// CodeOrgInvitationEmailMismatch: the signed-in account's email is not
+	// the one the invitation was made for (ADR-20261128120000).
+	CodeOrgInvitationEmailMismatch = "org_invitation_email_mismatch"
+	CodeOrgLastOwner               = "org_last_owner"
+	CodeOrgPersonalImmutable       = "org_personal_immutable"
+	CodeOrgAPIKeyRequiresOrg       = "org_api_key_requires_org"
 	// CodeOrgFreeLimitExceeded: the caller already owns
 	// FreeOrganizationsOwnedMax Free organizations (ADR-20261031090658).
 	CodeOrgFreeLimitExceeded = "org_free_limit_exceeded"
@@ -2339,11 +2365,12 @@ const (
 )
 
 // SecretKeyPattern is the regex enforced by the app_secrets.key CHECK constraint
-// (migrations/00005_secrets.sql) AND the apid input validator. Uppercase ASCII,
-// digits, underscores; must start with a letter. Plain ASCII keeps the path
+// (migrations/00005_secrets.sql, widened to mixed case by ADR-20261128195037)
+// AND the apid input validator. ASCII letters, digits, underscores; must start
+// with a letter, the same shape as plain variables (EnvKeyPattern). Plain ASCII keeps the path
 // stable across runtimes (no Unicode normalization gotchas) and matches what
 // every shell / k8s / systemd treats as an env-var name.
-const SecretKeyPattern = `^[A-Z][A-Z0-9_]*$`
+const SecretKeyPattern = `^[A-Za-z][A-Za-z0-9_]*$`
 
 // MaxSecretKeyLen bounds the secret key name. Mirrors Unix env-var limits
 // (NAME_MAX is 255 on Linux) and keeps per-row index size reasonable.
@@ -2372,6 +2399,12 @@ const MaxOrgSlugLen = 32
 // 500 — a reconstructed Problem is never served without a real status.
 func StatusForCode(code string) int {
 	switch code {
+	case CodeCachePreflightPlanChanged:
+		return http.StatusConflict
+	case CodeCacheCandidateStartCapacity, CodeCacheCandidateStartFailed:
+		return http.StatusServiceUnavailable
+	case CodeCacheCandidateStartTimeout:
+		return http.StatusGatewayTimeout
 	case CodeProfileGateBlocked, CodeRegressionChanged, CodeReleaseReviewChanged, CodeGitHubAccountConflict,
 		CodeGitHubInstallationChoiceRequired, CodeGitHubInstallationRequired,
 		CodeBillingEmailInUse, CodeBillingContactMember, CodeBillingSubscriptionEnding, CodeDevDebugNotDeveloperEnvironment:
@@ -2577,11 +2610,13 @@ func StatusForCode(code string) int {
 		CodeAppStartupTimeout,
 		CodeAppStartupCrash,
 		CodeFunctionInitFailed,
+		CodeFunctionHandlerNotFound,
 		CodeExecutionModeConflict,
 		CodeDeploymentSmokeFailed,
 		CodeDeploymentVerificationContractFailed,
 		CodeMCPContractBreaking,
 		CodeMCPToolScanBlocked,
+		CodeMCPBehaviorFailed,
 		CodeReleaseCommandFailed,
 		CodeReleasePhaseUnavailable,
 		CodeReleaseOutcomeUncertain:
@@ -2706,15 +2741,15 @@ func StatusForCode(code string) int {
 		return http.StatusNotFound
 	case CodeCliAuthUnavailable, CodeBrowserApprovalUnavailable, CodeSecretEntryUnavailable:
 		return http.StatusGone
-	case CodePlanQueueDepth, CodePlanDelayedCap, CodePlanQueueBacklogBytes:
+	case CodePlanDelayedCap:
 		return http.StatusForbidden
-	case CodePlanAsyncBacklog, CodeFunctionSendRateLimited:
+	case CodePlanQueueDepth, CodePlanQueueBacklogBytes, CodePlanAsyncBacklog, CodeFunctionSendRateLimited:
 		return http.StatusTooManyRequests
 	case CodePlanSourceBytes:
 		return http.StatusRequestEntityTooLarge
 	case CodePlanFeatureGated:
 		return http.StatusPaymentRequired
-	case CodePlanCronsNotAllowed:
+	case CodePlanCronsNotAllowed, CodePlanCronTooFrequent:
 		return http.StatusPaymentRequired
 	case CodePlanCronQuota, CodePlanEventSubscriptionQuota:
 		return http.StatusForbidden
@@ -2848,7 +2883,8 @@ func StatusForCode(code string) int {
 		return http.StatusConflict
 	case CodeOrgInvitationInvalid, CodeOrgInvitationExpired:
 		return http.StatusGone
-	case CodeOrgRoleForbidden, CodeOrgMemberCapExceeded, CodeOrgInvitationCapExceeded, CodeOrgFreeLimitExceeded:
+	case CodeOrgRoleForbidden, CodeOrgMemberCapExceeded, CodeOrgInvitationCapExceeded, CodeOrgFreeLimitExceeded,
+		CodeOrgInvitationEmailMismatch:
 		return http.StatusForbidden
 	case CodeBadRequest:
 		return http.StatusBadRequest
@@ -3115,6 +3151,16 @@ func ErrAppLayerTooManyEntries(l Limits, limit int) *Problem {
 		fmt.Sprintf("image layers contain more than %d files, directories and links in total; %s plan builds stop at that limit.", limit, l.Plan)).
 		WithLimit(int64(limit), int64(limit)+1).
 		WithDocs(docsBase + "/build#limits")
+}
+
+// ErrFunctionHandlerNotFound is returned when a function build's source has
+// no file at handlerPath, the guest path its runtime calls. The pkg/whycopy
+// row explains the function/web app split and the fix.
+func ErrFunctionHandlerNotFound(handlerPath string) *Problem {
+	return NewProblem(http.StatusUnprocessableEntity, CodeFunctionHandlerNotFound,
+		"Function handler not found",
+		fmt.Sprintf("this app is a function, so the build looks for its handler file at %s; the deployed source has no file there.", handlerPath)).
+		WithDocs(docsBase + "/functions")
 }
 
 // ErrPlanLimitConcurrency is returned when waking another instance would exceed
@@ -3459,13 +3505,11 @@ func ErrNotificationChannelInUseBy(rules, releases []string) *Problem {
 		WithDocs("https://gregale.dev/docs/alerts#notification-channels")
 }
 
-// ErrPagerDutyKeyHasOpenIncidents refuses replacing a PagerDuty routing key
-// while rules using the channel are firing (ADR-20261109153000): their
-// resolves would go to the new key's service and leave the incidents the
-// old key opened open for good.
+// ErrPagerDutyKeyHasOpenIncidents keeps a destination available until its
+// incidents have received their terminal events.
 func ErrPagerDutyKeyHasOpenIncidents(rules []string) *Problem {
 	return NewProblem(http.StatusConflict, CodeNotificationChannelInUse, "Channel has open incidents",
-		fmt.Sprintf("%d alert rule(s) using this channel are firing: %s. Their PagerDuty incidents were opened with the current routing key and are closed with it. Wait for them to recover, or disable the rules to close the incidents now, then replace the key.",
+		fmt.Sprintf("%d alert rule(s) have pending PagerDuty incidents on this channel: %s. Their resolves use the current routing key. Wait for those incidents to close before replacing the key or deleting the channel.",
 			len(rules), strings.Join(rules, ", "))).
 		WithDocs("https://gregale.dev/docs/alerts#notification-channels")
 }
@@ -3857,8 +3901,9 @@ func ErrDevSourceBaseMissing() *Problem {
 func ErrStatelessOnlyViolation(kind, detail string) *Problem {
 	return NewProblem(http.StatusUnprocessableEntity, CodeStatelessOnlyViolation,
 		"Stateless-only platform",
-		fmt.Sprintf("%s: %s — this platform is stateless in year one; "+
-			"use a managed service (S3/R2/Neon/Upstash/MongoDB Atlas).",
+		fmt.Sprintf("%s: %s — Gregale apps keep no data on local disk between wakes; "+
+			"put files in object storage (`gregale add bucket`) and databases in "+
+			"managed PostgreSQL (`gregale add postgres`, Hobby plan and up) or another hosted service.",
 			kind, detail)).
 		// Every WithDocs() in this file is sourced from
 		// docsBase (the package-local constant), which is
@@ -3867,6 +3912,18 @@ func ErrStatelessOnlyViolation(kind, detail string) *Problem {
 		// is added by PR-B (Wave 0, faas init + reference
 		// templates) — until then the URL 404s, consistent
 		// with every other docs URL in the file.
+		WithDocs(docsBase + "/storage")
+}
+
+// ErrStatelessDatastore is the stateless_only_violation for a deploy whose
+// image or final Dockerfile stage runs a datastore (postgres, redis, …).
+// detail already names the datastore and carries its remediation hint from
+// pkg/statefuldenylist, so unlike ErrStatelessOnlyViolation it adds no
+// generic managed-service advice that would repeat the hint.
+func ErrStatelessDatastore(kind, detail string) *Problem {
+	return NewProblem(http.StatusUnprocessableEntity, CodeStatelessOnlyViolation,
+		"Stateless-only platform",
+		fmt.Sprintf("%s: %s.", kind, detail)).
 		WithDocs(docsBase + "/storage")
 }
 
@@ -4130,6 +4187,10 @@ const CodePlanCronsNotAllowed = "plan_crons_not_allowed"
 // Distinct from CodePlanCronsNotAllowed so the CLI can branch on
 // upsell-vs-delete copy without parsing the body.
 const CodePlanCronQuota = "plan_cron_quota"
+
+// CodePlanCronTooFrequent is the 402 for a cron schedule that fires more
+// often than the plan's CronMaxRunsPerHour (ADR-20261130160000).
+const CodePlanCronTooFrequent = "plan_cron_too_frequent"
 
 // CodePlanEventSubscriptionQuota is the 403 a deploy gets when its
 // event_triggers would leave more enabled event subscriptions than the plan's
@@ -4768,6 +4829,11 @@ const (
 	// CodeWAFBlocked is the 403 a blocking kind=waf edge rule sends. It
 	// answered insufficient_scope, the API-key scope code (Hunt 33 H33-18).
 	CodeWAFBlocked = "waf_blocked"
+	// CodeWAFEmergencyNetworkLimited is the 429 a client network gets while
+	// it is over its share of an app's WAF emergency check budget and a
+	// block-mode emergency rule applies to the app (ADR-20261202210153
+	// amendment 4).
+	CodeWAFEmergencyNetworkLimited = "waf_emergency_network_limited"
 	// CodeRequestValidationFailed is the 422 a kind=validate edge
 	// rule emits when the inbound request body fails the customer's
 	// JSON Schema. Carries Problem.Errors (Cloudflare / Stripe shape)
@@ -4933,11 +4999,30 @@ func ErrPlanCronsNotAllowed(p Plan) *Problem {
 // because the plan DOES unlock crons — the right copy is
 // "delete a cron to add another", not "upgrade to Hobby".
 func ErrPlanCronQuota(plan Plan, scope string, limit, observed int) *Problem {
+	if scope == CronQuotaScopeFrequency {
+		return ErrPlanCronTooFrequent(plan, limit, observed)
+	}
 	scopeName := PlanQuotaScopeDisplayName(scope)
 	return NewProblem(http.StatusForbidden, CodePlanCronQuota,
 		"Cron limit reached",
 		fmt.Sprintf("%s plan caps crons at %d for %s; you have %d. Delete one to add another.",
 			plan, limit, scopeName, observed)).
+		WithLimit(int64(limit), int64(observed)).
+		WithDocs(docsBase + "/crons")
+}
+
+// CronQuotaScopeFrequency is the state.CronQuotaError scope for a schedule
+// that fires more often than the plan's CronMaxRunsPerHour.
+const CronQuotaScopeFrequency = "frequency"
+
+// ErrPlanCronTooFrequent refuses a cron schedule that may fire more often
+// in an hour than the plan allows (ADR-20261130160000: Free runs one cron at
+// most hourly). limit and observed are runs per hour.
+func ErrPlanCronTooFrequent(plan Plan, limit, observed int) *Problem {
+	return NewProblem(http.StatusPaymentRequired, CodePlanCronTooFrequent,
+		"Cron runs too often for this plan",
+		fmt.Sprintf("%s plan runs a cron at most %d time(s) an hour; this schedule runs up to %d times an hour. Use an hourly or rarer schedule such as \"0 * * * *\", or upgrade to Hobby.",
+			plan, limit, observed)).
 		WithLimit(int64(limit), int64(observed)).
 		WithDocs(docsBase + "/crons")
 }
@@ -6005,7 +6090,7 @@ func ErrPlanLimitSecrets(l Limits, observed int) *Problem {
 }
 
 // ErrSecretInvalidKey is returned when a secret key fails the
-// ^[A-Z][A-Z0-9_]*$ pattern. Detail names the specific failure so the CLI can
+// ^[A-Za-z][A-Za-z0-9_]*$ pattern. Detail names the specific failure so the CLI can
 // render an actionable message.
 func ErrSecretInvalidKey(detail string) *Problem {
 	return NewProblem(http.StatusBadRequest, CodeSecretInvalidKey,
@@ -6033,6 +6118,30 @@ func ErrSecretValueTooLarge(l Limits, observedBytes int) *Problem {
 		"Secret value too large",
 		secretValueTooLargeDetail(l, observedBytes)).
 		WithLimit(int64(l.SecretValueMaxBytes), int64(observedBytes)).
+		WithDocs(docsBase + "/secrets")
+}
+
+// ErrEnvKeyKindConflict refuses writing a key in one kind while it exists in
+// the other in the same scope, unless the caller passes replace_kind=true.
+func ErrEnvKeyKindConflict(key string, writingPlain bool) *Problem {
+	existing, wanted, flag := "sealed", "plain", " --plain"
+	if !writingPlain {
+		existing, wanted, flag = "plain", "sealed", ""
+	}
+	return NewProblem(http.StatusConflict, CodeEnvKeyKindConflict,
+		"Key exists as another kind",
+		fmt.Sprintf("%s is already a %s variable in this scope; a key holds one kind.", key, existing)).
+		WithHint(fmt.Sprintf("To make it %s, set it again with replace_kind=true; `gregale env set%s` does this and says so.", wanted, flag)).
+		WithDocs(docsBase + "/env")
+}
+
+// ErrSecretVersionNotRetained is returned by POST …/secrets/{key}/undo when
+// no earlier value of the key is retained.
+func ErrSecretVersionNotRetained(key string) *Problem {
+	return NewProblem(http.StatusNotFound, CodeSecretVersionNotRetained,
+		"No earlier value retained",
+		fmt.Sprintf("no earlier value of %q is retained; values are kept for 30 days, at most 10 per key.", key)).
+		WithHint("Set the value again with `gregale env set`.").
 		WithDocs(docsBase + "/secrets")
 }
 
@@ -6548,7 +6657,7 @@ func ErrInvalidCanaryPreset(got string) *Problem {
 func ErrCanaryStepConflict(expected, actual int) *Problem {
 	return NewProblem(http.StatusConflict, CodeCanaryStepConflict,
 		"Canary step changed",
-		fmt.Sprintf("expected canary_step=%d, but the deployment is already at canary_step=%d; refresh and continue from the current step.", expected, actual)).
+		fmt.Sprintf("expected canary_step=%d, but the deployment is already at canary_step=%d (step %d of the ladder); refresh and continue from the current step with --expected-step %d.", expected, actual, actual+1, actual)).
 		WithDocs(docsBase + "/rollouts#how-a-rollout-proceeds")
 }
 
@@ -6819,7 +6928,7 @@ func ErrSidecarStatefulDenied(name, image string) *Problem {
 
 // ErrSidecarStatefulDeniedWithHint is the API-gate sidecar variant
 // of ErrSidecarStatefulDenied that surfaces the remediation hint
-// from pkg/statefuldenylist.Set ("use Neon", "use Upstash", …) in
+// from pkg/statefuldenylist.Set ("use Gregale managed PostgreSQL", "use Upstash", …) in
 // the RFC 7807 Detail field. The customer-facing copy is the hint
 // (so the dashboard / CLI can render actionable remediation);
 // name + image are present in the body so audit-log consumers can
@@ -7276,11 +7385,16 @@ func EdgeRuleSetETag(version int) string {
 // the plan cap. Observed is the current live count (matching the
 // response payload so dashboards can render the gauge without a
 // second round-trip).
+//
+// A full queue drains as consumers work, so it is a 429 with Retry-After
+// like the async backlog, not a 403 a client would treat as final
+// (2026-11-29 async review).
 func ErrPlanQueueDepth(limit, observed int) *Problem {
-	return NewProblem(http.StatusForbidden, CodePlanQueueDepth,
+	return NewProblem(http.StatusTooManyRequests, CodePlanQueueDepth,
 		"Per-app queue depth exceeded",
-		fmt.Sprintf("the plan caps this app at %d pending + dispatching rows; observed %d.", limit, observed)).
+		fmt.Sprintf("the plan caps this app at %d pending + dispatching rows; observed %d. Retry after the queue drains.", limit, observed)).
 		WithLimit(int64(limit), int64(observed)).
+		WithHeader("Retry-After", "60").
 		WithDocs(docsBase + "/event-driven#queue-depth")
 }
 
@@ -7301,11 +7415,15 @@ func ErrPlanAsyncBacklog(limit, observed int) *Problem {
 // pending queue messages already hold the plan's
 // MaxQueueBacklogBytesPerAccount (ADR-20261022105723). Observed is the
 // payload bytes they hold.
+//
+// The backlog drains, so it is a 429 with Retry-After (2026-11-29 async
+// review).
 func ErrPlanQueueBacklogBytes(limit, observed int64) *Problem {
-	return NewProblem(http.StatusForbidden, CodePlanQueueBacklogBytes,
+	return NewProblem(http.StatusTooManyRequests, CodePlanQueueBacklogBytes,
 		"Account queue backlog full",
-		fmt.Sprintf("the plan caps this account's pending queue messages, async invocations and delayed tasks at %d bytes; observed %d.", limit, observed)).
+		fmt.Sprintf("the plan caps this account's pending queue messages, async invocations and delayed tasks at %d bytes; observed %d. Retry after the backlog drains.", limit, observed)).
 		WithLimit(limit, observed).
+		WithHeader("Retry-After", "60").
 		WithDocs(docsBase + "/event-driven#queue-backlog")
 }
 
@@ -7812,6 +7930,70 @@ func ErrOrgSeatsFull() *Problem {
 		WithDocs(docsBase + "/orgs#member-limits")
 }
 
+// ErrOrgSeatsPromised is the 403 an invitation answers when the members and
+// the pending invitations already fill every seat: one more invitation could
+// never be accepted (ADR-20261128120000). The inviter is a member, so it
+// names the numbers.
+func ErrOrgSeatsPromised(slug string, limit, members, pending int) *Problem {
+	return NewProblem(http.StatusForbidden, CodeOrgInvitationCapExceeded,
+		"No free seat for another invitation",
+		fmt.Sprintf("organization %s has %d member seat(s): %d taken by members and %d held by pending invitations; revoke an invitation, remove a member or upgrade the plan first.",
+			slug, limit, members, pending)).
+		WithLimit(int64(limit), int64(members+pending)).
+		WithFix("gregale org invitation list --org " + slug).
+		WithDocs(docsBase + "/orgs#member-limits")
+}
+
+// ErrOrgPlanTooSmall is the 409 a plan change answers when the
+// organization's members or pending invitations would not fit the target
+// plan (ADR-20261128120000). seats counts the owner.
+func ErrOrgPlanTooSmall(slug string, target Plan, seats, members, pendingCap, pending int) *Problem {
+	detail := fmt.Sprintf("the %s plan seats %d member(s) and holds %d pending invitation(s); organization %s has %d member(s) and %d pending invitation(s).",
+		target, seats, pendingCap, slug, members, pending)
+	steps := []string{}
+	if members > seats {
+		steps = append(steps, fmt.Sprintf("remove %d member(s)", members-seats))
+	}
+	if pending > pendingCap {
+		steps = append(steps, fmt.Sprintf("revoke %d invitation(s)", pending-pendingCap))
+	}
+	return NewProblem(http.StatusConflict, CodeConflict,
+		"Organization does not fit the plan",
+		detail+" First "+strings.Join(steps, " and ")+", then change the plan.").
+		WithLimit(int64(seats), int64(members)).
+		WithFix("gregale org members list --org " + slug).
+		WithDocs(docsBase + "/orgs#member-limits")
+}
+
+// ErrOrgInvitationPending is the 409 an invitation answers when the same
+// email already holds a pending invitation to the organization.
+func ErrOrgInvitationPending(slug string) *Problem {
+	return NewProblem(http.StatusConflict, CodeConflict,
+		"Invitation already pending",
+		"this email already has a pending invitation to "+slug+"; revoke it first to send a new one.").
+		WithFix("gregale org invitation list --org " + slug).
+		WithDocs(docsBase + "/orgs#invitations")
+}
+
+// ErrOrgInviteeAlreadyMember is the 409 an invitation answers when the email
+// belongs to an active member of the organization.
+func ErrOrgInviteeAlreadyMember(role string) *Problem {
+	return NewProblem(http.StatusConflict, CodeOrgAlreadyMember,
+		"Already a member of this organization",
+		fmt.Sprintf("this email belongs to a member of the organization with role %q; change their role instead.", role)).
+		WithDocs(docsBase + "/orgs#invitations")
+}
+
+// ErrOrgInvitationEmailMismatch is the 403 an accept answers when the
+// signed-in account is not the one invited. invited is already masked; the
+// token holder could read it from the invitation anyway.
+func ErrOrgInvitationEmailMismatch(invited, signedIn string) *Problem {
+	return NewProblem(http.StatusForbidden, CodeOrgInvitationEmailMismatch,
+		"Invitation is for another email",
+		"this invitation is for "+invited+", but you are signed in as "+signedIn+"; sign in with the invited email, or ask for an invitation to "+signedIn+".").
+		WithDocs(docsBase + "/orgs#invitations")
+}
+
 // ErrOrgRoleForbidden is the 403 returned when the authenticated
 // member lacks the role required for this action. The action
 // rides in the detail so the dashboard can render "you need to
@@ -7871,7 +8053,7 @@ func ErrOrgInvitationExpired() *Problem {
 func ErrOrgLastOwner() *Problem {
 	return NewProblem(http.StatusConflict, CodeOrgLastOwner,
 		"Cannot remove the last owner",
-		"transfer ownership to another member before removing or demoting this role.").
+		"make another member an owner, or transfer ownership, before removing, demoting or leaving as the last owner.").
 		WithDocs(docsBase + "/orgs#changing-roles-removing-members-and-ownership")
 }
 

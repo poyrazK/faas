@@ -28,7 +28,7 @@ type MemoryStore struct {
 	usage                     map[usageKey]UsageRecord
 	restoreProofs             map[string]RestoreProof
 	creationReceipts          map[string]CreationReceipt
-	restoreVerifications      map[string]RestoreVerification
+	restoreVerifications      map[string]memoryRestoreVerification
 	usageProgress             map[usageProgressKey]UsageProgress
 	usageImports              map[string]usageImportReceipt
 	accountingReconciliations map[string]accountingReconciliationReceipt
@@ -45,6 +45,8 @@ type MemoryStore struct {
 	usageWaivers              map[string][]usageWaiver
 	// customRoles holds declared custom roles by database (ADR-20261116213000).
 	customRoles map[string]map[string]CustomRole
+	// localLogins holds developer-database local logins (ADR-20261203140817).
+	localLogins map[string]LocalLogin
 }
 
 func NewMemoryStore() *MemoryStore {
@@ -63,7 +65,7 @@ func NewMemoryStore() *MemoryStore {
 		usage:                     map[usageKey]UsageRecord{},
 		restoreProofs:             map[string]RestoreProof{},
 		creationReceipts:          map[string]CreationReceipt{},
-		restoreVerifications:      map[string]RestoreVerification{},
+		restoreVerifications:      map[string]memoryRestoreVerification{},
 		usageProgress:             map[usageProgressKey]UsageProgress{},
 		usageImports:              map[string]usageImportReceipt{},
 		accountingReconciliations: map[string]accountingReconciliationReceipt{},

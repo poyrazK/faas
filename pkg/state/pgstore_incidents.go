@@ -23,11 +23,17 @@ const setAlertRuleStateSQL = `
 	), changed as (
 		update alert_rules
 		   set state      = $2,
-		       updated_at = $3
+		       updated_at = greatest(updated_at, $3)
 		  from scope_aware
 		 where id = $1 and state <> $2 and not observe_only
-		   and ($6::timestamptz is null or (enabled and last_evaluated_at = $6
-		        and latest_anomaly_evaluation->>'reason' = 'recovery_confirmed'))
+		   and ($6::timestamptz is null or (
+                enabled and updated_at = $6 and last_evaluated_at = $3
+                and (not $7::boolean or latest_anomaly_evaluation->>'reason' = 'recovery_confirmed')
+                and not exists (
+                  select 1 from alert_deferred_fires f join alert_deliveries d on d.id = f.delivery_id
+                   where d.rule_id = alert_rules.id and d.fired_at = alert_rules.last_fired_at
+                     and (f.leased_until > $3 or (f.ordinary_due_at = d.fired_at and d.fired_at >= $8::timestamptz))
+                )))
 		returning id, account_id, state
 	), opened as (
 		insert into alert_episodes (id, rule_id, account_id, opened_at)

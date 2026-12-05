@@ -12,7 +12,7 @@ func TestManagedValkeyPlanSizes(t *testing.T) {
 		caches, max int
 	}{
 		{PlanFree, 0, 0},
-		{PlanHobby, 1, 448},
+		{PlanHobby, 1, 384},
 		{PlanPro, 3, 512},
 		{PlanScale, 10, 512},
 	} {
@@ -170,6 +170,29 @@ func TestIsManagedValkeyCommand(t *testing.T) {
 	} {
 		if got := IsManagedValkeyCommand(tc.entrypoint); got != tc.want {
 			t.Errorf("%s: IsManagedValkeyCommand = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A cache's monthly GB-h if it never parks is its VM's RAM plus the 8 MB
+// billing overhead over an average month, so redis create can say what a
+// long idle timeout costs (ADR-20261116192126 amendment 4).
+func TestManagedValkeyAlwaysOnGBHours(t *testing.T) {
+	for _, tc := range []struct {
+		memoryMB int
+		want     int64
+	}{
+		{32, 77},   // 100 MB VM, 108 MB billed
+		{128, 154}, // 208 MB VM, 216 MB billed
+		{512, 462}, // 640 MB VM, 648 MB billed
+	} {
+		if got := ManagedValkeyAlwaysOnGBHours(tc.memoryMB); got != tc.want {
+			t.Fatalf("%d MB cache: %d GB-h, want %d", tc.memoryMB, got, tc.want)
+		}
+	}
+	for plan, caches := range map[Plan]int{PlanFree: 0, PlanHobby: 1, PlanPro: 3, PlanScale: 10} {
+		if got := ManagedValkeyCachesFor(plan); got != caches || got != RedisCachesMax[plan.PlanIndex()] {
+			t.Fatalf("%s: %d caches, want %d from RedisCachesMax", plan, got, caches)
 		}
 	}
 }

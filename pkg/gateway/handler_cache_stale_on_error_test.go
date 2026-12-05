@@ -1,5 +1,7 @@
 package gateway
 
+// adr: 20261126190000
+
 import (
 	"context"
 	"net/http"
@@ -104,6 +106,11 @@ func TestStaleWhileWaking_StartsWakeAndRefreshes(t *testing.T) {
 		if state == "fresh" && entry != nil && string(entry.body) == "hello from app" {
 			if got := atomic.LoadInt32(&b.admits); got != 1 {
 				t.Fatalf("wake admits = %d, want 1", got)
+			}
+			for _, outcome := range []string{cacheActivityRefreshWake, cacheActivityOriginRequest} {
+				if _, got := cacheActivitySample(t, h.metrics, app.ID, rule.ID, outcome); got != 1 {
+					t.Errorf("cache activity %s = %g, want 1", outcome, got)
+				}
 			}
 			return
 		}

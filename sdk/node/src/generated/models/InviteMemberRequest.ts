@@ -12,5 +12,11 @@
 export type InviteMemberRequest = {
   email: string;
   role: 'admin' | 'developer' | 'viewer' | 'billing';
+  /**
+   * Mail the invitee a link to accept the invitation. False returns
+   * the token only, for you to send yourself.
+   *
+   */
+  send_email?: boolean;
 };
 

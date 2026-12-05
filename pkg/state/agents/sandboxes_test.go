@@ -116,6 +116,36 @@ func TestSandboxQueuedLimitIsSharedWithRuns(t *testing.T) {
 	}
 }
 
+// A batch is admitted whole within the caps, or not at all.
+func TestCreateSandboxesIsAllOrNothing(t *testing.T) {
+	pool := open(t)
+	s := agents.New(pool)
+	ctx := context.Background()
+	admitSandbox(t, s, agents.SandboxAdmission{QueuedMax: 5})
+	got, err := s.CreateSandboxes(ctx, sandboxAdmission(agents.SandboxAdmission{QueuedMax: 5, Labels: map[string]string{"eval": "a"}}), 3)
+	if err != nil || len(got) != 3 {
+		t.Fatalf("batch of 3: %d %v", len(got), err)
+	}
+	for _, sb := range got {
+		if sb.State != agents.SandboxQueued || sb.Labels["eval"] != "a" {
+			t.Fatalf("batched %+v", sb)
+		}
+	}
+	var limit *agents.LimitError
+	if _, err := s.CreateSandboxes(ctx, sandboxAdmission(agents.SandboxAdmission{QueuedMax: 5}), 2); !errors.As(err, &limit) ||
+		limit.Limit != "AgentRunQueuedPerAccount" || limit.Observed != 5 {
+		t.Fatalf("a batch past the queued cap: %v", err)
+	}
+	if _, err := s.CreateSandboxes(ctx, sandboxAdmission(agents.SandboxAdmission{AccountID: other, Kind: "persistent", PersistentMax: 2}), 3); !errors.As(err, &limit) ||
+		limit.Limit != "SandboxPersistentMax" {
+		t.Fatalf("a batch past the persistent cap: %v", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM sandbox_sessions WHERE account_id IN ($1, $2)`, account, other).Scan(&n); err != nil || n != 4 {
+		t.Fatalf("sessions after refused batches = %d %v, want 4", n, err)
+	}
+}
+
 func TestSandboxListPagesNewestFirst(t *testing.T) {
 	pool := open(t)
 	s := agents.New(pool)

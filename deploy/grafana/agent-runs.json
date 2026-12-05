@@ -1322,6 +1322,129 @@
         }
       },
       "description": "ADR-20261122132055 §3: fork starts by outcome: node (restored on its capture's node before or after the upload), remote (from the shared store on another node), cold (cold-booted), refused_node (the capture's node refused it; it waits for the upload) or orphaned (its source ended before the capture)."
+    },
+    {
+      "type": "timeseries",
+      "title": "Fresh sandbox start (p95 seconds)",
+      "id": 26,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 71
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(sandbox_session_start_seconds_bucket{stage=\"total\"}[15m])) by (le, source, method))",
+          "legendFormat": "total {{source}} {{method}}",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(sandbox_session_start_seconds_bucket{stage!=\"total\"}[15m])) by (le, stage))",
+          "legendFormat": "{{stage}}",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "A fresh sandbox session's start (ADR-20261128180407 amendment 1): total create-to-ready by source and boot method, and each stage (queue, place, relay, vmm). Resumes and reattaches are not counted."
+    },
+    {
+      "type": "timeseries",
+      "title": "Sandbox browser CAPTCHA challenges (per hour)",
+      "id": 27,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 79
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(sandbox_browser_challenges_total[1h])) by (provider)",
+          "legendFormat": "{{provider}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "ADR-20261122132055 §3: fork starts by outcome: node (restored on its capture's node before or after the upload), remote (from the shared store on another node), cold (cold-booted), refused_node (the capture's node refused it; it waits for the upload) or orphaned (its source ended before the capture)."
     }
   ]
 }

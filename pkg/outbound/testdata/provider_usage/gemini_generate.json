@@ -1,0 +1,20 @@
+{
+  "candidates": [
+    {
+      "content": {"parts": [{"text": "Paris is the capital of France."}], "role": "model"},
+      "finishReason": "STOP",
+      "index": 0
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 800,
+    "candidatesTokenCount": 150,
+    "totalTokenCount": 1200,
+    "cachedContentTokenCount": 600,
+    "thoughtsTokenCount": 250,
+    "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 800}],
+    "cacheTokensDetails": [{"modality": "TEXT", "tokenCount": 600}]
+  },
+  "modelVersion": "gemini-settle-2.5",
+  "responseId": "settle"
+}

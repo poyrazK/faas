@@ -166,6 +166,26 @@ func TestConfigGuardRestoresAFailingChange(t *testing.T) {
 
 // A change that serves cleanly through the window closes clean, and a
 // change meant to fix a broken app is never reverted to the broken config.
+// A redis bind writes the app's variable and records a revision. It must
+// join a guard that is watching the customer's last change, not close it as
+// superseded: the change would otherwise lose its automatic restore.
+func TestRedisBindJoinsAWatchingConfigGuard(t *testing.T) {
+	f := newConfigGuardFixture(t, "cfg-bind", true)
+	bad := f.write(http.MethodPut, "/env/DATABASE_URL", api.PutAppEnvRequest{Value: "postgres://bad"}, http.StatusOK)
+	if bad == nil || bad.Guard == nil || bad.Guard.Status != state.ConfigGuardWatching {
+		t.Fatalf("guarded write receipt = %+v, want a watching guard", bad)
+	}
+	if rec := f.e.Do(t, http.MethodPost, "/v1/redis", api.CreateRedisCacheRequest{Name: "sessions", MemoryMB: 32}, nil); rec.Code != http.StatusCreated {
+		t.Fatalf("create cache: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.e.Do(t, http.MethodPost, "/v1/redis/sessions/bindings", api.BindRedisCacheRequest{App: f.app.Slug}, nil); rec.Code != http.StatusOK {
+		t.Fatalf("bind: %d %s", rec.Code, rec.Body.String())
+	}
+	if g := f.guard(); g.ID != bad.Guard.ID || g.Status != state.ConfigGuardWatching {
+		t.Fatalf("guard after the bind = %+v, want %s still watching", g, bad.Guard.ID)
+	}
+}
+
 func TestConfigGuardKeepsHealthyChanges(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

@@ -313,7 +313,7 @@ func (q *Queries) ReleaseSavedInsightLease(ctx context.Context, db DBTX, id pgty
 }
 
 const savedInsightChannels = `-- name: SavedInsightChannels :many
-SELECT c.id, c.account_id, c.name, c.kind, c.target_sealed, c.target_hint, c.pagerduty_region, c.email, c.last_delivered_at, c.last_error, c.last_error_at, c.created_at, c.updated_at FROM notification_channels c
+SELECT c.id, c.account_id, c.name, c.kind, c.target_sealed, c.target_hint, c.pagerduty_region, c.email, c.last_delivered_at, c.last_error, c.last_error_at, c.created_at, c.updated_at, c.pagerduty_route_generation FROM notification_channels c
 WHERE c.account_id = $1::uuid AND c.id = ANY($2::uuid[])
 ORDER BY c.id
 `
@@ -348,6 +348,7 @@ func (q *Queries) SavedInsightChannels(ctx context.Context, db DBTX, arg SavedIn
 			&i.LastErrorAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PagerdutyRouteGeneration,
 		); err != nil {
 			return nil, err
 		}

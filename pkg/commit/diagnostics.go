@@ -2,6 +2,7 @@ package commit
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -81,14 +82,19 @@ func CheckDatabasePoolVersion(ctx context.Context, pool *pgxpool.Pool, source st
 	}
 	checks = append(checks, binding)
 	permissions := DiagnosticCheck{Name: "relay_permissions", State: "pass", Code: "qualified"}
+	columns := relayUpdateColumns
+	if version == 3 {
+		columns = slices.Concat(columns, []string{"publication_acceptance_id"})
+	}
 	var granted bool
-	err := pool.QueryRow(ctx, `SELECT has_table_privilege(current_user,'public.gregale_outbox','SELECT')
- AND has_table_privilege(current_user,'public.gregale_outbox','INSERT')
- AND has_table_privilege(current_user,'public.gregale_outbox','UPDATE')
+	err := pool.QueryRow(ctx, `SELECT has_schema_privilege(current_user,'public','USAGE')
+ AND has_table_privilege(current_user,'public.gregale_outbox','SELECT')
  AND has_table_privilege(current_user,'public.gregale_outbox','DELETE')
- AND has_table_privilege(current_user,'public.gregale_commit_binding','SELECT')`).Scan(&granted)
+ AND has_table_privilege(current_user,'public.gregale_commit_binding','SELECT')
+ AND NOT EXISTS (SELECT 1 FROM unnest($1::text[]) AS required(column_name)
+ WHERE NOT has_column_privilege(current_user,'public.gregale_outbox',column_name,'UPDATE'))`, columns).Scan(&granted)
 	if err != nil || !granted {
-		permissions.State, permissions.Code, permissions.Action = "fail", "permissions_unqualified", "Grant the relay role SELECT/INSERT/UPDATE/DELETE on the outbox and SELECT on the binding."
+		permissions.State, permissions.Code, permissions.Action = "fail", "permissions_unqualified", "Grant the relay role schema USAGE, outbox SELECT and DELETE, UPDATE on the delivery metadata columns, and SELECT on the binding."
 	}
 	return append(checks, permissions)
 }

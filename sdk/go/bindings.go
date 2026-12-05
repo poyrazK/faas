@@ -16,6 +16,7 @@ type (
 	ProjectReleaseSetMemberResponse   = api.ProjectReleaseSetMemberResponse
 
 	RollbackOperation              = api.RollbackOperation
+	RollbackCacheStatus            = api.RollbackCacheStatus
 	RollbackRequest                = api.RollbackRequest
 	ServiceRolloutHandoffResponse  = api.ServiceRolloutHandoffResponse
 	ServiceRolloutBindingGate      = api.ServiceRolloutBindingGate

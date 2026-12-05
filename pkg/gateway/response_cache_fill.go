@@ -3,8 +3,10 @@ package gateway
 import "context"
 
 type responseCacheFill struct {
-	cache      *ResponseCache
-	generation uint64
+	cache                *ResponseCache
+	generation           uint64
+	protectPublishedHost string
+	wakeRefillID         string
 }
 
 type responseCacheFillContextKey struct{}

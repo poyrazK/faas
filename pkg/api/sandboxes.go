@@ -10,6 +10,9 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -120,6 +123,58 @@ func ValidSandboxBrowseURL(raw string) bool {
 	return SandboxWebHost(u.Hostname())
 }
 
+// ValidSandboxLoopbackURL reports whether raw is an http URL on the
+// session's own loopback: the pages a session in none or registries mode
+// may drive (ADR-20261128180713 §3).
+func ValidSandboxLoopbackURL(raw string) bool {
+	if raw == "" || len(raw) > 2048 || strings.ContainsAny(raw, " \t\r\n") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Opaque != "" {
+		return false
+	}
+	switch u.Hostname() {
+	case "localhost", "127.0.0.1", "::1":
+	default:
+		return false
+	}
+	// The browser's own CDP, live view and guest-init's ports are not pages.
+	// The port is compared as a number, and only in its canonical form:
+	// Chromium reads :09222 as 9222.
+	if u.Port() == "" {
+		return true
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || strconv.Itoa(port) != u.Port() || port <= 0 || port >= 65536 {
+		return false
+	}
+	switch port {
+	case SandboxBrowserCDPPort, SandboxBrowserCDPPort - 1, SandboxBrowserLivePort:
+		return false
+	}
+	return !slices.Contains(SandboxReservedPorts, port)
+}
+
+// ValidSandboxActionURL reports whether a browser action may load raw in a
+// session of network mode: a public host in web mode, the session's own
+// loopback otherwise (ADR-20261128180713 §3).
+func ValidSandboxActionURL(raw, mode string) bool {
+	if mode == SandboxNetworkWeb {
+		return ValidSandboxBrowseURL(raw)
+	}
+	return ValidSandboxLoopbackURL(raw)
+}
+
+// ValidSandboxUploadPath reports whether p is a file an upload action may
+// hand a page: a clean absolute path under /workspace, with no "..".
+func ValidSandboxUploadPath(p string) bool {
+	if len(p) > 1024 || !strings.HasPrefix(p, "/workspace/") || strings.ContainsAny(p, "\x00\r\n") {
+		return false
+	}
+	return path.Clean(p) == p && !strings.Contains(p, "/../") && !strings.HasSuffix(p, "/..")
+}
+
 // Sandbox problem codes.
 const (
 	CodeSandboxNotFound = "sandbox_not_found"
@@ -167,12 +222,23 @@ const (
 	// CodeSandboxWorkspaceUnavailable: a session's persisted workspace could
 	// not be unpacked when it booted, or a persist could not be recorded.
 	CodeSandboxWorkspaceUnavailable = "sandbox_workspace_unavailable"
+	// CodeSandboxEgressProxyUnavailable: the node could not send a session
+	// through its customer egress proxy (ADR-20261202083459 §3); the session
+	// ends rather than waiting for a node that can.
+	CodeSandboxEgressProxyUnavailable = "egress_proxy_unavailable"
 
 	// Exposed ports (ADR-20261027090013 §11).
 	// CodeSandboxPortClosed: nothing listens on the exposed guest port.
 	CodeSandboxPortClosed = "sandbox_port_closed"
 	// CodeSandboxPreviewsOff: this installation has no preview domain.
 	CodeSandboxPreviewsOff = "sandbox_previews_off"
+
+	// SandboxTokenHeader carries a fresh session token on a data-plane
+	// answer whose call resumed the session or found it moved
+	// (ADR-20261122132055 §1): use it for the session's next calls.
+	SandboxTokenHeader = "X-Gregale-Sandbox-Token"
+	// SandboxTokenExpiresHeader is that token's expiry, RFC 3339.
+	SandboxTokenExpiresHeader = "X-Gregale-Sandbox-Token-Expires-At"
 
 	// Templates (ADR-20261027090013 step 10, part three).
 	// CodeSandboxTemplateNotFound: the account has no template of that name.
@@ -282,6 +348,31 @@ type CreateSandboxRequest struct {
 	// its DevTools protocol exposed privately on SandboxBrowserCDPPort
 	// (ADR-20261116182615 §1). It needs SandboxBrowserRAMMBMin.
 	Browser bool `json:"browser,omitempty"`
+	// Resolution is a desktop session's screen, WIDTHxHEIGHT, from
+	// SandboxDesktopWidthMin x SandboxDesktopHeightMin to
+	// SandboxDesktopWidthMax x SandboxDesktopHeightMax; empty is
+	// SandboxDesktopDefaultResolution. Only preset desktop takes it
+	// (ADR-20261124075005 §1).
+	Resolution string `json:"resolution,omitempty"`
+	// BrowserProfile starts the browser with a saved browser profile
+	// (ADR-20261128180713 §2): created on first use, saved back on close
+	// when its mode is read_write (the default). It needs Browser.
+	BrowserProfile *SandboxBrowserProfileRef `json:"browser_profile,omitempty"`
+	// DesktopProfile starts a preset desktop session on a saved desktop
+	// profile, its user's home (ADR-20261124075005 amendment 10): created
+	// on first use, saved back on close and on hand-back when its mode is
+	// read_write (the default). It needs preset desktop.
+	DesktopProfile *SandboxBrowserProfileRef `json:"desktop_profile,omitempty"`
+	// Record records the browser session (ADR-20261201081510), or the
+	// desktop of a preset desktop session (ADR-20261124075005 amendment 7):
+	// its frames, paused while a person holds control, and a timeline of
+	// its actions, kept for the plan's SandboxBrowserRecordingRetentionDays.
+	// It needs Browser or preset desktop.
+	Record bool `json:"record,omitempty"`
+	// MaxActions caps the actions the session runs below the plan's
+	// SandboxBrowserActionsMax (ADR-20261203195815 §4); 0 is the plan's.
+	// It needs Browser or preset desktop.
+	MaxActions int `json:"max_actions,omitempty"`
 	// Pull and RegistryAuth go with Image, as on image runs: "always"
 	// re-pulls a cached image so a moved tag resolves again, and
 	// RegistryAuth is stored sealed on the image's runner job for its
@@ -312,6 +403,26 @@ const SandboxPresetTemplate = "template"
 // apid turns it into an image session, so sessions record preset image.
 const SandboxPresetCodeInterpreter = "code-interpreter"
 
+// SandboxPresetUbuntu boots the platform's Ubuntu (glibc) sandbox computer
+// (ADR-20261128180407). apid turns it into an image session, so sessions
+// record preset image.
+const SandboxPresetUbuntu = "ubuntu"
+
+// SandboxPresetDesktop boots the platform's desktop image: Xfce on a virtual
+// screen, driven with gregale-desktop and watched over noVNC
+// (ADR-20261124075005). Sessions record preset desktop and their
+// desktop_resolution, and boot the shared desktop base as drive0
+// (amendment 2), not an image.
+const SandboxPresetDesktop = "desktop"
+
+// SandboxDesktopViewPort serves a desktop's interactive noVNC view and
+// SandboxDesktopViewOnlyPort its view-only one; both are exposed privately
+// with the session (ADR-20261124075005 §5).
+const (
+	SandboxDesktopViewPort     = 6080
+	SandboxDesktopViewOnlyPort = 6081
+)
+
 // SandboxTemplateRefPrefix starts the image reference a template session
 // records: template:<name>.
 const SandboxTemplateRefPrefix = "template:"
@@ -323,6 +434,50 @@ const SandboxPresetImage = "image"
 // SandboxBrowserCDPPort is the guest port gregale-browser serves the
 // browser's DevTools protocol on (ADR-20261112133503).
 const SandboxBrowserCDPPort = 9222
+
+// SandboxBrowserLivePort is the guest port gregale-browser serves the live
+// view on (ADR-20261128180713 §1).
+const SandboxBrowserLivePort = 9223
+
+// Browser action kinds (ADR-20261117065818 §1, ADR-20261128180713 §3,
+// ADR-20261202083459 §4), as gregale-browser act takes them.
+var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "scroll", "back", "snapshot",
+	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close", SandboxBrowserActionMCP}
+
+// SandboxDesktopActionKinds are a desktop session's action kinds
+// (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
+// gregale-desktop command that vmmd runs under act with a screenshot after
+// it. desktop_screenshot runs no command. desktop_tree and desktop_element
+// read the accessibility tree and act on one of its elements (amendment 9).
+var SandboxDesktopActionKinds = []string{"desktop_screenshot", "desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down",
+	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows",
+	"desktop_tree", "desktop_element"}
+
+// SandboxDesktopTreeScopes are what a desktop tree reads (ADR-20261124075005
+// amendment 9): the focused program's active window, or every program's
+// showing windows.
+var SandboxDesktopTreeScopes = []string{"window", "all"}
+
+// sandboxDesktopElementAction is an element action gregale-desktop element
+// takes: click, mouse_click, focus, set_text or an accessibility action
+// named in the tree, such as press or expand_or_contract.
+var sandboxDesktopElementAction = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9 _-]{0,31}$`)
+
+// ValidSandboxDesktopElementAction reports whether action is an element
+// action name (ADR-20261124075005 amendment 9 §4).
+func ValidSandboxDesktopElementAction(action string) bool {
+	return sandboxDesktopElementAction.MatchString(action)
+}
+
+// SandboxDesktopButtons are the mouse buttons a desktop action presses.
+var SandboxDesktopButtons = []string{"left", "middle", "right"}
+
+// SandboxBrowserWaitFor are the conditions a wait action takes.
+var SandboxBrowserWaitFor = []string{"text", "ref_gone", "url_contains", "load", "ms"}
+
+// SandboxBrowserKeys are the keys a press action takes.
+var SandboxBrowserKeys = []string{"Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+	"PageUp", "PageDown", "Home", "End"}
 
 // SandboxImageDefaultRAMMB is a seller-image session's RAM when ram_mb is
 // omitted, within the plan's AgentRunRAMMBMax.
@@ -336,6 +491,68 @@ type SandboxNetwork struct {
 	// policy, never widening it.
 	Allow []string `json:"allow,omitempty"`
 	Deny  []string `json:"deny,omitempty"`
+	// EgressProxy names one of the account's egress proxies a web-mode
+	// session leaves through (ADR-20261202083459 §1).
+	EgressProxy string `json:"egress_proxy,omitempty"`
+}
+
+// SandboxEgressProxy is a registered customer egress proxy
+// (ADR-20261202083459 §1). Its URL, with any credentials, is sealed and
+// never returned; Host, Port and Scheme are shown for recognition.
+type SandboxEgressProxy struct {
+	Name          string    `json:"name"`
+	Scheme        string    `json:"scheme"`
+	Host          string    `json:"host"`
+	Port          int       `json:"port"`
+	AUPAcceptedAt time.Time `json:"aup_accepted_at"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+// CreateSandboxEgressProxyRequest is POST /v1/sandbox-egress-proxies.
+// AcceptAUP must be true: the account takes responsibility for traffic
+// through its proxy under the AUP addendum.
+type CreateSandboxEgressProxyRequest struct {
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	AcceptAUP bool   `json:"accept_aup"`
+}
+
+// SandboxBrowserChallengeChannels is PUT
+// /v1/sandbox-browser-challenge-channels: the account's notification
+// channels, by name, that get its sandbox browsers' CAPTCHA alerts
+// (ADR-20261202083459 §3). An empty list unbinds all.
+type SandboxBrowserChallengeChannels struct {
+	Channels []string `json:"channels"`
+}
+
+// SandboxBrowserChallengeChannel is a bound channel.
+type SandboxBrowserChallengeChannel struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+}
+
+// SandboxBrowserChallengeChannelsView answers GET and PUT
+// /v1/sandbox-browser-challenge-channels.
+type SandboxBrowserChallengeChannelsView struct {
+	Channels []SandboxBrowserChallengeChannel `json:"channels"`
+}
+
+// SandboxEgressProxyNamespace binds a proxy's sealed URL to the proxy, so
+// vmmd opens it only for a session that names that proxy.
+func SandboxEgressProxyNamespace(proxyID string) string { return "sandbox_egress_proxy:" + proxyID }
+
+// ValidSandboxEgressProxyName is a proxy name: lowercase letters, digits
+// and dashes, at most 63, starting with a letter or digit.
+func ValidSandboxEgressProxyName(name string) bool {
+	if name == "" || len(name) > 63 || name[0] == '-' {
+		return false
+	}
+	for _, c := range name {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 // SandboxEgressPolicy is a web-mode domain policy (ADR-20261117091026 §1):
@@ -429,6 +646,11 @@ type SandboxStorageHour struct {
 	PausedSessions int       `json:"paused_sessions"`
 	CaptureBytes   int64     `json:"capture_bytes"`
 	VolumeBytes    int64     `json:"volume_bytes"`
+	// BrowserProfileBytes: saved browser profiles (ADR-20261128180713 §2).
+	BrowserProfileBytes int64 `json:"browser_profile_bytes,omitempty"`
+	// BrowserRecordingBytes: stored browser recordings
+	// (ADR-20261201081510 §4).
+	BrowserRecordingBytes int64 `json:"browser_recording_bytes,omitempty"`
 }
 
 // SandboxStorageUsage is GET /v1/sandbox-storage: the metered hours of a
@@ -452,6 +674,21 @@ type ForkSandboxRequest struct {
 	Count  int               `json:"count,omitempty"`
 	Kind   string            `json:"kind,omitempty"`
 	Labels map[string]string `json:"labels,omitempty"`
+}
+
+// CreateSandboxesRequest starts Count sessions alike in one call
+// (ADR-20261027090013 item 16): every field but Count is a create's, and
+// Count is 1-SandboxBatchCreateMax. The batch is admitted whole or not at
+// all.
+type CreateSandboxesRequest struct {
+	CreateSandboxRequest
+	Count int `json:"count"`
+}
+
+// CreateSandboxesResponse lists the queued sessions, each with its session
+// token, in creation order.
+type CreateSandboxesResponse struct {
+	Sandboxes []Sandbox `json:"sandboxes"`
 }
 
 // ForkSandboxResponse lists the queued forks, each with its session token.
@@ -488,6 +725,9 @@ type Sandbox struct {
 	Template string `json:"template,omitempty"`
 	// Browser is a session created with the sandbox browser running.
 	Browser bool `json:"browser,omitempty"`
+	// Resolution is a desktop session's screen, WIDTHxHEIGHT
+	// (ADR-20261124075005 §1).
+	Resolution string `json:"resolution,omitempty"`
 	// Persistent sessions (ADR-20261122132055): the shape and volume, the
 	// pending pause or resume, when the session paused, where its capture
 	// is kept (node, then remote once uploaded), whether its last resume
@@ -585,10 +825,56 @@ func IsSandboxDataPath(p string) bool {
 	resource, _, _ := strings.Cut(tail, "/")
 	resource, _, _ = strings.Cut(resource, ":")
 	switch resource {
-	case "exec", "files", "stdin", "env", "code", "workspace":
+	case "exec", "files", "stdin", "env", "code", "workspace", "tcp":
 		return true
 	}
 	return false
+}
+
+// SandboxTCPSubprotocol is the WebSocket subprotocol of a session's TCP
+// tunnel, GET /v1/sandboxes/{id}/tcp/{port} on the data plane
+// (ADR-20261027090013 item 17), authorized by the session token. Each
+// binary message carries bytes of the TCP stream, in order, each way. An
+// empty binary message from the client half-closes its side (the guest port
+// reads EOF); the server closes the WebSocket once the guest port closes,
+// with SandboxTCPClosePortClosed when nothing listens there.
+const SandboxTCPSubprotocol = "gregale.sandbox-tcp.v1"
+
+// SandboxTCPClosePortClosed is the WebSocket close code of a tunnel to a
+// guest port nothing listens on.
+const SandboxTCPClosePortClosed = 4404
+
+// File links (ADR-20261027090013 amendment "file links"): a short-lived
+// signed URL that reads or writes one workspace path without the session
+// token, for a browser, a CI job or an end user.
+
+// SandboxFileLinkTokenParam is the query parameter a file link carries its
+// token in.
+const SandboxFileLinkTokenParam = "gregale_file_token"
+
+// A file link's direction.
+const (
+	SandboxFileLinkRead  = "read"
+	SandboxFileLinkWrite = "write"
+)
+
+// CreateSandboxFileLinkRequest asks for a link to one workspace path. Op is
+// read (the default) or write; ExpiresInSec defaults to
+// SandboxFileLinkDefaultSec and is at most SandboxFileLinkMaxSec.
+type CreateSandboxFileLinkRequest struct {
+	Path         string `json:"path"`
+	Op           string `json:"op,omitempty"`
+	ExpiresInSec int    `json:"expires_in_s,omitempty"`
+}
+
+// SandboxFileLink is a file link. URL is relative to the API's origin: GET
+// it for a read link; PUT the bytes, or POST them raw or as a
+// multipart/form-data file, for a write link.
+type SandboxFileLink struct {
+	Path      string    `json:"path"`
+	Op        string    `json:"op"`
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // Exposed ports and previews (ADR-20261027090013 §11).
@@ -601,11 +887,18 @@ const (
 )
 
 // ExposeSandboxPortRequest exposes a guest port at its preview URL, or
-// changes an exposed port's visibility.
+// changes an exposed port's visibility. TCP also gives the port a public TCP
+// port on the edge, within SandboxTCPPublicPortsMax (ADR-20261027090013
+// item 17). Left out, a TCP port the port holds is kept; false gives it up.
+// tcp: true is taken only by the ports route, not at create.
 type ExposeSandboxPortRequest struct {
 	Port       int    `json:"port"`
 	Visibility string `json:"visibility,omitempty"`
+	TCP        *bool  `json:"tcp,omitempty"`
 }
+
+// WantsTCP reports whether the request asks for a public TCP port.
+func (r ExposeSandboxPortRequest) WantsTCP() bool { return r.TCP != nil && *r.TCP }
 
 // SandboxPort is one exposed port. URL is its preview URL. A port's view
 // right after exposing it, or when read alone, carries a preview token for
@@ -618,6 +911,11 @@ type SandboxPort struct {
 	CreatedAt             time.Time  `json:"created_at"`
 	PreviewToken          string     `json:"preview_token,omitempty"`
 	PreviewTokenExpiresAt *time.Time `json:"preview_token_expires_at,omitempty"`
+	// TCPPublicPort and TCPAddress (host:port) are the port's public TCP
+	// port, when it has one: open to anyone, without a preview token. A
+	// paused session refuses its connections until it resumes.
+	TCPPublicPort int    `json:"tcp_public_port,omitempty"`
+	TCPAddress    string `json:"tcp_address,omitempty"`
 }
 
 // SandboxPortList is a session's exposed ports, by port.
@@ -698,6 +996,14 @@ func ErrSandboxPublicPreviewGated(p Plan) *Problem {
 		WithDocs(docsBase + "/plans")
 }
 
+// ErrSandboxLiveGated answers a live view on a plan without one
+// (SandboxLiveViewersMax).
+func ErrSandboxLiveGated(p Plan) *Problem {
+	return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated, "Plan doesn't include the browser live view",
+		fmt.Sprintf("the %s plan has no browser live view; upgrade to Hobby or higher to watch and take over browser sessions.", p)).
+		WithDocs(docsBase + "/plans")
+}
+
 // ErrSandboxPreviewsOff answers port routes on an installation without a
 // preview domain.
 func ErrSandboxPreviewsOff() *Problem {
@@ -710,18 +1016,251 @@ func ErrSandboxPreviewsOff() *Problem {
 // kind and arguments, its state and, once it ended, the page snapshot as
 // result or why it failed as output.
 type SandboxActionResult struct {
-	SandboxID string          `json:"sandbox_id"`
-	Seq       int             `json:"seq"`
-	Kind      string          `json:"kind"`
-	URL       string          `json:"url,omitempty"`
-	Ref       int             `json:"ref,omitempty"`
-	Key       string          `json:"key,omitempty"`
-	Direction string          `json:"direction,omitempty"`
-	State     string          `json:"state"`
-	ExitCode  *int            `json:"exit_code,omitempty"`
-	Result    json.RawMessage `json:"result,omitempty"`
-	Output    string          `json:"output,omitempty"`
+	SandboxID string `json:"sandbox_id"`
+	Seq       int    `json:"seq"`
+	Kind      string `json:"kind"`
+	URL       string `json:"url,omitempty"`
+	Ref       int    `json:"ref,omitempty"`
+	Key       string `json:"key,omitempty"`
+	Direction string `json:"direction,omitempty"`
+	// Values, WaitFor, WaitMS, Paths and Tab are the fields of
+	// ADR-20261128180713 §3's kinds. Typed text is never shown.
+	Values  []string `json:"values,omitempty"`
+	WaitFor string   `json:"wait_for,omitempty"`
+	WaitMS  int64    `json:"wait_ms,omitempty"`
+	Paths   []string `json:"paths,omitempty"`
+	Tab     int      `json:"tab,omitempty"`
+	// Tool is an mcp action's Playwright MCP tool; its arguments are not
+	// shown, as typed text is not.
+	Tool     string          `json:"tool,omitempty"`
+	State    string          `json:"state"`
+	ExitCode *int            `json:"exit_code,omitempty"`
+	Result   json.RawMessage `json:"result,omitempty"`
+	Output   string          `json:"output,omitempty"`
+	// ScreenshotURL serves the action's kept screenshot.
+	ScreenshotURL string `json:"screenshot_url,omitempty"`
 }
+
+// SandboxActionRequest is POST /v1/sandboxes/{id}/actions
+// (ADR-20261128180713 §3): one browser action on a browser session, with
+// the fields its kind takes.
+type SandboxActionRequest struct {
+	Kind       string   `json:"kind"`
+	URL        string   `json:"url,omitempty"`
+	Ref        int      `json:"ref,omitempty"`
+	Text       *string  `json:"text,omitempty"`
+	Submit     bool     `json:"submit,omitempty"`
+	Key        string   `json:"key,omitempty"`
+	Direction  string   `json:"direction,omitempty"`
+	Values     []string `json:"values,omitempty"`
+	WaitFor    string   `json:"wait_for,omitempty"`
+	WaitMS     int64    `json:"wait_ms,omitempty"`
+	Paths      []string `json:"paths,omitempty"`
+	Tab        int      `json:"tab,omitempty"`
+	MaxChars   int      `json:"max_chars,omitempty"`
+	Screenshot bool     `json:"screenshot,omitempty"`
+	// Tool and Arguments are an mcp action's Playwright MCP call
+	// (ADR-20261202083459 §4): one of SandboxBrowserMCPTools and its JSON
+	// object of arguments.
+	Tool      string          `json:"tool,omitempty"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+}
+
+// SandboxBrowserProfileRef names a browser profile and how a session holds
+// it: read_write (one live session at a time) or read_only.
+type SandboxBrowserProfileRef struct {
+	Name string `json:"name"`
+	Mode string `json:"mode,omitempty"`
+	// Org is the slug of the organization that owns the profile
+	// (ADR-20261203195815 §2); empty is the caller's own.
+	Org string `json:"org,omitempty"`
+}
+
+// Browser profile modes.
+const (
+	SandboxBrowserProfileReadWrite = "read_write"
+	SandboxBrowserProfileReadOnly  = "read_only"
+)
+
+// SandboxBrowserProfile is one saved browser profile. InUseBy is the live
+// session writing it.
+type SandboxBrowserProfile struct {
+	Name       string    `json:"name"`
+	Bytes      int64     `json:"bytes"`
+	Generation int       `json:"generation"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+	LastUsedAt time.Time `json:"last_used_at"`
+	InUseBy    string    `json:"in_use_by,omitempty"`
+}
+
+// CreateBrowserProfileRequest creates an organization's empty browser
+// profile (ADR-20261203195815 §3).
+type CreateBrowserProfileRequest struct {
+	Name string `json:"name"`
+}
+
+// SandboxBrowserProfileList is an account's browser profiles, by name.
+type SandboxBrowserProfileList struct {
+	Items []SandboxBrowserProfile `json:"items"`
+}
+
+// SandboxDesktopProfileList is an account's desktop profiles, by name
+// (ADR-20261124075005 amendment 10); each item has a browser profile's
+// fields.
+type SandboxDesktopProfileList struct {
+	Items []SandboxBrowserProfile `json:"items"`
+}
+
+// SandboxBrowserRecording is a browser session's recording: state is
+// recording while the session runs and finished once it ended; truncated
+// says it reached its size and kept only its timeline after that.
+// ExpiresAt is set once it finished.
+type SandboxBrowserRecording struct {
+	SandboxID  string                           `json:"sandbox_id"`
+	State      string                           `json:"state"`
+	Truncated  bool                             `json:"truncated"`
+	Bytes      int64                            `json:"bytes"`
+	Frames     int                              `json:"frames"`
+	DurationMS int64                            `json:"duration_ms"`
+	StartedAt  time.Time                        `json:"started_at"`
+	EndedAt    *time.Time                       `json:"ended_at,omitempty"`
+	ExpiresAt  *time.Time                       `json:"expires_at,omitempty"`
+	PlayerURL  string                           `json:"player_url"`
+	Segments   []SandboxBrowserRecordingSegment `json:"segments,omitempty"`
+}
+
+// SandboxBrowserRecordingSegment is one stored segment of a recording: the
+// milliseconds it covers since the recording started. URL serves it as a
+// tar.gz of its JPEG frames (named by millisecond) and events.jsonl.
+type SandboxBrowserRecordingSegment struct {
+	N       int    `json:"n"`
+	StartMS int64  `json:"start_ms"`
+	EndMS   int64  `json:"end_ms"`
+	Frames  int    `json:"frames"`
+	Bytes   int64  `json:"bytes"`
+	URL     string `json:"url"`
+}
+
+// SandboxBrowserRecordingList is an account's recordings, newest first;
+// Next pages back to older ones.
+type SandboxBrowserRecordingList struct {
+	Items []SandboxBrowserRecording `json:"items"`
+	Next  string                    `json:"next,omitempty"`
+}
+
+// SandboxBrowserRecordingEvent is one timeline event: T is milliseconds
+// since the recording started, Type what happened (started, navigate,
+// tabs, action, action_end, paused, resumed, truncated), Fields its own
+// fields, and Action the browser action an action or action_end event is.
+type SandboxBrowserRecordingEvent struct {
+	T      int64                               `json:"t"`
+	Type   string                              `json:"type"`
+	Fields map[string]any                      `json:"fields,omitempty"`
+	Action *SandboxBrowserRecordingEventAction `json:"action,omitempty"`
+}
+
+// SandboxBrowserRecordingEventAction is the browser action an event is.
+type SandboxBrowserRecordingEventAction struct {
+	Seq       int    `json:"seq"`
+	Kind      string `json:"kind"`
+	State     string `json:"state"`
+	ExitCode  *int   `json:"exit_code,omitempty"`
+	ResultURL string `json:"result_url"`
+}
+
+// SandboxBrowserRecordingTimeline is a recording's events in order.
+type SandboxBrowserRecordingTimeline struct {
+	Events []SandboxBrowserRecordingEvent `json:"events"`
+}
+
+// SaveSandboxBrowserProfileResponse answers browser-profile:save: the
+// saved profile's archive, which is now the profile's current one.
+type SaveSandboxBrowserProfileResponse struct {
+	Bytes  int64  `json:"bytes"`
+	SHA256 string `json:"sha256"`
+}
+
+// SandboxLiveRequest opens a browser session's live view
+// (ADR-20261128180713 §1): control lets the person take over the browser;
+// without it they only watch.
+type SandboxLiveRequest struct {
+	Control bool `json:"control,omitempty"`
+}
+
+// SandboxLive is a live view link: URL opens it in a browser once, with
+// its preview token, until ExpiresAt. Mode is view or control.
+type SandboxLive struct {
+	URL       string    `json:"url"`
+	Mode      string    `json:"mode"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// SandboxActionAccepted answers POST /v1/sandboxes/{id}/actions: the
+// action's seq, its state and where to read its end.
+type SandboxActionAccepted struct {
+	SandboxID string `json:"sandbox_id"`
+	Seq       int    `json:"seq"`
+	Kind      string `json:"kind"`
+	State     string `json:"state"`
+	ResultURL string `json:"result_url"`
+	// Existing is set when the Idempotency-Key already recorded it.
+	Existing bool `json:"existing,omitempty"`
+}
+
+// SandboxActionSummary is one action of GET /v1/sandboxes/{id}/actions.
+type SandboxActionSummary struct {
+	Seq           int        `json:"seq"`
+	Kind          string     `json:"kind"`
+	URL           string     `json:"url,omitempty"`
+	Ref           int        `json:"ref,omitempty"`
+	Tab           int        `json:"tab,omitempty"`
+	Tool          string     `json:"tool,omitempty"`
+	State         string     `json:"state"`
+	ExitCode      *int       `json:"exit_code,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+	HasScreenshot bool       `json:"has_screenshot,omitempty"`
+}
+
+// SandboxActionList is GET /v1/sandboxes/{id}/actions: newest first;
+// NextBefore pages on.
+type SandboxActionList struct {
+	Actions    []SandboxActionSummary `json:"actions"`
+	NextBefore int                    `json:"next_before,omitempty"`
+}
+
+// CodeSandboxNotBrowser: a browser action on a session created without
+// browser: true. CodeSandboxAgentBrowser: an HTTP API action on a session
+// gregale_browser opened, which belongs to its agent thread
+// (ADR-20261128180713 §3).
+const (
+	CodeSandboxNotBrowser   = "sandbox_not_browser"
+	CodeSandboxAgentBrowser = "sandbox_agent_browser"
+	// CodeBrowserProfileInUse: another live session writes the profile, or
+	// a delete found it held. CodeBrowserProfileNotFound: no such profile.
+	// CodeBrowserProfileUnavailable: the session's node could not load or
+	// save the profile.
+	CodeBrowserProfileInUse       = "browser_profile_in_use"
+	CodeBrowserProfileNotFound    = "browser_profile_not_found"
+	CodeBrowserProfileUnavailable = "browser_profile_unavailable"
+	// ADR-20261203195815 §1: an organization's profiles need it to own its
+	// resources, and a create takes a free name.
+	CodeBrowserProfileOwnershipRequired = "browser_profile_ownership_required"
+	CodeBrowserProfileExists            = "browser_profile_exists"
+	// The desktop profile codes, as the browser ones (ADR-20261124075005
+	// amendment 10).
+	CodeDesktopProfileInUse       = "desktop_profile_in_use"
+	CodeDesktopProfileNotFound    = "desktop_profile_not_found"
+	CodeDesktopProfileUnavailable = "desktop_profile_unavailable"
+	CodeBrowserRecordingNotFound  = "browser_recording_not_found"
+	// CodeSandboxEgressProxyNotFound: no proxy of that name.
+	// CodeSandboxEgressProxyExists: a proxy of that name is registered.
+	// CodeSandboxEgressProxyInUse: a session not yet ended uses the proxy.
+	CodeSandboxEgressProxyNotFound = "sandbox_egress_proxy_not_found"
+	CodeSandboxEgressProxyExists   = "sandbox_egress_proxy_exists"
+	CodeSandboxEgressProxyInUse    = "sandbox_egress_proxy_in_use"
+)
 
 // SandboxTaskResult is GET /v1/sandboxes/{id}/task (ADR-20261116182615 §3):
 // a task session's arguments and, once it ended, its result. Result is the

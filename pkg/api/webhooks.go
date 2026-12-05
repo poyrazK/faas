@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -150,6 +151,7 @@ var AllowedAppWebhookEvents = []string{
 	"stored_workflow.recovery_review_ready", "stored_workflow.recovery_review_finished",
 	"stored_workflow.recovery_polling_status", "stored_workflow.recovery_policy_paused", "stored_workflow.recovery_queue_blocked",
 	"stored_workflow.recovery_health_alert", "stored_workflow.recovery_health_recovered",
+	DataAPIChangeWebhookEvent,
 }
 
 // Account receivers intentionally cannot use the app-level all-events
@@ -209,15 +211,24 @@ var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, Ag
 // delivers to webhooks. An app's explicit outbox delivery cannot use one: it
 // is signed with the same secret and sent with the same envelope and
 // headers, so a receiver could not tell it from Gregale's own event
-// (event-driven hunt #16).
+// (event-driven hunt #16). Account run events and every platform-tenant
+// event (the platform_tenant. prefix, whose names live in pkg/state) are
+// reserved too, since a receiver URL can sit behind more than one scope.
 func ReservedAppWebhookEvent(typ string) bool {
-	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, DatadogWebhookEvents} {
+	if strings.HasPrefix(typ, ReservedPlatformTenantWebhookEventPrefix) {
+		return true
+	}
+	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, AllowedAccountRunWebhookEvents, DatadogWebhookEvents} {
 		if slices.Contains(set, typ) {
 			return true
 		}
 	}
 	return false
 }
+
+// ReservedPlatformTenantWebhookEventPrefix names Gregale's platform-tenant
+// webhook events (platform_tenant.statement.finalized, ...).
+const ReservedPlatformTenantWebhookEventPrefix = "platform_tenant."
 
 // DeploymentLiveWebhookPayload is the payload stored for a deployment.live
 // delivery. The delivery id in the webhook envelope is stable across retries.
@@ -497,6 +508,9 @@ type CreateAppWebhookRequest struct {
 	RetryPolicy    string   `json:"retry_policy,omitempty"`
 	DeliveryFormat string   `json:"delivery_format,omitempty"`
 	Enabled        *bool    `json:"enabled,omitempty"`
+	// DataChange selects Data API row changes; it goes with the
+	// data_api.change event (ADR-20261129210000).
+	DataChange *AppWebhookDataChange `json:"data_change,omitempty"`
 }
 
 // UpdateAppWebhookRequest is the PATCH body. Every editable field
@@ -510,6 +524,9 @@ type UpdateAppWebhookRequest struct {
 	RetryPolicy    *string   `json:"retry_policy,omitempty"`
 	DeliveryFormat *string   `json:"delivery_format,omitempty"`
 	Enabled        *bool     `json:"enabled,omitempty"`
+	// DataChange replaces the Data API change rules. An event_filter
+	// without data_api.change clears them.
+	DataChange *AppWebhookDataChange `json:"data_change,omitempty"`
 }
 
 // Account routes use the same write fields but require a non-empty subset of
@@ -557,6 +574,8 @@ type AppWebhookResponse struct {
 	Enabled                   bool     `json:"enabled"`
 	CreatedAt                 string   `json:"created_at"`
 	UpdatedAt                 string   `json:"updated_at"`
+	// DataChange is set when the webhook selects data_api.change.
+	DataChange *AppWebhookDataChange `json:"data_change,omitempty"`
 }
 
 // AccountReleaseWebhookResponse omits app_id: one subscription follows the
@@ -590,6 +609,7 @@ type AppWebhookRow struct {
 	Enabled        bool
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	DataChange     *AppWebhookDataChange
 }
 
 // AppWebhookResponseFromRow maps a wire-shaped row (closed sets as
@@ -613,6 +633,7 @@ func AppWebhookResponseFromRow(r AppWebhookRow) AppWebhookResponse {
 		Enabled:                   r.Enabled,
 		CreatedAt:                 FormatAlertTime(r.CreatedAt),
 		UpdatedAt:                 FormatAlertTime(r.UpdatedAt),
+		DataChange:                r.DataChange,
 	}
 }
 

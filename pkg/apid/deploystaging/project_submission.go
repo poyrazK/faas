@@ -2,9 +2,11 @@ package deploystaging
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/featurehints"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -71,13 +73,51 @@ func (p *ProjectSubmission) Complete(builds []api.AppliedBuild) {
 	p.complete = true
 	p.Receipt.Apply.Builds = nil
 	for _, row := range builds {
-		safe := api.AppliedBuild{Slug: row.Slug, AppID: row.AppID, DeploymentID: row.DeploymentID, BuildID: row.BuildID}
+		safe := api.AppliedBuild{Slug: row.Slug, AppID: row.AppID, DeploymentID: row.DeploymentID, BuildID: row.BuildID, PostgresChanges: row.PostgresChanges}
 		if row.Error != "" {
 			safe.Error = "workload admission or enqueue did not complete; inspect deployment status"
 		}
 		p.Receipt.Apply.Builds = append(p.Receipt.Apply.Builds, safe)
 	}
 }
+
+// RecordConfigurationOnly retains the server-generated configuration-only
+// results in the completed recovery receipt. It never stores arbitrary
+// preview hints, source content, or secret values.
+func (p *ProjectSubmission) RecordConfigurationOnly(hints []api.FeatureHint, apps []state.App) {
+	if !p.complete {
+		return
+	}
+	ids := make(map[string]string, len(apps))
+	for _, app := range apps {
+		ids[app.Slug] = app.ID
+	}
+	inBuildSelection := make(map[string]bool, len(p.Receipt.Apply.Apps))
+	for _, app := range p.Receipt.Apply.Apps {
+		inBuildSelection[app.Slug] = true
+	}
+	seen := make(map[string]bool)
+	for _, hint := range hints {
+		if hint.ID != featurehints.IDProjectConfigurationOnly || len(hint.Workloads) != 1 {
+			continue
+		}
+		slug := hint.Workloads[0]
+		id := ids[slug]
+		if id == "" || !api.ValidAppSlug(slug) || seen[slug] {
+			continue
+		}
+		if !inBuildSelection[slug] {
+			p.Receipt.Apply.Apps = append(p.Receipt.Apply.Apps, api.ApplyResponseApp{Slug: slug, ID: id})
+			p.Receipt.Apply.Unchanged = append(p.Receipt.Apply.Unchanged, slug) // no deployment, not a no-op
+		}
+		p.Receipt.Apply.FeatureHints = append(p.Receipt.Apply.FeatureHints, api.FeatureHint{
+			ID: hint.ID, Workloads: []string{slug}, Applied: hint.Applied,
+		})
+		seen[slug] = true
+	}
+	slices.Sort(p.Receipt.Apply.Unchanged)
+}
+
 func (p *ProjectSubmission) Finish(ctx context.Context) error {
 	if p.store == nil {
 		return nil

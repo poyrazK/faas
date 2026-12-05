@@ -60,7 +60,9 @@ func TestE2E_NormalPath_DebugStatusExplainsRollbackAndOOM(t *testing.T) {
 		healthy.Health.ServerErrors != 0 || healthy.Rollout != nil || healthy.OOMKillsTotal != 0 {
 		t.Fatalf("healthy status = %+v", healthy)
 	}
-	if out, errOut, exit := runGregaleAgainstHarness(t, gregale, f, "debug", "status", debugStatusSlug); exit != 0 || !strings.HasPrefix(out, debugStatusSlug+": healthy") {
+	// The historical verdict is shown after current triage when a lookback is requested.
+	if out, errOut, exit := runGregaleAgainstHarness(t, gregale, f, "debug", "status", debugStatusSlug, "--since", "1h"); exit != 0 ||
+		!strings.Contains(out, "\nHistorical debugger evidence\n"+debugStatusSlug+": healthy\n") {
 		t.Fatalf("gregale debug status (healthy): exit=%d stdout=%q stderr=%q", exit, out, errOut)
 	}
 
@@ -142,7 +144,8 @@ func TestE2E_NormalPath_DebugStatusExplainsRollbackAndOOM(t *testing.T) {
 	if oom.Verdict != api.DebugStatusRollback {
 		t.Fatalf("verdict with a rollback and an OOM kill = %q, want %q", oom.Verdict, api.DebugStatusRollback)
 	}
-	if out, errOut, exit := runGregaleAgainstHarness(t, gregale, f, "debug", "status", debugStatusSlug); exit != 0 || !strings.Contains(out, "(instance replaced)") || !strings.Contains(out, "Memory:") {
+	if out, errOut, exit := runGregaleAgainstHarness(t, gregale, f, "debug", "status", debugStatusSlug, "--since", "1h"); exit != 0 ||
+		!strings.Contains(out, "(instance replaced)") || !strings.Contains(out, "Memory:") {
 		t.Fatalf("gregale debug status (OOM): exit=%d stdout=%q stderr=%q", exit, out, errOut)
 	}
 }

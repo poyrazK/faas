@@ -46,7 +46,7 @@ func topLevelUsage(showAll, showOperator bool) string {
 		b.WriteString("\nGet started:\n")
 		writeCliTreeDailyCommands(&b, discovery)
 		b.WriteString("\nExamples:\n")
-		b.WriteString("  gregale start\n  gregale start ./my-api\n  gregale deploy --preview\n")
+		b.WriteString("  gregale start\n  gregale deploy --preview\n")
 		b.WriteString("\nRun 'gregale help --all' for every command, or 'gregale help deploy' for a topic.\n")
 	}
 	b.WriteString("\nRun 'gregale <command> --help' for command details.\n")
@@ -96,6 +96,13 @@ func init() {
 	// at process boot from wire.Version so the man page reflects the
 	// binary the user is running, not a hardcoded literal.
 	gregaleVersion = wire.Version
+}
+
+// debugOfflineVerbs are the `gregale debug` verbs that read saved incidents
+// and so run before the connection profile is checked.
+var debugOfflineVerbs = map[string]bool{
+	"continue": true, "handoff": true, "incidents": true,
+	"investigate": true, "evidence": true, "verify": true,
 }
 
 func run(args []string) (status int) {
@@ -272,6 +279,13 @@ func run(args []string) (status int) {
 	if !cliCommandAvailable(args[0]) {
 		return unknownCommand(args[0])
 	}
+	// Saved incident status can be read even when the connection or its
+	// capability cache is unusable.
+	if len(args) > 2 && args[0] == "debug" && args[1] == "status" && !jsonUsageHelp {
+		if usesSavedDebugIncidentStatus(args[2:]) {
+			return cmdDebugStatus(args[2:])
+		}
+	}
 	// ADR-20261023115741: a command whose capability is off for the account
 	// answers like an unknown one.
 	if args[0] != "help" {
@@ -359,6 +373,13 @@ func run(args []string) (status int) {
 	case "guide":
 		// ADR-20261112223000 §4: the task index; offline, like man.
 		return cmdGuide(args[1:])
+	case "debug":
+		// Saved incidents can be read before checking the connection. A set,
+		// not a nested switch: TestCompletion_ManifestDrift reads every case
+		// arm in this file as a top-level command.
+		if len(args) > 1 && debugOfflineVerbs[args[1]] {
+			return cmdDebug(args[1:])
+		}
 	}
 	if err := validateSelectedProfile(); err != nil {
 		return printErr("Invalid connection profile", err)
@@ -469,6 +490,9 @@ func run(args []string) (status int) {
 		if len(args) > 1 && args[1] == "purge" {
 			return cmdAppsPurge(args[2:])
 		}
+		if len(args) > 1 && args[1] == "move" {
+			return cmdAppsMove(args[2:])
+		}
 		// `gregale apps routes <slug>` — ADR-093 Tier B item #2
 		// operator entry point. Must come before the default
 		// fall-through so a slug-shaped token ("routes") is never
@@ -547,8 +571,10 @@ func run(args []string) (status int) {
 		return cmdPipeline(args[1:])
 	case "data-api":
 		return cmdDataAPI(args[1:])
+	case "secret-group":
+		return cmdSecretGroup(args[1:])
 	case "auth":
-		if !applicationAuthCLI() {
+		if !applicationAuthForAccount() {
 			return unknownCommand(args[0])
 		}
 		return cmdAuth(args[1:])
@@ -647,6 +673,10 @@ func run(args []string) (status int) {
 		return cmdSandboxTemplates(args[1:])
 	case "sandbox-sessions":
 		return cmdSandboxSessions(args[1:])
+	case "sandbox-browser":
+		return cmdSandboxBrowser(args[1:])
+	case "sandbox-desktop":
+		return cmdSandboxDesktop(args[1:])
 	case "agents":
 		// Hosted agent runs' approvals (ADR-20261027090016 amendment 2).
 		return cmdAgents(args[1:])

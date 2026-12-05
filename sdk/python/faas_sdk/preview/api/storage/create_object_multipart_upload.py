@@ -76,9 +76,10 @@ def sync_detailed(
 
      Requires storage:write or admin and a matching bucket grant. Gregale
     reserves the complete declared size before creating billable provider
-    parts. A retry with the same live bucket/key, size, and content type
-    returns the existing session; conflicting parameters return 409. The
-    provider upload ID remains private. Sessions expire after 24 hours.
+    parts. A retry with the same live bucket/key, size, content type and
+    optional resume fingerprint returns the existing session. A different
+    or missing fingerprint on a bound upload returns 409. The provider
+    upload ID remains private. Sessions expire after 24 hours.
 
     Args:
         slug (str):
@@ -118,9 +119,10 @@ def sync(
 
      Requires storage:write or admin and a matching bucket grant. Gregale
     reserves the complete declared size before creating billable provider
-    parts. A retry with the same live bucket/key, size, and content type
-    returns the existing session; conflicting parameters return 409. The
-    provider upload ID remains private. Sessions expire after 24 hours.
+    parts. A retry with the same live bucket/key, size, content type and
+    optional resume fingerprint returns the existing session. A different
+    or missing fingerprint on a bound upload returns 409. The provider
+    upload ID remains private. Sessions expire after 24 hours.
 
     Args:
         slug (str):
@@ -155,9 +157,10 @@ async def asyncio_detailed(
 
      Requires storage:write or admin and a matching bucket grant. Gregale
     reserves the complete declared size before creating billable provider
-    parts. A retry with the same live bucket/key, size, and content type
-    returns the existing session; conflicting parameters return 409. The
-    provider upload ID remains private. Sessions expire after 24 hours.
+    parts. A retry with the same live bucket/key, size, content type and
+    optional resume fingerprint returns the existing session. A different
+    or missing fingerprint on a bound upload returns 409. The provider
+    upload ID remains private. Sessions expire after 24 hours.
 
     Args:
         slug (str):
@@ -195,9 +198,10 @@ async def asyncio(
 
      Requires storage:write or admin and a matching bucket grant. Gregale
     reserves the complete declared size before creating billable provider
-    parts. A retry with the same live bucket/key, size, and content type
-    returns the existing session; conflicting parameters return 409. The
-    provider upload ID remains private. Sessions expire after 24 hours.
+    parts. A retry with the same live bucket/key, size, content type and
+    optional resume fingerprint returns the existing session. A different
+    or missing fingerprint on a bound upload returns 409. The provider
+    upload ID remains private. Sessions expire after 24 hours.
 
     Args:
         slug (str):

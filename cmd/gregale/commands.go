@@ -26,11 +26,29 @@ import (
 // authedClient builds a client using the stored token, or errors (exit 2) if the
 // user isn't logged in.
 func authedClient() (*Client, error) {
+	return authedClientForBase("")
+}
+
+func authedClientForBase(base string) (*Client, error) {
 	tok := loadToken()
 	if tok == "" {
 		return nil, errAuth(errors.New("not logged in — " + authenticationHint()))
 	}
-	return NewClient(apiBase(), tok), nil
+	if base == "" {
+		base = apiBase()
+	}
+	return NewClient(base, tok).WithKindChangeNotice(printKindChange), nil
+}
+
+// printKindChange says that a write replaced a key held as the other kind
+// (ADR-20261128195037 §1.3). It goes to stderr so JSON output stays one
+// document.
+func printKindChange(key string, nowPlain bool) {
+	from, to := "sealed", "plain"
+	if !nowPlain {
+		from, to = "plain", "sealed"
+	}
+	_, _ = fmt.Fprintf(osStderr, "%s was %s; it is now %s\n", key, from, to)
 }
 
 // authedClientWithDeployTimeout is the deploy-only variant of authedClient.
@@ -41,7 +59,7 @@ func authedClientWithDeployTimeout(timeout time.Duration) (*Client, error) {
 	if tok == "" {
 		return nil, errAuth(errors.New("not logged in — " + authenticationHint()))
 	}
-	return NewClientWithDeployTimeout(apiBase(), tok, timeout), nil
+	return NewClientWithDeployTimeout(apiBase(), tok, timeout).WithKindChangeNotice(printKindChange), nil
 }
 
 // cmdLogin implements `gregale login [--token T]` (UX §2.2). The

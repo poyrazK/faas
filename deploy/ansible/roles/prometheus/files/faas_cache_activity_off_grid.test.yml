@@ -1,0 +1,31 @@
+rule_files: [faas.rules.yml]
+evaluation_interval: 61s
+
+tests:
+  - interval: 1s
+    input_series:
+      - series: 'up{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+        values: '1 _x15 1 _x44 1 _x14 1 _x14 1 _x14 1 _x14 1'
+      - series: 'gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",instance="a",gateway_topology="single-box"}'
+        values: '0 _x15 0 _x44 50 _x14 50 _x14 50 _x14 50 _x14 50'
+    promql_expr_test:
+      # The next scrape after 16s lands at the delayed evaluation, past
+      # its final 5s subquery step. Record it before updating the checkpoint.
+      - expr: faas_cache_activity_recovered_gap_start_timestamp_seconds
+        eval_time: 61s
+        exp_samples:
+          - labels: 'faas_cache_activity_recovered_gap_start_timestamp_seconds{gateway_topology="single-box",instance="a",job="gatewayd-internal"}'
+            value: 16
+      - expr: faas_cache_activity_recovered_gap_end_timestamp_seconds
+        eval_time: 61s
+        exp_samples:
+          - labels: 'faas_cache_activity_recovered_gap_end_timestamp_seconds{gateway_topology="single-box",instance="a",job="gatewayd-internal"}'
+            value: 61
+      - expr: faas_cache_activity_restart_gap
+        eval_time: 61s
+        exp_samples:
+          - labels: faas_cache_activity_restart_gap
+            value: 1
+      - expr: faas_cache_activity_recovered_gap_start_timestamp_seconds
+        eval_time: 122s
+        exp_samples: []

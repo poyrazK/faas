@@ -52,7 +52,7 @@ func Serve(w http.ResponseWriter, _ *http.Request) {
 // (without its archive), runtime report availability and the change hook
 // delivery its runtime last reported, if any. The caller has authorized the
 // app.
-func ServeStatus(w http.ResponseWriter, reports string, hooks *api.DataAPIChangeHookStatus) {
+func ServeStatus(w http.ResponseWriter, reports string, hooks *api.DataAPIChangeHookStatus, embeddings *api.DataAPIEmbeddingStatus) {
 	w.Header().Set("Cache-Control", "no-store")
 	runtime, err := Current()
 	if err != nil {
@@ -61,5 +61,5 @@ func ServeStatus(w http.ResponseWriter, reports string, hooks *api.DataAPIChange
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(api.DataAPIStatus{RuntimeVersion: runtime.Version, RuntimeReports: reports, ChangeHooks: hooks})
+	_ = json.NewEncoder(w).Encode(api.DataAPIStatus{RuntimeVersion: runtime.Version, RuntimeReports: reports, ChangeHooks: hooks, Embeddings: embeddings})
 }

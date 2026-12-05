@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -45,7 +46,7 @@ func (s *Service) GetEdgeWAFReview(w http.ResponseWriter, r *http.Request, acct 
 		api.WriteProblem(w, api.ErrCapacity("could not read edge rules"))
 		return
 	}
-	review, err := ReviewWAFDetections(r.Context(), store, query, rules)
+	review, err := ReviewWAFDetections(r.Context(), store, query, rules, EmergencyRuleUUIDs(s.wafEmergencyRules(r.Context())))
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not read edge-rule events"))
 		return
@@ -54,13 +55,53 @@ func (s *Service) GetEdgeWAFReview(w http.ResponseWriter, r *http.Request, acct 
 }
 
 // ReviewWAFDetections reads the detections query selects and reviews them
-// against the app's rules.
-func ReviewWAFDetections(ctx context.Context, store state.EdgeRuleEventStore, query state.EdgeRuleEventQuery, rules []state.EdgeRule) (api.EdgeWAFReviewResponse, error) {
-	events, truncated, err := wafReviewEvents(ctx, store, query)
+// against the app's rules. Unless the query names one rule, it reads the
+// app's other rules' detections first and the WAF emergency rules'
+// (emergencyRuleIDs, their event rule ids, plus any the app excludes) after,
+// under one bound: a fleet-wide exploit scan's emergency matches cannot push
+// the app's own detections out of the review (ADR-20261202210153).
+func ReviewWAFDetections(ctx context.Context, store state.EdgeRuleEventStore, query state.EdgeRuleEventQuery, rules []state.EdgeRule, emergencyRuleIDs []string) (api.EdgeWAFReviewResponse, error) {
+	rules, excluded, err := withEmergencyExclusions(ctx, store, query.AppID, rules)
+	if err != nil {
+		return api.EdgeWAFReviewResponse{}, err
+	}
+	ids, err := reviewEmergencyRuleIDs(ctx, store, query, emergencyRuleIDs, excluded)
+	if err != nil {
+		return api.EdgeWAFReviewResponse{}, err
+	}
+	events, truncated, err := wafReviewEventsOwnFirst(ctx, store, query, ids)
 	if err != nil {
 		return api.EdgeWAFReviewResponse{}, err
 	}
 	return WAFReview(query.Since, events, rules, truncated), nil
+}
+
+// withEmergencyExclusions adds, for each WAF emergency rule the app
+// excludes (ADR-20261202210153 decision 6), a stand-in rule under the
+// emergency rule's UUID that excludes its SecLang id, so the review names
+// the group and marks it excluded like a CRS exclusion. It also returns
+// those UUIDs, so the review reads their events even after the rule is
+// retired.
+func withEmergencyExclusions(ctx context.Context, store state.EdgeRuleEventStore, appID string, rules []state.EdgeRule) ([]state.EdgeRule, []string, error) {
+	es, ok := store.(state.WAFEmergencyExclusionReader)
+	if !ok || appID == "" {
+		return rules, nil, nil
+	}
+	excl, err := es.ListAppWAFEmergencyExclusions(ctx, appID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("edgerules: read waf emergency exclusions: %w", err)
+	}
+	out := slices.Clip(rules)
+	ids := make([]string, 0, len(excl))
+	for _, x := range excl {
+		id := api.EdgeWAFEmergencyRuleUUID(x.RuleID)
+		ids = append(ids, id)
+		out = append(out, state.EdgeRule{
+			ID: id, Name: api.EdgeWAFEmergencyRuleLabel(x.RuleID), Kind: state.EdgeRuleKindWAF,
+			Action: state.EdgeRuleAction{WAF: &state.EdgeRuleWAFAction{ExcludeRuleIDs: []int{api.EdgeWAFEmergencyRule{ID: x.RuleID}.SecLangID()}}},
+		})
+	}
+	return out, ids, nil
 }
 
 // WAFReviewQuery validates the review's query string (rule, since) against
@@ -77,12 +118,16 @@ func DefaultWAFReviewQuery(plan api.Plan, appID string, now time.Time) state.Edg
 }
 
 // wafReviewQuery builds the read; Outcome is set per read by
-// wafReviewEvents.
+// wafReviewEvents. rule may also name a WAF emergency rule by its GM id
+// (ADR-20261202210153 amendment 3), read as its event rule id.
 func wafReviewQuery(plan api.Plan, appID, ruleID, rawSince string, now time.Time) (state.EdgeRuleEventQuery, *api.Problem) {
+	if _, ok := api.EdgeWAFEmergencyNumber(strings.ToUpper(ruleID)); ok {
+		ruleID = api.EdgeWAFEmergencyRuleUUID(strings.ToUpper(ruleID))
+	}
 	out := state.EdgeRuleEventQuery{AppID: appID, RuleID: ruleID, Limit: api.EdgeWAFReviewMaxEvents + 1}
 	if out.RuleID != "" {
 		if _, err := uuid.Parse(out.RuleID); err != nil {
-			return out, api.ErrValidation("rule must be an edge rule id")
+			return out, api.ErrValidation("rule must be an edge rule id or a Gregale emergency rule id (GM-NNNN)")
 		}
 	}
 	since, err := parseEdgeRuleEventsSince(rawSince)
@@ -113,6 +158,100 @@ func wafReviewEvents(ctx context.Context, store state.EdgeRuleEventStore, q stat
 	return all, truncated, nil
 }
 
+// reviewEmergencyRuleIDs is the emergency rule event ids a review reads
+// apart from the app's own: the current set's, the app's excluded ones and,
+// where the store can list the app's rules with events, every emergency
+// rule among them (retired rules included), so none is read as the app's.
+func reviewEmergencyRuleIDs(ctx context.Context, store state.EdgeRuleEventStore, q state.EdgeRuleEventQuery, current, excluded []string) ([]string, error) {
+	ids := slices.Clone(current)
+	add := func(id string) {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	for _, id := range excluded {
+		add(id)
+	}
+	lister, ok := store.(state.EdgeRuleEventRuleLister)
+	if !ok || q.AppID == "" {
+		return ids, nil
+	}
+	seen, err := lister.ListEdgeRuleEventRuleIDs(ctx, q.AppID, q.Since)
+	if err != nil {
+		return nil, fmt.Errorf("edgerules: list rules with detections: %w", err)
+	}
+	for _, id := range seen {
+		if _, emergency := api.EdgeWAFEmergencyRuleIDForUUID(id); emergency {
+			add(id)
+		}
+	}
+	return ids, nil
+}
+
+// wafReviewEventsOwnFirst reads a review's detections. A query that names
+// a rule, or an app with no emergency rule, reads them in one pass;
+// otherwise every rule but the emergency rules is read first and the
+// emergency rules after, under one bound (wafReviewEventsInOrder). Either
+// way it is at most two queries per outcome.
+func wafReviewEventsOwnFirst(ctx context.Context, store state.EdgeRuleEventStore, q state.EdgeRuleEventQuery, emergencyRuleIDs []string) ([]state.EdgeRuleEvent, bool, error) {
+	if q.RuleID != "" || len(emergencyRuleIDs) == 0 {
+		return wafReviewEvents(ctx, store, q)
+	}
+	own, emergency := q, q
+	own.ExcludeRuleIDs, emergency.RuleIDs = emergencyRuleIDs, emergencyRuleIDs
+	return wafReviewEventsInOrder(ctx, store, []state.EdgeRuleEventQuery{own, emergency})
+}
+
+// wafReviewEventsInOrder runs each query's review read in order, under one
+// bound for them all: what one review reads (EdgeWAFReviewMaxEvents per
+// outcome). Earlier queries keep their events when the bound is reached;
+// a later query is then only probed for one event, and the read says it
+// was truncated only if something was left out.
+func wafReviewEventsInOrder(ctx context.Context, store state.EdgeRuleEventStore, queries []state.EdgeRuleEventQuery) ([]state.EdgeRuleEvent, bool, error) {
+	bound := 3 * api.EdgeWAFReviewMaxEvents
+	var all []state.EdgeRuleEvent
+	truncated := false
+	for i, q := range queries {
+		events, cut, err := wafReviewEvents(ctx, store, q)
+		if err != nil {
+			return nil, false, err
+		}
+		truncated = truncated || cut
+		if room := bound - len(all); len(events) > room {
+			events, truncated = events[:room], true
+		}
+		all = append(all, events...)
+		if len(all) >= bound {
+			if !truncated {
+				left, err := wafReviewEventsLeft(ctx, store, queries[i+1:])
+				if err != nil {
+					return nil, false, err
+				}
+				truncated = left
+			}
+			return all, truncated, nil
+		}
+	}
+	return all, truncated, nil
+}
+
+// wafReviewEventsLeft reports whether any of queries has an event.
+func wafReviewEventsLeft(ctx context.Context, store state.EdgeRuleEventStore, queries []state.EdgeRuleEventQuery) (bool, error) {
+	for _, q := range queries {
+		for _, outcome := range []string{state.EdgeRuleEventDetected, state.EdgeRuleEventWarned, state.EdgeRuleEventBlocked} {
+			q.Outcome, q.Limit = outcome, 1
+			events, err := store.ListEdgeRuleEvents(ctx, q)
+			if err != nil {
+				return false, fmt.Errorf("edgerules: read %s detections: %w", outcome, err)
+			}
+			if len(events) > 0 {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 type wafReviewKey struct {
 	rule string
 	crs  int
@@ -120,14 +259,27 @@ type wafReviewKey struct {
 }
 
 type wafReviewAcc struct {
-	group   api.EdgeWAFReviewGroup
-	clients map[string]int
-	scanner int
+	group    api.EdgeWAFReviewGroup
+	clients  map[string]int
+	networks map[string]bool
+	outside  map[string]bool
+	scanner  int
 }
 
-// WAFReview groups detections by edge rule, CRS rule and review path and
-// assesses each group. It sorts events newest first, in place.
+// WAFReview groups detections by edge rule, CRS rule and review path,
+// assesses each group and keeps the EdgeWAFReviewMaxGroups largest. It
+// sorts events newest first, in place.
 func WAFReview(since time.Time, events []state.EdgeRuleEvent, rules []state.EdgeRule, truncated bool) api.EdgeWAFReviewResponse {
+	out := wafReviewAllGroups(since, events, rules, truncated)
+	if len(out.Groups) > api.EdgeWAFReviewMaxGroups {
+		out.Groups = out.Groups[:api.EdgeWAFReviewMaxGroups]
+	}
+	return out
+}
+
+// wafReviewAllGroups is WAFReview without the cap on groups: what a
+// decision that must see every group (the block offer) reads.
+func wafReviewAllGroups(since time.Time, events []state.EdgeRuleEvent, rules []state.EdgeRule, truncated bool) api.EdgeWAFReviewResponse {
 	slices.SortFunc(events, func(a, b state.EdgeRuleEvent) int {
 		return cmp.Or(b.OccurredAt.Compare(a.OccurredAt), cmp.Compare(b.ID, a.ID))
 	})
@@ -136,6 +288,7 @@ func WAFReview(since time.Time, events []state.EdgeRuleEvent, rules []state.Edge
 		byID[rule.ID] = rule
 	}
 	breadth := clientPathBreadth(events)
+	outside := clientsOutsideCatalog(events)
 	groups := map[wafReviewKey]*wafReviewAcc{}
 	for _, e := range events {
 		path := reviewPath(e.Path)
@@ -144,10 +297,10 @@ func WAFReview(since time.Time, events []state.EdgeRuleEvent, rules []state.Edge
 			k := wafReviewKey{rule: e.RuleID, crs: crs, path: path}
 			acc := groups[k]
 			if acc == nil {
-				acc = newWAFReviewAcc(k, byID[e.RuleID])
+				acc = newWAFReviewAcc(k, eventRule(byID, e.RuleID))
 				groups[k] = acc
 			}
-			acc.add(e, scanner)
+			acc.add(e, scanner, outside[e.ClientIP])
 		}
 	}
 	out := api.EdgeWAFReviewResponse{Since: since, Scanned: len(events), Truncated: truncated, Groups: make([]api.EdgeWAFReviewGroup, 0, len(groups))}
@@ -158,9 +311,6 @@ func WAFReview(since time.Time, events []state.EdgeRuleEvent, rules []state.Edge
 		return cmp.Or(cmp.Compare(b.Events, a.Events), strings.Compare(a.RuleID, b.RuleID),
 			cmp.Compare(a.CRSRuleID, b.CRSRuleID), strings.Compare(a.Path, b.Path))
 	})
-	if len(out.Groups) > api.EdgeWAFReviewMaxGroups {
-		out.Groups = out.Groups[:api.EdgeWAFReviewMaxGroups]
-	}
 	return out
 }
 
@@ -186,6 +336,63 @@ func clientPathBreadth(events []state.EdgeRuleEvent) map[string]int {
 	return out
 }
 
+// clientsOutsideCatalog marks the clients that tripped what real users do
+// not in the window (ADR-831 amendment 25): a CRS rule outside the
+// false-positive catalog, or catalog rules of more than one family. Real
+// users send one kind of legitimate content (GraphQL, SQL text or HTML); an
+// attacker probing an endpoint usually trips other rules, or mixes SQL
+// injection (942100) with XSS (941160), both in the catalog.
+func clientsOutsideCatalog(events []state.EdgeRuleEvent) map[string]bool {
+	out := map[string]bool{}
+	families := map[string]string{}
+	for _, e := range events {
+		if e.ClientIP == "" || out[e.ClientIP] {
+			continue
+		}
+		for _, crs := range e.WAFRuleIDs {
+			family := falsePositiveFamily(crs)
+			if seen, ok := families[e.ClientIP]; family == "" || (ok && seen != family) {
+				out[e.ClientIP] = true
+				break
+			}
+			families[e.ClientIP] = family
+		}
+	}
+	return out
+}
+
+// falsePositiveFamily is the kind of legitimate content a catalog CRS rule
+// flags, or "" for a rule outside the catalog. One GraphQL client trips
+// 942190 in URLs and 932235 and 942290 in bodies; that is one family.
+func falsePositiveFamily(crs int) string {
+	switch {
+	case api.EdgeWAFKnownFalsePositive(crs) == "":
+		return ""
+	case crs == 942190 || crs == 932235 || crs == 942290:
+		return "graphql"
+	case crs == 941160:
+		return "html"
+	}
+	return "sql"
+}
+
+// reviewNetwork is the /24 (IPv6 /48) a client address belongs to, or the
+// address itself when it does not parse.
+func reviewNetwork(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	bits := 48
+	if addr.Unmap().Is4() {
+		addr, bits = addr.Unmap(), 24
+	}
+	if p, err := addr.Prefix(bits); err == nil {
+		return p.String()
+	}
+	return ip
+}
+
 func newWAFReviewAcc(k wafReviewKey, rule state.EdgeRule) *wafReviewAcc {
 	g := api.EdgeWAFReviewGroup{
 		RuleID: k.rule, RuleName: rule.Name, CRSRuleID: k.crs, Path: k.path,
@@ -196,11 +403,11 @@ func newWAFReviewAcc(k wafReviewKey, rule state.EdgeRule) *wafReviewAcc {
 		g.RuleMode = waf.Mode
 		g.Excluded = slices.Contains(waf.ExcludeRuleIDs, k.crs)
 	}
-	return &wafReviewAcc{group: g, clients: map[string]int{}}
+	return &wafReviewAcc{group: g, clients: map[string]int{}, networks: map[string]bool{}, outside: map[string]bool{}}
 }
 
 // add counts one detection; events arrive newest first.
-func (a *wafReviewAcc) add(e state.EdgeRuleEvent, scanner bool) {
+func (a *wafReviewAcc) add(e state.EdgeRuleEvent, scanner, outsideCatalog bool) {
 	g := &a.group
 	g.Events++
 	switch e.Outcome {
@@ -220,6 +427,10 @@ func (a *wafReviewAcc) add(e state.EdgeRuleEvent, scanner bool) {
 	}
 	if e.ClientIP != "" {
 		a.clients[e.ClientIP]++
+		a.networks[reviewNetwork(e.ClientIP)] = true
+		if outsideCatalog {
+			a.outside[e.ClientIP] = true
+		}
 	}
 	if scanner {
 		a.scanner++
@@ -229,6 +440,8 @@ func (a *wafReviewAcc) add(e state.EdgeRuleEvent, scanner bool) {
 func (a *wafReviewAcc) finish() api.EdgeWAFReviewGroup {
 	g := a.group
 	g.Clients = len(a.clients)
+	g.Networks = len(a.networks)
+	g.OtherSignatureClients = len(a.outside)
 	top := 0
 	for _, n := range a.clients {
 		top = max(top, n)
@@ -247,6 +460,9 @@ func (a *wafReviewAcc) finish() api.EdgeWAFReviewGroup {
 // excluding a signature an attacker is hitting (ADR-831 amendment 21). A
 // spread group stays for review, and its reason says it is spread.
 func assessWAFReviewGroup(g api.EdgeWAFReviewGroup) (string, string) {
+	if id, ok := api.EdgeWAFEmergencyRuleIDForUUID(g.RuleID); ok {
+		return assessWAFEmergencyGroup(g, id)
+	}
 	switch {
 	case g.Excluded:
 		return api.EdgeWAFReviewExcluded, fmt.Sprintf("the rule excludes CRS %d now; these detections came before the exclusion", g.CRSRuleID)
@@ -254,13 +470,67 @@ func assessWAFReviewGroup(g api.EdgeWAFReviewGroup) (string, string) {
 		return api.EdgeWAFReviewLikelyAttack, fmt.Sprintf("%d%% of these detections came from clients flagged on %d or more paths, as scanners are",
 			g.ScannerPercent, api.EdgeWAFReviewScannerPaths)
 	case g.KnownFalsePositive != "":
-		return api.EdgeWAFReviewLikelyFalsePositive, "a documented false positive: " + g.KnownFalsePositive
+		if missing := falsePositiveEvidenceMissing(g); missing != "" {
+			return api.EdgeWAFReviewUndecided, fmt.Sprintf("CRS %d is a documented false positive (%s), but %s; "+
+				"an attacker probing one endpoint looks the same, so open the example requests, then exclude it with %s if they are legitimate",
+				g.CRSRuleID, g.KnownFalsePositive, missing, excludeCommand(g))
+		}
+		return api.EdgeWAFReviewLikelyFalsePositive, fmt.Sprintf("a documented false positive (%s), from %d clients on %d networks over %s",
+			g.KnownFalsePositive, g.Clients, g.Networks, g.LastSeen.Sub(g.FirstSeen).Truncate(time.Minute))
 	case g.Clients >= api.EdgeWAFReviewMinClients && g.TopClientPercent <= 50:
 		return api.EdgeWAFReviewUndecided, fmt.Sprintf("%d clients were flagged on this path and none sent most of the detections, "+
 			"as with a false positive, but a few addresses probing one endpoint look the same; "+
-			"open the example requests before excluding it", g.Clients)
+			"open the example requests, then exclude it with %s if they are legitimate", g.Clients, excludeCommand(g))
 	}
 	return api.EdgeWAFReviewUndecided, "too few clients to tell; open the example requests"
+}
+
+// assessWAFEmergencyGroup labels a group of WAF emergency rule matches
+// (ADR-20261202210153). The rule is not the app's and its "CRS rule" is the
+// emergency rule's SecLang id, so the way out is excluding the emergency
+// rule for the app, never a CRS exclusion. An emergency rule targets one
+// published exploit, so the review never calls its matches a likely false
+// positive.
+func assessWAFEmergencyGroup(g api.EdgeWAFReviewGroup, id string) (string, string) {
+	switch {
+	case g.Excluded:
+		return api.EdgeWAFReviewExcluded, fmt.Sprintf("this app excludes %s now; these matches came before the exclusion", api.EdgeWAFEmergencyRuleLabel(id))
+	case g.ScannerPercent >= 50:
+		return api.EdgeWAFReviewLikelyAttack, fmt.Sprintf("%d%% of these matches came from clients flagged on %d or more paths, as scanners are",
+			g.ScannerPercent, api.EdgeWAFReviewScannerPaths)
+	}
+	return api.EdgeWAFReviewUndecided, fmt.Sprintf("%s targets a published exploit, so its matches are usually attacks; "+
+		"open the example requests, then turn it off for this app with `gregale edge rule emergency disable %s --app <app>` if they are legitimate",
+		api.EdgeWAFEmergencyRuleLabel(id), id)
+}
+
+// excludeCommand is the CLI command that excludes g's CRS rule: the review
+// offers an Exclude button only on likely false positives, so a review
+// group's reason says how to exclude it by hand.
+func excludeCommand(g api.EdgeWAFReviewGroup) string {
+	return fmt.Sprintf("`gregale edge rule waf update %s --add %d`", g.RuleID, g.CRSRuleID)
+}
+
+// falsePositiveEvidenceMissing says what a documented false positive lacks
+// before the review calls it likely and offers to exclude it, or "" (ADR-831
+// amendment 25). The catalog says which signatures real traffic trips; it
+// cannot say that this traffic is real. That takes clients spread over
+// networks and time, none of them dominant, most of them tripping nothing
+// outside the catalog.
+func falsePositiveEvidenceMissing(g api.EdgeWAFReviewGroup) string {
+	switch {
+	case g.Clients < api.EdgeWAFReviewMinClients:
+		return fmt.Sprintf("only %d client(s) sent it", g.Clients)
+	case g.Networks < api.EdgeWAFReviewMinNetworks:
+		return fmt.Sprintf("its %d clients are on only %d network(s)", g.Clients, g.Networks)
+	case g.TopClientPercent > 50:
+		return fmt.Sprintf("one client sent %d%% of it", g.TopClientPercent)
+	case g.LastSeen.Sub(g.FirstSeen) < api.EdgeWAFReviewMinSpan:
+		return fmt.Sprintf("it all arrived within %s, under %s", g.LastSeen.Sub(g.FirstSeen).Truncate(time.Minute), api.EdgeWAFReviewMinSpan)
+	case g.OtherSignatureClients*2 >= g.Clients:
+		return fmt.Sprintf("%d of its %d clients also tripped signatures outside the catalog or of another kind", g.OtherSignatureClients, g.Clients)
+	}
+	return ""
 }
 
 // reviewPath reads id-like path segments as {id} so one endpoint's
@@ -366,7 +636,8 @@ func WAFExclusionsUpdate(row state.EdgeRule, req api.EdgeWAFExclusionsRequest) (
 	if prob := req.Validate(); prob != nil {
 		return api.UpdateEdgeRuleRequest{}, prob
 	}
-	a := api.EdgeRuleWAFAction{Mode: cur.Mode, ParanoiaLevel: cur.ParanoiaLevel, AnomalyThreshold: cur.AnomalyThreshold, InspectBodyBytes: cur.InspectBodyBytes}
+	a := api.EdgeRuleWAFAction{Mode: cur.Mode, ParanoiaLevel: cur.ParanoiaLevel, AnomalyThreshold: cur.AnomalyThreshold, InspectBodyBytes: cur.InspectBodyBytes,
+		GraphQLPaths: slices.Clone(cur.GraphQLPaths)}
 	for _, id := range slices.Concat(cur.ExcludeRuleIDs, req.Add) {
 		if !slices.Contains(req.Remove, id) {
 			a.ExcludeRuleIDs = append(a.ExcludeRuleIDs, id)

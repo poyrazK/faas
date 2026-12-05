@@ -130,6 +130,11 @@ faas_object_gateway_connector_metrics_port: 20242
 # explicitly listed client CIDRs can reach the reserved public range.
 faas_tcpd_enabled: false
 faas_tcpd_allowed_cidrs: []
+# Sandbox sessions' public TCP ports (50000-59999) are a second opt-in on
+# top of faas_tcpd_enabled, reached from the same faas_tcpd_allowed_cidrs.
+# Turning it on also reserves the range from the ephemeral port pool. Set it
+# together with gatewayd_public_service's faas_sandbox_tcpd_enabled.
+faas_sandbox_tcpd_enabled: false
 
 # Public control-plane origins behind Cloudflare set this true. The role then
 # loads Cloudflare's checked-in IPv4/IPv6 ranges and admits TCP/80+443 only

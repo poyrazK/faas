@@ -41,6 +41,14 @@ func (h projectSecretsHost) ProtectedConfigProblem(ctx context.Context, accountI
 
 var _ projectsecrets.ProtectedConfigGuard = projectSecretsHost{}
 
+// SealedKeyProblem refuses a new lower-case sealed key until the runtime
+// rollout flag is on (ADR-20261128195037).
+func (h projectSecretsHost) SealedKeyProblem(ctx context.Context, exists func(context.Context) (bool, error), key string) *api.Problem {
+	return h.s.sealedKeyCaseProblem(ctx, exists, key)
+}
+
+var _ projectsecrets.SealedKeyGate = projectSecretsHost{}
+
 func (s *server) projectSecrets() projectsecrets.Service {
 	return projectsecrets.Service{Host: projectSecretsHost{s}}
 }

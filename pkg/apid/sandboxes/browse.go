@@ -128,11 +128,13 @@ type BrowserStore interface {
 // (ADR-20261117065818 §3): a browser session on web egress, admitted like
 // POST /v1/sandboxes with browser: true and network web, so the same
 // switches, plan limits and concurrency apply. It closes after the plan's
-// SandboxBrowserIdleCloseSec without an action and lives at most
-// SandboxBrowserLifetimeSec. A call already linked returns its session
-// with existing set.
-func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, url string, maxChars int,
+// SandboxBrowserIdleCloseSec without an action and lives at most the
+// plan's SandboxMaxLifetimeSec (ADR-20261201180101 §3), or the lifetime and
+// actions open asked for (ADR-20261203195815 §4). A call already linked
+// returns its session with existing set.
+func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, open agentstore.BrowserOpen,
 	call agentstore.SandboxTaskCall) (sb agentstore.Sandbox, existing bool, prob *api.Problem) {
+	url := open.URL
 	store, ok := h.Store.(BrowserStore)
 	if !ok || h.Store == nil {
 		return sb, false, api.ErrCapacity("browser sessions are unavailable on this control-plane host")
@@ -141,18 +143,23 @@ func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, u
 		return sb, false, api.ErrValidation("url must be an http or https URL of a public host on port 80 or 443, without credentials, at most 2048 bytes")
 	}
 	idx := acct.Plan.PlanIndex()
-	idle, lifetime := api.SandboxBrowserIdleCloseSec[idx], min(api.SandboxBrowserLifetimeSec[idx], api.SandboxMaxLifetimeSec[idx])
+	idle, lifetime := api.SandboxBrowserIdleCloseSec[idx], api.SandboxMaxLifetimeSec[idx]
 	if idle == 0 || lifetime == 0 {
-		return sb, false, api.ErrAgentLimit(acct.Plan, "SandboxBrowserLifetimeSec", 0, 1)
+		return sb, false, api.ErrAgentLimit(acct.Plan, "SandboxMaxLifetimeSec", 0, 1)
+	}
+	if open.LifetimeS != 0 {
+		// admission checks it against the plan.
+		lifetime = open.LifetimeS
 	}
 	a, prob := h.admission(ctx, acct, createBody{CreateSandboxRequest: api.CreateSandboxRequest{Preset: agentpresets.Names()[0],
-		Browser: true, Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb}, IdleTimeoutS: idle, LifetimeS: lifetime}})
+		Browser: true, Record: open.Record, Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb, EgressProxy: open.EgressProxy},
+		IdleTimeoutS: idle, LifetimeS: lifetime, MaxActions: open.MaxActions}})
 	if prob != nil {
 		return sb, false, prob
 	}
 	// The session is driven by its actions, not over a preview.
 	a.Ports = nil
-	sb, existing, err := store.CreateBrowserSession(ctx, a, agentstore.SandboxActionArgs{URL: url, MaxChars: maxChars}, call)
+	sb, existing, err := store.CreateBrowserSession(ctx, a, agentstore.SandboxActionArgs{URL: url, MaxChars: open.MaxChars}, call)
 	if err != nil {
 		return sb, false, h.problem(acct, "sandbox.browser.create", err)
 	}
@@ -178,8 +185,13 @@ func (h *Handler) ActionResult(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, api.ErrValidation("seq must be an action's sequence number, from 1"))
 		return
 	}
+	wait, prob := actionWait(r)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	id := r.PathValue("id")
-	res, err := store.SandboxActionResult(r.Context(), acct.ID, id, seq)
+	res, err := h.waitForAction(r.Context(), store, acct.ID, id, seq, wait)
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.action.get", err))
 		return
@@ -191,7 +203,11 @@ func (h *Handler) ActionResult(w http.ResponseWriter, r *http.Request, acct stat
 // when the command exited 0 with JSON, its output as text otherwise.
 func ActionResultView(id string, seq int, res agentstore.SandboxActionResult) api.SandboxActionResult {
 	out := api.SandboxActionResult{SandboxID: id, Seq: seq, Kind: res.Kind, URL: res.Args.URL, Ref: res.Args.Ref, Key: res.Args.Key,
-		Direction: res.Args.Direction, State: res.State, ExitCode: res.ExitCode}
+		Direction: res.Args.Direction, Values: res.Args.Values, WaitFor: res.Args.WaitFor, WaitMS: res.Args.WaitMS, Paths: res.Args.Paths,
+		Tab: res.Args.Tab, Tool: res.Args.Tool, State: res.State, ExitCode: res.ExitCode}
+	if res.Screenshot.Key != "" && res.Screenshot.Bytes > 0 {
+		out.ScreenshotURL = "/v1/sandboxes/" + id + "/actions/" + strconv.Itoa(seq) + "/screenshot"
+	}
 	switch {
 	case res.ExitCode != nil && *res.ExitCode == 0 && json.Valid(res.Output):
 		out.Result = json.RawMessage(res.Output)

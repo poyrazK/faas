@@ -69,3 +69,45 @@ no new operation table or VM lifecycle behavior is introduced. Deploy APID and
 its worker before publishing updated CLI/SDKs. Dedicated host acceptance remains
 required for production rollout; tests here verify orchestration and store
 transactions without running microVMs.
+
+## Amendment 1 (2026-12-04): Compose image services in atomic releases
+
+The first version refused image declarations. A later change admitted
+projects made only of HTTP `image:` services pinned by digest. Real Compose
+projects mix `build:` and `image:` services, reference tags, run workers and
+migrations, and with `deploy --local-images` supply some images from the
+developer's machine. Each of these still refused the whole release.
+
+An atomic release now selects each workload by where its artifact comes from,
+and all candidates share the one cutover described above:
+
+- **Source workloads** (`build:` or Gregale source) keep the rules above.
+- **Registry image workloads** stage the image at zero traffic without a
+  build. The image must stay in the app's configured registry and
+  repository; only the image and source may change.
+- **Local image workloads** (named in `local_images`) stage their uploaded
+  image like any `--local-images` deploy. The image reference may change
+  (it is a local tag); other configuration may not.
+
+A project may mix all three. The rules for workers (`--workers`, with
+ADR-20261019120008's admission gate) and release commands (`--migrate`, one
+per project, ADR-20261019120007) now apply to image workloads as they do to
+source workloads. An image workload's release command comes from a Compose
+completion dependency or the root `Procfile`; a Gregale manifest in an
+image workload's directory is still refused, because its declarations would
+change configuration in the same release.
+
+**Tags.** A registry image may be a tag. The CLI resolves every tag to a
+digest when it plans the release, using the developer's registry credentials,
+and sends the pins as `safe_release.image_pins` (workload → `repo@sha256:…`).
+The pins are part of the release policy identity, so the plan token binds
+them, and the candidate deploys the pinned digest even if the tag moves. The
+server checks that each pin names the tag's registry and repository and that
+every tag has a pin; it does not contact registries itself, so apid gains no
+outbound registry access. A digest reference needs no pin. A CLI that cannot
+resolve a tag (no credentials, registry down) refuses before submitting and
+asks for a digest reference or credentials.
+
+**Compatibility.** An apid without this amendment ignores `image_pins` and
+refuses tags and mixed projects as before, so a newer CLI fails closed.
+Deploy apid before the CLI. Managed resource declarations are still refused.

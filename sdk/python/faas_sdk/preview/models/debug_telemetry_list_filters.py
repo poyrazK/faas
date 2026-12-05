@@ -7,6 +7,10 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.debug_telemetry_list_filters_method import (
+    DebugTelemetryListFiltersMethod,
+    check_debug_telemetry_list_filters_method,
+)
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="DebugTelemetryListFilters")
@@ -18,6 +22,8 @@ class DebugTelemetryListFilters:
 
     deployment_id: UUID | Unset = UNSET
     status: int | Unset = UNSET
+    method: DebugTelemetryListFiltersMethod | Unset = UNSET
+    min_status: int | Unset = UNSET
     cold_boot: bool | Unset = UNSET
     consumer_id: str | Unset = UNSET
     """Consumer UUID, or __anonymous__ for anonymous traffic."""
@@ -30,6 +36,12 @@ class DebugTelemetryListFilters:
             deployment_id = str(self.deployment_id)
 
         status = self.status
+
+        method: str | Unset = UNSET
+        if not isinstance(self.method, Unset):
+            method = self.method
+
+        min_status = self.min_status
 
         cold_boot = self.cold_boot
 
@@ -44,6 +56,10 @@ class DebugTelemetryListFilters:
             field_dict["deployment_id"] = deployment_id
         if status is not UNSET:
             field_dict["status"] = status
+        if method is not UNSET:
+            field_dict["method"] = method
+        if min_status is not UNSET:
+            field_dict["min_status"] = min_status
         if cold_boot is not UNSET:
             field_dict["cold_boot"] = cold_boot
         if consumer_id is not UNSET:
@@ -65,6 +81,15 @@ class DebugTelemetryListFilters:
 
         status = d.pop("status", UNSET)
 
+        _method = d.pop("method", UNSET)
+        method: DebugTelemetryListFiltersMethod | Unset
+        if isinstance(_method, Unset):
+            method = UNSET
+        else:
+            method = check_debug_telemetry_list_filters_method(_method)
+
+        min_status = d.pop("min_status", UNSET)
+
         cold_boot = d.pop("cold_boot", UNSET)
 
         consumer_id = d.pop("consumer_id", UNSET)
@@ -74,6 +99,8 @@ class DebugTelemetryListFilters:
         debug_telemetry_list_filters = cls(
             deployment_id=deployment_id,
             status=status,
+            method=method,
+            min_status=min_status,
             cold_boot=cold_boot,
             consumer_id=consumer_id,
             min_latency_ms=min_latency_ms,

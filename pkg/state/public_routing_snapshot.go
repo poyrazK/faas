@@ -47,15 +47,20 @@ func (s publicRoutingPolicyReader) HostPolicyReader() PublicHostPolicyReader {
 }
 
 func (s servicePolicyReader) VerifyPublicRoutingOwner(ctx context.Context, app, account, project string) error {
-	verified, err := sqlc.New().ReadPublicRoutingOwner(ctx, s.tx, sqlc.ReadPublicRoutingOwnerParams{
+	_, _, err := s.PublicRoutingOwnerWithCacheStage(ctx, app, account, project)
+	return err
+}
+
+func (s servicePolicyReader) PublicRoutingOwnerWithCacheStage(ctx context.Context, app, account, project string) (string, int64, error) {
+	row, err := sqlc.New().ReadPublicRoutingOwner(ctx, s.tx, sqlc.ReadPublicRoutingOwnerParams{
 		AppID: uuidToPgtype(app), AccountID: uuidToPgtype(account), ProjectID: uuidToPgtype(project)})
 	if err != nil {
-		return err
+		return "", 0, err
 	}
-	if !verified {
-		return ErrNotFound
+	if !row.Verified {
+		return "", 0, ErrNotFound
 	}
-	return nil
+	return pgUUIDString(row.EdgeStageID), row.CacheStageRevision.Int64, nil
 }
 
 func (s servicePolicyReader) PublicDeploymentWeights(ctx context.Context, app, scope string) ([]ServiceDeploymentWeight, error) {

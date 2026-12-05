@@ -5,12 +5,16 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -23,6 +27,54 @@ const (
 	dataAPISingleAppArchiveRoot    = "data-api"
 	dataAPISingleAppDockerfileHook = "EXPOSE 8080"
 )
+
+// dataAPIDefaultMigrationsDir is the directory create and deploy use when
+// --migrations is omitted and it exists in the working directory.
+const dataAPIDefaultMigrationsDir = "migrations"
+
+// dataAPICreateSingleApp decides whether create attaches the release-only
+// migration credential to the API app (ADR-20261129120500). New APIs are
+// single-app unless --separate-migrations or --read-only (whose public
+// schema is owned elsewhere) says otherwise. --resume keeps the model the
+// API was created with: only an explicit --migrations adds the credential.
+func dataAPICreateSingleApp(fs *flag.FlagSet, migrations string, separate, readOnly bool) (bool, error) {
+	resume := false
+	fs.Visit(func(f *flag.Flag) { resume = resume || f.Name == "resume" })
+	switch {
+	case separate && migrations != "":
+		return false, errors.New("--separate-migrations and --migrations are exclusive")
+	case readOnly && migrations != "":
+		return false, errors.New("--read-only APIs do not run migrations")
+	case migrations != "":
+		return true, nil
+	case separate || readOnly || resume:
+		return false, nil
+	}
+	return true, nil
+}
+
+// dataAPILocalMigrationsDir reports whether ./migrations is a directory.
+// dataAPILocalMigrationsDir reports whether the working directory holds this
+// API's Gregale migrations, which deploy then runs without a flag. Any
+// ./migrations folder is not enough: in a monorepo it may be another
+// service's. It needs migrations/release.mjs, the entrypoint Gregale's
+// release command runs, and a data-api.json here, if any, must name the app.
+func dataAPILocalMigrationsDir(app string) bool {
+	info, err := os.Stat(filepath.Join(dataAPIDefaultMigrationsDir, "release.mjs"))
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	raw, err := os.ReadFile("data-api.json")
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	var project struct {
+		Migrate struct {
+			Command []string `json:"command"`
+		} `json:"migrate"`
+	}
+	return err == nil && json.Unmarshal(raw, &project) == nil && slices.Contains(project.Migrate.Command, app)
+}
 
 func validDataAPIReleaseCommand(command string) bool {
 	return strings.TrimSpace(command) != "" && len(command) <= api.DataAPIReleaseCommandMaxBytes && !strings.ContainsAny(command, "\r\n\x00")
@@ -166,12 +218,27 @@ func writeDataAPIArchive(dest string, files []dataAPIArchiveFile) (err error) {
 
 // Attach the release-only migration credential to the Data API app itself.
 func attachDataAPIMigrationBinding(ctx context.Context, client *api.Client, app api.AppResponse, database, scope string) error {
-	binding, err := client.CreateManagedPostgresBinding(api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("data-api-migration", app.ID, database, scope)), database, api.CreateManagedPostgresBindingRequest{AppID: app.ID, Scope: scope, EnvironmentKey: dataAPIMigrationEnv, Access: "migration"})
+	binding, err := createDataAPIBinding(ctx, client, database, addResourceIdempotencyKey("data-api-migration", app.ID, database, scope), api.CreateManagedPostgresBindingRequest{AppID: app.ID, Scope: scope, EnvironmentKey: dataAPIMigrationEnv, Access: "migration"})
 	if err != nil {
 		return err
 	}
 	_, err = waitForManagedPostgresBinding(ctx, client, binding, addResourceDefaultWait)
 	return err
+}
+
+// dataAPIHasMigrationBinding reports whether the app holds the release-only
+// migration credential in the scope, i.e. whether it is a single-app API.
+func dataAPIHasMigrationBinding(ctx context.Context, client *api.Client, slug, scope string) (bool, error) {
+	bindings, err := client.ListAppPostgresBindings(ctx, slug)
+	if err != nil {
+		return false, err
+	}
+	for _, b := range bindings.Items {
+		if b.EnvironmentKey == dataAPIMigrationEnv && b.Access == "migration" && b.Scope == scope && (b.State == "ready" || b.State == "provisioning") {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // deploySingleAppDataAPI uploads the runtime and migrations; the deployment's
@@ -198,7 +265,16 @@ func deployDataAPIArchive(ctx context.Context, slug, scope, timeout string, writ
 	if err = write(archive); err != nil {
 		return printErr("Could not build the Data API archive", err)
 	}
-	deployArgs := []string{"--name", slug, "--tarball", archive, "--dockerfile", "--healthcheck-path", "/healthz", "--no-doctor"}
+	// Every invocation is a new deploy. The archive is byte-identical when only
+	// the app's env changed (gregale add ai, then data-api deploy), so the
+	// content-derived key would replay the live deployment for a day and the
+	// runtime would never restart with the new env. Transport retries inside
+	// this invocation still share the key.
+	key, err := randomDataAPIDeployKey()
+	if err != nil {
+		return printErr("Could not prepare the Data API deploy", err)
+	}
+	deployArgs := []string{"--name", slug, "--tarball", archive, "--dockerfile", "--healthcheck-path", "/healthz", "--no-doctor", "--idempotency-key", key}
 	if timeout != "" {
 		deployArgs = append(deployArgs, "--timeout", timeout)
 	}
@@ -215,19 +291,28 @@ func deployDataAPIArchive(ctx context.Context, slug, scope, timeout string, writ
 	return cmdDeployTarballToExisting(ctx, deployArgs, true, execution)
 }
 
+func randomDataAPIDeployKey() (string, error) {
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "", fmt.Errorf("create deploy retry identity: %w", err)
+	}
+	return "gregale-data-api-deploy-" + hex.EncodeToString(nonce[:]), nil
+}
+
 func cmdDataAPIDeploy(args []string) int {
 	fs := newFlagSet("data-api deploy", flag.ContinueOnError)
 	migrations := fs.String("migrations", "", "migration directory to run as this app's release task")
 	releaseCommand := fs.String("release-command", dataAPIDefaultReleaseCommand, "release command run with "+dataAPIMigrationEnv)
 	scope := fs.String("scope", api.DefaultEnvScope, "environment scope")
 	timeout := fs.String("timeout", "15m", "deployment and release wait (seconds or duration)")
+	runtimeOnly := fs.Bool("runtime-only", false, "deploy only the runtime, even when ./migrations exists")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
 	releaseCommandSet := false
 	fs.Visit(func(f *flag.Flag) { releaseCommandSet = releaseCommandSet || f.Name == "release-command" })
-	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || (releaseCommandSet && *migrations == "") || api.ValidateScope(*scope) != nil || !validDataAPIReleaseCommand(*releaseCommand) {
-		PrintUsage(os.Stderr, "usage: gregale data-api deploy NAME [--migrations DIR [--release-command COMMAND]] [--env SCOPE] [--timeout DURATION]", "data-api")
+	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || (releaseCommandSet && *migrations == "") || (*runtimeOnly && *migrations != "") || api.ValidateScope(*scope) != nil || !validDataAPIReleaseCommand(*releaseCommand) {
+		PrintUsage(os.Stderr, "usage: gregale data-api deploy NAME [--migrations DIR [--release-command COMMAND] | --runtime-only] [--env SCOPE] [--timeout DURATION]", "data-api")
 		return 1
 	}
 	client, err := authedClient()
@@ -241,6 +326,19 @@ func cmdDataAPIDeploy(args []string) int {
 	setDataAPILifecycle(&update)
 	if _, err = client.UpdateApp(ctx, fs.Arg(0), update); err != nil {
 		return printErr("Could not set the Data API lifecycle hooks", err)
+	}
+	if *migrations == "" && !*runtimeOnly && dataAPILocalMigrationsDir(fs.Arg(0)) {
+		// A single-app API deployed from its project directory ships its
+		// migrations without a flag. Two-app APIs (no migration credential)
+		// keep deploying the runtime alone.
+		if ok, err := dataAPIHasMigrationBinding(ctx, client, fs.Arg(0), *scope); err != nil {
+			return printErr("Could not read the Data API's database bindings", err)
+		} else if ok {
+			*migrations = dataAPIDefaultMigrationsDir
+			if !jsonOutput {
+				fmt.Fprintln(os.Stderr, "Running ./migrations as the release task (pass --runtime-only to skip)")
+			}
+		}
 	}
 	if *migrations == "" {
 		// The runtime alone: an upgrade, or an API whose schema is managed elsewhere.

@@ -31,3 +31,14 @@ func MemAvailableMBForTest(t *testing.T) int64 { return memAvailableMB(t) }
 func VMCgroupIntForTest(plan api.Plan, instance, name string) (int64, error) {
 	return readCgroupInt(cgroupRoot+"/"+tenantCgroupParent(Lease{Instance: instance, Plan: plan})+"/"+PerInstanceScope(instance), name)
 }
+
+// SandboxRootLayerForTest builds a sandbox session's private layer drive.
+func SandboxRootLayerForTest(t *testing.T) string { return sandboxRootLayer(t) }
+
+// SandboxRootExecForTest runs script as root in a session; output and exit code.
+func SandboxRootExecForTest(t *testing.T, m *Manager, instance, sandboxID, script string) (string, int) {
+	return rootExec(t, m, instance, sandboxID, script)
+}
+
+// MetalSandboxMemMiBForTest is the session memory the sandbox metal tests boot with.
+func MetalSandboxMemMiBForTest(t *testing.T) int { return metalSandboxMemMiB(t) }

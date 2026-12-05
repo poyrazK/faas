@@ -22,6 +22,8 @@ import (
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/agentd"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/grpcerr"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -64,6 +66,15 @@ func (f *fakeSandboxSchedd) volumeState() (backups, deletes []string) {
 	return append([]string(nil), f.volumeBackups...), append([]string(nil), f.volumeDeletes...)
 }
 
+// echoBase is the base the fake schedd reports booting: the one asked for,
+// or none for the "old-schedd" script, a schedd from before bases.
+func echoBase(script string, start *scheddpb.SandboxRunStart) string {
+	if script == "old-schedd" {
+		return ""
+	}
+	return start.GetBase()
+}
+
 func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 	first, err := stream.Recv()
 	if err != nil {
@@ -81,6 +92,10 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 		return status.Error(codes.FailedPrecondition, "outside the plan")
 	case "no-workspace":
 		return status.Error(codes.DataLoss, "the workspace could not be unpacked")
+	case "no-egress-proxy":
+		// vmmd refused the boot: the node cannot use the session's customer
+		// egress proxy (ADR-20261202083459 §3).
+		return grpcerr.ToStatus(api.NewProblem(409, api.CodeSandboxEgressProxyUnavailable, "Egress proxy unavailable", "no gateway"))
 	}
 	if script == "capture-node-busy" && start.GetResume() != nil {
 		return status.Error(codes.Unavailable, "the capture's node cannot take it now")
@@ -126,7 +141,8 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 		method = "WAKE_RESTORE"
 	}
 	if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: method, BootMs: 700,
-		Actions: script == "actions", EgressPolicy: script == "egress", Reattached: start.GetReattach() != nil}}}); err != nil {
+		Actions: script == "actions", EgressPolicy: script == "egress", Reattached: start.GetReattach() != nil,
+		Base: echoBase(script, start)}}}); err != nil {
 		return err
 	}
 	// vmmd's usage of the session VM, cumulative (step 11).
@@ -180,6 +196,11 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 	}
 	if script == "persist" {
 		if err := f.persist(stream); err != nil {
+			return err
+		}
+	}
+	if script == "profile-save" {
+		if err := f.profileSave(stream); err != nil {
 			return err
 		}
 	}
@@ -409,6 +430,7 @@ func TestSandboxOutcomesBeforeAndAfterBoot(t *testing.T) {
 	}{
 		{"full", agentstore.SandboxQueued, ""},
 		{"reject", agentstore.SandboxFailed, "rejected"},
+		{"no-egress-proxy", agentstore.SandboxFailed, "egress_proxy_unavailable"},
 		{"lose-vm", agentstore.SandboxFailed, "vm_lost"},
 	} {
 		t.Run(tc.script, func(t *testing.T) {

@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-11-13
+- **Amended by:** ADR-20261129074240 (a browser sign-up records the visitor address the web tier vouches for, not the web tier's egress)
 - **Relates to:** ADR-361 (account abuse hold), ADR-20261113133500 (stored abuse strikes), ADR-20261104145353 (sign-up caps), ADR-091 D21 and ADR-143 (DB-IP Lite GeoIP databases), ADR-1190 (disposable-domain list)
 - **Context:** The account abuse hold stops an account, but a held abuser can sign up again in a minute. Telling that a new account belongs to someone already held needs facts from the sign-up itself, and Gregale keeps almost none. `accounts` has the email address. `sessions.issued_ip` has the address of each sign-in, but sessions expire. `auth.signup` records only the method and source. The per-address and per-network sign-up caps count in memory and forget each day. An operator reviewing a hold cannot see where the account came from, and nothing can later link accounts by network.
 - **Decision:**

@@ -46,6 +46,11 @@ type ProjectEnvironmentCloneCaptureRequest struct {
 	// 2026-11-12). A copy past a limit refuses the capture with a
 	// CronQuotaError.
 	CronLimits *api.Limits
+	// WorkflowLimits, with RequireCompleteInventory, are the plan limits the
+	// captured stored workflows count against: a copy past WorkflowMaxPerApp
+	// refuses the capture with a StoredWorkflowQuotaError instead of failing
+	// the clone later (ADR-20261104120000 amendment 2026-11-29).
+	WorkflowLimits *api.Limits
 }
 
 // ErrProjectEnvironmentCloneAdmissionClosed refuses a capture whose admission

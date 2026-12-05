@@ -153,7 +153,7 @@ func cmdPostgresSQL(args []string) int {
 	}
 	binding, slug, err := choosePostgresBinding(bindings.Items, apps, *appSlug, *envKey, *access, order)
 	if err != nil {
-		return printErr("No usable binding", fmt.Errorf("%w; attach one with `gregale postgres attach %s <app>`", err, positionals[0]))
+		return printErr("No usable binding", postgresBindingChoiceError(err, positionals[0]))
 	}
 	key := binding.EnvironmentKey
 	if !jsonOutput {
@@ -225,6 +225,13 @@ func cmdPostgresSQL(args []string) int {
 // postgresSQLQueryText takes the query from the positional or --file (- is
 // stdin), never both.
 func postgresSQLQueryText(positional []string, file string, stdin io.Reader) (string, error) {
+	return postgresScriptText(positional, file, stdin,
+		"pass a query, e.g. `gregale postgres query orders \"select count(*) from orders\"`, or --file PATH")
+}
+
+// postgresScriptText reads SQL as postgresSQLQueryText does; missing is the
+// error when neither is given.
+func postgresScriptText(positional []string, file string, stdin io.Reader, missing string) (string, error) {
 	var raw []byte
 	switch {
 	case len(positional) == 1 && file != "":
@@ -249,7 +256,7 @@ func postgresSQLQueryText(positional []string, file string, stdin io.Reader) (st
 		}
 		raw = data
 	default:
-		return "", errors.New("pass a query, e.g. `gregale postgres query orders \"select count(*) from orders\"`, or --file PATH")
+		return "", errors.New(missing)
 	}
 	if len(raw) > postgresSQLQueryLimit {
 		return "", fmt.Errorf("the query is larger than %d bytes", postgresSQLQueryLimit)

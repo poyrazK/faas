@@ -68,7 +68,7 @@ Commands:
   support-access  Customer-granted support access (request|grants|status|deploy|retry|cancel|rollback|restart)
   billing      Operator billing catalog, credits, refunds, Postgres accounting, reconciliation, and webhook diagnostics
   config       Inspect and safely change hot runtime configuration (list|show|history|set|rollback)
-  static-egress-ips  Static egress address inventory: node routing and account assignment (list|set|remove)
+  static-egress-ips  Static egress address inventory: node routing and account assignment (list|set|move|remove)
   audit        Correlate operator intents and events by trace ID (audit trace)
   builds       Authenticated recovery for stuck builds (builds sweep-stuck)
   ci           Internal CI planning and metadata (compute disabled)
@@ -259,6 +259,10 @@ func run(args []string) int {
 	case dispatchStaticEgress:
 		// ADR-20261128090000: the static egress address inventory.
 		return cmdStaticEgressIPs(args[1:])
+	case dispatchWAFEmergency:
+		// ADR-20261202210153: platform WAF emergency rules, compiled here
+		// and written through the hot runtime-configuration path.
+		return cmdWAFEmergencyDispatch(args[1:])
 	case dispatchFlags:
 		// ADR-1700 platform flags: per-account release gates, written
 		// through the hot runtime-configuration path with a version check.

@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -21,7 +23,7 @@ import (
 
 // InvocationCompletionHeader marks a completion invocation and names the
 // invocation it reports on.
-const InvocationCompletionHeader = "X-Gregale-Invocation-Completion"
+const InvocationCompletionHeader = api.InvocationCompletionHeader
 
 // InvocationSend is the send record of one invocation.
 type InvocationSend struct {
@@ -136,7 +138,15 @@ func invocationCompletion(inv Invocation, send InvocationSend) (Invocation, bool
 	if err != nil {
 		return Invocation{}, false, fmt.Errorf("state: build invocation completion: %w", err)
 	}
-	headers, err := json.Marshal(map[string]string{"Content-Type": "application/json", InvocationCompletionHeader: inv.ID})
+	// The completion is one async hop past the invocation it reports on, so
+	// a completion handler that send()s again with onComplete cannot loop
+	// forever at hop 1 (ADR-20261201020000). It is capped at the limit: the
+	// last allowed hop still hears that it finished, and anything the
+	// completion handler starts is past the limit and dead-lettered.
+	headers, err := json.Marshal(map[string]string{
+		"Content-Type": "application/json", InvocationCompletionHeader: inv.ID,
+		api.AsyncHopHeader: strconv.Itoa(min(max(api.AsyncHopFromHeaders(inv.Headers), 1)+1, api.AsyncHopLimit)),
+	})
 	if err != nil {
 		return Invocation{}, false, err
 	}

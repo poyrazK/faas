@@ -295,6 +295,7 @@ func (h *Handler) ensureBaseExt4(
 		Storage:       be,
 		StorageKey:    baseKey,
 		GuestInitPath: h.guestInitPath,
+		SetuidPaths:   baseSetuidPaths(baseKey),
 	})
 	if err != nil {
 		return BaseStageResult{}, fmt.Errorf("imaged: build base ext4: %w", err)
@@ -668,6 +669,7 @@ func (h *Handler) ensureBaseExt4ParentRef(
 		Storage:       be,
 		StorageKey:    baseKey,
 		GuestInitPath: h.guestInitPath,
+		SetuidPaths:   baseSetuidPaths(baseKey),
 	})
 	if err != nil {
 		return BaseStageResult{}, fmt.Errorf("imaged: parent-ref build base ext4: %w", err)

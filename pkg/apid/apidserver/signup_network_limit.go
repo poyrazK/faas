@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -77,7 +78,7 @@ func (l *signupNetworkLimiter) record(ip string) {
 // sign-up method passes here, Google and GitHub included (ADR-20261028205920),
 // and each new account is counted by method and source.
 func (s *server) createSignupAccount(r *http.Request, method, source string, params state.CreateAccountWithPersonalOrgParams) (state.CreateAccountWithPersonalOrgResult, error) {
-	ip := clientIPFromRequest(r)
+	ip := middleware.RateLimitClientIP(r)
 	if !s.signups.allow(ip) {
 		s.signupMetrics.observeCapped(signupCapNetwork)
 		s.audit.Emit(r.Context(), "auth.signup_network_cap", nil, map[string]any{"ip": ip})
@@ -112,7 +113,7 @@ func (s *server) createSignupAccount(r *http.Request, method, source string, par
 // and unbound emails (H97); createSignupAccount still enforces the cap at
 // creation.
 func (s *server) signupNetworkCapped(r *http.Request) bool {
-	ip := clientIPFromRequest(r)
+	ip := middleware.RateLimitClientIP(r)
 	networkOK := s.signups.allow(ip)
 	if networkOK && !s.signupFleetCapped(r) {
 		return false

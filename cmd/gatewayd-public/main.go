@@ -58,6 +58,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
+	"github.com/onebox-faas/faas/internal/gatewayinventory"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid"
 	"github.com/onebox-faas/faas/pkg/apidgrpc"
@@ -67,6 +68,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/gateway/drain"
 	"github.com/onebox-faas/faas/pkg/gateway/grpcproblem"
 	"github.com/onebox-faas/faas/pkg/gateway/ingress"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxtcp"
 	"github.com/onebox-faas/faas/pkg/hostidentity"
 	"github.com/onebox-faas/faas/pkg/httpsec"
 	"github.com/onebox-faas/faas/pkg/knownhosts"
@@ -79,6 +81,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/securitytxt"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/tcpmetrics"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/udpd"
@@ -315,7 +318,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// daemon (docs/adr/20261021092138-edge-store-blast-radius.md).
 	pgStore := state.NewEdgeStore(pool)
 	tcpMetrics := tcpmetrics.New(prometheus.NewRegistry(), "gatewayd_public")
-	tcpStop, tcpDrain, err := startTCPIngress(ctx, log, pgStore, tcpMetrics)
+	// ADR-20261027090013 item 17: sandbox sessions' public TCP ports, once
+	// the operator turns them on beside tcpd.
+	var sandboxTCP sandboxtcp.Store
+	if envBoolOr("FAAS_SANDBOX_TCPD_ENABLED", false) {
+		// Only the two reads it makes, as with pgStore.
+		sandboxTCP = agentstore.NewSandboxTCPEdgeStore(pool)
+	}
+	tcpStop, tcpDrain, err := startTCPIngress(ctx, log, pgStore, sandboxTCP, tcpMetrics)
 	if err != nil {
 		return err
 	}
@@ -431,8 +441,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 	var placement *edgePlacement
 	var lfd *localFirstDialer
 	if edgeMode == edgeModeCompute {
-		// ADR-1343 §2: this node's gatewayd-internal first, the compute pool
-		// only while it is unhealthy.
+		// ADR-1343: prefer this node's gatewayd-internal while it is healthy
+		// and has active inventory membership, then use the compute pool.
 		localDialer := gateway.NewUnixSocketDialer(envOr("FAAS_INTERNAL_SOCKET", defaultInternalSocket))
 		cgp := newComputeGatewayPool(pgStore, log).(*computeGatewayPool).withRestartWait()
 		go cgp.WatchReadiness(ctx)
@@ -440,8 +450,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 			go cgp.WatchInvalidations(ctx, pool)
 		}
 		// ADR-1343 §6: FAAS_NODE_NAME is the name vmmd registers this node
-		// under (the shared node-name drop-in), so a drain in the registry
-		// withdraws this edge's local path.
+		// under (the shared node-name drop-in). That registry entry controls
+		// when this edge may route to the local gateway.
 		lfd = newLocalFirstDialer(localDialer, cgp, internalURL, edgeMetricsSet, log).
 			withDrainWatch(strings.TrimSpace(os.Getenv("FAAS_NODE_NAME")), cgp)
 		if envBoolOr(edgePlacementRoutingEnv, false) {
@@ -863,6 +873,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 	controlMux := gateway.ControlMuxWithExtra(gatewayMetrics,
 		prometheus.Gatherers{opsMetrics.Registry(), budgetReg, tcpMetrics.Registry(), udpMetrics.Registry(), tlsAskReg, edgeMetricsSet.registry, trafficSecurityPeers.registry},
 		probe.ReadyFunc(), drainTracker)
+	if dynamicUpstream {
+		controlMux.HandleFunc("GET "+gatewayinventory.ControlPath, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set(gatewayinventory.Header, "1")
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
 	installOnDemandTLSAsk(controlMux, pgStore, domains, tlsAskReg, log)
 	controlAddr := envOr("FAAS_PUBLIC_CONTROL_ADDR", defaultPublicControlAddr)
 	listenAddr := envOr("FAAS_PUBLIC_LISTEN_ADDR", defaultListenAddr)

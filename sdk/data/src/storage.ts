@@ -44,8 +44,13 @@ export type StorageBucket = StorageUploads & {
   head(name: string, options?: { signal?: AbortSignal }): Promise<{ size: number; contentType: string; version: string | null }>
   /** Fetches a file; read it with blob(), arrayBuffer() or its body stream. */
   download(name: string, options?: { range?: { start: number; end?: number }; signal?: AbortSignal }): Promise<Response>
-  /** A link that works for 60 seconds without a token, for img, video and download links. */
-  signedUrl(name: string, options?: { signal?: AbortSignal }): Promise<{ url: string; expiresAt: string }>
+  /**
+   * A link that works without a token, for img, video, download and shared
+   * links. It lasts expiresIn seconds: 60 by default, at most 604800 (7
+   * days). Replacing or removing the file ends it early. download saves the
+   * file instead of showing it: true keeps its name, a string renames it.
+   */
+  signedUrl(name: string, options?: { expiresIn?: number; download?: boolean | string; signal?: AbortSignal }): Promise<{ url: string; expiresAt: string }>
   /** Removes a file. */
   remove(name: string, options?: { signal?: AbortSignal }): Promise<void>
 }
@@ -108,8 +113,10 @@ export function createStorageClient(options: DataClientOptions): StorageClient {
           const version = response.headers.get('x-gregale-storage-version')
           return { size: Number(response.headers.get('content-length')), contentType: response.headers.get('content-type') ?? 'application/octet-stream', version: version && /^[a-f0-9]{32}$/.test(version) ? version : null }
         },
-        async signedUrl(name, { signal } = {}) {
-          const response = await call(`sign/${objectPath(bucket, name)}`, { method: 'POST', signal })
+        async signedUrl(name, { expiresIn, download, signal } = {}) {
+          const options = { ...(expiresIn === undefined ? {} : { expires_in: expiresIn }), ...(download === undefined ? {} : { download }) }
+          const init: RequestInit = Object.keys(options).length ? { method: 'POST', body: JSON.stringify(options), headers: { 'Content-Type': 'application/json' }, signal } : { method: 'POST', signal }
+          const response = await call(`sign/${objectPath(bucket, name)}`, init)
           const body = await response.json() as { url: string; expires_at: string }
           return { url: body.url, expiresAt: body.expires_at }
         },

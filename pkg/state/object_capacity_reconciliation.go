@@ -25,10 +25,12 @@ type ObjectCapacityReconciliation struct {
 	api.ObjectCapacityReconciliation
 	AccountID, AppID, Token         string
 	LeaseUntil, RetryAt, DeadlineAt time.Time
-	InventoryCursor                 string          `json:"-"`
-	InventoryVerified               bool            `json:"-"`
-	InventoryEntries                map[string]bool `json:"-"`
-	InventoryCursors                map[string]bool `json:"-"`
+	InventoryCursor                 string                              `json:"-"`
+	InventoryVerified               bool                                `json:"-"`
+	InventoryEntries                map[string]bool                     `json:"-"`
+	InventoryCursors                map[string]bool                     `json:"-"`
+	InventoryClassifiedVersions     int64                               `json:"-"`
+	InventoryVersionBreakdown       api.ObjectVersionInventoryBreakdown `json:"-"`
 }
 
 type objectWriteAdmission struct {

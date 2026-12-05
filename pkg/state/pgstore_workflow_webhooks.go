@@ -79,7 +79,7 @@ func (s *PgStore) SaveWebhookWorkflowBinding(ctx context.Context, opts WebhookWo
 	if err != nil {
 		return WebhookWorkflowBinding{}, err
 	}
-	if !webhookWorkflowTargetEligible(target) || (endpoint.Provider != InboundWebhookProviderStripe && endpoint.Provider != InboundWebhookProviderGeneric) {
+	if !webhookWorkflowTargetEligible(target) || !endpoint.Provider.Known() {
 		return WebhookWorkflowBinding{}, ErrWebhookWorkflowUnavailable
 	}
 	q := sqlc.New()
@@ -178,7 +178,7 @@ func (s *PgStore) AcceptWebhookWorkflow(ctx context.Context, verified InboundWeb
 func (s *PgStore) AcceptVerifiedWebhookWorkflow(ctx context.Context, verified InboundWebhookEndpoint, eventID, eventType string, body json.RawMessage, runtimeEnabled bool) (WebhookWorkflowReceipt, bool, error) {
 	if len(eventID) == 0 || len(eventID) > api.WorkflowWebhookEventMaxBytes ||
 		(eventType != "" && !api.ValidInboundWebhookEventType(eventType)) ||
-		(verified.Provider == InboundWebhookProviderGeneric && (!api.ValidInboundWebhookEventType(eventType) || !api.ValidInboundWebhookEventID(eventID))) {
+		(verified.Provider.strictEventID() && (!api.ValidInboundWebhookEventType(eventType) || !api.ValidInboundWebhookEventID(eventID))) {
 		return WebhookWorkflowReceipt{}, true, ErrStoredWorkflowInvalid
 	}
 	tx, err := s.pool.Begin(ctx)

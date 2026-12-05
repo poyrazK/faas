@@ -279,6 +279,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/workload/object-storage/credentials":      true, // gregale:bindings workload identity; guest-init's loopback endpoint calls it, never customer code (ADR-20261122191423).
 	"POST /v1/runtime/data-api/events":                  true,
 	"POST /v1/runtime/data-api/change-status":           true,
+	"POST /v1/runtime/data-api/embedding-status":        true,
 
 	// ADR-1027 in-place major upgrades: a preview gated by
 	// FAAS_MANAGED_POSTGRES_UPGRADE_ACCOUNTS and answering like unregistered
@@ -364,6 +365,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
 	"POST /v1/sandboxes":                                        true,
+	"POST /v1/sandboxes:batch_create":                           true,
 	"GET /v1/sandboxes":                                         true,
 	"GET /v1/sandboxes/{id}":                                    true,
 	"PATCH /v1/sandboxes/{id}":                                  true,
@@ -375,16 +377,38 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-templates/{name}":                          true,
 	"PUT /v1/sandbox-templates/{name}":                          true,
 	"DELETE /v1/sandbox-templates/{name}":                       true,
+	"POST /v1/sandboxes/{id}/file-links":                        true,
 	"POST /v1/sandboxes/{id}/ports":                             true,
 	"GET /v1/sandboxes/{id}/ports":                              true,
 	"GET /v1/sandboxes/{id}/ports/{port}":                       true,
 	"DELETE /v1/sandboxes/{id}/ports/{port}":                    true,
 	"GET /v1/sandboxes/{id}/task":                               true,
+	"POST /v1/sandboxes/{id}/actions":                           true, // ADR-20261128180713, dark behind FAAS_SANDBOX_BROWSER_ACTIONS_API
+	"GET /v1/sandboxes/{id}/actions":                            true,
+	"POST /v1/sandboxes/{id}/live":                              true, // dark behind FAAS_SANDBOX_BROWSER_LIVE
+	"GET /v1/browser-profiles":                                  true, // dark behind FAAS_SANDBOX_BROWSER_PROFILES
+	"DELETE /v1/browser-profiles/{name}":                        true,
+	"GET /v1/desktop-profiles":                                  true, // dark behind FAAS_SANDBOX_DESKTOP_PROFILES
+	"DELETE /v1/desktop-profiles/{name}":                        true,
+	"GET /v1/browser-recordings":                                true, // dark behind FAAS_SANDBOX_BROWSER_RECORDING
+	"GET /v1/sandboxes/{id}/recording":                          true,
+	"GET /v1/sandboxes/{id}/recording/timeline":                 true,
+	"GET /v1/sandboxes/{id}/recording/segments/{n}":             true,
+	"GET /v1/sandboxes/{id}/recording/player":                   true,
+	"DELETE /v1/sandboxes/{id}/recording":                       true,
 	"GET /v1/sandboxes/{id}/actions/{seq}":                      true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":           true,
 	"GET /v1/sandboxes/{id}/egress":                             true,
 	"GET /v1/sandbox-egress-policy":                             true,
 	"PUT /v1/sandbox-egress-policy":                             true,
+	"GET /v1/sandbox-egress-proxies":                            true,
+	"POST /v1/sandbox-egress-proxies":                           true,
+	"DELETE /v1/sandbox-egress-proxies/{name}":                  true,
+	"GET /v1/sandbox-browser-challenge-channels":                true,
+	"PUT /v1/sandbox-browser-challenge-channels":                true,
+	"GET /v1/orgs/{organization}/browser-profiles":              true,
+	"POST /v1/orgs/{organization}/browser-profiles":             true,
+	"DELETE /v1/orgs/{organization}/browser-profiles/{name}":    true,
 	"GET /v1/agents":                                            true,
 	"GET /v1/agents/{agent}":                                    true,
 	"DELETE /v1/agents/{agent}":                                 true,
@@ -612,6 +636,7 @@ var routeExclude = map[string]bool{
 	// POST /v1/apps/{slug}/debug/requests/{req_id}/replay, exposed as
 	// ReplayAppDebugRequest in the Bearer-auth SDK.
 	"POST /dashboard/apps/{slug}/debug/requests/{req_id}/replay": true,
+	"GET /dashboard/apps/{slug}/postgres/rehearsals/{run}":       true, // Session-authenticated evidence linked from the GitHub check.
 
 	// Unified Failed Events actions are dashboard-only form posts protected
 	// by the session cookie and CSRF token. The public SDK does not model
@@ -675,6 +700,34 @@ var sdkMethodExclude = map[string]bool{
 //
 // Key = "<METHOD> <path>"; value = SDK method name.
 var methodRouteMap = map[string]string{
+	// Secret groups (ADR-20261130214124): one client method serves the
+	// personal and organization routes; org selects the owner.
+	"GET /v1/secret-groups":                                                  "ListSecretGroups",
+	"POST /v1/secret-groups":                                                 "CreateSecretGroup",
+	"GET /v1/secret-groups/{name}":                                           "GetSecretGroup",
+	"DELETE /v1/secret-groups/{name}":                                        "DeleteSecretGroup",
+	"PUT /v1/secret-groups/{name}/values/{key}":                              "SetSecretGroupValue",
+	"DELETE /v1/secret-groups/{name}/values/{key}":                           "DeleteSecretGroupValue",
+	"POST /v1/secret-groups/{name}/values/{key}/rotate":                      "RotateSecretGroupValue",
+	"GET /v1/secret-groups/{name}/values/{key}/versions":                     "ListSecretGroupValueVersions",
+	"POST /v1/secret-groups/{name}/values/{key}/undo":                        "UndoSecretGroupValue",
+	"GET /v1/secret-groups/{name}/links":                                     "ListSecretGroupLinks",
+	"POST /v1/secret-groups/{name}/links":                                    "LinkSecretGroup",
+	"DELETE /v1/secret-groups/{name}/links/{link}":                           "UnlinkSecretGroup",
+	"GET /v1/secret-groups/{name}/reach":                                     "SecretGroupReach",
+	"GET /v1/orgs/{organization}/secret-groups":                              "ListSecretGroups",
+	"POST /v1/orgs/{organization}/secret-groups":                             "CreateSecretGroup",
+	"GET /v1/orgs/{organization}/secret-groups/{name}":                       "GetSecretGroup",
+	"DELETE /v1/orgs/{organization}/secret-groups/{name}":                    "DeleteSecretGroup",
+	"PUT /v1/orgs/{organization}/secret-groups/{name}/values/{key}":          "SetSecretGroupValue",
+	"DELETE /v1/orgs/{organization}/secret-groups/{name}/values/{key}":       "DeleteSecretGroupValue",
+	"POST /v1/orgs/{organization}/secret-groups/{name}/values/{key}/rotate":  "RotateSecretGroupValue",
+	"GET /v1/orgs/{organization}/secret-groups/{name}/values/{key}/versions": "ListSecretGroupValueVersions",
+	"POST /v1/orgs/{organization}/secret-groups/{name}/values/{key}/undo":    "UndoSecretGroupValue",
+	"GET /v1/orgs/{organization}/secret-groups/{name}/links":                 "ListSecretGroupLinks",
+	"POST /v1/orgs/{organization}/secret-groups/{name}/links":                "LinkSecretGroup",
+	"DELETE /v1/orgs/{organization}/secret-groups/{name}/links/{link}":       "UnlinkSecretGroup",
+	"GET /v1/orgs/{organization}/secret-groups/{name}/reach":                 "SecretGroupReach",
 	// API sandbox management and scoped partner workflows.
 	"DELETE /v1/apps/{slug}/api-sandbox-scenarios/{scenario}":                              "DeleteAPISandboxLibraryScenario",
 	"DELETE /v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}":              "EndReleaseAPISandbox",
@@ -789,6 +842,18 @@ var methodRouteMap = map[string]string{
 	"POST /v1/orgs/{organization}/projects":                             "ApplyOrgProjectPlan",
 	"DELETE /v1/orgs/{organization}/projects/{slug}/exclusions/{slug2}": "DeleteOrgProjectDeploymentScopeExclusion",
 
+	// Compose --local-images staged uploads (ADR-20261130140000): literal
+	// hyphen. One client method serves both forms; projectRoute adds the
+	// organization when the context names one.
+	"POST /v1/projects/_image-uploads":                       "StartProjectImageUpload",
+	"GET /v1/projects/_image-uploads":                        "GetProjectImageUpload",
+	"PATCH /v1/projects/_image-uploads":                      "AppendProjectImageUpload",
+	"DELETE /v1/projects/_image-uploads":                     "CancelProjectImageUpload",
+	"POST /v1/orgs/{organization}/projects/_image-uploads":   "StartProjectImageUpload",
+	"GET /v1/orgs/{organization}/projects/_image-uploads":    "GetProjectImageUpload",
+	"PATCH /v1/orgs/{organization}/projects/_image-uploads":  "AppendProjectImageUpload",
+	"DELETE /v1/orgs/{organization}/projects/_image-uploads": "CancelProjectImageUpload",
+
 	// Reviewed organization billing, project and PostgreSQL routes (ADRs 1348–1350).
 	"GET /v1/orgs/{slug}/billing/status":                                                                 "GetOrgBillingStatus",
 	"GET /v1/orgs/{slug}/usage":                                                                          "GetOrgUsage",
@@ -828,6 +893,8 @@ var methodRouteMap = map[string]string{
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config":                      "GetOrgProjectEnvironmentConfig",
 	"PUT /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config":                      "UpdateOrgProjectEnvironmentConfig",
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/diff":                 "GetOrgProjectEnvironmentConfigDiff",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/config/versions":             "ListOrgProjectEnvironmentConfigVersions",
+	"GET /v1/projects/{slug}/environments/{environment}/config/versions":                                 "ListProjectEnvironmentConfigVersions", // ADR-20261128195037 §1.6
 	"GET /v1/projects/{slug}/environments/{environment}/secrets":                                         "ListProjectEnvironmentSecrets",
 	"PUT /v1/projects/{slug}/environments/{environment}/secrets/{key}":                                   "SetProjectEnvironmentSecret",
 	"POST /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate":                           "RotateProjectEnvironmentSecret",
@@ -938,6 +1005,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/orgs/{organization}/apps/{slug}/buckets":                                             "ListOrgObjectBuckets",
 	"POST /v1/orgs/{organization}/apps/{slug}/buckets":                                            "CreateOrgObjectBucket",
 	"DELETE /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}":                                 "DeleteOrgObjectBucket",
+	"GET /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/upload-capacity":                    "GetOrgObjectBucketUploadCapacity",
 	"GET /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/access-grants":                      "ListOrgObjectBucketAccessGrants",
 	"PUT /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/access-grants/{key}":                "SetOrgObjectBucketAccessGrant",
 	"DELETE /v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/access-grants/{key}":             "DeleteOrgObjectBucketAccessGrant",
@@ -1456,10 +1524,12 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/route-monitor/preview":                                       "PreviewRouteMonitor",
 	"GET /v1/apps/{slug}/route-monitor/report":                                         "GetRouteMonitorReport",
 	"GET /v1/apps/{slug}/route-monitor/incidents":                                      "ListRouteMonitorIncidents",
+	"GET /v1/apps/{slug}/route-monitor/regressions/{incident}":                         "GetRouteRegressionEvidence",
 	"GET /v1/apps/{slug}/route-monitor/incidents/{incident}":                           "GetRouteMonitorIncident",
 	"GET /v1/apps/{slug}/route-health/gate":                                            "GetRouteHealthGate",
 	"PUT /v1/apps/{slug}/route-health/gate":                                            "SetRouteHealthGate",
 	"GET /v1/apps/{slug}/route-health/deployments/{deployment}":                        "GetRouteHealthReport",
+	"GET /v1/apps/{slug}/route-health/deployments/{deployment}/impact":                 "GetCanaryImpact",
 	"GET /v1/apps/{slug}/route-health/deployments/{deployment}/investigation":          "GetRouteHealthInvestigation",
 	"GET /v1/apps/{slug}/route-health/deployments/{deployment}/history":                "ListRouteHealthHistory",
 	"GET /v1/apps/{slug}/route-health/deployments/{deployment}/history/{decision_id}":  "GetRouteHealthHistoryEntry",
@@ -1554,6 +1624,7 @@ var methodRouteMap = map[string]string{
 	"PUT /v1/outbound/integrations/{integration}/probe-policy":        "SetOutboundBindingProbePolicy",
 	"DELETE /v1/outbound/integrations/{integration}/probe-policy":     "DeleteOutboundBindingProbePolicy",
 	"POST /v1/deployments/{id}/promote-with-application-ack":          "PromoteDeploymentWithBindings",
+	"POST /v1/deployments/{id}/promote-with-prepared-cache":           "PromoteDeploymentWithPreparedCache",
 	"POST /v1/deployments/{id}/promote":                               "PromoteDeploymentWithBindings",
 	"GET /v1/apps/{slug}/bindings":                                    "GetAppBindingInventory",
 	"GET /v1/apps/{slug}/bindings/services/{service}/explanation":     "ExplainAppServiceBinding",
@@ -1663,6 +1734,8 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/database-switches/{id}":                         "GetDatabaseSwitch",
 	"POST /v1/apps/{slug}/database-switches/{id}/cancel":                 "CancelDatabaseSwitch",
 	"PUT /v1/apps/{slug}/secrets/{key}":                                  "SetSecret",
+	"POST /v1/apps/{slug}/secrets/{key}/undo":                            "UndoAppSecret",
+	"POST /v1/apps/{slug}/env/exec":                                      "OpenAppEnvForExec",
 	"GET /v1/apps/{slug}/secret-references":                              "ListAppSecretReferences",
 	"PUT /v1/apps/{slug}/secret-references/{key}":                        "SetAppSecretReference",
 	"DELETE /v1/apps/{slug}/secret-references/{key}":                     "DeleteAppSecretReference",
@@ -1700,6 +1773,7 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/dev/test-runs/{run_id}/postgres":                         "DeleteScenarioPostgres",
 	"POST /v1/dev/test-runs/{run_id}/suspend-resume":                     "BeginScenarioSuspendResume",
 	"GET /v1/dev/test-runs/{run_id}/suspend-resume":                      "GetScenarioSuspendResume",
+	"GET /v1/dev/test-runs/{run_id}/efficiency":                          "ScenarioEfficiency",
 	"DELETE /v1/dev/test-runs/{run_id}":                                  "DeleteScenarioTest",
 	"PUT /v1/dev/test-runs/{run_id}/chaos":                               "InjectScenarioTestChaos",
 	"DELETE /v1/dev/test-runs/{run_id}/chaos":                            "ClearScenarioTestChaos",
@@ -1719,6 +1793,7 @@ var methodRouteMap = map[string]string{
 	"PUT /v1/apps/{slug}/deployment-aliases/{name}":                      "SetDeploymentAlias",
 	"DELETE /v1/apps/{slug}/deployment-aliases/{name}":                   "DeleteDeploymentAlias",
 	"GET /v1/apps/{slug}/deployments/{id}/summary":                       "GetAppDeploymentSummary",
+	"GET /v1/apps/{slug}/deployments/{id}/efficiency":                    "GetReleaseEfficiency",
 	"POST /v1/apps/{slug}/deployments/dev-source":                        "DeployDevSource",
 	"POST /v1/apps/{slug}/deployments/source-ref":                        "DeployFromSourceRef", // issue #739 / DEPLOY-PROV-4 / ADR-092; headless CI deploy
 	"GET /v1/projects":                                                   "ListProjects",
@@ -1937,6 +2012,16 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/postgres/databases/{id}":                                              "DeleteManagedPostgresDatabase",
 	"PUT /v1/postgres/databases/{id}/recovery-region":                                 "SetManagedPostgresRecoveryRegion",
 	"POST /v1/postgres/databases/{id}/restore":                                        "RestoreManagedPostgresDatabase",
+	"POST /v1/postgres/databases/{id}/restore-drill-runs":                             "StartManagedPostgresRestoreDrillRun",
+	"GET /v1/postgres/databases/{id}/restore-drill-runs":                              "ListManagedPostgresRestoreDrills",
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/{run_id}":                     "GetManagedPostgresRestoreDrillRun",
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/check":                        "GetManagedPostgresRestoreDrillCheck",
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/plan":                         "PlanManagedPostgresRestoreDrill",
+	"POST /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs":         "StartManagedPostgresRestoreDrillRun",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs":          "ListManagedPostgresRestoreDrills",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/{run_id}": "GetManagedPostgresRestoreDrillRun",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/check":    "GetManagedPostgresRestoreDrillCheck",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/plan":     "PlanManagedPostgresRestoreDrill",
 	"POST /v1/postgres/databases/{id}/masked-branches":                                "CreateManagedPostgresMaskedBranch",
 	"POST /v1/postgres/databases/{id}/migration-check":                                "CheckManagedPostgresMigration",
 	"POST /v1/postgres/databases/{id}/migration":                                      "StartManagedPostgresMigration",
@@ -1990,6 +2075,10 @@ var methodRouteMap = map[string]string{
 	"GET /v1/postgres/cutovers/{id}/preflight":                                        "GetManagedPostgresCutoverPreflight",
 	"GET /v1/postgres/databases/{id}/connection-budget":                               "GetManagedPostgresConnectionBudget",
 	"GET /v1/apps/{slug}/data-api/connection-budget":                                  "GetAppDataAPIConnectionBudgets",
+	"GET /v1/apps/{slug}/data-api/pool-evidence/{binding}":                            "GetDataAPIPoolEvidence",
+	"POST /v1/apps/{slug}/postgres/rehearsals":                                        "StartPostgresMigrationRehearsal",
+	"GET /v1/apps/{slug}/postgres/rehearsals/{run}":                                   "GetPostgresMigrationRehearsal",
+	"GET /v1/apps/{slug}/postgres/rehearsals/pull-requests/{number}":                  "GetPostgresMigrationPullRequest",
 	"GET /v1/apps/{slug}/data-api/usage":                                              "GetAppDataAPIUsage",
 	"POST /v1/apps/{slug}/data-api/contract-tasks":                                    "CreateDataAPIContractTask",
 	"GET /v1/apps/{slug}/data-api/contract-tasks/{id}":                                "GetDataAPIContractTask",
@@ -2030,15 +2119,19 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/mcp-task-compatibility":                                   "GetAppMCPTaskCompatibilityReport",
 	"PUT /v1/apps/{slug}/mcp-task-compatibility":                                   "PutAppMCPTaskCompatibilityReport",
 	"POST /v1/deployments/{id}/mcp-task-hold/retry":                                "RetryDeploymentMCPTaskHold",
-	"GET /v1/apps/{slug}/edge-protection":                                          "GetAppEdgeProtection",    // literal hyphen, like env-diff; follows the spec operationId `getAppEdgeProtection`.
-	"GET /v1/apps/{slug}/env-diff":                                                 "GetAppEnvDiff",           // ADR-117 PR-C: env vars + secrets × scopes matrix; matches operationId `getAppEnvDiff` (auto-derivation would produce `GetAppsSlugEnv-diff` because of the literal hyphen in the path segment — the explicit map drops the slug placeholder + the hyphen for Go SDK hygiene, mirroring the `GetAppMetrics` / `GetAppSLO` / `GetAppDataUpstream` precedent above)
-	"GET /v1/apps/{slug}/openapi":                                                  "GetAppOpenAPI",           // issue #975 item #2 / ADR-126 — imported or auto-generated OpenAPI doc per app
-	"POST /v1/apps/{slug}/openapi":                                                 "ImportAppOpenAPI",        // manual upload (item #2 D2/D6); persists via UpsertAppOpenAPIDoc
-	"DELETE /v1/apps/{slug}/openapi":                                               "DeleteAppOpenAPI",        // idempotent wipe of the imported doc (item #2 D5 emits pg_notify)
-	"POST /v1/apps/{slug}/openapi/dry-run":                                         "DryRunAppOpenAPI",        // read-only edge-rule suggestions (item #2 D3)
-	"GET /v1/apps/{slug}/openapi/preview":                                          "PreviewAppOpenAPIPolicy", // read-only declared-vs-observed route-policy preview (roadmap item 11)
-	"POST /v1/apps/{slug}/openapi/apply":                                           "ApplyAppOpenAPIPolicy",   // explicit plan/confirm policy apply
-	"GET /v1/apps/{slug}/openapi/diff":                                             "DiffAppOpenAPIContract",  // ADR-121 production contract gate preview
+	"GET /v1/apps/{slug}/image-base":                                               "GetAppImageBase",              // literal hyphen; operationId getAppImageBase (ADR-20261127120000 amendment 1)
+	"GET /v1/apps/{slug}/edge-rules/waf-emergency":                                 "GetEdgeWAFEmergency",          // literal hyphens; ADR-20261202210153
+	"PUT /v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion":                "SetEdgeWAFEmergencyExclusion", // exclude=true
+	"DELETE /v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion":             "SetEdgeWAFEmergencyExclusion", // exclude=false
+	"GET /v1/apps/{slug}/edge-protection":                                          "GetAppEdgeProtection",         // literal hyphen, like env-diff; follows the spec operationId `getAppEdgeProtection`.
+	"GET /v1/apps/{slug}/env-diff":                                                 "GetAppEnvDiff",                // ADR-117 PR-C: env vars + secrets × scopes matrix; matches operationId `getAppEnvDiff` (auto-derivation would produce `GetAppsSlugEnv-diff` because of the literal hyphen in the path segment — the explicit map drops the slug placeholder + the hyphen for Go SDK hygiene, mirroring the `GetAppMetrics` / `GetAppSLO` / `GetAppDataUpstream` precedent above)
+	"GET /v1/apps/{slug}/openapi":                                                  "GetAppOpenAPI",                // issue #975 item #2 / ADR-126 — imported or auto-generated OpenAPI doc per app
+	"POST /v1/apps/{slug}/openapi":                                                 "ImportAppOpenAPI",             // manual upload (item #2 D2/D6); persists via UpsertAppOpenAPIDoc
+	"DELETE /v1/apps/{slug}/openapi":                                               "DeleteAppOpenAPI",             // idempotent wipe of the imported doc (item #2 D5 emits pg_notify)
+	"POST /v1/apps/{slug}/openapi/dry-run":                                         "DryRunAppOpenAPI",             // read-only edge-rule suggestions (item #2 D3)
+	"GET /v1/apps/{slug}/openapi/preview":                                          "PreviewAppOpenAPIPolicy",      // read-only declared-vs-observed route-policy preview (roadmap item 11)
+	"POST /v1/apps/{slug}/openapi/apply":                                           "ApplyAppOpenAPIPolicy",        // explicit plan/confirm policy apply
+	"GET /v1/apps/{slug}/openapi/diff":                                             "DiffAppOpenAPIContract",       // ADR-121 production contract gate preview
 	"GET /v1/apps/{slug}/github":                                                   "GetGitHubConnection",
 	"GET /v1/preview/{slug}/environment":                                           "GetPreviewEnvironmentStatus", // full recorded PR workload set, not one app's latest deployment
 	"GET /v1/apps/{slug}/github/deployment-policy":                                 "GetGitHubDeploymentPolicy",
@@ -2316,6 +2409,28 @@ var methodRouteMap = map[string]string{
 	"GET /v1/edge-rules/{id}":         "GetEdgeRule",
 	"PATCH /v1/edge-rules/{id}":       "UpdateEdgeRule",
 	"DELETE /v1/edge-rules/{id}":      "DeleteEdgeRule",
+
+	"POST /v1/apps/{slug}/edge-rules/{id}/cache-check":                            "CheckEdgeRuleCache",
+	"POST /v1/apps/{slug}/edge-rules/{id}/cache-inspect":                          "InspectEdgeRuleCache",
+	"GET /v1/apps/{slug}/cache-saved-checks":                                      "ListCacheSavedChecks",
+	"POST /v1/apps/{slug}/cache-saved-checks":                                     "CreateCacheSavedCheck",
+	"POST /v1/apps/{slug}/cache-saved-checks/{check_id}/run":                      "RunCacheSavedCheck",
+	"PATCH /v1/apps/{slug}/cache-saved-checks/{check_id}":                         "SetCacheSavedCheckVersion",
+	"DELETE /v1/apps/{slug}/cache-saved-checks/{check_id}":                        "DeleteCacheSavedCheck",
+	"POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh":                          "CreateCacheRefresh",
+	"POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/recheck":     "RecheckCacheRefresh",
+	"POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/recheck-all": "RecheckAllCacheRefreshRoutes",
+	"POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/save-check":  "SaveCacheRefreshCheck",
+	"GET /v1/apps/{slug}/edge-rules/{id}/cache-refresh":                           "GetCacheRefresh",
+	"GET /v1/apps/{slug}/cache-refresh-plan":                                      "GetCacheDeployPlan",
+	"PUT /v1/apps/{slug}/cache-refresh-plan":                                      "SetCacheDeployPlan",
+	"PATCH /v1/apps/{slug}/cache-refresh-plan":                                    "SetCacheWakeRefillPause",
+	"GET /v1/apps/{slug}/deployments/{deployment}/cache-refresh":                  "GetDeploymentCacheRefresh",
+	"POST /v1/apps/{slug}/deployments/{deployment}/cache-refresh":                 "RetryDeploymentCacheRefresh",
+	"POST /v1/apps/{slug}/deployments/{deployment}/cache-preflight":               "CheckDeploymentCache",
+	"POST /v1/apps/{slug}/deployments/{deployment}/cache-preflight/start":         "StartDeploymentCacheCandidate",
+	"POST /v1/apps/{slug}/deployments/{deployment}/cache-preflight/prepare":       "PrepareDeploymentCache",
+	"GET /v1/apps/{slug}/deployments/{deployment}/cache-preflight/edge-readiness": "GetDeploymentCacheStaging",
 	// ADR-961 §2 — rule-set versions and rollback.
 	"GET /v1/apps/{slug}/edge-rules/versions":           "ListEdgeRuleSetVersions",
 	"GET /v1/apps/{slug}/edge-rules/versions/{version}": "GetEdgeRuleSetVersion",
@@ -2348,6 +2463,13 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/webhooks/{id}":                                                   "GetAppWebhook",
 	"PATCH /v1/apps/{slug}/webhooks/{id}":                                                 "UpdateAppWebhook",
 	"DELETE /v1/apps/{slug}/webhooks/{id}":                                                "DeleteAppWebhook",
+	"POST /v1/apps/{slug}/webhooks/{id}/data-change-test":                                 "TestAppWebhookDataChange", // ADR-20261130140000 sample data_api.change delivery
+	"GET /v1/apps/{slug}/data-api/mcp":                                                    "DataAPIMCPSettings",       // ADR-20261129150000 MCP data tools
+	"PUT /v1/apps/{slug}/data-api/mcp":                                                    "EnableDataAPIMCP",
+	"DELETE /v1/apps/{slug}/data-api/mcp":                                                 "DisableDataAPIMCP",
+	"POST /v1/apps/{slug}/data-api/mcp/read":                                              "DataAPIMCP", // route picks read/write/delete
+	"POST /v1/apps/{slug}/data-api/mcp/write":                                             "DataAPIMCP",
+	"POST /v1/apps/{slug}/data-api/mcp/delete":                                            "DataAPIMCP",
 	"POST /v1/apps/{slug}/webhooks/{id}/rotate-secret":                                    "RotateAppWebhookSecret",
 	"GET /v1/apps/{slug}/webhooks/{id}/deliveries":                                        "ListAppWebhookDeliveries",
 	"POST /v1/apps/{slug}/webhooks/{id}/deliveries/{did}/retry":                           "RetryAppWebhookDelivery",
@@ -2653,8 +2775,12 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/buckets/{bucket}/lifecycle":                                            "GetObjectBucketLifecycle",
 	"PUT /v1/apps/{slug}/buckets/{bucket}/lifecycle":                                            "PutObjectBucketLifecycle",
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/lifecycle":                                         "DeleteObjectBucketLifecycle",
+	"POST /v1/apps/{slug}/buckets/{bucket}/lifecycle/preview":                                   "PreviewObjectBucketLifecycle",
 	"POST /v1/apps/{slug}/buckets/{bucket}/lifecycle/scans":                                     "CreateObjectLifecycleScan",
+	"GET /v1/apps/{slug}/buckets/{bucket}/lifecycle/scans":                                      "ListObjectLifecycleScans",
 	"GET /v1/apps/{slug}/buckets/{bucket}/lifecycle/scans/{scan}":                               "GetObjectLifecycleScan",
+	"GET /v1/apps/{slug}/buckets/{bucket}/lifecycle/scans/{scan}/deletions":                     "ListObjectLifecycleDeletions",
+	"GET /v1/apps/{slug}/buckets/{bucket}/upload-capacity":                                      "GetObjectBucketUploadCapacity",
 	"POST /v1/apps/{slug}/buckets/{bucket}/capacity-reconciliations":                            "CreateObjectCapacityReconciliation",
 	"GET /v1/apps/{slug}/buckets/{bucket}/capacity-reconciliations/{reconciliation}":            "GetObjectCapacityReconciliation",
 	"DELETE /v1/apps/{slug}/buckets/{bucket}/capacity-reconciliations/{reconciliation}":         "CancelObjectCapacityReconciliation",
@@ -3022,17 +3148,21 @@ var methodRouteMap = map[string]string{
 	// to match the sibling per-app family (GetAppMetrics,
 	// GetAppSLO, GetAppRoutes) and use the DTO type name
 	// (AppUsageSummary) for the noun.
-	"GET /v1/apps/{slug}/wake-timeline":             "GetAppWakeTimeline",
-	"GET /v1/apps/{slug}/usage":                     "GetAppUsageSummary",
-	"GET /v1/apps/{slug}/analytics":                 "GetAppRequestAnalytics",
-	"GET /v1/apps/{slug}/analytics/timeseries":      "GetAppRequestAnalyticsTimeseries",
-	"GET /v1/apps/{slug}/analytics/route-customers": "GetAppRouteCustomerUsage",
-	"GET /v1/apps/{slug}/analytics/route-resources": "GetAppRouteResources",
-	"POST /v1/apps/{slug}/route-splits":             "CreateAppRouteSplit",
-	"GET /v1/apps/{slug}/route-splits":              "ListAppRouteSplits",
-	"GET /v1/apps/{slug}/route-splits/{id}":         "GetAppRouteSplit",
-	"DELETE /v1/apps/{slug}/route-splits/{id}":      "UndoAppRouteSplit",
-	"GET /v1/apps/{slug}/mcp-tool-insights":         "GetMCPToolInsights",
+	"GET /v1/apps/{slug}/wake-timeline":                    "GetAppWakeTimeline",
+	"GET /v1/apps/{slug}/usage":                            "GetAppUsageSummary",
+	"GET /v1/apps/{slug}/analytics":                        "GetAppRequestAnalytics",
+	"GET /v1/analytics/route-regressions":                  "ListWorkspaceRouteRegressions",
+	"GET /v1/analytics/slow-routes":                        "GetSlowRoutes",
+	"GET /v1/apps/{slug}/analytics/execution-paths":        "GetAppRequestExecutionPaths",
+	"GET /v1/apps/{slug}/analytics/execution-path-history": "GetAppExecutionPathHistory",
+	"GET /v1/apps/{slug}/analytics/timeseries":             "GetAppRequestAnalyticsTimeseries",
+	"GET /v1/apps/{slug}/analytics/route-customers":        "GetAppRouteCustomerUsage",
+	"GET /v1/apps/{slug}/analytics/route-resources":        "GetAppRouteResources",
+	"GET /v1/apps/{slug}/mcp-tool-insights":                "GetMCPToolInsights",
+	"POST /v1/apps/{slug}/route-splits":                    "CreateAppRouteSplit",
+	"GET /v1/apps/{slug}/route-splits":                     "ListAppRouteSplits",
+	"GET /v1/apps/{slug}/route-splits/{id}":                "GetAppRouteSplit",
+	"DELETE /v1/apps/{slug}/route-splits/{id}":             "UndoAppRouteSplit",
 
 	// ADR-127 / PR-A — production debugger data plane. The
 	// auto-derivation would produce GetAppsSlugDebugRequests
@@ -3042,6 +3172,8 @@ var methodRouteMap = map[string]string{
 	// — drop the slug placeholder from the verb.
 	"GET /v1/apps/{slug}/debug/requests":                   "ListAppDebugRequests",
 	"GET /v1/apps/{slug}/debug/requests/export":            "ExportAppDebugRequests",
+	"GET /v1/apps/{slug}/debug/requests/route-discovery":   "GetAppDebugRouteDiscovery",
+	"GET /v1/apps/{slug}/debug/requests/route-recovery":    "GetAppDebugRouteRecovery",
 	"GET /v1/apps/{slug}/debug/requests/{req_id}":          "GetAppDebugRequest",
 	"GET /v1/apps/{slug}/debug/requests/{req_id}/evidence": "GetAppDebugRequestEvidence",
 	"GET /v1/apps/{slug}/debug/coverage":                   "GetAppDebugCoverage",
@@ -3086,7 +3218,15 @@ var methodRouteMap = map[string]string{
 	// (Swagger-style); the SDK names it GetAppRoutes to match the
 	// sibling per-app family (GetAppMetrics, GetAppSLO, GetApp,
 	// ListApps) — drop the slug placeholder from the verb.
-	"GET /v1/apps/{slug}/routes": "GetAppRoutes",
+	"GET /v1/apps/{slug}/routes":                               "GetAppRoutes",
+	"GET /v1/apps/{slug}/routes/traffic":                       "GetAppRouteTraffic",
+	"GET /v1/apps/{slug}/routes/releases":                      "GetAppRouteReleases",
+	"POST /v1/apps/{slug}/routes/verdicts":                     "SaveAppRouteReleaseVerdict",
+	"GET /v1/apps/{slug}/deployments/{id}/route-verdicts":      "ListAppRouteReleaseVerdicts",
+	"GET /v1/apps/{slug}/deployments/{id}/route-review":        "GetAppRouteReleaseReview",
+	"POST /v1/apps/{slug}/deployments/{id}/route-review":       "SaveAppRouteReleaseReview",
+	"GET /v1/apps/{slug}/deployments/{id}/route-reviews":       "ListAppRouteReleaseReviews",
+	"GET /v1/apps/{slug}/deployments/{id}/route-review-window": "GetAppRouteReleaseReviewWindow",
 	// ADR-270: the hyphenated endpoint needs an explicit legal Go method name.
 	"GET /v1/apps/{slug}/discovered-routes": "GetAppsSlugDiscoveredRoutes",
 
@@ -3187,6 +3327,8 @@ var methodRouteMap = map[string]string{
 	"PATCH /v1/orgs/{slug}/members/{user_id}":    "ChangeOrgMemberRole",
 	"DELETE /v1/orgs/{slug}/members/{user_id}":   "RemoveOrgMember",
 	"POST /v1/orgs/{slug}/transfer_ownership":    "TransferOrgOwnership",
+	"POST /v1/orgs/{slug}/moves":                 "MoveIntoOrg",
+	"POST /v1/orgs/{slug}/owners":                "AddOrgOwner",
 	"GET /v1/orgs/{slug}/security-policy":        "GetOrgSecurityPolicy", // literal hyphen; follows operationId getOrgSecurityPolicy (ADR-20261114170352)
 	"PUT /v1/orgs/{slug}/security-policy":        "PutOrgSecurityPolicy", // follows operationId putOrgSecurityPolicy
 	"GET /v1/invitations/{token}":                "PeekInvitation",
@@ -3280,6 +3422,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/network/private":         "GetAppPrivateNetworkAttachment",
 	"PUT /v1/apps/{slug}/network/private":         "SetAppPrivateNetworkAttachment",
 	"DELETE /v1/apps/{slug}/network/private":      "ClearAppPrivateNetworkAttachment",
+	"GET /v1/apps/{slug}/egress/blocked":          "GetAppBlockedEgress",
 	"GET /v1/networks":                            "ListPrivateNetworks",
 	"POST /v1/networks":                           "CreatePrivateNetwork",
 	"GET /v1/networks/{id}":                       "GetPrivateNetwork",
@@ -3337,6 +3480,11 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/run-artifact-deliveries/{route}":                         "DeliverRunArtifact",
 	"GET /v1/apps/{slug}/run-artifact-deliveries/{route}/{delivery}":               "GetRunArtifactDelivery",
 	"POST /v1/apps/{slug}/run-artifact-deliveries/{route}/{delivery}/download-url": "SignRunArtifactDelivery",
+
+	// Literal hyphen; follows operationIds issueDevPostgresLocalLogin and
+	// revokeDevPostgresLocalLogin (ADR-20261203140817).
+	"POST /v1/dev/sessions/{project}/postgres/local-logins":        "IssueDevPostgresLocalLogin",
+	"DELETE /v1/dev/sessions/{project}/postgres/local-logins/{id}": "RevokeDevPostgresLocalLogin",
 }
 
 func main() {
@@ -3396,6 +3544,7 @@ func (r *reportT) print() {
 // Convenience aliases share a route with its checked path-shaped method.
 // An alias is accounted for only while that route still exists in the spec.
 var methodAliasRoutes = map[string]string{
+	"DeleteSecretGroupValuePurgingHistory": "DELETE /v1/secret-groups/{name}/values/{key}",
 	"ResumeProjectRollback":                "POST /v1/projects/{slug}/rollbacks/{operation}/resume",
 	"StreamExecutionPipeline":              "GET /v1/execution-pipelines/{id}/events",
 	"WatchExecutionPipeline":               "GET /v1/execution-pipelines/{id}/events",

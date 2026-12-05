@@ -53,6 +53,7 @@ func (s *server) sweepEnvironmentBranches(ctx context.Context, store state.Proje
 			sweepErr = errors.Join(sweepErr, err)
 			continue
 		}
+		s.freeDeletedEnvironmentBranch(ctx, branch)
 		s.audit.Emit(ctx, "project.environment.expired", &branch.AccountID, map[string]any{
 			"project_id": branch.ProjectID, "environment_id": branch.EnvironmentID, "environment_slug": branch.Slug,
 			"expires_at": branch.ExpiresAt.Format(time.RFC3339), "branch": true,

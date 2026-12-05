@@ -269,7 +269,9 @@ export class ConsumersService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -310,7 +312,9 @@ export class ConsumersService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         502: `Stripe Checkout could not be reached or opened.`,
       },
@@ -348,7 +352,9 @@ export class ConsumersService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -743,10 +749,10 @@ export class ConsumersService {
    * With `environment` set to a stage, the consumer and its keys belong
    * to that stage: the stage's hosts accept only its own consumers once it
    * has any, and production's until then. Plan assignments follow the
-   * consumer; trials and billing apply to production consumers only. Until
-   * the release after this one, a stage consumer's `external_ref` and key
-   * names must differ from production's. Creating a stage's consumer
-   * answers 501 `not_implemented` until the platform enables it.
+   * consumer; trials and billing apply to production consumers only. A
+   * stage consumer may reuse a production `external_ref` and key names.
+   * Creating a stage's consumer answers 501 `not_implemented` until the
+   * platform enables it.
    *
    * @returns APIConsumerResponse The created consumer identity.
    * @throws ApiError
@@ -2452,7 +2458,8 @@ export class ConsumersService {
    * listing also serves an MCP registry server.json. The tools are
    * scanned for prompt injection; high-severity findings refuse the
    * publish (422 `mcp_tool_scan_blocked`, with `tool_scan_findings`)
-   * unless scan_review_reason says why they are safe.
+   * unless scan_review_reason says why they are safe. behavior_checks
+   * stores example calls every production deploy must pass.
    *
    * @returns MCPListingResponse The published listing.
    * @throws ApiError

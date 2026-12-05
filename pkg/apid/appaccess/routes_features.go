@@ -188,16 +188,31 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"PUT /v1/apps/{slug}/custom-metrics/{name}":        authz.OrgActionConfigureApp,
 	"GET /v1/apps/{slug}/custom-metrics/{name}/series": authz.OrgActionReadApp,
 	// data-api
-	"GET /v1/apps/{slug}/data-api/connection-budget":   authz.OrgActionReadApp,
-	"POST /v1/apps/{slug}/data-api/contract-tasks":     authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/data-api/contract-tasks/{id}": authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/data-api/runtime":             authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/data-api/status":              authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/data-api/usage":               authz.OrgActionReadApp,
-	"POST /v1/apps/{slug}/data-api-inspections":        authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/data-api-inspections/{id}":    authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/data-api/connection-budget":       authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/data-api/pool-evidence/{binding}": authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/data-api/contract-tasks":         authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/data-api/contract-tasks/{id}":     authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/data-api/runtime":                 authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/data-api/status":                  authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/data-api/usage":                   authz.OrgActionReadApp,
+	// MCP data tools (ADR-20261129150000): the key is a credential, reads
+	// return customer rows as the owner's server key, so a viewer (who
+	// cannot query managed Postgres either) cannot read through it; writes
+	// change rows.
+	"GET /v1/apps/{slug}/data-api/mcp":              authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/data-api/mcp":              authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/data-api/mcp":           authz.OrgActionManageAppSecurity,
+	"POST /v1/apps/{slug}/data-api/mcp/read":        authz.OrgActionConfigureApp,
+	"POST /v1/apps/{slug}/data-api/mcp/write":       authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/data-api/mcp/delete":      authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/data-api-inspections":     authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/data-api-inspections/{id}": authz.OrgActionReadApp,
 	// Binding metadata contains no credentials or live database access.
 	"GET /v1/apps/{slug}/postgres-bindings": authz.OrgActionReadApp,
+	// Rehearsal metadata is read-only; starting an attempt provisions a database.
+	"GET /v1/apps/{slug}/postgres/rehearsals/{run}":                  authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/postgres/rehearsals/pull-requests/{number}": authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/postgres/rehearsals":                       authz.OrgActionManagePostgres,
 	// data-repair
 	"GET /v1/apps/{slug}/data-repair/doctor":                            authz.OrgActionReadAppLogs,
 	"POST /v1/apps/{slug}/data-repair/operations":                       authz.OrgActionDeployApp,
@@ -235,6 +250,8 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/debug/regressions/review":         authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/debug/requests":                   authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/debug/requests/export":            authz.OrgActionReadAppLogs,
+	"GET /v1/apps/{slug}/debug/requests/route-discovery":   authz.OrgActionReadAppLogs,
+	"GET /v1/apps/{slug}/debug/requests/route-recovery":    authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/debug/requests/{req_id}":          authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/debug/requests/{req_id}/evidence": authz.OrgActionReadAppLogs,
 	"POST /v1/apps/{slug}/debug/requests/{req_id}/replay":  authz.OrgActionDeployApp,
@@ -458,6 +475,8 @@ var featureRouteActions = map[string]authz.OrgAction{
 	// health
 	"GET /v1/apps/{slug}/health":         authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/health/history": authz.OrgActionReadAppLogs,
+	// image-base
+	"GET /v1/apps/{slug}/image-base": authz.OrgActionDeployApp,
 	// image-published
 	"POST /v1/apps/{slug}/image-published": authz.OrgActionConfigureApp,
 	// inbound-webhooks
@@ -867,12 +886,20 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/route-lifecycle/approvals/{approval_id}": authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/route-lifecycle/history":                 authz.OrgActionReadAppLogs,
 	// route-monitor
-	"GET /v1/apps/{slug}/route-monitor":                      authz.OrgActionReadApp,
-	"PUT /v1/apps/{slug}/route-monitor":                      authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/route-monitor/incidents":            authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/route-monitor/incidents/{incident}": authz.OrgActionReadApp,
-	"POST /v1/apps/{slug}/route-monitor/preview":             authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/route-monitor/report":               authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/route-monitor":                        authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/route-monitor":                        authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/route-monitor/incidents":              authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/route-monitor/incidents/{incident}":   authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/route-monitor/regressions/{incident}": authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/route-monitor/preview":               authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/route-monitor/report":                 authz.OrgActionReadApp,
+	// Release evidence can drive a release gate. Keep shared access at
+	// the owner/admin boundary used by the existing creator fallback.
+	"GET /v1/apps/{slug}/deployments/{id}/route-review":        authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/deployments/{id}/route-review-window": authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/deployments/{id}/route-reviews":       authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/deployments/{id}/route-verdicts":      authz.OrgActionManageAppSecurity,
+	"POST /v1/apps/{slug}/deployments/{id}/route-review":       authz.OrgActionManageAppSecurity,
 	// route-priorities
 	"DELETE /v1/apps/{slug}/route-priorities": authz.OrgActionConfigureApp,
 	"GET /v1/apps/{slug}/route-priorities":    authz.OrgActionReadApp,
@@ -898,6 +925,9 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/routes/awake":              authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/routes/insights":           authz.OrgActionReadApp,
 	"POST /v1/apps/{slug}/routes/insights/{id}/fix": authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/routes/releases":           authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/routes/traffic":            authz.OrgActionManageAppSecurity,
+	"POST /v1/apps/{slug}/routes/verdicts":          authz.OrgActionManageAppSecurity,
 	// runtime-config-restarts
 	"GET /v1/apps/{slug}/runtime-config-restarts/{wake_id}": authz.OrgActionReadApp,
 	// secret-references
@@ -920,6 +950,8 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/slos/{id}":    authz.OrgActionReadApp,
 	// source-review
 	"POST /v1/apps/{slug}/source-review": authz.OrgActionConfigureApp,
+	// egress-blocked
+	"GET /v1/apps/{slug}/egress/blocked": authz.OrgActionReadApp,
 	// static-egress-ip
 	"DELETE /v1/apps/{slug}/static-egress-ip": authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/static-egress-ip":    authz.OrgActionReadApp,

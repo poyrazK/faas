@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -28,7 +29,12 @@ func (f *fakeStore) CreateBrowserSession(ctx context.Context, a agentstore.Sandb
 	return f.CreateSandboxTask(ctx, a, call)
 }
 
-func (f *fakeStore) BrowserSessionThread(context.Context, string, string) (agentstore.SandboxThread, error) {
+func (f *fakeStore) BrowserSessionThread(_ context.Context, _, id string) (agentstore.SandboxThread, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if th, ok := f.threads[id]; ok {
+		return th, nil
+	}
 	return agentstore.SandboxThread{}, agentstore.ErrNotFound
 }
 
@@ -52,34 +58,62 @@ func TestAdmitBrowserSession(t *testing.T) {
 	f.h.PreviewDomain = previewDomain
 	call := agentstore.SandboxTaskCall{EndpointID: "ep-1", ThreadID: "t-1", ToolCallID: "call_1", IssuedAt: f.now}
 	ctx := context.Background()
-	if _, _, p := f.h.AdmitBrowserSession(ctx, pro(), "https://example.com/", 4000, call); p == nil || p.Code != api.CodeSandboxUnsupported {
+	if _, _, p := f.h.AdmitBrowserSession(ctx, pro(), agentstore.BrowserOpen{URL: "https://example.com/", MaxChars: 4000}, call); p == nil || p.Code != api.CodeSandboxUnsupported {
 		t.Fatalf("with the switches off = %+v", p)
 	}
 	f.h.Browser, f.h.WebNetwork = true, true
 	for name, acct := range map[string]state.Account{"a plan without it": {ID: account, Plan: api.PlanFree}} {
-		if _, _, p := f.h.AdmitBrowserSession(ctx, acct, "https://example.com/", 4000, call); p == nil || p.Status >= 500 {
+		if _, _, p := f.h.AdmitBrowserSession(ctx, acct, agentstore.BrowserOpen{URL: "https://example.com/", MaxChars: 4000}, call); p == nil || p.Status >= 500 {
 			t.Errorf("%s: admitted, or %+v", name, p)
 		}
 	}
-	if _, _, p := f.h.AdmitBrowserSession(ctx, pro(), "http://10.0.0.1/", 4000, call); p == nil || p.Status >= 500 {
+	if _, _, p := f.h.AdmitBrowserSession(ctx, pro(), agentstore.BrowserOpen{URL: "http://10.0.0.1/", MaxChars: 4000}, call); p == nil || p.Status >= 500 {
 		t.Fatalf("a private host: %+v", p)
 	}
 	if len(f.store.sessions) != 0 {
 		t.Fatalf("a refused open created %d sessions", len(f.store.sessions))
 	}
-	sb, existing, p := f.h.AdmitBrowserSession(ctx, pro(), "https://example.com/", 4000, call)
+	sb, existing, p := f.h.AdmitBrowserSession(ctx, pro(), agentstore.BrowserOpen{URL: "https://example.com/", MaxChars: 4000}, call)
 	a := f.store.admitted
 	idx := api.PlanPro.PlanIndex()
 	if p != nil || existing || !a.Browser || a.NetworkMode != api.SandboxNetworkWeb || len(a.Ports) != 0 || a.Task != nil ||
-		a.IdleTimeoutSec != api.SandboxBrowserIdleCloseSec[idx] || f.store.openArgs != (agentstore.SandboxActionArgs{URL: "https://example.com/", MaxChars: 4000}) {
+		a.IdleTimeoutSec != api.SandboxBrowserIdleCloseSec[idx] || !reflect.DeepEqual(f.store.openArgs, agentstore.SandboxActionArgs{URL: "https://example.com/", MaxChars: 4000}) {
 		t.Fatalf("admitted %+v, %v, %+v, args %+v", a, existing, p, f.store.openArgs)
 	}
-	if want := f.now.Add(time.Duration(api.SandboxBrowserLifetimeSec[idx]) * time.Second); !a.ExpiresAt.Equal(want) {
+	if want := f.now.Add(time.Duration(api.SandboxMaxLifetimeSec[idx]) * time.Second); !a.ExpiresAt.Equal(want) {
 		t.Fatalf("expires at %v, want %v", a.ExpiresAt, want)
 	}
-	again, existing, p := f.h.AdmitBrowserSession(ctx, pro(), "https://example.com/", 4000, call)
+	again, existing, p := f.h.AdmitBrowserSession(ctx, pro(), agentstore.BrowserOpen{URL: "https://example.com/", MaxChars: 4000}, call)
 	if p != nil || !existing || again.ID != sb.ID || len(f.store.sessions) != 1 {
 		t.Fatalf("a retried open: %+v, %v, %+v, %d sessions", again, existing, p, len(f.store.sessions))
+	}
+}
+
+// ADR-20261203195815 §4: an open may cap its session's lifetime and actions
+// below the plan's, never above.
+func TestAdmitBrowserSessionCaps(t *testing.T) {
+	f := newFixture(t)
+	f.h.PreviewDomain = previewDomain
+	f.h.Browser, f.h.WebNetwork = true, true
+	ctx := context.Background()
+	idx := api.PlanPro.PlanIndex()
+	call := func(id string) agentstore.SandboxTaskCall {
+		return agentstore.SandboxTaskCall{EndpointID: "ep-1", ThreadID: "t-1", ToolCallID: id, IssuedAt: f.now}
+	}
+	for name, open := range map[string]agentstore.BrowserOpen{
+		"a lifetime past the plan's": {LifetimeS: api.SandboxMaxLifetimeSec[idx] + 1},
+		"actions past the plan's":    {MaxActions: api.SandboxBrowserActionsMax[idx] + 1},
+	} {
+		open.URL, open.MaxChars = "https://example.com/", 4000
+		if _, _, p := f.h.AdmitBrowserSession(ctx, pro(), open, call(name)); p == nil || p.Code != api.CodeAgentLimit {
+			t.Errorf("%s: %+v", name, p)
+		}
+	}
+	_, _, p := f.h.AdmitBrowserSession(ctx, pro(), agentstore.BrowserOpen{URL: "https://example.com/", MaxChars: 4000,
+		LifetimeS: 120, MaxActions: 25}, call("ok"))
+	a := f.store.admitted
+	if p != nil || a.MaxActions != 25 || !a.ExpiresAt.Equal(f.now.Add(120*time.Second)) {
+		t.Fatalf("admitted %+v, %+v", a, p)
 	}
 }
 

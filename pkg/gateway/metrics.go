@@ -168,7 +168,7 @@ type Metrics struct {
 	// platformWakeExcluded counts admitted wakes kept out of
 	// platformWakeLatency because the app or the deploy pipeline, not the
 	// platform's wake path, set their latency.
-	// reason ∈ {startup_oom, deployment_smoke}.
+	// reason ∈ {startup_oom, deployment_smoke, snapshot_grace}.
 	platformWakeExcluded *prometheus.CounterVec
 	// drainWaitSeconds (issue #587 / PR-A) is the per-daemon
 	// graceful-shutdown drain histogram (see ObserveDrainWait).
@@ -282,6 +282,10 @@ type Metrics struct {
 	wafInspections        *prometheus.CounterVec
 	wafDetections         *prometheus.CounterVec
 	wafRuleMatches        *prometheus.CounterVec
+	wafEmergencyChecks    *prometheus.CounterVec
+	wafEmergencySkips     *prometheus.CounterVec
+	wafEmergencyMatches   *prometheus.CounterVec
+	wafEmergencySeconds   prometheus.Histogram
 	wafInline             *prometheus.CounterVec
 	wafInlineSkips        *prometheus.CounterVec
 	wafInlineSeconds      prometheus.Histogram
@@ -466,7 +470,15 @@ type Metrics struct {
 	// historical global shape; this one adds the app label needed by the
 	// per-app metrics API without changing existing PromQL consumers.
 	// Outcomes use the same closed vocabulary as responseCache.
-	responseCacheByApp *prometheus.CounterVec
+	responseCacheByApp               *prometheus.CounterVec
+	responseCacheRefresh             *prometheus.CounterVec
+	responseCacheRuleActivity        *prometheus.CounterVec
+	responseCacheRuleActivityCreated *prometheus.GaugeVec
+	cacheActivitySeries              *routeSeriesBudget
+	cacheActivityDrops               *cacheActivityDrops
+	responseCacheCutover             *prometheus.CounterVec
+	responseCacheLastFreshHit        *prometheus.GaugeVec
+	cacheCutoverSeries               *routeSeriesBudget
 	// responseCacheWakesAvoided (ADR-122 §Decision) counts cache
 	// hits that genuinely displaced a cold boot — i.e. a hit
 	// against an app with zero healthy instances at the moment
@@ -959,12 +971,15 @@ func platformWakeLatencyBuckets() []float64 {
 func NewMetrics() *Metrics {
 	reg := prometheus.NewRegistry()
 	m := &Metrics{
-		registry:         reg,
-		accountLabels:    newAccountLabelSet(),
-		hostnameLabels:   newHostnameLabelSet(),
-		deploymentLabels: newDeploymentLabelSet(),
-		routeSeries:      newRouteSeriesBudget(api.RouteMetricsMaxRoutesPerGateway, api.RouteMetricsSeriesIdleTTL),
-		hostKinds:        make(map[string]string),
+		registry:            reg,
+		accountLabels:       newAccountLabelSet(),
+		hostnameLabels:      newHostnameLabelSet(),
+		deploymentLabels:    newDeploymentLabelSet(),
+		routeSeries:         newRouteSeriesBudget(api.RouteMetricsMaxRoutesPerGateway, api.RouteMetricsSeriesIdleTTL),
+		cacheCutoverSeries:  newRouteSeriesBudget(api.RouteMetricsMaxRoutesPerGateway, api.RouteMetricsSeriesIdleTTL),
+		cacheActivitySeries: newRouteSeriesBudget(api.RouteMetricsMaxRoutesPerGateway, api.RouteMetricsSeriesIdleTTL),
+		cacheActivityDrops:  newCacheActivityDrops(api.RouteMetricsMaxRoutesPerGateway),
+		hostKinds:           make(map[string]string),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_requests_total",
 			Help: "Total gateway requests, labelled by app, plan, and HTTP status class.",
@@ -1240,6 +1255,26 @@ func NewMetrics() *Metrics {
 			Name: "gateway_response_cache_app_total",
 			Help: "Per-app edge response-cache outcomes, labelled by app and outcome (hit|miss|bypass_authed|bypass_uncacheable|stale_while_revalidate_served|stale_if_error_served|store_skipped). hit_rate = hit / (hit + miss). ADR-122 customer analytics.",
 		}, []string{"app", "outcome"}),
+		responseCacheCutover: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gateway_response_cache_cutover_total",
+			Help: "Eligible GET responses, fresh hits, request-triggered wakes, and after-wake origin GETs by production cache rule and deployment.",
+		}, []string{"app", "deployment", "host", "rule", "outcome"}),
+		responseCacheLastFreshHit: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "gateway_response_cache_last_fresh_hit_timestamp_seconds",
+			Help: "Timestamp of the latest fresh production cache hit by app, deployment, host and rule.",
+		}, []string{"app", "deployment", "host", "rule"}),
+		responseCacheRuleActivity: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gateway_response_cache_rule_activity_total",
+			Help: "Observed response-cache activity by app, matched rule and outcome.",
+		}, []string{"app", "rule", "outcome", "cache_activity_generation"}),
+		responseCacheRuleActivityCreated: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "gateway_response_cache_rule_activity_created_timestamp_seconds",
+			Help: "Creation time of this gateway's cache activity counters by app and rule.",
+		}, []string{"app", "rule", "cache_activity_generation"}),
+		responseCacheRefresh: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gateway_response_cache_refresh_total",
+			Help: "Background response cache refresh events by app and outcome (origin_request, wake, deferred).",
+		}, []string{"app", "outcome"}),
 		responseCacheWakesAvoided: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_response_cache_wakes_avoided_total",
 			Help: "Cache hits that genuinely displaced a cold boot (HealthyCount == 0 at hit time). Per-app; saved-cost surface. ADR-122.",
@@ -1375,11 +1410,11 @@ func NewMetrics() *Metrics {
 		}),
 		platformWakeExcluded: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_platform_wake_excluded_total",
-			Help: "Admitted wakes kept out of gateway_platform_wake_latency_seconds because the app or the deploy pipeline set their latency. reason=startup_oom: the kernel killed an app process for memory while the wake booted it (vmmd WakeResponse.startup_oom). reason=deployment_smoke: a deployment smoke verification, which waits for its candidate's first-boot snapshot. The app's own wake latency still records the wake.",
+			Help: "Admitted wakes kept out of gateway_platform_wake_latency_seconds because the app or the deploy pipeline set their latency. reason=startup_oom: the kernel killed an app process for memory while the wake booted it (vmmd WakeResponse.startup_oom). reason=deployment_smoke: a deployment smoke verification, which waits for its candidate's first-boot snapshot. reason=snapshot_grace: a cold boot within the first minute after its deployment's snapshot on that node stopped being usable, while the platform makes it again (schedd WakeResponse.snapshot_grace). The app's own wake latency still records the wake.",
 		}, []string{"reason"}),
 		platformWakeLatency: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name:    "gateway_platform_wake_latency_seconds",
-			Help:    "Platform-only wake latency from gateway capacity-admission start to first upstream byte. Excludes pre-admission routing/auth, CDN, Internet, and client latency, wakes whose app ran out of memory while booting, and deployment smoke verifications (both counted in gateway_platform_wake_excluded_total). Public-beta SSD gate: p95 < 0.35 seconds.",
+			Help:    "Platform-only wake latency from gateway capacity-admission start to first upstream byte. Excludes pre-admission routing/auth, CDN, Internet, and client latency, wakes whose app ran out of memory while booting, deployment smoke verifications, and cold boots in the first minute after a snapshot stopped being usable (all counted in gateway_platform_wake_excluded_total). Public-beta SSD gate: p95 < 0.35 seconds.",
 			Buckets: platformWakeLatencyBuckets(),
 		}),
 		// PR #4 / ADR-092 §3.5. Same bucket layout as wakeLatency
@@ -1515,6 +1550,23 @@ func NewMetrics() *Metrics {
 			Name: "gateway_waf_rule_matches_total",
 			Help: "OWASP CRS rules that scored in a kind=waf detection, by app and rule_id, for tuning exclude_rule_ids. rule_id is bounded to CRS detection rules (911000-948999) in the vendored rule set; excluded rules and clean requests are not counted.",
 		}, []string{"app", "rule_id"}),
+		wafEmergencyChecks: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gateway_waf_emergency_checks_total",
+			Help: "In-path WAF emergency rule checks (ADR-20261202210153), by outcome (clean|matched|skipped|refused|error). skipped means the app's emergency check budget, the client network's share of it or the node's emergency check slots were exhausted and the request passed unchecked; refused that the client network was over its share while a block rule applied, so the request got 429 (amendment 4); gateway_waf_emergency_skips_total says which.",
+		}, []string{"outcome"}),
+		wafEmergencySkips: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gateway_waf_emergency_skips_total",
+			Help: "Skipped in-path WAF emergency rule checks (outcome=\"skipped\" or \"refused\" in gateway_waf_emergency_checks_total) by app and reason: budget (the app used its emergency check budget, as under a flood from many networks), network_budget (the client's /24 or IPv6 /48 used its share of it; refused with 429 while a block rule applies), busy (every emergency check slot on the node stayed busy through the slot wait, a capacity shortfall) or account_share (the app's account held its share of the slots while others waited).",
+		}, []string{"app", "reason"}),
+		wafEmergencyMatches: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gateway_waf_emergency_matches_total",
+			Help: "Requests a WAF emergency rule matched, by app, rule (GM-NNNN) and action (observed|blocked); a rule the app excluded is not checked.",
+		}, []string{"app", "rule", "action"}),
+		wafEmergencySeconds: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "gateway_waf_emergency_check_seconds",
+			Help:    "Time to check one request in-path against the active WAF emergency rules, including any wait for a check slot; added to that request's latency. Only checks that ran are observed: a skipped check's wait is not.",
+			Buckets: []float64{0.0001, 0.00025, 0.0005, 0.001, 0.0015, 0.002, 0.003, 0.005, 0.01, 0.025},
+		}),
 		wafInline: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_waf_inline_checks_total",
 			Help: "In-path header/URI checks for kind=waf warn and block rules (ADR-831 amendment 4), by app and outcome (clean|warned|blocked|skipped|error). skipped means the app's inline budget or the node's check slots were exhausted and the request passed unchecked.",
@@ -2108,6 +2160,7 @@ func NewMetrics() *Metrics {
 	// Pre-instantiated so a zero exclusion count is visible from boot.
 	m.platformWakeExcluded.WithLabelValues(platformWakeExcludedStartupOOM)
 	m.platformWakeExcluded.WithLabelValues(platformWakeExcludedDeploymentSmoke)
+	m.platformWakeExcluded.WithLabelValues(platformWakeExcludedSnapshotGrace)
 	// ADR-098 C7: pre-instantiate the closed (reason) set on the
 	// leader-bootstrap-aborts counter so the §12 dashboard chip
 	// "leader bootstrap aborts" surfaces every reason from boot.
@@ -2273,10 +2326,22 @@ func NewMetrics() *Metrics {
 	}, m.geoipDBBuildTimestamp)
 	reg.MustRegister(m.requests, m.platformErrors, m.capacityRefusals, m.appInflight, m.smokeChallenge, m.smokeValidation, m.versionAffinityKeys, m.notificationPayloadRejected, m.logDrainDropped, m.logDrainDelivered, m.logDrainFailed, m.logDrainActive, m.logDrainQueueDepth, m.logDrainQueueCapacity, m.logDrainPendingRecords, m.logDrainPendingBytes, m.logDrainPendingCapacity, m.logDrainDeadLetters, m.logDrainOldestPending, m.logDrainDeliveryLatency, m.logDrainRetries, m.logDrainStreamReconnects, m.logDrainGaps, m.logDrainLastSuccess, m.logDrainLastFailure, m.requestTelemetryDropped, m.requestTelemetryPlatformDropped, m.serviceRequests, m.requestIDJournalEvicted, m.requestTelemetryShipped, m.requestAnalyticsRollups, m.instanceRouteMinutesDropped, m.requestTelemetryOverwritten, m.requestDuration, m.requestDurationByDeployment, m.wakeLatency, m.wakeRequestLatency, m.platformWakeLatency, m.platformWakeExcluded, m.wakeLatencyByNode, m.appWakeLatency, m.wakeQueueWait, m.wakePhaseDuration, m.queueDepth, m.wakeQueueDepth, m.wakeAdmissionQueueDepth, m.wakeAdmissionTotal, m.wakeAdmissionWait, m.wakeAdmissionPreemptTotal, m.concurrencyThrottled, m.trafficFenceOff, m.trafficRefusals, m.concurrencyQueueDepth, m.concurrencyQueueWait, m.rateLimited, m.rateLimitDegraded, m.rateLimitLocalFallback, m.rateLimitLeaseRequests, m.rateLimitLeaseTokens, m.rateLimitSyncConsults, m.rateLimitShared, m.accountRateLimited, m.coldBoot, m.tlsCertExpiry, m.tlsCertExpiryByHost, m.tlsCertExpiryRefresherWalkComplete, m.tlsOnDemandDenied, m.tenantSurfaceCert, m.wakeLocality, m.wakeSnapshotTier, m.computeNodeChangedSubscriberAlive, m.responseBytes, m.streamFlushes, m.streamActive, m.vmInflightRequests, m.edgeRuleMatch, m.edgeRuleLoadedGeneration, m.edgeRuleConvergingHosts, m.edgeRuleGenerationLag, m.edgeRuleListenerHeartbeat, m.edgeRuleApply, m.publicAuthConfigErrors, m.edgeRuleValidateFailures, m.validateFailures, m.retryAttempts, m.retryExhausted, m.retryBudgetShared, m.retryBudgetBackend, m.circuitTransitions, m.circuitOpenTargets, m.edgeRuleCompileError, m.edgeRuleLoad, m.responseBodyWarnTotal, m.internalAuthMatch, m.appMaintenance, m.requestsByRoute, m.durationByRoute, m.failuresByRoute, m.leaderBootstrapAborts, m.wsUpgradeTotal, m.wsActiveSessions, m.wsSessionDuration, m.wsSessionBytes, m.geoipDBBuildTime, m.routeConsumerThrottleDecisions, m.responseCache, m.responseCacheByApp, m.responseCacheWakesAvoided, m.cacheStaleWhileWaking, m.responseCacheBytes, m.responseCacheEntries, m.edgeAnswered, m.corsPreflightEdge, m.healthEdgeAnswered, m.mirrorDispatched, m.mirrorLatency, m.mirrorBodyDiff, m.serviceCallTotal, m.serviceChaosInjected, m.serviceDependencyCalls, m.serviceWakeLatency)
 	reg.MustRegister(m.environmentRequests.duration, m.environmentRequests.refusals, m.environmentRequests.coldBoots)
+	reg.MustRegister(m.responseCacheRuleActivity, m.responseCacheRuleActivityCreated, m.cacheActivityDrops.byApp, m.cacheActivityDrops.overflow, m.responseCacheCutover, m.responseCacheLastFreshHit, m.responseCacheRefresh)
+	cacheActivityStartedAt := float64(time.Now().UnixNano()) / float64(time.Second)
+	reg.MustRegister(
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "gateway_response_cache_automatic_wake_telemetry_supported",
+			Help: "Whether this gateway reports automatic cache refresh wakes separately from publication wakes.",
+		}, func() float64 { return 1 }),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "gateway_response_cache_activity_start_timestamp_seconds",
+			Help: "Unix time when this gateway initialized its cache activity counters.",
+		}, func() float64 { return cacheActivityStartedAt }),
+	)
 	reg.MustRegister(m.retryBudgetBackendInfo)
 	reg.MustRegister(m.requestIDJournalWrites, m.requestIDJournalWriteTime)
 	reg.MustRegister(m.preAuthRateLimited, m.preAuthPolicyShadow, m.edgeRejections)
-	reg.MustRegister(m.wafInspections, m.wafDetections, m.wafRuleMatches, m.wafInspectionSeconds, m.wafInline, m.wafInlineSkips, m.wafInlineSeconds, m.edgeChallenge, m.edgeChallengeRaised, m.edgeChallengeKeyInfo, m.edgePenalty, m.aiCrawlerRequests,
+	reg.MustRegister(m.wafInspections, m.wafDetections, m.wafRuleMatches, m.wafEmergencyChecks, m.wafEmergencySkips, m.wafEmergencyMatches, m.wafEmergencySeconds, m.wafInspectionSeconds, m.wafInline, m.wafInlineSkips, m.wafInlineSeconds, m.edgeChallenge, m.edgeChallengeRaised, m.edgeChallengeKeyInfo, m.edgePenalty, m.aiCrawlerRequests,
 		m.edgePenaltyShare, m.edgePenaltyShareDropped, m.edgePenaltyShareSeconds, m.edgeAttackMode)
 	reg.MustRegister(m.servicePreviewToProduction, m.servicePreviewToPreview)
 	reg.MustRegister(m.serviceDependencyEdges, m.serviceDependencyDuration, m.serviceDependencyEdgeWakes)
@@ -2958,6 +3023,15 @@ func (m *Metrics) SweepRouteSeries(now time.Time) int {
 	if m == nil || m.routeSeries == nil {
 		return 0
 	}
+	if m.cacheActivitySeries != nil {
+		m.cacheActivitySeries.sweep(now, m.dropCacheActivitySeries)
+	}
+	if m.cacheActivityDrops != nil {
+		m.cacheActivityDrops.sweep(now)
+	}
+	if m.cacheCutoverSeries != nil {
+		m.cacheCutoverSeries.sweep(now, m.dropCacheCutoverSeries)
+	}
 	return m.routeSeries.sweep(now, m.dropRouteSeries)
 }
 
@@ -3066,6 +3140,38 @@ func (m *Metrics) ObserveWAFInline(appID, outcome string, seconds float64) {
 	if seconds > 0 {
 		m.wafInlineSeconds.Observe(seconds)
 	}
+}
+
+// ObserveWAFEmergencySkip counts why an in-path emergency rule check was
+// skipped. A reason other than budget or account_share counts as busy.
+func (m *Metrics) ObserveWAFEmergencySkip(appID, reason string) {
+	if m == nil || m.wafEmergencySkips == nil {
+		return
+	}
+	if reason != WAFInlineSkipBudget && reason != WAFInlineSkipAccountShare && reason != WAFInlineSkipNetworkBudget {
+		reason = WAFInlineSkipBusy
+	}
+	m.wafEmergencySkips.WithLabelValues(appID, reason).Inc()
+}
+
+// ObserveWAFEmergencyCheck counts one in-path emergency rule check;
+// seconds is recorded only for checks that ran (seconds > 0).
+func (m *Metrics) ObserveWAFEmergencyCheck(outcome string, seconds float64) {
+	if m == nil || m.wafEmergencyChecks == nil {
+		return
+	}
+	m.wafEmergencyChecks.WithLabelValues(outcome).Inc()
+	if seconds > 0 {
+		m.wafEmergencySeconds.Observe(seconds)
+	}
+}
+
+// ObserveWAFEmergencyMatch counts one request an emergency rule matched.
+func (m *Metrics) ObserveWAFEmergencyMatch(appID, rule, action string) {
+	if m == nil || m.wafEmergencyMatches == nil {
+		return
+	}
+	m.wafEmergencyMatches.WithLabelValues(appID, rule, action).Inc()
 }
 
 // ObserveAICrawlerRequest counts one request whose User-Agent names an AI
@@ -3388,6 +3494,13 @@ const platformWakeExcludedStartupOOM = "startup_oom"
 // verification admitted: it restores a candidate whose first-boot snapshot
 // is still being captured, so its wait belongs to the deploy pipeline.
 const platformWakeExcludedDeploymentSmoke = "deployment_smoke"
+
+// platformWakeExcludedSnapshotGrace is the
+// gateway_platform_wake_excluded_total reason for a wake schedd reported
+// inside the snapshot grace: it cold-booted within api.PlatformWakeSnapshotGrace
+// after its deployment's snapshot on that node stopped being usable, while
+// the platform makes the snapshot again.
+const platformWakeExcludedSnapshotGrace = "snapshot_grace"
 
 // ObservePlatformWakeExcluded counts one admitted wake kept out of the
 // platform wake histogram. Nil-safe.

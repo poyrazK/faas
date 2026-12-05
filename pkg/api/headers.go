@@ -96,6 +96,11 @@ const (
 	// InvocationSourceHeader identifies the platform-authored source of a
 	// synthetic invocation; it must not be forwarded from customer requests.
 	InvocationSourceHeader = "X-Faas-Invocation-Source"
+	// InvocationCompletionHeader marks a send() completion delivery and names
+	// the invocation it reports on (ADR-20261112160000). Only the platform
+	// sets it: the public gateway drops a caller's copy, so a handler can
+	// trust it.
+	InvocationCompletionHeader = "X-Gregale-Invocation-Completion"
 	// Invocation attempt metadata is scheduler-authored and transient.
 	InvocationAttemptHeader          = "X-Faas-Invocation-Attempt"
 	InvocationReplayGenerationHeader = "X-Faas-Invocation-Replay-Generation"
@@ -421,6 +426,14 @@ const (
 // environment. The SDK queue consumers read it; an app may set its own
 // (ADR-20261018101500 amendment 2026-10-31).
 const PublicAPIURLEnv = "GREGALE_API_URL"
+
+// AppSettablePlatformEnvKey reports the platform keys an app may set itself,
+// which then replace Gregale's value: GREGALE_API_URL, so an app can call
+// another installation's API. A Compose `environment:` value of one imports
+// like any plain value (ADR-20261023085230).
+func AppSettablePlatformEnvKey(key string) bool {
+	return key == PublicAPIURLEnv
+}
 
 // IsPlatformIdentityEnvKey identifies keys that are owned by Gregale rather
 // than by the customer app. It is shared by the scheduler and guest-init so

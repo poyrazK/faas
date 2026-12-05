@@ -380,6 +380,11 @@ func runProjectDeployPreviewWithMode(
 	if err != nil {
 		return printErr("Scan failed", err)
 	}
+	if images := previewLocalImages(ctx); len(images) > 0 {
+		if err := localImagesPlanProblem(plan, images); err != nil {
+			return printErr("Local images unavailable", err)
+		}
+	}
 	if emitJSON {
 		if code := jsonOut(writeJSON(withFeatureHints(plan))); code != 0 {
 			return code
@@ -725,7 +730,7 @@ func printManagedServices(w io.Writer, managed []api.PlanManaged) {
 		}
 	}
 	if len(caches) > 0 {
-		fmt.Fprintln(w, "\nManaged Redis (provided by this deploy):")
+		fmt.Fprintln(w, "\nRedis-compatible caches (provided by this deploy):")
 		for _, m := range caches {
 			verb := "creates cache"
 			if m.Provision.Existing {
@@ -1037,7 +1042,9 @@ func printPreparedPlanText(w io.Writer, plan api.PlanResponse, excludeSet []stri
 				tenantPolicySuffix = fmt.Sprintf("  platform_tenant_required=%t", *wl.PlatformTenantRequired)
 			}
 			imageSuffix := ""
-			if wl.Image != "" {
+			if wl.ImageSource == api.PlanImageSourceLocalUpload {
+				imageSuffix = "  image=from this machine (--local-images)"
+			} else if wl.Image != "" {
 				imageSuffix = "  image=" + wl.Image
 			} else if wl.GoCommand != "" {
 				imageSuffix = "  builds=cmd/" + wl.GoCommand

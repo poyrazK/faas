@@ -36,6 +36,7 @@ func NewViewPublicRoutingPinner(view PublicRoutingViewSource, exact PublicRoutin
 		if err != nil {
 			return result, err
 		}
+		result.CacheStageID, result.CacheStageRevision = current.CacheStageID, current.CacheStageRevision
 		now := time.Now()
 		if inputs.HostDeploymentID != "" {
 			allowed, ok := current.HostPinAllowed(inputs.HostScope, inputs.HostDeploymentID)
@@ -57,6 +58,7 @@ func NewViewPublicRoutingPinner(view PublicRoutingViewSource, exact PublicRoutin
 			}
 			result.ReleaseResolved, result.ReleaseVerdict = true, "allowed"
 			result.ReleaseID, result.ReleaseDeploymentID = target.ID, target.DeploymentID
+			result.ReleaseExclusive = inputs.RequestedReleaseID == "" && target.DeploymentID != "" && current.Release != nil && current.Release.Canary == nil
 			switch {
 			case errors.Is(target.Err, state.ErrNotFound):
 				result.ReleaseVerdict = "gone"

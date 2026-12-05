@@ -7,8 +7,11 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.edge_rule_recipe_suggestion import EdgeRuleRecipeSuggestion
+    from ..models.edge_waf_promotion import EdgeWAFPromotion
 
 
 T = TypeVar("T", bound="EdgeRuleRecipeSuggestionsResponse")
@@ -24,6 +27,9 @@ class EdgeRuleRecipeSuggestionsResponse:
     """Start of the telemetry window."""
     suggestions: list[EdgeRuleRecipeSuggestion]
     """Ranked suggestions, at most five."""
+    waf_promotions: list[EdgeWAFPromotion] | Unset = UNSET
+    """WAF rules whose false-positive review is clean, offered a switch to block. Absent when there is none or WAF
+    blocking is not available to the account."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -36,6 +42,13 @@ class EdgeRuleRecipeSuggestionsResponse:
             suggestions_item = suggestions_item_data.to_dict()
             suggestions.append(suggestions_item)
 
+        waf_promotions: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.waf_promotions, Unset):
+            waf_promotions = []
+            for waf_promotions_item_data in self.waf_promotions:
+                waf_promotions_item = waf_promotions_item_data.to_dict()
+                waf_promotions.append(waf_promotions_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -45,12 +58,15 @@ class EdgeRuleRecipeSuggestionsResponse:
                 "suggestions": suggestions,
             }
         )
+        if waf_promotions is not UNSET:
+            field_dict["waf_promotions"] = waf_promotions
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.edge_rule_recipe_suggestion import EdgeRuleRecipeSuggestion
+        from ..models.edge_waf_promotion import EdgeWAFPromotion
 
         d = dict(src_dict)
         window = d.pop("window")
@@ -64,10 +80,20 @@ class EdgeRuleRecipeSuggestionsResponse:
 
             suggestions.append(suggestions_item)
 
+        _waf_promotions = d.pop("waf_promotions", UNSET)
+        waf_promotions: list[EdgeWAFPromotion] | Unset = UNSET
+        if _waf_promotions is not UNSET:
+            waf_promotions = []
+            for waf_promotions_item_data in _waf_promotions:
+                waf_promotions_item = EdgeWAFPromotion.from_dict(waf_promotions_item_data)
+
+                waf_promotions.append(waf_promotions_item)
+
         edge_rule_recipe_suggestions_response = cls(
             window=window,
             since=since,
             suggestions=suggestions,
+            waf_promotions=waf_promotions,
         )
 
         edge_rule_recipe_suggestions_response.additional_properties = d

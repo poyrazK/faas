@@ -71,8 +71,9 @@ def sync_detailed(
 ) -> Response[Any | Problem]:
     """Leave an org.
 
-     Ends the caller's own membership. Any role except owner may leave;
-    the owner transfers ownership first. A personal org cannot be left,
+     Ends the caller's own membership. Any role may leave; the last
+    owner adds another owner or transfers ownership first
+    (`org_last_owner`). A personal org cannot be left,
     and the org's billing contact must be replaced first
     (`billing_contact_member`).
 
@@ -105,8 +106,9 @@ def sync(
 ) -> Any | Problem | None:
     """Leave an org.
 
-     Ends the caller's own membership. Any role except owner may leave;
-    the owner transfers ownership first. A personal org cannot be left,
+     Ends the caller's own membership. Any role may leave; the last
+    owner adds another owner or transfers ownership first
+    (`org_last_owner`). A personal org cannot be left,
     and the org's billing contact must be replaced first
     (`billing_contact_member`).
 
@@ -134,8 +136,9 @@ async def asyncio_detailed(
 ) -> Response[Any | Problem]:
     """Leave an org.
 
-     Ends the caller's own membership. Any role except owner may leave;
-    the owner transfers ownership first. A personal org cannot be left,
+     Ends the caller's own membership. Any role may leave; the last
+    owner adds another owner or transfers ownership first
+    (`org_last_owner`). A personal org cannot be left,
     and the org's billing contact must be replaced first
     (`billing_contact_member`).
 
@@ -166,8 +169,9 @@ async def asyncio(
 ) -> Any | Problem | None:
     """Leave an org.
 
-     Ends the caller's own membership. Any role except owner may leave;
-    the owner transfers ownership first. A personal org cannot be left,
+     Ends the caller's own membership. Any role may leave; the last
+    owner adds another owner or transfers ownership first
+    (`org_last_owner`). A personal org cannot be left,
     and the org's billing contact must be replaced first
     (`billing_contact_member`).
 

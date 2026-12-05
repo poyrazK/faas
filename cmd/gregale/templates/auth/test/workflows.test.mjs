@@ -22,7 +22,7 @@ test('publishes an app-scoped start event with a stable key', async () => {
   assert.equal(calls[0].url, 'https://api.gregale.dev/v1/apps/shop-auth/events:publish')
   assert.equal(calls[0].init.headers.Authorization, 'Bearer fp_live_events')
   assert.equal(calls[0].init.redirect, 'error')
-  assert.deepEqual(calls[0].body, { key: 'workflow-start.onboard.u1.abc', type: 'auth.workflow.start', data: { workflow: 'onboard', org_id: 'o1', user_id: 'u1', input: { plan: 'pro' } } })
+  assert.deepEqual(calls[0].body, { key: 'workflow-start.onboard.o1.u1.abc', type: 'auth.workflow.start', data: { workflow: 'onboard', org_id: 'o1', user_id: 'u1', input: { plan: 'pro' } } })
   for (const [code, expected] of [[409, 'idempotency_conflict'], [429, 'workflow_start_unavailable'], [500, 'workflow_start_unavailable'], [403, 'workflow_start_rejected']]) {
     status = code
     await assert.rejects(start({ name: 'onboard', org: 'o1', user: 'u1', idempotencyKey: 'abc' }), { code: expected })

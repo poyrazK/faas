@@ -5,9 +5,12 @@ package edgerules
 // ?series=true also returns each rule's hourly totals (ADR-20261020105001).
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
@@ -30,6 +33,14 @@ func (s *Service) GetEdgeRuleStats(w http.ResponseWriter, r *http.Request, acct 
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
+	}
+	withCacheActivity := false
+	if raw := r.URL.Query().Get("cache_activity"); raw != "" {
+		var err error
+		if withCacheActivity, err = strconv.ParseBool(raw); err != nil {
+			api.WriteProblem(w, api.ErrValidation("cache_activity must be true or false"))
+			return
+		}
 	}
 	store, ok := s.Host.Store().(state.EdgeRuleHitStore)
 	if !ok {
@@ -57,6 +68,26 @@ func (s *Service) GetEdgeRuleStats(w http.ResponseWriter, r *http.Request, acct 
 		for i := range out.Rules {
 			out.Rules[i].Series = series[out.Rules[i].RuleID]
 		}
+	}
+	if withCacheActivity {
+		out.CacheActivity = s.cacheActivity(r.Context(), app, window, now.Add(-span), now)
+	}
+	if ruleID := r.URL.Query().Get("cache_refresh_impact_rule_id"); ruleID != "" {
+		if _, err := uuid.Parse(ruleID); err != nil {
+			api.WriteProblem(w, api.ErrValidation("cache_refresh_impact_rule_id must be a UUID"))
+			return
+		}
+		rule, err := s.Host.Store().GetEdgeRuleByID(r.Context(), ruleID)
+		switch {
+		case errors.Is(err, state.ErrNotFound) || err == nil &&
+			(rule.AppID != app.ID || rule.AccountID != app.AccountID || rule.Kind != state.EdgeRuleKindCache):
+			httpkit.NotFound(w, "no such cache rule on this app")
+			return
+		case err != nil:
+			api.WriteProblem(w, api.ErrCapacity("could not read the cache rule"))
+			return
+		}
+		out.CacheRefreshImpact = s.cacheRefreshImpact(r.Context(), rule, now)
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
