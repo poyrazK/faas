@@ -37,9 +37,9 @@ SET state = sqlc.arg(state)::text, decided_by_account_id = sqlc.narg(decided_by_
 WHERE id = sqlc.arg(id)::uuid AND state = 'pending' AND expires_at > sqlc.arg(now)::timestamptz
 RETURNING *;
 
--- name: LiveChangeForDeployment :one
--- The pending or approved change that holds a staged release.
+-- name: ChangeForDeployment :one
+-- The latest change recorded for a staged release, in any state.
 SELECT * FROM environment_changes
-WHERE deployment_id = $1 AND state IN ('pending', 'approved')
+WHERE deployment_id = $1
 ORDER BY created_at DESC
 LIMIT 1;

@@ -96,14 +96,14 @@ func (m *MemStore) DecideEnvironmentChange(_ context.Context, d EnvironmentChang
 	return cloneEnvironmentChange(c), nil
 }
 
-// LiveEnvironmentChangeForDeployment mirrors
-// PgStore.LiveEnvironmentChangeForDeployment.
-func (m *MemStore) LiveEnvironmentChangeForDeployment(_ context.Context, deploymentID string) (EnvironmentChange, error) {
+// EnvironmentChangeForDeployment mirrors
+// PgStore.EnvironmentChangeForDeployment.
+func (m *MemStore) EnvironmentChangeForDeployment(_ context.Context, deploymentID string) (EnvironmentChange, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var best *EnvironmentChange
 	for _, c := range m.environmentChanges {
-		if c.DeploymentID != deploymentID || (c.State != EnvironmentChangePending && c.State != EnvironmentChangeApproved) {
+		if c.DeploymentID != deploymentID {
 			continue
 		}
 		if best == nil || c.CreatedAt.After(best.CreatedAt) {

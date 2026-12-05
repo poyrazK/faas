@@ -49618,7 +49618,7 @@ paths:
       tags: [projects]
       operationId: approveProjectEnvironmentChange
       summary: Approve a change held in a personal project.
-      description: "An owner or admin of a personal project approves from a signed-in session; API keys cannot decide, and nobody decides their own change. Approving a held deploy unlocks its staged release; start it with POST /v1/deployments/{id}/promote, which applies every check a staged release meets when it starts."
+      description: "An owner or admin of a personal project approves in person (a session or their own CLI login); organization API keys cannot decide, and nobody decides their own change. Approving a held deploy unlocks its staged release; start it with POST /v1/deployments/{id}/promote, which applies every check a staged release meets when it starts."
       requestBody:
         required: false
         content:
@@ -80456,7 +80456,7 @@ paths:
       tags: [projects]
       operationId: approveOrgProjectEnvironmentChange
       summary: Approve a change held in a company project.
-      description: "An owner or admin of a company project approves from a signed-in session; API keys cannot decide, and nobody decides their own change. Approving a held deploy unlocks its staged release; start it with POST /v1/deployments/{id}/promote, which applies every check a staged release meets when it starts."
+      description: "An owner or admin of a company project approves in person (a session or their own CLI login); organization API keys cannot decide, and nobody decides their own change. Approving a held deploy unlocks its staged release; start it with POST /v1/deployments/{id}/promote, which applies every check a staged release meets when it starts."
       requestBody:
         required: false
         content:

@@ -23,6 +23,10 @@ type Actor struct {
 	Role state.OrgRole
 	// Key is set when the change comes with an API key or a deploy bearer.
 	Key bool
+	// HolderKey is set when that key acts as its holder: an account key
+	// or one bound to the holder's personal organization, as `gregale
+	// login` mints. Such a key carries its holder's role.
+	HolderKey bool
 	// KeyRole is the organization key's own role; personal and legacy keys
 	// have none.
 	KeyRole state.OrgRole
@@ -35,9 +39,9 @@ func privileged(role state.OrgRole) bool {
 }
 
 // ActsDirectly reports whether a's change to a protected environment
-// applies at once. Owners and admins act directly; a key does only when it
-// is an organization key whose role is owner or admin and that carries
-// protected_environments:direct.
+// applies at once. Owners and admins act directly, in person or with a key
+// that acts as them; an organization key does only when its role is owner
+// or admin and it carries protected_environments:direct.
 func ActsDirectly(a Actor) bool {
 	if a.Personal {
 		return true
@@ -45,7 +49,7 @@ func ActsDirectly(a Actor) bool {
 	if !privileged(a.Role) {
 		return false
 	}
-	return !a.Key || (a.KeyDirect && privileged(a.KeyRole))
+	return !a.Key || a.HolderKey || (a.KeyDirect && privileged(a.KeyRole))
 }
 
 // Hold reports whether a change by a waits for approval.
@@ -58,31 +62,33 @@ func TTL() time.Duration { return api.ProtectedChangeTTLDefault }
 
 // TrafficProblem refuses traffic, given by someone who does not act
 // directly, for a release staged in a protected environment unless its held
-// change was approved. live is the release's pending or approved change; ok
-// is false when it has none.
-func TrafficProblem(live state.EnvironmentChange, ok bool, release, environment string, now time.Time) *api.Problem {
-	if ok && live.State == state.EnvironmentChangeApproved {
+// change was approved. c is the release's latest change; ok is false when it
+// has none.
+func TrafficProblem(c state.EnvironmentChange, ok bool, release, project, environment string, now time.Time) *api.Problem {
+	if ok && c.State == state.EnvironmentChangeApproved {
 		return nil
 	}
-	if ok && live.Status(now) == state.EnvironmentChangePending {
-		return api.ErrEnvironmentChangeHeld(release, environment, live.ID)
+	if ok && c.Status(now) == state.EnvironmentChangePending {
+		return api.ErrEnvironmentChangeHeld(release, project, environment, c.ID)
 	}
-	return api.ErrEnvironmentChangeHeld(release, environment, "")
+	return api.ErrEnvironmentChangeHeld(release, project, environment, "")
 }
 
 // Decider is who decides a held change.
 type Decider struct {
 	AccountID string
-	// Key is set when the decision comes with an API key.
-	Key bool
+	// OrgKey is set when the decision comes with an organization API key,
+	// one that does not act as its holder.
+	OrgKey bool
 }
 
-// DecisionProblem refuses a decision: keys cannot decide, nobody decides
+// DecisionProblem refuses a decision: organization keys cannot decide,
+// nobody decides
 // their own change, a rejection needs a reason, and only a pending change
 // that has not expired is decided. The caller has checked the decider is an
 // owner or admin.
 func DecisionProblem(c state.EnvironmentChange, d Decider, approve bool, comment string, now time.Time) *api.Problem {
-	if d.Key {
+	if d.OrgKey {
 		return api.ErrEnvironmentChangeSessionRequired()
 	}
 	if status := c.Status(now); status != state.EnvironmentChangePending {
@@ -93,8 +99,7 @@ func DecisionProblem(c state.EnvironmentChange, d Decider, approve bool, comment
 	}
 	comment = strings.TrimSpace(comment)
 	if len(comment) > api.ProtectedChangeCommentMax {
-		return api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Comment too long",
-			"comment holds at most 1000 bytes")
+		return api.ErrEnvironmentChangeCommentTooLong(len(comment))
 	}
 	if !approve && comment == "" {
 		return api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Reason required",
@@ -141,7 +146,7 @@ func View(c state.EnvironmentChange, n Names, now time.Time) api.EnvironmentChan
 		v.URL = strings.TrimRight(n.BaseURL, "/") + "/dashboard/changes/" + url.PathEscape(c.ID)
 	}
 	if v.State == api.EnvironmentChangePending {
-		v.ApproveCommand = "gregale environment change approve " + c.ID
+		v.ApproveCommand = api.EnvironmentChangeApproveCommand(n.Project, n.Environment, c.ID)
 	}
 	return v
 }

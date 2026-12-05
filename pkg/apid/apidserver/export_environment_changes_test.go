@@ -21,7 +21,7 @@ func (s *server) DeploymentHoldForTest(r *http.Request, app state.App, req *api.
 
 // GitHubPushHoldForTest runs the GitHub bridge's hold decision for a push.
 func (s *server) GitHubPushHoldForTest(ctx context.Context, app state.App, scope string) (state.EnvironmentChange, bool, *api.Problem) {
-	hold, p := s.githubPushHold(ctx, app, scope)
+	hold, p := s.githubPushHold(ctx, app, githubPush{Scope: scope, Login: "octocat", CommitSHA: "abc123"})
 	if hold == nil {
 		return state.EnvironmentChange{}, false, p
 	}

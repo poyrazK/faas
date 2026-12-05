@@ -1080,7 +1080,7 @@ HTTP 403 Forbidden · Cannot decide your own change
 
 HTTP 403 Forbidden · Sign in to decide
 
-Run `gregale login` and decide again, or open the change's page.
+Decide with your own `gregale login`, or open the change's page.
 
 ### `environment_cleanup_pending`
 

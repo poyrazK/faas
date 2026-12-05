@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/onebox-faas/faas/pkg/api"
 	"strings"
 	"time"
 
@@ -85,7 +86,7 @@ type EnvironmentChangeDecision struct {
 var ErrEnvironmentChangeNotPending = errors.New("state: the held change is no longer pending")
 
 // EnvironmentChangeListMax caps one listing.
-const EnvironmentChangeListMax = 200
+const EnvironmentChangeListMax = api.ProtectedChangeListMax
 
 // EnvironmentChangeStore keeps changes held in protected environments.
 // Held deploys are created with their deployment through
@@ -98,9 +99,9 @@ type EnvironmentChangeStore interface {
 	// DecideEnvironmentChange approves or rejects a pending change that has
 	// not expired; any other returns ErrEnvironmentChangeNotPending.
 	DecideEnvironmentChange(ctx context.Context, d EnvironmentChangeDecision) (EnvironmentChange, error)
-	// LiveEnvironmentChangeForDeployment returns the pending or approved
-	// change holding a staged release, or ErrNotFound.
-	LiveEnvironmentChangeForDeployment(ctx context.Context, deploymentID string) (EnvironmentChange, error)
+	// EnvironmentChangeForDeployment returns the latest change recorded for
+	// a staged release, in any state, or ErrNotFound.
+	EnvironmentChangeForDeployment(ctx context.Context, deploymentID string) (EnvironmentChange, error)
 }
 
 var (
@@ -159,7 +160,7 @@ func validateEnvironmentChange(c EnvironmentChange) error {
 		}
 	}
 	principal := strings.TrimSpace(c.RequestedByPrincipal)
-	if principal == "" || len(principal) > 200 || c.ExpiresAt.IsZero() ||
+	if principal == "" || len(principal) > api.ProtectedChangePrincipalMax || c.ExpiresAt.IsZero() ||
 		(len(c.Summary) != 0 && !json.Valid(c.Summary)) {
 		return ErrInvalidArgument
 	}
@@ -175,7 +176,7 @@ func validateEnvironmentChangeDecision(d EnvironmentChangeDecision) error {
 			return ErrInvalidArgument
 		}
 	}
-	if p := strings.TrimSpace(d.DecidedByPrincipal); p == "" || len(p) > 200 || len(d.Comment) > 1000 || d.Now.IsZero() {
+	if p := strings.TrimSpace(d.DecidedByPrincipal); p == "" || len(p) > api.ProtectedChangePrincipalMax || len(d.Comment) > api.ProtectedChangeCommentMax || d.Now.IsZero() {
 		return ErrInvalidArgument
 	}
 	return nil
@@ -315,13 +316,13 @@ func decisionState(d EnvironmentChangeDecision) EnvironmentChangeState {
 	return EnvironmentChangeRejected
 }
 
-// LiveEnvironmentChangeForDeployment returns the pending or approved change
-// holding a staged release.
-func (s *PgStore) LiveEnvironmentChangeForDeployment(ctx context.Context, deploymentID string) (EnvironmentChange, error) {
+// EnvironmentChangeForDeployment returns the latest change recorded for a
+// staged release, in any state.
+func (s *PgStore) EnvironmentChangeForDeployment(ctx context.Context, deploymentID string) (EnvironmentChange, error) {
 	if _, err := uuid.Parse(deploymentID); err != nil {
 		return EnvironmentChange{}, ErrNotFound
 	}
-	row, err := envsql.New().LiveChangeForDeployment(ctx, s.pool, mustPgUUID(deploymentID))
+	row, err := envsql.New().ChangeForDeployment(ctx, s.pool, mustPgUUID(deploymentID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return EnvironmentChange{}, ErrNotFound
 	}

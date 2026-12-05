@@ -23,6 +23,7 @@ type heldServer interface {
 	GitHubPushHoldForTest(context.Context, state.App, string) (state.EnvironmentChange, bool, *api.Problem)
 	ApprovalTrafficProblemForTest(context.Context, state.App, state.Deployment) *api.Problem
 	EnablePlatformFlagForAll(string)
+	SeedPlatformFlag(string, platformflags.Definition)
 }
 
 type heldEnvironmentFixture struct {
@@ -96,6 +97,13 @@ func TestProtectedEnvironmentHoldsDevelopersDeploys(t *testing.T) {
 	adminKey := &state.APIKey{ID: "k-admin", AccountID: f.admin.ID, OrgID: f.org.ID, OrgRole: state.OrgRoleAdmin, Scopes: []string{api.ScopeDeployWrite}}
 	directKey := &state.APIKey{ID: "k-direct", AccountID: f.admin.ID, OrgID: f.org.ID, OrgRole: state.OrgRoleAdmin,
 		Scopes: []string{api.ScopeDeployWrite, api.ScopeProtectedEnvironmentDirect}}
+	// The key `gregale login` mints is bound to its holder's personal
+	// organization and acts as its holder.
+	adminPersonal := f.personalOrg(t, f.admin)
+	devPersonal := f.personalOrg(t, f.developer)
+	adminLoginKey := &state.APIKey{ID: "k-login-admin", AccountID: f.admin.ID, OrgID: adminPersonal.ID, Scopes: []string{api.ScopeDeployWrite}}
+	devLoginKey := &state.APIKey{ID: "k-login-dev", AccountID: f.developer.ID, OrgID: devPersonal.ID, Scopes: []string{api.ScopeDeployWrite}}
+	adminAccountKey := &state.APIKey{ID: "k-account-admin", AccountID: f.admin.ID, Scopes: []string{api.ScopeDeployWrite}}
 	for _, tc := range []struct {
 		name string
 		r    *http.Request
@@ -105,6 +113,10 @@ func TestProtectedEnvironmentHoldsDevelopersDeploys(t *testing.T) {
 		{"admin", as(f.admin, nil, f.asAdmin), false},
 		{"admin key", as(f.admin, adminKey, f.asAdmin), true},
 		{"admin key with the direct scope", as(f.admin, directKey, f.asAdmin), false},
+		{"admin's CLI login key", as(f.admin, adminLoginKey, f.asAdmin), false},
+		{"admin's account key", as(f.admin, adminAccountKey, f.asAdmin), false},
+		{"developer's CLI login key", as(f.developer, devLoginKey, f.asDevMem), true},
+		{"admin's login key used by someone else", as(f.developer, adminLoginKey, f.asDevMem), true},
 		{"direct key whose creator is now a developer", as(f.admin, directKey, state.OrgMembership{OrgID: f.org.ID, AccountID: f.admin.ID, Role: state.OrgRoleDeveloper}), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -123,8 +135,12 @@ func TestProtectedEnvironmentHoldsDevelopersDeploys(t *testing.T) {
 			}
 		})
 	}
-	if _, held, _ := srv.GitHubPushHoldForTest(t.Context(), f.app, ""); !held {
+	push, held, _ := srv.GitHubPushHoldForTest(t.Context(), f.app, "")
+	if !held {
 		t.Fatal("a GitHub push into a protected production was not held")
+	}
+	if push.RequestedByPrincipal != "github:octocat" || !strings.Contains(string(push.Summary), "abc123") {
+		t.Fatalf("held push = principal %q summary %s, want the pusher and commit", push.RequestedByPrincipal, push.Summary)
 	}
 
 	off, asOff := newHeldEnvironmentFixture(t, false)
@@ -184,4 +200,33 @@ func TestHeldReleaseTrafficWaitsForApproval(t *testing.T) {
 	}); err == nil {
 		t.Fatal("deciding an approved change twice succeeded")
 	}
+
+	// Turning the flag off approves nothing: a rejected or superseded release
+	// still waits, an approved one does not.
+	third, thirdChange := stage()
+	if _, err := f.store.DecideEnvironmentChange(t.Context(), state.EnvironmentChangeDecision{
+		ID: thirdChange.ID, DecidedByAccountID: f.admin.ID, DecidedByPrincipal: f.admin.Email, Comment: "not now", Now: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv.SeedPlatformFlag(platformflags.ProtectedEnvironmentApprovals, platformflags.FromAccountList(false, false, nil))
+	for _, d := range []state.Deployment{first, third} {
+		if p := srv.ApprovalTrafficProblemForTest(dev.Context(), f.app, d); p == nil {
+			t.Fatalf("flag off: release %s with an unapproved change took traffic", d.ID)
+		}
+	}
+	if p := srv.ApprovalTrafficProblemForTest(as(f.admin, nil, f.asAdmin).Context(), f.app, third); p != nil {
+		t.Fatalf("flag off: admin giving a rejected release traffic = %+v, want direct", p)
+	}
+}
+
+func (f heldEnvironmentFixture) personalOrg(t *testing.T, acct state.Account) state.Org {
+	t.Helper()
+	id := acct.ID
+	org, err := f.store.CreateOrg(t.Context(), state.Org{Slug: "personal-" + acct.ID, Name: "Personal", Personal: true,
+		PersonalOwnerAccountID: &id, Plan: api.PlanFree, Status: state.OrgStatusActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return org
 }

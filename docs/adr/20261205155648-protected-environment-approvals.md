@@ -43,7 +43,11 @@ The owner decided these on 2026-12-05.
    bearer waits, unless the key belongs to an organization, its creator is an
    owner or admin when the change is made, and it carries the new
    `protected_environments:direct` scope. Only owners and admins may create a
-   key with that scope. A personal account's keys act as the owner.
+   key with that scope (only they may create organization keys at all). A
+   personal account's keys act as the owner. A key that acts as its holder
+   (an account key, or one bound to the holder's personal organization, as
+   `gregale login` mints) is the person, not a key: it carries its holder's
+   role here, so an owner deploying from the CLI acts directly.
 5. **What is held.** In a protected environment these wait:
    - deploys of every kind (source, image, Git ref, tarball, upload session,
      project apply, GitHub push), giving a staged release traffic, release-set
@@ -76,8 +80,11 @@ The owner decided these on 2026-12-05.
    approval refuses and the developer asks again.
 8. **Deciding.** An owner or admin of the organization approves or rejects a
    held change, with an optional comment (a rejection needs a reason). The
-   decision needs a signed-in person: API keys cannot approve. The requester
-   cannot approve their own change. A pending change expires after
+   decision needs a person: organization API keys cannot approve; the
+   holder's own login key can. The requester cannot approve their own change.
+   A GitHub push records the pushing GitHub login, which is not linked to a
+   Gregale account, so this check cannot see a pusher who is also an owner
+   or admin. A pending change expires after
    `api.ProtectedChangeTTLDefault` (72 h; the environment can set 1 h to 14
    days). The deployment, or the configuration history, keeps the requester as
    its author; the audit log and the change record the approver.
@@ -108,7 +115,8 @@ The owner decided these on 2026-12-05.
    until they can be held. The held change's routes live under the project
    environment (`…/environments/{env}/changes[/{id}[/approve|/reject]]`,
    personal and organization paths); `--json` output carries
-   `held_change`. Left for slice 1b: the per-environment expiry and
+   `held_change`. Turning the flag off approves nothing: a release with an
+   unapproved held change still waits for a developer. Left for slice 1b: the per-environment expiry and
    notification channels, meterd's `requested`/`approved`/`rejected`/
    `expired` events and the requester's mail, and the CLI's `--wait`.
 2. Rollbacks.

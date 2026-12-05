@@ -27,6 +27,8 @@ func TestActsDirectly(t *testing.T) {
 		{"admin key with the scope", envapproval.Actor{Role: state.OrgRoleAdmin, Key: true, KeyRole: state.OrgRoleAdmin, KeyDirect: true}, true},
 		{"legacy key with the scope", envapproval.Actor{Role: state.OrgRoleAdmin, Key: true, KeyDirect: true}, false},
 		{"developer key with the scope", envapproval.Actor{Role: state.OrgRoleDeveloper, Key: true, KeyRole: state.OrgRoleDeveloper, KeyDirect: true}, false},
+		{"owner's CLI login key", envapproval.Actor{Role: state.OrgRoleOwner, Key: true, HolderKey: true}, true},
+		{"developer's CLI login key", envapproval.Actor{Role: state.OrgRoleDeveloper, Key: true, HolderKey: true}, false},
 		{"key whose creator lost the role", envapproval.Actor{Role: state.OrgRoleDeveloper, Key: true, KeyRole: state.OrgRoleAdmin, KeyDirect: true}, false},
 	}
 	for _, tc := range tests {
@@ -51,6 +53,10 @@ func TestTrafficProblem(t *testing.T) {
 	expired.ExpiresAt = now.Add(-time.Minute)
 	approved := pending
 	approved.State = state.EnvironmentChangeApproved
+	rejected := pending
+	rejected.State = state.EnvironmentChangeRejected
+	superseded := pending
+	superseded.State = state.EnvironmentChangeSuperseded
 	tests := []struct {
 		name     string
 		live     state.EnvironmentChange
@@ -59,13 +65,15 @@ func TestTrafficProblem(t *testing.T) {
 		wantHint string
 	}{
 		{"approved", approved, true, true, ""},
-		{"pending", pending, true, false, "approve c1"},
+		{"pending", pending, true, false, "approve shop production c1"},
+		{"rejected", rejected, true, false, "Deploy it again"},
+		{"superseded", superseded, true, false, "Deploy it again"},
 		{"expired", expired, true, false, "Deploy it again"},
 		{"none", state.EnvironmentChange{}, false, false, "Deploy it again"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			p := envapproval.TrafficProblem(tc.live, tc.ok, "web@3", "production", now)
+			p := envapproval.TrafficProblem(tc.live, tc.ok, "web@3", "shop", "production", now)
 			if (p == nil) != tc.wantNil {
 				t.Fatalf("problem = %+v, want nil %v", p, tc.wantNil)
 			}
@@ -97,7 +105,7 @@ func TestDecisionProblem(t *testing.T) {
 		{"reject with reason", c, admin, false, "not this week", ""},
 		{"reject without reason", c, admin, false, "  ", api.CodeValidation},
 		{"comment too long", c, admin, true, strings.Repeat("x", api.ProtectedChangeCommentMax+1), api.CodeValidation},
-		{"key", c, envapproval.Decider{AccountID: "admin", Key: true}, true, "", api.CodeEnvironmentChangeSessionRequired},
+		{"organization key", c, envapproval.Decider{AccountID: "admin", OrgKey: true}, true, "", api.CodeEnvironmentChangeSessionRequired},
 		{"self", c, envapproval.Decider{AccountID: "dev"}, true, "", api.CodeEnvironmentChangeSelfApproval},
 		{"expired", expired, admin, true, "", api.CodeEnvironmentChangeNotPending},
 		{"decided", rejected, admin, true, "", api.CodeEnvironmentChangeNotPending},
@@ -121,7 +129,7 @@ func TestView(t *testing.T) {
 	c := state.EnvironmentChange{ID: "c1", Kind: state.EnvironmentChangeDeploy, State: state.EnvironmentChangePending,
 		DeploymentID: "d1", RequestedByPrincipal: "dev@example.com", ExpiresAt: now.Add(time.Hour), CreatedAt: now}
 	v := envapproval.View(c, envapproval.Names{Project: "shop", Environment: "production", App: "web", BaseURL: "https://gregale.dev/"}, now)
-	if v.URL != "https://gregale.dev/dashboard/changes/c1" || v.ApproveCommand != "gregale environment change approve c1" ||
+	if v.URL != "https://gregale.dev/dashboard/changes/c1" || v.ApproveCommand != "gregale environment change approve shop production c1" ||
 		v.State != api.EnvironmentChangePending || v.Project != "shop" || v.App != "web" {
 		t.Fatalf("view = %+v", v)
 	}

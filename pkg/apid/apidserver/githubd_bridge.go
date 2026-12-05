@@ -122,10 +122,15 @@ type githubdBridge struct {
 	pushHold bridgePushHolder
 }
 
-// bridgePushHolder returns the held change a push into scope records with
-// its staged release, nil when the push applies at once; refuse is set when
-// the push may not release there at all.
-type bridgePushHolder func(ctx context.Context, app state.App, scope string) (hold *heldDeploy, refuse *api.Problem)
+// bridgePushHolder is the server's hold for GitHub pushes.
+type bridgePushHolder interface {
+	// githubPushHold returns the held change a push records with its staged
+	// release, nil when the push applies at once; refuse is set when the
+	// push may not release there at all.
+	githubPushHold(ctx context.Context, app state.App, push githubPush) (hold *heldDeploy, refuse *api.Problem)
+	// auditGitHubPushHeld records the change a held push created.
+	auditGitHubPushHeld(ctx context.Context, app state.App, push githubPush, held state.DeploymentHoldResult)
+}
 
 // bridgeSettingsApplier is server.applyBridgeSourceSettings. push names the
 // environment the push deploys ("" is production) and who pushed.
@@ -504,6 +509,9 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	if deployedBy == "" {
 		deployedBy = req.Pusher
 	}
+	// A push held in a protected environment (ADR-20261205155648).
+	var push githubPush
+	var holdResult *state.DeploymentHoldResult
 	kind := eventKindToDeploymentKind(req.EventKind)
 	activity := g.newDeploymentActivity(ctx, acct, app, req)
 	if steps := function.Plan.Spec.RepositoryDeferredSteps(); len(steps) > 0 {
@@ -593,7 +601,8 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 		var hold *heldDeploy
 		if g.pushHold != nil {
 			var p *api.Problem
-			if hold, p = g.pushHold(ctx, app, req.DeploymentScope); p != nil {
+			push = githubPush{Scope: req.DeploymentScope, Login: deployedBy, CommitSHA: req.CommitSha}
+			if hold, p = g.pushHold.githubPushHold(ctx, app, push); p != nil {
 				return nil, grpcerr.ToStatus(p)
 			}
 		} else if p := protectedEnvironmentReleaseProblem(ctx, g.store, app, req.DeploymentScope); p != nil {
@@ -602,7 +611,7 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 		if hold != nil {
 			params.TrafficPercent, params.TrafficPercentExplicit = 0, true
 			params.CanaryPreset, params.CanaryTotalSteps = "", 0
-			ctx, _ = state.ContextWithDeploymentHold(ctx, hold.change)
+			ctx, holdResult = state.ContextWithDeploymentHold(ctx, hold.change)
 		} else {
 			release.ApplyDefaultToEnqueue(ctx, g.store, g.log, app, resource.Plan, req.DeploymentScope, &params)
 		}
@@ -682,6 +691,9 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 			_ = os.Remove(spooled)
 		}
 		return nil, g.asGRPC("enqueue", err)
+	}
+	if holdResult != nil {
+		g.pushHold.auditGitHubPushHeld(ctx, app, push, *holdResult)
 	}
 	if spooled != req.SourcePath && g.sourceInSpool(req.SourcePath) {
 		// The build reads the narrowed archive; the repository archive

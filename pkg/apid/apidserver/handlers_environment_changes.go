@@ -139,7 +139,8 @@ func (s *server) decideEnvironmentChange(w http.ResponseWriter, r *http.Request,
 	now := time.Now().UTC()
 	decider := actorAccount(r, acct)
 	p, _ := principalFrom(r)
-	if prob := envapproval.DecisionProblem(c, envapproval.Decider{AccountID: decider.ID, Key: p.Key != nil}, approve, req.Comment, now); prob != nil {
+	orgKey := p.Key != nil && !s.keyActsAsHolder(r.Context(), p.Key, decider.ID)
+	if prob := envapproval.DecisionProblem(c, envapproval.Decider{AccountID: decider.ID, OrgKey: orgKey}, approve, req.Comment, now); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}

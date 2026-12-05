@@ -76,10 +76,13 @@ func testEnvironmentChanges(t *testing.T, store state.Store) {
 	if len(secondHold.Superseded) != 1 || secondHold.Superseded[0] != firstHold.Created.ID {
 		t.Fatalf("second hold superseded %v, want [%s]", secondHold.Superseded, firstHold.Created.ID)
 	}
-	if _, err := changes.LiveEnvironmentChangeForDeployment(ctx, first.ID); !errors.Is(err, state.ErrNotFound) {
-		t.Fatalf("superseded release's live change = %v, want ErrNotFound", err)
+	if c, err := changes.EnvironmentChangeForDeployment(ctx, first.ID); err != nil || c.State != state.EnvironmentChangeSuperseded {
+		t.Fatalf("superseded release's change = %+v %v, want superseded", c, err)
 	}
-	live, err := changes.LiveEnvironmentChangeForDeployment(ctx, second.ID)
+	if _, err := changes.EnvironmentChangeForDeployment(ctx, "00000000-0000-0000-0000-000000000000"); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("unheld release's change = %v, want ErrNotFound", err)
+	}
+	live, err := changes.EnvironmentChangeForDeployment(ctx, second.ID)
 	if err != nil || live.ID != secondHold.Created.ID {
 		t.Fatalf("live change = %+v %v", live, err)
 	}
@@ -100,7 +103,7 @@ func testEnvironmentChanges(t *testing.T, store state.Store) {
 		DecidedByAccountID: acct.ID, DecidedByPrincipal: "admin", Comment: "no", Now: time.Now()}); !errors.Is(err, state.ErrEnvironmentChangeNotPending) {
 		t.Fatalf("deciding twice = %v, want ErrEnvironmentChangeNotPending", err)
 	}
-	if live, err := changes.LiveEnvironmentChangeForDeployment(ctx, second.ID); err != nil || live.State != state.EnvironmentChangeApproved {
+	if live, err := changes.EnvironmentChangeForDeployment(ctx, second.ID); err != nil || live.State != state.EnvironmentChangeApproved {
 		t.Fatalf("approved release's live change = %+v %v", live, err)
 	}
 

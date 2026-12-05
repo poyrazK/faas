@@ -178,12 +178,20 @@ an owner's or admin's approval. Production can be protected too.
 gregale environment protect shop production
 ```
 
-**Who waits.** A developer's deploy, and a deploy made with an API key, a CI
-deploy token or a GitHub push, is held. Owners and admins deploy directly.
-An organization API key whose role is owner or admin deploys directly only
-when it carries the `protected_environments:direct` scope, and only while the
-member who created it is still an owner or admin. In a personal account
-nothing waits.
+**Who waits.** A developer's deploy, and a deploy made with an organization
+API key, a CI deploy token or a GitHub push, is held. Owners and admins deploy
+directly, signed in or from the CLI after `gregale login`. An organization API
+key whose role is owner or admin deploys directly only when it carries the
+`protected_environments:direct` scope, and only while the member who created
+it is still an owner or admin. In a personal account nothing waits.
+
+A held GitHub push names the GitHub login that pushed and its commit. A
+GitHub login isn't linked to a Gregale account, so Gregale can't stop the
+pusher from approving their own push if they are also an owner or admin.
+
+Turning protected environment approvals off approves nothing: a release held
+while they were on still needs its approval before a developer can give it
+traffic.
 
 **How a held deploy waits.** The build and the release command run as usual,
 and the release is staged with no traffic: users keep the release that serves
@@ -202,8 +210,9 @@ approved, a developer can't give the release traffic by hand (`409
 environment_change_held`). A newer held deploy of the same app supersedes an
 older pending one. A pending change expires after 72 hours.
 
-**Deciding.** An owner or admin, signed in (API keys can't decide), approves
-or rejects; nobody decides their own change, and a rejection needs a reason.
+**Deciding.** An owner or admin approves or rejects, in the dashboard or with
+the CLI after `gregale login` (organization API keys can't decide). Nobody
+decides their own change, and a rejection needs a reason.
 
 ```sh
 gregale environment change list shop production

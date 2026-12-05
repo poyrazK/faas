@@ -83,16 +83,32 @@ func (s *server) environmentActor(ctx context.Context, app state.App) (envapprov
 		return envapproval.Actor{Personal: true}, nil
 	}
 	var actor envapproval.Actor
-	_, key, mem, ok := authz.PrincipalFromContext(ctx)
+	holder, key, mem, ok := authz.PrincipalFromContext(ctx)
 	if ok && mem != nil && mem.OrgID == app.OrgID {
 		actor.Role = mem.Role
 	}
 	if key != nil {
 		actor.Key = true
+		actor.HolderKey = s.keyActsAsHolder(ctx, key, holder.ID)
 		actor.KeyRole = key.OrgRole
 		actor.KeyDirect = slices.Contains(key.Scopes, api.ScopeProtectedEnvironmentDirect)
 	}
 	return actor, nil
+}
+
+// keyActsAsHolder reports whether key acts as the person who holds it, as
+// organization routes treat it: an account key, or one bound to the
+// holder's personal organization (the key `gregale login` mints). App keys
+// and keys bound to a company organization do not.
+func (s *server) keyActsAsHolder(ctx context.Context, key *state.APIKey, holderID string) bool {
+	if key == nil || key.AppID != "" || holderID == "" {
+		return false
+	}
+	if key.OrgID == "" {
+		return true
+	}
+	org, err := s.store.OrgByID(ctx, key.OrgID)
+	return err == nil && org.Personal && org.PersonalOwnerAccountID != nil && *org.PersonalOwnerAccountID == holderID
 }
 
 // actsDirectlyIn reports whether the caller's change to app in scope
@@ -139,7 +155,11 @@ func (s *server) deploymentHold(r *http.Request, app state.App, req *api.CreateD
 // githubPushHold is the GitHub bridge's bridgePushHolder. A push acts like
 // a deploy key: it is held in a protected environment of an organization,
 // and applies at once in a personal account's.
-func (s *server) githubPushHold(ctx context.Context, app state.App, scope string) (*heldDeploy, *api.Problem) {
+//
+// A GitHub login is not linked to a Gregale account, so the pusher is kept
+// by login only and the self-approval check cannot see it.
+func (s *server) githubPushHold(ctx context.Context, app state.App, push githubPush) (*heldDeploy, *api.Problem) {
+	scope := push.Scope
 	if _, ok := s.environmentChanges(); !ok || !s.environmentApprovalsOn(app) {
 		return nil, protectedEnvironmentReleaseProblem(ctx, s.store, app, scope)
 	}
@@ -157,10 +177,51 @@ func (s *server) githubPushHold(ctx context.Context, app state.App, scope string
 	}
 	change := state.EnvironmentChange{
 		AccountID: env.AccountID, ProjectID: env.ProjectID, EnvironmentID: env.ID, AppID: app.ID,
-		Summary:              envapproval.EncodeSummary(envapproval.DeploySummary{Release: app.Slug, Source: "github"}),
-		RequestedByPrincipal: "github push", ExpiresAt: time.Now().UTC().Add(envapproval.TTL()),
+		Summary: envapproval.EncodeSummary(envapproval.DeploySummary{
+			Release: app.Slug, Source: "github", CommitSHA: push.CommitSHA, Message: push.Message,
+		}),
+		RequestedByPrincipal: githubPushPrincipal(push.Login), ExpiresAt: time.Now().UTC().Add(envapproval.TTL()),
 	}
 	return &heldDeploy{environment: env, change: change}, nil
+}
+
+// githubPush is what the bridge knows of a push it may hold.
+type githubPush struct {
+	Scope     string
+	Login     string
+	CommitSHA string
+	Message   string
+}
+
+func githubPushPrincipal(login string) string {
+	login = strings.TrimSpace(login)
+	if login == "" {
+		return "github push"
+	}
+	principal := "github:" + login
+	if len(principal) > api.ProtectedChangePrincipalMax {
+		principal = principal[:api.ProtectedChangePrincipalMax]
+	}
+	return principal
+}
+
+// auditGitHubPushHeld records a held push's change, as auditDeploymentHeld
+// does for a deploy over the API.
+func (s *server) auditGitHubPushHeld(ctx context.Context, app state.App, push githubPush, held state.DeploymentHoldResult) {
+	if s.audit == nil || held.Created.ID == "" {
+		return
+	}
+	actor := githubPushPrincipal(push.Login)
+	for _, id := range held.Superseded {
+		s.audit.Emit(ctx, "environment.change_superseded", &app.AccountID, map[string]any{
+			"app": app.ID, "change": id, "superseded_by": held.Created.ID, "actor": actor,
+		})
+	}
+	s.audit.Emit(ctx, "environment.change_requested", &app.AccountID, map[string]any{
+		"app": app.ID, "change": held.Created.ID, "deployment": held.Created.DeploymentID,
+		"environment_id": held.Created.EnvironmentID, "kind": string(held.Created.Kind), "actor": actor,
+		"commit_sha": push.CommitSHA,
+	})
 }
 
 func deploySummarySource(req *api.CreateDeploymentRequest) string {
@@ -188,10 +249,15 @@ func (s *server) protectedDeployProblem(ctx context.Context, app state.App, scop
 
 // heldTrafficProblem refuses traffic for a release staged in a protected
 // environment unless its held change was approved or the caller acts
-// directly there. With the flag off, amendment 9's refusal stands.
+// directly there. With the flag off, amendment 9's refusal stands, and a
+// release held while it was on still needs its approval: turning the flag
+// off approves nothing.
 func (s *server) heldTrafficProblem(ctx context.Context, app state.App, d state.Deployment) *api.Problem {
-	if !s.environmentApprovalsOn(app) {
-		return protectedEnvironmentReleaseProblem(ctx, s.store, app, d.Scope)
+	flagOn := s.environmentApprovalsOn(app)
+	if !flagOn {
+		if p := protectedEnvironmentReleaseProblem(ctx, s.store, app, d.Scope); p != nil {
+			return p
+		}
 	}
 	env, direct, p := s.actsDirectlyIn(ctx, app, d.Scope)
 	if p != nil || direct {
@@ -199,14 +265,28 @@ func (s *server) heldTrafficProblem(ctx context.Context, app state.App, d state.
 	}
 	store, ok := s.environmentChanges()
 	if !ok {
+		if !flagOn {
+			return nil
+		}
 		return api.ErrCapacity("held changes are unavailable")
 	}
-	live, err := store.LiveEnvironmentChangeForDeployment(ctx, d.ID)
+	c, err := store.EnvironmentChangeForDeployment(ctx, d.ID)
 	if err != nil && !errors.Is(err, state.ErrNotFound) {
 		logCustomerFailure(s.log, "read held change", err)
 		return api.ErrInternal("Gregale could not read this release's held change.").WithHint("Retry in a moment.")
 	}
-	return envapproval.TrafficProblem(live, err == nil, schedule.Ref(d), env.Slug, time.Now())
+	if err != nil && !flagOn {
+		return nil
+	}
+	return envapproval.TrafficProblem(c, err == nil, schedule.Ref(d), s.projectSlug(ctx, app.ProjectID), env.Slug, time.Now())
+}
+
+func (s *server) projectSlug(ctx context.Context, projectID string) string {
+	project, err := s.store.ProjectByID(ctx, projectID)
+	if err != nil {
+		return projectID
+	}
+	return project.Slug
 }
 
 // heldChangeView is the held change shown on a staged release.
@@ -215,7 +295,7 @@ func (s *server) heldChangeView(ctx context.Context, d state.Deployment, app sta
 	if !ok || !d.TrafficPercentExplicit || d.TrafficPercent != 0 || d.Status.IsTerminal() || app.ProjectID == "" {
 		return nil
 	}
-	live, err := store.LiveEnvironmentChangeForDeployment(ctx, d.ID)
+	live, err := store.EnvironmentChangeForDeployment(ctx, d.ID)
 	if err != nil {
 		if !errors.Is(err, state.ErrNotFound) {
 			s.log.Warn("load held change", "deployment_id", d.ID, "err", err)

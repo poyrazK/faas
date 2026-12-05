@@ -40,6 +40,39 @@ func (q *Queries) ChangeByID(ctx context.Context, db DBTX, id pgtype.UUID) (Envi
 	return i, err
 }
 
+const changeForDeployment = `-- name: ChangeForDeployment :one
+SELECT id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at FROM environment_changes
+WHERE deployment_id = $1
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+// The latest change recorded for a staged release, in any state.
+func (q *Queries) ChangeForDeployment(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (EnvironmentChange, error) {
+	row := db.QueryRow(ctx, changeForDeployment, deploymentID)
+	var i EnvironmentChange
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.ProjectID,
+		&i.EnvironmentID,
+		&i.Kind,
+		&i.AppID,
+		&i.DeploymentID,
+		&i.Summary,
+		&i.RequestedByAccountID,
+		&i.RequestedByPrincipal,
+		&i.State,
+		&i.DecidedByAccountID,
+		&i.DecidedByPrincipal,
+		&i.DecisionComment,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.DecidedAt,
+	)
+	return i, err
+}
+
 const decideChange = `-- name: DecideChange :one
 UPDATE environment_changes
 SET state = $1::text, decided_by_account_id = $2,
@@ -205,39 +238,6 @@ func (q *Queries) ListChanges(ctx context.Context, db DBTX, arg ListChangesParam
 		return nil, err
 	}
 	return items, nil
-}
-
-const liveChangeForDeployment = `-- name: LiveChangeForDeployment :one
-SELECT id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at FROM environment_changes
-WHERE deployment_id = $1 AND state IN ('pending', 'approved')
-ORDER BY created_at DESC
-LIMIT 1
-`
-
-// The pending or approved change that holds a staged release.
-func (q *Queries) LiveChangeForDeployment(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (EnvironmentChange, error) {
-	row := db.QueryRow(ctx, liveChangeForDeployment, deploymentID)
-	var i EnvironmentChange
-	err := row.Scan(
-		&i.ID,
-		&i.AccountID,
-		&i.ProjectID,
-		&i.EnvironmentID,
-		&i.Kind,
-		&i.AppID,
-		&i.DeploymentID,
-		&i.Summary,
-		&i.RequestedByAccountID,
-		&i.RequestedByPrincipal,
-		&i.State,
-		&i.DecidedByAccountID,
-		&i.DecidedByPrincipal,
-		&i.DecisionComment,
-		&i.ExpiresAt,
-		&i.CreatedAt,
-		&i.DecidedAt,
-	)
-	return i, err
 }
 
 const supersedePendingDeploys = `-- name: SupersedePendingDeploys :many

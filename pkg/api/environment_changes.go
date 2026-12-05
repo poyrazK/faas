@@ -84,11 +84,11 @@ const (
 
 // ErrEnvironmentChangeHeld refuses traffic for a release whose held change
 // is not approved.
-func ErrEnvironmentChangeHeld(release, environment, changeID string) *Problem {
+func ErrEnvironmentChangeHeld(release, project, environment, changeID string) *Problem {
 	p := NewProblem(http.StatusConflict, CodeEnvironmentChangeHeld, "Release waits for approval",
 		fmt.Sprintf("%s is held in the protected %s environment until an owner or admin approves it.", release, environment))
 	if changeID != "" {
-		return p.WithHint("Ask an owner or admin to run `gregale environment change approve " + changeID + "`.")
+		return p.WithHint("Ask an owner or admin to run `" + EnvironmentChangeApproveCommand(project, environment, changeID) + "`.")
 	}
 	return p.WithHint("Deploy it again to ask for approval, or ask an owner or admin to deploy it.")
 }
@@ -120,6 +120,21 @@ func ErrEnvironmentChangeSelfApproval() *Problem {
 // ErrEnvironmentChangeSessionRequired refuses an API key deciding a change.
 func ErrEnvironmentChangeSessionRequired() *Problem {
 	return NewProblem(http.StatusForbidden, CodeEnvironmentChangeSessionRequired, "Sign in to decide",
-		"held changes are decided by a signed-in owner or admin, not by an API key.").
-		WithHint("Run `gregale login` and decide again, or open the change's page.")
+		"held changes are decided by an owner or admin in person, not by an organization API key.").
+		WithHint("Decide with your own `gregale login`, or open the change's page.")
+}
+
+// EnvironmentChangeApproveCommand is the CLI command that approves a held
+// change.
+func EnvironmentChangeApproveCommand(project, environment, changeID string) string {
+	return "gregale environment change approve " + project + " " + environment + " " + changeID
+}
+
+// ErrEnvironmentChangeCommentTooLong refuses a decision comment over
+// ProtectedChangeCommentMax bytes.
+func ErrEnvironmentChangeCommentTooLong(observed int) *Problem {
+	return NewProblem(http.StatusBadRequest, CodeValidation, "Comment too long",
+		fmt.Sprintf("comment holds at most %d bytes; got %d.", ProtectedChangeCommentMax, observed)).
+		WithLimit(ProtectedChangeCommentMax, int64(observed)).
+		WithDocs(docsBase + "/release-controls#protected-environments")
 }
