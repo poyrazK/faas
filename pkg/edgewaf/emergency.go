@@ -108,6 +108,15 @@ func newEmergencyWAF(rules []string) (coraza.WAF, error) {
 	return newEmergencyWAFWith(rules, engine)
 }
 
+// emergencyXMLAsRaw makes the emergency engine read an XML body as raw text
+// in REQUEST_BODY instead of parsing it (coraza.conf-recommended's rule
+// 200000 picks the XML parser, which drops every value of a body with one
+// syntax error, so a stray end tag would hide a payload). Rules read XML
+// bodies through REQUEST_BODY; t:htmlEntityDecode undoes entities. Only the
+// emergency engine does this: customers' kind=waf rules keep CRS's XML
+// parsing.
+const emergencyXMLAsRaw = `SecRule REQUEST_HEADERS:Content-Type "@rx ^(?:application/(?:[a-z0-9.+-]*\+)?xml|text/xml)" "id:200100,phase:1,t:none,t:lowercase,pass,nolog,ctl:requestBodyProcessor=RAW"`
+
 func newEmergencyWAFWith(rules []string, opts engineOptions) (coraza.WAF, error) {
 	directives := fmt.Sprintf(`Include @coraza.conf-recommended
 SecRuleEngine DetectionOnly
@@ -116,7 +125,8 @@ SecResponseBodyAccess Off
 SecRequestBodyLimit %d
 SecRequestBodyInMemoryLimit %d
 SecRequestBodyLimitAction ProcessPartial
-%s`, api.EdgeWAFMaxInlineBodyBytes, api.EdgeWAFMaxInlineBodyBytes, opts.rules(strings.Join(rules, "\n")))
+%s
+%s`, api.EdgeWAFMaxInlineBodyBytes, api.EdgeWAFMaxInlineBodyBytes, emergencyXMLAsRaw, opts.rules(strings.Join(rules, "\n")))
 	waf, err := coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(coreruleset.FS).WithDirectives(directives))
 	if err != nil {
 		return nil, fmt.Errorf("compile WAF emergency rules: %w", err)
@@ -336,13 +346,15 @@ func (i *Inspector) admitEmergency(appID, network string, estimateMs float64) st
 }
 
 // emergencyNetworkShare is network's share of appID's emergency budget: the
-// usual fifth or, while the app is under pressure, its fair share of the
-// app's rate among the app's active networks (amendment 6). A flood spread
-// over many networks is then refused network by network before it spends
-// the checks of the app's lighter clients. Called with emergencyMu held.
+// usual fifth or, while the app is under pressure and the network is one
+// of the app's active networks, its fair share of the app's rate among them
+// (amendment 6). A flood spread over many networks is then refused network
+// by network before it spends the checks of the app's lighter clients, and
+// a network sending too little to count keeps the usual fifth. Called with
+// emergencyMu held.
 func (i *Inspector) emergencyNetworkShare(appID, network string, now time.Time) budgetRate {
-	active := i.emergencyActive.seen(appID, network, now)
-	if !emergencyUnderPressure(i.emergencyBudgets.balance(appID, now)) {
+	active, counted := i.emergencyActive.seen(appID, network, now)
+	if !counted || !emergencyUnderPressure(i.emergencyBudgets.balance(appID, now)) {
 		return emergencyNetworkRate
 	}
 	return fairNetworkRate(active)

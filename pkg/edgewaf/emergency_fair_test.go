@@ -109,10 +109,11 @@ func TestFairNetworkRate(t *testing.T) {
 }
 
 // adr: 20261202210153 amendment 6 — a network stays active for one to two
-// windows after its last check, per app, and the count is bounded.
+// windows after its last check, per app, on windows aligned to the app's
+// first check.
 func TestActiveNetworks(t *testing.T) {
 	start := time.Unix(1_700_000_000, 0)
-	a := newActiveNetworks(10*time.Second, 5)
+	a := newActiveNetworks(10*time.Second, 1, 100, 100, 100)
 	at := func(d time.Duration) time.Time { return start.Add(d) }
 	for _, step := range []struct {
 		app, network string
@@ -125,18 +126,108 @@ func TestActiveNetworks(t *testing.T) {
 		{"b", "n1", 2 * time.Second, 1},  // apps are counted apart
 		{"a", "n3", 11 * time.Second, 3}, // n1, n2 from the previous window
 		{"a", "n1", 12 * time.Second, 3}, // n1 again: not counted twice
-		{"a", "n3", 22 * time.Second, 2}, // n2 has aged out: n1, n3 remain
+		{"a", "n3", 22 * time.Second, 2}, // window 20-30 s: n2 has aged out
 		{"a", "n4", 45 * time.Second, 1}, // two windows idle: all aged out
 	} {
-		if got := a.seen(step.app, step.network, at(step.at)); got != step.want {
+		if got, _ := a.seen(step.app, step.network, at(step.at)); got != step.want {
 			t.Fatalf("seen(%s, %s) at %v = %d, want %d", step.app, step.network, step.at, got, step.want)
 		}
 	}
-	// Past maxEntries the set is forgotten rather than grown.
-	for k := range 10 {
-		a.seen("c", fmt.Sprintf("x%d", k), at(46*time.Second))
+	// A network seen at 0 s is gone by 20 s even when the app's next check
+	// comes just before then: windows do not drift to the check times.
+	w := newActiveNetworks(10*time.Second, 1, 100, 100, 100)
+	w.seen("a", "n1", at(0))
+	w.seen("a", "n2", at(19900*time.Millisecond))
+	if got, _ := w.seen("a", "n2", at(20100*time.Millisecond)); got != 1 {
+		t.Errorf("at 20.1 s = %d active, want 1 (n1 aged out)", got)
 	}
-	if a.entries > 5 {
-		t.Errorf("entries = %d, want at most 5", a.entries)
+}
+
+// adr: 20261202210153 amendment 6 — a network counts only once it has asked
+// for the minimum number of checks in a window, so one request each from
+// many networks does not shrink anyone's share.
+func TestActiveNetworksMinChecks(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	a := newActiveNetworks(10*time.Second, 3, 100, 100, 100)
+	for k, want := range []struct {
+		active  int
+		counted bool
+	}{{0, false}, {0, false}, {1, true}, {1, true}} {
+		if active, counted := a.seen("a", "n1", now); active != want.active || counted != want.counted {
+			t.Fatalf("check %d: active %d counted %v, want %d %v", k+1, active, counted, want.active, want.counted)
+		}
+	}
+	for k := range 50 {
+		a.seen("a", fmt.Sprintf("sprinkle-%d", k), now)
+	}
+	if active, _ := a.seen("a", "n1", now); active != 1 {
+		t.Errorf("after 50 one-check networks active = %d, want 1", active)
+	}
+	// Counted in the previous window, n1 stays counted from its first check
+	// in the next.
+	if active, counted := a.seen("a", "n1", now.Add(11*time.Second)); active != 1 || !counted {
+		t.Errorf("next window: active %d counted %v, want 1 true", active, counted)
+	}
+}
+
+// adr: 20261202210153 amendment 6 — one app rotating through fresh networks
+// fills only its own share of the tracking, and apps idle for two windows
+// are dropped, so other apps keep their counts.
+func TestActiveNetworksBounds(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	a := newActiveNetworks(10*time.Second, 1, 5, 12, 3)
+	for k := range 1000 {
+		a.seen("flooded", fmt.Sprintf("x%d", k), now)
+	}
+	for k := range 4 {
+		a.seen("other", fmt.Sprintf("y%d", k), now)
+	}
+	if got, _ := a.seen("other", "y0", now); got != 4 {
+		t.Errorf("other app = %d active, want 4 despite the flood on another app", got)
+	}
+	if got, _ := a.seen("flooded", "x0", now); got != 5 {
+		t.Errorf("flooded app = %d active, want its cap 5", got)
+	}
+	a.seen("third", "z0", now)
+	if got, _ := a.seen("fourth", "w0", now); got != 0 {
+		t.Errorf("past maxApps a new app = %d active, want 0 (untracked: usual share)", got)
+	}
+	// Two windows later the idle apps are swept and their entries freed.
+	later := now.Add(25 * time.Second)
+	if got, _ := a.seen("fourth", "w0", later); got != 1 {
+		t.Errorf("after the sweep a new app = %d active, want 1", got)
+	}
+	if a.entries != 1 || len(a.apps) != 1 {
+		t.Errorf("after the sweep entries %d apps %d, want 1 and 1", a.entries, len(a.apps))
+	}
+}
+
+// adr: 20261202210153 amendment 6 — thousands of networks sending one
+// request each while an app is under pressure do not shrink a real user's
+// share: the user, below the minimum, keeps the usual fifth and is never
+// refused for it.
+func TestAdmitEmergencyFairShareIgnoresSprinkle(t *testing.T) {
+	i, clock := newClockedInspector(&recordingObserver{})
+	const app = "app-1"
+	user := emergencyNetworkKey(app, "192.0.2.1")
+	userGot := map[string]int{}
+	sprinkle := 0
+	for tick := 0; tick < 1000; tick++ { // 10 s
+		clock.advance(10 * time.Millisecond)
+		for k := range 6 { // 270 ms/s from six heavy networks: pressure
+			for range 4 {
+				_ = i.admitEmergency(app, emergencyNetworkKey(app, fmt.Sprintf("198.51.%d.1", k)), estimateEmergency()*45/40)
+			}
+		}
+		for range 5 { // 5,000 networks, one request each
+			_ = i.admitEmergency(app, emergencyNetworkKey(app, fmt.Sprintf("10.%d.%d.1", sprinkle/256, sprinkle%256)), estimateEmergency())
+			sprinkle++
+		}
+		if tick%7 == 0 { // the user: about 14 requests a window, under the minimum
+			userGot[i.admitEmergency(app, user, estimateEmergency())]++
+		}
+	}
+	if n := userGot[gateway.WAFInlineSkipNetworkBudget]; n > 0 {
+		t.Errorf("the user was refused %d times by a share shrunk by one-request networks: %v", n, userGot)
 	}
 }

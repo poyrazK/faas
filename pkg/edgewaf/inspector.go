@@ -111,7 +111,7 @@ func New(obs Observer, log *slog.Logger) *Inspector {
 		emergencySlots:          newSlotPool(api.EdgeWAFEmergencySlots(runtime.GOMAXPROCS(0)), api.EdgeWAFInlineAccountSharePercent).withNetworkShare(api.EdgeWAFEmergencyNetworkSlotSharePercent),
 		emergencyBudgets:        newBudgets(emergencyRate),
 		emergencyNetworkBudgets: newBudgetsUpTo(emergencyNetworkRate, maxTrackedNetworks),
-		emergencyActive:         newActiveNetworks(api.EdgeWAFEmergencyActiveNetworkWindow, maxTrackedNetworks),
+		emergencyActive:         newEmergencyActiveNetworks(),
 	}
 }
 
