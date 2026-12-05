@@ -190,6 +190,25 @@
   when: faas_secretd_listen | length == 0 or not (faas_env_exec_enabled | bool)
   notify: restart faas-apid postgres verifier
 
+# ADR-20261205140000: a project deploy's registry image check runs in secretd;
+# without this drop-in apid skips it.
+- name: secretd_service — configure the registry image check
+  ansible.builtin.template:
+    src: 53-faas-registry-check.conf.j2
+    dest: /etc/systemd/system/faas-apid.service.d/53-faas-registry-check.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: faas_secretd_listen | length > 0 and faas_registry_check_enabled | bool
+  notify: restart faas-apid postgres verifier
+
+- name: secretd_service — remove the registry image check while it is off
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-apid.service.d/53-faas-registry-check.conf
+    state: absent
+  when: faas_secretd_listen | length == 0 or not (faas_registry_check_enabled | bool)
+  notify: restart faas-apid postgres verifier
+
 # Without the drop-in the unit has no listener and no identity; CD's start
 # step reads its absence as "secretd off".
 - name: secretd_service — remove the drop-in while secretd is off

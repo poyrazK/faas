@@ -2161,6 +2161,9 @@ func (c *Client) ScanProjectWithBindingEnvironment(
 	if err := writeProjectImagePins(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build image pins field: %w", err)
 	}
+	if err := writeProjectRegistryCredentials(ctx, w); err != nil {
+		return PlanResponse{}, fmt.Errorf("build registry credentials field: %w", err)
+	}
 	if err := w.Close(); err != nil {
 		return PlanResponse{}, fmt.Errorf("close multipart writer: %w", err)
 	}
@@ -2308,6 +2311,9 @@ func (c *Client) applyProjectPlan(
 	}
 	if err := writeProjectImagePins(ctx, w); err != nil {
 		return ApplyResponse{}, fmt.Errorf("build image pins field: %w", err)
+	}
+	if err := writeProjectRegistryCredentials(ctx, w); err != nil {
+		return ApplyResponse{}, fmt.Errorf("build registry credentials field: %w", err)
 	}
 	if len(secrets) > 0 {
 		payload, err := json.Marshal(secrets)
@@ -5665,6 +5671,21 @@ func (c *Client) SetAppRegistryCredential(ctx context.Context, slug, registry, u
 }
 func (c *Client) DeleteAppRegistryCredential(ctx context.Context, slug, registry string) error {
 	return c.do(ctx, "DELETE", "/v1/apps/"+slug+"/registry-credentials?registry="+url.QueryEscape(registry), nil, nil)
+}
+
+// Project registry credentials (ADR-20261205140000): the same surface on a
+// project, whose apps use them for the hosts they hold none for.
+func (c *Client) ListProjectRegistryCredentials(ctx context.Context, slug string) (AppRegistryCredentialListResponse, error) {
+	var out AppRegistryCredentialListResponse
+	return out, c.do(ctx, "GET", "/v1/projects/"+url.PathEscape(slug)+"/registry-credentials", nil, &out)
+}
+func (c *Client) SetProjectRegistryCredential(ctx context.Context, slug, registry, username, password string) (AppRegistryCredentialResponse, error) {
+	var out AppRegistryCredentialResponse
+	return out, c.do(ctx, "PUT", "/v1/projects/"+url.PathEscape(slug)+"/registry-credentials",
+		PutAppRegistryCredentialRequest{Registry: registry, Username: username, Password: password}, &out)
+}
+func (c *Client) DeleteProjectRegistryCredential(ctx context.Context, slug, registry string) error {
+	return c.do(ctx, "DELETE", "/v1/projects/"+url.PathEscape(slug)+"/registry-credentials?registry="+url.QueryEscape(registry), nil, nil)
 }
 
 // Env vars (issue #395 / ADR-045). Plaintext by contract — values are

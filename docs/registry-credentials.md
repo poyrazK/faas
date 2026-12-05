@@ -42,6 +42,34 @@ a warm builder, and its cached image is reused only by the same app. An ECR acce
 key cannot be used for `FROM` images; store an ECR password with the username `AWS`
 for those, or build on a public base.
 
+## Compose projects
+
+A Compose project's `image:` services can pull from private registries with a
+credential stored on the project. Every app in the project uses it for that
+registry, unless the app holds its own credential for the same registry, which
+wins.
+
+```bash
+gregale registry list --project shop
+printf '%s\n' "$REGISTRY_TOKEN" | gregale registry set --project shop --registry https://ghcr.io --user USER --password-stdin
+gregale registry rm --project shop --registry https://ghcr.io
+```
+
+A project deploy with `--docker-config ~/.docker` reads the credential for each
+registry the Compose file's images use from that Docker config and saves it to
+the project when the deploy applies. That works on the project's first deploy,
+before the project exists. Registries the config has no entry for are treated
+as public. Gregale never reads your Docker config unless you pass
+`--docker-config`.
+
+Before a project deploy changes anything, Gregale checks that it can pull every
+registry `image:` with the credential that pull would use: the deploy's own,
+then the app's, then the project's, then none. If a registry refuses an image,
+or does not have it, the deploy and its plan (`deploy check`) fail with
+`registry_image_unavailable`, naming each service, image and registry and how to
+add the credential. When the check cannot reach a registry, the deploy goes
+ahead and the pull reports any error.
+
 ## Cloud registries
 
 

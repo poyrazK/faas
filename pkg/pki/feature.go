@@ -100,6 +100,10 @@ const (
 	// ApidDeveloperExecClient is apid's leaf for `gregale env exec`
 	// (ADR-20261128195037 §3): it may call only OpenAppSecretsForDeveloper.
 	ApidDeveloperExecClient = "apid-developer-exec.faas"
+	// ApidRegistryCheckClient is apid's leaf for a project deploy's registry
+	// image check (ADR-20261205140000): it may call only
+	// CheckRegistryImages.
+	ApidRegistryCheckClient = "apid-registry-check.faas"
 )
 
 // FeatureDBLogin is the per-node database logins of ADR-20261110210000
@@ -181,6 +185,7 @@ func FeatureRoles(feature, boxRole string) []Role {
 			{CommonName: SecretdServerName, Kind: KindServer, Directory: "secretd", Filename: "server", AltNames: ProductionSANs(SecretdServerName)},
 			{CommonName: ApidPostgresVerifierClient, Kind: KindClient, Directory: "secretd-verifier", Filename: "apid", AltNames: ProductionSANs(ApidPostgresVerifierClient)},
 			{CommonName: ApidDeveloperExecClient, Kind: KindClient, Directory: "secretd-developer-exec", Filename: "apid", AltNames: ProductionSANs(ApidDeveloperExecClient)},
+			{CommonName: ApidRegistryCheckClient, Kind: KindClient, Directory: "secretd-registry-check", Filename: "apid", AltNames: ProductionSANs(ApidRegistryCheckClient)},
 		}
 		compute = []Role{{CommonName: VmmdSecretdClient, Kind: KindClient, Directory: SecretdClientDirectory, Filename: "vmmd", AltNames: ProductionSANs(VmmdSecretdClient)}}
 	case FeatureDBLogin:

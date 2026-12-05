@@ -3247,7 +3247,7 @@ var cliCommands = []cliCommand{
 			{Name: "release-secrets-request-id", Group: "Projects", Short: "replay the printed encrypted staging request", Value: "ID"},
 			{Name: "config-file", Group: "Projects", Short: "activate non-secret workload variables with an atomic verified release", Value: "PATH"},
 			{Name: "image", Group: "Source and build", Short: "deploy a digest-pinned container image", Value: "REF"},
-			{Name: "docker-config", Group: "Source and build", Short: "with --image, save the credential `docker login` stored for the image's registry (config.json or its directory, credential helpers included) to the app before deploying", Value: "PATH"},
+			{Name: "docker-config", Group: "Source and build", Short: "with --image, save the credential `docker login` stored for the image's registry (config.json or its directory, credential helpers included) to the app before deploying; in a Compose project, save the credentials for its image: services' registries to the project", Value: "PATH"},
 			{Name: "local-image", Group: "Source and build", Short: "deploy a linux/amd64 image from this machine's Docker without a registry (uploads `docker save` output)", Value: "NAME"},
 			{Name: "boot", Group: "Source and build", Short: "with --local-image, first run the image with local Docker (as `doctor --boot` does) and stop before saving or uploading it if it crashes, listens on the wrong address, runs out of memory or fails --healthcheck-path, --healthcheck-grpc or its HEALTHCHECK; with --local-images, boot the whole Compose project that way first"},
 			{Name: "boot-env-file", Group: "Source and build", Short: "with --boot, KEY=VALUE lines for the local boot only (docker env-file format); nothing in it is uploaded", Value: "FILE"},
@@ -7765,16 +7765,23 @@ var cliCommands = []cliCommand{
 				{Name: "wait", Short: "wait for the image deployment"},
 				{Name: "timeout", Short: "deployment wait timeout", Value: "DURATION"},
 			}},
-			{Name: "list", Short: "List registry credentials", Flags: []cliFlag{{Name: "app", Short: "app slug", Req: true, Value: "slug"}}},
-			{Name: "set", Short: "Set a registry credential", Flags: []cliFlag{
-				{Name: "app", Short: "app slug", Req: true, Value: "slug"},
+			{Name: "list", Short: "List registry credentials", Flags: []cliFlag{
+				{Name: "app", Short: "app slug (or --project)", Value: "slug"},
+				{Name: "project", Short: "project slug: credentials every app of the project pulls with when it holds none for the host", Value: "slug"},
+			}},
+			{Name: "set", Short: "Set a registry credential on an app or a project", Notes: []string{
+				"A project credential serves every app of the project, including the apps its next deploy creates, for the hosts an app holds no credential of its own for.",
+			}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug (or --project)", Value: "slug"},
+				{Name: "project", Short: "project slug: credentials every app of the project pulls with when it holds none for the host", Value: "slug"},
 				{Name: "registry", Short: "registry host", Req: true, Value: "host"},
 				{Name: "user", Short: "registry username (required unless --docker-config)", Value: "user"},
 				{Name: "password-stdin", Short: "read the registry password/token from stdin"},
 				{Name: "docker-config", Short: "copy the credential `docker login` stored for --registry from this config.json or its directory, including credential helpers", Value: "PATH"},
 			}},
 			{Name: "rm", Short: "Remove a registry credential", Flags: []cliFlag{
-				{Name: "app", Short: "app slug", Req: true, Value: "slug"},
+				{Name: "app", Short: "app slug (or --project)", Value: "slug"},
+				{Name: "project", Short: "project slug", Value: "slug"},
 				{Name: "registry", Short: "registry host", Req: true, Value: "host"},
 			}},
 		},

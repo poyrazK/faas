@@ -2717,6 +2717,12 @@ func DockerConfigRegistryAuth(ctx context.Context, configPath, image string, hel
 	return dockerConfigRegistryAuth(ctx, configPath, image, helper)
 }
 
+// ADR-20261205140000: a Compose project's registry credentials from a
+// Docker config.
+func ProjectRegistryCredentials(ctx context.Context, sourceDir, configPath string) ([]api.PutAppRegistryCredentialRequest, error) {
+	return projectRegistryCredentials(ctx, sourceDir, nil, configPath, nil)
+}
+
 var RenderRouteMonitorReport = renderRouteMonitorReport
 
 var PreviewCompanionsFromManifest = previewCompanionsFromManifest

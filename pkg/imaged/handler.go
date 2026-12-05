@@ -2546,7 +2546,8 @@ func (h *Handler) resolveRegistryAuth(ctx context.Context, app state.App, host s
 	if host == "" {
 		return nil, nil
 	}
-	cred, err := h.store.GetAppRegistryCredential(ctx, app.AccountID, app.ID, host)
+	// The app's own credential, else its project's (ADR-20261205140000).
+	cred, _, err := state.RegistryCredentialForApp(ctx, h.store, app, host)
 	if err != nil {
 		if errors.Is(err, state.ErrNotFound) {
 			return nil, nil
@@ -2601,7 +2602,14 @@ func (h *Handler) markRegistryCredentialUsed(ctx context.Context, app state.App,
 	if appAuth == nil || host == "" {
 		return
 	}
-	if err := h.store.MarkAppRegistryCredentialUsed(ctx, app.AccountID, app.ID, host); err != nil {
+	// A pull uses the app's credential when it has one, else its
+	// project's (ADR-20261205140000): no app row means the project's
+	// row pulled.
+	err := h.store.MarkAppRegistryCredentialUsed(ctx, app.AccountID, app.ID, host)
+	if errors.Is(err, state.ErrNotFound) {
+		err = state.MarkRegistryCredentialUsed(ctx, h.store, app, host, state.RegistryCredentialProject)
+	}
+	if err != nil {
 		// Warn, never fail. The deployment already succeeded.
 		h.log.Warn("imaged: mark registry credential used failed",
 			"registry", logsanitize.Field(host),
