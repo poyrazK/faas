@@ -44,6 +44,7 @@ func TestSharedAppTeamOperationsAndRoleRestrictions(t *testing.T) {
 	_, developer := sharedAppMember(t, store, org, state.OrgRoleDeveloper, api.ScopesAdminOnly)
 	_, viewer := sharedAppMember(t, store, org, state.OrgRoleViewer, api.ScopesAdminOnly)
 	_, billing := sharedAppMember(t, store, org, state.OrgRoleBilling, api.ScopesAdminOnly)
+	_, admin := sharedAppMember(t, store, org, state.OrgRoleAdmin, api.ScopesAdminOnly)
 	for _, tc := range []struct {
 		name, method, path string
 		body               any
@@ -53,8 +54,10 @@ func TestSharedAppTeamOperationsAndRoleRestrictions(t *testing.T) {
 		{"developer detail", "GET", "/v1/apps/team-api", nil, developer, 200},
 		{"viewer detail", "GET", "/v1/apps/team-api", nil, viewer, 200},
 		{"billing no detail", "GET", "/v1/apps/team-api", nil, billing, 403},
-		{"viewer route traffic reaches validation", "GET", "/v1/apps/team-api/routes/traffic?path=", nil, viewer, 400},
-		{"viewer route comparison reaches validation", "GET", "/v1/apps/team-api/routes/releases", nil, viewer, 400},
+		{"viewer no route traffic", "GET", "/v1/apps/team-api/routes/traffic?path=", nil, viewer, 403},
+		{"viewer no route comparison", "GET", "/v1/apps/team-api/routes/releases", nil, viewer, 403},
+		{"admin route traffic reaches validation", "GET", "/v1/apps/team-api/routes/traffic?path=", nil, admin, 400},
+		{"admin route comparison reaches validation", "GET", "/v1/apps/team-api/routes/releases", nil, admin, 400},
 		{"viewer rollback preview reaches validation", "GET", "/v1/apps/team-api/database-switches/rollback-preview", nil, viewer, 400},
 		{"billing no route traffic", "GET", "/v1/apps/team-api/routes/traffic?path=", nil, billing, 403},
 		{"billing no route comparison", "GET", "/v1/apps/team-api/routes/releases", nil, billing, 403},
@@ -90,7 +93,6 @@ func TestSharedAppTeamOperationsAndRoleRestrictions(t *testing.T) {
 	if metadata.Code != 200 || strings.Contains(metadata.Body.String(), "team-secret") {
 		t.Fatalf("secret metadata: %d %s", metadata.Code, metadata.Body)
 	}
-	_, admin := sharedAppMember(t, store, org, state.OrgRoleAdmin, api.ScopesAdminOnly)
 	if rec := e.Do(t, "DELETE", "/v1/apps/team-api", nil, admin); rec.Code != 204 {
 		t.Fatalf("admin delete: %d %s", rec.Code, rec.Body)
 	}

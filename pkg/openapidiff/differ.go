@@ -212,7 +212,7 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 		propNullable, propKnown = responseDeclaredNullability(prop, propSpec)
 		nullabilityBreak = baseKnown && propKnown && !baseNullable && propNullable && prop.Type != "null"
 		typeUnverified = (base.Type != prop.Type || base.Nullable != prop.Nullable) && propNullable &&
-			(!baseKnown || !propKnown) && !(baseKnown && baseNullable)
+			(!baseKnown || !propKnown) && (!baseKnown || !baseNullable)
 	}
 	if release && base.Type != "" && prop.Type != "" {
 		typeBreak = responseTypeWidens(base, prop, propSpec)

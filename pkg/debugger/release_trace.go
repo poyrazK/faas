@@ -98,8 +98,8 @@ func releaseTraceCriticalPath(spans []api.DebugTelemetrySpan) *api.DebugRequestC
 	}
 	for i := range spans {
 		span := &spans[i]
-		if span.ParentSpanID == "" || spanIDs[span.ParentSpanID] ||
-			!(strings.EqualFold(span.Kind, "SERVER") || strings.EqualFold(span.Kind, "SPAN_KIND_SERVER")) {
+		serverSpan := strings.EqualFold(span.Kind, "SERVER") || strings.EqualFold(span.Kind, "SPAN_KIND_SERVER")
+		if span.ParentSpanID == "" || spanIDs[span.ParentSpanID] || !serverSpan {
 			continue
 		}
 		// Allow an off-process caller as a boundary. Older summaries lack

@@ -313,6 +313,9 @@ func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 	legacy, named := create("default"), create(env.Slug)
 	cutover := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
 	from, until := cutover.Add(-time.Minute), cutover.Add(time.Minute)
+	// Replay traffic under the same environment identity at its historical cutoff.
+	productionMonitorExec(t, pool, "UPDATE project_environments SET created_at=$2 WHERE id=$1", env.ID, from.Add(-time.Minute))
+	productionMonitorExec(t, pool, "UPDATE deployments SET created_at=$2 WHERE id=$1", named.ID, from)
 	productionMonitorExec(t, pool, "UPDATE deployments SET created_at=$2, promoted_at=$3, serving_ended_at=$3 WHERE id=$1", legacy.ID, from.Add(30*time.Second), cutover)
 	for _, sample := range []struct {
 		deployment string

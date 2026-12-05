@@ -3488,6 +3488,10 @@ See [Safe releases](releases.md), [Troubleshooting](troubleshooting.md).
 
 HTTP 409 Conflict · Saved telemetry has expired
 
+### `release_comparison_window_unaligned`
+
+HTTP 409 Conflict · Saved window cuts through telemetry minutes
+
 ### `release_cutover_telemetry_pending`
 
 HTTP 409 Conflict · Target window is settling
