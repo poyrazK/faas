@@ -12381,6 +12381,9 @@ func EffectiveRetryMaxAttempts(requested, planLimit int) int {
 const (
 	JobInputManifestMaxBytes         int64 = 16 << 20
 	JobArtifactDownloadURLExpiresSec int64 = 300
+	// Gateway-safe verification is bounded at both the control plane and the gateway.
+	JobArtifactVerificationMaxBytes int64 = 64 << 20
+	JobArtifactVerificationSlots          = 4
 )
 
 var (

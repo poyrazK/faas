@@ -1,4 +1,4 @@
--- filename: 20261205130126100_managed_postgres_activity_platform_cause.sql
+-- filename: 20261205142133100_managed_postgres_activity_platform_cause.sql
 -- migration-compat: expand
 -- ADR-20261125231222 amendment 1: a compute start that a platform boot of a
 -- bound app explains (a snapshot refresh after a node roll) is recorded with

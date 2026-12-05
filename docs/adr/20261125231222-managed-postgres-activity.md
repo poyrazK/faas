@@ -147,7 +147,7 @@ The owner chose a separate cause (2026-12-05) over folding these into
   an outside client. Detail: the trigger after `platform.`.
 - It gets no hint and never makes an awake notice: there is nothing for the
   account to change.
-- `20261205130126100_managed_postgres_activity_platform_cause.sql` widens the
+- `20261205142133100_managed_postgres_activity_platform_cause.sql` widens the
   cause CHECK (expand). Rows recorded before stay `external` until they are
   pruned. An older CLI prints the new cause as is; the never-published
   Python SDK model rejects it until regenerated.
