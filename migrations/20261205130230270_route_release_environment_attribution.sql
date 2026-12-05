@@ -1,7 +1,7 @@
 -- migration-compat: expand
 -- +goose Up
 -- +goose StatementBegin
-CREATE FUNCTION route_release_environment_attribution(
+CREATE OR REPLACE FUNCTION route_release_environment_attribution(
   p_deployment_id uuid, p_environment_id uuid, p_scope text, p_observed_at timestamptz
 ) RETURNS boolean
 LANGUAGE sql STABLE AS $$
