@@ -87,8 +87,11 @@ func (r *NodeRegistry) Snapshot() []state.ComputeNode {
 // capacity stream. The outer stream frame supplies NodeID and SampledAt.
 // Pointer fields preserve the existing absent-versus-zero semantics.
 type NodeTelemetry struct {
-	InstanceID          string
-	ResidentBytes       *int64
+	InstanceID    string
+	ResidentBytes *int64
+	// ChargeBytes is the VM's guest memory without host page cache
+	// (ADR-20261205174347 §4); nil from an older vmmd.
+	ChargeBytes         *int64
 	DiskUsedBytes       *int64
 	DiskCapacityBytes   *int64
 	CPUPct              *float64

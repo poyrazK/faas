@@ -425,6 +425,7 @@ func buildCapacityReport(
 			row := &scheddpb.InstanceTelemetry{
 				InstanceId:           in.GetInstance(),
 				ResidentBytes:        in.GetResidentBytes(),
+				ChargeBytes:          in.GetChargeBytes(),
 				CpuPct:               in.GetCpuPct(),
 				CpuSeconds:           in.GetCpuSeconds(),
 				CpuThrottledSeconds:  in.GetCpuThrottledSeconds(),
