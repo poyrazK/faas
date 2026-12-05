@@ -597,7 +597,7 @@ func TestSandboxNextActionGoesOutWhenOneEnds(t *testing.T) {
 		}
 		return a
 	}
-	act("call_1", "navigate", agentstore.SandboxActionArgs{URL: "https://example.com/"})
+	first := act("call_1", "navigate", agentstore.SandboxActionArgs{URL: "https://example.com/"})
 	second := act("call_2", "click", agentstore.SandboxActionArgs{Ref: 4})
 	fake := &fakeSandboxSchedd{scripts: map[string]string{sb.ID: "actions"}}
 	// The pump's own tick never comes: only the first action's end can send
@@ -610,10 +610,18 @@ func TestSandboxNextActionGoesOutWhenOneEnds(t *testing.T) {
 		stop()
 		<-ran
 	}()
-	waitFor(t, "ready", func() bool { return sandboxState(t, store, sb.ID).State == agentstore.SandboxReady })
-	if err := sbx.PumpActionsOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
+	// The session is ready a moment before the pump holds it: pump until the
+	// first action has gone out, as the pump's own tick would.
+	waitFor(t, "the first action sent", func() bool {
+		if err := sbx.PumpActionsOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var state string
+		if err := pool.QueryRow(ctx, `SELECT state FROM sandbox_actions WHERE id=$1`, first.ID).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state != agentstore.SandboxActionPending
+	})
 	waitFor(t, "the second action, sent when the first ended", func() bool {
 		var state string
 		if err := pool.QueryRow(ctx, `SELECT state FROM sandbox_actions WHERE id=$1`, second.ID).Scan(&state); err != nil {

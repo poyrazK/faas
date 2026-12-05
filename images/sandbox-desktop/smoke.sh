@@ -34,11 +34,19 @@ gd() { docker exec "${name}" /usr/local/bin/gregale-desktop "$@"; }
 # (5900, 170C in /proc/net/tcp), then past start's hand-back watch, which
 # samples it every second, so a hand-back the client made is already marked.
 vnc_settled() {
+  local rc
   for _ in $(seq 1 60); do
-    docker exec "${name}" awk '$2 ~ /:170C$/ && $4 == "01" {found=1} END {exit found ? 0 : 1}' /proc/net/tcp /proc/net/tcp6 || break
+    rc=0
+    docker exec "${name}" sh -c 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '\''$2 ~ /:170C$/ && $4 == "01" {found=1} END {exit found ? 0 : 1}'\''' || rc=$?
+    if (( rc == 1 )); then
+      sleep 2
+      return 0
+    fi
+    (( rc == 0 )) || { echo "vnc_settled: docker exec failed (exit ${rc})" >&2; exit 1; }
     sleep 0.25
   done
-  sleep 2
+  echo "a VNC client still holds port 5900 after 15 s" >&2
+  exit 1
 }
 
 started=$(date +%s%N)

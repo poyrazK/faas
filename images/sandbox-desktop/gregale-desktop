@@ -377,19 +377,20 @@ def detach(argv, name):
 
 # LAUNCH_WAIT_S bounds how long launch and open wait for the program's
 # window; it stays well inside every plan's action timeout. After
-# LAUNCH_REUSE_S a focused window the program already had counts too: a
-# program that keeps one instance (Chromium) opens a tab in it instead.
+# LAUNCH_REUSE_S a focused window that was already there counts too when it
+# is the program's or its title changed: a program that keeps one instance
+# (Chromium) opens a tab in its window instead.
 LAUNCH_WAIT_S = 8.0
 LAUNCH_REUSE_S = 1.5
 
 
 def window_ids():
-    """The ids of the desktop's windows, or none when wmctrl cannot list
+    """The desktop's windows' lines by id, or none when wmctrl cannot list
     them."""
     try:
-        return {line.split("\t", 1)[0] for line in window_lines(None)}
+        return {line.split("\t", 1)[0]: line for line in window_lines(None)}
     except RuntimeError:
-        return set()
+        return {}
 
 
 def active_window():
@@ -400,11 +401,13 @@ def active_window():
 
 
 def wait_new_window(before, app=None, timeout=LAUNCH_WAIT_S, lines=None, active=None, now=time.monotonic, sleep=time.sleep):
-    """Waits until a window that was not in before is the focused one, and
-    returns its windows line, or "" when none is by the deadline. A program
-    takes a moment to map its window, and an action that follows a launch at
-    once would otherwise land on the window behind it. After LAUNCH_REUSE_S
-    a focused window of app's that was there already counts as well."""
+    """Waits until a window that was not in before (lines by id) is the
+    focused one, and returns its windows line, or "" when none is by the
+    deadline. A program takes a moment to map its window, and an action
+    that follows a launch at once would otherwise land on the window behind
+    it. After LAUNCH_REUSE_S a focused window that was there already counts
+    as well when its class names app or its line changed since before: a
+    tab opened in a running browser retitles its window."""
     lines = lines or (lambda: list(window_lines(None)))
     active = active or active_window
     started = now()
@@ -417,8 +420,10 @@ def wait_new_window(before, app=None, timeout=LAUNCH_WAIT_S, lines=None, active=
         line = windows.get(focused, "")
         if line and focused not in before:
             return line
-        if line and app and now() - started >= LAUNCH_REUSE_S and app.lower() in line.split("\t")[1].lower():
-            return line
+        if line and now() - started >= LAUNCH_REUSE_S:
+            ours = app and app.lower() in (line.split("\t") + [""])[1].lower()
+            if ours or line != before.get(focused):
+                return line
         if now() - started >= timeout:
             return ""
         sleep(0.1)

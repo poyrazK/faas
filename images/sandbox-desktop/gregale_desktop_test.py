@@ -131,7 +131,7 @@ class Launch(unittest.TestCase):
         def sleep(d):
             clock[0] += d
 
-        line = gd.wait_new_window({"1"}, "mousepad", timeout=5, lines=lines, active=active, now=lambda: clock[0], sleep=sleep)
+        line = gd.wait_new_window({"1": "1\tthunar.Thunar\tHome"}, "mousepad", timeout=5, lines=lines, active=active, now=lambda: clock[0], sleep=sleep)
         self.assertEqual(line, "2\tmousepad.Mousepad\tUntitled")
         self.assertLess(clock[0], 1)
 
@@ -142,10 +142,25 @@ class Launch(unittest.TestCase):
         def sleep(d):
             clock[0] += d
 
-        line = gd.wait_new_window({"7"}, "chromium", timeout=8, lines=lambda: ["7\tchromium.Chromium\tPage"],
+        line = gd.wait_new_window({"7": "7\tchromium.Chromium\tPage"}, "chromium", timeout=8, lines=lambda: ["7\tchromium.Chromium\tPage"],
                                   active=lambda: "7", now=lambda: clock[0], sleep=sleep)
         self.assertEqual(line, "7\tchromium.Chromium\tPage")
         self.assertGreaterEqual(clock[0], gd.LAUNCH_REUSE_S)
+        self.assertLess(clock[0], gd.LAUNCH_REUSE_S + 0.5)
+
+    def test_open_in_a_running_browser(self):
+        # open has no program name: the browser's tab retitles its window.
+        clock = [0.0]
+
+        def sleep(d):
+            clock[0] += d
+
+        def lines():
+            return ["7\tchromium.Chromium\t" + ("Page" if clock[0] < 0.5 else "Other")]
+
+        line = gd.wait_new_window({"7": "7\tchromium.Chromium\tPage"}, timeout=8, lines=lines,
+                                  active=lambda: "7", now=lambda: clock[0], sleep=sleep)
+        self.assertEqual(line, "7\tchromium.Chromium\tOther")
         self.assertLess(clock[0], gd.LAUNCH_REUSE_S + 0.5)
 
     def test_gives_up_at_the_deadline(self):
@@ -154,7 +169,7 @@ class Launch(unittest.TestCase):
         def sleep(d):
             clock[0] += d
 
-        line = gd.wait_new_window({"1"}, timeout=2, lines=lambda: ["1\tthunar.Thunar\tHome"], active=lambda: "1",
+        line = gd.wait_new_window({"1": "1\tthunar.Thunar\tHome"}, timeout=2, lines=lambda: ["1\tthunar.Thunar\tHome"], active=lambda: "1",
                                   now=lambda: clock[0], sleep=sleep)
         self.assertEqual(line, "")
         self.assertGreaterEqual(clock[0], 2)
