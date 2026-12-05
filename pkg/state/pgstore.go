@@ -5509,6 +5509,12 @@ var appPurgeSteps = []appPurgeStep{
 	// remove them.
 	{"snapshot_storage_daily", `delete from snapshot_storage_daily where app_id = $1`},
 	{"request_telemetry", `delete from request_telemetry where app_id = $1`},
+	// Analytics rollups of the app's requests: no FK to apps either, so
+	// they outlived the purge until the retention sweep (prod 2026-12-04:
+	// 37 purged apps' hourly rows, up to 14 days on).
+	{"request_analytics_minutes", `delete from request_analytics_minutes where app_id = $1`},
+	{"request_analytics_hours", `delete from request_analytics_hours where app_id = $1`},
+	{"request_analytics_rollup_gaps", `delete from request_analytics_rollup_gaps where app_id = $1`},
 	{"log_events", `delete from log_events where app_id = $1`},
 	{"debug_regression_observations", `delete from debug_regression_observations where app_id = $1`},
 	{"mirror_invocation_results", `delete from mirror_invocation_results where app_id = $1`},
@@ -29582,6 +29588,9 @@ func (s *PgStore) DeleteAccount(ctx context.Context, id string) error {
 	for _, step := range []struct{ name, sql string }{
 		{"request_telemetry", `delete from request_telemetry where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
 		{"log_events", `delete from log_events where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
+		{"request_analytics_minutes", `delete from request_analytics_minutes where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
+		{"request_analytics_hours", `delete from request_analytics_hours where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
+		{"request_analytics_rollup_gaps", `delete from request_analytics_rollup_gaps where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
 		// No FK either: the app purge deletes it, account erasure did not.
 		{"debug_regression_observations", `delete from debug_regression_observations where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
 	} {

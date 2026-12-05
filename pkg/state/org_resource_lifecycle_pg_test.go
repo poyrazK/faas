@@ -446,6 +446,18 @@ VALUES ($1, $2, $3, '/', 'GET', 200, 5)`, app.AccountID, app.ID, uuid.NewString(
 VALUES (now(), $1, $2, 'runtime', 'hello')`, app.AccountID, app.ID); err != nil {
 			t.Fatalf("seed log event: %v", err)
 		}
+		// The analytics rollups of the same requests have no FK to apps
+		// either, and must go with them.
+		for _, table := range []string{"request_analytics_minutes", "request_analytics_hours"} {
+			if _, err := pool.Exec(ctx, `INSERT INTO `+table+` (app_id, bucket_start, dimension_kind, dimension, method, status, deployment_id, account_id,
+  requests, error_requests, cold_boots, request_time_ms, latency_max_ms, latency_hist)
+VALUES ($1, date_trunc('hour', now()), 'route', '/', 'GET', 200, $2, $3, 1, 0, 0, 5, 5, array_fill(0::bigint, ARRAY[45]))`, app.ID, uuid.NewString(), app.AccountID); err != nil {
+				t.Fatalf("seed %s: %v", table, err)
+			}
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO request_analytics_rollup_gaps (app_id, bucket_start) VALUES ($1, date_trunc('minute', now()))`, app.ID); err != nil {
+			t.Fatalf("seed rollup gap: %v", err)
+		}
 	}
 	if err := store.RemoveOrgMember(ctx, f.org.ID, f.actor.ID); err != nil {
 		t.Fatal(err)
@@ -464,7 +476,7 @@ VALUES (now(), $1, $2, 'runtime', 'hello')`, app.AccountID, app.ID); err != nil 
 		}
 		return n
 	}
-	for _, table := range []string{"request_telemetry", "log_events"} {
+	for _, table := range []string{"request_telemetry", "log_events", "request_analytics_minutes", "request_analytics_hours", "request_analytics_rollup_gaps"} {
 		if got := count(table, personal.ID); got != 0 {
 			t.Errorf("%s rows of the personal app after erasure = %d, want 0", table, got)
 		}
