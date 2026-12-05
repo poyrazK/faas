@@ -2054,6 +2054,9 @@ var SecretCellSummary = secretCellSummary
 var SecretRuntimeReloadLabel = secretRuntimeReloadLabel
 var SecretUpdatedAtSuffix = secretUpdatedAtSuffix
 var SecretValueAge = secretValueAge
+
+// RenderOverdueSecrets is the post-deploy rotation warning (ADR-20261205144951 §4).
+var RenderOverdueSecrets = renderOverdueSecrets
 var SelectDevCronPath = selectDevCronPath
 var SelectProductOnboardingWorkspace = selectProductOnboardingWorkspace
 var SelectTestReplay = selectTestReplay

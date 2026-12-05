@@ -31,6 +31,7 @@ import type { SecretGroupValueUndoResponse } from '../models/SecretGroupValueUnd
 import type { SecretGroupValueVersionsResponse } from '../models/SecretGroupValueVersionsResponse.js';
 import type { SecretRotationPoliciesResponse } from '../models/SecretRotationPoliciesResponse.js';
 import type { SecretRotationPolicy } from '../models/SecretRotationPolicy.js';
+import type { SecretRotationReportResponse } from '../models/SecretRotationReportResponse.js';
 import type { SetSecretGroupValueRequest } from '../models/SetSecretGroupValueRequest.js';
 import type { SetSecretRotationPolicyRequest } from '../models/SetSecretRotationPolicyRequest.js';
 import type { CancelablePromise } from '../core/CancelablePromise.js';
@@ -1939,6 +1940,133 @@ export class SecretsService {
         401: `code: unauthorized`,
         404: `code: not_found`,
         409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Report your own keys that have a rotation policy.
+   * Every sealed key covered by a rotation policy (its own or the owner
+   * default): app secrets, secret-group values and project environment
+   * secrets, with when the value last changed, when it is due and whether
+   * it is ok, due soon or overdue. Most overdue first. Never a value.
+   *
+   * @returns SecretRotationReportResponse The keys with a policy and the overdue and due-soon counts.
+   * @throws ApiError
+   */
+  public static getSecretRotationReport({
+    status,
+  }: {
+    /**
+     * Only keys with this status.
+     */
+    status?: 'ok' | 'due_soon' | 'overdue',
+  }): CancelablePromise<SecretRotationReportResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/secrets/rotation',
+      query: {
+        'status': status,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Report an organization's keys that have a rotation policy.
+   * Same as the personal report, for the keys the organization owns.
+   * @returns SecretRotationReportResponse The organization keys with a policy and their counts.
+   * @throws ApiError
+   */
+  public static getOrgSecretRotationReport({
+    organization,
+    status,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Only organization keys with this status.
+     */
+    status?: 'ok' | 'due_soon' | 'overdue',
+  }): CancelablePromise<SecretRotationReportResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/secrets/rotation',
+      path: {
+        'organization': organization,
+      },
+      query: {
+        'status': status,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Report the keys with a rotation policy that an app reads.
+   * The keys with a policy that the app reads in a deployment scope: its
+   * own secrets, values of secret groups linked to it or to its project
+   * environment, and that environment's secrets. `gregale deploy` warns
+   * with it; nothing is blocked.
+   *
+   * @returns SecretRotationReportResponse The app's keys with a policy and their counts.
+   * @throws ApiError
+   */
+  public static getAppSecretRotationReport({
+    slug,
+    scope,
+  }: {
+    /**
+     * Slug of the app whose keys to report.
+     */
+    slug: string,
+    /**
+     * Deployment scope (default: default).
+     */
+    scope?: string,
+  }): CancelablePromise<SecretRotationReportResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/secrets/rotation',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'scope': scope,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

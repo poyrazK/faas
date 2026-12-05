@@ -18363,6 +18363,89 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/secrets/rotation:
+    get:
+      tags: [secrets]
+      operationId: getSecretRotationReport
+      summary: Report your own keys that have a rotation policy.
+      description: |
+        Every sealed key covered by a rotation policy (its own or the owner
+        default): app secrets, secret-group values and project environment
+        secrets, with when the value last changed, when it is due and whether
+        it is ok, due soon or overdue. Most overdue first. Never a value.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only keys with this status.
+          schema: {type: string, enum: [ok, due_soon, overdue]}
+      responses:
+        '200':
+          description: The keys with a policy and the overdue and due-soon counts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretRotationReportResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{organization}/secrets/rotation:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+    get:
+      tags: [secrets]
+      operationId: getOrgSecretRotationReport
+      summary: Report an organization's keys that have a rotation policy.
+      description: Same as the personal report, for the keys the organization owns.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only organization keys with this status.
+          schema: {type: string, enum: [ok, due_soon, overdue]}
+      responses:
+        '200':
+          description: The organization keys with a policy and their counts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretRotationReportResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/secrets/rotation:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Slug of the app whose keys to report.
+        schema: {type: string}
+    get:
+      tags: [secrets]
+      operationId: getAppSecretRotationReport
+      summary: Report the keys with a rotation policy that an app reads.
+      description: |
+        The keys with a policy that the app reads in a deployment scope: its
+        own secrets, values of secret groups linked to it or to its project
+        environment, and that environment's secrets. `gregale deploy` warns
+        with it; nothing is blocked.
+      parameters:
+        - name: scope
+          in: query
+          required: false
+          description: "Deployment scope (default: default)."
+          schema: {type: string}
+      responses:
+        '200':
+          description: The app's keys with a policy and their counts.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretRotationReportResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/secret-groups/{name}/values/{key}/versions:
     parameters:
       - name: name
@@ -51649,6 +51732,35 @@ components:
         value_hash: {type: string, description: "Per-owner HMAC fingerprint of this group value."}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
+    SecretRotationItem:
+      description: One sealed key with a rotation policy; the target fields are those of SecretRotationTarget. Never a value.
+      type: object
+      required: [kind, value_changed_at, every_days, policy_source, due_at, status]
+      properties:
+        kind: {type: string, enum: [app, group, project_environment]}
+        app: {type: string}
+        scope: {type: string}
+        group: {type: string}
+        project: {type: string}
+        environment: {type: string}
+        default: {type: boolean}
+        key: {type: string}
+        value_changed_at: {type: string, format: date-time}
+        every_days: {type: integer}
+        policy_source: {type: string, enum: [key, default], description: Whether the key's own policy or the owner default covers it.}
+        due_at: {type: string, format: date-time}
+        status: {type: string, enum: [ok, due_soon, overdue]}
+        overdue_days: {type: integer, description: Whole days past due; absent unless overdue.}
+    SecretRotationReportResponse:
+      description: Keys with a rotation policy, most overdue first.
+      type: object
+      required: [items, overdue, due_soon]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/SecretRotationItem'}
+        overdue: {type: integer, description: How many keys are overdue.}
+        due_soon: {type: integer, description: How many keys are due within seven days.}
     SecretRotationTarget:
       description: What a rotation policy covers; its fields are part of SetSecretRotationPolicyRequest and SecretRotationPolicy.
       type: object

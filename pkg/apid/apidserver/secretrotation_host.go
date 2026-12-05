@@ -38,4 +38,12 @@ func (s *server) registerSecretRotationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/orgs/{organization}/secret-rotation-policies", read(svc.List))
 	mux.HandleFunc("PUT /v1/orgs/{organization}/secret-rotation-policies", write(svc.Set))
 	mux.HandleFunc("DELETE /v1/orgs/{organization}/secret-rotation-policies", write(svc.Delete))
+	mux.HandleFunc("GET /v1/secrets/rotation", read(svc.Report))
+	mux.HandleFunc("GET /v1/orgs/{organization}/secrets/rotation", read(svc.Report))
+	mux.HandleFunc("GET /v1/apps/{slug}/secrets/rotation", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(
+		func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+			if app, ok := s.loadApp(w, r, acct, r.PathValue("slug")); ok {
+				svc.AppReport(w, r, app)
+			}
+		}))))
 }

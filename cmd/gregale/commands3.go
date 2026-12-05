@@ -176,6 +176,9 @@ func secretsList(args []string) int {
 		return jsonOut(writeJSON(resp))
 	}
 	code := renderSecretListHuman(*app, *scope, *secretClass, *olderThan, *deliveryStatus, &resp, keys...)
+	if *scope != api.EnvScopeAllSentinel {
+		printAppRotationDue(context.Background(), client, *app, *scope)
+	}
 	printRecentConfigGuardVerdict(context.Background(), client, *app, *scope)
 	printSecretKeyHints(*app, *scope, secretKeyHints(keys, availableKeys, secretMetadataKeys(&resp)))
 	if withPlain {
@@ -1574,11 +1577,18 @@ func secretsAudit(args []string) int {
 	fs := newFlagSet("secrets audit", flag.ContinueOnError)
 	olderThan := fs.String("older-than", "", "required age threshold (for example 90d or 2160h)")
 	failOnStale := fs.Bool("fail-on-stale", false, "exit non-zero when any secret exceeds the age threshold")
+	org := fs.String("org", "", "without --older-than: report an organization's keys")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
 	if rejectUnexpectedFlagArgs(fs) {
 		return 1
+	}
+	if *olderThan == "" {
+		return secretsRotationAudit(*org, *failOnStale)
+	}
+	if *org != "" {
+		return printErr("Invalid --org", fmt.Errorf("--org applies to the rotation policy audit (without --older-than)"))
 	}
 	age, err := parseSecretAge(*olderThan)
 	if err != nil {

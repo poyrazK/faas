@@ -163,6 +163,7 @@ func cmdSecretGroupGet(args []string) int {
 	for _, value := range group.Values {
 		_, _ = fmt.Fprintf(osStdout, "  %s  v%d  updated %s%s\n", value.Key, value.Version, value.UpdatedAt, secretValueAgeSuffix(value.ValueChangedAt, time.Now()))
 	}
+	printGroupRotationDue(ctx, client, org, group.Group.Name)
 	if len(links.Links) == 0 {
 		_, _ = fmt.Fprintf(osStdout, "Not linked. Link it with: gregale secret-group link %s --project P --env E\n", group.Group.Name)
 		return 0

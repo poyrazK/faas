@@ -141,3 +141,65 @@ func (c *Client) ListSecretRotationPolicies(ctx context.Context, org string) (Se
 	var out SecretRotationPoliciesResponse
 	return out, c.do(ctx, http.MethodGet, SecretRotationPoliciesPath(org), nil, &out)
 }
+
+// Secret rotation statuses (ADR-20261205144951 §3).
+const (
+	SecretRotationStatusOK      = "ok"
+	SecretRotationStatusDueSoon = "due_soon"
+	SecretRotationStatusOverdue = "overdue"
+)
+
+// SecretRotationItem is one sealed key with a rotation policy: when its value
+// last changed, the policy that covers it and when it is due. Never a value.
+type SecretRotationItem struct {
+	Kind string `json:"kind"`
+	SecretRotationTarget
+	ValueChangedAt string `json:"value_changed_at"`
+	EveryDays      int    `json:"every_days"`
+	// PolicySource is "key" for the key's own policy, "default" for the
+	// owner default.
+	PolicySource string `json:"policy_source"`
+	DueAt        string `json:"due_at"`
+	Status       string `json:"status"`
+	// OverdueDays is how many whole days past due an overdue key is.
+	OverdueDays int `json:"overdue_days,omitempty"`
+}
+
+// SecretRotationReportResponse lists the owner's keys with a policy, most
+// overdue first.
+type SecretRotationReportResponse struct {
+	Items   []SecretRotationItem `json:"items"`
+	Overdue int                  `json:"overdue"`
+	DueSoon int                  `json:"due_soon"`
+}
+
+// SecretRotationReportPath is the report of the caller's own keys, or of an
+// organization's when org is set.
+func SecretRotationReportPath(org string) string {
+	if org == "" {
+		return "/v1/secrets/rotation"
+	}
+	return "/v1/orgs/" + url.PathEscape(org) + "/secrets/rotation"
+}
+
+// SecretRotationReport reads the rotation report; status filters it to one
+// status when set.
+func (c *Client) SecretRotationReport(ctx context.Context, org, status string) (SecretRotationReportResponse, error) {
+	var out SecretRotationReportResponse
+	path := SecretRotationReportPath(org)
+	if status != "" {
+		path += "?status=" + url.QueryEscape(status)
+	}
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}
+
+// AppSecretRotationReport reads the keys with a rotation policy that an app
+// reads in scope (empty: default).
+func (c *Client) AppSecretRotationReport(ctx context.Context, slug, scope string) (SecretRotationReportResponse, error) {
+	var out SecretRotationReportResponse
+	path := "/v1/apps/" + url.PathEscape(slug) + "/secrets/rotation"
+	if scope != "" {
+		path += "?scope=" + url.QueryEscape(scope)
+	}
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}

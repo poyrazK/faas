@@ -180,3 +180,119 @@ func setRotationPolicies(ctx context.Context, client *Client, org string, target
 	}
 	return 0
 }
+
+// secretsRotationAudit is `secrets audit` without --older-than: every key
+// with a rotation policy, from the server's report (ADR-20261205144951 §3).
+func secretsRotationAudit(org string, failOnOverdue bool) int {
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	report, err := client.SecretRotationReport(context.Background(), org, "")
+	if err != nil {
+		return printErr("Audit failed", err)
+	}
+	if jsonOutput {
+		if code := jsonOut(writeJSON(report)); code != 0 {
+			return code
+		}
+	} else {
+		renderRotationReport(report)
+	}
+	if failOnOverdue && report.Overdue > 0 {
+		return printErr("Secrets overdue for rotation", fmt.Errorf("%d key(s) are past their rotation policy", report.Overdue))
+	}
+	return 0
+}
+
+func renderRotationReport(report api.SecretRotationReportResponse) {
+	if len(report.Items) == 0 {
+		_, _ = fmt.Fprintln(osStdout, "No keys have a rotation policy. Set one with: gregale secrets rotation set --default --every 90d")
+		return
+	}
+	_, _ = fmt.Fprintf(osStdout, "%d key(s) with a rotation policy: %d overdue, %d due soon\n", len(report.Items), report.Overdue, report.DueSoon)
+	for _, item := range report.Items {
+		_, _ = fmt.Fprintf(osStdout, "  %-8s  %s  every %dd (%s)  due %s\n", rotationStatusLabel(item), rotationTargetLabel(item.SecretRotationTarget),
+			item.EveryDays, item.PolicySource, item.DueAt)
+	}
+}
+
+func rotationStatusLabel(item api.SecretRotationItem) string {
+	switch item.Status {
+	case api.SecretRotationStatusOverdue:
+		return fmt.Sprintf("OVERDUE %dd", item.OverdueDays)
+	case api.SecretRotationStatusDueSoon:
+		return "due soon"
+	}
+	return "ok"
+}
+
+// printAppRotationDue follows `env list` with the app scope's own keys that
+// are overdue or due soon (ADR-20261205144951 §3). Errors print nothing.
+func printAppRotationDue(ctx context.Context, c *Client, app, scope string) {
+	report, err := c.AppSecretRotationReport(ctx, app, scope)
+	if err != nil {
+		return
+	}
+	printRotationDue(report.Items, func(item api.SecretRotationItem) bool { return item.Kind == api.SecretRotationKindApp })
+}
+
+// printGroupRotationDue follows `secret-group get` with the group's keys
+// that are overdue or due soon. Errors print nothing.
+func printGroupRotationDue(ctx context.Context, c *Client, org, group string) {
+	report, err := c.SecretRotationReport(ctx, org, "")
+	if err != nil {
+		return
+	}
+	printRotationDue(report.Items, func(item api.SecretRotationItem) bool { return item.Group == group })
+}
+
+func printRotationDue(items []api.SecretRotationItem, keep func(api.SecretRotationItem) bool) {
+	due := make([]string, 0)
+	for _, item := range items {
+		if keep(item) && item.Status != api.SecretRotationStatusOK {
+			due = append(due, item.Key+" "+strings.ToLower(rotationStatusLabel(item)))
+		}
+	}
+	if len(due) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "Rotation: %s. See gregale secrets audit.\n", strings.Join(due, ", "))
+	}
+}
+
+// overdueSecretsNamed is how many overdue keys a deploy names.
+const overdueSecretsNamed = 5
+
+// renderOverdueSecrets warns, after a deploy, about keys the app reads that
+// are past their rotation policy (ADR-20261205144951 §4). It never fails the
+// deploy: a server without the report, or any error, prints nothing.
+func renderOverdueSecrets(ctx context.Context, c *Client, appSlug, scope string) {
+	if jsonOutput {
+		return
+	}
+	report, err := c.AppSecretRotationReport(ctx, appSlug, scope)
+	if err != nil || report.Overdue == 0 {
+		return
+	}
+	names := make([]string, 0, overdueSecretsNamed+1)
+	for _, item := range report.Items {
+		if item.Status != api.SecretRotationStatusOverdue || len(names) == overdueSecretsNamed {
+			continue
+		}
+		switch {
+		case item.Group != "":
+			names = append(names, fmt.Sprintf("%s (group %s, %d days over)", item.Key, item.Group, item.OverdueDays))
+		case item.Project != "":
+			names = append(names, fmt.Sprintf("%s (%s/%s, %d days over)", item.Key, item.Project, item.Environment, item.OverdueDays))
+		default:
+			names = append(names, fmt.Sprintf("%s (%d days over)", item.Key, item.OverdueDays))
+		}
+	}
+	if more := report.Overdue - len(names); more > 0 {
+		names = append(names, fmt.Sprintf("and %d more", more))
+	}
+	noun := "secrets are"
+	if report.Overdue == 1 {
+		noun = "secret is"
+	}
+	PrintWarn(osStderr, "%d %s overdue for rotation: %s. See gregale secrets audit.", report.Overdue, noun, strings.Join(names, ", "))
+}

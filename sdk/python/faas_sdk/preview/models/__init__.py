@@ -2820,6 +2820,7 @@ from .get_obs_runtime_builds_expected_role import GetObsRuntimeBuildsExpectedRol
 from .get_open_api_spec_json_response_200 import GetOpenAPISpecJSONResponse200
 from .get_org_financial_costs_by import GetOrgFinancialCostsBy
 from .get_org_managed_postgres_table_health_sort import GetOrgManagedPostgresTableHealthSort
+from .get_org_secret_rotation_report_status import GetOrgSecretRotationReportStatus
 from .get_outbound_ai_price_catalog_provider import GetOutboundAIPriceCatalogProvider
 from .get_profile_capture_view_kind import GetProfileCaptureViewKind
 from .get_project_insight_events_interval import GetProjectInsightEventsInterval
@@ -2830,6 +2831,7 @@ from .get_route_health_investigation_signal import GetRouteHealthInvestigationSi
 from .get_route_health_investigation_status_code import GetRouteHealthInvestigationStatusCode
 from .get_route_health_report_customer_group_by import GetRouteHealthReportCustomerGroupBy
 from .get_runtime_policy_status_edge_rules_scope import GetRuntimePolicyStatusEdgeRulesScope
+from .get_secret_rotation_report_status import GetSecretRotationReportStatus
 from .get_service_map_range import GetServiceMapRange
 from .get_slow_routes_view import GetSlowRoutesView
 from .get_worker_rollout_observation_scope import GetWorkerRolloutObservationScope
@@ -7297,9 +7299,14 @@ from .secret_revocation_target import SecretRevocationTarget
 from .secret_revocation_target_error_code import SecretRevocationTargetErrorCode
 from .secret_revocation_target_reload_support import SecretRevocationTargetReloadSupport
 from .secret_revocation_target_status import SecretRevocationTargetStatus
+from .secret_rotation_item import SecretRotationItem
+from .secret_rotation_item_kind import SecretRotationItemKind
+from .secret_rotation_item_policy_source import SecretRotationItemPolicySource
+from .secret_rotation_item_status import SecretRotationItemStatus
 from .secret_rotation_policies_response import SecretRotationPoliciesResponse
 from .secret_rotation_policy import SecretRotationPolicy
 from .secret_rotation_policy_kind import SecretRotationPolicyKind
+from .secret_rotation_report_response import SecretRotationReportResponse
 from .secret_rotation_target import SecretRotationTarget
 from .secret_runtime_reload_observation import SecretRuntimeReloadObservation
 from .secret_runtime_reload_observation_application_ack import SecretRuntimeReloadObservationApplicationAck
@@ -11006,6 +11013,7 @@ __all__ = (
     "GetOpenAPISpecJSONResponse200",
     "GetOrgFinancialCostsBy",
     "GetOrgManagedPostgresTableHealthSort",
+    "GetOrgSecretRotationReportStatus",
     "GetOutboundAIPriceCatalogProvider",
     "GetProfileCaptureViewKind",
     "GetProjectInsightEventsInterval",
@@ -11016,6 +11024,7 @@ __all__ = (
     "GetRouteHealthInvestigationStatusCode",
     "GetRouteHealthReportCustomerGroupBy",
     "GetRuntimePolicyStatusEdgeRulesScope",
+    "GetSecretRotationReportStatus",
     "GetServiceMapRange",
     "GetSlowRoutesView",
     "GetWorkerRolloutObservationScope",
@@ -15207,9 +15216,14 @@ __all__ = (
     "SecretRevocationTargetErrorCode",
     "SecretRevocationTargetReloadSupport",
     "SecretRevocationTargetStatus",
+    "SecretRotationItem",
+    "SecretRotationItemKind",
+    "SecretRotationItemPolicySource",
+    "SecretRotationItemStatus",
     "SecretRotationPoliciesResponse",
     "SecretRotationPolicy",
     "SecretRotationPolicyKind",
+    "SecretRotationReportResponse",
     "SecretRotationTarget",
     "SecretRuntimeReloadObservation",
     "SecretRuntimeReloadObservationApplicationAck",

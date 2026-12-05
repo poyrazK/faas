@@ -76,8 +76,12 @@ scope or environment, and key. A policy outlives `env unset` and a re-set of
 the value, so setting the key again keeps its schedule; `rotation clear`
 removes it. Deleting the app, group or project removes its policies.
 
-Setting a key's policy needs the same permission as writing that key; the
-default needs account admin.
+Policies use the secret groups' owner resolution and permissions: the
+personal routes act on the caller's own account, and
+`/v1/orgs/{organization}/secret-rotation-policies` needs the
+`manage secret groups` organization action, for keys and the default alike
+(read needs project read). A policy is only a reminder, so it does not need a
+stricter gate than the shared secrets it reports on.
 
 CLI:
 
@@ -90,8 +94,10 @@ gregale secrets rotation clear ...      # same target flags
 gregale secrets rotation list           # every policy of the owner
 ```
 
-`env set`, `secret-group set` and `environment env set` take
-`--rotate-every 90d` to set the keys' policy in the same command.
+`env set` and `secret-group set` take `--rotate-every 90d` to set the
+keys' policy in the same command. `environment env set` does not: it names a
+project by slug without its owner, so an organization project's policy is
+set with `secrets rotation set KEY --project P --env E --org O`.
 
 ### 3. Overdue and due soon
 
@@ -106,20 +112,26 @@ or value hash.
 
 `gregale secrets audit` without `--older-than` reports from it and
 `--fail-on-stale` exits non-zero when a key is overdue (for CI). With
-`--older-than` it keeps today's meaning, now on `value_changed_at` and
-across all three kinds.
+`--older-than` it keeps today's meaning (app secrets), now on
+`value_changed_at`.
 
-`env list`, `secret-group get` and `environment env list` mark overdue and
-due-soon keys.
+`env list` and `secret-group get` end with a line naming their overdue and
+due-soon keys. `environment env list` does not (no owner, as above); `secrets
+audit` covers project environment keys.
 
 ### 4. Deploys warn and never block
 
 `deploy` and `release` print one line when the app being deployed reads an
 overdue key (its own secrets, its linked groups, its project environment's
 secrets): `2 secrets are overdue for rotation: STRIPE_KEY (group
-stripe-live, 34 days over), DB_PASSWORD. See gregale secrets audit.` The
-deploy response carries `overdue_secrets` (`omitempty`; at most 5 named).
-A deploy is never refused.
+stripe-live, 34 days over), DB_PASSWORD. See gregale secrets audit.` (at
+most 5 named). The CLI reads it after a successful deploy from
+`GET /v1/apps/{slug}/secrets/rotation?scope=`, which narrows the owner's
+report to the keys that app reads in that scope; deploys have many server
+paths, and one read-only endpoint keeps the deploy path itself unchanged.
+The narrowing ignores a release's explicit secret selection, so it may name a
+project key the release does not inherit; it only warns. Any error prints
+nothing. A deploy is never refused.
 
 ### 5. A weekly digest email
 
