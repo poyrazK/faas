@@ -15,6 +15,22 @@ const ProbeNamespace = "seal_domain_probe"
 
 const maxProbeBytes = 256
 
+// hybridProbeSuffix keys a domain's post-quantum probe row.
+const hybridProbeSuffix = "-pq"
+
+// ProbeKey is the seal_domain_probe row that holds d's probe for keys of
+// kind. A domain keeps one probe per kind (ADR-20261203090749 §2): while it
+// moves to a hybrid key, writers still sealing to the classical recipient
+// verify against the classical probe, and readers prove they hold the hybrid
+// identity against the hybrid one, before any writer switches. The probe's
+// plaintext names d either way.
+func ProbeKey(d Domain, kind agekey.Kind) string {
+	if kind == agekey.Hybrid {
+		return string(d) + hybridProbeSuffix
+	}
+	return string(d)
+}
+
 // ProbeValue is the non-secret plaintext of d's probe.
 func ProbeValue(d Domain) []byte { return []byte("gregale-seal-domain-v1:" + string(d)) }
 

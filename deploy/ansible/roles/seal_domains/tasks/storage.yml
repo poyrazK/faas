@@ -148,6 +148,8 @@
       - --domain
       - storage
       - --recipient-only
+      - --writes
+      - "{{ faas_seal_domain_storage_writes }}"
       - --db-env
       - "{{ faas_seal_domain_db_env }}"
       - --json
