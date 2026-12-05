@@ -1466,7 +1466,7 @@ gregale data-api agents remove shop-data support-bot
 
 - `--connection` is the id `gregale mcp connection list` shows. It covers agent
   keys, hosted OAuth connections and app agents alike: an OAuth sign-in keeps
-  its id, and a key from `gregale keys rotate` keeps its predecessor's scope.
+  its id, and a key from `gregale key rotate` keeps its predecessor's scope.
 - `--tables` and `--functions` take a bare name for the API's first exposed
   schema (`api` unless `DATA_API_SCHEMAS` says otherwise), which matches
   requests that name no schema, or `schema.name`, which matches requests

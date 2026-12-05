@@ -64,7 +64,7 @@ func dataAPIMCPAgentKey(r *http.Request) (state.APIKey, bool) {
 
 // dataAPIMCPCaller is the agent credential's id followed by the keys it was
 // rotated from, nearest first, so a scope written for an earlier key still
-// applies after gregale keys rotate.
+// applies after gregale key rotate.
 func (s *server) dataAPIMCPCaller(r *http.Request) ([]string, bool) {
 	key, agent := dataAPIMCPAgentKey(r)
 	if !agent || key.ID == "" {

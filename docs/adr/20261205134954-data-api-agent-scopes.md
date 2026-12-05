@@ -33,7 +33,7 @@ tables, a different identity, or reads only.
   the agent uses. A hosted OAuth sign-in's mcp-login key keeps its id while
   apid slides it, so one scope covers agent keys and OAuth connections alike.
   App agents (deploy tokens) are connections too. A key minted by
-  `gregale keys rotate` keeps its predecessor's scope: apid follows
+  `gregale key rotate` keeps its predecessor's scope: apid follows
   `rotated_from_id` (at most 8 keys back) and moves the scope to the new key
   on its first request, so an unlisted rotated key never falls back to the
   API-wide access.
