@@ -2877,3 +2877,5 @@ var GenericInboundWebhookTimestampProblem = genericInboundWebhookTimestampProble
 var ValidateInboundWebhookDeliveryPath = validateInboundWebhookDeliveryPath
 
 var OverriddenEnvKeyProblem = overriddenEnvKeyProblem
+
+var RequestEventsForTest = requestEvents

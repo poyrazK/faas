@@ -142,7 +142,9 @@ before a destination caught up are not exported; `last_error` and
 
 - Ingest keys, request events and every export need the `product_analytics`
   platform flag and a plan with analytics retention (Hobby, Pro, Scale);
-  server-key events also feed experiments only where `customer_flags` is on.
+  server-key events are folded into experiment conversions like `track()`
+  events (experiments read them only where `customer_flags` is on); browser
+  and request events are never folded.
 - New limits live in `pkg/api/limits.go`.
 
 ## Consequences

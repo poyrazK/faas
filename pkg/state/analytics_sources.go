@@ -512,3 +512,10 @@ func truncateExportError(s string) string {
 	}
 	return s[:1021] + "..."
 }
+
+// foldsConversions reports whether a batch also counts as experiment
+// conversions: browser events are analytics only, and request events
+// already reach experiments as request telemetry.
+func (in FlagEventIngest) foldsConversions() bool {
+	return in.Source != AnalyticsSourceBrowser && in.Source != AnalyticsSourceRequest
+}

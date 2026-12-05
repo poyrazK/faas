@@ -96,7 +96,7 @@ func (m *MemStore) IngestFlagEvents(_ context.Context, in FlagEventIngest) (Flag
 	res.MonthAccepted, res.MonthDropped = usage[0], usage[1]
 	res.Accepted = int(granted)
 	for _, e := range named[:granted] {
-		if in.Source == AnalyticsSourceBrowser {
+		if !in.foldsConversions() {
 			break
 		}
 		at := e.At.UTC()

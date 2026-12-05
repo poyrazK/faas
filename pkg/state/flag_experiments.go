@@ -117,7 +117,7 @@ func (s *PgStore) IngestFlagEvents(ctx context.Context, in FlagEventIngest) (Fla
 		}
 		res.MonthAccepted, res.MonthDropped = totals.Accepted, totals.Dropped
 		res.Accepted = len(events)
-		if in.Source != AnalyticsSourceBrowser {
+		if in.foldsConversions() {
 			if err := foldFlagConversions(ctx, q, tx, acct, env, events); err != nil {
 				return err
 			}
