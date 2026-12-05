@@ -134,6 +134,7 @@ func (m *MemStore) publishMemTrafficAccountPurgeLocked(account string, change me
 	for id, row := range m.projects {
 		if row.AccountID == account && m.memPersonalOrgLocked(row.OrgID) {
 			delete(m.projects, id)
+			delete(m.projectComposeDatastores, id)
 		}
 	}
 	for id, row := range m.invocations {

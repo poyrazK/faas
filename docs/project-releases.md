@@ -42,6 +42,13 @@ ready. The project needs an active production release set.
 - **Workers and migrations.** `--workers` and `--migrate` work for image
   services as for source services. An image service's migration comes from a
   Compose service it waits for, or the root `Procfile` `release:` process.
+- **Datastores stay as they are.** A project with Compose datastores
+  (`postgres`, `redis`, `mysql`, …) releases atomically when the release
+  leaves them unchanged: the Compose file declares the same datastores as
+  your last normal deploy, and every database or cache Gregale provides is
+  already bound to the services that use it. Datastores Gregale does not
+  provide are listed with the usual warning. To add, remove or first set up a
+  datastore, deploy once without `--atomic`, then release atomically.
 
 ```sh
 gregale --non-interactive --json deploy check --project --project-slug shop --atomic --source=worktree
