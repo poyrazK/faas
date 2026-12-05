@@ -48,9 +48,18 @@ func TestCheckRecipientWriteMode(t *testing.T) {
 
 // Every role task that checks a recipient writers mix with the fleet
 // recipient passes their write mode, so a post-quantum recipient cannot
-// reach them in auto or dual.
+// reach them in auto or dual. Runtime writers seal to one recipient in every
+// mode, so its check passes none: --writes "" would refuse a post-quantum
+// runtime key that apid seals to the fleet key alone.
 func TestSealDomainRoleRecipientChecksPassWriteMode(t *testing.T) {
-	for _, d := range []string{"alerting", "build", "delivery", "edge", "outbound", "runtime", "source", "storage"} {
+	runtime, err := os.ReadFile(filepath.Join("..", "..", "deploy", "ansible", "roles", "seal_domains", "tasks", "runtime.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(runtime), "- --writes") {
+		t.Error("runtime.yml: the runtime recipient check passes --writes, which refuses a post-quantum key in auto mode")
+	}
+	for _, d := range []string{"alerting", "build", "delivery", "edge", "outbound", "source", "storage"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "ansible", "roles", "seal_domains", "tasks", d+".yml"))
 		if err != nil {
 			t.Fatal(err)
@@ -94,5 +103,28 @@ func TestRemoveTextfileMetric(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("textfile still there: %v", err)
+	}
+}
+
+// A census with --previous that fails before it counts removes the classical
+// metric's file: an older count, 0 included, would keep a dashboard saying
+// the move to a post-quantum key is done after the census stopped running.
+func TestSealDomainCheckFailureRemovesClassicalMetric(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "classical.prom")
+	if err := writeSealDomainClassicalMetric(path, sealdomain.Outbound, 0); err != nil {
+		t.Fatal(err)
+	}
+	err := runSealDomainCheck(sealDomainCheckOptions{
+		dsn:         "postgres://%zz",
+		domain:      sealdomain.Outbound,
+		dir:         t.TempDir(),
+		previous:    true,
+		metricsFile: path,
+	})
+	if err == nil {
+		t.Fatal("check with an unparseable DSN passed")
+	}
+	if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+		t.Fatalf("classical metric left behind after a failed census: %v", statErr)
 	}
 }

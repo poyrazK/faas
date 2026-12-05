@@ -265,7 +265,10 @@
 # The recipient apid seals to must be the one readers published the probe
 # with; a recipient from another pair would seal to a key no reader holds.
 # Before any reader published the probe there is nothing to compare, which
-# is only acceptable while apid still seals to the fleet key too.
+# is only acceptable while apid still seals to the fleet key too. It passes
+# no --writes: runtime writers seal to one recipient in every write mode (the
+# fleet one, or the domain one in domain mode), so a post-quantum runtime key
+# never meets the classical fleet key in one envelope (ADR-20261203090749 §2).
 - name: seal_domains — check the runtime recipient against the published probe
   ansible.builtin.command:
     argv:
@@ -275,8 +278,6 @@
       - --domain
       - runtime
       - --recipient-only
-      - --writes
-      - "{{ faas_seal_domain_runtime_writes }}"
       - --db-env
       - "{{ faas_seal_domain_db_env }}"
       - --json
