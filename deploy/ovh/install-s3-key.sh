@@ -16,7 +16,9 @@
 # storage-env sets the FAAS_S3_* lines of storage.env (root:faas 0440,
 # docs/runbooks/GcpToOvhMigration.md phase 1 step 4) and keeps every other
 # line. rclone writes the [offhostbox] section of the backup rclone.conf
-# (root 0400, phase 1 step 8) and keeps every other section. log-archive
+# (root 0400, phase 1 step 8) and keeps every other section; when
+# [offhostbox] is already a crypt remote over the bucket, it replaces only
+# the key in [offhostbox-s3] and keeps the crypt layer. log-archive
 # writes the controller-local JSON that log_archive.credentials_src names
 # (0600, this machine).
 #
@@ -109,6 +111,33 @@ if op == "env":
     out += ["%s=%s" % kv for kv in sets.items()]
     summary = ", ".join(sets)
 else:
+    # A crypt remote in front of the key (docs/runbooks/PostgresBackup.md,
+    # "Encrypting the off-host copy") holds the backup encryption keys.
+    # Replacing it with the plain alias would send backups out unencrypted
+    # and drop the keys from this host, so keep it when it already roots at
+    # the alias target, and refuse when it roots somewhere else.
+    def body_of(name):
+        body, cur = {}, None
+        for l in lines:
+            m = re.match(r"^\s*\[(.+?)\]\s*$", l)
+            if m:
+                cur = m.group(1)
+            elif cur == name:
+                kv = re.match(r"^\s*([^=#;]+?)\s*=\s*(.*?)\s*$", l)
+                if kv:
+                    body[kv.group(1)] = kv.group(2)
+        return body
+    kept = []
+    for sec in list(data["sections"]):
+        if sec["body"].get("type") != "alias":
+            continue
+        have = body_of(sec["name"])
+        if have.get("type") != "crypt":
+            continue
+        if have.get("remote") != sec["body"].get("remote"):
+            sys.exit("install-s3-key: [%s] is a crypt remote over %s, not %s; change its remote by hand" % (sec["name"], have.get("remote"), sec["body"].get("remote")))
+        data["sections"].remove(sec)
+        kept.append(sec["name"])
     names = [s["name"] for s in data["sections"]]
     out, skip = [], False
     for l in lines:
@@ -122,6 +151,7 @@ else:
     for s in data["sections"]:
         out += ([""] if out else []) + ["[%s]" % s["name"]] + ["%s = %s" % kv for kv in s["body"].items()]
     summary = "; ".join("[%s] %s" % (s["name"], ", ".join(s["body"])) for s in data["sections"])
+    summary += "".join("; kept crypt [%s]" % n for n in kept)
 print("%s %s (%s:%s %s): %s" % ("would write" if dry == "1" else "writing", path, owner, group, perm, summary))
 if dry == "1":
     sys.exit(0)
