@@ -81,6 +81,33 @@ func (c *LocalCacheBackend) PutLocal(ctx context.Context, key string, r io.Reade
 	return nil
 }
 
+// nodeFirstPutKey carries the one key a context writes node-first.
+type nodeFirstPutKey struct{}
+
+type nodeFirstPut struct {
+	cache *LocalCacheBackend
+	key   string
+}
+
+// WithNodeFirstPut makes root's write of key under the returned context go to
+// this node's cache only, as a local-only entry (PutLocal), while every other
+// key, read and capability of root is unchanged (ADR-20261204195146: a
+// developer layer handed off before its upload). ok is false, and ctx is
+// returned as it was, when root keeps key in no node cache.
+func WithNodeFirstPut(ctx context.Context, root StorageBackend, key string) (context.Context, bool, error) {
+	cache, rel, err := CacheBackendForKey(root, key)
+	if err != nil || cache == nil {
+		return ctx, false, err
+	}
+	return context.WithValue(ctx, nodeFirstPutKey{}, nodeFirstPut{cache: cache, key: rel}), true, nil
+}
+
+// nodeFirstPutFor reports whether ctx writes key node-first into c.
+func (c *LocalCacheBackend) nodeFirstPutFor(ctx context.Context, key string) bool {
+	m, ok := ctx.Value(nodeFirstPutKey{}).(nodeFirstPut)
+	return ok && m.cache == c && m.key == key
+}
+
 // LocalOnly reports whether key is a local-only entry the parent has not
 // been given yet.
 func (c *LocalCacheBackend) LocalOnly(key string) bool {
