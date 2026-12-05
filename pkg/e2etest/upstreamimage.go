@@ -52,8 +52,11 @@ func CopyUpstreamImage(ctx context.Context, ref string, mirrors []string) (Upstr
 			DiffIDs []string `json:"diff_ids"`
 		} `json:"rootfs"`
 	}
-	if err := json.Unmarshal(config, &doc); err != nil || len(doc.RootFS.DiffIDs) != len(manifest.Layers) {
-		return UpstreamImageCopy{}, fmt.Errorf("e2etest: upstream config %s: %d diff_ids for %d layers (%v)", ref, len(doc.RootFS.DiffIDs), len(manifest.Layers), err)
+	if err := json.Unmarshal(config, &doc); err != nil {
+		return UpstreamImageCopy{}, fmt.Errorf("e2etest: upstream config %s: %w", ref, err)
+	}
+	if len(doc.RootFS.DiffIDs) != len(manifest.Layers) {
+		return UpstreamImageCopy{}, fmt.Errorf("e2etest: upstream config %s: %d diff_ids for %d layers", ref, len(doc.RootFS.DiffIDs), len(manifest.Layers))
 	}
 	out := UpstreamImageCopy{config: config, DiffIDs: doc.RootFS.DiffIDs}
 	for _, layer := range manifest.Layers {

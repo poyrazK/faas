@@ -1287,7 +1287,7 @@ var EnvContract = []EnvVar{
 	{Name: "FAAS_TEST_EXECUTION_TEMPLATE_BARRIER_ROOT", Owners: []string{"vmmd", "shared"}, Source: EnvSourceDevOnly, Note: "test-only root-owned template fault barrier; forbidden on production daemons"},
 	{Name: "FAAS_TEST_KERNEL", Owners: []string{"shared"}, Source: EnvSourceDevOnly, Note: "must never be set on a production host"},
 	{Name: "FAAS_TEST_RUN_FIXTURE_ROOT", Owners: []string{"vmmd", "shared"}, Source: EnvSourceDevOnly, Note: "root-owned qualification fixture boundary; forbidden on production daemons"},
-	{Name: "FAAS_TEST_UPSTREAM_BASE_REGISTRY", Owners: []string{"imaged"}, Source: EnvSourceDevOnly, Note: "metal acceptance serves the upstream base catalog from its own registry (ADR-20261205152258); refused on a named node"},
+	{Name: "FAAS_TEST_UPSTREAM_BASE_REGISTRY", Owners: []string{"imaged", "shared"}, Source: EnvSourceDevOnly, Note: "metal acceptance serves the upstream base catalog from its own registry (ADR-20261205152258); refused on a named node"},
 	{Name: "FAAS_TLS_CONTACT_EMAIL", Owners: []string{"shared"}, Source: EnvSourceDefault, Note: "legacy tenant-surface certificate issuer; production public TLS is upstream"},
 	{Name: "FAAS_TLS_CUTOVER_STATE_FILE", Owners: []string{"apid", "shared"}, Source: EnvSourceDefault, Note: "optional operator override for the durable issue #252 TLS cutover state path"},
 	{Name: "FAAS_TLS_DIR", Owners: []string{"vmmd"}, Source: EnvSourceDefault},
