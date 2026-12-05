@@ -59148,7 +59148,8 @@ SELECT id, deployment_id, route, method, status, latency_ms, count,
        cold_boot, trace_id, received_at, wake_id, instance_id,
        guest_duration_ms, guest_runtime, guest_outcome, guest_error_class,
        consumer_id, node_id, region, commit_sha, deployment_tag,
-       deployment_created_at, image_digest
+       deployment_created_at, image_digest,
+       (trace_id IS NOT NULL AND NOT trace_inferred AND spans_summary IS NOT NULL)::boolean AS has_trace_evidence
 FROM request_telemetry
 WHERE app_id = $1
   AND received_at >= $2
@@ -59235,6 +59236,7 @@ type ListRequestTelemetryByAppRow struct {
 	DeploymentTag       string
 	DeploymentCreatedAt string
 	ImageDigest         string
+	HasTraceEvidence    bool
 }
 
 // Canonical read pattern: "give me the last N requests for this app".
@@ -59294,6 +59296,7 @@ func (q *Queries) ListRequestTelemetryByApp(ctx context.Context, db DBTX, arg Li
 			&i.DeploymentTag,
 			&i.DeploymentCreatedAt,
 			&i.ImageDigest,
+			&i.HasTraceEvidence,
 		); err != nil {
 			return nil, err
 		}
@@ -59310,8 +59313,7 @@ SELECT id, app_id, deployment_id, route, method, status, latency_ms, count,
        cold_boot, trace_id, received_at, wake_id, instance_id,
        guest_duration_ms, guest_runtime, guest_outcome, guest_error_class,
        consumer_id, node_id, region, commit_sha, deployment_tag,
-       deployment_created_at, image_digest,
-       (trace_id IS NOT NULL AND NOT trace_inferred AND spans_summary IS NOT NULL)::boolean AS has_trace_evidence
+       deployment_created_at, image_digest
 FROM request_telemetry
 WHERE account_id = $1
   AND platform_tenant_id = $2
@@ -59365,7 +59367,6 @@ type ListRequestTelemetryByPlatformTenantRow struct {
 	DeploymentTag       string
 	DeploymentCreatedAt string
 	ImageDigest         string
-	HasTraceEvidence    bool
 }
 
 // Cross-app support view for a platform customer. Always constrain by both
@@ -59415,7 +59416,6 @@ func (q *Queries) ListRequestTelemetryByPlatformTenant(ctx context.Context, db D
 			&i.DeploymentTag,
 			&i.DeploymentCreatedAt,
 			&i.ImageDigest,
-			&i.HasTraceEvidence,
 		); err != nil {
 			return nil, err
 		}
