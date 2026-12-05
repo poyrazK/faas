@@ -51,6 +51,10 @@ const upstreamIndexCacheTTL = 10 * time.Minute
 // upstreamIndexRefreshTimeout bounds one refresh started from a deployment.
 const upstreamIndexRefreshTimeout = 30 * time.Second
 
+// upstreamIndexRetryAfterFailure is how soon a refresh that indexed nothing
+// is retried.
+const upstreamIndexRetryAfterFailure = 5 * time.Minute
+
 type upstreamIndexState struct {
 	mu        sync.Mutex
 	entries   []upstreamIndexEntry
@@ -111,6 +115,7 @@ func (h *Handler) RefreshUpstreamBaseIndex(ctx context.Context) error {
 	}
 	now := time.Now().UTC()
 	var firstErr error
+	indexed := 0
 	for _, base := range api.UpstreamBaseCatalog {
 		for _, tag := range base.Tags {
 			if err := h.indexUpstreamTag(ctx, resolver, be, base, tag, now); err != nil {
@@ -118,11 +123,18 @@ func (h *Handler) RefreshUpstreamBaseIndex(ctx context.Context) error {
 				if firstErr == nil {
 					firstErr = err
 				}
+				continue
 			}
+			indexed++
 		}
 	}
 	h.upstreamIndex.mu.Lock()
 	h.upstreamIndex.refreshed = now
+	if indexed == 0 {
+		// Nothing resolved (registry down, rate limited): retry soon rather
+		// than a full refresh interval later.
+		h.upstreamIndex.refreshed = now.Add(upstreamIndexRetryAfterFailure - api.UpstreamBaseIndexRefresh)
+	}
 	h.upstreamIndex.loadedAt = time.Time{} // re-read what this and other nodes wrote
 	h.upstreamIndex.mu.Unlock()
 	return firstErr
@@ -307,8 +319,10 @@ func matchUpstreamBase(entries []upstreamIndexEntry, diffIDs []string) (upstream
 // upstreamBaseFor finds the upstream base the selected image starts with, for
 // an account the flag releases. Only a resolved (evidence-backed) image is
 // eligible: the base producer check needs its chain.
-func (h *Handler) upstreamBaseFor(ctx context.Context, app state.App, acct state.Account, prepared preparedContainerWorkload) (upstreamMatch, bool) {
-	if !h.upstreamBasesOn(app, acct) || prepared.Evidence == nil {
+func (h *Handler) upstreamBaseFor(ctx context.Context, app state.App, dep state.Deployment, acct state.Account, prepared preparedContainerWorkload) (upstreamMatch, bool) {
+	// Only a direct container image may record a runtime_base: schedd refuses
+	// one on a function or an app with a runtime (sched.deploymentBaseKey).
+	if !isDirectOCIImage(app, dep) || !h.upstreamBasesOn(app, acct) || prepared.Evidence == nil {
 		return upstreamMatch{}, false
 	}
 	image, err := imagechain.Validate(prepared.Evidence, prepared.SourceDigest, prepared.Digest)
@@ -385,10 +399,46 @@ func (h *Handler) EnsureUpstreamBase(ctx context.Context, runtime, ref, arch str
 		!h.upstreamRepositoryMatches(base, parsed) {
 		return BaseStageResult{}, fmt.Errorf("imaged: upstream base %s does not name %s", runtime, ref)
 	}
-	h.runtimeBaseMu.Lock()
-	defer h.runtimeBaseMu.Unlock()
+	h.upstreamBaseMu.Lock()
+	defer h.upstreamBaseMu.Unlock()
 	key := storagekey.BaseForArch(runtime, arch)
-	return h.EnsureBaseExt4(withUpstreamBaseStage(ctx), ref, key, storagekey.BaseDigestForArch(runtime, arch), key, "", "")
+	digestKey := storagekey.BaseDigestForArch(runtime, arch)
+	if err := h.forgetCollectedUpstreamBase(ctx, key, digestKey); err != nil {
+		return BaseStageResult{}, err
+	}
+	return h.EnsureBaseExt4(withUpstreamBaseStage(ctx), ref, key, digestKey, key, "", "")
+}
+
+// forgetCollectedUpstreamBase evicts this node's cached copy of a base that
+// GC removed from the shared store. Its producer row outlives the objects, so
+// the verified-base path would otherwise accept the cached bytes and never
+// publish them again, leaving other nodes without drive0. With the cache gone
+// the stage rebuilds and republishes the base, its sidecars and its scan.
+func (h *Handler) forgetCollectedUpstreamBase(ctx context.Context, key, digestKey string) error {
+	be, err := h.storageFor()
+	if err != nil {
+		return err
+	}
+	cache, rel, err := storage.CacheBackendForKey(be, key)
+	if err != nil || cache == nil {
+		return err // not cache-backed: GC removed the only copy
+	}
+	rc, err := cache.GetParent(ctx, rel)
+	if err == nil {
+		return rc.Close()
+	}
+	if !errors.Is(err, storage.ErrNotFound) {
+		return fmt.Errorf("imaged: check shared upstream base %s: %w", key, err)
+	}
+	for _, k := range []string{key, digestKey} {
+		if c, r, err := storage.CacheBackendForKey(be, k); err == nil && c != nil {
+			if err := c.EvictLocal(r); err != nil {
+				return fmt.Errorf("imaged: evict collected upstream base %s: %w", k, err)
+			}
+		}
+	}
+	h.log.Info("imaged: upstream base was collected from the shared store; restaging", "key", key)
+	return nil
 }
 
 func (h *Handler) upstreamRepositoryMatches(base api.UpstreamBase, ref oci.Reference) bool {
@@ -449,8 +499,8 @@ func (h *Handler) CollectUpstreamBases(ctx context.Context, now time.Time) error
 	// lock after a deployment records its base), and read the deployments
 	// only once holding it: a deployment that records a base after this read
 	// waits for the lock and restages anything deleted here.
-	h.runtimeBaseMu.Lock()
-	defer h.runtimeBaseMu.Unlock()
+	h.upstreamBaseMu.Lock()
+	defer h.upstreamBaseMu.Unlock()
 	used, err := h.usedUpstreamBases(ctx)
 	if err != nil {
 		return err

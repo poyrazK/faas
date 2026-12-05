@@ -193,23 +193,36 @@ func TestUpstreamBaseForNeedsTheFlagAndAChain(t *testing.T) {
 	customer := upstreamTestImage(t, "registry.example/team/app", diffs("alpine", "node22", "app"))
 	prepared := preparedContainerWorkload{ImageResolution: customer}
 	app, acct := state.App{Slug: "shop"}, state.Account{ID: "acct-1", Plan: api.PlanFree}
+	dep := state.Deployment{Kind: state.DeploymentKindImage}
 
-	if _, ok := h.upstreamBaseFor(ctx, app, acct, prepared); ok {
+	if _, ok := h.upstreamBaseFor(ctx, app, dep, acct, prepared); ok {
 		t.Fatal("matched with the flag unwired")
 	}
 	h.WithUpstreamBasesRelease(func(s platformflags.Subject) bool { return s.AccountID == "acct-1" })
-	got, ok := h.upstreamBaseFor(ctx, app, acct, prepared)
+	got, ok := h.upstreamBaseFor(ctx, app, dep, acct, prepared)
 	if !ok || got.Runtime != api.UpstreamBaseRuntime("node22-alpine", node.Digest) || got.Entry.Reference != node.Reference {
 		t.Fatalf("upstreamBaseFor = %+v %v", got, ok)
 	}
-	if _, ok := h.upstreamBaseFor(ctx, app, state.Account{ID: "acct-2"}, prepared); ok {
+	if _, ok := h.upstreamBaseFor(ctx, app, dep, state.Account{ID: "acct-2"}, prepared); ok {
 		t.Fatal("matched for an account the flag does not release")
 	}
-	if _, ok := h.upstreamBaseFor(ctx, app, acct, preparedContainerWorkload{}); ok {
+	// schedd boots a runtime_base only for a direct container image.
+	for name, a := range map[string]state.App{
+		"app with a runtime": {Slug: "shop", Runtime: "node22"},
+		"function":           {Slug: "shop", Type: state.AppTypeFunction},
+	} {
+		if _, ok := h.upstreamBaseFor(ctx, a, dep, acct, prepared); ok {
+			t.Fatalf("matched a %s", name)
+		}
+	}
+	if _, ok := h.upstreamBaseFor(ctx, app, state.Deployment{Kind: state.DeploymentKindTarball}, acct, prepared); ok {
+		t.Fatal("matched a tarball deployment")
+	}
+	if _, ok := h.upstreamBaseFor(ctx, app, dep, acct, preparedContainerWorkload{}); ok {
 		t.Fatal("matched an image without a resolved chain")
 	}
 	other := preparedContainerWorkload{ImageResolution: upstreamTestImage(t, "registry.example/team/app", diffs("debian", "app"))}
-	if _, ok := h.upstreamBaseFor(ctx, app, acct, other); ok {
+	if _, ok := h.upstreamBaseFor(ctx, app, dep, acct, other); ok {
 		t.Fatal("matched an image on another base")
 	}
 }

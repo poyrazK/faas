@@ -357,6 +357,10 @@ type Handler struct {
 	// guard they could concurrently rebuild the same ext4 and race the
 	// StorageBackend publication.
 	runtimeBaseMu sync.Mutex
+	// upstreamBaseMu serializes upstream base staging with upstream base GC
+	// (ADR-20261205152258), apart from runtimeBaseMu so a customer's base
+	// pull never delays platform runtime-base staging.
+	upstreamBaseMu sync.Mutex
 	// runtimeBaseStagingEnabled is true only for the production daemon. The
 	// in-memory handler constructors used by unit tests intentionally keep
 	// the build pipeline hermetic and do not need shared ext4 staging.
@@ -2857,7 +2861,7 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 		// falls back to the full-rootfs path below, as before.
 		upstreamRuntime := ""
 		if errors.Is(err, oci.ErrLayersNotAboveBase) && dep.FullRootfsOverride == nil {
-			if match, ok := h.upstreamBaseFor(ctx, app, acct, prepared); ok {
+			if match, ok := h.upstreamBaseFor(ctx, app, dep, acct, prepared); ok {
 				// Record the base first: schedd boots runtime_base as drive0,
 				// and upstream base GC keeps every base a deployment records,
 				// so a base reused from an earlier stage cannot be collected
