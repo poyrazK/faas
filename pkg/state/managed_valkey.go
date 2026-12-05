@@ -511,23 +511,8 @@ var _ ManagedValkeyCacheHistoryReader = (*MemStore)(nil)
 
 // ManagedValkeyCacheHistoryAppIDs implements ManagedValkeyCacheHistoryReader.
 func (s *PgStore) ManagedValkeyCacheHistoryAppIDs(ctx context.Context, accountID string) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `
-		select app_id::text from managed_valkey_cache_history
-		where account_id = $1
-		order by created_at, app_id`, accountID)
-	if err != nil {
-		return nil, mapErr(err)
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, mapErr(err)
-		}
-		ids = append(ids, id)
-	}
-	return ids, mapErr(rows.Err())
+	ids, err := sqlc.New().ListManagedValkeyCacheHistoryAppIDs(ctx, s.pool, uuidToPgtype(accountID))
+	return ids, mapErr(err)
 }
 
 // ManagedValkeyCacheHistoryAppIDs implements ManagedValkeyCacheHistoryReader.

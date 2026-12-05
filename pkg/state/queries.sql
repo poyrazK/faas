@@ -10809,6 +10809,14 @@ WHERE g.account_id = sqlc.arg(account_id)::uuid
   AND a.status <> 'deleted' AND a.deleted_at IS NULL
 ORDER BY g.cache_app_id, a.slug;
 
+-- name: ListManagedValkeyCacheHistoryAppIDs :many
+-- Every cache app the account has had, deleted and purged ones included, so
+-- billing keeps their label.
+SELECT app_id::text AS app_id
+FROM managed_valkey_cache_history
+WHERE account_id = sqlc.arg(account_id)::uuid
+ORDER BY created_at, app_id;
+
 -- name: ListManagedValkeyCacheGrantsOfDeletedApps :many
 -- A cache's bindings held by soft-deleted apps. Deleting the cache drops
 -- them, so a restored app never comes back with a URL to a deleted cache.

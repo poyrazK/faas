@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -265,11 +266,74 @@ func startServiceTCPProxy(ctx context.Context, deps runDeps, addr string, servic
 // A caller without a binding (a standalone app under the account policy)
 // reaches a cache from production only. A caller with no deployment is a
 // legacy production instance.
+//
+// Answers are kept for cacheEnvironmentFresh, so a pool opening many short
+// connections does not read Postgres twice per connection, and a read that
+// fails falls back to an answer up to cacheEnvironmentStale old (code review
+// 2026-12-05). A binding change reaches the proxy within the fresh window.
 func newServiceTCPCacheEnvironmentCheck(store state.Store) func(context.Context, string, string, string) (bool, error) {
 	grants, ok := store.(state.ManagedValkeyGrantStore)
 	if !ok {
 		return nil
 	}
+	check := cacheEnvironmentCheck(store, grants)
+	memo := &cacheEnvironmentMemo{entries: map[string]cacheEnvironmentAnswer{}}
+	return func(ctx context.Context, callerAppID, callerDeploymentID, cacheAppID string) (bool, error) {
+		key := callerAppID + "\x00" + callerDeploymentID + "\x00" + cacheAppID
+		now := time.Now()
+		cached, found := memo.get(key)
+		if found && now.Sub(cached.at) < cacheEnvironmentFresh {
+			return cached.allowed, nil
+		}
+		allowed, err := check(ctx, callerAppID, callerDeploymentID, cacheAppID)
+		if err != nil {
+			if found && now.Sub(cached.at) < cacheEnvironmentStale {
+				return cached.allowed, nil
+			}
+			return false, err
+		}
+		memo.put(key, cacheEnvironmentAnswer{allowed: allowed, at: now})
+		return allowed, nil
+	}
+}
+
+const (
+	cacheEnvironmentFresh      = 15 * time.Second
+	cacheEnvironmentStale      = 5 * time.Minute
+	cacheEnvironmentMemoMaxLen = 10_000
+)
+
+type cacheEnvironmentAnswer struct {
+	allowed bool
+	at      time.Time
+}
+
+// cacheEnvironmentMemo keeps recent environment answers. It is cleared when
+// it grows past cacheEnvironmentMemoMaxLen; answers are cheap to recompute.
+type cacheEnvironmentMemo struct {
+	mu      sync.Mutex
+	entries map[string]cacheEnvironmentAnswer
+}
+
+func (m *cacheEnvironmentMemo) get(key string) (cacheEnvironmentAnswer, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	answer, ok := m.entries[key]
+	return answer, ok
+}
+
+func (m *cacheEnvironmentMemo) put(key string, answer cacheEnvironmentAnswer) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.entries) >= cacheEnvironmentMemoMaxLen {
+		clear(m.entries)
+	}
+	m.entries[key] = answer
+}
+
+// cacheEnvironmentCheck reads the caller deployment's environment and the
+// caller's binding to the cache.
+func cacheEnvironmentCheck(store state.Store, grants state.ManagedValkeyGrantStore) func(context.Context, string, string, string) (bool, error) {
 	return func(ctx context.Context, callerAppID, callerDeploymentID, cacheAppID string) (bool, error) {
 		scope := api.DefaultEnvScope
 		if callerDeploymentID != "" {

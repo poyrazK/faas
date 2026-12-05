@@ -56740,6 +56740,35 @@ func (q *Queries) ListManagedValkeyCacheGrantsOfDeletedApps(ctx context.Context,
 	return items, nil
 }
 
+const listManagedValkeyCacheHistoryAppIDs = `-- name: ListManagedValkeyCacheHistoryAppIDs :many
+SELECT app_id::text AS app_id
+FROM managed_valkey_cache_history
+WHERE account_id = $1::uuid
+ORDER BY created_at, app_id
+`
+
+// Every cache app the account has had, deleted and purged ones included, so
+// billing keeps their label.
+func (q *Queries) ListManagedValkeyCacheHistoryAppIDs(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]string, error) {
+	rows, err := db.Query(ctx, listManagedValkeyCacheHistoryAppIDs, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var app_id string
+		if err := rows.Scan(&app_id); err != nil {
+			return nil, err
+		}
+		items = append(items, app_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMatchingEventSubscriptionsForAccount = `-- name: ListMatchingEventSubscriptionsForAccount :many
 select s.id, s.account_id, s.app_id, s.source, s.type, s.filter, s.enabled, s.created_at, s.updated_at, s.routing_retry_policy, s.schema_versions, s.acknowledgment_lease_seconds, s.deployment_scope, s.environment_id, s.clone_paused
 from event_subscriptions s

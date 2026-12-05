@@ -393,18 +393,22 @@ func (s *server) deleteRedisCache(w http.ResponseWriter, r *http.Request, acct s
 		s.refuseRedisChange(w, r, app, problem, nil)
 		return
 	}
-	s.dropDeletedAppBindings(r.Context(), acct, app)
 	// The ordinary app delete tears down the VM and its snapshots; the
 	// marker row goes with the app (ON DELETE CASCADE at purge).
 	r.SetPathValue("slug", app.Slug)
-	s.deleteApp(w, r, acct)
+	recorder := &statusRecorder{ResponseWriter: w}
+	s.deleteApp(recorder, r, acct)
+	if recorder.status >= 200 && recorder.status < 300 {
+		s.dropDeletedAppBindings(context.WithoutCancel(r.Context()), acct, app)
+	}
 }
 
 // dropDeletedAppBindings removes the cache's bindings held by soft-deleted
-// apps, and the URL each one set, before the cache goes. A deleted app does
-// not block the delete, but restoring it brought back a URL to a deleted
-// cache with no warning (prod hunt 2026-12-05). Failures are logged: the
-// cache's delete still proceeds and the proxy refuses the dangling URL.
+// apps, and the URL each one set, once the cache is deleted. A deleted app
+// does not block the delete, but restoring it brought back a URL to a deleted
+// cache with no warning (prod hunt 2026-12-05). It runs only after the delete
+// succeeded, so a refused delete keeps them. Failures are logged: the proxy
+// refuses the dangling URL.
 func (s *server) dropDeletedAppBindings(ctx context.Context, acct state.Account, cacheApp state.App) {
 	reader, ok := s.store.(state.ManagedValkeyDeletedGrantsReader)
 	grants, isGrantStore := s.store.(state.ManagedValkeyGrantStore)
@@ -416,10 +420,9 @@ func (s *server) dropDeletedAppBindings(ctx context.Context, acct state.Account,
 		s.log.WarnContext(ctx, "apid: redis delete: list deleted apps' bindings", "cache_app_id", cacheApp.ID, "err", err)
 		return
 	}
-	url := api.ManagedValkeyURL(cacheApp.Slug)
 	for _, grant := range held {
 		if grant.EnvKey != "" {
-			s.dropCacheVariable(ctx, acct, state.App{ID: grant.AppID}, state.ManagedValkeyGrantScope(grant.Scope), grant.EnvKey, url)
+			s.dropCacheVariable(ctx, acct, state.App{ID: grant.AppID}, state.ManagedValkeyGrantScope(grant.Scope), grant.EnvKey, cacheApp.Slug)
 		}
 		if _, err := grants.RevokeManagedValkeyCacheGrant(ctx, cacheApp.ID, grant.AppID); err != nil && !errors.Is(err, state.ErrNotFound) {
 			s.log.WarnContext(ctx, "apid: redis delete: drop deleted app's binding", "cache_app_id", cacheApp.ID, "app_id", grant.AppID, "err", err)
@@ -845,6 +848,10 @@ func (s *server) bindRedisCache(w http.ResponseWriter, r *http.Request, acct sta
 		s.refuseRedisChange(w, r, cacheApp, problem, nil)
 		return
 	}
+	if problem := s.redisBoundInOtherEnvironment(r.Context(), cacheApp, target, scope); problem != nil {
+		s.refuseRedisChange(w, r, cacheApp, problem, nil)
+		return
+	}
 	// The variable first: a grant recorded for a bind that then failed
 	// would claim a variable and source the app never got.
 	limits := api.MustLimitsFor(acct.Plan)
@@ -954,6 +961,9 @@ func (s *server) grantRedisCache(ctx context.Context, acct state.Account, cacheA
 	grants, ok := s.store.(state.ManagedValkeyGrantStore)
 	if !ok {
 		return api.ErrCapacity("Redis-compatible caches are unavailable on this installation")
+	}
+	if problem := s.redisBoundInOtherEnvironment(ctx, cacheApp, app, scope); problem != nil {
+		return problem
 	}
 	if err := grants.GrantManagedValkeyCache(ctx, state.ManagedValkeyCacheGrant{
 		CacheAppID: cacheApp.ID, AppID: app.ID, AccountID: acct.ID, EnvKey: envKey, Source: source, Scope: scope}); err != nil {

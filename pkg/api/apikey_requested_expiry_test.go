@@ -20,6 +20,7 @@ func TestRequestedAPIKeyExpiry(t *testing.T) {
 		{"two hours", nil, 7200, now.Add(2 * time.Hour), false},
 		{"too short", nil, 30, time.Time{}, true},
 		{"negative", nil, -5, time.Time{}, true},
+		{"overflowing", nil, 9223372037, time.Time{}, true},
 		{"past default", nil, int64((DefaultAPIKeyLifetimeDays + 1) * 24 * 3600), time.Time{}, true},
 		{"agent past its default", []string{ScopeAgent}, int64(AgentKeyLifetime/time.Second) + 1, time.Time{}, true},
 	} {

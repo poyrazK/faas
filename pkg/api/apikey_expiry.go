@@ -31,13 +31,13 @@ func RequestedAPIKeyExpiry(scopes []string, expiresInS int64, now time.Time) (*t
 	if expiresInS == 0 {
 		return def, nil
 	}
-	lifetime := time.Duration(expiresInS) * time.Second
-	if expiresInS < 0 || lifetime < MinAPIKeyRequestedLifetime {
+	// Compare in seconds: multiplying a huge value into a Duration wraps.
+	if expiresInS < int64(MinAPIKeyRequestedLifetime/time.Second) {
 		return nil, fmt.Errorf("a key must live at least %s (asked for %ds)", MinAPIKeyRequestedLifetime, expiresInS)
 	}
-	if longest := def.Sub(now.UTC()); lifetime > longest {
+	if longest := def.Sub(now.UTC()); expiresInS > int64(longest/time.Second) {
 		return nil, fmt.Errorf("a key can live at most %d days, its default (asked for %ds)", int(longest.Hours()/24), expiresInS)
 	}
-	t := now.UTC().Add(lifetime)
+	t := now.UTC().Add(time.Duration(expiresInS) * time.Second)
 	return &t, nil
 }

@@ -76,14 +76,21 @@ func exportRedisCaches(ctx context.Context, client projectExportClient, project 
 
 // exportRedisServiceName names a cache's service: a Compose-provided cache
 // (<project>-<service>) gets its service name back; any name another
-// service already has keeps the full cache name.
+// service already has keeps the full cache name, and a name that is still
+// taken gets a numeric suffix, so one cache never replaces another's service.
 func exportRedisServiceName(project, cache string, services map[string]composeService) string {
 	if name, ok := strings.CutPrefix(cache, project+"-"); ok && name != "" {
 		if _, taken := services[name]; !taken {
 			return name
 		}
 	}
-	return cache
+	name := cache
+	for n := 2; ; n++ {
+		if _, taken := services[name]; !taken {
+			return name
+		}
+		name = cache + "-" + strconv.Itoa(n)
+	}
 }
 
 // exportRedisService runs the cache's size and eviction policy.
