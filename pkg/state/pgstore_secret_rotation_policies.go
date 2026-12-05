@@ -80,3 +80,18 @@ func (s *PgStore) ListSecretRotationPolicies(ctx context.Context, accountID stri
 	sortSecretRotationPolicies(out)
 	return out, nil
 }
+
+func (s *PgStore) ListSecretRotationPolicyOwners(ctx context.Context, after string, limit int) ([]string, error) {
+	if after == "" {
+		after = "00000000-0000-0000-0000-000000000000"
+	}
+	rows, err := sqlc.New().ListSecretRotationPolicyOwners(ctx, s.pool, sqlc.ListSecretRotationPolicyOwnersParams{After: mustPgUUID(after), Lim: int32(limit)})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make([]string, 0, len(rows))
+	for _, id := range rows {
+		out = append(out, pgUUIDString(id))
+	}
+	return out, nil
+}

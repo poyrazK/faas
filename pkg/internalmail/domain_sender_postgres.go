@@ -155,6 +155,15 @@ func (s *PGStore) beginScheduled(ctx context.Context, r Recipient, selector stri
 			return err
 		}
 	}
+	dueGate, dueBound := ctx.Value(secretRotationDueSubmissionGateKey{}).(func() bool)
+	if dueBound {
+		if dueGate == nil || !dueGate() {
+			return ErrDisabled
+		}
+		if err := s.shareSecretRotationDueAccount(ctx, tx, r); err != nil {
+			return err
+		}
+	}
 	restoredGate, restoredBound := ctx.Value(accountRestoredSubmissionGateKey{}).(func() bool)
 	if restoredBound {
 		if restoredGate == nil || !restoredGate() {

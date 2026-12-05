@@ -2,10 +2,14 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/mailoutbox"
 	"github.com/onebox-faas/faas/pkg/apid/secretrotation"
+	"github.com/onebox-faas/faas/pkg/internalmail"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -46,4 +50,33 @@ func (s *server) registerSecretRotationRoutes(mux *http.ServeMux) {
 				svc.AppReport(w, r, app)
 			}
 		}))))
+}
+
+// secretRotationDigestInterval is how often the weekly digest sweep looks
+// for owners it has not mailed this week (ADR-20261205144951 §5).
+const secretRotationDigestInterval = time.Hour
+
+// runSecretRotationDigest runs the weekly digest sweep while the
+// secret_rotation_digest_enabled runtime flag is on.
+func (s *server) runSecretRotationDigest(ctx context.Context) {
+	if s.store == nil {
+		return
+	}
+	digest := &secretrotation.Digest{Store: s.store, Log: s.log, Notify: s.noticeSecretRotationDue,
+		Enabled: func() bool { return s.runtimeBool(runtimeConfigSecretRotationDigest, false) }}
+	digest.Run(ctx, secretRotationDigestInterval)
+}
+
+// noticeSecretRotationDue queues one recipient's digest. With the outbox off
+// there is nothing to queue and nothing to retry.
+func (s *server) noticeSecretRotationDue(ctx context.Context, recipient string, notice secretrotation.DigestNotice) error {
+	if s.deletionMailOutbox == nil {
+		return nil
+	}
+	err := s.deletionMailOutbox.NoticeSecretRotationDue(ctx, recipient, mailoutbox.SecretRotationDueNotice{
+		OwnerAccountID: notice.OwnerAccountID, WeekStart: notice.WeekStart, Digest: notice.Digest, RecordedAt: notice.RecordedAt})
+	if errors.Is(err, internalmail.ErrDisabled) {
+		return nil
+	}
+	return err
 }

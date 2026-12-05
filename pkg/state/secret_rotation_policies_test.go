@@ -13,6 +13,7 @@ import (
 
 type secretRotationTestStore interface {
 	state.SecretRotationPolicyStore
+	state.SecretRotationPolicyOwnerLister
 	state.SecretGroupStore
 	CreateAccount(context.Context, string, api.Plan) (state.Account, error)
 	CreateProject(context.Context, state.Project) (state.Project, error)
@@ -101,6 +102,13 @@ func TestSecretRotationPolicies(t *testing.T) {
 			}
 			if others, err := s.ListSecretRotationPolicies(ctx, other.ID); err != nil || len(others) != 0 {
 				t.Fatalf("other owner sees %v, %v", others, err)
+			}
+			// The digest pages owners with a policy; other has none.
+			if owners, err := s.ListSecretRotationPolicyOwners(ctx, "", 10); err != nil || len(owners) != 1 || owners[0] != account.ID {
+				t.Fatalf("owners = %v, %v; want only %s", owners, err, account.ID)
+			}
+			if owners, err := s.ListSecretRotationPolicyOwners(ctx, account.ID, 10); err != nil || len(owners) != 0 {
+				t.Fatalf("owners after the last = %v, %v", owners, err)
 			}
 
 			// A deleted group or project takes its policies with it.

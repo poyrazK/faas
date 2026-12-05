@@ -45,9 +45,18 @@ type SecretRotationPolicyStore interface {
 	ListSecretRotationPolicies(ctx context.Context, accountID string) ([]SecretRotationPolicy, error)
 }
 
+// SecretRotationPolicyOwnerLister pages the accounts that keep at least one
+// rotation policy, in account ID order after the given ID, for the weekly
+// digest (ADR-20261205144951 §5).
+type SecretRotationPolicyOwnerLister interface {
+	ListSecretRotationPolicyOwners(ctx context.Context, after string, limit int) ([]string, error)
+}
+
 var (
-	_ SecretRotationPolicyStore = (*MemStore)(nil)
-	_ SecretRotationPolicyStore = (*PgStore)(nil)
+	_ SecretRotationPolicyStore       = (*MemStore)(nil)
+	_ SecretRotationPolicyStore       = (*PgStore)(nil)
+	_ SecretRotationPolicyOwnerLister = (*MemStore)(nil)
+	_ SecretRotationPolicyOwnerLister = (*PgStore)(nil)
 )
 
 var (
@@ -132,6 +141,24 @@ func (m *MemStore) ListSecretRotationPolicies(_ context.Context, accountID strin
 		}
 	}
 	sortSecretRotationPolicies(out)
+	return out, nil
+}
+
+func (m *MemStore) ListSecretRotationPolicyOwners(_ context.Context, after string, limit int) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	seen := map[string]bool{}
+	out := make([]string, 0)
+	for _, p := range m.secretRotationPolicies {
+		if p.AccountID > after && !seen[p.AccountID] && m.secretRotationTargetLiveLocked(p) {
+			seen[p.AccountID] = true
+			out = append(out, p.AccountID)
+		}
+	}
+	sort.Strings(out)
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
 	return out, nil
 }
 

@@ -31,6 +31,13 @@ FROM secret_rotation_policies
 WHERE account_id = sqlc.arg(account_id)::uuid
 ORDER BY target_kind, target_id NULLS FIRST, scope, key;
 
+-- name: ListSecretRotationPolicyOwners :many
+-- The weekly digest's owners (ADR-20261205144951 §5), paged by account ID.
+SELECT DISTINCT account_id FROM secret_rotation_policies
+WHERE account_id > sqlc.arg(after)::uuid
+ORDER BY account_id
+LIMIT sqlc.arg(lim)::int;
+
 -- name: LockSecretRotationPolicies :exec
 -- Serializes one owner's policy writes so the count limit holds.
 SELECT pg_advisory_xact_lock(hashtextextended('secret_rotation_policies:' || sqlc.arg(account_id)::uuid::text, 0));

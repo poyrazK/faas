@@ -98,6 +98,39 @@ func (q *Queries) ListSecretRotationPolicies(ctx context.Context, db DBTX, accou
 	return items, nil
 }
 
+const listSecretRotationPolicyOwners = `-- name: ListSecretRotationPolicyOwners :many
+SELECT DISTINCT account_id FROM secret_rotation_policies
+WHERE account_id > $1::uuid
+ORDER BY account_id
+LIMIT $2::int
+`
+
+type ListSecretRotationPolicyOwnersParams struct {
+	After pgtype.UUID
+	Lim   int32
+}
+
+// The weekly digest's owners (ADR-20261205144951 §5), paged by account ID.
+func (q *Queries) ListSecretRotationPolicyOwners(ctx context.Context, db DBTX, arg ListSecretRotationPolicyOwnersParams) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, listSecretRotationPolicyOwners, arg.After, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var account_id pgtype.UUID
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockSecretRotationPolicies = `-- name: LockSecretRotationPolicies :exec
 SELECT pg_advisory_xact_lock(hashtextextended('secret_rotation_policies:' || $1::uuid::text, 0))
 `

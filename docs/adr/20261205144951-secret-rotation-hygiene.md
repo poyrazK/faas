@@ -144,6 +144,17 @@ outbox kind, `secret_rotation_due`, built like `quota_warning`, behind the
 hot runtime flag `secret_rotation_digest_enabled` (default off until
 verified on production).
 
+As built (slice 4): like every platform mail kind, the template also has its
+own unit gate, `FAAS_INTERNAL_MAIL_SECRET_ROTATION_DUE_OUTBOX_ENABLED`, on
+apid and maild; the runtime flag turns the sweep on, the unit gate lets it
+queue mail. apid sweeps hourly from Monday 00:00 UTC, so a digest missed on
+Monday (apid down, flag turned on mid-week) goes out later that week, still
+at most once: `secret_rotation_digest_notices` records each owner, recipient
+and ISO week in the transaction that queues the email. "An organization's
+owners" are its members with the owner role, not removed. The digest is
+modeled on `managed_postgres_awake` (one sealed snapshot per email), not
+`quota_warning`.
+
 ## Consequences
 
 - Age means "value changed", so re-entering the same value or a platform
