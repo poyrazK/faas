@@ -51,6 +51,9 @@ class EventReceiptRoutingResponse:
     filter_reason: EventReceiptRoutingResponseFilterReason | Unset = UNSET
     """Filter reason in the event receipt routing response: why routing was filtered without consuming a routing
     attempt."""
+    filter_reason_code: str | Unset = UNSET
+    """Reason the receipt was filtered, such as a schema mismatch, a content mismatch, or an unavailable
+    subscription."""
     retry_stop_reason: EventReceiptRoutingResponseRetryStopReason | Unset = UNSET
     """Retry stop reason in the event receipt routing response: why automatic routing retries stopped; failure_code
     retains the underlying cause."""
@@ -101,6 +104,8 @@ class EventReceiptRoutingResponse:
         filter_reason: str | Unset = UNSET
         if not isinstance(self.filter_reason, Unset):
             filter_reason = self.filter_reason
+
+        filter_reason_code = self.filter_reason_code
 
         retry_stop_reason: str | Unset = UNSET
         if not isinstance(self.retry_stop_reason, Unset):
@@ -160,6 +165,8 @@ class EventReceiptRoutingResponse:
             field_dict["routing_retry_policy"] = routing_retry_policy
         if filter_reason is not UNSET:
             field_dict["filter_reason"] = filter_reason
+        if filter_reason_code is not UNSET:
+            field_dict["filter_reason_code"] = filter_reason_code
         if retry_stop_reason is not UNSET:
             field_dict["retry_stop_reason"] = retry_stop_reason
         if retry_spent_ms is not UNSET:
@@ -226,6 +233,8 @@ class EventReceiptRoutingResponse:
             filter_reason = UNSET
         else:
             filter_reason = check_event_receipt_routing_response_filter_reason(_filter_reason)
+
+        filter_reason_code = d.pop("filter_reason_code", UNSET)
 
         _retry_stop_reason = d.pop("retry_stop_reason", UNSET)
         retry_stop_reason: EventReceiptRoutingResponseRetryStopReason | Unset
@@ -294,6 +303,7 @@ class EventReceiptRoutingResponse:
             delivery_age_override=delivery_age_override,
             routing_retry_policy=routing_retry_policy,
             filter_reason=filter_reason,
+            filter_reason_code=filter_reason_code,
             retry_stop_reason=retry_stop_reason,
             retry_spent_ms=retry_spent_ms,
             generation_capacity_deferrals=generation_capacity_deferrals,

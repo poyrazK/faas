@@ -1507,3 +1507,22 @@ func SandboxCaptureTimeout(spec SandboxSpec) time.Duration { return sandboxCaptu
 func PrewarmHasHeadroom(residentMB, ceilingMB, ramMB int) bool {
 	return prewarmHasHeadroom(residentMB, ceilingMB, ramMB)
 }
+
+// WithPendingLayerPlacementForTest exposes withPendingLayerPlacement
+// (ADR-20261204195146).
+func (e *Engine) WithPendingLayerPlacementForTest(ctx context.Context, r Request, app state.App, dep state.Deployment) (Request, error) {
+	return e.withPendingLayerPlacement(ctx, r, app, dep)
+}
+
+// RetryPendingLayerPlacementForTest exposes retryPendingLayerPlacement.
+func (e *Engine) RetryPendingLayerPlacementForTest(ctx context.Context, r *Request, deploymentID string, placeErr error) (bool, error) {
+	return e.retryPendingLayerPlacement(ctx, r, deploymentID, placeErr)
+}
+
+// SetPendingLayerPollForTest shortens the pending-layer poll; the returned
+// func restores it.
+func SetPendingLayerPollForTest(d time.Duration) func() {
+	old := pendingLayerPoll
+	pendingLayerPoll = d
+	return func() { pendingLayerPoll = old }
+}

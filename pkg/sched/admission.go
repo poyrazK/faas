@@ -360,6 +360,10 @@ type Request struct {
 	// list refuses every node, because no node can send from the address.
 	StaticEgressPinned  bool
 	StaticEgressNodeIDs []string
+	// PendingLayerNodeID restricts placement to the node whose cache holds
+	// the only copy of the deployment's app layer while its upload runs
+	// (ADR-20261204195146). Empty means the shared store holds the layer.
+	PendingLayerNodeID string
 	// PrioritizeSnapshotLocality is reserved for an authenticated deployment
 	// smoke. The candidate's first public request must use a fitting node
 	// already holding its snapshot when one is known; choosing an empty node

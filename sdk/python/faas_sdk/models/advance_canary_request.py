@@ -32,8 +32,8 @@ class AdvanceCanaryRequest:
     profile_gate_override: ProfileGateOverride | Unset = UNSET
     """Audited customer exception bound to the current profiling policy revision."""
     decision: RolloutDecision | Unset = UNSET
-    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted.
-    Aggregates only; no request payloads, routes, URLs or customer text."""
+    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted. Worker
+    decisions contain aggregates. Control-plane decisions can also include retained-event evidence."""
     cache_recovery: CanaryCacheRecovery | Unset = UNSET
     """One recovery choice for a failed preparation on this release."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

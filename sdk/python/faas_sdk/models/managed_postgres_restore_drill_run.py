@@ -44,7 +44,7 @@ class ManagedPostgresRestoreDrillRun:
     time_to_check_ms: int | Unset = UNSET
     """Elapsed time from admission to a successful SQL check."""
     matches_current_source: bool | Unset = UNSET
-    """On history lists"""
+    """On history lists, true when the run used the current source data identity."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

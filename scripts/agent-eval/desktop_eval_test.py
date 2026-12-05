@@ -77,15 +77,24 @@ class ToolUseTest(unittest.TestCase):
         use = de.tool_use(metrics)
         self.assertEqual(use, {"screenshots": 2, "tree_reads": 1, "actions": 3, "element_actions": 1, "pixel_actions": 1, "other_tools": 1})
 
-    def test_tree_variant_counts_the_default_tree_and_triple_clicks(self):
+    def test_tree_always_variant_counts_the_default_tree_and_triple_clicks(self):
         metrics = {"tool_calls": {de.TOOLS[0]: 2, de.TOOLS[1]: 3},
                    "tool_inputs": [json.dumps(x) for x in (
                        {"sandbox_id": "s"}, {"sandbox_id": "s", "tree": False},
                        {"sandbox_id": "s", "action": "triple_click", "x": 1, "y": 2},
                        {"sandbox_id": "s", "action": "key", "keys": ["Return"], "tree": False},
                        {"sandbox_id": "s", "action": "type", "text": "hi", "screenshot": False})]}
-        use = de.tool_use(metrics, "tree")
+        use = de.tool_use(metrics, "tree-always")
         self.assertEqual((use["screenshots"], use["tree_reads"], use["actions"], use["pixel_actions"]), (2, 2, 3, 1))
+        # The product's tree variant counts only the trees asked for.
+        self.assertEqual(de.tool_use(metrics, "tree")["tree_reads"], 0)
+
+    def test_tree_variant_counts_an_act_tree_and_a_tree_scope(self):
+        metrics = {"tool_calls": {de.TOOLS[0]: 1, de.TOOLS[1]: 1},
+                   "tool_inputs": [json.dumps(x) for x in (
+                       {"sandbox_id": "s", "tree_scope": "all"},
+                       {"sandbox_id": "s", "action": "click", "x": 1, "y": 2, "tree": True})]}
+        self.assertEqual(de.tool_use(metrics, "tree")["tree_reads"], 2)
 
 
 class CommandTest(unittest.TestCase):
@@ -103,9 +112,9 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(tuple(allowed), de.TOOLS)
         self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-pixels", "-ssh", "u@h", "-sudo"])
         with tempfile.TemporaryDirectory() as d:
-            de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "tree-opt-in", 2.0, None)
+            de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "tree-always", 2.0, None)
             config = json.loads((Path(d) / "mcp.json").read_text())
-        self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-tree-opt-in"])
+        self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-tree-always"])
 
 
 class HostedTest(unittest.TestCase):

@@ -16142,7 +16142,9 @@ type RunSandboxDesktopAction struct {
 	AppArgs []string `protobuf:"bytes,11,rep,name=app_args,json=appArgs,proto3" json:"app_args,omitempty"`
 	// target is open's file path or URL.
 	Target string `protobuf:"bytes,12,opt,name=target,proto3" json:"target,omitempty"`
-	// settle_ms is the wait after the command before the screenshot.
+	// settle_ms bounds the wait after the command before the screenshot; the
+	// guest ends it early once the screen is quiet (ADR-20261124075005
+	// amendment 14).
 	SettleMs int32 `protobuf:"varint,13,opt,name=settle_ms,json=settleMs,proto3" json:"settle_ms,omitempty"`
 	// ADR-20261124075005 amendment 9: ref is an element of the last tree and
 	// element_action what an element action does to it (set_text's text is
