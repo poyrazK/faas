@@ -215,6 +215,8 @@ func appendAdditiveProperties(out []AdditiveChange, location AdditiveChange, bas
 		}
 		active[pair] = true
 		defer delete(active, pair)
+		base = flattenReleaseResponseObject(base, baseline)
+		prop = flattenReleaseResponseObject(prop, proposed)
 		baseProperties, propProperties = responseProperties(base, baseline), responseProperties(prop, proposed)
 	}
 	for name, propChild := range propProperties {

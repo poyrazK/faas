@@ -129,14 +129,22 @@ func (m *MemStore) AppEnvironmentSecretIntent(_ context.Context, accountID, appI
 	if !ok || app.AccountID != accountID || app.Status == AppDeleted {
 		return AppEnvironmentSecretIntent{}, ErrNotFound
 	}
-	return AppEnvironmentSecretIntent{References: m.environmentSecretRefsLocked(appID, scope), SuppressedKeys: m.environmentSecretSuppressionsLocked(appID, scope)}, nil
+	return m.appEnvironmentSecretIntentLocked(appID, scope), nil
+}
+
+func (m *MemStore) appEnvironmentSecretIntentLocked(appID, scope string) AppEnvironmentSecretIntent {
+	return AppEnvironmentSecretIntent{References: m.environmentSecretRefsLocked(appID, scope), SuppressedKeys: m.environmentSecretSuppressionsLocked(appID, scope)}
 }
 
 func (s *PgStore) AppEnvironmentSecretIntent(ctx context.Context, accountID, appID, scope string) (AppEnvironmentSecretIntent, error) {
 	if api.ValidateScope(scope) != nil {
 		return AppEnvironmentSecretIntent{}, ErrInvalidArgument
 	}
-	raw, err := sqlc.New().GetAppEnvironmentSecretIntent(ctx, s.pool, sqlc.GetAppEnvironmentSecretIntentParams{AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), Scope: scope})
+	return appEnvironmentSecretIntentDB(ctx, s.pool, accountID, appID, scope)
+}
+
+func appEnvironmentSecretIntentDB(ctx context.Context, db sqlc.DBTX, accountID, appID, scope string) (AppEnvironmentSecretIntent, error) {
+	raw, err := sqlc.New().GetAppEnvironmentSecretIntent(ctx, db, sqlc.GetAppEnvironmentSecretIntentParams{AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), Scope: scope})
 	if err != nil {
 		return AppEnvironmentSecretIntent{}, mapErr(err)
 	}

@@ -198,6 +198,8 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 		}
 		active[pair] = true
 		defer delete(active, pair)
+		base = flattenReleaseResponseObject(base, baseSpec)
+		prop = flattenReleaseResponseObject(prop, propSpec)
 		baseProperties, propProperties = responseProperties(base, baseSpec), responseProperties(prop, propSpec)
 		baseRequired, propRequired = responseRequiredProperties(base, baseSpec), responseRequiredProperties(prop, propSpec)
 	}
@@ -239,14 +241,21 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 	}
 	// 3. Removed properties.
 	for name := range baseProperties {
-		if _, ok := propProperties[name]; !ok {
-			result.Breaks = append(result.Breaks, SchemaBreak{
-				Path: path, Method: method, Status: status, MediaType: ct,
-				Kind:         SchemaKindFieldRemoved,
-				PathInSchema: schemaPropertyPath(name, release),
-				Before:       name,
-			})
+		if _, present := propProperties[name]; present {
+			continue
 		}
+		location := schemaPropertyPath(name, release)
+		if release && len(prop.allOf) != 0 {
+			result.Unknowns = append(result.Unknowns, SchemaUnknown{
+				Path: path, Method: method, Status: status, MediaType: ct,
+				PathInSchema: location, Code: SchemaUnknownUnsupportedSchemaChange,
+			})
+			continue
+		}
+		result.Breaks = append(result.Breaks, SchemaBreak{
+			Path: path, Method: method, Status: status, MediaType: ct,
+			Kind: SchemaKindFieldRemoved, PathInSchema: location, Before: name,
+		})
 	}
 	// 4. A required response property is a guarantee clients can rely on.
 	// Removed declarations already receive a field_removed finding.
@@ -281,11 +290,17 @@ func diffSchemaDepth(path, method, status, ct string, base, prop *Schema, baseSp
 		if _, stillDeclared := propProperties[name]; !stillDeclared && (!release || wasDeclared) {
 			continue
 		}
+		location := schemaPropertyPath(name, release)
+		if release && len(prop.allOf) != 0 {
+			result.Unknowns = append(result.Unknowns, SchemaUnknown{
+				Path: path, Method: method, Status: status, MediaType: ct,
+				PathInSchema: location, Code: SchemaUnknownUnsupportedSchemaChange,
+			})
+			continue
+		}
 		result.Breaks = append(result.Breaks, SchemaBreak{
 			Path: path, Method: method, Status: status, MediaType: ct,
-			Kind:         SchemaKindRequiredRemoved,
-			PathInSchema: schemaPropertyPath(name, release),
-			Before:       name,
+			Kind: SchemaKindRequiredRemoved, PathInSchema: location, Before: name,
 		})
 	}
 	if release && responsePropertyAdditionUnclassified(base) {

@@ -1,4 +1,4 @@
--- filename: 20261205085631260_record_release_secret_intent_presence.sql
+-- filename: 20261205115801260_record_release_secret_intent_presence.sql
 
 -- migration-compat: expand
 -- +goose Up

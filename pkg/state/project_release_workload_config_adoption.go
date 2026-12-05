@@ -42,12 +42,13 @@ func workloadConfigAdoptionCounts(t ProjectReleaseWorkloadConfigTarget) api.Proj
 // and opaque secret fallbacks need their own evidence. A pinned deployment
 // uses its pinned inputs, as a new boot would. A nil value records confirmed
 // absence. Opaque inputs have no entry.
-func comparableWorkloadConfigValues(snapshot RuntimeAppValuesSnapshot, keys []string) map[string]*string {
+func comparableWorkloadConfigValues(snapshot RuntimeAppValuesSnapshot, intent AppEnvironmentSecretIntent, keys []string) map[string]*string {
 	values := make(map[string]*string, len(keys))
-	refs := map[string]json.RawMessage{}
-	if raw := snapshot.SecretGrants.OverrideEnvSecrets; len(raw) > 0 && json.Unmarshal(raw, &refs) != nil {
+	refs, err := DeploymentSecretReferences(snapshot.SecretGrants.OverrideEnvSecrets)
+	if err != nil {
 		return values
 	}
+	refs = intent.EffectiveReferences(refs)
 	for _, key := range keys {
 		values[key] = nil
 	}
@@ -137,7 +138,8 @@ func (m *MemStore) ProjectReleaseWorkloadConfigAdoption(_ context.Context, accou
 			return result, err
 		}
 		if err == nil {
-			current[target.DeploymentID] = comparableWorkloadConfigValues(snapshot, target.Keys)
+			intent := m.appEnvironmentSecretIntentLocked(target.AppID, snapshot.Scope)
+			current[target.DeploymentID] = comparableWorkloadConfigValues(snapshot, intent, target.Keys)
 		}
 		positions[target.DeploymentID] = len(result.Workloads)
 		result.Workloads = append(result.Workloads, workloadConfigAdoptionCounts(target))
@@ -263,7 +265,11 @@ func (s *PgStore) ProjectReleaseWorkloadConfigAdoption(ctx context.Context, acco
 		}
 		current := map[string]*string{}
 		if err == nil {
-			current = comparableWorkloadConfigValues(snapshot, target.Keys)
+			intent, err := appEnvironmentSecretIntentDB(ctx, tx, accountID, target.AppID, snapshot.Scope)
+			if err != nil {
+				return result, err
+			}
+			current = comparableWorkloadConfigValues(snapshot, intent, target.Keys)
 		}
 		expected, _ := json.Marshal(current)
 		counts := workloadConfigAdoptionCounts(target)

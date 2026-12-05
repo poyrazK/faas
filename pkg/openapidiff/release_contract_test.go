@@ -1271,3 +1271,81 @@ func deploymentContractFixture(t *testing.T, document string) *Spec {
 	}
 	return spec
 }
+
+func TestDeploymentContractResponseObjectConjunction(t *testing.T) {
+	const flat = `{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}`
+	const composed = `{"type":"object","allOf":[{"type":"object","required":["id"]},{"allOf":[{"properties":{"id":{"type":"string"}}}]}]}`
+	const opaque = `{"type":"object","allOf":[{"required":["id"],"properties":{"id":{"type":"string"}}},{"properties":{"id":{"minLength":1}}}]}`
+	doc := func(t *testing.T, schema string) *Spec {
+		t.Helper()
+		return deploymentContractFixture(t, fmt.Sprintf(
+			`{"openapi":"3.1.0","paths":{"/items":{"get":{"responses":{"200":{"content":{"application/json":{"schema":%s}}}}}}}}`, schema))
+	}
+	for _, test := range []struct {
+		name, baseline, target string
+		breaks                 int
+		status                 string
+	}{
+		{name: "equivalent conjunction", baseline: flat, target: composed, status: api.ReleaseDiffContractComplete},
+		{name: "equivalent reverse", baseline: composed, target: flat, status: api.ReleaseDiffContractComplete},
+		{name: "actual removal from composed baseline", baseline: composed, target: `{"type":"object"}`, breaks: 1, status: api.ReleaseDiffContractComplete},
+		{name: "overlapping constraints need review", baseline: flat, target: opaque, status: api.ReleaseDiffContractPartial},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var out api.ReleaseDiffAPIContract
+			CompareDeploymentContracts(doc(t, test.baseline), doc(t, test.target), true, &out)
+			if out.Status != test.status || out.BreakingCount != test.breaks || out.AdditionCount != 0 {
+				t.Fatalf("unexpected response contract findings: %+v", out)
+			}
+			if test.breaks != 0 && (out.Breaking[0].Kind != "field_removed" || out.Breaking[0].Location != "properties.id") {
+				t.Fatalf("did not identify the removed property: %+v", out.Breaking)
+			}
+		})
+	}
+}
+
+func TestDeploymentContractChecksRequiredResponseHeaders(t *testing.T) {
+	const required = `{"Location":{"required":true,"schema":{"type":"string"}}}`
+	const optional = `{"Location":{"schema":{"type":"string"}}}`
+	doc := func(t *testing.T, status, headers string) *Spec {
+		t.Helper()
+		return deploymentContractFixture(t, fmt.Sprintf(`{"openapi":"3.1.0",
+			"components":{"headers":{"LinkLocation":{"required":true,"schema":{"type":"string"}}}},
+			"paths":{"/items":{"post":{"responses":{"%s":{"description":"Created","headers":%s}}}}}}`, status, headers))
+	}
+	for _, test := range []struct {
+		name, before, after, finding string
+		breaking                     bool
+	}{
+		{name: "removal", before: required, after: "{}", finding: "response_header_removed", breaking: true},
+		{name: "required guarantee weakened", before: required, after: optional, finding: "response_header_required_removed", breaking: true},
+		{name: "referenced header removed", before: `{"Location":{"$ref":"#/components/headers/LinkLocation"}}`, after: "{}", finding: "response_header_removed", breaking: true},
+		{name: "optional removal needs review", before: optional, after: "{}", finding: "response_header_changed"},
+		{name: "case and description are immaterial", before: required, after: `{"location":{"required":true,"description":"Target","schema":{"type":"string"}},"Content-Type":{"required":true}}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var out api.ReleaseDiffAPIContract
+			CompareDeploymentContracts(doc(t, "201", test.before), doc(t, "201", test.after), true, &out)
+			if test.finding == "" {
+				if out.Status != api.ReleaseDiffContractComplete || out.BreakingCount+out.AdditionCount+out.UnknownCount != 0 {
+					t.Fatalf("equivalent response headers reported a difference: %+v", out)
+				}
+				return
+			}
+			findings := out.Unknowns
+			if test.breaking {
+				findings = out.Breaking
+			}
+			if len(findings) != 1 || findings[0].Kind != test.finding || findings[0].ResponseStatus != "201" || findings[0].Location != "/headers/location" {
+				t.Fatalf("unexpected response header findings: %+v", out)
+			}
+		})
+	}
+	t.Run("status fallback retains the guarantee", func(t *testing.T) {
+		var out api.ReleaseDiffAPIContract
+		CompareDeploymentContracts(doc(t, "201", required), doc(t, "2XX", required), true, &out)
+		if out.Status != api.ReleaseDiffContractComplete || out.BreakingCount != 0 || out.UnknownCount != 0 {
+			t.Fatalf("fallback should retain the header guarantee: %+v", out)
+		}
+	})
+}

@@ -110,6 +110,15 @@ func TestProjectReleaseWorkloadConfigAdoption(t *testing.T) {
 	if counts.Running != 10 || counts.Matching != 2 || counts.Different != 4 || counts.Unknown != 4 {
 		t.Fatalf("adoption after removing a sealed fallback = %+v", counts)
 	}
+	const source = "SEALED_BATCH_SIZE"
+	check(store.UpsertAppSecretInScope(ctx, account.ID, app.ID, scope, source, []byte("sealed-fixture")))
+	check(store.SetAppEnvironmentSecretReference(ctx, state.AppEnvironmentSecretReferenceTarget{
+		AccountID: account.ID, AppID: app.ID, EnvironmentID: env.ID, Scope: scope,
+	}, key, api.SecretRefPrefix+source))
+	counts = read().Workloads[0]
+	if counts.Running != 10 || counts.Matching != 0 || counts.Different != 0 || counts.Unknown != 10 {
+		t.Fatalf("a scoped secret alias is opaque to the plain config review: %+v", counts)
+	}
 	_, err = store.PublishProjectReleaseSet(ctx, account.ID, project.ID, scope, 1800, members)
 	check(err)
 	inactive := read()

@@ -56411,7 +56411,7 @@ components:
         method: {type: string}
         response_status: {type: string}
         media_type: {type: string, description: Response media type or range the finding applies to.}
-        location: {type: string, description: JSON pointer into a request or dotted path into a response schema.}
+        location: {type: string, description: JSON pointer into a request or response headers. Response schema locations use dotted paths.}
         side: {type: string, enum: [baseline, target]}
         before:
           oneOf:

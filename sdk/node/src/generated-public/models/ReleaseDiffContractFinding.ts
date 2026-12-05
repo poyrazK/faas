@@ -18,7 +18,7 @@ export type ReleaseDiffContractFinding = {
    */
   media_type?: string;
   /**
-   * JSON pointer into a request or dotted path into a response schema.
+   * JSON pointer into a request or response headers. Response schema locations use dotted paths.
    */
   location?: string;
   side?: 'baseline' | 'target';

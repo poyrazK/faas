@@ -27,7 +27,7 @@ class ReleaseDiffContractFinding:
     media_type: str | Unset = UNSET
     """Response media type or range the finding applies to."""
     location: str | Unset = UNSET
-    """JSON pointer into a request or dotted path into a response schema."""
+    """JSON pointer into a request or response headers. Response schema locations use dotted paths."""
     side: ReleaseDiffContractFindingSide | Unset = UNSET
     before: bool | str | Unset = UNSET
     after: bool | str | Unset = UNSET

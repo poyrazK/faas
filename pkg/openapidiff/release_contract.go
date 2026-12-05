@@ -42,7 +42,7 @@ func LoadDeploymentContract(raw []byte) (*Spec, error) {
 // request classifier. Captured response snapshots have no raw request inputs.
 func CompareDeploymentContracts(base, target *Spec, hasDocuments bool, out *api.ReleaseDiffAPIContract) {
 	base, renames := alignReleaseContractPaths(base, target)
-	left, right := releaseResponseViews(base, target, hasDocuments, &out.Unknowns)
+	left, right := releaseResponseViews(base, target, hasDocuments, out)
 	responses := compareDetailed(left, right, true)
 	nonAdditiveFields := make(map[[5]string]bool, len(responses.Breaks))
 	for _, u := range responses.Unknowns {
@@ -238,9 +238,10 @@ func releaseContractPathShape(path string) (string, []string) {
 // Project the effective response for each comparison group before running
 // the structural differ. Keep operation changes visible when a response
 // cannot be interpreted.
-func releaseResponseViews(base, target *Spec, hasDocuments bool, unknown *[]api.ReleaseDiffContractFinding) (*Spec, *Spec) {
+func releaseResponseViews(base, target *Spec, hasDocuments bool, out *api.ReleaseDiffAPIContract) (*Spec, *Spec) {
 	left, right := base.copyMaps(), target.copyMaps()
 	budget := api.RequestCompatibilityMaxNodes
+	headerWork := &requestWork{}
 	for _, path := range unionSortedKeys(left.Paths, right.Paths) {
 		if strings.HasPrefix(path, "x-") {
 			delete(left.Paths, path)
@@ -259,7 +260,7 @@ func releaseResponseViews(base, target *Spec, hasDocuments bool, unknown *[]api.
 			cloneA, cloneB := *a, *b
 			if invalidDeclaredResponses(a) || invalidDeclaredResponses(b) {
 				cloneA.Responses, cloneB.Responses = nil, nil
-				*unknown = append(*unknown, api.ReleaseDiffContractFinding{Kind: "response_comparison_incomplete", Path: path, Method: strings.ToUpper(method)})
+				out.Unknowns = append(out.Unknowns, api.ReleaseDiffContractFinding{Kind: "response_comparison_incomplete", Path: path, Method: strings.ToUpper(method)})
 			} else {
 				statuses := releaseResponseStatuses(a.Responses, b.Responses)
 				cloneA.Responses = make(map[string]*Response, len(statuses))
@@ -267,10 +268,14 @@ func releaseResponseViews(base, target *Spec, hasDocuments bool, unknown *[]api.
 				for _, status := range statuses {
 					ra, rb := effectiveReleaseResponse(a.Responses, status), effectiveReleaseResponse(b.Responses, status)
 					if ra != nil && rb != nil {
+						if hasDocuments {
+							finding := api.ReleaseDiffContractFinding{Path: path, Method: strings.ToUpper(method), ResponseStatus: status}
+							compareReleaseResponseHeaders(base, target, ra, rb, headerWork, finding, out)
+						}
 						var unverified []string
 						ra, rb, unverified = releaseResponsePair(base, target, ra, rb, hasDocuments, &budget)
 						for _, media := range unverified {
-							*unknown = append(*unknown, api.ReleaseDiffContractFinding{
+							out.Unknowns = append(out.Unknowns, api.ReleaseDiffContractFinding{
 								Kind: "response_comparison_incomplete", Path: path, Method: strings.ToUpper(method), ResponseStatus: status, MediaType: media, Location: media,
 							})
 						}
