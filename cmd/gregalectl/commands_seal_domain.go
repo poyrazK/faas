@@ -313,7 +313,7 @@ func verifySealDomainRecipient(d sealdomain.Domain, dir, dsn, dbEnv string, writ
 	if err := checkRecipientWriteMode(d, r, writeMode); err != nil {
 		return err
 	}
-	report := sealDomainVerifyReport{Domain: d, Recipient: r.String()}
+	report := sealDomainVerifyReport{Domain: d, Kind: r.Kind(), Recipient: r.String()}
 	pool, err := openFleetSealPool(dsn, dbEnv)
 	if err != nil {
 		return err
@@ -547,8 +547,17 @@ type sealDomainCheckOptions struct {
 // seal_domains role runs it before a reader drops those identities (ADR
 // 20261022111812, step 4); it fails while any remain. With previous it
 // counts the domain's .previous identity too.
-func runSealDomainCheck(o sealDomainCheckOptions) error {
+func runSealDomainCheck(o sealDomainCheckOptions) (retErr error) {
 	d, dir, jsonOut := o.domain, o.dir, o.jsonOut
+	// A census that fails before it counts removes the classical metric's
+	// file, so a dashboard does not keep showing an older count, 0 included,
+	// after the census stopped proving it.
+	counted := false
+	defer func() {
+		if o.previous && !counted {
+			retErr = errors.Join(retErr, removeTextfileMetric(o.metricsFile))
+		}
+	}()
 	pool, err := openFleetSealPool(o.dsn, o.dbEnv)
 	if err != nil {
 		return err
@@ -606,6 +615,7 @@ func runSealDomainCheck(o sealDomainCheckOptions) error {
 	if err != nil {
 		return err
 	}
+	counted = true
 	// Fleet and host identities are classical. When the domain's own
 	// identity is hybrid and its .previous classical (the move to a hybrid
 	// key), every legacy identity is classical, so what they still open is

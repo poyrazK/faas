@@ -72,7 +72,7 @@ func TestSealDomainVerifyRecipientPostgres(t *testing.T) {
 	if err := state.NewPgStore(pool).UpsertSealDomainProbe(ctx, string(sealdomain.Build), reader.Recipient().String(), blob); err != nil {
 		t.Fatal(err)
 	}
-	if report, err := verify(); err != nil || !report.ProbePublished || !report.Ready || report.Recipient != reader.Recipient().String() {
+	if report, err := verify(); err != nil || !report.ProbePublished || !report.Ready || report.Recipient != reader.Recipient().String() || report.Kind != reader.Recipient().Kind() {
 		t.Fatalf("matching recipient = %+v, %v; want ready", report, err)
 	}
 	stage(stranger)
