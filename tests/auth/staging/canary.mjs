@@ -202,7 +202,7 @@ export class AuthCanary extends Canary {
       this.report.result = 'passed'
     } catch (error) {
       this.report.result = 'failed'
-      this.report.failure = { check: this.report.current_check, code: this.signal?.aborted ? 'canary_interrupted' : error instanceof CanaryFailure ? error.code : 'canary_check_failed' }
+      this.report.failure = { check: this.report.current_check, code: this.signal?.aborted ? 'canary_interrupted' : error instanceof CanaryFailure ? error.code : 'canary_check_failed', ...(error?.cliCode ? { cli_code: error.cliCode } : {}) }
     } finally {
       await this.cleanup()
       await rm(this.workspace, { recursive: true, force: true })
