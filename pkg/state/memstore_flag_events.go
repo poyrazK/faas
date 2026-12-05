@@ -20,12 +20,15 @@ type memFlagEvents struct {
 	latency map[string]map[string]map[int]int64
 	// analytics events and property keys by environment (ADR 20261117084505).
 	analytics    []memAnalyticsEvent
+	analyticsSeq int64
 	propertyKeys map[string]map[string]bool
 	// cohorts by ID and their members (ADR 20261119102741 §3).
 	cohorts       map[string]*AnalyticsCohort
 	cohortMembers map[string][]string
 	// rolloutArms are test-set metric-driven rollout arms by flag NUL rule.
 	rolloutArms map[string][2]flags.Arm
+	// Event sources and export (ADR 20261205221000).
+	sources *memAnalyticsSources
 }
 
 type flagConversionKeyMem struct {
@@ -93,6 +96,9 @@ func (m *MemStore) IngestFlagEvents(_ context.Context, in FlagEventIngest) (Flag
 	res.MonthAccepted, res.MonthDropped = usage[0], usage[1]
 	res.Accepted = int(granted)
 	for _, e := range named[:granted] {
+		if in.Source == AnalyticsSourceBrowser {
+			break
+		}
 		at := e.At.UTC()
 		k := flagConversionKeyMem{environment: in.Scope.EnvironmentID, name: e.Name, customer: e.CustomerID, day: time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, time.UTC)}
 		row := fe.daily[k]

@@ -39,6 +39,10 @@ type FlagEventIngest struct {
 	Now             time.Time
 	Analytics       bool
 	MaxPropertyKeys int
+	// Source is where the events came from (AnalyticsSource*; "" is the
+	// app). Browser events are product analytics only: they never reach
+	// experiments or rollout metrics (ADR 20261205221000 §1).
+	Source string
 }
 
 // FlagEventIngestResult says what happened to each event of a batch.
@@ -113,8 +117,10 @@ func (s *PgStore) IngestFlagEvents(ctx context.Context, in FlagEventIngest) (Fla
 		}
 		res.MonthAccepted, res.MonthDropped = totals.Accepted, totals.Dropped
 		res.Accepted = len(events)
-		if err := foldFlagConversions(ctx, q, tx, acct, env, events); err != nil {
-			return err
+		if in.Source != AnalyticsSourceBrowser {
+			if err := foldFlagConversions(ctx, q, tx, acct, env, events); err != nil {
+				return err
+			}
 		}
 		if !in.Analytics || len(events) == 0 {
 			return nil
