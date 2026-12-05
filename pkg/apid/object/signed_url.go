@@ -93,6 +93,15 @@ func (s *Service) issueSignedBucketObject(w http.ResponseWriter, r *http.Request
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
+// IssueBucketReadCapability issues an exact-key GET through the metered gateway.
+// The caller must have already authorized read access to this ready bucket.
+func (s *Service) IssueBucketReadCapability(r *http.Request, b state.ObjectBucket, req objectstorage.SignRequest) (objectstorage.SignedRequest, error) {
+	if req.Method != http.MethodGet {
+		return objectstorage.SignedRequest{}, objectstorage.ErrInvalid
+	}
+	return s.issueBucketObjectCapability(r, b, req, state.ObjectBucketPermissionRead)
+}
+
 // The caller has authenticated and authorized the exact bucket before issuing
 // this short-lived gateway capability.
 func (s *Service) issueBucketObjectCapability(r *http.Request, b state.ObjectBucket, req objectstorage.SignRequest, permission string) (objectstorage.SignedRequest, error) {

@@ -18,6 +18,8 @@ func setURLDownloadHeaders(headers http.Header, r *http.Request, req requestCont
 	if req.credential.URL != nil && r.Method == http.MethodGet {
 		headers.Set("Content-Disposition", "attachment")
 		headers.Set("Content-Type", "application/octet-stream")
+		// A cached capability response would skip read authorization and metering.
+		headers.Set("Cache-Control", "private, no-store, no-transform")
 		headers.Set("X-Content-Type-Options", "nosniff")
 	}
 }

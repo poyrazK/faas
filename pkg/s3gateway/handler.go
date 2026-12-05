@@ -1409,9 +1409,6 @@ func (h *Handler) writeGatewayRead(w http.ResponseWriter, r *http.Request, req r
 	setURLDownloadHeaders(w.Header(), r, req)
 	sandboxObjectResponse(w.Header())
 	keepEdgeFromRewritingHTML(w.Header(), h.registry.Transfer.Profile)
-	if req.credential.URL != nil && req.credential.URL.Request.ChecksumMode != "" {
-		w.Header().Set("Cache-Control", "private, no-store, no-transform")
-	}
 	writeEncryptionHeaders(w.Header(), encryption)
 	w.WriteHeader(response.StatusCode)
 	if r.Method == http.MethodGet {

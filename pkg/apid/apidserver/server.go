@@ -279,6 +279,8 @@ type server struct {
 	postgresRehearsals       *managedpg.MigrationRehearsalStore
 	postgresRehearsalRollout managedpg.Rollout
 
+	jobArtifactGatewayTransport http.RoundTripper // Optional override for loopback gateway tests.
+
 	// managedPostgresUncapped holds the production release to accounts a
 	// flag rule names while the compute or storage cap is not on
 	// (ADR-20261031091607).

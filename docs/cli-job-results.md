@@ -607,9 +607,11 @@ attempt-history output remains unchanged.
 `artifact-url` retrieves the named managed artifact's signed download URL for
 the explicit task index. It selects the newest run, including unfinished or
 failed runs, rather than searching older runs for an available artifact.
-The server retains its artifact verification and access checks. Gregale does
-not download the file or change the run. A missing artifact name, invalid
-task index, or invalid Job name for `latest` stops before lookup; human URL,
+The server verifies the object before issuing a link. On installations with
+gateway safety accounting, verification is a metered storage read and fetching
+the link is another. The command does not save a local file or change the run.
+A missing artifact name, invalid task index, or invalid Job name for
+`latest` stops before lookup; human URL,
 checksum, and size output and the existing JSON response stay unchanged.
 Cancellation, retries, and replay continue to require explicit run IDs.
 
