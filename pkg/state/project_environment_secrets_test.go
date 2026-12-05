@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -189,7 +189,7 @@ func TestProjectEnvironmentSecretStores(t *testing.T) {
 
 func newAgeRecipient(t *testing.T) string {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

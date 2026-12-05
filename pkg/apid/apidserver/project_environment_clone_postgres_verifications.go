@@ -5,9 +5,9 @@ import (
 	"errors"
 	"reflect"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
@@ -81,7 +81,7 @@ func (s *server) projectEnvironmentClonePostgresVerification(ctx context.Context
 	if s.managedPostgres == nil {
 		return zero, managedpostgres.ErrUnavailable
 	}
-	var recipient *age.X25519Recipient
+	var recipient *agekey.Recipient
 	for _, id := range identities {
 		if id != nil && id.Recipient().String() == owner.KeyID {
 			recipient = id.Recipient()

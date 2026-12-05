@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 func TestParsePrepareChecksums(t *testing.T) {
@@ -109,7 +109,7 @@ func TestPrepareReleaseAssetsReusesVerifiedCache(t *testing.T) {
 
 func TestStagePrepareSecretsRejectsCAKey(t *testing.T) {
 	secrets := t.TempDir()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,11 +147,11 @@ func TestStagePrepareSecretsRejectsCAKey(t *testing.T) {
 
 func TestStagePrepareSecretsRequiresMatchingFleetSealPair(t *testing.T) {
 	secrets := t.TempDir()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := age.GenerateX25519Identity()
+	other, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,8 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/s3gateway"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
@@ -46,7 +45,7 @@ func TestStorageCredential_FollowsTheStorageDomain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			assertOpens(t, sealed, s3gateway.CredentialSecretNamespace, secret, map[*age.X25519Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens})
+			assertOpens(t, sealed, s3gateway.CredentialSecretNamespace, secret, map[*agekey.Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens})
 		})
 	}
 }
@@ -89,7 +88,7 @@ func TestLoadSealDomainsStorage(t *testing.T) {
 	}
 }
 
-func withStorageRecipients(t *testing.T, fleet *age.X25519Recipient, staged bool, domain *age.X25519Recipient, mode sealdomain.WriteMode) {
+func withStorageRecipients(t *testing.T, fleet *agekey.Recipient, staged bool, domain *agekey.Recipient, mode sealdomain.WriteMode) {
 	t.Helper()
 	prevFleet, prevDomain, prevMode := *apidserver.SetSecretRecipient, *apidserver.StorageDomainRecipient, *apidserver.StorageWriteMode
 	t.Cleanup(func() {
@@ -97,11 +96,11 @@ func withStorageRecipients(t *testing.T, fleet *age.X25519Recipient, staged bool
 	})
 	*apidserver.SetSecretRecipient = nil
 	if fleet != nil {
-		*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return fleet }
+		*apidserver.SetSecretRecipient = func() *agekey.Recipient { return fleet }
 	}
 	*apidserver.StorageDomainRecipient = nil
 	if staged {
-		*apidserver.StorageDomainRecipient = func() *age.X25519Recipient { return domain }
+		*apidserver.StorageDomainRecipient = func() *agekey.Recipient { return domain }
 	}
 	*apidserver.StorageWriteMode = mode
 }

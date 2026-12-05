@@ -9,8 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/api/canary"
 	"github.com/onebox-faas/faas/pkg/db"
@@ -36,7 +35,7 @@ import (
 // plumbing; a production apid that forgets to load the recipient
 // surfaces a clear 503 from every deploy that carries sidecars
 // (no silent accept-and-drop).
-var setSidecarRecipient func() *age.X25519Recipient
+var setSidecarRecipient func() *agekey.Recipient
 
 // sealSidecars is the apid-side envelope-seal helper for sidecar
 // env values (issue #463 / ADR-068 §Decision 3). It is the load-
@@ -74,7 +73,7 @@ var setSidecarRecipient func() *age.X25519Recipient
 // a nil insert would 23502-fail. The empty-input branch is the
 // most common path (the no-sidecar deploy case) and it's
 // deliberately as cheap as possible.
-func sealSidecars(ss api.Sidecars, recipient *age.X25519Recipient, limits api.Limits) ([]byte, *api.Problem) {
+func sealSidecars(ss api.Sidecars, recipient *agekey.Recipient, limits api.Limits) ([]byte, *api.Problem) {
 	if recipient == nil {
 		return nil, api.ErrCapacity("host age recipient not loaded — refusing to seal sidecar env")
 	}
@@ -330,7 +329,7 @@ func sealSidecarsForDeploy(ss api.Sidecars, limits api.Limits) ([]byte, *api.Pro
 
 // sidecarRecipient seals sidecar env for vmmd: the runtime seal domain in
 // domain mode (ADR 20261022111812), the fleet recipient otherwise.
-func sidecarRecipient() *age.X25519Recipient {
+func sidecarRecipient() *agekey.Recipient {
 	if runtimeWriteMode == sealdomain.WriteDomain {
 		return runtimeSecretRecipient()
 	}

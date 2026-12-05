@@ -34,9 +34,9 @@ import (
 	"syscall"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/builderslots"
@@ -322,10 +322,10 @@ type runDeps struct {
 	// hostKey plumbing — function-typed so tests can drive first-boot
 	// (LoadHostKey returns ErrHostKeyNotFound → GenerateAndSaveHostKey)
 	// and restart (LoadHostKey returns id) paths without touching disk.
-	loadHostKey    func(path string) (*age.X25519Identity, error)
-	loadHostKeys   func(dir string) ([]*age.X25519Identity, error)
-	genAndSaveKey  func(path string) (*age.X25519Identity, error)
-	writeRecipient func(path string, id *age.X25519Identity) error
+	loadHostKey    func(path string) (*agekey.Identity, error)
+	loadHostKeys   func(dir string) ([]*agekey.Identity, error)
+	genAndSaveKey  func(path string) (*agekey.Identity, error)
+	writeRecipient func(path string, id *agekey.Identity) error
 	// popCounters: PR-E egress-deny poll seam. nil → netns.PopCounters
 	// (metal) / netns.PopCounters non-metal stub (unit tests on dev box).
 	// Tests inject a stub map-returning func to drive runEgressPoll
@@ -770,7 +770,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR 20261022111812, contract step: a contracted vmmd does not read the
 	// fleet and host identities at all. host.age above stays, since the
 	// node's other units and the join check still load it.
-	var legacyIdentities []*age.X25519Identity
+	var legacyIdentities []*agekey.Identity
 	if !cfg.RuntimeSealDomainContracted {
 		legacyIdentities, err = loadHostIdentities(deps, filepath.Dir(keyPath))
 		if err != nil {
@@ -806,7 +806,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	// ADR-20261110210000 slice 3e: a retired node holds no runtime
 	// identity and seals capture keys to the runtime recipient.
-	var captureRecipient *age.X25519Recipient
+	var captureRecipient *agekey.Recipient
 	// A retired domain is not reported at all, so
 	// FaasSealDomainIdentityMissing does not read the node as one that lost
 	// its identity.
@@ -2725,7 +2725,7 @@ heartbeat:
 // Returns the identity plus the resolved paths so the caller can log
 // them. Extracted so tests can drive the lifecycle without booting
 // the full gRPC + listener stack.
-func loadOrGenerateHostIdentity(deps runDeps, keyPath, pubPath string) (*age.X25519Identity, string, string, error) {
+func loadOrGenerateHostIdentity(deps runDeps, keyPath, pubPath string) (*agekey.Identity, string, string, error) {
 	id, err := deps.loadHostKey(keyPath)
 	if errors.Is(err, secretbox.ErrHostKeyNotFound) {
 		id, err = deps.genAndSaveKey(keyPath)
@@ -2754,7 +2754,7 @@ func loadOrGenerateHostIdentity(deps runDeps, keyPath, pubPath string) (*age.X25
 // derives the dir from the FAAS_HOST_KEY_PATH the boot-time
 // loadOrGenerateHostIdentity call already validated, so this
 // helper does not need a separate env-var lookup.
-func loadHostIdentities(deps runDeps, dir string) ([]*age.X25519Identity, error) {
+func loadHostIdentities(deps runDeps, dir string) ([]*agekey.Identity, error) {
 	ids, err := deps.loadHostKeys(dir)
 	if err != nil {
 		return nil, err

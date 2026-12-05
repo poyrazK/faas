@@ -6,8 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -70,8 +69,8 @@ func (f *alertingValues) ResealAlertingCredential(_ context.Context, c state.Ale
 
 func TestMigrateAlerting(t *testing.T) {
 	domain, fleet, stranger := mustIdentity(t), mustIdentity(t), mustIdentity(t)
-	seal := func(ns, plain string, to ...*age.X25519Identity) []byte {
-		var rs []*age.X25519Recipient
+	seal := func(ns, plain string, to ...*agekey.Identity) []byte {
+		var rs []*agekey.Recipient
 		for _, id := range to {
 			rs = append(rs, id.Recipient())
 		}
@@ -98,7 +97,7 @@ func TestMigrateAlerting(t *testing.T) {
 	}
 	f.rotate = state.AlertingSealedCredentialMCPFallbackWebhook + "|p2"
 
-	report, err := sealmigrate.MigrateAlerting(context.Background(), f, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateAlerting(context.Background(), f, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +125,7 @@ func TestMigrateAlerting(t *testing.T) {
 		}
 	}
 
-	again, err := sealmigrate.MigrateAlerting(context.Background(), f, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateAlerting(context.Background(), f, domain, []*agekey.Identity{fleet})
 	if err != nil || again.Resealed != 1 || again.Changed != 0 || again.Failed != 2 {
 		t.Fatalf("second run = %+v, %v; want the rotated row re-sealed", again, err)
 	}
@@ -139,8 +138,8 @@ func TestMigrateAlerting(t *testing.T) {
 // them in place.
 func TestCheckAlerting(t *testing.T) {
 	domain, fleet := mustIdentity(t), mustIdentity(t)
-	seal := func(ns string, to ...*age.X25519Identity) []byte {
-		var rs []*age.X25519Recipient
+	seal := func(ns string, to ...*agekey.Identity) []byte {
+		var rs []*agekey.Recipient
 		for _, id := range to {
 			rs = append(rs, id.Recipient())
 		}
@@ -169,7 +168,7 @@ func TestCheckAlerting(t *testing.T) {
 		before[key] = c.Sealed
 	}
 	ctx := context.Background()
-	report, err := sealmigrate.CheckAlerting(ctx, f, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.CheckAlerting(ctx, f, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,15 +182,15 @@ func TestCheckAlerting(t *testing.T) {
 		}
 	}
 
-	migrated, err := sealmigrate.MigrateAlerting(ctx, f, domain, []*age.X25519Identity{fleet})
+	migrated, err := sealmigrate.MigrateAlerting(ctx, f, domain, []*agekey.Identity{fleet})
 	if err != nil || migrated.Resealed != 2 || migrated.Skipped != 1 {
 		t.Fatalf("migration = %+v, %v; want two re-sealed and the incident copy skipped", migrated, err)
 	}
-	if report, err := sealmigrate.CheckAlerting(ctx, f, domain, []*age.X25519Identity{fleet}); err != nil || report.Pending != 0 || report.Skipped != 1 {
+	if report, err := sealmigrate.CheckAlerting(ctx, f, domain, []*agekey.Identity{fleet}); err != nil || report.Pending != 0 || report.Skipped != 1 {
 		t.Fatalf("check after the re-seal = %+v, %v; want only the incident copy left", report, err)
 	}
 	f.copies = f.copies[1:] // the incident resolved
-	if report, err := sealmigrate.CheckAlerting(ctx, f, domain, []*age.X25519Identity{fleet}); err != nil || report.Pending != 0 || report.Skipped != 0 {
+	if report, err := sealmigrate.CheckAlerting(ctx, f, domain, []*agekey.Identity{fleet}); err != nil || report.Pending != 0 || report.Skipped != 0 {
 		t.Fatalf("check once the incident resolved = %+v, %v; want nothing left", report, err)
 	}
 	if report, err := sealmigrate.CheckAlerting(ctx, f, domain, nil); err != nil || report.Pending != 0 || report.Skipped != 0 {

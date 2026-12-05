@@ -10,8 +10,8 @@ import (
 	"regexp"
 	"sort"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/executioncontract"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -117,7 +117,7 @@ type envelope struct {
 	Task      api.PublishExecutionTaskRequest `json:"task"`
 }
 
-func Seal(recipients []*age.X25519Recipient, accountID, versionID, digest string, task api.PublishExecutionTaskRequest) ([]byte, error) {
+func Seal(recipients []*agekey.Recipient, accountID, versionID, digest string, task api.PublishExecutionTaskRequest) ([]byte, error) {
 	raw, err := json.Marshal(envelope{accountID, versionID, digest, task})
 	if err != nil {
 		return nil, err
@@ -125,7 +125,7 @@ func Seal(recipients []*age.X25519Recipient, accountID, versionID, digest string
 	defer clear(raw)
 	return secretbox.SealBytesTo(recipients, DefinitionNamespace, raw, api.ExecutionTaskEnvelopeMaxBytes)
 }
-func Open(identities []*age.X25519Identity, accountID, versionID, digest string, blob []byte) (api.PublishExecutionTaskRequest, error) {
+func Open(identities []*agekey.Identity, accountID, versionID, digest string, blob []byte) (api.PublishExecutionTaskRequest, error) {
 	ns, raw, err := secretbox.OpenBytesMulti(identities, blob)
 	if err != nil {
 		return api.PublishExecutionTaskRequest{}, errors.New("task definition could not be opened")

@@ -5,7 +5,7 @@ import (
 	"sort"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -24,7 +24,7 @@ func testPromotionSecretRetirement(t *testing.T, store Store) {
 	requirePromotionSnapshot(t, err)
 	f.view, f.promotion.ReleaseConfigurationHash = view, view.Hash
 	f.create(t)
-	current, err := age.GenerateX25519Identity()
+	current, err := agekey.GenerateClassicIdentity()
 	requirePromotionSnapshot(t, err)
 	maintenance := store.(SecretRekeyStore)
 	docs, err := maintenance.ListSecretRekeyDocuments(t.Context(), current.Recipient().String(), "", 100)
@@ -32,7 +32,7 @@ func testPromotionSecretRetirement(t *testing.T, store Store) {
 	var pending *SecretRekeyDocument
 	rotate := func(doc SecretRekeyDocument) {
 		next, err := TransformSecretRekeyDocument(doc, func(e SecretRekeyEnvelope) (SecretRekeyEnvelope, error) {
-			values, err := secretbox.OpenMulti([]*age.X25519Identity{f.identity}, e.Ciphertext)
+			values, err := secretbox.OpenMulti([]*agekey.Identity{f.identity}, e.Ciphertext)
 			if err != nil {
 				return e, err
 			}
@@ -73,7 +73,7 @@ func testPromotionSecretRetirement(t *testing.T, store Store) {
 	for i, app := range f.apps {
 		snapshot, err := store.(RuntimeAppValuesStore).RuntimeAppValuesForDeployment(t.Context(), f.account.ID, app.ID, f.candidates[i].DeploymentID)
 		requirePromotionSnapshot(t, err)
-		values, err := secretbox.OpenMulti([]*age.X25519Identity{current}, snapshot.Secrets[0].Ciphertext)
+		values, err := secretbox.OpenMulti([]*agekey.Identity{current}, snapshot.Secrets[0].Ciphertext)
 		requirePromotionSnapshot(t, err)
 		want := "production-private"
 		if i == 0 {

@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -107,11 +107,11 @@ func newMetalHarnessWith(t *testing.T, extra e2etest.Which, extraEnv ...string) 
 	t.Setenv("FAAS_SAMPLE_INTERVAL", "1s")
 	t.Setenv("FAAS_ROLLUP_INTERVAL", "1s")
 	ageDir := t.TempDir()
-	hostIdentity, err := age.GenerateX25519Identity()
+	hostIdentity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("generate Jobs host age identity: %v", err)
 	}
-	fleetIdentity, err := age.GenerateX25519Identity()
+	fleetIdentity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("generate Jobs fleet age identity: %v", err)
 	}

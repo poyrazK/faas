@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/pgexport"
 	"github.com/onebox-faas/faas/pkg/pgextension"
@@ -64,12 +64,12 @@ func TestExportDurablePublicationAndExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := age.GenerateX25519Identity()
+	key, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	source := &testSource{}
-	exports := New(pool, backend, source, key.Recipient, func() []*age.X25519Identity { return []*age.X25519Identity{key} })
+	exports := New(pool, backend, source, key.Recipient, func() []*agekey.Identity { return []*agekey.Identity{key} })
 	const owner, org = "test-owner", "test-org"
 	database, id := uuid.NewString(), uuid.NewString()
 	for range 2 {

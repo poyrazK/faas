@@ -37,10 +37,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/e2etest"
@@ -286,7 +286,7 @@ pool_server_idle = "5s"
 
 // dbNodeBackendEnv is apid's native backend configuration and the staging
 // gate that admits it: an approval naming the backend's fingerprint.
-func dbNodeBackendEnv(t *testing.T, run, schedd, proxyPort string) (managedpostgres.Backend, []string, *age.X25519Identity) {
+func dbNodeBackendEnv(t *testing.T, run, schedd, proxyPort string) (managedpostgres.Backend, []string, *agekey.Identity) {
 	t.Helper()
 	config := managedpostgres.Config{
 		DefaultRegion: "eu-central", Defaults: map[string]string{"eu-central": "native-e2e"},
@@ -316,7 +316,7 @@ func dbNodeBackendEnv(t *testing.T, run, schedd, proxyPort string) (managedpostg
 	}
 	configPath := filepath.Join(run, "managed-postgres.json")
 	writeDbNodeFile(t, configPath, string(encoded))
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +379,7 @@ func waitDbNodeDatabase(t *testing.T, h *e2etest.Harness, key, id string, within
 
 // bindDbNodeDatabase binds the database to the app under envKey and opens
 // the DATABASE_URL apid sealed for it, as the app's runtime would.
-func bindDbNodeDatabase(t *testing.T, h *e2etest.Harness, key string, fleet *age.X25519Identity, accountID, appID, databaseID, envKey string, access managedpostgres.CredentialAccess) (string, string) {
+func bindDbNodeDatabase(t *testing.T, h *e2etest.Harness, key string, fleet *agekey.Identity, accountID, appID, databaseID, envKey string, access managedpostgres.CredentialAccess) (string, string) {
 	t.Helper()
 	raw, status := doReq(t, h, key, http.MethodPost, "/v1/postgres/databases/"+databaseID+"/bindings", api.CreateManagedPostgresBindingRequest{
 		AppID: appID, Scope: "production", EnvironmentKey: envKey, Access: string(access),

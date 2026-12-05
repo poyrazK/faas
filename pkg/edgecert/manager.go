@@ -6,8 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -16,7 +15,7 @@ import (
 // when the edge-tls recipient changes.
 type Manager struct {
 	Names     []string
-	Recipient *age.X25519Recipient
+	Recipient *agekey.Recipient
 	Orderer   Orderer
 	Store     Store
 	Metrics   *Metrics

@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"filippo.io/age"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -60,10 +60,10 @@ func exerciseManagedConnection(t *testing.T, store state.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := secretbox.OpenBytesMulti([]*age.X25519Identity{m.Private.Identity}, internal.Ciphertext); err == nil {
+	if _, _, err := secretbox.OpenBytesMulti([]*agekey.Identity{m.Private.Identity}, internal.Ciphertext); err == nil {
 		t.Fatal("application secret identity opened execution-only credentials")
 	}
-	namespace, _, err := secretbox.OpenBytesMulti([]*age.X25519Identity{m.AccountIdentity}, internal.Ciphertext)
+	namespace, _, err := secretbox.OpenBytesMulti([]*agekey.Identity{m.AccountIdentity}, internal.Ciphertext)
 	if err != nil || namespace != "gregale-tool-oauth:"+m.Connection.BindingSHA256 {
 		t.Fatal("account-domain credential envelope was not bound to execution approval", err)
 	}

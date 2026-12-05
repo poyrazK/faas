@@ -8,15 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/livequery/seal"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state/livekeys"
 )
 
 // sealedKey seals a new live secret the way apid stores it.
-func sealedKey(t *testing.T, to *age.X25519Recipient, namespace string) (livekeys.SealedKey, seal.Secret) {
+func sealedKey(t *testing.T, to *agekey.Recipient, namespace string) (livekeys.SealedKey, seal.Secret) {
 	t.Helper()
 	text, err := seal.GenerateSecret()
 	if err != nil {
@@ -34,11 +33,11 @@ func sealedKey(t *testing.T, to *age.X25519Recipient, namespace string) (livekey
 }
 
 func TestOpenKeys(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	stranger, err := age.GenerateX25519Identity()
+	stranger, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +54,7 @@ func TestOpenKeys(t *testing.T) {
 		swapped.KID = active.KID[:15] + "1"
 	}
 
-	ring, id := OpenKeys("db_1", []livekeys.SealedKey{active, retiring, foreign, wrongNamespace, swapped}, []*age.X25519Identity{identity}, nil, log)
+	ring, id := OpenKeys("db_1", []livekeys.SealedKey{active, retiring, foreign, wrongNamespace, swapped}, []*agekey.Identity{identity}, nil, log)
 	if ring.Len() != 2 {
 		t.Fatalf("ring holds %d keys, want only the two that open", ring.Len())
 	}
@@ -71,11 +70,11 @@ func TestOpenKeys(t *testing.T) {
 	if ring.Opens(retiring.KID, now.Add(2*time.Hour)) {
 		t.Fatal("a retired key still opens seals")
 	}
-	if _, again := OpenKeys("db_1", []livekeys.SealedKey{retiring, active}, []*age.X25519Identity{identity}, nil, log); again != id {
+	if _, again := OpenKeys("db_1", []livekeys.SealedKey{retiring, active}, []*agekey.Identity{identity}, nil, log); again != id {
 		t.Fatalf("ring identity depends on order: %q vs %q", again, id)
 	}
 	retiring.RetiresAt = now.Add(2 * time.Hour)
-	if _, moved := OpenKeys("db_1", []livekeys.SealedKey{active, retiring}, []*age.X25519Identity{identity}, nil, log); moved == id {
+	if _, moved := OpenKeys("db_1", []livekeys.SealedKey{active, retiring}, []*agekey.Identity{identity}, nil, log); moved == id {
 		t.Fatal("ring identity ignores a changed retirement")
 	}
 }
@@ -85,7 +84,7 @@ func TestOpenKeys(t *testing.T) {
 // namespace apid still writes; a key bound to another database, or a login,
 // never opens as this database's key.
 func TestOpenKeysDatabaseBoundNamespace(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +95,7 @@ func TestOpenKeysDatabaseBoundNamespace(t *testing.T) {
 	otherDatabase, _ := sealedKey(t, identity.Recipient(), livekeys.KeySealNamespaceFor("db_2"))
 	login, _ := sealedKey(t, identity.Recipient(), livekeys.LoginSealNamespaceFor("db_1"))
 
-	ring, _ := OpenKeys("db_1", []livekeys.SealedKey{legacy, bound, otherDatabase, login}, []*age.X25519Identity{identity}, nil, log)
+	ring, _ := OpenKeys("db_1", []livekeys.SealedKey{legacy, bound, otherDatabase, login}, []*agekey.Identity{identity}, nil, log)
 	if ring.Len() != 2 {
 		t.Fatalf("ring holds %d keys, want the legacy and the db_1-bound key only", ring.Len())
 	}
@@ -112,7 +111,7 @@ func TestOpenKeysDatabaseBoundNamespace(t *testing.T) {
 	if ring.Opens(otherDatabase.KID, now) || ring.Opens(login.KID, now) {
 		t.Fatal("a key bound to another database, or a login, joined db_1's ring")
 	}
-	if empty, _ := OpenKeys("", []livekeys.SealedKey{bound}, []*age.X25519Identity{identity}, nil, log); empty.Len() != 0 {
+	if empty, _ := OpenKeys("", []livekeys.SealedKey{bound}, []*agekey.Identity{identity}, nil, log); empty.Len() != 0 {
 		t.Fatal("a bound key opened for an unnamed database")
 	}
 }
@@ -122,7 +121,7 @@ func TestOpenKeysDatabaseBoundNamespace(t *testing.T) {
 // forged signature never, an unsigned key only before the contract step
 // (ADR 20261028161502).
 func TestOpenKeysRefusesKeysApidDidNotSign(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,11 +150,11 @@ func TestOpenKeysRefusesKeysApidDidNotSign(t *testing.T) {
 	all := []livekeys.SealedKey{signed, forged, unsigned, moved}
 
 	expand := livekeys.NewVerifier([]ed25519.PublicKey{public}, false)
-	if ring, _ := OpenKeys(db, all, []*age.X25519Identity{identity}, expand, log); ring.Len() != 2 {
+	if ring, _ := OpenKeys(db, all, []*agekey.Identity{identity}, expand, log); ring.Len() != 2 {
 		t.Fatalf("before the contract step the ring holds %d keys, want the signed and the unsigned one", ring.Len())
 	}
 	contract := livekeys.NewVerifier([]ed25519.PublicKey{public}, true)
-	if ring, _ := OpenKeys(db, all, []*age.X25519Identity{identity}, contract, log); ring.Len() != 1 {
+	if ring, _ := OpenKeys(db, all, []*agekey.Identity{identity}, contract, log); ring.Len() != 1 {
 		t.Fatalf("after the contract step the ring holds %d keys, want only the signed one", ring.Len())
 	}
 }

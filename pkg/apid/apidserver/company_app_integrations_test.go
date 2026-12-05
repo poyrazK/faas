@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -170,11 +170,11 @@ func alertRuleRequest() api.CreateAlertRuleRequest {
 // store one without the host's age recipient.
 func useTestSealRecipient(t *testing.T) {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	previous := *apidserver.SetSecretRecipient
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
 	t.Cleanup(func() { *apidserver.SetSecretRecipient = previous })
 }

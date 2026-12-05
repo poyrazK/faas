@@ -82,6 +82,7 @@ func f() {
 	_, _ = secretbox.LoadHostKey("a")
 	load := secretbox.LoadFleetAndHostKeys
 	_, _ = age.ParseX25519Identity("k")
+	_, _ = agekey.ParseIdentity("k")
 	_, _ = sealdomain.LoadReaderIdentities("a")
 	_ = load
 }`
@@ -89,8 +90,8 @@ func f() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := countLoaderCalls(f); n != 3 {
-		t.Fatalf("countLoaderCalls = %d, want 3 (call, function value, age parse)", n)
+	if n := countLoaderCalls(f); n != 4 {
+		t.Fatalf("countLoaderCalls = %d, want 4 (call, function value, age parse, agekey parse)", n)
 	}
 }
 
@@ -145,11 +146,21 @@ func TestRunFileDataKeyExceptionIsNarrow(t *testing.T) {
 func fileIdentity() { _, _ = age.ParseX25519Identity("delegated-object-key"); _, _ = secretbox.LoadHostKey("must-count") }
 func other() { _, _ = age.ParseX25519Identity("must-also-count") }
 `
+	pq := `package runfilestore
+func fileIdentity() { _, _ = agekey.ParseIdentity("delegated-object-key") }
+`
 	f, err := parser.ParseFile(token.NewFileSet(), "keys.go", src, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := countLoaderCalls(f) - countRunFileDataKeyParses(f); got != 2 {
 		t.Fatalf("exception hid credential loaders: %d", got)
+	}
+	g, err := parser.ParseFile(token.NewFileSet(), "keys.go", pq, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countLoaderCalls(g) - countRunFileDataKeyParses(g); got != 0 {
+		t.Fatalf("agekey parse in fileIdentity counted: %d", got)
 	}
 }

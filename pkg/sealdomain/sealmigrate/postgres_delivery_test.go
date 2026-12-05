@@ -8,8 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/commit"
 	"github.com/onebox-faas/faas/pkg/executionpayload"
@@ -26,7 +25,7 @@ func TestPostgresMigrateDelivery(t *testing.T) {
 	store := openStore(t)
 	ctx := context.Background()
 	fleet, domain := mustIdentity(t), mustIdentity(t)
-	toFleet := []*age.X25519Recipient{fleet.Recipient()}
+	toFleet := []*agekey.Recipient{fleet.Recipient()}
 	suffix := strconv.FormatInt(rand.Int64N(1<<40), 36)
 	account, err := store.CreateAccount(ctx, "delivery-domain-"+suffix+"@example.com", api.PlanPro)
 	if err != nil {
@@ -76,7 +75,7 @@ func TestPostgresMigrateDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	report, err := sealmigrate.MigrateDelivery(ctx, store, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateDelivery(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,18 +93,18 @@ func TestPostgresMigrateDelivery(t *testing.T) {
 	if ns, plain, err := secretbox.OpenBytes(domain, got[state.DeliverySealedAppWebhook].Sealed); err != nil || ns != api.AppWebhookSecretNamespace || string(plain) != "whsec-delivery" {
 		t.Fatalf("webhook secret domain open = %q, %v", ns, err)
 	}
-	if opened, err := commit.OpenConnection([]*age.X25519Identity{domain}, source.ID, got[state.DeliverySealedCommitConnection].Sealed); err != nil || opened != conn {
+	if opened, err := commit.OpenConnection([]*agekey.Identity{domain}, source.ID, got[state.DeliverySealedCommitConnection].Sealed); err != nil || opened != conn {
 		t.Fatalf("connection domain open: %v", err)
 	}
 	p := got[state.DeliverySealedExecutionPayload]
 	if p.KID != domain.Recipient().String() {
 		t.Fatalf("payload key id = %q, want the domain recipient", p.KID)
 	}
-	if decoded, err := executionpayload.DecodeRequest(ctx, []*age.X25519Identity{domain}, p.Sealed, p.KID); err != nil || decoded.Source != request.Source || !json.Valid(decoded.Input) {
+	if decoded, err := executionpayload.DecodeRequest(ctx, []*agekey.Identity{domain}, p.Sealed, p.KID); err != nil || decoded.Source != request.Source || !json.Valid(decoded.Input) {
 		t.Fatalf("schedd decode of the re-sealed payload: %v", err)
 	}
 
-	again, err := sealmigrate.MigrateDelivery(ctx, store, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateDelivery(ctx, store, domain, []*agekey.Identity{fleet})
 	if err != nil || again.Resealed != 0 {
 		t.Fatalf("second run = %+v, %v; want nothing re-sealed", again, err)
 	}

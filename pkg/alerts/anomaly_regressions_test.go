@@ -9,8 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -30,7 +29,7 @@ func runAnomalyRegressionTick(t *testing.T, options alerts.EvaluatorOptions, now
 	}
 }
 
-func bindAnomalyRegressionPagerDuty(t *testing.T, store *state.MemStore, rule state.AlertRule, ident *age.X25519Identity) state.NotificationChannel {
+func bindAnomalyRegressionPagerDuty(t *testing.T, store *state.MemStore, rule state.AlertRule, ident *agekey.Identity) state.NotificationChannel {
 	t.Helper()
 	sealed, err := secretbox.SealBytes(ident.Recipient(), alertchannels.SealNamespace, []byte("0123456789abcdef0123456789abcdef"), 256)
 	if err != nil {
@@ -54,7 +53,7 @@ func TestAnomalyPagerDutyRecoveryUsesAcceptedBindings(t *testing.T) {
 	first := bindAnomalyRegressionPagerDuty(t, store, rule, identity)
 	var events []string
 	options := alerts.EvaluatorOptions{
-		Store: store, Identity: func() *age.X25519Identity { return identity },
+		Store: store, Identity: func() *agekey.Identity { return identity },
 		Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
 		Channels: handoffChannelFunc(func(_ context.Context, _ alertchannels.Target, event alertchannels.Message) error {
 			events = append(events, event.Event)
@@ -108,7 +107,7 @@ func TestAnomalyQueuedWebhookRecoverySurvivesRuleDeletion(t *testing.T) {
 		}
 		return webhookout.Result{StatusCode: 200}
 	})
-	options := alerts.EvaluatorOptions{Store: store, Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatch}
+	options := alerts.EvaluatorOptions{Store: store, Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatch}
 	start := rule.UpdatedAt.Add(time.Minute)
 	runAnomalyRegressionTick(t, options, start, start, 400)
 	healthy := start.Add(time.Minute)
@@ -166,7 +165,7 @@ func TestAnomalyFireLeaseStartsAfterTickBacklog(t *testing.T) {
 					return webhookout.Result{StatusCode: 200}
 				})
 				evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{
-					Store: statetest.NewMem(backloggedAnomalyStore{MemStore: store}), Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatch,
+					Store: statetest.NewMem(backloggedAnomalyStore{MemStore: store}), Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatch,
 					PromQL: &anomalyProm{currentSamples: 400, pastSamples: 100, trafficDays: 7}, Now: time.Now, Log: discardLog(),
 				})
 				if _, err := evaluator.RunOnce(t.Context()); err != nil || sent != 1 {
@@ -202,7 +201,7 @@ func TestAnomalyPauseQueuesWebhookBehindInFlightFire(t *testing.T) {
 					accepted = append(accepted, kind)
 					return webhookout.Result{StatusCode: 200}
 				})
-				options := alerts.EvaluatorOptions{Store: store, Identity: func() *age.X25519Identity { return ident }, Dispatcher: dispatch}
+				options := alerts.EvaluatorOptions{Store: store, Identity: func() *agekey.Identity { return ident }, Dispatcher: dispatch}
 				start := rule.UpdatedAt.Add(time.Minute)
 				go func() {
 					defer close(done)
@@ -267,7 +266,7 @@ func TestAnomalyResumeWaitsForInFlightPagerDutyStandDown(t *testing.T) {
 			return nil
 		})
 		options := alerts.EvaluatorOptions{
-			Store: store, Identity: func() *age.X25519Identity { return ident },
+			Store: store, Identity: func() *agekey.Identity { return ident },
 			Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}}, Channels: channels,
 		}
 		start := rule.UpdatedAt.Add(time.Minute)
@@ -329,7 +328,7 @@ func TestAnomalyChannelReleaseToggleStillClosesPagerDuty(t *testing.T) {
 					count = 400
 				}
 				evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{
-					Store: store, Identity: func() *age.X25519Identity { return ident }, Channels: channels,
+					Store: store, Identity: func() *agekey.Identity { return ident }, Channels: channels,
 					Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
 					PromQL:     &anomalyProm{currentSamples: count, pastSamples: 100, trafficDays: 7},
 					Now:        func() time.Time { return now }, Log: discardLog(),
@@ -376,7 +375,7 @@ func TestAnomalyWebhookRotationUpdatesQueuedRecovery(t *testing.T) {
 		accepted = append(accepted, kind)
 		return webhookout.Result{StatusCode: 200}
 	})
-	options := alerts.EvaluatorOptions{Store: store, Identity: func() *age.X25519Identity { return ident }, Dispatcher: dispatch}
+	options := alerts.EvaluatorOptions{Store: store, Identity: func() *agekey.Identity { return ident }, Dispatcher: dispatch}
 	at := func(i int) time.Time { return start.Add(time.Duration(i) * time.Minute) }
 	runAnomalyRegressionTick(t, options, at(0), at(0), 400)
 	runAnomalyRegressionTick(t, options, at(1), at(1), 100)
@@ -408,7 +407,7 @@ func TestAnomalyDuplicateTelemetryWindowCannotConfirmRecovery(t *testing.T) {
 			rule, ident, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
 			rule = updateHandoffRule(t, store, rule.ID, state.UpdateAlertRuleParams{NotifyResolved: new(true), ObserveOnly: new(observe), RecoveryConfirmationChecks: new(2)})
 			options := alerts.EvaluatorOptions{
-				Store: store, Identity: func() *age.X25519Identity { return ident },
+				Store: store, Identity: func() *agekey.Identity { return ident },
 				Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
 			}
 			start := rule.UpdatedAt.Add(time.Minute).Truncate(time.Second)
@@ -439,7 +438,7 @@ func TestAnomalyObserveCadenceChangePreservesCoverage(t *testing.T) {
 	rule, ident, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
 	rule = updateHandoffRule(t, store, rule.ID, state.UpdateAlertRuleParams{ObserveOnly: new(true)})
 	options := alerts.EvaluatorOptions{
-		Store: store, Identity: func() *age.X25519Identity { return ident },
+		Store: store, Identity: func() *agekey.Identity { return ident },
 		Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
 		PromQL:     &anomalyProm{currentSamples: 100, pastSamples: 100, trafficDays: 7}, Log: discardLog(),
 	}
@@ -475,7 +474,7 @@ func TestAnomalyDeleteWaitsForActivePagerDutyFire(t *testing.T) {
 		var events []string
 		start := rule.UpdatedAt.Add(time.Minute)
 		options := alerts.EvaluatorOptions{
-			Store: store, Identity: func() *age.X25519Identity { return identity },
+			Store: store, Identity: func() *agekey.Identity { return identity },
 			Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
 			Channels: handoffChannelFunc(func(ctx context.Context, _ alertchannels.Target, event alertchannels.Message) error {
 				if event.Event == alertchannels.EventFire {
@@ -548,7 +547,7 @@ func TestAnomalyDeferredFireHonorsDowngradedPlanCap(t *testing.T) {
 		now := start.Add(time.Duration(i) * 2 * time.Minute)
 		e := alerts.NewEvaluator(alerts.EvaluatorOptions{
 			Store: store, PromQL: &anomalyProm{currentSamples: 400, pastSamples: 100, trafficDays: 7},
-			Identity:   func() *age.X25519Identity { return identity },
+			Identity:   func() *agekey.Identity { return identity },
 			Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}}, Channels: channels,
 			Now: func() time.Time { return now }, Log: discardLog(),
 		})
@@ -589,7 +588,7 @@ func TestAnomalyCooldownWriteCannotReopenPausedEpisode(t *testing.T) {
 		store := state.NewMemStore()
 		rule, identity, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
 		options := alerts.EvaluatorOptions{
-			Store: store, Identity: func() *age.X25519Identity { return identity },
+			Store: store, Identity: func() *agekey.Identity { return identity },
 			Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
 		}
 		start := rule.UpdatedAt.Add(time.Minute)
@@ -657,7 +656,7 @@ func TestAnomalyThresholdEditSupersedesDeferredFire(t *testing.T) {
 		return nil
 	})
 	options := alerts.EvaluatorOptions{
-		Store: store, Identity: func() *age.X25519Identity { return identity }, Channels: channels,
+		Store: store, Identity: func() *agekey.Identity { return identity }, Channels: channels,
 		Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
 	}
 	start := rule.UpdatedAt.Add(time.Minute)
@@ -689,7 +688,7 @@ func TestAnomalyWebhookRecoveryRequiresAnAcceptedFire(t *testing.T) {
 		return webhookout.Result{StatusCode: 200, Attempts: 1}
 	})
 	options := alerts.EvaluatorOptions{
-		Store: store, Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatch,
+		Store: store, Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatch,
 	}
 	start := rule.UpdatedAt.Add(time.Minute)
 	runAnomalyRegressionTick(t, options, start, start, 400)
@@ -712,7 +711,7 @@ func TestAnomalyPagerDutyReattachmentRequiresNewFire(t *testing.T) {
 	channel := bindAnomalyRegressionPagerDuty(t, store, rule, identity)
 	var events []string
 	options := alerts.EvaluatorOptions{
-		Store: store, Identity: func() *age.X25519Identity { return identity },
+		Store: store, Identity: func() *agekey.Identity { return identity },
 		Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
 		Channels: handoffChannelFunc(func(_ context.Context, _ alertchannels.Target, event alertchannels.Message) error {
 			events = append(events, event.Event)
@@ -758,7 +757,7 @@ func TestAnomalyWebhookReattachmentRequiresNewFire(t *testing.T) {
 		return webhookout.Result{StatusCode: 200}
 	})
 	options := alerts.EvaluatorOptions{
-		Store: store, Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatch,
+		Store: store, Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatch,
 	}
 	tick := func(minutes int, count float64) {
 		t.Helper()
@@ -822,7 +821,7 @@ func TestAnomalyChannelRecoveryDoesNotBlockEvaluation(t *testing.T) {
 		complete := make(chan struct{})
 		e := alerts.NewEvaluator(alerts.EvaluatorOptions{
 			Store:      store,
-			Identities: func() []*age.X25519Identity { return []*age.X25519Identity{identity, otherID} },
+			Identities: func() []*agekey.Identity { return []*agekey.Identity{identity, otherID} },
 			Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
 			Channels: handoffChannelFunc(func(ctx context.Context, _ alertchannels.Target, _ alertchannels.Message) error {
 				entered <- struct{}{}
@@ -862,7 +861,7 @@ func TestAnomalyPagerDutyRecoverySurvivesRejectedRefire(t *testing.T) {
 	var attempts, accepted []string
 	allowFire, allowRecovery := true, false
 	options := alerts.EvaluatorOptions{
-		Store: store, Identity: func() *age.X25519Identity { return identity },
+		Store: store, Identity: func() *agekey.Identity { return identity },
 		Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
 		Channels: handoffChannelFunc(func(_ context.Context, _ alertchannels.Target, msg alertchannels.Message) error {
 			attempts = append(attempts, msg.Event)
@@ -909,7 +908,7 @@ func TestAnomalyObservationRejectsTickScheduledBeforeSession(t *testing.T) {
 	rule, identity, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
 	rule = updateHandoffRule(t, store, rule.ID, state.UpdateAlertRuleParams{ObserveOnly: new(true)})
 	options := alerts.EvaluatorOptions{
-		Store: store, Identity: func() *age.X25519Identity { return identity },
+		Store: store, Identity: func() *agekey.Identity { return identity },
 		Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
 	}
 	at := rule.UpdatedAt.Add(10 * time.Second)
@@ -957,7 +956,7 @@ func TestAnomalyHealthyCheckAfterInterruptedPagerDutyReceipt(t *testing.T) {
 	})
 	options := alerts.EvaluatorOptions{
 		Store:      &interruptedPagerDutyReceiptStore{MemStore: store, interrupt: true},
-		Identity:   func() *age.X25519Identity { return identity },
+		Identity:   func() *agekey.Identity { return identity },
 		Dispatcher: &recordingDispatcher{result: webhookout.Result{StatusCode: 200}},
 		Channels:   send,
 	}

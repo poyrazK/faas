@@ -11,16 +11,16 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/checkpointselection"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func checkpointSelectionSeal(t *testing.T, scope checkpointselection.Scope) (*age.X25519Identity, checkpointselection.Sealed) {
+func checkpointSelectionSeal(t *testing.T, scope checkpointselection.Scope) (*agekey.Identity, checkpointselection.Sealed) {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestPgClonePostgresCheckpointSelectionRetainsOriginalAcrossHandoff(t *testi
 	if err != nil || !bytes.Equal(actual.Sealed.Ciphertext, sealed.Ciphertext) {
 		t.Fatalf("original was rewritten: %+v %v", actual, err)
 	}
-	selection, err := checkpointselection.Open([]*age.X25519Identity{identity}, scope, actual.Sealed)
+	selection, err := checkpointselection.Open([]*agekey.Identity{identity}, scope, actual.Sealed)
 	if err != nil {
 		t.Fatal(err)
 	}

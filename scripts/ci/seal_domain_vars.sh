@@ -231,9 +231,9 @@ recipients=""
 stage() { # KIND DOMAIN VALUE
   local kind=$1 domain=$2 value=$3 file pattern mode
   if [[ "$kind" == identity ]]; then
-    file="$out/$domain.age" pattern='^AGE-SECRET-KEY-1[0-9A-Z]+$' mode=0400
+    file="$out/$domain.age" pattern='^AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]+$' mode=0400
   elif [[ "$kind" == previous_identity ]]; then
-    file="$out/$domain.age.previous" pattern='^AGE-SECRET-KEY-1[0-9A-Z]+$' mode=0400
+    file="$out/$domain.age.previous" pattern='^AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]+$' mode=0400
   else
     file="$out/$domain.age.pub" pattern='^age1[0-9a-z]+$' mode=0444
   fi

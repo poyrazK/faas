@@ -30,9 +30,8 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
-
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/capdecl/runtimecheck"
@@ -183,7 +182,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		return err
 	}
 	keyPath := legacyKeyPath(os.Getenv, sourceDomain.staged())
-	var identity *age.X25519Identity
+	var identity *agekey.Identity
 	if keyPath != "" {
 		if identity, err = secretbox.LoadHostKey(keyPath); err != nil {
 			return fmt.Errorf("githubd: load host age identity: %w", err)
@@ -248,7 +247,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR 20261022111812: the webhook secret's sealed copy opens with the
 	// source domain identity once staged, then the fleet identity (and the
 	// host identities for legacy rows).
-	var webhookIdentities []*age.X25519Identity
+	var webhookIdentities []*agekey.Identity
 	if keyPath != "" {
 		webhookIdentities, err = sealdomain.LoadReaderIdentities("", keyPath, filepath.Join(filepath.Dir(keyPath), "faas_host_age_identity"))
 		if err != nil {
@@ -421,7 +420,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				// Degrade to single-identity (with a Warn) if
 				// LoadHostKeys fails — the box still unseals
 				// current-keyed envelopes, just not previous-keyed ones.
-				var identities []*age.X25519Identity
+				var identities []*agekey.Identity
 				if dir := filepath.Dir(keyPath); keyPath != "" && dir != "" {
 					if ids, loadErr := secretbox.LoadFleetAndHostKeys(dir); loadErr != nil {
 						log.Warn("githubd: LoadHostKeys (rotation overlap) failed; install-token unseal will work only for envelopes sealed under the current host.age",
@@ -457,7 +456,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				realSvc.ReviewedMerges = githubd.NewHTTPReviewedMerges(tokens, deps.httpClient())
 				readers := identities
 				if readers == nil {
-					readers = []*age.X25519Identity{identity}
+					readers = []*agekey.Identity{identity}
 				}
 				realSvc.Identities = sourceDomain.readers(readers...)
 				tokenRecipients, terr := sourceDomain.recipients(recipient)
@@ -783,13 +782,13 @@ func hostPubKeyPath() string {
 // world-readable, so no perm check beyond the file being readable.
 // (Strict 0o400 enforcement is on the PRIVATE half via LoadHostKey;
 // the public half just needs to be readable to the daemon.)
-func loadHostPubKey() (*age.X25519Recipient, error) {
+func loadHostPubKey() (*agekey.Recipient, error) {
 	path := hostPubKeyPath()
 	data, err := os.ReadFile(path) //nolint:gosec // path is operator-controlled
 	if err != nil {
 		return nil, fmt.Errorf("githubd: read host age pub %q: %w", path, err)
 	}
-	id, err := age.ParseX25519Recipient(string(data))
+	id, err := agekey.ParseRecipient(string(data))
 	if err != nil {
 		return nil, fmt.Errorf("githubd: parse host age pub %q: %w", path, err)
 	}

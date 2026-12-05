@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -31,7 +31,7 @@ func TestReadinessOAuthManagedRenewal(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			identity, err := age.GenerateX25519Identity()
+			identity, err := agekey.GenerateClassicIdentity()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -61,7 +61,7 @@ func TestReadinessOAuthManagedRenewal(t *testing.T) {
 				t.Fatal(err)
 			}
 			calls := 0
-			runner := ObserverRunner{Store: store, Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{identity} }, Client: &http.Client{Transport: oauthRoundTripper(func(req *http.Request) (*http.Response, error) {
+			runner := ObserverRunner{Store: store, Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{identity} }, Client: &http.Client{Transport: oauthRoundTripper(func(req *http.Request) (*http.Response, error) {
 				calls++
 				if req.URL.String() != "https://provider.example/token" || req.Method != http.MethodPost {
 					t.Fatal("unexpected token target")
@@ -122,7 +122,7 @@ func TestReadinessOAuthManagedRenewal(t *testing.T) {
 				t.Fatal(err)
 			}
 			view, _ := api.CatalogMonitorRoleSnapshot(root, "reader")
-			saved, err := secretbox.OpenMulti([]*age.X25519Identity{identity}, view.ObserverStatus.OAuth.Ciphertext)
+			saved, err := secretbox.OpenMulti([]*agekey.Identity{identity}, view.ObserverStatus.OAuth.Ciphertext)
 			if err != nil || saved["REFRESH_TOKEN"] != "NEW_REFRESH" {
 				t.Fatal("rotated refresh token was lost", err)
 			}
@@ -141,11 +141,11 @@ func TestEnvironmentOAuthSecretIsolation(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	identity, e := age.GenerateX25519Identity()
+	identity, e := agekey.GenerateClassicIdentity()
 	if e != nil {
 		t.Fatal(e)
 	}
-	runner := ObserverRunner{Store: store, Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{identity} }}
+	runner := ObserverRunner{Store: store, Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{identity} }}
 	for _, scope := range []string{"default", "staging"} {
 		sealed, e := secretbox.Seal(identity.Recipient(), secretbox.Envelope{"REFRESH": scope + "_REFRESH"})
 		if e != nil {

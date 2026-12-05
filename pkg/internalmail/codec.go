@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -27,7 +27,7 @@ func (c AgeCodec) Fingerprint(resource string, data []byte) ([]byte, error) {
 // AgeCodec binds ciphertext to both the service namespace and the resource ID,
 // so copying a DKIM key or message ciphertext to another row fails closed.
 type AgeCodec struct {
-	Identity  *age.X25519Identity
+	Identity  *agekey.Identity
 	Namespace string
 }
 

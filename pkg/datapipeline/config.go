@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/commit"
 	"github.com/onebox-faas/faas/pkg/connectioncapacity"
@@ -72,7 +72,7 @@ func (c Config) Policy() (commit.NetworkPolicy, error) {
 
 // LoadIdentities keeps the previous key usable during an operator-managed
 // rotation. The API's public sealing key must match the worker's current key.
-func (c Config) LoadIdentities() ([]*age.X25519Identity, error) {
+func (c Config) LoadIdentities() ([]*agekey.Identity, error) {
 	if !c.Enabled {
 		return nil, ErrUnavailable
 	}
@@ -84,7 +84,7 @@ func (c Config) LoadIdentities() ([]*age.X25519Identity, error) {
 	if err != nil || recipient.String() != current.Recipient().String() {
 		return nil, ErrInvalid
 	}
-	keys := []*age.X25519Identity{current}
+	keys := []*agekey.Identity{current}
 	previous, err := secretbox.LoadHostKey(c.IdentityPath + ".previous")
 	if err == nil {
 		keys = append(keys, previous)

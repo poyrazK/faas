@@ -509,6 +509,11 @@ jobs:
       # new direct identity loaders and new unsealed bytea columns fail.
       - name: seal domain scope check
         run: go run ./scripts/ci/sealdomaincheck
+      # Post-quantum readiness (ADR-20261203090749): age keys go through
+      # pkg/agekey so a domain can move to a hybrid key, and TLS keeps
+      # X25519MLKEM768.
+      - name: post-quantum crypto check
+        run: go run ./scripts/ci/pqcryptocheck
       # A 5xx problem detail built from an error hands the caller SQL,
       # hostnames and paths; handlers log the error instead.
       - name: problem detail check

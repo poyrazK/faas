@@ -13,8 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/edgecert"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -30,7 +29,7 @@ func TestEdgeTLSListenerServesTheStoredCertificate(t *testing.T) {
 	dir := t.TempDir()
 	publicCA, zoneCA := newTestCA(t, "public"), newTestCA(t, "zone")
 	leaf := publicCA.issue(t, x509.ExtKeyUsageServerAuth, "*.gregale.dev")
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,13 +37,13 @@ func TestEdgeTLSListenerServesTheStoredCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := secretbox.SealBytesTo([]*age.X25519Recipient{id.Recipient()}, edgecert.KeyNamespace, der, 0)
+	sealed, err := secretbox.SealBytesTo([]*agekey.Recipient{id.Recipient()}, edgecert.KeyNamespace, der, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	row := edgecert.Stored{ID: 1, Names: []string{"*.gregale.dev"}, KeySealed: sealed, NotAfter: time.Now().Add(time.Hour),
 		ChainPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Certificate[0]}))}
-	served, err := edgecert.NewServed(edgecert.CALetsEncrypt, []*age.X25519Identity{id}, edgeCertRows{row}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	served, err := edgecert.NewServed(edgecert.CALetsEncrypt, []*agekey.Identity{id}, edgeCertRows{row}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

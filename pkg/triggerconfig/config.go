@@ -12,8 +12,7 @@ import (
 	"net/url"
 	"reflect"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -164,18 +163,18 @@ func decodeString(raw json.RawMessage, field string) (string, error) {
 // Redis password, NATS URL userinfo) with age ciphertext sealed to every
 // recipient. A recipient is only required when a plaintext credential is
 // present. Ciphertext a client supplied without its plaintext is dropped.
-func Seal(kind api.TriggerKind, raw json.RawMessage, recipients []*age.X25519Recipient) (json.RawMessage, error) {
+func Seal(kind api.TriggerKind, raw json.RawMessage, recipients []*agekey.Recipient) (json.RawMessage, error) {
 	return seal(kind, raw, recipients, false)
 }
 
 // SealMerged is Seal for the output of MergeForUpdate: it keeps the stored
 // ciphertext the merge carried over for a credential the update omitted.
 // MergeForUpdate already dropped any ciphertext the client supplied.
-func SealMerged(kind api.TriggerKind, merged json.RawMessage, recipients []*age.X25519Recipient) (json.RawMessage, error) {
+func SealMerged(kind api.TriggerKind, merged json.RawMessage, recipients []*agekey.Recipient) (json.RawMessage, error) {
 	return seal(kind, merged, recipients, true)
 }
 
-func seal(kind api.TriggerKind, raw json.RawMessage, recipients []*age.X25519Recipient, keepSealed bool) (json.RawMessage, error) {
+func seal(kind api.TriggerKind, raw json.RawMessage, recipients []*agekey.Recipient, keepSealed bool) (json.RawMessage, error) {
 	if kind == api.TriggerKindNATS {
 		return sealNATSURL(raw, recipients, keepSealed)
 	}
@@ -237,7 +236,7 @@ func seal(kind api.TriggerKind, raw json.RawMessage, recipients []*age.X25519Rec
 
 // Open restores sealed credentials for runtime use. Legacy plaintext leaves
 // remain supported during the rollout window.
-func Open(kind api.TriggerKind, raw json.RawMessage, identities []*age.X25519Identity) (json.RawMessage, error) {
+func Open(kind api.TriggerKind, raw json.RawMessage, identities []*agekey.Identity) (json.RawMessage, error) {
 	if kind == api.TriggerKindNATS {
 		return openNATSURL(raw, identities)
 	}
@@ -477,7 +476,7 @@ func ValidationView(kind api.TriggerKind, merged json.RawMessage) json.RawMessag
 	return view
 }
 
-func sealString(recipients []*age.X25519Recipient, namespace, plaintext string, maxBytes int, name string) (json.RawMessage, error) {
+func sealString(recipients []*agekey.Recipient, namespace, plaintext string, maxBytes int, name string) (json.RawMessage, error) {
 	ciphertext, err := secretbox.SealBytesTo(recipients, namespace, []byte(plaintext), maxBytes)
 	if err != nil {
 		return nil, fmt.Errorf("seal %s: %w", name, err)
@@ -489,7 +488,7 @@ func sealString(recipients []*age.X25519Recipient, namespace, plaintext string, 
 	return sealedRaw, nil
 }
 
-func openString(identities []*age.X25519Identity, namespace string, sealedRaw json.RawMessage, name string) (string, error) {
+func openString(identities []*agekey.Identity, namespace string, sealedRaw json.RawMessage, name string) (string, error) {
 	if len(identities) == 0 {
 		return "", ErrIdentityUnavailable
 	}
@@ -548,7 +547,7 @@ func withUserinfo(u *url.URL, userinfo string) (*url.URL, error) {
 	return &out, nil
 }
 
-func sealNATSURL(raw json.RawMessage, recipients []*age.X25519Recipient, keepSealed bool) (json.RawMessage, error) {
+func sealNATSURL(raw json.RawMessage, recipients []*agekey.Recipient, keepSealed bool) (json.RawMessage, error) {
 	top, err := decodeObject(raw)
 	if err != nil {
 		return nil, fmt.Errorf("decode nats config: %w", err)
@@ -585,7 +584,7 @@ func sealNATSURL(raw json.RawMessage, recipients []*age.X25519Recipient, keepSea
 	return encodeObject(top)
 }
 
-func openNATSURL(raw json.RawMessage, identities []*age.X25519Identity) (json.RawMessage, error) {
+func openNATSURL(raw json.RawMessage, identities []*agekey.Identity) (json.RawMessage, error) {
 	top, err := decodeObject(raw)
 	if err != nil {
 		return nil, fmt.Errorf("decode nats config: %w", err)

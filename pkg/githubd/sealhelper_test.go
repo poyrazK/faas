@@ -28,8 +28,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
@@ -47,9 +46,9 @@ const installTokenTestSealKey = "GITHUB_INSTALL_TOKEN"
 // pair in memory. Both halves MUST travel together through the
 // test (the recipient seals, the identity unseals; cross-mixing
 // the two in the same test would produce a confusing failure).
-func newTestAgeKeypair(t *testing.T) (*age.X25519Identity, *age.X25519Recipient) {
+func newTestAgeKeypair(t *testing.T) (*agekey.Identity, *agekey.Recipient) {
 	t.Helper()
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("GenerateX25519Identity: %v", err)
 	}
@@ -64,7 +63,7 @@ func newTestAgeKeypair(t *testing.T) (*age.X25519Identity, *age.X25519Recipient)
 // "End-state after PR-C", row "Install token at rest").
 //
 // maxValueBytes mirrors production's maxInstallTokenBytes.
-func sealForTest(t *testing.T, recipient *age.X25519Recipient, token string) ([]byte, error) {
+func sealForTest(t *testing.T, recipient *agekey.Recipient, token string) ([]byte, error) {
 	t.Helper()
 	if recipient == nil {
 		t.Fatalf("sealForTest: nil recipient")

@@ -11,8 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -36,12 +35,12 @@ func (g *gatedDispatcher) Dispatch(ctx context.Context, t webhookout.Target, evt
 	return g.recordingDispatcher.Dispatch(ctx, t, evt)
 }
 
-func evaluatorFor(store *state.MemStore, dispatch alerts.Dispatcher, budget time.Duration, idents ...*age.X25519Identity) *alerts.Evaluator {
+func evaluatorFor(store *state.MemStore, dispatch alerts.Dispatcher, budget time.Duration, idents ...*agekey.Identity) *alerts.Evaluator {
 	return alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store:             store,
 		PromQL:            &stubPromQL{value: 10},
 		Audit:             audit.New(store, discardLog(), nil, "meterd"),
-		Identities:        func() []*age.X25519Identity { return idents },
+		Identities:        func() []*agekey.Identity { return idents },
 		Dispatcher:        dispatch,
 		Now:               func() time.Time { return time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC) },
 		Log:               discardLog(),

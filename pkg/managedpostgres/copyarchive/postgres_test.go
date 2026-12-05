@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
 )
@@ -159,7 +159,7 @@ func newArchiveFixture(t *testing.T) archiveFixture {
 
 func TestArchiveExportsEncryptedRealDatabaseAndRestoresAllTestedContent(t *testing.T) {
 	f := newArchiveFixture(t)
-	key, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
 	var cipher bytes.Buffer
 	receipt, err := Export(t.Context(), f.source, f.requirement, f.pgDump, key.Recipient(), &cipher, 4<<20)
 	if err != nil {
@@ -178,7 +178,7 @@ func TestArchiveExportsEncryptedRealDatabaseAndRestoresAllTestedContent(t *testi
 			t.Fatal("receipt exposed private SQL identity/data")
 		}
 	}
-	reader, err := Open([]*age.X25519Identity{key}, f.requirement, bytes.NewReader(cipher.Bytes()))
+	reader, err := Open([]*agekey.Identity{key}, f.requirement, bytes.NewReader(cipher.Bytes()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func writeFakeDump(t *testing.T, major int, body string) string {
 
 func TestArchiveExportRejectsSQLPinsTransactionsAndClosedRequirements(t *testing.T) {
 	f := newArchiveFixture(t)
-	key, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
 	for _, tc := range []struct {
 		name string
 		edit func(*copyinventory.DatabaseExport)
@@ -307,7 +307,7 @@ func TestArchiveExportRejectsSQLPinsTransactionsAndClosedRequirements(t *testing
 
 func TestArchiveExportFailuresNeverReturnSuccessfulReceipt(t *testing.T) {
 	f := newArchiveFixture(t)
-	key, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
 	major := f.requirement.Scope.PostgresMajor
 	for _, tc := range []struct {
 		name, body string

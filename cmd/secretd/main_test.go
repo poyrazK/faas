@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/pki"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretd"
@@ -73,9 +73,9 @@ func TestConfigFromEnv(t *testing.T) {
 	}
 }
 
-func writeIdentity(t *testing.T, path string) *age.X25519Identity {
+func writeIdentity(t *testing.T, path string) *agekey.Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,11 +194,11 @@ func TestOpenAppSecretsOverMutualTLS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := secretbox.SealBound([]*age.X25519Recipient{id.Recipient()}, secretbox.Binding{AccountID: "acct-1"},
+	sealed, err := secretbox.SealBound([]*agekey.Recipient{id.Recipient()}, secretbox.Binding{AccountID: "acct-1"},
 		secretbox.Envelope{"DATABASE_URL": "postgres://secret"})
 	if err != nil {
 		t.Fatal(err)
@@ -208,7 +208,7 @@ func TestOpenAppSecretsOverMutualTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := grpc.NewServer(wire.ServerCredsOrEmpty(serverTLS)...)
-	secretdpb.RegisterSecretdServer(srv, secretd.NewServer(ownedBy{node: "fsn-2.faas"}, []*age.X25519Identity{id}, 0,
+	secretdpb.RegisterSecretdServer(srv, secretd.NewServer(ownedBy{node: "fsn-2.faas"}, []*agekey.Identity{id}, 0,
 		slog.New(slog.NewTextHandler(io.Discard, nil))))
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)

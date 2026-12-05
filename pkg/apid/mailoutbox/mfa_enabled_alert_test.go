@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	q "github.com/onebox-faas/faas/pkg/apid/mailoutbox/sqlc"
 	"github.com/onebox-faas/faas/pkg/auth"
@@ -40,17 +40,17 @@ func enabledAlertFixture(t *testing.T) *fixture {
 }
 
 type enrollmentProof struct {
-	host   *age.X25519Identity
+	host   *agekey.Identity
 	secret string
 	sealed []byte
 	hashes [][]byte
 }
 
-func newEnrollmentProof(t *testing.T, host *age.X25519Identity) enrollmentProof {
+func newEnrollmentProof(t *testing.T, host *agekey.Identity) enrollmentProof {
 	t.Helper()
 	var err error
 	if host == nil {
-		host, err = age.GenerateX25519Identity()
+		host, err = agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -91,7 +91,7 @@ func saveEnrollment(t *testing.T, f *fixture, id string, p enrollmentProof) {
 
 func confirmEnrollment(t *testing.T, f *fixture, id string, p enrollmentProof) error {
 	t.Helper()
-	return f.service.ConfirmMFAEnrollmentWithAlert(t.Context(), id, "one@example.net", p.code(t), []*age.X25519Identity{p.host})
+	return f.service.ConfirmMFAEnrollmentWithAlert(t.Context(), id, "one@example.net", p.code(t), []*agekey.Identity{p.host})
 }
 
 func enabledAlertRow(t *testing.T, f *fixture, id string) q.PlatformMailProducerOutbox {
@@ -138,7 +138,7 @@ func TestPGMFAEnabledAlertAtomicEnrollmentAndRollback(t *testing.T) {
 				t.Fatal(err)
 			}
 			code := p.code(t)
-			keys := []*age.X25519Identity{p.host}
+			keys := []*agekey.Identity{p.host}
 			switch scenario {
 			case "intent":
 				if _, err := f.pool.Exec(t.Context(), "ALTER TABLE platform_mail_producer_outbox ADD CONSTRAINT injected_enabled_alert_failure CHECK (template<>'mfa_enabled')"); err != nil {
@@ -236,7 +236,7 @@ func TestPGMFAEnabledAlertConcurrentConfirmationAndSupersededSetup(t *testing.T)
 	var confirmed atomic.Int64
 	for range 2 {
 		wg.Go(func() {
-			err := f.service.ConfirmMFAEnrollmentWithAlert(t.Context(), id, "one@example.net", code, []*age.X25519Identity{p.host})
+			err := f.service.ConfirmMFAEnrollmentWithAlert(t.Context(), id, "one@example.net", code, []*agekey.Identity{p.host})
 			if err == nil {
 				confirmed.Add(1)
 			} else if !errors.Is(err, ErrMFAEnrollmentAlreadyEnabled) {
@@ -357,7 +357,7 @@ func TestPGMFAEnabledAlertLateGateWithdrawalRollsBack(t *testing.T) {
 	code := p.code(t)
 	done := make(chan error, 1)
 	go func() {
-		done <- f.service.ConfirmMFAEnrollmentWithAlert(ctx, id, "one@example.net", code, []*age.X25519Identity{p.host})
+		done <- f.service.ConfirmMFAEnrollmentWithAlert(ctx, id, "one@example.net", code, []*agekey.Identity{p.host})
 	}()
 	waitForReconciliationBlock(t, f, ctx, tx.Conn().PgConn().PID())
 	on.Store(false)

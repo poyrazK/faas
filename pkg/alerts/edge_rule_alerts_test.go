@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -67,7 +67,7 @@ func TestEvaluatorEdgeRuleActivity(t *testing.T) {
 				t.Fatal(err)
 			}
 			dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}}
-			evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: store, Audit: audit.New(store, discardLog(), nil, "meterd"), Identity: func() *age.X25519Identity { return ident }, Dispatcher: dispatch, Log: discardLog()})
+			evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: store, Audit: audit.New(store, discardLog(), nil, "meterd"), Identity: func() *agekey.Identity { return ident }, Dispatcher: dispatch, Log: discardLog()})
 			stats, err := evaluator.RunOnce(context.Background())
 			if err != nil {
 				t.Fatal(err)
@@ -97,7 +97,7 @@ func TestEvaluatorEdgeRuleActivityDegraded(t *testing.T) {
 	base := state.NewMemStore()
 	rule, ident, _ := seedRule(t, base, state.AlertMetricEdgeRuleHits, state.AlertGte, 0)
 	dispatch := &recordingDispatcher{}
-	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: statetest.NewMem(&failingEdgeRuleHitStore{MemStore: base}), Audit: audit.New(base, discardLog(), nil, "meterd"), Identity: func() *age.X25519Identity { return ident }, Dispatcher: dispatch, Log: discardLog()})
+	evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: statetest.NewMem(&failingEdgeRuleHitStore{MemStore: base}), Audit: audit.New(base, discardLog(), nil, "meterd"), Identity: func() *agekey.Identity { return ident }, Dispatcher: dispatch, Log: discardLog()})
 	stats, err := evaluator.RunOnce(context.Background())
 	if err != nil || stats.Fired != 0 || dispatch.callCount() != 0 {
 		t.Fatalf("stats=%+v err=%v", stats, err)

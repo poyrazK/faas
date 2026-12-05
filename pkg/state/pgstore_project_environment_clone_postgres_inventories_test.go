@@ -12,16 +12,16 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func clonePostgresInventoryFixture(t *testing.T) (*state.PgStore, context.Context, *pgxpool.Pool, state.ProjectEnvironmentCloneLease, copyinventory.Sealed, *age.X25519Identity) {
+func clonePostgresInventoryFixture(t *testing.T) (*state.PgStore, context.Context, *pgxpool.Pool, state.ProjectEnvironmentCloneLease, copyinventory.Sealed, *agekey.Identity) {
 	t.Helper()
 	s, ctx, pool, lease, snapshot := cloneNativeAdoptionFixture(t, 16)
 	if _, _, err := s.AdoptProjectEnvironmentClonePostgresSnapshotRestore(ctx, lease, snapshot.SourceDatabaseID); err != nil {
@@ -49,7 +49,7 @@ func clonePostgresInventoryFixture(t *testing.T) (*state.PgStore, context.Contex
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, _ := age.GenerateX25519Identity()
+	identity, _ := agekey.GenerateClassicIdentity()
 	sealed, err := copyinventory.SealInventory(identity.Recipient(), scope, cfg, inventory)
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +75,7 @@ func TestPgClonePostgresSnapshotInventoryWriteOnceAndHandoff(t *testing.T) {
 	if replay, created, err := s.RecordProjectEnvironmentClonePostgresInventory(ctx, lease, id, sealed); err != nil || created || !replay.CapturedAt.Equal(receipt.CapturedAt) {
 		t.Fatalf("reply-loss replay: %v %v", created, err)
 	}
-	inventory, err := copyinventory.OpenInventory([]*age.X25519Identity{identity}, sealed.Scope, receipt.Sealed)
+	inventory, err := copyinventory.OpenInventory([]*agekey.Identity{identity}, sealed.Scope, receipt.Sealed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestPgClonePostgresSnapshotInventoryWriteOnceAndHandoff(t *testing.T) {
 	if err != nil || !bytes.Equal(recovered.Sealed.Ciphertext, receipt.Sealed.Ciphertext) || !recovered.CapturedAt.Equal(receipt.CapturedAt) {
 		t.Fatalf("handoff changed committed capture: %v", err)
 	}
-	value, err := copyinventory.OpenInventory([]*age.X25519Identity{identity}, sealed.Scope, recovered.Sealed)
+	value, err := copyinventory.OpenInventory([]*agekey.Identity{identity}, sealed.Scope, recovered.Sealed)
 	if err != nil || value.Summary() != inventory.Summary() {
 		t.Fatalf("handoff open: %v", err)
 	}
@@ -207,7 +207,7 @@ func TestPgClonePostgresSnapshotInventorySurvivesAuthenticatedInputCleanup(t *te
 	if err != nil || !recovered.CapturedAt.Equal(original.CapturedAt) || !bytes.Equal(recovered.Sealed.Ciphertext, original.Sealed.Ciphertext) {
 		t.Fatalf("provider cleanup discarded private metadata: %v", err)
 	}
-	if _, err := copyinventory.OpenInventory([]*age.X25519Identity{identity}, sealed.Scope, recovered.Sealed); err != nil {
+	if _, err := copyinventory.OpenInventory([]*agekey.Identity{identity}, sealed.Scope, recovered.Sealed); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := pool.Begin(ctx)

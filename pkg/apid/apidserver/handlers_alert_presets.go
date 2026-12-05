@@ -48,7 +48,7 @@ import (
 	"net/url"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
@@ -608,7 +608,7 @@ func unsealAlertRuleWebhookSecret(ctx context.Context, sealed []byte) ([]byte, *
 // rotate-overlap-isolation concern (e.g. refusing to unseal
 // with the previous-previous key) can land here without
 // cross-cutting the MFA path.
-var hostIdentitiesForUnseal = func(_ context.Context) []*age.X25519Identity {
+var hostIdentitiesForUnseal = func(_ context.Context) []*agekey.Identity {
 	return mfaIdentities()
 }
 

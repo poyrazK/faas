@@ -4,11 +4,11 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretd"
 )
@@ -18,7 +18,7 @@ import (
 func TestRegistryFetchForAJob(t *testing.T) {
 	reg := newFakeRegistry(t, false)
 	f := newFixture(t, 0)
-	build, err := age.GenerateX25519Identity()
+	build, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestRegistryFetchForAJob(t *testing.T) {
 		"job-2": {owner: "owner-node/claim-2", until: f.now.Add(-time.Second)},
 		"job-3": {owner: "owner-node-2/claim-3", until: f.now.Add(time.Minute)},
 	}
-	f.server.WithRegistryHTTPClient(reg.srv.Client()).WithBuildIdentities([]*age.X25519Identity{build})
+	f.server.WithRegistryHTTPClient(reg.srv.Client()).WithBuildIdentities([]*agekey.Identity{build})
 	manifest := reg.srv.URL + "/v2/team/app/manifests/v1"
 	fetch := func(req *secretdpb.RegistryFetchRequest) codes.Code {
 		return status.Code(f.server.RegistryFetch(req, &fetchStream{ctx: f.ctx}))
