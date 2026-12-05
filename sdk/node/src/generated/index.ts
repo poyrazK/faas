@@ -2764,6 +2764,8 @@ export type { OrgAppListResponse } from './models/OrgAppListResponse.js';
 export type { OrgAppSummary } from './models/OrgAppSummary.js';
 export type { OrgBillingEmailRequest } from './models/OrgBillingEmailRequest.js';
 export type { OrgBillingEmailResponse } from './models/OrgBillingEmailResponse.js';
+export type { OrgConvertRequest } from './models/OrgConvertRequest.js';
+export type { OrgConvertResponse } from './models/OrgConvertResponse.js';
 export type { OrgInvitationResponse } from './models/OrgInvitationResponse.js';
 export type { OrgListResponse } from './models/OrgListResponse.js';
 export type { OrgMemberResponse } from './models/OrgMemberResponse.js';

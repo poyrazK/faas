@@ -282,7 +282,7 @@ touch them. The tables below map each earlier name.
 | `gregale data-api hooks sql` | `gregale data-api hooks export` |
 | `gregale data-api storage sql` | `gregale data-api storage export` |
 | `gregale debug capture-diff` | `gregale debug capture diff` |
-| `gregale debug continue` | `gregale debug resume` |
+| `gregale debug continue` | `gregale debug incident advance` |
 | `gregale debug incidents note` | `gregale debug incident note create` |
 | `gregale debug rollout` | `gregale debug explain` |
 | `gregale delayed-task add` | `gregale cron create --at` |

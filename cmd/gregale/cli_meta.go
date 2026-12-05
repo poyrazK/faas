@@ -5768,14 +5768,14 @@ var cliCommands = []cliCommand{
 					{Name: "expect-plan", Value: "SHA256", Short: "continue only if the fingerprint from a dry-run preview still matches"},
 				},
 				Examples: []string{
-					"gregale debug resume --incident-dir checkout-incident --wait 10m",
-					"gregale debug resume --latest --wait 5m",
-					"gregale debug resume --latest --actionable",
-					"gregale debug resume --latest --actionable --dry-run",
-					"gregale debug resume --latest --app checkout --env staging --root ./incidents",
-					"gregale debug resume --incident-dir checkout-incident --after \"$CHANGE_TIME\" --wait 10m",
-					"gregale debug resume --incident-dir checkout-incident --follow-replacement \"$DEPLOYMENT_ID\" --wait 10m",
-					"gregale debug resume --incident-dir checkout-incident --follow-replacement \"$DEPLOYMENT_ID\" --wait 10m --save-on-failure",
+					"gregale debug incident advance --incident-dir checkout-incident --wait 10m",
+					"gregale debug incident advance --latest --wait 5m",
+					"gregale debug incident advance --latest --actionable",
+					"gregale debug incident advance --latest --actionable --dry-run",
+					"gregale debug incident advance --latest --app checkout --env staging --root ./incidents",
+					"gregale debug incident advance --incident-dir checkout-incident --after \"$CHANGE_TIME\" --wait 10m",
+					"gregale debug incident advance --incident-dir checkout-incident --follow-replacement \"$DEPLOYMENT_ID\" --wait 10m",
+					"gregale debug incident advance --incident-dir checkout-incident --follow-replacement \"$DEPLOYMENT_ID\" --wait 10m --save-on-failure",
 				},
 				Notes: []string{"Choose --incident-dir DIR or --latest. With --actionable, selection uses saved next steps that are available now. Use --dry-run to preview the action and get a guarded command for the selected directory. Use --json for the selected incident directory, action taken, resulting state, and next action."}},
 			{Name: "investigate", Short: "Open the evidence behind a saved investigation lead",
@@ -6384,6 +6384,7 @@ var cliCommands = []cliCommand{
 			{Name: "leave", Short: "Leave an org you are a member of", Notes: []string{"The last owner adds another owner or transfers ownership first. Personal orgs cannot be left."}, Positionals: []string{"ORG_SLUG"}, Flags: []cliFlag{
 				{Name: "yes", Short: "leave without prompting", Bool: true},
 			}},
+			{Name: "convert", Short: "Move everything into your personal account and delete the org, in your signed-in browser", Notes: []string{"Only an org whose one member is you converts. Projects and apps move with their databases, domains, crons and secrets; the org's API keys are revoked and its subscription ends at the end of the period.", "Refused, naming each, while the org holds apps another account created or databases and buckets bound to no app, or while your personal plan does not fit what moves."}, Flags: []cliFlag{orgSlugFlag}},
 			{Name: "seat-usage", Short: "Show seat usage", Flags: []cliFlag{orgSlugFlag}},
 			{Name: "invitations", Short: "Manage org invitations", Subcommands: []cliSub{
 				{Name: "list", Short: "List pending invitations", Flags: []cliFlag{

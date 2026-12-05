@@ -178,6 +178,26 @@ type OrgMoveResponse struct {
 	DryRun bool `json:"dry_run,omitempty"`
 }
 
+// OrgConvertRequest is the POST /v1/orgs/{slug}/convert body: convert an
+// organization whose only member is the caller into the caller's personal
+// account.
+type OrgConvertRequest struct {
+	DryRun bool `json:"dry_run,omitempty"`
+}
+
+// OrgConvertResponse lists what a conversion moved into the personal
+// account, one move per project or standalone app. The organization is
+// deleted unless DryRun is set.
+type OrgConvertResponse struct {
+	Org         string            `json:"org"`
+	PersonalOrg string            `json:"personal_org"`
+	Moves       []OrgMoveResponse `json:"moves"`
+	// RevokedKeys counts the organization's API keys the conversion revoked
+	// (or would revoke).
+	RevokedKeys int  `json:"revoked_keys"`
+	DryRun      bool `json:"dry_run,omitempty"`
+}
+
 // AddOrgOwnerRequest is the POST /v1/orgs/{slug}/owners body: the active
 // member to make one more owner. Nobody is demoted.
 type AddOrgOwnerRequest struct {
