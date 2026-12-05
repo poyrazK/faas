@@ -559,6 +559,12 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// ADR-20261205152258: the metal acceptance serves the upstream catalog
+	// from its own registry; a named (production) node refuses the override.
+	upstreamRegistry := strings.TrimSpace(getenv(imaged.TestUpstreamBaseRegistryEnv))
+	if upstreamRegistry != "" && strings.TrimSpace(getenv("FAAS_NODE_NAME")) != "" {
+		return fmt.Errorf("imaged: %s is test-only and cannot be set on named node %q", imaged.TestUpstreamBaseRegistryEnv, getenv("FAAS_NODE_NAME"))
+	}
 	var profileCapturesReleased func(platformflags.Subject) bool
 	if getenv("FAAS_PROFILING_ON_DEMAND") == "1" {
 		profileCapturesReleased = releases.profileCaptures
@@ -570,6 +576,7 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 		WithProfileCapturesRelease(profileCapturesReleased).
 		WithPostgresPoolSizingRelease(releases.postgresPoolSizing).
 		WithUpstreamBasesRelease(releases.upstreamBases).
+		WithUpstreamBaseRegistry(upstreamRegistry).
 		WithContinuousProfiling(getenv("FAAS_PROFILING_ENABLED") == "1").
 		WithStorage(storageBackend).
 		WithExecutionEnvironments(os.Getenv("FAAS_EXECUTION_ENVIRONMENTS_ENABLED") == "1").

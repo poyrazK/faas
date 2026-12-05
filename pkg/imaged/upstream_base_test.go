@@ -151,7 +151,8 @@ func TestUpstreamIndexEntryUsableRejectsMislabeledEntries(t *testing.T) {
 	good := upstreamIndexEntry{Name: "node22-alpine", Reference: "docker.io/library/node@" + digest, SelectedDigest: digest,
 		DiffIDs: diffs("os"), LastSeen: now}
 	key := storagekey.UpstreamBaseIndexEntry(good.Name, strings.Repeat("ab", 32))
-	if !upstreamIndexEntryUsable(good, key, now) {
+	h := &Handler{}
+	if !h.upstreamIndexEntryUsable(good, key, now) {
 		t.Fatal("a valid entry was rejected")
 	}
 	for name, mutate := range map[string]func(*upstreamIndexEntry){
@@ -164,9 +165,20 @@ func TestUpstreamIndexEntryUsableRejectsMislabeledEntries(t *testing.T) {
 	} {
 		e := good
 		mutate(&e)
-		if upstreamIndexEntryUsable(e, key, now) {
+		if h.upstreamIndexEntryUsable(e, key, now) {
 			t.Fatalf("%s: entry accepted", name)
 		}
+	}
+	// The test registry override re-homes the catalog: the docker.io entry
+	// no longer belongs, one from the override host does.
+	moved := (&Handler{}).WithUpstreamBaseRegistry("127.0.0.1:5000")
+	if moved.upstreamIndexEntryUsable(good, key, now) {
+		t.Fatal("override still accepts the catalog registry")
+	}
+	local := good
+	local.Reference = "127.0.0.1:5000/library/node@" + digest
+	if !moved.upstreamIndexEntryUsable(local, key, now) || h.upstreamIndexEntryUsable(local, key, now) {
+		t.Fatal("override host entry: want accepted only with the override")
 	}
 }
 

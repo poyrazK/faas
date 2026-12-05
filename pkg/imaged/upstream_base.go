@@ -66,6 +66,31 @@ func (h *Handler) WithUpstreamBasesRelease(released func(platformflags.Subject) 
 	return h
 }
 
+// TestUpstreamBaseRegistryEnv re-homes the catalog's repositories onto one
+// registry host (docker.io/library/node becomes <host>/library/node), so the
+// metal acceptance can serve the upstream images from the harness's registry.
+// Test-only: cmd/imaged refuses it on a named node.
+const TestUpstreamBaseRegistryEnv = "FAAS_TEST_UPSTREAM_BASE_REGISTRY"
+
+// WithUpstreamBaseRegistry sets the TestUpstreamBaseRegistryEnv override.
+func (h *Handler) WithUpstreamBaseRegistry(host string) *Handler {
+	h.upstreamRegistry = strings.TrimSpace(host)
+	return h
+}
+
+// upstreamRepository is the repository this handler indexes and stages a
+// catalog entry from: the catalog's, unless the test override re-homes it.
+func (h *Handler) upstreamRepository(base api.UpstreamBase) string {
+	if h.upstreamRegistry == "" {
+		return base.Repository
+	}
+	ref, err := oci.ParseReference(base.Repository + ":latest")
+	if err != nil {
+		return base.Repository
+	}
+	return h.upstreamRegistry + "/" + ref.Repository
+}
+
 func (h *Handler) upstreamBasesOn(app state.App, acct state.Account) bool {
 	return h.upstreamBasesReleased != nil &&
 		h.upstreamBasesReleased(platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan), OrgID: app.OrgID})
@@ -135,7 +160,7 @@ type upstreamIndexStorage interface {
 }
 
 func (h *Handler) indexUpstreamTag(ctx context.Context, resolver oci.ImageResolver, be upstreamIndexStorage, base api.UpstreamBase, tag string, now time.Time) error {
-	resolved, err := resolver.ResolveImage(ctx, base.Repository+":"+tag, nil)
+	resolved, err := resolver.ResolveImage(ctx, h.upstreamRepository(base)+":"+tag, nil)
 	if err != nil {
 		return err
 	}
@@ -217,7 +242,7 @@ func (h *Handler) loadUpstreamIndex(ctx context.Context, now time.Time) ([]upstr
 			continue
 		}
 		entry, err := readUpstreamIndexEntry(ctx, be, key)
-		if err != nil || !upstreamIndexEntryUsable(entry, key, now) {
+		if err != nil || !h.upstreamIndexEntryUsable(entry, key, now) {
 			continue
 		}
 		out = append(out, entry)
@@ -228,7 +253,7 @@ func (h *Handler) loadUpstreamIndex(ctx context.Context, now time.Time) ([]upstr
 // upstreamIndexEntryUsable rejects an entry that left the catalog, aged out,
 // or does not belong at its key (the index is a hint, but a mislabeled entry
 // must not stage one catalog name's bytes under another's).
-func upstreamIndexEntryUsable(entry upstreamIndexEntry, key string, now time.Time) bool {
+func (h *Handler) upstreamIndexEntryUsable(entry upstreamIndexEntry, key string, now time.Time) bool {
 	if api.UpstreamBaseRuntime(entry.Name, entry.SelectedDigest) == "" || len(entry.DiffIDs) == 0 ||
 		now.Sub(entry.LastSeen) > api.UpstreamBaseIndexRetention ||
 		key != storagekey.UpstreamBaseIndexEntry(entry.Name, strings.TrimPrefix(entry.SelectedDigest, "sha256:")) {
@@ -239,8 +264,7 @@ func upstreamIndexEntryUsable(entry upstreamIndexEntry, key string, now time.Tim
 	if err != nil || base == nil || ref.Digest != entry.SelectedDigest {
 		return false
 	}
-	want, err := oci.ParseReference(base.Repository + ":latest")
-	return err == nil && ref.Registry == want.Registry && ref.Repository == want.Repository
+	return h.upstreamRepositoryMatches(*base, ref)
 }
 
 // matchUpstreamBase returns the entry with the longest chain that is a prefix
@@ -350,7 +374,7 @@ func (h *Handler) EnsureUpstreamBase(ctx context.Context, runtime, ref, arch str
 		return BaseStageResult{}, fmt.Errorf("imaged: upstream base %s needs a digest reference", runtime)
 	}
 	if base, prefix, ok := api.ParseUpstreamBaseRuntime(runtime); !ok || !strings.HasPrefix(strings.TrimPrefix(parsed.Digest, "sha256:"), prefix) ||
-		!upstreamRepositoryMatches(base, parsed) {
+		!h.upstreamRepositoryMatches(base, parsed) {
 		return BaseStageResult{}, fmt.Errorf("imaged: upstream base %s does not name %s", runtime, ref)
 	}
 	h.runtimeBaseMu.Lock()
@@ -359,8 +383,8 @@ func (h *Handler) EnsureUpstreamBase(ctx context.Context, runtime, ref, arch str
 	return h.EnsureBaseExt4(withUpstreamBaseStage(ctx), ref, key, storagekey.BaseDigestForArch(runtime, arch), key, "", "")
 }
 
-func upstreamRepositoryMatches(base api.UpstreamBase, ref oci.Reference) bool {
-	want, err := oci.ParseReference(base.Repository + ":latest")
+func (h *Handler) upstreamRepositoryMatches(base api.UpstreamBase, ref oci.Reference) bool {
+	want, err := oci.ParseReference(h.upstreamRepository(base) + ":latest")
 	return err == nil && ref.Registry == want.Registry && ref.Repository == want.Repository
 }
 

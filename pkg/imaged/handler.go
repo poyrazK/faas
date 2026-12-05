@@ -144,6 +144,9 @@ type Handler struct {
 	upstreamBasesReleased func(platformflags.Subject) bool
 	// upstreamIndex caches the shared index of upstream base digests.
 	upstreamIndex upstreamIndexState
+	// upstreamRegistry is the TestUpstreamBaseRegistryEnv override ("" in
+	// production).
+	upstreamRegistry string
 	// hostingSmoke is optional in single-box and offline deployments. When
 	// configured, it must pass before the deployment is promoted to live.
 	hostingSmoke func(context.Context, state.App, state.Deployment) (apihostingreceipt.SmokeResult, error)
