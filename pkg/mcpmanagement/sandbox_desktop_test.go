@@ -504,7 +504,7 @@ func TestActOnceLimits(t *testing.T) {
 
 	for msg, want := range map[string]bool{
 		"unrecognized arguments: --print-screenshot":         true,
-		"argumentos no reconocidos: --print-screenshot jpeg": true,
+		"arguments non reconnus : --print-screenshot jpeg":   true,
 		"x must be within the 1024-pixel screen; got 1500":   false,
 		"screenshot and print-screenshot do not go together": false,
 	} {
