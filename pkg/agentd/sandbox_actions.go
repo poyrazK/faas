@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -222,16 +223,26 @@ func takesActions(claim agentstore.SandboxClaim) bool {
 	return (claim.Browser || claim.DesktopResolution != "") && claim.Task == nil
 }
 
+// desktopReadOnlyKinds are the desktop actions that change nothing on the
+// screen; their settle wait defaults to none (ADR-20261124075005 amendment
+// 15), as the guest would wait its whole bound for a change.
+var desktopReadOnlyKinds = []string{"desktop_screenshot", "desktop_windows", "desktop_tree"}
+
 // desktopActionFrame is a desktop_ action's fields on the stream, or nil
 // for a browser action. A point is sent when the action has one; the
 // settle wait's bound defaults to SandboxDesktopSettleDefaultMS (the guest
-// ends it early once the screen is quiet, ADR-20261124075005 amendment 14).
+// ends it early once the screen is quiet, ADR-20261124075005 amendment 14),
+// or to none for an action that changes nothing.
 func desktopActionFrame(a agentstore.SandboxAction) *scheddpb.SandboxRunDesktopAction {
 	if !agentstore.IsDesktopAction(a.Kind) {
 		return nil
 	}
+	settle := api.SandboxDesktopSettleDefaultMS
+	if slices.Contains(desktopReadOnlyKinds, a.Kind) {
+		settle = 0
+	}
 	d := &scheddpb.SandboxRunDesktopAction{Button: a.Args.Button, Double: a.Args.Double, Triple: a.Args.Triple, Amount: int32(a.Args.Amount), //nolint:gosec // G115: validated scroll amount.
-		Keys: a.Args.Keys, App: a.Args.App, AppArgs: a.Args.AppArgs, Target: a.Args.Target, SettleMs: int32(api.SandboxDesktopSettleDefaultMS),
+		Keys: a.Args.Keys, App: a.Args.App, AppArgs: a.Args.AppArgs, Target: a.Args.Target, SettleMs: int32(settle), //nolint:gosec // G115: a settle limit.
 		Ref: int32(a.Args.Ref), ElementAction: a.Args.ElementAction, Scope: a.Args.Scope} //nolint:gosec // G115: validated tree ref.
 	if a.Args.X != nil && a.Args.Y != nil {
 		d.X, d.Y, d.HasPoint = int32(*a.Args.X), int32(*a.Args.Y), true //nolint:gosec // G115: validated screen point.

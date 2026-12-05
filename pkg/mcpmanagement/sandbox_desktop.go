@@ -107,7 +107,7 @@ type actSandboxDesktopArgs struct {
 	ElementAction string   `json:"element_action,omitempty" jsonschema:"element's action: click (its own click, or the mouse at its centre), mouse_click, focus, set_text (replaces its text with text) or one of its actions= from the tree, such as press or toggle"`
 	// Screenshot is a pointer so its default can be true.
 	Screenshot *bool  `json:"screenshot,omitempty" jsonschema:"Answer with the screen after the action; default true"`
-	SettleMS   *int   `json:"settle_ms,omitempty" jsonschema:"Milliseconds to wait after the action before the screenshot, 0 to 5000; default 500"`
+	SettleMS   *int   `json:"settle_ms,omitempty" jsonschema:"At most this many milliseconds to wait after the action for the screen to stop changing before the screenshot, 0 to 5000; default 500"`
 	Format     string `json:"format,omitempty" jsonschema:"The screenshot's format: jpeg (default) or png"`
 	Quality    int    `json:"quality,omitempty" jsonschema:"The screenshot's JPEG quality, 30 to 95; default 75"`
 	// Tree is a pointer: unset follows the server's default (amendment 13).
@@ -235,29 +235,92 @@ func (m *management) actSandboxDesktop(ctx context.Context, a actSandboxDesktopA
 	if err != nil {
 		return nil, err
 	}
+	out := map[string]any{"sandbox_id": a.SandboxID, "action": a.Action, "done": true}
+	if shot != nil {
+		// The action, the settle wait and the screen as one guest command
+		// (ADR-20261124075005 amendment 15); a desktop whose image predates
+		// it refuses the flag before running anything, and gets the steps.
+		if argv := desktopActOnceArgv(steps, shot); argv != nil {
+			output, screen, err := m.desktopActOnce(ctx, a.SandboxID, argv)
+			if err == nil {
+				return m.actAnswer(ctx, a.SandboxID, shot, out, output, screen)
+			}
+			if !desktopActOnceUnknown(err) {
+				return nil, err
+			}
+		}
+	}
 	output := ""
 	for _, argv := range steps {
 		if output, err = m.desktopRun(ctx, a.SandboxID, argv, desktopTextOutputMax); err != nil {
 			return nil, err
 		}
 	}
-	out := map[string]any{"sandbox_id": a.SandboxID, "action": a.Action, "done": true}
-	if output = strings.TrimSpace(output); output != "" {
-		out["output"] = output
-	}
 	if shot == nil {
+		if output = strings.TrimSpace(output); output != "" {
+			out["output"] = output
+		}
 		out["next"] = "See the result with gregale_screenshot_sandbox_desktop."
 		return out, nil
 	}
-	return m.actScreen(ctx, a.SandboxID, shot, out)
+	return m.actScreen(ctx, a.SandboxID, shot, out, output)
 }
 
-// actShot is how an act call answers with the screen after its action.
+// actShot is how an act call answers with the screen after its action:
+// argv is the screenshot command, and format and quality its flags.
 type actShot struct {
-	argv   []string
-	mime   string
-	settle int
-	tree   bool
+	argv    []string
+	mime    string
+	format  string
+	quality int
+	settle  int
+	tree    bool
+}
+
+// desktopActOnceArgv is the act command that runs steps and answers the
+// screen once it settled, or nil when steps are not one command. A move
+// before a scroll is the scroll's --at.
+func desktopActOnceArgv(steps [][]string, shot *actShot) []string {
+	if len(steps) == 0 {
+		return nil
+	}
+	step := steps[len(steps)-1]
+	switch {
+	case len(steps) == 2 && steps[0][0] == "move" && step[0] == "scroll":
+		step = append(slices.Clone(step), "--at", steps[0][1], steps[0][2])
+	case len(steps) != 1:
+		return nil
+	}
+	argv := []string{"act", "--settle-ms", strconv.Itoa(shot.settle), "--print-screenshot", shot.format}
+	if shot.format == "jpeg" {
+		argv = append(argv, "--quality", strconv.Itoa(shot.quality))
+	}
+	return append(append(argv, "--"), step...)
+}
+
+// desktopActOnce runs an act --print-screenshot command and returns the
+// action's output and the base64 screen.
+func (m *management) desktopActOnce(ctx context.Context, id string, argv []string) (string, string, error) {
+	raw, err := m.desktopRun(ctx, id, argv, desktopScreenshotMax+desktopTextOutputMax)
+	if err != nil {
+		return "", "", err
+	}
+	var answer struct {
+		Output     string `json:"output"`
+		Screenshot string `json:"screenshot"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &answer); err != nil {
+		return "", "", invalid("invalid_response", "the desktop answered an unreadable screenshot")
+	}
+	return answer.Output, answer.Screenshot, nil
+}
+
+// desktopActOnceUnknown reports whether err is gregale-desktop refusing
+// act's --print-screenshot: an image older than amendment 15, which parsed
+// nothing further and ran nothing.
+func desktopActOnceUnknown(err error) bool {
+	var in *inputError
+	return errors.As(err, &in) && in.code == "invalid_argument" && strings.Contains(in.message, "unrecognized arguments: --print-screenshot")
 }
 
 // actShotOptions checks an act call's screenshot fields, and is nil when the
@@ -284,16 +347,37 @@ func actShotOptions(a actSandboxDesktopArgs, treeDefault bool) (*actShot, error)
 	if shot.argv, shot.mime, err = desktopScreenshotArgv(a.Format, a.Quality); err != nil {
 		return nil, err
 	}
+	shot.format, shot.quality = "png", 0
+	if shot.mime == "image/jpeg" {
+		shot.format, shot.quality = "jpeg", a.Quality
+		if shot.quality == 0 {
+			shot.quality = desktopQualityDef
+		}
+	}
 	return shot, nil
 }
 
-// actScreen answers an act call whose action ran with the screen once it
-// settled, and with opts.tree the focused window's tree.
-func (m *management) actScreen(ctx context.Context, id string, opts *actShot, out map[string]any) (any, error) {
+// actScreen answers an act call whose action ran as separate commands (a
+// desktop older than amendment 15): it waits the settle time, then takes
+// the screen.
+func (m *management) actScreen(ctx context.Context, id string, opts *actShot, out map[string]any, output string) (any, error) {
 	if err := sleepContext(ctx, time.Duration(opts.settle)*time.Millisecond); err != nil {
 		return nil, err
 	}
-	shot, err := m.desktopScreenshot(ctx, id, opts.argv, opts.mime)
+	raw, err := m.desktopRun(ctx, id, opts.argv, desktopScreenshotMax)
+	if err != nil {
+		return nil, err
+	}
+	return m.actAnswer(ctx, id, opts, out, output, raw)
+}
+
+// actAnswer answers an act call whose action ran with its output, the
+// screen once it settled, and with opts.tree the focused window's tree.
+func (m *management) actAnswer(ctx context.Context, id string, opts *actShot, out map[string]any, output, screen string) (any, error) {
+	if output = strings.TrimSpace(output); output != "" {
+		out["output"] = output
+	}
+	shot, err := desktopShotOf(id, screen, opts.mime)
 	if err != nil {
 		return nil, err
 	}
@@ -515,7 +599,12 @@ func (m *management) desktopScreenshot(ctx context.Context, id string, argv []st
 	if err != nil {
 		return desktopShot{}, err
 	}
-	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(out))
+	return desktopShotOf(id, out, mime)
+}
+
+// desktopShotOf reads a base64 screenshot gregale-desktop answered.
+func desktopShotOf(id, b64, mime string) (desktopShot, error) {
+	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
 	if err != nil || len(data) == 0 {
 		return desktopShot{}, invalid("invalid_response", "the desktop answered an unreadable screenshot")
 	}
@@ -574,21 +663,30 @@ func (m *management) desktopRun(ctx context.Context, id string, argv []string, m
 		return "", err
 	}
 	stderr := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(res.Stderr), "gregale-desktop: "))
+	// act runs its command and answers the screen (amendment 15): it fails
+	// as its command does, and is too large as a screenshot is.
+	name, answer := argv[0], argv[0]
+	if name == "act" {
+		answer = "screenshot"
+		if i := slices.Index(argv, "--"); i >= 0 && i+1 < len(argv) {
+			name = argv[i+1]
+		}
+	}
 	switch {
 	case res.TimedOut:
-		return "", invalid("desktop_timeout", fmt.Sprintf("the desktop did not finish %s within %d s", argv[0], api.SandboxDesktopMCPRunTimeoutSec))
+		return "", invalid("desktop_timeout", fmt.Sprintf("the desktop did not finish %s within %d s", name, api.SandboxDesktopMCPRunTimeoutSec))
 	case res.OutputTruncated:
-		return "", invalid("response_too_large", "the desktop's "+argv[0]+" answer is larger than this tool takes; "+desktopTooLargeHint(argv[0]))
+		return "", invalid("response_too_large", "the desktop's "+answer+" answer is larger than this tool takes; "+desktopTooLargeHint(answer))
 	case res.ExitCode == desktopNotADesktop:
 		return "", errNotADesktop
 	case res.ExitCode == 2:
 		return "", invalid("invalid_argument", stderr)
-	case res.ExitCode != 0 && stderr != "" && (argv[0] == "tree" || argv[0] == "element"):
+	case res.ExitCode != 0 && stderr != "" && (name == "tree" || name == "element"):
 		// A stale ref or an element that refused says so itself.
 		return "", invalid("desktop_failed", stderr)
 	case res.ExitCode != 0:
 		if stderr == "" {
-			stderr = "gregale-desktop " + argv[0] + " exited " + strconv.Itoa(res.ExitCode)
+			stderr = "gregale-desktop " + name + " exited " + strconv.Itoa(res.ExitCode)
 		}
 		return "", invalid("desktop_failed", stderr+"; the desktop may still be starting: read the session with gregale_get_sandbox and try again")
 	}

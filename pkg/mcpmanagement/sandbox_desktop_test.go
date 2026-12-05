@@ -20,7 +20,9 @@ import (
 )
 
 // desktopFake answers gregale-desktop execs: screenshot with a 64x48 JPEG,
-// windows with two windows, and every other command with success.
+// windows with two windows, act --print-screenshot as its command and that
+// screen in one JSON line (amendment 15), and every other command with
+// success.
 func desktopFake(t *testing.T) *sandboxAPI {
 	t.Helper()
 	var shot bytes.Buffer
@@ -28,31 +30,58 @@ func desktopFake(t *testing.T) *sandboxAPI {
 		t.Fatal(err)
 	}
 	f := newSandboxAPI()
+	var answer func(argv []any) map[string]any
+	answer = func(argv []any) map[string]any {
+		switch argv[0] {
+		case "act":
+			i := slices.Index(argv, "--")
+			res := answer(argv[i+1:])
+			if res["exit_code"] != 0 {
+				return res
+			}
+			line, _ := json.Marshal(map[string]string{"output": res["stdout"].(string), "screenshot": base64.StdEncoding.EncodeToString(shot.Bytes())})
+			return map[string]any{"stdout": string(line) + "\n", "exit_code": 0}
+		case "screenshot":
+			return map[string]any{"stdout": base64.StdEncoding.EncodeToString(shot.Bytes()) + "\n", "exit_code": 0}
+		case "windows":
+			return map[string]any{"stdout": "41943043\tmousepad.Mousepad\tUntitled 1\n41943050\tfirefox.Firefox\tGregale\n", "exit_code": 0}
+		case "window":
+			return map[string]any{"stdout": "41943050\t\tGregale\n", "exit_code": 0}
+		case "tree":
+			return map[string]any{"stdout": "screen 64x48, 2 elements\n[1] frame \"Page\" @0,0 64x48\n  [2] button \"Go\" @1,2 30x20 actions=press\n", "exit_code": 0}
+		case "element":
+			if argv[1] == "9" {
+				return map[string]any{"stderr": "gregale-desktop: ref 9 is not in the last tree; take a new tree\n", "exit_code": 1}
+			}
+			return map[string]any{"stdout": "[2] button \"Go\": press (accessibility)\n", "exit_code": 0}
+		case "click":
+			if argv[1] == "1500" {
+				return map[string]any{"stderr": "gregale-desktop: x must be within the 1024-pixel screen; got 1500\n", "exit_code": 2}
+			}
+		}
+		return map[string]any{"stdout": "", "exit_code": 0}
+	}
 	f.execAnswer = func(body map[string]any) (int, any) {
 		argv, _ := body["cmd"].([]any)
 		if len(argv) < 2 || argv[0] != desktopCommand {
 			return http.StatusOK, map[string]any{"stdout": "", "stderr": "", "exit_code": 0}
 		}
-		switch argv[1] {
-		case "screenshot":
-			return http.StatusOK, map[string]any{"stdout": base64.StdEncoding.EncodeToString(shot.Bytes()) + "\n", "exit_code": 0}
-		case "windows":
-			return http.StatusOK, map[string]any{"stdout": "41943043\tmousepad.Mousepad\tUntitled 1\n41943050\tfirefox.Firefox\tGregale\n", "exit_code": 0}
-		case "window":
-			return http.StatusOK, map[string]any{"stdout": "41943050\t\tGregale\n", "exit_code": 0}
-		case "tree":
-			return http.StatusOK, map[string]any{"stdout": "screen 64x48, 2 elements\n[1] frame \"Page\" @0,0 64x48\n  [2] button \"Go\" @1,2 30x20 actions=press\n", "exit_code": 0}
-		case "element":
-			if argv[2] == "9" {
-				return http.StatusOK, map[string]any{"stderr": "gregale-desktop: ref 9 is not in the last tree; take a new tree\n", "exit_code": 1}
-			}
-			return http.StatusOK, map[string]any{"stdout": "[2] button \"Go\": press (accessibility)\n", "exit_code": 0}
-		case "click":
-			if argv[2] == "1500" {
-				return http.StatusOK, map[string]any{"stderr": "gregale-desktop: x must be within the 1024-pixel screen; got 1500\n", "exit_code": 2}
-			}
+		return http.StatusOK, answer(argv[1:])
+	}
+	return f
+}
+
+// desktopFakeOld is desktopFake on an image older than amendment 15: act
+// refuses --print-screenshot as argparse does, before running anything.
+func desktopFakeOld(t *testing.T) *sandboxAPI {
+	t.Helper()
+	f := desktopFake(t)
+	answer := f.execAnswer
+	f.execAnswer = func(body map[string]any) (int, any) {
+		if argv, _ := body["cmd"].([]any); len(argv) > 1 && argv[1] == "act" {
+			return http.StatusOK, map[string]any{"stderr": "gregale-desktop: unrecognized arguments: --print-screenshot\n", "exit_code": 2}
 		}
-		return http.StatusOK, map[string]any{"stdout": "", "exit_code": 0}
+		return answer(body)
 	}
 	return f
 }
@@ -139,6 +168,40 @@ func TestScreenshotAnswersWithTheScreenAsAnImage(t *testing.T) {
 	}
 }
 
+func execArgvs(f *sandboxAPI) [][]any {
+	var argvs [][]any
+	for _, e := range f.execs {
+		argvs = append(argvs, e["cmd"].([]any)[1:])
+	}
+	return argvs
+}
+
+// TestActOnAnOlderImageRunsTheSteps: a desktop whose image predates
+// amendment 15 refuses act --print-screenshot before running anything; the
+// tool then runs the action's steps, waits and takes the screen, as before.
+func TestActOnAnOlderImageRunsTheSteps(t *testing.T) {
+	f := desktopFakeOld(t)
+	cs, _ := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+
+	res, out := desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "scroll", "x": 100, "y": 200, "direction": "down", "settle_ms": 0})
+	if res.IsError || resultImage(res) == nil {
+		t.Fatalf("scroll = %v content=%+v", out, res.Content)
+	}
+	want := [][]any{{"act", "--settle-ms", "0", "--print-screenshot", "jpeg", "--quality", "75", "--", "scroll", "down", "3", "--at", "100", "200"},
+		{"move", "100", "200"}, {"scroll", "down", "3"}, {"screenshot", "--format", "jpeg", "--quality", "75", "--base64"}}
+	if got := execArgvs(f); !reflect.DeepEqual(got, want) {
+		t.Fatalf("argvs = %v", got)
+	}
+	f.execs = nil
+	res, out = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "element", "ref": 2, "element_action": "press", "settle_ms": 0})
+	if res.IsError || stringField(t, out, "output") != `[2] button "Go": press (accessibility)` || resultImage(res) == nil {
+		t.Fatalf("element = %v", out)
+	}
+}
+
+// TestActRunsTheActionThenAnswersWithTheScreen: the action, the settle wait
+// and the screen are one guest command (ADR-20261124075005 amendment 15),
+// a move before a scroll its --at.
 func TestActRunsTheActionThenAnswersWithTheScreen(t *testing.T) {
 	f := desktopFake(t)
 	cs, _ := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
@@ -148,14 +211,32 @@ func TestActRunsTheActionThenAnswersWithTheScreen(t *testing.T) {
 	if res.IsError || resultImage(res) == nil || stringField(t, out, "action") != "scroll" || !strings.Contains(stringField(t, out, "tree"), `[2] button "Go"`) {
 		t.Fatalf("scroll = %v content=%+v", out, res.Content)
 	}
-	var argvs [][]any
-	for _, e := range f.execs {
-		argvs = append(argvs, e["cmd"].([]any)[1:])
-	}
-	want := [][]any{{"move", "100", "200"}, {"scroll", "down", "3"}, {"screenshot", "--format", "jpeg", "--quality", "75", "--base64"},
+	want := [][]any{{"act", "--settle-ms", "0", "--print-screenshot", "jpeg", "--quality", "75", "--", "scroll", "down", "3", "--at", "100", "200"},
 		{"tree", "--scope", "window"}}
-	if !reflect.DeepEqual(argvs, want) {
-		t.Fatalf("argvs = %v", argvs)
+	if got := execArgvs(f); !reflect.DeepEqual(got, want) {
+		t.Fatalf("argvs = %v", got)
+	}
+	var shot struct {
+		Width    int
+		MIMEType string `json:"mime_type"`
+	}
+	if _ = json.Unmarshal(out["screenshot"], &shot); shot.Width != 64 || shot.MIMEType != "image/jpeg" {
+		t.Fatalf("screenshot = %s", out["screenshot"])
+	}
+
+	f.execs = nil
+	res, out = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "element", "ref": 2,
+		"element_action": "press", "format": "png"})
+	if res.IsError || resultImage(res).MIMEType != "image/png" || stringField(t, out, "output") != `[2] button "Go": press (accessibility)` {
+		t.Fatalf("element = %v", out)
+	}
+	want = [][]any{{"act", "--settle-ms", "500", "--print-screenshot", "png", "--", "element", "2", "press"}}
+	if got := execArgvs(f); !reflect.DeepEqual(got, want) {
+		t.Fatalf("argvs = %v", got)
+	}
+	res, _ = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "element", "ref": 9, "element_action": "press"})
+	if text := res.Content[0].(*mcp.TextContent).Text; !res.IsError || !strings.Contains(text, "take a new tree") || strings.Contains(text, "still be starting") {
+		t.Fatalf("a stale ref through act = %s", text)
 	}
 
 	f.execs = nil
@@ -192,13 +273,13 @@ func TestTreeOnRequest(t *testing.T) {
 	f.execs = nil
 	res, out = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "key", "keys": []string{"Return"},
 		"settle_ms": 0})
-	if res.IsError || out["tree"] != nil || len(f.execs) != 2 {
+	if res.IsError || out["tree"] != nil || len(f.execs) != 1 {
 		t.Fatalf("default act = %v, runs %v", out, f.execs)
 	}
 	f.execs = nil
 	res, out = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "key", "keys": []string{"Return"},
 		"settle_ms": 0, "tree": true})
-	if res.IsError || !strings.Contains(stringField(t, out, "tree"), `[2] button "Go"`) || len(f.execs) != 3 {
+	if res.IsError || !strings.Contains(stringField(t, out, "tree"), `[2] button "Go"`) || len(f.execs) != 2 {
 		t.Fatalf("act tree true = %v, runs %v", out, f.execs)
 	}
 	res, _ = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "key", "keys": []string{"Return"},

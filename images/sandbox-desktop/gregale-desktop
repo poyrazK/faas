@@ -27,6 +27,10 @@ operation with an argv, never shell text:
                                                  command, waits for the screen
                                                  to settle (N ms at most), then
                                                  writes it as a JPEG to PATH
+  act [--settle-ms N] --print-screenshot jpeg|png [--quality Q] [-- COMMAND...]
+                                                 the same, answering one JSON
+                                                 line: the command's "output"
+                                                 and the base64 "screenshot"
   record-on [--max-bytes N] [--fps N] [--segment-sec N] [--first-segment N] [--offset-ms N]
   recording-take [--final] / recording-ack N...  the session recording's
                                                  guest side, run by vmmd
@@ -1998,6 +2002,8 @@ def parser():
     s = sub.add_parser("act")
     s.add_argument("--settle-ms", type=int, default=500)
     s.add_argument("--screenshot")
+    s.add_argument("--print-screenshot", choices=["jpeg", "png"])
+    s.add_argument("--quality", type=int)
     s.add_argument("--action-id")
     s.add_argument("command", nargs=argparse.REMAINDER)
     s = sub.add_parser("record-on")
@@ -2030,11 +2036,17 @@ def cmd_act(args):
     """Runs one command, waits for the screen to settle (settle-ms at most,
     see settle), then writes the screen as a JPEG to --screenshot. vmmd runs a gregale_desktop action this way, so the
     action and its screenshot are one guest command; the command's stdout
-    is the action's output."""
+    is the action's output. With --print-screenshot it answers instead one
+    JSON line with the command's output and the screen in base64, as the
+    management server's act tool takes it (amendment 15)."""
     if not 0 <= args.settle_ms <= SETTLE_MAX_MS:
         raise UsageError(f"settle-ms must be 0-{SETTLE_MAX_MS}; got {args.settle_ms}")
     if args.screenshot and not os.path.isabs(args.screenshot):
         raise UsageError("screenshot must be an absolute path")
+    if args.screenshot and args.print_screenshot:
+        raise UsageError("screenshot and print-screenshot do not go together")
+    if args.quality is not None and (args.print_screenshot != "jpeg" or not 1 <= args.quality <= 100):
+        raise UsageError("quality must be 1-100, with print-screenshot jpeg")
     if args.action_id is not None and not UUID_RE.match(args.action_id):
         raise UsageError("action-id must be a UUID")
     inner = args.command[1:] if args.command and args.command[0] == "--" else args.command
@@ -2113,18 +2125,53 @@ def settle(bound, before=None, capture=None, now=None, sleep=None):
             scr.sock.close()
 
 
+def stdout_of(fn):
+    """Runs fn with file descriptor 1 on a temporary file, so its programs'
+    output is caught along with its own, and returns what it wrote."""
+    sys.stdout.flush()
+    saved = os.dup(1)
+    with tempfile.TemporaryFile() as f:
+        try:
+            os.dup2(f.fileno(), 1)
+            fn()
+        finally:
+            sys.stdout.flush()
+            os.dup2(saved, 1)
+            os.close(saved)
+        f.seek(0)
+        return f.read()
+
+
 def act_run(args, inner):
     """act's command, settle wait and screenshot."""
     bound = args.settle_ms / 1000
+    shoot = bool(args.screenshot or args.print_screenshot)
     before = None
+    output = b""
     if inner:
         command = parse(inner)
-        if args.screenshot and bound > 0:
+        if shoot and bound > 0:
             before = screen_crc(min(bound, SETTLE_BEFORE_TIMEOUT_S))
-        dispatch(command)
-        sys.stdout.flush()
-    if args.screenshot:
+        if args.print_screenshot:
+            output = stdout_of(lambda: dispatch(command))
+        else:
+            dispatch(command)
+            sys.stdout.flush()
+    if shoot:
         settle(bound, before=before)
+    if args.print_screenshot:
+        # One JSON line, so the management server's act tool needs one guest
+        # command for the action and its screen (amendment 15).
+        if args.print_screenshot == "jpeg":
+            quality = ACT_JPEG_QUALITY if args.quality is None else args.quality
+            image = run(["import", "-silent", "-window", "root", "-quality", str(quality), "jpeg:-"], capture=True)
+        else:
+            image = screenshot_png()
+        answer = {"output": output.decode("utf-8", "replace"), "screenshot": base64.b64encode(image).decode()}
+        sys.stdout.write(json.dumps(answer) + "\n")
+        sys.stdout.flush()
+        return
+    if args.screenshot:
         image = run(["import", "-silent", "-window", "root", "-quality", str(ACT_JPEG_QUALITY), "jpeg:-"], capture=True)
         tmp = args.screenshot + ".tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
