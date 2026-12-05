@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -28,7 +29,7 @@ var (
 	ErrWorkflowInvalidTrigger           = errors.New("workflow: invalid manual, schedule, or event trigger")
 	ErrWorkflowDuplicateStep            = errors.New("workflow: duplicate step name")
 	ErrWorkflowInvalidStepTarget        = errors.New("workflow: step must specify exactly one of run, path, outbound, wait_for_event, wait_for_callback, wait_for_duration, wait_for_condition, join, or for_each")
-	ErrWorkflowInvalidPath              = errors.New("workflow: step path must start with '/' and be literal (no {{templates}} or . / .. segments)")
+	ErrWorkflowInvalidPath              = errors.New("workflow: step path must start with '/'")
 	ErrWorkflowInvalidMethod            = errors.New("workflow: step method is not supported")
 	ErrWorkflowInvalidRun               = errors.New("workflow: step run cannot be empty")
 	ErrWorkflowInvalidInput             = errors.New("workflow: step input must be valid JSON")
@@ -846,16 +847,50 @@ func validWorkflowRunName(value string) bool {
 	return true
 }
 
-// validWorkflowPath accepts a literal handler path. Prod hunt r116: a step
-// path is sent as written, so `{{input...}}` reached the app unexpanded and
-// `/../../admin` passed validation; only outbound paths expand templates.
 func validWorkflowPath(value string) bool {
-	if !strings.HasPrefix(value, "/") || strings.ContainsAny(value, "\r\n") || strings.Contains(value, "{{") {
+	return strings.HasPrefix(value, "/") && !strings.ContainsAny(value, "\r\n")
+}
+
+// ValidateWorkflowAuthoredPaths refuses a handler path that is not literal:
+// a step or code path is sent as written, so `{{input...}}` reached the app
+// unexpanded and `/../../admin` passed validation (prod hunt r116); only
+// outbound paths expand templates. It runs where a definition is written
+// (validate, publish, manifest deploy), never where a stored one is read
+// again, so a workflow saved before the rule keeps running.
+func ValidateWorkflowAuthoredPaths(spec WorkflowSpec) error {
+	check := func(where, path string) error {
+		if path != "" && !literalWorkflowPath(path) {
+			return fmt.Errorf("%w in %s and be sent as written, without {{templates}}, . or .. segments: %q", ErrWorkflowInvalidPath, where, path)
+		}
+		return nil
+	}
+	if spec.Code != nil {
+		if err := check("code", spec.Code.Path); err != nil {
+			return err
+		}
+	}
+	for _, step := range spec.Steps {
+		if err := check(fmt.Sprintf("step %q", step.Name), step.Path); err != nil {
+			return err
+		}
+		if step.ForEach != nil {
+			if err := check(fmt.Sprintf("step %q for_each action", step.Name), step.ForEach.Action.Path); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func literalWorkflowPath(value string) bool {
+	if strings.Contains(value, "{{") || strings.Contains(value, "\\") {
 		return false
 	}
 	path, _, _ := strings.Cut(value, "?")
 	for _, segment := range strings.Split(path, "/") {
-		if segment == "." || segment == ".." {
+		// A percent-encoded dot segment (%2e%2e) decodes to one in most
+		// app frameworks.
+		if decoded, err := url.PathUnescape(segment); err != nil || decoded == "." || decoded == ".." {
 			return false
 		}
 	}

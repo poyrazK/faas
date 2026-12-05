@@ -971,7 +971,7 @@ func rewriteTreePath(args []string) ([]string, error) {
 		return nil, errFoldFlagRequired{fmt.Errorf("gregale %s needs %s; run 'gregale %s --help' for usage", path, strings.Join(flags, " or "), path)}
 	}
 	alias, used, ok := matchCliTreeAlias(args)
-	if err := treeGroupVerbMissing(args, used); err != nil {
+	if err := treeGroupVerbMissing(args, alias, used, ok); err != nil {
 		return nil, err
 	}
 	if !ok {
@@ -994,10 +994,18 @@ type errTreeVerbMissing struct{ error }
 // word that is none of its verbs. Prod hunt r114: `flag rollout NAME 50`
 // reached today's `flags` dispatcher and answered `unknown subcommand
 // "rollout"`, though `rollout` is a real group whose verb is `set`.
-func treeGroupVerbMissing(args []string, used int) error {
+func treeGroupVerbMissing(args []string, alias cliTreeAlias, used int, matched bool) error {
 	words := leadingTreeWords(args)
 	if used >= len(words) || oldPathDepth(args) > used {
 		return nil
+	}
+	if matched {
+		// Today's command may still take the word after the alias
+		// (`cron run ID` runs `crons run ID`).
+		today := strings.Fields(alias.Old)
+		if oldPathDepth(spellTodayVerbs(append(slices.Clone(today), args[used:]...))) > len(today) {
+			return nil
+		}
 	}
 	group := strings.Join(words[:used+1], " ")
 	if _, ok := cliTreeAliasIndex()[group]; ok {
@@ -1195,12 +1203,12 @@ func rewriteAppListener(args []string) ([]string, error) {
 	return append([]string{appSlugFallback, app, protocol, verb}, tail...), nil
 }
 
-// takeAppTarget returns the app a tree `app` verb addresses: the first
-// argument when it is slug-shaped, else --app, else the linked app.
 // treeSpellingWithoutContext is set while cliTreeSpelling runs; one CLI
 // invocation runs at a time, like the other per-run globals.
 var treeSpellingWithoutContext bool
 
+// takeAppTarget returns the app a tree `app` verb addresses: the first
+// argument when it is slug-shaped, else --app, else the linked app.
 func takeAppTarget(args []string) (string, []string, error) {
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--" {

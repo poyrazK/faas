@@ -6507,8 +6507,8 @@ func cmdCrons(args []string) int {
 		command := fs.String("command", "", "executable for a deployment-attached command cron")
 		commandArgs := registerJobsMultiFlag(fs, "arg", "append one command argument; repeat as needed")
 		commandShell := fs.Bool("shell", false, "run --command as a shell string (requires exactly one string and no --arg flags)")
-		timeoutSeconds := fs.Int("timeout-seconds", 0, "command timeout in seconds (default: 600; command crons only)")
-		maxOutputBytes := fs.Int("max-output-bytes", 0, "maximum captured output bytes (default: 1048576; command crons only)")
+		timeoutSeconds := fs.Int("timeout-seconds", 0, fmt.Sprintf("command timeout in seconds (default: %d; command crons only)", api.CronCommandDefaultTimeoutSeconds))
+		maxOutputBytes := fs.Int("max-output-bytes", 0, fmt.Sprintf("maximum captured output bytes (default: %d; command crons only)", api.CronCommandDefaultMaxOutputBytes))
 		timezone := fs.String("timezone", "", "IANA timezone (defaults to UTC)")
 		skipIfRunning := fs.Bool("skip-if-running", false, "skip a scheduled fire while the previous cron run is active")
 		schedulePolicyJSON := fs.String("schedule-policy", "", "versioned schedule policy as JSON")
@@ -6565,10 +6565,10 @@ func cmdCrons(args []string) int {
 			}
 			// Prod hunt r97: an explicit 0 silently became the 600-second default.
 			if f.Name == "timeout-seconds" && *timeoutSeconds <= 0 {
-				badLimit = "--timeout-seconds must be at least 1; omit it for the 600-second default"
+				badLimit = fmt.Sprintf("--timeout-seconds must be at least 1; omit it for the %d-second default", api.CronCommandDefaultTimeoutSeconds)
 			}
 			if f.Name == "max-output-bytes" && *maxOutputBytes <= 0 {
-				badLimit = "--max-output-bytes must be at least 1; omit it for the 1048576-byte default"
+				badLimit = fmt.Sprintf("--max-output-bytes must be at least 1; omit it for the %d-byte default", api.CronCommandDefaultMaxOutputBytes)
 			}
 		})
 		if badLimit != "" {

@@ -178,10 +178,18 @@ func (m *MemStore) SecretGroupReach(_ context.Context, accountID, name string) (
 			if value.GroupID != group.ID {
 				continue
 			}
-			_, secret := m.secrets[secretKey{target.app, target.scope, value.Key}]
-			_, env := m.envs[envKey{target.app, target.scope, value.Key}]
-			if secret || env {
-				row.OverriddenKeys = append(row.OverriddenKeys, value.Key)
+			scopes := []string{target.scope}
+			if target.scope == DefaultEnvScope || target.scope == "production" {
+				// default and production are one environment.
+				scopes = []string{DefaultEnvScope, "production"}
+			}
+			for _, scope := range scopes {
+				_, secret := m.secrets[secretKey{target.app, scope, value.Key}]
+				_, env := m.envs[envKey{target.app, scope, value.Key}]
+				if secret || env {
+					row.OverriddenKeys = append(row.OverriddenKeys, value.Key)
+					break
+				}
 			}
 		}
 		sort.Strings(row.OverriddenKeys)

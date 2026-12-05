@@ -94,6 +94,18 @@ func executeSecretsUnsetBatch(client *Client, app string, keys []string, scope s
 			PrintOK(osStdout, "%s unset (scope=%s, revocation=%s)", key, scopeOrDefault(scope), row.ID)
 		}
 	}
+	if len(receipt.RemovedKeys) == 0 {
+		// Nothing changed, so nothing restarts or waits; both output modes
+		// fail the same way.
+		receipt.Status = "not_set"
+		if jsonOutput {
+			if code := jsonOut(writeJSON(receipt)); code != 0 {
+				return code
+			}
+			return 1
+		}
+		return printErr("No secrets removed", fmt.Errorf("none of %s is set on %s (scope=%s)", strings.Join(keys, ", "), app, scopeOrDefault(scope)))
+	}
 	if wait {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
@@ -135,13 +147,6 @@ func executeSecretsUnsetBatch(client *Client, app string, keys []string, scope s
 				PrintOK(osStdout, "%s: all %d authorized runtime(s) acknowledged removal", row.Key, progress.AcknowledgedCount)
 			}
 		}
-	}
-	if len(receipt.RemovedKeys) == 0 {
-		receipt.Status = "not_set"
-		if jsonOutput {
-			return jsonOut(writeJSON(receipt))
-		}
-		return printErr("No secrets removed", fmt.Errorf("none of %s is set on %s (scope=%s)", strings.Join(keys, ", "), app, scopeOrDefault(scope)))
 	}
 	receipt.Status = "deleted"
 	if jsonOutput {

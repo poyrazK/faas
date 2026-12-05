@@ -20,9 +20,12 @@ func TestEnvUnsetBatchSkipsKeysThatAreNotSet(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	var mu sync.Mutex
-	var deleted []string
+	var deleted, other []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodDelete || !strings.HasPrefix(r.URL.Path, "/v1/apps/r101/secrets/") {
+			mu.Lock()
+			other = append(other, r.Method+" "+r.URL.Path)
+			mu.Unlock()
 			http.NotFound(w, r)
 			return
 		}
@@ -54,12 +57,21 @@ func TestEnvUnsetBatchSkipsKeysThatAreNotSet(t *testing.T) {
 		t.Fatalf("the missing key is not reported: %q", out)
 	}
 
-	deleted = nil
+	deleted, other = nil, nil
 	stdout, stderr, restore = main.SwapIO(t)
-	code = main.Run([]string{"env", "unset", "--app", "r101", "MISSING_A", "MISSING_B"})
+	code = main.Run([]string{"env", "unset", "--app", "r101", "MISSING_A", "MISSING_B", "--restart"})
 	restore()
 	if out := stdout.String() + stderr(); code == 0 || !strings.Contains(out, "No secrets removed") {
 		t.Fatalf("nothing removed must fail: exit=%d out=%q", code, out)
+	}
+	if len(other) != 0 {
+		t.Fatalf("nothing removed must not restart the app: %v", other)
+	}
+	stdout, stderr, restore = main.SwapIO(t)
+	code = main.Run([]string{"--json", "env", "unset", "--app", "r101", "MISSING_A", "MISSING_B"})
+	restore()
+	if out := stdout.String(); code == 0 || !strings.Contains(out, `"not_set"`) {
+		t.Fatalf("--json with nothing removed: exit=%d out=%q err=%q", code, out, stderr())
 	}
 }
 
@@ -144,5 +156,13 @@ func TestFlagErrorHintNeverNamesTheLinkedApp(t *testing.T) {
 	restore()
 	if code == 0 || strings.Contains(stderr(), "linked-app") || !strings.Contains(stderr(), "gregale app scale --help") {
 		t.Fatalf("exit=%d stderr=%q", code, stderr())
+	}
+}
+
+// The r114 guard must not refuse a group word today's command still runs:
+// `cron run ID` fires the cron through today's `crons run`.
+func TestTreeGroupGuardKeepsTodaysVerbs(t *testing.T) {
+	if run := main.CronRunCommand("run", "cron-1"); strings.Contains(run, "crons ") || !strings.HasSuffix(run, " cron-1") {
+		t.Fatalf("run command = %q", run)
 	}
 }

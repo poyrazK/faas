@@ -71,9 +71,6 @@ func TestValidateWorkflowCode(t *testing.T) {
 		"no entry":        {api.WorkflowSpec{Name: "wf", Code: &api.WorkflowCodeSpec{}}, api.PlanHobby, api.ErrWorkflowCodeInvalid},
 		"bad run":         {api.WorkflowSpec{Name: "wf", Code: &api.WorkflowCodeSpec{Run: "9lives"}}, api.PlanHobby, api.ErrWorkflowInvalidRun},
 		"bad path":        {api.WorkflowSpec{Name: "wf", Code: &api.WorkflowCodeSpec{Path: "wf"}}, api.PlanHobby, api.ErrWorkflowInvalidPath},
-		"template path":   {api.WorkflowSpec{Name: "wf", Code: &api.WorkflowCodeSpec{Path: "/{{input.data.p}}"}}, api.PlanHobby, api.ErrWorkflowInvalidPath},
-		"dot-dot path":    {api.WorkflowSpec{Name: "wf", Code: &api.WorkflowCodeSpec{Path: "/../../admin"}}, api.PlanHobby, api.ErrWorkflowInvalidPath},
-		"step template":   {api.WorkflowSpec{Name: "wf", Steps: []api.WorkflowStepSpec{{Name: "s", Path: "/x/{{input.id}}"}}}, api.PlanHobby, api.ErrWorkflowInvalidPath},
 		"long timeout":    {api.WorkflowSpec{Name: "wf", Code: &api.WorkflowCodeSpec{Run: "a", Timeout: time.Hour}}, api.PlanHobby, api.ErrWorkflowTimeoutExceeded},
 		"bad retry":       {api.WorkflowSpec{Name: "wf", Code: &api.WorkflowCodeSpec{Run: "a", Retry: &api.WorkflowRetrySpec{MaxAttempts: 30}}}, api.PlanHobby, api.ErrWorkflowRetryInvalid},
 		"action limit":    {api.WorkflowSpec{Name: "wf", MaxConcurrentActions: 2, Code: &api.WorkflowCodeSpec{Run: "a"}}, api.PlanHobby, api.ErrWorkflowCodeUnsupported},
@@ -108,5 +105,34 @@ func TestWorkflowCodeHelpers(t *testing.T) {
 		if api.ValidWorkflowCodeOpName(name) {
 			t.Errorf("%q accepted", name)
 		}
+	}
+}
+
+// Prod hunt r116: authored handler paths must be literal. Stored definitions
+// are validated again on resume and schedule, so ValidateWorkflowDAG keeps
+// accepting them and only the authoring check refuses.
+func TestValidateWorkflowAuthoredPaths(t *testing.T) {
+	for name, tc := range map[string]struct {
+		spec api.WorkflowSpec
+		ok   bool
+	}{
+		"literal":         {api.WorkflowSpec{Name: "wf", Steps: []api.WorkflowStepSpec{{Name: "s", Path: "/orders/sync?full=1"}}}, true},
+		"code literal":    {api.WorkflowSpec{Name: "wf", Code: &api.WorkflowCodeSpec{Path: "/workflows/order"}}, true},
+		"template":        {api.WorkflowSpec{Name: "wf", Code: &api.WorkflowCodeSpec{Path: "/{{input.data.p}}"}}, false},
+		"dot-dot":         {api.WorkflowSpec{Name: "wf", Code: &api.WorkflowCodeSpec{Path: "/../../admin"}}, false},
+		"encoded dot-dot": {api.WorkflowSpec{Name: "wf", Steps: []api.WorkflowStepSpec{{Name: "s", Path: "/%2e%2e/%2E%2E/admin"}}}, false},
+		"backslash":       {api.WorkflowSpec{Name: "wf", Steps: []api.WorkflowStepSpec{{Name: "s", Path: "/a\\..\\admin"}}}, false},
+		"step template":   {api.WorkflowSpec{Name: "wf", Steps: []api.WorkflowStepSpec{{Name: "s", Path: "/x/{{input.id}}"}}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := api.ValidateWorkflowAuthoredPaths(tc.spec)
+			if tc.ok != (err == nil) || (err != nil && !errors.Is(err, api.ErrWorkflowInvalidPath)) {
+				t.Fatalf("err = %v, want ok=%t", err, tc.ok)
+			}
+		})
+	}
+	stored := api.WorkflowSpec{Name: "wf", Steps: []api.WorkflowStepSpec{{Name: "s", Path: "/x/{{input.id}}"}}}
+	if _, err := api.ValidateWorkflowDAG(stored, api.PlanHobby); err != nil {
+		t.Fatalf("a stored definition must stay valid when read again: %v", err)
 	}
 }
