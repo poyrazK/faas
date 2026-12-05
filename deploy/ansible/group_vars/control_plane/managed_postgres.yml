@@ -45,6 +45,10 @@ faas_managed_postgres_config:
       # Not part of the placement fingerprint (registry.go fingerprint), so
       # existing databases and the production approval are unaffected.
       data_api_enabled: true
+      # Application Auth credential mode (ADR-1190, docs/application-auth.md):
+      # the login `gregale auth create` binds GoTrue with, owning only the
+      # auth and gregale_auth schemas. Also outside the placement fingerprint.
+      auth_enabled: true
 
 # The Neon key lives here on prod (in the cp-state bundle), not in sealed.env.
 faas_managed_postgres_env_files:

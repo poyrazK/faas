@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
 import { captureContract, qualifyRollout } from './rollout.mjs'
-import { CanaryFailure, requireValue } from './checks.mjs'
+import { CanaryFailure, problemCode, requireValue } from './checks.mjs'
 import { verifiedSync, verifiedContract, matchingRuntimeLog, verifiedDiagnostic } from './workflow.mjs'
 import { qualifyHostedLoad } from './load.mjs'
 import { options as loadOptions } from '../load/contracts.mjs'
@@ -52,7 +52,8 @@ export function validateConfig(raw, env, { checkConfigOnly = false, mode = 'full
 }
 
 // Never include argv, output or child errors in evidence: commands and provider
-// failures can contain credentials. Operators get stable action names instead.
+// failures can contain credentials. Operators get stable action names instead,
+// plus the CLI's own stable problem code when it printed one.
 export function command(binary, args, { cwd, env, timeout = 1_200_000, stdin = '', signal, expectedExitCode = 0, expectedStderrIncludes = '' }) {
   return new Promise((resolveResult, reject) => {
     const child = spawn(binary, args, { cwd, env, signal, stdio: ['pipe', 'pipe', 'pipe'] })
@@ -61,10 +62,10 @@ export function command(binary, args, { cwd, env, timeout = 1_200_000, stdin = '
     const timer = setTimeout(() => fail('command_timeout'), timeout)
     child.on('error', () => { clearTimeout(timer); fail('command_start_failed') })
     child.stdout.on('data', chunk => { bytes += chunk.length; if (bytes > 1_048_576) fail('command_output_limit'); else stdout += chunk })
-    child.stderr.on('data', chunk => { bytes += chunk.length; if (bytes > 1_048_576) fail('command_output_limit'); else if (expectedStderrIncludes) stderr += chunk })
+    child.stderr.on('data', chunk => { bytes += chunk.length; if (bytes > 1_048_576) fail('command_output_limit'); else stderr += chunk })
     child.on('close', code => {
       clearTimeout(timer)
-      if (!rejected) code === expectedExitCode && (!expectedStderrIncludes || stderr.includes(expectedStderrIncludes)) ? resolveResult(stdout) : reject(new CanaryFailure('command_failed'))
+      if (!rejected) code === expectedExitCode && (!expectedStderrIncludes || stderr.includes(expectedStderrIncludes)) ? resolveResult(stdout) : reject(new CanaryFailure('command_failed', problemCode(stderr)))
     })
     child.stdin.on('error', () => {})
     child.stdin.end(stdin)
@@ -343,7 +344,9 @@ export class Canary {
           requireValue(app.id === r.id, 'cleanup_identity_mismatch')
           await this.request(`/v1/apps/${r.slug}`, { method: 'DELETE' })
         } else {
-          await this.exec(['postgres', 'delete', r.id])
+          // --purge skips the customer undo window, which would otherwise
+          // hold the database in deleting past this wait.
+          await this.exec(['postgres', 'delete', r.id, '--purge', '--yes'])
           await this.wait(() => this.exec(['postgres', 'get', r.id]), x => x.state === 'deleted', 300_000)
         }
         r.state = 'deleted'
@@ -568,7 +571,7 @@ export class Canary {
     } catch (error) {
       this.report.result = 'failed'
       // All unexpected library/provider messages are reduced to this code.
-      this.report.failure = { check: this.report.current_check, code: this.signal?.aborted ? 'canary_interrupted' : error instanceof CanaryFailure ? error.code : 'canary_check_failed' }
+      this.report.failure = { check: this.report.current_check, code: this.signal?.aborted ? 'canary_interrupted' : error instanceof CanaryFailure ? error.code : 'canary_check_failed', ...(error?.cliCode ? { cli_code: error.cliCode } : {}) }
     } finally {
       await this.cleanup()
       await rm(this.workspace, { recursive: true, force: true })
