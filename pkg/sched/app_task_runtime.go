@@ -281,11 +281,16 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 			return ResolvedAppTaskRuntime{}, err
 		}
 	}
+	var releaseBindings state.ReleasePostgresBindings
+	if task.Kind.ChangesSchema() {
+		releaseBindings = runtimeValues.releasePostgresBindings(true)
+	}
 	return ResolvedAppTaskRuntime{
-		publish:   publish,
-		retire:    retire,
-		NodeID:    placement.NodeID,
-		RuntimeID: runtimeID,
+		releaseBindings: releaseBindings,
+		publish:         publish,
+		retire:          retire,
+		NodeID:          placement.NodeID,
+		RuntimeID:       runtimeID,
 		Spec: AppTaskRestoreSpec{Instance: runtimeID, DeploymentID: dep.ID, App: spec,
 			RequireServiceCallerIdentity: task.BindingVerification != nil && task.BindingVerification.ManagedService != nil},
 		release: func() {

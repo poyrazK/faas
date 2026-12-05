@@ -2714,7 +2714,8 @@
     "columns": [
       "app_id",
       "changed_at",
-      "scope"
+      "scope",
+      "secret_group_presence_changed_at"
     ],
     "kind": "operational"
   },
@@ -6159,6 +6160,69 @@
     "kind": "operational"
   },
   {
+    "table": "deployment_first_traffic",
+    "columns": [
+      "deployment_id",
+      "entered_at_full_traffic",
+      "flag_environment_id",
+      "flag_project_id",
+      "flag_version",
+      "recorded_at",
+      "serving_before"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "deployment_release_postgres_evidence",
+    "columns": [
+      "bindings",
+      "deployment_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "deployment_rollout_stages",
+    "columns": [
+      "app_id",
+      "baseline_full_started_at",
+      "baseline_id",
+      "ended_at",
+      "id",
+      "rollout_started_at",
+      "scope",
+      "started_at",
+      "step",
+      "target_id",
+      "target_percent"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "deployment_runtime_config_evidence",
+    "columns": [
+      "deployment_id",
+      "entries",
+      "recorded_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "deployment_full_traffic_intervals",
+    "columns": [
+      "app_id",
+      "baseline_full_started_at",
+      "baseline_id",
+      "deployment_id",
+      "ended_at",
+      "id",
+      "last_stage_id",
+      "rollout_started_at",
+      "scope",
+      "started_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "deployment_image_preparations",
     "columns": [
       "claim_token",
@@ -6710,6 +6774,7 @@
       "reason",
       "release_command",
       "release_command_shell",
+      "release_config_capture",
       "reordered_at",
       "reordered_by_principal",
       "revision",
@@ -6906,6 +6971,10 @@
       "id",
       "match_hosts",
       "operation",
+      "policy_after_version",
+      "policy_batch_id",
+      "policy_before_version",
+      "policy_transaction_id",
       "rule_id"
     ],
     "kind": "operational"
@@ -9514,6 +9583,7 @@
       "all_secrets",
       "boundary_at",
       "instance_id",
+      "project_config",
       "scope",
       "secret_refs",
       "secret_versions",
@@ -13726,6 +13796,14 @@
       "source_node_id",
       "source_wake_id",
       "vcpu"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "migration_task_postgres_evidence",
+    "columns": [
+      "bindings",
+      "task_id"
     ],
     "kind": "operational"
   },
@@ -18635,6 +18713,27 @@
     "kind": "operational"
   },
   {
+    "table": "project_environment_secret_changes",
+    "columns": [
+      "environment_id",
+      "id",
+      "key",
+      "operation",
+      "recorded_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "project_environment_secret_history_state",
+    "columns": [
+      "group_presence_recording_started_at",
+      "recording_started_at",
+      "secret_intent_recording_started_at",
+      "singleton"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "project_environment_edge_policies",
     "columns": [
       "account_id",
@@ -18991,6 +19090,7 @@
       "id",
       "project_id",
       "protected",
+      "secret_group_presence_changed_at",
       "shared_secret_generation",
       "slug",
       "updated_at"
@@ -19060,6 +19160,48 @@
       "project_slug",
       "snapshot",
       "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "project_release_activation_receipts",
+    "columns": [
+      "activation_id",
+      "baseline_snapshot",
+      "deployment_id",
+      "environment",
+      "flag_environment_id",
+      "flag_version",
+      "previous_activation_id",
+      "previous_deployment_id",
+      "previous_release_id",
+      "project_id",
+      "recorded_at",
+      "release_id",
+      "serving_before"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "project_release_activation_events",
+    "columns": [
+      "activation_id",
+      "after_members",
+      "before_members",
+      "environment_id",
+      "previous_release_id",
+      "recorded_at",
+      "release_id",
+      "rollback_source_release_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "project_release_end_events",
+    "columns": [
+      "ended_at",
+      "environment_id",
+      "release_id"
     ],
     "kind": "operational"
   },
@@ -19748,6 +19890,23 @@
       "gate_id",
       "requests",
       "window_start"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_performance_snapshots",
+    "columns": [
+      "app_id",
+      "baseline_deployment_id",
+      "capture_source",
+      "evidence",
+      "evidence_status",
+      "id",
+      "observed_at",
+      "promotion_id",
+      "rollout_stage_id",
+      "saved_at",
+      "target_deployment_id"
     ],
     "kind": "operational"
   },
@@ -21455,6 +21614,7 @@
     "columns": [
       "all_secrets",
       "boundary_at",
+      "project_config",
       "scope",
       "secret_refs",
       "secret_versions",
