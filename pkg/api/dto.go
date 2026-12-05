@@ -3589,6 +3589,7 @@ type DeploymentResponse struct {
 	CanaryCachePreflight   *DeploymentCachePreflight      `json:"canary_cache_preflight,omitempty"`
 	CanaryCachePreparation *CanaryCachePreparation        `json:"canary_cache_preparation,omitempty"`
 	Configuration          *DeploymentConfigurationStatus `json:"configuration,omitempty"`
+	FailureEvidence        *DeploymentFailureEvidence     `json:"failure_evidence,omitempty"`
 	// StagedReview is the intent snapshot committed with a reviewed candidate.
 	StagedReview           *AppReleaseReview                     `json:"staged_review,omitempty"`
 	WorkerDrain            *DeploymentWorkerDrainStatus          `json:"worker_drain,omitempty"`
@@ -3886,6 +3887,7 @@ type DeploymentResponse struct {
 	RolloutState         string     `json:"rollout_state,omitempty"`
 	RolloutStartedAt     *time.Time `json:"rollout_started_at,omitempty"`
 	RolloutCompletedAt   *time.Time `json:"rollout_completed_at,omitempty"`
+	PromotedAt           *time.Time `json:"promoted_at,omitempty"`
 	RolloutAbortedAt     *time.Time `json:"rollout_aborted_at,omitempty"`
 	RolloutAbortedReason string     `json:"rollout_aborted_reason,omitempty"`
 	// RolloutDecision is the evidence recorded with the latest rollout
@@ -5296,8 +5298,10 @@ func (u UsageResponse) TotalEgressGB() float64 {
 //
 // Cursor format: RFC3339Nano (matches state.Deployment.CreatedAt).
 type DeploymentListResponse struct {
-	Items      []DeploymentResponse `json:"items"`
-	NextBefore string               `json:"next_before,omitempty"`
+	Items                                []DeploymentResponse `json:"items"`
+	NextBefore                           string               `json:"next_before,omitempty"`
+	ProductionGraphDeploymentID          string               `json:"production_graph_deployment_id,omitempty"`
+	ProductionGraphCandidateDeploymentID string               `json:"production_graph_candidate_deployment_id,omitempty"`
 }
 
 // LatestDeploymentsByAppResponse is the account-scoped batch shape returned
@@ -7342,23 +7346,24 @@ type RouteRow struct {
 // total bridge failure. Single-box development retains the loopback gateway
 // control endpoint when Prometheus is not configured.
 type AppRoutesResponse struct {
-	Scope              string     `json:"scope,omitempty"`
-	ProjectID          string     `json:"project_id,omitempty"`
-	EnvironmentID      string     `json:"environment_id,omitempty"`
-	Coverage           string     `json:"coverage,omitempty"`
-	WindowStart        *time.Time `json:"window_start,omitempty"`
-	WindowEnd          *time.Time `json:"window_end,omitempty"`
-	Slug               string     `json:"slug"`
-	AppID              string     `json:"app_id,omitempty"`
-	Routes             []string   `json:"routes"`
-	Source             string     `json:"source"`
-	CollectorsExpected int        `json:"collectors_expected"`
-	CollectorsHealthy  int        `json:"collectors_healthy"`
-	// CapHit is true when the fleet union reaches RouteMetricsPerAppCap. A
-	// __route_other__ series alone does not set it: that bucket also counts
-	// requests that ended without a route label. It is encoded false when
-	// Source is unavailable, where cap state is unknown.
-	CapHit bool `json:"cap_hit"`
+	Scope         string     `json:"scope,omitempty"`
+	ProjectID     string     `json:"project_id,omitempty"`
+	EnvironmentID string     `json:"environment_id,omitempty"`
+	Coverage      string     `json:"coverage,omitempty"`
+	WindowStart   *time.Time `json:"window_start,omitempty"`
+	WindowEnd     *time.Time `json:"window_end,omitempty"`
+	Slug          string     `json:"slug"`
+	AppID         string     `json:"app_id,omitempty"`
+	Routes        []string   `json:"routes"`
+	// RetainedOnlyRoutes is the subset contributed only by the durable discovery catalog.
+	RetainedOnlyRoutes []string `json:"retained_only_routes,omitempty"`
+	Source             string   `json:"source"`
+	CollectorsExpected int      `json:"collectors_expected"`
+	CollectorsHealthy  int      `json:"collectors_healthy"`
+	// CapHit reports a known truncation in either source.
+	CapHit         bool `json:"cap_hit"`
+	ObservedCapHit bool `json:"observed_cap_hit,omitempty"`
+	RetainedCapHit bool `json:"retained_cap_hit,omitempty"`
 }
 
 // RequestAuditRecord is one exact, opt-in gateway observation returned by
@@ -14273,6 +14278,7 @@ type AppHealthResponse struct {
 	Capacity             AppHealthCapacity  `json:"capacity"`
 	Checks               []AppHealthCheck   `json:"checks"`
 	Requests             *AppHealthRequests `json:"requests,omitempty"`
+	Triage               *AppHealthTriage   `json:"triage,omitempty"`
 }
 
 type AppHealthCapacity struct {

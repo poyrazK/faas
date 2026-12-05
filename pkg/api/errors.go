@@ -146,9 +146,9 @@ type Problem struct {
 	// DocsURL points the user at the single next action.
 	DocsURL string `json:"docs_url,omitempty"`
 	// RetryAfterSeconds is populated by SDK clients from the HTTP Retry-After
-	// header when it contains a delta in seconds. Keeping the value in the
-	// decoded Problem lets JSON-mode callers act on back-pressure without
-	// reaching into transport-specific response headers.
+	// header, including HTTP dates converted to a delay. Keeping the value
+	// in the decoded Problem lets JSON-mode callers act on back-pressure
+	// without reaching into transport-specific response headers.
 	RetryAfterSeconds *int64 `json:"retry_after_seconds,omitempty"`
 	// CheckoutURL is the provider-neutral hosted checkout URL for a paid
 	// upgrade. PaddleCheckoutURL remains below for backwards compatibility
@@ -4834,6 +4834,11 @@ const (
 	// CodeWAFBlocked is the 403 a blocking kind=waf edge rule sends. It
 	// answered insufficient_scope, the API-key scope code (Hunt 33 H33-18).
 	CodeWAFBlocked = "waf_blocked"
+	// CodeWAFEmergencyNetworkLimited is the 429 a client network gets while
+	// it is over its share of an app's WAF emergency check budget and a
+	// block-mode emergency rule applies to the app (ADR-20261202210153
+	// amendment 4).
+	CodeWAFEmergencyNetworkLimited = "waf_emergency_network_limited"
 	// CodeRequestValidationFailed is the 422 a kind=validate edge
 	// rule emits when the inbound request body fails the customer's
 	// JSON Schema. Carries Problem.Errors (Cloudflare / Stripe shape)

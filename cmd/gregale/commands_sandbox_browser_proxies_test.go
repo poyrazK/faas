@@ -201,3 +201,39 @@ func TestSandboxSessionCreateBrowserCaps(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261204171327 §5 — create states a locale, timezone and location;
+// a proxy names the country it exits in.
+func TestSandboxSessionCreateLocale(t *testing.T) {
+	f := &fakeProxyAPI{}
+	f.serve(t)
+	if code := main.Run([]string{"sandbox-sessions", "create", "--browser", "--locale", "de-DE", "--timezone", "Europe/Berlin",
+		"--geolocation", "52.52, 13.405,50"}); code != 0 {
+		t.Fatalf("create = %d", code)
+	}
+	want := api.SandboxGeolocation{Latitude: 52.52, Longitude: 13.405, Accuracy: 50}
+	if c := f.created; c.Locale != "de-DE" || c.Timezone != "Europe/Berlin" || c.Geolocation == nil || *c.Geolocation != want {
+		t.Fatalf("request %+v", c)
+	}
+	f.created = api.CreateSandboxRequest{}
+	if code := main.Run([]string{"sandbox-sessions", "create", "--browser", "--geolocation", "1,2"}); code != 0 ||
+		f.created.Geolocation == nil || *f.created.Geolocation != (api.SandboxGeolocation{Latitude: 1, Longitude: 2}) {
+		t.Fatalf("no accuracy = %d %+v", code, f.created.Geolocation)
+	}
+	// A southern or western coordinate is the flag's value, not a flag.
+	f.created = api.CreateSandboxRequest{}
+	if code := main.Run([]string{"sandbox-sessions", "create", "--browser", "--geolocation", "-33.86,-151.2", "--locale", "en-AU"}); code != 0 ||
+		f.created.Geolocation == nil || *f.created.Geolocation != (api.SandboxGeolocation{Latitude: -33.86, Longitude: -151.2}) || f.created.Locale != "en-AU" {
+		t.Fatalf("southern = %d %+v", code, f.created)
+	}
+	for _, geo := range []string{"1", "1,2,3,4", "north,2", "1,2,0", "1,2,x", "NaN,2", "1,Inf"} {
+		if code := main.Run([]string{"sandbox-sessions", "create", "--browser", "--geolocation", geo}); code == 0 {
+			t.Errorf("--geolocation %q was accepted", geo)
+		}
+	}
+	*main.OsStdin = strings.NewReader("http://proxy.example.com:3128\n")
+	if code := main.Run([]string{"sandbox-browser", "proxies", "add", "berlin", "--accept-aup", "--country", "de"}); code != 0 ||
+		len(f.added) != 1 || f.added[0].Country != "DE" {
+		t.Fatalf("add = %d, added %+v", code, f.added)
+	}
+}

@@ -339,8 +339,8 @@ var ReadWakeRPC = readWakeRPC
 // XWakeLeaderBudget is the deadline a coordinated wake's leader runs under.
 func (e *Engine) XWakeLeaderBudget() time.Duration { return e.wakeLeaderBudget() }
 
-func (e *Engine) XWithPublicAPIURL(env []fcvm.APIEnvEntry) []fcvm.APIEnvEntry {
-	return e.withPublicAPIURL(env)
+func (e *Engine) XWithPublicAPIURL(app state.App, env []fcvm.APIEnvEntry) []fcvm.APIEnvEntry {
+	return e.withPublicAPIURL(app, env)
 }
 
 // XSpendCapSubject is the billing subject whose spend cap governs app.

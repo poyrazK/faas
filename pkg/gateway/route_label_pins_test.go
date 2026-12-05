@@ -13,9 +13,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-type fakeRouteLabelPins map[string]bool
+type fakeRouteLabelPins map[string]RouteLabelPin
 
-func (p fakeRouteLabelPins) RouteLabelPinned(_ context.Context, _ App, label string) bool {
+func (p fakeRouteLabelPins) RouteLabelPin(_ context.Context, _ App, label string) RouteLabelPin {
 	return p[label]
 }
 
@@ -63,7 +63,7 @@ func TestRequestTelemetryRouteIgnoresRouteMetricsOptOut(t *testing.T) {
 // unselected route still overflows.
 func TestHandlerPinsSelectedRouteLabels(t *testing.T) {
 	h, appID := routeLabelTestHandler(t, true)
-	h.WithRouteLabelPins(fakeRouteLabelPins{"POST /checkout": true})
+	h.WithRouteLabelPins(fakeRouteLabelPins{"POST /checkout": RouteLabelAppPin})
 	set := newRouteLabelSetWithCap(1)
 	set.admit("GET /busy")
 	h.routeSets.Store(appID, set)
@@ -72,6 +72,20 @@ func TestHandlerPinsSelectedRouteLabels(t *testing.T) {
 	}
 	if route := serveRouteLabelRequest(t, h, http.MethodGet, "/other"); route != otherRouteLabel {
 		t.Fatalf("unpinned route in a full set = %q, want %q", route, otherRouteLabel)
+	}
+}
+
+func TestHandlerPrefersBudgetedRouteWithoutPermanentlyPinningIt(t *testing.T) {
+	h, appID := routeLabelTestHandler(t, true)
+	h.WithRouteLabelPins(fakeRouteLabelPins{"POST /checkout": RouteLabelBudgetPin, "GET /preview": RouteLabelBudgetPin})
+	set := newRouteLabelSetWithCap(1)
+	set.admit("GET /busy")
+	h.routeSets.Store(appID, set)
+	if route := serveRouteLabelRequest(t, h, http.MethodPost, "/checkout"); route != "POST /checkout" {
+		t.Fatalf("budgeted route telemetry = %q, want POST /checkout", route)
+	}
+	if route := serveRouteLabelRequest(t, h, http.MethodGet, "/preview"); route != "GET /preview" {
+		t.Fatalf("second budgeted route could not displace the first within the app's cap: %q", route)
 	}
 }
 

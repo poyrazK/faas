@@ -41,6 +41,7 @@ func prepareCanaryControl(safe *api.ProjectSafeRelease, p ProjectCanaryPolicySta
 	p.Control = &api.ProjectReleaseControl{Action: action, RequestID: req.RequestID, ExpectedGeneration: req.ExpectedGeneration, RequestedAt: now, Status: "pending"}
 	p.CheckedAt, p.HealthyRounds, p.RegressedRounds = nil, 0, 0
 	if p.Percent < api.ProjectCanaryFinalPercent {
+		p.endSharedTraffic(now)
 		p.Status, p.Control.Status = "aborted", "restored"
 		safe.Status, safe.RestoredReleaseID = "rolled_back", p.BaselineReleaseID
 		safe.Configuration.RestoredVersion = safe.Configuration.PreviousVersion

@@ -2270,8 +2270,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/apps/{slug}/data-api/mcp", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.Enable)))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/data-api/mcp", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.Disable)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/data-api/mcp/read", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDataReadSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("read"))))))
-	mux.HandleFunc("POST /v1/apps/{slug}/data-api/mcp/write", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("write"))))))
-	mux.HandleFunc("POST /v1/apps/{slug}/data-api/mcp/delete", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("delete"))))))
+	mux.HandleFunc("POST /v1/apps/{slug}/data-api/mcp/write", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireScope(api.ScopesDataReadSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("write")))))))
+	mux.HandleFunc("POST /v1/apps/{slug}/data-api/mcp/delete", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireScope(api.ScopesDataReadSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("delete")))))))
 	mux.HandleFunc("GET /v1/apps/{slug}/data-api/connection-budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.appDataAPIConnectionBudget))))
 	mux.HandleFunc("GET /v1/apps/{slug}/data-api/pool-evidence/{binding}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.appDataAPIPoolEvidence))))
 	// ADR-20261031095954: the CLI deploys the runtime apid serves.
@@ -3094,6 +3094,14 @@ func (s *server) handler() http.Handler {
 	// (a customer who shouldn't see a route set on app X
 	// cannot enumerate it through this endpoint).
 	mux.HandleFunc("GET /v1/apps/{slug}/routes", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getAppRoutes)))
+	mux.HandleFunc("GET /v1/apps/{slug}/routes/traffic", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getAppRouteTraffic)))
+	mux.HandleFunc("GET /v1/apps/{slug}/routes/releases", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppRouteReleases))))
+	mux.HandleFunc("POST /v1/apps/{slug}/routes/verdicts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.saveAppRouteReleaseVerdict))))
+	mux.HandleFunc("GET /v1/apps/{slug}/deployments/{id}/route-verdicts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAppRouteReleaseVerdicts))))
+	mux.HandleFunc("GET /v1/apps/{slug}/deployments/{id}/route-review", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppRouteReleaseReview))))
+	mux.HandleFunc("POST /v1/apps/{slug}/deployments/{id}/route-review", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.saveAppRouteReleaseReview))))
+	mux.HandleFunc("GET /v1/apps/{slug}/deployments/{id}/route-reviews", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAppRouteReleaseReviews))))
+	mux.HandleFunc("GET /v1/apps/{slug}/deployments/{id}/route-review-window", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppRouteReleaseReviewWindow))))
 	mux.HandleFunc("GET /v1/apps/{slug}/audit/requests", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppRequestAudit))))
 	mux.HandleFunc("GET /v1/apps/{slug}/discovered-routes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppDiscoveredRoutes))))
 	// ADR-091 D20.5 amendment / issue #881 — per-route throttle
@@ -5077,6 +5085,8 @@ func (s *server) handler() http.Handler {
 	// id. CSV and NDJSON are both metadata-only; request bodies and headers are
 	// never captured.
 	mux.HandleFunc("GET /v1/apps/{slug}/debug/requests/export", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.debugTelemetryExportHandler))))
+	mux.HandleFunc("GET /v1/apps/{slug}/debug/requests/route-recovery", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.debugRouteRecoveryHandler))))
+	mux.HandleFunc("GET /v1/apps/{slug}/debug/requests/route-discovery", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.debugRouteDiscoveryHandler))))
 	mux.HandleFunc("GET /v1/apps/{slug}/debug/requests/{req_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.debugTelemetryGetHandler))))
 	mux.HandleFunc("GET /v1/apps/{slug}/debug/requests/{req_id}/evidence", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.debugRequestEvidenceHandler))))
 	mux.HandleFunc("GET /v1/apps/{slug}/debug/requests/{req_id}/sandbox-scenario-draft", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getDebugSandboxScenarioDraft))))

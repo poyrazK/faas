@@ -27,9 +27,9 @@ func routeLabelMethodAllowed(method string) bool {
 }
 
 // statusEstablishesRoute reports whether an app-authored status shows the
-// requested route exists: any 2xx, 3xx or 5xx except 501, or a 4xx other
-// than the ones that say the request named nothing the app serves or could
-// not be read (400, 401, 403, 404, 405, 410, 414, 431).
+// requested route exists: an accepted upgrade, any 2xx, 3xx or 5xx except
+// 501, or a 4xx other than a rejection that gives no evidence about which
+// route served the request (400, 401, 403, 404, 405, 410, 414, 431).
 func statusEstablishesRoute(status int) bool {
 	switch status {
 	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound,
@@ -37,7 +37,7 @@ func statusEstablishesRoute(status int) bool {
 		http.StatusRequestHeaderFieldsTooLarge, http.StatusNotImplemented:
 		return false
 	}
-	return status >= 200 && status < 600
+	return status == http.StatusSwitchingProtocols || status >= 200 && status < 600
 }
 
 // lookup returns route's label when it is already admitted.
@@ -67,6 +67,26 @@ func (s *routeLabelSet) labelBeforeResponse(route string, declared bool) string 
 		return s.admitDeclared(route)
 	}
 	return ""
+}
+
+func (h *Handler) routeLabelPin(ctx context.Context, app App, route string) RouteLabelPin {
+	if h.routeLabelPins == nil || route == otherRouteLabel {
+		return RouteLabelUnpinned
+	}
+	return h.routeLabelPins.RouteLabelPin(ctx, app, route)
+}
+
+func (s *routeLabelSet) labelWithPin(route string, declared bool, pin RouteLabelPin) string {
+	switch pin {
+	case RouteLabelAppPin:
+		return s.admitPinned(route)
+	case RouteLabelBudgetPin:
+		// Budgeted routes can displace unprotected labels. Only declared
+		// routes gain a permanent reservation.
+		return s.admitEntry(route, declared, true)
+	default:
+		return s.labelBeforeResponse(route, declared)
+	}
 }
 
 // pendingRouteLabel is a request's route whose label waits for the response.

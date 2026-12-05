@@ -275,6 +275,7 @@ func conflictCanary(safe *api.ProjectSafeRelease, p ProjectCanaryPolicyState) Pr
 		copy.Status = "blocked"
 		p.Control = &copy
 	}
+	p.endSharedTraffic(time.Now())
 	p.Status = "aborted"
 	if p.Percent == api.ProjectCanaryFinalPercent {
 		p.Status = "needs_operator"

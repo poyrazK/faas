@@ -41,6 +41,13 @@ their apply receipts). Check it compiles before writing anything:
 gregalectl waf-emergency check --id GM-0001 --rule-file log4shell.conf
 ```
 
+Gregale's traffic is too small for observe alone to show a rule's false
+positives. Before adding a new or changed rule, run it through the benign
+corpora (`deploy/waf-emergency/README.md`, "False-positive corpus check"):
+CSIC 2010, the CRS regression tests, pasted code and config, and React's
+own server-action encoding. A rule that matches any of them needs narrowing
+first.
+
 ## Roll it out
 
 1. Add it in observe:
@@ -74,8 +81,23 @@ budget per app (250 ms of checking a second), apart from the slots and budget
 of apps' `kind=waf` rules, so a flood of emergency checks never takes an app's own
 WAF rule's slots or budget. A check that cannot get a slot or budget lets the request
 through and counts `gateway_waf_emergency_checks_total{outcome="skipped"}`;
-`gateway_waf_emergency_skips_total{app,reason}` says why (`budget`, `busy` or
-`account_share`).
+`gateway_waf_emergency_skips_total{app,reason}` says why (`budget`,
+`network_budget`, `busy` or `account_share`).
+
+Each client network (/24, IPv6 /48) gets a fifth of its app's budget (50 ms
+a second), so one network's flood leaves the app's other clients checked.
+While every emergency slot is busy it may also hold at most a quarter of the
+slots (at least one) for the app; its further checks do not queue
+(ADR-20261202210153 amendment 5), so a flood's checks cannot queue for a
+slot and pass unchecked after the slot wait. Both count
+as `network_budget`. While a block rule applies to the app, a network over
+its share gets 429
+`waf_emergency_network_limited` with `Retry-After: 1` instead of passing
+unchecked (`outcome="refused"`); with only observe rules it passes. A
+customer whose own backend sends thousands of requests a second from one
+/24 sees those 429s during a block rollout: exclude the rule for that app or
+switch it back to observe. A flood spread over many networks can still spend
+the app's whole budget, and those requests pass unchecked (`budget`).
 `gatewayd_waf_emergency_exclusion_read_failures_total` counts failed reads of
 an app's exclusions; the gateway then serves the app as last read, within the
 stale window.

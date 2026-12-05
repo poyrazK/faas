@@ -26,11 +26,18 @@ import (
 // authedClient builds a client using the stored token, or errors (exit 2) if the
 // user isn't logged in.
 func authedClient() (*Client, error) {
+	return authedClientForBase("")
+}
+
+func authedClientForBase(base string) (*Client, error) {
 	tok := loadToken()
 	if tok == "" {
 		return nil, errAuth(errors.New("not logged in — " + authenticationHint()))
 	}
-	return NewClient(apiBase(), tok).WithKindChangeNotice(printKindChange), nil
+	if base == "" {
+		base = apiBase()
+	}
+	return NewClient(base, tok).WithKindChangeNotice(printKindChange), nil
 }
 
 // printKindChange says that a write replaced a key held as the other kind

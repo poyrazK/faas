@@ -1,6 +1,38 @@
 package mcpmanagement
 
-import "github.com/onebox-faas/faas/pkg/api"
+import (
+	"fmt"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+type requestEvidenceSummary struct {
+	Headline   string `json:"headline"`
+	FindingRef string `json:"finding_ref,omitempty"`
+	NextRef    string `json:"next_ref"`
+}
+
+func summarizeRequestEvidence(e requestEvidenceView) requestEvidenceSummary {
+	summary := requestEvidenceSummary{
+		Headline: "The retained evidence does not establish a cause.",
+		NextRef:  "/correlation",
+	}
+	if status := e.Request.Status; status >= 400 && status < 600 {
+		summary.Headline = fmt.Sprintf("HTTP %d was recorded. The cause is unknown.", status)
+	}
+	for i, finding := range e.Explanation.Findings {
+		if finding.Code == "request_failure" || finding.Code == "request_client_error" || finding.Code == "evidence_gap" {
+			continue // Keep the cause unknown when the result contains only outcome or coverage.
+		}
+		summary.Headline = finding.Title
+		summary.FindingRef = fmt.Sprintf("/explanation/findings/%d", i)
+		if len(finding.EvidenceRefs) > 0 {
+			summary.NextRef = finding.EvidenceRefs[0]
+		}
+		break
+	}
+	return summary
+}
 
 type requestFindingView struct {
 	Code         string   `json:"code"`

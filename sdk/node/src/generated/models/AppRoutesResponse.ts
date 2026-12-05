@@ -3,18 +3,13 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Fleet-wide per-route label snapshot. The control-plane
- * Prometheus instance aggregates every active, scrape-ready compute
- * gateway; collector counts distinguish complete, partial, and
- * unavailable observations from a healthy no-traffic result.
- * Each item is `"<METHOD> <PATH>"` (pre-edge-rule-rewrite) for
- * an admitted route, or the reserved `"__route_other__"` overflow
- * bucket label. The fleet union is bounded again at 50 distinct real
- * routes plus the reserved overflow bucket.
- *
- * `cap_hit` is true when a compute collector emitted the overflow
- * bucket or the fleet union reached the 50-route bound. It is false
- * on `source: unavailable`, where cap state is unknown.
+ * Bounded route inventory. With no selector, the app-wide response
+ * combines fleet observations and retained discoveries. Scoped reads
+ * use deployment-attributed history. Each route label is `"<METHOD> <PATH>"`
+ * from before edge rewrites, or the reserved `"__route_other__"` bucket
+ * for unclassified requests and routes beyond the observation limit.
+ * Collector counts describe the fleet observations. When observations
+ * are unavailable, retained routes may still be present.
  *
  */
 export type AppRoutesResponse = {
@@ -22,7 +17,7 @@ export type AppRoutesResponse = {
   project_id?: string;
   environment_id?: string;
   /**
-   * Explicit scopes use deployment_attributed_history over the supplied observation window.
+   * Source of the observation window, such as fleet_metrics, gateway_snapshot, or deployment_attributed_history.
    */
   coverage?: string;
   window_start?: string;
@@ -30,6 +25,10 @@ export type AppRoutesResponse = {
   slug: string;
   app_id?: string;
   routes: Array<string>;
+  /**
+   * Subset of routes supplied only by the durable discovery catalog.
+   */
+  retained_only_routes?: Array<string>;
   source: 'live' | 'partial' | 'unavailable';
   /**
    * Active scrape-ready compute route collectors in the registry.
@@ -40,11 +39,17 @@ export type AppRoutesResponse = {
    */
   collectors_healthy: number;
   /**
-   * True when the fleet route union reaches `RouteMetricsPerAppCap`
-   * (50) or a collector reports `__route_other__`. False on
-   * `source: unavailable`, where cap state is unknown.
+   * True when a route source is known to have been truncated.
    *
    */
   cap_hit: boolean;
+  /**
+   * The observed route inventory was truncated.
+   */
+  observed_cap_hit?: boolean;
+  /**
+   * The durable discovery catalog was truncated.
+   */
+  retained_cap_hit?: boolean;
 };
 

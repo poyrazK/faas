@@ -16,7 +16,7 @@ import (
 func wafEmergencyStatsFixture() api.ObsWAFEmergencyResponse {
 	return api.ObsWAFEmergencyResponse{
 		Window: "24h0m0s", Source: "observed", Version: 7,
-		Checks: api.ObsWAFEmergencyChecks{Clean: 900, Matched: 12, Skipped: 2, SkippedBy: map[string]int64{"busy": 2}, P95Ms: 0.41},
+		Checks: api.ObsWAFEmergencyChecks{Clean: 900, Matched: 12, Skipped: 2, Refused: 5, SkippedBy: map[string]int64{"busy": 2, "network_budget": 5}, P95Ms: 0.41},
 		Rules: []api.ObsWAFEmergencyRuleStat{
 			{ID: "GM-0001", Title: "Log4Shell JNDI lookup", Mode: "observe", Observed: 10, Apps: 1, TopApps: []api.ObsWAFEmergencyAppStat{
 				{AppID: "a1", Slug: "shop", Matches: 10, Hint: api.EdgeWAFEmergencyHintLikelyAttack, HintReason: "scanners"},
@@ -51,7 +51,7 @@ func TestCmdWAFEmergencyStats(t *testing.T) {
 	if r.URL.Path != "/v1/admin/obs/waf-emergency" || r.URL.Query().Get("window") != "6h0m0s" || r.Header.Get("Authorization") != "Bearer admin" {
 		t.Fatalf("request %s %v", r.URL, r.Header)
 	}
-	for _, want := range []string{"version=7", "p95=0.410ms", "skipped_busy=2", "GM-0001", "GM-0004 top apps",
+	for _, want := range []string{"version=7", "p95=0.410ms", "skipped_busy=2", "refused=5", "skipped_network_budget=5", "GM-0001", "GM-0004 top apps",
 		"blog", api.EdgeWAFEmergencyHintPossibleFalsePositive, "true"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out)

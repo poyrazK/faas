@@ -195,6 +195,9 @@ class Sandbox:
         browser_profile_org: Optional[str] = None,
         record: bool = False,
         max_actions: Optional[int] = None,
+        locale: Optional[str] = None,
+        timezone: Optional[str] = None,
+        geolocation: Optional[Tuple[float, ...]] = None,
         ready_timeout: float = 120.0,
         transport: Optional[Transport] = None,
         _conn: Optional[Connection] = None,
@@ -218,6 +221,9 @@ class Sandbox:
             volume_gb=volume_gb,
             vcpu=vcpu,
             resolution=resolution,
+            locale=locale,
+            timezone=timezone,
+            geolocation=geolocation,
         )
         body["browser"] = True if browser else None
         if not browser_profile and (browser_profile_org or browser_profile_mode):
@@ -667,6 +673,9 @@ def _create_body(
     volume_gb: Optional[int] = None,
     vcpu: Optional[int] = None,
     resolution: Optional[Tuple[int, int]] = None,
+    locale: Optional[str] = None,
+    timezone: Optional[str] = None,
+    geolocation: Optional[Tuple[float, ...]] = None,
 ) -> Dict[str, Any]:
     """The create request for these options, as POST /v1/sandboxes takes it."""
     name = template or "base"
@@ -694,7 +703,23 @@ def _create_body(
         "volume_gb": volume_gb,
         "vcpu": vcpu,
         "resolution": f"{resolution[0]}x{resolution[1]}" if resolution else None,
+        "locale": locale or None,
+        "timezone": timezone or None,
+        "geolocation": _geolocation(geolocation),
     }
+
+
+def _geolocation(geo: Optional[Tuple[float, ...]]) -> Optional[Dict[str, Any]]:
+    """The create request's geolocation for (latitude, longitude[, accuracy
+    metres]) (ADR-20261204171327 §1); apid checks the ranges."""
+    if geo is None:
+        return None
+    if len(geo) not in (2, 3):
+        raise InvalidArgumentException("geolocation is (latitude, longitude) or (latitude, longitude, accuracy_m)")
+    out: Dict[str, Any] = {"latitude": float(geo[0]), "longitude": float(geo[1])}
+    if len(geo) == 3:
+        out["accuracy"] = int(geo[2])
+    return out
 
 
 def _kill_quietly(sandboxes: List["Sandbox"]) -> None:

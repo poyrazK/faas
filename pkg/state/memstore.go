@@ -1043,12 +1043,9 @@ type MemStore struct {
 	routeMonitorNextCheck     map[string]time.Time
 	routeMonitorIncidents     map[string][]api.RouteMonitorIncident
 	// routeProbeData holds ADR-847 probe rounds and results; lazily created.
-	routeProbeOnce   sync.Once
-	routeProbeData   *memRouteProbes
-	routeHealthGates map[string]api.RouteHealthGate
-	// deploymentPromotedAt mirrors deployments.promoted_at
-	// (ADR-20261028110044 amendment 4).
-	deploymentPromotedAt       map[string]time.Time
+	routeProbeOnce             sync.Once
+	routeProbeData             *memRouteProbes
+	routeHealthGates           map[string]api.RouteHealthGate
 	promotionRecoveries        map[string]map[string]promotionRecoveryRecord
 	promotionMigrationRuntimes map[string]promotionMigrationRuntime
 	promotionMigrations        map[string]promotionMigrationCapture
@@ -1665,6 +1662,7 @@ type MemStore struct {
 	secretGroupVersions                       map[string][]SecretGroupValueVersion
 	secretGroupLinks                          map[string]SecretGroupLink
 	wafEmergencyExclusions                    map[string]map[string]AppWAFEmergencyExclusion
+	projectComposeDatastores                  map[string][]string // project ID → names (ADR-20261019120004 am. 2)
 	projectSharedSecretGenerations            map[string]int64
 	projectAppStageAdmissions                 map[string]string
 	projectEnvironmentRoutePolicies           map[string]ProjectEnvironmentRoutePolicy
@@ -4346,6 +4344,7 @@ func (m *MemStore) deleteProjectLocked(projectID string) error {
 		}
 	}
 	delete(m.projects, projectID)
+	delete(m.projectComposeDatastores, projectID)
 	for id, operation := range m.projectRollbackOperations {
 		if operation.ProjectID == projectID {
 			delete(m.projectRollbackOperations, id)
@@ -6887,16 +6886,9 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 	if err != nil {
 		return Deployment{}, err
 	}
-	promotedAt := time.Now().UTC()
-	if newPercent == 100 && priorPercent < 100 {
-		m.markDeploymentPromotedLocked(id, promotedAt)
-	}
 	m.putDeploymentLocked(id, d)
 	for i, sibling := range siblings {
 		other := m.deployments[sibling.ID]
-		if newWeights[i] == 100 && other.TrafficPercent < 100 {
-			m.markDeploymentPromotedLocked(sibling.ID, promotedAt)
-		}
 		other.TrafficPercentExplicit = manualTrafficExplicit(other.TrafficPercent, newWeights[i], other.TrafficPercentExplicit)
 		other.TrafficPercent = newWeights[i]
 		m.putDeploymentLocked(sibling.ID, other)
@@ -6912,7 +6904,7 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 		g := taskRecoveryTrafficFrom(ctx)
 		m.taskToolReleaseIntents[g.account+":"+g.intent] = cloneTaskToolRelease(*recovery)
 	}
-	return d, nil
+	return m.deployments[id], nil
 }
 
 // ListInstancesByNodeID mirrors pkg/state/pgstore.go:875. Same

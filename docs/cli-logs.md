@@ -61,7 +61,9 @@ status, IDs, timestamp, and represented-request count. No matching retained
 captured or succeeded. Aggregated telemetry rows may represent multiple requests;
 this shortcut reads HTTP request telemetry, not raw runtime logs or request
 payloads. JSON emits one selection receipt followed by the existing canonical
-HTTP log record. No matching row emits only the selection receipt. Reads make
+HTTP log record. The receipt's `next_command` opens the selected request with
+`gregale debug requests inspect`. Its `next` contains the core MCP tool and
+arguments for the same exact lookup. No matching row emits only the selection receipt. Reads make
 no writes, deployments, retries, or recovery actions.
 
 ## Filter logs

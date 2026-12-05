@@ -47,10 +47,18 @@ type TokenVerifier interface {
 // Resumer, when set, resumes a paused or moved session for a call whose
 // token no longer reaches its VM (ADR-20261122132055 §1); nil keeps such a
 // call's 404 or 409.
+//
+// Admit, when set, enrolls a verified call under its account's traffic
+// security scope and stamps the snapshot on the response (ADR-570): the
+// public hop refuses a successful compute-owned answer without one, so a
+// production gateway must set it. It returns the context the call runs on,
+// which ends when the account is revoked, and the release to run once the
+// response is complete, or ok=false after writing the refusal.
 type Handler struct {
 	Tokens  TokenVerifier
 	Nodes   Nodes
 	Resumer Resumer
+	Admit   func(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID string) (context.Context, func(), bool)
 	Log     *slog.Logger
 	Now     func() time.Time
 
@@ -133,7 +141,40 @@ func (h *Handler) claims(w http.ResponseWriter, r *http.Request) (sandboxtoken.C
 			"the session is still starting; read it again for a token that reaches its VM"))
 		return sandboxtoken.Claims{}, false
 	}
+	if !h.admit(w, r, c.AccountID) {
+		return sandboxtoken.Claims{}, false
+	}
 	return c, true
+}
+
+// admit enrolls the request under accountID once (ADR-570), however many of
+// its calls verify a token. Revoking the account ends the request: its
+// context, set up by withCallState, is cancelled with the revocation.
+func (h *Handler) admit(w http.ResponseWriter, r *http.Request, accountID string) bool {
+	st := callStateFrom(r.Context())
+	if h.Admit == nil || st == nil || st.admitted {
+		return true
+	}
+	ctx, release, ok := h.Admit(r.Context(), w, r, accountID)
+	if !ok {
+		return false
+	}
+	st.admitted = true
+	if ctx.Err() != nil && st.cancel != nil {
+		// Already revoked: end the request now, not when AfterFunc's
+		// goroutine gets to it.
+		st.cancel(context.Cause(ctx))
+	}
+	stop := context.AfterFunc(ctx, func() {
+		if st.cancel != nil {
+			st.cancel(context.Cause(ctx))
+		}
+	})
+	st.cleanups = append(st.cleanups, func() {
+		stop()
+		release()
+	})
+	return true
 }
 
 // call runs one operation on the session's VM. upload, when set, is sent as

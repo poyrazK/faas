@@ -351,12 +351,12 @@ func widenSnapshotMemoryCgroup(l Lease) (func() error, error) {
 	if err := writeMemoryMaxAt(scope, snapshotLimit); err != nil {
 		return nil, fmt.Errorf("fcvm: widen snapshot memory.max for %s: %w", l.Instance, err)
 	}
-	// A sandbox session's memory.high sits just below memory.max
-	// (setSandboxMemoryHigh); left there it would throttle the capture the
-	// widened max makes room for, so it widens and comes back with it.
+	// A VM's memory.high sits just below memory.max (setVMMemoryHigh);
+	// left there it would throttle the capture the widened max makes room
+	// for, so it widens and comes back with it.
 	high, highSet := readMemoryHigh(scope)
 	if highSet {
-		if err := writeMemoryHighAt(scope, (int64(snapshotLimit)-sandboxMemoryHighGapMB)<<20); err != nil {
+		if err := writeMemoryHighAt(scope, (int64(snapshotLimit)-vmMemoryHighGapMB)<<20); err != nil {
 			return nil, errors.Join(fmt.Errorf("fcvm: widen snapshot memory.high for %s: %w", l.Instance, err),
 				writeMemoryMaxAt(scope, original))
 		}

@@ -113,9 +113,10 @@ Values and scan snippets are hidden in both human and `--json` output.
 Existing keys are marked as updates; sealed values cannot be compared to detect
 unchanged values. Repeated keys are shown in upload order.
 
-The default scan skips detected pairs; strict mode blocks the upload. Invalid
-keys, values above the plan limit, exceeding the secret quota, or an input
-entirely skipped by the scan produce a nonzero exit status. The JSON preview
+Every pushed value is sealed, so the default scan only notes pairs that look
+like known credentials; strict mode blocks the upload. Invalid keys, values
+above the plan limit, or exceeding the secret quota produce a nonzero exit
+status. The JSON preview
 includes `can_push`, `changes`, `scan_findings`, and `blockers`.
 
 `--dry-run` reads account and secret metadata but uploads nothing and requests
@@ -225,6 +226,13 @@ the full check list. Existing strictness, checks, and JSON formats are unchanged
 
 ## Going from a failure to evidence
 
+When a deployment fails, `gregale deploy` shows the recorded failed stage,
+the releases receiving traffic in that environment, and the exact build-log
+command. Stage and traffic appear when the server has that evidence. In
+`--json`, look for `failure_evidence` and `recovery.next_command`.
+`recovery.next` carries the core MCP tool and arguments for the same build-log
+read. The logs may age out independently of the recorded failure.
+
 Inspection overviews with persisted deployment failures and `inspect --errors`
 include a log command pinned to the failed deployment, including a failed
 candidate rather than the serving release. `jobs tasks JOB RUN_ID` prints scoped
@@ -233,7 +241,7 @@ other failed task indexes remain in the table. A failed `jobs wait` receipt poin
 to that task view. Workflow status failures link to diagnostics and the current
 step's attempts, or to the step list when no current step is available. These
 commands retain the selected profile. Logs may expire; retained Job attempt
-outcomes remain a separate evidence source. JSON output is unchanged.
+outcomes remain a separate evidence source.
 
 ## Checking when saved configuration takes effect
 

@@ -134,6 +134,21 @@ func (s *server) evaluatePostRelease(ctx context.Context, store state.PostReleas
 	// Only closed minutes: an open minute holds 5xx rows but not the folded
 	// 2xx yet (ADR-625 amendment 2026-11-10).
 	until = canary.ClosedTelemetryUntil(until, now)
+	// Prod hunt r85 (rechecked on rc.391): a crashing variable set after the
+	// rollout failed the release's requests; the config guard restored the
+	// variable and this watch then rolled back the innocent code on the
+	// guard's 5xx. A watching guard owns the failure; after a guard restored
+	// or blamed the config only the requests served since are the code's.
+	owned, closedAt, err := s.configGuardOwnsFailure(ctx, c.AppID, c.Scope, c.CreatedAt)
+	if err != nil || owned {
+		return err
+	}
+	if closedAt.After(since) {
+		if !closedAt.Before(until) {
+			return nil
+		}
+		since = closedAt
+	}
 	current, err := postReleaseWindow(telemetry, ctx, c.AppID, c.DeploymentID, since, until)
 	if err != nil {
 		return fmt.Errorf("read release telemetry: %w", err)

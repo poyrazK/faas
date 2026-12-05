@@ -141,7 +141,7 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	case op == "/exec" && r.Method == http.MethodGet:
 		_ = json.NewEncoder(w).Encode(sandboxproto.ExecList{Commands: []sandboxproto.Command{{Handle: "h1", Argv: []string{"/bin/sh", "-c", "npm run dev"}, Running: true, StartedAtUnix: 1_700_000_000_000}}})
 	case op == "/exec/h1" && r.Method == http.MethodGet:
-		_ = json.NewEncoder(w).Encode(sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: "h1", Argv: []string{"npm"}, ExitCode: 0}, Stdout: []byte("ready on :3000\n"), StdoutOffset: 15})
+		_ = json.NewEncoder(w).Encode(sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: "h1", Argv: []string{"npm"}}, Stdout: []byte("ready on :3000\n"), StdoutOffset: 15})
 	case op == "/files" && r.Method == http.MethodGet:
 		_, _ = w.Write([]byte("package main\n"))
 	case op == "/files" && r.Method == http.MethodPut:

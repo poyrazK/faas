@@ -20,6 +20,7 @@ type EnvironmentGitOpsServiceBindingRoute struct {
 	CallerDeploymentID string
 	TargetAppID        string
 	TargetDeploymentID string
+	Scope              string
 	ReleaseSetID       string
 	AccountID          string
 	RequireHTTPS       bool

@@ -48,6 +48,38 @@ func TestDataAPIMCPRoutesRequireAnAccountApp(t *testing.T) {
 	}
 }
 
+// Writes and deletes return the rows they change, so an API key needs
+// data:read as well as deploy:write (ADR-20261129150000 amendment 1).
+func TestDataAPIMCPWriteRoutesNeedDataRead(t *testing.T) {
+	env := apidserver.NewSourceRefTestServer(t, api.PlanPro, "mcp-api", 9004)
+	key := func(scopes ...string) string {
+		plain, hash, err := api.GenerateAPIKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (*env.Store()).CreateAPIKey(t.Context(), *env.AcctID(), hash, "mcp-"+strings.Join(scopes, "-"), scopes); err != nil {
+			t.Fatal(err)
+		}
+		return plain
+	}
+	deployOnly, both := key(api.ScopeDeployWrite), key(api.ScopeDeployWrite, api.ScopeDataRead)
+	for _, route := range []string{"write", "delete"} {
+		serve := func(plain string) *httptest.ResponseRecorder {
+			r := httptest.NewRequest(http.MethodPost, "/v1/apps/mcp-api/data-api/mcp/"+route, strings.NewReader(`{"operation":"insert","relation":"notes","body":{}}`))
+			r.Header.Set("Authorization", "Bearer "+plain)
+			w := httptest.NewRecorder()
+			(*env.H()).ServeHTTP(w, r)
+			return w
+		}
+		if w := serve(deployOnly); w.Code != http.StatusForbidden {
+			t.Fatalf("deploy:write without data:read on %s = %d %s, want 403", route, w.Code, w.Body)
+		}
+		if w := serve(both); w.Code == http.StatusForbidden || w.Code == http.StatusUnauthorized {
+			t.Fatalf("deploy:write with data:read on %s = %d %s", route, w.Code, w.Body)
+		}
+	}
+}
+
 // The routes that read and change customer rows need MFA like the settings
 // routes; API keys and agent keys are not MFA-bound and pass.
 func TestDataAPIMCPRequestRoutesRequireMFA(t *testing.T) {

@@ -5042,6 +5042,7 @@ type Deployment struct {
 	CommitChangesIntent        []byte
 	CommitChangesReconciledAt  pgtype.Timestamptz
 	CommitChangesAttemptAt     pgtype.Timestamptz
+	RouteProductionServingGaps pgtype.Multirange[pgtype.Range[pgtype.Timestamptz]]
 }
 
 type DeploymentAlias struct {
@@ -14588,6 +14589,13 @@ type ProjectBindingVerificationRun struct {
 	ExpiresAt       pgtype.Timestamptz
 }
 
+type ProjectComposeDatastore struct {
+	ProjectID pgtype.UUID
+	AccountID pgtype.UUID
+	Names     []string
+	UpdatedAt pgtype.Timestamptz
+}
+
 type ProjectDeployRollbackMember struct {
 	DeploymentID  pgtype.UUID
 	ProjectID     pgtype.UUID
@@ -16334,6 +16342,13 @@ type RequestAnalyticsAppGap struct {
 	PendingSince pgtype.Timestamptz
 }
 
+type RequestAnalyticsCleanDrain struct {
+	NodeName       string
+	DrainedAt      pgtype.Timestamptz
+	DeliveredUntil pgtype.Timestamptz
+	ResumedAt      pgtype.Timestamptz
+}
+
 type RequestAnalyticsCoverageGap struct {
 	NodeName          string
 	SourceKind        string
@@ -16510,6 +16525,7 @@ type RequestTelemetry struct {
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type RequestTelemetry202612 struct {
@@ -16556,6 +16572,7 @@ type RequestTelemetry202612 struct {
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type RequestTelemetry202701 struct {
@@ -16602,6 +16619,7 @@ type RequestTelemetry202701 struct {
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type RequestTelemetry202702 struct {
@@ -16648,6 +16666,7 @@ type RequestTelemetry202702 struct {
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type RequestTelemetryAppGap struct {
@@ -16721,6 +16740,7 @@ type RequestTelemetryDefault struct {
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type ReservedIpInventory struct {
@@ -17064,6 +17084,26 @@ type RouteRegressionEvidence struct {
 	AccountID pgtype.UUID
 	SavedAt   pgtype.Timestamptz
 	Body      []byte
+}
+
+type RouteReleaseReviewSnapshot struct {
+	AppID                 pgtype.UUID
+	AccountID             pgtype.UUID
+	CandidateDeploymentID pgtype.UUID
+	Scope                 string
+	EnvironmentID         pgtype.UUID
+	EvidenceSha256        string
+	SavedAt               pgtype.Timestamptz
+	Evidence              []byte
+}
+
+type RouteReleaseVerdictSnapshot struct {
+	AppID                 pgtype.UUID
+	AccountID             pgtype.UUID
+	CandidateDeploymentID pgtype.UUID
+	EvidenceSha256        string
+	SavedAt               pgtype.Timestamptz
+	Evidence              []byte
 }
 
 type RouteRemovalApproval struct {
@@ -17780,6 +17820,7 @@ type SandboxEgressProxy struct {
 	AupAcceptedBy pgtype.UUID
 	AupAcceptedAt pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
+	Country       pgtype.Text
 }
 
 // ADR-20261027090013 §11 exposed sandbox ports; apid inserts and deletes rows; gatewayd-internal caches them to route preview hosts.
@@ -17856,6 +17897,11 @@ type SandboxSession struct {
 	// ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.
 	EgressProxyID pgtype.UUID
 	MaxActions    pgtype.Int4
+	Locale        pgtype.Text
+	Timezone      pgtype.Text
+	GeoLatitude   pgtype.Float8
+	GeoLongitude  pgtype.Float8
+	GeoAccuracyM  pgtype.Int4
 }
 
 type SandboxSessionCapture struct {

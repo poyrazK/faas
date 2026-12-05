@@ -10743,6 +10743,24 @@ const (
 	// checks a few thousand requests a second per app.
 	EdgeWAFEmergencyMsPerAppPerSecond = 250
 	EdgeWAFEmergencyMsPerAppBurst     = 500
+	// EdgeWAFEmergencyMsPerNetworkPerSecond and
+	// EdgeWAFEmergencyMsPerNetworkBurst are one client network's share
+	// (/24, IPv6 /48) of an app's emergency budget, a fifth of it, so one
+	// network's flood cannot use up the checks of the app's other clients.
+	// While a block-mode rule applies to the app, a network over its share
+	// gets 429 for EdgeWAFEmergencyNetworkRetryAfterSeconds instead of
+	// passing unchecked (ADR-20261202210153 amendment 4).
+	EdgeWAFEmergencyMsPerNetworkPerSecond    = 50
+	EdgeWAFEmergencyMsPerNetworkBurst        = 100
+	EdgeWAFEmergencyNetworkRetryAfterSeconds = 1
+	// EdgeWAFEmergencyNetworkSlotSharePercent is the share of a gateway's
+	// emergency check slots (at least one) one client network may hold for
+	// an app while every slot is busy. Without it a flood's checks under
+	// its time share queue for a slot and some pass unchecked after the
+	// slot wait; with it the flood's checks beyond its share get the same
+	// 429 (ADR-20261202210153 amendment 5). A free slot still goes to any
+	// check.
+	EdgeWAFEmergencyNetworkSlotSharePercent = 25
 	// EdgeWAFEmergencyEventsPerRuleApp is how many matches of one emergency
 	// rule on one app a gateway keeps as events per minute, and
 	// EdgeWAFEmergencyEventsMax how many emergency events it keeps per
@@ -18394,6 +18412,8 @@ const (
 	AppHealthMetricsRange           = "5m"
 	AppHealthMetricsWindow          = 5 * time.Minute
 	AppHealthEvidenceMaxAge         = 2 * time.Minute
+	// Health timestamps are recorded by the server and checked by clients.
+	AppHealthClockSkewAllowance     = 5 * time.Second
 	AppHealthCollectionTimeout      = 10 * time.Second
 	AppHealthFindingLimit           = 64
 	AppHealthMetricsDeploymentLimit = 256
@@ -18672,6 +18692,13 @@ const (
 	DataAPIChangeEventsOwnerRequests = 1
 	DataAPIStorageTransferTimeout    = 120 * time.Second
 	DataAPIStorageSignedURLTTL       = 60 * time.Second
+	// A caller may ask for a longer signed link, up to SigV4's own 7-day
+	// cap, and name the file a browser saves it as (ADR-20261021101510
+	// amendment 4). The sign request's JSON body is at most
+	// DataAPIStorageSignBodyMaxBytes.
+	DataAPIStorageSignedURLMaxTTL      = 7 * 24 * time.Hour
+	DataAPIStorageSignBodyMaxBytes     = 4 << 10
+	DataAPIStorageDownloadNameMaxBytes = 255
 	// One signed-in user or anonymous visitor holds at most this many of an
 	// instance's transfers, so one slow client cannot keep storage busy for
 	// everyone. Server keys (trusted backends) are bounded only by the total.
@@ -22119,3 +22146,11 @@ func SessionActionsCap(limit, sessionMax int) int {
 	}
 	return limit
 }
+
+// Sandbox session locations (ADR-20261204171327 §1): a browser session's
+// geolocation is at most SandboxGeoAccuracyMaxM metres uncertain, and one
+// that names none is SandboxGeoAccuracyDefaultM.
+var (
+	SandboxGeoAccuracyMaxM     = 100000
+	SandboxGeoAccuracyDefaultM = 100
+)

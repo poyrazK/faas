@@ -478,12 +478,19 @@ type ObservedRouteResolver interface {
 	ResolveObservedRoute(ctx context.Context, app App, path, method string) (string, bool, error)
 }
 
-// RouteLabelPins reports whether an app's route health guard or production
-// monitor selects a route label ("METHOD /path"), so the label survives a
-// full route set and that route's evidence never folds into __route_other__
+// RouteLabelPin is the policy selecting a label in the bounded telemetry set.
+type RouteLabelPin int
+
+const (
+	RouteLabelUnpinned RouteLabelPin = iota
+	RouteLabelAppPin
+	RouteLabelBudgetPin
+)
+
+// RouteLabelPins preserves labels selected by app policy or environment budgets
 // (ADR-20261028110044 amendment 4). It never changes request handling.
 type RouteLabelPins interface {
-	RouteLabelPinned(ctx context.Context, app App, label string) bool
+	RouteLabelPin(ctx context.Context, app App, label string) RouteLabelPin
 }
 
 // PublicAuthConfig (issue #477 / ADR-079 + ADR-118) is the
@@ -6951,13 +6958,7 @@ haveApp:
 		if !routeLabelMethodAllowed(r.Method) {
 			labelRoute = otherRouteLabel
 		}
-		pinned := !declared && labelRoute != otherRouteLabel && h.routeLabelPins != nil && h.routeLabelPins.RouteLabelPinned(r.Context(), app, labelRoute)
-		labelFor := func(s *routeLabelSet) string {
-			if pinned {
-				return s.admitPinned(labelRoute)
-			}
-			return s.labelBeforeResponse(labelRoute, declared)
-		}
+		pin := h.routeLabelPin(r.Context(), app, labelRoute)
 		pendingSet := set
 		if pendingSet == nil {
 			pendingSet = telemetryRouteSet
@@ -6965,7 +6966,7 @@ haveApp:
 		if h.requestTelemetry != nil {
 			telemetryRoute := otherRouteLabel
 			if telemetryRouteSet != nil {
-				telemetryRoute = labelFor(telemetryRouteSet)
+				telemetryRoute = telemetryRouteSet.labelWithPin(labelRoute, declared, pin)
 			}
 			r = withRequestTelemetryRoute(r, telemetryRoute)
 		}
@@ -6973,7 +6974,7 @@ haveApp:
 			// The histogram classes are pre-instantiated when
 			// Handler.observe first emits the route under the
 			// gateway's series budget (ADR-20261024154324).
-			routeLabel = labelFor(set)
+			routeLabel = set.labelWithPin(labelRoute, declared, pin)
 			r = withRouteLabel(r, routeLabel)
 		}
 		if pendingSet != nil {
@@ -8667,6 +8668,20 @@ haveApp:
 		}
 		recordTrafficAttempt(r.Context())
 		h.armUsageCommit(r, target)
+		if h.requestTelemetry != nil || h.usageOutbox != nil {
+			r = r.WithContext(withRawUpgradeObservation(r.Context(), func(request *http.Request) {
+				status := http.StatusSwitchingProtocols
+				pendingRoute, _ := resolvePendingRouteLabel(request, status)
+				elapsed := observedLatency(request, status, time.Since(startTime(request)))
+				decision := trafficDecisionEvidence(request.Context(), status, false)
+				h.observeCustomerRequest(request, status, string(app.Plan), cold, target, elapsed, pendingRoute, RouteLabelFrom(request), decision)
+			}))
+		}
+		defer func() {
+			if status := rec.forwardAbortStatus; status != 0 {
+				h.observe(r, status, app.ID, string(app.Plan), cold, target)
+			}
+		}()
 		h.rawByNode(target).ServeHTTP(w, r)
 		// Per-request accounting still fires for the raw path
 		// (issue #676 / ADR-080): the upgrade request is one
@@ -8736,6 +8751,13 @@ haveApp:
 				req, _ = stampTargetIdentity(req, app, tgt)
 				req, endTracking := h.trackSlowRequest(req, app, tgt, isStreaming)
 				defer endTracking()
+				defer func() {
+					// The terminal outcome belongs to this dispatched
+					// target, including when forwarding aborts the wire.
+					if status := rec.forwardAbortStatus; status != 0 {
+						h.observe(req, status, app.ID, string(app.Plan), cold, tgt)
+					}
+				}()
 				h.proxyByNode(tgt).ServeHTTP(w, req)
 			}, app)
 	} else {
@@ -9120,17 +9142,15 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 			recorder.TouchTarget(appID, target.InstanceID, now)
 		}
 	}
-	// ADR-127: enqueue a request-telemetry row at the single
-	// exit funnel. nil-safe — the recorder is wired at boot in
-	// cmd/gatewayd-internal/main.go; unit tests + older paths
-	// leave it nil and the enqueue is skipped. The row drops
-	// silently when accountID is unset (pre-picker path: no
-	// haveApp: stamp landed). DeploymentID is parsed from the
-	// resolved target; empty when the picker fell back to the
-	// legacy single-targetSet behavior (Target.DeploymentID ""
-	// — see handler.go:407-410). The Publisher's dedupe
-	// (request_telemetry_publisher.go) collapses the burst later.
-	// Route probes (ADR-847) record their own results; they never become
+	if !rawUpgradeObserved(r.Context()) {
+		h.observeCustomerRequest(r, status, plan, cold, target, elapsed, pendingRoute, routeLabel, decision)
+	}
+}
+
+func (h *Handler) observeCustomerRequest(r *http.Request, status int, plan string, cold bool, target Target, elapsed time.Duration,
+	pendingRoute, routeLabel string, decision trafficDecisionSnapshot) {
+	// Enqueue one request outcome at completion, or at the accepted raw
+	// upgrade handshake. Unresolved apps and platform probes never emit
 	// customer telemetry or usage.
 	if (h.requestTelemetry != nil || h.usageOutbox != nil) && !isRouteProbe(r.Context()) {
 		acctUUID := accountIDFromContext(r.Context())
@@ -9168,7 +9188,7 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 				// Keep the legacy request-id fallback for deployments where the
 				// OTel provider is disabled. Traced requests always use the real
 				// W3C trace id so cross-service lookup is unambiguous.
-				requestTraceID = telemetryTraceID(requestID)
+				requestTraceID = telemetryTraceID(requestIDFrom(r))
 			}
 			execution, _ := r.Context().Value(requestExecutionKey{}).(requestExecution)
 			if execution.path == "" {
@@ -9215,11 +9235,22 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 				ContentOutcome:                       contentOutcome(r.Context(), target, time.Now()),
 				PlatformRefusal:                      decision.platformRefusal(status),
 				DeploymentPinned:                     decision.deploymentPinned,
-				LongLived:                            decision.longLived(requestOutlivedBudget(r.Context())),
+				LongLived:                            status == http.StatusSwitchingProtocols || decision.longLived(requestOutlivedBudget(r.Context())),
 				exactSample:                          status >= http.StatusInternalServerError || exactRequestTelemetryFrom(r.Context()),
 			}
+			if started, ok := StartTimeFromContext(r.Context()); ok {
+				row.AdmittedMinute = started.UTC().Truncate(time.Minute)
+			}
 			unbillable := usageUnbillable(r, status)
-			if commit := usageCommitFrom(r.Context()); commit != nil {
+			commit := usageCommitFrom(r.Context())
+			if rec, _ := r.Context().Value(responseRecorderKey{}).(*statusRecorder); rec != nil && rec.forwardAbortStatus != 0 {
+				// The abort outcome is telemetry. The response's existing
+				// usage commit owns the financial record.
+				row.UsageOutboxed = true
+				if commit != nil {
+					row.EventID = commit.eventID
+				}
+			} else if commit != nil {
 				// ADR-1505: the response's completion already waited for (or
 				// is aborted by) this event; never append it twice.
 				row.EventID = commit.eventID
@@ -9231,7 +9262,7 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 				row.UsageOutboxed = true
 			} else if h.usageOutbox != nil {
 				usageEvent := h.usageEvent(r, usageEventInput{eventID: row.EventID, accountID: row.AccountID, appID: row.AppID,
-					attr: attr, status: status, at: row.ReceivedAt, latencyMS: row.LatencyMS, requestID: requestID, target: target})
+					attr: attr, status: status, at: row.ReceivedAt, latencyMS: row.LatencyMS, requestID: requestIDFrom(r), target: target})
 				if unattributedUsage(usageEvent) {
 					// ADR-234 amendment: an anonymous request with no tenant,
 					// audit, or discovery evidence only bumped the
@@ -9733,6 +9764,8 @@ type statusRecorder struct {
 	// responseTruncated is set when the body passed the plan's cap after
 	// the status went out (truncated_response_telemetry.go).
 	responseTruncated bool
+	// A forwarder abort can have a distinct outcome after headers were sent.
+	forwardAbortStatus int
 
 	// Capture the final rebound request context when the response commits.
 	trafficResponseCommittedContext context.Context
@@ -9790,7 +9823,8 @@ type statusRecorder struct {
 
 	// usage holds a monetized request's usage commit (ADR-1505): the bytes
 	// that complete the response wait until its usage is durable.
-	usage *usageCommitHolder
+	usage               *usageCommitHolder
+	upgradeUsageRefused bool
 }
 
 // Unwrap lets http.ResponseController reach the underlying server writer for
@@ -9942,13 +9976,20 @@ func (s *statusRecorder) WriteHeader(code int) {
 		writeInformationalResponse(s.ResponseWriter, code, header)
 		return
 	}
-	s.prepareResponseHeaders(code)
-	if code == http.StatusSwitchingProtocols && !s.commitUsage(s.Bytes) {
-		// ADR-1505: an upgrade completes the request; without durable
-		// usage the client gets a refusal instead of a session.
-		s.ResponseWriter.WriteHeader(http.StatusServiceUnavailable)
-		return
+	if code == http.StatusSwitchingProtocols && !s.wroteHeader {
+		if commit := s.usage.armed(); commit != nil && commit.commit(code, s.Bytes) != nil && commit.mustAbort() {
+			// An upgrade completes the request. Publish the platform's
+			// refusal before transferring ownership of the connection.
+			s.upgradeUsageRefused = true
+			s.platformResponse = true
+			code = http.StatusServiceUnavailable
+			for _, header := range []string{"Connection", "Upgrade", "Sec-WebSocket-Accept", "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions"} {
+				s.Header().Del(header)
+			}
+			s.Header().Set("Content-Length", "0")
+		}
 	}
+	s.prepareResponseHeaders(code)
 	s.ResponseWriter.WriteHeader(code)
 }
 

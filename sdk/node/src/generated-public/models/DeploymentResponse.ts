@@ -9,6 +9,7 @@ import type { DatabaseSwitch } from './DatabaseSwitch.js';
 import type { DeploymentCachePreflight } from './DeploymentCachePreflight.js';
 import type { DeploymentCompanion } from './DeploymentCompanion.js';
 import type { DeploymentConfigurationStatus } from './DeploymentConfigurationStatus.js';
+import type { DeploymentFailureEvidence } from './DeploymentFailureEvidence.js';
 import type { DeploymentHealthcheck } from './DeploymentHealthcheck.js';
 import type { DeploymentLivenessProbe } from './DeploymentLivenessProbe.js';
 import type { DeploymentPromotionHold } from './DeploymentPromotionHold.js';
@@ -38,6 +39,10 @@ export type DeploymentResponse = {
    * Read-only diagnostics included by GET /v1/deployments/{id}; absent on older servers and other response surfaces.
    */
   configuration?: DeploymentConfigurationStatus;
+  /**
+   * Included by GET /v1/deployments/{id} for failed deployments.
+   */
+  failure_evidence?: DeploymentFailureEvidence;
   /**
    * Intent snapshot committed with a zero-traffic reviewed candidate.
    */
@@ -281,6 +286,10 @@ export type DeploymentResponse = {
    * Wall-clock timestamp at which the rollout reached complete.
    */
   rollout_completed_at?: string | null;
+  /**
+   * Latest recorded transition to 100% traffic in this environment.
+   */
+  promoted_at?: string;
   /**
    * Wall-clock timestamp at which the rollout was aborted.
    */

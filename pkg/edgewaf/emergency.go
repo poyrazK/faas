@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -41,6 +42,8 @@ type EmergencyEngine struct {
 	// bodyIDs those of them in phase 2 (the request body).
 	activeIDs []string
 	bodyIDs   []string
+	// blockIDs are those of them in block.
+	blockIDs []string
 	// version is the edge_waf_emergency_rules version it was compiled
 	// from; 0 when unknown.
 	version int64
@@ -79,6 +82,9 @@ func CompileEmergency(set api.EdgeWAFEmergencyRuleSet) (*EmergencyEngine, error)
 		e.activeIDs = append(e.activeIDs, r.ID)
 		if phase == 2 {
 			e.bodyIDs = append(e.bodyIDs, r.ID)
+		}
+		if r.Mode == api.EdgeWAFEmergencyModeBlock {
+			e.blockIDs = append(e.blockIDs, r.ID)
 		}
 		rules = append(rules, r.Rule)
 	}
@@ -253,23 +259,39 @@ func (i *Inspector) CheckEmergency(s gateway.WAFSample, exclude []string) gatewa
 		s.Body, s.BodyTruncated = b, true
 	}
 	estimate := estimateEmergency()
-	if !i.admitEmergency(s.AppID, estimate) {
-		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineSkipped, SkipReason: gateway.WAFInlineSkipBudget}
+	network := emergencyNetworkKey(s.AppID, s.ClientIP)
+	// A network over its share of the app's budget or, while every slot is
+	// busy, of the slots is refused, not waved through, while a block rule
+	// applies: otherwise a flood from it would carry its exploit past the
+	// check (ADR-20261202210153 amendments 4 and 5).
+	refuseNetwork := func() gateway.WAFEmergencyResult {
+		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineSkipped, SkipReason: gateway.WAFInlineSkipNetworkBudget,
+			Refuse: anyNotExcluded(e.blockIDs, exclude)}
+	}
+	if reason := i.admitEmergency(s.AppID, network, estimate); reason != "" {
+		if reason == gateway.WAFInlineSkipNetworkBudget {
+			return refuseNetwork()
+		}
+		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineSkipped, SkipReason: reason}
 	}
 	start := time.Now()
 	tenant := inlineTenant(s)
-	if ok, overShare := i.emergencySlots.acquire(tenant, i.inlineWait); !ok {
-		i.settleEmergency(s.AppID, estimate, 0)
+	ok, overShare, overNetwork := i.emergencySlots.acquireFor(tenant, network, i.inlineWait)
+	if !ok {
+		i.settleEmergency(s.AppID, network, estimate, 0)
+		if overNetwork {
+			return refuseNetwork()
+		}
 		reason := gateway.WAFInlineSkipBusy
 		if overShare {
 			reason = gateway.WAFInlineSkipAccountShare
 		}
 		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineSkipped, SkipReason: reason}
 	}
-	defer i.emergencySlots.release(tenant)
+	defer i.emergencySlots.releaseFor(tenant, network)
 	checkStart := time.Now()
 	matches, err := e.Check(s, exclude)
-	i.settleEmergency(s.AppID, estimate, time.Since(checkStart))
+	i.settleEmergency(s.AppID, network, estimate, time.Since(checkStart))
 	return emergencyResult(matches, err, time.Since(start).Seconds())
 }
 
@@ -292,14 +314,54 @@ func emergencyResult(matches []EmergencyMatch, err error, seconds float64) gatew
 	return out
 }
 
-func (i *Inspector) admitEmergency(appID string, estimateMs float64) bool {
+// admitEmergency charges the check to the client network's share (when the
+// client address is known) and then to the app's budget, and returns ""
+// when it may run, else the skip reason. A network over its share is
+// stopped before it spends the app's budget; a check the app's budget
+// refuses gives the network back its charge.
+func (i *Inspector) admitEmergency(appID, network string, estimateMs float64) string {
 	i.emergencyMu.Lock()
 	defer i.emergencyMu.Unlock()
-	return i.emergencyBudgets.admit(appID, i.now(), estimateMs)
+	now := i.now()
+	if network != "" && !i.emergencyNetworkBudgets.admit(network, now, estimateMs) {
+		return gateway.WAFInlineSkipNetworkBudget
+	}
+	if !i.emergencyBudgets.admit(appID, now, estimateMs) {
+		if network != "" {
+			i.emergencyNetworkBudgets.settle(network, now, estimateMs, 0)
+		}
+		return gateway.WAFInlineSkipBudget
+	}
+	return ""
 }
 
-func (i *Inspector) settleEmergency(appID string, estimateMs float64, took time.Duration) {
+func (i *Inspector) settleEmergency(appID, network string, estimateMs float64, took time.Duration) {
 	i.emergencyMu.Lock()
 	defer i.emergencyMu.Unlock()
-	i.emergencyBudgets.settle(appID, i.now(), estimateMs, took)
+	now := i.now()
+	i.emergencyBudgets.settle(appID, now, estimateMs, took)
+	if network != "" {
+		i.emergencyNetworkBudgets.settle(network, now, estimateMs, took)
+	}
+}
+
+// emergencyNetworkKey is the budget key of the client's network on the
+// app: its /24, or /48 for IPv6, so one host cannot multiply its share by
+// changing addresses within its allocation. "" when the address is unknown
+// or unparsable: such a check is charged to the app's budget alone.
+func emergencyNetworkKey(appID, clientIP string) string {
+	addr, err := netip.ParseAddr(clientIP)
+	if err != nil {
+		return ""
+	}
+	addr = addr.Unmap()
+	bits := 48
+	if addr.Is4() {
+		bits = 24
+	}
+	prefix, err := addr.Prefix(bits)
+	if err != nil {
+		return ""
+	}
+	return appID + "|" + prefix.String()
 }

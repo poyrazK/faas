@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,26 +17,37 @@ import (
 	"github.com/onebox-faas/faas/pkg/chaos"
 )
 
-func TestServiceRequestObservationRequiresGuestResponseAndAuthoritativeIdentity(t *testing.T) {
+func TestServiceRequestObservationUsesCompletedOutcomeAndAuthoritativeIdentity(t *testing.T) {
 	for _, tc := range []struct {
-		name              string
-		status            int
-		handled, scenario bool
+		name                          string
+		status, observedStatus        int
+		handled, scenario, appTimeout bool
+		grpcStatus                    *string
+		grpcResponseType              string
 	}{
-		{"guest success", 200, true, true},
-		{"guest error", 503, true, true},
-		{"production guest", 200, true, false},
-		{"platform error", 503, false, true},
+		{"guest success", 200, 200, true, true, false, nil, ""},
+		{"guest error", 503, 503, true, true, false, nil, ""},
+		{"production guest", 200, 200, true, false, false, nil, ""},
+		{"platform error", 503, 503, false, true, false, nil, ""},
+		{"target timeout", 504, 504, false, true, true, nil, ""},
+		{"unattributed timeout", 504, 504, false, true, false, nil, ""},
+		{"successful gRPC", 200, 200, true, false, false, new("0"), "application/grpc"},
+		{"missing gRPC status", 200, 502, true, false, false, new(""), "application/grpc"},
+		{"malformed gRPC status", 200, 502, true, false, false, new("invalid"), "application/grpc"},
+		{"wrong gRPC response content type", 200, 502, true, false, false, new(""), "text/html"},
+		{"gRPC received HTTP no content", 204, 502, true, false, false, new(""), ""},
+		{"HTTP no content", 204, 204, true, false, false, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			accountID, appID, deploymentID := uuid.NewString(), uuid.NewString(), uuid.NewString()
 			at := time.Date(2026, 10, 2, 3, 1, 17, 123000000, time.UTC)
+			now := at
 			recorder := NewRequestTelemetryRecorder(RequestTelemetryConfig{Enabled: true}, nopLog())
 			handler := &Handler{requestTelemetry: recorder}
 			endpoint := ServiceEndpoint{InstanceID: "selected-instance", NodeID: "selected-node", DeploymentID: deploymentID, CommitSHA: "selected-commit", Port: 8080}
 			provider := &serviceProxyProvider{snapshot: ServiceEndpointsSnapshot{AppID: appID, Endpoints: []ServiceEndpoint{endpoint}}}
 			proxy := NewServiceProxy(ServiceProxyConfig{
-				Provider: provider, Now: func() time.Time { return at }, ObserveRequest: handler.RecordServiceRequest,
+				Provider: provider, Now: func() time.Time { return now }, ObserveRequest: handler.RecordServiceRequest,
 				Resolve: func(context.Context, string, string) (ServiceTarget, bool, error) {
 					runID := ""
 					if tc.scenario {
@@ -51,18 +63,38 @@ func TestServiceRequestObservationRequiresGuestResponseAndAuthoritativeIdentity(
 						if tc.handled {
 							recordForwardedFirstByte(r.Context())
 						}
+						if tc.appTimeout {
+							markAppBudgetExpired(r)
+						}
+						if tc.grpcResponseType != "" {
+							w.Header().Set("Content-Type", tc.grpcResponseType)
+						}
 						w.WriteHeader(tc.status)
+						if tc.grpcStatus != nil && *tc.grpcStatus != "" {
+							w.Header().Set(http.TrailerPrefix+"Grpc-Status", *tc.grpcStatus)
+						}
+						now = at.Add(5 * time.Second)
+						if tc.status != http.StatusNoContent {
+							_, _ = io.WriteString(w, "response")
+						}
 					})
 				},
 			})
-			req := httptest.NewRequest("GET", "/v1/internal/services/worker/private-secret?credential=secret", nil)
+			method := http.MethodGet
+			if tc.grpcStatus != nil {
+				method = http.MethodPost
+			}
+			req := httptest.NewRequest(method, "/v1/internal/services/worker/private-secret?credential=secret", nil)
+			if tc.grpcStatus != nil {
+				req.Header.Set("Content-Type", "application/grpc")
+			}
 			req.Header.Set(ServiceProxyCallerAppHeader, "verified-caller")
 			req.Header.Set("x-faas-instance", "spoofed-instance")
 			req.Header.Set("x-faas-account", uuid.NewString())
 			req.Header.Set("x-gregale-test-run-id", "spoofed-run")
 			proxy.ServeHTTP(httptest.NewRecorder(), req)
 			rows := recorder.DrainBatch(10)
-			if !tc.handled {
+			if !tc.handled && !tc.appTimeout {
 				if len(rows) != 0 {
 					t.Fatalf("platform response created handled evidence: %+v", rows)
 				}
@@ -72,19 +104,111 @@ func TestServiceRequestObservationRequiresGuestResponseAndAuthoritativeIdentity(
 				t.Fatalf("rows=%+v", rows)
 			}
 			row := rows[0]
-			if row.AccountID.String() != accountID || row.AppID.String() != appID || row.DeploymentID.String() != deploymentID || row.InstanceID != endpoint.InstanceID || row.NodeID != endpoint.NodeID || row.CommitSHA != endpoint.CommitSHA || row.Status != tc.status {
+			if row.AccountID.String() != accountID || row.AppID.String() != appID || row.DeploymentID.String() != deploymentID || row.InstanceID != endpoint.InstanceID || row.NodeID != endpoint.NodeID || row.CommitSHA != endpoint.CommitSHA || row.Status != tc.observedStatus {
 				t.Fatalf("lost authoritative target identity: %+v", row)
 			}
-			if row.Route != "GET /private-secret" || row.ConsumerID != "" || row.PlatformTenantID != "" || !row.UsageOutboxed || row.EventID == uuid.Nil || row.Count != 1 || row.preserveExact != tc.scenario || !row.ReceivedAt.Equal(at) {
+			wantRoute := method + " /private-secret"
+			if tc.appTimeout {
+				wantRoute = otherRouteLabel
+			}
+			if row.Route != wantRoute || row.ConsumerID != "" || row.PlatformTenantID != "" || !row.UsageOutboxed || row.EventID == uuid.Nil || row.Count != 1 || row.preserveExact != tc.scenario || !row.ReceivedAt.Equal(at) || row.LatencyMS != 5000 {
 				t.Fatalf("privacy/accounting/scenario contract: %+v", row)
 			}
 		})
 	}
 }
 
-func TestServiceRequestObservationPublishedBeforeStreamCloses(t *testing.T) {
-	observed := make(chan ServiceRequestObservation, 1)
+func TestServiceRequestTelemetryMarksExplicitDeployment(t *testing.T) {
+	accountID, appID := uuid.NewString(), uuid.NewString()
+	recorder := NewRequestTelemetryRecorder(RequestTelemetryConfig{Enabled: true}, nopLog())
+	handler := &Handler{requestTelemetry: recorder}
+	provider := &serviceProxyProvider{snapshot: ServiceEndpointsSnapshot{AppID: appID, Endpoints: []ServiceEndpoint{
+		{InstanceID: "stable", NodeID: "node-1", DeploymentID: overrideStableID, Port: 8080, trafficKnown: true, trafficPercent: 100},
+		{InstanceID: "canary", NodeID: "node-1", DeploymentID: overrideCandidateID, Port: 8080, trafficKnown: true},
+	}}}
+	proxy := NewServiceProxy(ServiceProxyConfig{
+		Provider: provider, ObserveRequest: handler.RecordServiceRequest,
+		Resolve: func(context.Context, string, string) (ServiceTarget, bool, error) {
+			return ServiceTarget{AppID: appID}, true, nil
+		},
+		Authorize: func(context.Context, string, string) (ServiceCaller, error) {
+			return ServiceCaller{AppID: "app-client", AccountID: accountID}, nil
+		},
+		ValidateDeployment: func(_ context.Context, app, deployment string) (bool, error) {
+			return app == appID && deployment == overrideCandidateID, nil
+		},
+		Forward: func(Target) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				recordForwardedFirstByte(r.Context())
+				w.WriteHeader(http.StatusOK)
+			})
+		},
+	})
+	for _, sample := range []struct {
+		override   []string
+		deployment string
+		pinned     bool
+	}{
+		{deployment: overrideStableID},
+		{override: []string{overrideCandidateID}, deployment: overrideCandidateID, pinned: true},
+	} {
+		response := overrideServiceRequest(proxy, sample.override...)
+		rows := recorder.DrainBatch(4)
+		if response.Code != http.StatusOK || len(rows) != 1 || rows[0].Route != "GET /health" ||
+			rows[0].DeploymentID.String() != sample.deployment || rows[0].DeploymentPinned != sample.pinned || rows[0].AdmittedMinute.IsZero() {
+			t.Fatalf("internal service telemetry for %s, want pinned=%v: status %d, rows %+v", sample.deployment, sample.pinned, response.Code, rows)
+		}
+	}
+}
+
+type stagingServiceRoutePins string
+
+func (project stagingServiceRoutePins) RouteLabelPin(_ context.Context, app App, route string) RouteLabelPin {
+	if app.ProjectID == string(project) && app.Scope == "staging" && route == "GET /checkout" {
+		return RouteLabelBudgetPin
+	}
+	return RouteLabelUnpinned
+}
+
+func TestServiceRequestTelemetryPrefersScopedRouteBudget(t *testing.T) {
+	accountID, appID, projectID := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	recorder := NewRequestTelemetryRecorder(RequestTelemetryConfig{Enabled: true}, nopLog())
+	handler := (&Handler{requestTelemetry: recorder}).WithRouteLabelPins(stagingServiceRoutePins(projectID))
+	proxy := NewServiceProxy(ServiceProxyConfig{ObserveRequest: handler.RecordServiceRequest})
+	for _, sample := range []struct {
+		callerEnvironment string
+		bindingScope      string
+		wantLabel         string
+	}{
+		{callerEnvironment: "staging", wantLabel: "GET /checkout"},
+		{bindingScope: "staging", wantLabel: "GET /checkout"},
+		{callerEnvironment: "production", wantLabel: otherRouteLabel},
+	} {
+		set := newRouteLabelSetWithCap(1)
+		set.admit("GET /busy")
+		handler.routeSets.Store(appID, set)
+		req := httptest.NewRequest(http.MethodGet, "/checkout", nil)
+		target := ServiceTarget{AppID: appID, ProjectID: projectID, Scope: sample.bindingScope}
+		req = req.WithContext(context.WithValue(req.Context(), pinnedServicePolicyKey{}, pinnedServicePolicy{
+			snapshot: ServicePolicySnapshot{Target: target, Routing: &ServiceRoutingSnapshot{CallerEnvironment: sample.callerEnvironment}},
+		}))
+		req, observe := proxy.withServiceRequestObservation(req, target, ServiceCaller{AccountID: accountID},
+			ServiceEndpoint{InstanceID: "selected", DeploymentID: uuid.NewString()}, false)
+		recordForwardedFirstByte(req.Context())
+		observe(req, http.StatusOK, time.Time{})
+		rows := recorder.DrainBatch(4)
+		if len(rows) != 1 || rows[0].Route != sample.wantLabel {
+			t.Fatalf("telemetry label for caller environment %q and binding scope %q = %+v, want %q",
+				sample.callerEnvironment, sample.bindingScope, rows, sample.wantLabel)
+		}
+	}
+}
+
+func TestServiceRequestObservationPublishedWhenEventStreamCloses(t *testing.T) {
+	observed := make(chan ServiceRequestObservation, 2)
+	headersWritten := make(chan struct{})
 	release := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
 	done := make(chan struct{})
 	appID := uuid.NewString()
 	proxy := NewServiceProxy(ServiceProxyConfig{
@@ -95,11 +219,18 @@ func TestServiceRequestObservationPublishedBeforeStreamCloses(t *testing.T) {
 		Authorize: func(context.Context, string, string) (ServiceCaller, error) {
 			return ServiceCaller{AppID: "caller", AccountID: uuid.NewString()}, nil
 		},
-		ObserveRequest: func(_ *http.Request, o ServiceRequestObservation) { observed <- o },
+		ObserveRequest: func(r *http.Request, o ServiceRequestObservation) {
+			if !trafficDecisionEvidence(r.Context(), o.Status, false).longLived(false) {
+				t.Error("event stream observation was included in the latency cohort")
+			}
+			observed <- o
+		},
 		Forward: func(Target) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				recordForwardedFirstByte(r.Context())
+				w.Header().Set("Content-Type", "text/event-stream")
 				w.WriteHeader(200)
+				close(headersWritten)
 				<-release
 			})
 		},
@@ -107,19 +238,24 @@ func TestServiceRequestObservationPublishedBeforeStreamCloses(t *testing.T) {
 	req := httptest.NewRequest("GET", "/v1/internal/services/worker/stream", nil)
 	req.Header.Set(ServiceProxyCallerAppHeader, "caller")
 	go func() { defer close(done); proxy.ServeHTTP(httptest.NewRecorder(), req) }()
-	defer func() { close(release); <-done }()
+	defer func() { finish(); <-done }()
 	select {
-	case o := <-observed:
-		if o.Target.InstanceID != "stream-instance" || o.Status != 200 {
-			t.Fatalf("observation=%+v", o)
-		}
+	case <-headersWritten:
 	case <-time.After(2 * time.Second):
-		t.Fatal("evidence waited for stream EOF")
+		t.Fatal("event stream did not write its headers")
 	}
 	select {
-	case <-done:
-		t.Fatal("stream ended before the observation assertion")
+	case o := <-observed:
+		t.Fatalf("event stream recorded before completion: %+v", o)
 	default:
+	}
+	finish()
+	<-done
+	if len(observed) != 1 {
+		t.Fatalf("completed event stream recorded %d outcomes", len(observed))
+	}
+	if o := <-observed; o.Target.InstanceID != "stream-instance" || o.Status != http.StatusOK {
+		t.Fatalf("observation=%+v", o)
 	}
 }
 
@@ -266,12 +402,15 @@ func TestServiceRequestObservationMarksActualWake(t *testing.T) {
 // the hop into restore and app time.
 func TestServiceRequestObservationCarriesWakeAndGuestEvidence(t *testing.T) {
 	accountID, appID := uuid.NewString(), uuid.NewString()
+	admitted := time.Date(2026, 12, 3, 11, 2, 59, 0, time.UTC)
+	now := admitted
 	provider := &serviceProxyProvider{snapshot: ServiceEndpointsSnapshot{AppID: appID}}
 	recorder := NewRequestTelemetryRecorder(RequestTelemetryConfig{Enabled: true}, nopLog())
 	handler := &Handler{requestTelemetry: recorder}
 	var observed []ServiceRequestObservation
 	proxy := NewServiceProxy(ServiceProxyConfig{
 		Provider: provider,
+		Now:      func() time.Time { return now },
 		Resolve: func(context.Context, string, string) (ServiceTarget, bool, error) {
 			return ServiceTarget{AppID: appID}, true, nil
 		},
@@ -279,6 +418,7 @@ func TestServiceRequestObservationCarriesWakeAndGuestEvidence(t *testing.T) {
 			return ServiceCaller{AppID: "caller", AccountID: accountID}, nil
 		},
 		Wake: func(ctx context.Context, _ string) error {
+			now = now.Add(5 * time.Second)
 			recordServiceWakeID(ctx, "wake-1")
 			recordServiceWakeID(ctx, "wake-2") // the first wake is the call's
 			provider.snapshot.Endpoints = []ServiceEndpoint{{InstanceID: "woken-instance", NodeID: "node-1", Port: 8080}}
@@ -311,6 +451,10 @@ func TestServiceRequestObservationCarriesWakeAndGuestEvidence(t *testing.T) {
 	rows := recorder.DrainBatch(10)
 	if len(rows) != 2 || rows[0].WakeID != "wake-1" || rows[0].GuestDurationMS != 42 || rows[0].GuestRuntime != "node22" || rows[1].WakeID != "" {
 		t.Fatalf("rows = %+v", rows)
+	}
+	if !rows[0].AdmittedMinute.Equal(admitted.Truncate(time.Minute)) || !rows[0].ReceivedAt.Equal(now) ||
+		!rows[1].AdmittedMinute.Equal(now.Truncate(time.Minute)) {
+		t.Fatalf("a wake must preserve the original admission minute: %+v", rows)
 	}
 }
 

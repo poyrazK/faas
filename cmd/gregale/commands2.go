@@ -3174,6 +3174,13 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		if linkErr != nil {
 			return printErr("Could not read local project context", linkErr)
 		}
+		if linkedProject == "" {
+			// Prod hunt r89, rechecked on rc.391: in a checkout with no
+			// saved link, gregale.yaml's project.name fell through to the
+			// single-app lookup below, which refused the project-only
+			// manifest ("pass --app", which deploy then rejected).
+			linkedProject = committedProjectName(contextDir)
+		}
 		if linkedProject != "" {
 			slug = projectDeployPlaceholderSlug(contextDir, linkedProject)
 		}
@@ -8974,14 +8981,15 @@ func terminalExitForDeploymentWithFailureContext(ctx context.Context, c *Client,
 	// The SSE terminal frame can carry only the lifecycle status; a failed
 	// build then printed "Deploy failed: build exited 1" without the
 	// dep_install_failed hint, why and fix the deployment row has (H10-74).
-	if d.ErrorCode == "" {
+	if d.ErrorCode == "" || (d.Status == deploymentStatusFailed && d.FailureEvidence == nil) {
 		d = deploymentWithReceipt(ctx, c, d)
 	}
 	if onFailure != nil {
 		onFailure(d, "", d.Error)
 	}
 	code := renderDeployFailure(d)
-	printBuildFailureExcerpt(ctx, c, os.Stderr, appSlug, d)
+	printDeployFailureEvidence(os.Stderr, appSlug, d)
+	printBuildFailureExcerpt(ctx, c, os.Stderr, d)
 	if c != nil {
 		printPostgresReleaseDiagnosis(ctx, c, os.Stderr, appSlug, d)
 		printReleaseTaskOutput(ctx, c, os.Stderr, appSlug, d)
@@ -9081,6 +9089,10 @@ func printDeployNoHTTPSentence(executionMode, appSlug string) {
 // pre-cluster rows that only have the raw failure_class string.
 func renderDeployFailure(d api.DeploymentResponse) int {
 	if strings.TrimSpace(d.Error) == "" {
+		if cause := firstInspectFailureText(d.ErrorWhy); cause != "" {
+			PrintFail(os.Stderr, "%s", cause)
+			return 1
+		}
 		PrintFail(os.Stderr, "Deployment %s failed without a server reason. Inspect details with: gregale release get %s", d.ID, d.ID)
 		return 1
 	}

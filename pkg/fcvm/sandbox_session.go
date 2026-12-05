@@ -143,6 +143,9 @@ type SandboxWakeRequest struct {
 	// the guest. A node without the agent gateway refuses the session.
 	EgressProxyID     string
 	EgressProxySealed []byte
+	// Locale is a browser session's locale, timezone and location, which
+	// gregale-browser's start command carries (ADR-20261204171327 §3).
+	Locale api.SandboxLocaleSettings
 }
 
 // WakeSandbox cold-boots one sandbox session VM on the execution-only path
@@ -234,17 +237,6 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		inst.Net.SandboxWeb != (network == api.SandboxNetworkWeb) {
 		return destroy(fmt.Errorf("fcvm: sandbox wake did not produce a %s sandbox VM", req.Network))
 	}
-	// Disk writes must throttle, not OOM-kill the VM (sandboxMemoryHighGapMB).
-	// A failure only logs: the session runs with memory.max alone, as before.
-	// A warm capture's VM keeps 512 MB and only boots to be captured, and it
-	// is the one sandbox capture the native producer can take (pause and
-	// fork always publish through storage), whose allowance widens only
-	// memory.max: it is left without memory.high.
-	if !req.warmCapture {
-		if err := setSandboxMemoryHigh(inst.Lease); err != nil {
-			m.log.Warn("fcvm: sandbox memory.high not set", "instance", req.Instance, "err", err)
-		}
-	}
 	if err := awaitSandboxListener(ctx, dialer, req.Instance, agentRunDialWindow+req.ReadyTimeout); err != nil {
 		return destroy(err)
 	}
@@ -319,14 +311,19 @@ const (
 // which guest-init's /bin/sh -c reads: a guest from before downloads
 // ignores it, where it would refuse an unknown flag.
 func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
-	req.StartCmd, req.ReadyCmd, req.ReadyTimeout = sandboxBrowserStartCommand(req.Plan), sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
+	req.StartCmd, req.ReadyCmd, req.ReadyTimeout = sandboxBrowserStartCommand(req.Plan, req.Locale), sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
 	return req
 }
 
-// sandboxBrowserStartCommand is the browser's start command on plan.
-func sandboxBrowserStartCommand(plan api.Plan) string {
+// sandboxBrowserStartCommand is the browser's start command on plan, with
+// the session's locale settings (ADR-20261204171327 §3) when they are
+// valid; vmmd refused invalid ones before.
+func sandboxBrowserStartCommand(plan api.Plan, locale api.SandboxLocaleSettings) string {
 	i := plan.PlanIndex()
 	env := fmt.Sprintf("GREGALE_BROWSER_DOWNLOAD_MAX_MB=%d ", api.SandboxBrowserDownloadMaxMB[i])
+	if locale.Problem() == "" {
+		env += locale.BrowserEnv()
+	}
 	if api.SandboxLiveViewersMax[i] < 1 {
 		// Explicit: the guest's own default starts a live server.
 		return env + sandboxBrowserStartCmd + " --live-viewers 0"

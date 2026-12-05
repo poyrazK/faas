@@ -98,6 +98,7 @@
       "cli": [
         "agents",
         "sandbox-browser",
+        "sandbox-desktop",
         "sandbox-sessions",
         "sandbox-templates"
       ],
@@ -491,6 +492,10 @@
       ],
       "cli": [
         "app health",
+        "debug bundle",
+        "debug start",
+        "debug status",
+        "debug verify",
         "inspect"
       ]
     },
@@ -4754,11 +4759,9 @@
         "/v1/apps/{}/debug/status"
       ],
       "cli": [
-        "debug bundle",
         "debug compare",
         "debug requests",
-        "debug rollout",
-        "debug status"
+        "debug rollout"
       ]
     },
     {
@@ -5536,11 +5539,19 @@
         "/dashboard/apps/{}/discovered-routes",
         "/dashboard/apps/{}/routes",
         "/v1/apps/{}/discovered-routes",
-        "/v1/apps/{}/routes"
+        "/v1/apps/{}/routes",
+        "/v1/apps/{}/routes/traffic",
+        "/v1/apps/{}/routes/releases",
+        "/v1/apps/{}/routes/verdicts",
+        "/v1/apps/{}/deployments/{}/route-verdicts",
+        "/v1/apps/{}/deployments/{}/route-review",
+        "/v1/apps/{}/deployments/{}/route-review-window",
+        "/v1/apps/{}/deployments/{}/route-reviews"
       ],
       "cli": [
         "app routes",
         "routes",
+        "routes compare",
         "routes insights"
       ]
     },

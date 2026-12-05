@@ -3098,6 +3098,16 @@
     }
   },
   {
+    "table": "project_compose_datastores",
+    "columns": [
+      "account_id",
+      "names",
+      "project_id",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "app_waf_emergency_exclusions",
     "columns": [
       "app_id",
@@ -6715,6 +6725,7 @@
       "rootfs_bytes",
       "rootfs_key",
       "rootfs_path",
+      "route_production_serving_gaps",
       "runtime_base",
       "runtime_upgrade_routing_token",
       "scan_result",
@@ -19364,6 +19375,9 @@
       "fork_local_refused_at",
       "fork_requested_at",
       "forked_from",
+      "geo_accuracy_m",
+      "geo_latitude",
+      "geo_longitude",
       "id",
       "idle_timeout_sec",
       "image_job_id",
@@ -19375,6 +19389,7 @@
       "lease_expires_at",
       "lease_owner",
       "lease_token",
+      "locale",
       "max_actions",
       "network_mode",
       "node_id",
@@ -19397,6 +19412,7 @@
       "task_url",
       "template_id",
       "tenant_id",
+      "timezone",
       "updated_at",
       "vcpu",
       "volume_gb",
@@ -19882,6 +19898,7 @@
     "table": "request_telemetry",
     "columns": [
       "account_id",
+      "admitted_minute",
       "app_id",
       "cold_boot",
       "commit_sha",
@@ -20337,6 +20354,32 @@
       "app_id",
       "body",
       "id",
+      "saved_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "route_release_review_snapshots",
+    "columns": [
+      "account_id",
+      "app_id",
+      "candidate_deployment_id",
+      "environment_id",
+      "evidence",
+      "evidence_sha256",
+      "saved_at",
+      "scope"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "route_release_verdict_snapshots",
+    "columns": [
+      "account_id",
+      "app_id",
+      "candidate_deployment_id",
+      "evidence",
+      "evidence_sha256",
       "saved_at"
     ],
     "kind": "operational"
@@ -23965,6 +24008,16 @@
     "kind": "operational"
   },
   {
+    "table": "request_analytics_clean_drains",
+    "columns": [
+      "delivered_until",
+      "drained_at",
+      "node_name",
+      "resumed_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "request_analytics_coverage_gaps",
     "columns": [
       "app_id",
@@ -24732,6 +24785,7 @@
       "account_id",
       "aup_accepted_at",
       "aup_accepted_by",
+      "country",
       "created_at",
       "host",
       "id",

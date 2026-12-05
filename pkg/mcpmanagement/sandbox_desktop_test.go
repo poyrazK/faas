@@ -3,6 +3,7 @@ package mcpmanagement
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"image"
@@ -143,14 +144,15 @@ func TestActRunsTheActionThenAnswersWithTheScreen(t *testing.T) {
 	cs, _ := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
 
 	res, out := desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "scroll", "x": 100, "y": 200, "direction": "down", "settle_ms": 0})
-	if res.IsError || resultImage(res) == nil || stringField(t, out, "action") != "scroll" {
+	if res.IsError || resultImage(res) == nil || stringField(t, out, "action") != "scroll" || !strings.Contains(stringField(t, out, "tree"), `[2] button "Go"`) {
 		t.Fatalf("scroll = %v content=%+v", out, res.Content)
 	}
 	var argvs [][]any
 	for _, e := range f.execs {
 		argvs = append(argvs, e["cmd"].([]any)[1:])
 	}
-	want := [][]any{{"move", "100", "200"}, {"scroll", "down", "3"}, {"screenshot", "--format", "jpeg", "--quality", "75", "--base64"}}
+	want := [][]any{{"move", "100", "200"}, {"scroll", "down", "3"}, {"screenshot", "--format", "jpeg", "--quality", "75", "--base64"},
+		{"tree", "--scope", "window"}}
 	if !reflect.DeepEqual(argvs, want) {
 		t.Fatalf("argvs = %v", argvs)
 	}
@@ -162,6 +164,93 @@ func TestActRunsTheActionThenAnswersWithTheScreen(t *testing.T) {
 	}
 	if got := f.execs[0]["cmd"].([]any)[1:]; !reflect.DeepEqual(got, []any{"type", "--", "--help me"}) {
 		t.Fatalf("type argv = %v", got)
+	}
+}
+
+// TestTreeByDefault: every screenshot and act answer carries the focused
+// window's tree unless the call says tree false; a tree that cannot be read
+// by default is tree_error beside the screen (ADR-20261124075005
+// amendment 11).
+func TestTreeByDefault(t *testing.T) {
+	f := desktopFake(t)
+	cs, _ := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	lastArgv := func() []any { return f.execs[len(f.execs)-1]["cmd"].([]any)[1:] }
+
+	res, out := desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop"})
+	if res.IsError || !strings.Contains(stringField(t, out, "tree"), `[2] button "Go"`) || !reflect.DeepEqual(lastArgv(), []any{"tree", "--scope", "window"}) {
+		t.Fatalf("default screenshot = %v, last run %v", out, lastArgv())
+	}
+	f.execs = nil
+	res, out = desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "tree": false})
+	if res.IsError || out["tree"] != nil || len(f.execs) != 1 {
+		t.Fatalf("tree false = %v, runs %v", out, f.execs)
+	}
+	f.execs = nil
+	res, out = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "key", "keys": []string{"Return"},
+		"settle_ms": 0, "tree": false})
+	if res.IsError || out["tree"] != nil || len(f.execs) != 2 {
+		t.Fatalf("act tree false = %v, runs %v", out, f.execs)
+	}
+	res, _ = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "key", "keys": []string{"Return"},
+		"screenshot": false, "tree": true})
+	if !res.IsError {
+		t.Fatal("tree without the screenshot was accepted")
+	}
+
+	answer := f.execAnswer
+	f.execAnswer = func(body map[string]any) (int, any) {
+		if argv, _ := body["cmd"].([]any); len(argv) > 1 && argv[1] == "tree" {
+			return http.StatusOK, map[string]any{"stderr": "gregale-desktop: the focused program has no accessibility\n", "exit_code": 1}
+		}
+		return answer(body)
+	}
+	res, out = desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop"})
+	if res.IsError || resultImage(res) == nil || !strings.Contains(stringField(t, out, "tree_error"), "no accessibility") {
+		t.Fatalf("default tree that fails = %v", out)
+	}
+	res, out = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "key", "keys": []string{"Return"},
+		"settle_ms": 0})
+	if res.IsError || resultImage(res) == nil || !strings.Contains(stringField(t, out, "tree_error"), "no accessibility") {
+		t.Fatalf("act whose tree fails = %v", out)
+	}
+	if res, _ = desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "tree": true}); !res.IsError {
+		t.Fatal("a tree asked for by name that fails did not fail the call")
+	}
+	if res, _ = desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "tree_scope": "all"}); !res.IsError {
+		t.Fatal("a tree asked for by its scope that fails did not fail the call")
+	}
+}
+
+// TestTreeAfterActionNeverFails: once an action ran, a tree that cannot be
+// read, even because the call ran out of time, is tree_error: a failed call
+// would have the agent run the action again.
+func TestTreeAfterActionNeverFails(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m := &management{desktopExec: func(ctx context.Context, _ string, _ []string, _ map[string]string, _ time.Duration, _ int) (DesktopExecResult, error) {
+		return DesktopExecResult{}, ctx.Err()
+	}}
+	out := map[string]any{}
+	if err := m.desktopTree(ctx, "sbx-desktop", []string{"tree", "--scope", "window"}, false, true, out); err != nil || out["tree_error"] == nil {
+		t.Fatalf("after an action: err %v, answer %v; want tree_error", err, out)
+	}
+	if err := m.desktopTree(ctx, "sbx-desktop", []string{"tree", "--scope", "window"}, false, false, map[string]any{}); err == nil {
+		t.Fatal("a screenshot whose time ran out answered")
+	}
+}
+
+// TestTreeTooLargeSaysHowToNarrowIt: a tree over the output limit says how
+// to get a smaller tree, not a smaller screenshot.
+func TestTreeTooLargeSaysHowToNarrowIt(t *testing.T) {
+	m := &management{desktopExec: func(context.Context, string, []string, map[string]string, time.Duration, int) (DesktopExecResult, error) {
+		return DesktopExecResult{OutputTruncated: true}, nil
+	}}
+	out := map[string]any{}
+	if err := m.desktopTree(context.Background(), "sbx-desktop", []string{"tree", "--scope", "all"}, false, false, out); err != nil {
+		t.Fatal(err)
+	}
+	if msg, _ := out["tree_error"].(string); !strings.Contains(msg, "tree_app") || strings.Contains(msg, "jpeg") {
+		t.Fatalf("tree_error = %q", msg)
 	}
 }
 
@@ -177,9 +266,9 @@ func TestTreeAndElement(t *testing.T) {
 	if got := f.execs[len(f.execs)-1]["cmd"].([]any)[1:]; !reflect.DeepEqual(got, []any{"tree", "--scope", "all", "--app", "chromium"}) {
 		t.Fatalf("tree argv = %v", got)
 	}
-	res, out = desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "tree_scope": "all"})
+	res, out = desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "tree": false, "tree_scope": "all"})
 	if !res.IsError {
-		t.Fatalf("tree_scope without tree = %v", out)
+		t.Fatalf("tree_scope with tree false = %v", out)
 	}
 
 	res, out = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "element", "ref": 2,
@@ -205,6 +294,7 @@ func TestDesktopActionArgv(t *testing.T) {
 	}{
 		{"click", actSandboxDesktopArgs{Action: "click", X: n(1), Y: n(2)}, [][]string{{"click", "1", "2"}}, ""},
 		{"double", actSandboxDesktopArgs{Action: "double_click", X: n(1), Y: n(2)}, [][]string{{"click", "1", "2", "--double"}}, ""},
+		{"triple", actSandboxDesktopArgs{Action: "triple_click", X: n(3), Y: n(4)}, [][]string{{"click", "3", "4", "--triple"}}, ""},
 		{"right", actSandboxDesktopArgs{Action: "right_click", X: n(1), Y: n(2)}, [][]string{{"click", "1", "2", "--button", "right"}}, ""},
 		{"drag", actSandboxDesktopArgs{Action: "drag", X: n(1), Y: n(2), ToX: n(3), ToY: n(4)}, [][]string{{"drag", "1", "2", "3", "4"}}, ""},
 		{"down", actSandboxDesktopArgs{Action: "mouse_down"}, [][]string{{"down", "--button", "left"}}, ""},
@@ -291,14 +381,14 @@ func TestCreateSandboxPassesTheDesktopResolution(t *testing.T) {
 }
 
 // TestDesktopToolTimeoutsCoverEveryRun: the act tool's budget covers two
-// action runs, the longest settle and a screenshot, each run up to
+// action runs, the longest settle, a screenshot and the tree, each run up to
 // desktopActionTimeout; the screenshot tool's covers the screen and the
 // window list (ADR-20261124075005 amendment 3).
 func TestDesktopToolTimeoutsCoverEveryRun(t *testing.T) {
 	fallback := 30 * time.Second
 	act := managementToolTimeout("gregale_act_sandbox_desktop", fallback)
-	if act < 3*desktopActionTimeout+time.Duration(api.SandboxDesktopSettleMaxMS)*time.Millisecond {
-		t.Errorf("act tool timeout %s does not cover three runs and the settle", act)
+	if act < 4*desktopActionTimeout+time.Duration(api.SandboxDesktopSettleMaxMS)*time.Millisecond {
+		t.Errorf("act tool timeout %s does not cover four runs and the settle", act)
 	}
 	if shot := managementToolTimeout("gregale_screenshot_sandbox_desktop", fallback); shot < 4*desktopActionTimeout {
 		t.Errorf("screenshot tool timeout %s does not cover four runs (screenshot, windows, window, tree)", shot)

@@ -144,7 +144,7 @@ func TestCompletion_CachePathUsesNestedCommand(t *testing.T) {
 }
 
 func TestCompletion_ManifestDrift(t *testing.T) {
-	// Walk main.go's switch and collect every `case "<name>":` arm.
+	// Collect the top-level command cases in run's dispatch switches.
 	// Also walk the dispatch constants (commands2.go) to recover
 	// the values behind `case dispatchFoo:` forms.
 	dispatchConsts := map[string]string{
@@ -348,6 +348,9 @@ func extractMainCaseArms(dispatchConsts map[string]string) (map[string]struct{},
 	}
 	cases := make(map[string]struct{})
 	ast.Inspect(f, func(n ast.Node) bool {
+		if fn, ok := n.(*ast.FuncDecl); ok {
+			return fn.Name.Name == "run"
+		}
 		cs, ok := n.(*ast.CaseClause)
 		if !ok {
 			return true
@@ -367,7 +370,8 @@ func extractMainCaseArms(dispatchConsts map[string]string) (map[string]struct{},
 				}
 			}
 		}
-		return true
+		// A nested switch dispatches subcommands, whose manifest is separate.
+		return false
 	})
 	return cases, nil
 }

@@ -152,7 +152,8 @@ func (b *backgroundCommand) info() sandboxproto.Command {
 	out := sandboxproto.Command{Handle: b.handle, Argv: b.argv, Running: true, TTY: b.tty, StartedAtUnix: b.started.UnixMilli()}
 	select {
 	case <-b.done:
-		out.Running, out.ExitCode, out.Signal = false, b.exit.code, b.exit.signal
+		code := b.exit.code
+		out.Running, out.ExitCode, out.Signal = false, &code, b.exit.signal
 	default:
 	}
 	return out

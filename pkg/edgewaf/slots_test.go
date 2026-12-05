@@ -81,8 +81,50 @@ func assertPoolIdle(t *testing.T, p *slotPool) {
 	t.Helper()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.busy != 0 || len(p.held) != 0 || len(p.queued) != 0 || len(p.within) != 0 || len(p.over) != 0 {
-		t.Fatalf("pool not idle: busy=%d held=%v queued=%v within=%d over=%d",
-			p.busy, p.held, p.queued, len(p.within), len(p.over))
+	if p.busy != 0 || len(p.held) != 0 || len(p.heldNet) != 0 || len(p.queued) != 0 || len(p.within) != 0 || len(p.over) != 0 {
+		t.Fatalf("pool not idle: busy=%d held=%v heldNet=%v queued=%v within=%d over=%d",
+			p.busy, p.held, p.heldNet, p.queued, len(p.within), len(p.over))
 	}
+}
+
+// adr: 20261202210153 amendment 5 — a free slot goes to any network, but
+// while every slot is busy a network already holding its share is turned
+// away at once instead of queueing, and the slot its check frees goes to
+// another network's waiting check.
+func TestSlotPoolNetworkShare(t *testing.T) {
+	p := newSlotPool(4, 50).withNetworkShare(25) // network share 1
+	for range 4 {
+		if ok, _, _ := p.acquireFor("acct", "flood", 0); !ok {
+			t.Fatal("a free slot was refused to a network over its share")
+		}
+	}
+	if ok, _, overNet := p.acquireFor("acct", "flood", 10*time.Second); ok || !overNet {
+		t.Fatalf("full pool, network holding 4: ok=%v overNetwork=%v, want turned away at once", ok, overNet)
+	}
+	got := make(chan bool, 1)
+	go func() {
+		ok, _, _ := p.acquireFor("acct", "quiet", 10*time.Second)
+		got <- ok
+	}()
+	waitForWaiters(t, p, 0, 1) // the account is over its own share
+	p.releaseFor("acct", "flood")
+	if !<-got {
+		t.Fatal("the quiet network's waiting check got no slot")
+	}
+	if ok, _, overNet := p.acquireFor("acct", "quiet", 10*time.Millisecond); ok || !overNet {
+		t.Fatalf("full pool, quiet network at its share: ok=%v overNetwork=%v, want turned away", ok, overNet)
+	}
+	for range 3 {
+		p.releaseFor("acct", "flood")
+	}
+	p.releaseFor("acct", "quiet")
+	assertPoolIdle(t, p)
+
+	plain := newSlotPool(1, 50)
+	plain.acquireFor("acct", "flood", 0)
+	if _, _, overNet := plain.acquireFor("acct", "flood", 0); overNet {
+		t.Fatal("a pool without a network share turned a network away")
+	}
+	plain.releaseFor("acct", "flood")
+	assertPoolIdle(t, plain)
 }
