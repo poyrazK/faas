@@ -12,11 +12,14 @@
       - faas_agentd_concurrency | int <= 256
       - faas_agentd_metrics_listen is match('^(127\.0\.0\.1|\[::1\]):[0-9]+$')
       - faas_agentd_s3_endpoint | length == 0 or faas_agentd_s3_endpoint is match('^https://')
+      - faas_agentd_schedd_target | length == 0 or faas_agentd_schedd_target is match('^(unix|tcp)://[^\s]+$')
+      - not (faas_agentd_sandbox_workspaces | bool) or (faas_agentd_sandboxes | bool)
     fail_msg: >-
       agentd runs on a control-plane (or single-box) host and needs
       faas_agentd_env_src (its DATABASE_URL), a concurrency of 1-256, a
-      loopback metrics listener and an https S3 endpoint when one is set.
-      See roles/agentd_service/README.md.
+      loopback metrics listener, an https S3 endpoint when one is set, a
+      unix:// or tcp:// schedd target when one is set, and sandbox sessions
+      on for persisted workspaces. See roles/agentd_service/README.md.
   when: faas_agentd_enabled | bool
 
 - name: agentd_service — install systemd unit
@@ -57,6 +60,13 @@
   no_log: true
   when: faas_agentd_enabled | bool
   notify: restart faas-agentd
+
+# A tcp:// schedd target is mTLS: agentd presents its own client leaf.
+- name: agentd_service — agentd's schedd client leaf
+  ansible.builtin.include_tasks: pki.yml
+  when:
+    - faas_agentd_enabled | bool
+    - faas_agentd_schedd_target is match('tcp://')
 
 - name: agentd_service — install run configuration drop-in
   ansible.builtin.template:
