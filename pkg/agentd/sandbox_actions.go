@@ -224,7 +224,8 @@ func takesActions(claim agentstore.SandboxClaim) bool {
 
 // desktopActionFrame is a desktop_ action's fields on the stream, or nil
 // for a browser action. A point is sent when the action has one; the
-// settle wait defaults to SandboxDesktopSettleDefaultMS.
+// settle wait's bound defaults to SandboxDesktopSettleDefaultMS (the guest
+// ends it early once the screen is quiet, ADR-20261124075005 amendment 14).
 func desktopActionFrame(a agentstore.SandboxAction) *scheddpb.SandboxRunDesktopAction {
 	if !agentstore.IsDesktopAction(a.Kind) {
 		return nil
