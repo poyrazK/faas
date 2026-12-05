@@ -10761,6 +10761,16 @@ const (
 	// 429 (ADR-20261202210153 amendment 5). A free slot still goes to any
 	// check.
 	EdgeWAFEmergencyNetworkSlotSharePercent = 25
+	// While an app's emergency budget is below
+	// EdgeWAFEmergencyFairSharePressurePercent of its burst, each client
+	// network's share shrinks to the app's rate divided by the networks
+	// that asked for a check in the last one to two
+	// EdgeWAFEmergencyActiveNetworkWindow (at most the share above, burst
+	// twice the rate), so a flood spread over many networks is refused
+	// network by network instead of spending the checks of the app's
+	// lighter clients (ADR-20261202210153 amendment 6).
+	EdgeWAFEmergencyFairSharePressurePercent = 50
+	EdgeWAFEmergencyActiveNetworkWindow      = 10 * time.Second
 	// EdgeWAFEmergencyEventsPerRuleApp is how many matches of one emergency
 	// rule on one app a gateway keeps as events per minute, and
 	// EdgeWAFEmergencyEventsMax how many emergency events it keeps per
