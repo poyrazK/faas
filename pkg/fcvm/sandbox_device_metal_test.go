@@ -56,7 +56,7 @@ async function clientOverride(url) {
   ws.close();
   return metrics + ' ' + agent;
 }
-http.createServer((req, res) => { ua = req.headers['user-agent'] || ''; res.end(page); }).listen(8766, '127.0.0.1', async () => {
+http.createServer((req, res) => { ua = req.headers['user-agent'] || ''; res.setHeader('Content-Type', 'text/html'); res.end(page); }).listen(8766, '127.0.0.1', async () => {
   await fetch('http://127.0.0.1:9222/json/new?http://127.0.0.1:8766/', {method: 'PUT'});
   for (let i = 0; i < 80; i++) {
     const list = await (await fetch('http://127.0.0.1:9222/json/list')).json();

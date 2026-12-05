@@ -5392,7 +5392,7 @@ var cliCommands = []cliCommand{
 				{Name: subRm, Short: "Delete an egress proxy; refused while a session that has not ended uses it", Positionals: []string{"<name>"}},
 			}},
 			// ADR-20261205144118 §2: device presets for --device.
-			{Name: "devices", Short: "The devices a browser session can render as (--device)", Subcommands: []cliSub{
+			{Name: "devices", Short: "The device presets a browser session can render as", Subcommands: []cliSub{
 				{Name: subList, Short: "List the device presets: size, scale and whether each is mobile",
 					Examples: []string{"gregale sandbox browser devices list"}},
 			}},
