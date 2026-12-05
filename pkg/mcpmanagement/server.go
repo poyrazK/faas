@@ -147,6 +147,11 @@ type management struct {
 	// desktopExec runs the desktop tools' commands; nil means the session's
 	// data-plane exec operation (NewDesktopEvalServer sets its own).
 	desktopExec DesktopExec
+	// desktopTreeDefault answers every desktop screenshot with the focused
+	// window's accessibility tree unless the call says tree false
+	// (ADR-20261124075005 amendment 11). Off in the product since amendment
+	// 13; the desktop eval's tree-always variant sets it.
+	desktopTreeDefault bool
 }
 
 // NewServer constructs a management server without making API calls.
