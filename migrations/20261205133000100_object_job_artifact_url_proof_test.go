@@ -4,11 +4,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 )
 
 func TestObjectJobArtifactURLProofMigration(t *testing.T) {
 	pool := pgtest.OpenMigrated(t)
+	if err := db.MigrateUp(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
 	const get = `{"method":"GET","key":"job","expires_in":60`
 	digest := strings.Repeat("a", 64)
 	proof := func(size, sha string) string {
