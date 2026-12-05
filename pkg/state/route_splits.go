@@ -437,7 +437,7 @@ func (m *MemStore) attachRouteSplitDeploymentLocked(sourceID string, created Dep
 		secret.DeliveryVersion, secret.DeliveredVersion, secret.DeliveryStatus = 1, 0, SecretDeliveryPending
 		secret.LastDeliveryAttemptAt, secret.LastDeliveredAt = nil, nil
 		secret.LastDeliveryErrorCode, secret.LastDeliveredWakeID, secret.LastDeliveredInstanceID = "", "", ""
-		m.secrets[key] = secret
+		m.secrets[key] = m.withValueChangedAt(key, secret)
 	}
 }
 

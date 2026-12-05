@@ -167,3 +167,42 @@ func (m *MemStore) SweepSecretVersions(_ context.Context, before time.Time) (int
 	}
 	return n + m.sweepSecretGroupVersionsLocked(before), nil
 }
+
+// withValueChangedAt mirrors the secret_value_changed_at trigger
+// (ADR-20261205144951) for the row about to replace m.secrets[k]. Callers
+// hold m.mu.
+func (m *MemStore) withValueChangedAt(k secretKey, next AppSecret) AppSecret {
+	old, existed := m.secrets[k]
+	next.ValueChangedAt = secretValueChangedAt(old, existed, next, time.Now())
+	return next
+}
+
+// secretValueChangedAt is when next's value last changed: now for a new row
+// (unless it carries a time), now when the value differs from old, and old's
+// time otherwise. A row without a value hash on either side changed when its
+// ciphertext did under the same key id; a reseal under a new key id did not.
+func secretValueChangedAt(old AppSecret, existed bool, next AppSecret, now time.Time) time.Time {
+	if !existed {
+		if next.ValueChangedAt.IsZero() {
+			return now
+		}
+		return next.ValueChangedAt
+	}
+	changed := old.ValueHash != next.ValueHash
+	if old.ValueHash == "" || next.ValueHash == "" {
+		changed = !bytes.Equal(old.Ciphertext, next.Ciphertext) && old.Kid == next.Kid
+	}
+	if changed {
+		return now
+	}
+	return old.ValueChangedAt
+}
+
+// valueChangedAtOr is changed, or fallback (updated_at) for a value last
+// written before value_changed_at existed.
+func valueChangedAtOr(changed, fallback time.Time) time.Time {
+	if changed.IsZero() {
+		return fallback
+	}
+	return changed
+}

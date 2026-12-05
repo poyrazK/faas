@@ -23583,12 +23583,12 @@ func (m *MemStore) UpsertAppSecretInScope(ctx context.Context, accountID, appID,
 		if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 			return err
 		}
-		m.secrets[k] = AppSecret{
+		m.secrets[k] = m.withValueChangedAt(k, AppSecret{
 			AccountID: accountID, AppID: appID, Scope: scope, Key: key,
 			Ciphertext: ciphertext, SecretClass: SecretClassPersistent,
 			SecretVersion: 1, DeliveryVersion: 1, DeliveryStatus: SecretDeliveryPending,
 			CreatedAt: now, UpdatedAt: now,
-		}
+		})
 		return nil
 	}
 	if existing.AccountID != accountID {
@@ -23610,7 +23610,7 @@ func (m *MemStore) UpsertAppSecretInScope(ctx context.Context, accountID, appID,
 	existing.LastDeliveryAttemptAt = nil
 	existing.LastDeliveryErrorCode = ""
 	existing.UpdatedAt = now
-	m.secrets[k] = existing
+	m.secrets[k] = m.withValueChangedAt(k, existing)
 	return nil
 }
 
@@ -23638,12 +23638,12 @@ func (m *MemStore) UpsertAppSecretWithKidInScope(ctx context.Context, accountID,
 		if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 			return err
 		}
-		m.secrets[k] = AppSecret{
+		m.secrets[k] = m.withValueChangedAt(k, AppSecret{
 			AccountID: accountID, AppID: appID, Scope: scope, Key: key,
 			Ciphertext: ciphertext, Kid: kid, SecretClass: SecretClassPersistent,
 			SecretVersion: 1, DeliveryVersion: 1, DeliveryStatus: SecretDeliveryPending,
 			CreatedAt: now, UpdatedAt: now,
-		}
+		})
 		return nil
 	}
 	if existing.AccountID != accountID {
@@ -23666,7 +23666,7 @@ func (m *MemStore) UpsertAppSecretWithKidInScope(ctx context.Context, accountID,
 	existing.LastDeliveryAttemptAt = nil
 	existing.LastDeliveryErrorCode = ""
 	existing.UpdatedAt = now
-	m.secrets[k] = existing
+	m.secrets[k] = m.withValueChangedAt(k, existing)
 	return nil
 }
 
@@ -23710,13 +23710,13 @@ func (m *MemStore) upsertAppSecretWithClassInScopeLocked(ctx context.Context, ac
 		if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 			return err
 		}
-		m.secrets[k] = AppSecret{
+		m.secrets[k] = m.withValueChangedAt(k, AppSecret{
 			AccountID: accountID, AppID: appID, Scope: scope, Key: key,
 			Ciphertext: ciphertext, Kid: kid, ValueHash: valueHash,
 			SecretClass:   defaultSecretClass(secretClass),
 			SecretVersion: 1, DeliveryVersion: 1, DeliveryStatus: SecretDeliveryPending,
 			CreatedAt: now, UpdatedAt: now,
-		}
+		})
 		return nil
 	}
 	if existing.AccountID != accountID {
@@ -23743,7 +23743,7 @@ func (m *MemStore) upsertAppSecretWithClassInScopeLocked(ctx context.Context, ac
 	existing.LastDeliveryAttemptAt = nil
 	existing.LastDeliveryErrorCode = ""
 	existing.UpdatedAt = now
-	m.secrets[k] = existing
+	m.secrets[k] = m.withValueChangedAt(k, existing)
 	return nil
 }
 
@@ -23776,7 +23776,7 @@ func (m *MemStore) ResealAppSecretWithKidAndValueHashInScope(_ context.Context, 
 	existing.Kid = kid
 	existing.ValueHash = valueHash
 	existing.UpdatedAt = time.Now()
-	m.secrets[k] = existing
+	m.secrets[k] = m.withValueChangedAt(k, existing)
 	return nil
 }
 
@@ -23833,7 +23833,7 @@ func (m *MemStore) PutManagedPostgresSecret(ctx context.Context, secret AppSecre
 		secret.DeliveryStatus = SecretDeliveryPending
 	}
 	secret.UpdatedAt = now
-	m.secrets[k] = secret
+	m.secrets[k] = m.withValueChangedAt(k, secret)
 	if configChanged {
 		m.markAppRuntimeConfigChangedAndSnapshotsStaleLocked(secret.AppID, now)
 	}
@@ -23908,7 +23908,7 @@ func (m *MemStore) PutManagedObjectStorageSecret(_ context.Context, secret AppSe
 	secret.LastDeliveryAttemptAt = nil
 	secret.LastDeliveryErrorCode = ""
 	secret.UpdatedAt = now
-	m.secrets[k] = secret
+	m.secrets[k] = m.withValueChangedAt(k, secret)
 	return nil
 }
 
@@ -24309,16 +24309,18 @@ func (m *MemStore) ListAppSecretsForAccount(_ context.Context, accountID string,
 			}
 		}
 		out = append(out, AccountAppSecret{
-			AccountID:   s.AccountID,
-			AppID:       s.AppID,
-			AppSlug:     slug,
-			Key:         s.Key,
-			Scope:       s.Scope,
-			SecretClass: defaultSecretClass(s.SecretClass),
-			Ciphertext:  s.Ciphertext,
-			ValueHash:   s.ValueHash,
-			CreatedAt:   s.CreatedAt,
-			UpdatedAt:   s.UpdatedAt,
+			AccountID:      s.AccountID,
+			AppID:          s.AppID,
+			AppSlug:        slug,
+			Key:            s.Key,
+			Scope:          s.Scope,
+			SecretClass:    defaultSecretClass(s.SecretClass),
+			Ciphertext:     s.Ciphertext,
+			ValueHash:      s.ValueHash,
+			CreatedAt:      s.CreatedAt,
+			UpdatedAt:      s.UpdatedAt,
+			ValueChangedAt: valueChangedAtOr(s.ValueChangedAt, s.UpdatedAt),
+			Managed:        s.ManagedPostgresBindingID != "" || s.ManagedCredentialRef != "" || s.ManagedObjectStorageCredentialID != "",
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -24397,7 +24399,7 @@ func (m *MemStore) RecordAppSecretDelivery(_ context.Context, result AppSecretDe
 			secret.DeliveryStatus = SecretDeliveryFailed
 			secret.LastDeliveryErrorCode = result.ErrorCode
 		}
-		m.secrets[k] = secret
+		m.secrets[k] = m.withValueChangedAt(k, secret)
 		updated++
 	}
 	return updated, nil
@@ -24438,7 +24440,7 @@ func (m *MemStore) RecordAppSecretRuntimeReload(_ context.Context, result AppSec
 			secret.LastRuntimeReloadAt = &at
 			secret.LastRuntimeReloadErrorCode = result.ErrorCode
 			secret.LastRuntimeReloadInstanceID = result.InstanceID
-			m.secrets[k] = secret
+			m.secrets[k] = m.withValueChangedAt(k, secret)
 		}
 		observationKey := secretRuntimeReloadObservationKey{
 			AppID: result.AppID, Scope: candidate.Scope, Key: candidate.Key, InstanceID: result.InstanceID, WorkloadName: result.WorkloadName,

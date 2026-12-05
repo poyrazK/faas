@@ -7924,6 +7924,10 @@ type AppSecret struct {
 	LastRuntimeReloadInstanceID string
 	CreatedAt                   time.Time
 	UpdatedAt                   time.Time
+	// ValueChangedAt is when the value last changed: not a reseal, not the
+	// same value set again (ADR-20261205144951). Zero for a value last
+	// written before it; readers use UpdatedAt then.
+	ValueChangedAt time.Time
 }
 
 type SecretDeliveryStatus string
@@ -8143,6 +8147,11 @@ type AccountAppSecret struct {
 	ValueHash   string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	// ValueChangedAt: see AppSecret.ValueChangedAt (falls back to UpdatedAt).
+	ValueChangedAt time.Time
+	// Managed marks a credential the platform rotates (managed Postgres,
+	// object storage); rotation reports leave it out.
+	Managed bool
 }
 
 // AppEnv is one row of customer runtime env vars (issue #395 / ADR-045).

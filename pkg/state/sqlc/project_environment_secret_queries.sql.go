@@ -253,7 +253,8 @@ func (q *Queries) ListProjectEnvironmentConfigVersions(ctx context.Context, db D
 }
 
 const listProjectEnvironmentSecrets = `-- name: ListProjectEnvironmentSecrets :many
-SELECT account_id, project_id, environment_slug, key, kid, value_hash, secret_version, created_at, updated_at
+SELECT account_id, project_id, environment_slug, key, kid, value_hash, secret_version, created_at, updated_at,
+    coalesce(value_changed_at, updated_at)::timestamptz AS value_changed_at
 FROM project_environment_secrets
 WHERE account_id = $1::uuid AND project_id = $2::uuid
   AND environment_slug = $3::text
@@ -276,6 +277,7 @@ type ListProjectEnvironmentSecretsRow struct {
 	SecretVersion   int64
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	ValueChangedAt  pgtype.Timestamptz
 }
 
 // Metadata only: listings never carry ciphertext.
@@ -298,6 +300,7 @@ func (q *Queries) ListProjectEnvironmentSecrets(ctx context.Context, db DBTX, ar
 			&i.SecretVersion,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ValueChangedAt,
 		); err != nil {
 			return nil, err
 		}

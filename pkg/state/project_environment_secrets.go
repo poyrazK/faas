@@ -23,6 +23,9 @@ type ProjectEnvironmentSecret struct {
 	Kid, ValueHash                             string
 	SecretVersion                              int64
 	CreatedAt, UpdatedAt                       time.Time
+	// ValueChangedAt is when the value last changed (ADR-20261205144951);
+	// zero for a value last written before it.
+	ValueChangedAt time.Time
 	// Source is empty for a project environment secret and "group:NAME" for
 	// a linked secret group's value in a runtime snapshot
 	// (ADR-20261130214124).
@@ -69,11 +72,15 @@ func (m *MemStore) SetProjectEnvironmentSecret(_ context.Context, secret Project
 	previous, exists := m.projectEnvironmentSecrets[id]
 	if exists {
 		secret.SecretVersion, secret.CreatedAt = previous.SecretVersion+1, previous.CreatedAt
+		secret.ValueChangedAt = previous.ValueChangedAt
+		if previous.ValueHash != secret.ValueHash {
+			secret.ValueChangedAt = now
+		}
 	} else {
 		if len(m.projectEnvironmentSecretsLocked(secret.ProjectID, secret.EnvironmentSlug)) >= max {
 			return ProjectEnvironmentSecret{}, ErrProjectEnvironmentSecretLimit
 		}
-		secret.SecretVersion, secret.CreatedAt = 1, now
+		secret.SecretVersion, secret.CreatedAt, secret.ValueChangedAt = 1, now, now
 	}
 	secret.UpdatedAt = now
 	secret.Ciphertext = append([]byte(nil), secret.Ciphertext...)

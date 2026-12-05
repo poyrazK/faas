@@ -2858,6 +2858,7 @@
       "secret_class",
       "secret_version",
       "updated_at",
+      "value_changed_at",
       "value_hash"
     ],
     "kind": "configuration",
@@ -18593,6 +18594,7 @@
       "project_id",
       "secret_version",
       "updated_at",
+      "value_changed_at",
       "value_hash"
     ],
     "kind": "configuration",
@@ -21227,6 +21229,7 @@
       "kid",
       "secret_version",
       "updated_at",
+      "value_changed_at",
       "value_hash"
     ],
     "kind": "account_identity"

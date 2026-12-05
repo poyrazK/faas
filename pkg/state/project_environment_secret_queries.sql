@@ -35,7 +35,8 @@ WHERE account_id = sqlc.arg(account_id)::uuid AND project_id = sqlc.arg(project_
 
 -- name: ListProjectEnvironmentSecrets :many
 -- Metadata only: listings never carry ciphertext.
-SELECT account_id, project_id, environment_slug, key, kid, value_hash, secret_version, created_at, updated_at
+SELECT account_id, project_id, environment_slug, key, kid, value_hash, secret_version, created_at, updated_at,
+    coalesce(value_changed_at, updated_at)::timestamptz AS value_changed_at
 FROM project_environment_secrets
 WHERE account_id = sqlc.arg(account_id)::uuid AND project_id = sqlc.arg(project_id)::uuid
   AND environment_slug = sqlc.arg(environment_slug)::text

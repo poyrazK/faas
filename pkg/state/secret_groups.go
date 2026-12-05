@@ -42,6 +42,9 @@ type SecretGroupValue struct {
 	Kid, ValueHash          string
 	SecretVersion           int64
 	CreatedAt, UpdatedAt    time.Time
+	// ValueChangedAt is when the value last changed (ADR-20261205144951);
+	// zero for a value last written before it.
+	ValueChangedAt time.Time
 	// MustExist makes a set a rotate: it replaces the key's value only if
 	// the key exists at write time, and a missing key is ErrNotFound, so a
 	// rotate racing an unset never brings the key back.
@@ -175,8 +178,10 @@ func (m *MemStore) SetSecretGroupValue(_ context.Context, name string, value Sec
 	now := time.Now().UTC()
 	if previous, exists := m.secretGroupValues[id]; exists {
 		value.SecretVersion, value.CreatedAt = previous.SecretVersion+1, previous.CreatedAt
+		value.ValueChangedAt = previous.ValueChangedAt
 		if !bytes.Equal(previous.Ciphertext, value.Ciphertext) && previous.ValueHash != value.ValueHash {
 			m.recordSecretGroupVersionLocked(previous, "set")
+			value.ValueChangedAt = now
 		}
 	} else {
 		if value.MustExist {
@@ -188,7 +193,7 @@ func (m *MemStore) SetSecretGroupValue(_ context.Context, name string, value Sec
 		if err := m.secretGroupKeyConflictLocked(group.ID, value.Key); err != nil {
 			return SecretGroupValue{}, err
 		}
-		value.SecretVersion, value.CreatedAt = 1, now
+		value.SecretVersion, value.CreatedAt, value.ValueChangedAt = 1, now, now
 	}
 	value.UpdatedAt, value.MustExist = now, false
 	value.Ciphertext = append([]byte(nil), value.Ciphertext...)

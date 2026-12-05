@@ -495,7 +495,8 @@ func (q *Queries) ListSecretGroupValueVersions(ctx context.Context, db DBTX, arg
 }
 
 const listSecretGroupValues = `-- name: ListSecretGroupValues :many
-SELECT key, kid, value_hash, secret_version, created_at, updated_at
+SELECT key, kid, value_hash, secret_version, created_at, updated_at,
+    coalesce(value_changed_at, updated_at)::timestamptz AS value_changed_at
 FROM secret_group_values
 WHERE group_id = $1::uuid AND account_id = $2::uuid
 ORDER BY key
@@ -507,12 +508,13 @@ type ListSecretGroupValuesParams struct {
 }
 
 type ListSecretGroupValuesRow struct {
-	Key           string
-	Kid           string
-	ValueHash     string
-	SecretVersion int64
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
+	Key            string
+	Kid            string
+	ValueHash      string
+	SecretVersion  int64
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	ValueChangedAt pgtype.Timestamptz
 }
 
 // Metadata only: listings never carry ciphertext.
@@ -532,6 +534,7 @@ func (q *Queries) ListSecretGroupValues(ctx context.Context, db DBTX, arg ListSe
 			&i.SecretVersion,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ValueChangedAt,
 		); err != nil {
 			return nil, err
 		}

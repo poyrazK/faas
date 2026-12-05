@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -160,7 +161,7 @@ func cmdSecretGroupGet(args []string) int {
 	}
 	_, _ = fmt.Fprintf(osStdout, "Secret group %s (%d of %d keys)\n", group.Group.Name, len(group.Values), group.KeyLimit)
 	for _, value := range group.Values {
-		_, _ = fmt.Fprintf(osStdout, "  %s  v%d  updated %s\n", value.Key, value.Version, value.UpdatedAt)
+		_, _ = fmt.Fprintf(osStdout, "  %s  v%d  updated %s%s\n", value.Key, value.Version, value.UpdatedAt, secretValueAgeSuffix(value.ValueChangedAt, time.Now()))
 	}
 	if len(links.Links) == 0 {
 		_, _ = fmt.Fprintf(osStdout, "Not linked. Link it with: gregale secret-group link %s --project P --env E\n", group.Group.Name)
