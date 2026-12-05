@@ -10814,6 +10814,30 @@ const (
 	// 429 (ADR-20261202210153 amendment 5). A free slot still goes to any
 	// check.
 	EdgeWAFEmergencyNetworkSlotSharePercent = 25
+	// While an app's emergency budget is below
+	// EdgeWAFEmergencyFairSharePressurePercent of its burst, each client
+	// network's share shrinks to the app's rate divided by the networks
+	// that asked for at least EdgeWAFEmergencyActiveNetworkMinChecks checks
+	// within one EdgeWAFEmergencyActiveNetworkWindow in the last one to two
+	// of them (at most the share above, with a burst of
+	// EdgeWAFEmergencyFairShareBurstSeconds of it), so a flood spread over
+	// many networks is refused network by network instead of spending the
+	// checks of the app's lighter clients. The counted networks share the
+	// app's rate less what the networks below the minimum spend and less
+	// EdgeWAFEmergencyFairShareReservePercent, left for the budget to
+	// recover. A network below the minimum is not counted and keeps the
+	// share above, so a sprinkle of one request each from many networks
+	// cannot shrink a real user's share (ADR-20261202210153 amendment 6).
+	// EdgeWAFEmergencyActiveNetworksPerApp bounds the networks one app may
+	// track over both windows; past it the app's new networks count as
+	// active untracked, so fresh networks cannot slip under its fair share,
+	// and a gateway whose tracking is full forgets its largest app first.
+	EdgeWAFEmergencyFairSharePressurePercent = 50
+	EdgeWAFEmergencyActiveNetworkWindow      = 10 * time.Second
+	EdgeWAFEmergencyActiveNetworkMinChecks   = 20
+	EdgeWAFEmergencyFairShareBurstSeconds    = 2
+	EdgeWAFEmergencyFairShareReservePercent  = 10
+	EdgeWAFEmergencyActiveNetworksPerApp     = 2000
 	// EdgeWAFEmergencyEventsPerRuleApp is how many matches of one emergency
 	// rule on one app a gateway keeps as events per minute, and
 	// EdgeWAFEmergencyEventsMax how many emergency events it keeps per
@@ -12691,7 +12715,8 @@ var (
 	// A gregale_desktop action (ADR-20261124075005 amendment 4) types at
 	// most SandboxDesktopActionTypeMaxChars, which gregale-desktop's 8 ms a
 	// key enters well within SandboxBrowserActionTimeoutSec; waits at most
-	// SandboxDesktopSettleMaxMS after its input before the screenshot; and
+	// SandboxDesktopSettleMaxMS after its input before the screenshot (since
+	// amendment 14 the settle wait ends early once the screen is quiet); and
 	// presses at most SandboxDesktopActionKeysMax keys or chords. Every
 	// desktop action, from gregale_desktop or the MCP act tool (amendment 3),
 	// scrolls at most SandboxDesktopScrollMax wheel clicks, launches a program
@@ -16931,6 +16956,31 @@ const AttestationWarmRetryBackoff = 5 * time.Minute
 // verifications of one layer share a single read and hash that outlives a
 // caller that gives up, so the next wake finds the layer verified.
 const LayerVerifyTimeout = 2 * time.Minute
+
+// DevLayerUploadWait bounds how long a boot of a developer deployment waits
+// for its layer's background upload when the node holding the layer cannot
+// take it (ADR-20261204195146 §3). The wait holds the app's lock, so it stays
+// under the gateway's 30 s wake queue; a longer upload (3–33 s on prod) is
+// refused with a retryable 503.
+const DevLayerUploadWait = 20 * time.Second
+
+// DevLayerUploadAttemptTimeout bounds one attempt of a developer layer's
+// background upload, so a stalled transfer is retried and the give-up
+// deadline is honoured.
+const DevLayerUploadAttemptTimeout = 10 * time.Minute
+
+// DevLayerUploadGiveUp is how long imaged retries a developer layer's
+// background upload before it marks the layer lost and unpins the node's
+// copy (ADR-20261204195146 §4).
+const DevLayerUploadGiveUp = time.Hour
+
+// DevLayerUploadRetryMin and DevLayerUploadRetryMax bound the backoff between
+// attempts of a developer layer's background upload, as for node-first
+// sandbox captures (ADR-20261122132055 §2).
+const (
+	DevLayerUploadRetryMin = 2 * time.Second
+	DevLayerUploadRetryMax = 5 * time.Minute
+)
 
 // LayerAttestationRecordMaxAgeHours is how long schedd trusts a remembered
 // layer verification across restarts (ADR-038 amendment, 2026-10-24). A

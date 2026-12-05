@@ -5198,6 +5198,15 @@ type DeploymentImagePreparation struct {
 	PhaseStartedAt pgtype.Timestamptz
 }
 
+type DeploymentLayerUpload struct {
+	DeploymentID pgtype.UUID
+	NodeID       pgtype.UUID
+	LayerKey     string
+	State        string
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type DeploymentLog struct {
 	DeploymentID pgtype.UUID
 	Seq          int64
@@ -18954,6 +18963,14 @@ type SecretOpenAudit struct {
 	Entries  int32
 	OpenedAt pgtype.Timestamptz
 	JobID    pgtype.UUID
+}
+
+// Weekly secret rotation digests mailed, one per owner, recipient and ISO week; written only by apid.
+type SecretRotationDigestNotice struct {
+	OwnerAccountID     pgtype.UUID
+	RecipientAccountID pgtype.UUID
+	WeekStart          pgtype.Date
+	MailedAt           pgtype.Timestamptz
 }
 
 // ADR-20261205144951: rotate-every policies for sealed keys; apid is the only writer.

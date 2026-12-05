@@ -1812,6 +1812,10 @@ HTTP 401 Unauthorized · JWT signature invalid
 
 ## L
 
+### `layer_lost`
+
+HTTP 409 Conflict · App layer lost before upload
+
 ### `log_archive_degraded`
 
 HTTP 503 Service Unavailable · Archived logs unavailable

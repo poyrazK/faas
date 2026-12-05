@@ -157,6 +157,9 @@ type jobRegistryCredentialKey struct {
 }
 
 type MemStore struct {
+	// deploymentLayerUploads holds developer layers handed off before their
+	// upload (ADR-20261204195146), keyed by deployment id.
+	deploymentLayerUploads         map[string]DeploymentLayerUpload
 	apiSandboxOperations           map[string]APISandboxOperation
 	apiSandboxRuns                 map[string]APISandboxRun
 	apiSandboxComparisons          map[string]apiSandboxComparison
@@ -13751,7 +13754,7 @@ func (m *MemStore) ClaimQueuedBuildWithNodeAffinity(ctx context.Context, id, nod
 	defer m.mu.Unlock()
 	b, ok := m.builds[id]
 	if !ok || b.Status != BuildQueued || !m.buildDependencyEligibleLocked(b, time.Now()) || !m.buildDueLocked(id, time.Now()) || m.previewBuildWaitsLocked(b) ||
-		!m.buildEligibleOnNodeLocked(b, nodeID, affinityGrace, time.Now()) {
+		!m.buildEligibleOnNodeLocked(ctx, b, nodeID, affinityGrace, time.Now()) {
 		return Build{}, ErrNotFound
 	}
 	b.Status = BuildRunning
@@ -13760,9 +13763,12 @@ func (m *MemStore) ClaimQueuedBuildWithNodeAffinity(ctx context.Context, id, nod
 	return b, nil
 }
 
-func (m *MemStore) buildEligibleOnNodeLocked(build Build, nodeID string, affinityGrace time.Duration, now time.Time) bool {
+func (m *MemStore) buildEligibleOnNodeLocked(ctx context.Context, build Build, nodeID string, affinityGrace time.Duration, now time.Time) bool {
 	if affinityGrace <= 0 {
 		return true
+	}
+	if eligible, developer := m.developerBuildEligibleOnNodeLocked(ctx, build, nodeID, affinityGrace, now); developer {
+		return eligible
 	}
 	if eligible, coalesced := m.coalescedBuildEligibleOnNodeLocked(build, nodeID, affinityGrace, now); coalesced {
 		return eligible
@@ -13987,7 +13993,7 @@ func (m *MemStore) ClaimNextQueuedBuildWithNodeAffinity(ctx context.Context, nod
 	queued := make([]candidate, 0)
 	eligible := func(b Build) bool {
 		return b.Status == BuildQueued && m.buildDependencyEligibleLocked(b, now) && m.buildDueLocked(b.ID, now) &&
-			m.buildEligibleOnNodeLocked(b, nodeID, affinityGrace, now) && m.buildHasAppLocked(b)
+			m.buildEligibleOnNodeLocked(ctx, b, nodeID, affinityGrace, now) && m.buildHasAppLocked(b)
 	}
 	previewLast := m.nonPreviewBuildEligibleLocked(eligible)
 	for id, build := range m.builds {

@@ -86,8 +86,8 @@ func migrationParts(t *testing.T) (string, string) {
 	egressNoticeUp, egressNoticeDown := migrationSectionParts(t, "20261113170412214_managed_postgres_egress_hold_notices.sql")
 	activityUp, activityDown := migrationSectionParts(t, "20261126134203100_managed_postgres_activity.sql")
 	awakeUp, awakeDown := migrationSectionParts(t, "20261130152843100_platform_mail_managed_postgres_awake.sql")
-	digestUp, digestDown := migrationSectionParts(t, "20261205201859455_secret_rotation_digest_notices.sql")
-	dueUp, dueDown := migrationSectionParts(t, "20261205201912512_platform_mail_secret_rotation_due.sql")
+	digestUp, digestDown := migrationSectionParts(t, "20261205210542400_secret_rotation_digest_notices.sql")
+	dueUp, dueDown := migrationSectionParts(t, "20261205210542500_platform_mail_secret_rotation_due.sql")
 	return up + "\n" + reconcileUp + "\n" + verificationUp + "\n" + resetUp + "\n" + magicUp + "\n" + alertUp + "\n" + disableUp + "\n" + disabledUp + "\n" + changedUp + "\n" + enabledUp + "\n" + paymentUp + "\n" + restoredUp + "\n" + suspendedUp + "\n" + nonpaymentUp + "\n" + quotaUp + "\n" + endedUp + "\n" + deployUp + "\n" + scopeShapeUp + "\n" + capUp + "\n" + agentUp + "\n" + slotUp + "\n" + planUp + "\n" + planDeleteUp + "\n" + egressHeldUp + "\n" + reminderUp + "\n" + egressNoticeUp + "\n" + activityUp + "\n" + awakeUp + "\n" + digestUp + "\n" + dueUp, dueDown + "\n" + digestDown + "\n" + awakeDown + "\n" + activityDown + "\n" + egressNoticeDown + "\n" + reminderDown + "\n" + egressHeldDown + "\n" + planDeleteDown + "\n" + planDown + "\n" + slotDown + "\n" + agentDown + "\n" + capDown + "\n" + scopeShapeDown + "\n" + deployDown + "\n" + endedDown + "\n" + quotaDown + "\n" + nonpaymentDown + "\n" + suspendedDown + "\n" + restoredDown + "\n" + paymentDown + "\n" + enabledDown + "\n" + changedDown + "\n" + disabledDown + "\n" + disableDown + "\n" + alertDown + "\n" + magicDown + "\n" + resetDown + "\n" + verificationDown + "\n" + reconcileDown + "\n" + down
 }
 
