@@ -5,7 +5,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -78,10 +80,26 @@ func (spec *testChaosSpec) plan() (chaos.Plan, error) {
 		plan.Rules = append(plan.Rules, converted)
 	}
 	if err := plan.Validate(); err != nil {
-		return chaos.Plan{}, err
+		return chaos.Plan{}, chaosManifestError(err)
 	}
 	return plan, nil
 }
+
+// chaosManifestError restates a plan validation error in the manifest's
+// terms: the API names its fields duration_ms and latency_ms, while
+// gregale-test.yaml takes `duration: 5m` and `latency: 1500ms`.
+func chaosManifestError(err error) error {
+	message := chaosMillisRangeRE.ReplaceAllStringFunc(err.Error(), func(match string) string {
+		parts := chaosMillisRangeRE.FindStringSubmatch(match)
+		low, _ := strconv.ParseInt(parts[2], 10, 64)
+		high, _ := strconv.ParseInt(parts[3], 10, 64)
+		return fmt.Sprintf("%s must be between %s and %s", parts[1], time.Duration(low)*time.Millisecond, time.Duration(high)*time.Millisecond)
+	})
+	message = strings.NewReplacer("duration_ms", "duration", "latency_ms", "latency").Replace(message)
+	return errors.New(message)
+}
+
+var chaosMillisRangeRE = regexp.MustCompile(`(duration|latency)_ms must be between (\d+) and (\d+)`)
 
 func validateScenarioChaos(scenario testScenario) error {
 	if scenario.Chaos == nil {
@@ -99,6 +117,13 @@ func validateScenarioChaosSpec(scenario testScenario, spec *testChaosSpec) error
 	workloads[scenario.Project] = struct{}{}
 	for workload := range scenario.Services {
 		workloads[workload] = struct{}{}
+	}
+	// Restart steps call the primary workload `app`; chaos rules name every
+	// workload as the platform registers it, the primary by its project.
+	for i, rule := range plan.Rules {
+		if rule.To == "app" || rule.From == "app" {
+			return fmt.Errorf("rule %d: chaos rules name the primary workload by its project, %q, not \"app\"", i+1, scenario.Project)
+		}
 	}
 	if err := plan.ValidateWorkloads(workloads); err != nil {
 		return err
@@ -455,6 +480,7 @@ func cmdChaos(args []string) int {
 	percent := fs.Int("percent", 100, "fraction of matching requests affected (1..100)")
 	duration := fs.String("duration", "5m", "maximum fault lease duration (1s..5m)")
 	profile := fs.String("profile", "warm", "real-VM lifecycle profile: warm, cold, or restored")
+	validate := fs.Bool("validate", false, "check the manifest and chaos plan without deploying or running anything")
 	seed := fs.Uint64("seed", 0, "deterministic fault-selection seed")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 1
@@ -536,5 +562,9 @@ func cmdChaos(args []string) int {
 	if *profile != "warm" && *profile != "cold" && *profile != "restored" {
 		return printErr("Invalid profile", errors.New("--profile must be warm, cold, or restored"))
 	}
-	return cmdTestWithChaos([]string{"--scenario", *scenario, "--manifest", *manifest, "--profile", *profile}, spec)
+	forwarded := []string{"--scenario", *scenario, "--manifest", *manifest, "--profile", *profile}
+	if *validate {
+		forwarded = append(forwarded, "--validate")
+	}
+	return cmdTestWithChaos(forwarded, spec)
 }

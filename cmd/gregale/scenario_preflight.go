@@ -79,9 +79,29 @@ func assessTestPreflight(name string, scenario testScenario, profiles []string, 
 		}
 	}
 	add("account", account.AbuseHold == nil, "account must allow deployments")
-	free := account.Limits.DeveloperApps - account.DeveloperAppCount
-	add("developer environments", free >= workloads,
-		fmt.Sprintf("need %d concurrent workloads; %d of %d developer app slots available", workloads, free, account.Limits.DeveloperApps))
+	capabilityEnabled := func(key string) bool {
+		for _, capability := range capabilities.Capabilities {
+			if capability.Key == key {
+				return capability.Enabled
+			}
+		}
+		return false
+	}
+	// An installation that predates the capability lists no entry; only an
+	// explicit "not enabled" blocks the run.
+	scenarioTestsEnabled := true
+	for _, capability := range capabilities.Capabilities {
+		if capability.Key == scenarioTestsCapabilityKey {
+			scenarioTestsEnabled = capability.Enabled
+		}
+	}
+	if scenarioTestsEnabled {
+		add("scenario tests", true, "the account can run scenario tests")
+	} else {
+		add("scenario tests", false, "scenario tests are a preview; join it with `"+scenarioTestsJoinCommand+"`")
+	}
+	add("developer environments", account.DeveloperAppCount+workloads <= account.Limits.DeveloperApps,
+		testDeveloperSlotDetail(workloads, account))
 	limits, known := api.LimitsFor(api.Plan(account.Plan))
 	add("plan", known, fmt.Sprintf("recognized plan %q", account.Plan))
 	if known {
@@ -95,14 +115,6 @@ func assessTestPreflight(name string, scenario testScenario, profiles []string, 
 			add("async invocations", limits.AsyncInvokeAllowed,
 				fmt.Sprintf("%d declared async routes require async invocations", asyncRoutes))
 		}
-	}
-	capabilityEnabled := func(key string) bool {
-		for _, capability := range capabilities.Capabilities {
-			if capability.Key == key {
-				return capability.Enabled
-			}
-		}
-		return false
 	}
 	if len(scenario.Buckets) > 0 {
 		add("object storage", capabilityEnabled("object-storage"),
@@ -164,4 +176,20 @@ func testScenarioEnvironmentReferences(scenario testScenario) []testSecretEnviro
 		result = append(result, seen[key])
 	}
 	return result
+}
+
+// testDeveloperSlotDetail explains the developer-app check. Each workload of
+// a run (the app and every service) holds one developer app slot, so a
+// scenario larger than the plan's slot count can never run on that plan,
+// while one blocked only by slots in use can run once they are stopped.
+func testDeveloperSlotDetail(workloads int, account api.AccountResponse) string {
+	total, used := account.Limits.DeveloperApps, account.DeveloperAppCount
+	switch {
+	case workloads > total:
+		return fmt.Sprintf("this scenario runs %d workloads at once, each in its own developer app slot; the %s plan has %d. Remove services or upgrade the plan", workloads, account.Plan, total)
+	case used+workloads > total:
+		return fmt.Sprintf("need %d developer app slots; %d of %d are in use. Stop environments you no longer need (gregale dev list, then gregale dev --stop --name PROJECT --app SLUG)", workloads, used, total)
+	default:
+		return fmt.Sprintf("need %d concurrent workloads; %d of %d developer app slots available", workloads, total-used, total)
+	}
 }
