@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"path/filepath"
 	"time"
 
@@ -157,6 +158,9 @@ func withMCPReplayGate(smoke *mcpSmokeGate, replay bool) (*mcpSmokeGate, error) 
 		return smoke, nil
 	}
 	if !mcpGatewayForAccount() {
+		if loadTokenWithDiagnostics(io.Discard) == "" {
+			return nil, errors.New("--replay needs a logged-in account it is released to; run gregale login")
+		}
 		return nil, errors.New("--replay is not released to this account")
 	}
 	if smoke == nil {

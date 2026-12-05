@@ -365,7 +365,8 @@
         "/v1/apps/{}/consumers"
       ],
       "cli": [
-        "consumers"
+        "consumers",
+        "mcp keys"
       ]
     },
     {

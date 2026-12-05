@@ -41,6 +41,15 @@ func TestMCPGatewayCommandsFollowAccountView(t *testing.T) {
 		}
 	}
 
+	// `mcp keys` calls the consumers routes, and `mcp insights` the tool
+	// insights route: each also follows its own capability.
+	if slices.Contains(main.VerbsDiscoveredBy("mcp", "api-consumers"), "keys") {
+		t.Error("discovery lists mcp keys while api-consumers is hidden")
+	}
+	if slices.Contains(main.VerbsDiscoveredBy("mcp", "mcp-tool-insights"), "insights") {
+		t.Error("discovery lists mcp insights while mcp-tool-insights is hidden")
+	}
+
 	t.Setenv("FAAS_MCP_GATEWAY_PREVIEW_ENABLED", "1")
 	if !main.MCPGatewayInView(true) || !slices.Contains(main.VerbsDiscoveredBy("mcp", "mcp-gateway-auth"), "auth") {
 		t.Error("FAAS_MCP_GATEWAY_PREVIEW_ENABLED must show the MCP gateway commands everywhere")
