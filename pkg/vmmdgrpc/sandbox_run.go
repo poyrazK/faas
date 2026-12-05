@@ -610,6 +610,14 @@ func sandboxUsageEvent(u *fcvm.AgentRunUsage) *vmmdpb.RunSandboxEvent {
 	return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Usage{Usage: agentRunUsageToProto(u)}}
 }
 
+// WithSandboxFreezeReclaim makes an idle sandbox session's freeze squeeze its
+// balloon first and compress the paused guest into memory-only swap
+// (ADR-20261205174347 §5). Off, the freeze only pauses.
+func (s *Server) WithSandboxFreezeReclaim(on bool) *Server {
+	s.sandboxFreezeReclaim = on
+	return s
+}
+
 // freezeSandbox pauses the idle VM in place. A call in flight refuses the
 // freeze; so does any failure, which leaves the guest running.
 func (s *Server) freezeSandbox(ctx context.Context, instance string) *vmmdpb.RunSandboxEvent {
@@ -620,7 +628,8 @@ func (s *Server) freezeSandbox(ctx context.Context, instance string) *vmmdpb.Run
 	if !ok {
 		return refused("unsupported")
 	}
-	if _, err := f.Freeze(ctx, instance, fcvm.FreezeOptions{}); err != nil {
+	opts := fcvm.FreezeOptions{Squeeze: s.sandboxFreezeReclaim, Reclaim: s.sandboxFreezeReclaim}
+	if _, err := f.Freeze(ctx, instance, opts); err != nil {
 		if errors.Is(err, fcvm.ErrInstanceBusy) {
 			return refused("busy")
 		}

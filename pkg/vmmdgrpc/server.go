@@ -321,8 +321,11 @@ type Server struct {
 	ops *wire.OpsMetrics
 	// agentRunsEnabled gates RunAgent (ADR-20261027090010 §1: off by default).
 	agentRunsEnabled bool
-	fcVer            string
-	log              *slog.Logger
+	// sandboxFreezeReclaim squeezes and compresses an idle sandbox session
+	// on its freeze (ADR-20261205174347 §5: off by default).
+	sandboxFreezeReclaim bool
+	fcVer                string
+	log                  *slog.Logger
 	// baseReadiness answers Ping's base generation report (ADR-20261022184531).
 	baseReadiness *CachedBaseGenerationReadiness
 	// diverged (ADR-740) lists instances that were served a developer live

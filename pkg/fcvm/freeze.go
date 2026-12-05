@@ -60,6 +60,11 @@ type FreezeOptions struct {
 	// pause. ADR-1151 reclaims only under memory pressure; the default
 	// freeze is a pause.
 	Reclaim bool
+	// Squeeze inflates and deflates the guest's balloon before the pause,
+	// so the guest hands its page cache back to the host
+	// (ADR-20261205174347 §5). A squeeze that cannot run or fails is logged
+	// and the freeze goes on.
+	Squeeze bool
 }
 
 // FreezeReport describes one Freeze. Byte counts are the VM cgroup's charge
@@ -73,6 +78,13 @@ type FreezeReport struct {
 	BeforeBytes  int64
 	AfterBytes   int64
 	SwappedBytes int64
+	// Squeeze is the balloon squeeze before the pause; zero without one.
+	Squeeze BalloonSqueeze
+}
+
+// vmSqueezer is the optional VMM capability FreezeOptions.Squeeze uses.
+type vmSqueezer interface {
+	SqueezeGuestMemory(ctx context.Context, l Lease) (BalloonSqueeze, error)
 }
 
 // VMMemoryReclaim is one memory.reclaim pass over a VM's cgroup.
@@ -150,12 +162,22 @@ func (m *Manager) Freeze(ctx context.Context, instance string, opts FreezeOption
 	if err := m.QuietResume(operationCtx, instance); err != nil {
 		return FreezeReport{}, fmt.Errorf("freeze %s: %w", instance, err)
 	}
+	var squeeze BalloonSqueeze
+	if opts.Squeeze {
+		squeeze = m.squeezeBeforeFreeze(operationCtx, inst)
+		// The squeeze takes seconds; a forward that arrived meanwhile
+		// keeps the guest running.
+		if m.forwardsInFlight(instance) {
+			return FreezeReport{Squeeze: squeeze}, fmt.Errorf("freeze %s: %w", instance, ErrInstanceBusy)
+		}
+	}
 	m.DeleteLivenessConsecutiveFailures(instance)
 	m.cancelLivenessLoop(instance)
 	m.cancelReadinessLoop(instance)
 	m.cancelFrameworkReadyLoop(instance)
 
 	rep, pausedAt, err := m.pauseForFreeze(operationCtx, f, inst, opts)
+	rep.Squeeze = squeeze
 	if err != nil {
 		return rep, errors.Join(fmt.Errorf("freeze %s: %w", instance, err), m.unfreeze(ctx, inst))
 	}
@@ -166,8 +188,29 @@ func (m *Manager) Freeze(ctx context.Context, instance string, opts FreezeOption
 	m.freezeMetrics.observeFreeze(time.Since(started))
 	m.log.Info("frozen", "instance", instance, "reclaim", opts.Reclaim, "pause_ms", rep.Pause.Milliseconds(),
 		"reclaim_ms", rep.Reclaim.Milliseconds(), "before_bytes", rep.BeforeBytes,
-		"after_bytes", rep.AfterBytes, "swapped_bytes", rep.SwappedBytes)
+		"after_bytes", rep.AfterBytes, "swapped_bytes", rep.SwappedBytes,
+		"squeeze_ms", rep.Squeeze.Took.Milliseconds(), "squeeze_target_mib", rep.Squeeze.TargetMiB,
+		"squeeze_reached_mib", rep.Squeeze.ReachedMiB, "squeeze_anon_before_bytes", rep.Squeeze.BeforeAnonBytes,
+		"squeeze_anon_after_bytes", rep.Squeeze.AfterAnonBytes)
 	return rep, nil
+}
+
+// squeezeBeforeFreeze runs a balloon squeeze on a guest about to be frozen.
+// A VMM without the capability, a VM whose balloon cannot be squeezed, and a
+// failed squeeze all leave the freeze to go on without one.
+func (m *Manager) squeezeBeforeFreeze(ctx context.Context, inst *Instance) BalloonSqueeze {
+	s, ok := m.vmm.(vmSqueezer)
+	if !ok {
+		return BalloonSqueeze{}
+	}
+	rep, err := s.SqueezeGuestMemory(ctx, inst.Lease)
+	switch {
+	case errors.Is(err, ErrSqueezeUnavailable):
+		m.log.Debug("freeze: balloon squeeze unavailable", "instance", inst.Lease.Instance, "err", err)
+	case err != nil:
+		m.log.Warn("freeze: balloon squeeze failed", "instance", inst.Lease.Instance, "err", err)
+	}
+	return rep
 }
 
 // freezeRefusal names why an instance cannot be frozen, or returns "". Only
