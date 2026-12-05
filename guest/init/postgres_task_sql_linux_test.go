@@ -46,8 +46,8 @@ func TestPostgresTaskSQLFailures(t *testing.T) {
 		"write lost":        {context.Background(), lost, true, "database_connection_lost", "may or may not have committed"},
 	} {
 		var stderr bytes.Buffer
-		run := postgresTaskSQLRun{runCtx: tc.runCtx, timeout: 30 * time.Second, stderr: &stderr}
-		result, err := run.failure(context.Background(), tc.err, 2, tc.write)
+		run := postgresTaskSQLRun{timeout: 30 * time.Second, stderr: &stderr}
+		result, err := run.failure(context.Background(), tc.runCtx, tc.err, 2, tc.write)
 		if err != nil || result.FailureCode != tc.code || !strings.Contains(stderr.String(), tc.stderr) {
 			t.Fatalf("%s: result = %+v, err = %v, stderr = %q; want %s mentioning %q", name, result, err, stderr.String(), tc.code, tc.stderr)
 		}
@@ -58,8 +58,8 @@ func TestPostgresTaskSQLFailures(t *testing.T) {
 	var discard io.Writer = io.Discard
 	cancelled, stop := context.WithCancel(context.Background())
 	stop()
-	run := postgresTaskSQLRun{runCtx: cancelled, stderr: discard}
-	if _, err := run.failure(cancelled, lost, 0, true); !errors.Is(err, context.Canceled) {
+	run := postgresTaskSQLRun{stderr: discard}
+	if _, err := run.failure(cancelled, cancelled, lost, 0, true); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled session: err = %v, want context.Canceled", err)
 	}
 }
