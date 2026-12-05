@@ -13098,6 +13098,14 @@ const (
 	// FrozenTTLSeconds and bounds a session's idle timeout.
 	SandboxIdleFreezeSec = 30
 	SandboxIdleExpirySec = 600
+	// SandboxRunningSqueezeSec is how often vmmd squeezes the balloon of a
+	// sandbox session that keeps running, when FAAS_SANDBOX_FREEZE_RECLAIM
+	// is on (ADR-20261205174347 §5.1). A session with a call in flight never
+	// reaches its idle freeze; the squeeze hands its page cache back while
+	// it runs. On bhs-3 a squeeze right after a build took a session from
+	// 547 to 163 MB, and the next build ran 787 ms against ~630 ms.
+	SandboxRunningSqueezeSec = 120
+
 	// AgentdSandboxConcurrencyDefault is the sessions one agentd replica
 	// holds at once unless FAAS_AGENTD_SANDBOX_CONCURRENCY sets it, up to
 	// AgentdSandboxConcurrencyMax (ADR-20261205174347 §3). A deployment
