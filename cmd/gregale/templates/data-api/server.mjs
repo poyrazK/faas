@@ -24,7 +24,7 @@ import { createPoolObservation } from './pool.mjs'
 import { createUsage, addResponseBytes, accessReport } from './usage.mjs'
 import { storageRoute, handleStorage, storageAnonymousTarget, storageServerKeyAllows, checkStorageTable, storageActor } from './storage.mjs'
 import { createEngine, lifecyclePaths, engineStopGraceMs } from './engine.mjs'
-import { publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety } from './access.mjs'
+import { publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, serverAgent, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety } from './access.mjs'
 import { relayTables, changeHooksDrainPath, createChangeRelay, checkChangeEvents } from './changes.mjs'
 import { embedTables, queryEmbeddingHeader, createEmbedder, checkEmbeddings, reportNoEmbeddings, EmbeddingError } from './embeddings.mjs'
 import { createJobs, jobRequest } from './jobs.mjs'
@@ -166,7 +166,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     if (!storage && !['GET', 'HEAD', 'POST', 'PATCH', 'DELETE'].includes(req.method)) return problem(res, 405, 'method_not_allowed')
     if ((indexes || ['/__gregale/schema', '/openapi.json', '/openapi-3.1.json'].includes(req.url)) && req.method !== 'GET') return problem(res, 405, 'method_not_allowed')
     const token = req.headers.authorization?.match(/^Bearer ([^\s]+)$/i)?.[1]
-    let access = 'user', serverKeySlot = null, serverKeyPermissions = null, subject = null, publicCache = null
+    let access = 'user', serverKeySlot = null, serverKeyPermissions = null, subject = null, agent = null, publicCache = null
     if (req.headers.authorization === undefined) {
       // Never downgrade a present but invalid credential to anonymous access.
       const target = storage ? storageAnonymousTarget(storage, config) : rpc ? publicRpcTarget(req, config, rpc) : publicReadTarget(req, config)
@@ -180,8 +180,10 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
       if (req.headers.origin !== undefined) return problem(res, 403, 'server_key_browser_forbidden')
       serverKeySlot = matchServerKey(config.serverKeys, token)
       const named = serverSubject(req.headers['x-gregale-subject'])
-      if (!serverKeySlot || named.invalid) return problem(res, 401, 'token_invalid')
+      const listed = serverAgent(req.headers['x-gregale-agent'])
+      if (!serverKeySlot || named.invalid || listed.invalid) return problem(res, 401, 'token_invalid')
       subject = named.subject
+      agent = listed.agent
       serverKeyPermissions = config.serverKeys.find(entry => entry.slot === serverKeySlot).permissions
     }
     markAccess(res, { kind: access, ...(serverKeySlot ? { server_key_slot: serverKeySlot, ...(serverKeyPermissions ? { server_key_restricted: true } : {}) } : {}) })
@@ -332,6 +334,10 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
         delete claims.gregale_request_id
         claims.gregale_request_id = requestID(res)
         if (serverKeySlot) claims.gregale_server_key = serverKeySlot
+        // The listed MCP agent (ADR-20261205134954) is gateway-owned too: a
+        // user's JWT can never claim to be an agent.
+        delete claims.gregale_agent
+        if (agent !== null) claims.gregale_agent = agent
         // A caller cannot extend or enable the internal SQL retry deadline.
         delete claims.gregale_sql_deadline
         delete claims.gregale_pipeline_request

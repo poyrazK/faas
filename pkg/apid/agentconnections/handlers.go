@@ -81,6 +81,12 @@ func connected(ctx context.Context, store state.Store, accountID string) ([]stat
 	return out, nil
 }
 
+// Connected returns the account's usable agent connections, agent keys,
+// hosted sign-ins and app agents (deploy tokens) alike, newest first.
+func Connected(ctx context.Context, store state.Store, accountID string) ([]state.APIKey, error) {
+	return connected(ctx, store, accountID)
+}
+
 // List handles GET /v1/agent-connections.
 func List(d Deps) httpkit.AccountHandler {
 	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
