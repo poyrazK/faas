@@ -65,7 +65,7 @@ func (s *server) loadEnvironmentChange(w http.ResponseWriter, r *http.Request, a
 // listEnvironmentChanges serves GET
 // /v1/projects/{slug}/environments/{environment}/changes.
 func (s *server) listEnvironmentChanges(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	_, env, store, ok := s.loadChangeEnvironment(w, r, acct)
+	project, env, store, ok := s.loadChangeEnvironment(w, r, acct)
 	if !ok {
 		return
 	}
@@ -84,8 +84,18 @@ func (s *server) listEnvironmentChanges(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	out := api.ListEnvironmentChangesResponse{Changes: make([]api.EnvironmentChange, 0, len(changes))}
+	base := strings.TrimRight(s.cliAuthURLBase, "/")
+	appSlugs := map[string]string{}
+	now := time.Now()
 	for _, c := range changes {
-		out.Changes = append(out.Changes, s.environmentChangeView(r.Context(), c, s.changeAppSlug(r, c)))
+		slug, seen := appSlugs[c.AppID]
+		if !seen {
+			slug = s.changeAppSlug(r, c)
+			appSlugs[c.AppID] = slug
+		}
+		out.Changes = append(out.Changes, envapproval.View(c, envapproval.Names{
+			Project: project.Slug, Environment: env.Slug, App: slug, BaseURL: base,
+		}, now))
 	}
 	writeJSON(w, http.StatusOK, out)
 }

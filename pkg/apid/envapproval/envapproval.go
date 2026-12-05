@@ -68,10 +68,13 @@ func TrafficProblem(c state.EnvironmentChange, ok bool, release, project, enviro
 	if ok && c.State == state.EnvironmentChangeApproved {
 		return nil
 	}
-	if ok && c.Status(now) == state.EnvironmentChangePending {
-		return api.ErrEnvironmentChangeHeld(release, project, environment, c.ID)
+	if !ok {
+		return api.ErrEnvironmentChangeHeld(release, project, environment, "")
 	}
-	return api.ErrEnvironmentChangeHeld(release, project, environment, "")
+	if status := c.Status(now); status != state.EnvironmentChangePending {
+		return api.ErrEnvironmentChangeClosed(release, environment, c.ID, string(status))
+	}
+	return api.ErrEnvironmentChangeHeld(release, project, environment, c.ID)
 }
 
 // Decider is who decides a held change.
@@ -113,7 +116,6 @@ type DeploySummary struct {
 	Release   string `json:"release"`
 	Source    string `json:"source,omitempty"`
 	CommitSHA string `json:"commit_sha,omitempty"`
-	Message   string `json:"message,omitempty"`
 }
 
 // EncodeSummary encodes a summary for storage.

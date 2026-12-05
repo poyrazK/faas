@@ -181,10 +181,9 @@ func renderSuccessfulDeployment(ctx context.Context, c *Client, dep api.Deployme
 }
 
 func renderSuccessfulDeploymentWithOptions(ctx context.Context, c *Client, dep api.DeploymentResponse, appSlug string, darkDeploy bool) int {
+	// A failed re-read returns dep itself, held change included; a re-read
+	// without one means the change was decided or the release started.
 	final := deploymentWithReceipt(ctx, c, dep)
-	if final.HeldChange == nil {
-		final.HeldChange = dep.HeldChange
-	}
 	if final.RolloutState != rolloutStateAborted && renderHeldChange(final) {
 		return 0
 	}

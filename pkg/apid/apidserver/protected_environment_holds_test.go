@@ -177,8 +177,13 @@ func TestHeldReleaseTrafficWaitsForApproval(t *testing.T) {
 	if old, err := f.store.EnvironmentChange(t.Context(), firstChange.ID); err != nil || old.State != state.EnvironmentChangeSuperseded {
 		t.Fatalf("older pending change = %+v %v, want superseded", old, err)
 	}
-	if p := srv.ApprovalTrafficProblemForTest(dev.Context(), f.app, first); p == nil || p.Code != api.CodeEnvironmentChangeHeld || strings.Contains(p.Hint, firstChange.ID) {
+	if p := srv.ApprovalTrafficProblemForTest(dev.Context(), f.app, first); p == nil || p.Code != api.CodeEnvironmentChangeHeld || !strings.Contains(p.Detail, "superseded") {
 		t.Fatalf("superseded release traffic = %+v", p)
+	}
+	// A background re-check (a database switch's worker) carries no caller:
+	// the request that started it met the check.
+	if p := srv.ApprovalTrafficProblemForTest(context.Background(), f.app, second); p != nil {
+		t.Fatalf("background re-check of a held release = %+v, want nil", p)
 	}
 	p := srv.ApprovalTrafficProblemForTest(dev.Context(), f.app, second)
 	if p == nil || p.Code != api.CodeEnvironmentChangeHeld || !strings.Contains(p.Hint, secondChange.ID) {

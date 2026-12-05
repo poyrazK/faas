@@ -612,6 +612,10 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 			params.TrafficPercent, params.TrafficPercentExplicit = 0, true
 			params.CanaryPreset, params.CanaryTotalSteps = "", 0
 			ctx, holdResult = state.ContextWithDeploymentHold(ctx, hold.change)
+			// The default rollout's first-wake 5xx rollback still guards the
+			// release once it is approved and started, as on a deploy over
+			// the API (ADR-1446).
+			params.RollbackOn5xx = release.DefaultRollbackOn5xx(ctx, g.store, g.log, app, resource.Plan, req.DeploymentScope)
 		} else {
 			release.ApplyDefaultToEnqueue(ctx, g.store, g.log, app, resource.Plan, req.DeploymentScope, &params)
 		}

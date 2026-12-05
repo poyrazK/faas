@@ -93,6 +93,14 @@ func ErrEnvironmentChangeHeld(release, project, environment, changeID string) *P
 	return p.WithHint("Deploy it again to ask for approval, or ask an owner or admin to deploy it.")
 }
 
+// ErrEnvironmentChangeClosed refuses traffic for a release whose held change
+// was rejected, superseded or expired: it can no longer be approved.
+func ErrEnvironmentChangeClosed(release, environment, changeID, status string) *Problem {
+	return NewProblem(http.StatusConflict, CodeEnvironmentChangeHeld, "Release was not approved",
+		fmt.Sprintf("%s is staged in the protected %s environment, and its held change %s is %s: it can no longer be approved.", release, environment, changeID, status)).
+		WithHint("Deploy it again to ask for approval, or ask an owner or admin to give it traffic.")
+}
+
 // ErrEnvironmentChangeNotFound reports a held change that does not exist in
 // the addressed environment, or held changes that are not available.
 func ErrEnvironmentChangeNotFound(id string) *Problem {

@@ -178,7 +178,7 @@ func (s *server) githubPushHold(ctx context.Context, app state.App, push githubP
 	change := state.EnvironmentChange{
 		AccountID: env.AccountID, ProjectID: env.ProjectID, EnvironmentID: env.ID, AppID: app.ID,
 		Summary: envapproval.EncodeSummary(envapproval.DeploySummary{
-			Release: app.Slug, Source: "github", CommitSHA: push.CommitSHA, Message: push.Message,
+			Release: app.Slug, Source: "github", CommitSHA: push.CommitSHA,
 		}),
 		RequestedByPrincipal: githubPushPrincipal(push.Login), ExpiresAt: time.Now().UTC().Add(envapproval.TTL()),
 	}
@@ -190,7 +190,6 @@ type githubPush struct {
 	Scope     string
 	Login     string
 	CommitSHA string
-	Message   string
 }
 
 func githubPushPrincipal(login string) string {
@@ -252,12 +251,20 @@ func (s *server) protectedDeployProblem(ctx context.Context, app state.App, scop
 // directly there. With the flag off, amendment 9's refusal stands, and a
 // release held while it was on still needs its approval: turning the flag
 // off approves nothing.
+//
+// A background re-check (a database switch's worker, say) carries no caller:
+// the request that started it already met this check as its caller, so only
+// amendment 9's caller-free refusal applies to it.
 func (s *server) heldTrafficProblem(ctx context.Context, app state.App, d state.Deployment) *api.Problem {
-	flagOn := s.environmentApprovalsOn(app)
-	if !flagOn {
-		if p := protectedEnvironmentReleaseProblem(ctx, s.store, app, d.Scope); p != nil {
+	_, _, _, hasCaller := authz.PrincipalFromContext(ctx)
+	if !s.environmentApprovalsOn(app) {
+		if p := protectedEnvironmentReleaseProblem(ctx, s.store, app, d.Scope); p != nil || !hasCaller {
 			return p
 		}
+		return s.heldTrafficProblemFlagOff(ctx, app, d)
+	}
+	if !hasCaller {
+		return nil
 	}
 	env, direct, p := s.actsDirectlyIn(ctx, app, d.Scope)
 	if p != nil || direct {
@@ -265,20 +272,44 @@ func (s *server) heldTrafficProblem(ctx context.Context, app state.App, d state.
 	}
 	store, ok := s.environmentChanges()
 	if !ok {
-		if !flagOn {
-			return nil
-		}
 		return api.ErrCapacity("held changes are unavailable")
 	}
-	c, err := store.EnvironmentChangeForDeployment(ctx, d.ID)
-	if err != nil && !errors.Is(err, state.ErrNotFound) {
-		logCustomerFailure(s.log, "read held change", err)
-		return api.ErrInternal("Gregale could not read this release's held change.").WithHint("Retry in a moment.")
+	c, found, p := s.heldChangeFor(ctx, store, d)
+	if p != nil {
+		return p
 	}
-	if err != nil && !flagOn {
+	return envapproval.TrafficProblem(c, found, schedule.Ref(d), s.projectSlug(ctx, app.ProjectID), env.Slug, time.Now())
+}
+
+// heldTrafficProblemFlagOff keeps a release held while the flag was on
+// waiting after it is turned off. It reads the release's change first, so a
+// release that was never held costs one lookup and never refuses.
+func (s *server) heldTrafficProblemFlagOff(ctx context.Context, app state.App, d state.Deployment) *api.Problem {
+	store, ok := s.environmentChanges()
+	if !ok {
 		return nil
 	}
-	return envapproval.TrafficProblem(c, err == nil, schedule.Ref(d), s.projectSlug(ctx, app.ProjectID), env.Slug, time.Now())
+	c, found, p := s.heldChangeFor(ctx, store, d)
+	if p != nil || !found || c.State == state.EnvironmentChangeApproved {
+		return p
+	}
+	env, direct, p := s.actsDirectlyIn(ctx, app, d.Scope)
+	if p != nil || direct {
+		return p
+	}
+	return envapproval.TrafficProblem(c, true, schedule.Ref(d), s.projectSlug(ctx, app.ProjectID), env.Slug, time.Now())
+}
+
+func (s *server) heldChangeFor(ctx context.Context, store state.EnvironmentChangeStore, d state.Deployment) (state.EnvironmentChange, bool, *api.Problem) {
+	c, err := store.EnvironmentChangeForDeployment(ctx, d.ID)
+	if errors.Is(err, state.ErrNotFound) {
+		return state.EnvironmentChange{}, false, nil
+	}
+	if err != nil {
+		logCustomerFailure(s.log, "read held change", err)
+		return state.EnvironmentChange{}, false, api.ErrInternal("Gregale could not read this release's held change.").WithHint("Retry in a moment.")
+	}
+	return c, true, nil
 }
 
 func (s *server) projectSlug(ctx context.Context, projectID string) string {
@@ -308,6 +339,15 @@ func (s *server) heldChangeView(ctx context.Context, d state.Deployment, app sta
 
 func (s *server) environmentChangeView(ctx context.Context, c state.EnvironmentChange, appSlug string) api.EnvironmentChange {
 	names := envapproval.Names{App: appSlug, BaseURL: strings.TrimRight(s.cliAuthURLBase, "/")}
+	s.fillChangeNames(ctx, c, &names)
+	return envapproval.View(c, names, time.Now())
+}
+
+// fillChangeNames looks up the project and environment slugs names lacks.
+func (s *server) fillChangeNames(ctx context.Context, c state.EnvironmentChange, names *envapproval.Names) {
+	if names.Environment != "" && names.Project != "" {
+		return
+	}
 	if envs, ok := s.store.(interface {
 		ProjectEnvironmentByID(context.Context, string) (state.ProjectEnvironment, error)
 	}); ok {
@@ -318,11 +358,10 @@ func (s *server) environmentChangeView(ctx context.Context, c state.EnvironmentC
 	if project, err := s.store.ProjectByID(ctx, c.ProjectID); err == nil {
 		names.Project = project.Slug
 	}
-	return envapproval.View(c, names, time.Now())
 }
 
 func (s *server) auditDeploymentHeld(r *http.Request, acct state.Account, app state.App, held state.DeploymentHoldResult) {
-	if s.audit == nil {
+	if s.audit == nil || held.Created.ID == "" {
 		return
 	}
 	actor := configActor(r, actorAccount(r, acct))

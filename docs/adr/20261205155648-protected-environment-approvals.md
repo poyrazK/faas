@@ -116,7 +116,14 @@ The owner decided these on 2026-12-05.
    environment (`…/environments/{env}/changes[/{id}[/approve|/reject]]`,
    personal and organization paths); `--json` output carries
    `held_change`. Turning the flag off approves nothing: a release with an
-   unapproved held change still waits for a developer. Left for slice 1b: the per-environment expiry and
+   unapproved held change still waits for a developer. A held GitHub push
+   keeps the default rollout's first-wake 5xx rollback for when it starts.
+   Known limit until slices 3–4: the settings a held deploy's `gregale.yaml`
+   declares (scaling, lifecycle, retry policy, function settings, routes,
+   triggers, bindings, work policies) apply to the app when the deploy is
+   made, not on approval, because they are the configuration and routing
+   changes those slices hold. The flag stays off for customers until a held
+   deploy that changes them is held or refused. Left for slice 1b: the per-environment expiry and
    notification channels, meterd's `requested`/`approved`/`rejected`/
    `expired` events and the requester's mail, and the CLI's `--wait`.
 2. Rollbacks.
