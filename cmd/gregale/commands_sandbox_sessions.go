@@ -82,7 +82,7 @@ func cmdSandboxSessionCreate(args []string) int {
 	locale := fs.String("locale", "", "the browser's or desktop's language, such as de-DE")
 	timezone := fs.String("timezone", "", "the browser's or desktop's IANA timezone, such as Europe/Berlin")
 	geolocation := fs.String("geolocation", "", "the browser's location: LAT,LONG[,ACCURACY_METRES]")
-	device := fs.String("device", "", "the browser renders as this device (see sandbox browser devices)")
+	device := fs.String("device", "", "the browser renders as this device (see sandbox browser devices list)")
 	viewport := fs.String("viewport", "", "the browser's viewport: WIDTHxHEIGHT[@SCALE]")
 	mobile := fs.Bool("mobile", false, "with --viewport: a mobile layout with touch")
 	userAgent := fs.String("user-agent", "", "the browser's user agent, over the device's; {chrome} is its version")

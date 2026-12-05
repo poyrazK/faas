@@ -104,7 +104,7 @@ capture the emulated viewport.
 
 - `gregale_browser` `open` gains `device`, `viewport` and `user_agent`.
 - CLI: `gregale sandbox session create --device NAME | --viewport WxH[@scale] [--mobile] [--user-agent UA]`;
-  `gregale sandbox browser devices` lists the presets.
+  `gregale sandbox browser devices list` lists the presets.
 - SDKs: `device`, `viewport`, `user_agent` on create.
 - Session reads return the stored values (`device`, `viewport`,
   `user_agent`).

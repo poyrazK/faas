@@ -17,7 +17,7 @@ import (
 
 const (
 	sandboxBrowserUsage         = "usage: gregale sandbox browser <watch|profiles|recordings|proxies|captcha-channels|devices> [args]"
-	sandboxBrowserDevicesUsage  = "usage: gregale sandbox browser devices"
+	sandboxBrowserDevicesUsage  = "usage: gregale sandbox browser devices list"
 	sandboxBrowserLiveUsage     = "usage: gregale sandbox browser watch <sandbox-id> [--control]"
 	sandboxBrowserProfilesUsage = "usage: gregale sandbox browser profiles <list|create|rm> [args] [--org ORG]"
 )
@@ -191,7 +191,7 @@ func cmdSandboxBrowserProfileRm(args []string) int {
 // cmdSandboxBrowserDevices lists the device presets a browser session may
 // name with --device (ADR-20261205144118 §2). They ship with the CLI.
 func cmdSandboxBrowserDevices(args []string) int {
-	if len(args) != 0 {
+	if len(args) != 1 || args[0] != subList {
 		PrintUsage(os.Stderr, sandboxBrowserDevicesUsage, "sandbox-browser")
 		return 1
 	}

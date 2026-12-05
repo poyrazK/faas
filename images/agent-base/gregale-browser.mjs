@@ -414,19 +414,31 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings()) {
       const closed = new Promise((r) => ws.addEventListener('close', r, { once: true }));
       const cdp = cdpSession(ws);
       cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo, waitingForDebugger }) => {
-        // Target.getBrowserContexts lists the contexts clients created, not
-        // the default one.
-        const apply = targetInfo?.type !== 'page'
-          ? Promise.resolve()
-          : cdp.send('Target.getBrowserContexts')
-            .then((r) => r.browserContextIds || [], () => [])
-            .then((created) => localeOwnsPage(targetInfo, created)
-              && Promise.all(commands.map(([m, p]) => cdp.send(m, p, sessionId).catch(() => {}))));
-        apply.finally(() => {
+        const run = () => {
           if (waitingForDebugger) {
             cdp.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
           }
-        });
+        };
+        if (targetInfo?.type !== 'page') {
+          run();
+          return;
+        }
+        // Target.getBrowserContexts lists the contexts clients created, not
+        // the default one.
+        cdp.send('Target.getBrowserContexts')
+          .then((r) => r.browserContextIds || [], () => [])
+          .then((created) => {
+            if (localeOwnsPage(targetInfo, created)) {
+              // Sent in order and not awaited: Chromium applies a session's
+              // commands in order, so the page has them before it runs, and
+              // a device override waits for a frame a paused page never
+              // draws (ADR-20261205144118 §3).
+              for (const [m, p] of commands) {
+                cdp.send(m, p, sessionId).catch(() => {});
+              }
+            }
+            run();
+          });
       });
       if (settings.geo) {
         await cdp.send('Browser.grantPermissions', { permissions: ['geolocation'] });

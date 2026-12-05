@@ -109,7 +109,7 @@ export type SandboxOpts = ConnectionOpts & {
   geolocation?: Geolocation;
   /**
    * The device a browser session renders as: a preset such as iphone-15 or
-   * pixel-8 (`gregale sandbox browser devices`); 1280x800 desktop when
+   * pixel-8 (`gregale sandbox browser devices list`); 1280x800 desktop when
    * omitted. Exclusive with viewport.
    */
   device?: string;

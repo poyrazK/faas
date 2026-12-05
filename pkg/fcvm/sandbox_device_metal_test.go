@@ -70,7 +70,8 @@ http.createServer((req, res) => { ua = req.headers['user-agent'] || ''; res.end(
     }
     await new Promise((r) => setTimeout(r, 250));
   }
-  console.log('timeout'); process.exit(1);
+  const titles = (await (await fetch('http://127.0.0.1:9222/json/list')).json()).map((x) => x.url + ' ' + x.title);
+  console.log('timeout ' + JSON.stringify(titles)); process.exit(1);
 });
 `
 
