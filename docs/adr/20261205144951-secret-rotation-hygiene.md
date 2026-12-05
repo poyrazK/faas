@@ -36,10 +36,14 @@ sync, the rekey job) keeps it right without knowing about it:
   sealed before ADR-117 PR-C) counts a change when `ciphertext` changes and
   `kid` does not, so a reseal under a new key is never a rotation.
 
-The migration adds the column nullable, installs the trigger, and backfills
-`value_changed_at = updated_at`, the best estimate there is. Release N-1
-writers keep working because the trigger fills the column. It stays nullable
-until a later contract migration; readers use `updated_at` for a NULL.
+The migration adds the column nullable and installs the trigger. It does
+not backfill: an `UPDATE` of every row would fire the triggers that advance
+each app's runtime generation and refuse changes to secrets pinned by a
+release. Readers use `COALESCE(value_changed_at, updated_at)`, the best
+estimate for a value last written before this release. Release N-1 writers
+keep working because the trigger fills the column, and because it only
+changes the column when the value changes, the existing update triggers see
+no new difference.
 
 Managed credentials (managed Postgres bindings, object storage credentials,
 `managed_credential_ref`) are rotated by the platform. They carry the column
@@ -132,8 +136,9 @@ verified on production).
 
 - Age means "value changed", so re-entering the same value or a platform
   reseal does not reset a schedule.
-- Backfilled ages are `updated_at`, which may be younger than the real
-  value; the first report after release can only under-count overdue keys.
+- A value last written before this release reports `updated_at`, which may
+  be younger than the value; reports can only under-count those keys until
+  they are next set.
 - No enforcement: a team that wants a gate runs `secrets audit
   --fail-on-stale` in CI.
 
