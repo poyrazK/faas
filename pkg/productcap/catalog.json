@@ -643,6 +643,8 @@
         "/v1/deployments/response-check",
         "=/v1/deployments/{}",
         "/v1/deployments/{}/diff",
+        "/v1/apps/{}/release-performance-snapshots",
+        "/v1/apps/{}/release-performance-snapshots/{}",
         "/v1/deployments/{}/retry",
         "/v1/deployments/{}/stages",
         "/v1/deployments/{}/url"

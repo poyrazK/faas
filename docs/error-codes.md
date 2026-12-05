@@ -1966,6 +1966,12 @@ HTTP 409 Conflict · Last recovery code
 
 HTTP 403 Forbidden or 409 Conflict · MFA required; MFA setup incomplete; Session required
 
+### `migration_database_changed`
+
+HTTP 409 Conflict · Migration database differs from restore source
+
+Review the recorded binding in the release diff before choosing a database to restore.
+
 ### `migration_recovery_blocked`
 
 HTTP 409 Conflict · Migration recovery blocked
@@ -3481,6 +3487,22 @@ HTTP 422 Unprocessable Entity
 Your release command exited non-zero or timed out; the previous release keeps serving
 
 See [Safe releases](releases.md), [Troubleshooting](troubleshooting.md).
+
+### `release_comparison_window_expired`
+
+HTTP 409 Conflict · Saved telemetry has expired
+
+### `release_comparison_window_unaligned`
+
+HTTP 409 Conflict · Saved window cuts through telemetry minutes
+
+### `release_cutover_telemetry_pending`
+
+HTTP 409 Conflict · Target window is settling
+
+### `release_cutover_unavailable`
+
+HTTP 409 Conflict · Recorded cutover unavailable
 
 ### `release_freeze_limit`
 

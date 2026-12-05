@@ -119,8 +119,7 @@ func (s *PgStore) RecordEnvironmentQualificationRestoreReceipt(ctx context.Conte
 	if err != nil {
 		return zero, mapErr(err)
 	}
-	recordedInputs, err := runtimeConfigInputsFromSQL(config.Scope, config.BoundaryAt, config.Variables, config.SecretVersions,
-		config.SecretRefs, config.SidecarSecretVersions, config.AllSecrets)
+	recordedInputs, err := runtimeInstanceConfigInputsFromSQL(config)
 	if err != nil || pgUUIDString(config.WakeID) != frame.WakeID || !runtimeConfigInputsPostgresEqual(recordedInputs, inputs) {
 		return zero, fmt.Errorf("state: restore runtime receipt does not match its acknowledged inputs: %w", ErrConflict)
 	}
