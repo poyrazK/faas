@@ -141,9 +141,11 @@ func TestDesktopEvalServerRunsTheToolsThroughExec(t *testing.T) {
 	}
 }
 
+// TestDesktopEvalTreeVariants: the product answers with the tree only on
+// request; tree-always (amendment 11) answers every screenshot with it.
 func TestDesktopEvalTreeVariants(t *testing.T) {
-	for _, optIn := range []bool{false, true} {
-		cs := connectDesktopEvalOpts(t, DesktopEvalOptions{Exec: (&fakeEvalDesktop{}).exec, TreeOptIn: optIn})
+	for _, always := range []bool{false, true} {
+		cs := connectDesktopEvalOpts(t, DesktopEvalOptions{Exec: (&fakeEvalDesktop{}).exec, TreeAlways: always})
 		for _, call := range []struct {
 			name string
 			args map[string]any
@@ -152,17 +154,21 @@ func TestDesktopEvalTreeVariants(t *testing.T) {
 			{"gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "gde-1", "action": "click", "x": 1, "y": 2, "settle_ms": 0}},
 		} {
 			res, text := evalCall(t, cs, call.name, call.args)
-			if res.IsError || strings.Contains(text, "push button") == optIn {
-				t.Fatalf("opt-in %v: %s: error=%v %s", optIn, call.name, res.IsError, text)
+			if res.IsError || strings.Contains(text, "push button") != always {
+				t.Fatalf("always %v: %s: error=%v %s", always, call.name, res.IsError, text)
 			}
 		}
 		res, text := evalCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "gde-1", "tree": true})
 		if res.IsError || !strings.Contains(text, "push button") {
-			t.Fatalf("opt-in %v: tree true: %s", optIn, text)
+			t.Fatalf("always %v: tree true: %s", always, text)
+		}
+		res, text = evalCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "gde-1", "tree": false})
+		if res.IsError || strings.Contains(text, "push button") {
+			t.Fatalf("always %v: tree false: %s", always, text)
 		}
 	}
-	if _, err := NewDesktopEvalServer(DesktopEvalOptions{Exec: (&fakeEvalDesktop{}).exec, TreeOptIn: true, PixelsOnly: true}); err == nil {
-		t.Fatal("PixelsOnly with TreeOptIn was accepted")
+	if _, err := NewDesktopEvalServer(DesktopEvalOptions{Exec: (&fakeEvalDesktop{}).exec, TreeAlways: true, PixelsOnly: true}); err == nil {
+		t.Fatal("PixelsOnly with TreeAlways was accepted")
 	}
 }
 
