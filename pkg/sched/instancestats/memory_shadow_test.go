@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -221,10 +222,9 @@ func TestReaderVMMemory(t *testing.T) {
 	r := NewReader()
 	now := time.Unix(1_800_000_000, 0)
 	p := &Poller{Reader: r}
-	p.publishMemoryShadow([]state.Instance{
-		{ID: "a", NodeID: "n1", State: string(state.StateRunning), RAMMB: 1024},
-	}, []InstanceStat{{InstanceID: "a", NodeID: "n1", RSSMB: 200}, {InstanceID: "agent-r1", NodeID: "n1", RSSMB: 310},
-		{InstanceID: "agent-r2", NodeID: "n1", RSSMB: math.NaN()}}, now)
+	p.publishVMMemory(vmSamplesFromRows([]InstanceStat{{InstanceID: "a", NodeID: "n1", RSSMB: 200},
+		{InstanceID: "agent-r1", NodeID: "n1", RSSMB: 310},
+		{InstanceID: "agent-r2", NodeID: "n1", RSSMB: math.NaN()}}), now)
 	mb, asOf, ok := r.VMMemory("n1", now)
 	if !ok || !asOf.Equal(now) || len(mb) != 2 || mb["a"] != 200 || mb["agent-r1"] != 310 {
 		t.Fatalf("VMMemory = %v, %v, %v", mb, asOf, ok)
@@ -234,5 +234,41 @@ func TestReaderVMMemory(t *testing.T) {
 	}
 	if _, _, ok := r.VMMemory("n1", now.Add(time.Duration(api.MeasuredAdmissionSampleMaxAgeMillis+1)*time.Millisecond)); ok {
 		t.Fatal("a stale sample was reported fresh")
+	}
+}
+
+// adr: 20261205174347 — VMCharge is each VM's guest memory without host page
+// cache, read from the capacity stream for VMs with no instances row too
+// (sandbox sessions), and memory.current where an older vmmd reports none.
+func TestReaderVMCharge(t *testing.T) {
+	mib := func(n int64) *int64 { b := n << 20; return &b }
+	r := NewReader()
+	now := time.Unix(1_800_000_000, 0)
+	p := &Poller{Reader: r}
+	p.publishVMMemory(vmSamplesFromTelemetry([]sched.NodeTelemetryWithNode{
+		{NodeID: "n1", Telemetry: sched.NodeTelemetry{InstanceID: "sandbox-s1", ResidentBytes: mib(990), ChargeBytes: mib(540)}},
+		{NodeID: "n1", Telemetry: sched.NodeTelemetry{InstanceID: "sandbox-old", ResidentBytes: mib(700)}},
+		{NodeID: "n1", Telemetry: sched.NodeTelemetry{InstanceID: "sandbox-unread"}},
+		{NodeID: "n2", Telemetry: sched.NodeTelemetry{InstanceID: "sandbox-s2", ResidentBytes: mib(300), ChargeBytes: mib(52)}},
+	}), now)
+	charge, asOf, ok := r.VMCharge("n1", now)
+	if !ok || !asOf.Equal(now) || len(charge) != 2 || charge["sandbox-s1"] != 540 || charge["sandbox-old"] != 700 {
+		t.Fatalf("VMCharge(n1) = %v, %v, %v; want s1 540 (no page cache), old 700 (memory.current)", charge, asOf, ok)
+	}
+	if mb, _, _ := r.VMMemory("n1", now); mb["sandbox-s1"] != 990 {
+		t.Fatalf("VMMemory(n1) = %v, want memory.current 990", mb)
+	}
+	if charge, _, _ := r.VMCharge("n2", now); charge["sandbox-s2"] != 52 {
+		t.Fatalf("VMCharge(n2) = %v", charge)
+	}
+	if _, _, ok := r.VMCharge("n1", now.Add(time.Duration(api.MeasuredAdmissionSampleMaxAgeMillis+1)*time.Millisecond)); ok {
+		t.Fatal("a stale sample was reported fresh")
+	}
+
+	p.publishVMMemory(vmSamplesFromStats("n3", &sched.StatsSnapshot{Instances: []sched.VMInstanceStat{
+		{InstanceID: "sandbox-s3", ResidentBytes: mib(400), ChargeBytes: mib(120)},
+	}}), now)
+	if charge, _, _ := r.VMCharge("n3", now); charge["sandbox-s3"] != 120 {
+		t.Fatalf("VMCharge(n3) from Stats = %v", charge)
 	}
 }

@@ -407,6 +407,7 @@ func (p *Poller) Tick(ctx context.Context) error {
 		rows, rolled, bridgeMB := p.tickFleet(ctx, nodes, byNode, sidecarByDeploy)
 		p.Reader.Replace(rows)
 		p.publishMemoryShadowWithBridges(instances, rows, bridgeMB, started)
+		p.publishVMMemory(vmSamplesFromRows(rows), started)
 		p.publishQuietPaused(rows, started)
 		p.publishMeasuredCPU(rows, started)
 		p.observePauses(ctx, rows, p.now())
@@ -433,6 +434,7 @@ func (p *Poller) Tick(ctx context.Context) error {
 		}
 		p.Reader.Replace(rows)
 		p.publishMemoryShadowWithBridges(instances, rows, p.Telemetry.InstanceBridgeMB(p.now()), started)
+		p.publishVMMemory(vmSamplesFromTelemetry(telemetrySnapshot), started)
 		p.publishQuietPaused(rows, started)
 		p.publishMeasuredCPU(rows, started)
 		p.publishCPUPressure(p.Telemetry.CPUPressure(p.now()), started)
@@ -450,6 +452,7 @@ func (p *Poller) Tick(ctx context.Context) error {
 	rolled := make([]wire.InstanceStatRow, 0, len(instances))
 	bridgeMB := make(map[string]int)
 	pressure := make(map[string]sched.NodeCPUPressure)
+	var vms []vmSample
 	for _, node := range nodes {
 		nodeRows, nodeRolled, snap := p.tickNode(ctx, node, byNode[node.ID], sidecarByDeploy)
 		rows = append(rows, nodeRows...)
@@ -458,11 +461,13 @@ func (p *Poller) Tick(ctx context.Context) error {
 			bridgeMB[node.ID] = nodeBridge
 		}
 		snapshotCPUPressure(pressure, node.ID, snap)
+		vms = append(vms, vmSamplesFromStats(node.ID, snap)...)
 	}
 	// Replace is atomic; readers see either the previous snapshot
 	// or the next, never a torn mix.
 	p.Reader.Replace(rows)
 	p.publishMemoryShadowWithBridges(instances, rows, bridgeMB, started)
+	p.publishVMMemory(vms, started)
 	p.publishQuietPaused(rows, started)
 	p.publishMeasuredCPU(rows, started)
 	p.publishCPUPressure(pressure, started)

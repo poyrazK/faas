@@ -1702,10 +1702,15 @@ func (s *Server) Stats(ctx context.Context, _ *vmmdpb.StatsRequest) (*vmmdpb.Sta
 	flowTelemetry := s.flowTelemetry(ctx)
 	openConns := flowTelemetry.openConns
 	emitFlowSummarySpan(ctx, flowTelemetry.summaries)
+	// ADR-20261205174347 §4: guest memory without host page cache.
+	charge, _ := leakcheck.ChargeBytes()
 	resp.Instances = make([]*vmmdpb.InstanceStats, 0, len(resident))
 	for inst, b := range resident {
 		total += b
 		row := buildInstanceStatsRow(inst, b, s.cpuCache, s.netCache, s.activity, s.ops)
+		if c, ok := charge[inst]; ok {
+			row.ChargeBytes = wrapperspb.Int64(c)
+		}
 		s.addQuietPauseState(row)
 		s.addFrozenState(row)
 		if provider, ok := s.vmm.(interface {

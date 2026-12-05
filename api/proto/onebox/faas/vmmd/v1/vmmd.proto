@@ -2068,6 +2068,13 @@ message InstanceStats {
   // then 0 but not a real zero, and open_inbound_conns is unset. False on
   // older nodes, whose open_conns keeps its old meaning.
   bool open_conns_unavailable = 33;
+  // ADR-20261205174347 §4: the VM cgroup's guest memory, anon + shmem +
+  // zswap pool bytes from memory.stat. Unlike resident_bytes
+  // (memory.current) it leaves out host page cache of the VM's drives,
+  // which is reclaimable and can double a sandbox session's figure, and it
+  // keeps a compressed guest's pool. Absent on older nodes and when
+  // memory.stat cannot be read. Additive.
+  google.protobuf.Int64Value charge_bytes = 34;
 }
 
 message HTTPAdmissionEnforcement {

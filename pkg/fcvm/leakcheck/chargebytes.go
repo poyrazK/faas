@@ -1,0 +1,67 @@
+package leakcheck
+
+import (
+	"bufio"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+)
+
+// ChargeBytes is each running VM's guest memory, anon + shmem + zswap pool
+// bytes from its cgroup's memory.stat (ADR-20261205174347 §4), keyed like
+// ResidentBytes. It leaves out the host page cache of the VM's drives that
+// memory.current counts, which is reclaimable, and keeps the compressed pool
+// of a frozen guest whose pages went to zswap. A scope whose memory.stat
+// cannot be read is left out. The boolean is false on non-Linux hosts.
+func ChargeBytes() (map[string]int64, bool) {
+	if runtime.GOOS != "linux" {
+		return nil, false
+	}
+	return chargeBytesAt("/sys/fs/cgroup/faas.slice/faas-tenant.slice"), true
+}
+
+func chargeBytesAt(root string) map[string]int64 {
+	scopes := listTenantScopesAt(root)
+	out := make(map[string]int64, len(scopes))
+	for _, scope := range scopes {
+		b, ok := readChargeBytes(filepath.Join(scope, "memory.stat"))
+		if ok {
+			out[filepath.Base(scope)] = b
+		}
+	}
+	return out
+}
+
+// readChargeBytes sums memory.stat's anon, shmem and zswap. ok is false
+// when the file cannot be read or has no anon line.
+func readChargeBytes(path string) (int64, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, false
+	}
+	defer func() { _ = f.Close() }()
+	var sum int64
+	sawAnon := false
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		key, value, ok := strings.Cut(sc.Text(), " ")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "anon", "shmem", "zswap":
+			n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+			if err != nil {
+				return 0, false
+			}
+			sum += n
+			sawAnon = sawAnon || key == "anon"
+		}
+	}
+	if sc.Err() != nil || !sawAnon {
+		return 0, false
+	}
+	return sum, true
+}
