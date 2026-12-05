@@ -3,12 +3,14 @@ package dataapimcp_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state/dataapimcp"
 )
@@ -29,13 +31,15 @@ func open(t *testing.T) *pgxpool.Pool {
 	if _, err := pool.Exec(ctx, `CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, deleted_at timestamptz)`); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := migrations.FS.ReadFile("20261201193025100_data_api_mcp_keys.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	up, _, _ := strings.Cut(string(raw), "-- +goose Down")
-	if _, err := pool.Exec(ctx, up); err != nil {
-		t.Fatalf("apply migration: %v", err)
+	for _, name := range []string{"20261201193025100_data_api_mcp_keys.sql", "20261205134954100_data_api_mcp_agent_scopes.sql"} {
+		raw, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
+		if _, err := pool.Exec(ctx, "BEGIN;\n"+up+"\nCOMMIT;"); err != nil {
+			t.Fatalf("apply migration %s: %v", name, err)
+		}
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO apps (id, account_id, deleted_at) VALUES ($1, $2, NULL), ($3, $2, now())`, app, account, gone); err != nil {
 		t.Fatal(err)
@@ -90,5 +94,68 @@ func TestMigrationRefusesMultiLineSubjects(t *testing.T) {
 	}
 	if err := store.Put(ctx, account, app, dataapimcp.Key{Sealed: []byte{}}); err == nil {
 		t.Fatal("empty sealed key stored")
+	}
+}
+
+// Agent scopes (ADR-20261205134954) live beside the key: one per connection,
+// names unique per API, at most DataAPIMCPAgentScopesMax, gone with the key.
+func TestStoreKeepsAgentScopesWithTheKey(t *testing.T) {
+	ctx := context.Background()
+	store := dataapimcp.New(open(t))
+	const first, second = "55555555-5555-5555-5555-555555555555", "66666666-6666-6666-6666-666666666666"
+	bot := dataapimcp.AgentScope{ConnectionID: first, Name: "support-bot", Relations: []string{"api.orders"}, Subject: "svc_support", ReadOnly: true}
+	if err := store.PutAgentScope(ctx, account, app, bot); !errors.Is(err, dataapimcp.ErrNotFound) {
+		t.Fatalf("scope without the tools on: %v", err)
+	}
+	if err := store.Put(ctx, account, app, dataapimcp.Key{Sealed: []byte("k")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutAgentScope(ctx, account, app, bot); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutAgentScope(ctx, account, app, dataapimcp.AgentScope{ConnectionID: second, Name: "support-bot"}); !errors.Is(err, dataapimcp.ErrAgentNameTaken) {
+		t.Fatalf("second connection under a taken name: %v", err)
+	}
+	bot.Functions = []string{"api.refund_order"}
+	if err := store.PutAgentScope(ctx, account, app, bot); err != nil {
+		t.Fatalf("replacing a connection's scope: %v", err)
+	}
+	got, err := store.AgentScope(ctx, account, app, first)
+	if err != nil || got.Name != "support-bot" || len(got.Relations) != 1 || len(got.Functions) != 1 || got.Subject != "svc_support" || !got.ReadOnly {
+		t.Fatalf("scope = %+v, %v", got, err)
+	}
+	if _, err := store.AgentScope(ctx, other, app, first); !errors.Is(err, dataapimcp.ErrNotFound) {
+		t.Fatalf("another account read the scope: %v", err)
+	}
+	if err := store.SetAgentsOnlyListed(ctx, account, app, true); err != nil {
+		t.Fatal(err)
+	}
+	// Turning the tools on again replaces the key but keeps the mode.
+	if err := store.Put(ctx, account, app, dataapimcp.Key{Sealed: []byte("k2")}); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := store.Get(ctx, account, app); err != nil || !key.AgentsOnlyListed {
+		t.Fatalf("mode after re-enable = %+v, %v", key, err)
+	}
+	for i := range api.DataAPIMCPAgentScopesMax - 1 {
+		id := fmt.Sprintf("77777777-7777-7777-7777-%012d", i)
+		if err := store.PutAgentScope(ctx, account, app, dataapimcp.AgentScope{ConnectionID: id, Name: fmt.Sprintf("agent-%d", i)}); err != nil {
+			t.Fatalf("scope %d: %v", i, err)
+		}
+	}
+	if err := store.PutAgentScope(ctx, account, app, dataapimcp.AgentScope{ConnectionID: second, Name: "one-too-many"}); !errors.Is(err, dataapimcp.ErrTooManyAgentScopes) {
+		t.Fatalf("scope over the cap: %v", err)
+	}
+	if err := store.DeleteAgentScope(ctx, account, app, "support-bot"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteAgentScope(ctx, account, app, "support-bot"); !errors.Is(err, dataapimcp.ErrNotFound) {
+		t.Fatalf("deleting twice: %v", err)
+	}
+	if err := store.Delete(ctx, account, app); err != nil {
+		t.Fatal(err)
+	}
+	if scopes, err := store.ListAgentScopes(ctx, account, app); err != nil || len(scopes) != 0 {
+		t.Fatalf("scopes after --mcp off = %d, %v", len(scopes), err)
 	}
 }

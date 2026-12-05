@@ -18888,6 +18888,15 @@ const (
 	DataAPIMCPDefaultRows   = 100
 	DataAPIMCPMaxRows       = 1000
 	DataAPIMCPEnvelopeBytes = 4 << 10
+	// Per-agent scopes (ADR-20261205134954): scopes per Data API, tables or
+	// functions per scope (the migration's CHECKs mirror these), and the
+	// longest agent name, which also becomes the gregale_agent claim; then
+	// the most and default audit lines `data-api agents activity` shows.
+	DataAPIMCPAgentScopesMax     = 20
+	DataAPIMCPAgentScopeEntries  = 50
+	DataAPIMCPAgentNameMaxBytes  = 63
+	DataAPIMCPAgentActivityMax   = 100
+	DataAPIMCPAgentActivityLimit = 20
 	// Query insights (ADR-20261130200000): shapes shown by default and at
 	// most (the MCP tool returns fewer than the CLI), the p95 below which a
 	// shape gets no index advice, and the lookback window. The runtime lists

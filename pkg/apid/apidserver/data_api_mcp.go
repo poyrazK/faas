@@ -3,10 +3,12 @@ package apidserver
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/agentconnections"
 	"github.com/onebox-faas/faas/pkg/apid/dataapimcp"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -42,7 +44,30 @@ func (s *server) dataAPIMCPHandler() dataapimcp.Handler {
 		Audit: func(ctx context.Context, kind, accountID string, data map[string]any) {
 			s.audit.Emit(ctx, kind, &accountID, data)
 		},
+		Caller:         dataAPIMCPCaller,
+		ConnectionLive: s.dataAPIMCPConnectionLive,
 	}
+}
+
+// dataAPIMCPCaller names the request's API key and whether it connects an
+// agent (ADR-20261205134954): agent keys and hosted sign-ins get agent
+// scopes; the owner's own keys and sessions never do.
+func dataAPIMCPCaller(r *http.Request) (string, bool) {
+	p, ok := principalFrom(r)
+	if !ok || p.Key == nil {
+		return "", false
+	}
+	return p.Key.ID, agentconnections.Kind(*p.Key) != ""
+}
+
+// dataAPIMCPConnectionLive reports whether a scope's connection is a usable
+// key of the account.
+func (s *server) dataAPIMCPConnectionLive(ctx context.Context, accountID, connectionID string) bool {
+	key, err := s.store.GetAPIKey(ctx, accountID, connectionID)
+	if err != nil || key.RevokedAt != nil || (key.Status != "" && key.Status != "active" && key.Status != "grace") {
+		return false
+	}
+	return key.ExpiresAt == nil || key.ExpiresAt.After(time.Now())
 }
 
 // dataAPIMCPApp loads the route's app and hands it to serve.
