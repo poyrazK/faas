@@ -3098,6 +3098,16 @@
     }
   },
   {
+    "table": "project_compose_datastores",
+    "columns": [
+      "account_id",
+      "names",
+      "project_id",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "app_waf_emergency_exclusions",
     "columns": [
       "app_id",
