@@ -197,6 +197,7 @@ var toolsetOf = map[string]string{
 	"gregale_list_saved_insights":         ToolsetDiagnose,
 	"gregale_run_saved_insight":           ToolsetDiagnose,
 	"gregale_get_environment":             ToolsetRelease,
+	"gregale_get_release_review":          ToolsetRelease,
 	"gregale_plan_environment_promotion":  ToolsetRelease,
 	"gregale_apply_environment_promotion": ToolsetRelease,
 	"gregale_get_environment_promotion":   ToolsetRelease,
@@ -463,7 +464,7 @@ func (m *management) toolListed(name string) bool {
 		// App-bound native credentials deliberately cannot enumerate global
 		// inventory or operate on project/environment registries.
 		switch name {
-		case "gregale_list_deployments", "gregale_list_environments", "gregale_get_environment", "gregale_plan_environment_promotion", "gregale_apply_environment_promotion", "gregale_get_environment_promotion", "gregale_plan_environment_rollback", "gregale_apply_environment_rollback", "gregale_plan_domain", "gregale_check_domain", "gregale_plan_cron", "gregale_plan_cron_change", "gregale_plan_domain_removal":
+		case "gregale_list_deployments", "gregale_list_environments", "gregale_get_environment", "gregale_get_release_review", "gregale_plan_environment_promotion", "gregale_apply_environment_promotion", "gregale_get_environment_promotion", "gregale_plan_environment_rollback", "gregale_apply_environment_rollback", "gregale_plan_domain", "gregale_check_domain", "gregale_plan_cron", "gregale_plan_cron_change", "gregale_plan_domain_removal":
 			return false
 		}
 	}

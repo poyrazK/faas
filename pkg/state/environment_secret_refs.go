@@ -129,14 +129,22 @@ func (m *MemStore) AppEnvironmentSecretIntent(_ context.Context, accountID, appI
 	if !ok || app.AccountID != accountID || app.Status == AppDeleted {
 		return AppEnvironmentSecretIntent{}, ErrNotFound
 	}
-	return AppEnvironmentSecretIntent{References: m.environmentSecretRefsLocked(appID, scope), SuppressedKeys: m.environmentSecretSuppressionsLocked(appID, scope)}, nil
+	return m.appEnvironmentSecretIntentLocked(appID, scope), nil
+}
+
+func (m *MemStore) appEnvironmentSecretIntentLocked(appID, scope string) AppEnvironmentSecretIntent {
+	return AppEnvironmentSecretIntent{References: m.environmentSecretRefsLocked(appID, scope), SuppressedKeys: m.environmentSecretSuppressionsLocked(appID, scope)}
 }
 
 func (s *PgStore) AppEnvironmentSecretIntent(ctx context.Context, accountID, appID, scope string) (AppEnvironmentSecretIntent, error) {
 	if api.ValidateScope(scope) != nil {
 		return AppEnvironmentSecretIntent{}, ErrInvalidArgument
 	}
-	raw, err := sqlc.New().GetAppEnvironmentSecretIntent(ctx, s.pool, sqlc.GetAppEnvironmentSecretIntentParams{AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), Scope: scope})
+	return appEnvironmentSecretIntentDB(ctx, s.pool, accountID, appID, scope)
+}
+
+func appEnvironmentSecretIntentDB(ctx context.Context, db sqlc.DBTX, accountID, appID, scope string) (AppEnvironmentSecretIntent, error) {
+	raw, err := sqlc.New().GetAppEnvironmentSecretIntent(ctx, db, sqlc.GetAppEnvironmentSecretIntentParams{AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), Scope: scope})
 	if err != nil {
 		return AppEnvironmentSecretIntent{}, mapErr(err)
 	}
@@ -251,9 +259,10 @@ func (m *MemStore) putAppEnvironmentSecretReference(_ context.Context, accountID
 	if m.appEnvironmentSecretRefs == nil {
 		m.appEnvironmentSecretRefs = map[environmentSecretRefKey]environmentSecretRef{}
 	}
-	m.appEnvironmentSecretRefs[environmentSecretRefKey{appID, env.ID, key}] = environmentSecretRef{ref, time.Now().UTC()}
+	now := time.Now().UTC()
+	m.appEnvironmentSecretRefs[environmentSecretRefKey{appID, env.ID, key}] = environmentSecretRef{ref, now}
 	delete(m.appEnvironmentSecretSuppressions, environmentSecretRefKey{appID, env.ID, key})
-	m.markEnvironmentRuntimeChangedAndSnapshotsLocked(appID, scope, time.Now().UTC())
+	m.markEnvironmentSecretIntentChangedLocked(appID, scope, now)
 	touchGitOpsMemoryIntent(source)
 	return nil
 }
@@ -290,8 +299,9 @@ func (m *MemStore) deleteAppEnvironmentSecretReference(_ context.Context, accoun
 	if m.environmentSecretSuppressionCountLocked(appID) >= api.EnvironmentSecretReferenceSuppressionsMaxPerApp {
 		return &EnvironmentSecretReferenceSuppressionQuotaError{}
 	}
-	m.suppressEnvironmentSecretReferenceLocked(refKey, time.Now().UTC())
-	m.markEnvironmentRuntimeChangedAndSnapshotsLocked(appID, scope, time.Now().UTC())
+	now := time.Now().UTC()
+	m.suppressEnvironmentSecretReferenceLocked(refKey, now)
+	m.markEnvironmentSecretIntentChangedLocked(appID, scope, now)
 	touchGitOpsMemoryIntent(source)
 	return nil
 }

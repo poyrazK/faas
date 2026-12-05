@@ -74,6 +74,7 @@ func (m *MemStore) RollbackProjectEnvironmentClone(_ context.Context, accountID,
 	m.deleteRuntimeScalingEnvironmentLocked(environmentID)
 	delete(m.featureFlagVersions, environmentID)
 	m.deleteEnvironmentSecretRefsLocked("", environmentID)
+	delete(m.projectEnvironmentSecretChanges, environmentID)
 	delete(m.projectEnvironments, environmentID)
 	delete(m.projectEnvironmentConfigs, projectEnvironmentConfigKey(projectID, slug))
 	m.deleteProjectEnvironmentSecretsLocked(projectID, slug)

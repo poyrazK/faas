@@ -11,6 +11,9 @@ import (
 )
 
 func cmdProjectsEnvironmentReleaseSets(args []string) int {
+	if len(args) > 0 && args[0] == "diff" {
+		return cmdProjectReleaseActivationDiff(args[1:])
+	}
 	if len(args) > 0 && args[0] == "verification-runs" {
 		return cmdProjectsVerificationRuns(args[1:])
 	}

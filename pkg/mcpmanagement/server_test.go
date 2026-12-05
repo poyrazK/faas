@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -35,6 +36,11 @@ func connectConfiguredTestServer(t *testing.T, backend *httptest.Server, opts Op
 func connectSelectedTestServer(t *testing.T, backend *httptest.Server, opts Options, version string) (*mcp.ClientSession, context.Context) {
 	t.Helper()
 	c := api.NewClient(backend.URL, testToken)
+	return connectSelectedTestClient(t, c, opts, version)
+}
+
+func connectSelectedTestClient(t *testing.T, c *api.Client, opts Options, version string) (*mcp.ClientSession, context.Context) {
+	t.Helper()
 	c.SetCompletionCache(nil)
 	s, err := NewServer(c, opts)
 	if err != nil {
@@ -151,8 +157,9 @@ func TestManagementMCPJourney(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(catalog.Tools) != 193 {
-				t.Fatalf("catalog count=%d catalog=%+v", len(catalog.Tools), catalog)
+			names := toolNamesOf(catalog.Tools)
+			if len(names) != 194 || !slices.Contains(names, "gregale_get_release_review") || !slices.Contains(names, "gregale_get_data_agent_activity") {
+				t.Fatalf("catalog count=%d names=%v", len(names), names)
 			}
 			for _, tool := range catalog.Tools {
 				if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || tool.InputSchema == nil || tool.OutputSchema == nil {
