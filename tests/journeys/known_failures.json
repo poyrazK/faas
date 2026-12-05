@@ -78,5 +78,10 @@
     "step": "TestFlagsAndExperiments/results_count_exposures_and_conversions",
     "bug": "released apid starts an experiment's telemetry cursor at the start instant, but gateways stamp minute-collapsed request telemetry at the start of its minute, so exposures in the start minute (all of a short run) are never counted; fixed in PR #7736 (FlagExperimentStartCursor), drop once released",
     "since": "2026-11-21"
+  },
+  {
+    "step": "TestIssues/webhook_subscribed",
+    "bug": "released CLIs (rc.396 and earlier) refuse every issue.* event on `webhook create --event` from a stale local list although apid accepts them; fixed in the CLI on main (validAppWebhookEvents = api.AllowedAppWebhookEvents), known until that CLI is released",
+    "since": "2026-12-05"
   }
 ]
