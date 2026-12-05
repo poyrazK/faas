@@ -3,6 +3,9 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -18,19 +21,45 @@ func TestDataAPIMCPAgentAllowsTreatsBothListsAsAllowlists(t *testing.T) {
 	}{
 		{"no lists", nil, nil, callRefund, true},
 		{"no lists, indexes", nil, nil, DataAPIMCPRequest{Operation: DataAPIMCPIndexes}, true},
-		{"listed table", []string{"api.orders"}, nil, selectOrders, true},
-		{"tables alone call no function", []string{"api.orders"}, nil, callRefund, false},
-		{"functions alone read no table", nil, []string{"api.refund_order"}, selectOrders, false},
-		{"listed function", nil, []string{"api.refund_order"}, callRefund, true},
-		{"other schema", []string{"api.orders"}, nil, DataAPIMCPRequest{Operation: DataAPIMCPSelect, Schema: "billing", Relation: "orders"}, false},
-		{"file link needs storage_objects", []string{"api.orders"}, nil, DataAPIMCPRequest{Operation: DataAPIMCPSignFile, Bucket: "b", File: "f"}, false},
+		{"no lists, any embed", nil, nil, DataAPIMCPRequest{Operation: DataAPIMCPSelect, Relation: "orders", Query: "select=*,customers(*)"}, true},
+		{"listed table", []string{"orders"}, nil, selectOrders, true},
+		{"tables alone call no function", []string{"orders"}, nil, callRefund, false},
+		{"functions alone read no table", nil, []string{"refund_order"}, selectOrders, false},
+		{"listed function", nil, []string{"refund_order"}, callRefund, true},
+		{"other schema", []string{"orders"}, nil, DataAPIMCPRequest{Operation: DataAPIMCPSelect, Schema: "billing", Relation: "orders"}, false},
+		{"qualified entry, qualified request", []string{"billing.orders"}, nil, DataAPIMCPRequest{Operation: DataAPIMCPSelect, Schema: "billing", Relation: "orders"}, true},
+		{"qualified entry is not the default schema", []string{"api.orders"}, nil, selectOrders, false},
+		{"embedded listed", []string{"orders", "customers"}, nil, DataAPIMCPRequest{Operation: DataAPIMCPSelect, Relation: "orders", Query: "select=id,buyer:customers!orders_buyer_fkey(name)"}, true},
+		{"embedded unlisted", []string{"orders"}, nil, DataAPIMCPRequest{Operation: DataAPIMCPSelect, Relation: "orders", Query: "select=*,customers(*)"}, false},
+		{"nested embed unlisted", []string{"orders", "customers"}, nil, DataAPIMCPRequest{Operation: DataAPIMCPSelect, Relation: "orders", Query: "select=*,customers(*,payment_methods(*))"}, false},
+		{"embed on a write", []string{"orders"}, nil, DataAPIMCPRequest{Operation: DataAPIMCPInsert, Relation: "orders", Query: "select=*,customers(*)"}, false},
+		{"embed through a listed function", []string{"orders"}, []string{"refund_order"}, DataAPIMCPRequest{Operation: DataAPIMCPReadRPC, Function: "refund_order", Query: "select=*,customers(*)"}, false},
+		{"repeated select", []string{"orders"}, nil, DataAPIMCPRequest{Operation: DataAPIMCPSelect, Relation: "orders", Query: "select=id&select=customers(*)"}, false},
+		{"unclassifiable select", []string{"orders"}, nil, DataAPIMCPRequest{Operation: DataAPIMCPSelect, Relation: "orders", Query: `select="weird"(*)`}, false},
+		{"aggregate is not an embed", []string{"orders"}, nil, DataAPIMCPRequest{Operation: DataAPIMCPSelect, Relation: "orders", Query: "select=total.sum(),count()"}, true},
+		{"file link needs storage_objects", []string{"orders"}, nil, DataAPIMCPRequest{Operation: DataAPIMCPSignFile, Bucket: "b", File: "f"}, false},
 		{"file link with storage_objects", []string{DataAPIMCPStorageRelation}, nil, DataAPIMCPRequest{Operation: DataAPIMCPSignFile, Bucket: "b", File: "f"}, true},
-		{"indexes refused with a list", []string{"api.orders"}, nil, DataAPIMCPRequest{Operation: DataAPIMCPIndexes}, false},
-		{"schema filtered, not refused", []string{"api.orders"}, nil, schema, true},
+		{"indexes refused with a list", []string{"orders"}, nil, DataAPIMCPRequest{Operation: DataAPIMCPIndexes}, false},
+		{"schema filtered, not refused", []string{"orders"}, nil, schema, true},
 	} {
-		if got := DataAPIMCPAgentAllows(tc.tables, tc.functions, tc.req); got != tc.want {
-			t.Errorf("%s: allows = %v, want %v", tc.name, got, tc.want)
+		if got, lacks := DataAPIMCPAgentAllows(tc.tables, tc.functions, tc.req); got != tc.want || got != (lacks == "") {
+			t.Errorf("%s: allows = %v (lacks %q), want %v", tc.name, got, lacks, tc.want)
 		}
+	}
+}
+
+func TestDataAPIMCPAgentScopeRequestKeepsFormsAndCountsDistinctEntries(t *testing.T) {
+	names := []string{"api.orders", "orders", " orders "}
+	for i := range DataAPIMCPAgentScopeEntries - 2 {
+		names = append(names, fmt.Sprintf("t%d", i), fmt.Sprintf("t%d", i))
+	}
+	tables, _, err := DataAPIMCPAgentScopeRequest{ConnectionID: "55555555-5555-5555-5555-555555555555", Tables: names}.Normalize()
+	if err != nil || len(tables) != DataAPIMCPAgentScopeEntries || !slices.Contains(tables, "orders") || !slices.Contains(tables, "api.orders") {
+		t.Fatalf("tables = %d %v (%v)", len(tables), tables, err)
+	}
+	names = append(names, "one_too_many")
+	if _, _, err := (DataAPIMCPAgentScopeRequest{ConnectionID: "55555555-5555-5555-5555-555555555555", Tables: names}).Normalize(); err == nil || !strings.Contains(err.Error(), "got 51") {
+		t.Fatalf("51 distinct tables: %v", err)
 	}
 }
 

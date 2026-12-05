@@ -56,3 +56,10 @@ SELECT s.connection_id::text AS connection_id,s.name,s.relations,s.functions,s.s
 -- name: DeleteAgentScope :execrows
 DELETE FROM data_api_mcp_agent_scopes s USING apps a
  WHERE s.app_id=sqlc.arg(app_id)::text::uuid AND a.id=s.app_id AND a.account_id=sqlc.arg(account_id)::text::uuid AND s.name=sqlc.arg(name)::text;
+
+-- name: MoveAgentScope :execrows
+UPDATE data_api_mcp_agent_scopes s SET connection_id=sqlc.arg(to_connection_id)::text::uuid, updated_at=now()
+  FROM apps a
+ WHERE s.app_id=sqlc.arg(app_id)::text::uuid AND a.id=s.app_id AND a.account_id=sqlc.arg(account_id)::text::uuid
+   AND s.connection_id=sqlc.arg(from_connection_id)::text::uuid
+   AND NOT EXISTS (SELECT 1 FROM data_api_mcp_agent_scopes t WHERE t.app_id=s.app_id AND t.connection_id=sqlc.arg(to_connection_id)::text::uuid);

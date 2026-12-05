@@ -36,6 +36,7 @@ type KeyStore interface {
 	ListAgentScopes(ctx context.Context, accountID, appID string) ([]keystore.AgentScope, error)
 	AgentScope(ctx context.Context, accountID, appID, connectionID string) (keystore.AgentScope, error)
 	DeleteAgentScope(ctx context.Context, accountID, appID, name string) error
+	MoveAgentScope(ctx context.Context, accountID, appID, from, to string) error
 }
 
 // Handler serves the settings and request routes. Seal and Open bind a key
@@ -49,11 +50,37 @@ type Handler struct {
 	AppURL func(slug string) string
 	Log    *slog.Logger
 	Audit  func(ctx context.Context, kind, accountID string, data map[string]any)
-	// Caller names the request's API key and whether it is an agent
-	// credential (an agent key or a hosted sign-in); nil or "" is no key.
-	Caller func(r *http.Request) (connectionID string, agent bool)
-	// ConnectionLive reports whether a scope's connection can still be used.
-	ConnectionLive func(ctx context.Context, accountID, connectionID string) bool
+	// Caller names the request's credential and whether it is an agent (an
+	// agent key, a hosted sign-in or an app agent). connections is the
+	// credential's id followed by the ids of the keys it was rotated from,
+	// so a scope written for an earlier key still applies; empty is no key.
+	Caller func(r *http.Request) (connections []string, agent bool)
+	// LiveConnections returns the ids of the account's usable agent
+	// connections; nil reports every scope's connection live.
+	LiveConnections func(ctx context.Context, accountID string) (map[string]bool, error)
+}
+
+// caller is Caller, with no credential when it is unset.
+func (h Handler) caller(r *http.Request) ([]string, bool) {
+	if h.Caller == nil {
+		return nil, false
+	}
+	connections, agent := h.Caller(r)
+	return connections, agent && len(connections) > 0
+}
+
+// liveConnections is LiveConnections, or nil (all live) when it is unset or
+// fails: liveness is advice in a listing, never access.
+func (h Handler) liveConnections(r *http.Request, accountID string) map[string]bool {
+	if h.LiveConnections == nil {
+		return nil
+	}
+	live, err := h.LiveConnections(r.Context(), accountID)
+	if err != nil {
+		h.Log.WarnContext(r.Context(), "data api mcp agent connections unavailable", "err", err)
+		return nil
+	}
+	return live
 }
 
 // Namespace is the seal namespace of an app's key.
@@ -205,14 +232,12 @@ func (h Handler) auditRequest(ctx context.Context, accountID string, app state.A
 // only; a listed one is held to its tables and functions, acts as its
 // subject, and may be read-only. Owner keys and sessions get no scope.
 func (h Handler) agentScope(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, req api.DataAPIMCPRequest, key *openedKey) (*keystore.AgentScope, bool) {
-	if h.Caller == nil {
+	connections, agent := h.caller(r)
+	if !agent {
 		return nil, true
 	}
-	connection, agent := h.Caller(r)
-	if !agent || connection == "" {
-		return nil, true
-	}
-	scope, err := h.Store.AgentScope(r.Context(), acct.ID, app.ID, connection)
+	connection := connections[0]
+	scope, err := h.lineageScope(r, acct.ID, app.ID, connections)
 	switch {
 	case errors.Is(err, keystore.ErrNotFound):
 		if !key.onlyListed {
@@ -227,11 +252,10 @@ func (h Handler) agentScope(w http.ResponseWriter, r *http.Request, acct state.A
 		httpkit.WriteCustomerInternalProblem(w, r, h.Log, "data api mcp agent scope", "Could not read the agent's scope.", "Retry shortly.", err)
 		return nil, false
 	}
-	if !api.DataAPIMCPAgentAllows(scope.Relations, scope.Functions, req) {
-		relation, function := req.DataAPIMCPQualifiedTarget()
-		h.audit(r.Context(), "data_api.mcp_refused", acct.ID, map[string]any{"app": app.Slug, "app_id": app.ID, "operation": req.Operation, "relation": relation, "function": function,
+	if allowed, lacks := api.DataAPIMCPAgentAllows(scope.Relations, scope.Functions, req); !allowed {
+		h.audit(r.Context(), "data_api.mcp_refused", acct.ID, map[string]any{"app": app.Slug, "app_id": app.ID, "operation": req.Operation, "target": lacks,
 			"agent": scope.Name, "connection_id": connection, "reason": "outside_scope"})
-		api.WriteProblem(w, scopeProblem(app.Slug, scope, req, relation, function))
+		api.WriteProblem(w, scopeProblem(app.Slug, scope, req, lacks))
 		return nil, false
 	}
 	if scope.Subject != "" {
@@ -242,18 +266,43 @@ func (h Handler) agentScope(w http.ResponseWriter, r *http.Request, acct state.A
 	return &scope, true
 }
 
-func scopeProblem(app string, scope keystore.AgentScope, req api.DataAPIMCPRequest, relation, function string) *api.Problem {
-	detail := "agent " + scope.Name + " may not use index advice on " + app
-	switch {
-	case function != "":
-		detail = "agent " + scope.Name + " may not call " + function + " on " + app
-	case req.Operation == api.DataAPIMCPSignFile:
+// lineageScope finds the scope of the caller's key, or of the nearest key it
+// was rotated from, so rotating an agent key keeps its scope. A scope found
+// on a predecessor moves to the current key (best effort: it still applies
+// where it is if the move fails), so the listing names the live key.
+func (h Handler) lineageScope(r *http.Request, accountID, appID string, connections []string) (keystore.AgentScope, error) {
+	scopes, err := h.Store.ListAgentScopes(r.Context(), accountID, appID)
+	if err != nil {
+		return keystore.AgentScope{}, err
+	}
+	for i, connection := range connections {
+		for _, scope := range scopes {
+			if scope.ConnectionID != connection {
+				continue
+			}
+			if i > 0 {
+				if err := h.Store.MoveAgentScope(r.Context(), accountID, appID, connection, connections[0]); err == nil {
+					scope.ConnectionID = connections[0]
+				} else if !errors.Is(err, keystore.ErrNotFound) {
+					h.Log.WarnContext(r.Context(), "data api mcp agent scope move failed", "app_id", appID, "err", err)
+				}
+			}
+			return scope, nil
+		}
+	}
+	return keystore.AgentScope{}, keystore.ErrNotFound
+}
+
+// scopeProblem names what the scope lacks. Entries match the form a request
+// names: bare for the API's first exposed schema, schema.name otherwise.
+func scopeProblem(app string, scope keystore.AgentScope, req api.DataAPIMCPRequest, lacks string) *api.Problem {
+	detail := "agent " + scope.Name + " may not use " + lacks + " on " + app
+	if req.Operation == api.DataAPIMCPSignFile {
 		detail = "agent " + scope.Name + " may not sign file links on " + app + " (its scope does not list " + api.DataAPIMCPStorageRelation + ")"
-	case relation != "":
-		detail = "agent " + scope.Name + " may not use " + relation + " on " + app
 	}
 	return api.NewProblem(http.StatusForbidden, api.CodeDataAPIMCPAgentScope, "Outside this agent's scope", detail).
-		WithHint("Use gregale_get_data_schema to see what this agent may use, or ask the owner to change its scope with gregale data-api agents add.")
+		WithHint("Use gregale_get_data_schema to see what this agent may use, or ask the owner to add " + lacks +
+			" with gregale data-api agents add (bare names cover the API's default schema; requests naming a schema need schema.name).")
 }
 
 func readOnlyProblem(app string, scope *keystore.AgentScope) *api.Problem {
@@ -267,49 +316,68 @@ func readOnlyProblem(app string, scope *keystore.AgentScope) *api.Problem {
 		WithHint("Ask the owner to run gregale data-api configure " + app + " --mcp on without --mcp-read-only.")
 }
 
-// filterSchema drops the OpenAPI paths and definitions a scope does not
-// list, so an agent sees only what it may use. A body that is not an
-// OpenAPI document is returned as it was.
+// filterSchema drops the OpenAPI paths, definitions and named parameters a
+// scope does not list, so an agent sees only what it may use. PostgREST
+// names a table's parameters rowFilter.<table>.<column> and body.<table>;
+// any parameter whose second segment is not listed goes. schema is the
+// request's, "" for the API's first exposed schema, matching how scope
+// entries are written. A body that is not an OpenAPI document is returned
+// as it was.
 func filterSchema(body json.RawMessage, schema string, tables, functions []string) json.RawMessage {
 	if len(tables) == 0 && len(functions) == 0 {
 		return body
-	}
-	if schema == "" {
-		schema = api.DataAPIMCPDefaultSchema
 	}
 	var doc map[string]json.RawMessage
 	if json.Unmarshal(body, &doc) != nil {
 		return body
 	}
-	allowed := func(path string) bool {
+	scoped := func(name string) string {
+		if schema == "" {
+			return name
+		}
+		return schema + "." + name
+	}
+	listed := func(name string) bool {
+		return slices.Contains(tables, scoped(name)) || slices.Contains(functions, scoped(name))
+	}
+	path := func(path string) bool {
 		name := strings.TrimPrefix(path, "/")
 		if fn, ok := strings.CutPrefix(name, "rpc/"); ok {
-			return slices.Contains(functions, schema+"."+fn)
+			return slices.Contains(functions, scoped(fn))
 		}
-		return name == "" || slices.Contains(tables, schema+"."+name)
+		return name == "" || slices.Contains(tables, scoped(name))
 	}
-	for _, field := range []string{"paths", "definitions"} {
+	definition := func(name string) bool { return path("/" + name) }
+	parameter := func(name string) bool {
+		parts := strings.Split(name, ".")
+		return len(parts) < 2 || listed(parts[1])
+	}
+	prune := func(raw json.RawMessage, keep func(string) bool) (json.RawMessage, bool) {
 		var entries map[string]json.RawMessage
-		if json.Unmarshal(doc[field], &entries) != nil {
-			continue
+		if json.Unmarshal(raw, &entries) != nil {
+			return raw, false
 		}
 		for name := range entries {
-			if field == "paths" && !allowed(name) || field == "definitions" && !allowed("/"+name) {
+			if !keep(name) {
 				delete(entries, name)
 			}
 		}
-		doc[field], _ = json.Marshal(entries)
+		out, err := json.Marshal(entries)
+		return out, err == nil
+	}
+	for field, keep := range map[string]func(string) bool{"paths": path, "definitions": definition, "parameters": parameter} {
+		if pruned, ok := prune(doc[field], keep); ok {
+			doc[field] = pruned
+		}
 	}
 	if components, ok := doc["components"]; ok {
 		var c map[string]json.RawMessage
-		var schemas map[string]json.RawMessage
-		if json.Unmarshal(components, &c) == nil && json.Unmarshal(c["schemas"], &schemas) == nil {
-			for name := range schemas {
-				if !allowed("/" + name) {
-					delete(schemas, name)
+		if json.Unmarshal(components, &c) == nil {
+			for field, keep := range map[string]func(string) bool{"schemas": definition, "parameters": parameter, "requestBodies": parameter} {
+				if pruned, ok := prune(c[field], keep); ok {
+					c[field] = pruned
 				}
 			}
-			c["schemas"], _ = json.Marshal(schemas)
 			doc["components"], _ = json.Marshal(c)
 		}
 	}

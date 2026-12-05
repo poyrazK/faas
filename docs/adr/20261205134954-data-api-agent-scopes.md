@@ -32,14 +32,29 @@ tables, a different identity, or reads only.
   `--connection` is the id `gregale mcp connection list` shows: the API key
   the agent uses. A hosted OAuth sign-in's mcp-login key keeps its id while
   apid slides it, so one scope covers agent keys and OAuth connections alike.
+  App agents (deploy tokens) are connections too. A key minted by
+  `gregale keys rotate` keeps its predecessor's scope: apid follows
+  `rotated_from_id` (at most 8 keys back) and moves the scope to the new key
+  on its first request, so an unlisted rotated key never falls back to the
+  API-wide access.
 - **What a scope limits.**
-  - `--tables` and `--functions` (schema-qualified, default schema `api`):
-    the agent may only read and write those relations and call those
-    functions. `gregale_get_data_schema` shows only them. With an allowlist,
-    signed file links need `storage_objects` in `--tables`, and index advice
-    (the owner's inventory) is refused. No list at all means no limit; once
-    either is given both are allowlists, so `--tables` alone allows no
-    function calls (a security-definer function could read past the tables).
+  - `--tables` and `--functions`: the agent may only read and write those
+    relations and call those functions. Entries keep the form they were
+    written in, because apid cannot see the API's `DATA_API_SCHEMAS`: a bare
+    `orders` is `orders` in the API's first exposed schema and matches
+    requests that name no schema; `app.orders` matches requests that name
+    schema `app`. A mismatch is refused, never widened.
+  - Relations a `select=` embeds (`select=*,customers(*)`, aliases, hints,
+    spreads, nested) must be listed too, in the request's schema; a select
+    apid cannot classify is refused. This mirrors the runtime's own reader
+    for public reads.
+  - `gregale_get_data_schema` shows only listed paths, definitions and
+    named parameters (`rowFilter.<table>.*`, `body.<table>`). With an
+    allowlist, signed file links need `storage_objects` in `--tables`, and
+    index advice (the owner's inventory) is refused. No list at all means no
+    limit; once either is given both are allowlists, so `--tables` alone
+    allows no function calls (a security-definer function could read past
+    the tables).
   - `--subject`: the agent acts as this `X-Gregale-Subject`, replacing the
     API-wide `--mcp-subject`.
   - `--read-only`: no writes for this agent, whatever its connection allows.
@@ -67,9 +82,13 @@ tables, a different identity, or reads only.
   carries `app_id`, so `/v1/audit-events?app_id=` and
   `gregale_list_audit_events` find them. `agents activity` and the MCP tool
   `gregale_get_data_agent_activity` (diagnose, `data:read`) read them from
-  `/v1/audit-events`, with no new route. Reads stay unaudited.
+  `/v1/audit-events`, with no new route, one app-filtered query per request
+  kind so settings changes and other apps do not crowd them out. Reads stay
+  unaudited.
 - **Who may manage scopes.** The same as `--mcp on`: `deploy:write` with
-  MFA. Agent credentials may not change scopes.
+  MFA. Agent credentials may not change scopes. An agent credential sees
+  only its own scope in `GET .../agents` and only its own `data_api.mcp_*`
+  lines in `/v1/audit-events`.
 
 ## Consequences
 

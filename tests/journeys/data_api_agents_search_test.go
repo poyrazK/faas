@@ -504,7 +504,7 @@ func (j *dataAPIAgentsSearchJourney) agentScope(t *testing.T) {
 		t.Fatalf("a table outside the scope was not refused: %s", tail(raw, 600))
 	}
 	activity := string(j.tg.ok(t, time.Minute, "data-api", "agents", "activity", j.app, "--agent", "journey-bot").stdout)
-	if !strings.Contains(activity, "outside_scope") || !strings.Contains(activity, "api.journey_docs") {
+	if !strings.Contains(activity, "outside_scope") || !strings.Contains(activity, `"journey_docs"`) {
 		t.Fatalf("activity lacks the refusal: %s", tail(activity, 600))
 	}
 

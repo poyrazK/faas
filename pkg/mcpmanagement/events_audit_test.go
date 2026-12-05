@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -172,7 +173,8 @@ func TestDataAgentActivityReadsTheAppsAuditLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.auditAppIDs) != 1 || f.auditAppIDs[0] != "app-one" || out.(map[string]any)["events"] == nil {
+	// One app-filtered query per request kind.
+	if len(f.auditAppIDs) != 4 || slices.ContainsFunc(f.auditAppIDs, func(id string) bool { return id != "app-one" }) || out.(map[string]any)["events"] == nil {
 		t.Fatalf("app ids %v, out %v", f.auditAppIDs, out)
 	}
 	for _, bad := range []dataAgentActivityArgs{{App: "alpha", Agent: "Bad Agent"}, {App: "alpha", Limit: 101}, {App: "Alpha!"}} {
@@ -180,7 +182,7 @@ func TestDataAgentActivityReadsTheAppsAuditLines(t *testing.T) {
 			t.Fatalf("%+v accepted", bad)
 		}
 	}
-	if len(f.auditAppIDs) != 1 {
+	if len(f.auditAppIDs) != 4 {
 		t.Fatalf("bad arguments reached apid: %v", f.auditAppIDs)
 	}
 }

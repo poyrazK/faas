@@ -27,8 +27,20 @@ var ErrNotFound = errors.New("dataapimcp: no MCP key for app")
 // ErrAgentNameTaken means another connection's scope on the API has the name.
 var ErrAgentNameTaken = errors.New("dataapimcp: agent name taken on this Data API")
 
-// ErrTooManyAgentScopes means the API already has DataAPIMCPAgentScopesMax scopes.
+// ErrTooManyAgentScopes means the API already has DataAPIMCPAgentScopesMax
+// scopes; PutAgentScope returns it as a *TooManyAgentScopesError naming the
+// count.
 var ErrTooManyAgentScopes = errors.New("dataapimcp: too many agent scopes on this Data API")
+
+// TooManyAgentScopesError is ErrTooManyAgentScopes with the scopes the API
+// already holds.
+type TooManyAgentScopesError struct{ Count int }
+
+func (e *TooManyAgentScopesError) Error() string {
+	return fmt.Sprintf("%v (%d of %d)", ErrTooManyAgentScopes, e.Count, api.DataAPIMCPAgentScopesMax)
+}
+
+func (e *TooManyAgentScopesError) Unwrap() error { return ErrTooManyAgentScopes }
 
 // Key is one app's sealed key and the identity it acts as. AgentsOnlyListed
 // refuses agent credentials without a scope; Put leaves it as it was.
@@ -127,7 +139,7 @@ func (s *Store) PutAgentScope(ctx context.Context, accountID, appID string, scop
 		return fmt.Errorf("dataapimcp: count agent scopes for app %s: %w", appID, err)
 	}
 	if int(others) >= api.DataAPIMCPAgentScopesMax {
-		return ErrTooManyAgentScopes
+		return &TooManyAgentScopesError{Count: int(others)}
 	}
 	n, err := s.q.PutAgentScope(ctx, tx, sqlc.PutAgentScopeParams{ConnectionID: scope.ConnectionID, Name: scope.Name, Relations: nonNil(scope.Relations),
 		Functions: nonNil(scope.Functions), Subject: scope.Subject, ReadOnly: scope.ReadOnly, AppID: appID, AccountID: accountID})
@@ -179,6 +191,19 @@ func (s *Store) DeleteAgentScope(ctx context.Context, accountID, appID, name str
 	n, err := s.q.DeleteAgentScope(ctx, s.pool, sqlc.DeleteAgentScopeParams{AppID: appID, AccountID: accountID, Name: name})
 	if err != nil {
 		return fmt.Errorf("dataapimcp: delete agent scope for app %s: %w", appID, err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// MoveAgentScope re-keys from's scope to to, the key a rotation minted from
+// it, unless to already has a scope. ErrNotFound: nothing moved.
+func (s *Store) MoveAgentScope(ctx context.Context, accountID, appID, from, to string) error {
+	n, err := s.q.MoveAgentScope(ctx, s.pool, sqlc.MoveAgentScopeParams{ToConnectionID: to, AppID: appID, AccountID: accountID, FromConnectionID: from})
+	if err != nil {
+		return fmt.Errorf("dataapimcp: move agent scope for app %s: %w", appID, err)
 	}
 	if n == 0 {
 		return ErrNotFound
@@ -273,7 +298,7 @@ func (m *Mem) PutAgentScope(_ context.Context, accountID, appID string, scope Ag
 		}
 	}
 	if len(kept) >= api.DataAPIMCPAgentScopesMax {
-		return ErrTooManyAgentScopes
+		return &TooManyAgentScopesError{Count: len(kept)}
 	}
 	kept = append(kept, scope)
 	sort.Slice(kept, func(i, j int) bool { return kept[i].Name < kept[j].Name })
@@ -301,6 +326,27 @@ func (m *Mem) AgentScope(_ context.Context, accountID, appID, connectionID strin
 }
 
 // DeleteAgentScope removes the scope named name; ErrNotFound when none.
+// MoveAgentScope is Store.MoveAgentScope.
+func (m *Mem) MoveAgentScope(_ context.Context, accountID, appID, from, to string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := memKey(accountID, appID)
+	moved := -1
+	for i, s := range m.scopes[k] {
+		switch s.ConnectionID {
+		case to:
+			return ErrNotFound
+		case from:
+			moved = i
+		}
+	}
+	if moved < 0 {
+		return ErrNotFound
+	}
+	m.scopes[k][moved].ConnectionID = to
+	return nil
+}
+
 func (m *Mem) DeleteAgentScope(_ context.Context, accountID, appID, name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

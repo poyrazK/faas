@@ -127,6 +127,21 @@ func TestStoreKeepsAgentScopesWithTheKey(t *testing.T) {
 	if _, err := store.AgentScope(ctx, other, app, first); !errors.Is(err, dataapimcp.ErrNotFound) {
 		t.Fatalf("another account read the scope: %v", err)
 	}
+	// A rotated key takes its predecessor's scope, never another's account's
+	// and never onto a key that has a scope.
+	const rotated = "88888888-8888-8888-8888-888888888888"
+	if err := store.MoveAgentScope(ctx, other, app, first, rotated); !errors.Is(err, dataapimcp.ErrNotFound) {
+		t.Fatalf("another account moved the scope: %v", err)
+	}
+	if err := store.MoveAgentScope(ctx, account, app, first, rotated); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.AgentScope(ctx, account, app, rotated); err != nil || got.Name != "support-bot" {
+		t.Fatalf("moved scope = %+v, %v", got, err)
+	}
+	if err := store.MoveAgentScope(ctx, account, app, rotated, first); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.SetAgentsOnlyListed(ctx, account, app, true); err != nil {
 		t.Fatal(err)
 	}

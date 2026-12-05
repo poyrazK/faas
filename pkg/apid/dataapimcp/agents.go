@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
@@ -33,9 +34,16 @@ func (h Handler) Agents(w http.ResponseWriter, r *http.Request, acct state.Accou
 		httpkit.WriteCustomerInternalProblem(w, r, h.Log, "data api mcp agents", "Could not read the agent scopes.", "Retry shortly.", err)
 		return
 	}
+	// An agent credential sees only its own scope: other agents' subjects
+	// and connections are the owner's to see.
+	connections, agent := h.caller(r)
+	live := h.liveConnections(r, acct.ID)
 	out := api.DataAPIMCPAgentsResponse{App: app.Slug, Mode: mode(key.AgentsOnlyListed), Agents: make([]api.DataAPIMCPAgentScope, 0, len(scopes))}
 	for _, s := range scopes {
-		out.Agents = append(out.Agents, h.scopeOut(r, acct.ID, s))
+		if agent && !slices.Contains(connections, s.ConnectionID) {
+			continue
+		}
+		out.Agents = append(out.Agents, scopeOut(s, live))
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
@@ -71,7 +79,7 @@ func (h Handler) PutAgent(w http.ResponseWriter, r *http.Request, acct state.Acc
 		httpkit.WriteCustomerInternalProblem(w, r, h.Log, "data api mcp agent scope", "Saved the scope but could not read it back.", "Run gregale data-api agents list.", err)
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, h.scopeOut(r, acct.ID, stored))
+	httpkit.WriteJSON(w, http.StatusOK, scopeOut(stored, h.liveConnections(r, acct.ID)))
 }
 
 func (h Handler) putAgent(r *http.Request, accountID string, app state.App, scope keystore.AgentScope) *api.Problem {
@@ -85,9 +93,13 @@ func (h Handler) putAgent(r *http.Request, accountID string, app state.App, scop
 		return api.NewProblem(http.StatusConflict, api.CodeDataAPIMCPAgentNameTaken, "Agent name taken",
 			"another connection's scope on "+app.Slug+" is named "+scope.Name).WithHint("Pick another name, or remove that scope first.")
 	case errors.Is(err, keystore.ErrTooManyAgentScopes):
+		held := api.DataAPIMCPAgentScopesMax
+		if full := (*keystore.TooManyAgentScopesError)(nil); errors.As(err, &full) {
+			held = full.Count
+		}
 		return api.NewProblem(http.StatusConflict, api.CodeDataAPIMCPAgentScopesFull, "Too many agent scopes",
-			fmt.Sprintf("%s already has %d agent scopes", app.Slug, api.DataAPIMCPAgentScopesMax)).
-			WithLimit(api.DataAPIMCPAgentScopesMax, api.DataAPIMCPAgentScopesMax).
+			fmt.Sprintf("%s already has %d agent scopes", app.Slug, held)).
+			WithLimit(api.DataAPIMCPAgentScopesMax, int64(held)).
 			WithDocs("https://gregale.dev/docs/data-api#agent-scopes").
 			WithHint("Remove a scope you no longer need with gregale data-api agents remove.")
 	}
@@ -154,12 +166,9 @@ func (h Handler) ownerOnly(w http.ResponseWriter, r *http.Request, app state.App
 	return true
 }
 
-func (h Handler) scopeOut(r *http.Request, accountID string, s keystore.AgentScope) api.DataAPIMCPAgentScope {
-	live := true
-	if h.ConnectionLive != nil {
-		live = h.ConnectionLive(r.Context(), accountID, s.ConnectionID)
-	}
-	return api.DataAPIMCPAgentScope{Name: s.Name, ConnectionID: s.ConnectionID, ConnectionLive: live, Tables: nonNil(s.Relations), Functions: nonNil(s.Functions),
+// scopeOut renders a scope; live is liveConnections' answer.
+func scopeOut(s keystore.AgentScope, live map[string]bool) api.DataAPIMCPAgentScope {
+	return api.DataAPIMCPAgentScope{Name: s.Name, ConnectionID: s.ConnectionID, ConnectionLive: live == nil || live[s.ConnectionID], Tables: nonNil(s.Relations), Functions: nonNil(s.Functions),
 		Subject: s.Subject, ReadOnly: s.ReadOnly, CreatedAt: s.CreatedAt.UTC(), UpdatedAt: s.UpdatedAt.UTC()}
 }
 

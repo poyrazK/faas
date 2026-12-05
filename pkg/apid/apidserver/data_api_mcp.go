@@ -3,7 +3,6 @@ package apidserver
 import (
 	"context"
 	"net/http"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -44,30 +43,57 @@ func (s *server) dataAPIMCPHandler() dataapimcp.Handler {
 		Audit: func(ctx context.Context, kind, accountID string, data map[string]any) {
 			s.audit.Emit(ctx, kind, &accountID, data)
 		},
-		Caller:         dataAPIMCPCaller,
-		ConnectionLive: s.dataAPIMCPConnectionLive,
+		Caller:          s.dataAPIMCPCaller,
+		LiveConnections: s.dataAPIMCPLiveConnections,
 	}
 }
 
-// dataAPIMCPCaller names the request's API key and whether it connects an
-// agent (ADR-20261205134954): agent keys and hosted sign-ins get agent
-// scopes; the owner's own keys and sessions never do.
-func dataAPIMCPCaller(r *http.Request) (string, bool) {
+// dataAPIMCPAgentKeyLineage bounds the rotation chain a scope follows.
+const dataAPIMCPAgentKeyLineage = 8
+
+// dataAPIMCPAgentKey names the request's credential and whether it connects
+// an agent (ADR-20261205134954): agent keys, hosted sign-ins and app agents
+// get agent scopes; the owner's own keys and sessions never do.
+func dataAPIMCPAgentKey(r *http.Request) (state.APIKey, bool) {
 	p, ok := principalFrom(r)
 	if !ok || p.Key == nil {
-		return "", false
+		return state.APIKey{}, false
 	}
-	return p.Key.ID, agentconnections.Kind(*p.Key) != ""
+	return *p.Key, agentconnections.Kind(*p.Key) != ""
 }
 
-// dataAPIMCPConnectionLive reports whether a scope's connection is a usable
-// key of the account.
-func (s *server) dataAPIMCPConnectionLive(ctx context.Context, accountID, connectionID string) bool {
-	key, err := s.store.GetAPIKey(ctx, accountID, connectionID)
-	if err != nil || key.RevokedAt != nil || (key.Status != "" && key.Status != "active" && key.Status != "grace") {
-		return false
+// dataAPIMCPCaller is the agent credential's id followed by the keys it was
+// rotated from, nearest first, so a scope written for an earlier key still
+// applies after gregale keys rotate.
+func (s *server) dataAPIMCPCaller(r *http.Request) ([]string, bool) {
+	key, agent := dataAPIMCPAgentKey(r)
+	if !agent || key.ID == "" {
+		return nil, false
 	}
-	return key.ExpiresAt == nil || key.ExpiresAt.After(time.Now())
+	lineage := []string{key.ID}
+	for from := key.RotatedFromID; from != nil && *from != "" && len(lineage) < dataAPIMCPAgentKeyLineage; {
+		lineage = append(lineage, *from)
+		prev, err := s.store.GetAPIKey(r.Context(), key.AccountID, *from)
+		if err != nil {
+			break
+		}
+		from = prev.RotatedFromID
+	}
+	return lineage, true
+}
+
+// dataAPIMCPLiveConnections is the ids of the account's usable agent
+// connections, app agents (deploy tokens) included.
+func (s *server) dataAPIMCPLiveConnections(ctx context.Context, accountID string) (map[string]bool, error) {
+	keys, err := agentconnections.Connected(ctx, s.store, accountID)
+	if err != nil {
+		return nil, err
+	}
+	live := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		live[k.ID] = true
+	}
+	return live, nil
 }
 
 // dataAPIMCPApp loads the route's app and hands it to serve.

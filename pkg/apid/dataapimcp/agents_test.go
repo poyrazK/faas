@@ -20,7 +20,12 @@ const (
 // asCaller makes every request come from connection; agent says whether it
 // is an agent credential.
 func asCaller(h *dataapimcp.Handler, connection string, agent bool) {
-	h.Caller = func(*http.Request) (string, bool) { return connection, agent }
+	h.Caller = func(*http.Request) ([]string, bool) {
+		if connection == "" {
+			return nil, agent
+		}
+		return []string{connection}, agent
+	}
 }
 
 func putAgent(t *testing.T, h dataapimcp.Handler, name string, req api.DataAPIMCPAgentScopeRequest) (*httptest.ResponseRecorder, map[string]any) {
@@ -125,7 +130,9 @@ func TestAgentsCannotChangeScopesAndBadScopesAreRefused(t *testing.T) {
 	if w, out := putAgent(t, h, "support-bot", api.DataAPIMCPAgentScopeRequest{ConnectionID: otherConnection}); w.Code != http.StatusConflict || out["code"] != api.CodeDataAPIMCPAgentNameTaken {
 		t.Fatalf("taken name = %d %v", w.Code, out)
 	}
-	h.ConnectionLive = func(_ context.Context, _, connection string) bool { return connection != botConnection }
+	h.LiveConnections = func(context.Context, string) (map[string]bool, error) {
+		return map[string]bool{otherConnection: true}, nil
+	}
 	w, out := call(t, func(w http.ResponseWriter, r *http.Request) { h.Agents(w, r, testAcct, testApp) }, http.MethodGet, nil)
 	agents, _ := out["agents"].([]any)
 	if w.Code != http.StatusOK || out["mode"] != api.DataAPIMCPAgentsAll || len(agents) != 1 || agents[0].(map[string]any)["connection_live"] != false {

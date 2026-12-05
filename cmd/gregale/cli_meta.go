@@ -6924,8 +6924,8 @@ var cliCommands = []cliCommand{
 					"With neither list the agent reaches every table and function; once either is given both are allowlists, so --tables alone allows no function calls.",
 					"Requests carry the gregale_agent claim for row-level security once the API runs a runtime deployed after this release."}, Flags: []cliFlag{
 					{Name: "connection", Value: "ID", Short: "the agent's connection id", Req: true},
-					{Name: "tables", Value: "TABLE[,...]", Short: "tables and views the agent may use (default schema api)"},
-					{Name: "functions", Value: "FUNCTION[,...]", Short: "functions the agent may call (default schema api)"},
+					{Name: "tables", Value: "TABLE[,...]", Short: "tables and views the agent may use (bare: the default schema; schema.name otherwise)"},
+					{Name: "functions", Value: "FUNCTION[,...]", Short: "functions the agent may call (bare: the default schema; schema.name otherwise)"},
 					{Name: "subject", Value: "SUBJECT", Short: "JWT subject the agent acts as under RLS (default: the API's --mcp-subject)"},
 					{Name: "read-only", Bool: true, Short: "the agent may only read"},
 				}, Examples: []string{"gregale data-api agents add shop-data support-bot --connection 55555555-5555-5555-5555-555555555555 --tables orders,customers --functions refund_order --subject svc_support --read-only"}},

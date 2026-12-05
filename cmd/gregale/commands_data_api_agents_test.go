@@ -34,16 +34,26 @@ func dataAPIAgentsServer(t *testing.T, sent *api.DataAPIMCPAgentScopeRequest, ca
 			_ = json.NewEncoder(w).Encode(api.DataAPIMCPAgentsResponse{App: "shop-data", Mode: req.Mode, Agents: []api.DataAPIMCPAgentScope{scope}})
 		case r.Method == http.MethodDelete && r.URL.Path == "/v1/apps/shop-data/data-api/mcp/agents/support-bot":
 			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/v1/apps/shop-data":
+			_ = json.NewEncoder(w).Encode(api.AppResponse{ID: "app-shop", Slug: "shop-data"})
 		case r.URL.Path == "/v1/audit-events":
-			if r.URL.Query().Get("kind_prefix") != "data_api.mcp_" {
+			// The CLI asks for each request kind of this app alone.
+			prefix := r.URL.Query().Get("kind_prefix")
+			if r.URL.Query().Get("app_id") != "app-shop" || !strings.HasPrefix(prefix, "data_api.mcp_") {
 				t.Errorf("audit query %s", r.URL)
 			}
-			_ = json.NewEncoder(w).Encode(api.ListAuditEventsResponse{Limit: 100, Events: []api.AuditEventResponse{
-				{At: "2026-12-05T10:03:00Z", Kind: "data_api.mcp_refused", Data: json.RawMessage(`{"app":"shop-data","operation":"select","relation":"api.customers","agent":"support-bot","connection_id":"` + cliBotConnection + `","reason":"outside_scope"}`)},
-				{At: "2026-12-05T10:02:00Z", Kind: "data_api.mcp_write", Data: json.RawMessage(`{"app":"other-api","operation":"insert","relation":"orders","status":201,"agent":"support-bot"}`)},
+			all := []api.AuditEventResponse{
+				{At: "2026-12-05T10:03:00Z", Kind: "data_api.mcp_refused", Data: json.RawMessage(`{"app":"shop-data","operation":"select","target":"customers","agent":"support-bot","connection_id":"` + cliBotConnection + `","reason":"outside_scope"}`)},
 				{At: "2026-12-05T10:01:00Z", Kind: "data_api.mcp_agent_scope_set", Data: json.RawMessage(`{"app":"shop-data","agent":"support-bot"}`)},
 				{At: "2026-12-05T10:00:00Z", Kind: "data_api.mcp_write", Data: json.RawMessage(`{"app":"shop-data","operation":"insert","relation":"notes","status":201}`)},
-			}})
+			}
+			out := api.ListAuditEventsResponse{Limit: 100, Events: []api.AuditEventResponse{}}
+			for _, e := range all {
+				if strings.HasPrefix(e.Kind, prefix) {
+					out.Events = append(out.Events, e)
+				}
+			}
+			_ = json.NewEncoder(w).Encode(out)
 		default:
 			http.NotFound(w, r)
 		}
@@ -60,10 +70,10 @@ func TestDataAPIAgentsCLI(t *testing.T) {
 	stdout, stderr, restore := main.SwapIO(t)
 	defer restore()
 
-	if code := main.Run([]string{"data-api", "agents", "add", "shop-data", "support-bot", "--connection", cliBotConnection, "--tables", "orders, api.orders", "--subject", "svc_support", "--read-only"}); code != 0 {
+	if code := main.Run([]string{"data-api", "agents", "add", "shop-data", "support-bot", "--connection", cliBotConnection, "--tables", "orders, orders ,api.orders", "--subject", "svc_support", "--read-only"}); code != 0 {
 		t.Fatalf("add exit=%d %s", code, stderr())
 	}
-	if strings.Join(sent.Tables, ",") != "api.orders" || sent.Subject != "svc_support" || !sent.ReadOnly || sent.ConnectionID != cliBotConnection {
+	if strings.Join(sent.Tables, ",") != "api.orders,orders" || sent.Subject != "svc_support" || !sent.ReadOnly || sent.ConnectionID != cliBotConnection {
 		t.Fatalf("sent scope %+v", sent)
 	}
 	if out := stdout.String(); !strings.Contains(out, "read-only, tables api.orders, no functions, as svc_support") || !strings.Contains(out, "No live connection") {
@@ -89,7 +99,7 @@ func TestDataAPIAgentsCLI(t *testing.T) {
 		t.Fatalf("activity exit=%d %s", code, stderr())
 	}
 	var events []map[string]any
-	if err := json.Unmarshal(stdout.Bytes(), &events); err != nil || len(events) != 2 || events[0]["reason"] != "outside_scope" || events[0]["target"] != "api.customers" || events[1]["target"] != "notes" {
+	if err := json.Unmarshal(stdout.Bytes(), &events); err != nil || len(events) != 2 || events[0]["reason"] != "outside_scope" || events[0]["target"] != "customers" || events[1]["target"] != "notes" {
 		t.Fatalf("activity %s (%v)", stdout.String(), err)
 	}
 	stdout.Reset()

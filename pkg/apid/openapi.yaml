@@ -106908,7 +106908,7 @@ components:
         subject: { type: string, maxLength: 255 }
         read_only: { type: boolean }
     DataAPIMCPAgentScopeRequest:
-      description: One agent connection's scope on a Data API's MCP data tools. Names are schema-qualified, default schema api.
+      description: One agent connection's scope on a Data API's MCP data tools. A bare name is in the API's first exposed schema and matches requests naming no schema; schema.name matches requests naming that schema.
       type: object
       required: [connection_id]
       properties:

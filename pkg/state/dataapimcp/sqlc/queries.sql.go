@@ -206,6 +206,34 @@ func (q *Queries) LockKeyForScopes(ctx context.Context, db DBTX, arg LockKeyForS
 	return app_id, err
 }
 
+const moveAgentScope = `-- name: MoveAgentScope :execrows
+UPDATE data_api_mcp_agent_scopes s SET connection_id=$1::text::uuid, updated_at=now()
+  FROM apps a
+ WHERE s.app_id=$2::text::uuid AND a.id=s.app_id AND a.account_id=$3::text::uuid
+   AND s.connection_id=$4::text::uuid
+   AND NOT EXISTS (SELECT 1 FROM data_api_mcp_agent_scopes t WHERE t.app_id=s.app_id AND t.connection_id=$1::text::uuid)
+`
+
+type MoveAgentScopeParams struct {
+	ToConnectionID   string
+	AppID            string
+	AccountID        string
+	FromConnectionID string
+}
+
+func (q *Queries) MoveAgentScope(ctx context.Context, db DBTX, arg MoveAgentScopeParams) (int64, error) {
+	result, err := db.Exec(ctx, moveAgentScope,
+		arg.ToConnectionID,
+		arg.AppID,
+		arg.AccountID,
+		arg.FromConnectionID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const putAgentScope = `-- name: PutAgentScope :execrows
 INSERT INTO data_api_mcp_agent_scopes (app_id,connection_id,name,relations,functions,subject,read_only,created_at,updated_at)
  SELECT k.app_id,$1::text::uuid,$2::text,$3::text[],$4::text[],$5::text,$6::boolean,now(),now()

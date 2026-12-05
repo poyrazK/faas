@@ -181,11 +181,11 @@ func cmdDataAPIAgentsActivity(args []string) int {
 // dataAPIAgentActivity reads the newest audited MCP data requests: writes,
 // deletes, signed links and refusals. Reads are not audited.
 func dataAPIAgentActivity(ctx context.Context, client *api.Client, slug, agent string, limit int) ([]api.DataAPIMCPAgentEvent, error) {
-	list, err := client.ListAuditEvents(ctx, "", api.DataAPIMCPAgentAuditPrefix, "", api.DataAPIMCPAgentActivityMax, false)
+	app, err := client.GetApp(ctx, slug)
 	if err != nil {
 		return nil, err
 	}
-	return api.DataAPIMCPAgentActivity(list.Events, slug, agent, limit), nil
+	return client.DataAPIMCPAgentActivity(ctx, app.ID, slug, agent, limit)
 }
 
 // dataAPIShortID is the first block of a connection id, enough to tell connections

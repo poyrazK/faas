@@ -354,11 +354,11 @@ func (m *management) getDataAgentActivity(ctx context.Context, a dataAgentActivi
 	if err != nil {
 		return nil, err
 	}
-	list, err := m.client.ListAuditEvents(ctx, "", api.DataAPIMCPAgentAuditPrefix, app.ID, api.DataAPIMCPAgentActivityMax, false)
+	events, err := m.client.DataAPIMCPAgentActivity(ctx, app.ID, a.App, a.Agent, a.Limit)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"app": a.App, "events": api.DataAPIMCPAgentActivity(list.Events, a.App, a.Agent, a.Limit)}, nil
+	return map[string]any{"app": a.App, "events": events}, nil
 }
 
 // dataInsightsArgs shape gregale_get_data_insights (ADR-20261130200000).

@@ -1465,13 +1465,17 @@ gregale data-api agents remove shop-data support-bot
 ```
 
 - `--connection` is the id `gregale mcp connection list` shows. It covers agent
-  keys and hosted OAuth connections alike: an OAuth sign-in keeps its id.
-- `--tables` and `--functions` take names in schema `api` unless qualified.
-  With neither the agent reaches every table and function. Once either is
-  given both are allowlists: `--tables` alone allows no function calls, since
-  a security-definer function could read past the tables. The agent's
-  `gregale_get_data_schema` shows only what it may use; index advice is
-  refused; a file link needs `storage_objects` in `--tables`.
+  keys, hosted OAuth connections and app agents alike: an OAuth sign-in keeps
+  its id, and a key from `gregale keys rotate` keeps its predecessor's scope.
+- `--tables` and `--functions` take a bare name for the API's first exposed
+  schema (`api` unless `DATA_API_SCHEMAS` says otherwise), which matches
+  requests that name no schema, or `schema.name`, which matches requests
+  naming that schema. With neither the agent reaches every table and
+  function. Once either is given both are allowlists: `--tables` alone allows
+  no function calls, since a security-definer function could read past the
+  tables. Tables a query embeds (`select=*,customers(*)`) must be listed too.
+  The agent's `gregale_get_data_schema` shows only what it may use; index
+  advice is refused; a file link needs `storage_objects` in `--tables`.
 - `--subject` replaces `--mcp-subject` for this agent. `--read-only` refuses
   its writes; the API-wide `--mcp-read-only` still applies to everyone.
 - Every request from a listed agent carries the `gregale_agent` JWT claim, so
@@ -1485,7 +1489,8 @@ gregale data-api agents remove shop-data support-bot
   own keys and sessions are never agents and keep working.
 - `activity` shows agent writes, deletes, file links and refusals with the
   agent that made them, from the audit trail; reads are not recorded.
-  Agents read it with `gregale_get_data_agent_activity`.
+  Agents read it with `gregale_get_data_agent_activity`, and see only their
+  own activity and scope.
 - Changing scopes needs `deploy:write` and MFA; an agent cannot change its own
   or another agent's scope. A Data API holds at most 20 scopes of at most 50
   tables and 50 functions each.
