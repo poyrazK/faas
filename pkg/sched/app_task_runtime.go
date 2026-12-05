@@ -197,7 +197,7 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 		StartupDeadlineS: startupDeadlineForApp(app, acct.Plan), ExecutionMode: executionModeForApp(app),
 		Plan: acct.Plan, AccountID: acct.ID, AppID: app.ID, DeploymentID: dep.ID,
 		SealedEnv: runtimeValues.MainSecrets.Entries,
-		APIEnv: e.withWorkloadS3Env(app, e.withPublicAPIURL(appendPlatformIdentity(apiEnv,
+		APIEnv: e.withWorkloadS3Env(app, e.withPublicAPIURL(app, appendPlatformIdentity(apiEnv,
 			app, dep, acct, placement.NodeID, request.ID, placement.Region))),
 		EgressAllowlist:     prefixesToCIDRStrings(app.EgressAllowlist),
 		EgressPorts:         app.EgressPorts,
@@ -275,11 +275,16 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 			return ResolvedAppTaskRuntime{}, err
 		}
 	}
+	var releaseBindings state.ReleasePostgresBindings
+	if task.Kind.ChangesSchema() {
+		releaseBindings = runtimeValues.releasePostgresBindings(true)
+	}
 	return ResolvedAppTaskRuntime{
-		publish:   publish,
-		retire:    retire,
-		NodeID:    placement.NodeID,
-		RuntimeID: runtimeID,
+		releaseBindings: releaseBindings,
+		publish:         publish,
+		retire:          retire,
+		NodeID:          placement.NodeID,
+		RuntimeID:       runtimeID,
 		Spec: AppTaskRestoreSpec{Instance: runtimeID, DeploymentID: dep.ID, App: spec,
 			RequireServiceCallerIdentity: task.BindingVerification != nil && task.BindingVerification.ManagedService != nil},
 		release: func() {

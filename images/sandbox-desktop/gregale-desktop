@@ -8,7 +8,7 @@ operation with an argv, never shell text:
 
   screenshot [--format png|jpeg] [--quality N] [--base64]
                                                  the screen on stdout
-  click X Y [--button left|right|middle] [--double]
+  click X Y [--button left|right|middle] [--double|--triple]
   move X Y
   down [--button B] / up [--button B]
   drag X1 Y1 X2 Y2
@@ -150,6 +150,14 @@ def press(button):
     return ["mousedown", button, "sleep", "0.02", "mouseup", button]
 
 
+def type_argv(text):
+    """The xdotool argv that types text. This xdotool sends a newline as
+    Linefeed, which GTK and Qt text fields ignore, and a carriage return as
+    Return: every line break goes as a carriage return."""
+    text = text.replace("\r\n", "\r").replace("\n", "\r")
+    return ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", text]
+
+
 def xdotool_argv(cmd, args, size):
     """The xdotool argv for an input command; raises UsageError.
 
@@ -163,7 +171,9 @@ def xdotool_argv(cmd, args, size):
     if cmd == "click":
         x, y = parse_point(args.x, args.y, size)
         argv = ["xdotool", "mousemove", x, y] + press(BUTTONS[args.button])
-        if args.double:
+        # A double or triple click repeats the press 80 ms apart, inside every
+        # toolkit's multi-click interval; a triple click selects a line or field.
+        for _ in range(2 if args.triple else 1 if args.double else 0):
             argv += ["sleep", "0.08"] + press(BUTTONS[args.button])
         return argv
     if cmd == "move":
@@ -190,7 +200,7 @@ def xdotool_argv(cmd, args, size):
         text = args.text
         if len(text) > TYPE_MAX_CHARS:
             raise UsageError(f"type takes at most {TYPE_MAX_CHARS} characters; got {len(text)}")
-        return ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", text]
+        return type_argv(text)
     if cmd == "key":
         if not args.keys:
             raise UsageError("key needs at least one key")
@@ -365,19 +375,83 @@ def detach(argv, name):
                      start_new_session=True, cwd=os.environ.get("HOME", "/tmp"))
 
 
+# LAUNCH_WAIT_S bounds how long launch and open wait for the program's
+# window; it stays well inside every plan's action timeout. After
+# LAUNCH_REUSE_S a focused window that was already there counts too when it
+# is the program's or its title changed: a program that keeps one instance
+# (Chromium) opens a tab in its window instead.
+LAUNCH_WAIT_S = 8.0
+LAUNCH_REUSE_S = 1.5
+
+
+def window_ids():
+    """The desktop's windows' lines by id, or none when wmctrl cannot list
+    them."""
+    try:
+        return {line.split("\t", 1)[0]: line for line in window_lines(None)}
+    except RuntimeError:
+        return {}
+
+
+def active_window():
+    try:
+        return run(["xdotool", "getactivewindow"], capture=True).decode().strip()
+    except RuntimeError:
+        return ""
+
+
+def wait_new_window(before, app=None, timeout=LAUNCH_WAIT_S, lines=None, active=None, now=time.monotonic, sleep=time.sleep):
+    """Waits until a window that was not in before (lines by id) is the
+    focused one, and returns its windows line, or "" when none is by the
+    deadline. A program takes a moment to map its window, and an action
+    that follows a launch at once would otherwise land on the window behind
+    it. After LAUNCH_REUSE_S a focused window that was there already counts
+    as well when its class names app or its line changed since before: a
+    tab opened in a running browser retitles its window."""
+    lines = lines or (lambda: list(window_lines(None)))
+    active = active or active_window
+    started = now()
+    while True:
+        try:
+            windows = {line.split("\t", 1)[0]: line for line in lines()}
+        except RuntimeError:
+            windows = {}
+        focused = active()
+        line = windows.get(focused, "")
+        if line and focused not in before:
+            return line
+        if line and now() - started >= LAUNCH_REUSE_S:
+            ours = app and app.lower() in (line.split("\t") + [""])[1].lower()
+            if ours or line != before.get(focused):
+                return line
+        if now() - started >= timeout:
+            return ""
+        sleep(0.1)
+
+
+def launched(before, what, app=None):
+    """Prints the window the program opened, or that none came up."""
+    line = wait_new_window(before, app)
+    print(line if line else f"{what} started; no new window took focus within {LAUNCH_WAIT_S:g} s")
+
+
 def cmd_launch(args):
     if not APP_RE.match(args.app):
         raise UsageError(f"app must be a program name; got {args.app!r}")
     path = shutil.which(args.app)
     if path is None:
         raise UsageError(f"no program named {args.app}")
+    before = window_ids()
     detach([path] + args.args, args.app)
+    launched(before, args.app, args.app)
 
 
 def cmd_open(args):
     if not args.target or args.target.startswith("-"):
         raise UsageError("open needs a file or URL that does not start with -")
+    before = window_ids()
     detach(["xdg-open", args.target], "xdg-open")
+    launched(before, "xdg-open")
 
 
 def window_lines(app):
@@ -1562,7 +1636,7 @@ def element_do(node, entry, action, text, screen, xdo):
             xdo(["xdotool", "mousemove", str(x), str(y), "click", "1"])
         xdo(["xdotool", "key", "--clearmodifiers", "ctrl+a"])
         if text:
-            xdo(["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", text])
+            xdo(type_argv(text))
         else:
             xdo(["xdotool", "key", "--clearmodifiers", "BackSpace"])
         return f"{label}: text typed"
@@ -1868,7 +1942,9 @@ def parser():
     s.add_argument("x")
     s.add_argument("y")
     s.add_argument("--button", choices=sorted(BUTTONS), default="left")
-    s.add_argument("--double", action="store_true")
+    clicks = s.add_mutually_exclusive_group()
+    clicks.add_argument("--double", action="store_true")
+    clicks.add_argument("--triple", action="store_true")
     s = sub.add_parser("move")
     s.add_argument("x")
     s.add_argument("y")

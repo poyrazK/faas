@@ -12,12 +12,14 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // --- doBytes with *[]byte (raw body) ----------------------------
@@ -262,6 +264,41 @@ func TestClient_DoReq_UnstructuredErrorsPreserveStatusAndRetryAfter(t *testing.T
 				t.Fatalf("retry_after_seconds = %v, want 7", apiErr.Problem.RetryAfterSeconds)
 			}
 		})
+	}
+}
+
+func TestClient_SaveAppRouteReleaseReview_PreservesRetryAfterDateInJSON(t *testing.T) {
+	t.Parallel()
+	retryAt := time.Now().UTC().Add(90 * time.Second).Truncate(time.Second)
+	retryAfter := retryAt.Format(http.TimeFormat)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", retryAfter)
+		http.Error(w, "Upstream maintenance", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, "t")
+	before := time.Now().Unix()
+	_, err := client.SaveAppRouteReleaseReview(t.Context(), "review-app", "candidate", RouteReleaseReviewOptions{}, SaveRouteReleaseReviewRequest{})
+	after := time.Now().Unix()
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("err = %v, want *APIError", err)
+	}
+	if got := apiErr.Problem.HasHeader("Retry-After"); len(got) != 1 || got[0] != retryAfter {
+		t.Fatalf("Retry-After = %v, want %q", got, retryAfter)
+	}
+	data, err := json.Marshal(apiErr.Problem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var problem Problem
+	if err := json.Unmarshal(data, &problem); err != nil {
+		t.Fatal(err)
+	}
+	delay := problem.RetryAfterSeconds
+	if delay == nil || *delay < retryAt.Unix()-after || *delay > retryAt.Unix()-before {
+		t.Fatalf("retry_after_seconds must represent the advertised date %s: %s", retryAfter, data)
 	}
 }
 

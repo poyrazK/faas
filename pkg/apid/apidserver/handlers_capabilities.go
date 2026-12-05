@@ -16,6 +16,10 @@ const disposableRunsCapabilityKey = "disposable-runs"
 // monetizationCapability is the registry entry for API monetization.
 const monetizationCapability = "api-monetization"
 
+// mcpGatewayAuthCapability is the registry entry the mcp_gateway_auth flag
+// releases.
+const mcpGatewayAuthCapability = "mcp-gateway-auth"
+
 // getCapabilities returns the canonical customer capability registry with
 // plan entitlement resolved for the authenticated account. It is read-only
 // and intentionally does not require MFA so API keys can use it during setup.
@@ -113,9 +117,25 @@ func (s *server) getCapabilities(w http.ResponseWriter, r *http.Request, acct st
 		}
 	}
 	applyParentRuntimeAvailability(capabilities.Capabilities)
-	capabilities.HiddenCapabilities = withMonetizationVisibility(mergeHiddenCapabilities(s.hiddenCapabilities(flagSubject(r, acct)),
-		s.realtime.PreviewHiddenCapabilities(acct.ID)), s.apiMonetizationFor(acct.ID))
+	capabilities.HiddenCapabilities = s.accountHiddenCapabilities(r, acct)
 	writeJSON(w, http.StatusOK, capabilities)
+}
+
+// accountHiddenCapabilities is the hidden list of an account's capability
+// view: the capability gate's, the realtime preview's, API monetization's and
+// the MCP gateway commands'.
+func (s *server) accountHiddenCapabilities(r *http.Request, acct state.Account) []string {
+	subject := flagSubject(r, acct)
+	hidden := withMonetizationVisibility(mergeHiddenCapabilities(s.hiddenCapabilities(subject),
+		s.realtime.PreviewHiddenCapabilities(acct.ID)), s.apiMonetizationFor(acct.ID))
+	// The CLI shows `mcp auth`, `keys`, `insights` and `replay` from this
+	// (ADR-20261122194324). apid refuses their policies when the flag is off,
+	// so the view hides them then, with or without the capability gate; with
+	// the gate, its parent (mcp-hosting) and plan rules can hide them too.
+	if !s.platformFlagFor(platformflags.MCPGatewayAuth, subject) {
+		hidden = mergeHiddenCapabilities(hidden, []string{mcpGatewayAuthCapability})
+	}
+	return hidden
 }
 
 // withMonetizationVisibility makes the view say what the routes do. A

@@ -88,6 +88,11 @@ type browserArguments struct {
 	// (ADR-20261203195815 §4).
 	LifetimeS  int `json:"lifetime_s"`
 	MaxActions int `json:"max_actions"`
+	// Locale, Timezone and Geolocation are what an opened session's pages
+	// see (ADR-20261204171327 §1).
+	Locale      string                  `json:"locale"`
+	Timezone    string                  `json:"timezone"`
+	Geolocation *api.SandboxGeolocation `json:"geolocation"`
 }
 
 func browserTool() rapTool {
@@ -129,6 +134,19 @@ func browserTool() rapTool {
 					"description": "open's session ends after this many seconds; the plan's longest session when omitted"},
 				"max_actions": map[string]any{"type": "integer", "minimum": 1,
 					"description": "open's session runs at most this many actions; the plan's SandboxBrowserActionsMax when omitted"},
+				"locale": map[string]any{"type": "string", "maxLength": 35,
+					"description": "open's session's language, a BCP 47 tag such as de-DE; the egress proxy's country's, else en-US, when omitted"},
+				"timezone": map[string]any{"type": "string", "maxLength": 64,
+					"description": "open's session's IANA timezone such as Europe/Berlin; the egress proxy's country's, else UTC, when omitted"},
+				"geolocation": map[string]any{"type": "object",
+					"description": "open's session's location, which pages that ask for it get",
+					"properties": map[string]any{
+						"latitude":  map[string]any{"type": "number", "minimum": -90, "maximum": 90},
+						"longitude": map[string]any{"type": "number", "minimum": -180, "maximum": 180},
+						"accuracy": map[string]any{"type": "integer", "minimum": 1, "maximum": api.SandboxGeoAccuracyMaxM,
+							"description": fmt.Sprintf("Metres; %d when omitted", api.SandboxGeoAccuracyDefaultM)},
+					},
+					"required": []string{"latitude", "longitude"}, "additionalProperties": false},
 				"max_chars": map[string]any{"type": "integer", "minimum": 1, "maximum": api.SandboxBrowseMaxChars,
 					"description": fmt.Sprintf("The most page text the snapshot keeps; %d when omitted", api.SandboxBrowserSnapshotDefaultChars)},
 			},
@@ -163,8 +181,9 @@ func browserArgs(raw json.RawMessage) (browserArguments, agentstore.SandboxActio
 		return args, act, "action must be open, navigate, click, hover, type, select, press, scroll, wait, back, snapshot, tab_open, " +
 			"tab_switch, tab_close or close"
 	}
-	if (args.EgressProxy != "" || args.LifetimeS != 0 || args.MaxActions != 0) && args.Action != "open" {
-		return args, act, "egress_proxy, lifetime_s and max_actions are open's; a session keeps what it opened with"
+	if (args.EgressProxy != "" || args.LifetimeS != 0 || args.MaxActions != 0 || args.Locale != "" || args.Timezone != "" ||
+		args.Geolocation != nil) && args.Action != "open" {
+		return args, act, "egress_proxy, lifetime_s, max_actions, locale, timezone and geolocation are open's; a session keeps what it opened with"
 	}
 	if args.Action != "open" && args.SessionID == "" {
 		return args, act, args.Action + " needs the session_id open returned"
@@ -206,7 +225,8 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 	call := agentstore.SandboxTaskCall{EndpointID: grant.EndpointID, ThreadID: grant.ThreadID, ToolCallID: inv.ID, IssuedAt: grant.IssuedAt}
 	if args.Action == "open" {
 		sb, existing, problem := h.BrowserOpen(ctx, caller.Account, agentstore.BrowserOpen{URL: args.URL, MaxChars: act.MaxChars,
-			Record: args.Record, EgressProxy: args.EgressProxy, LifetimeS: args.LifetimeS, MaxActions: args.MaxActions}, call)
+			Record: args.Record, EgressProxy: args.EgressProxy, LifetimeS: args.LifetimeS, MaxActions: args.MaxActions,
+			Locale: args.Locale, Timezone: args.Timezone, Geolocation: args.Geolocation}, call)
 		if problem != nil {
 			if problem.Status < http.StatusInternalServerError {
 				return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: %s: %s", toolBrowser, problem.Title, problem.Detail))

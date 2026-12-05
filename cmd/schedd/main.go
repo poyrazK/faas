@@ -43,6 +43,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/events"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/heartbeatretention"
+	"github.com/onebox-faas/faas/pkg/hostidentity"
 	mirrorRollup "github.com/onebox-faas/faas/pkg/mirror"
 	"github.com/onebox-faas/faas/pkg/objectgc"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -92,7 +93,7 @@ func loadHostAgeIdentities(path string) ([]*age.X25519Identity, error) {
 // scheddServerVerifier permits the registered compute-node identities and the
 // role-specific service leaves that legitimately call schedd. The
 // compute_nodes registry intentionally contains host identities, while the
-// gatewayd, meterd, and vmmd schedd-client leaves carry stable role CNs.
+// gatewayd, meterd, vmmd and agentd schedd-client leaves carry stable role CNs.
 // Applying the registry verifier alone rejects those clients after the
 // standard CA, SAN, and EKU checks have already succeeded.
 func scheddServerVerifier(nodeVerifier wire.NodeVerifier) wire.NodeVerifier {
@@ -101,6 +102,7 @@ func scheddServerVerifier(nodeVerifier wire.NodeVerifier) wire.NodeVerifier {
 	}
 	serviceVerifier := wire.NewInmemNodeVerifier()
 	serviceVerifier.Set([]string{
+		"agentd.faas", // ADR-20261027090013: agent runs and sandbox sessions (pkg/pki FeatureAgentd)
 		"gatewayd.faas",
 		"meterd.faas",
 		"pgproxyd.faas", // ADR-1027: wakes databases, records activity
@@ -798,9 +800,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		vmmRouter.WithSecretGrantor(grantor)
 		go grantor.Run(ctx)
 	}
-	// Workloads reach this installation's API through GREGALE_API_URL; unset
-	// leaves the SDK default, https://api.gregale.dev.
-	engine.WithPublicAPIURL(os.Getenv("FAAS_PUBLIC_API_URL"))
+	// Workloads reach this installation's API through GREGALE_API_URL:
+	// FAAS_PUBLIC_API_URL, else api.<platform domain> (ADR-20261026100000).
+	engine.WithPublicAPIURL(hostidentity.PublicAPIURL(os.Getenv("FAAS_PUBLIC_API_URL"), os.Getenv))
 	engine.WithWorkloadS3(os.Getenv("FAAS_PUBLIC_S3_ENDPOINT"), os.Getenv("FAAS_PUBLIC_S3_REGION"))
 	if leaseGuard != nil {
 		engine.WithTakeoverGuard(leaseGuard)

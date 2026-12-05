@@ -535,8 +535,8 @@ func (s *server) notifyReleaseApproval(ctx context.Context, app state.App, d sta
 	if event == state.ReleaseApprovalEventRequested {
 		// ADR-20261021101117: tell approvers what the release changes. A
 		// diff that cannot be computed leaves the line out.
-		if from, problem := s.releaseDiffBase(ctx, app, d, ""); problem == nil {
-			notice.Changes = s.computeReleaseDiff(ctx, app, from, d).Summary
+		if from, baseline, problem := s.releaseDiffBase(ctx, app, d, "", ""); problem == nil {
+			notice.Changes = s.computeReleaseDiff(ctx, app, from, d, baseline, false, nil).Summary
 		}
 	}
 	payload, err := json.Marshal(notice)

@@ -62,10 +62,12 @@ import type { Problem } from '../models/Problem.js';
 import type { RecordReleaseOutcomeCheckRequest } from '../models/RecordReleaseOutcomeCheckRequest.js';
 import type { RecoverRolloutRequest } from '../models/RecoverRolloutRequest.js';
 import type { ReleaseDiff } from '../models/ReleaseDiff.js';
+import type { ReleaseDiffActivationPage } from '../models/ReleaseDiffActivationPage.js';
 import type { ReleaseEfficiencyResponse } from '../models/ReleaseEfficiencyResponse.js';
 import type { ReleaseOutcomeCheck } from '../models/ReleaseOutcomeCheck.js';
 import type { ReleaseTimeline } from '../models/ReleaseTimeline.js';
 import type { RetryDeploymentRequest } from '../models/RetryDeploymentRequest.js';
+import type { RollbackDatabaseRestorePreview } from '../models/RollbackDatabaseRestorePreview.js';
 import type { RollbackOperation } from '../models/RollbackOperation.js';
 import type { RollbackRequest } from '../models/RollbackRequest.js';
 import type { RolloutTransitionResponse } from '../models/RolloutTransitionResponse.js';
@@ -360,6 +362,7 @@ export class DeploymentsService {
     slug,
     limit = 50,
     before,
+    includeProductionGraph,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -373,6 +376,10 @@ export class DeploymentsService {
      * RFC3339Nano cursor from a previous response's next_before.
      */
     before?: string,
+    /**
+     * Include the app's deployment from the active Production release graph on the first page, when one exists.
+     */
+    includeProductionGraph?: boolean,
   }): CancelablePromise<DeploymentListResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -383,6 +390,7 @@ export class DeploymentsService {
       query: {
         'limit': limit,
         'before': before,
+        'include_production_graph': includeProductionGraph,
       },
       errors: {
         401: `code: unauthorized`,
@@ -393,6 +401,10 @@ export class DeploymentsService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
         `,
       },
     });
@@ -1233,6 +1245,60 @@ export class DeploymentsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Preview a managed database restore for an exact rollback pair.
+   * Read-only check of the database, restore point, and release tasks the copy would roll back past. Starting the rollback rechecks conditions.
+   * @returns RollbackDatabaseRestorePreview The proposed restore for the current pair.
+   * @throws ApiError
+   */
+  public static previewRollbackDatabaseRestore({
+    slug,
+    expectedCurrentDeploymentId,
+    targetDeploymentId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The deployment ID or revision expected to serve all traffic.
+     */
+    expectedCurrentDeploymentId: string,
+    /**
+     * The deployment ID or revision the rollback would restore.
+     */
+    targetDeploymentId: string,
+  }): CancelablePromise<RollbackDatabaseRestorePreview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/database-switches/rollback-preview',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'expected_current_deployment_id': expectedCurrentDeploymentId,
+        'target_deployment_id': targetDeploymentId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The serving pair changed or a rollback or restore condition blocks the preview.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -2152,15 +2218,20 @@ export class DeploymentsService {
   public static getReleaseDiff({
     id,
     against,
+    activation,
   }: {
     /**
      * 32-hex-char opaque ID (NOT canonical UUID).
      */
     id: string,
     /**
-     * The release to compare with; defaults to the release of the same scope that served before this one.
+     * Choose an exact baseline release of this app. The default uses the earliest recorded serving baseline when available.
      */
     against?: string,
+    /**
+     * Select a committed project activation by receipt ID or project release ID. This selection is exclusive with against.
+     */
+    activation?: string,
   }): CancelablePromise<ReleaseDiff> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -2170,6 +2241,7 @@ export class DeploymentsService {
       },
       query: {
         'against': against,
+        'activation': activation,
       },
       errors: {
         400: `code: validation_failed | env_var_invalid_key`,
@@ -2181,6 +2253,58 @@ export class DeploymentsService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List recorded project activations for a deployment.
+   * Returns committed graph switches, newest first. Receipts survive graph expiration and identify unavailable baselines.
+   * @returns ReleaseDiffActivationPage The activation history page.
+   * @throws ApiError
+   */
+  public static listReleaseDiffActivations({
+    id,
+    after,
+    limit = 20,
+  }: {
+    /**
+     * 32-hex-char opaque ID (NOT canonical UUID).
+     */
+    id: string,
+    /**
+     * Opaque next-page cursor returned by the previous page.
+     */
+    after?: string,
+    /**
+     * Maximum number of deployment serving events to return.
+     */
+    limit?: number,
+  }): CancelablePromise<ReleaseDiffActivationPage> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/deployments/{id}/diff/activations',
+      path: {
+        'id': id,
+      },
+      query: {
+        'after': after,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
         `,
       },
     });

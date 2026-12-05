@@ -10753,6 +10753,14 @@ const (
 	EdgeWAFEmergencyMsPerNetworkPerSecond    = 50
 	EdgeWAFEmergencyMsPerNetworkBurst        = 100
 	EdgeWAFEmergencyNetworkRetryAfterSeconds = 1
+	// EdgeWAFEmergencyNetworkSlotSharePercent is the share of a gateway's
+	// emergency check slots (at least one) one client network may hold for
+	// an app while every slot is busy. Without it a flood's checks under
+	// its time share queue for a slot and some pass unchecked after the
+	// slot wait; with it the flood's checks beyond its share get the same
+	// 429 (ADR-20261202210153 amendment 5). A free slot still goes to any
+	// check.
+	EdgeWAFEmergencyNetworkSlotSharePercent = 25
 	// EdgeWAFEmergencyEventsPerRuleApp is how many matches of one emergency
 	// rule on one app a gateway keeps as events per minute, and
 	// EdgeWAFEmergencyEventsMax how many emergency events it keeps per
@@ -12373,6 +12381,9 @@ func EffectiveRetryMaxAttempts(requested, planLimit int) int {
 const (
 	JobInputManifestMaxBytes         int64 = 16 << 20
 	JobArtifactDownloadURLExpiresSec int64 = 300
+	// Gateway-safe verification is bounded at both the control plane and the gateway.
+	JobArtifactVerificationMaxBytes int64 = 64 << 20
+	JobArtifactVerificationSlots          = 4
 )
 
 var (
@@ -18659,6 +18670,13 @@ const (
 	DataAPIChangeEventsOwnerRequests = 1
 	DataAPIStorageTransferTimeout    = 120 * time.Second
 	DataAPIStorageSignedURLTTL       = 60 * time.Second
+	// A caller may ask for a longer signed link, up to SigV4's own 7-day
+	// cap, and name the file a browser saves it as (ADR-20261021101510
+	// amendment 4). The sign request's JSON body is at most
+	// DataAPIStorageSignBodyMaxBytes.
+	DataAPIStorageSignedURLMaxTTL      = 7 * 24 * time.Hour
+	DataAPIStorageSignBodyMaxBytes     = 4 << 10
+	DataAPIStorageDownloadNameMaxBytes = 255
 	// One signed-in user or anonymous visitor holds at most this many of an
 	// instance's transfers, so one slow client cannot keep storage busy for
 	// everyone. Server keys (trusted backends) are bounded only by the total.
@@ -22122,3 +22140,11 @@ func SessionActionsCap(limit, sessionMax int) int {
 	}
 	return limit
 }
+
+// Sandbox session locations (ADR-20261204171327 §1): a browser session's
+// geolocation is at most SandboxGeoAccuracyMaxM metres uncertain, and one
+// that names none is SandboxGeoAccuracyDefaultM.
+var (
+	SandboxGeoAccuracyMaxM     = 100000
+	SandboxGeoAccuracyDefaultM = 100
+)

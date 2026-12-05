@@ -3,6 +3,7 @@ package state
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"maps"
@@ -20,11 +21,12 @@ import (
 // The credential secret remains sealed. Ordinary PUT authority names one
 // durable receipt; multipart PUT authority names one fixed session and part.
 type ObjectURLCapability struct {
-	Request   api.ObjectSignRequest
-	APIKeyID  string
-	ReceiptID string
-	ExpiresAt time.Time
-	Multipart *ObjectURLMultipartPart
+	Request     api.ObjectSignRequest
+	APIKeyID    string
+	ReceiptID   string
+	ExpiresAt   time.Time
+	Multipart   *ObjectURLMultipartPart
+	JobArtifact *ObjectURLJobArtifact
 }
 
 // ObjectURLMultipartPart identifies an owned fixed-size session, never a
@@ -35,9 +37,22 @@ type ObjectURLMultipartPart struct {
 	ChecksumSHA256 string `json:"checksum_sha256,omitempty"`
 }
 
+// ObjectURLJobArtifact pins a managed output by its exact bytes. Only apid's
+// authorized Job route sets it; it is not an ObjectSignRequest input.
+type ObjectURLJobArtifact struct {
+	SizeBytes int64  `json:"size_bytes"`
+	SHA256    string `json:"sha256"`
+}
+
+func (a ObjectURLJobArtifact) valid() bool {
+	digest, err := hex.DecodeString(a.SHA256)
+	return err == nil && len(digest) == 32 && a.SHA256 == strings.ToLower(a.SHA256) && a.SizeBytes >= 0 && a.SizeBytes <= api.JobArtifactVerificationMaxBytes
+}
+
 type objectURLRequestEnvelope struct {
 	api.ObjectSignRequest
-	Multipart *ObjectURLMultipartPart `json:"multipart,omitempty"`
+	Multipart   *ObjectURLMultipartPart `json:"multipart,omitempty"`
+	JobArtifact *ObjectURLJobArtifact   `json:"job_artifact,omitempty"`
 }
 
 type ObjectMultipartURLCapabilityStore interface {
@@ -61,6 +76,10 @@ func (u *ObjectURLCapability) Clone() *ObjectURLCapability {
 		return nil
 	}
 	out := *u
+	if u.JobArtifact != nil {
+		proof := *u.JobArtifact
+		out.JobArtifact = &proof
+	}
 	if u.Multipart != nil {
 		part := *u.Multipart
 		out.Multipart = &part
@@ -137,7 +156,10 @@ func objectURLRequestJSON(u *ObjectURLCapability) ([]byte, error) {
 	if u.Multipart != nil && !validObjectURLMultipartRequest(u) {
 		return nil, ErrInvalidArgument
 	}
-	b, err := json.Marshal(objectURLRequestEnvelope{ObjectSignRequest: u.Request, Multipart: u.Multipart})
+	if u.JobArtifact != nil && (!u.JobArtifact.valid() || u.Request.Method != http.MethodGet || u.Multipart != nil || u.Request.ChecksumMode != "") {
+		return nil, ErrInvalidArgument
+	}
+	b, err := json.Marshal(objectURLRequestEnvelope{ObjectSignRequest: u.Request, Multipart: u.Multipart, JobArtifact: u.JobArtifact})
 	// PostgreSQL's jsonb text includes field separators. Reserve their
 	// worst-case whitespace too, so a memory-admitted descriptor also fits
 	// the bounded SQL decoder after its canonical serialization.
@@ -164,7 +186,7 @@ func objectURLCapabilityFromJSON(b []byte, key, receipt string, expiry time.Time
 	if err := d.Decode(&envelope); err != nil || !validObjectURLRequest(envelope.ObjectSignRequest) || expiry.IsZero() {
 		return nil, ErrConflict
 	}
-	u.Request, u.Multipart = envelope.ObjectSignRequest, envelope.Multipart
+	u.Request, u.Multipart, u.JobArtifact = envelope.ObjectSignRequest, envelope.Multipart, envelope.JobArtifact
 	if err := d.Decode(new(any)); err != io.EOF {
 		return nil, ErrConflict
 	}

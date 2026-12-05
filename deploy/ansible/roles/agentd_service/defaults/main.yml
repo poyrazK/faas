@@ -28,6 +28,21 @@ faas_agentd_approval_deadline_credit: false
 # The S3 gateway's https origin for bucket deliveries; empty fails them.
 faas_agentd_s3_endpoint: ""
 
+# Where agentd dials schedd. Empty keeps agentd's default local unix socket
+# (/run/faas/schedd.sock). A tcp:// target is a control plane whose schedd
+# listens only on mTLS TCP (the manifest generator sets the same target as
+# meterd's): the role then issues agentd's own client leaf, agentd.faas
+# (pkg/pki feature "agentd"), which schedd admits by name.
+faas_agentd_schedd_target: ""
+
+# Sandbox sessions (ADR-20261027090013). schedd must run them too
+# (FAAS_SCHEDD_SANDBOXES=1 with agent runs and an agent node pool); see
+# docs/runbooks/SandboxSessionsSwitchOn.md.
+faas_agentd_sandboxes: false
+# Persisted sandbox workspaces (ADR-20261027090013 step 7), stored in the
+# artifact store (storage.env). Needs faas_agentd_sandboxes.
+faas_agentd_sandbox_workspaces: false
+
 # Loopback /metrics (agent_deliveries_total and friends).
 faas_agentd_metrics_listen: "127.0.0.1:9109"
 

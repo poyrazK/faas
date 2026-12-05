@@ -765,10 +765,12 @@ func (q *Queries) CountSandboxSessionDomains(ctx context.Context, db DBTX, sessi
 }
 
 const createSandboxEgressProxy = `-- name: CreateSandboxEgressProxy :one
-INSERT INTO sandbox_egress_proxies (id, account_id, name, host, port, scheme, sealed_url, aup_accepted_by, aup_accepted_at)
+INSERT INTO sandbox_egress_proxies (id, account_id, name, host, port, scheme, sealed_url, aup_accepted_by, aup_accepted_at, country)
 VALUES ($1::text::uuid, $2::text::uuid, $3::text, $4::text,
-  $5::integer, $6::text, $7::bytea, $8::text::uuid, now())
-RETURNING id::text AS id, name, host, port, scheme, aup_accepted_by::text AS aup_accepted_by, aup_accepted_at, created_at
+  $5::integer, $6::text, $7::bytea, $8::text::uuid, now(),
+  $9::text)
+RETURNING id::text AS id, name, host, port, scheme, aup_accepted_by::text AS aup_accepted_by, aup_accepted_at, created_at,
+  coalesce(country, '')::text AS country
 `
 
 type CreateSandboxEgressProxyParams struct {
@@ -780,6 +782,7 @@ type CreateSandboxEgressProxyParams struct {
 	Scheme        string
 	SealedUrl     []byte
 	AupAcceptedBy string
+	Country       pgtype.Text
 }
 
 type CreateSandboxEgressProxyRow struct {
@@ -791,6 +794,7 @@ type CreateSandboxEgressProxyRow struct {
 	AupAcceptedBy string
 	AupAcceptedAt pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
+	Country       string
 }
 
 // apid registers an account's egress proxy (ADR-20261202083459 §1), within
@@ -805,6 +809,7 @@ func (q *Queries) CreateSandboxEgressProxy(ctx context.Context, db DBTX, arg Cre
 		arg.Scheme,
 		arg.SealedUrl,
 		arg.AupAcceptedBy,
+		arg.Country,
 	)
 	var i CreateSandboxEgressProxyRow
 	err := row.Scan(
@@ -816,6 +821,7 @@ func (q *Queries) CreateSandboxEgressProxy(ctx context.Context, db DBTX, arg Cre
 		&i.AupAcceptedBy,
 		&i.AupAcceptedAt,
 		&i.CreatedAt,
+		&i.Country,
 	)
 	return i, err
 }
@@ -2151,6 +2157,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
   coalesce(vcpu, 0)::integer AS vcpu, coalesce(volume_gb, 0)::integer AS volume_gb, pause_requested_at, resume_requested_at,
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
+  coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -2200,6 +2207,11 @@ type GetSandboxSessionRow struct {
 	Durability          string
 	ResumedCold         bool
 	ForkedFrom          string
+	Locale              string
+	Timezone            string
+	GeoLatitude         pgtype.Float8
+	GeoLongitude        pgtype.Float8
+	GeoAccuracyM        pgtype.Int4
 	StoredBytes         int64
 }
 
@@ -2241,6 +2253,11 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.Durability,
 		&i.ResumedCold,
 		&i.ForkedFrom,
+		&i.Locale,
+		&i.Timezone,
+		&i.GeoLatitude,
+		&i.GeoLongitude,
+		&i.GeoAccuracyM,
 		&i.StoredBytes,
 	)
 	return i, err
@@ -2274,7 +2291,8 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(cap.session_id::text, '')::text AS capture_session_id,
   (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded,
   coalesce(sb.egress_proxy_id::text, '')::text AS egress_proxy_id,
-  coalesce(ep.sealed_url, ''::bytea)::bytea AS egress_proxy_sealed
+  coalesce(ep.sealed_url, ''::bytea)::bytea AS egress_proxy_sealed,
+  coalesce(sb.locale, '')::text AS locale, coalesce(sb.timezone, '')::text AS timezone, sb.geo_latitude, sb.geo_longitude, sb.geo_accuracy_m
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
  LEFT JOIN sandbox_egress_proxies ep ON ep.id=sb.egress_proxy_id AND ep.account_id=sb.account_id
  LEFT JOIN sandbox_session_captures cap ON (sb.fork_capture_id IS NOT NULL AND cap.id=sb.fork_capture_id)
@@ -2335,6 +2353,11 @@ type GetSandboxSessionClaimRow struct {
 	CaptureUploaded          bool
 	EgressProxyID            string
 	EgressProxySealed        []byte
+	Locale                   string
+	Timezone                 string
+	GeoLatitude              pgtype.Float8
+	GeoLongitude             pgtype.Float8
+	GeoAccuracyM             pgtype.Int4
 }
 
 // A session that starts from a persisted workspace carries its archive's
@@ -2388,6 +2411,11 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.CaptureUploaded,
 		&i.EgressProxyID,
 		&i.EgressProxySealed,
+		&i.Locale,
+		&i.Timezone,
+		&i.GeoLatitude,
+		&i.GeoLongitude,
+		&i.GeoAccuracyM,
 	)
 	return i, err
 }
@@ -3151,11 +3179,12 @@ func (q *Queries) InsertSandboxBrowserRecordingSegment(ctx context.Context, db D
 
 const insertSandboxFork = `-- name: InsertSandboxFork :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
-  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,max_actions)
+  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,max_actions,
+  locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
-  src.egress_proxy_id, src.max_actions
+  src.egress_proxy_id, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m
  FROM sandbox_sessions src WHERE src.id=$5::text::uuid AND src.account_id=$6::text::uuid
 RETURNING id::text AS id
 `
@@ -3170,7 +3199,8 @@ type InsertSandboxForkParams struct {
 }
 
 // A fork is a new session with its source's machine, network, image and
-// volume size and action cap (ADR-20261203195815 §4), queued until its
+// volume size, action cap (ADR-20261203195815 §4) and locale, timezone and
+// location (ADR-20261204171327 §1), queued until its
 // capture is uploaded.
 func (q *Queries) InsertSandboxFork(ctx context.Context, db DBTX, arg InsertSandboxForkParams) (string, error) {
 	row := db.QueryRow(ctx, insertSandboxFork,
@@ -3189,14 +3219,15 @@ func (q *Queries) InsertSandboxFork(ctx context.Context, db DBTX, arg InsertSand
 const insertSandboxSession = `-- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
   image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,
-  max_actions)
+  max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
   $13::text::uuid,$14::boolean,$15::text,$16::text,
   $17::integer,$18::text[],$19::text[],
   $20::smallint,$21::integer,$22::text,$23::text::uuid,
-  $24::integer)
+  $24::integer,$25::text,$26::text,$27::double precision,
+  $28::double precision,$29::integer)
 RETURNING id::text AS id
 `
 
@@ -3225,6 +3256,11 @@ type InsertSandboxSessionParams struct {
 	DesktopResolution   pgtype.Text
 	EgressProxyID       pgtype.Text
 	MaxActions          pgtype.Int4
+	Locale              pgtype.Text
+	Timezone            pgtype.Text
+	GeoLatitude         pgtype.Float8
+	GeoLongitude        pgtype.Float8
+	GeoAccuracyM        pgtype.Int4
 }
 
 func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertSandboxSessionParams) (string, error) {
@@ -3253,6 +3289,11 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.DesktopResolution,
 		arg.EgressProxyID,
 		arg.MaxActions,
+		arg.Locale,
+		arg.Timezone,
+		arg.GeoLatitude,
+		arg.GeoLongitude,
+		arg.GeoAccuracyM,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -4234,7 +4275,8 @@ func (q *Queries) ListSandboxBrowserRecordings(ctx context.Context, db DBTX, arg
 }
 
 const listSandboxEgressProxies = `-- name: ListSandboxEgressProxies :many
-SELECT id::text AS id, name, host, port, scheme, aup_accepted_by::text AS aup_accepted_by, aup_accepted_at, created_at
+SELECT id::text AS id, name, host, port, scheme, aup_accepted_by::text AS aup_accepted_by, aup_accepted_at, created_at,
+  coalesce(country, '')::text AS country
   FROM sandbox_egress_proxies WHERE account_id=$1::text::uuid ORDER BY name
 `
 
@@ -4247,6 +4289,7 @@ type ListSandboxEgressProxiesRow struct {
 	AupAcceptedBy string
 	AupAcceptedAt pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
+	Country       string
 }
 
 func (q *Queries) ListSandboxEgressProxies(ctx context.Context, db DBTX, accountID string) ([]ListSandboxEgressProxiesRow, error) {
@@ -4267,6 +4310,7 @@ func (q *Queries) ListSandboxEgressProxies(ctx context.Context, db DBTX, account
 			&i.AupAcceptedBy,
 			&i.AupAcceptedAt,
 			&i.CreatedAt,
+			&i.Country,
 		); err != nil {
 			return nil, err
 		}
@@ -4368,6 +4412,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
   coalesce(vcpu, 0)::integer AS vcpu, coalesce(volume_gb, 0)::integer AS volume_gb, pause_requested_at, resume_requested_at,
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
+  coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -4424,6 +4469,11 @@ type ListSandboxSessionsRow struct {
 	Durability          string
 	ResumedCold         bool
 	ForkedFrom          string
+	Locale              string
+	Timezone            string
+	GeoLatitude         pgtype.Float8
+	GeoLongitude        pgtype.Float8
+	GeoAccuracyM        pgtype.Int4
 	StoredBytes         int64
 }
 
@@ -4478,6 +4528,11 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.Durability,
 			&i.ResumedCold,
 			&i.ForkedFrom,
+			&i.Locale,
+			&i.Timezone,
+			&i.GeoLatitude,
+			&i.GeoLongitude,
+			&i.GeoAccuracyM,
 			&i.StoredBytes,
 		); err != nil {
 			return nil, err
@@ -7135,7 +7190,7 @@ func (q *Queries) SandboxEgressProxyExists(ctx context.Context, db DBTX, arg San
 }
 
 const sandboxEgressProxyIDByName = `-- name: SandboxEgressProxyIDByName :one
-SELECT id::text AS id FROM sandbox_egress_proxies
+SELECT id::text AS id, coalesce(country, '')::text AS country FROM sandbox_egress_proxies
  WHERE account_id=$1::text::uuid AND name=$2::text
 `
 
@@ -7144,11 +7199,17 @@ type SandboxEgressProxyIDByNameParams struct {
 	Name      string
 }
 
-func (q *Queries) SandboxEgressProxyIDByName(ctx context.Context, db DBTX, arg SandboxEgressProxyIDByNameParams) (string, error) {
+type SandboxEgressProxyIDByNameRow struct {
+	ID      string
+	Country string
+}
+
+// The proxy's id and the country it exits in (ADR-20261204171327 §2).
+func (q *Queries) SandboxEgressProxyIDByName(ctx context.Context, db DBTX, arg SandboxEgressProxyIDByNameParams) (SandboxEgressProxyIDByNameRow, error) {
 	row := db.QueryRow(ctx, sandboxEgressProxyIDByName, arg.AccountID, arg.Name)
-	var id string
-	err := row.Scan(&id)
-	return id, err
+	var i SandboxEgressProxyIDByNameRow
+	err := row.Scan(&i.ID, &i.Country)
+	return i, err
 }
 
 const sandboxEgressProxyInUse = `-- name: SandboxEgressProxyInUse :one

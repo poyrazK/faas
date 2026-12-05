@@ -110,6 +110,9 @@ type AppTask struct {
 	// (ADR-230): it starts only while fewer than RunLimit of the account's
 	// capped tasks are restoring or running. Nil is not gated.
 	RunLimit *int
+
+	// In-memory equivalent of migration_task_postgres_evidence.
+	migrationPostgres *ReleasePostgresBindings
 }
 
 const (

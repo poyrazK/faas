@@ -274,3 +274,45 @@ each sending its full share.
 Rejected: refusing every over-budget check, app-wide budget included. A
 flood across many networks would then refuse the app's real users along
 with it, turning a check budget into a denial of service.
+
+## Amendment 5 (2026-12-05): per-network share of the check slots
+
+Amendment 4 holds under a real flood, with one gap. On the EC2 test box
+(`TestEdgeWAFEmergencyNetworkBudget_E2E`, gatewayd-public in front) one /24
+sent about 820 requests a second to one app with GM-0001 in block mode: 5,322
+of them got 429, and all 20 Log4Shell requests from a second network were
+blocked. But 20 of the flood's own requests (0.24%) skipped unchecked as
+`account_share`: a check under its time share still queues for one of the
+gateway's emergency slots (2 on 4 vCPU), and one that waits past the slot
+wait passes, block rule or not. A flood's queued checks are what keep the
+slots busy, so the flooding network is the one whose requests slip through,
+and an exploit among them passes with them.
+
+1. While every emergency slot is busy, a client network (as in amendment 4)
+   may hold at most `EdgeWAFEmergencyNetworkSlotSharePercent` (25%, at
+   least one) of them for an app. A check whose network already holds its
+   share does not wait for a slot: it is a `network_budget` skip, refused
+   with 429 while a block rule applies and passed unchecked under observe
+   rules only, as in amendment 4. A free slot still goes to any check, so a
+   network alone on a quiet gateway uses every slot.
+2. A slot a check frees goes to a waiting check first (ADR-831 amendment
+   16), so another network's check waits behind at most the flood's share,
+   not its whole queue.
+
+Measured the same way with the share: 5,339 of the flood's requests got
+429, all 20 Log4Shell requests from the second network were blocked, and no
+check was skipped unchecked (one run each; the box was otherwise idle).
+
+Consequences: a network flooding while a block rule applies gets 429s as
+soon as it holds its slot share instead of queueing, and other networks
+keep their slots. A busy gateway can still skip a within-share network's
+check as `busy` after the slot wait; that is the general overload case, not
+one network's flood.
+A legitimate network with many concurrent requests to one app (a large NAT)
+gets 429s only while the gateway's slots are all busy and a block rule
+applies; the remedies are amendment 4's.
+
+Rejected: charging slot waiting to the network's time budget (the flood's
+checks still queue and slip through until its budget runs out), and
+refusing every `busy` skip while a block rule applies (real users of a busy
+gateway would get 429s).

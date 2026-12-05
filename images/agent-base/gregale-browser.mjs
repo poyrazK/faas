@@ -61,6 +61,8 @@
 //
 // start saves downloads into /workspace/downloads, each at most
 // GREGALE_BROWSER_DOWNLOAD_MAX_MB (vmmd sets the plan's; 0 denies them).
+// GREGALE_BROWSER_LOCALE, GREGALE_BROWSER_TIMEZONE and GREGALE_BROWSER_GEO
+// (lat,long,accuracy) set what pages see (ADR-20261204171327 §3).
 //
 // Only Node built-ins: it runs from the read-only agent-base drive0.
 import { execFileSync, spawn } from 'node:child_process';
@@ -218,7 +220,7 @@ function chromiumUserAgent(path) {
 }
 
 // launch starts Chromium with CDP on CDP_PORT.
-function launch(profile, extra) {
+function launch(profile, extra, settings = localeSettings()) {
   mkdirSync(profile, { recursive: true });
   // --no-sandbox: the microVM is the sandbox, and the guest has no user
   // namespaces for Chromium's own. The background flags keep Chromium from
@@ -226,8 +228,139 @@ function launch(profile, extra) {
   const args = ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run',
     '--no-default-browser-check', '--window-size=1280,800', '--disable-background-networking', '--disable-component-update', '--disable-sync',
     '--disable-domain-reliability', '--metrics-recording-only', '--no-pings', '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${CDP_PORT}`,
-    '--remote-allow-origins=*', `--user-data-dir=${profile}`, ...browserIdentityArgs(chromiumUserAgent(chromiumPath())), ...extra, 'about:blank'];
-  return spawn(chromiumPath(), args, { stdio: ['ignore', 'inherit', 'inherit'] });
+    '--remote-allow-origins=*', `--user-data-dir=${profile}`, ...browserIdentityArgs(chromiumUserAgent(chromiumPath())),
+    ...localeArgs(settings), ...extra, 'about:blank'];
+  const env = { ...process.env, ...localeEnv(settings) };
+  return spawn(chromiumPath(), args, { stdio: ['ignore', 'inherit', 'inherit'], env });
+}
+
+// localeSettings reads the session's locale, timezone and location from
+// the start command's environment (ADR-20261204171327 §3). vmmd checked
+// them; a value that does not match its pattern here is left out.
+export function localeSettings(env = process.env) {
+  const out = {};
+  const locale = env.GREGALE_BROWSER_LOCALE || '';
+  if (/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/.test(locale)) {
+    out.locale = locale;
+  }
+  const tz = env.GREGALE_BROWSER_TIMEZONE || '';
+  if (tz.length <= 64 && /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/.test(tz)) {
+    out.timezone = tz;
+  }
+  const geo = (env.GREGALE_BROWSER_GEO || '').split(',').map(Number);
+  if (geo.length === 3 && geo.every(Number.isFinite) && Math.abs(geo[0]) <= 90 && Math.abs(geo[1]) <= 180 && geo[2] >= 1 && geo[2] <= 100000) {
+    out.geo = { latitude: geo[0], longitude: geo[1], accuracy: geo[2] };
+  }
+  return out;
+}
+
+// localeEnv is Chromium's environment for settings: TZ, every page's zone.
+// (LANG does not move headless Chromium's Intl locale: the override does.)
+export function localeEnv(settings) {
+  return settings.timezone ? { TZ: settings.timezone } : {};
+}
+
+// localeArgs are Chromium's flags for settings: its UI language, which
+// navigator.language follows, and its Accept-Language header.
+export function localeArgs(settings) {
+  if (!settings.locale) {
+    return [];
+  }
+  const lang = settings.locale.split('-')[0];
+  const accept = lang === settings.locale ? settings.locale : `${settings.locale},${lang}`;
+  return [`--lang=${settings.locale}`, `--accept-lang=${accept}`];
+}
+
+// localePageCommands are the DevTools commands that give one page of the
+// browser's default context the session's settings before it runs: the
+// locale (headless Chromium formats Intl in en-US whatever --lang says) and
+// the location. The zone needs none: TZ sets it for every page.
+export function localePageCommands(settings) {
+  const out = [];
+  if (settings.locale) {
+    out.push(['Emulation.setLocaleOverride', { locale: settings.locale }]);
+  }
+  if (settings.geo) {
+    out.push(['Emulation.setGeolocationOverride', settings.geo]);
+  }
+  return out;
+}
+
+// localeOwnsPage reports whether watchLocale sets a page's overrides: only
+// in the browser's default context. A context a client created (Playwright's
+// newContext) keeps its own locale and location, because Blink lets one
+// DevTools client hold a locale override and refuses a second.
+export function localeOwnsPage(targetInfo, createdContexts) {
+  return targetInfo?.type === 'page' && !createdContexts.includes(targetInfo.browserContextId);
+}
+
+// localeWatch is watchLocale's progress: attached() resolves once its
+// current connection has attached and granted (at once without settings),
+// so start and a profile load wait for it before pages can open.
+const localeWatch = {
+  generation: 0,
+  waiters: [],
+  done: true,
+  attached() {
+    return this.done ? Promise.resolve() : new Promise((r) => this.waiters.push(r));
+  },
+  set(done) {
+    this.done = done;
+    if (done) {
+      this.waiters.splice(0).forEach((r) => r());
+    }
+  },
+};
+
+// watchLocale keeps every page the browser opens at the session's location,
+// reconnecting after Chromium restarts (a profile load). It attaches to
+// each page as it is created, paused, sets the override and lets it run;
+// a page whose override failed still runs. The location permission is
+// granted to every origin: the page still asks for it.
+async function watchLocale(port = CDP_PORT, settings = localeSettings()) {
+  const commands = localePageCommands(settings);
+  if (commands.length === 0) {
+    return;
+  }
+  localeWatch.set(false);
+  for (;;) {
+    try {
+      const version = await cdpJSON(port, 'GET', '/json/version');
+      const ws = await connect(version);
+      const closed = new Promise((r) => ws.addEventListener('close', r, { once: true }));
+      const cdp = cdpSession(ws);
+      cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo, waitingForDebugger }) => {
+        // Target.getBrowserContexts lists the contexts clients created, not
+        // the default one.
+        const apply = targetInfo?.type !== 'page'
+          ? Promise.resolve()
+          : cdp.send('Target.getBrowserContexts')
+            .then((r) => r.browserContextIds || [], () => [])
+            .then((created) => localeOwnsPage(targetInfo, created)
+              && Promise.all(commands.map(([m, p]) => cdp.send(m, p, sessionId).catch(() => {}))));
+        apply.finally(() => {
+          if (waitingForDebugger) {
+            cdp.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
+          }
+        });
+      });
+      if (settings.geo) {
+        await cdp.send('Browser.grantPermissions', { permissions: ['geolocation'] });
+      }
+      await cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+      localeWatch.set(true);
+      await closed;
+      localeWatch.set(false);
+    } catch {
+      // Chromium is starting or restarting.
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
+// withinMs resolves when p does or after ms, whichever is first.
+function withinMs(p, ms) {
+  return Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
 }
 
 // prewarm runs Chromium once and stops it, leaving its files in the page
@@ -280,7 +413,9 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
       return;
     }
     reloading = true;
-    const done = (status) => {
+    const done = async (status) => {
+      // The reloaded browser's pages get the session's location first.
+      await withinMs(localeWatch.attached(), 10_000);
       reloading = false;
       writeFileSync(join(stateDir(), 'reloaded'), JSON.stringify(status), { mode: 0o600 });
     };
@@ -293,6 +428,10 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
       done({ ok: false, error: `the profile was not loaded: ${err.message}` });
     });
   });
+  watchLocale().catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
+  // The relay is what the ready check polls: a session is ready once its
+  // pages get its location.
+  await withinMs(localeWatch.attached(), 10_000);
   relay();
   watchDownloads().catch((err) => console.error(`gregale-browser: downloads: ${err.message}`));
   if (live.viewers > 0) {
@@ -331,11 +470,13 @@ export function cdpSession(ws) {
     pending.clear();
   });
   return {
-    send(method, params = {}) {
+    // send sends method; with sessionId, to a page attached through the
+    // browser connection (flatten).
+    send(method, params = {}, sessionId = undefined) {
       const id = ++next;
       return new Promise((resolve, reject) => {
         pending.set(id, { resolve, reject });
-        ws.send(JSON.stringify({ id, method, params }));
+        ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
       });
     },
     on(method, fn) {

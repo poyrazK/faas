@@ -144,6 +144,9 @@ type management struct {
 	taskExecutions               map[string]bool
 	// sandboxTokens caches each sandbox session's data-plane token (sandboxes.go).
 	sandboxTokens map[string]sandboxToken
+	// desktopExec runs the desktop tools' commands; nil means the session's
+	// data-plane exec operation (NewDesktopEvalServer sets its own).
+	desktopExec DesktopExec
 }
 
 // NewServer constructs a management server without making API calls.

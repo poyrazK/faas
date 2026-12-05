@@ -1,16 +1,21 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/routestatus"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // cmdRoutesStatus prints one row per route with every protection that applies
@@ -19,7 +24,7 @@ import (
 func cmdRoutesStatus(args []string) int {
 	flags, positional := splitArgsForFlags(args)
 	fs := newFlagSet("routes status", flag.ContinueOnError)
-	deployment := fs.String("deployment", "", "serving deployment UUID or vN (default: the app's serving deployment)")
+	deployment := fs.String("deployment", "", "deployment UUID or vN (default: the app's serving deployment)")
 	since := fs.String("since", "168h", "observed usage window (default 168h; also accepts 7d or RFC3339)")
 	if err := fs.Parse(flags); err != nil {
 		return 1
@@ -48,13 +53,21 @@ func cmdRoutesStatus(args []string) int {
 	return 0
 }
 
-// routeStatusDeployments picks the app's serving deployment (the live
-// default-scope deployment with the most traffic that is not mid-canary) and
-// any in-flight canary candidate.
+// routeStatusDeployments picks the stable deployment and canary from the
+// gateway's weighted Production lane when no release graph is active.
 func routeStatusDeployments(deployments []api.DeploymentResponse) (serving, candidate string) {
-	best := -1
+	var live []state.Deployment
 	for _, d := range deployments {
-		if d.Status != "live" || d.TrafficPercent <= 0 || d.Scope != "" && d.Scope != "default" {
+		if d.Status == string(state.DeployLive) {
+			live = append(live, state.Deployment{
+				ID: d.ID, Scope: d.Scope, TrafficPercent: d.TrafficPercent,
+				CanaryStep: d.CanaryStep, CanaryTotalSteps: d.CanaryTotalSteps,
+			})
+		}
+	}
+	best := -1
+	for _, d := range state.ProductionRoutingDeployments(live) {
+		if d.TrafficPercent <= 0 {
 			continue
 		}
 		if d.CanaryTotalSteps > 0 && d.CanaryStep < d.CanaryTotalSteps {
@@ -70,48 +83,65 @@ func routeStatusDeployments(deployments []api.DeploymentResponse) (serving, cand
 
 func fetchRouteStatusInputs(ctx context.Context, client *api.Client, slug, deploymentRef, since string) (routestatus.Inputs, error) {
 	in := routestatus.Inputs{App: slug, Since: since, Unavailable: map[string]string{}}
-	deployments, err := client.ListAppDeploymentsAll(ctx, slug)
-	if err != nil {
-		return in, err
+	unavailable := func(section string, err error) {
+		in.Unavailable[section] = routeStatusReason(err)
 	}
-	in.ServingDeploymentID, in.CandidateDeployment = routeStatusDeployments(deployments)
+	graphCtx, cancelGraphRead := ctx, func() {}
 	if deploymentRef != "" {
 		id, err := resolveDeploymentRef(ctx, client, slug, deploymentRef)
 		if err != nil {
 			return in, err
 		}
-		in.ServingDeploymentID = id
+		in.SelectedDeploymentID = id
+		fetchRouteStatusDeploymentEvidence(ctx, client, slug, id, &in, unavailable)
+		graphCtx, cancelGraphRead = context.WithTimeout(ctx, api.RouteAnalyticsQueryTimeout)
 	}
-	unavailable := func(section string, err error) {
-		in.Unavailable[section] = routeStatusReason(err)
+	deployments, graphDeploymentID, graphCandidateID, graphErr := client.ListAppDeploymentsForProductionRouting(graphCtx, slug)
+	cancelGraphRead()
+	if graphErr != nil && (in.SelectedDeploymentID == "" || isNotFound(graphErr) ||
+		isHTTPStatus(graphErr, http.StatusUnauthorized) || isHTTPStatus(graphErr, http.StatusForbidden)) {
+		return in, graphErr
 	}
-	if in.ServingDeploymentID == "" {
-		in.Unavailable["traffic"], in.Unavailable["contract"] = "no live deployment serves traffic", "no live deployment serves traffic"
-	} else {
-		if usage, err := client.GetAppRouteCustomerUsage(ctx, slug, api.RouteCustomerUsageOptions{DeploymentID: in.ServingDeploymentID, Since: since}); err != nil {
-			unavailable("traffic", err)
-		} else {
-			in.Usage = &usage
+	if graphErr == nil {
+		serving, candidate := graphDeploymentID, graphCandidateID
+		if serving == "" {
+			serving, candidate = routeStatusDeployments(deployments)
 		}
-		if doc, err := client.GetAppsDeploymentOpenAPIDoc(ctx, slug, in.ServingDeploymentID); err != nil {
-			unavailable("contract", err)
-		} else {
-			in.Contract, in.ContractCaptured = routestatus.OperationsFromDoc(doc.Doc), true
+		if in.SelectedDeploymentID == "" {
+			in.ServingDeploymentID, in.CandidateDeployment = serving, candidate
+		} else if candidate == in.SelectedDeploymentID {
+			in.CandidateDeployment = candidate
 		}
 	}
-	if gate, err := client.GetRouteHealthGate(ctx, slug); err != nil {
-		unavailable("canary", err)
-	} else {
-		in.HealthGate = &gate
-		if in.CandidateDeployment != "" && len(gate.Routes) > 0 {
-			if report, err := client.GetRouteHealthReport(ctx, slug, in.CandidateDeployment); err != nil {
-				unavailable("canary_report", err)
-			} else {
-				in.HealthReport = &report
+	target := cmp.Or(in.SelectedDeploymentID, in.ServingDeploymentID)
+	if in.SelectedDeploymentID == "" {
+		fetchRouteStatusDeploymentEvidence(ctx, client, slug, target, &in, unavailable)
+	}
+	usingProjectGraph := graphDeploymentID != "" && (deploymentRef == "" || target == graphDeploymentID || target == graphCandidateID)
+	if graphErr != nil {
+		unavailable("canary", graphErr)
+	} else if usingProjectGraph {
+		in.Unavailable["canary"] = "project graphs use project release verification"
+	} else if in.SelectedDeploymentID == "" || in.CandidateDeployment == in.SelectedDeploymentID {
+		if gate, err := client.GetRouteHealthGate(ctx, slug); err != nil {
+			unavailable("canary", err)
+		} else {
+			in.HealthGate = &gate
+			if in.CandidateDeployment != "" && len(gate.Routes) > 0 {
+				report, err := client.GetRouteHealthReport(ctx, slug, in.CandidateDeployment)
+				switch {
+				case err != nil:
+					unavailable("canary_report", err)
+				case report.Revision != gate.Revision:
+					in.HealthGate = nil
+					unavailable("canary", errors.New("the canary gate configuration changed while reading its report"))
+				default:
+					in.HealthReport = &report
+				}
 			}
 		}
 	}
-	fetchRouteStatusProduction(ctx, client, slug, &in, unavailable)
+	fetchRouteStatusProduction(ctx, client, slug, target, &in, graphDeploymentID != "" || deploymentRef != "", unavailable)
 	if advice, err := client.GetRouteAdvice(ctx, slug, api.RouteAdviceOptions{Since: since}); err != nil {
 		unavailable("advice", err)
 	} else {
@@ -130,7 +160,30 @@ func fetchRouteStatusInputs(ctx context.Context, client *api.Client, slug, deplo
 	return in, nil
 }
 
-func fetchRouteStatusProduction(ctx context.Context, client *api.Client, slug string, in *routestatus.Inputs, unavailable func(string, error)) {
+func fetchRouteStatusDeploymentEvidence(ctx context.Context, client *api.Client, slug, target string, in *routestatus.Inputs, unavailable func(string, error)) {
+	if target == "" {
+		err := errors.New("no live deployment serves traffic")
+		unavailable("traffic", err)
+		unavailable("contract", err)
+		return
+	}
+	if usage, err := client.GetAppRouteCustomerUsage(ctx, slug, api.RouteCustomerUsageOptions{DeploymentID: target, Since: in.Since}); err != nil {
+		unavailable("traffic", err)
+	} else {
+		in.Usage = &usage
+	}
+	if doc, err := client.GetAppsDeploymentOpenAPIDoc(ctx, slug, target); err != nil {
+		unavailable("contract", err)
+	} else {
+		in.Contract = routestatus.OperationsFromDoc(doc.Doc)
+		in.ContractCaptured = !doc.Truncated
+		if doc.Truncated {
+			unavailable("contract", errors.New("captured OpenAPI contract is truncated"))
+		}
+	}
+}
+
+func fetchRouteStatusProduction(ctx context.Context, client *api.Client, slug, target string, in *routestatus.Inputs, requireDeploymentMatch bool, unavailable func(string, error)) {
 	monitor, err := client.GetRouteMonitor(ctx, slug)
 	if err != nil {
 		unavailable("production", err)
@@ -140,16 +193,52 @@ func fetchRouteStatusProduction(ctx context.Context, client *api.Client, slug st
 	if !monitor.Enabled {
 		return
 	}
-	if report, err := client.GetRouteMonitorReport(ctx, slug); err != nil {
+	report, err := client.GetRouteMonitorReport(ctx, slug)
+	if err == nil {
+		switch {
+		case report.Revision != monitor.Revision:
+			in.Monitor = nil
+			err = errors.New("the production monitor configuration changed while reading its report")
+		case target == "" || report.DeploymentID != target:
+			err = errors.New("the production monitor report does not cover the selected deployment")
+		}
+	}
+	if err != nil {
 		unavailable("production_report", err)
+		if requireDeploymentMatch {
+			in.Monitor = nil
+		}
 	} else {
 		in.MonitorReport = &report
 	}
-	if page, err := client.ListRouteMonitorIncidents(ctx, slug, 1, ""); err != nil {
-		unavailable("incidents", err)
-	} else if len(page.Incidents) > 0 {
-		in.LatestIncident = &page.Incidents[0]
+	if target != "" {
+		in.LatestIncident, err = latestRouteStatusIncident(ctx, client, slug, target)
+		if err != nil {
+			unavailable("incidents", err)
+		}
 	}
+}
+
+func latestRouteStatusIncident(ctx context.Context, client *api.Client, slug, target string) (*api.RouteMonitorIncident, error) {
+	found := errors.New("matching route incident found")
+	var incident *api.RouteMonitorIncident
+	fetch := func(ctx context.Context, before string) ([]api.RouteMonitorIncident, string, error) {
+		page, err := client.ListRouteMonitorIncidents(ctx, slug, api.RouteMonitorMaxPage, before)
+		return page.Incidents, page.NextBefore, err
+	}
+	_, err := walkListPages(ctx, "", true, fetch, func(incidents []api.RouteMonitorIncident) error {
+		if i := slices.IndexFunc(incidents, func(incident api.RouteMonitorIncident) bool {
+			return incident.DeploymentID == target
+		}); i >= 0 {
+			incident = &incidents[i]
+			return found
+		}
+		return nil
+	})
+	if errors.Is(err, found) {
+		return incident, nil
+	}
+	return nil, err
 }
 
 func routeStatusReason(err error) string {
@@ -162,7 +251,9 @@ func routeStatusReason(err error) string {
 
 func renderRouteStatus(w io.Writer, s routestatus.Status) {
 	_, _ = fmt.Fprintf(w, "Routes for %s", s.App)
-	if s.ServingDeploymentID != "" {
+	if s.SelectedDeploymentID != "" {
+		_, _ = fmt.Fprintf(w, " — selected %s", s.SelectedDeploymentID)
+	} else if s.ServingDeploymentID != "" {
 		_, _ = fmt.Fprintf(w, " — serving %s", s.ServingDeploymentID)
 	}
 	if s.CandidateDeployment != "" {
@@ -171,10 +262,23 @@ func renderRouteStatus(w io.Writer, s routestatus.Status) {
 	// REQUESTS counts the serving deployment only. Unlabelled, mcp-canary's
 	// 61 read as the app's week while `api route activity` said 193 (prod
 	// hunt r61).
-	if s.ServingDeploymentID != "" {
+	if s.SelectedDeploymentID != "" {
+		_, _ = fmt.Fprintf(w, "\nTraffic to the selected deployment over %s (observed telemetry only)\n", s.Since)
+	} else if s.ServingDeploymentID != "" {
 		_, _ = fmt.Fprintf(w, "\nTraffic to the serving deployment over %s (observed telemetry only; `api route activity` counts every deployment)\n", s.Since)
 	} else {
 		_, _ = fmt.Fprintf(w, "\nTraffic observed over %s (observed telemetry only)\n", s.Since)
+	}
+	if traffic := s.Traffic; traffic != nil {
+		if traffic.From != "" && traffic.Until != "" {
+			_, _ = fmt.Fprintf(w, "Observation window: %s to %s\n", traffic.From, traffic.Until)
+		}
+		if traffic.WindowClamped {
+			_, _ = fmt.Fprintln(w, "The requested traffic window was shortened by retention.")
+		}
+		if traffic.RoutesTruncated {
+			_, _ = fmt.Fprintf(w, "Traffic data is limited to %d routes. Missing counts are unknown.\n", traffic.RoutesLimit)
+		}
 	}
 	_, _ = fmt.Fprintf(w, "%d routes · %d protected · %d with automatic rollback · %d with traffic but no protection\n\n", s.Summary.Routes, s.Summary.Protected, s.Summary.Rollback, s.Summary.Unprotected)
 	if len(s.Routes) == 0 {
@@ -191,7 +295,11 @@ func renderRouteStatus(w io.Writer, s routestatus.Status) {
 			if gaps == "" {
 				gaps = "-"
 			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\n", r.Method, previewReportText(r.Path), r.Tenants, r.Requests, routeStatusCanary(r.Canary), routeStatusProduction(r.Production), contract, gaps)
+			tenants, requests := "unknown", "unknown"
+			if r.TrafficKnown {
+				tenants, requests = strconv.FormatInt(r.Tenants, 10), strconv.FormatInt(r.Requests, 10)
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Method, previewReportText(r.Path), tenants, requests, routeStatusCanary(r.Canary), routeStatusProduction(r.Production), contract, gaps)
 		}
 		_ = tw.Flush()
 	}

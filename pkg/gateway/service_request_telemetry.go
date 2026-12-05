@@ -14,17 +14,21 @@ import (
 
 // ServiceRequestObservation is target-side debug evidence, with identity from
 // the authorized resolver and selected endpoint rather than guest headers.
-// Latency is time to the first upstream response header, including for
-// streams; a gRPC call is observed when it completes, because its outcome is
-// in its trailers.
+// Ordinary HTTP latency runs through completion. Event streams and upgrades
+// are observed when established, and gRPC status is read from the trailers.
 type ServiceRequestObservation struct {
 	AccountID         string
 	ScenarioTestRunID string
 	Target            Target
+	ProjectID         string
+	Scope             string
+	PreviewScoped     bool
 	ReceivedAt        time.Time
 	LatencyMS         int
 	Status            int
 	ColdBoot          bool
+	// DeploymentPinned carries a verified exact revision from invocation dispatch.
+	DeploymentPinned bool
 	// WakeID is the wake this call started or joined when it found the
 	// target parked, so the trace view can show how long the restore took.
 	WakeID string
@@ -90,22 +94,33 @@ func guestExecutionEvidenceSnapshotOf(r *http.Request) guestExecutionEvidenceSna
 	return snapshot
 }
 
-func (p *ServiceProxy) withServiceRequestObservation(r *http.Request, target ServiceTarget, caller ServiceCaller, endpoint ServiceEndpoint, woken bool) (*http.Request, func(int)) {
+func (p *ServiceProxy) withServiceRequestObservation(r *http.Request, target ServiceTarget, caller ServiceCaller, endpoint ServiceEndpoint, woken bool) (*http.Request, func(*http.Request, int, time.Time)) {
 	if p.observeRequest == nil {
 		return r, nil
 	}
 	started := p.now()
+	scope := target.Scope
+	if policy, ok := r.Context().Value(pinnedServicePolicyKey{}).(pinnedServicePolicy); scope == "" && ok &&
+		policy.snapshot.Target.AppID == target.AppID && policy.snapshot.Routing != nil {
+		scope = policy.snapshot.Routing.CallerEnvironment
+	}
 	// Each retry gets its own marker. A transport error cannot inherit proof
 	// that another endpoint responded on an earlier attempt.
 	request := r.WithContext(WithFirstByteRecorder(r.Context(), &firstByteRecorder{}))
-	return request, func(status int) {
-		if _, handled := FirstByteFrom(request); !handled || status < 100 || status > 599 {
+	return request, func(request *http.Request, status int, latencyEnd time.Time) {
+		_, handled := FirstByteFrom(request)
+		targetTimeout := status == http.StatusGatewayTimeout && appBudgetExpiredFrom(request)
+		if status < 100 || status > 599 || (!handled && !targetTimeout) {
 			return
+		}
+		if latencyEnd.IsZero() {
+			latencyEnd = p.now()
 		}
 		observation := ServiceRequestObservation{
 			AccountID: caller.AccountID, ScenarioTestRunID: target.ScenarioTestRunID,
+			ProjectID: target.ProjectID, Scope: scope, PreviewScoped: target.PreviewScoped,
 			Target: serviceEndpointTarget(target.AppID, endpoint), ReceivedAt: started,
-			LatencyMS: int(max(p.now().Sub(started), 0) / time.Millisecond), Status: status, ColdBoot: woken,
+			LatencyMS: int(max(latencyEnd.Sub(started), 0) / time.Millisecond), Status: status, ColdBoot: woken,
 		}
 		if woken {
 			observation.WakeID = serviceWakeIDOf(request)
@@ -189,8 +204,8 @@ func (h *Handler) serviceRequestRoute(r *http.Request, o ServiceRequestObservati
 		return otherRouteLabel
 	}
 	path, declared := inferredObservedPath(r.URL.Path), false
+	app := App{ID: o.Target.AppID, AccountID: o.AccountID, ProjectID: o.ProjectID, Scope: o.Scope, IsPreview: o.PreviewScoped}
 	if resolver, ok := h.declaredRoutes.(ObservedRouteResolver); ok {
-		app := App{ID: o.Target.AppID, AccountID: o.AccountID}
 		if template, matched, err := resolver.ResolveObservedRoute(r.Context(), app, r.URL.Path, r.Method); err == nil && matched {
 			path, declared = template, true
 		}
@@ -199,10 +214,10 @@ func (h *Handler) serviceRequestRoute(r *http.Request, o ServiceRequestObservati
 	if route == otherRouteLabel {
 		return route
 	}
-	if label := set.labelBeforeResponse(route, declared); label != "" {
+	if label := set.labelWithPin(route, declared, h.routeLabelPin(r.Context(), app, route)); label != "" {
 		return label
 	}
-	if statusEstablishesRoute(o.Status) {
+	if statusEstablishesRoute(o.Status) && !appBudgetExpiredFrom(r) {
 		return set.admit(route)
 	}
 	return otherRouteLabel
@@ -221,11 +236,19 @@ func serviceRequestTelemetryRow(r *http.Request, o ServiceRequestObservation) (R
 	if o.InvocationSource != "" {
 		uaFamily = invocationClientFamily(o.InvocationSource)
 	}
+	admittedAt := o.ReceivedAt
+	if started, ok := StartTimeFromContext(r.Context()); ok {
+		admittedAt = started
+	}
+	decision := trafficDecisionEvidence(r.Context(), o.Status, false)
 	return RequestTelemetryRow{
 		AccountID: accountID, AppID: appID, DeploymentID: deploymentID,
 		Route: otherRouteLabel, Method: r.Method, Status: o.Status, LatencyMS: o.LatencyMS,
 		ColdBoot: o.ColdBoot, TraceID: traceID, TraceInferred: traceID != "" && traceInferredOf(r), ReceivedAt: o.ReceivedAt, WakeID: o.WakeID,
-		GuestDurationMS: o.Guest.DurationMS, GuestRuntime: o.Guest.Runtime, GuestOutcome: o.Guest.Outcome, GuestErrorClass: o.Guest.ErrorClass,
+		AdmittedMinute:   admittedAt.UTC().Truncate(time.Minute),
+		DeploymentPinned: o.DeploymentPinned || decision.deploymentPinned,
+		LongLived:        o.Status == http.StatusSwitchingProtocols || decision.longLived(requestOutlivedBudget(r.Context())),
+		GuestDurationMS:  o.Guest.DurationMS, GuestRuntime: o.Guest.Runtime, GuestOutcome: o.Guest.Outcome, GuestErrorClass: o.Guest.ErrorClass,
 		InstanceID: o.Target.InstanceID, NodeID: o.Target.NodeID, Region: o.Target.Region,
 		CommitSHA: o.Target.CommitSHA, DeploymentTag: o.Target.DeploymentTag,
 		DeploymentCreatedAt: o.Target.DeploymentCreatedAt, ImageDigest: o.Target.ImageDigest,
