@@ -190,7 +190,7 @@ func (s Service) AppReport(w http.ResponseWriter, r *http.Request, app state.App
 		api.WriteProblem(w, api.ErrCapacity("could not build the rotation report"))
 		return
 	}
-	out := api.SecretRotationReportResponse{Items: items}
+	out := api.SecretRotationReportResponse{Items: append(make([]api.SecretRotationItem, 0, len(items)), items...)}
 	for _, item := range items {
 		switch item.Status {
 		case api.SecretRotationStatusOverdue:
