@@ -96,8 +96,7 @@ func (s *PgStore) RecordEnvironmentQualificationConfigReceipt(ctx context.Contex
 	if err != nil {
 		return zero, mapErr(err)
 	}
-	inputs, err := runtimeConfigInputsFromSQL(config.Scope, config.BoundaryAt, config.Variables, config.SecretVersions,
-		config.SecretRefs, config.SidecarSecretVersions, config.AllSecrets)
+	inputs, err := runtimeInstanceConfigInputsFromSQL(config)
 	if err != nil || pgUUIDString(config.WakeID) != frame.WakeID {
 		return zero, ErrConflict
 	}

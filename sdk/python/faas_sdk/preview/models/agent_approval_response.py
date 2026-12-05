@@ -40,7 +40,7 @@ class AgentApprovalResponse:
     expires_at: datetime.datetime
     """After this time the request can no longer be approved or used."""
     review_url: str | Unset = UNSET
-    """The review page"""
+    """The review page, while the request is pending."""
     agent: str | Unset = UNSET
     """The connection's client name or key label."""
     connection_id: str | Unset = UNSET

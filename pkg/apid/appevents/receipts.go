@@ -1,6 +1,7 @@
 package appevents
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -26,7 +27,7 @@ type eventReceiptCursor struct {
 }
 
 func EventReceiptURL(source, id string) string {
-	return "/v1/events/receipt?" + url.Values{"source": {source}, "id": {id}}.Encode()
+	return api.EventReceiptURL(source, id)
 }
 
 func DecodeEventReceiptCursor(raw, accountID, source, id string) (state.EventReceiptCursor, error) {
@@ -78,18 +79,7 @@ func (s *Service) GetEventReceipt(w http.ResponseWriter, r *http.Request, acct s
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
-	store, ok := s.Host.Store().(state.EventReceiptStore)
-	if !ok {
-		api.WriteProblem(w, api.ErrInternal("event receipt store"))
-		return
-	}
-	receipt, err := store.EventReceipt(r.Context(), acct.ID, source, id, cursor, limit)
-	if err == nil {
-		var access *eventAccess
-		if access, err = s.eventAccess(r.Context(), acct); err == nil {
-			err = access.receipt(acct.ID, &receipt)
-		}
-	}
+	receipt, err := s.ReadEventReceipt(r.Context(), acct, source, id, cursor, limit)
 	if err != nil {
 		s.WriteEventReceiptError(w, r, err)
 		return
@@ -100,6 +90,26 @@ func (s *Service) GetEventReceipt(w http.ResponseWriter, r *http.Request, acct s
 		return
 	}
 	httpkit.WriteJSON(w, http.StatusOK, EventReceiptResponse(acct.ID, receipt))
+}
+
+// ReadEventReceipt applies the account and company visibility rules shared by the API and dashboard.
+func (s *Service) ReadEventReceipt(ctx context.Context, acct state.Account, source, id string, cursor state.EventReceiptCursor, limit int) (state.EventReceipt, error) {
+	store, ok := s.Host.Store().(state.EventReceiptStore)
+	if !ok {
+		return state.EventReceipt{}, errors.New("event receipt store unavailable")
+	}
+	receipt, err := store.EventReceipt(ctx, acct.ID, source, id, cursor, limit)
+	if err != nil {
+		return state.EventReceipt{}, err
+	}
+	access, err := s.eventAccess(ctx, acct)
+	if err != nil {
+		return state.EventReceipt{}, err
+	}
+	if err := access.receipt(acct.ID, &receipt); err != nil {
+		return state.EventReceipt{}, err
+	}
+	return receipt, nil
 }
 
 func (s *Service) WriteEventReceiptError(w http.ResponseWriter, r *http.Request, err error) {
@@ -127,7 +137,7 @@ func EventReceiptResponse(accountID string, receipt state.EventReceipt) api.Even
 		recipient := api.EventReceiptRecipientResponse{SubscriptionID: entry.SubscriptionID, WorkflowName: entry.WorkflowName,
 			Origin: entry.Origin, BackfillJobID: entry.BackfillJobID,
 			WorkflowRunID: entry.WorkflowRunID, WorkflowRunStatus: entry.WorkflowRunStatus, AppID: entry.AppID, AppSlug: entry.AppSlug,
-			Routing: api.EventReceiptRoutingResponse(entry.Routing), ExecutionUnavailable: entry.ExecutionUnavailable, RecoveryActions: eventReceiptActions(receipt, entry)}
+			Routing: entry.Routing, ExecutionUnavailable: entry.ExecutionUnavailable, RecoveryActions: eventReceiptActions(receipt, entry)}
 		if entry.BackfillJobID != "" && entry.TargetAvailable {
 			recipient.BackfillJobURL = "/v1/event-replays/" + url.PathEscape(entry.BackfillJobID)
 		}

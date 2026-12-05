@@ -323,6 +323,10 @@ func run(args []string) (status int) {
 	args = linkedAppAsArgument(rewritten)
 	// Help and version must remain available when saved configuration is broken.
 	switch args[0] {
+	case "events":
+		if len(args) > 1 && args[1] == "test" {
+			return cmdEvents(args[1:])
+		}
 	case "version", "--version", "-v":
 		// `gregale version --help` prints usage + docs link; bare
 		// `gregale version foo` still prints the version string (POSIX

@@ -88,7 +88,9 @@ func cmdMCP(args []string) int {
 		}
 		return cmdMCPListing(args[1:])
 	case "auth", "replay", "insights", "keys":
-		if !mcpGatewayPreviewCLI() {
+		// MCP gateway surfaces: shown to the accounts mcp_gateway_auth
+		// releases them to.
+		if !mcpGatewayForAccount() {
 			printCommandValidation(os.Stderr, "unknown mcp subcommand %q\n", args[0])
 			return unknownSubcommandChoices(os.Stderr, "mcp", nestedCliCommand("mcp"), args[0])
 		}

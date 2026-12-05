@@ -1701,8 +1701,9 @@ where id = $1 and account_id = $2 and app_id = $3;
 -- name: InsertDeploymentEventSubscriptionIntent :exec
 -- ADR-20261101030512: the event subscriptions a production manifest deploy
 -- declares, applied once the deployment serves all production traffic.
-INSERT INTO deployment_event_subscription_intents (deployment_id, app_id, declared_subscription_ids)
-VALUES (sqlc.arg(deployment_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(declared_subscription_ids)::uuid[])
+INSERT INTO deployment_event_subscription_intents (deployment_id, app_id, declared_subscription_ids, release_config, status)
+VALUES (sqlc.arg(deployment_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(declared_subscription_ids)::uuid[],
+        sqlc.narg(release_config)::jsonb, CASE WHEN sqlc.narg(release_config)::jsonb IS NULL THEN 'prepared' ELSE 'staged' END)
 ON CONFLICT (deployment_id) DO NOTHING;
 
 -- name: ListPreparedEventSubscriptionIntents :many
@@ -4096,7 +4097,8 @@ SELECT id, deployment_id, route, method, status, latency_ms, count,
        cold_boot, trace_id, received_at, wake_id, instance_id,
        guest_duration_ms, guest_runtime, guest_outcome, guest_error_class,
        consumer_id, node_id, region, commit_sha, deployment_tag,
-       deployment_created_at, image_digest
+       deployment_created_at, image_digest,
+       (trace_id IS NOT NULL AND NOT trace_inferred AND spans_summary IS NOT NULL)::boolean AS has_trace_evidence
 FROM request_telemetry
 WHERE app_id = $1
   AND received_at >= $2
@@ -4104,10 +4106,10 @@ WHERE app_id = $1
   AND (sqlc.arg('cursor_received_at')::timestamptz IS NULL
        OR (received_at, id) < (sqlc.arg('cursor_received_at')::timestamptz,
                                sqlc.arg('cursor_id')::uuid))
-  -- Route labels carry their method ("GET /checkout"). A filter that is a
-  -- bare path ("/checkout") matches the path under every method.
+  -- Legacy bare-path filters also match method-qualified labels. Release
+  -- comparisons use the exact label from their per-route aggregation.
   AND (sqlc.arg('route')::text = '' OR route = sqlc.arg('route')::text
-       OR (sqlc.arg('method')::text = '' AND left(sqlc.arg('route')::text, 1) = '/'
+       OR (NOT sqlc.arg('exact_route')::boolean AND sqlc.arg('method')::text = '' AND left(sqlc.arg('route')::text, 1) = '/'
            AND split_part(route, ' ', 2) = sqlc.arg('route')::text))
   AND (sqlc.arg('method')::text = '' OR request_analytics_method(method) = sqlc.arg('method')::text)
   AND (sqlc.arg('min_status')::int = 0 OR status >= sqlc.arg('min_status')::int)
@@ -4130,6 +4132,9 @@ WHERE app_id = $1
            )
        )
   )
+  -- Same warm cohort as RequestTelemetryBaselineP95ByRoute.
+  AND (NOT sqlc.arg('warm_only')::boolean
+       OR (NOT platform_refusal AND NOT deployment_pinned AND NOT long_lived AND NOT cold_boot))
   AND (sqlc.arg('min_latency_ms')::int = 0
        OR latency_ms >= sqlc.arg('min_latency_ms')::int)
   AND (NOT sqlc.arg('exact_only')::boolean OR count = 1)
@@ -4181,6 +4186,27 @@ SELECT id, route, method, count, status, trace_id, received_at, spans_summary,
 FROM ranked
 ORDER BY evidence_rank ASC, received_at DESC, id DESC
 LIMIT $5;
+
+-- name: ListReleaseCompareTraceSamples :many
+-- Release trace breakdowns compare the newest individually retained slow
+-- requests, including rows with missing spans so coverage remains visible.
+-- At minute boundaries, retain single-request rows with span evidence.
+SELECT id, trace_id, trace_inferred, spans_summary
+FROM request_telemetry
+WHERE app_id = sqlc.arg(app_id)
+  AND account_id = sqlc.arg(account_id)
+  AND deployment_id = sqlc.arg(deployment_id)
+  AND route = sqlc.arg(route)
+  AND received_at >= sqlc.arg(window_start)
+  AND received_at < sqlc.arg(window_end)
+  AND latency_ms >= sqlc.arg(min_latency_ms)
+  AND (NOT sqlc.arg(warm_only)::boolean
+       OR (NOT platform_refusal AND NOT deployment_pinned AND NOT long_lived AND NOT cold_boot))
+  AND count = 1
+  AND (received_at <> date_trunc('minute', received_at)
+       OR (trace_id IS NOT NULL AND NOT trace_inferred AND spans_summary IS NOT NULL))
+ORDER BY received_at DESC, id DESC
+LIMIT sqlc.arg(sample_limit)::int;
 
 -- name: RequestTelemetryRouteCustomers :many
 -- One immutable deployment only. Identity joins validate ownership, never
@@ -4519,11 +4545,11 @@ SELECT COALESCE(MAX(total) FILTER (WHERE side = 'release'), 0)::bigint AS releas
   FROM ranked;
 
 -- name: RequestTelemetryBaselineP95ByRoute :many
--- Per-route p50/p95/p99 latency + represented request count for the
+-- Per-route p50/p95/p99 latency, represented requests, and 5xx counts for the
 -- compare endpoint and the regression detector (ADR-127 PR-B
 -- cron + PR Debugger UX v1 compare handler). Single index scan
 -- over the existing request_telemetry_app_dep_received_idx
--- (PR-A migration 00427) so the four aggregates share one
+-- (PR-A migration 00427) so all aggregates share one
 -- window. The recorder collapses burst traffic into bounded
 -- latency-bucket rows with a `count` weight; expand that weight
 -- mathematically instead of treating each aggregate row as one
@@ -4534,10 +4560,13 @@ SELECT COALESCE(MAX(total) FILTER (WHERE side = 'release'), 0)::bigint AS releas
 -- not the deployment's own warm latency, as the release gates do:
 -- platform refusals, requests pinned to a deployment, long-lived
 -- streams and cold boots. Other callers pass false.
+-- A positive slow_request_threshold_ms counts represented requests whose
+-- stored latency (the upper bound for a bucket) meets the inclusive cutoff.
 WITH weighted AS (
     SELECT route,
            latency_ms,
-           SUM(count::bigint) AS weight
+           SUM(count::bigint) AS weight,
+           COALESCE(SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600), 0)::bigint AS server_errors
     FROM request_telemetry
     WHERE app_id = $1
       AND deployment_id = $2
@@ -4548,6 +4577,8 @@ WITH weighted AS (
 ), ranked AS (
     SELECT route,
            latency_ms,
+           server_errors,
+           weight,
            SUM(weight) OVER (
                PARTITION BY route
                ORDER BY latency_ms
@@ -4558,6 +4589,11 @@ WITH weighted AS (
 ), targets AS (
     SELECT route,
            total,
+           SUM(server_errors)::bigint AS server_errors,
+           COALESCE(SUM(weight) FILTER (
+               WHERE sqlc.arg(slow_request_threshold_ms)::int > 0
+                 AND latency_ms >= sqlc.arg(slow_request_threshold_ms)::int
+           ), 0)::bigint AS slow_requests,
            (total - 1)::numeric * 0.50 AS p50_rank,
            (total - 1)::numeric * 0.95 AS p95_rank,
            (total - 1)::numeric * 0.99 AS p99_rank
@@ -4566,6 +4602,8 @@ WITH weighted AS (
 ), values_at_rank AS (
     SELECT r.route,
            t.total,
+           t.server_errors,
+           t.slow_requests,
            t.p50_rank,
            t.p95_rank,
            t.p99_rank,
@@ -4589,7 +4627,7 @@ WITH weighted AS (
            ) AS p99_high
     FROM ranked AS r
     JOIN targets AS t USING (route)
-    GROUP BY r.route, t.total, t.p50_rank, t.p95_rank, t.p99_rank
+    GROUP BY r.route, t.total, t.server_errors, t.slow_requests, t.p50_rank, t.p95_rank, t.p99_rank
 )
 SELECT route,
        (p50_low + (p50_high - p50_low) *
@@ -4598,7 +4636,9 @@ SELECT route,
            (p95_rank - floor(p95_rank)))::int AS p95_ms,
        (p99_low + (p99_high - p99_low) *
            (p99_rank - floor(p99_rank)))::int AS p99_ms,
-       total::bigint AS n
+       total::bigint AS n,
+       server_errors::bigint AS server_errors,
+       slow_requests::bigint AS slow_requests
 FROM values_at_rank;
 
 -- name: RequestTelemetryAnalyticsSummary :one
@@ -9861,7 +9901,9 @@ UPDATE invocations i SET state='pending',attempts=0,last_error=NULL,outcome=NULL
     -- letter's result and retention horizon do not carry over.
     result=NULL,result_retention_until=NULL
 FROM production_invocation_work p WHERE p.id=i.id AND i.id=sqlc.arg(invocation_id)::uuid
-    AND i.account_id=sqlc.arg(account_id)::uuid AND i.app_id=sqlc.arg(app_id)::uuid AND i.state='dead_letter' AND NOT EXISTS(SELECT 1 FROM customer_operation_executions e WHERE e.invocation_id=i.id);
+    AND i.account_id=sqlc.arg(account_id)::uuid AND i.app_id=sqlc.arg(app_id)::uuid AND i.state='dead_letter'
+    AND (sqlc.narg(expected_replay_generation)::bigint IS NULL OR i.replay_generation=sqlc.narg(expected_replay_generation)::bigint)
+    AND NOT EXISTS(SELECT 1 FROM customer_operation_executions e WHERE e.invocation_id=i.id);
 
 -- name: DeleteProductionDeadLetterEvents :execrows
 WITH victims AS (SELECT d.id FROM dead_letter_events d JOIN production_dead_letter_events p ON p.id=d.id
@@ -10151,18 +10193,30 @@ SELECT (SELECT values_json FROM deployment_release_secret_snapshots WHERE deploy
     COALESCE((SELECT jsonb_agg(jsonb_build_object('key',s.key,'ciphertext',encode(s.ciphertext,'base64'),
         'secret_class',s.secret_class,'kid',s.kid,'value_hash',s.value_hash,'secret_version',s.secret_version,'delivery_version',s.delivery_version,
         'created_at',s.created_at,'updated_at',s.updated_at,'managed_postgres_binding_id',s.managed_postgres_binding_id,
-        'managed_postgres_access',COALESCE((SELECT b.access FROM managed_postgres_bindings b WHERE b.id=s.managed_postgres_binding_id AND b.account_id=owner.account_id AND b.app_id=owner.app_id AND b.scope=owner.scope AND b.environment_key=s.key AND b.state<>'deleted'),''),
+        'managed_postgres_access',COALESCE(b.access,''),
+        'managed_postgres_database_id',COALESCE(b.database_id::text,''),
+        'managed_postgres_database_name',COALESCE(db.name,''),
         'managed_credential_ref',s.managed_credential_ref,'managed_credential_generation',s.managed_credential_generation,
         'managed_object_storage_credential_id',s.managed_object_storage_credential_id) ORDER BY s.key)
-        FROM app_secrets s WHERE s.account_id=owner.account_id AND s.app_id=owner.app_id AND s.scope=owner.scope),'[]'::jsonb)::jsonb AS secrets,
+        FROM app_secrets s
+        LEFT JOIN managed_postgres_bindings b ON b.id=s.managed_postgres_binding_id
+            AND b.account_id=owner.account_id AND b.app_id=owner.app_id AND b.scope=owner.scope AND b.environment_key=s.key AND b.state<>'deleted'
+        LEFT JOIN managed_postgres_databases db ON db.id=b.database_id AND db.account_id=b.database_account_id
+        WHERE s.account_id=owner.account_id AND s.app_id=owner.app_id AND s.scope=owner.scope),'[]'::jsonb)::jsonb AS secrets,
     COALESCE((SELECT jsonb_object_agg(signal.sidecar_name,signal.signal) FROM deployment_sidecar_secret_reload_signals signal
         WHERE signal.deployment_id=owner.id),'{}'::jsonb)::jsonb AS reload_signals,
     -- ADR-1136: the project environment configuration the deployment inherits.
-    COALESCE((SELECT jsonb_build_object('values',c.config_json,'created_at',c.created_at)
-        FROM project_environment_config_versions c
-        WHERE owner.inherits_project_environment AND c.account_id=owner.account_id AND c.project_id=owner.project_id
-            AND c.environment_slug=CASE WHEN owner.scope='default' THEN 'production' ELSE owner.scope END
-        ORDER BY c.version DESC LIMIT 1),'{}'::jsonb)::jsonb AS project_config,
+    COALESCE((SELECT jsonb_build_object('values',COALESCE(c.config_json,'{}'::jsonb),'created_at',c.created_at,
+        'environment_id',e.id,'version',COALESCE(c.version,0))
+        FROM project_environments e
+        LEFT JOIN LATERAL (
+            SELECT c.config_json,c.created_at,c.version FROM project_environment_config_versions c
+            WHERE c.account_id=e.account_id AND c.project_id=e.project_id AND c.environment_slug=e.slug
+            ORDER BY c.version DESC LIMIT 1
+        ) c ON true
+        WHERE owner.inherits_project_environment AND e.account_id=owner.account_id AND e.project_id=owner.project_id
+            AND e.slug=CASE WHEN owner.scope='default' THEN 'production' ELSE owner.scope END
+            AND (owner.environment_id='' OR e.id::text=owner.environment_id)),'{}'::jsonb)::jsonb AS project_config,
     owner.project_id,
     -- ADR-1139: the project environment secrets the deployment inherits.
     COALESCE((SELECT jsonb_agg(jsonb_build_object('key',p.key,'ciphertext',encode(p.ciphertext,'base64'),'kid',p.kid,
@@ -13703,19 +13757,31 @@ SELECT app_id, deployment_id, started_at FROM instances
 WHERE id = sqlc.arg(instance_id)::uuid FOR UPDATE;
 
 -- name: RecordInstanceRuntimeConfigReceipt :execrows
-INSERT INTO instance_runtime_config_receipts(instance_id, wake_id, scope, boundary_at, variables, secret_versions, all_secrets,secret_refs,sidecar_secret_versions)
-SELECT i.id, i.wake_id, d.scope, sqlc.arg(boundary_at)::timestamptz, sqlc.arg(variables)::jsonb, sqlc.arg(secret_versions)::jsonb, sqlc.arg(all_secrets)::boolean,sqlc.arg(secret_refs)::jsonb,sqlc.arg(sidecar_secret_versions)::jsonb
+INSERT INTO instance_runtime_config_receipts(instance_id, wake_id, scope, boundary_at, variables, secret_versions, all_secrets,secret_refs,sidecar_secret_versions,project_config)
+SELECT i.id, i.wake_id, d.scope, sqlc.arg(boundary_at)::timestamptz, sqlc.arg(variables)::jsonb, sqlc.arg(secret_versions)::jsonb, sqlc.arg(all_secrets)::boolean,sqlc.arg(secret_refs)::jsonb,sqlc.arg(sidecar_secret_versions)::jsonb,
+    sqlc.narg(project_config)::jsonb || jsonb_build_object('wake_id',i.wake_id)
 FROM instances i JOIN deployments d ON d.id = i.deployment_id
 WHERE i.id = sqlc.arg(instance_id)::uuid AND i.wake_id = sqlc.arg(wake_id)::uuid AND i.state = 'running'
 AND d.scope = sqlc.arg(scope)::text FOR UPDATE OF i
 ON CONFLICT (instance_id) DO UPDATE SET wake_id = excluded.wake_id, scope = excluded.scope,
     boundary_at = excluded.boundary_at, variables = excluded.variables, secret_versions = excluded.secret_versions,
-    all_secrets = excluded.all_secrets,secret_refs=excluded.secret_refs,sidecar_secret_versions=excluded.sidecar_secret_versions, acknowledged_at = now()
+    all_secrets = excluded.all_secrets,secret_refs=excluded.secret_refs,sidecar_secret_versions=excluded.sidecar_secret_versions, acknowledged_at = now(),
+    project_config=CASE WHEN instance_runtime_config_receipts.wake_id=excluded.wake_id
+                             AND instance_runtime_config_receipts.project_config->>'wake_id'=excluded.wake_id::text
+        THEN coalesce(instance_runtime_config_receipts.project_config || excluded.project_config,
+                      instance_runtime_config_receipts.project_config, excluded.project_config)
+        ELSE excluded.project_config END
 WHERE instance_runtime_config_receipts.wake_id <> excluded.wake_id OR
     (instance_runtime_config_receipts.scope = excluded.scope AND instance_runtime_config_receipts.boundary_at = excluded.boundary_at
      AND instance_runtime_config_receipts.variables = excluded.variables AND instance_runtime_config_receipts.secret_versions = excluded.secret_versions
      AND instance_runtime_config_receipts.all_secrets = excluded.all_secrets AND instance_runtime_config_receipts.secret_refs=excluded.secret_refs
-     AND instance_runtime_config_receipts.sidecar_secret_versions=excluded.sidecar_secret_versions);
+     AND instance_runtime_config_receipts.sidecar_secret_versions=excluded.sidecar_secret_versions
+     AND (excluded.project_config IS NULL
+        OR (instance_runtime_config_receipts.project_config->>'wake_id') IS DISTINCT FROM excluded.wake_id::text
+        OR (instance_runtime_config_receipts.project_config - 'inherited_secret_keys' = excluded.project_config - 'inherited_secret_keys'
+            AND (NOT (instance_runtime_config_receipts.project_config ? 'inherited_secret_keys')
+                 OR NOT (excluded.project_config ? 'inherited_secret_keys')
+                 OR instance_runtime_config_receipts.project_config->'inherited_secret_keys' = excluded.project_config->'inherited_secret_keys'))));
 
 -- name: ClearInstanceRuntimeConfigReceipt :exec
 DELETE FROM instance_runtime_config_receipts WHERE instance_id = sqlc.arg(instance_id)::uuid;
@@ -13768,9 +13834,9 @@ SELECT environment_runtime_inputs_fresh(sqlc.arg(app_id)::uuid, sqlc.arg(scope):
 SELECT environment_runtime_receipt_required(sqlc.arg(app_id)::uuid, sqlc.arg(scope)::text)::boolean AS required;
 
 -- name: InsertSnapshotRuntimeConfigReceipt :exec
-INSERT INTO snapshot_runtime_config_receipts(snapshot_id, scope, boundary_at, variables, secret_versions, all_secrets,secret_refs,sidecar_secret_versions)
+INSERT INTO snapshot_runtime_config_receipts(snapshot_id, scope, boundary_at, variables, secret_versions, all_secrets,secret_refs,sidecar_secret_versions,project_config)
 VALUES (sqlc.arg(snapshot_id)::uuid, sqlc.arg(scope)::text, sqlc.arg(boundary_at)::timestamptz, sqlc.arg(variables)::jsonb,
-    sqlc.arg(secret_versions)::jsonb, sqlc.arg(all_secrets)::boolean,sqlc.arg(secret_refs)::jsonb,sqlc.arg(sidecar_secret_versions)::jsonb);
+    sqlc.arg(secret_versions)::jsonb, sqlc.arg(all_secrets)::boolean,sqlc.arg(secret_refs)::jsonb,sqlc.arg(sidecar_secret_versions)::jsonb,sqlc.narg(project_config)::jsonb);
 
 -- name: ClaimEnvironmentGitSourcePoll :one
 WITH candidate AS (
@@ -28200,7 +28266,7 @@ VALUES(sqlc.arg(context_key)::text,sqlc.arg(app_id)::text::uuid,sqlc.arg(account
  sqlc.arg(deployment_id)::text::uuid,sqlc.arg(state)::jsonb,sqlc.arg(updated_at)::timestamptz)
 ON CONFLICT(context_key) DO UPDATE SET state=EXCLUDED.state,updated_at=EXCLUDED.updated_at;
 
--- name: EnqueueProfileAlertNotification :exec
+-- name: EnqueueAppWebhookNotification :exec
 WITH recipients AS (
  SELECT array_agg(id ORDER BY id) AS ids FROM app_webhooks
  WHERE app_id=sqlc.arg(app_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND scope='app' AND enabled
@@ -31048,7 +31114,7 @@ FROM environment_workload_qualification_requests q WHERE q.id=sqlc.arg(request_i
 -- last served (serving_ended_at), or after it was created if it never
 -- served. Any started task counts: a failed migration may still have
 -- committed changes.
-SELECT t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
+SELECT t.id::text AS task_id, t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
 FROM deployments target
 JOIN app_tasks t ON t.app_id = target.app_id
   AND t.kind IN ('release', 'schema')
@@ -31069,7 +31135,7 @@ ORDER BY t.started_at, t.id;
 -- still served at that moment: it is live, or it stopped serving no earlier
 -- than the target did. A release that served and was rolled back to the
 -- target before then stopped serving earlier, so it is not it.
-SELECT t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
+SELECT t.id::text AS task_id, t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
 FROM deployments target
 JOIN app_tasks t ON t.app_id = target.app_id
   AND t.kind = 'release'

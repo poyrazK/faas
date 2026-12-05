@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -294,13 +295,14 @@ func (s *server) prepareIsolatedProjectEnvironmentBindings(r *http.Request, acct
 	}
 	preparedIDs := make([]string, 0, len(plans))
 	preparedSecretCount := 0
+	copyDeadline := time.Now().Add(api.ProjectEnvironmentCloneCopyWait)
 	for _, plan := range plans {
 		switch plan.kind {
 		case "managed_postgres":
 			database, ok := databases[plan.database.ID]
 			if !ok {
 				var err error
-				database, err = s.ensureProjectEnvironmentDatabaseClone(r.Context(), acct, databaseCopies[plan.database.ID], &cleanup)
+				database, err = s.awaitProjectEnvironmentDatabaseClone(r.Context(), acct, databaseCopies[plan.database.ID], copyDeadline, &cleanup)
 				if err != nil {
 					return nil, 0, nil, rollback(r.Context(), fmt.Errorf("create isolated PostgreSQL database for workload %q: %w", plan.app.Slug, err))
 				}

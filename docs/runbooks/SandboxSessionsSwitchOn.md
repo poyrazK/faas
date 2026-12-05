@@ -1,0 +1,146 @@
+# Sandbox sessions: switch-on
+
+Turns on sandbox sessions (ADR-20261027090013) on a fleet that already runs
+agent runs, or alongside them. A session runs in a Firecracker microVM on an
+agent-pool compute node. agentd on the control plane drives it through
+schedd, and gatewayd-internal on the node serves its data plane
+(`/v1/sandboxes/{id}/exec`, files, file links, TCP).
+
+Sessions stay dark until the internal `agents` capability flag is released to
+an account. Every switch below is safe to set before that.
+
+Production state on 2026-12-05: on, agent pool `bhs-3`, flag released to one
+internal account. Persisted workspaces, previews, public TCP ports and
+desktops are still off.
+
+## 0. Prerequisites
+
+- **Release:** the fleet runs a release whose `gregalectl` knows the `agentd`
+  PKI feature and whose schedd admits `agentd.faas`.
+- **Agent base on the pool node:** imaged pins the agent base by digest:
+
+  ```ini
+  # /etc/systemd/system/faas-imaged.service.d/60-agents.conf
+  [Service]
+  Environment=FAAS_AGENT_BASE_REF=ghcr.io/poyrazk/agent-base@sha256:<digest>
+  ```
+
+  Take the digest from the `agent-base:ci-<sha>` tag the images workflow
+  published for the release's commit. A new digest restages the base on the
+  next imaged start. An unchanged ref is reused even when imaged's staging
+  rules changed, so a base-staging change ships with an image change
+  (see the `LABEL dev.gregale.base.setuid` comment in
+  `images/agent-base.Dockerfile`).
+
+## 1. vmmd on each agent-pool node
+
+```ini
+# /etc/systemd/system/faas-vmmd.service.d/60-agents.conf
+[Service]
+Environment=FAAS_VMMD_AGENT_RUNS=1
+```
+
+Restart vmmd the way a release does, never with a plain
+`systemctl restart`: on hosts without adoption, that quarantines the node's
+running VMs.
+
+## 2. schedd on the control plane
+
+No Ansible template renders these yet. Write the drop-in by hand:
+
+```ini
+# /etc/systemd/system/faas-schedd.service.d/60-agents.conf
+[Service]
+Environment=FAAS_SCHEDD_AGENT_RUNS=1
+Environment=FAAS_SCHEDD_AGENT_RUN_NODES=<agent-pool node name, e.g. bhs-3.faas>
+Environment=FAAS_SCHEDD_SANDBOXES=1
+```
+
+```bash
+systemctl daemon-reload && systemctl restart faas-schedd
+```
+
+## 3. agentd on the control plane
+
+`roles/agentd_service` owns agentd. Set these in the control-plane host vars:
+
+```yaml
+faas_agentd_managed: true
+faas_agentd_env_src: <controller-local file>   # DATABASE_URL=postgres:///faas?host=/run/postgresql&user=faas_shared
+faas_agentd_sandboxes: true
+# faas_agentd_schedd_target comes from `make manifest-ansible` (the same
+# tcp:// schedd target meterd uses); set it by hand only without the generator.
+```
+
+agentd runs as the `faas` OS user, which `pg_ident` maps to `faas_shared`
+(ADR-20261023104734 amendment). It needs no database role of its own.
+
+Converge only this role:
+
+```bash
+ansible-playbook -i deploy/ansible/.generated/inventory/hosts.ini deploy/ansible/bootstrap.yml \
+  --limit control_plane -e '{"faas_cp_converge_roles": ["agentd_service"]}'
+```
+
+For a `tcp://` target, the role:
+
+- issues `/etc/faas/tls/agentd/schedd-client.{crt,key}` (CN `agentd.faas`) from
+  the host's CA;
+- makes the key `0440 root:faas`;
+- points agentd at it.
+
+`pki_renew.yml` renews it.
+
+**From the 2026-12-04 hand setup:** delete these stopgap drop-ins after the
+role's first run, then `systemctl daemon-reload && systemctl restart faas-agentd`:
+
+- `/etc/systemd/system/faas-agentd.service.d/55-faas-agentd-db.conf`:
+  `faas_agentd_env_src` replaces it.
+- `/etc/systemd/system/faas-agentd.service.d/56-faas-agentd-schedd.conf`:
+  agentd borrowed meterd's leaf; the role's own leaf replaces it.
+- `/etc/systemd/system/faas-agentd.service.d/60-sandboxes.conf`:
+  `faas_agentd_sandboxes` replaces it.
+
+Keep `50-faas-agentd.conf`: the role renders that one.
+
+## 4. Release to an account
+
+Release the `agents` capability flag to the account, the same way as any
+internal-maturity flag.
+
+## 5. Verify
+
+- `journalctl -u faas-agentd` shows `agentd: running sandbox sessions`, and
+  no schedd TLS or `CN mismatch` errors.
+- With a key that has `deploy:write` on a released account:
+
+  ```bash
+  curl -s -X POST https://api.gregale.dev/v1/sandboxes -H "Authorization: Bearer $KEY" \
+    -H 'content-type: application/json' -d '{"preset":"codex"}'
+  ```
+
+  The session reaches `ready` in a few seconds. Then, with the session's
+  token on `/v1/sandboxes/{id}/exec`:
+  - `id -u` answers `1000`;
+  - `sudo -n id -u` answers `0`;
+  - a `background: true` command reports `running:false` and `exit_code:0`
+    once done.
+
+  `DELETE /v1/sandboxes/{id}` answers 200.
+- The black-box journey `TestSandboxes` (`tests/journeys`,
+  `scripts/e2e-journeys.sh`) passes against the deployment.
+
+## Off switch
+
+Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions
+end at their idle timeout. Unset `FAAS_SCHEDD_SANDBOXES` in schedd's drop-in
+to refuse new placements.
+
+## Still off
+
+- **Persisted workspaces** (`faas_agentd_sandbox_workspaces`): need artifact
+  store sizing and a billing decision.
+- **Previews and public TCP ports:** need a preview domain (DNS and TLS) for
+  gatewayd-internal's `sandboxPreviewDomain`. The preview answers' traffic
+  security stamp shipped in #8468.
+- **Desktops:** after previews.

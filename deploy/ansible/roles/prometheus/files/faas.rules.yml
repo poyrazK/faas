@@ -8496,6 +8496,20 @@ groups:
           summary: "Event routing sweeps are slow"
           description: "The p95 event routing sweep has taken longer than 30 seconds for fifteen minutes. Events still route, but late. Check the routing claim and recovery queries, database latency and the events backlog."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasEventDriven.md"
+      - alert: FaasEventHandlerRetryWakeStalled
+        # Two 15-second handler retry polling intervals.
+        expr: max(apid_event_handler_retry_oldest_ready_wake_seconds) > 30
+        for: 1m
+        labels:
+          severity: warn
+          component: apid
+          family: event_routing
+          public_status: internal
+        annotations:
+          summary: "An event-triggered handler retry is still ready"
+          description: "The oldest ready handler retry wake has exceeded 30 seconds for a minute. Check apid retry worker health and database claim latency."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasEventDriven.md"
+
       - alert: FaasInvocationDispatchSaturated
         expr: |
           avg_over_time((schedd_invocation_dispatch_slots_used / (schedd_invocation_dispatch_slots > 0))[15m:1m]) >= 0.9
@@ -8576,6 +8590,26 @@ groups:
         annotations:
           summary: "The events kill switch is refusing publishes"
           description: "The events capability's kill switch has been off for at least an hour while producers kept publishing: every publish answers 503 events_paused and routing is held. Turn it back on once the incident is over."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasEventDriven.md"
+
+  - name: faas_event_handler_retry_reconciliation
+    # Both scrapes and scheduled capacity checks run every 15s. Evaluate a
+    # sampled stall in time to fire inside a retry window when timing permits.
+    interval: 5s
+    rules:
+      - alert: FaasEventHandlerRetrySlotReleaseReconciliationStalled
+        expr: max(apid_event_handler_retry_oldest_slot_release_wake_awaiting_reconciliation_seconds) > 5
+        for: 5s
+        # Allow Alertmanager's 30-second warning group wait to elapse.
+        keep_firing_for: 35s
+        labels:
+          severity: warn
+          component: apid
+          family: event_routing
+          public_status: internal
+        annotations:
+          summary: "A handler retry slot release is awaiting reconciliation"
+          description: "An eligible slot-release wake is more than five seconds old and has remained visible for five seconds. Check apid slot-release reconciliation and PostgreSQL latency."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasEventDriven.md"
 
   - name: faas_delayed_tasks

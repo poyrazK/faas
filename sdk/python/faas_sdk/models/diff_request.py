@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from ..models.create_edge_rule_request import CreateEdgeRuleRequest
     from ..models.diff_app_config_patch import DiffAppConfigPatch
     from ..models.diff_request_env_by_scope import DiffRequestEnvByScope
+    from ..models.event_subscription_spec import EventSubscriptionSpec
     from ..models.workflow_spec import WorkflowSpec
 
 
@@ -60,6 +61,9 @@ class DiffRequest:
     scope. Keys are scope names ("default",
     "staging", ...); values are DiffEnvRow arrays.
     """
+    event_subscriptions: list[EventSubscriptionSpec] | Unset = UNSET
+    """Proposed production event subscription set. An empty array clears the set at cutover and omission leaves it
+    alone."""
     crons: list[CreateCronRequest] | Unset = UNSET
     edge_rules: list[CreateEdgeRuleRequest] | Unset = UNSET
     scope: None | str | Unset = UNSET
@@ -93,6 +97,13 @@ class DiffRequest:
         env_by_scope: dict[str, Any] | Unset = UNSET
         if not isinstance(self.env_by_scope, Unset):
             env_by_scope = self.env_by_scope.to_dict()
+
+        event_subscriptions: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.event_subscriptions, Unset):
+            event_subscriptions = []
+            for event_subscriptions_item_data in self.event_subscriptions:
+                event_subscriptions_item = event_subscriptions_item_data.to_dict()
+                event_subscriptions.append(event_subscriptions_item)
 
         crons: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.crons, Unset):
@@ -150,6 +161,8 @@ class DiffRequest:
             field_dict["manifest"] = manifest
         if env_by_scope is not UNSET:
             field_dict["env_by_scope"] = env_by_scope
+        if event_subscriptions is not UNSET:
+            field_dict["event_subscriptions"] = event_subscriptions
         if crons is not UNSET:
             field_dict["crons"] = crons
         if edge_rules is not UNSET:
@@ -176,6 +189,7 @@ class DiffRequest:
         from ..models.create_edge_rule_request import CreateEdgeRuleRequest
         from ..models.diff_app_config_patch import DiffAppConfigPatch
         from ..models.diff_request_env_by_scope import DiffRequestEnvByScope
+        from ..models.event_subscription_spec import EventSubscriptionSpec
         from ..models.workflow_spec import WorkflowSpec
 
         d = dict(src_dict)
@@ -201,6 +215,15 @@ class DiffRequest:
             env_by_scope = UNSET
         else:
             env_by_scope = DiffRequestEnvByScope.from_dict(_env_by_scope)
+
+        _event_subscriptions = d.pop("event_subscriptions", UNSET)
+        event_subscriptions: list[EventSubscriptionSpec] | Unset = UNSET
+        if _event_subscriptions is not UNSET:
+            event_subscriptions = []
+            for event_subscriptions_item_data in _event_subscriptions:
+                event_subscriptions_item = EventSubscriptionSpec.from_dict(event_subscriptions_item_data)
+
+                event_subscriptions.append(event_subscriptions_item)
 
         _crons = d.pop("crons", UNSET)
         crons: list[CreateCronRequest] | Unset = UNSET
@@ -276,6 +299,7 @@ class DiffRequest:
             image=image,
             manifest=manifest,
             env_by_scope=env_by_scope,
+            event_subscriptions=event_subscriptions,
             crons=crons,
             edge_rules=edge_rules,
             scope=scope,

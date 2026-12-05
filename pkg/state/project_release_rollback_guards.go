@@ -109,5 +109,9 @@ func checkProjectRollbackReleasesTx(ctx context.Context, tx pgx.Tx, account, pro
 }
 
 func recordProjectFallbackWindowTx(ctx context.Context, tx pgx.Tx, release, previous string) error {
-	return sqlc.New().RecordProjectFallbackWindow(ctx, tx, sqlc.RecordProjectFallbackWindowParams{ReleaseID: mustPgUUID(release), PreviousID: mustPgUUID(previous)})
+	q := sqlc.New()
+	if err := q.RecordProjectFallbackWindow(ctx, tx, sqlc.RecordProjectFallbackWindowParams{ReleaseID: mustPgUUID(release), PreviousID: mustPgUUID(previous)}); err != nil {
+		return err
+	}
+	return q.RecordProjectReleaseActivation(ctx, tx, sqlc.RecordProjectReleaseActivationParams{ReleaseID: mustPgUUID(release), PreviousID: mustPgUUID(previous)})
 }

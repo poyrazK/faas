@@ -15,7 +15,7 @@ class OperationSignalRequest:
     """One named event for an operation."""
 
     signal_id: str
-    """Idempotency key for this delivery"""
+    """Idempotency key for this delivery, per operation."""
     event: str
     payload: Any | Unset = UNSET
     """JSON delivered as the wait step's output; at most 64 KiB."""

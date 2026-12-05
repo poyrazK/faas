@@ -1,6 +1,8 @@
 package openapidiff
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -297,6 +299,45 @@ paths:
 	}
 	if _, ok := spec.Paths["fallback"]; ok {
 		t.Fatalf("paths = %v, edge-rule fallback leaked into imported snapshot", spec.Paths)
+	}
+}
+
+func TestCheckPromotionKeepsHistoricSchemaFingerprint(t *testing.T) {
+	// Canonical v1 snapshot recorded before release diffs tracked these facets.
+	baseline := json.RawMessage(`{"schema_version":1,"spec":{"components":{},"openapi_version":"3.1.0","paths":{"/orders":{"methods":{"get":{"responses":{"200":{"content":{"application/json":{"properties":{"count":{"type":"array","unsupported_facets_sha256":"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"},"id":{"unsupported_facets_sha256":"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"},"state":{"unsupported_facets_sha256":"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"}},"type":"object","unsupported_facets_sha256":"74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"}}}}}}}}}}`)
+	doc := []byte(`{
+	  "openapi":"3.1.0",
+	  "paths":{"/orders":{"get":{"responses":{"200":{"description":"ok","content":{
+	    "application/json":{"schema":{"type":"object","properties":{
+	      "count":{"type":"array","items":false},
+	      "id":{"type":["string"]},
+	      "state":{"type":["string","integer"]}
+	    }}}
+	  }}}}}}
+	}`)
+	store := newTestSnapshotStore(t)
+	app, err := store.AppByID(t.Context(), store.testAppID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertAppOpenAPIDoc(t.Context(), app.ID, app.AccountID, doc, 1, "3.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(baseline)
+	hash := hex.EncodeToString(digest[:])
+	if err := store.UpdateDeploymentOpenAPISnapshot(t.Context(), state.OpenAPISnapshot{
+		DeploymentID: "baseline", AppID: app.ID, Scope: "prod", Snapshot: baseline,
+		SHA256: hash, SchemaVersion: SnapshotSchemaVersion, CapturedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	check, err := CheckPromotion(t.Context(), store, app.ID, "candidate", "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !check.HasBaseline || check.Diff.Blocking() || check.Diff.BaselineSHA256 != hash || check.Diff.ProposedSHA256 != hash || check.Proposed.SHA256 != hash {
+		t.Fatalf("unchanged imported contract should keep its v1 gate fingerprint: %+v", check.Diff)
 	}
 }
 

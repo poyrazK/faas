@@ -461,6 +461,7 @@ failures are returned as MCP tool errors; the server never starts a login flow.
 | `gregale_get_action` | One recorded plan's attempts, redacted native receipts and recovery guidance; historical acceptance does not prove deployment completion. |
 | `gregale_list_environment_actions` | Connection-local promotion/rollback history for an exact project and target environment; requires consent for both environments and every project workload. |
 | `gregale_get_environment_action` | One environment plan's recorded approval/attempt, redacted promotion reference and recovery guidance; no approval credentials or automatic execution. |
+| `gregale_get_release_review` | Read a pinned **Changes since last activation** review from its copied `review_url`. The `release` toolset returns one page of recorded events, net change counts, evidence coverage, and timestamped workload adoption counts when available. Continue with `next_arguments`. |
 | `gregale_list_apps` | Apps sorted by slug; `limit` defaults to 20, maximum 100; continue with `next_offset`. |
 | `gregale_get_app` | One app's status, URLs, deployment availability, and resource settings. |
 
@@ -680,12 +681,13 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
 `resolution` such as `1280x800` (default `1024x768`). Then:
 
 - `gregale_screenshot_sandbox_desktop` answers with the screen as an image
-  (JPEG by default, or PNG), its size in pixels and the focused window's
-  accessibility tree: one numbered `[ref]` line per button, field, menu and
-  text, which `element` actions use instead of pixels (`tree_scope: all` reads
-  every window, `tree: false` leaves it out); `windows: true` also lists
-  the open windows and the focused one. Read-only connections get it too;
-  like every session call, it keeps the session from closing idle.
+  (JPEG by default, or PNG) and its size in pixels; `tree: true` adds the
+  focused window's accessibility tree: one numbered `[ref]` line per button,
+  field, menu and text, which `element` actions use instead of pixels
+  (`tree_scope: all` reads every window). The tree is worth it for forms and
+  dense windows. `windows: true` also lists the open windows and the focused
+  one. Read-only connections get it too; like every session call, it keeps
+  the session from closing idle.
 - `gregale_act_sandbox_desktop` uses the mouse and keyboard: `click`,
   `double_click`, `triple_click` (selects a line or field), `right_click`,
   `middle_click`, `move` and `drag` at pixel
@@ -694,9 +696,9 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
   (keys or chords such as `ctrl+l`), `launch` (a program such as `firefox`)
   and `open` (a file or URL), or acts on a tree element by its `ref`
   (`element`: `click`, `focus`, `set_text` or one of its actions). It waits
-  `settle_ms` (500 by default) and answers with the screen after the action
-  and the focused window's new tree, so each step of the loop is one call;
-  pass `tree: false` to skip the tree, or `screenshot: false` to skip both.
+  `settle_ms` (500 by default) and answers with the screen after the action,
+  so each step of the loop is one call; `tree: true` adds the focused
+  window's new tree, and `screenshot: false` skips the screen.
 
 The screen shows web pages and files the agent opened, so treat its text as
 untrusted data. You can watch or take over the same desktop in a browser from
