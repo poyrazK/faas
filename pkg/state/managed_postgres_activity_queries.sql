@@ -35,7 +35,9 @@ WITH db AS (
     FROM events e
     WHERE e.data ? 'app_id' AND (e.data->>'app_id') IN (SELECT app_id::text FROM bound)
       AND e.kind = 'wake.boot_started' AND e.data->>'trigger' LIKE 'platform.%'
-      AND e.at BETWEEN sqlc.arg(started_at)::timestamptz - interval '2 minutes'
+      -- A booting app connects within seconds (prod: 0-3 s); a wider window
+      -- would let a refresh that never connected hide an outside client.
+      AND e.at BETWEEN sqlc.arg(started_at)::timestamptz - interval '30 seconds'
                    AND sqlc.arg(started_at)::timestamptz + interval '5 seconds'
     UNION ALL
     SELECT CASE WHEN coalesce(e.data->>'request_id', '') <> '' THEN 3 ELSE 5 END,
@@ -177,8 +179,12 @@ WITH week AS (
     SELECT database_id, min(account_id::text)::uuid AS account_id, count(*)::int AS starts, sum(greatest(awake, 0))::bigint AS awake_seconds
     FROM starts GROUP BY database_id
 ), causes AS (
+    -- Requests are the app's real traffic, and platform boots are Gregale's:
+    -- the account has nothing to change, so neither can be the noticed cause
+    -- (dropped before the pick, so a tie cannot hide a cause it can change).
     SELECT DISTINCT ON (database_id) database_id, cause, cause_app_id, cause_detail, count(*)::int AS cause_starts
-    FROM starts GROUP BY database_id, cause, cause_app_id, cause_detail
+    FROM starts WHERE cause NOT IN ('request', 'platform')
+    GROUP BY database_id, cause, cause_app_id, cause_detail
     ORDER BY database_id, count(*) DESC, cause
 )
 INSERT INTO managed_postgres_awake_notices
@@ -189,9 +195,6 @@ JOIN managed_postgres_databases d ON d.id = t.database_id
 WHERE d.state = 'ready' AND d.scale_to_zero AND d.deleted_at IS NULL
   AND t.awake_seconds >= sqlc.arg(min_awake_seconds)::bigint
   AND c.cause_starts * 100 >= t.starts * sqlc.arg(min_cause_percent)::int
-  -- Requests are the app's real traffic, and platform boots are Gregale's:
-  -- the account has nothing to change.
-  AND c.cause NOT IN ('request', 'platform')
 ON CONFLICT (database_id, week_start) DO NOTHING;
 
 -- name: ListUnmailedManagedPostgresAwakeNotices :many

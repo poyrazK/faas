@@ -141,8 +141,10 @@ The owner chose a separate cause (2026-12-05) over folding these into
 `app_start`:
 
 - `platform`, tried after `request` and before `app_start`: a bound app's
-  `wake.boot_started` whose trigger starts with `platform.`, within 2 minutes
-  before the start (5 seconds after). Detail: the trigger after `platform.`.
+  `wake.boot_started` whose trigger starts with `platform.`, within 30 seconds
+  before the start (5 seconds after); on prod the app connected 0-3 s after
+  the boot, and a wider window would let a refresh that never connected hide
+  an outside client. Detail: the trigger after `platform.`.
 - It gets no hint and never makes an awake notice: there is nothing for the
   account to change.
 - `20261205090802100_managed_postgres_activity_platform_cause.sql` widens the

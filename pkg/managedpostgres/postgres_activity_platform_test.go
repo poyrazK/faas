@@ -37,7 +37,7 @@ func TestComputeActivityPGAttributesPlatformBoots(t *testing.T) {
 	event("wake.boot_started", at(10).Add(-2*time.Second), `{"trigger":"platform.snapshot_refresh"}`)
 	event("wake.admitted", at(10).Add(-1*time.Second), `{"request_id":"req-1"}`)
 	event("wake.boot_started", at(20).Add(-2*time.Second), `{"trigger":"gateway"}`)
-	event("wake.boot_started", at(30).Add(-3*time.Minute), `{"trigger":"platform.snapshot_refresh"}`)
+	event("wake.boot_started", at(30).Add(-45*time.Second), `{"trigger":"platform.snapshot_refresh"}`)
 
 	events := []ComputeEvent{
 		{OperationID: "op-1", Kind: ComputeEventStart, At: at(0)},
@@ -53,7 +53,7 @@ func TestComputeActivityPGAttributesPlatformBoots(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []struct{ id, cause, app, detail string }{
-		{"op-4", CauseExternal, "", ""}, // the boot was too long before
+		{"op-4", CauseExternal, "", ""}, // a boot 45 s before did not connect
 		{"op-3", CauseExternal, "", ""}, // only platform.* triggers are Gregale's
 		{"op-2", CauseRequest, app.ID, ""},
 		{"op-1", CausePlatform, app.ID, "snapshot_refresh"},

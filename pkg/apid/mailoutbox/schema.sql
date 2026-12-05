@@ -1434,7 +1434,7 @@ CREATE TABLE IF NOT EXISTS managed_postgres_awake_notices (
     week_start date NOT NULL,
     awake_seconds bigint NOT NULL CHECK (awake_seconds >= 0),
     starts integer NOT NULL CHECK (starts >= 0),
-    cause text NOT NULL CHECK (cause IN ('app_wake', 'cron', 'request', 'app_start', 'running_app', 'external')),
+    cause text NOT NULL CHECK (cause IN ('app_wake', 'cron', 'request', 'platform', 'app_start', 'running_app', 'external')),
     cause_app_id uuid,
     cause_detail text NOT NULL DEFAULT '' CHECK (length(cause_detail) <= 512),
     cause_starts integer NOT NULL CHECK (cause_starts >= 0 AND cause_starts <= starts),
