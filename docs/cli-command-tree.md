@@ -431,6 +431,7 @@ touch them. The tables below map each earlier name.
 | `gregale flags experiments ship` | `gregale flag experiment promote` |
 | `gregale flags experiments start` | `gregale flag experiment start` |
 | `gregale flags experiments stop` | `gregale flag experiment stop` |
+| `gregale flags init` | `gregale flag init` |
 | `gregale flags kill` | `gregale flag kill set` |
 | `gregale flags notifications clear` | `gregale flag notify clear` |
 | `gregale flags notifications get` | `gregale flag notify get` |

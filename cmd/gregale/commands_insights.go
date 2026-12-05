@@ -123,6 +123,7 @@ func runInsights(verb string, positionals []string, f *insightsFlags, from, unti
 		// Prod hunt r84: `insight request list` printed only usage.
 		positionals = nil
 	}
+	defaultLinkedProject(f.project)
 	if verb == "requests" && len(positionals) == 0 && (*f.project == "" || *f.flag == "") {
 		var missing []string
 		if *f.flag == "" {

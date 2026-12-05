@@ -225,6 +225,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"api consumer", "consumers"},
 	{"api tenant", "platform-tenants"},
 	// ADR 20261114150000: tree names for the short flag commands.
+	{"flag init", "flags init"},
 	{"flag enable", "flags on"},
 	{"flag disable", "flags off"},
 	{"flag rollout set", "flags percent"},
