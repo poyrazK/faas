@@ -40,7 +40,7 @@ class CrashCaptureResponse:
     requested_at: datetime.datetime
     status_code: int | Unset = UNSET
     route: str | Unset = UNSET
-    """Request path of the failing request (http_5xx"""
+    """Request path of the failing request (http_5xx, or sdk when the app passes one)."""
     reason: str | Unset = UNSET
     """The app's label for an sdk capture."""
     mem_bytes: int | Unset = UNSET

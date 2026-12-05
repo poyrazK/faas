@@ -280,13 +280,13 @@ func (q *Queries) EventReplayBackfillCountRetryableFailed(ctx context.Context, d
 const eventReplayBackfillCreate = `-- name: EventReplayBackfillCreate :one
 INSERT INTO event_replay_jobs
     (account_id, app_id, subscription_id, subscription_revision, recipient, consumer_kind, workflow_name,
-     from_at, until_at, cutoff_at, earliest_retained_at, cursor_at)
+     from_at, until_at, cutoff_at, earliest_retained_at, cursor_at, release_event_window_id)
 VALUES ($1::uuid, $2::uuid, $3::uuid,
         $4::text, $5::jsonb,
         $6::text, $7::text,
         $8::timestamptz, $9::timestamptz,
         $10::timestamptz, $11::timestamptz,
-        $12::timestamptz)
+        $12::timestamptz, $13::uuid)
 RETURNING id
 `
 
@@ -303,6 +303,7 @@ type EventReplayBackfillCreateParams struct {
 	CutoffAt             pgtype.Timestamptz
 	EarliestRetainedAt   pgtype.Timestamptz
 	CursorAt             pgtype.Timestamptz
+	ReleaseEventWindowID pgtype.UUID
 }
 
 func (q *Queries) EventReplayBackfillCreate(ctx context.Context, db DBTX, arg EventReplayBackfillCreateParams) (pgtype.UUID, error) {
@@ -319,6 +320,7 @@ func (q *Queries) EventReplayBackfillCreate(ctx context.Context, db DBTX, arg Ev
 		arg.CutoffAt,
 		arg.EarliestRetainedAt,
 		arg.CursorAt,
+		arg.ReleaseEventWindowID,
 	)
 	var id pgtype.UUID
 	err := row.Scan(&id)
@@ -478,12 +480,13 @@ SELECT j.id, j.account_id, j.app_id, a.slug AS app_slug, j.subscription_id,
        count(i.outbox_id) FILTER (WHERE i.state='skipped_existing')::bigint AS skipped_existing_count,
        count(i.outbox_id) FILTER (WHERE i.state='skipped_unsettled')::bigint AS skipped_unsettled_count,
        count(i.outbox_id) FILTER (WHERE i.state='cancelled')::bigint AS cancelled_count,
-       j.last_failure
+       j.last_failure, coalesce(w.deployment_id::text, '')::text AS release_deployment_id
 FROM event_replay_jobs j
 JOIN apps a ON a.id=j.app_id AND a.account_id=j.account_id
+LEFT JOIN release_event_windows w ON w.id=j.release_event_window_id AND w.app_id=j.app_id
 LEFT JOIN event_replay_job_items i ON i.job_id=j.id
 WHERE j.id=$1::uuid AND j.account_id=$2::uuid
-GROUP BY j.id, a.slug
+GROUP BY j.id, a.slug, w.deployment_id
 `
 
 type EventReplayBackfillGetParams struct {
@@ -524,6 +527,7 @@ type EventReplayBackfillGetRow struct {
 	SkippedUnsettledCount int64
 	CancelledCount        int64
 	LastFailure           string
+	ReleaseDeploymentID   string
 }
 
 func (q *Queries) EventReplayBackfillGet(ctx context.Context, db DBTX, arg EventReplayBackfillGetParams) (EventReplayBackfillGetRow, error) {
@@ -562,6 +566,7 @@ func (q *Queries) EventReplayBackfillGet(ctx context.Context, db DBTX, arg Event
 		&i.SkippedUnsettledCount,
 		&i.CancelledCount,
 		&i.LastFailure,
+		&i.ReleaseDeploymentID,
 	)
 	return i, err
 }
@@ -732,6 +737,7 @@ const eventReplayBackfillItems = `-- name: EventReplayBackfillItems :many
 SELECT i.outbox_id, i.accepted_at, i.event_source, i.event_id, i.event_type,
        i.schema_version, i.state, i.attempts, i.failure_code, i.last_error,
        i.retryable, i.updated_at, j.subscription_id, j.consumer_kind, j.workflow_name,
+       (j.release_event_window_id IS NOT NULL)::boolean AS release_backfill,
        coalesce(wr.id::text,'')::text AS workflow_run_id, coalesce(wr.status,'')::text AS workflow_run_status,
        (o.id IS NOT NULL)::boolean AS receipt_available,
        (o.id IS NOT NULL AND a.id IS NOT NULL AND (r.subscription_id IS NOT NULL OR EXISTS (
@@ -747,14 +753,16 @@ LEFT JOIN event_fanout_recipients r ON r.outbox_id=o.id AND r.subscription_id=j.
 LEFT JOIN workflow_event_receipts wer ON wer.outbox_id=o.id AND wer.recipient_id=j.subscription_id
 LEFT JOIN workflow_runs wr ON wr.id=wer.run_id
 WHERE i.job_id=$1::uuid
-  AND ($2::text = '' OR i.state=$2::text)
-  AND (i.accepted_at,i.outbox_id) > ($3::timestamptz,$4::bigint)
+  AND ($2::bigint = 0 OR i.outbox_id=$2::bigint)
+  AND ($3::text = '' OR i.state=$3::text)
+  AND (i.accepted_at,i.outbox_id) > ($4::timestamptz,$5::bigint)
 ORDER BY i.accepted_at,i.outbox_id
-LIMIT $5::integer
+LIMIT $6::integer
 `
 
 type EventReplayBackfillItemsParams struct {
 	JobID         pgtype.UUID
+	AcceptanceID  int64
 	State         string
 	AfterAt       pgtype.Timestamptz
 	AfterOutboxID int64
@@ -777,6 +785,7 @@ type EventReplayBackfillItemsRow struct {
 	SubscriptionID            pgtype.UUID
 	ConsumerKind              string
 	WorkflowName              string
+	ReleaseBackfill           bool
 	WorkflowRunID             string
 	WorkflowRunStatus         string
 	ReceiptAvailable          bool
@@ -786,6 +795,7 @@ type EventReplayBackfillItemsRow struct {
 func (q *Queries) EventReplayBackfillItems(ctx context.Context, db DBTX, arg EventReplayBackfillItemsParams) ([]EventReplayBackfillItemsRow, error) {
 	rows, err := db.Query(ctx, eventReplayBackfillItems,
 		arg.JobID,
+		arg.AcceptanceID,
 		arg.State,
 		arg.AfterAt,
 		arg.AfterOutboxID,
@@ -814,6 +824,7 @@ func (q *Queries) EventReplayBackfillItems(ctx context.Context, db DBTX, arg Eve
 			&i.SubscriptionID,
 			&i.ConsumerKind,
 			&i.WorkflowName,
+			&i.ReleaseBackfill,
 			&i.WorkflowRunID,
 			&i.WorkflowRunStatus,
 			&i.ReceiptAvailable,
@@ -966,7 +977,7 @@ func (q *Queries) EventReplayBackfillMaterializeSnapshot(ctx context.Context, db
 }
 
 const eventReplayBackfillNextJob = `-- name: EventReplayBackfillNextJob :one
-SELECT id, account_id, app_id, subscription_id, subscription_revision, recipient, from_at, until_at, cutoff_at, earliest_retained_at, cursor_at, cursor_outbox_id, duplicate_policy, state, scan_complete, scanned_count, matched_count, filtered_count, skipped_captured_count, skipped_unknown_count, skipped_existing_count, skipped_unsettled_count, created_at, updated_at, completed_at, consumer_kind, workflow_name, failure_count, next_attempt_at, last_failure FROM event_replay_jobs WHERE state='running' AND NOT scan_complete
+SELECT id, account_id, app_id, subscription_id, subscription_revision, recipient, from_at, until_at, cutoff_at, earliest_retained_at, cursor_at, cursor_outbox_id, duplicate_policy, state, scan_complete, scanned_count, matched_count, filtered_count, skipped_captured_count, skipped_unknown_count, skipped_existing_count, skipped_unsettled_count, created_at, updated_at, completed_at, consumer_kind, workflow_name, failure_count, next_attempt_at, last_failure, release_event_window_id FROM event_replay_jobs WHERE state='running' AND NOT scan_complete
   AND (next_attempt_at IS NULL OR next_attempt_at<=$1::timestamptz)
   AND (SELECT count(*) FROM event_replay_job_items i
        WHERE i.job_id=event_replay_jobs.id AND i.state IN ('pending','processing')) < $2::bigint
@@ -1014,6 +1025,7 @@ func (q *Queries) EventReplayBackfillNextJob(ctx context.Context, db DBTX, arg E
 		&i.FailureCount,
 		&i.NextAttemptAt,
 		&i.LastFailure,
+		&i.ReleaseEventWindowID,
 	)
 	return i, err
 }
@@ -1145,7 +1157,9 @@ JOIN event_replay_jobs j ON j.id=r.backfill_job_id AND j.account_id=o.account_id
 JOIN apps a ON a.id=j.app_id AND a.account_id=j.account_id
 WHERE o.account_id=$1::uuid AND o.source=$2::text
   AND o.event_id=$3::text AND r.app_id=$4::uuid
-  AND r.subscription_id=$5::text AND r.receipt_position IS NOT NULL
+  AND r.subscription_id=$5::text
+  AND (r.receipt_position IS NOT NULL OR EXISTS (
+      SELECT 1 FROM event_replay_job_items i WHERE i.job_id=j.id AND i.outbox_id=o.id AND i.routing_failure_history_id IS NOT NULL))
 `
 
 type EventReplayBackfillRecipientJobParams struct {
@@ -1353,6 +1367,25 @@ func (q *Queries) EventReplayBackfillTryLockAccountRange(ctx context.Context, db
 	var acquired bool
 	err := row.Scan(&acquired)
 	return acquired, err
+}
+
+const eventReplayBackfillTryLockAnyJob = `-- name: EventReplayBackfillTryLockAnyJob :one
+SELECT id FROM event_replay_jobs WHERE id=$1::uuid
+  AND account_id=$2::uuid FOR UPDATE NOWAIT
+`
+
+type EventReplayBackfillTryLockAnyJobParams struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+// Routing retry workers take the job without waiting: a job another worker
+// or a request holds makes the retry taken, not contended.
+func (q *Queries) EventReplayBackfillTryLockAnyJob(ctx context.Context, db DBTX, arg EventReplayBackfillTryLockAnyJobParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, eventReplayBackfillTryLockAnyJob, arg.ID, arg.AccountID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const eventReplayBackfillWorkflowExpireRetry = `-- name: EventReplayBackfillWorkflowExpireRetry :execrows

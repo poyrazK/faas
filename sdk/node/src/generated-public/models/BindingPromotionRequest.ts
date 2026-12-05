@@ -2,10 +2,12 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { EventLossPromotionPolicy } from './EventLossPromotionPolicy.js';
 /**
  * Policy for a server-enforced bindings promotion; the gate is always required on this route. Stored scope policy may require a shorter age or application ACKs and disallow unsupported waivers. The response reports the effective policy.
  */
 export type BindingPromotionRequest = {
+  event_loss_policy?: EventLossPromotionPolicy;
   /**
    * Discard an unused cache preparation for this deployment during promotion and let the saved refresh plan run.
    */

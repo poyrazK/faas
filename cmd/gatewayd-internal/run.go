@@ -514,9 +514,84 @@ type synthAdapter struct {
 	// requestObserver records each delivered invocation in request metrics
 	// and telemetry (invocation_telemetry.go); nil records nothing.
 	requestObserver *invocationRequestObserver
+	// answerWriters bounds the background writes that record which
+	// deployment answered an event delivery; nil records inline. answers
+	// tracks them so shutdown can wait for them (waitExecutionAnswers);
+	// answersClosed, set under answersMu before that wait, makes every later
+	// write inline, so no write starts in the background once it begins.
+	answerWriters chan struct{}
+	answers       sync.WaitGroup
+	answersMu     sync.Mutex
+	answersClosed bool
 }
 
 func (a *synthAdapter) Wake(ctx context.Context, appID string) error { return a.wake(ctx, appID) }
+
+// recordExecutionAnswer records which deployment answered an event delivery
+// without holding the delivery: the write runs in the background while a
+// writer slot is free and inline otherwise, so a slow database delays
+// deliveries only once every slot is busy. The execution watch waits
+// api.ReleaseEventExecutionAnswerGrace for a background answer.
+func (a *synthAdapter) recordExecutionAnswer(ctx context.Context, store state.ReleaseEventExecutionAnswerStore, inv state.Invocation, deployment string) {
+	record := func(ctx context.Context) {
+		bounded, cancel := context.WithTimeout(ctx, api.ReleaseEventExecutionAnswerTimeout)
+		defer cancel()
+		if err := store.RecordReleaseEventExecutionAnswer(bounded, inv, deployment); err != nil && a.log != nil {
+			a.log.Warn("record release event handler response", "invocation", inv.ID, "err", err)
+		}
+	}
+	if !a.startBackgroundAnswer() {
+		record(ctx)
+		return
+	}
+	// The delivery finishes before the write; keep its values, not its
+	// cancellation.
+	background := context.WithoutCancel(ctx)
+	go func() {
+		defer a.answers.Done()
+		defer func() { <-a.answerWriters }()
+		record(background)
+	}()
+}
+
+// startBackgroundAnswer takes a writer slot and counts the write in answers,
+// unless shutdown has begun waiting or every slot is busy.
+func (a *synthAdapter) startBackgroundAnswer() bool {
+	a.answersMu.Lock()
+	defer a.answersMu.Unlock()
+	if a.answersClosed {
+		return false
+	}
+	select {
+	case a.answerWriters <- struct{}{}:
+		a.answers.Add(1)
+		return true
+	default:
+		return false
+	}
+}
+
+// waitExecutionAnswers waits, at most bound, for background answer writes,
+// so they finish before the daemon closes its database pool. It reports
+// whether they all finished.
+func (a *synthAdapter) waitExecutionAnswers(bound time.Duration) bool {
+	a.answersMu.Lock()
+	a.answersClosed = true
+	a.answersMu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		a.answers.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
 
 // Invoke first wakes an instance (idempotent if RUNNING — always-Wake
 // per the Move 1 plan), then routes the synthetic envelope through
@@ -1075,6 +1150,15 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	// copies in the persisted headers are x-faas-* and never cross.
 	//nolint:contextcheck // gateway.WithEdgeJWTIdentity inherits req.Context.
 	req = req.WithContext(gateway.WithEdgeJWTIdentity(req.Context(), gateway.EdgeJWTIdentity{Issuer: inv.EdgeJWTIssuer, Subject: inv.EdgeJWTSubject}))
+	recordAnswer, watchExecution := a.store.(state.ReleaseEventExecutionAnswerStore)
+	var answeredBy func() string
+	if watchExecution && inv.Source == state.InvocationAsyncInvoke && inv.Attempts > 0 &&
+		inv.ReplayGeneration == 0 && req.Header.Get("X-Gregale-Event-Subscription-Id") != "" {
+		observed, deployment := gateway.ObserveGuestResponse(req.Context())
+		//nolint:contextcheck // ObserveGuestResponse derives observed from req.Context().
+		req = req.WithContext(observed)
+		answeredBy = deployment
+	}
 
 	req, span := startInvocationSpan(req, inv, publish)
 	defer span.End()
@@ -1085,6 +1169,11 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		inv.Result = nil
 		endInvocationSpan(span, 0, err)
 		return inv, 0, nil, err
+	}
+	if answeredBy != nil {
+		if deployment := answeredBy(); deployment != "" && ctx.Err() == nil {
+			a.recordExecutionAnswer(ctx, recordAnswer, inv, deployment)
+		}
 	}
 	if rec.Code == 0 {
 		rec.Code = http.StatusOK
@@ -2044,6 +2133,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		store:           pgStore,
 		log:             log,
 		requestObserver: deps.invocationObserver,
+		answerWriters:   make(chan struct{}, api.ReleaseEventExecutionAnswerWriters),
 		wake: func(ctx context.Context, appID string) error {
 			// wake_id is discarded on the synth path (gaps analysis
 			// 2026-07-23): synthesized requests don't return a
@@ -2810,6 +2900,13 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// per-node healthyCount as it always did).
 	deps.warmHints = newWarmHintConsumer(sched, warmHintCache, log, nil)
 	go deps.warmHints.Run(ctx)
+	// Background answer writes each end within their own timeout; let them
+	// land before the caller closes the pool.
+	defer func() {
+		if !synth.waitExecutionAnswers(2 * api.ReleaseEventExecutionAnswerTimeout) {
+			log.Warn("gatewayd-internal: release event handler answers still recording at shutdown")
+		}
+	}()
 	return runWithDeps(ctx, log, deps)
 }
 

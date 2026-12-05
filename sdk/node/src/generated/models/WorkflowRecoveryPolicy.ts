@@ -9,7 +9,7 @@ import type { WorkflowRecoveryHealthAlertPolicy } from './WorkflowRecoveryHealth
 export type WorkflowRecoveryPolicy = {
   health_alerts?: WorkflowRecoveryHealthAlertPolicy;
   /**
-   * Required 1..100 for either automatic mode; zero or omitted in preview. Counts automatic job creation across policy versions and automatic modes
+   * Required 1..100 for either automatic mode; zero or omitted in preview. Counts automatic job creation across policy versions and automatic modes, separately from preparation.
    */
   hourly_execution_budget?: number;
   /**

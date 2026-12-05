@@ -55,7 +55,7 @@ class MCPCatalogObserverOAuthConfig:
     callback_port: int | Unset = UNSET
     """Guided loopback callback port; 0 chooses a dynamic port"""
     resource: str | Unset = UNSET
-    """Reviewed HTTPS MCP resource indicator sent unchanged in authorization"""
+    """Reviewed HTTPS MCP resource indicator sent unchanged in authorization, code exchange and renewal"""
     issuer: str | Unset = UNSET
     """Reviewed provider issuer paired with discovery_url"""
     discovery_url: str | Unset = UNSET

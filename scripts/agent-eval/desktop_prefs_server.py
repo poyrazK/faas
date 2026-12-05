@@ -6,8 +6,9 @@ names of the boxes that were on."""
 
 import html
 import json
+import threading
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 LOG = Path("/tmp/prefs/submissions.jsonl")
@@ -51,7 +52,14 @@ def page() -> str:
 </form></body></html>"""
 
 
+# One thread per connection, each with a read timeout: Chromium opens
+# speculative connections that send nothing, and a single-threaded server
+# waits on one of them while every real request hangs.
+WRITE_LOCK = threading.Lock()
+
+
 class Handler(BaseHTTPRequestHandler):
+    timeout = 10
     def _send(self, status: int, body: str) -> None:
         data = body.encode()
         self.send_response(status)
@@ -67,7 +75,7 @@ class Handler(BaseHTTPRequestHandler):
         length = min(int(self.headers.get("Content-Length") or 0), 64 << 10)
         fields = dict(urllib.parse.parse_qsl(self.rfile.read(length).decode(errors="replace")))
         LOG.parent.mkdir(parents=True, exist_ok=True)
-        with LOG.open("a") as f:
+        with WRITE_LOCK, LOG.open("a") as f:
             f.write(json.dumps(fields) + "\n")
         self._send(200, "<!doctype html><title>Saved</title><h1>Preferences saved</h1>")
 
@@ -76,4 +84,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    HTTPServer(("127.0.0.1", 8001), Handler).serve_forever()
+    server = ThreadingHTTPServer(("127.0.0.1", 8001), Handler)
+    server.daemon_threads = True
+    server.serve_forever()

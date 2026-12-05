@@ -18042,6 +18042,37 @@ func (q *Queries) EnqueueAppHealthNotification(ctx context.Context, db DBTX, arg
 	return err
 }
 
+const enqueueAppWebhookNotification = `-- name: EnqueueAppWebhookNotification :exec
+WITH recipients AS (
+ SELECT array_agg(id ORDER BY id) AS ids FROM app_webhooks
+ WHERE app_id=$2::text::uuid AND account_id=$1::text::uuid AND scope='app' AND enabled
+ AND (cardinality(event_filter)=0 OR $3::text=ANY(event_filter))
+)
+INSERT INTO app_webhook_event_outbox(account_id,app_id,event,source_id,payload,recipient_webhook_ids)
+SELECT $1::text::uuid,$2::text::uuid,$3::text,
+ $4::text::uuid,$5::jsonb,ids
+FROM recipients WHERE cardinality(ids)>0 ON CONFLICT(event,source_id) DO NOTHING
+`
+
+type EnqueueAppWebhookNotificationParams struct {
+	AccountID string
+	AppID     string
+	Event     string
+	SourceID  string
+	Payload   []byte
+}
+
+func (q *Queries) EnqueueAppWebhookNotification(ctx context.Context, db DBTX, arg EnqueueAppWebhookNotificationParams) error {
+	_, err := db.Exec(ctx, enqueueAppWebhookNotification,
+		arg.AccountID,
+		arg.AppID,
+		arg.Event,
+		arg.SourceID,
+		arg.Payload,
+	)
+	return err
+}
+
 const enqueueEnvironmentGitNotification = `-- name: EnqueueEnvironmentGitNotification :exec
 INSERT INTO app_webhook_deliveries
     (source_event_id, webhook_id, account_id, event, payload, created_at, updated_at, next_attempt_at)
@@ -18328,37 +18359,6 @@ func (q *Queries) EnqueueInvocationRow(ctx context.Context, db DBTX, arg Enqueue
 		&i.EdgeJwtSubject,
 	)
 	return i, err
-}
-
-const enqueueProfileAlertNotification = `-- name: EnqueueProfileAlertNotification :exec
-WITH recipients AS (
- SELECT array_agg(id ORDER BY id) AS ids FROM app_webhooks
- WHERE app_id=$2::text::uuid AND account_id=$1::text::uuid AND scope='app' AND enabled
- AND (cardinality(event_filter)=0 OR $3::text=ANY(event_filter))
-)
-INSERT INTO app_webhook_event_outbox(account_id,app_id,event,source_id,payload,recipient_webhook_ids)
-SELECT $1::text::uuid,$2::text::uuid,$3::text,
- $4::text::uuid,$5::jsonb,ids
-FROM recipients WHERE cardinality(ids)>0 ON CONFLICT(event,source_id) DO NOTHING
-`
-
-type EnqueueProfileAlertNotificationParams struct {
-	AccountID string
-	AppID     string
-	Event     string
-	SourceID  string
-	Payload   []byte
-}
-
-func (q *Queries) EnqueueProfileAlertNotification(ctx context.Context, db DBTX, arg EnqueueProfileAlertNotificationParams) error {
-	_, err := db.Exec(ctx, enqueueProfileAlertNotification,
-		arg.AccountID,
-		arg.AppID,
-		arg.Event,
-		arg.SourceID,
-		arg.Payload,
-	)
-	return err
 }
 
 const enqueueProjectWorkerReconcile = `-- name: EnqueueProjectWorkerReconcile :exec
@@ -36458,8 +36458,9 @@ func (q *Queries) InsertDeploymentArtifactScan(ctx context.Context, db DBTX, arg
 }
 
 const insertDeploymentEventSubscriptionIntent = `-- name: InsertDeploymentEventSubscriptionIntent :exec
-INSERT INTO deployment_event_subscription_intents (deployment_id, app_id, declared_subscription_ids)
-VALUES ($1::uuid, $2::uuid, $3::uuid[])
+INSERT INTO deployment_event_subscription_intents (deployment_id, app_id, declared_subscription_ids, release_config, status)
+VALUES ($1::uuid, $2::uuid, $3::uuid[],
+        $4::jsonb, CASE WHEN $4::jsonb IS NULL THEN 'prepared' ELSE 'staged' END)
 ON CONFLICT (deployment_id) DO NOTHING
 `
 
@@ -36467,12 +36468,18 @@ type InsertDeploymentEventSubscriptionIntentParams struct {
 	DeploymentID            pgtype.UUID
 	AppID                   pgtype.UUID
 	DeclaredSubscriptionIds []pgtype.UUID
+	ReleaseConfig           []byte
 }
 
 // ADR-20261101030512: the event subscriptions a production manifest deploy
 // declares, applied once the deployment serves all production traffic.
 func (q *Queries) InsertDeploymentEventSubscriptionIntent(ctx context.Context, db DBTX, arg InsertDeploymentEventSubscriptionIntentParams) error {
-	_, err := db.Exec(ctx, insertDeploymentEventSubscriptionIntent, arg.DeploymentID, arg.AppID, arg.DeclaredSubscriptionIds)
+	_, err := db.Exec(ctx, insertDeploymentEventSubscriptionIntent,
+		arg.DeploymentID,
+		arg.AppID,
+		arg.DeclaredSubscriptionIds,
+		arg.ReleaseConfig,
+	)
 	return err
 }
 
@@ -106975,17 +106982,25 @@ UPDATE invocations i SET state='pending',attempts=0,last_error=NULL,outcome=NULL
     -- letter's result and retention horizon do not carry over.
     result=NULL,result_retention_until=NULL
 FROM production_invocation_work p WHERE p.id=i.id AND i.id=$1::uuid
-    AND i.account_id=$2::uuid AND i.app_id=$3::uuid AND i.state='dead_letter' AND NOT EXISTS(SELECT 1 FROM customer_operation_executions e WHERE e.invocation_id=i.id)
+    AND i.account_id=$2::uuid AND i.app_id=$3::uuid AND i.state='dead_letter'
+    AND ($4::bigint IS NULL OR i.replay_generation=$4::bigint)
+    AND NOT EXISTS(SELECT 1 FROM customer_operation_executions e WHERE e.invocation_id=i.id)
 `
 
 type ReplayProductionDeadLetterInvocationParams struct {
-	InvocationID pgtype.UUID
-	AccountID    pgtype.UUID
-	AppID        pgtype.UUID
+	InvocationID             pgtype.UUID
+	AccountID                pgtype.UUID
+	AppID                    pgtype.UUID
+	ExpectedReplayGeneration pgtype.Int8
 }
 
 func (q *Queries) ReplayProductionDeadLetterInvocation(ctx context.Context, db DBTX, arg ReplayProductionDeadLetterInvocationParams) (int64, error) {
-	result, err := db.Exec(ctx, replayProductionDeadLetterInvocation, arg.InvocationID, arg.AccountID, arg.AppID)
+	result, err := db.Exec(ctx, replayProductionDeadLetterInvocation,
+		arg.InvocationID,
+		arg.AccountID,
+		arg.AppID,
+		arg.ExpectedReplayGeneration,
+	)
 	if err != nil {
 		return 0, err
 	}

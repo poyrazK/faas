@@ -25,6 +25,10 @@ func (s *server) getReleaseTimeline(w http.ResponseWriter, r *http.Request, acct
 	if !ok {
 		return
 	}
+	if problem := s.authorizeNamedApp(r, acct, app); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	timeline, err := s.releaseTimeline(r.Context(), app, d)
 	if err != nil {
 		writeCustomerInternalProblem(w, r, s.log, "read release timeline",
@@ -41,12 +45,31 @@ func (s *server) releaseTimeline(ctx context.Context, app state.App, d state.Dep
 	if err != nil {
 		return api.ReleaseTimeline{}, err
 	}
-	in := releasetimeline.Inputs{Deployment: s.withRolloutHold(ctx, s.deploymentResponse(ctx, d, app)), App: app.Slug,
+	in := releasetimeline.Inputs{EventLossWatch: s.releaseEventLossWatch(ctx, d.ID), EventExecutionWatch: s.releaseEventExecutionWatch(ctx, d.ID),
+		EventHandlerCheck: s.releaseEventHandlerCheck(ctx, d.ID),
+		Deployment:        s.withRolloutHold(ctx, s.deploymentResponse(ctx, d, app)), App: app.Slug,
+		EventRecovery:      s.releaseEventRecoveryStatus(ctx, app, d.ID),
 		AutoRollbackReason: d.LastAutoRollbackReason, Watched: d.RollbackOn5xx, WatchWindow: api.PostReleaseWatchWindow,
 		AuditTruncated: len(rows) > api.ReleaseTimelineAuditRowsMax, Actor: s.releaseActorNamer(ctx), Now: timeNow()}
 	in.Deployment.CanaryCachePreparation = s.canaryCachePreparationView(ctx, d)
 	if in.AuditTruncated {
 		rows = rows[:api.ReleaseTimelineAuditRowsMax]
+	}
+	if store, ok := s.store.(state.ReleaseEventRoutingWatchStore); ok {
+		incidents, err := store.ListReleaseEventRoutingIncidents(ctx, d.ID, api.ReleaseTimelineAuditRowsMax+1)
+		if err != nil {
+			return api.ReleaseTimeline{}, err
+		}
+		in.AuditTruncated = in.AuditTruncated || len(incidents) > api.ReleaseTimelineAuditRowsMax
+		in.EventRoutingIncidents = incidents[:min(len(incidents), api.ReleaseTimelineAuditRowsMax)]
+	}
+	if store, ok := s.store.(state.ReleaseEventRoutingReceiptWatchStore); ok {
+		watches, err := store.ListReleaseEventRoutingReceiptWatches(ctx, app.AccountID, app.ID, d.ID, api.ReleaseTimelineAuditRowsMax+1)
+		if err != nil {
+			return api.ReleaseTimeline{}, err
+		}
+		in.AuditTruncated = in.AuditTruncated || len(watches) > api.ReleaseTimelineAuditRowsMax
+		in.EventRoutingReceiptWatches = watches[:min(len(watches), api.ReleaseTimelineAuditRowsMax)]
 	}
 	for _, row := range rows {
 		in.Audit = append(in.Audit, releasetimeline.AuditRow{ID: row.ID, At: row.At, Kind: string(row.Kind), Actor: row.Actor, Data: row.Data})

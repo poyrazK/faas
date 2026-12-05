@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.agent_approval_pending_info import AgentApprovalPendingInfo
     from ..models.binding_check_report import BindingCheckReport
+    from ..models.event_loss_promotion_report import EventLossPromotionReport
     from ..models.field_error import FieldError
     from ..models.log_excerpt import LogExcerpt
     from ..models.mcp_tool_scan_finding import MCPToolScanFinding
@@ -58,6 +59,8 @@ class Problem:
     status: int
     code: str
     """Stable machine-readable error code. See StatusForCode."""
+    event_loss_promotion: EventLossPromotionReport | Unset = UNSET
+    """Retained-event evidence and the gate decision for a production promotion."""
     active_operation_id: UUID | Unset = UNSET
     """The running project rollback identified by a project rollback start conflict."""
     run_budget: RunBudgetRefusal | Unset = UNSET
@@ -206,6 +209,10 @@ class Problem:
         status = self.status
 
         code = self.code
+
+        event_loss_promotion: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.event_loss_promotion, Unset):
+            event_loss_promotion = self.event_loss_promotion.to_dict()
 
         active_operation_id: str | Unset = UNSET
         if not isinstance(self.active_operation_id, Unset):
@@ -365,6 +372,8 @@ class Problem:
                 "code": code,
             }
         )
+        if event_loss_promotion is not UNSET:
+            field_dict["event_loss_promotion"] = event_loss_promotion
         if active_operation_id is not UNSET:
             field_dict["active_operation_id"] = active_operation_id
         if run_budget is not UNSET:
@@ -458,6 +467,7 @@ class Problem:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.agent_approval_pending_info import AgentApprovalPendingInfo
         from ..models.binding_check_report import BindingCheckReport
+        from ..models.event_loss_promotion_report import EventLossPromotionReport
         from ..models.field_error import FieldError
         from ..models.log_excerpt import LogExcerpt
         from ..models.mcp_tool_scan_finding import MCPToolScanFinding
@@ -474,6 +484,13 @@ class Problem:
         status = d.pop("status")
 
         code = d.pop("code")
+
+        _event_loss_promotion = d.pop("event_loss_promotion", UNSET)
+        event_loss_promotion: EventLossPromotionReport | Unset
+        if isinstance(_event_loss_promotion, Unset):
+            event_loss_promotion = UNSET
+        else:
+            event_loss_promotion = EventLossPromotionReport.from_dict(_event_loss_promotion)
 
         _active_operation_id = d.pop("active_operation_id", UNSET)
         active_operation_id: UUID | Unset
@@ -667,6 +684,7 @@ class Problem:
             title=title,
             status=status,
             code=code,
+            event_loss_promotion=event_loss_promotion,
             active_operation_id=active_operation_id,
             run_budget=run_budget,
             current_sequence=current_sequence,

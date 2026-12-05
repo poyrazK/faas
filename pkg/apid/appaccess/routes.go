@@ -109,7 +109,9 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/deployments/{id}/diff":             authz.OrgActionReadApp,
 	"GET /v1/deployments/{id}/diff/activations": authz.OrgActionReadApp,
 	// Release timeline (ADR-20261022120744).
-	"GET /v1/deployments/{id}/timeline": authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/timeline":             authz.OrgActionReadApp,
+	"GET /v1/deployments/{id}/event-handler-check":  authz.OrgActionReadApp,
+	"POST /v1/deployments/{id}/event-handler-check": authz.OrgActionDeployApp,
 	// Scheduled releases (ADR-20261021152201): scheduling a release is
 	// deploying it.
 	"GET /v1/deployments/{id}/schedule":    authz.OrgActionReadApp,

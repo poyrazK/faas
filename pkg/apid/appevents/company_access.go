@@ -132,8 +132,12 @@ func (a *eventAccess) event(accountID, source, id, subscription string) (state.E
 // receipt hides an event the caller may not see and drops recipients in apps
 // hidden from the caller. Aggregate counts still cover every recipient.
 func (a *eventAccess) receipt(accountID string, receipt *state.EventReceipt) error {
-	if _, err := a.event(accountID, receipt.EventSource, receipt.EventID, ""); err != nil {
+	scope, err := a.event(accountID, receipt.EventSource, receipt.EventID, "")
+	if err != nil {
 		return err
+	}
+	if receipt.OutboxID != scope.OutboxID {
+		return state.ErrNotFound
 	}
 	kept := receipt.Recipients[:0]
 	for _, entry := range receipt.Recipients {
