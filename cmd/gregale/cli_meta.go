@@ -1862,7 +1862,10 @@ var cliCommands = []cliCommand{
 			{Name: "purge", Short: "Permanently remove a deleted app now and free its name", Positionals: []string{"<slug>"}, Notes: []string{"A deleted app keeps its name for seven days so it can be restored; purge ends that window at once, so a redeploy (for example the same Compose file under a new project) can reuse the name.", "Purging cannot be undone. Delete the app's object storage buckets first."}, Examples: []string{"gregale app delete api --yes && gregale app purge api --yes"}, Flags: []cliFlag{
 				{Name: "yes", Short: "purge without prompting; required in non-interactive and JSON mode", Bool: true},
 			}},
-			{Name: "routes", Short: "List admitted per-route labels for one app", Positionals: []string{"<slug>"}},
+			{Name: "routes", Short: "List admitted per-route labels for one app", Positionals: []string{"<slug>"}, Flags: []cliFlag{
+				{Name: "environment", Value: "ENV", Short: "list observed routes in a registered project environment"},
+				{Name: "scope", Value: "default", ClosedSet: []string{"default"}, Short: "list observed routes in the default lane"},
+			}},
 			appTCPListenerCLISubcommand(true),
 			appUDPListenerCLISubcommand(true),
 			{Name: "streaming-cap", Short: "Show app streaming classification", Positionals: []string{"<slug>"}},
@@ -2029,7 +2032,10 @@ var cliCommands = []cliCommand{
 				{Name: "clear", Short: "Clear the pinned outbound address"},
 			}},
 			{Name: "traffic-status", Short: "Show policy convergence and fresh gateway traffic wiring"},
-			{Name: "routes", Short: "List admitted per-route labels for one app"},
+			{Name: "routes", Short: "List admitted per-route labels for one app", Flags: []cliFlag{
+				{Name: "environment", Value: "ENV", Short: "list observed routes in a registered project environment"},
+				{Name: "scope", Value: "default", ClosedSet: []string{"default"}, Short: "list observed routes in the default lane"},
+			}},
 			appTCPListenerCLISubcommand(false),
 			appUDPListenerCLISubcommand(false),
 		},
@@ -4716,6 +4722,40 @@ var cliCommands = []cliCommand{
 		Subcommands: []cliSub{{Name: "status", Positionals: []string{"<slug>"}, Short: "Show each route's contract, traffic, health, budget and gaps", Notes: []string{"Also shows canary health and rollback mode."}, Examples: []string{"gregale api route status my-api", "gregale api route status my-api --since 24h --json"}, Flags: []cliFlag{
 			{Name: "deployment", Value: "ID", Short: "serving deployment UUID or vN (default: the app's serving deployment)"},
 			{Name: "since", Value: "DURATION", Short: "observed usage window (default 168h; also accepts 7d or RFC3339)"},
+		}}, {Name: "compare", Positionals: []string{"<slug>"}, Short: "Compare route windows or compare two releases in one environment", Notes: []string{"In release comparisons, --fail-on-incomplete requires evidence for every evaluated budget signal. Combine it with --fail-on-regression to check for confirmed regressions as well."}, Examples: []string{"gregale api route compare my-api --route 'GET /orders' --environment staging --since 1h"}, Flags: []cliFlag{
+			{Name: "route", Value: "METHOD /PATH", Short: "exact route label when reviewing a single route"},
+			{Name: "environment", Value: "ENV", Short: "registered environment slug"},
+			{Name: "scope", Value: "SCOPE", Short: "explicit default lane", ClosedSet: []string{"default"}},
+			{Name: "since", Value: "DURATION", Short: "lookback duration or RFC3339 start (default 24h)"},
+			{Name: "until", Value: "RFC3339", Short: "end of the current window"},
+			{Name: "baseline", Value: "UUID", Short: "baseline deployment; optional with --budgeted"},
+			{Name: "candidate", Value: "UUID", Short: "candidate deployment, paired with --baseline"},
+			{Name: "fail-on-regression", Short: "exit 1 when the advisory release verdict is Regressed"},
+			{Name: "fail-on-incomplete", Short: "exit 1 when the release review lacks comparison evidence"},
+			{Name: "save-verdict", Short: "save the exact verdict and emit the saved artifact with --json"},
+			{Name: "save-review", Short: "save the budgeted route review and emit the saved artifact with --json"},
+			{Name: "evidence-sha256", Value: "SHA256", Short: "pin --save-review to a digest from an exact window and release pair"},
+			{Name: "require-current", Short: "revalidate saved evidence against current budgets and telemetry"},
+			{Name: "budgeted", Short: "review all routes with a budget for --candidate"},
+		}}, {Name: "reviews", Short: "Prepare or read route evidence for a candidate release", Subcommands: []cliSub{
+			{Name: "prepare", Positionals: []string{"<slug>"}, Short: "Find the baseline and closed window for a canary review", Flags: []cliFlag{
+				{Name: "candidate", Value: "UUID", Short: "candidate deployment", Req: true},
+				{Name: "environment", Value: "ENV", Short: "registered environment slug"},
+				{Name: "scope", Value: "SCOPE", Short: "explicit default lane", ClosedSet: []string{"default"}},
+			}},
+			{Name: "list", Positionals: []string{"<slug>"}, Short: "List saved route reviews for a release", Flags: []cliFlag{
+				{Name: "candidate", Value: "UUID", Short: "candidate deployment", Req: true},
+				{Name: "environment", Value: "ENV", Short: "registered environment slug"},
+				{Name: "scope", Value: "SCOPE", Short: "explicit default lane", ClosedSet: []string{"default"}},
+				{Name: "before", Value: "CURSOR", Short: "cursor from the previous page"},
+			}},
+			{Name: "show", Positionals: []string{"<slug>"}, Short: "Read the exact saved route review by evidence digest", Flags: []cliFlag{
+				{Name: "candidate", Value: "UUID", Short: "candidate deployment", Req: true},
+				{Name: "environment", Value: "ENV", Short: "registered environment slug"},
+				{Name: "environment-id", Value: "UUID", Short: "original environment ID for archived evidence"},
+				{Name: "scope", Value: "SCOPE", Short: "explicit default lane", ClosedSet: []string{"default"}},
+				{Name: "digest", Value: "SHA256", Short: "exact saved evidence digest", Req: true},
+			}},
 		}}, {Name: "advise", Positionals: []string{"<slug>"}, Short: "Suggest cache, async and throttle rules from observed traffic", Notes: []string{"Includes what-if estimates."}, Examples: []string{"gregale api route advise my-api", "gregale api route advise my-api --cache-max-age 300", "gregale api route advise my-api --apply 3f9a1c2b7d4e"}, Flags: []cliFlag{
 			{Name: "since", Value: "DURATION", Short: "traffic window to analyze (default 7d; clamped to telemetry retention)"},
 			{Name: "until", Value: "RFC3339", Short: "end of the window (default now)"},
@@ -6913,6 +6953,13 @@ var cliCommands = []cliCommand{
 				{Name: "status", Short: "Show whether storage is on and its bound buckets", Positionals: []string{"<name>"}, Flags: []cliFlag{
 					{Name: "scope", Value: "SCOPE", Short: "environment scope"},
 				}},
+				{Name: "link", Short: "Make a signed link to a stored file, up to 7 days", Positionals: []string{"<name>", "<bucket/file>"},
+					Notes: []string{"Anyone with the link can download the file until it expires; replacing or removing the file ends it early.",
+						"Signs through the API's MCP data tools, so storage_objects' policies decide as their subject (configure --mcp on)."}, Flags: []cliFlag{
+						{Name: "expires", Value: "DURATION", Short: "how long the link works, 1s to 7d (default 1h)"},
+						{Name: "download", Short: "save the file instead of showing it"},
+						{Name: "download-as", Value: "NAME", Short: "save the file under this name"},
+					}, Examples: []string{"gregale data-api storage link shop-data uploads/alice/invoice.pdf --expires 7d --download"}},
 				{Name: "disable", Short: "Turn storage off; buckets stay bound and keep their files", Positionals: []string{"<name>"}, Flags: []cliFlag{
 					{Name: "scope", Value: "SCOPE", Short: "environment scope"},
 					{Name: "no-restart", Short: "store settings without a fresh restart"},

@@ -3695,6 +3695,7 @@ var storeDispatched = map[string]bool{
 	"ListAppTrustedSignersForApp":                   true,
 	"ListDeploymentsForOperator":                    true,
 	"ProjectByOrgSlug":                              true,
+	"ProjectEnvironmentBySlug":                      true,
 	"ListProjectsForOrg":                            true,
 }
 
@@ -5067,6 +5068,15 @@ func (s *Store) ListDeploymentsForOperator(p0 context.Context, p1 state.Operator
 		return o.ListDeploymentsForOperator(p0, p1)
 	}
 	return s.Store.ListDeploymentsForOperator(p0, p1)
+}
+
+func (s *Store) ProjectEnvironmentBySlug(ctx context.Context, accountID, projectID, slug string) (state.ProjectEnvironment, error) {
+	if over, ok := s.over.(interface {
+		ProjectEnvironmentBySlug(context.Context, string, string, string) (state.ProjectEnvironment, error)
+	}); ok {
+		return over.ProjectEnvironmentBySlug(ctx, accountID, projectID, slug)
+	}
+	return s.Store.ProjectEnvironmentBySlug(ctx, accountID, projectID, slug)
 }
 
 func (s *Store) ProjectByOrgSlug(ctx context.Context, orgID, slug string) (state.Project, error) {

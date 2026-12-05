@@ -170,33 +170,49 @@ func (q *Queries) RouteHealthHoldsSince(ctx context.Context, db DBTX, arg RouteH
 }
 
 const routeLabelPins = `-- name: RouteLabelPins :many
-SELECT DISTINCT ((r->>'method') || ' ' || (r->>'path'))::text AS label
+SELECT ((r->>'method') || ' ' || (r->>'path'))::text AS label, bool_or(app_pin)::boolean AS app_pin
 FROM (
-  SELECT jsonb_array_elements(g.routes) AS r FROM route_health_gates g WHERE g.app_id = $1::text::uuid
+  SELECT jsonb_array_elements(g.routes) AS r, true AS app_pin FROM route_health_gates g WHERE g.app_id = $1::text::uuid
   UNION ALL
-  SELECT jsonb_array_elements(m.routes) AS r FROM route_monitors m WHERE m.app_id = $1::text::uuid
+  SELECT jsonb_array_elements(m.routes) AS r, true AS app_pin FROM route_monitors m WHERE m.app_id = $1::text::uuid
+  UNION ALL
+  SELECT jsonb_array_elements(b.routes) AS r, false AS app_pin
+  FROM app_environment_route_budgets b JOIN apps a ON a.id=b.app_id AND a.account_id=b.account_id
+  LEFT JOIN project_environments e ON e.id=b.environment_id AND e.project_id=b.project_id
+    AND e.project_id=a.project_id AND e.account_id=a.account_id AND e.slug=b.scope
+  WHERE b.app_id=$1::text::uuid AND b.scope=$2::text AND b.enabled AND NOT b.inherit
+    AND ((b.scope='default' AND b.project_id IS NULL AND b.environment_id IS NULL) OR e.id IS NOT NULL)
 ) selected
 WHERE coalesce(r->>'method', '') <> '' AND coalesce(r->>'path', '') <> ''
+GROUP BY label
 ORDER BY label
 `
 
-// ADR-20261028110044 amendment 4: the route labels ("METHOD /path") an app's
-// route health guard or production monitor selects. The gateway keeps their
-// telemetry labels in a full route set so their evidence never folds into
-// __route_other__.
-func (q *Queries) RouteLabelPins(ctx context.Context, db DBTX, appID string) ([]string, error) {
-	rows, err := db.Query(ctx, routeLabelPins, appID)
+type RouteLabelPinsParams struct {
+	AppID string
+	Scope string
+}
+
+type RouteLabelPinsRow struct {
+	Label  string
+	AppPin bool
+}
+
+// Keep app-level pins and include only the requested environment's budgets.
+// Inherited budgets already have the app monitor's pins.
+func (q *Queries) RouteLabelPins(ctx context.Context, db DBTX, arg RouteLabelPinsParams) ([]RouteLabelPinsRow, error) {
+	rows, err := db.Query(ctx, routeLabelPins, arg.AppID, arg.Scope)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []RouteLabelPinsRow{}
 	for rows.Next() {
-		var label string
-		if err := rows.Scan(&label); err != nil {
+		var i RouteLabelPinsRow
+		if err := rows.Scan(&i.Label, &i.AppPin); err != nil {
 			return nil, err
 		}
-		items = append(items, label)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

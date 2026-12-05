@@ -49,6 +49,7 @@ var toolsetOf = map[string]string{
 	"gregale_get_data_insights":        ToolsetDiagnose,
 	"gregale_query_data":               ToolsetDiagnose,
 	"gregale_call_data_function":       ToolsetDiagnose,
+	"gregale_create_data_file_link":    ToolsetDiagnose,
 	"gregale_insert_data":              ToolsetOperate,
 	"gregale_update_data":              ToolsetOperate,
 	"gregale_delete_data":              ToolsetOperate,

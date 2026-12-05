@@ -44,6 +44,8 @@ func buildGregaleCLI(t *testing.T) string {
 // app receives it at the trace's final path and the response carries the
 // trace's response headers.
 func TestE2E_EdgeRules_TraceMatchesGateway(t *testing.T) {
+	// A cold CLI build can outlast the fixture's serving instance idle timeout.
+	cli := buildGregaleCLI(t)
 	f := newEdgeRulesFixture(t, "edge-trace")
 	if f == nil {
 		return
@@ -65,7 +67,6 @@ func TestE2E_EdgeRules_TraceMatchesGateway(t *testing.T) {
 	} {
 		createEdgeRuleViaAPI(t, f, slug, req)
 	}
-	cli := buildGregaleCLI(t)
 	jsonType := []string{"Content-Type:application/json"}
 
 	for _, tc := range []struct {

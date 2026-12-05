@@ -1291,6 +1291,10 @@ var dtoExclude = map[string]bool{
 	// Export options are encoded as inline query parameters on the binary
 	// export endpoint, not as a standalone wire object.
 	"DebugTelemetryExportOptions": true,
+	// Route SDK options are encoded as inline query parameters.
+	"RouteTrafficOptions":       true,
+	"RouteReleaseOptions":       true,
+	"RouteReleaseReviewOptions": true,
 }
 
 // codeExclude lists Code* constants that are intentionally not in the
@@ -2414,6 +2418,10 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "route_monitor_regression.go"),
 		filepath.Join(root, "pkg", "api", "route_regression_evidence.go"),
 		filepath.Join(root, "pkg", "api", "route_regression_customer_impact.go"),
+		filepath.Join(root, "pkg", "api", "route_traffic.go"),
+		filepath.Join(root, "pkg", "api", "route_release_traffic.go"),
+		filepath.Join(root, "pkg", "api", "route_release_review.go"),
+		filepath.Join(root, "pkg", "api", "route_release_verdict_snapshot.go"),
 		filepath.Join(root, "pkg", "api", "canary_impact.go"),
 		filepath.Join(root, "pkg", "api", "execution_path_history.go"),
 		filepath.Join(root, "pkg", "api", "release_efficiency.go"),
