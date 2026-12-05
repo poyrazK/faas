@@ -205,12 +205,11 @@ func TestJobManagedArtifactThroughMeteredGateway(t *testing.T) {
 	var gateway http.Handler
 	public := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { gateway.ServeHTTP(w, r) }))
 	t.Cleanup(public.Close)
-	e.s.jobArtifactGatewayTransport = public.Client().Transport
 	since := time.Now().UTC().Add(-time.Second)
 	policy := api.ObjectStoragePolicy{
 		AccountingMode: api.ObjectStorageGatewaySafetyV1, GatewayMeteringSince: &since,
 		MaxAccountBytes: 100, MaxBucketBytes: 100, MaxAccountKeys: 10,
-		MaxMonthlyRequests: 100, MaxMonthlyEgressBytes: 9, MaxMonthlyAuthorizations: 100, MaxReportAgeSeconds: 3600,
+		MaxMonthlyRequests: 100, MaxMonthlyEgressBytes: 3, MaxMonthlyAuthorizations: 100, MaxReportAgeSeconds: 3600,
 	}
 	registry, err := objectstorage.NewRegistry(objectstorage.Config{
 		Accounting: &policy, PublicEndpoint: public.URL, Transfer: objectstorage.ObjectTransferConfig{Profile: "proxied"},
@@ -290,12 +289,18 @@ func TestJobManagedArtifactThroughMeteredGateway(t *testing.T) {
 	if missing.Code != http.StatusNotFound || strings.Contains(missing.Body.String(), "X-Amz-Signature") {
 		t.Fatalf("missing object had status=%d, want 404 without a capability", missing.Code)
 	}
+	oversized := "too large"
+	stored.Store(&oversized)
+	tooLarge := e.do(t, http.MethodGet, path, nil, nil)
+	if tooLarge.Code != http.StatusUnprocessableEntity || strings.Contains(tooLarge.Body.String(), "X-Amz-Signature") {
+		t.Fatalf("oversized object had status=%d, want 422 without a capability", tooLarge.Code)
+	}
 	stored.Store(&output)
 	rec := e.do(t, http.MethodGet, path, nil, nil)
 	var result api.JobArtifactDownloadResponse
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil ||
 		result.Name != "report" || result.SizeBytes != int64(len(output)) || result.SHA256 != digest ||
-		!strings.HasPrefix(result.Download.URL, public.URL+"/") || rec.Header().Get("Cache-Control") != "no-store" || providerReads.Load() != 2 {
+		!strings.HasPrefix(result.Download.URL, public.URL+"/") || rec.Header().Get("Cache-Control") != "no-store" || providerReads.Load() != 3 {
 		t.Fatalf("expected verified gateway-only URL, status=%d, provider reads=%d", rec.Code, providerReads.Load())
 	}
 
@@ -321,17 +326,17 @@ func TestJobManagedArtifactThroughMeteredGateway(t *testing.T) {
 			t.Fatal("download could be cached rather than going through gateway admission")
 		}
 	}
-	fetch(http.StatusOK, output)
-
+	// Change the original key after issuance. No byte of either replacement
+	// should be delivered or counted as customer egress.
+	stored.Store(&oversized)
+	fetch(http.StatusPreconditionFailed, "")
 	changed := "xyz" // Same length: only the SHA-256 check can detect this change.
 	stored.Store(&changed)
-	rec = e.do(t, http.MethodGet, path, nil, nil)
-	if rec.Code != http.StatusUnprocessableEntity || strings.Contains(rec.Body.String(), "X-Amz-Signature") || !strings.Contains(rec.Body.String(), "Output artifact verification failed") {
-		t.Fatalf("changed object had status=%d, want 422 without a capability", rec.Code)
-	}
-	// The verification and download above consumed the exact 9-byte budget.
-	// Existing URLs must also remain subject to the gateway, not a CDN cache.
+	fetch(http.StatusPreconditionFailed, "")
 	stored.Store(&output)
+	fetch(http.StatusOK, output)
+
+	// Verification alone left enough quota for the single successful GET.
 	fetch(http.StatusPaymentRequired, "")
 	rec = e.do(t, http.MethodGet, path, nil, nil)
 	if rec.Code != http.StatusPaymentRequired || !strings.Contains(rec.Body.String(), "object_storage_budget_reached") {
@@ -346,7 +351,7 @@ func TestJobManagedArtifactThroughMeteredGateway(t *testing.T) {
 			EgressBytes int64 `json:"egress_bytes"`
 		} `json:"usage"`
 	}
-	if err := json.Unmarshal(receipt.Body.Bytes(), &usage); err != nil || usage.Usage.EgressBytes != 9 {
-		t.Fatalf("expected all three reads to be metered, body=%s", receipt.Body.String())
+	if err := json.Unmarshal(receipt.Body.Bytes(), &usage); err != nil || usage.Usage.EgressBytes != int64(len(output)) {
+		t.Fatalf("expected only the successful download to count as egress, body=%s", receipt.Body.String())
 	}
 }

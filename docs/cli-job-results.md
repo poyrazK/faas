@@ -608,8 +608,11 @@ attempt-history output remains unchanged.
 the explicit task index. It selects the newest run, including unfinished or
 failed runs, rather than searching older runs for an available artifact.
 The server verifies the object before issuing a link. On installations with
-gateway safety accounting, verification is a metered storage read and fetching
-the link is another. The command does not save a local file or change the run.
+gateway safety accounting, verification counts against storage request limits
+but not download bandwidth. The link only serves bytes matching the recorded
+size and SHA-256. This path supports artifacts up to 64 MiB. For larger
+objects, use a bucket download and verify the file against the manifest.
+The command does not save a local file or change the run.
 A missing artifact name, invalid task index, or invalid Job name for
 `latest` stops before lookup; human URL,
 checksum, and size output and the existing JSON response stay unchanged.

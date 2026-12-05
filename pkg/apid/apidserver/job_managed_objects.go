@@ -94,10 +94,6 @@ func (s *server) resolveJobManagedObject(w http.ResponseWriter, r *http.Request,
 	if !s.object.AuthorizeBucketData(w, r, bucket, state.ObjectBucketPermissionRead) {
 		return state.ObjectBucket{}, nil, "", false
 	}
-	if gatewayRead {
-		// Only the gateway resolves and contacts the provider in safety mode.
-		return bucket, nil, key, true
-	}
 	backend, err := s.objectStorage.Resolve(bucket.BackendID, bucket.BackendFingerprint)
 	if err != nil {
 		object.BucketProblem(w, err)
@@ -232,9 +228,10 @@ func (s *server) downloadJobArtifact(w http.ResponseWriter, r *http.Request, acc
 	sign := objectstorage.SignRequest{Method: http.MethodGet, Key: key, ExpiresIn: api.JobArtifactDownloadURLExpiresSec}
 	var signed objectstorage.SignedRequest
 	if gatewayRead {
-		signed, err = s.object.IssueBucketReadCapability(r, bucket, sign)
-		if err == nil {
-			err = s.verifyJobArtifactThroughGateway(r.Context(), signed, *artifact)
+		if err = s.verifyMeteredJobArtifact(r.Context(), bucket, provider, key, *artifact); err == nil {
+			signed, err = s.object.IssueJobArtifactReadCapability(r, bucket, sign, state.ObjectURLJobArtifact{
+				SizeBytes: artifact.SizeBytes, SHA256: strings.TrimPrefix(artifact.SHA256, "sha256:"),
+			})
 		}
 	} else {
 		signed, err = s.verifyAndSignNativeJobArtifact(r.Context(), bucket, provider, sign, *artifact)
@@ -272,13 +269,51 @@ func (s *server) verifyAndSignNativeJobArtifact(ctx context.Context, bucket stat
 	return provider.Presign(ctx, bucket.PhysicalName, sign)
 }
 
-// Verification uses the same metered, bucket/key-bound GET as the download.
-// The signed capability is only disclosed after the recorded bytes match.
-func (s *server) verifyJobArtifactThroughGateway(ctx context.Context, signed objectstorage.SignedRequest, artifact jobresult.Artifact) error {
-	client := http.Client{
-		Transport:     s.jobArtifactGatewayTransport,
-		Timeout:       30 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+var jobArtifactVerificationSlots = make(chan struct{}, api.JobArtifactVerificationSlots)
+
+// Verification is a control-plane provider read, not customer-facing egress.
+// It still reserves a provider request, and cannot issue native download URLs.
+// Size and concurrency limits bound work even for objects that later fail
+// verification. The gateway independently binds redemption to these bytes.
+func (s *server) verifyMeteredJobArtifact(ctx context.Context, bucket state.ObjectBucket, provider objectstorage.Provider, key string, artifact jobresult.Artifact) error {
+	if artifact.SizeBytes > api.JobArtifactVerificationMaxBytes {
+		return api.NewProblem(http.StatusUnprocessableEntity, "job_artifact_verification_limit", "Artifact exceeds verification limit", "Use the bucket download command and verify the result against the manifest.")
+	}
+	select {
+	case jobArtifactVerificationSlots <- struct{}{}:
+		defer func() { <-jobArtifactVerificationSlots }()
+	default:
+		return api.ErrCapacity("Artifact verification is busy; retry later.")
+	}
+	admission, ok := s.store.(state.ObjectReadAdmissionStore)
+	if !ok {
+		return state.ErrObjectUsageStale
+	}
+	policy := s.objectStorage.Accounting
+	checkDownload := func() error {
+		d, err := admission.ObjectReadAdmission(ctx, bucket.AccountID, bucket.ID, time.Now().UTC(), policy)
+		if err != nil {
+			return err
+		}
+		if d.Err != nil {
+			return d.Err
+		}
+		if d.DownloadErr != nil {
+			return d.DownloadErr
+		}
+		if artifact.SizeBytes > d.MaxEgressBytes-d.EgressBytes {
+			return state.ErrObjectBudget
+		}
+		return nil
+	}
+	if err := checkDownload(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	signed, err := objectstorage.PresignObjectRead(ctx, provider, bucket.PhysicalName, http.MethodGet, key, 60)
+	if err != nil {
+		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, signed.URL, nil)
 	if err != nil {
@@ -288,14 +323,20 @@ func (s *server) verifyJobArtifactThroughGateway(ctx context.Context, signed obj
 		req.Header.Set(name, value)
 	}
 	req.Header.Set("Accept-Encoding", "identity")
+	metrics, _ := s.store.(state.ObjectStorageProviderUsageStore)
+	if err := objectstorage.RecordGatewayProviderRequest(ctx, metrics, bucket.ID, time.Now().UTC(), policy); err != nil {
+		return err
+	}
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		// net/http errors can contain the signed URL. Never pass them through.
-		return objectstorage.ErrUnavailable
+		return objectstorage.ErrUnavailable // Never surface a provider URL.
 	}
-	if resp.StatusCode == http.StatusOK && (resp.ContentLength < 0 || resp.ContentLength == artifact.SizeBytes) {
-		_, err = verifyJobArtifactStream(resp.Body, artifact)
-		return err
+	if resp.StatusCode == http.StatusOK && resp.ContentLength == artifact.SizeBytes && !resp.Uncompressed {
+		if _, err := verifyJobArtifactStream(resp.Body, artifact); err != nil {
+			return err
+		}
+		return checkDownload() // Verification may have spent the last request.
 	}
 	_ = resp.Body.Close()
 	switch resp.StatusCode {
@@ -303,12 +344,6 @@ func (s *server) verifyJobArtifactThroughGateway(ctx context.Context, signed obj
 		return errJobManagedArtifactMismatch
 	case http.StatusNotFound:
 		return objectstorage.ErrNotFound
-	case http.StatusPaymentRequired:
-		return state.ErrObjectBudget
-	case http.StatusForbidden:
-		return api.NewProblem(http.StatusForbidden, "object_storage_access_denied", "Forbidden", "The storage gateway refused access to this artifact.")
-	case http.StatusTooManyRequests:
-		return api.NewProblem(http.StatusTooManyRequests, "object_storage_busy", "Too Many Requests", "The storage gateway is busy; retry later.")
 	default:
 		return objectstorage.ErrUnavailable
 	}
