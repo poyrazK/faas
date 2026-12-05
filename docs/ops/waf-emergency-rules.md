@@ -41,6 +41,13 @@ their apply receipts). Check it compiles before writing anything:
 gregalectl waf-emergency check --id GM-0001 --rule-file log4shell.conf
 ```
 
+Gregale's traffic is too small for observe alone to show a rule's false
+positives. Before adding a new or changed rule, run it through the benign
+corpora (`deploy/waf-emergency/README.md`, "False-positive corpus check"):
+CSIC 2010, the CRS regression tests, pasted code and config, and React's
+own server-action encoding. A rule that matches any of them needs narrowing
+first.
+
 ## Roll it out
 
 1. Add it in observe:

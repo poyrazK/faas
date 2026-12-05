@@ -18,11 +18,42 @@ gregalectl waf-emergency check --id GM-0004 --rule-file gm-0004.conf
 
 | Id | CVE | Matches | Watch for |
 |----|-----|---------|-----------|
-| GM-0001 | CVE-2021-44228 Log4Shell | `${jndi:` or a nested `${…${` lookup in the URI, headers, cookies or arguments | apps that echo shell or template text in query strings |
+| GM-0001 | CVE-2021-44228 Log4Shell | `${jndi:`, or a `${` nested within 20 characters whose inner `${` is a Log4j lookup (`${lower:`, `${::-`, `${env:NAME`…), in the URI, headers, cookies or arguments, after URL, JavaScript (`\u007B`) and HTML-entity (`&lbrace;`) decoding | XML bodies are not inspected; very deep obfuscation (nesting past 20 characters) is missed |
 | GM-0002 | CVE-2022-22965 Spring4Shell | an argument named `class.module.classLoader.…` | none expected |
-| GM-0003 | CVE-2022-42889 Text4Shell | `${script:`, `${dns:` or `${url:` in the URI, headers or arguments | none expected |
-| GM-0004 | CVE-2025-29927 Next.js middleware bypass | any `x-middleware-subrequest` header from a client | a Next.js app's middleware that `fetch`es another Gregale app sends this header: check matches by app before blocking |
-| GM-0005 | CVE-2025-55182 React Server Components | a flight reference into `__proto__` or `constructor` (`$1:__proto__`) in a form or body | phase 2: sees bodies only where `edge_waf_inline_body` is released |
+| GM-0003 | CVE-2022-42889 Text4Shell | `${script:`, `${dns:` or `${url:<charset>:<scheme>:` in the URI, headers or arguments, decoded like GM-0001 | none expected: Spring `${url:default}` placeholders and Grafana `${url:raw}` variables do not match |
+| GM-0004 | CVE-2025-29927 Next.js middleware bypass | any `x-middleware-subrequest` header from a client | Next.js before 15.2.3 / 14.2.25 adds this header to every `fetch` its middleware makes (patched releases do not), so a Gregale app called from an unpatched Next.js app's middleware matches: check matches by app before blocking |
+| GM-0005 | CVE-2025-55182 React Server Components | a flight reference into `__proto__` or `constructor` (`$1:__proto__`) in a form or body; React's escaped strings (`$$1:…`) and real path references (`$0:0:a:constructor`) do not match | phase 2: sees bodies only where `edge_waf_inline_body` is released |
 
 Add a rule with the next free GM number, an exploit sample and benign
 samples in `TestEmergencyLibrary`, and mode `observe`.
+
+## False-positive corpus check
+
+Gregale's own traffic is too small to judge a rule by watching it in
+observe, so check a new or changed rule against large benign corpora first.
+`scripts/waf-fp-corpus` writes them as JSONL and
+`TestEmergencyLibraryCorpus` runs every request through the library: a
+benign request that matches fails, labelled attacks report the share their
+rule caught.
+
+```
+python3 scripts/waf-fp-corpus/convert.py csic normalTrafficTraining.txt > csic.jsonl   # CSIC 2010, 36,000 requests
+python3 scripts/waf-fp-corpus/convert.py crs coreruleset/tests/regression/tests > crs.jsonl  # OWASP CRS regression tests
+python3 scripts/waf-fp-corpus/modern.py > modern.jsonl   # pasted code and config, framework wire formats
+node scripts/waf-fp-corpus/react.mjs <dir with react-server-dom-webpack installed> > react.jsonl
+FAAS_WAF_FP_CORPUS=csic.jsonl,crs.jsonl,modern.jsonl,react.jsonl go test -run 'TestEmergencyLibraryCorpus$' -v ./pkg/edgewaf
+```
+
+`FAAS_WAF_EMERGENCY_LIBRARY=candidate.json` checks a candidate rule set
+instead. CSIC's normal traffic is `normalTrafficTraining.txt` from the CSIC
+2010 HTTP dataset; the CRS tests are `tests/regression/tests` in
+github.com/coreruleset/coreruleset. CRS tests that expect a rule not to fire
+count as benign; positive tests of CRS 944150–944152 are Log4Shell attacks
+GM-0001 should catch; other attacks are only listed.
+
+Result on 2026-12-05 (CRS at 21a3cd8): 0 of 37,188 benign requests match
+(CSIC 36,000, CRS 1,087, modern 87, React 14); GM-0001 catches 66 of 75 CRS
+Log4Shell tests, missing the six XML bodies, two that nest past 20
+characters and one that is not an exploit. Before this check GM-0001 matched
+pasted shell, Compose, Makefile, JavaScript and Spring text and caught 30 of
+75; GM-0003 matched Spring and Grafana `${url:` text.
