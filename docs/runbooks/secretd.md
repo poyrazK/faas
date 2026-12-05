@@ -13,7 +13,10 @@ compute nodes can stop holding the runtime seal domain's identity.
    CD then fetches the runtime identity from the escrow for the control
    plane too.
 2. Set `faas_secretd_listen: "tcp://<control plane private address>:8098"` in
-   the control plane's Ansible variables and converge. The role creates the
+   the control plane's Ansible variables and converge. A manifest-driven
+   fleet sets `secretd: {enabled: true}` in its manifest instead; `gregalectl
+   manifest ansible` then renders the variable on the control-plane host,
+   listening on its fleet address. The role creates the
    `faas-secretd` user, issues the `secretd.faas` leaf and installs the unit
    and its drop-in. The release activation starts it.
 3. Check: `systemctl status faas-secretd`, and
