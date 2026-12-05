@@ -12,7 +12,6 @@ import (
 
 const (
 	edgeRuleRepairPollInterval  = 2 * time.Second
-	edgeRuleRepairRetention     = 30 * 24 * time.Hour
 	edgeRuleRepairPruneInterval = 24 * time.Hour
 )
 
@@ -128,7 +127,7 @@ func watchDurableEdgeRuleChanges(ctx context.Context, store edgeRuleRepairStore,
 			now := time.Now().UTC()
 			if lastPrune.IsZero() || now.Sub(lastPrune) >= edgeRuleRepairPruneInterval {
 				pruneCtx, pruneCancel := context.WithTimeout(ctx, 5*time.Second)
-				if _, pruneErr := store.PruneEdgeRuleChangeLog(pruneCtx, now.Add(-edgeRuleRepairRetention)); pruneErr != nil {
+				if _, pruneErr := store.PruneEdgeRuleChangeLog(pruneCtx, now.Add(-state.EdgeRuleChangeLogRetention)); pruneErr != nil {
 					log.Warn("gatewayd: edge-rule repair ledger prune failed", "err", pruneErr)
 				}
 				pruneCancel()

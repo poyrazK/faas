@@ -16,6 +16,7 @@ def _get_kwargs(
     id: str,
     *,
     against: UUID | Unset = UNSET,
+    activation: UUID | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -24,6 +25,11 @@ def _get_kwargs(
     if not isinstance(against, Unset):
         json_against = str(against)
     params["against"] = json_against
+
+    json_activation: str | Unset = UNSET
+    if not isinstance(activation, Unset):
+        json_activation = str(activation)
+    params["activation"] = json_activation
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -86,6 +92,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     against: UUID | Unset = UNSET,
+    activation: UUID | Unset = UNSET,
 ) -> Response[Problem | ReleaseDiff]:
     """Show what changed between two releases.
 
@@ -96,6 +103,7 @@ def sync_detailed(
     Args:
         id (str):
         against (UUID | Unset):
+        activation (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -108,6 +116,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         id=id,
         against=against,
+        activation=activation,
     )
 
     response = client.get_httpx_client().request(
@@ -122,6 +131,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     against: UUID | Unset = UNSET,
+    activation: UUID | Unset = UNSET,
 ) -> Problem | ReleaseDiff | None:
     """Show what changed between two releases.
 
@@ -132,6 +142,7 @@ def sync(
     Args:
         id (str):
         against (UUID | Unset):
+        activation (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -145,6 +156,7 @@ def sync(
         id=id,
         client=client,
         against=against,
+        activation=activation,
     ).parsed
 
 
@@ -153,6 +165,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     against: UUID | Unset = UNSET,
+    activation: UUID | Unset = UNSET,
 ) -> Response[Problem | ReleaseDiff]:
     """Show what changed between two releases.
 
@@ -163,6 +176,7 @@ async def asyncio_detailed(
     Args:
         id (str):
         against (UUID | Unset):
+        activation (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -175,6 +189,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         id=id,
         against=against,
+        activation=activation,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -187,6 +202,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     against: UUID | Unset = UNSET,
+    activation: UUID | Unset = UNSET,
 ) -> Problem | ReleaseDiff | None:
     """Show what changed between two releases.
 
@@ -197,6 +213,7 @@ async def asyncio(
     Args:
         id (str):
         against (UUID | Unset):
+        activation (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -211,5 +228,6 @@ async def asyncio(
             id=id,
             client=client,
             against=against,
+            activation=activation,
         )
     ).parsed

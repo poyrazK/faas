@@ -368,6 +368,88 @@ FROM request_analytics_coverage_gaps(
  sqlc.arg(window_until)::timestamptz, sqlc.arg(window_from)::timestamptz, sqlc.arg(rollups)::boolean
 ) g ORDER BY g.app_id, g.reason;
 
+-- name: RequestTelemetryCaptureCoverageGaps :many
+-- Prefer independent gateway counting proof for rollups, while raw responses
+-- require raw delivery proof. Later heartbeats never rewrite historical proof.
+WITH scope AS (
+ SELECT DISTINCT unnest(sqlc.arg(app_ids)::uuid[]) AS app_id
+), participating_nodes AS (
+ -- A node that went silent may still have served the window, but one that
+ -- finished draining out of the fleet before it began served none of it
+ -- (prod 2026-11-24: two nodes retired days earlier left every window
+ -- telemetry_coverage_unknown).
+ SELECT w.node_name FROM request_analytics_coverage_watermarks w WHERE w.registered_at < sqlc.arg(window_until)::timestamptz
+ AND NOT EXISTS(SELECT 1 FROM compute_nodes c WHERE c.name=w.node_name AND NOT c.active
+  AND c.drain_completed_at <= sqlc.arg(window_from)::timestamptz AND w.source_at <= c.drain_completed_at)
+ UNION
+ SELECT name AS node_name FROM compute_nodes WHERE active AND created_at < sqlc.arg(window_until)::timestamptz
+ UNION
+ SELECT node_name FROM request_analytics_coverage_intervals WHERE covered_since < sqlc.arg(window_until)::timestamptz AND covered_until>=sqlc.arg(window_from)::timestamptz
+), evidence AS (
+ SELECT n.node_name, CASE WHEN sqlc.arg(rollups)::boolean AND EXISTS(
+ SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=n.node_name AND i.source_kind='analytics'
+ AND i.covered_since<=sqlc.arg(window_from)::timestamptz AND i.covered_until>=sqlc.arg(window_until)::timestamptz
+ ) THEN 'analytics' ELSE 'raw' END::text AS source_kind FROM participating_nodes n
+), pending_app_gaps AS (
+ SELECT node_name,'raw'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_telemetry_app_gaps WHERE pending_count>0
+ UNION ALL
+ SELECT node_name,'analytics'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_analytics_app_gaps WHERE pending_count>0
+), fresh_raw_coverage AS (
+ -- A healthy interval can advance only while the last heartbeat is
+ -- within the same 30-second continuity grace as record_telemetry_coverage.
+ SELECT node_name,enabled,sampling_basis_points,healthy_since,source_at
+ FROM request_telemetry_coverage
+ WHERE sqlc.arg(retry_watermark_lag)::boolean AND received_at>=statement_timestamp()-interval '30 seconds'
+), missing_coverage AS (
+ SELECT e.node_name,e.source_kind,c.node_name IS NULL AS heartbeat_expired,
+  c.healthy_since IS NOT NULL AND c.enabled AND c.sampling_basis_points=10000
+  AND c.healthy_since<=sqlc.arg(window_from)::timestamptz AND c.source_at<sqlc.arg(window_until)::timestamptz
+  AND EXISTS(SELECT 1 FROM compute_nodes n WHERE n.name=c.node_name AND n.active) AS watermark_pending
+ FROM evidence e LEFT JOIN fresh_raw_coverage c ON c.node_name=e.node_name AND e.source_kind='raw'
+ WHERE NOT EXISTS(
+  SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=e.node_name AND i.source_kind=e.source_kind
+   AND i.covered_since<=sqlc.arg(window_from)::timestamptz AND i.covered_until>=sqlc.arg(window_until)::timestamptz
+ )
+), gaps AS (
+ SELECT scope.app_id, 'telemetry_coverage_unknown'::text AS reason FROM scope WHERE NOT EXISTS(SELECT 1 FROM evidence)
+ OR (sqlc.arg(rollups)::boolean AND EXISTS(SELECT 1 FROM evidence WHERE source_kind='raw') AND NOT EXISTS(
+ SELECT 1 FROM request_analytics_rollup_audit WHERE app_id=scope.app_id AND audited_since<=sqlc.arg(window_from)::timestamptz))
+ OR EXISTS(SELECT 1 FROM request_analytics_coverage_gaps g JOIN evidence e USING(node_name,source_kind)
+ WHERE g.app_id=scope.app_id AND g.history_incomplete AND g.gap_from>sqlc.arg(window_from)::timestamptz)
+ OR EXISTS(SELECT 1 FROM missing_coverage WHERE NOT watermark_pending)
+ UNION
+ SELECT scope.app_id, 'telemetry_ingestion_pending'::text FROM scope WHERE EXISTS(
+ SELECT 1 FROM missing_coverage WHERE watermark_pending)
+ UNION
+ SELECT scope.app_id, 'telemetry_window_incomplete'::text FROM scope WHERE EXISTS(
+ SELECT 1 FROM request_analytics_coverage_gaps g JOIN evidence e USING(node_name,source_kind)
+ WHERE g.app_id=scope.app_id AND g.gap_from<sqlc.arg(window_until)::timestamptz AND g.gap_until>=sqlc.arg(window_from)::timestamptz)
+ UNION
+ -- A live backlog holds rows recorded since it began: since the heartbeat
+ -- before the one that first reported it, which had not counted them.
+ -- Earlier windows keep their proof.
+ -- Loss is a coverage gap, above.
+ SELECT scope.app_id, 'telemetry_ingestion_pending'::text FROM scope WHERE EXISTS(
+ SELECT 1 FROM pending_app_gaps p JOIN evidence e USING(node_name,source_kind)
+ WHERE p.app_id=scope.app_id AND sqlc.arg(window_until)::timestamptz>p.pending_since
+ -- An expired raw heartbeat cannot finish proving an uncovered capture,
+ -- even if its last report mentioned a backlog.
+ AND (NOT sqlc.arg(retry_watermark_lag)::boolean OR NOT EXISTS(
+ SELECT 1 FROM missing_coverage m WHERE m.node_name=p.node_name AND m.source_kind=p.source_kind
+ AND m.source_kind='raw' AND m.heartbeat_expired)))
+ UNION
+ -- A pending rollup marker that outlived the rollup cadence was settled by a
+ -- rollup that did not clear it if its own minute rolled up; otherwise that
+ -- minute was never counted. An hour row proves nothing about one minute.
+ SELECT w.app_id, CASE WHEN w.state='lost' THEN 'telemetry_window_incomplete'
+ WHEN w.bucket_start>=now()-interval '15 minutes' THEN 'telemetry_ingestion_pending'
+ WHEN EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=w.app_id AND m.bucket_start=w.bucket_start) THEN NULL
+ ELSE 'telemetry_window_incomplete' END
+ FROM request_analytics_rollup_windows w JOIN scope USING (app_id) WHERE sqlc.arg(rollups)::boolean
+ AND w.bucket_start<sqlc.arg(window_until)::timestamptz AND w.bucket_start+interval '1 minute'>sqlc.arg(window_from)::timestamptz
+)
+SELECT DISTINCT app_id::uuid AS app_id, reason::text AS reason FROM gaps WHERE reason IS NOT NULL ORDER BY app_id, reason;
+
 -- name: RequestAnalyticsExecutionPathHours :many
 -- Read the route denominator and the bounded path cohorts from one snapshot.
 -- Merge both histogram representations while old writers remain in service.

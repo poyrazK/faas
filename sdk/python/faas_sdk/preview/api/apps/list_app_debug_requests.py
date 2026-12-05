@@ -23,6 +23,8 @@ def _get_kwargs(
     min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
     limit: int | None | Unset = 20,
+    exact_route: bool | Unset = False,
+    warm_only: bool | Unset = False,
     route: None | str | Unset = UNSET,
     deployment_id: None | Unset | UUID = UNSET,
     status: int | None | Unset = UNSET,
@@ -65,6 +67,10 @@ def _get_kwargs(
     else:
         json_limit = limit
     params["limit"] = json_limit
+
+    params["exact_route"] = exact_route
+
+    params["warm_only"] = warm_only
 
     json_route: None | str | Unset
     if isinstance(route, Unset):
@@ -190,6 +196,8 @@ def sync_detailed(
     min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
     limit: int | None | Unset = 20,
+    exact_route: bool | Unset = False,
+    warm_only: bool | Unset = False,
     route: None | str | Unset = UNSET,
     deployment_id: None | Unset | UUID = UNSET,
     status: int | None | Unset = UNSET,
@@ -230,6 +238,8 @@ def sync_detailed(
         min_status (int | Unset):
         since (None | str | Unset):
         limit (int | None | Unset):  Default: 20.
+        exact_route (bool | Unset):  Default: False.
+        warm_only (bool | Unset):  Default: False.
         route (None | str | Unset):
         deployment_id (None | Unset | UUID):
         status (int | None | Unset):
@@ -254,6 +264,8 @@ def sync_detailed(
         min_status=min_status,
         since=since,
         limit=limit,
+        exact_route=exact_route,
+        warm_only=warm_only,
         route=route,
         deployment_id=deployment_id,
         status=status,
@@ -280,6 +292,8 @@ def sync(
     min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
     limit: int | None | Unset = 20,
+    exact_route: bool | Unset = False,
+    warm_only: bool | Unset = False,
     route: None | str | Unset = UNSET,
     deployment_id: None | Unset | UUID = UNSET,
     status: int | None | Unset = UNSET,
@@ -320,6 +334,8 @@ def sync(
         min_status (int | Unset):
         since (None | str | Unset):
         limit (int | None | Unset):  Default: 20.
+        exact_route (bool | Unset):  Default: False.
+        warm_only (bool | Unset):  Default: False.
         route (None | str | Unset):
         deployment_id (None | Unset | UUID):
         status (int | None | Unset):
@@ -345,6 +361,8 @@ def sync(
         min_status=min_status,
         since=since,
         limit=limit,
+        exact_route=exact_route,
+        warm_only=warm_only,
         route=route,
         deployment_id=deployment_id,
         status=status,
@@ -365,6 +383,8 @@ async def asyncio_detailed(
     min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
     limit: int | None | Unset = 20,
+    exact_route: bool | Unset = False,
+    warm_only: bool | Unset = False,
     route: None | str | Unset = UNSET,
     deployment_id: None | Unset | UUID = UNSET,
     status: int | None | Unset = UNSET,
@@ -405,6 +425,8 @@ async def asyncio_detailed(
         min_status (int | Unset):
         since (None | str | Unset):
         limit (int | None | Unset):  Default: 20.
+        exact_route (bool | Unset):  Default: False.
+        warm_only (bool | Unset):  Default: False.
         route (None | str | Unset):
         deployment_id (None | Unset | UUID):
         status (int | None | Unset):
@@ -429,6 +451,8 @@ async def asyncio_detailed(
         min_status=min_status,
         since=since,
         limit=limit,
+        exact_route=exact_route,
+        warm_only=warm_only,
         route=route,
         deployment_id=deployment_id,
         status=status,
@@ -453,6 +477,8 @@ async def asyncio(
     min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
     limit: int | None | Unset = 20,
+    exact_route: bool | Unset = False,
+    warm_only: bool | Unset = False,
     route: None | str | Unset = UNSET,
     deployment_id: None | Unset | UUID = UNSET,
     status: int | None | Unset = UNSET,
@@ -493,6 +519,8 @@ async def asyncio(
         min_status (int | Unset):
         since (None | str | Unset):
         limit (int | None | Unset):  Default: 20.
+        exact_route (bool | Unset):  Default: False.
+        warm_only (bool | Unset):  Default: False.
         route (None | str | Unset):
         deployment_id (None | Unset | UUID):
         status (int | None | Unset):
@@ -519,6 +547,8 @@ async def asyncio(
             min_status=min_status,
             since=since,
             limit=limit,
+            exact_route=exact_route,
+            warm_only=warm_only,
             route=route,
             deployment_id=deployment_id,
             status=status,
