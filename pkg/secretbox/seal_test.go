@@ -638,9 +638,18 @@ func TestHybridOverheadFitsEveryClassicValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, _ := agekey.GenerateClassicIdentity()
-	hybrid, _ := agekey.GenerateHybridIdentity()
-	hybrid2, _ := agekey.GenerateHybridIdentity()
+	other, err := agekey.GenerateClassicIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid, err := agekey.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hybrid2, err := agekey.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, recipients := range [][2][]*agekey.Recipient{
 		{{classic.Recipient()}, {hybrid.Recipient()}},
 		{{classic.Recipient(), other.Recipient()}, {hybrid.Recipient(), hybrid2.Recipient()}},
