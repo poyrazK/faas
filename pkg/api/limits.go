@@ -13078,6 +13078,12 @@ const (
 	// FrozenTTLSeconds and bounds a session's idle timeout.
 	SandboxIdleFreezeSec = 30
 	SandboxIdleExpirySec = 600
+	// AgentdSandboxConcurrencyDefault is the sessions one agentd replica
+	// holds at once unless FAAS_AGENTD_SANDBOX_CONCURRENCY sets it, up to
+	// AgentdSandboxConcurrencyMax (ADR-20261205174347 §3). A deployment
+	// sizes it to its sandbox nodes' memory, not to a fixed count.
+	AgentdSandboxConcurrencyDefault = 64
+	AgentdSandboxConcurrencyMax     = 4000
 	// SandboxTokenTTLSec is a session token's life. Reading the session
 	// mints a fresh one (ADR-20261027090013 §3).
 	SandboxTokenTTLSec = 900

@@ -4,7 +4,33 @@ package main
 import (
 	"testing"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
+
+// adr: 20261205174347 — a replica's session cap is a setting, bounded by
+// api.AgentdSandboxConcurrencyMax.
+func TestSandboxConfigFromEnv(t *testing.T) {
+	env := func(v string) func(string) string {
+		return func(k string) string {
+			if k == "FAAS_AGENTD_SANDBOX_CONCURRENCY" {
+				return v
+			}
+			return ""
+		}
+	}
+	for v, want := range map[string]int{"": api.AgentdSandboxConcurrencyDefault, "600": 600, "4000": 4000} {
+		scfg, err := sandboxConfigFromEnv(env(v))
+		if err != nil || scfg.Concurrency != want {
+			t.Errorf("FAAS_AGENTD_SANDBOX_CONCURRENCY=%q: %d, %v; want %d", v, scfg.Concurrency, err, want)
+		}
+	}
+	for _, v := range []string{"0", "-1", "4001", "many"} {
+		if _, err := sandboxConfigFromEnv(env(v)); err == nil {
+			t.Errorf("FAAS_AGENTD_SANDBOX_CONCURRENCY=%q accepted", v)
+		}
+	}
+}
 
 func TestConfigFromEnv(t *testing.T) {
 	env := func(values map[string]string) func(string) string { return func(k string) string { return values[k] } }

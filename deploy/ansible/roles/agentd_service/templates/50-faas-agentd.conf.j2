@@ -12,6 +12,7 @@ Environment=FAAS_AGENTD_S3_ENDPOINT={{ faas_agentd_s3_endpoint }}
 {% endif %}
 Environment=FAAS_AGENTD_METRICS_ADDR={{ faas_agentd_metrics_listen }}
 Environment=FAAS_AGENTD_SANDBOXES={{ '1' if faas_agentd_sandboxes | bool else '0' }}
+Environment=FAAS_AGENTD_SANDBOX_CONCURRENCY={{ faas_agentd_sandbox_concurrency }}
 Environment=FAAS_AGENTD_SANDBOX_WORKSPACES={{ '1' if faas_agentd_sandbox_workspaces | bool else '0' }}
 {% if faas_agentd_schedd_target %}
 Environment=FAAS_AGENTD_SCHEDD_TARGET={{ faas_agentd_schedd_target }}
