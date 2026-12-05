@@ -11,6 +11,42 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countOtherAgentScopes = `-- name: CountOtherAgentScopes :one
+SELECT count(*)::int FROM data_api_mcp_agent_scopes
+ WHERE app_id=$1::text::uuid AND connection_id<>$2::text::uuid
+`
+
+type CountOtherAgentScopesParams struct {
+	AppID        string
+	ConnectionID string
+}
+
+func (q *Queries) CountOtherAgentScopes(ctx context.Context, db DBTX, arg CountOtherAgentScopesParams) (int32, error) {
+	row := db.QueryRow(ctx, countOtherAgentScopes, arg.AppID, arg.ConnectionID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const deleteAgentScope = `-- name: DeleteAgentScope :execrows
+DELETE FROM data_api_mcp_agent_scopes s USING apps a
+ WHERE s.app_id=$1::text::uuid AND a.id=s.app_id AND a.account_id=$2::text::uuid AND s.name=$3::text
+`
+
+type DeleteAgentScopeParams struct {
+	AppID     string
+	AccountID string
+	Name      string
+}
+
+func (q *Queries) DeleteAgentScope(ctx context.Context, db DBTX, arg DeleteAgentScopeParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteAgentScope, arg.AppID, arg.AccountID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteKey = `-- name: DeleteKey :exec
 DELETE FROM data_api_mcp_keys k USING apps a
  WHERE k.app_id=$1::text::uuid AND a.id=k.app_id AND a.account_id=$2::text::uuid
@@ -26,8 +62,48 @@ func (q *Queries) DeleteKey(ctx context.Context, db DBTX, arg DeleteKeyParams) e
 	return err
 }
 
+const getAgentScope = `-- name: GetAgentScope :one
+SELECT s.connection_id::text AS connection_id,s.name,s.relations,s.functions,s.subject,s.read_only,s.created_at,s.updated_at
+ FROM data_api_mcp_agent_scopes s JOIN apps a ON a.id=s.app_id
+ WHERE s.app_id=$1::text::uuid AND a.account_id=$2::text::uuid AND a.deleted_at IS NULL
+   AND s.connection_id=$3::text::uuid
+`
+
+type GetAgentScopeParams struct {
+	AppID        string
+	AccountID    string
+	ConnectionID string
+}
+
+type GetAgentScopeRow struct {
+	ConnectionID string
+	Name         string
+	Relations    []string
+	Functions    []string
+	Subject      string
+	ReadOnly     bool
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
+func (q *Queries) GetAgentScope(ctx context.Context, db DBTX, arg GetAgentScopeParams) (GetAgentScopeRow, error) {
+	row := db.QueryRow(ctx, getAgentScope, arg.AppID, arg.AccountID, arg.ConnectionID)
+	var i GetAgentScopeRow
+	err := row.Scan(
+		&i.ConnectionID,
+		&i.Name,
+		&i.Relations,
+		&i.Functions,
+		&i.Subject,
+		&i.ReadOnly,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getKey = `-- name: GetKey :one
-SELECT k.sealed_key,k.subject,k.read_only,k.updated_at
+SELECT k.sealed_key,k.subject,k.read_only,k.updated_at,k.agents_only_listed
  FROM data_api_mcp_keys k JOIN apps a ON a.id=k.app_id
  WHERE k.app_id=$1::text::uuid AND a.account_id=$2::text::uuid AND a.deleted_at IS NULL
 `
@@ -38,10 +114,11 @@ type GetKeyParams struct {
 }
 
 type GetKeyRow struct {
-	SealedKey []byte
-	Subject   string
-	ReadOnly  bool
-	UpdatedAt pgtype.Timestamptz
+	SealedKey        []byte
+	Subject          string
+	ReadOnly         bool
+	UpdatedAt        pgtype.Timestamptz
+	AgentsOnlyListed bool
 }
 
 func (q *Queries) GetKey(ctx context.Context, db DBTX, arg GetKeyParams) (GetKeyRow, error) {
@@ -52,8 +129,147 @@ func (q *Queries) GetKey(ctx context.Context, db DBTX, arg GetKeyParams) (GetKey
 		&i.Subject,
 		&i.ReadOnly,
 		&i.UpdatedAt,
+		&i.AgentsOnlyListed,
 	)
 	return i, err
+}
+
+const listAgentScopes = `-- name: ListAgentScopes :many
+SELECT s.connection_id::text AS connection_id,s.name,s.relations,s.functions,s.subject,s.read_only,s.created_at,s.updated_at
+ FROM data_api_mcp_agent_scopes s JOIN apps a ON a.id=s.app_id
+ WHERE s.app_id=$1::text::uuid AND a.account_id=$2::text::uuid AND a.deleted_at IS NULL
+ ORDER BY s.name
+`
+
+type ListAgentScopesParams struct {
+	AppID     string
+	AccountID string
+}
+
+type ListAgentScopesRow struct {
+	ConnectionID string
+	Name         string
+	Relations    []string
+	Functions    []string
+	Subject      string
+	ReadOnly     bool
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
+func (q *Queries) ListAgentScopes(ctx context.Context, db DBTX, arg ListAgentScopesParams) ([]ListAgentScopesRow, error) {
+	rows, err := db.Query(ctx, listAgentScopes, arg.AppID, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentScopesRow{}
+	for rows.Next() {
+		var i ListAgentScopesRow
+		if err := rows.Scan(
+			&i.ConnectionID,
+			&i.Name,
+			&i.Relations,
+			&i.Functions,
+			&i.Subject,
+			&i.ReadOnly,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockKeyForScopes = `-- name: LockKeyForScopes :one
+SELECT k.app_id::text AS app_id
+ FROM data_api_mcp_keys k JOIN apps a ON a.id=k.app_id
+ WHERE k.app_id=$1::text::uuid AND a.account_id=$2::text::uuid AND a.deleted_at IS NULL
+ FOR UPDATE OF k
+`
+
+type LockKeyForScopesParams struct {
+	AppID     string
+	AccountID string
+}
+
+// Serializes scope changes on one API so the per-API cap holds.
+func (q *Queries) LockKeyForScopes(ctx context.Context, db DBTX, arg LockKeyForScopesParams) (string, error) {
+	row := db.QueryRow(ctx, lockKeyForScopes, arg.AppID, arg.AccountID)
+	var app_id string
+	err := row.Scan(&app_id)
+	return app_id, err
+}
+
+const moveAgentScope = `-- name: MoveAgentScope :execrows
+UPDATE data_api_mcp_agent_scopes s SET connection_id=$1::text::uuid, updated_at=now()
+  FROM apps a
+ WHERE s.app_id=$2::text::uuid AND a.id=s.app_id AND a.account_id=$3::text::uuid
+   AND s.connection_id=$4::text::uuid
+   AND NOT EXISTS (SELECT 1 FROM data_api_mcp_agent_scopes t WHERE t.app_id=s.app_id AND t.connection_id=$1::text::uuid)
+`
+
+type MoveAgentScopeParams struct {
+	ToConnectionID   string
+	AppID            string
+	AccountID        string
+	FromConnectionID string
+}
+
+func (q *Queries) MoveAgentScope(ctx context.Context, db DBTX, arg MoveAgentScopeParams) (int64, error) {
+	result, err := db.Exec(ctx, moveAgentScope,
+		arg.ToConnectionID,
+		arg.AppID,
+		arg.AccountID,
+		arg.FromConnectionID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const putAgentScope = `-- name: PutAgentScope :execrows
+INSERT INTO data_api_mcp_agent_scopes (app_id,connection_id,name,relations,functions,subject,read_only,created_at,updated_at)
+ SELECT k.app_id,$1::text::uuid,$2::text,$3::text[],$4::text[],$5::text,$6::boolean,now(),now()
+ FROM data_api_mcp_keys k JOIN apps a ON a.id=k.app_id
+ WHERE k.app_id=$7::text::uuid AND a.account_id=$8::text::uuid AND a.deleted_at IS NULL
+ ON CONFLICT (app_id, connection_id) DO UPDATE SET name=EXCLUDED.name,relations=EXCLUDED.relations,functions=EXCLUDED.functions,subject=EXCLUDED.subject,read_only=EXCLUDED.read_only,updated_at=now()
+`
+
+type PutAgentScopeParams struct {
+	ConnectionID string
+	Name         string
+	Relations    []string
+	Functions    []string
+	Subject      string
+	ReadOnly     bool
+	AppID        string
+	AccountID    string
+}
+
+// Zero rows: the tools are off, or the app is not live in the account. A
+// name taken by another connection fails the (app_id, name) constraint.
+func (q *Queries) PutAgentScope(ctx context.Context, db DBTX, arg PutAgentScopeParams) (int64, error) {
+	result, err := db.Exec(ctx, putAgentScope,
+		arg.ConnectionID,
+		arg.Name,
+		arg.Relations,
+		arg.Functions,
+		arg.Subject,
+		arg.ReadOnly,
+		arg.AppID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const putKey = `-- name: PutKey :execrows
@@ -81,6 +297,27 @@ func (q *Queries) PutKey(ctx context.Context, db DBTX, arg PutKeyParams) (int64,
 		arg.AppID,
 		arg.AccountID,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setAgentsOnlyListed = `-- name: SetAgentsOnlyListed :execrows
+UPDATE data_api_mcp_keys k SET agents_only_listed=$1::boolean, updated_at=now()
+ FROM apps a
+ WHERE k.app_id=$2::text::uuid AND a.id=k.app_id AND a.account_id=$3::text::uuid AND a.deleted_at IS NULL
+`
+
+type SetAgentsOnlyListedParams struct {
+	OnlyListed bool
+	AppID      string
+	AccountID  string
+}
+
+// Zero rows: the tools are off, or the app is not live in the account.
+func (q *Queries) SetAgentsOnlyListed(ctx context.Context, db DBTX, arg SetAgentsOnlyListedParams) (int64, error) {
+	result, err := db.Exec(ctx, setAgentsOnlyListed, arg.OnlyListed, arg.AppID, arg.AccountID)
 	if err != nil {
 		return 0, err
 	}

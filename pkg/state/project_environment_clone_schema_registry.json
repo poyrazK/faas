@@ -5690,6 +5690,22 @@
       "sealed_key",
       "subject",
       "read_only",
+      "updated_at",
+      "agents_only_listed"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "data_api_mcp_agent_scopes",
+    "columns": [
+      "app_id",
+      "connection_id",
+      "name",
+      "relations",
+      "functions",
+      "subject",
+      "read_only",
+      "created_at",
       "updated_at"
     ],
     "kind": "operational"
