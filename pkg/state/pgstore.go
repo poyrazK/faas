@@ -35371,6 +35371,11 @@ func (s *PgStore) ClaimInvocationWithCap(ctx context.Context, id, instanceID str
 		return Invocation{}, fmt.Errorf("state: invocations claim cap begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// Lock order: app, then org policy, then the quota row (see
+	// lockInvocationClaimAppDB).
+	if err := lockInvocationClaimAppDB(ctx, tx, id); err != nil {
+		return Invocation{}, err
+	}
 	if err := sqlc.New().OrgQueueLockInvocationPolicy(ctx, tx, mustPgUUID(id)); err != nil {
 		return Invocation{}, mapErr(err)
 	}
