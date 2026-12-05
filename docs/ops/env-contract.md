@@ -1205,6 +1205,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_TEST_EXECUTION_TEMPLATE_BARRIER_ROOT` | vmmd, shared | `dev-only` |  |  | `` | test-only root-owned template fault barrier; forbidden on production daemons |
 | `FAAS_TEST_KERNEL` | shared | `dev-only` |  |  | `` | must never be set on a production host |
 | `FAAS_TEST_RUN_FIXTURE_ROOT` | vmmd, shared | `dev-only` |  |  | `` | root-owned qualification fixture boundary; forbidden on production daemons |
+| `FAAS_TEST_UPSTREAM_BASE_REGISTRY` | imaged, shared | `dev-only` |  |  | `` | metal acceptance serves the upstream base catalog from its own registry (ADR-20261205152258); refused on a named node |
 | `FAAS_TLS_CONTACT_EMAIL` | shared | `default` |  |  | `` | legacy tenant-surface certificate issuer; production public TLS is upstream |
 | `FAAS_TLS_CUTOVER_STATE_FILE` | apid, shared | `default` |  |  | `` | optional operator override for the durable issue #252 TLS cutover state path |
 | `FAAS_TLS_DIR` | vmmd | `default` |  |  | `` |  |
