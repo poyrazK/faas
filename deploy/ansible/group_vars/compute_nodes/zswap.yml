@@ -37,3 +37,9 @@ faas_zswap_swapfile_size_mb: 4096
 faas_zswap_sandbox_nodes: []
 faas_zswap_slots_swapfile_size_mb: "{{ 65536 if (faas_join_database_node | default(faas_node_name | default(''))) in faas_zswap_sandbox_nodes else 0 }}"
 faas_zswap_tenant_max: "{{ '30G' if (faas_join_database_node | default(faas_node_name | default(''))) in faas_zswap_sandbox_nodes else '8G' }}"
+# zstd on sandbox nodes: a squeezed session that built compressed to 50 MB
+# with zstd against 71 MB with lz4 (bhs-3, 2026-12-05), for 0.86 s against
+# 0.41 s of reclaim and ~60 ms more on the first build after wake. App nodes
+# keep lz4 for the frozen tier's fast thaws (ADR-906); the compressor is
+# host-wide, and a sandbox node runs no apps.
+faas_zswap_compressor: "{{ 'zstd' if (faas_join_database_node | default(faas_node_name | default(''))) in faas_zswap_sandbox_nodes else 'lz4' }}"

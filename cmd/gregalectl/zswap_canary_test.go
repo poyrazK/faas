@@ -48,7 +48,7 @@ func TestZswapIsACanaryOnProductionComputeNodes(t *testing.T) {
 			t.Errorf("sandbox node %v is not a zswap canary %v", n, canary)
 		}
 	}
-	for _, key := range []string{"faas_zswap_slots_swapfile_size_mb", "faas_zswap_tenant_max"} {
+	for _, key := range []string{"faas_zswap_slots_swapfile_size_mb", "faas_zswap_tenant_max", "faas_zswap_compressor"} {
 		if expr, _ := vars[key].(string); !strings.Contains(expr, "in faas_zswap_sandbox_nodes") {
 			t.Errorf("%s = %v, want it sized by faas_zswap_sandbox_nodes", key, vars[key])
 		}
