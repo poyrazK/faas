@@ -22,6 +22,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/e2etest"
+	"github.com/onebox-faas/faas/pkg/imaged"
+	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/runtimeconfig"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -61,10 +63,12 @@ func TestDevLayerUploadAsyncMetal(t *testing.T) {
 
 	// The hand-off needs what a compute node has: a node cache in front of
 	// the shared store and a node name imaged can match to the app's owner.
+	// A named node accepts only digest-pinned runtime bases.
 	cacheDir := filepath.Join(t.TempDir(), "node-cache")
-	h := e2etest.Start(t, pool, e2etest.All,
+	env := append(pinnedRuntimeBaseEnv(t),
 		"FAAS_STORAGE_CACHE_DIR="+cacheDir,
 		"FAAS_NODE_NAME="+state.DefaultLocalNodeName)
+	h := e2etest.Start(t, pool, e2etest.All, env...)
 	defer h.DumpLogs(t)
 	key := h.SeedAccount(ctx, api.PlanPro)
 
@@ -153,4 +157,39 @@ func TestDevLayerUploadAsyncMetal(t *testing.T) {
 			t.Fatalf("body after park = %q, want v1", got)
 		}
 	})
+}
+
+// pinnedRuntimeBaseEnv pins every runtime base, and the minimal fallback, to
+// the digest its tag serves now, as a compute node's manifest does: imaged and
+// vmmd refuse tag-only bases on a named node. It skips the test on a host
+// that cannot resolve the real bases (the fake-registry override is refused
+// on a named node too).
+func pinnedRuntimeBaseEnv(t *testing.T) []string {
+	t.Helper()
+	if !e2etest.HasRealBuilderBase() {
+		t.Skip("named-node e2e needs real runtime bases it can pin by digest")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	client := oci.NewRegistryClient()
+	pin := func(envKey, ref string) string {
+		if v := strings.TrimSpace(os.Getenv(envKey)); v != "" {
+			ref = v
+		}
+		if parsed, err := oci.ParseReference(ref); err == nil && parsed.Digest != "" {
+			return envKey + "=" + ref
+		}
+		res, err := client.ResolveImage(ctx, ref, nil)
+		if err != nil {
+			t.Fatalf("pin %s (%s): %v", envKey, ref, err)
+		}
+		return envKey + "=" + res.SourceReference
+	}
+	env := []string{pin("FAAS_DEPLOY_BASE_REF_MINIMAL", imaged.BaseRefMinimal)}
+	for _, row := range imaged.DefaultRuntimeBaseRefs {
+		if row.EnvOverride != "" {
+			env = append(env, pin(row.EnvOverride, row.Ref))
+		}
+	}
+	return env
 }
