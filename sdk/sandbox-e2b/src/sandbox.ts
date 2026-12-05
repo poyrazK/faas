@@ -14,6 +14,16 @@ const PRESETS = new Set(['codex', 'opencode', 'claude-code', 'code-interpreter',
 /** Template names E2B code commonly passes for the stock image. */
 const DEFAULT_TEMPLATES = new Set(['base', 'default']);
 
+/** A browser session's viewport (ADR-20261205144118 §1). */
+export type Viewport = {
+  width: number;
+  height: number;
+  /** Device pixel ratio; 1 when omitted. */
+  scale?: number;
+  /** A mobile layout with touch. */
+  mobile?: boolean;
+};
+
 /** Where a browser session's pages are (ADR-20261204171327 §1). */
 export type Geolocation = {
   latitude: number;
@@ -97,6 +107,16 @@ export type SandboxOpts = ConnectionOpts & {
   timezone?: string;
   /** Where a browser session's pages are, when they ask. */
   geolocation?: Geolocation;
+  /**
+   * The device a browser session renders as: a preset such as iphone-15 or
+   * pixel-8 (`gregale sandbox browser devices`); 1280x800 desktop when
+   * omitted. Exclusive with viewport.
+   */
+  device?: string;
+  /** A browser session's explicit viewport, in place of device. */
+  viewport?: Viewport;
+  /** The browser's user agent, over the device's; {chrome} is its version. */
+  userAgent?: string;
 };
 
 export type ForkOpts = ConnectionOpts & Pick<SandboxOpts, 'portVisibility' | 'readyTimeoutMs'> & {
@@ -577,5 +597,8 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     locale: opts.locale || undefined,
     timezone: opts.timezone || undefined,
     geolocation: opts.geolocation,
+    device: opts.device || undefined,
+    viewport: opts.viewport,
+    user_agent: opts.userAgent || undefined,
   };
 }

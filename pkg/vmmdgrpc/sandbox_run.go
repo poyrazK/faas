@@ -862,6 +862,17 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 			return fcvm.SandboxWakeRequest{}, invalid("locale goes with a browser session and must be valid: " + msg)
 		}
 	}
+	if d := start.GetDevice(); d != nil {
+		// ADR-20261205144118 §3: the values reach a shell, so each is
+		// checked again here.
+		wake.Device = api.SandboxDeviceSettings{UserAgent: d.GetUserAgent()}
+		if d.GetHasViewport() {
+			wake.Device.Viewport = &api.SandboxViewport{Width: int(d.GetWidth()), Height: int(d.GetHeight()), Scale: d.GetScale(), Mobile: d.GetMobile()}
+		}
+		if msg := wake.Device.Problem(); msg != "" || !wake.Browser {
+			return fcvm.SandboxWakeRequest{}, invalid("device goes with a browser session and must be valid: " + msg)
+		}
+	}
 	if len(wake.EgressProxySealed) > 0 && wake.Network != api.SandboxNetworkWeb {
 		return fcvm.SandboxWakeRequest{}, invalid("egress_proxy needs network_mode web")
 	}

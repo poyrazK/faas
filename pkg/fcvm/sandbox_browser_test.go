@@ -71,7 +71,7 @@ func TestBrowserSessionStartsTheBrowserAfterAColdBoot(t *testing.T) {
 			starts = append(starts, r)
 		}
 	}
-	if len(starts) != 1 || starts[0].StartCmd != sandboxBrowserStartCommand(browserWake("sbx-browser").Plan, api.SandboxLocaleSettings{}) || starts[0].ReadyCmd != sandboxBrowserReadyCmd ||
+	if len(starts) != 1 || starts[0].StartCmd != sandboxBrowserStartCommand(browserWake("sbx-browser").Plan, api.SandboxLocaleSettings{}, api.SandboxDeviceSettings{}) || starts[0].ReadyCmd != sandboxBrowserReadyCmd ||
 		starts[0].TimeoutMillis != sandboxBrowserReadyTimeout.Milliseconds() {
 		t.Fatalf("template starts %+v; want the browser's commands once", starts)
 	}
@@ -201,7 +201,7 @@ func TestBrowserStartCommandNamesThePlansLiveView(t *testing.T) {
 		api.PlanHobby: "GREGALE_BROWSER_DOWNLOAD_MAX_MB=100 gregale-browser --live-viewers 2 --live-fps 5",
 		api.PlanScale: "GREGALE_BROWSER_DOWNLOAD_MAX_MB=1024 gregale-browser --live-viewers 10 --live-fps 10",
 	} {
-		if got := sandboxBrowserStartCommand(plan, api.SandboxLocaleSettings{}); got != want {
+		if got := sandboxBrowserStartCommand(plan, api.SandboxLocaleSettings{}, api.SandboxDeviceSettings{}); got != want {
 			t.Errorf("%s: start command %q; want %q", plan, got, want)
 		}
 	}
@@ -214,11 +214,26 @@ func TestBrowserStartCommandCarriesLocale(t *testing.T) {
 		Geo: &api.SandboxGeolocation{Latitude: 52.52, Longitude: 13.405, Accuracy: 100}}
 	want := "GREGALE_BROWSER_DOWNLOAD_MAX_MB=0 GREGALE_BROWSER_LOCALE=de-DE GREGALE_BROWSER_TIMEZONE=Europe/Berlin " +
 		"GREGALE_BROWSER_GEO=52.52,13.405,100 gregale-browser --live-viewers 0"
-	if got := sandboxBrowserStartCommand(api.PlanFree, loc); got != want {
+	if got := sandboxBrowserStartCommand(api.PlanFree, loc, api.SandboxDeviceSettings{}); got != want {
 		t.Errorf("start command %q; want %q", got, want)
 	}
 	bad := api.SandboxLocaleSettings{Locale: "de;reboot"}
-	if got := sandboxBrowserStartCommand(api.PlanFree, bad); got != "GREGALE_BROWSER_DOWNLOAD_MAX_MB=0 gregale-browser --live-viewers 0" {
+	if got := sandboxBrowserStartCommand(api.PlanFree, bad, api.SandboxDeviceSettings{}); got != "GREGALE_BROWSER_DOWNLOAD_MAX_MB=0 gregale-browser --live-viewers 0" {
 		t.Errorf("a bad locale reached the start command: %q", got)
+	}
+}
+
+// adr: 20261205144118 §3 — the session's device rides the start command's
+// environment, the user agent base64-encoded; an invalid device never does.
+func TestBrowserStartCommandCarriesDevice(t *testing.T) {
+	dev := api.SandboxDeviceSettings{Viewport: &api.SandboxViewport{Width: 393, Height: 852, Scale: 3, Mobile: true}, UserAgent: "UA/{chrome}"}
+	want := "GREGALE_BROWSER_DOWNLOAD_MAX_MB=0 GREGALE_BROWSER_VIEWPORT=393x852@3 GREGALE_BROWSER_MOBILE=1 " +
+		"GREGALE_BROWSER_USER_AGENT_B64=VUEve2Nocm9tZX0= gregale-browser --live-viewers 0"
+	if got := sandboxBrowserStartCommand(api.PlanFree, api.SandboxLocaleSettings{}, dev); got != want {
+		t.Errorf("start command %q; want %q", got, want)
+	}
+	bad := api.SandboxDeviceSettings{Viewport: &api.SandboxViewport{Width: 9999, Height: 852, Scale: 3}}
+	if got := sandboxBrowserStartCommand(api.PlanFree, api.SandboxLocaleSettings{}, bad); got != "GREGALE_BROWSER_DOWNLOAD_MAX_MB=0 gregale-browser --live-viewers 0" {
+		t.Errorf("an invalid device reached the start command: %q", got)
 	}
 }

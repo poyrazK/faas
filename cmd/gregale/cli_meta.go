@@ -5313,8 +5313,14 @@ var cliCommands = []cliCommand{
 				{Name: "locale", Short: "the browser's or desktop's language, such as de-DE", Value: "TAG"},
 				{Name: "timezone", Short: "the browser's or desktop's IANA timezone, such as Europe/Berlin", Value: "ZONE"},
 				{Name: "geolocation", Short: "the browser's location: LAT,LONG[,ACCURACY_METRES]", Value: "LAT,LONG"},
+				{Name: "device", Short: "the browser renders as this device (see sandbox browser devices)", Value: "NAME"},
+				{Name: "viewport", Short: "the browser's viewport, in place of --device", Value: "WxH[@SCALE]"},
+				{Name: "mobile", Short: "with --viewport: a mobile layout with touch", Bool: true},
+				{Name: "user-agent", Short: "the browser's user agent, over the device's; {chrome} is its version", Value: "UA"},
 			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
 				"gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405",
+				"gregale sandbox session create --network web --browser --device iphone-15",
+				"gregale sandbox session create --network web --browser --viewport 768x1024@2 --mobile",
 				"gregale sandbox session create --network web --egress-proxy office",
 				"gregale sandbox session create --network web --browser --profile crm --profile-org acme --max-actions 50 --lifetime 30m"}},
 			{Name: subList, Short: "List sandbox sessions, newest first", Flags: []cliFlag{
@@ -5385,6 +5391,9 @@ var cliCommands = []cliCommand{
 						"gregale sandbox browser proxies add berlin --accept-aup --country DE < proxy-url.txt"}},
 				{Name: subRm, Short: "Delete an egress proxy; refused while a session that has not ended uses it", Positionals: []string{"<name>"}},
 			}},
+			// ADR-20261205144118 §2: device presets for --device.
+			{Name: "devices", Short: "List the devices a browser session can render as (--device)",
+				Examples: []string{"gregale sandbox browser devices"}},
 			// ADR-20261202083459 §3: CAPTCHA alerts also go to channels.
 			{Name: "captcha-channels", Short: "Choose the notification channels that get CAPTCHA alerts, beside the email", Subcommands: []cliSub{
 				{Name: subList, Short: "List the channels that get CAPTCHA alerts"},

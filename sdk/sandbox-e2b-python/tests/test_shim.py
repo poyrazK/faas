@@ -307,6 +307,17 @@ class ShimTest(unittest.TestCase):
         with self.assertRaises(InvalidArgumentException):
             Sandbox.create("base", network="web", browser=True, browser_profile_org="acme", **self.opts)
 
+    def test_create_sets_device_viewport_and_user_agent(self) -> None:
+        # adr: 20261205144118 §1, §4
+        Sandbox.create("base", browser=True, device="iphone-15", user_agent="UA/{chrome}", **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "browser": True, "device": "iphone-15", "user_agent": "UA/{chrome}"})
+        Sandbox.create("base", browser=True, viewport=(768, 1024, 2), mobile=True, **self.opts)
+        self.assertEqual(self.fake.created["viewport"], {"width": 768, "height": 1024, "scale": 2.0, "mobile": True})
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", browser=True, viewport=(768,), **self.opts)
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", browser=True, mobile=True, **self.opts)
+
     def test_create_sets_locale_timezone_and_geolocation(self) -> None:
         # adr: 20261204171327 §1, §5
         Sandbox.create("base", network="web", browser=True, locale="de-DE", timezone="Europe/Berlin",

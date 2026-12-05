@@ -606,3 +606,43 @@ test('locale settings become flags and default-context overrides', async () => {
   assert.deepEqual(localeSettings({ GREGALE_BROWSER_LOCALE: 'de-DE;rm -rf', GREGALE_BROWSER_TIMEZONE: '../etc', GREGALE_BROWSER_GEO: '91,0,10' }), {});
   assert.deepEqual(localeSettings({ GREGALE_BROWSER_GEO: '1,2' }), {});
 });
+
+// A browser session's device becomes Chromium's window and each
+// default-context page's DevTools overrides; values out of bounds are left
+// out.
+test('device settings become the window and default-context overrides', async () => {
+  // adr: 20261205144118 §3 — viewport, touch for a mobile device, and the
+  // user agent with {chrome} replaced by Chromium's own version.
+  const { deviceSettings, deviceUserAgent, localePageCommands, localeSettings, sessionViewport, userAgentPlatform, windowSizeArg } =
+    await import('./gregale-browser.mjs');
+  const uaB64 = Buffer.from('Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/{chrome} Mobile').toString('base64');
+  const s = deviceSettings({ GREGALE_BROWSER_VIEWPORT: '412x915@2.625', GREGALE_BROWSER_MOBILE: '1', GREGALE_BROWSER_USER_AGENT_B64: uaB64 });
+  assert.deepEqual(s, { viewport: { width: 412, height: 915, scale: 2.625, mobile: true },
+    userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/{chrome} Mobile' });
+  assert.equal(windowSizeArg(s), '--window-size=412,915');
+  assert.equal(windowSizeArg({}), '--window-size=1280,800');
+  assert.deepEqual(sessionViewport(s), { width: 412, height: 915 });
+  assert.deepEqual(sessionViewport({}), { width: 1280, height: 800 });
+  const ua = deviceUserAgent(s.userAgent, 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+  assert.equal(ua, 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131.0.0.0 Mobile');
+  assert.deepEqual(localePageCommands({ ...s, userAgent: ua, locale: 'de-DE' }), [
+    ['Emulation.setLocaleOverride', { locale: 'de-DE' }],
+    ['Emulation.setDeviceMetricsOverride', { width: 412, height: 915, deviceScaleFactor: 2.625, mobile: true, screenWidth: 412, screenHeight: 915 }],
+    ['Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }],
+    ['Emulation.setUserAgentOverride', { userAgent: ua, platform: 'Linux armv8l', acceptLanguage: 'de-DE,de' }],
+  ]);
+  // A desktop viewport has no touch and keeps Chromium's user agent.
+  assert.deepEqual(localePageCommands(deviceSettings({ GREGALE_BROWSER_VIEWPORT: '1920x1080@1' })), [
+    ['Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false, screenWidth: 1920, screenHeight: 1080 }],
+  ]);
+  assert.equal(userAgentPlatform('Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X)'), 'iPhone');
+  assert.equal(userAgentPlatform('Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X)'), 'iPad');
+  assert.equal(userAgentPlatform('Custom/1.0'), '');
+  // localeSettings carries the device too.
+  assert.deepEqual(localeSettings({ GREGALE_BROWSER_VIEWPORT: '800x600@1' }), { viewport: { width: 800, height: 600, scale: 1, mobile: false } });
+  for (const bad of ['100x600@1', '800x6000@1', '800x600@5', '800x600@0.5', '800x600', '800x600@1;rm', '']) {
+    assert.deepEqual(deviceSettings({ GREGALE_BROWSER_VIEWPORT: bad }), {}, bad);
+  }
+  assert.deepEqual(deviceSettings({ GREGALE_BROWSER_USER_AGENT_B64: Buffer.from('a\nb').toString('base64') }), {});
+  assert.deepEqual(deviceSettings({ GREGALE_BROWSER_USER_AGENT_B64: Buffer.from('a'.repeat(513)).toString('base64') }), {});
+});

@@ -62,7 +62,10 @@
 // start saves downloads into /workspace/downloads, each at most
 // GREGALE_BROWSER_DOWNLOAD_MAX_MB (vmmd sets the plan's; 0 denies them).
 // GREGALE_BROWSER_LOCALE, GREGALE_BROWSER_TIMEZONE and GREGALE_BROWSER_GEO
-// (lat,long,accuracy) set what pages see (ADR-20261204171327 §3).
+// (lat,long,accuracy) set what pages see (ADR-20261204171327 §3);
+// GREGALE_BROWSER_VIEWPORT (WxH@scale), GREGALE_BROWSER_MOBILE and
+// GREGALE_BROWSER_USER_AGENT_B64 set the device they render as
+// (ADR-20261205144118 §3).
 //
 // Only Node built-ins: it runs from the read-only agent-base drive0.
 import { execFileSync, spawn } from 'node:child_process';
@@ -226,7 +229,7 @@ function launch(profile, extra, settings = localeSettings()) {
   // namespaces for Chromium's own. The background flags keep Chromium from
   // calling home (updates, sync, metrics) through the session's egress.
   const args = ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run',
-    '--no-default-browser-check', '--window-size=1280,800', '--disable-background-networking', '--disable-component-update', '--disable-sync',
+    '--no-default-browser-check', windowSizeArg(settings), '--disable-background-networking', '--disable-component-update', '--disable-sync',
     '--disable-domain-reliability', '--metrics-recording-only', '--no-pings', '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${CDP_PORT}`,
     '--remote-allow-origins=*', `--user-data-dir=${profile}`, ...browserIdentityArgs(chromiumUserAgent(chromiumPath())),
     ...localeArgs(settings), ...extra, 'about:blank'];
@@ -251,7 +254,63 @@ export function localeSettings(env = process.env) {
   if (geo.length === 3 && geo.every(Number.isFinite) && Math.abs(geo[0]) <= 90 && Math.abs(geo[1]) <= 180 && geo[2] >= 1 && geo[2] <= 100000) {
     out.geo = { latitude: geo[0], longitude: geo[1], accuracy: geo[2] };
   }
+  return { ...out, ...deviceSettings(env) };
+}
+
+// deviceSettings reads the session's device from the start command's
+// environment (ADR-20261205144118 §3): its viewport and whether it is
+// mobile, and its user agent ({chrome} is Chromium's version). vmmd checked
+// them; a value out of bounds here is left out.
+export function deviceSettings(env = process.env) {
+  const out = {};
+  const m = /^(\d{3,4})x(\d{3,4})@(\d+(?:\.\d+)?)$/.exec(env.GREGALE_BROWSER_VIEWPORT || '');
+  if (m) {
+    const [width, height, scale] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    if (width >= 240 && width <= 3840 && height >= 240 && height <= 2160 && scale >= 1 && scale <= 4) {
+      out.viewport = { width, height, scale, mobile: env.GREGALE_BROWSER_MOBILE === '1' };
+    }
+  }
+  if (env.GREGALE_BROWSER_USER_AGENT_B64) {
+    const ua = Buffer.from(env.GREGALE_BROWSER_USER_AGENT_B64, 'base64').toString('latin1');
+    if (ua.length >= 1 && ua.length <= 512 && /^[\x20-\x7e]+$/.test(ua)) {
+      out.userAgent = ua;
+    }
+  }
   return out;
+}
+
+// windowSizeArg is Chromium's window for settings: the session's viewport,
+// else 1280×800.
+export function windowSizeArg(settings) {
+  const v = settings.viewport;
+  return v ? `--window-size=${v.width},${v.height}` : '--window-size=1280,800';
+}
+
+// sessionViewport is the size pages start at: the session's viewport, else
+// 1280×800. The live view starts there and then follows the frames.
+export function sessionViewport(settings = deviceSettings()) {
+  const v = settings.viewport;
+  return v ? { width: v.width, height: v.height } : { width: 1280, height: 800 };
+}
+
+// deviceUserAgent is template with {chrome} replaced by the Chromium
+// version desktopUA names (desktopUserAgent's), for a device user agent
+// that keeps the session's real version.
+export function deviceUserAgent(template, desktopUA) {
+  const version = /Chrome\/(\d+\.\d+\.\d+\.\d+)/.exec(desktopUA || '')?.[1] || '';
+  return template.replaceAll('{chrome}', version);
+}
+
+// userAgentPlatform is navigator.platform for a user agent's device, or ''
+// to keep Chromium's.
+export function userAgentPlatform(ua) {
+  if (/\biPhone\b/.test(ua)) {
+    return 'iPhone';
+  }
+  if (/\biPad\b/.test(ua)) {
+    return 'iPad';
+  }
+  return /\bAndroid\b/.test(ua) ? 'Linux armv8l' : '';
 }
 
 // localeEnv is Chromium's environment for settings: TZ, every page's zone.
@@ -275,6 +334,10 @@ export function localeArgs(settings) {
 // browser's default context the session's settings before it runs: the
 // locale (headless Chromium formats Intl in en-US whatever --lang says) and
 // the location. The zone needs none: TZ sets it for every page.
+//
+// They also emulate the session's device (ADR-20261205144118 §3): its
+// viewport, touch for a mobile one, and its user agent, which settings
+// carries with {chrome} already replaced.
 export function localePageCommands(settings) {
   const out = [];
   if (settings.locale) {
@@ -282,6 +345,26 @@ export function localePageCommands(settings) {
   }
   if (settings.geo) {
     out.push(['Emulation.setGeolocationOverride', settings.geo]);
+  }
+  const v = settings.viewport;
+  if (v) {
+    out.push(['Emulation.setDeviceMetricsOverride', { width: v.width, height: v.height, deviceScaleFactor: v.scale, mobile: v.mobile,
+      screenWidth: v.width, screenHeight: v.height }]);
+    if (v.mobile) {
+      out.push(['Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }]);
+    }
+  }
+  if (settings.userAgent) {
+    const ua = { userAgent: settings.userAgent };
+    const platform = userAgentPlatform(settings.userAgent);
+    if (platform) {
+      ua.platform = platform;
+    }
+    if (settings.locale) {
+      // The override replaces Accept-Language too: keep the session's.
+      ua.acceptLanguage = localeArgs(settings)[1].slice('--accept-lang='.length);
+    }
+    out.push(['Emulation.setUserAgentOverride', ua]);
   }
   return out;
 }
@@ -318,7 +401,8 @@ const localeWatch = {
 // a page whose override failed still runs. The location permission is
 // granted to every origin: the page still asks for it.
 async function watchLocale(port = CDP_PORT, settings = localeSettings()) {
-  const commands = localePageCommands(settings);
+  const ua = settings.userAgent ? deviceUserAgent(settings.userAgent, chromiumUserAgent(chromiumPath())) : '';
+  const commands = localePageCommands({ ...settings, userAgent: ua });
   if (commands.length === 0) {
     return;
   }
@@ -1802,7 +1886,7 @@ const LIVE_KEYS = {
 // liveInput turns one viewer message into the CDP commands that act it out
 // on the page, or null for a message that is not input. Only these shapes
 // pass; numbers are clamped to the viewport.
-export function liveInput(msg, viewport = { width: 1280, height: 800 }) {
+export function liveInput(msg, viewport = sessionViewport()) {
   const num = (v, lo, hi) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo);
   const x = num(msg.x, 0, viewport.width);
   const y = num(msg.y, 0, viewport.height);
@@ -1920,14 +2004,14 @@ export function liveServer(port, { viewers: maxViewers, fps }) {
       return;
     }
     const cdp = cdpSession(ws);
-    cast = { target: active.id, ws, cdp, viewport: { width: 1280, height: 800 } };
+    cast = { target: active.id, ws, cdp, viewport: sessionViewport() };
     const mine = cast;
     cdp.on('Page.screencastFrame', (p) => {
       if (cast !== mine) {
         return;
       }
       const m = p.metadata || {};
-      mine.viewport = { width: m.deviceWidth || 1280, height: m.deviceHeight || 800 };
+      mine.viewport = { width: m.deviceWidth || mine.viewport.width, height: m.deviceHeight || mine.viewport.height };
       const now = Date.now();
       const wait = Math.max(0, lastFrame + 1000 / fps - now);
       // Acknowledging late is how the screencast is throttled to fps.

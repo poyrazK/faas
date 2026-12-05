@@ -93,6 +93,11 @@ type browserArguments struct {
 	Locale      string                  `json:"locale"`
 	Timezone    string                  `json:"timezone"`
 	Geolocation *api.SandboxGeolocation `json:"geolocation"`
+	// Device or Viewport, and UserAgent, are the device an opened
+	// session's pages render as (ADR-20261205144118 §1).
+	Device    string               `json:"device"`
+	Viewport  *api.SandboxViewport `json:"viewport"`
+	UserAgent string               `json:"user_agent"`
 }
 
 func browserTool() rapTool {
@@ -147,6 +152,19 @@ func browserTool() rapTool {
 							"description": fmt.Sprintf("Metres; %d when omitted", api.SandboxGeoAccuracyDefaultM)},
 					},
 					"required": []string{"latitude", "longitude"}, "additionalProperties": false},
+				"device": map[string]any{"type": "string", "enum": api.SandboxDeviceNames(),
+					"description": "open's session renders as this device: its size, scale, touch and user agent; 1280x800 desktop when omitted"},
+				"viewport": map[string]any{"type": "object",
+					"description": "open's session's explicit viewport, in place of device",
+					"properties": map[string]any{
+						"width":  map[string]any{"type": "integer", "minimum": api.SandboxViewportMinPx, "maximum": api.SandboxViewportMaxWidthPx},
+						"height": map[string]any{"type": "integer", "minimum": api.SandboxViewportMinPx, "maximum": api.SandboxViewportMaxHeightPx},
+						"scale":  map[string]any{"type": "number", "minimum": 1, "maximum": api.SandboxViewportMaxScale, "description": "Device pixel ratio; 1 when omitted"},
+						"mobile": map[string]any{"type": "boolean", "description": "A mobile layout with touch"},
+					},
+					"required": []string{"width", "height"}, "additionalProperties": false},
+				"user_agent": map[string]any{"type": "string", "maxLength": api.SandboxUserAgentMaxLen,
+					"description": "open's session's user agent, over the device's; {chrome} is the browser's version"},
 				"max_chars": map[string]any{"type": "integer", "minimum": 1, "maximum": api.SandboxBrowseMaxChars,
 					"description": fmt.Sprintf("The most page text the snapshot keeps; %d when omitted", api.SandboxBrowserSnapshotDefaultChars)},
 			},
@@ -182,8 +200,9 @@ func browserArgs(raw json.RawMessage) (browserArguments, agentstore.SandboxActio
 			"tab_switch, tab_close or close"
 	}
 	if (args.EgressProxy != "" || args.LifetimeS != 0 || args.MaxActions != 0 || args.Locale != "" || args.Timezone != "" ||
-		args.Geolocation != nil) && args.Action != "open" {
-		return args, act, "egress_proxy, lifetime_s, max_actions, locale, timezone and geolocation are open's; a session keeps what it opened with"
+		args.Geolocation != nil || args.Device != "" || args.Viewport != nil || args.UserAgent != "") && args.Action != "open" {
+		return args, act, "egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport and user_agent are open's; " +
+			"a session keeps what it opened with"
 	}
 	if args.Action != "open" && args.SessionID == "" {
 		return args, act, args.Action + " needs the session_id open returned"
@@ -226,7 +245,8 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 	if args.Action == "open" {
 		sb, existing, problem := h.BrowserOpen(ctx, caller.Account, agentstore.BrowserOpen{URL: args.URL, MaxChars: act.MaxChars,
 			Record: args.Record, EgressProxy: args.EgressProxy, LifetimeS: args.LifetimeS, MaxActions: args.MaxActions,
-			Locale: args.Locale, Timezone: args.Timezone, Geolocation: args.Geolocation}, call)
+			Locale: args.Locale, Timezone: args.Timezone, Geolocation: args.Geolocation, Device: args.Device, Viewport: args.Viewport,
+			UserAgent: args.UserAgent}, call)
 		if problem != nil {
 			if problem.Status < http.StatusInternalServerError {
 				return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: %s: %s", toolBrowser, problem.Title, problem.Detail))

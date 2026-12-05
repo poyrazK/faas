@@ -22132,3 +22132,16 @@ var (
 	SandboxGeoAccuracyMaxM     = 100000
 	SandboxGeoAccuracyDefaultM = 100
 )
+
+// Sandbox browser viewports (ADR-20261205144118 §1): a session's viewport
+// is SandboxViewportMinPx to SandboxViewportMaxWidthPx wide and to
+// SandboxViewportMaxHeightPx high, in CSS pixels, at a device scale of 1 to
+// SandboxViewportMaxScale; its user agent is at most SandboxUserAgentMaxLen
+// characters.
+const (
+	SandboxViewportMinPx       = 240
+	SandboxViewportMaxWidthPx  = 3840
+	SandboxViewportMaxHeightPx = 2160
+	SandboxViewportMaxScale    = 4.0
+	SandboxUserAgentMaxLen     = 512
+)
