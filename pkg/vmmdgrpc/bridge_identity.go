@@ -160,7 +160,7 @@ func (b bridgeIdentity) env(extra ...string) []string {
 // instance for the persistent bridge, or a per-request name.
 func (b bridgeIdentity) streamBridgeSocket(name string) string {
 	if !b.unprivileged() {
-		return "/var/run/faas/stream/" + name + ".sock"
+		return filepath.Join(streamBridgeSocketDirectory, name+".sock")
 	}
 	return filepath.Join(bridgeRunRoot, name, bridgeSocketName)
 }
