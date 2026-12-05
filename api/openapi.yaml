@@ -12521,7 +12521,7 @@ paths:
     get:
       operationId: listAppDataAPIMCPAgents
       summary: List per-agent MCP data scopes
-      description: The agent scopes on this Data API's MCP data tools and whether unlisted agents may use them (ADR-20261205134954). connection_live is false when no live connection has the scope's id.
+      description: The agent scopes on this Data API's MCP data tools and whether unlisted agents may use them. connection_live is false when no live connection has the scope's id.
       tags: [managed_postgres]
       responses:
         '200':
