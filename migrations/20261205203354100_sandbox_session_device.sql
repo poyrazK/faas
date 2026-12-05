@@ -1,4 +1,4 @@
--- filename: 20261205144118100_sandbox_session_device.sql
+-- filename: 20261205203354100_sandbox_session_device.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 
