@@ -11140,8 +11140,9 @@ paths:
         back over the attach session. The request names only the script's
         SHA-256 and size; the script itself travels over the session.
         Refused with postgres_database_bound once any app is bound to the
-        database, and with postgres_database_task_active while another task
-        of it is in progress. The audit log records the script's SHA-256
+        database, with postgres_database_not_ready unless the database is
+        ready, and with postgres_database_task_active while another task of
+        it is in progress. Write mode also requires a verified email. The audit log records the script's SHA-256
         and size, never its text. Cache-Control no-store: the attach token
         is shown once.
       requestBody:
@@ -81357,8 +81358,9 @@ paths:
         back over the attach session. The request names only the script's
         SHA-256 and size; the script itself travels over the session.
         Refused with postgres_database_bound once any app is bound to the
-        database, and with postgres_database_task_active while another task
-        of it is in progress. The audit log records the script's SHA-256
+        database, with postgres_database_not_ready unless the database is
+        ready, and with postgres_database_task_active while another task of
+        it is in progress. Write mode also requires a verified email. The audit log records the script's SHA-256
         and size, never its text. Cache-Control no-store: the attach token
         is shown once.
       requestBody:

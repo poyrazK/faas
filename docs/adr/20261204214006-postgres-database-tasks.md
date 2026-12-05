@@ -60,6 +60,13 @@ exist before any service started, hit the same wall.
    task runs does not wait for it, because the run started before any app
    depended on the schema.
 
+   The check is atomic: the task insert locks the database row `FOR UPDATE`,
+   which conflicts with the `FOR KEY SHARE` lock a binding reservation takes,
+   and repeats the binding check under it. A task and a binding of one
+   database are therefore admitted one after the other. The database must
+   also be ready; a database that is provisioning, failed or being deleted is
+   refused with 409 `postgres_database_not_ready`.
+
 3. **Two modes, one built-in.** The CLI streams the script over the task's
    stdin, as a schema run does. guest-init runs a new built-in,
    `__gregale_sql_v2__ ENV_KEY MODE SHA256_HEX BYTES MAX_ROWS TIMEOUT_SECONDS`.
@@ -134,7 +141,8 @@ exist before any service started, hit the same wall.
      spend cap as app task VMs are. Waking a suspended database is billed as
      usage.
    - **Scopes:** read mode needs `data:read`, and write mode needs
-     `postgres:manage`. In an organization, the caller also needs
+     `postgres:manage` and, like the other managed Postgres writes, a
+     verified email. In an organization, the caller also needs
      `org.bind_postgres`: anyone who could bind an app could already do the
      same through it.
    - **Agent approval:** for agent keys, a database task is a production

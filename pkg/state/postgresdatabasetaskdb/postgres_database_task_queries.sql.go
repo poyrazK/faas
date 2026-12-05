@@ -11,6 +11,21 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countPostgresDatabaseTaskHoldingBindings = `-- name: CountPostgresDatabaseTaskHoldingBindings :one
+SELECT count(*) FROM managed_postgres_bindings
+WHERE database_id = $1
+  AND state IN ('provisioning', 'ready', 'retiring', 'deleting')
+`
+
+// A binding that is provisioning, ready, retiring or deleting holds the
+// database; a failed or deleted one does not.
+func (q *Queries) CountPostgresDatabaseTaskHoldingBindings(ctx context.Context, db DBTX, databaseID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countPostgresDatabaseTaskHoldingBindings, databaseID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getPostgresDatabaseTask = `-- name: GetPostgresDatabaseTask :one
 SELECT id, account_id, database_id, mode, script_sha256, script_bytes, max_rows, timeout_seconds, attach_token_sha256, status, lease_token, lease_owner, lease_expires_at, cancel_requested_at, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at FROM postgres_database_tasks
 WHERE account_id = $1
@@ -114,4 +129,20 @@ func (q *Queries) InsertPostgresDatabaseTask(ctx context.Context, db DBTX, arg I
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const lockPostgresDatabaseTaskDatabase = `-- name: LockPostgresDatabaseTaskDatabase :one
+SELECT state FROM managed_postgres_databases
+WHERE id = $1
+FOR UPDATE
+`
+
+// FOR UPDATE conflicts with the FOR KEY SHARE lock a binding reservation
+// holds on the database row, so a task and a binding of one database are
+// admitted one after the other, never at once.
+func (q *Queries) LockPostgresDatabaseTaskDatabase(ctx context.Context, db DBTX, databaseID pgtype.UUID) (string, error) {
+	row := db.QueryRow(ctx, lockPostgresDatabaseTaskDatabase, databaseID)
+	var state string
+	err := row.Scan(&state)
+	return state, err
 }

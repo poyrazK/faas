@@ -157,6 +157,9 @@ const (
 	// CodePostgresDatabaseTaskActive refuses a database task while another
 	// task of the same database is in progress.
 	CodePostgresDatabaseTaskActive = "postgres_database_task_active"
+	// CodePostgresDatabaseNotReady refuses a database task on a database
+	// that is provisioning, failed or being deleted.
+	CodePostgresDatabaseNotReady = "postgres_database_not_ready"
 )
 
 // CreatePostgresDatabaseTaskRequest asks to run a script on a managed
@@ -262,4 +265,12 @@ func ErrPostgresDatabaseBound(apps string) *Problem {
 func ErrPostgresDatabaseTaskActive() *Problem {
 	return NewProblem(http.StatusConflict, CodePostgresDatabaseTaskActive, "Another task is running",
 		"one task per database runs at a time; wait for the current one to finish and try again")
+}
+
+// ErrPostgresDatabaseNotReady refuses a database task on a database that is
+// not ready to run SQL.
+func ErrPostgresDatabaseNotReady(state string) *Problem {
+	return NewProblem(http.StatusConflict, CodePostgresDatabaseNotReady, "Database is not ready",
+		"this database is "+state+"; a database task runs only on a ready database").
+		WithHint("Check its state with `gregale postgres get <database>` and try again once it is ready.")
 }

@@ -21,11 +21,11 @@ import (
 
 // TestPostgresDatabaseTaskAdmission covers ADR-20261204214006 admission: the
 // flag hides the routes, a read task returns a one-time attach credential,
-// write mode needs postgres:manage, one task runs per database, and a bound
-// database is refused.
+// write mode needs postgres:manage and a verified email, the database must be
+// ready, one task runs per database, and a bound database is refused. The
+// interactive app-task boot gate stays off: database tasks do not depend on it.
 func TestPostgresDatabaseTaskAdmission(t *testing.T) {
 	env := newSourceRefTestServer(t, api.PlanPro, "orders-app", 9120)
-	env.srv.WithInteractiveAppTasksEnabled(true)
 	catalog, _, databaseID := configureSourceRefManagedPostgres(t, env)
 	tasksPath := "/v1/postgres/databases/" + databaseID + "/tasks"
 	script := []byte("select 1")
@@ -50,8 +50,23 @@ func TestPostgresDatabaseTaskAdmission(t *testing.T) {
 	write := read
 	write.Mode = api.PostgresTaskSQLWrite
 	rec = callPostgresDatabaseTask(t, env, acct, databaseID, write, api.ScopeDataRead)
-	if rec.Code != http.StatusForbidden {
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "postgres:manage") {
 		t.Fatalf("write without postgres:manage: %d %s", rec.Code, rec.Body)
+	}
+	unverified := acct
+	unverified.EmailVerifiedAt = nil
+	rec = callPostgresDatabaseTask(t, env, unverified, databaseID, write, api.ScopeDataRead, api.ScopeManagedPostgresManage)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), api.CodeEmailVerificationRequired) {
+		t.Fatalf("write with an unverified email: %d %s", rec.Code, rec.Body)
+	}
+	verified := acct
+	verifiedAt := time.Now().UTC()
+	verified.EmailVerifiedAt = &verifiedAt
+
+	pending := postgresDatabaseTaskPendingDatabase(t, catalog, env.acctID, databaseID)
+	rec = env.post(t, "/v1/postgres/databases/"+pending+"/tasks", read)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), api.CodePostgresDatabaseNotReady) {
+		t.Fatalf("provisioning database: %d %s", rec.Code, rec.Body)
 	}
 
 	rec = env.post(t, tasksPath, read)
@@ -86,6 +101,12 @@ func TestPostgresDatabaseTaskAdmission(t *testing.T) {
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), api.CodePostgresDatabaseTaskActive) {
 		t.Fatalf("second task: %d %s", rec.Code, rec.Body)
 	}
+	// A verified postgres:manage caller passes every write-mode check and
+	// reaches the one-task-per-database refusal.
+	rec = callPostgresDatabaseTask(t, env, verified, databaseID, write, api.ScopeDataRead, api.ScopeManagedPostgresManage)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), api.CodePostgresDatabaseTaskActive) {
+		t.Fatalf("verified write while a task is active: %d %s", rec.Code, rec.Body)
+	}
 
 	now := time.Now().UTC()
 	if _, _, err := catalog.ReserveBinding(context.Background(), managedpostgres.Binding{
@@ -100,6 +121,24 @@ func TestPostgresDatabaseTaskAdmission(t *testing.T) {
 		!strings.Contains(rec.Body.String(), "orders-app") {
 		t.Fatalf("bound database: %d %s", rec.Code, rec.Body)
 	}
+}
+
+// postgresDatabaseTaskPendingDatabase reserves a second database of the
+// account that stays provisioning.
+func postgresDatabaseTaskPendingDatabase(t *testing.T, catalog *managedpostgres.MemoryStore, accountID, readyID string) string {
+	t.Helper()
+	ctx := context.Background()
+	ready, err := catalog.Get(ctx, accountID, readyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := ready
+	pending.ID, pending.Name, pending.State, pending.ProviderResourceID = uuid.NewString(), "pending", managedpostgres.StateProvisioning, ""
+	pending, _, err = catalog.Reserve(ctx, pending, 10)
+	if err != nil {
+		t.Fatalf("reserve provisioning database: %v", err)
+	}
+	return pending.ID
 }
 
 // callPostgresDatabaseTask calls the create handler directly as an API key

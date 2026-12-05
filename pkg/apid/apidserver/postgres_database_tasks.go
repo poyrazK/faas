@@ -23,8 +23,9 @@ import (
 const createPostgresDatabaseTaskMaxBody = 4096
 
 // createPostgresDatabaseTask admits a database task (ADR-20261204214006):
-// the account has the feature, write mode carries postgres:manage, the
-// database has no binding, and no other task of it is in progress. It
+// the account has the feature, write mode carries postgres:manage and a
+// verified email, the database is ready and has no binding, and no other task
+// of it is in progress. It
 // returns the one-time attach credential the script travels over; apid never
 // sees the script, only its SHA-256 and size.
 func (s *server) createPostgresDatabaseTask(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -37,21 +38,18 @@ func (s *server) createPostgresDatabaseTask(w http.ResponseWriter, r *http.Reque
 		managedPostgresNotConfiguredProblem(w)
 		return
 	}
-	resolved, problem := s.decodePostgresDatabaseTask(w, r)
+	resolved, problem := s.decodePostgresDatabaseTask(w, r, acct)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
-	database, err := s.managedPostgres.Get(r.Context(), acct.ID, r.PathValue("id"))
-	if err != nil {
-		managedPostgresProblem(w, err)
+	database, ok := s.postgresDatabaseTaskTarget(w, r, acct)
+	if !ok {
 		return
 	}
-	if problem := s.refuseBoundDatabase(r, acct, database.ID); problem != nil {
-		api.WriteProblem(w, problem)
-		return
-	}
-	token, problem := apptaskattach.Mint(s.interactiveAppTasksEnabled)
+	// A database task's attach session is gated by postgres_database_tasks
+	// above, not by the boot-time interactive app-task gate.
+	token, problem := apptaskattach.Mint(true)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -62,7 +60,7 @@ func (s *server) createPostgresDatabaseTask(w http.ResponseWriter, r *http.Reque
 		AttachTokenSHA256: sha256.Sum256([]byte(token)),
 	})
 	if err != nil {
-		postgresDatabaseTaskProblem(w, err)
+		s.postgresDatabaseTaskCreateProblem(w, r, acct, err)
 		return
 	}
 	s.audit.Emit(r.Context(), api.PostgresDatabaseTaskAuditAction, &acct.ID, postgresDatabaseTaskAudit(task))
@@ -92,8 +90,12 @@ func (s *server) getPostgresDatabaseTask(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	task, err := store.PostgresDatabaseTaskByID(r.Context(), acct.ID, database.ID, r.PathValue("task_id"))
-	if err != nil {
-		postgresDatabaseTaskProblem(w, err)
+	switch {
+	case errors.Is(err, state.ErrNotFound):
+		httpkit.NotFound(w, "no such database task")
+		return
+	case err != nil:
+		api.WriteProblem(w, api.ErrInternal("could not read the database task"))
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -101,9 +103,9 @@ func (s *server) getPostgresDatabaseTask(w http.ResponseWriter, r *http.Request,
 }
 
 // decodePostgresDatabaseTask reads and resolves the request. Write mode can
-// change the schema, so it needs postgres:manage beyond the route's
-// data:read.
-func (s *server) decodePostgresDatabaseTask(w http.ResponseWriter, r *http.Request) (api.ResolvedPostgresDatabaseTaskRequest, *api.Problem) {
+// change the schema, so like the other managed Postgres writes it needs
+// postgres:manage beyond the route's data:read, and a verified email.
+func (s *server) decodePostgresDatabaseTask(w http.ResponseWriter, r *http.Request, acct state.Account) (api.ResolvedPostgresDatabaseTaskRequest, *api.Problem) {
 	r.Body = http.MaxBytesReader(w, r.Body, createPostgresDatabaseTaskMaxBody)
 	var req api.CreatePostgresDatabaseTaskRequest
 	if err := decodeJSON(r, &req); err != nil {
@@ -118,8 +120,30 @@ func (s *server) decodePostgresDatabaseTask(w http.ResponseWriter, r *http.Reque
 			return resolved, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Insufficient scope",
 				"a write-mode database task can change the schema, so it requires the postgres:manage scope")
 		}
+		if !actorAccount(r, acct).EmailVerified() {
+			return resolved, api.ErrEmailVerificationRequired()
+		}
 	}
 	return resolved, nil
+}
+
+// postgresDatabaseTaskTarget loads the database a task would run on and
+// refuses one that is not ready or that an app is bound to.
+func (s *server) postgresDatabaseTaskTarget(w http.ResponseWriter, r *http.Request, acct state.Account) (managedpostgres.Database, bool) {
+	database, err := s.managedPostgres.Get(r.Context(), acct.ID, r.PathValue("id"))
+	if err != nil {
+		managedPostgresProblem(w, err)
+		return database, false
+	}
+	if database.State != managedpostgres.StateReady {
+		api.WriteProblem(w, api.ErrPostgresDatabaseNotReady(string(database.State)))
+		return database, false
+	}
+	if problem := s.refuseBoundDatabase(r, acct, database.ID); problem != nil {
+		api.WriteProblem(w, problem)
+		return database, false
+	}
+	return database, true
 }
 
 // refuseBoundDatabase refuses a database any app is bound to, in any scope:
@@ -161,12 +185,24 @@ func bindingHoldsDatabase(binding managedpostgres.BindingState) bool {
 	return false
 }
 
-func postgresDatabaseTaskProblem(w http.ResponseWriter, err error) {
+// postgresDatabaseTaskCreateProblem answers a refused insert. The PG store
+// repeats the bound and ready checks under the database row lock, so a
+// binding or a lifecycle change that raced the checks above lands here.
+func (s *server) postgresDatabaseTaskCreateProblem(w http.ResponseWriter, r *http.Request, acct state.Account, err error) {
+	var notReady state.PostgresDatabaseTaskNotReadyError
 	switch {
 	case errors.Is(err, state.ErrPostgresDatabaseTaskActive):
 		api.WriteProblem(w, api.ErrPostgresDatabaseTaskActive())
+	case errors.Is(err, state.ErrPostgresDatabaseTaskBound):
+		problem := s.refuseBoundDatabase(r, acct, r.PathValue("id"))
+		if problem == nil {
+			problem = api.ErrPostgresDatabaseBound("an app")
+		}
+		api.WriteProblem(w, problem)
+	case errors.As(err, &notReady):
+		api.WriteProblem(w, api.ErrPostgresDatabaseNotReady(notReady.State))
 	case errors.Is(err, state.ErrNotFound):
-		httpkit.NotFound(w, "no such database task")
+		httpkit.NotFound(w, "no such database")
 	default:
 		api.WriteProblem(w, api.ErrInternal("could not record the database task"))
 	}

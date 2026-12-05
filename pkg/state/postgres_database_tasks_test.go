@@ -22,14 +22,55 @@ func TestPostgresDatabaseTasksMem(t *testing.T) {
 
 func TestPostgresDatabaseTasksPG(t *testing.T) {
 	s, pool, ctx := pgStoreWithPool(t)
-	postgresDatabaseTasksSuite(t, s, func(accountID string) string {
+	insertDatabase := func(accountID, databaseState string) string {
 		id := uuid.NewString()
-		if _, err := pool.Exec(ctx, `INSERT INTO managed_postgres_databases(id,account_id,name,region,postgres_major,service_class,availability,backend_id,backend_fingerprint)
-VALUES($1,$2,$3,'eu',17,'development','single_zone','test',$4)`, id, accountID, "tasks-"+id[:8], strings.Repeat("a", 64)); err != nil {
+		if _, err := pool.Exec(ctx, `INSERT INTO managed_postgres_databases(id,account_id,name,region,postgres_major,service_class,availability,backend_id,backend_fingerprint,state,provider_resource_id,observed_generation)
+VALUES($1,$2,$3,'eu',17,'development','single_zone','test',$4,$5,$6,1)`, id, accountID, "tasks-"+id[:8], strings.Repeat("a", 64), databaseState, "prov-"+id); err != nil {
 			t.Fatal(err)
 		}
 		return id
-	})
+	}
+	postgresDatabaseTasksSuite(t, s, func(accountID string) string { return insertDatabase(accountID, "ready") })
+
+	// The PG store repeats apid's ready and bound checks under the database
+	// row lock, so a binding reserved after apid looked still refuses the task.
+	account, err := s.CreateAccount(ctx, "db-tasks-guards-"+uuid.NewString()[:8]+"@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := []byte("select 1")
+	params := func(databaseID string) state.CreatePostgresDatabaseTaskParams {
+		return state.CreatePostgresDatabaseTaskParams{
+			AccountID: account.ID, DatabaseID: databaseID, Mode: api.PostgresTaskSQLRead,
+			ScriptSHA256: sha256.Sum256(script), ScriptBytes: len(script), MaxRows: 500, TimeoutSeconds: 30,
+			AttachTokenSHA256: sha256.Sum256([]byte("attach-token")),
+		}
+	}
+	var notReady state.PostgresDatabaseTaskNotReadyError
+	if _, err := s.CreatePostgresDatabaseTask(ctx, params(insertDatabase(account.ID, "provisioning"))); !errors.As(err, &notReady) || notReady.State != "provisioning" {
+		t.Fatalf("provisioning database: err = %v, want PostgresDatabaseTaskNotReadyError", err)
+	}
+	if _, err := s.CreatePostgresDatabaseTask(ctx, params(uuid.NewString())); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("unknown database: err = %v, want ErrNotFound", err)
+	}
+	app, err := s.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "tasks-" + uuid.NewString()[:8], Status: state.AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for bindingState, refused := range map[string]bool{"provisioning": true, "ready": true, "retiring": true, "deleting": true, "failed": false} {
+		database := insertDatabase(account.ID, "ready")
+		if _, err := pool.Exec(ctx, `INSERT INTO managed_postgres_bindings(id,account_id,database_id,app_id,scope,environment_key,access) VALUES($1,$2,$3,$4,'default','DATABASE_URL','read_write')`,
+			uuid.NewString(), account.ID, database, app.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE managed_postgres_bindings SET state=$2, provider_identity_id='identity', credential_ref='credential' WHERE database_id=$1`, database, bindingState); err != nil {
+			t.Fatalf("binding state %s: %v", bindingState, err)
+		}
+		_, err := s.CreatePostgresDatabaseTask(ctx, params(database))
+		if refused != errors.Is(err, state.ErrPostgresDatabaseTaskBound) || (!refused && err != nil) {
+			t.Fatalf("binding %s: err = %v, refused = %v", bindingState, err, refused)
+		}
+	}
 }
 
 type postgresDatabaseTaskTestStore interface {

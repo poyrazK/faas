@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/pkg/api"
 	taskdb "github.com/onebox-faas/faas/pkg/state/postgresdatabasetaskdb"
@@ -19,6 +20,19 @@ import (
 // the same database is queued, starting or running: one at a time per
 // database (ADR-20261204214006 §7).
 var ErrPostgresDatabaseTaskActive = errors.New("state: another task of this database is in progress")
+
+// ErrPostgresDatabaseTaskBound refuses a database task on a database an app
+// is bound to (ADR-20261204214006 §2). The PG store checks it under the
+// database row lock, so it holds against a binding reserved concurrently.
+var ErrPostgresDatabaseTaskBound = errors.New("state: an app is bound to this database")
+
+// PostgresDatabaseTaskNotReadyError refuses a database task on a database that
+// is not ready: one being provisioned, failed or deleted cannot run SQL.
+type PostgresDatabaseTaskNotReadyError struct{ State string }
+
+func (e PostgresDatabaseTaskNotReadyError) Error() string {
+	return "state: database is " + e.State + ", not ready"
+}
 
 // ErrPostgresDatabaseTaskInvalid reports a database task whose fields break
 // the table's checks; apid validates first, so this is a programming error.
@@ -109,13 +123,37 @@ type PostgresDatabaseTaskStore interface {
 
 const postgresDatabaseTaskOneActiveIndex = "postgres_database_tasks_one_active_idx"
 
+// CreatePostgresDatabaseTask locks the database row, refuses a database that
+// is not ready or that an app is bound to, and inserts the task, all in one
+// transaction. The row lock conflicts with the one a binding reservation
+// takes, so the binding check cannot race a new binding.
 func (s *PgStore) CreatePostgresDatabaseTask(ctx context.Context, p CreatePostgresDatabaseTaskParams) (PostgresDatabaseTask, error) {
 	if err := p.validate(); err != nil {
 		return PostgresDatabaseTask{}, err
 	}
 	accountID, _ := parsePgUUID(p.AccountID)
 	databaseID, _ := parsePgUUID(p.DatabaseID)
-	row, err := taskdb.New().InsertPostgresDatabaseTask(ctx, s.pool, taskdb.InsertPostgresDatabaseTaskParams{
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return PostgresDatabaseTask{}, fmt.Errorf("create postgres database task: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	q := taskdb.New()
+	databaseState, err := q.LockPostgresDatabaseTaskDatabase(ctx, tx, databaseID)
+	if err != nil {
+		return PostgresDatabaseTask{}, mapErr(err)
+	}
+	if databaseState != "ready" {
+		return PostgresDatabaseTask{}, PostgresDatabaseTaskNotReadyError{State: databaseState}
+	}
+	bindings, err := q.CountPostgresDatabaseTaskHoldingBindings(ctx, tx, databaseID)
+	if err != nil {
+		return PostgresDatabaseTask{}, fmt.Errorf("create postgres database task: bindings: %w", err)
+	}
+	if bindings > 0 {
+		return PostgresDatabaseTask{}, ErrPostgresDatabaseTaskBound
+	}
+	row, err := q.InsertPostgresDatabaseTask(ctx, tx, taskdb.InsertPostgresDatabaseTaskParams{
 		AccountID: accountID, DatabaseID: databaseID, Mode: string(p.Mode),
 		ScriptSha256: p.ScriptSHA256[:], ScriptBytes: int32(p.ScriptBytes), MaxRows: int32(p.MaxRows),
 		TimeoutSeconds: int32(p.TimeoutSeconds), AttachTokenSha256: p.AttachTokenSHA256[:],
@@ -128,6 +166,9 @@ func (s *PgStore) CreatePostgresDatabaseTask(ctx context.Context, p CreatePostgr
 		return PostgresDatabaseTask{}, ErrNotFound
 	case err != nil:
 		return PostgresDatabaseTask{}, mapErr(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return PostgresDatabaseTask{}, fmt.Errorf("create postgres database task: commit: %w", err)
 	}
 	return pgPostgresDatabaseTask(row), nil
 }
@@ -165,6 +206,11 @@ func pgPostgresDatabaseTask(row taskdb.PostgresDatabaseTask) PostgresDatabaseTas
 	return task
 }
 
+// CreatePostgresDatabaseTask in memory checks the account and the one
+// active task only: managed Postgres databases and bindings live in another
+// store here, so the database's existence, readiness and bindings are the
+// caller's checks (apid makes them before calling). The PG store enforces
+// all three under the database row lock.
 func (m *MemStore) CreatePostgresDatabaseTask(_ context.Context, p CreatePostgresDatabaseTaskParams) (PostgresDatabaseTask, error) {
 	if err := p.validate(); err != nil {
 		return PostgresDatabaseTask{}, err

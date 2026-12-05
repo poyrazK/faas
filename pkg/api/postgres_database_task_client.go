@@ -35,7 +35,10 @@ func (c *Client) GetOrgPostgresDatabaseTask(ctx context.Context, org, id, taskID
 
 func (c *Client) createPostgresDatabaseTask(ctx context.Context, prefix, id string, req CreatePostgresDatabaseTaskRequest) (PostgresDatabaseTaskResponse, error) {
 	var out PostgresDatabaseTaskResponse
-	err := c.do(ctx, http.MethodPost, prefix+"/databases/"+url.PathEscape(id)+"/tasks", req, &out)
+	// No Idempotency-Key: net/http replays a request that carries one after
+	// an early connection failure, and the replay would meet the first
+	// attempt's task (409) without ever seeing its one-time attach token.
+	err := c.doWithoutIdempotencyKey(ctx, http.MethodPost, prefix+"/databases/"+url.PathEscape(id)+"/tasks", req, &out)
 	return out, err
 }
 
