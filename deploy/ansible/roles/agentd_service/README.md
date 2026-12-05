@@ -18,9 +18,20 @@ internal `agents` capability flag is released to, and schedd serves
 | `/etc/systemd/system/faas-agentd.service` | the generated unit (`pkg/daemonunitspec/agentd.go`); it leaves agentd idle |
 | `/etc/systemd/system/faas-agentd.service.d/50-faas-agentd.conf` | `FAAS_AGENTD_AGENT_RUNS=1` and the feature switches below |
 | `/etc/faas/secrets/agentd/agentd.env` | `DATABASE_URL`, from `faas_agentd_env_src`, 0400 root:root |
+| `/etc/faas/tls/agentd/schedd-client.{crt,key}` | agentd's schedd client leaf (`agentd.faas`, pkg/pki feature `agentd`), only for a `tcp://` schedd target; key 0440 root:faas |
 
 agentd also reads `/etc/faas/storage.env` (the artifact store for checkouts
-and output files) and dials `/run/faas/schedd.sock` and `/run/faas/githubd.sock`.
+and output files) and dials `/run/faas/githubd.sock` and schedd: its local
+socket `/run/faas/schedd.sock`, or `faas_agentd_schedd_target`. A control
+plane whose schedd listens only on mTLS TCP (production) sets a `tcp://`
+target; the manifest generator writes the same one meterd uses. The role then
+issues agentd's own client leaf from the host's CA with `gregalectl pki
+issue-feature --feature agentd`, and schedd admits `agentd.faas` by name.
+`pki_renew.yml` reissues it within 30 days of expiry.
+
+agentd logs in to Postgres as `faas_shared`, like the other control-plane
+daemons that run as the `faas` OS user (ADR-20261023104734 amendment,
+`postgres_shared_runtime_role`); it needs no role of its own.
 
 ## Variables
 
@@ -34,6 +45,9 @@ and output files) and dials `/run/faas/schedd.sock` and `/run/faas/githubd.sock`
 | `faas_agentd_deliveries` | `true` | run the delivery worker |
 | `faas_agentd_s3_endpoint` | `""` | the S3 gateway's https origin; empty fails bucket deliveries |
 | `faas_agentd_metrics_listen` | `127.0.0.1:9109` | loopback `/metrics`, scraped by the prometheus role |
+| `faas_agentd_schedd_target` | `""` | schedd target; empty is the local unix socket, `tcp://` also issues and presents `agentd.faas` |
+| `faas_agentd_sandboxes` | `false` | sandbox sessions (ADR-20261027090013); schedd needs `FAAS_SCHEDD_SANDBOXES=1` too |
+| `faas_agentd_sandbox_workspaces` | `false` | persisted sandbox workspaces in the artifact store; needs `faas_agentd_sandboxes` |
 
 ## Not yet
 

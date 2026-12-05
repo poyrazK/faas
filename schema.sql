@@ -751,6 +751,57 @@ CREATE FUNCTION public.advance_regression_review_version() RETURNS trigger
 
 
 --
+-- Name: advance_release_event_routing_fence(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.advance_release_event_routing_fence() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE affected uuid[];
+BEGIN
+    CASE TG_TABLE_NAME
+    WHEN 'deployments' THEN
+        IF (TG_OP = 'INSERT' OR OLD.traffic_percent <= 0 OR OLD.status <> 'live' OR OLD.scope NOT IN ('', 'default', 'production'))
+           AND (TG_OP = 'DELETE' OR NEW.traffic_percent <= 0 OR NEW.status <> 'live' OR NEW.scope NOT IN ('', 'default', 'production'))
+           AND NOT EXISTS (
+               SELECT 1 FROM project_release_members m JOIN project_release_sets r ON r.id = m.release_id
+               WHERE r.active AND r.environment_slug = 'production'
+                 AND m.deployment_id IN (CASE WHEN TG_OP <> 'INSERT' THEN OLD.id END, CASE WHEN TG_OP <> 'DELETE' THEN NEW.id END)
+           ) THEN
+            RETURN NULL;
+        END IF;
+        SELECT array_agg(DISTINCT account_id) INTO affected FROM apps
+        WHERE EXISTS (SELECT 1 FROM event_subscriptions s WHERE s.app_id=apps.id AND s.enabled)
+          AND id IN (CASE WHEN TG_OP <> 'INSERT' THEN OLD.app_id END, CASE WHEN TG_OP <> 'DELETE' THEN NEW.app_id END);
+    WHEN 'event_subscription_work_bindings' THEN
+        SELECT array_agg(DISTINCT account_id) INTO affected FROM apps
+        WHERE id IN (CASE WHEN TG_OP <> 'INSERT' THEN OLD.app_id END, CASE WHEN TG_OP <> 'DELETE' THEN NEW.app_id END);
+    WHEN 'project_release_members' THEN
+        SELECT array_agg(DISTINCT account_id) INTO affected FROM project_release_sets
+        WHERE active AND environment_slug = 'production'
+          AND id IN (CASE WHEN TG_OP <> 'INSERT' THEN OLD.release_id END, CASE WHEN TG_OP <> 'DELETE' THEN NEW.release_id END);
+    WHEN 'project_release_sets' THEN
+        IF (TG_OP = 'INSERT' OR NOT OLD.active OR OLD.environment_slug <> 'production')
+           AND (TG_OP = 'DELETE' OR NOT NEW.active OR NEW.environment_slug <> 'production') THEN
+            RETURN NULL;
+        END IF;
+        affected := ARRAY[CASE WHEN TG_OP <> 'INSERT' THEN OLD.account_id END, CASE WHEN TG_OP <> 'DELETE' THEN NEW.account_id END];
+    WHEN 'orgs' THEN
+        SELECT array_agg(DISTINCT account_id) INTO affected FROM (
+            SELECT account_id FROM org_memberships WHERE org_id = NEW.id
+            UNION SELECT account_id FROM apps WHERE org_id = NEW.id
+        ) AS owners;
+    ELSE
+        affected := ARRAY[CASE WHEN TG_OP <> 'INSERT' THEN OLD.account_id END, CASE WHEN TG_OP <> 'DELETE' THEN NEW.account_id END];
+    END CASE;
+    INSERT INTO release_event_routing_fences (account_id)
+        SELECT DISTINCT n.id FROM resource_namespaces n WHERE n.id = ANY(affected) ORDER BY n.id
+    ON CONFLICT (account_id) DO UPDATE SET revision = release_event_routing_fences.revision + 1;
+    RETURN NULL;
+END $$;
+
+
+--
 -- Name: advance_traffic_security_epoch(text, uuid, boolean, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -5771,6 +5822,202 @@ $$;
 
 
 --
+-- Name: apply_event_subscription_release(public.deployments); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.apply_event_subscription_release(serving public.deployments) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    intent deployment_event_subscription_intents%ROWTYPE;
+    spec record;
+    changed record;
+    owner uuid;
+    organization uuid;
+    quota_subject uuid;
+    current_plan text;
+    app_limit integer;
+    account_limit integer;
+    ids uuid[] := '{}';
+    sub_id uuid;
+    active_app_count integer;
+    active_production_count integer;
+    active_account_count integer;
+    added_count integer;
+    desired_count integer;
+BEGIN
+    SELECT * INTO intent FROM deployment_event_subscription_intents
+    WHERE deployment_id = serving.id AND app_id = serving.app_id FOR UPDATE;
+    IF NOT FOUND OR (intent.release_config IS NULL AND intent.status = 'prepared') THEN
+        RETURN; -- The existing apid worker finishes pre-upgrade prepared intents.
+    END IF;
+
+    SELECT a.account_id, a.org_id INTO owner, organization FROM apps a
+    WHERE a.id = serving.app_id AND a.status <> 'deleted';
+    IF NOT FOUND THEN
+        RETURN;
+    END IF;
+
+    IF intent.release_config IS NULL THEN
+        ids := intent.declared_subscription_ids;
+        SELECT count(*) INTO desired_count FROM event_subscriptions
+        WHERE app_id = serving.app_id AND deployment_scope = '' AND id = ANY(ids);
+    ELSE
+        desired_count := jsonb_array_length(intent.release_config->'subscriptions');
+    END IF;
+
+    IF desired_count > 0 THEN
+        -- Lock the billing owner while deciding against its current plan.
+        SELECT plan INTO current_plan
+        FROM orgs WHERE id = organization AND NOT personal_org AND resource_ownership_enabled
+        FOR SHARE;
+        IF FOUND THEN
+            quota_subject := organization;
+        ELSE
+            quota_subject := owner;
+            SELECT plan INTO STRICT current_plan FROM accounts WHERE id = owner FOR SHARE;
+        END IF;
+        -- Keep these limits in sync with api.MustLimitsFor.
+        SELECT limits.app_limit, limits.account_limit INTO app_limit, account_limit
+        FROM (VALUES ('free', 0, 0), ('hobby', 5, 10), ('pro', 20, 50), ('scale', 100, 500))
+            AS limits(plan, app_limit, account_limit)
+        WHERE limits.plan = current_plan;
+
+        PERFORM pg_advisory_xact_lock(hashtextextended('event-subscription-quota:' || quota_subject::text, 0));
+        SELECT count(*) FILTER (WHERE a.id = serving.app_id),
+               count(*) FILTER (WHERE a.id = serving.app_id AND s.deployment_scope = ''),
+               count(*)
+        INTO active_app_count, active_production_count, active_account_count
+        FROM apps a LEFT JOIN orgs o ON o.id = a.org_id
+        JOIN event_subscriptions s ON s.app_id = a.id AND s.enabled
+        WHERE a.status <> 'deleted' AND (a.account_id = quota_subject OR a.org_id = quota_subject)
+          AND CASE WHEN NOT o.personal_org AND o.resource_ownership_enabled THEN o.id ELSE a.account_id END = quota_subject;
+        added_count := desired_count - active_production_count;
+        IF added_count > 0 THEN
+            IF active_app_count + added_count > coalesce(app_limit, 0) THEN
+                RAISE EXCEPTION 'release would exceed the app event subscription quota'
+                    USING ERRCODE = '23514', CONSTRAINT = 'release_event_subscription_quota',
+                        DETAIL = jsonb_build_object('plan', current_plan, 'scope', 'app',
+                            'limit', coalesce(app_limit, 0), 'observed', active_app_count + added_count)::text;
+            END IF;
+            IF active_account_count + added_count > coalesce(account_limit, 0) THEN
+                RAISE EXCEPTION 'release would exceed the account event subscription quota'
+                    USING ERRCODE = '23514', CONSTRAINT = 'release_event_subscription_quota',
+                        DETAIL = jsonb_build_object('plan', current_plan, 'scope', 'account',
+                            'limit', coalesce(account_limit, 0), 'observed', active_account_count + added_count)::text;
+            END IF;
+        END IF;
+    END IF;
+
+    IF intent.release_config IS NOT NULL THEN
+        FOR spec IN SELECT * FROM jsonb_to_recordset(intent.release_config->'subscriptions') AS cfg(
+            source text, type text, filter jsonb, schema_versions text[], routing_retry_policy jsonb,
+            work_policy text, work_key text, work_fairness_key text, work_action text, ordered boolean
+        )
+        LOOP
+            -- A subscription keeps its identity and operational controls across releases.
+            INSERT INTO event_subscriptions (account_id, app_id, source, type, filter, enabled)
+            VALUES (owner, serving.app_id, spec.source, spec.type, spec.filter, false)
+            ON CONFLICT (app_id, deployment_scope, source, type, filter) DO UPDATE SET app_id = EXCLUDED.app_id
+            RETURNING id INTO sub_id;
+
+            -- Remove an old ordered binding before changing the age limit.
+            IF NOT coalesce(spec.ordered, false) THEN
+                DELETE FROM event_subscription_work_bindings WHERE subscription_id = sub_id AND ordered;
+            END IF;
+            UPDATE event_subscriptions SET schema_versions = coalesce(spec.schema_versions, '{}'),
+                routing_retry_policy = spec.routing_retry_policy, updated_at = now()
+            WHERE id = sub_id AND (schema_versions, routing_retry_policy)
+                IS DISTINCT FROM (coalesce(spec.schema_versions, '{}'), spec.routing_retry_policy);
+
+            IF spec.work_policy IS NULL OR spec.work_policy = '' THEN
+                DELETE FROM event_subscription_work_bindings WHERE subscription_id = sub_id;
+            ELSE
+                IF coalesce(spec.ordered, false) AND NOT EXISTS (
+                    SELECT 1 FROM app_work_policies p WHERE p.app_id = serving.app_id AND p.name = spec.work_policy
+                      AND p.max_running_per_key = 1 AND p.pending_updates = 'all' AND p.debounce_ms = 0 AND p.expires_after_ms = 0
+                ) THEN
+                    RAISE EXCEPTION 'work policy % does not support ordered event delivery', spec.work_policy
+                        USING ERRCODE = '23514', CONSTRAINT = 'release_event_subscription_work_policy';
+                END IF;
+                INSERT INTO event_subscription_work_bindings
+                    (subscription_id, app_id, policy_name, key_selector, fairness_key_selector, action, ordered)
+                VALUES (sub_id, serving.app_id, spec.work_policy, spec.work_key, coalesce(spec.work_fairness_key, ''),
+                    coalesce(spec.work_action, 'invoke'), coalesce(spec.ordered, false))
+                ON CONFLICT (subscription_id) DO UPDATE SET policy_name = EXCLUDED.policy_name,
+                    key_selector = EXCLUDED.key_selector, fairness_key_selector = EXCLUDED.fairness_key_selector,
+                    action = EXCLUDED.action, ordered = EXCLUDED.ordered;
+            END IF;
+            ids := array_append(ids, sub_id);
+        END LOOP;
+    END IF;
+
+    FOR changed IN
+        UPDATE event_subscriptions SET enabled = (id = ANY(ids)), clone_paused = false, updated_at = now()
+        WHERE app_id = serving.app_id AND deployment_scope = '' AND enabled IS DISTINCT FROM (id = ANY(ids))
+        RETURNING id, enabled
+    LOOP
+        PERFORM pg_notify('event_subscription_changed', jsonb_build_object(
+            'kind', CASE WHEN changed.enabled THEN 'enabled' ELSE 'disabled' END,
+            'app_id', serving.app_id, 'subscription_id', changed.id
+        )::text);
+    END LOOP;
+    UPDATE deployment_event_subscription_intents SET declared_subscription_ids = ids, status = 'activated',
+        reason = '', updated_at = now() WHERE deployment_id = serving.id;
+    RETURN;
+END;
+$$;
+
+
+--
+-- Name: apply_serving_event_subscription_release(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.apply_serving_event_subscription_release() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE serving deployments%ROWTYPE;
+BEGIN
+    IF NEW.scope NOT IN ('', 'default', 'production') THEN
+        RETURN NULL;
+    END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF (OLD.status, OLD.traffic_percent, OLD.rollout_state, OLD.deleted_at)
+           IS NOT DISTINCT FROM (NEW.status, NEW.traffic_percent, NEW.rollout_state, NEW.deleted_at) THEN
+            RETURN NULL;
+        END IF;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM deployment_event_subscription_intents i WHERE i.app_id = NEW.app_id) THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT d.* INTO serving FROM deployments d WHERE d.id = full_production_event_release(NEW.app_id);
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    IF serving.id <> NEW.id THEN
+        IF TG_OP <> 'UPDATE' THEN
+            RETURN NULL;
+        END IF;
+        -- Named production may relinquish the route to an already-live default release.
+        IF OLD.scope <> 'production' OR OLD.status <> 'live' OR OLD.traffic_percent = 0
+           OR serving.scope = 'production' THEN
+            RETURN NULL;
+        END IF;
+    ELSIF TG_OP = 'UPDATE' THEN
+        IF OLD.status = 'live' AND OLD.traffic_percent = 100 AND OLD.deleted_at IS NULL
+           AND (OLD.canary_total_steps = 0 OR OLD.rollout_state = 'complete') THEN
+            RETURN NULL;
+        END IF;
+    END IF;
+
+    PERFORM apply_event_subscription_release(serving);
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: apps_bump_cpu_policy_revision(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -7054,6 +7301,31 @@ END $$;
 
 
 --
+-- Name: capture_canary_event_loss_receipt(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.capture_canary_event_loss_receipt() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF coalesce(NEW.payload->>'environmentid', '') <> '' THEN
+        RETURN NULL;
+    END IF;
+    -- Start and final cutover take the exclusive side of this fence.
+    PERFORM pg_advisory_xact_lock_shared(hashtextextended('canary-event-loss:' || NEW.account_id::text, 0));
+    INSERT INTO canary_event_loss_pending (deployment_id, outbox_id)
+    SELECT o.deployment_id, NEW.id
+    FROM canary_event_loss_observations o
+    WHERE o.account_id = NEW.account_id AND o.stale_reason = ''
+      AND event_app_in_producer_reach(NEW.account_id, NEW.payload->>'producer', o.app_id::text)
+    FOR KEY SHARE OF o
+    ON CONFLICT DO NOTHING;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: capture_deployment_first_traffic_flags(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -7159,6 +7431,23 @@ BEGIN
            AND status = 'live' AND traffic_percent > 0;
     END IF;
     PERFORM set_config('gregale.first_traffic_baselines', (baselines || jsonb_build_object(lane_key, previous))::text, true);
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: capture_ended_release_event_routing_outcomes(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.capture_ended_release_event_routing_outcomes() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    -- A stopped backfill closes the retry path for previously retryable items.
+    PERFORM capture_watched_routing_recovery_outcome(NEW.id,i.outbox_id,'routing',NEW.state,
+        'backfill_' || NEW.state,i.attempts,NEW.completed_at,NEW.updated_at)
+    FROM event_replay_job_items i WHERE i.job_id=NEW.id AND i.state='failed' AND i.retryable;
     RETURN NEW;
 END;
 $$;
@@ -7596,6 +7885,251 @@ END $$;
 
 
 --
+-- Name: capture_release_event_execution_rollback_policy(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.capture_release_event_execution_rollback_policy() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    SELECT (i.release_config#>>'{event_execution_watch,max_terminal_failed_events}')::integer
+    INTO NEW.max_terminal_failed_events
+    FROM release_event_windows w JOIN deployment_event_subscription_intents i ON i.deployment_id = w.deployment_id
+    WHERE w.id = NEW.window_id AND i.release_config#>>'{event_execution_watch,on_breach}' = 'rollback';
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: capture_release_event_handler_check(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.capture_release_event_handler_check() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE p jsonb;
+BEGIN
+    p := NEW.release_config->'event_handler_check';
+    IF p IS NULL OR p = 'null'::jsonb THEN RETURN NEW; END IF;
+    IF NOT EXISTS (SELECT 1 FROM deployments d WHERE d.id = NEW.deployment_id
+        AND d.scope IN ('default','prod','production') AND d.traffic_percent = 0
+        AND d.traffic_percent_explicit AND d.canary_total_steps = 0
+        AND d.sidecars = '[]'::jsonb AND d.environment_workload_runtime IS NULL) THEN
+        RAISE EXCEPTION 'event handler check requires a 0%% production deployment'
+            USING ERRCODE = '23514', CONSTRAINT = 'release_event_handler_check_stage';
+    END IF;
+    INSERT INTO release_event_handler_checks(deployment_id, policy, fixtures_sha256)
+    VALUES (NEW.deployment_id, p, encode(sha256(convert_to(p::text, 'UTF8')), 'hex'));
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: capture_release_event_loss_rollback_policy(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.capture_release_event_loss_rollback_policy() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    SELECT coalesce(i.release_config#>>'{event_loss_watch,on_breach}' = 'rollback', false)
+    INTO NEW.rollback_enabled
+    FROM release_event_windows w JOIN deployment_event_subscription_intents i ON i.deployment_id = w.deployment_id
+    WHERE w.id = NEW.window_id;
+    NEW.rollback_enabled := coalesce(NEW.rollback_enabled, false);
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: invocations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.invocations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    source text NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    payload jsonb DEFAULT '{}'::jsonb NOT NULL,
+    headers jsonb DEFAULT '{}'::jsonb NOT NULL,
+    due_at timestamp with time zone DEFAULT now() NOT NULL,
+    method text DEFAULT 'POST'::text NOT NULL,
+    path text DEFAULT '/'::text NOT NULL,
+    cron_id uuid,
+    scheduled_at timestamp with time zone,
+    ack_url text,
+    result jsonb,
+    lease_expires_at timestamp with time zone,
+    received_at timestamp with time zone,
+    completed_at timestamp with time zone,
+    instance_id text,
+    attempts integer DEFAULT 0 NOT NULL,
+    last_error text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    org_id uuid,
+    outcome text,
+    deadline_at timestamp with time zone,
+    retry_policy jsonb,
+    result_retention_until timestamp with time zone,
+    replayed_from_invocation_id uuid,
+    last_replayed_at timestamp with time zone,
+    on_success_destination_id uuid,
+    on_failure_destination_id uuid,
+    queue_name text DEFAULT ''::text NOT NULL,
+    quota_reserved boolean DEFAULT false NOT NULL,
+    work_policy_name text,
+    work_key_digest bytea,
+    work_expires_at timestamp with time zone,
+    work_sequence bigint,
+    work_policy_revision bigint,
+    work_fairness_digest bytea,
+    work_fairness_limit integer,
+    platform_tenant_id uuid,
+    failure_rules jsonb,
+    occurrence_id uuid,
+    start_deadline_at timestamp with time zone,
+    work_decision jsonb,
+    operation_id uuid,
+    deployment_scope text NOT NULL,
+    queue_binding_id uuid,
+    replay_generation bigint DEFAULT 0 NOT NULL,
+    outcome_code text DEFAULT ''::text NOT NULL,
+    environment_id uuid,
+    replay_root_invocation_id uuid,
+    replay_root_created_at timestamp with time zone,
+    async_quota_subject_id uuid,
+    edge_jwt_issuer text,
+    edge_jwt_subject text,
+    CONSTRAINT invocation_async_subject_required CHECK (((NOT quota_reserved) OR (async_quota_subject_id IS NOT NULL))),
+    CONSTRAINT invocation_deployment_scope_check CHECK ((deployment_scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)),
+    CONSTRAINT invocation_platform_tenant_source CHECK (((platform_tenant_id IS NULL) OR (source = ANY (ARRAY['async_invoke'::text, 'replay'::text, 'queue'::text])))),
+    CONSTRAINT invocation_queue_binding_source CHECK (((queue_binding_id IS NULL) OR (source = 'queue'::text))),
+    CONSTRAINT invocations_edge_jwt_identity_chk CHECK ((((edge_jwt_subject IS NULL) AND (edge_jwt_issuer IS NULL)) OR (((octet_length(edge_jwt_subject) >= 1) AND (octet_length(edge_jwt_subject) <= 1024)) AND ((edge_jwt_issuer IS NULL) OR ((octet_length(edge_jwt_issuer) >= 1) AND (octet_length(edge_jwt_issuer) <= 1024)))))),
+    CONSTRAINT invocations_outcome_check CHECK (((outcome IS NULL) OR (outcome = ANY (ARRAY['success'::text, 'failed'::text, 'timeout'::text, 'dead_letter'::text, 'superseded'::text, 'expired'::text, 'uncertain'::text])))),
+    CONSTRAINT invocations_outcome_code_check CHECK ((octet_length(outcome_code) <= 64)),
+    CONSTRAINT invocations_queue_name_shape CHECK (((queue_name = ''::text) OR (queue_name ~ '^[a-z][a-z0-9-]{0,62}$'::text))),
+    CONSTRAINT invocations_replay_generation_check CHECK ((replay_generation >= 0)),
+    CONSTRAINT invocations_replay_lineage_check CHECK (((replay_root_invocation_id IS NULL) OR ((source = 'replay'::text) AND (replayed_from_invocation_id IS NOT NULL) AND (replayed_from_invocation_id <> id) AND (replay_root_invocation_id <> id) AND (replay_root_created_at IS NOT NULL)))),
+    CONSTRAINT invocations_source_check CHECK ((source = ANY (ARRAY['async_invoke'::text, 'inbound_webhook'::text, 'queue'::text, 'delayed_task'::text, 'cron'::text, 'replay'::text, 'esm'::text]))),
+    CONSTRAINT invocations_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'dispatching'::text, 'completed'::text, 'failed'::text, 'cancelled'::text, 'dead_letter'::text, 'superseded'::text, 'expired'::text]))),
+    CONSTRAINT invocations_work_fairness_check CHECK ((((work_fairness_digest IS NULL) AND (work_fairness_limit IS NULL)) OR ((work_policy_name IS NOT NULL) AND (work_fairness_digest IS NOT NULL) AND (work_fairness_limit IS NOT NULL) AND (length(work_fairness_digest) = 32) AND ((work_fairness_limit >= 1) AND (work_fairness_limit <= 1000))))),
+    CONSTRAINT invocations_work_lane_check CHECK ((((work_policy_name IS NULL) AND (work_key_digest IS NULL) AND (work_expires_at IS NULL) AND (work_sequence IS NULL)) OR ((work_policy_name ~ '^[a-z][a-z0-9-]{0,62}$'::text) AND (work_key_digest IS NOT NULL) AND (length(work_key_digest) = 32) AND (work_sequence > 0)))),
+    CONSTRAINT invocations_work_policy_revision_check CHECK (((work_policy_revision IS NULL) OR (work_policy_revision > 0)))
+);
+
+
+--
+-- Name: capture_release_event_recovery_result(public.invocations); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.capture_release_event_recovery_result(inv public.invocations) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    observed timestamptz := clock_timestamp();
+    terminal text := CASE inv.state WHEN 'completed' THEN 'succeeded' WHEN 'failed' THEN 'failed'
+        WHEN 'dead_letter' THEN 'dead_lettered' WHEN 'expired' THEN 'expired'
+        WHEN 'cancelled' THEN 'cancelled' WHEN 'superseded' THEN 'superseded' END;
+BEGIN
+    IF terminal IS NULL OR inv.outcome = 'uncertain' OR inv.created_at > observed
+        OR inv.completed_at > observed OR inv.completed_at < inv.created_at THEN
+        RETURN;
+    END IF;
+
+    UPDATE release_event_recovery_executions e
+    SET terminal_state = terminal, attempts = inv.attempts, completed_at = inv.completed_at, recorded_at = observed
+    FROM event_replay_jobs j
+    WHERE e.job_id = j.id AND j.account_id = inv.account_id AND j.app_id = inv.app_id
+      AND e.invocation_id = inv.id AND e.invocation_created_at = inv.created_at
+      AND e.replay_generation = inv.replay_generation AND e.terminal_state IS NULL;
+END;
+$$;
+
+
+--
+-- Name: capture_release_event_retry_batch_execution(public.invocations); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.capture_release_event_retry_batch_execution(inv public.invocations) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    observed timestamptz := clock_timestamp();
+    terminal text := CASE inv.state WHEN 'completed' THEN 'succeeded' WHEN 'failed' THEN 'failed'
+        WHEN 'dead_letter' THEN 'dead_lettered' WHEN 'expired' THEN 'expired'
+        WHEN 'cancelled' THEN 'cancelled' WHEN 'superseded' THEN 'superseded' END;
+BEGIN
+    IF terminal IS NULL OR inv.outcome = 'uncertain' OR inv.created_at > observed
+        OR inv.completed_at > observed OR inv.completed_at < inv.created_at THEN
+        RETURN;
+    END IF;
+
+    UPDATE release_event_routing_retry_batch_deliveries d
+    SET terminal_state=terminal,terminal_attempts=inv.attempts,completed_at=inv.completed_at,recorded_at=observed
+    WHERE d.invocation_id=inv.id AND d.invocation_created_at=inv.created_at
+      AND d.replay_generation=inv.replay_generation AND d.terminal_state IS NULL;
+    UPDATE release_event_routing_retry_batch_handler_replays r
+    SET terminal_state=terminal,terminal_attempts=inv.attempts,completed_at=inv.completed_at,recorded_at=observed
+    WHERE r.invocation_id=inv.id AND r.invocation_created_at=inv.created_at
+      AND r.replay_generation=inv.replay_generation AND r.terminal_state IS NULL;
+END;
+$$;
+
+
+--
+-- Name: capture_release_event_routing_handler_followup_execution(public.invocations); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.capture_release_event_routing_handler_followup_execution(inv public.invocations) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    observed timestamptz := clock_timestamp();
+    terminal text := CASE inv.state WHEN 'completed' THEN 'succeeded' WHEN 'failed' THEN 'failed'
+        WHEN 'dead_letter' THEN 'dead_lettered' WHEN 'expired' THEN 'expired'
+        WHEN 'cancelled' THEN 'cancelled' WHEN 'superseded' THEN 'superseded' END;
+BEGIN
+    IF terminal IS NULL OR inv.outcome = 'uncertain' OR inv.created_at > observed
+        OR inv.completed_at > observed OR inv.completed_at < inv.created_at THEN
+        RETURN;
+    END IF;
+    UPDATE release_event_routing_handler_followup_replays r
+    SET terminal_state=terminal,terminal_attempts=inv.attempts,completed_at=inv.completed_at,recorded_at=observed
+    WHERE r.invocation_id=inv.id AND r.invocation_created_at=inv.created_at
+      AND r.replay_generation=inv.replay_generation AND r.terminal_state IS NULL;
+END;
+$$;
+
+
+--
+-- Name: capture_release_event_routing_item_outcome(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.capture_release_event_routing_item_outcome() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    result text := NEW.state;
+    reason text := NULLIF(NEW.failure_code,'');
+BEGIN
+    IF NEW.state='cancelled' THEN
+        SELECT j.state INTO result FROM event_replay_jobs j WHERE j.id=NEW.job_id AND j.state IN ('cancelled','expired','failed');
+        result := COALESCE(result,'cancelled');
+        reason := 'backfill_' || result;
+    ELSIF NEW.state='failed' AND NEW.failure_code='delivery_expired' THEN
+        result := 'expired';
+    END IF;
+    PERFORM capture_watched_routing_recovery_outcome(NEW.job_id,NEW.outbox_id,'routing',result,
+        COALESCE(reason,'routing_' || result),NEW.attempts,NEW.updated_at,NEW.updated_at);
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: capture_runtime_upgrade_public_edge_withdrawals(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -7678,6 +8212,26 @@ BEGIN
  END LOOP;
  IF TG_OP='DELETE' THEN RETURN OLD; END IF; RETURN NEW;
 END $$;
+
+
+--
+-- Name: capture_watched_routing_recovery_outcome(uuid, bigint, text, text, text, integer, timestamp with time zone, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.capture_watched_routing_recovery_outcome(uuid, bigint, text, text, text, integer, timestamp with time zone, timestamp with time zone) RETURNS void
+    LANGUAGE sql
+    AS $_$
+    INSERT INTO release_event_routing_recovery_outcomes(job_id,outbox_id,watch_id,stage,outcome,routing_reason,attempts,completed_at,recorded_at)
+    SELECT $1,$2,w.id,$3,$4,$5,$6,$7,$8
+    FROM release_event_routing_recoveries r
+    JOIN release_event_routing_incidents incident ON incident.id=r.incident_id
+    JOIN event_replay_jobs j ON j.id=r.job_id AND j.release_event_window_id=incident.window_id
+    JOIN event_replay_job_items i ON i.job_id=j.id AND i.outbox_id=$2
+    JOIN release_event_routing_receipt_watches w ON w.incident_id=r.incident_id AND w.account_id=j.account_id
+        AND w.outbox_id=i.outbox_id AND w.event_source=i.event_source AND w.event_id=i.event_id AND w.accepted_at=i.accepted_at
+    WHERE r.job_id=$1 AND w.status='eligible_for_recovery' AND w.started_at<=j.created_at
+    ON CONFLICT (job_id,outbox_id) DO NOTHING;
+$_$;
 
 
 --
@@ -7924,6 +8478,20 @@ CREATE FUNCTION public.clone_checkpoint_deployment_fenced(deployment uuid, reque
  WHERE r.state IN ('requested','retired') AND
  (request_reason='environment-clone:'||r.operation_id::text OR
  r.plan @> jsonb_build_object('Workloads',jsonb_build_array(jsonb_build_object('TargetDeploymentID',deployment::text)))))
+$$;
+
+
+--
+-- Name: close_canary_event_loss_observation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.close_canary_event_loss_observation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    DELETE FROM canary_event_loss_observations WHERE deployment_id = NEW.id;
+    RETURN NULL;
+END;
 $$;
 
 
@@ -13522,7 +14090,14 @@ CREATE FUNCTION public.event_receipt_retention_hold(p_account uuid, p_outbox big
    WHERE i.job_id=j.id AND i.outbox_id=p_outbox AND i.state='failed' AND i.retryable)) THEN 'backfill_retryable'
  WHEN EXISTS (SELECT 1 FROM event_recovery_items i JOIN event_recovery_jobs j ON j.id=i.job_id
   WHERE i.outbox_id=p_outbox AND i.state='pending' AND j.account_id=p_account
-   AND j.selection->'protect_receipts'='true'::jsonb AND j.state IN ('running','paused') AND j.expires_at>p_now) THEN 'recovery_pending'
+   AND j.selection->'protect_receipts'='true'::jsonb AND j.state IN ('running','paused') AND j.expires_at>p_now)
+    OR EXISTS (
+      SELECT 1 FROM release_event_routing_handler_retry_selection_items i
+      JOIN release_event_routing_handler_retry_selections s ON s.id=i.selection_id
+      WHERE i.protected_outbox_id=p_outbox AND i.accepted_at=p_accepted
+        AND i.state IN ('pending','waiting') AND s.account_id=p_account
+        AND s.receipt_protection_until>p_now
+    ) THEN 'recovery_pending'
  ELSE '' END;
 $$;
 
@@ -15875,6 +16450,18 @@ CREATE FUNCTION public.forbid_runtime_upgrade_native_public_startup_truncate() R
 BEGIN
  RAISE EXCEPTION 'native startup provenance cannot be truncated' USING ERRCODE='23514';
 END $$;
+
+
+--
+-- Name: full_production_event_release(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.full_production_event_release(application uuid) RETURNS uuid
+    LANGUAGE sql STABLE
+    AS $$
+    SELECT deployment_id FROM production_event_releases(application) WHERE full_traffic
+    ORDER BY deployment_id LIMIT 1;
+$$;
 
 
 --
@@ -20998,6 +21585,144 @@ $$;
 
 
 --
+-- Name: guard_release_event_handler_check(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_release_event_handler_check() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.status <> 'live' OR NEW.traffic_percent <= 0 OR NEW.scope NOT IN ('default','prod','production') THEN
+        RETURN NEW;
+    END IF;
+    IF OLD.status = 'live' AND NEW.traffic_percent <= OLD.traffic_percent AND NEW.app_id = OLD.app_id
+        AND NEW.scope = OLD.scope AND release_event_handler_artifact(NEW) = release_event_handler_artifact(OLD) THEN
+        RETURN NEW;
+    END IF;
+    IF EXISTS (SELECT 1 FROM release_event_handler_checks c WHERE c.deployment_id = NEW.id
+        AND (c.status <> 'passed' OR c.artifact IS DISTINCT FROM release_event_handler_artifact(NEW))) THEN
+        RAISE EXCEPTION 'event handler check must pass for this deployment artifact'
+            USING ERRCODE = '23514', CONSTRAINT = 'release_event_handler_check_required';
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: guard_release_event_handler_hops(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_release_event_handler_hops() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.status = 'passed' AND jsonb_typeof(NEW.policy->'subscriber') = 'object' AND EXISTS (
+        SELECT 1 FROM jsonb_array_elements(NEW.policy->'fixtures') WITH ORDINALITY f(declaration, ordinal)
+        WHERE jsonb_typeof(f.declaration->'expect_event') = 'object' AND NOT EXISTS (
+            SELECT 1 FROM release_event_handler_check_fixtures p
+            JOIN release_event_handler_check_hops h ON h.fixture_invocation_id = p.invocation_id
+            JOIN release_event_handler_check_subscribers s ON s.deployment_id = p.deployment_id
+            JOIN invocations i ON i.id = h.invocation_id AND i.app_id = s.sandbox_app_id
+            JOIN scenario_test_action_policies capture ON capture.app_id=s.sandbox_app_id
+                AND capture.account_id=i.account_id AND capture.run_id=replace(NEW.deployment_id::text,'-','')
+                AND capture.network_mode='contained' AND capture.sealed_at IS NOT NULL
+            WHERE p.deployment_id=NEW.deployment_id AND p.ordinal=f.ordinal
+              AND i.state='completed' AND i.outcome='success' AND i.replay_generation=0
+              AND i.completed_at <= NEW.deadline_at
+              AND NEW.results->((f.ordinal - 1)::int)->'delivery' @> jsonb_build_object(
+                    'status','passed','stage','execution','invocation_id',h.invocation_id::text,
+                    'subscription_sha256',h.subscription_sha256)
+        )
+    ) THEN
+        RAISE EXCEPTION 'release event subscriber requires a successful isolated delivery'
+            USING ERRCODE = '23514', CONSTRAINT = 'release_event_handler_hop_required';
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: guard_release_event_handler_output_assertions(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_release_event_handler_output_assertions() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.status = 'passed' AND EXISTS (
+        SELECT 1 FROM jsonb_array_elements(NEW.policy->'fixtures') WITH ORDINALITY AS f(declaration, ordinal)
+        WHERE jsonb_typeof(f.declaration->'expect_event') = 'object'
+          AND (
+            NEW.results->((f.ordinal - 1)::int)->>'name' IS DISTINCT FROM f.declaration->>'name'
+            OR NEW.results->((f.ordinal - 1)::int)->'event_assertion' IS DISTINCT FROM jsonb_build_object(
+                'source', f.declaration#>>'{expect_event,source}', 'type', f.declaration#>>'{expect_event,type}',
+                'accepted_count', 1, 'status', 'passed')
+            OR NOT EXISTS (
+                SELECT 1 FROM scenario_test_action_policies p
+                WHERE p.app_id = NEW.sandbox_app_id AND p.run_id = replace(NEW.deployment_id::text, '-', '')
+                  AND p.network_mode = 'contained' AND p.sealed_at IS NOT NULL
+            )
+          )
+    ) THEN
+        RAISE EXCEPTION 'release event handler output assertions must pass against sealed capture'
+            USING ERRCODE = '23514', CONSTRAINT = 'release_event_handler_output_assertions_required';
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: guard_release_event_promotion_routing(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_release_event_promotion_routing() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.status <> 'live' OR NEW.traffic_percent <= 0 OR NEW.scope NOT IN ('', 'default', 'prod', 'production')
+       OR (OLD.status = 'live' AND NEW.traffic_percent <= OLD.traffic_percent
+           AND NEW.app_id = OLD.app_id AND NEW.scope = OLD.scope) THEN
+        RETURN NEW;
+    END IF;
+    IF EXISTS (SELECT 1 FROM release_event_handler_checks c WHERE c.deployment_id = NEW.id
+        AND jsonb_typeof(c.policy->'subscriber') = 'object')
+       AND NOT EXISTS (
+          SELECT 1 FROM jsonb_array_elements(coalesce(nullif(current_setting('faas.lifecycle_fences', true), ''), '[]')::jsonb) AS g(receipt)
+          WHERE g.receipt->>'deployment_id' = NEW.id::text
+            AND (g.receipt @> '{"event_routing_checked":true}' OR g.receipt @> '{"recovery":true}')
+       ) THEN
+        RAISE EXCEPTION 'release requires a current one-hop event routing proof'
+            USING ERRCODE = '23514', CONSTRAINT = 'release_event_handler_check_required';
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
+-- Name: guard_release_event_routing_recovery(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_release_event_routing_recovery() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM release_event_routing_recoveries r WHERE r.job_id = NEW.job_id)
+       AND current_setting('faas.routing_recovery_admission', true)
+           IS DISTINCT FROM (NEW.job_id::text || ':' || NEW.outbox_id::text) THEN
+        RAISE EXCEPTION 'routing incident recovery requires current route evidence'
+            USING ERRCODE = '23514', CONSTRAINT = 'routing_recovery_admission_required';
+    END IF;
+    IF NEW.routing_failure_history_id IS NOT NULL
+       AND current_setting('faas.routing_recovery_failure_admission', true)
+           IS DISTINCT FROM (NEW.job_id::text || ':' || NEW.outbox_id::text || ':' || NEW.routing_failure_history_id::text) THEN
+        RAISE EXCEPTION 'routing incident recovery requires current pre-enqueue failure evidence'
+            USING ERRCODE = '23514', CONSTRAINT = 'routing_recovery_failure_admission_required';
+    END IF;
+    RETURN NEW;
+END $$;
+
+
+--
 -- Name: guard_release_secret_key_retirement(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -22120,6 +22845,35 @@ CREATE FUNCTION public.invalidate_cache_inspection_roster() RETURNS trigger
             RETURN NULL;
         END;
         $$;
+
+
+--
+-- Name: invalidate_canary_event_loss_matchers(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.invalidate_canary_event_loss_matchers() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        IF (NOT OLD.enabled AND NOT NEW.enabled) OR
+           (OLD.enabled, OLD.account_id, OLD.app_id, OLD.source, OLD.type, OLD.filter, OLD.schema_versions)
+               IS NOT DISTINCT FROM
+           (NEW.enabled, NEW.account_id, NEW.app_id, NEW.source, NEW.type, NEW.filter, NEW.schema_versions) THEN
+            RETURN NULL;
+        END IF;
+    END IF;
+    IF TG_OP <> 'INSERT' AND OLD.enabled AND OLD.deployment_scope = '' THEN
+        UPDATE canary_event_loss_observations SET stale_reason = 'subscriptions_changed'
+        WHERE app_id = OLD.app_id AND stale_reason = '';
+    END IF;
+    IF TG_OP <> 'DELETE' AND NEW.enabled AND NEW.deployment_scope = '' THEN
+        UPDATE canary_event_loss_observations SET stale_reason = 'subscriptions_changed'
+        WHERE app_id = NEW.app_id AND stale_reason = '';
+    END IF;
+    RETURN NULL;
+END;
+$$;
 
 
 --
@@ -23253,6 +24007,84 @@ CREATE FUNCTION public.lock_environment_qualification_cleanup_writers() RETURNS 
 BEGIN
  LOCK TABLE instances IN ROW EXCLUSIVE MODE;
 END $$;
+
+
+--
+-- Name: lock_release_event_acceptance(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lock_release_event_acceptance() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.kind = 'event.published' AND NEW.subject IS NOT NULL THEN
+        PERFORM pg_advisory_xact_lock_shared(hashtextextended('canary-event-loss:' || NEW.subject::text, 0));
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: lock_release_event_change(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lock_release_event_change() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.scope NOT IN ('', 'default', 'production') THEN
+        RETURN NEW;
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.status <> 'live' THEN
+            RETURN NEW;
+        END IF;
+    ELSIF (NEW.status <> 'live' AND OLD.status <> 'live') OR
+        (OLD.status, OLD.traffic_percent, OLD.rollout_state, OLD.deleted_at)
+            IS NOT DISTINCT FROM (NEW.status, NEW.traffic_percent, NEW.rollout_state, NEW.deleted_at) THEN
+        RETURN NEW;
+    END IF;
+    PERFORM lock_release_event_cutover(NEW.app_id);
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: lock_release_event_cutover(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lock_release_event_cutover(application uuid) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE owner uuid;
+DECLARE serving uuid;
+BEGIN
+    SELECT a.account_id INTO owner FROM apps a
+    WHERE a.id = application AND (
+        EXISTS (SELECT 1 FROM deployment_event_subscription_intents i
+            WHERE i.app_id = a.id AND i.release_config IS NOT NULL)
+        OR EXISTS (SELECT 1 FROM release_event_windows w WHERE w.app_id = a.id AND w.closed_at IS NULL)
+    );
+    IF FOUND THEN
+        PERFORM pg_advisory_xact_lock(hashtextextended('canary-event-loss:' || owner::text, 0));
+        IF NOT EXISTS (SELECT 1 FROM release_event_windows w WHERE w.app_id = application AND w.closed_at IS NULL) THEN
+            -- When the first declaration is deployed, capture a predecessor
+            -- that was already serving before the traffic changes. Only an
+            -- undeclared release can be seeded here without starting a watch.
+            serving := full_production_event_release(application);
+            IF serving IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM deployment_event_subscription_intents i
+                WHERE i.deployment_id = serving AND i.release_config IS NOT NULL
+            ) THEN
+                INSERT INTO release_event_windows (app_id, deployment_id, opened_at)
+                VALUES (application, serving, clock_timestamp());
+            END IF;
+        END IF;
+    END IF;
+END;
+$$;
 
 
 --
@@ -26619,6 +27451,36 @@ $$;
 
 
 --
+-- Name: production_event_releases(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.production_event_releases(application uuid) RETURNS TABLE(deployment_id uuid, full_traffic boolean)
+    LANGUAGE sql STABLE
+    AS $$
+    WITH graph AS (
+        SELECT m.deployment_id
+        FROM apps a JOIN project_release_sets r ON r.project_id = a.project_id AND r.account_id = a.account_id
+        LEFT JOIN project_release_members m ON m.release_id = r.id AND m.app_id = a.id
+        WHERE a.id = application AND a.status <> 'deleted' AND coalesce(a.preview_of_slug, '') = ''
+          AND r.environment_slug = 'production' AND r.active
+    ), weighted AS (
+        SELECT d.id, d.scope, d.traffic_percent, d.canary_total_steps, d.rollout_state
+        FROM deployments d
+        WHERE d.app_id = application AND d.status = 'live' AND d.deleted_at IS NULL
+          AND d.scope IN ('', 'default', 'production') AND d.traffic_percent > 0
+          AND NOT EXISTS (SELECT 1 FROM graph)
+    )
+    SELECT d.id, true
+    FROM graph g JOIN deployments d ON d.id = g.deployment_id AND d.app_id = application
+    WHERE d.status = 'live' AND d.deleted_at IS NULL AND d.scope IN ('', 'default', 'production')
+    UNION ALL
+    SELECT d.id, d.traffic_percent = 100 AND (d.canary_total_steps = 0 OR d.rollout_state = 'complete')
+    FROM weighted d
+    WHERE d.scope = 'production' OR NOT EXISTS (SELECT 1 FROM weighted p WHERE p.scope = 'production');
+$$;
+
+
+--
 -- Name: project_database_handoff_admission(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -28304,6 +29166,44 @@ $$;
 
 
 --
+-- Name: queue_release_event_routing_recovery_notice(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.queue_release_event_routing_recovery_notice() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    PERFORM capture_watched_routing_recovery_outcome(NEW.job_id,NEW.outbox_id,'handler',NEW.terminal_state,'',
+        NEW.attempts,NEW.completed_at,NEW.recorded_at);
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: queue_release_event_routing_retry_handler_notice(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.queue_release_event_routing_retry_handler_notice() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO release_event_routing_retry_handler_notices(batch_id, position, account_id, publisher_org_id)
+    SELECT b.id, NEW.position, publisher.account_id, publisher.org_id
+    FROM release_event_routing_retry_batches b
+    JOIN release_event_routing_incidents i ON i.id=b.incident_id
+    JOIN release_event_windows w ON w.id=i.window_id
+    JOIN apps publisher ON publisher.id=w.app_id AND publisher.status<>'deleted'
+    LEFT JOIN release_event_routing_retry_batch_notices batch_notice ON batch_notice.batch_id=b.id
+    WHERE b.id=NEW.batch_id AND (batch_notice.batch_id IS NULL OR
+        (batch_notice.account_id=publisher.account_id AND batch_notice.publisher_org_id IS NOT DISTINCT FROM publisher.org_id))
+    ON CONFLICT (batch_id, position) DO NOTHING;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: rearm_queue_replay_receipts(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -28327,6 +29227,41 @@ $$;
 
 
 --
+-- Name: reconcile_production_graph_event_windows(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.reconcile_production_graph_event_windows(project uuid, owner uuid) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE application uuid;
+BEGIN
+    FOR application IN
+        SELECT a.id FROM apps a
+        WHERE a.project_id = project AND a.account_id = owner
+          AND a.status <> 'deleted' AND coalesce(a.preview_of_slug, '') = ''
+        -- Free subscription slots before admitting increases.
+        ORDER BY coalesce((
+            SELECT coalesce(jsonb_array_length(i.release_config->'subscriptions'), (
+                       SELECT count(*) FROM event_subscriptions s
+                       WHERE s.app_id = a.id AND s.deployment_scope = '' AND s.id = ANY(i.declared_subscription_ids)
+                   )) - (
+                       SELECT count(*) FROM event_subscriptions s
+                       WHERE s.app_id = a.id AND s.deployment_scope = '' AND s.enabled
+                   )
+            FROM deployment_event_subscription_intents i
+            LEFT JOIN release_event_windows w ON w.app_id = a.id AND w.closed_at IS NULL
+            WHERE i.deployment_id = full_production_event_release(a.id)
+              AND i.deployment_id IS DISTINCT FROM w.deployment_id
+              AND (i.release_config IS NOT NULL OR i.status <> 'prepared')
+        ), 0), a.id
+    LOOP
+        PERFORM reconcile_release_event_window(application, true);
+    END LOOP;
+END;
+$$;
+
+
+--
 -- Name: reconcile_queue_work_receipt(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -28345,6 +29280,70 @@ BEGIN
        AND tr.item_identifier = NEW.id::text
        AND tr.state IN ('pending', 'retry', 'claimed');
     RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: reconcile_release_event_window(uuid, boolean); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.reconcile_release_event_window(application uuid, graph_changed boolean) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE serving deployments%ROWTYPE;
+DECLARE prior release_event_windows%ROWTYPE;
+DECLARE boundary timestamptz;
+DECLARE checked_rollback uuid;
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM release_event_windows w WHERE w.app_id = application AND w.closed_at IS NULL)
+       AND NOT EXISTS (SELECT 1 FROM deployment_event_subscription_intents i
+           WHERE i.app_id = application AND i.release_config IS NOT NULL) THEN
+        RETURN;
+    END IF;
+    SELECT d.* INTO serving FROM deployments d WHERE d.id = full_production_event_release(application);
+    SELECT * INTO prior FROM release_event_windows
+    WHERE app_id = application AND closed_at IS NULL FOR UPDATE;
+    IF prior.deployment_id = serving.id THEN
+        RETURN;
+    END IF;
+    IF serving.id IS NULL THEN
+        IF prior.id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM production_event_releases(application) r WHERE r.deployment_id = prior.deployment_id
+        ) THEN
+            UPDATE release_event_windows SET closed_at = greatest(clock_timestamp(), prior.opened_at)
+            WHERE id = prior.id;
+        END IF;
+        RETURN;
+    END IF;
+    IF graph_changed THEN
+        PERFORM apply_event_subscription_release(serving);
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM deployment_event_subscription_intents i
+        WHERE i.deployment_id = serving.id AND i.release_config IS NOT NULL AND i.status <> 'activated'
+    ) THEN
+        RETURN;
+    END IF;
+    boundary := greatest(clock_timestamp(), prior.opened_at);
+    IF prior.id IS NOT NULL THEN
+        IF graph_changed AND serving.id = prior.previous_deployment_id THEN
+            SELECT r.id INTO checked_rollback
+            FROM apps a JOIN project_release_sets r ON r.project_id = a.project_id AND r.account_id = a.account_id
+            JOIN project_release_members source ON source.release_id = r.rollback_source_release_id
+                AND source.app_id = a.id AND source.deployment_id = serving.id
+            JOIN project_release_members replaced ON replaced.release_id = r.rollback_previous_release_id
+                AND replaced.app_id = a.id AND replaced.deployment_id = prior.deployment_id
+            WHERE a.id = application AND r.environment_slug = 'production' AND r.active;
+        END IF;
+        UPDATE release_event_windows SET closed_at = boundary, replacement_deployment_id = serving.id
+        WHERE id = prior.id;
+    ELSE
+        SELECT * INTO prior FROM release_event_windows WHERE app_id = application
+        ORDER BY opened_at DESC, id DESC LIMIT 1;
+    END IF;
+    INSERT INTO release_event_windows (app_id, deployment_id, previous_deployment_id, checked_project_rollback_id, opened_at)
+    VALUES (application, serving.id, CASE WHEN prior.deployment_id <> serving.id THEN prior.deployment_id END, checked_rollback, boundary);
 END;
 $$;
 
@@ -29039,6 +30038,117 @@ END $$;
 
 
 --
+-- Name: record_release_event_recovery_result(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_release_event_recovery_result() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        PERFORM capture_release_event_recovery_result(OLD);
+        RETURN OLD;
+    END IF;
+    IF OLD.replay_generation IS DISTINCT FROM NEW.replay_generation THEN
+        PERFORM capture_release_event_recovery_result(OLD);
+    END IF;
+    PERFORM capture_release_event_recovery_result(NEW);
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: record_release_event_retry_batch_execution(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_release_event_retry_batch_execution() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        PERFORM capture_release_event_retry_batch_execution(OLD);
+        RETURN OLD;
+    END IF;
+    IF OLD.replay_generation IS DISTINCT FROM NEW.replay_generation THEN
+        PERFORM capture_release_event_retry_batch_execution(OLD);
+    END IF;
+    PERFORM capture_release_event_retry_batch_execution(NEW);
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: record_release_event_retry_batch_routing(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_release_event_retry_batch_routing() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    -- A backfill cancellation can remove its recipient before settling the item.
+    UPDATE release_event_routing_retry_batch_deliveries d
+    SET routing_state=NEW.state,routing_reason=NEW.failure_code
+    WHERE d.job_id=NEW.job_id AND d.outbox_id=NEW.outbox_id AND d.accepted_at=NEW.accepted_at
+      AND d.routing_state='pending'
+      AND (NEW.state='cancelled' OR EXISTS (
+          SELECT 1 FROM event_replay_jobs j
+          JOIN event_fanout_recipients r ON r.backfill_job_id=j.id AND r.subscription_id=j.subscription_id::text
+          WHERE j.id=NEW.job_id AND r.outbox_id=NEW.outbox_id AND r.generation=d.routing_generation));
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: record_release_event_routing_handler_followup_execution(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_release_event_routing_handler_followup_execution() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        PERFORM capture_release_event_routing_handler_followup_execution(OLD);
+        RETURN OLD;
+    END IF;
+    IF OLD.replay_generation IS DISTINCT FROM NEW.replay_generation THEN
+        PERFORM capture_release_event_routing_handler_followup_execution(OLD);
+    END IF;
+    PERFORM capture_release_event_routing_handler_followup_execution(NEW);
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: record_release_event_window(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_release_event_window() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.scope NOT IN ('', 'default', 'production') THEN
+        RETURN NULL;
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.status <> 'live' THEN
+            RETURN NULL;
+        END IF;
+    ELSIF (NEW.status <> 'live' AND OLD.status <> 'live') OR
+        (OLD.status, OLD.traffic_percent, OLD.rollout_state, OLD.deleted_at)
+            IS NOT DISTINCT FROM (NEW.status, NEW.traffic_percent, NEW.rollout_state, NEW.deleted_at) THEN
+        RETURN NULL;
+    END IF;
+    PERFORM reconcile_release_event_window(NEW.app_id, false);
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: record_release_secret_intent_presence(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -29507,6 +30617,23 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
+$$;
+
+
+--
+-- Name: release_event_handler_artifact(public.deployments); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.release_event_handler_artifact(d public.deployments) RETURNS jsonb
+    LANGUAGE sql IMMUTABLE
+    AS $$
+SELECT jsonb_build_object('rootfs', d.rootfs_key, 'bytes', d.rootfs_bytes,
+    'build', d.build_id, 'image', d.image_digest, 'runtime_base', d.runtime_base,
+    'handler', d.handler, 'entrypoint', d.override_entrypoint, 'cmd', d.override_cmd,
+    'port', d.override_port, 'healthcheck', d.override_healthcheck,
+    'inferred_profile', d.inferred_profile, 'hosting_profile', d.api_hosting_receipt->'profile',
+    'hosting_source_kind', d.api_hosting_receipt#>'{source,kind}',
+    'full_rootfs', d.full_rootfs_override, 'full_rootfs_auto', d.full_rootfs_allow_auto, 'sidecars', d.sidecars)
 $$;
 
 
@@ -33276,6 +34403,60 @@ END $$;
 
 
 --
+-- Name: start_release_event_execution_watch(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.start_release_event_execution_watch() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE policy jsonb;
+BEGIN
+    SELECT release_config->'event_execution_watch' INTO policy
+    FROM deployment_event_subscription_intents WHERE deployment_id = NEW.deployment_id;
+    IF jsonb_typeof(policy) IS DISTINCT FROM 'object' OR EXISTS (
+        SELECT 1 FROM release_event_windows WHERE deployment_id = NEW.deployment_id AND id <> NEW.id
+    ) THEN
+        RETURN NULL;
+    END IF;
+    INSERT INTO release_event_execution_watches(window_id, deadline_at, min_events, max_failed_events, next_check_at)
+    VALUES (NEW.id, NEW.opened_at + make_interval(secs => coalesce(nullif((policy->>'window_seconds')::integer, 0), 1800)),
+            (policy->>'min_events')::integer, (policy->>'max_failed_events')::integer, NEW.opened_at);
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: start_release_event_loss_watch(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.start_release_event_loss_watch() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE policy jsonb;
+DECLARE predecessor jsonb;
+BEGIN
+    SELECT release_config->'event_loss_watch' INTO policy FROM deployment_event_subscription_intents
+    WHERE deployment_id = NEW.deployment_id;
+    IF jsonb_typeof(policy) IS DISTINCT FROM 'object' OR EXISTS (
+        SELECT 1 FROM release_event_windows WHERE deployment_id = NEW.deployment_id AND id <> NEW.id
+    ) THEN
+        RETURN NULL;
+    END IF;
+    SELECT release_config->'subscriptions' INTO predecessor FROM deployment_event_subscription_intents
+    WHERE deployment_id = NEW.previous_deployment_id AND app_id = NEW.app_id;
+    IF jsonb_typeof(predecessor) IS DISTINCT FROM 'array' THEN
+        predecessor := NULL;
+    END IF;
+    INSERT INTO release_event_loss_watches(window_id, deadline_at, min_events, max_event_loss, baseline, cursor_at, next_check_at)
+    VALUES (NEW.id, NEW.opened_at + make_interval(secs => coalesce(nullif((policy->>'window_seconds')::integer, 0), 1800)),
+            (policy->>'min_events')::integer, (policy->>'max_event_loss')::integer, predecessor, NEW.opened_at, NEW.opened_at);
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: start_service_rollout_readiness_clock(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -33563,6 +34744,42 @@ BEGIN
         PERFORM pg_notify('app_changed', preview_id::text);
     END LOOP;
     RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: sync_production_graph_event_cutover(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.sync_production_graph_event_cutover() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE application uuid;
+BEGIN
+    IF NEW.environment_slug <> 'production' THEN
+        RETURN NEW;
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+        IF NOT NEW.active THEN
+            RETURN NEW;
+        END IF;
+    ELSIF NEW.active = OLD.active THEN
+        RETURN NEW;
+    END IF;
+    IF TG_WHEN = 'BEFORE' THEN
+        FOR application IN
+            SELECT a.id FROM apps a
+            WHERE a.project_id = NEW.project_id AND a.account_id = NEW.account_id
+              AND a.status <> 'deleted' AND coalesce(a.preview_of_slug, '') = ''
+            ORDER BY a.id
+        LOOP
+            PERFORM lock_release_event_cutover(application);
+        END LOOP;
+    ELSE
+        PERFORM reconcile_production_graph_event_windows(NEW.project_id, NEW.account_id);
+    END IF;
+    RETURN NEW;
 END;
 $$;
 
@@ -34193,6 +35410,81 @@ CREATE FUNCTION public.wake_promotion_recovery() RETURNS trigger
 BEGIN
  UPDATE project_environment_promotion_health SET next_check_at=least(next_check_at,clock_timestamp()) WHERE promotion_id=NEW.promotion_id;
  RETURN NEW;
+END $$;
+
+
+--
+-- Name: wake_release_event_routing_handler_retry_on_slot_release(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.wake_release_event_routing_handler_retry_on_slot_release() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    wake_at timestamptz := clock_timestamp();
+BEGIN
+    -- Skip items held by an admission or cancellation transaction. An item
+    -- already due has its own opportunity to run on the next sweep.
+    -- Match the account first, then any narrower app or consumer key.
+    WITH waiting AS (
+        SELECT i.selection_id,i.position
+        FROM release_event_routing_handler_retry_selection_items i
+        WHERE i.state='waiting' AND i.wait_reason='delivery_capacity' AND i.capacity_wait_started_at IS NOT NULL
+            AND i.capacity_wait_account_id=OLD.account_id
+            AND (i.capacity_wait_app_id IS NULL OR (
+                i.capacity_wait_app_id=OLD.app_id
+                AND (i.capacity_wait_subscription_id IS NULL OR i.capacity_wait_subscription_id=OLD.subscription_id)
+            ))
+            AND i.followup_due_at>wake_at
+        ORDER BY i.capacity_wait_started_at,i.selection_id,i.position
+        LIMIT 1 FOR UPDATE OF i SKIP LOCKED
+    )
+    UPDATE release_event_routing_handler_retry_selection_items i
+    SET followup_due_at=wake_at,pending_wake_trigger='slot_release',pending_wake_at=wake_at,pending_wake_recorded_at=NULL
+    FROM waiting w WHERE i.selection_id=w.selection_id AND i.position=w.position;
+
+    IF FOUND THEN
+        PERFORM pg_notify('release_event_routing_handler_retry_ready', '');
+    ELSIF EXISTS (
+        SELECT 1
+        FROM release_event_routing_handler_retry_selection_items i
+        JOIN event_delivery_slots source ON source.invocation_id=i.invocation_id
+        WHERE i.state IN ('pending','waiting') AND i.followup_due_at<=wake_at
+            AND source.account_id=OLD.account_id
+    ) THEN
+        -- A due follow-up may hold its row lock while recording a capacity wait.
+        -- Append a wakeup without waiting on that transaction.
+        WITH expired AS (
+            SELECT id FROM release_event_routing_handler_retry_consumer_wakes
+            WHERE expires_at<=wake_at
+            ORDER BY expires_at,id
+            LIMIT 1 FOR UPDATE SKIP LOCKED
+        )
+        DELETE FROM release_event_routing_handler_retry_consumer_wakes w
+        USING expired e WHERE w.id=e.id;
+
+        INSERT INTO release_event_routing_handler_retry_consumer_wakes
+            (account_id,app_id,subscription_id,release_xid,released_at,expires_at)
+        VALUES (OLD.account_id,OLD.app_id,OLD.subscription_id,pg_current_xact_id(),wake_at,wake_at+interval '1 minute');
+        PERFORM pg_notify('release_event_routing_handler_retry_ready', '');
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: wake_release_event_routing_watch(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.wake_release_event_routing_watch() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    -- PostgreSQL coalesces identical notices in one transaction. The
+    -- revision remains available to catch up after a missed wake.
+    PERFORM pg_notify('release_event_routing_changed', '');
+    RETURN NULL;
 END $$;
 
 
@@ -38774,7 +40066,7 @@ CREATE TABLE public.app_webhook_event_outbox (
     payload jsonb NOT NULL,
     recipient_webhook_ids uuid[] NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT app_webhook_event_outbox_event_chk CHECK (((event = ANY (ARRAY['issue.compound_threshold_reached'::text, 'usage_statement.finalized'::text, 'app.parked'::text, 'app.woken'::text, 'issue.created'::text, 'issue.assigned'::text, 'issue.resolved'::text, 'issue.reopened'::text, 'issue.ignored'::text, 'issue.regressed'::text, 'issue.impact_threshold_reached'::text, 'routes.requirements.violated'::text, 'routes.requirements.recovered'::text, 'routes.requirements.changed'::text, 'routes.health.blocked'::text, 'routes.health.resumed'::text, 'routes.health.aborted'::text, 'routes.monitor.violated'::text, 'routes.monitor.escalated'::text, 'routes.monitor.recovered'::text, 'workflow.finished'::text, 'app.health.changed'::text, 'event_recovery.completed'::text, 'event_recovery.cancelled'::text, 'event_recovery.expired'::text, 'event_recovery.execution_finished'::text, 'profile.route_regressed'::text, 'profile.route_recovered'::text])) OR (event = 'stored_workflow.paused'::text) OR (event = 'event_recovery.execution_attention'::text) OR (event = 'stored_workflow.recovery_review_ready'::text) OR (event = 'stored_workflow.recovery_review_finished'::text) OR (event = 'stored_workflow.recovery_policy_paused'::text) OR (event = 'stored_workflow.recovery_queue_blocked'::text) OR (event = ANY (ARRAY['stored_workflow.recovery_health_alert'::text, 'stored_workflow.recovery_health_recovered'::text])) OR (event = 'outbound.ai_budget.threshold'::text) OR (event = 'realtime.channel.published'::text) OR (event = 'realtime.channel.acknowledged'::text) OR (event = 'realtime.consumer_group.dead_lettered'::text) OR (event = ANY (ARRAY['realtime.consumer_group.lag_exceeded'::text, 'realtime.consumer_group.lag_recovered'::text])) OR (event = 'realtime.consumer_group.dead_letter_expiring'::text) OR (event = 'realtime.consumer_group.delivery_expired'::text) OR (event = ANY (ARRAY['realtime.consumer_group.worker_lost'::text, 'realtime.consumer_group.worker_recovered'::text])) OR (event = ANY (ARRAY['realtime.consumer_group.circuit_opened'::text, 'realtime.consumer_group.circuit_half_open'::text, 'realtime.consumer_group.circuit_closed'::text])) OR (event = ANY (ARRAY['realtime.replay_job.completed'::text, 'realtime.replay_job.cancelled'::text, 'realtime.replay_job.processing_failed'::text])) OR (event = 'stored_workflow.recovery_polling_status'::text) OR (event = ANY (ARRAY['issue.tracker_sync.attention'::text, 'issue.tracker_sync.recovered'::text])) OR (event = 'issue.frequency_threshold_reached'::text) OR (event = ANY (ARRAY['consumer.usage_threshold'::text, 'consumer.signed_up'::text, 'consumer.plan_changed'::text, 'consumer.closed'::text])) OR (event = 'profile.capture_ready'::text) OR (event = 'profile.capture_oom_linked'::text) OR (event = 'outbound.ai_quality.drift'::text))),
+    CONSTRAINT app_webhook_event_outbox_handler_retry_protection_warn_chk CHECK (((event = ANY (ARRAY['issue.compound_threshold_reached'::text, 'usage_statement.finalized'::text, 'app.parked'::text, 'app.woken'::text, 'issue.created'::text, 'issue.assigned'::text, 'issue.resolved'::text, 'issue.reopened'::text, 'issue.ignored'::text, 'issue.regressed'::text, 'issue.impact_threshold_reached'::text, 'routes.requirements.violated'::text, 'routes.requirements.recovered'::text, 'routes.requirements.changed'::text, 'routes.health.blocked'::text, 'routes.health.resumed'::text, 'routes.health.aborted'::text, 'routes.monitor.violated'::text, 'routes.monitor.escalated'::text, 'routes.monitor.recovered'::text, 'workflow.finished'::text, 'app.health.changed'::text, 'event_recovery.completed'::text, 'event_recovery.cancelled'::text, 'event_recovery.expired'::text, 'event_recovery.execution_finished'::text, 'profile.route_regressed'::text, 'profile.route_recovered'::text])) OR (event = 'stored_workflow.paused'::text) OR (event = 'event_recovery.execution_attention'::text) OR (event = 'stored_workflow.recovery_review_ready'::text) OR (event = 'stored_workflow.recovery_review_finished'::text) OR (event = 'stored_workflow.recovery_policy_paused'::text) OR (event = 'stored_workflow.recovery_queue_blocked'::text) OR (event = ANY (ARRAY['stored_workflow.recovery_health_alert'::text, 'stored_workflow.recovery_health_recovered'::text])) OR (event = 'outbound.ai_budget.threshold'::text) OR (event = 'realtime.channel.published'::text) OR (event = 'realtime.channel.acknowledged'::text) OR (event = 'realtime.consumer_group.dead_lettered'::text) OR (event = ANY (ARRAY['realtime.consumer_group.lag_exceeded'::text, 'realtime.consumer_group.lag_recovered'::text])) OR (event = 'realtime.consumer_group.dead_letter_expiring'::text) OR (event = 'realtime.consumer_group.delivery_expired'::text) OR (event = ANY (ARRAY['realtime.consumer_group.worker_lost'::text, 'realtime.consumer_group.worker_recovered'::text])) OR (event = ANY (ARRAY['realtime.consumer_group.circuit_opened'::text, 'realtime.consumer_group.circuit_half_open'::text, 'realtime.consumer_group.circuit_closed'::text])) OR (event = ANY (ARRAY['realtime.replay_job.completed'::text, 'realtime.replay_job.cancelled'::text, 'realtime.replay_job.processing_failed'::text])) OR (event = 'stored_workflow.recovery_polling_status'::text) OR (event = ANY (ARRAY['issue.tracker_sync.attention'::text, 'issue.tracker_sync.recovered'::text])) OR (event = 'issue.frequency_threshold_reached'::text) OR (event = ANY (ARRAY['consumer.usage_threshold'::text, 'consumer.signed_up'::text, 'consumer.plan_changed'::text, 'consumer.closed'::text])) OR (event = 'profile.capture_ready'::text) OR (event = 'profile.capture_oom_linked'::text) OR (event = 'outbound.ai_quality.drift'::text) OR (event = 'deployment.event_loss_detected'::text) OR (event = 'deployment.event_execution_failed'::text) OR (event = 'deployment.event_routing_drift_detected'::text) OR (event = 'deployment.event_routing_restored'::text) OR (event = 'deployment.event_routing_receipt_updated'::text) OR (event = 'deployment.event_routing_recovery_finished'::text) OR (event = 'deployment.event_routing_retry_batch_finished'::text) OR (event = 'deployment.event_routing_retry_handler_finished'::text) OR (event = 'deployment.event_routing_handler_retry_selection_finished'::text) OR (event = 'deployment.event_routing_handler_retry_protection_expiring'::text))),
     CONSTRAINT app_webhook_event_outbox_payload_chk CHECK ((jsonb_typeof(payload) = 'object'::text)),
     CONSTRAINT app_webhook_event_outbox_recipients_chk CHECK ((cardinality(recipient_webhook_ids) > 0))
 );
@@ -40085,6 +41377,34 @@ CREATE TABLE public.canary_cache_preparations (
     CONSTRAINT canary_cache_preparations_recovery_action_check CHECK ((recovery_action = ANY (ARRAY[''::text, 'retry'::text, 'regular_refresh'::text]))),
     CONSTRAINT canary_cache_preparations_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'preparing'::text, 'ready'::text, 'failed'::text, 'prepared'::text, 'regular_refresh'::text]))),
     CONSTRAINT canary_cache_preparations_step_check CHECK ((step >= 0))
+);
+
+
+--
+-- Name: canary_event_loss_observations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.canary_event_loss_observations (
+    deployment_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    active_matchers jsonb NOT NULL,
+    progress jsonb NOT NULL,
+    stale_reason text DEFAULT ''::text NOT NULL,
+    CONSTRAINT canary_event_loss_observations_active_matchers_check CHECK ((jsonb_typeof(active_matchers) = 'array'::text)),
+    CONSTRAINT canary_event_loss_observations_progress_check CHECK ((jsonb_typeof(progress) = 'object'::text)),
+    CONSTRAINT canary_event_loss_observations_stale_reason_check CHECK ((stale_reason = ANY (ARRAY[''::text, 'subscriptions_changed'::text, 'history_expired'::text])))
+);
+
+
+--
+-- Name: canary_event_loss_pending; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.canary_event_loss_pending (
+    deployment_id uuid NOT NULL,
+    outbox_id bigint NOT NULL,
+    CONSTRAINT canary_event_loss_pending_outbox_id_check CHECK ((outbox_id > 0))
 );
 
 
@@ -43542,8 +44862,9 @@ CREATE TABLE public.deployment_event_subscription_intents (
     reason text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    release_config jsonb,
     CONSTRAINT deployment_event_subscription_intents_reason_check CHECK ((char_length(reason) <= 64)),
-    CONSTRAINT deployment_event_subscription_intents_status_check CHECK ((status = ANY (ARRAY['prepared'::text, 'activated'::text, 'discarded'::text])))
+    CONSTRAINT deployment_event_subscription_intents_release_status_check CHECK ((status = ANY (ARRAY['prepared'::text, 'staged'::text, 'activated'::text, 'discarded'::text])))
 );
 
 
@@ -43572,6 +44893,22 @@ CREATE TABLE public.deployment_image_preparations (
     CONSTRAINT deployment_image_preparations_input_path_check CHECK ((input_path <> ''::text)),
     CONSTRAINT deployment_image_preparations_phase_check CHECK ((phase = ANY (ARRAY['preparing'::text, 'layer_published'::text, 'scan_complete'::text, 'handed_off'::text]))),
     CONSTRAINT deployment_image_preparations_phase_started_at_check CHECK (((phase_started_at IS NULL) OR (isfinite(phase_started_at) AND (phase_started_at > '1970-01-01 00:00:00+00'::timestamp with time zone))))
+);
+
+
+--
+-- Name: deployment_layer_uploads; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deployment_layer_uploads (
+    deployment_id uuid NOT NULL,
+    node_id uuid NOT NULL,
+    layer_key text NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT deployment_layer_uploads_layer_key_check CHECK (((octet_length(layer_key) >= 1) AND (octet_length(layer_key) <= 1024))),
+    CONSTRAINT deployment_layer_uploads_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'lost'::text])))
 );
 
 
@@ -46316,6 +47653,7 @@ CREATE TABLE public.event_execution_roots (
     accepted_at timestamp with time zone NOT NULL,
     outbox_id bigint NOT NULL,
     retention_seconds integer NOT NULL,
+    release_event_watch_id uuid,
     CONSTRAINT event_execution_roots_check CHECK ((isfinite(root_created_at) AND isfinite(accepted_at))),
     CONSTRAINT event_execution_roots_outbox_id_check CHECK ((outbox_id > 0)),
     CONSTRAINT event_execution_roots_retention_seconds_check CHECK ((retention_seconds > 0))
@@ -46356,11 +47694,13 @@ CREATE TABLE public.event_fanout_attempt_history (
     retry_stop_reason text DEFAULT ''::text NOT NULL,
     filter_reason text DEFAULT ''::text NOT NULL,
     history_bytes bigint GENERATED ALWAYS AS ((((((((((128)::bigint + octet_length(subscription_id)) + octet_length(action)) + octet_length(state)) + octet_length(failure_code)) + octet_length(last_error)) + octet_length(capacity_scope)) + octet_length(retry_stop_reason)) + octet_length(filter_reason))) STORED NOT NULL,
+    filter_reason_code text DEFAULT ''::text NOT NULL,
     CONSTRAINT event_fanout_attempt_history_action_check CHECK ((action = ANY (ARRAY['fanout_attempt'::text, 'operator_replay'::text, 'backfill_attempt'::text]))),
     CONSTRAINT event_fanout_attempt_history_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT event_fanout_attempt_history_capacity_deferrals_check CHECK ((capacity_deferrals >= 0)),
     CONSTRAINT event_fanout_attempt_history_capacity_scope_check CHECK ((capacity_scope = ANY (ARRAY[''::text, 'consumer'::text, 'app'::text, 'account'::text]))),
     CONSTRAINT event_fanout_attempt_history_filter_reason_check CHECK ((filter_reason = ANY (ARRAY[''::text, 'schema_version_mismatch'::text]))),
+    CONSTRAINT event_fanout_attempt_history_filter_reason_code_check CHECK (((filter_reason_code = ''::text) OR ((state = 'filtered'::text) AND (filter_reason = ''::text) AND (filter_reason_code = ANY (ARRAY['content_filter_mismatch'::text, 'subscription_disabled_or_removed'::text]))))),
     CONSTRAINT event_fanout_attempt_history_history_bytes_check CHECK ((history_bytes >= 0)),
     CONSTRAINT event_fanout_attempt_history_retry_stop_reason_check CHECK ((retry_stop_reason = ANY (ARRAY[''::text, 'non_retryable'::text, 'max_attempts'::text, 'max_duration'::text, 'delivery_expired'::text]))),
     CONSTRAINT event_fanout_attempt_history_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'filtered'::text, 'enqueued'::text, 'failed'::text])))
@@ -46436,7 +47776,7 @@ CREATE TABLE public.event_fanout_outbox (
     lease_until timestamp with time zone,
     claim_token uuid,
     last_error text,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     delivered_at timestamp with time zone,
     recipient_snapshot jsonb,
     recipient_progress jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -46650,6 +47990,7 @@ CREATE TABLE public.event_recovery_jobs (
     execution_attention_next_at timestamp with time zone DEFAULT now() NOT NULL,
     failure_count integer DEFAULT 0 NOT NULL,
     last_failure text DEFAULT ''::text NOT NULL,
+    release_event_window_id uuid,
     CONSTRAINT event_recovery_capacity_wait_chk CHECK ((((capacity_scope = ''::text) AND (capacity_wait_started_at IS NULL) AND (capacity_wait_observed_at IS NULL)) OR ((wait_reason = 'capacity'::text) AND (capacity_scope <> ''::text) AND (capacity_wait_started_at IS NOT NULL) AND (capacity_wait_observed_at IS NOT NULL) AND (capacity_wait_observed_at >= capacity_wait_started_at)))),
     CONSTRAINT event_recovery_child_request_chk CHECK ((((request_id IS NULL) AND (COALESCE((selection ->> 'parent_job_id'::text), ''::text) = ''::text) AND (COALESCE((selection ->> 'request_id'::text), ''::text) = ''::text)) OR ((request_id IS NOT NULL) AND (COALESCE((selection ->> 'request_id'::text), ''::text) = (request_id)::text) AND (((COALESCE((selection ->> 'mode'::text), ''::text) = 'execution'::text) AND (COALESCE((selection ->> 'parent_job_id'::text), ''::text) <> ''::text)) OR ((COALESCE((selection ->> 'mode'::text), ''::text) = 'workflow'::text) AND (COALESCE(jsonb_typeof((selection -> 'workflow_runs'::text)), ''::text) = 'object'::text)) OR ((COALESCE((selection ->> 'mode'::text), ''::text) = 'routing'::text) AND (COALESCE((selection ->> 'parent_job_id'::text), ''::text) = ''::text) AND (COALESCE(jsonb_typeof((selection -> 'workflow_routing'::text)), ''::text) = 'object'::text)))))),
     CONSTRAINT event_recovery_execution_finished_chk CHECK (((execution_finished_at IS NULL) OR (execution_notification_captured AND (completed_at IS NOT NULL) AND (execution_finished_at >= completed_at)))),
@@ -46710,6 +48051,7 @@ CREATE TABLE public.event_replay_job_items (
     retryable boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    routing_failure_history_id bigint,
     CONSTRAINT event_replay_job_items_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT event_replay_job_items_lifecycle_check CHECK ((state = ANY (ARRAY['pending'::text, 'processing'::text, 'enqueued'::text, 'filtered'::text, 'failed'::text, 'skipped_captured'::text, 'skipped_unknown'::text, 'skipped_existing'::text, 'skipped_unsettled'::text, 'cancelled'::text])))
 );
@@ -46750,6 +48092,7 @@ CREATE TABLE public.event_replay_jobs (
     failure_count integer DEFAULT 0 NOT NULL,
     next_attempt_at timestamp with time zone,
     last_failure text DEFAULT ''::text NOT NULL,
+    release_event_window_id uuid,
     CONSTRAINT event_replay_jobs_check CHECK (((from_at < cutoff_at) AND (cutoff_at <= until_at))),
     CONSTRAINT event_replay_jobs_check1 CHECK ((((state = 'running'::text) AND (completed_at IS NULL)) OR ((state <> 'running'::text) AND (completed_at IS NOT NULL)))),
     CONSTRAINT event_replay_jobs_consumer_kind_check CHECK ((consumer_kind = ANY (ARRAY['application'::text, 'workflow'::text]))),
@@ -50186,6 +51529,7 @@ CREATE TABLE public.invocation_attempt_history (
     error_detail text DEFAULT ''::text NOT NULL,
     next_attempt_at timestamp with time zone,
     retain_until timestamp with time zone NOT NULL,
+    answered_by_deployment_id uuid,
     CONSTRAINT invocation_attempt_history_attempt_check CHECK ((attempt > 0)),
     CONSTRAINT invocation_attempt_history_check CHECK (((outcome = 'running'::text) = (finished_at IS NULL))),
     CONSTRAINT invocation_attempt_history_check1 CHECK (((finished_at IS NULL) OR (finished_at >= started_at))),
@@ -50408,84 +51752,6 @@ CREATE TABLE public.invocation_work_lanes (
     CONSTRAINT invocation_work_lanes_key_digest_check CHECK ((length(key_digest) = 32)),
     CONSTRAINT invocation_work_lanes_next_sequence_check CHECK ((next_sequence > 0)),
     CONSTRAINT invocation_work_lanes_policy_name_check CHECK ((policy_name ~ '^[a-z][a-z0-9-]{0,62}$'::text))
-);
-
-
---
--- Name: invocations; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.invocations (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    app_id uuid NOT NULL,
-    account_id uuid NOT NULL,
-    source text NOT NULL,
-    state text DEFAULT 'pending'::text NOT NULL,
-    payload jsonb DEFAULT '{}'::jsonb NOT NULL,
-    headers jsonb DEFAULT '{}'::jsonb NOT NULL,
-    due_at timestamp with time zone DEFAULT now() NOT NULL,
-    method text DEFAULT 'POST'::text NOT NULL,
-    path text DEFAULT '/'::text NOT NULL,
-    cron_id uuid,
-    scheduled_at timestamp with time zone,
-    ack_url text,
-    result jsonb,
-    lease_expires_at timestamp with time zone,
-    received_at timestamp with time zone,
-    completed_at timestamp with time zone,
-    instance_id text,
-    attempts integer DEFAULT 0 NOT NULL,
-    last_error text,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    org_id uuid,
-    outcome text,
-    deadline_at timestamp with time zone,
-    retry_policy jsonb,
-    result_retention_until timestamp with time zone,
-    replayed_from_invocation_id uuid,
-    last_replayed_at timestamp with time zone,
-    on_success_destination_id uuid,
-    on_failure_destination_id uuid,
-    queue_name text DEFAULT ''::text NOT NULL,
-    quota_reserved boolean DEFAULT false NOT NULL,
-    work_policy_name text,
-    work_key_digest bytea,
-    work_expires_at timestamp with time zone,
-    work_sequence bigint,
-    work_policy_revision bigint,
-    work_fairness_digest bytea,
-    work_fairness_limit integer,
-    platform_tenant_id uuid,
-    failure_rules jsonb,
-    occurrence_id uuid,
-    start_deadline_at timestamp with time zone,
-    work_decision jsonb,
-    operation_id uuid,
-    deployment_scope text NOT NULL,
-    queue_binding_id uuid,
-    replay_generation bigint DEFAULT 0 NOT NULL,
-    outcome_code text DEFAULT ''::text NOT NULL,
-    environment_id uuid,
-    replay_root_invocation_id uuid,
-    replay_root_created_at timestamp with time zone,
-    async_quota_subject_id uuid,
-    edge_jwt_issuer text,
-    edge_jwt_subject text,
-    CONSTRAINT invocation_async_subject_required CHECK (((NOT quota_reserved) OR (async_quota_subject_id IS NOT NULL))),
-    CONSTRAINT invocation_deployment_scope_check CHECK ((deployment_scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)),
-    CONSTRAINT invocation_platform_tenant_source CHECK (((platform_tenant_id IS NULL) OR (source = ANY (ARRAY['async_invoke'::text, 'replay'::text, 'queue'::text])))),
-    CONSTRAINT invocation_queue_binding_source CHECK (((queue_binding_id IS NULL) OR (source = 'queue'::text))),
-    CONSTRAINT invocations_edge_jwt_identity_chk CHECK ((((edge_jwt_subject IS NULL) AND (edge_jwt_issuer IS NULL)) OR (((octet_length(edge_jwt_subject) >= 1) AND (octet_length(edge_jwt_subject) <= 1024)) AND ((edge_jwt_issuer IS NULL) OR ((octet_length(edge_jwt_issuer) >= 1) AND (octet_length(edge_jwt_issuer) <= 1024)))))),
-    CONSTRAINT invocations_outcome_check CHECK (((outcome IS NULL) OR (outcome = ANY (ARRAY['success'::text, 'failed'::text, 'timeout'::text, 'dead_letter'::text, 'superseded'::text, 'expired'::text, 'uncertain'::text])))),
-    CONSTRAINT invocations_outcome_code_check CHECK ((octet_length(outcome_code) <= 64)),
-    CONSTRAINT invocations_queue_name_shape CHECK (((queue_name = ''::text) OR (queue_name ~ '^[a-z][a-z0-9-]{0,62}$'::text))),
-    CONSTRAINT invocations_replay_generation_check CHECK ((replay_generation >= 0)),
-    CONSTRAINT invocations_replay_lineage_check CHECK (((replay_root_invocation_id IS NULL) OR ((source = 'replay'::text) AND (replayed_from_invocation_id IS NOT NULL) AND (replayed_from_invocation_id <> id) AND (replay_root_invocation_id <> id) AND (replay_root_created_at IS NOT NULL)))),
-    CONSTRAINT invocations_source_check CHECK ((source = ANY (ARRAY['async_invoke'::text, 'inbound_webhook'::text, 'queue'::text, 'delayed_task'::text, 'cron'::text, 'replay'::text, 'esm'::text]))),
-    CONSTRAINT invocations_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'dispatching'::text, 'completed'::text, 'failed'::text, 'cancelled'::text, 'dead_letter'::text, 'superseded'::text, 'expired'::text]))),
-    CONSTRAINT invocations_work_fairness_check CHECK ((((work_fairness_digest IS NULL) AND (work_fairness_limit IS NULL)) OR ((work_policy_name IS NOT NULL) AND (work_fairness_digest IS NOT NULL) AND (work_fairness_limit IS NOT NULL) AND (length(work_fairness_digest) = 32) AND ((work_fairness_limit >= 1) AND (work_fairness_limit <= 1000))))),
-    CONSTRAINT invocations_work_lane_check CHECK ((((work_policy_name IS NULL) AND (work_key_digest IS NULL) AND (work_expires_at IS NULL) AND (work_sequence IS NULL)) OR ((work_policy_name ~ '^[a-z][a-z0-9-]{0,62}$'::text) AND (work_key_digest IS NOT NULL) AND (length(work_key_digest) = 32) AND (work_sequence > 0)))),
-    CONSTRAINT invocations_work_policy_revision_check CHECK (((work_policy_revision IS NULL) OR (work_policy_revision > 0)))
 );
 
 
@@ -64202,6 +65468,704 @@ CREATE TABLE public.release_database_switches (
 
 
 --
+-- Name: release_event_execution_replay_guards; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_execution_replay_guards (
+    invocation_id uuid NOT NULL,
+    replay_generation bigint NOT NULL,
+    restored_window_id uuid NOT NULL,
+    CONSTRAINT release_event_execution_replay_guards_replay_generation_check CHECK ((replay_generation >= 0))
+);
+
+
+--
+-- Name: release_event_execution_watches; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_execution_watches (
+    window_id uuid NOT NULL,
+    deadline_at timestamp with time zone NOT NULL,
+    min_events integer NOT NULL,
+    max_failed_events integer NOT NULL,
+    progress jsonb DEFAULT '{}'::jsonb NOT NULL,
+    next_check_at timestamp with time zone NOT NULL,
+    finished_at timestamp with time zone,
+    max_terminal_failed_events integer,
+    rollback_due_at timestamp with time zone,
+    rollback_blocked_at timestamp with time zone,
+    rollback_blocked_code text DEFAULT ''::text NOT NULL,
+    CONSTRAINT release_event_execution_rollback_state_check CHECK ((((rollback_blocked_at IS NULL) = (rollback_blocked_code = ''::text)) AND ((max_terminal_failed_events IS NOT NULL) OR ((rollback_due_at IS NULL) AND (rollback_blocked_at IS NULL))) AND (octet_length(rollback_blocked_code) <= 128))),
+    CONSTRAINT release_event_execution_watche_max_terminal_failed_events_check CHECK ((max_terminal_failed_events >= 0)),
+    CONSTRAINT release_event_execution_watches_max_failed_events_check CHECK ((max_failed_events >= 0)),
+    CONSTRAINT release_event_execution_watches_min_events_check CHECK ((min_events > 0)),
+    CONSTRAINT release_event_execution_watches_progress_check CHECK ((jsonb_typeof(progress) = 'object'::text))
+);
+
+
+--
+-- Name: release_event_handler_check_fixtures; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_handler_check_fixtures (
+    invocation_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    ordinal integer NOT NULL,
+    name text NOT NULL,
+    expected_result jsonb,
+    require_ack boolean NOT NULL,
+    CONSTRAINT release_event_handler_check_fixtures_name_check CHECK ((name <> ''::text)),
+    CONSTRAINT release_event_handler_check_fixtures_ordinal_check CHECK ((ordinal > 0))
+);
+
+
+--
+-- Name: release_event_handler_check_hops; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_handler_check_hops (
+    fixture_invocation_id uuid NOT NULL,
+    invocation_id uuid NOT NULL,
+    captured_event_id uuid NOT NULL,
+    subscription_sha256 text NOT NULL,
+    routing_envelope jsonb,
+    CONSTRAINT release_event_handler_check_hops_routing_envelope_check CHECK ((jsonb_typeof(routing_envelope) = 'object'::text)),
+    CONSTRAINT release_event_handler_check_hops_subscription_sha256_check CHECK ((subscription_sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: release_event_handler_check_subscribers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_handler_check_subscribers (
+    deployment_id uuid NOT NULL,
+    source_deployment_id uuid NOT NULL,
+    sandbox_app_id uuid,
+    sandbox_deployment_id uuid,
+    artifact jsonb NOT NULL,
+    publisher_subscriptions jsonb NOT NULL,
+    subscriber_subscriptions jsonb NOT NULL,
+    CONSTRAINT release_event_handler_check_subs_subscriber_subscriptions_check CHECK ((jsonb_typeof(subscriber_subscriptions) = 'array'::text)),
+    CONSTRAINT release_event_handler_check_subsc_publisher_subscriptions_check CHECK ((jsonb_typeof(publisher_subscriptions) = 'array'::text)),
+    CONSTRAINT release_event_handler_check_subscribers_artifact_check CHECK ((jsonb_typeof(artifact) = 'object'::text))
+);
+
+
+--
+-- Name: release_event_handler_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_handler_checks (
+    deployment_id uuid NOT NULL,
+    policy jsonb NOT NULL,
+    fixtures_sha256 text NOT NULL,
+    artifact jsonb,
+    sandbox_app_id uuid,
+    sandbox_deployment_id uuid,
+    status text DEFAULT 'pending'::text NOT NULL,
+    code text DEFAULT ''::text NOT NULL,
+    started_at timestamp with time zone,
+    deadline_at timestamp with time zone,
+    next_check_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    results jsonb DEFAULT '[]'::jsonb NOT NULL,
+    CONSTRAINT release_event_handler_checks_artifact_check CHECK ((jsonb_typeof(artifact) = 'object'::text)),
+    CONSTRAINT release_event_handler_checks_check CHECK (((status = 'pending'::text) = (started_at IS NULL))),
+    CONSTRAINT release_event_handler_checks_check1 CHECK (((status = 'running'::text) = (next_check_at IS NOT NULL))),
+    CONSTRAINT release_event_handler_checks_check2 CHECK (((status = ANY (ARRAY['passed'::text, 'failed'::text, 'timed_out'::text])) = (finished_at IS NOT NULL))),
+    CONSTRAINT release_event_handler_checks_check3 CHECK ((((deadline_at IS NULL) = (started_at IS NULL)) AND ((artifact IS NULL) = (started_at IS NULL)))),
+    CONSTRAINT release_event_handler_checks_fixtures_sha256_check CHECK ((fixtures_sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT release_event_handler_checks_policy_check CHECK ((jsonb_typeof(policy) = 'object'::text)),
+    CONSTRAINT release_event_handler_checks_results_check CHECK ((jsonb_typeof(results) = 'array'::text)),
+    CONSTRAINT release_event_handler_checks_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'running'::text, 'passed'::text, 'failed'::text, 'timed_out'::text])))
+);
+
+
+--
+-- Name: release_event_loss_watches; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_loss_watches (
+    window_id uuid NOT NULL,
+    deadline_at timestamp with time zone NOT NULL,
+    min_events integer NOT NULL,
+    max_event_loss integer NOT NULL,
+    baseline jsonb,
+    progress jsonb DEFAULT '{}'::jsonb NOT NULL,
+    cursor_at timestamp with time zone NOT NULL,
+    cursor_id bigint DEFAULT 0 NOT NULL,
+    next_check_at timestamp with time zone NOT NULL,
+    finished_at timestamp with time zone,
+    rollback_enabled boolean DEFAULT false NOT NULL,
+    rollback_due_at timestamp with time zone,
+    rollback_operation_id uuid,
+    rollback_blocked_at timestamp with time zone,
+    rollback_blocked_code text DEFAULT ''::text NOT NULL,
+    CONSTRAINT release_event_loss_rollback_state_check CHECK ((((rollback_blocked_at IS NULL) = (rollback_blocked_code = ''::text)) AND ((rollback_operation_id IS NULL) OR ((rollback_operation_id = window_id) AND (rollback_due_at IS NOT NULL) AND (rollback_blocked_at IS NULL))) AND (rollback_enabled OR ((rollback_due_at IS NULL) AND (rollback_blocked_at IS NULL))) AND (octet_length(rollback_blocked_code) <= 128))),
+    CONSTRAINT release_event_loss_watches_baseline_check CHECK (((baseline IS NULL) OR (jsonb_typeof(baseline) = 'array'::text))),
+    CONSTRAINT release_event_loss_watches_cursor_id_check CHECK ((cursor_id >= 0)),
+    CONSTRAINT release_event_loss_watches_max_event_loss_check CHECK ((max_event_loss >= 0)),
+    CONSTRAINT release_event_loss_watches_min_events_check CHECK ((min_events > 0)),
+    CONSTRAINT release_event_loss_watches_progress_check CHECK ((jsonb_typeof(progress) = 'object'::text))
+);
+
+
+--
+-- Name: release_event_recovery_executions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_recovery_executions (
+    job_id uuid NOT NULL,
+    outbox_id bigint NOT NULL,
+    invocation_id uuid NOT NULL,
+    invocation_created_at timestamp with time zone NOT NULL,
+    replay_generation bigint NOT NULL,
+    terminal_state text,
+    attempts integer,
+    completed_at timestamp with time zone,
+    recorded_at timestamp with time zone,
+    CONSTRAINT release_event_recovery_executions_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT release_event_recovery_executions_check CHECK ((((terminal_state IS NULL) = (recorded_at IS NULL)) AND ((terminal_state IS NULL) = (attempts IS NULL)))),
+    CONSTRAINT release_event_recovery_executions_check1 CHECK (((recorded_at IS NULL) OR (recorded_at >= invocation_created_at))),
+    CONSTRAINT release_event_recovery_executions_check2 CHECK (((completed_at IS NULL) OR ((recorded_at IS NOT NULL) AND ((completed_at >= invocation_created_at) AND (completed_at <= recorded_at))))),
+    CONSTRAINT release_event_recovery_executions_replay_generation_check CHECK ((replay_generation >= 0)),
+    CONSTRAINT release_event_recovery_executions_terminal_state_check CHECK ((terminal_state = ANY (ARRAY['succeeded'::text, 'failed'::text, 'dead_lettered'::text, 'expired'::text, 'cancelled'::text, 'superseded'::text])))
+);
+
+
+--
+-- Name: release_event_routing_deferred_retries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_deferred_retries (
+    job_id uuid NOT NULL,
+    outbox_id bigint NOT NULL,
+    generation bigint NOT NULL,
+    accepted_at timestamp with time zone NOT NULL,
+    confirmed_access jsonb NOT NULL,
+    state text DEFAULT 'waiting'::text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    next_attempt_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    failed_attempts integer DEFAULT 0 NOT NULL,
+    contended_attempts integer DEFAULT 0 NOT NULL,
+    CONSTRAINT release_event_routing_deferred_retries_check CHECK (((state = 'stopped'::text) = (reason <> ''::text))),
+    CONSTRAINT release_event_routing_deferred_retries_contended_attempts_check CHECK ((contended_attempts >= 0)),
+    CONSTRAINT release_event_routing_deferred_retries_failed_attempts_check CHECK ((failed_attempts >= 0)),
+    CONSTRAINT release_event_routing_deferred_retries_generation_check CHECK ((generation > 0)),
+    CONSTRAINT release_event_routing_deferred_retries_state_check CHECK ((state = ANY (ARRAY['waiting'::text, 'queued'::text, 'stopped'::text])))
+);
+
+
+--
+-- Name: release_event_routing_fences; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_fences (
+    account_id uuid NOT NULL,
+    revision bigint DEFAULT 1 NOT NULL
+);
+
+
+--
+-- Name: release_event_routing_handler_followup_replays; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_handler_followup_replays (
+    selection_id uuid NOT NULL,
+    "position" integer NOT NULL,
+    invocation_id uuid NOT NULL,
+    invocation_created_at timestamp with time zone NOT NULL,
+    replay_generation bigint NOT NULL,
+    terminal_state text,
+    terminal_attempts integer,
+    completed_at timestamp with time zone,
+    recorded_at timestamp with time zone,
+    CONSTRAINT release_event_routing_handler_followup_rep_terminal_state_check CHECK ((terminal_state = ANY (ARRAY['succeeded'::text, 'failed'::text, 'dead_lettered'::text, 'expired'::text, 'cancelled'::text, 'superseded'::text])))
+);
+
+
+--
+-- Name: release_event_routing_handler_retry_consumer_increase_wakes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_handler_retry_consumer_increase_wakes (
+    id bigint NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    subscription_id text NOT NULL,
+    increase_xid xid8 NOT NULL,
+    increased_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL
+);
+
+
+--
+-- Name: release_event_routing_handler_retry_selection_items; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_handler_retry_selection_items (
+    selection_id uuid NOT NULL,
+    "position" integer NOT NULL,
+    accepted_at timestamp with time zone NOT NULL,
+    routing_generation bigint NOT NULL,
+    invocation_id uuid NOT NULL,
+    invocation_created_at timestamp with time zone NOT NULL,
+    replay_generation bigint NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    replay_invocation_id uuid,
+    next_attempt_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    failed_attempts integer DEFAULT 0 NOT NULL,
+    contended_attempts integer DEFAULT 0 NOT NULL,
+    cancelled_by_operator boolean DEFAULT false NOT NULL,
+    followup_due_at timestamp with time zone,
+    protected_outbox_id bigint,
+    wait_reason text DEFAULT ''::text NOT NULL,
+    capacity_wait_account_id uuid,
+    capacity_wait_app_id uuid,
+    capacity_wait_subscription_id text,
+    capacity_wait_started_at timestamp with time zone,
+    capacity_wait_snapshot pg_snapshot,
+    pending_wake_trigger text,
+    pending_wake_at timestamp with time zone,
+    last_attempt_trigger text,
+    last_attempt_at timestamp with time zone,
+    pending_wake_recorded_at timestamp with time zone,
+    CONSTRAINT release_event_routing_handler_retry_se_contended_attempts_check CHECK ((contended_attempts >= 0)),
+    CONSTRAINT release_event_routing_handler_retry_se_routing_generation_check CHECK ((routing_generation > 0)),
+    CONSTRAINT release_event_routing_handler_retry_sel_replay_generation_check CHECK ((replay_generation >= 0)),
+    CONSTRAINT release_event_routing_handler_retry_selec_failed_attempts_check CHECK ((failed_attempts >= 0)),
+    CONSTRAINT release_event_routing_handler_retry_selection_it_position_check CHECK ((("position" >= 0) AND ("position" <= 99))),
+    CONSTRAINT release_event_routing_handler_retry_selection_item_reason_check CHECK ((reason = ANY (ARRAY[''::text, 'attempt_changed'::text, 'authorization_changed'::text, 'target_unavailable'::text]))),
+    CONSTRAINT release_event_routing_handler_retry_selection_items_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'waiting'::text, 'queued'::text, 'already_linked'::text, 'skipped'::text])))
+);
+
+
+--
+-- Name: release_event_routing_handler_retry_consumer_increase_matches; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.release_event_routing_handler_retry_consumer_increase_matches AS
+ SELECT w.id AS wake_id,
+    w.increased_at,
+    i.selection_id,
+    i."position",
+    i.capacity_wait_started_at
+   FROM (public.release_event_routing_handler_retry_consumer_increase_wakes w
+     JOIN public.release_event_routing_handler_retry_selection_items i ON (((i.capacity_wait_account_id = w.account_id) AND (i.capacity_wait_app_id = w.app_id) AND (i.capacity_wait_subscription_id = w.subscription_id))))
+  WHERE ((i.state = 'waiting'::text) AND (i.wait_reason = 'delivery_capacity'::text) AND (i.capacity_wait_started_at IS NOT NULL) AND (i.followup_due_at > statement_timestamp()) AND (NOT pg_visible_in_snapshot(w.increase_xid, i.capacity_wait_snapshot)) AND (w.expires_at > statement_timestamp()));
+
+
+--
+-- Name: release_event_routing_handler_retry_consumer_increase_wa_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.release_event_routing_handler_retry_consumer_increase_wakes ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.release_event_routing_handler_retry_consumer_increase_wa_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: release_event_routing_handler_retry_consumer_wakes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_handler_retry_consumer_wakes (
+    id bigint NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    subscription_id text NOT NULL,
+    release_xid xid8 NOT NULL,
+    released_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL
+);
+
+
+--
+-- Name: release_event_routing_handler_retry_consumer_wakes_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.release_event_routing_handler_retry_consumer_wakes ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.release_event_routing_handler_retry_consumer_wakes_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: release_event_routing_handler_retry_plan_wakes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_handler_retry_plan_wakes (
+    account_id uuid NOT NULL,
+    plan text NOT NULL,
+    upgrade_xid xid8 NOT NULL,
+    upgraded_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    account_limit integer NOT NULL,
+    app_limit integer NOT NULL,
+    consumer_limit integer NOT NULL,
+    account_slots bigint NOT NULL,
+    app_slots jsonb NOT NULL,
+    consumer_slots jsonb NOT NULL,
+    CONSTRAINT release_event_routing_handler_retry_plan_wa_account_slots_check CHECK ((account_slots >= 0))
+);
+
+
+--
+-- Name: release_event_routing_handler_retry_plan_wake_matches; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.release_event_routing_handler_retry_plan_wake_matches AS
+ WITH active AS MATERIALIZED (
+         SELECT w_1.account_id
+           FROM (public.release_event_routing_handler_retry_plan_wakes w_1
+             JOIN public.accounts a ON (((a.id = w_1.account_id) AND (a.plan = w_1.plan))))
+          WHERE ((w_1.account_slots > 0) AND (w_1.expires_at > statement_timestamp()))
+        ), live_by_consumer AS MATERIALIZED (
+         SELECT s.account_id,
+            s.app_id,
+            s.subscription_id,
+            count(*) AS slots
+           FROM (public.event_delivery_slots s
+             JOIN active a USING (account_id))
+          WHERE s.live
+          GROUP BY s.account_id, s.app_id, s.subscription_id
+        ), live_by_app AS MATERIALIZED (
+         SELECT live_by_consumer.account_id,
+            live_by_consumer.app_id,
+            (sum(live_by_consumer.slots))::bigint AS slots
+           FROM live_by_consumer
+          GROUP BY live_by_consumer.account_id, live_by_consumer.app_id
+        ), live_by_account AS (
+         SELECT live_by_app.account_id,
+            (sum(live_by_app.slots))::bigint AS slots
+           FROM live_by_app
+          GROUP BY live_by_app.account_id
+        )
+ SELECT w.account_id,
+    w.upgraded_at,
+    i.selection_id,
+    i."position",
+    i.invocation_id,
+    i.capacity_wait_started_at
+   FROM (public.release_event_routing_handler_retry_plan_wakes w
+     JOIN public.release_event_routing_handler_retry_selection_items i ON ((i.capacity_wait_account_id = w.account_id)))
+  WHERE ((w.account_slots > 0) AND (w.expires_at > statement_timestamp()) AND (EXISTS ( SELECT 1
+           FROM active a
+          WHERE (a.account_id = w.account_id))) AND (i.state = 'waiting'::text) AND (i.wait_reason = 'delivery_capacity'::text) AND (i.capacity_wait_started_at IS NOT NULL) AND (i.followup_due_at > statement_timestamp()) AND (NOT pg_visible_in_snapshot(w.upgrade_xid, i.capacity_wait_snapshot)) AND (EXISTS ( SELECT 1
+           FROM ((((public.event_delivery_slots source
+             LEFT JOIN live_by_account account_load ON ((account_load.account_id = source.account_id)))
+             LEFT JOIN live_by_app app_load ON (((app_load.account_id = source.account_id) AND (app_load.app_id = source.app_id))))
+             LEFT JOIN live_by_consumer consumer_load ON (((consumer_load.account_id = source.account_id) AND (consumer_load.app_id = source.app_id) AND (consumer_load.subscription_id = source.subscription_id))))
+             LEFT JOIN public.event_subscription_delivery_controls control ON (((control.account_id = source.account_id) AND (control.app_id = source.app_id) AND ((control.subscription_id)::text = source.subscription_id))))
+          WHERE ((source.invocation_id = i.invocation_id) AND (source.account_id = w.account_id) AND ((i.capacity_wait_app_id IS NULL) OR (i.capacity_wait_app_id = source.app_id)) AND ((i.capacity_wait_subscription_id IS NULL) OR (i.capacity_wait_subscription_id = source.subscription_id)) AND (((w.app_slots ->> (source.app_id)::text))::bigint > 0) AND ((((w.consumer_slots -> (source.app_id)::text) ->> source.subscription_id))::bigint > 0) AND (w.account_limit > COALESCE(account_load.slots, (0)::bigint)) AND (w.app_limit > COALESCE(app_load.slots, (0)::bigint)) AND (LEAST(w.consumer_limit, COALESCE(NULLIF(control.max_pending_deliveries, 0), w.consumer_limit)) > COALESCE(consumer_load.slots, (0)::bigint))))));
+
+
+--
+-- Name: release_event_routing_handler_retry_selection_notices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_handler_retry_selection_notices (
+    selection_id uuid NOT NULL,
+    publisher_org_id uuid,
+    next_check_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    processed_at timestamp with time zone,
+    followup_due_at timestamp with time zone
+);
+
+
+--
+-- Name: release_event_routing_handler_retry_selections; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_handler_retry_selections (
+    id uuid NOT NULL,
+    batch_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    actor_account_id uuid NOT NULL,
+    idempotency_key uuid NOT NULL,
+    selection_sha256 text NOT NULL,
+    confirmed_access jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    cancelled_at timestamp with time zone,
+    cancelled_by_account_id uuid,
+    parent_selection_id uuid,
+    target_window_id uuid,
+    target_deployment_id uuid,
+    receipt_protection_until timestamp with time zone,
+    protection_warning_processed_at timestamp with time zone
+);
+
+
+--
+-- Name: release_event_routing_handler_retry_slot_release_wait_matches; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.release_event_routing_handler_retry_slot_release_wait_matches AS
+ SELECT w.id AS wake_id,
+    w.released_at,
+    i.selection_id,
+    i."position",
+    i.capacity_wait_started_at,
+    i.followup_due_at
+   FROM (public.release_event_routing_handler_retry_consumer_wakes w
+     JOIN public.release_event_routing_handler_retry_selection_items i ON (((i.capacity_wait_account_id = w.account_id) AND ((i.capacity_wait_app_id IS NULL) OR ((i.capacity_wait_app_id = w.app_id) AND ((i.capacity_wait_subscription_id IS NULL) OR (i.capacity_wait_subscription_id = w.subscription_id)))))))
+  WHERE ((i.state = 'waiting'::text) AND (i.wait_reason = 'delivery_capacity'::text) AND (i.capacity_wait_started_at IS NOT NULL) AND (NOT pg_visible_in_snapshot(w.release_xid, i.capacity_wait_snapshot)) AND (w.expires_at > statement_timestamp()));
+
+
+--
+-- Name: release_event_routing_handler_retry_slot_release_matches; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.release_event_routing_handler_retry_slot_release_matches AS
+ SELECT wake_id,
+    released_at,
+    selection_id,
+    "position",
+    capacity_wait_started_at
+   FROM public.release_event_routing_handler_retry_slot_release_wait_matches
+  WHERE (followup_due_at > statement_timestamp());
+
+
+--
+-- Name: release_event_routing_incidents; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_incidents (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    window_id uuid NOT NULL,
+    opened_at timestamp with time zone NOT NULL,
+    resolved_at timestamp with time zone,
+    code text NOT NULL,
+    fixture text NOT NULL,
+    app text NOT NULL,
+    subscription_id text NOT NULL,
+    last_healthy_at timestamp with time zone,
+    CONSTRAINT release_event_routing_incidents_check CHECK ((resolved_at >= opened_at)),
+    CONSTRAINT release_event_routing_incidents_code_check CHECK ((code = ANY (ARRAY['subscriber_deployment_changed'::text, 'subscriber_route_missing'::text, 'subscriber_route_changed'::text, 'unexpected_subscription_match'::text])))
+);
+
+
+--
+-- Name: release_event_routing_receipt_watches; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_receipt_watches (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    incident_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    outbox_id bigint NOT NULL,
+    event_source text NOT NULL,
+    event_id text NOT NULL,
+    accepted_at timestamp with time zone NOT NULL,
+    started_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    next_check_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    status text DEFAULT 'watching'::text NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT release_event_routing_receipt_watches_check CHECK (((status = 'watching'::text) = (finished_at IS NULL))),
+    CONSTRAINT release_event_routing_receipt_watches_status_check CHECK ((status = ANY (ARRAY['watching'::text, 'verified_delivery'::text, 'eligible_for_recovery'::text, 'receipt_expired'::text, 'receipt_unavailable'::text])))
+);
+
+
+--
+-- Name: release_event_routing_recoveries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_recoveries (
+    job_id uuid NOT NULL,
+    incident_id uuid NOT NULL,
+    selection_sha256 text NOT NULL,
+    CONSTRAINT release_event_routing_recoveries_selection_sha256_check CHECK ((selection_sha256 ~ '^[a-f0-9]{64}$'::text))
+);
+
+
+--
+-- Name: release_event_routing_recovery_notices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_recovery_notices (
+    job_id uuid NOT NULL,
+    outbox_id bigint NOT NULL,
+    watch_id uuid NOT NULL,
+    queued_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL
+);
+
+
+--
+-- Name: release_event_routing_recovery_outcomes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_recovery_outcomes (
+    job_id uuid NOT NULL,
+    outbox_id bigint NOT NULL,
+    watch_id uuid NOT NULL,
+    stage text NOT NULL,
+    outcome text NOT NULL,
+    routing_reason text DEFAULT ''::text NOT NULL,
+    attempts integer NOT NULL,
+    completed_at timestamp with time zone,
+    recorded_at timestamp with time zone NOT NULL,
+    processed_at timestamp with time zone,
+    CONSTRAINT release_event_routing_recovery_outcomes_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT release_event_routing_recovery_outcomes_check CHECK ((((stage = 'routing'::text) AND (outcome = ANY (ARRAY['failed'::text, 'cancelled'::text, 'expired'::text, 'filtered'::text])) AND (routing_reason <> ''::text)) OR ((stage = 'handler'::text) AND (outcome = ANY (ARRAY['succeeded'::text, 'failed'::text, 'dead_lettered'::text, 'expired'::text, 'cancelled'::text, 'superseded'::text])) AND (routing_reason = ''::text)))),
+    CONSTRAINT release_event_routing_recovery_outcomes_stage_check CHECK ((stage = ANY (ARRAY['routing'::text, 'handler'::text])))
+);
+
+
+--
+-- Name: release_event_routing_retry_batch_deliveries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_retry_batch_deliveries (
+    batch_id uuid NOT NULL,
+    "position" integer NOT NULL,
+    job_id uuid NOT NULL,
+    outbox_id bigint NOT NULL,
+    accepted_at timestamp with time zone NOT NULL,
+    routing_generation bigint NOT NULL,
+    routing_state text DEFAULT 'pending'::text NOT NULL,
+    routing_reason text DEFAULT ''::text NOT NULL,
+    invocation_id uuid,
+    invocation_created_at timestamp with time zone,
+    replay_generation bigint,
+    terminal_state text,
+    terminal_attempts integer,
+    completed_at timestamp with time zone,
+    recorded_at timestamp with time zone,
+    CONSTRAINT release_event_routing_retry_batch_deli_routing_generation_check CHECK ((routing_generation > 0)),
+    CONSTRAINT release_event_routing_retry_batch_deliveri_terminal_state_check CHECK ((terminal_state = ANY (ARRAY['succeeded'::text, 'failed'::text, 'dead_lettered'::text, 'expired'::text, 'cancelled'::text, 'superseded'::text]))),
+    CONSTRAINT release_event_routing_retry_batch_deliverie_routing_state_check CHECK ((routing_state = ANY (ARRAY['pending'::text, 'failed'::text, 'filtered'::text, 'cancelled'::text, 'enqueued'::text])))
+);
+
+
+--
+-- Name: release_event_routing_retry_batch_handler_replays; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_retry_batch_handler_replays (
+    batch_id uuid NOT NULL,
+    "position" integer NOT NULL,
+    invocation_id uuid NOT NULL,
+    invocation_created_at timestamp with time zone NOT NULL,
+    replay_generation bigint NOT NULL,
+    terminal_state text,
+    terminal_attempts integer,
+    completed_at timestamp with time zone,
+    recorded_at timestamp with time zone,
+    CONSTRAINT release_event_routing_retry_batch_handler__terminal_state_check CHECK ((terminal_state = ANY (ARRAY['succeeded'::text, 'failed'::text, 'dead_lettered'::text, 'expired'::text, 'cancelled'::text, 'superseded'::text])))
+);
+
+
+--
+-- Name: release_event_routing_retry_batch_items; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_retry_batch_items (
+    batch_id uuid NOT NULL,
+    "position" integer NOT NULL,
+    job_id uuid NOT NULL,
+    outbox_id bigint NOT NULL,
+    generation bigint NOT NULL,
+    accepted_at timestamp with time zone NOT NULL,
+    event_source text,
+    event_id text,
+    state text DEFAULT 'pending'::text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    next_attempt_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    failed_attempts integer DEFAULT 0 NOT NULL,
+    contended_attempts integer DEFAULT 0 NOT NULL,
+    CONSTRAINT release_event_routing_retry_batch_item_contended_attempts_check CHECK ((contended_attempts >= 0)),
+    CONSTRAINT release_event_routing_retry_batch_items_check CHECK (((state = 'stopped'::text) = (reason <> ''::text))),
+    CONSTRAINT release_event_routing_retry_batch_items_failed_attempts_check CHECK ((failed_attempts >= 0)),
+    CONSTRAINT release_event_routing_retry_batch_items_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'waiting'::text, 'queued'::text, 'stopped'::text])))
+);
+
+
+--
+-- Name: release_event_routing_retry_batch_notices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_retry_batch_notices (
+    batch_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    publisher_org_id uuid,
+    next_check_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    processed_at timestamp with time zone
+);
+
+
+--
+-- Name: release_event_routing_retry_batches; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_retry_batches (
+    id uuid NOT NULL,
+    incident_id uuid NOT NULL,
+    actor_account_id uuid NOT NULL,
+    idempotency_key uuid NOT NULL,
+    selection_sha256 text NOT NULL,
+    confirmed_access jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    cancelled_at timestamp with time zone,
+    cancelled_by_account_id uuid
+);
+
+
+--
+-- Name: release_event_routing_retry_handler_notices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_retry_handler_notices (
+    batch_id uuid NOT NULL,
+    "position" integer NOT NULL,
+    account_id uuid NOT NULL,
+    publisher_org_id uuid,
+    queued_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    processed_at timestamp with time zone
+);
+
+
+--
+-- Name: release_event_routing_watches; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_routing_watches (
+    window_id uuid NOT NULL,
+    checked_revision bigint NOT NULL,
+    checked_at timestamp with time zone NOT NULL,
+    healthy_checked_at timestamp with time zone,
+    CONSTRAINT release_event_routing_watches_checked_revision_check CHECK ((checked_revision >= 0))
+);
+
+
+--
+-- Name: release_event_windows; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_event_windows (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    app_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    previous_deployment_id uuid,
+    checked_project_rollback_id uuid,
+    opened_at timestamp with time zone NOT NULL,
+    closed_at timestamp with time zone,
+    replacement_deployment_id uuid,
+    CONSTRAINT release_event_windows_check CHECK (((closed_at IS NOT NULL) OR (replacement_deployment_id IS NULL))),
+    CONSTRAINT release_event_windows_check1 CHECK (((closed_at IS NULL) OR (closed_at >= opened_at)))
+);
+
+
+--
 -- Name: release_freezes; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -67756,6 +69720,8 @@ CREATE TABLE public.scenario_captured_events (
     oversized boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     event_id text,
+    fixture_invocation_id uuid,
+    event_time text,
     CONSTRAINT scenario_captured_events_check CHECK ((oversized = (data IS NULL))),
     CONSTRAINT scenario_captured_events_data_check CHECK (((data IS NULL) OR (octet_length((data)::text) <= 262144))),
     CONSTRAINT scenario_captured_events_event_id_check CHECK (((event_id IS NULL) OR ((char_length(event_id) >= 1) AND (char_length(event_id) <= 256)))),
@@ -68428,6 +70394,29 @@ CREATE TABLE public.service_recovery (
     CONSTRAINT service_recovery_failures_check CHECK (((failures >= 0) AND (failures <= 32))),
     CONSTRAINT service_recovery_status_check CHECK ((status = ANY (ARRAY['reconciling'::text, 'ready'::text, 'starting'::text, 'draining'::text, 'rolling_out'::text, 'waiting_capacity'::text, 'retrying_startup'::text, 'waiting_dependency'::text])))
 );
+
+
+--
+-- Name: serving_release_event_routing_windows; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.serving_release_event_routing_windows AS
+ SELECT w.id AS window_id,
+    w.deployment_id,
+    a.id AS app_id,
+    a.account_id,
+    a.slug,
+    d.revision,
+    COALESCE(f.revision, (0)::bigint) AS routing_revision
+   FROM (((((public.release_event_windows w
+     JOIN public.release_event_handler_check_subscribers s ON ((s.deployment_id = w.deployment_id)))
+     JOIN public.release_event_handler_checks c ON (((c.deployment_id = w.deployment_id) AND (c.status = 'passed'::text))))
+     JOIN public.deployments d ON (((d.id = w.deployment_id) AND (d.app_id = w.app_id))))
+     JOIN public.apps a ON (((a.id = w.app_id) AND (a.status <> 'deleted'::text))))
+     LEFT JOIN public.release_event_routing_fences f ON ((f.account_id = a.account_id)))
+  WHERE ((w.closed_at IS NULL) AND (d.id = public.full_production_event_release(a.id)) AND (c.artifact = public.release_event_handler_artifact(d.*)) AND (NOT (EXISTS ( SELECT 1
+           FROM public.production_event_releases(a.id) r(deployment_id, full_traffic)
+          WHERE (r.deployment_id <> d.id)))));
 
 
 --
@@ -73557,6 +75546,22 @@ ALTER TABLE ONLY public.canary_cache_preparations
 
 
 --
+-- Name: canary_event_loss_observations canary_event_loss_observations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.canary_event_loss_observations
+    ADD CONSTRAINT canary_event_loss_observations_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: canary_event_loss_pending canary_event_loss_pending_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.canary_event_loss_pending
+    ADD CONSTRAINT canary_event_loss_pending_pkey PRIMARY KEY (deployment_id, outbox_id);
+
+
+--
 -- Name: canary_route_gates canary_route_gates_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -75154,6 +77159,14 @@ ALTER TABLE ONLY public.deployment_full_traffic_intervals
 
 ALTER TABLE ONLY public.deployment_image_preparations
     ADD CONSTRAINT deployment_image_preparations_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: deployment_layer_uploads deployment_layer_uploads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_layer_uploads
+    ADD CONSTRAINT deployment_layer_uploads_pkey PRIMARY KEY (deployment_id);
 
 
 --
@@ -84389,6 +86402,302 @@ ALTER TABLE ONLY public.release_database_switches
 
 
 --
+-- Name: release_event_execution_replay_guards release_event_execution_replay_guards_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_execution_replay_guards
+    ADD CONSTRAINT release_event_execution_replay_guards_pkey PRIMARY KEY (invocation_id);
+
+
+--
+-- Name: release_event_execution_watches release_event_execution_watches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_execution_watches
+    ADD CONSTRAINT release_event_execution_watches_pkey PRIMARY KEY (window_id);
+
+
+--
+-- Name: release_event_handler_check_fixtures release_event_handler_check_fixtures_deployment_id_ordinal_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_handler_check_fixtures
+    ADD CONSTRAINT release_event_handler_check_fixtures_deployment_id_ordinal_key UNIQUE (deployment_id, ordinal);
+
+
+--
+-- Name: release_event_handler_check_fixtures release_event_handler_check_fixtures_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_handler_check_fixtures
+    ADD CONSTRAINT release_event_handler_check_fixtures_pkey PRIMARY KEY (invocation_id);
+
+
+--
+-- Name: release_event_handler_check_hops release_event_handler_check_hops_invocation_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_handler_check_hops
+    ADD CONSTRAINT release_event_handler_check_hops_invocation_id_key UNIQUE (invocation_id);
+
+
+--
+-- Name: release_event_handler_check_hops release_event_handler_check_hops_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_handler_check_hops
+    ADD CONSTRAINT release_event_handler_check_hops_pkey PRIMARY KEY (fixture_invocation_id);
+
+
+--
+-- Name: release_event_handler_check_subscribers release_event_handler_check_subscribers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_handler_check_subscribers
+    ADD CONSTRAINT release_event_handler_check_subscribers_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: release_event_handler_checks release_event_handler_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_handler_checks
+    ADD CONSTRAINT release_event_handler_checks_pkey PRIMARY KEY (deployment_id);
+
+
+--
+-- Name: release_event_loss_watches release_event_loss_watches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_loss_watches
+    ADD CONSTRAINT release_event_loss_watches_pkey PRIMARY KEY (window_id);
+
+
+--
+-- Name: release_event_recovery_executions release_event_recovery_executions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_recovery_executions
+    ADD CONSTRAINT release_event_recovery_executions_pkey PRIMARY KEY (job_id, outbox_id);
+
+
+--
+-- Name: release_event_routing_deferred_retries release_event_routing_deferred_retries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_deferred_retries
+    ADD CONSTRAINT release_event_routing_deferred_retries_pkey PRIMARY KEY (job_id, outbox_id, generation);
+
+
+--
+-- Name: release_event_routing_fences release_event_routing_fences_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_fences
+    ADD CONSTRAINT release_event_routing_fences_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: release_event_routing_handler_retry_selections release_event_routing_handler_batch_id_actor_account_id_ide_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_handler_retry_selections
+    ADD CONSTRAINT release_event_routing_handler_batch_id_actor_account_id_ide_key UNIQUE (batch_id, actor_account_id, idempotency_key);
+
+
+--
+-- Name: release_event_routing_handler_followup_replays release_event_routing_handler_followup_replays_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_handler_followup_replays
+    ADD CONSTRAINT release_event_routing_handler_followup_replays_pkey PRIMARY KEY (selection_id, "position");
+
+
+--
+-- Name: release_event_routing_handler_retry_consumer_increase_wakes release_event_routing_handler_retry_consumer_increase_wake_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_handler_retry_consumer_increase_wakes
+    ADD CONSTRAINT release_event_routing_handler_retry_consumer_increase_wake_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: release_event_routing_handler_retry_consumer_wakes release_event_routing_handler_retry_consumer_wakes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_handler_retry_consumer_wakes
+    ADD CONSTRAINT release_event_routing_handler_retry_consumer_wakes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: release_event_routing_handler_retry_plan_wakes release_event_routing_handler_retry_plan_wakes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_handler_retry_plan_wakes
+    ADD CONSTRAINT release_event_routing_handler_retry_plan_wakes_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: release_event_routing_handler_retry_selection_items release_event_routing_handler_retry_selection_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_handler_retry_selection_items
+    ADD CONSTRAINT release_event_routing_handler_retry_selection_items_pkey PRIMARY KEY (selection_id, "position");
+
+
+--
+-- Name: release_event_routing_handler_retry_selection_notices release_event_routing_handler_retry_selection_notices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_handler_retry_selection_notices
+    ADD CONSTRAINT release_event_routing_handler_retry_selection_notices_pkey PRIMARY KEY (selection_id);
+
+
+--
+-- Name: release_event_routing_handler_retry_selections release_event_routing_handler_retry_selections_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_handler_retry_selections
+    ADD CONSTRAINT release_event_routing_handler_retry_selections_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: release_event_routing_incidents release_event_routing_incidents_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_incidents
+    ADD CONSTRAINT release_event_routing_incidents_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: release_event_routing_receipt_watches release_event_routing_receipt_incident_id_event_source_even_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_receipt_watches
+    ADD CONSTRAINT release_event_routing_receipt_incident_id_event_source_even_key UNIQUE (incident_id, event_source, event_id, accepted_at);
+
+
+--
+-- Name: release_event_routing_receipt_watches release_event_routing_receipt_watches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_receipt_watches
+    ADD CONSTRAINT release_event_routing_receipt_watches_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: release_event_routing_recoveries release_event_routing_recoveries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_recoveries
+    ADD CONSTRAINT release_event_routing_recoveries_pkey PRIMARY KEY (job_id);
+
+
+--
+-- Name: release_event_routing_recoveries release_event_routing_recoveries_selection_sha256_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_recoveries
+    ADD CONSTRAINT release_event_routing_recoveries_selection_sha256_key UNIQUE (selection_sha256);
+
+
+--
+-- Name: release_event_routing_recovery_notices release_event_routing_recovery_notices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_recovery_notices
+    ADD CONSTRAINT release_event_routing_recovery_notices_pkey PRIMARY KEY (job_id, outbox_id);
+
+
+--
+-- Name: release_event_routing_recovery_outcomes release_event_routing_recovery_outcomes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_recovery_outcomes
+    ADD CONSTRAINT release_event_routing_recovery_outcomes_pkey PRIMARY KEY (job_id, outbox_id);
+
+
+--
+-- Name: release_event_routing_retry_batches release_event_routing_retry_b_incident_id_actor_account_id__key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_retry_batches
+    ADD CONSTRAINT release_event_routing_retry_b_incident_id_actor_account_id__key UNIQUE (incident_id, actor_account_id, idempotency_key);
+
+
+--
+-- Name: release_event_routing_retry_batch_deliveries release_event_routing_retry_b_job_id_outbox_id_routing_gene_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_retry_batch_deliveries
+    ADD CONSTRAINT release_event_routing_retry_b_job_id_outbox_id_routing_gene_key UNIQUE (job_id, outbox_id, routing_generation);
+
+
+--
+-- Name: release_event_routing_retry_batch_deliveries release_event_routing_retry_batch_deliveries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_retry_batch_deliveries
+    ADD CONSTRAINT release_event_routing_retry_batch_deliveries_pkey PRIMARY KEY (batch_id, "position");
+
+
+--
+-- Name: release_event_routing_retry_batch_handler_replays release_event_routing_retry_batch_handler_replays_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_retry_batch_handler_replays
+    ADD CONSTRAINT release_event_routing_retry_batch_handler_replays_pkey PRIMARY KEY (batch_id, "position");
+
+
+--
+-- Name: release_event_routing_retry_batch_items release_event_routing_retry_batch_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_retry_batch_items
+    ADD CONSTRAINT release_event_routing_retry_batch_items_pkey PRIMARY KEY (batch_id, "position");
+
+
+--
+-- Name: release_event_routing_retry_batch_notices release_event_routing_retry_batch_notices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_retry_batch_notices
+    ADD CONSTRAINT release_event_routing_retry_batch_notices_pkey PRIMARY KEY (batch_id);
+
+
+--
+-- Name: release_event_routing_retry_batches release_event_routing_retry_batches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_retry_batches
+    ADD CONSTRAINT release_event_routing_retry_batches_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: release_event_routing_retry_handler_notices release_event_routing_retry_handler_notices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_retry_handler_notices
+    ADD CONSTRAINT release_event_routing_retry_handler_notices_pkey PRIMARY KEY (batch_id, "position");
+
+
+--
+-- Name: release_event_routing_watches release_event_routing_watches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_watches
+    ADD CONSTRAINT release_event_routing_watches_pkey PRIMARY KEY (window_id);
+
+
+--
+-- Name: release_event_windows release_event_windows_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_windows
+    ADD CONSTRAINT release_event_windows_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: release_freezes release_freezes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -89472,6 +91781,20 @@ CREATE INDEX canary_cache_preparations_due_idx ON public.canary_cache_preparatio
 
 
 --
+-- Name: canary_event_loss_observations_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX canary_event_loss_observations_account_idx ON public.canary_event_loss_observations USING btree (account_id);
+
+
+--
+-- Name: canary_event_loss_observations_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX canary_event_loss_observations_app_idx ON public.canary_event_loss_observations USING btree (app_id);
+
+
+--
 -- Name: ci_automation_events_due_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -90837,6 +93160,13 @@ CREATE INDEX deployment_image_preparations_pending_idx ON public.deployment_imag
 
 
 --
+-- Name: deployment_layer_uploads_pending_node_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_layer_uploads_pending_node_idx ON public.deployment_layer_uploads USING btree (node_id, created_at) WHERE (state = 'pending'::text);
+
+
+--
 -- Name: deployment_logs_seq_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -91705,6 +94035,13 @@ CREATE INDEX event_execution_roots_owner_idx ON public.event_execution_roots USI
 
 
 --
+-- Name: event_execution_roots_release_watch_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX event_execution_roots_release_watch_idx ON public.event_execution_roots USING btree (release_event_watch_id, accepted_at, root_invocation_id) WHERE (release_event_watch_id IS NOT NULL);
+
+
+--
 -- Name: event_execution_roots_retention_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -91943,6 +94280,13 @@ CREATE INDEX event_recovery_jobs_notification_health_idx ON public.event_recover
 
 
 --
+-- Name: event_recovery_jobs_release_window_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX event_recovery_jobs_release_window_idx ON public.event_recovery_jobs USING btree (release_event_window_id, created_at DESC, id DESC) WHERE (release_event_window_id IS NOT NULL);
+
+
+--
 -- Name: event_replay_job_items_due_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -91975,6 +94319,13 @@ CREATE INDEX event_replay_jobs_account_idx ON public.event_replay_jobs USING btr
 --
 
 CREATE UNIQUE INDEX event_replay_jobs_active_target_idx ON public.event_replay_jobs USING btree (account_id, app_id, consumer_kind, subscription_id) WHERE (state = 'running'::text);
+
+
+--
+-- Name: event_replay_jobs_release_window_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX event_replay_jobs_release_window_idx ON public.event_replay_jobs USING btree (release_event_window_id, created_at DESC, id DESC) WHERE (release_event_window_id IS NOT NULL);
 
 
 --
@@ -97914,6 +100265,300 @@ CREATE INDEX release_database_switches_target_deployment ON public.release_datab
 
 
 --
+-- Name: release_event_execution_rollbacks_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_execution_rollbacks_due_idx ON public.release_event_execution_watches USING btree (rollback_due_at, window_id) WHERE ((rollback_due_at IS NOT NULL) AND (rollback_blocked_at IS NULL));
+
+
+--
+-- Name: release_event_execution_watches_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_execution_watches_due_idx ON public.release_event_execution_watches USING btree (next_check_at, window_id) WHERE (finished_at IS NULL);
+
+
+--
+-- Name: release_event_handler_checks_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_handler_checks_due_idx ON public.release_event_handler_checks USING btree (next_check_at, deployment_id) WHERE (status = 'running'::text);
+
+
+--
+-- Name: release_event_loss_rollbacks_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_loss_rollbacks_due_idx ON public.release_event_loss_watches USING btree (rollback_due_at, window_id) WHERE ((rollback_due_at IS NOT NULL) AND (rollback_operation_id IS NULL) AND (rollback_blocked_at IS NULL));
+
+
+--
+-- Name: release_event_loss_watches_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_loss_watches_due_idx ON public.release_event_loss_watches USING btree (next_check_at, window_id) WHERE (finished_at IS NULL);
+
+
+--
+-- Name: release_event_recovery_execution_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_recovery_execution_pending_idx ON public.release_event_recovery_executions USING btree (invocation_id, invocation_created_at, replay_generation) WHERE (terminal_state IS NULL);
+
+
+--
+-- Name: release_event_routing_deferred_retries_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_deferred_retries_due_idx ON public.release_event_routing_deferred_retries USING btree (next_attempt_at, job_id, outbox_id, generation) WHERE (state = 'waiting'::text);
+
+
+--
+-- Name: release_event_routing_followup_protection_warn_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_followup_protection_warn_due_idx ON public.release_event_routing_handler_retry_selections USING btree (receipt_protection_until, id) WHERE ((protection_warning_processed_at IS NULL) AND (receipt_protection_until IS NOT NULL));
+
+
+--
+-- Name: release_event_routing_handler_followup_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_handler_followup_due_idx ON public.release_event_routing_handler_retry_selection_items USING btree (followup_due_at, selection_id, "position") WHERE ((followup_due_at IS NOT NULL) AND (state = ANY (ARRAY['pending'::text, 'waiting'::text])));
+
+
+--
+-- Name: release_event_routing_handler_followup_inv_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_handler_followup_inv_idx ON public.release_event_routing_handler_followup_replays USING btree (invocation_id, invocation_created_at, replay_generation) WHERE (terminal_state IS NULL);
+
+
+--
+-- Name: release_event_routing_handler_followup_notice_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_handler_followup_notice_due_idx ON public.release_event_routing_handler_retry_selection_notices USING btree (followup_due_at, selection_id) WHERE ((followup_due_at IS NOT NULL) AND (processed_at IS NULL));
+
+
+--
+-- Name: release_event_routing_handler_followup_receipt_holds; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_handler_followup_receipt_holds ON public.release_event_routing_handler_retry_selection_items USING btree (protected_outbox_id, accepted_at) WHERE ((protected_outbox_id IS NOT NULL) AND (state = ANY (ARRAY['pending'::text, 'waiting'::text])));
+
+
+--
+-- Name: release_event_routing_handler_followup_source_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_handler_followup_source_idx ON public.release_event_routing_handler_retry_selection_items USING btree (invocation_id, invocation_created_at, replay_generation, "position") WHERE (followup_due_at IS NOT NULL);
+
+
+--
+-- Name: release_event_routing_handler_retry_active_followup_source_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_handler_retry_active_followup_source_idx ON public.release_event_routing_handler_retry_selection_items USING btree (invocation_id) WHERE ((state = ANY (ARRAY['pending'::text, 'waiting'::text])) AND (followup_due_at IS NOT NULL));
+
+
+--
+-- Name: release_event_routing_handler_retry_consumer_wait_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_handler_retry_consumer_wait_idx ON public.release_event_routing_handler_retry_selection_items USING btree (capacity_wait_account_id, capacity_wait_app_id, capacity_wait_subscription_id, capacity_wait_started_at, selection_id, "position") WHERE ((state = 'waiting'::text) AND (wait_reason = 'delivery_capacity'::text) AND (capacity_wait_started_at IS NOT NULL));
+
+
+--
+-- Name: release_event_routing_handler_retry_consumer_wakes_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_handler_retry_consumer_wakes_expiry_idx ON public.release_event_routing_handler_retry_consumer_wakes USING btree (expires_at, id);
+
+
+--
+-- Name: release_event_routing_handler_retry_consumer_wakes_key_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_handler_retry_consumer_wakes_key_idx ON public.release_event_routing_handler_retry_consumer_wakes USING btree (account_id, app_id, subscription_id, released_at, id);
+
+
+--
+-- Name: release_event_routing_handler_retry_increase_wakes_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_handler_retry_increase_wakes_expiry_idx ON public.release_event_routing_handler_retry_consumer_increase_wakes USING btree (expires_at, id);
+
+
+--
+-- Name: release_event_routing_handler_retry_increase_wakes_key_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_handler_retry_increase_wakes_key_idx ON public.release_event_routing_handler_retry_consumer_increase_wakes USING btree (account_id, app_id, subscription_id, increased_at, id);
+
+
+--
+-- Name: release_event_routing_handler_retry_items_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_handler_retry_items_due_idx ON public.release_event_routing_handler_retry_selection_items USING btree (next_attempt_at, selection_id, "position") WHERE (state = ANY (ARRAY['pending'::text, 'waiting'::text]));
+
+
+--
+-- Name: release_event_routing_handler_retry_plan_wakes_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_handler_retry_plan_wakes_expiry_idx ON public.release_event_routing_handler_retry_plan_wakes USING btree (expires_at, account_id);
+
+
+--
+-- Name: release_event_routing_handler_retry_ready_wake_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_handler_retry_ready_wake_idx ON public.release_event_routing_handler_retry_selection_items USING btree (pending_wake_at) WHERE ((state = 'waiting'::text) AND (wait_reason = 'delivery_capacity'::text) AND (pending_wake_trigger = ANY (ARRAY['slot_release'::text, 'consumer_limit_increase'::text, 'account_plan_upgrade'::text])) AND (pending_wake_at = followup_due_at));
+
+
+--
+-- Name: release_event_routing_handler_retry_selections_latest_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_handler_retry_selections_latest_idx ON public.release_event_routing_handler_retry_selections USING btree (batch_id, created_at DESC, id DESC);
+
+
+--
+-- Name: release_event_routing_handler_selection_notices_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_handler_selection_notices_due_idx ON public.release_event_routing_handler_retry_selection_notices USING btree (next_check_at, selection_id) WHERE (processed_at IS NULL);
+
+
+--
+-- Name: release_event_routing_incidents_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX release_event_routing_incidents_open_idx ON public.release_event_routing_incidents USING btree (window_id) WHERE (resolved_at IS NULL);
+
+
+--
+-- Name: release_event_routing_incidents_window_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_incidents_window_idx ON public.release_event_routing_incidents USING btree (window_id, opened_at DESC, id DESC);
+
+
+--
+-- Name: release_event_routing_receipt_watches_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_receipt_watches_account_idx ON public.release_event_routing_receipt_watches USING btree (account_id) WHERE (status = 'watching'::text);
+
+
+--
+-- Name: release_event_routing_receipt_watches_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_receipt_watches_due_idx ON public.release_event_routing_receipt_watches USING btree (next_check_at, id) WHERE (status = 'watching'::text);
+
+
+--
+-- Name: release_event_routing_recoveries_incident_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_recoveries_incident_idx ON public.release_event_routing_recoveries USING btree (incident_id);
+
+
+--
+-- Name: release_event_routing_recovery_notices_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_recovery_notices_due_idx ON public.release_event_routing_recovery_notices USING btree (queued_at, job_id, outbox_id);
+
+
+--
+-- Name: release_event_routing_recovery_notices_watch_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_recovery_notices_watch_idx ON public.release_event_routing_recovery_notices USING btree (watch_id);
+
+
+--
+-- Name: release_event_routing_recovery_outcomes_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_recovery_outcomes_due_idx ON public.release_event_routing_recovery_outcomes USING btree (recorded_at, job_id, outbox_id) WHERE (processed_at IS NULL);
+
+
+--
+-- Name: release_event_routing_recovery_outcomes_watch_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_recovery_outcomes_watch_idx ON public.release_event_routing_recovery_outcomes USING btree (watch_id);
+
+
+--
+-- Name: release_event_routing_retry_batch_delivery_inv_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_retry_batch_delivery_inv_idx ON public.release_event_routing_retry_batch_deliveries USING btree (invocation_id, invocation_created_at, replay_generation) WHERE ((invocation_id IS NOT NULL) AND (terminal_state IS NULL));
+
+
+--
+-- Name: release_event_routing_retry_batch_handler_replay_inv_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_retry_batch_handler_replay_inv_idx ON public.release_event_routing_retry_batch_handler_replays USING btree (invocation_id, invocation_created_at, replay_generation) WHERE (terminal_state IS NULL);
+
+
+--
+-- Name: release_event_routing_retry_batch_items_active_attempt_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_retry_batch_items_active_attempt_idx ON public.release_event_routing_retry_batch_items USING btree (job_id, outbox_id, generation) WHERE (state = ANY (ARRAY['pending'::text, 'waiting'::text]));
+
+
+--
+-- Name: release_event_routing_retry_batch_items_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_retry_batch_items_due_idx ON public.release_event_routing_retry_batch_items USING btree (next_attempt_at, batch_id, "position") WHERE (state = ANY (ARRAY['pending'::text, 'waiting'::text]));
+
+
+--
+-- Name: release_event_routing_retry_batch_notices_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_retry_batch_notices_due_idx ON public.release_event_routing_retry_batch_notices USING btree (next_check_at, batch_id) WHERE (processed_at IS NULL);
+
+
+--
+-- Name: release_event_routing_retry_batches_incident_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_retry_batches_incident_idx ON public.release_event_routing_retry_batches USING btree (incident_id, created_at DESC, id DESC);
+
+
+--
+-- Name: release_event_routing_retry_handler_notices_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_routing_retry_handler_notices_due_idx ON public.release_event_routing_retry_handler_notices USING btree (queued_at, batch_id, "position") WHERE (processed_at IS NULL);
+
+
+--
+-- Name: release_event_windows_deployment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_event_windows_deployment_idx ON public.release_event_windows USING btree (deployment_id, opened_at DESC);
+
+
+--
+-- Name: release_event_windows_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX release_event_windows_open_idx ON public.release_event_windows USING btree (app_id) WHERE (closed_at IS NULL);
+
+
+--
 -- Name: release_freezes_one_per_rollback; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -102608,6 +105253,13 @@ CREATE TRIGGER canary_cache_hold_notice AFTER UPDATE OF state ON public.canary_c
 
 
 --
+-- Name: event_fanout_outbox capture_canary_event_loss_receipt; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER capture_canary_event_loss_receipt AFTER INSERT ON public.event_fanout_outbox FOR EACH ROW EXECUTE FUNCTION public.capture_canary_event_loss_receipt();
+
+
+--
 -- Name: instances capture_environment_qualification_execution; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -102626,6 +105278,20 @@ CREATE TRIGGER capture_instance_capacity BEFORE INSERT OR UPDATE OF capacity_ram
 --
 
 CREATE TRIGGER capture_project_activation_baseline_snapshot BEFORE INSERT ON public.project_release_activation_receipts FOR EACH ROW EXECUTE FUNCTION public.capture_project_activation_baseline_snapshot();
+
+
+--
+-- Name: release_event_execution_watches capture_release_event_execution_rollback_policy; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER capture_release_event_execution_rollback_policy BEFORE INSERT ON public.release_event_execution_watches FOR EACH ROW EXECUTE FUNCTION public.capture_release_event_execution_rollback_policy();
+
+
+--
+-- Name: release_event_loss_watches capture_release_event_loss_rollback_policy; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER capture_release_event_loss_rollback_policy BEFORE INSERT ON public.release_event_loss_watches FOR EACH ROW EXECUTE FUNCTION public.capture_release_event_loss_rollback_policy();
 
 
 --
@@ -103122,6 +105788,13 @@ CREATE TRIGGER clone_wake_dispatch_truncate BEFORE TRUNCATE ON public.project_en
 
 
 --
+-- Name: deployments close_canary_event_loss_observation; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER close_canary_event_loss_observation AFTER UPDATE OF status, rollout_state, deleted_at ON public.deployments FOR EACH ROW WHEN (((old.canary_total_steps > 0) AND (old.status = 'live'::text) AND (old.rollout_state = ANY (ARRAY['pending'::text, 'rolling_out'::text])) AND ((new.status <> 'live'::text) OR (new.rollout_state <> ALL (ARRAY['pending'::text, 'rolling_out'::text])) OR (new.deleted_at IS NOT NULL)))) EXECUTE FUNCTION public.close_canary_event_loss_observation();
+
+
+--
 -- Name: cluster_signing_keys cluster_signing_keys_changed_trg; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -103525,6 +106198,13 @@ CREATE TRIGGER deployment_capture_public_build_urls AFTER INSERT ON public.deplo
 --
 
 CREATE TRIGGER deployment_dependency_release_check BEFORE UPDATE OF status ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.check_project_dependency_release();
+
+
+--
+-- Name: deployments deployment_event_subscriptions_cutover; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER deployment_event_subscriptions_cutover AFTER INSERT OR UPDATE OF status, traffic_percent, rollout_state, deleted_at ON public.deployments DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.apply_serving_event_subscription_release();
 
 
 --
@@ -104431,6 +107111,13 @@ CREATE TRIGGER event_recovery_workflow_result BEFORE DELETE OR UPDATE OF status,
 
 
 --
+-- Name: events event_release_acceptance_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER event_release_acceptance_fence BEFORE INSERT ON public.events FOR EACH ROW EXECUTE FUNCTION public.lock_release_event_acceptance();
+
+
+--
 -- Name: event_replay_jobs event_replay_job_keep_ended; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -104900,6 +107587,13 @@ CREATE TRIGGER guard_project_rollback_preparation BEFORE UPDATE OF status, traff
 
 
 --
+-- Name: event_replay_job_items guard_release_event_routing_recovery; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER guard_release_event_routing_recovery BEFORE UPDATE OF state ON public.event_replay_job_items FOR EACH ROW WHEN (((new.state = 'enqueued'::text) AND (old.state IS DISTINCT FROM new.state))) EXECUTE FUNCTION public.guard_release_event_routing_recovery();
+
+
+--
 -- Name: deployments guard_verified_project_rollback; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -105093,6 +107787,13 @@ CREATE TRIGGER instances_started_at_set_trg BEFORE INSERT ON public.instances FO
 --
 
 CREATE TRIGGER instances_worker_admission_identity BEFORE UPDATE OF state, mode ON public.instances FOR EACH ROW EXECUTE FUNCTION public.guard_worker_admission_identity();
+
+
+--
+-- Name: event_subscriptions invalidate_canary_event_loss_matchers; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER invalidate_canary_event_loss_matchers AFTER INSERT OR DELETE OR UPDATE OF enabled, account_id, app_id, source, type, filter, schema_versions ON public.event_subscriptions FOR EACH ROW EXECUTE FUNCTION public.invalidate_canary_event_loss_matchers();
 
 
 --
@@ -107483,6 +110184,202 @@ CREATE TRIGGER release_env_runtime_configuration BEFORE INSERT OR DELETE OR UPDA
 
 
 --
+-- Name: deployments release_event_change_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_change_fence BEFORE INSERT OR UPDATE OF status, traffic_percent, rollout_state, deleted_at ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.lock_release_event_change();
+
+
+--
+-- Name: project_release_sets release_event_graph_change_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_graph_change_fence BEFORE INSERT OR UPDATE OF active ON public.project_release_sets FOR EACH ROW EXECUTE FUNCTION public.sync_production_graph_event_cutover();
+
+
+--
+-- Name: project_release_sets release_event_graph_cutover; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER release_event_graph_cutover AFTER INSERT OR UPDATE OF active ON public.project_release_sets DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.sync_production_graph_event_cutover();
+
+
+--
+-- Name: deployment_event_subscription_intents release_event_handler_check_policy; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_handler_check_policy AFTER INSERT ON public.deployment_event_subscription_intents FOR EACH ROW EXECUTE FUNCTION public.capture_release_event_handler_check();
+
+
+--
+-- Name: deployments release_event_handler_check_traffic; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_handler_check_traffic BEFORE UPDATE OF status, traffic_percent, scope, app_id, rootfs_key, rootfs_bytes, build_id, image_digest, runtime_base, handler, override_entrypoint, override_cmd, override_port, override_healthcheck, inferred_profile, api_hosting_receipt, full_rootfs_override, full_rootfs_allow_auto, sidecars ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.guard_release_event_handler_check();
+
+
+--
+-- Name: invocations release_event_handler_followup_execution; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_handler_followup_execution AFTER DELETE OR UPDATE OF state, replay_generation, completed_at, outcome ON public.invocations FOR EACH ROW EXECUTE FUNCTION public.record_release_event_routing_handler_followup_execution();
+
+
+--
+-- Name: release_event_handler_checks release_event_handler_hop_gate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_handler_hop_gate BEFORE UPDATE OF status ON public.release_event_handler_checks FOR EACH ROW EXECUTE FUNCTION public.guard_release_event_handler_hops();
+
+
+--
+-- Name: release_event_handler_checks release_event_handler_output_assertions; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_handler_output_assertions BEFORE UPDATE OF status ON public.release_event_handler_checks FOR EACH ROW EXECUTE FUNCTION public.guard_release_event_handler_output_assertions();
+
+
+--
+-- Name: deployments release_event_promotion_routing_gate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_promotion_routing_gate BEFORE UPDATE OF status, traffic_percent, app_id, scope ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.guard_release_event_promotion_routing();
+
+
+--
+-- Name: invocations release_event_recovery_result; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_recovery_result AFTER DELETE OR UPDATE OF state, replay_generation, completed_at, outcome ON public.invocations FOR EACH ROW EXECUTE FUNCTION public.record_release_event_recovery_result();
+
+
+--
+-- Name: invocations release_event_retry_batch_execution; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_retry_batch_execution AFTER DELETE OR UPDATE OF state, replay_generation, completed_at, outcome ON public.invocations FOR EACH ROW EXECUTE FUNCTION public.record_release_event_retry_batch_execution();
+
+
+--
+-- Name: event_replay_job_items release_event_retry_batch_routing; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_retry_batch_routing AFTER UPDATE OF state ON public.event_replay_job_items FOR EACH ROW WHEN (((old.state = ANY (ARRAY['pending'::text, 'processing'::text])) AND (new.state = ANY (ARRAY['failed'::text, 'filtered'::text, 'cancelled'::text, 'enqueued'::text])))) EXECUTE FUNCTION public.record_release_event_retry_batch_routing();
+
+
+--
+-- Name: apps release_event_routing_app_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_routing_app_fence AFTER UPDATE OF account_id, org_id, status, slug, project_id, preview_of_slug ON public.apps FOR EACH ROW WHEN (((((((old.account_id IS DISTINCT FROM new.account_id) OR (old.org_id IS DISTINCT FROM new.org_id)) OR (old.status IS DISTINCT FROM new.status)) OR (old.slug IS DISTINCT FROM new.slug)) OR (old.project_id IS DISTINCT FROM new.project_id)) OR (old.preview_of_slug IS DISTINCT FROM new.preview_of_slug))) EXECUTE FUNCTION public.advance_release_event_routing_fence();
+
+
+--
+-- Name: deployments release_event_routing_deployment_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_routing_deployment_fence AFTER INSERT OR DELETE OR UPDATE OF status, traffic_percent, app_id, scope, deleted_at, rollout_state, canary_total_steps, rootfs_key, rootfs_bytes, build_id, image_digest, runtime_base, handler, override_entrypoint, override_cmd, override_port, override_healthcheck, inferred_profile, api_hosting_receipt, full_rootfs_override, full_rootfs_allow_auto, sidecars ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.advance_release_event_routing_fence();
+
+
+--
+-- Name: event_replay_jobs release_event_routing_ended_job_outcomes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_routing_ended_job_outcomes AFTER UPDATE OF state ON public.event_replay_jobs FOR EACH ROW WHEN (((old.state = 'running'::text) AND (new.state = ANY (ARRAY['cancelled'::text, 'expired'::text, 'failed'::text])) AND (new.release_event_window_id IS NOT NULL))) EXECUTE FUNCTION public.capture_ended_release_event_routing_outcomes();
+
+
+--
+-- Name: event_delivery_slots release_event_routing_handler_retry_slot_deleted; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_routing_handler_retry_slot_deleted AFTER DELETE ON public.event_delivery_slots FOR EACH ROW WHEN (old.live) EXECUTE FUNCTION public.wake_release_event_routing_handler_retry_on_slot_release();
+
+
+--
+-- Name: event_delivery_slots release_event_routing_handler_retry_slot_settled; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_routing_handler_retry_slot_settled AFTER UPDATE OF live ON public.event_delivery_slots FOR EACH ROW WHEN ((old.live AND (NOT new.live))) EXECUTE FUNCTION public.wake_release_event_routing_handler_retry_on_slot_release();
+
+
+--
+-- Name: event_replay_job_items release_event_routing_item_outcome; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_routing_item_outcome AFTER UPDATE OF state, retryable ON public.event_replay_job_items FOR EACH ROW WHEN ((((old.state IS DISTINCT FROM new.state) OR (old.retryable IS DISTINCT FROM new.retryable)) AND ((new.state = ANY (ARRAY['cancelled'::text, 'filtered'::text])) OR ((new.state = 'failed'::text) AND (NOT new.retryable))))) EXECUTE FUNCTION public.capture_release_event_routing_item_outcome();
+
+
+--
+-- Name: org_memberships release_event_routing_membership_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_routing_membership_fence AFTER INSERT OR DELETE OR UPDATE OF account_id, org_id, role, removed_at ON public.org_memberships FOR EACH ROW EXECUTE FUNCTION public.advance_release_event_routing_fence();
+
+
+--
+-- Name: orgs release_event_routing_org_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_routing_org_fence AFTER UPDATE OF personal_org, deleted_pending, status ON public.orgs FOR EACH ROW WHEN ((((old.personal_org IS DISTINCT FROM new.personal_org) OR (old.deleted_pending IS DISTINCT FROM new.deleted_pending)) OR (old.status IS DISTINCT FROM new.status))) EXECUTE FUNCTION public.advance_release_event_routing_fence();
+
+
+--
+-- Name: project_release_sets release_event_routing_project_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_routing_project_fence AFTER INSERT OR DELETE OR UPDATE OF active, environment_slug, account_id, project_id ON public.project_release_sets FOR EACH ROW EXECUTE FUNCTION public.advance_release_event_routing_fence();
+
+
+--
+-- Name: project_release_members release_event_routing_project_member_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_routing_project_member_fence AFTER INSERT OR DELETE OR UPDATE ON public.project_release_members FOR EACH ROW EXECUTE FUNCTION public.advance_release_event_routing_fence();
+
+
+--
+-- Name: release_event_recovery_executions release_event_routing_recovery_notice; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_routing_recovery_notice AFTER UPDATE OF recorded_at ON public.release_event_recovery_executions FOR EACH ROW WHEN (((old.recorded_at IS NULL) AND (new.recorded_at IS NOT NULL))) EXECUTE FUNCTION public.queue_release_event_routing_recovery_notice();
+
+
+--
+-- Name: release_event_routing_retry_batch_handler_replays release_event_routing_retry_handler_notice; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_routing_retry_handler_notice AFTER UPDATE OF recorded_at ON public.release_event_routing_retry_batch_handler_replays FOR EACH ROW WHEN (((old.recorded_at IS NULL) AND (new.recorded_at IS NOT NULL) AND (new.terminal_state IS NOT NULL))) EXECUTE FUNCTION public.queue_release_event_routing_retry_handler_notice();
+
+
+--
+-- Name: scenario_test_action_policies release_event_routing_sandbox_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_routing_sandbox_fence AFTER INSERT OR DELETE ON public.scenario_test_action_policies FOR EACH ROW EXECUTE FUNCTION public.advance_release_event_routing_fence();
+
+
+--
+-- Name: event_subscriptions release_event_routing_subscription_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_routing_subscription_fence AFTER INSERT OR DELETE OR UPDATE OF account_id, app_id, enabled, source, type, filter, schema_versions, routing_retry_policy ON public.event_subscriptions FOR EACH ROW EXECUTE FUNCTION public.advance_release_event_routing_fence();
+
+
+--
+-- Name: event_subscription_work_bindings release_event_routing_work_fence; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER release_event_routing_work_fence AFTER INSERT OR DELETE OR UPDATE OF app_id, subscription_id ON public.event_subscription_work_bindings FOR EACH ROW EXECUTE FUNCTION public.advance_release_event_routing_fence();
+
+
+--
+-- Name: deployments release_event_window_cutover; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER release_event_window_cutover AFTER INSERT OR UPDATE OF status, traffic_percent, rollout_state, deleted_at ON public.deployments DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.record_release_event_window();
+
+
+--
 -- Name: app_environment_secret_refs release_secret_reference_presence; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -108477,6 +111374,20 @@ CREATE TRIGGER start_event_execution_coverage AFTER INSERT ON public.event_subsc
 
 
 --
+-- Name: release_event_windows start_release_event_execution_watch; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER start_release_event_execution_watch AFTER INSERT ON public.release_event_windows FOR EACH ROW EXECUTE FUNCTION public.start_release_event_execution_watch();
+
+
+--
+-- Name: release_event_windows start_release_event_loss_watch; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER start_release_event_loss_watch AFTER INSERT ON public.release_event_windows FOR EACH ROW EXECUTE FUNCTION public.start_release_event_loss_watch();
+
+
+--
 -- Name: status_incident_updates status_incident_updates_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -108796,6 +111707,13 @@ CREATE TRIGGER version_protection_versioning_fence BEFORE INSERT OR UPDATE ON pu
 --
 
 CREATE TRIGGER version_protection_write_fence BEFORE INSERT ON public.object_storage_write_admissions FOR EACH ROW EXECUTE FUNCTION public.fence_object_version_protection();
+
+
+--
+-- Name: release_event_routing_fences wake_release_event_routing_watch; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER wake_release_event_routing_watch AFTER INSERT OR UPDATE OF revision ON public.release_event_routing_fences FOR EACH ROW EXECUTE FUNCTION public.wake_release_event_routing_watch();
 
 
 --
@@ -112344,6 +115262,38 @@ ALTER TABLE ONLY public.canary_cache_preparations
 
 
 --
+-- Name: canary_event_loss_observations canary_event_loss_observations_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.canary_event_loss_observations
+    ADD CONSTRAINT canary_event_loss_observations_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: canary_event_loss_observations canary_event_loss_observations_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.canary_event_loss_observations
+    ADD CONSTRAINT canary_event_loss_observations_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: canary_event_loss_observations canary_event_loss_observations_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.canary_event_loss_observations
+    ADD CONSTRAINT canary_event_loss_observations_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployment_event_subscription_intents(deployment_id) ON DELETE CASCADE;
+
+
+--
+-- Name: canary_event_loss_pending canary_event_loss_pending_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.canary_event_loss_pending
+    ADD CONSTRAINT canary_event_loss_pending_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.canary_event_loss_observations(deployment_id) ON DELETE CASCADE;
+
+
+--
 -- Name: canary_route_gates canary_route_gates_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -114176,6 +117126,14 @@ ALTER TABLE ONLY public.deployment_image_preparations
 
 
 --
+-- Name: deployment_layer_uploads deployment_layer_uploads_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deployment_layer_uploads
+    ADD CONSTRAINT deployment_layer_uploads_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: deployment_logs deployment_logs_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -115893,6 +118851,14 @@ ALTER TABLE ONLY public.event_replay_job_items
 
 ALTER TABLE ONLY public.event_replay_jobs
     ADD CONSTRAINT event_replay_jobs_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: event_replay_jobs event_replay_jobs_release_event_window_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.event_replay_jobs
+    ADD CONSTRAINT event_replay_jobs_release_event_window_id_fkey FOREIGN KEY (release_event_window_id) REFERENCES public.release_event_windows(id) ON DELETE SET NULL;
 
 
 --
@@ -124869,6 +127835,278 @@ ALTER TABLE ONLY public.release_database_switches
 
 ALTER TABLE ONLY public.release_database_switches
     ADD CONSTRAINT release_database_switches_target_deployment_id_fkey FOREIGN KEY (target_deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_execution_replay_guards release_event_execution_replay_guards_invocation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_execution_replay_guards
+    ADD CONSTRAINT release_event_execution_replay_guards_invocation_id_fkey FOREIGN KEY (invocation_id) REFERENCES public.invocations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_execution_watches release_event_execution_watches_window_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_execution_watches
+    ADD CONSTRAINT release_event_execution_watches_window_id_fkey FOREIGN KEY (window_id) REFERENCES public.release_event_windows(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_handler_check_fixtures release_event_handler_check_fixtures_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_handler_check_fixtures
+    ADD CONSTRAINT release_event_handler_check_fixtures_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.release_event_handler_checks(deployment_id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_handler_check_hops release_event_handler_check_hops_fixture_invocation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_handler_check_hops
+    ADD CONSTRAINT release_event_handler_check_hops_fixture_invocation_id_fkey FOREIGN KEY (fixture_invocation_id) REFERENCES public.release_event_handler_check_fixtures(invocation_id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_handler_check_subscribers release_event_handler_check_subscrib_sandbox_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_handler_check_subscribers
+    ADD CONSTRAINT release_event_handler_check_subscrib_sandbox_deployment_id_fkey FOREIGN KEY (sandbox_deployment_id) REFERENCES public.deployments(id) ON DELETE SET NULL;
+
+
+--
+-- Name: release_event_handler_check_subscribers release_event_handler_check_subscribers_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_handler_check_subscribers
+    ADD CONSTRAINT release_event_handler_check_subscribers_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.release_event_handler_checks(deployment_id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_handler_check_subscribers release_event_handler_check_subscribers_sandbox_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_handler_check_subscribers
+    ADD CONSTRAINT release_event_handler_check_subscribers_sandbox_app_id_fkey FOREIGN KEY (sandbox_app_id) REFERENCES public.apps(id) ON DELETE SET NULL;
+
+
+--
+-- Name: release_event_handler_checks release_event_handler_checks_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_handler_checks
+    ADD CONSTRAINT release_event_handler_checks_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_handler_checks release_event_handler_checks_sandbox_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_handler_checks
+    ADD CONSTRAINT release_event_handler_checks_sandbox_app_id_fkey FOREIGN KEY (sandbox_app_id) REFERENCES public.apps(id) ON DELETE SET NULL;
+
+
+--
+-- Name: release_event_handler_checks release_event_handler_checks_sandbox_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_handler_checks
+    ADD CONSTRAINT release_event_handler_checks_sandbox_deployment_id_fkey FOREIGN KEY (sandbox_deployment_id) REFERENCES public.deployments(id) ON DELETE SET NULL;
+
+
+--
+-- Name: release_event_loss_watches release_event_loss_watches_window_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_loss_watches
+    ADD CONSTRAINT release_event_loss_watches_window_id_fkey FOREIGN KEY (window_id) REFERENCES public.release_event_windows(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_recovery_executions release_event_recovery_executions_job_id_outbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_recovery_executions
+    ADD CONSTRAINT release_event_recovery_executions_job_id_outbox_id_fkey FOREIGN KEY (job_id, outbox_id) REFERENCES public.event_replay_job_items(job_id, outbox_id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_deferred_retries release_event_routing_deferred_retries_job_id_outbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_deferred_retries
+    ADD CONSTRAINT release_event_routing_deferred_retries_job_id_outbox_id_fkey FOREIGN KEY (job_id, outbox_id) REFERENCES public.event_replay_job_items(job_id, outbox_id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_fences release_event_routing_fences_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_fences
+    ADD CONSTRAINT release_event_routing_fences_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_handler_followup_replays release_event_routing_handler_follow_selection_id_position_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_handler_followup_replays
+    ADD CONSTRAINT release_event_routing_handler_follow_selection_id_position_fkey FOREIGN KEY (selection_id, "position") REFERENCES public.release_event_routing_handler_retry_selection_items(selection_id, "position") ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_handler_retry_selection_notices release_event_routing_handler_retry_selectio_selection_id_fkey1; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_handler_retry_selection_notices
+    ADD CONSTRAINT release_event_routing_handler_retry_selectio_selection_id_fkey1 FOREIGN KEY (selection_id) REFERENCES public.release_event_routing_handler_retry_selections(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_handler_retry_selection_items release_event_routing_handler_retry_selection_selection_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_handler_retry_selection_items
+    ADD CONSTRAINT release_event_routing_handler_retry_selection_selection_id_fkey FOREIGN KEY (selection_id) REFERENCES public.release_event_routing_handler_retry_selections(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_handler_retry_selections release_event_routing_handler_retry_selections_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_handler_retry_selections
+    ADD CONSTRAINT release_event_routing_handler_retry_selections_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES public.release_event_routing_retry_batches(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_incidents release_event_routing_incidents_window_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_incidents
+    ADD CONSTRAINT release_event_routing_incidents_window_id_fkey FOREIGN KEY (window_id) REFERENCES public.release_event_windows(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_receipt_watches release_event_routing_receipt_watches_incident_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_receipt_watches
+    ADD CONSTRAINT release_event_routing_receipt_watches_incident_id_fkey FOREIGN KEY (incident_id) REFERENCES public.release_event_routing_incidents(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_recoveries release_event_routing_recoveries_job_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_recoveries
+    ADD CONSTRAINT release_event_routing_recoveries_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.event_replay_jobs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_recovery_notices release_event_routing_recovery_notices_job_id_outbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_recovery_notices
+    ADD CONSTRAINT release_event_routing_recovery_notices_job_id_outbox_id_fkey FOREIGN KEY (job_id, outbox_id) REFERENCES public.release_event_recovery_executions(job_id, outbox_id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_recovery_notices release_event_routing_recovery_notices_watch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_recovery_notices
+    ADD CONSTRAINT release_event_routing_recovery_notices_watch_id_fkey FOREIGN KEY (watch_id) REFERENCES public.release_event_routing_receipt_watches(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_recovery_outcomes release_event_routing_recovery_outcomes_job_id_outbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_recovery_outcomes
+    ADD CONSTRAINT release_event_routing_recovery_outcomes_job_id_outbox_id_fkey FOREIGN KEY (job_id, outbox_id) REFERENCES public.event_replay_job_items(job_id, outbox_id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_recovery_outcomes release_event_routing_recovery_outcomes_watch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_recovery_outcomes
+    ADD CONSTRAINT release_event_routing_recovery_outcomes_watch_id_fkey FOREIGN KEY (watch_id) REFERENCES public.release_event_routing_receipt_watches(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_retry_batch_deliveries release_event_routing_retry_batch_delive_batch_id_position_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_retry_batch_deliveries
+    ADD CONSTRAINT release_event_routing_retry_batch_delive_batch_id_position_fkey FOREIGN KEY (batch_id, "position") REFERENCES public.release_event_routing_retry_batch_items(batch_id, "position") ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_retry_batch_handler_replays release_event_routing_retry_batch_handle_batch_id_position_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_retry_batch_handler_replays
+    ADD CONSTRAINT release_event_routing_retry_batch_handle_batch_id_position_fkey FOREIGN KEY (batch_id, "position") REFERENCES public.release_event_routing_retry_batch_deliveries(batch_id, "position") ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_retry_batch_items release_event_routing_retry_batch_items_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_retry_batch_items
+    ADD CONSTRAINT release_event_routing_retry_batch_items_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES public.release_event_routing_retry_batches(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_retry_batch_notices release_event_routing_retry_batch_notices_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_retry_batch_notices
+    ADD CONSTRAINT release_event_routing_retry_batch_notices_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES public.release_event_routing_retry_batches(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_retry_batches release_event_routing_retry_batches_incident_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_retry_batches
+    ADD CONSTRAINT release_event_routing_retry_batches_incident_id_fkey FOREIGN KEY (incident_id) REFERENCES public.release_event_routing_incidents(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_retry_handler_notices release_event_routing_retry_handler_noti_batch_id_position_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_retry_handler_notices
+    ADD CONSTRAINT release_event_routing_retry_handler_noti_batch_id_position_fkey FOREIGN KEY (batch_id, "position") REFERENCES public.release_event_routing_retry_batch_handler_replays(batch_id, "position") ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_routing_watches release_event_routing_watches_window_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_routing_watches
+    ADD CONSTRAINT release_event_routing_watches_window_id_fkey FOREIGN KEY (window_id) REFERENCES public.release_event_windows(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_windows release_event_windows_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_windows
+    ADD CONSTRAINT release_event_windows_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_event_windows release_event_windows_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_event_windows
+    ADD CONSTRAINT release_event_windows_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --

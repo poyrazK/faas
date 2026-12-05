@@ -26,7 +26,7 @@ export type EdgeAttackModeStatus = {
    */
   started_at?: string;
   /**
-   * When attack mode ends
+   * When attack mode ends, or ended.
    */
   expires_at?: string;
   /**

@@ -2778,6 +2778,7 @@ type Deployment struct {
 	// production manifest deploy declares (ADR-20261101030512). nil records
 	// no intent; an empty slice declares none.
 	eventSubscriptionIntent *[]string
+	eventSubscriptionConfig *DeploymentEventSubscriptionConfig
 	releaseWorkerAttempt    string
 	releaseConfigAttempt    string
 	retryDeploymentID       string
@@ -4485,55 +4486,66 @@ const (
 	AppWebhookEventBuildFailed                             AppWebhookEvent = "build.failed"
 	AppWebhookEventDeploymentLive                          AppWebhookEvent = "deployment.live"
 	AppWebhookEventDeploymentFailed                        AppWebhookEvent = "deployment.failed"
-	AppWebhookEventRolloutCompleted                        AppWebhookEvent = "rollout.completed"
-	AppWebhookEventRolloutAborted                          AppWebhookEvent = "rollout.aborted"
-	AppWebhookEventErrorNew                                AppWebhookEvent = "error.new"
-	AppWebhookEventJobFinished                             AppWebhookEvent = "job.finished"
-	AppWebhookEventOperationFinished                       AppWebhookEvent = "operation.finished"
-	AppWebhookEventPreviewCreated                          AppWebhookEvent = "preview.created"
-	AppWebhookEventBudgetThreshold                         AppWebhookEvent = "budget.threshold"
-	AppWebhookEventUsageStatementFinalized                 AppWebhookEvent = "usage_statement.finalized"
-	AppWebhookEventPlatformTenantStatementFinalized        AppWebhookEvent = "platform_tenant.statement.finalized"
-	AppWebhookEventDebugRegressionDetected                 AppWebhookEvent = "debug.regression.detected"
-	AppWebhookEventDebugRegressionResolved                 AppWebhookEvent = "debug.regression.resolved"
-	AppWebhookEventRouteInsightDetected                    AppWebhookEvent = "routes.insight.detected"
-	AppWebhookEventRouteInsightResolved                    AppWebhookEvent = "routes.insight.resolved"
-	AppWebhookEventRouteMonitorViolated                    AppWebhookEvent = "routes.monitor.violated"
-	AppWebhookEventRouteMonitorEscalated                   AppWebhookEvent = "routes.monitor.escalated"
-	AppWebhookEventRouteMonitorRecovered                   AppWebhookEvent = "routes.monitor.recovered"
-	AppWebhookEventRouteHealthAborted                      AppWebhookEvent = "routes.health.aborted"
-	AppWebhookEventRouteHealthBlocked                      AppWebhookEvent = "routes.health.blocked"
-	AppWebhookEventRouteHealthResumed                      AppWebhookEvent = "routes.health.resumed"
-	AppWebhookEventProfileRouteRegressed                   AppWebhookEvent = "profile.route_regressed"
-	AppWebhookEventProfileRouteRecovered                   AppWebhookEvent = "profile.route_recovered"
-	AppWebhookEventProfileCaptureReady                     AppWebhookEvent = "profile.capture_ready"
-	AppWebhookEventProfileCaptureOOMLinked                 AppWebhookEvent = "profile.capture_oom_linked"
-	AppWebhookEventRouteRequirementsChanged                AppWebhookEvent = "routes.requirements.changed"
-	AppWebhookEventRouteRequirementsViolated               AppWebhookEvent = "routes.requirements.violated"
-	AppWebhookEventRouteRequirementsRecovered              AppWebhookEvent = "routes.requirements.recovered"
-	AppWebhookEventIssueCreated                            AppWebhookEvent = "issue.created"
-	AppWebhookEventIssueAssigned                           AppWebhookEvent = "issue.assigned"
-	AppWebhookEventIssueResolved                           AppWebhookEvent = "issue.resolved"
-	AppWebhookEventIssueReopened                           AppWebhookEvent = "issue.reopened"
-	AppWebhookEventIssueIgnored                            AppWebhookEvent = "issue.ignored"
-	AppWebhookEventIssueRegressed                          AppWebhookEvent = "issue.regressed"
-	AppWebhookEventIssueImpactThresholdReached             AppWebhookEvent = "issue.impact_threshold_reached"
-	AppWebhookEventRecoveryCompleted                       AppWebhookEvent = "event_recovery.completed"
-	AppWebhookEventRecoveryCancelled                       AppWebhookEvent = "event_recovery.cancelled"
-	AppWebhookEventRecoveryExpired                         AppWebhookEvent = "event_recovery.expired"
-	AppWebhookEventRecoveryExecutionFinished               AppWebhookEvent = "event_recovery.execution_finished"
-	AppWebhookEventWorkflowFinished                        AppWebhookEvent = "workflow.finished"
-	AppWebhookEventOutboundAIBudgetThreshold               AppWebhookEvent = "outbound.ai_budget.threshold"
-	AppWebhookEventOutboundAIQualityDrift                  AppWebhookEvent = "outbound.ai_quality.drift"
-	AppWebhookEventRecoveryQueueBlocked                    AppWebhookEvent = "stored_workflow.recovery_queue_blocked"
-	AppWebhookEventRecoveryHealthAlert                     AppWebhookEvent = "stored_workflow.recovery_health_alert"
-	AppWebhookEventRecoveryHealthRecovered                 AppWebhookEvent = "stored_workflow.recovery_health_recovered"
-	AppWebhookEventRecoveryPolicyPaused                    AppWebhookEvent = "stored_workflow.recovery_policy_paused"
-	AppWebhookEventRecoveryReviewFinished                  AppWebhookEvent = "stored_workflow.recovery_review_finished"
-	AppWebhookEventRecoveryReviewReady                     AppWebhookEvent = "stored_workflow.recovery_review_ready"
-	AppWebhookEventRecoveryExecutionAttention              AppWebhookEvent = "event_recovery.execution_attention"
-	AppWebhookEventRecoveryPollingStatus                   AppWebhookEvent = "stored_workflow.recovery_polling_status"
-	AppWebhookEventEnvironmentGitOpsChanged                AppWebhookEvent = "environment.gitops.changed"
+	AppWebhookEventReleaseEventLoss                        AppWebhookEvent = api.ReleaseEventLossWebhookEvent
+	AppWebhookEventReleaseRoutingDrift                     AppWebhookEvent = api.ReleaseEventRoutingDriftWebhook
+	AppWebhookEventReleaseRoutingRestored                  AppWebhookEvent = api.ReleaseEventRoutingRestoredWebhook
+	AppWebhookEventReleaseRoutingReceiptUpdated            AppWebhookEvent = api.ReleaseEventRoutingReceiptUpdatedWebhook
+	AppWebhookEventReleaseRoutingRecoveryFinished          AppWebhookEvent = api.ReleaseEventRoutingRecoveryFinishedWebhook
+	AppWebhookEventReleaseRoutingRetryBatchFinished        AppWebhookEvent = api.ReleaseEventRoutingRetryBatchFinishedWebhook
+	AppWebhookEventReleaseRoutingRetryHandlerFinished      AppWebhookEvent = api.ReleaseEventRoutingRetryHandlerFinishedWebhook
+
+	AppWebhookEventReleaseRoutingHandlerRetrySelectionFinished  AppWebhookEvent = api.ReleaseEventRoutingHandlerRetrySelectionFinishedWebhook
+	AppWebhookEventReleaseRoutingHandlerRetryProtectionExpiring AppWebhookEvent = api.ReleaseEventRoutingHandlerRetryProtectionExpiringWebhook
+
+	AppWebhookEventRolloutCompleted                 AppWebhookEvent = "rollout.completed"
+	AppWebhookEventRolloutAborted                   AppWebhookEvent = "rollout.aborted"
+	AppWebhookEventErrorNew                         AppWebhookEvent = "error.new"
+	AppWebhookEventJobFinished                      AppWebhookEvent = "job.finished"
+	AppWebhookEventOperationFinished                AppWebhookEvent = "operation.finished"
+	AppWebhookEventPreviewCreated                   AppWebhookEvent = "preview.created"
+	AppWebhookEventBudgetThreshold                  AppWebhookEvent = "budget.threshold"
+	AppWebhookEventUsageStatementFinalized          AppWebhookEvent = "usage_statement.finalized"
+	AppWebhookEventPlatformTenantStatementFinalized AppWebhookEvent = "platform_tenant.statement.finalized"
+	AppWebhookEventDebugRegressionDetected          AppWebhookEvent = "debug.regression.detected"
+	AppWebhookEventDebugRegressionResolved          AppWebhookEvent = "debug.regression.resolved"
+	AppWebhookEventRouteInsightDetected             AppWebhookEvent = "routes.insight.detected"
+	AppWebhookEventRouteInsightResolved             AppWebhookEvent = "routes.insight.resolved"
+	AppWebhookEventRouteMonitorViolated             AppWebhookEvent = "routes.monitor.violated"
+	AppWebhookEventRouteMonitorEscalated            AppWebhookEvent = "routes.monitor.escalated"
+	AppWebhookEventRouteMonitorRecovered            AppWebhookEvent = "routes.monitor.recovered"
+	AppWebhookEventRouteHealthAborted               AppWebhookEvent = "routes.health.aborted"
+	AppWebhookEventRouteHealthBlocked               AppWebhookEvent = "routes.health.blocked"
+	AppWebhookEventRouteHealthResumed               AppWebhookEvent = "routes.health.resumed"
+	AppWebhookEventProfileRouteRegressed            AppWebhookEvent = "profile.route_regressed"
+	AppWebhookEventProfileRouteRecovered            AppWebhookEvent = "profile.route_recovered"
+	AppWebhookEventProfileCaptureReady              AppWebhookEvent = "profile.capture_ready"
+	AppWebhookEventProfileCaptureOOMLinked          AppWebhookEvent = "profile.capture_oom_linked"
+	AppWebhookEventRouteRequirementsChanged         AppWebhookEvent = "routes.requirements.changed"
+	AppWebhookEventRouteRequirementsViolated        AppWebhookEvent = "routes.requirements.violated"
+	AppWebhookEventRouteRequirementsRecovered       AppWebhookEvent = "routes.requirements.recovered"
+	AppWebhookEventIssueCreated                     AppWebhookEvent = "issue.created"
+	AppWebhookEventIssueAssigned                    AppWebhookEvent = "issue.assigned"
+	AppWebhookEventIssueResolved                    AppWebhookEvent = "issue.resolved"
+	AppWebhookEventIssueReopened                    AppWebhookEvent = "issue.reopened"
+	AppWebhookEventIssueIgnored                     AppWebhookEvent = "issue.ignored"
+	AppWebhookEventIssueRegressed                   AppWebhookEvent = "issue.regressed"
+	AppWebhookEventIssueImpactThresholdReached      AppWebhookEvent = "issue.impact_threshold_reached"
+	AppWebhookEventRecoveryCompleted                AppWebhookEvent = "event_recovery.completed"
+	AppWebhookEventRecoveryCancelled                AppWebhookEvent = "event_recovery.cancelled"
+	AppWebhookEventRecoveryExpired                  AppWebhookEvent = "event_recovery.expired"
+	AppWebhookEventRecoveryExecutionFinished        AppWebhookEvent = "event_recovery.execution_finished"
+	AppWebhookEventWorkflowFinished                 AppWebhookEvent = "workflow.finished"
+	AppWebhookEventOutboundAIBudgetThreshold        AppWebhookEvent = "outbound.ai_budget.threshold"
+	AppWebhookEventOutboundAIQualityDrift           AppWebhookEvent = "outbound.ai_quality.drift"
+	AppWebhookEventRecoveryQueueBlocked             AppWebhookEvent = "stored_workflow.recovery_queue_blocked"
+	AppWebhookEventRecoveryHealthAlert              AppWebhookEvent = "stored_workflow.recovery_health_alert"
+	AppWebhookEventRecoveryHealthRecovered          AppWebhookEvent = "stored_workflow.recovery_health_recovered"
+	AppWebhookEventRecoveryPolicyPaused             AppWebhookEvent = "stored_workflow.recovery_policy_paused"
+	AppWebhookEventRecoveryReviewFinished           AppWebhookEvent = "stored_workflow.recovery_review_finished"
+	AppWebhookEventRecoveryReviewReady              AppWebhookEvent = "stored_workflow.recovery_review_ready"
+	AppWebhookEventRecoveryExecutionAttention       AppWebhookEvent = "event_recovery.execution_attention"
+	AppWebhookEventRecoveryPollingStatus            AppWebhookEvent = "stored_workflow.recovery_polling_status"
+	AppWebhookEventEnvironmentGitOpsChanged         AppWebhookEvent = "environment.gitops.changed"
 	// AppWebhookEventDataAPIChange is a Data API row change selected by a
 	// webhook's data_change rules (ADR-20261129210000).
 	AppWebhookEventDataAPIChange                  AppWebhookEvent = "data_api.change"
@@ -4574,6 +4586,12 @@ var AllAppWebhookEvents = []AppWebhookEvent{
 	AppWebhookEventBuildFailed,
 	AppWebhookEventDeploymentLive,
 	AppWebhookEventDeploymentFailed,
+	AppWebhookEventReleaseEventLoss,
+	AppWebhookEventReleaseRoutingDrift,
+	AppWebhookEventReleaseRoutingRestored,
+	AppWebhookEventReleaseRoutingReceiptUpdated,
+	AppWebhookEventReleaseRoutingRecoveryFinished,
+	AppWebhookEventReleaseRoutingHandlerRetryProtectionExpiring,
 	AppWebhookEventRolloutCompleted,
 	AppWebhookEventRolloutAborted,
 	AppWebhookEventErrorNew,

@@ -40,6 +40,9 @@ import (
 // "no change proposed" (matches the engine's pointer semantics:
 // every nested field is *T; nil = "don't touch").
 type DiffRequest struct {
+	// EventSubscriptions is the manifest-owned set to activate on production cutover.
+	// Omit it to leave the current set alone, or supply an empty array to clear it.
+	EventSubscriptions *[]EventSubscriptionSpec `json:"event_subscriptions,omitempty"`
 	// AppConfig is the per-app scalar patch. Optional — omit for
 	// a pure deployment-shape diff.
 	AppConfig *DiffAppConfigPatch `json:"app_config,omitempty"`

@@ -346,6 +346,20 @@ type SendAppMessageResponse struct {
 	TraceID        string `json:"trace_id,omitempty"`
 }
 
+// EventSubscriptionSpec is the declarative configuration owned by a release.
+type EventSubscriptionSpec struct {
+	Source             string                   `json:"source"`
+	Type               string                   `json:"type"`
+	Filter             json.RawMessage          `json:"filter"`
+	SchemaVersions     []string                 `json:"schema_versions,omitempty"`
+	RoutingRetryPolicy *EventRoutingRetryPolicy `json:"routing_retry_policy,omitempty"`
+	WorkPolicy         string                   `json:"work_policy,omitempty"`
+	WorkKey            string                   `json:"work_key,omitempty"`
+	WorkFairnessKey    string                   `json:"work_fairness_key,omitempty"`
+	WorkAction         string                   `json:"work_action,omitempty"`
+	Ordered            bool                     `json:"ordered,omitempty"`
+}
+
 // EventSubscriptionResponse is one manifest-declared subscription currently
 // reconciled for an app. Filter is the normalized JSON object used by the
 // router when matching published events.
@@ -415,6 +429,7 @@ type EventFanoutFailureResponse struct {
 // operator replay request for an event recipient.
 type EventFanoutAttemptResponse struct {
 	FilterReason      string    `json:"filter_reason,omitempty"`
+	FilterReasonCode  string    `json:"filter_reason_code,omitempty"`
 	RetryStopReason   string    `json:"retry_stop_reason,omitempty"`
 	CapacityScope     string    `json:"capacity_scope,omitempty"`
 	CapacityDeferrals int64     `json:"capacity_deferrals,omitempty"`
@@ -981,6 +996,11 @@ type RegisterScenarioTestRequest struct {
 	Members               []ScenarioTestWorkload  `json:"members"`
 	WebhookMode           string                  `json:"webhook_mode,omitempty"`
 	ActionEvidenceVersion int                     `json:"action_evidence_version,omitempty"`
+	// ScenarioTest marks a `gregale test` run, which needs the
+	// scenario-tests capability even with members only. A `gregale dev
+	// --all` group registers members only and omits it, so it stays open to
+	// every developer environment.
+	ScenarioTest bool `json:"scenario_test,omitempty"`
 }
 
 // RegisterScenarioTestResponse acknowledges durable capture before deployment.
@@ -3586,6 +3606,7 @@ type DeploymentResponse struct {
 	// StartupProbeFailure is omitted unless the startup probe recorded a non-2xx HTTP response.
 	StartupProbeFailure *StartupProbeFailure `json:"startup_probe_failure,omitempty"`
 
+	EventLossPromotion     *EventLossPromotionReport      `json:"event_loss_promotion,omitempty"`
 	CanaryCachePreflight   *DeploymentCachePreflight      `json:"canary_cache_preflight,omitempty"`
 	CanaryCachePreparation *CanaryCachePreparation        `json:"canary_cache_preparation,omitempty"`
 	Configuration          *DeploymentConfigurationStatus `json:"configuration,omitempty"`
@@ -4051,9 +4072,10 @@ type DeploymentAliasListResponse struct {
 // its own "min_instances required" presence rule. Splitting the
 // DTOs keeps each handler's contract crisp.
 type UpdateDeploymentTrafficRequest struct {
-	ExpectedMCPReadiness *MCPReadinessExpectation `json:"expected_mcp_readiness,omitempty"`
-	ExpectedReview       *AppReleaseReview        `json:"expected_review,omitempty"`
-	TrafficPercent       int                      `json:"traffic_percent"`
+	EventLossPolicy      *EventLossPromotionPolicy `json:"event_loss_policy,omitempty"`
+	ExpectedMCPReadiness *MCPReadinessExpectation  `json:"expected_mcp_readiness,omitempty"`
+	ExpectedReview       *AppReleaseReview         `json:"expected_review,omitempty"`
+	TrafficPercent       int                       `json:"traffic_percent"`
 	// An explicit empty id requires no live sibling with positive traffic.
 	ExpectedServingDeploymentID *string                     `json:"expected_serving_deployment_id,omitempty"`
 	ExpectedMCPAccessPolicy     *MCPAccessPolicyExpectation `json:"expected_mcp_access_policy,omitempty"`
@@ -14266,6 +14288,7 @@ type EventReceiptRoutingResponse struct {
 	RoutingRetryPolicy          *EventRoutingRetryPolicy `json:"routing_retry_policy,omitempty"`
 	RetrySpentMS                int64                    `json:"retry_spent_ms,omitempty"`
 	FilterReason                string                   `json:"filter_reason,omitempty"`
+	FilterReasonCode            string                   `json:"filter_reason_code,omitempty"`
 	RetryStopReason             string                   `json:"retry_stop_reason,omitempty"`
 	GenerationCapacityDeferrals *int                     `json:"generation_capacity_deferrals,omitempty"`
 	CapacityDeferrals           int                      `json:"capacity_deferrals"`
