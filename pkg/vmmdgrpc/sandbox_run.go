@@ -810,6 +810,17 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		return fcvm.SandboxWakeRequest{}, invalid("browser goes with a preset session, not image_key")
 	}
 	wake.EgressProxyID, wake.EgressProxySealed = start.GetEgressProxyId(), start.GetEgressProxySealed()
+	if l := start.GetLocale(); l != nil {
+		// ADR-20261204171327 §3: the values reach a shell, so each is
+		// checked against its pattern again here.
+		wake.Locale = api.SandboxLocaleSettings{Locale: l.GetLocale(), Timezone: l.GetTimezone()}
+		if l.GetHasGeo() {
+			wake.Locale.Geo = &api.SandboxGeolocation{Latitude: l.GetLatitude(), Longitude: l.GetLongitude(), Accuracy: int(l.GetAccuracyM())}
+		}
+		if msg := wake.Locale.Problem(); msg != "" || !wake.Browser {
+			return fcvm.SandboxWakeRequest{}, invalid("locale goes with a browser session and must be valid: " + msg)
+		}
+	}
 	if len(wake.EgressProxySealed) > 0 && wake.Network != api.SandboxNetworkWeb {
 		return fcvm.SandboxWakeRequest{}, invalid("egress_proxy needs network_mode web")
 	}

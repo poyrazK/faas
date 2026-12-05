@@ -373,6 +373,15 @@ type CreateSandboxRequest struct {
 	// SandboxBrowserActionsMax (ADR-20261203195815 §4); 0 is the plan's.
 	// It needs Browser or preset desktop.
 	MaxActions int `json:"max_actions,omitempty"`
+	// Locale (a BCP 47 tag such as de-DE), Timezone (an IANA zone such as
+	// Europe/Berlin) and Geolocation set what a browser or desktop
+	// session's pages and apps see (ADR-20261204171327 §1). Unset, a
+	// session leaving through an egress proxy that names its country takes
+	// that country's locale and timezone; otherwise en-US and UTC.
+	// Geolocation is for browser sessions only.
+	Locale      string              `json:"locale,omitempty"`
+	Timezone    string              `json:"timezone,omitempty"`
+	Geolocation *SandboxGeolocation `json:"geolocation,omitempty"`
 	// Pull and RegistryAuth go with Image, as on image runs: "always"
 	// re-pulls a cached image so a moved tag resolves again, and
 	// RegistryAuth is stored sealed on the image's runner job for its
@@ -506,6 +515,9 @@ type SandboxEgressProxy struct {
 	Port          int       `json:"port"`
 	AUPAcceptedAt time.Time `json:"aup_accepted_at"`
 	CreatedAt     time.Time `json:"created_at"`
+	// Country is the ISO 3166-1 country the proxy exits in, if named
+	// (ADR-20261204171327 §2).
+	Country string `json:"country,omitempty"`
 }
 
 // CreateSandboxEgressProxyRequest is POST /v1/sandbox-egress-proxies.
@@ -515,6 +527,10 @@ type CreateSandboxEgressProxyRequest struct {
 	Name      string `json:"name"`
 	URL       string `json:"url"`
 	AcceptAUP bool   `json:"accept_aup"`
+	// Country is the ISO 3166-1 country the proxy exits in (one of
+	// CountryDefaults): sessions through it default to its locale and
+	// timezone (ADR-20261204171327 §2).
+	Country string `json:"country,omitempty"`
 }
 
 // SandboxBrowserChallengeChannels is PUT
@@ -743,6 +759,11 @@ type Sandbox struct {
 	// StoredBytes is what the session keeps stored: its pause capture and
 	// its workspace volume's newest backup (ADR-20261122132055 §8).
 	StoredBytes int64 `json:"stored_bytes,omitempty"`
+	// Locale, Timezone and Geolocation are what the session was admitted
+	// with, a proxy country's defaults included (ADR-20261204171327 §1).
+	Locale      string              `json:"locale,omitempty"`
+	Timezone    string              `json:"timezone,omitempty"`
+	Geolocation *SandboxGeolocation `json:"geolocation,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a

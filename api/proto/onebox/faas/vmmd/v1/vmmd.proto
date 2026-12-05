@@ -3616,6 +3616,17 @@ message RunSandboxPause {
   string capture_id = 1;
 }
 
+// RunSandboxLocale is a browser session's locale, timezone and location
+// (ADR-20261204171327 §3): empty strings and has_geo false are unset.
+message RunSandboxLocale {
+  string locale = 1;
+  string timezone = 2;
+  bool has_geo = 3;
+  double latitude = 4;
+  double longitude = 5;
+  int32 accuracy_m = 6;
+}
+
 message RunSandboxStart {
   string instance = 1;
   string sandbox_id = 2;
@@ -3723,6 +3734,9 @@ message RunSandboxStart {
   // session (egress_proxy_unavailable), never sending it out unproxied.
   string egress_proxy_id = 33;
   bytes egress_proxy_sealed = 34;
+  // ADR-20261204171327 §3: the browser's locale, timezone and location,
+  // which vmmd puts in gregale-browser's start command.
+  RunSandboxLocale locale = 35;
 }
 
 // RunSandboxAction is one browser action on a live session

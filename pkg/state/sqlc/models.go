@@ -17943,6 +17943,7 @@ type SandboxEgressProxy struct {
 	AupAcceptedBy pgtype.UUID
 	AupAcceptedAt pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
+	Country       pgtype.Text
 }
 
 // ADR-20261027090013 §11 exposed sandbox ports; apid inserts and deletes rows; gatewayd-internal caches them to route preview hosts.
@@ -18019,6 +18020,11 @@ type SandboxSession struct {
 	// ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.
 	EgressProxyID pgtype.UUID
 	MaxActions    pgtype.Int4
+	Locale        pgtype.Text
+	Timezone      pgtype.Text
+	GeoLatitude   pgtype.Float8
+	GeoLongitude  pgtype.Float8
+	GeoAccuracyM  pgtype.Int4
 }
 
 type SandboxSessionCapture struct {
