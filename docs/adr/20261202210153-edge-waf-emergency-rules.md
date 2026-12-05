@@ -316,3 +316,44 @@ Rejected: charging slot waiting to the network's time budget (the flood's
 checks still queue and slip through until its budget runs out), and
 refusing every `busy` skip while a block rule applies (real users of a busy
 gateway would get 429s).
+
+## Amendment 6 (2026-12-05): fair share under pressure
+
+Amendment 4 left one way past a block rule: a flood spread over more than
+five networks, each under its fifth of the app's budget, spends the whole
+budget, and then every check of the app is skipped and passes unchecked
+(`budget`), the flood's exploit and the app's other clients alike. The
+fair-share choice was the user's (2026-12-05), over failing closed for the
+whole app, borrowing a node-wide spare and passing, or only alerting.
+
+1. Each app counts its active networks: those that asked for an emergency
+   check in the current `EdgeWAFEmergencyActiveNetworkWindow` (10 s) or the
+   one before it.
+2. While the app's budget is below
+   `EdgeWAFEmergencyFairSharePressurePercent` (50%) of its burst, a
+   network's share is the app's rate divided by its active networks, never
+   more than amendment 4's fifth, with a burst of two seconds of it. A
+   network over that share is a `network_budget` skip as in amendment 4:
+   refused with 429 while a block rule applies, passed unchecked with only
+   observe rules. Refusals cost no check time, so the app's budget recovers
+   and its light networks keep being checked.
+3. Outside pressure nothing changes: an app with many quiet visitors and
+   one busy network keeps the fifth per network.
+
+In a simulation (`TestAdmitEmergencyFairShare`: ten networks at 40 ms/s
+each and forty at 1 ms/s against the 250 ms/s budget) the light networks'
+checks went from all skipped to all checked, and the app still checks close
+to its whole rate.
+
+Consequences: under a flood from many networks, the networks sending most
+get 429s while a block rule applies, and the app's other clients stay
+checked and served. A flood that keeps adding networks it has not used
+before still gets each new network's first burst checked against the
+app's budget, and a botnet spread so wide that its share is below one
+check every few seconds also leaves real users of the app with 429s while
+it lasts; excluding the rule for the app, or switching it to observe, are
+the remedies, as in amendment 4.
+
+Rejected: failing closed for the whole app (a distributed flood becomes an
+outage for every user), borrowing from a node-wide spare and then passing
+(raises the bar but still passes once the spare is gone), and alerting only.

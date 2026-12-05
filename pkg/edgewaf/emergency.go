@@ -323,7 +323,7 @@ func (i *Inspector) admitEmergency(appID, network string, estimateMs float64) st
 	i.emergencyMu.Lock()
 	defer i.emergencyMu.Unlock()
 	now := i.now()
-	if network != "" && !i.emergencyNetworkBudgets.admit(network, now, estimateMs) {
+	if network != "" && !i.emergencyNetworkBudgets.admitAt(network, now, estimateMs, i.emergencyNetworkShare(appID, network, now)) {
 		return gateway.WAFInlineSkipNetworkBudget
 	}
 	if !i.emergencyBudgets.admit(appID, now, estimateMs) {
@@ -333,6 +333,19 @@ func (i *Inspector) admitEmergency(appID, network string, estimateMs float64) st
 		return gateway.WAFInlineSkipBudget
 	}
 	return ""
+}
+
+// emergencyNetworkShare is network's share of appID's emergency budget: the
+// usual fifth or, while the app is under pressure, its fair share of the
+// app's rate among the app's active networks (amendment 6). A flood spread
+// over many networks is then refused network by network before it spends
+// the checks of the app's lighter clients. Called with emergencyMu held.
+func (i *Inspector) emergencyNetworkShare(appID, network string, now time.Time) budgetRate {
+	active := i.emergencyActive.seen(appID, network, now)
+	if !emergencyUnderPressure(i.emergencyBudgets.balance(appID, now)) {
+		return emergencyNetworkRate
+	}
+	return fairNetworkRate(active)
 }
 
 func (i *Inspector) settleEmergency(appID, network string, estimateMs float64, took time.Duration) {

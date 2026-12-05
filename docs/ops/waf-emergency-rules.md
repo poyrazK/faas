@@ -96,8 +96,12 @@ its share gets 429
 unchecked (`outcome="refused"`); with only observe rules it passes. A
 customer whose own backend sends thousands of requests a second from one
 /24 sees those 429s during a block rollout: exclude the rule for that app or
-switch it back to observe. A flood spread over many networks can still spend
-the app's whole budget, and those requests pass unchecked (`budget`).
+switch it back to observe. Once an app has spent half its budget, each
+network's share shrinks to the app's rate over the networks active in the
+last 10–20 s (amendment 6), so a flood spread over many networks is refused
+network by network and the app's lighter clients stay checked. Only a flood
+that keeps bringing networks it has not used before can still spend the
+app's whole budget; those requests pass unchecked (`budget`).
 `gatewayd_waf_emergency_exclusion_read_failures_total` counts failed reads of
 an app's exclusions; the gateway then serves the app as last read, within the
 stale window.
