@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/inboundverify"
 	"github.com/onebox-faas/faas/pkg/devbridge"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -144,6 +145,11 @@ func devBridgeWebhookReplayHeaders(original state.Invocation, receipt devbridge.
 	headers := make(http.Header)
 	for _, key := range []string{"content-type", "x-gregale-webhook-endpoint-id", "x-gregale-webhook-event-id", "x-gregale-webhook-provider"} {
 		if value := source[key]; value != "" {
+			headers.Set(key, value)
+		}
+	}
+	for key, value := range source {
+		if value != "" && inboundverify.IsProviderDeliveryHeader(key) {
 			headers.Set(key, value)
 		}
 	}
