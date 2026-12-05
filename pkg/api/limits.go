@@ -3473,6 +3473,31 @@ const (
 	FlagsMaxOwnerBytes = 128
 )
 
+// Analytics event sources and export (ADR 20261205221000). Structural
+// bounds; every plan with analytics retention gets them.
+const (
+	// AnalyticsIngestKeysPerEnvironment bounds active ingest keys.
+	AnalyticsIngestKeysPerEnvironment = 10
+	// AnalyticsIngestKeyOriginsMax bounds a browser key's allowed origins.
+	AnalyticsIngestKeyOriginsMax = 10
+	// AnalyticsIngestKeyRequestsPerSecond and AnalyticsIngestKeyBurst rate
+	// limit POST /v1/events per key.
+	AnalyticsIngestKeyRequestsPerSecond = 20
+	AnalyticsIngestKeyBurst             = 40
+	// AnalyticsRequestEventsPerRow caps the gregale.request events one
+	// collapsed request telemetry row becomes.
+	AnalyticsRequestEventsPerRow = 100
+	// AnalyticsExportPageRows bounds one download page.
+	AnalyticsExportPageRows = 10_000
+	// AnalyticsExportDestinationsPerEnvironment bounds bucket and webhook
+	// exports.
+	AnalyticsExportDestinationsPerEnvironment = 5
+	// AnalyticsExportBucketFileRows bounds one exported NDJSON file.
+	AnalyticsExportBucketFileRows = 100_000
+	// AnalyticsExportWebhookBatch bounds one webhook delivery.
+	AnalyticsExportWebhookBatch = 500
+)
+
 // Product analytics bounds (ADR 20261117084505). Retention is per plan:
 // Limits.AnalyticsRetentionDays; events share Limits.FlagEventsPerMonth.
 const (
