@@ -1,9 +1,13 @@
 // Encode realistic server-action arguments with React's own client encoder
 // (encodeReply) and print them as corpus JSONL (convert.py's format).
-// Usage: node gen.mjs <deps dir with node_modules> > react.jsonl
+// Usage: node scripts/waf-fp-corpus/react.mjs <deps dir with node_modules> > react.jsonl
 import { createRequire } from "node:module";
 import path from "node:path";
 
+if (!process.argv[2]) {
+  console.error("usage: node scripts/waf-fp-corpus/react.mjs <deps dir with node_modules> > react.jsonl");
+  process.exit(2);
+}
 const require = createRequire(path.join(process.argv[2], "package.json"));
 const { encodeReply } = require("react-server-dom-webpack/client.edge");
 

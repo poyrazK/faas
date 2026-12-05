@@ -136,8 +136,13 @@ func TestEmergencyLibraryCorpus(t *testing.T) {
 	for _, k := range keys {
 		t.Logf("%-16s %6d requests, %d matched", k, bySource[k].total, bySource[k].matched)
 	}
-	for rule, a := range attacks {
-		t.Logf("%s caught %d of %d labelled attacks", rule, a.matched, a.total)
+	rules := make([]string, 0, len(attacks))
+	for rule := range attacks {
+		rules = append(rules, rule)
+	}
+	sort.Strings(rules)
+	for _, rule := range rules {
+		t.Logf("%s caught %d of %d labelled attacks", rule, attacks[rule].matched, attacks[rule].total)
 	}
 	for _, m := range missed {
 		t.Logf("attack missed: %s", m)

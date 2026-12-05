@@ -18,11 +18,11 @@ gregalectl waf-emergency check --id GM-0004 --rule-file gm-0004.conf
 
 | Id | CVE | Matches | Watch for |
 |----|-----|---------|-----------|
-| GM-0001 | CVE-2021-44228 Log4Shell | `${jndi:`, or a `${` nested within 20 characters whose inner `${` is a Log4j lookup (`${lower:`, `${::-`, `${env:NAME`…), in the URI, headers, cookies or arguments, after URL, JavaScript (`\u007B`) and HTML-entity (`&lbrace;`) decoding | XML bodies are not inspected; very deep obfuscation (nesting past 20 characters) is missed |
+| GM-0001 | CVE-2021-44228 Log4Shell | `${jndi:`, or a `${` nested within 20 characters whose inner `${` is a Log4j lookup (`${lower:`, `${::-`, `${env:NAME`…) or a short default (`${x:-j}`) followed by another `${` or by `ndi:`-style letters and a colon, in the URI, headers, cookies or arguments, after URL, JavaScript (`\u007B`) and HTML-entity (`&lbrace;`) decoding | XML bodies are not inspected; very deep obfuscation (nesting past 20 characters) is missed |
 | GM-0002 | CVE-2022-22965 Spring4Shell | an argument named `class.module.classLoader.…` | none expected |
-| GM-0003 | CVE-2022-42889 Text4Shell | `${script:`, `${dns:` or `${url:<charset>:<scheme>:` in the URI, headers or arguments, decoded like GM-0001 | none expected: Spring `${url:default}` placeholders and Grafana `${url:raw}` variables do not match |
+| GM-0003 | CVE-2022-42889 Text4Shell | `${script:`, `${dns:` or `${url:<charset>:<scheme>:` (a scheme Java opens: http, https, file, ftp, jar, netdoc, mailto, gopher, jrt, ldap, rmi, dns) in the URI, headers or arguments, decoded like GM-0001 | none expected: Spring `${url:default}` placeholders and Grafana `${url:raw}` variables do not match |
 | GM-0004 | CVE-2025-29927 Next.js middleware bypass | any `x-middleware-subrequest` header from a client | Next.js before 15.2.3 / 14.2.25 adds this header to every `fetch` its middleware makes (patched releases do not), so a Gregale app called from an unpatched Next.js app's middleware matches: check matches by app before blocking |
-| GM-0005 | CVE-2025-55182 React Server Components | a flight reference into `__proto__` or `constructor` (`$1:__proto__`) in a form or body; React's escaped strings (`$$1:…`) and real path references (`$0:0:a:constructor`) do not match | phase 2: sees bodies only where `edge_waf_inline_body` is released |
+| GM-0005 | CVE-2025-55182 React Server Components | a flight reference with `__proto__` or `constructor` at any path segment (`$1:__proto__`, `$1:a:constructor`) in a form or body, also after JavaScript (`\u0024`) decoding; React's escaped strings (`$$1:…`) do not match | a real path reference through a customer object key named `constructor` matches (not seen in the React corpus); phase 2: it sees bodies only where `edge_waf_inline_body` is released |
 
 Add a rule with the next free GM number, an exploit sample and benign
 samples in `TestEmergencyLibrary`, and mode `observe`.

@@ -5,7 +5,7 @@
       "title": "Log4Shell JNDI lookup",
       "reference": "CVE-2021-44228",
       "mode": "observe",
-      "rule": "SecRule REQUEST_URI|REQUEST_HEADERS|REQUEST_COOKIES|ARGS \"@rx (?:\\$|&dollar;?)(?:\\{|&l(?:brace|cub);?)(?:jndi:|[^}]{0,20}(?:\\$|&dollar;?)(?:\\{|&l(?:brace|cub);?)(?:::-|(?:lower|upper|env|sys|date|base64|main|java|ctx|k8s|docker|bundle|map|sd|marker|web|event|jvmrunargs|jndi|spring|log4j):[^-]))\" \"id:10001,phase:2,t:none,t:urlDecodeUni,t:jsDecode,t:htmlEntityDecode,t:lowercase,msg:'Log4Shell JNDI lookup'\""
+      "rule": "SecRule REQUEST_URI|REQUEST_HEADERS|REQUEST_COOKIES|ARGS \"@rx (?:\\$|&dollar;?)(?:\\{|&l(?:brace|cub);?)(?:jndi:|[^}]{0,20}(?:\\$|&dollar;?)(?:\\{|&l(?:brace|cub);?)(?:::-|(?:lower|upper|env|sys|date|base64|main|java|ctx|k8s|docker|bundle|map|sd|marker|web|event|jvmrunargs|jndi|spring|log4j):[^-]|[^}]{0,20}:-[^}]{1,4}\\}(?:(?:\\$|&dollar;?)(?:\\{|&l(?:brace|cub);?)|[a-z]{0,4}:)))\" \"id:10001,phase:2,t:none,t:urlDecodeUni,t:jsDecode,t:htmlEntityDecode,t:lowercase,msg:'Log4Shell JNDI lookup'\""
     },
     {
       "id": "GM-0002",
@@ -19,7 +19,7 @@
       "title": "Text4Shell script, dns or url lookup",
       "reference": "CVE-2022-42889",
       "mode": "observe",
-      "rule": "SecRule REQUEST_URI|REQUEST_HEADERS|ARGS \"@rx (?:\\$|&dollar;?)(?:\\{|&l(?:brace|cub);?)(?:script:|dns:|url:[^:}]{1,30}:(?:https?|file|ftp|jar):)\" \"id:10003,phase:2,t:none,t:urlDecodeUni,t:jsDecode,t:htmlEntityDecode,t:lowercase,msg:'Text4Shell interpolation lookup'\""
+      "rule": "SecRule REQUEST_URI|REQUEST_HEADERS|ARGS \"@rx (?:\\$|&dollar;?)(?:\\{|&l(?:brace|cub);?)(?:script:|dns:|url:[^:}]{1,30}:(?:https?|file|ftp|jar|netdoc|mailto|gopher|jrt|ldaps?|rmi|dns):)\" \"id:10003,phase:2,t:none,t:urlDecodeUni,t:jsDecode,t:htmlEntityDecode,t:lowercase,msg:'Text4Shell interpolation lookup'\""
     },
     {
       "id": "GM-0004",
@@ -33,7 +33,7 @@
       "title": "React Server Components prototype reference",
       "reference": "CVE-2025-55182",
       "mode": "observe",
-      "rule": "SecRule REQUEST_BODY|ARGS_POST \"@rx (?:^|[^$])\\$[0-9]+:(?:__proto__|constructor)\\b\" \"id:10005,phase:2,t:none,t:urlDecodeUni,msg:'React flight payload reaching a prototype'\""
+      "rule": "SecRule REQUEST_BODY|ARGS_POST \"@rx (?:^|[^$])\\$[0-9]+(?::[^\\\":\\s]*)*:(?:__proto__|constructor)\\b\" \"id:10005,phase:2,t:none,t:urlDecodeUni,t:jsDecode,msg:'React flight payload reaching a prototype'\""
     }
   ]
 }

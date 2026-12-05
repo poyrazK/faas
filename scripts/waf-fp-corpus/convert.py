@@ -13,7 +13,7 @@ rule, "other" ones (attacks of unrelated classes) are only reported.
   convert.py csic normalTrafficTraining.txt > csic.jsonl
   convert.py crs coreruleset/tests/regression/tests > crs.jsonl
 
-See docs/ops/waf-emergency-rules.md for where to get both inputs.
+See deploy/waf-emergency/README.md for where to get both inputs.
 """
 
 import base64
