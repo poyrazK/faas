@@ -9046,6 +9046,84 @@ Inspect requests, traces, issues, profiles and regressions
 
 `gregale debug [<subcommand>] [flags] <slug> [<request-id>]`
 
+### debug incident
+
+advance · note
+
+#### debug incident advance
+
+Advance a saved incident by one step
+
+`gregale debug incident advance [--incident-dir <DIR>] [--latest] [--actionable] [--root <DIR>] [--app <SLUG>] [--env <ENV>] [--after <RFC3339>] [--rollback-operation <UUID>] [--follow-replacement <DEPLOYMENT_ID>] [--wait <DURATION>] [--save-on-failure] [--for-follow-up <NOTE_ID>] [--dry-run] [--expect-plan <SHA256>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--incident-dir <DIR>` | private directory containing the saved incident |  |
+| `--latest` | select the newest saved incident for the app and environment |  |
+| `--actionable` | select the newest unresolved incident whose next step is available now (requires --latest) |  |
+| `--root <DIR>` | directory to search with --latest (defaults to the current directory) |  |
+| `--app <SLUG>` | app slug for --latest (defaults to linked context) |  |
+| `--env <ENV>` | environment for --latest (also --environment) |  |
+| `--after <RFC3339>` | recorded change completion time |  |
+| `--rollback-operation <UUID>` | exact rollback operation UUID (exclusive with --after) |  |
+| `--follow-replacement <DEPLOYMENT_ID>` | verify an exact deployment from the saved replacement candidates |  |
+| `--wait <DURATION>` | maximum time to wait for the next capture or verification |  |
+| `--save-on-failure` | collect and save evidence after a failed replacement check |  |
+| `--for-follow-up <NOTE_ID>` | record verification as progress on an open follow-up in --incident-dir |  |
+| `--dry-run` | preview the selected incident and next step offline |  |
+| `--expect-plan <SHA256>` | continue only if the fingerprint from a dry-run preview still matches |  |
+
+Examples:
+
+```sh
+gregale debug incident advance --incident-dir checkout-incident --wait 10m
+gregale debug incident advance --latest --wait 5m
+gregale debug incident advance --latest --actionable
+gregale debug incident advance --latest --actionable --dry-run
+gregale debug incident advance --latest --app checkout --env staging --root ./incidents
+gregale debug incident advance --incident-dir checkout-incident --after "$CHANGE_TIME" --wait 10m
+gregale debug incident advance --incident-dir checkout-incident --follow-replacement "$DEPLOYMENT_ID" --wait 10m
+gregale debug incident advance --incident-dir checkout-incident --follow-replacement "$DEPLOYMENT_ID" --wait 10m --save-on-failure
+```
+
+Choose --incident-dir DIR or --latest. With --actionable, selection uses saved next steps that are available now. Use --dry-run to preview the action and get a guarded command for the selected directory. Use --json for the selected incident directory, action taken, resulting state, and next action.
+
+#### debug incident note
+
+Record an investigation note in a saved incident
+
+`gregale debug incident note <create>`
+
+##### debug incident note create
+
+Record an investigation note in a saved incident
+
+`gregale debug incident note create --incident-dir <DIR> [--kind <KIND>] [--text <TEXT>] [--verification-sha256 <SHA256>] [--source <JSON>] [--for-follow-up <NOTE_ID>] [--completes <NOTE_ID>] [--from-result <RESULT_NOTE_ID>] [--reopens <COMPLETION_NOTE_ID>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--incident-dir <DIR>` | private directory containing the saved incident | required |
+| `--kind <KIND>` | hypothesis, test_result, or next_step |  |
+| `--text <TEXT>` | note text |  |
+| `--verification-sha256 <SHA256>` | link a saved verification by SHA-256 |  |
+| `--source <JSON>` | link a saved evidence source JSON object |  |
+| `--for-follow-up <NOTE_ID>` | link a test result to this follow-up and keep the step open |  |
+| `--completes <NOTE_ID>` | close the next-step note with this ID using a test result |  |
+| `--from-result <RESULT_NOTE_ID>` | reuse a saved progress result and its evidence (requires --completes) |  |
+| `--reopens <COMPLETION_NOTE_ID>` | reopen the follow-up closed by this completion note ID |  |
+
+Examples:
+
+```sh
+gregale debug incident note create --incident-dir checkout-incident --kind next_step --text 'Check timeout errors on /checkout'
+gregale debug incident note create --incident-dir checkout-incident --kind test_result --text 'Too few requests to confirm the timeout hypothesis' --for-follow-up "$NOTE_ID"
+gregale debug incident note create --incident-dir checkout-incident --kind test_result --text 'Timeout errors returned to baseline' --completes "$NOTE_ID"
+gregale debug incident note create --incident-dir checkout-incident --completes "$NOTE_ID" --from-result "$RESULT_NOTE_ID"
+gregale debug incident note create --incident-dir checkout-incident --reopens "$COMPLETION_NOTE_ID" --text='Timeouts returned after the rollout'
+```
+
+Supply --kind and --text to write a note, or use --completes and --from-result to reuse saved progress. Use --reopens with --text to reopen the latest completion. Runs offline. Incident handoffs and exports include the notes and their saved evidence links.
+
 ### debug status
 
 Read app health or show the next step for a saved incident
@@ -9066,7 +9144,7 @@ Examples:
 
 ```sh
 gregale debug status
-gregale debug status checkout-api --environment staging --routes
+gregale debug status checkout-api --env staging --routes
 gregale debug status --latest
 gregale debug status --incident-dir checkout-incident
 ```
@@ -9089,7 +9167,7 @@ Examples:
 
 ```sh
 gregale debug start
-gregale debug start --app checkout --environment staging
+gregale debug start --app checkout --env staging
 ```
 
 Creates a private incident directory in the current directory and shows the saved finding and next action.
@@ -9117,12 +9195,12 @@ List saved incident directories offline
 Examples:
 
 ```sh
-gregale debug incidents --app checkout --environment staging
+gregale debug incidents --app checkout --env staging
 gregale --json debug incidents --actionable --root ./incidents
-gregale debug incidents --follow-ups --root ./incidents --environment staging
-gregale debug incidents --follow-ups --completed --environment staging
-gregale debug incidents --follow-ups --activity --since 24h --environment staging
-gregale debug incidents --follow-ups --activity --summary --since 24h --environment staging
+gregale debug incidents --follow-ups --root ./incidents --env staging
+gregale debug incidents --follow-ups --completed --env staging
+gregale debug incidents --follow-ups --activity --since 24h --env staging
+gregale debug incidents --follow-ups --activity --summary --since 24h --env staging
 gregale debug incidents --follow-ups --activity --summary --since "$SHIFT_START" --until "$SHIFT_END"
 gregale debug incidents --follow-ups --activity --summary --since "$SHIFT_START" --until "$SHIFT_END" --export ./shift-handoff
 ```
@@ -9236,11 +9314,11 @@ Record an investigation note in a saved incident
 Examples:
 
 ```sh
-gregale debug incidents note --incident-dir checkout-incident --kind next_step --text 'Check timeout errors on /checkout'
-gregale debug incidents note --incident-dir checkout-incident --kind test_result --text 'Too few requests to confirm the timeout hypothesis' --for-follow-up "$NOTE_ID"
-gregale debug incidents note --incident-dir checkout-incident --kind test_result --text 'Timeout errors returned to baseline' --completes "$NOTE_ID"
-gregale debug incidents note --incident-dir checkout-incident --completes "$NOTE_ID" --from-result "$RESULT_NOTE_ID"
-gregale debug incidents note --incident-dir checkout-incident --reopens "$COMPLETION_NOTE_ID" --text='Timeouts returned after the rollout'
+gregale debug incident note create --incident-dir checkout-incident --kind next_step --text 'Check timeout errors on /checkout'
+gregale debug incident note create --incident-dir checkout-incident --kind test_result --text 'Too few requests to confirm the timeout hypothesis' --for-follow-up "$NOTE_ID"
+gregale debug incident note create --incident-dir checkout-incident --kind test_result --text 'Timeout errors returned to baseline' --completes "$NOTE_ID"
+gregale debug incident note create --incident-dir checkout-incident --completes "$NOTE_ID" --from-result "$RESULT_NOTE_ID"
+gregale debug incident note create --incident-dir checkout-incident --reopens "$COMPLETION_NOTE_ID" --text='Timeouts returned after the rollout'
 ```
 
 Supply --kind and --text to write a note, or use --completes and --from-result to reuse saved progress. Use --reopens with --text to reopen the latest completion. Runs offline. Incident handoffs and exports include the notes and their saved evidence links.
@@ -9402,16 +9480,16 @@ Examples:
 
 ```sh
 gregale debug bundle --output incident.json
-gregale debug bundle checkout-api --environment staging --top-route --output incident.json
-gregale debug bundle checkout-api --environment staging --top-route --signal latency --output slowdown.json
-gregale debug bundle checkout-api --environment staging --route 'POST /checkout'
-gregale debug bundle checkout-api --environment staging --route 'POST /checkout' --signal latency --output slowdown.json
-gregale debug bundle checkout-api --environment staging --route 'POST /checkout' --signal latency --startup-group cold-start --output slowdown.json
-gregale debug bundle checkout-api --environment staging --top-route --signal latency --startup-group cold-start --output slowdown.json
+gregale debug bundle checkout-api --env staging --top-route --output incident.json
+gregale debug bundle checkout-api --env staging --top-route --signal latency --output slowdown.json
+gregale debug bundle checkout-api --env staging --route 'POST /checkout'
+gregale debug bundle checkout-api --env staging --route 'POST /checkout' --signal latency --output slowdown.json
+gregale debug bundle checkout-api --env staging --route 'POST /checkout' --signal latency --startup-group cold-start --output slowdown.json
+gregale debug bundle checkout-api --env staging --top-route --signal latency --startup-group cold-start --output slowdown.json
 gregale debug bundle --report incident.json
-gregale debug bundle checkout --environment staging --top-route --incident-dir checkout-incident
-gregale debug bundle checkout --environment staging --top-route --signal auto --incident-dir checkout-incident
-gregale debug bundle checkout --environment staging --top-route --signal auto --wait 5m --incident-dir checkout-incident
+gregale debug bundle checkout --env staging --top-route --incident-dir checkout-incident
+gregale debug bundle checkout --env staging --top-route --signal auto --incident-dir checkout-incident
+gregale debug bundle checkout --env staging --top-route --signal auto --wait 5m --incident-dir checkout-incident
 gregale debug bundle --incident-dir checkout-incident --resume-capture --wait 5m
 ```
 
@@ -9463,44 +9541,6 @@ gregale debug verify --incident-dir checkout-incident --for-follow-up "$NOTE_ID"
 ```
 
 Use --from or --incident-dir to verify live. Use --verification-sha256 with --archive or --incident-dir to review a saved check offline. Add --against-sha256 to compare it with another saved check. Offline review and comparison return the selected check&#39;s verdict exit code.
-
-### debug continue
-
-Advance a saved incident by one step
-
-`gregale debug continue [--incident-dir <DIR>] [--latest] [--actionable] [--root <DIR>] [--app <SLUG>] [--env <ENV>] [--after <RFC3339>] [--rollback-operation <UUID>] [--follow-replacement <DEPLOYMENT_ID>] [--wait <DURATION>] [--save-on-failure] [--for-follow-up <NOTE_ID>] [--dry-run] [--expect-plan <SHA256>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--incident-dir <DIR>` | private directory containing the saved incident |  |
-| `--latest` | select the newest saved incident for the app and environment |  |
-| `--actionable` | select the newest unresolved incident whose next step is available now (requires --latest) |  |
-| `--root <DIR>` | directory to search with --latest (defaults to the current directory) |  |
-| `--app <SLUG>` | app slug for --latest (defaults to linked context) |  |
-| `--env <ENV>` | environment for --latest (also --environment) |  |
-| `--after <RFC3339>` | recorded change completion time |  |
-| `--rollback-operation <UUID>` | exact rollback operation UUID (exclusive with --after) |  |
-| `--follow-replacement <DEPLOYMENT_ID>` | verify an exact deployment from the saved replacement candidates |  |
-| `--wait <DURATION>` | maximum time to wait for the next capture or verification |  |
-| `--save-on-failure` | collect and save evidence after a failed replacement check |  |
-| `--for-follow-up <NOTE_ID>` | record verification as progress on an open follow-up in --incident-dir |  |
-| `--dry-run` | preview the selected incident and next step offline |  |
-| `--expect-plan <SHA256>` | continue only if the fingerprint from a dry-run preview still matches |  |
-
-Examples:
-
-```sh
-gregale debug continue --incident-dir checkout-incident --wait 10m
-gregale debug continue --latest --wait 5m
-gregale debug continue --latest --actionable
-gregale debug continue --latest --actionable --dry-run
-gregale debug continue --latest --app checkout --environment staging --root ./incidents
-gregale debug continue --incident-dir checkout-incident --after "$CHANGE_TIME" --wait 10m
-gregale debug continue --incident-dir checkout-incident --follow-replacement "$DEPLOYMENT_ID" --wait 10m
-gregale debug continue --incident-dir checkout-incident --follow-replacement "$DEPLOYMENT_ID" --wait 10m --save-on-failure
-```
-
-Choose --incident-dir DIR or --latest. With --actionable, selection uses saved next steps that are available now. Use --dry-run to preview the action and get a guarded command for the selected directory. Use --json for the selected incident directory, action taken, resulting state, and next action.
 
 ### debug investigate
 
@@ -12964,6 +13004,20 @@ Leave an org you are a member of
 | `--yes` | leave without prompting |  |
 
 The last owner adds another owner or transfers ownership first. Personal orgs cannot be left.
+
+### org convert
+
+Move everything into your personal account and delete the org, in your signed-in browser
+
+`gregale org convert --org <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--org <SLUG>` | organization slug | required |
+
+Only an org whose one member is you converts. Projects and apps move with their databases, domains, crons and secrets; the org&#39;s API keys are revoked and its subscription ends at the end of the period.
+
+Refused, naming each, while the org holds apps another account created or databases and buckets bound to no app, or while your personal plan does not fit what moves.
 
 ### org me
 

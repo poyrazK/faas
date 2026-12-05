@@ -26227,6 +26227,51 @@ paths:
           description: 'code: conflict (the member is already an owner, or their account is suspended or pending deletion)'
           content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/orgs/{slug}/convert:
+    parameters:
+      - $ref: '#/components/parameters/OrgSlug'
+    post:
+      tags: [orgs]
+      operationId: convertOrgToPersonal
+      summary: Convert an organization to your personal account.
+      description: |
+        Moves every project, with its apps, and every app outside a project
+        from `{slug}` into the caller's personal account in one step, then
+        deletes `{slug}`. Only an organization whose one active member is the
+        caller, an owner, converts. Databases, caches, domains, crons, queues,
+        buckets, alert rules, secrets and environment variables bound to the
+        apps move with them. The organization's API keys and pending
+        invitations are revoked; its subscription ends at the end of the
+        billing period and usage so far stays with it. The personal plan must
+        fit everything that moves. Needs a signed-in browser session with a
+        recent sign-in; an API key gets `browser_session_required`. With
+        `dry_run` nothing changes and the answer lists what would move.
+        Released per organization; while it is off the route answers 404.
+      requestBody:
+        required: false
+        content:
+          application/json: {schema: {$ref: '#/components/schemas/OrgConvertRequest'}}
+      responses:
+        '200':
+          description: What moved into the personal account (or would, on a dry run).
+          content:
+            application/json: {schema: {$ref: '#/components/schemas/OrgConvertResponse'}}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: |
+            The caller is not an owner of `{slug}`, the request did not come
+            from a browser session, or the personal plan does not fit what
+            would move (`plan_limit_apps`, `plan_limit_ram`,
+            `managed_postgres_quota_exceeded` with limit and observed value).
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        '404':
+          description: 'code: not_found (no such organization, or converting is not available)'
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        '409':
+          description: 'code: conflict (a personal organization, other members, or the detail lists what blocks the conversion: apps or projects another account created, databases or buckets bound to no app, or anything that blocks moving a project or app)'
+          content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/orgs/{slug}/moves:
     parameters:
       - $ref: '#/components/parameters/OrgSlug'
@@ -60642,6 +60687,33 @@ components:
         dry_run:
           type: boolean
           description: Run every check and list what would move without moving it.
+    OrgConvertRequest:
+      description: Options for converting an organization to a personal account.
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+          description: Run every check and list what would move without changing anything.
+    OrgConvertResponse:
+      description: What a conversion moved into the personal account, one move per project or standalone app.
+      type: object
+      required: [org, personal_org, moves, revoked_keys]
+      properties:
+        org:
+          type: string
+          description: Slug of the converted organization.
+        personal_org:
+          type: string
+          description: Slug of the caller's personal account.
+        moves:
+          type: array
+          items: {$ref: '#/components/schemas/OrgMoveResponse'}
+        revoked_keys:
+          type: integer
+          description: How many of the organization's API keys were revoked, or would be on a dry run.
+        dry_run:
+          type: boolean
+          description: Set when nothing changed.
     OrgMoveResponse:
       description: A committed move, or what a dry run would move. A dry run records nothing, so it has no id or created_at.
       type: object
