@@ -12598,7 +12598,7 @@ paths:
             schema: { $ref: '#/components/schemas/DataAPIMCPAgentsModeRequest' }
       responses:
         '200':
-          description: The agents mode and scopes
+          description: The new agents mode and the scopes it applies to
           content:
             application/json:
               schema: { $ref: '#/components/schemas/DataAPIMCPAgentsResponse' }
