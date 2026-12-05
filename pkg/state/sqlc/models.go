@@ -2294,7 +2294,8 @@ type AppSecret struct {
 	LastRuntimeReloadInstanceID      pgtype.Text
 	SecretVersion                    pgtype.Int8
 	SecretClass                      string
-	ValueChangedAt                   pgtype.Timestamptz
+	// ADR-20261205144951: when the sealed value last changed (not a reseal); NULL for values last written before it, read as updated_at.
+	ValueChangedAt pgtype.Timestamptz
 }
 
 type AppSecretRevocation struct {
@@ -15847,7 +15848,8 @@ type ProjectEnvironmentSecret struct {
 	SecretVersion   int64
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
-	ValueChangedAt  pgtype.Timestamptz
+	// ADR-20261205144951: when the sealed value last changed (not a reseal); NULL for values last written before it, read as updated_at.
+	ValueChangedAt pgtype.Timestamptz
 }
 
 type ProjectEnvironmentSecretChange struct {
@@ -18503,15 +18505,16 @@ type SecretGroupLink struct {
 }
 
 type SecretGroupValue struct {
-	GroupID        pgtype.UUID
-	AccountID      pgtype.UUID
-	Key            string
-	Ciphertext     []byte
-	Kid            string
-	ValueHash      string
-	SecretVersion  int64
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	GroupID       pgtype.UUID
+	AccountID     pgtype.UUID
+	Key           string
+	Ciphertext    []byte
+	Kid           string
+	ValueHash     string
+	SecretVersion int64
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+	// ADR-20261205144951: when the sealed value last changed (not a reseal); NULL for values last written before it, read as updated_at.
 	ValueChangedAt pgtype.Timestamptz
 }
 

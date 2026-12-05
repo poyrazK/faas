@@ -29562,6 +29562,13 @@ CREATE TABLE public.app_secrets (
 
 
 --
+-- Name: COLUMN app_secrets.value_changed_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.app_secrets.value_changed_at IS 'ADR-20261205144951: when the sealed value last changed (not a reseal); NULL for values last written before it, read as updated_at.';
+
+
+--
 -- Name: release_secret_app_document(public.app_secrets); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -29618,6 +29625,13 @@ CREATE TABLE public.secret_group_values (
 
 
 --
+-- Name: COLUMN secret_group_values.value_changed_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.secret_group_values.value_changed_at IS 'ADR-20261205144951: when the sealed value last changed (not a reseal); NULL for values last written before it, read as updated_at.';
+
+
+--
 -- Name: release_secret_group_document(public.secret_group_values); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -29653,6 +29667,13 @@ CREATE TABLE public.project_environment_secrets (
     CONSTRAINT project_environment_secrets_secret_version_positive CHECK ((secret_version >= 1)),
     CONSTRAINT project_environment_secrets_value_hash_shape CHECK (((length(value_hash) >= 1) AND (length(value_hash) <= 16)))
 );
+
+
+--
+-- Name: COLUMN project_environment_secrets.value_changed_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.project_environment_secrets.value_changed_at IS 'ADR-20261205144951: when the sealed value last changed (not a reseal); NULL for values last written before it, read as updated_at.';
 
 
 --
@@ -32335,6 +32356,29 @@ BEGIN
         PERFORM secret_group_link_stamp(l, changed);
     END LOOP;
     RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: secret_value_changed_at(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.secret_value_changed_at() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        NEW.value_changed_at := coalesce(NEW.value_changed_at, now());
+    ELSIF (OLD.value_hash IS NOT NULL AND NEW.value_hash IS NOT NULL AND OLD.value_hash <> NEW.value_hash)
+       OR ((OLD.value_hash IS NULL OR NEW.value_hash IS NULL)
+           AND OLD.ciphertext IS DISTINCT FROM NEW.ciphertext
+           AND OLD.kid IS NOT DISTINCT FROM NEW.kid) THEN
+        NEW.value_changed_at := now();
+    ELSE
+        NEW.value_changed_at := OLD.value_changed_at;
+    END IF;
+    RETURN NEW;
 END;
 $$;
 
@@ -108185,6 +108229,27 @@ CREATE TRIGGER secret_key_retirement BEFORE INSERT OR UPDATE ON public.project_r
 --
 
 CREATE TRIGGER secret_key_retirement BEFORE INSERT OR UPDATE ON public.project_release_secret_bundles FOR EACH ROW EXECUTE FUNCTION public.guard_release_secret_key_retirement();
+
+
+--
+-- Name: app_secrets secret_value_changed_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_value_changed_at BEFORE INSERT OR UPDATE OF ciphertext, kid, value_hash, value_changed_at ON public.app_secrets FOR EACH ROW EXECUTE FUNCTION public.secret_value_changed_at();
+
+
+--
+-- Name: project_environment_secrets secret_value_changed_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_value_changed_at BEFORE INSERT OR UPDATE OF ciphertext, kid, value_hash, value_changed_at ON public.project_environment_secrets FOR EACH ROW EXECUTE FUNCTION public.secret_value_changed_at();
+
+
+--
+-- Name: secret_group_values secret_value_changed_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER secret_value_changed_at BEFORE INSERT OR UPDATE OF ciphertext, kid, value_hash, value_changed_at ON public.secret_group_values FOR EACH ROW EXECUTE FUNCTION public.secret_value_changed_at();
 
 
 --
