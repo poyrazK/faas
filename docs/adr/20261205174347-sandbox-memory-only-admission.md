@@ -62,8 +62,19 @@ Readings:
    - init, fonts and libraries: about 30 MB.
    - The rest was the session's own writes: npm cache 151 MB, `/work` 101 MB.
    - With the base on pmem with DAX (ADR-908, `rootflags=dax`), those ~310 MB would be read from one host copy per account, not copied into each guest.
+9. **zstd compresses squeezed sessions 30% smaller than lz4.** Two squeezed sessions that each ran the build:
+   - lz4: 157 MB compressed to 71 MB, 76 MB for the whole cgroup, in 0.41 s.
+   - zstd: 153 MB compressed to 50 MB, 54 MB for the whole cgroup, in 0.86 s.
+   - The first build after wake took 882 ms with lz4 and 939 ms with zstd.
+   - Without a squeeze, zstd needed 5.3 s, past `ReclaimVMMemory`'s 2 s budget. The squeeze must come first.
+10. **Squeezing a running session works too.** Right after a build, with no idle time, a squeeze took a session from 547 to 163 MB in about a second. The next build ran 787 ms against ~630 ms without the squeeze, and grew the session back to 344 MB, not 574 MB. This matters because agentd never freezes a session with a call in flight (`inFlight > 0` holds its idle at 0). A long build, a test run or a dev server therefore keeps a session at full size for as long as it runs.
+11. **An unused session's floor is ~86 MB, and the squeeze can't lower it.**
+    - Inside the guest, only ~60 MB is in use: 18 MB page cache, 9 MB slab, 7 MB anon, and 40 MB of the 1 GB reserved for the kernel image and page metadata.
+    - The rest of the 86 MB is pages the kernel touched at boot, plus Firecracker itself.
+    - Compressing an unused session takes it to **26 MB** with lz4.
+    - Sharing a warm snapshot's clean pages (finding 7) is the lever for this floor.
 
-Findings 3–8 come from throwaway sessions on bhs-3 on 2026-12-05. The balloon was driven through each VM's Firecracker API by hand; production goes through vmmd (#8481). Warm sandbox snapshots (`FAAS_SCHEDD_SANDBOX_SNAPSHOTS`) are off in production, so finding 7 uses app VMs. ADR-20261027090015 measured a warm restore cutting Codex's private memory from 335 to 62 MB on a nested host.
+Findings 3–11 come from throwaway sessions on bhs-3 on 2026-12-05. The balloon was driven through each VM's Firecracker API by hand; production goes through vmmd (#8481). Warm sandbox snapshots (`FAAS_SCHEDD_SANDBOX_SNAPSHOTS`) are off in production, so finding 7 uses app VMs. ADR-20261027090015 measured a warm restore cutting Codex's private memory from 335 to 62 MB on a nested host.
 
 ## Decision
 
@@ -130,9 +141,13 @@ Finding 2 makes reclaim the condition for density. Without it, a node of session
    - A request that arrives meanwhile keeps the guest running. A VM without balloon statistics, such as an older capture, freezes without a squeeze.
    - **Cost:** the next command re-reads its files, from the host's page cache or local NVMe. Measured: a rebuild ran in 950 ms after squeeze and compression.
    - **Result:** a session that did work falls from ~550 MB to ~140 MB.
+   - **Running sessions** (finding 10). With the same switch, vmmd also squeezes a running session every `SandboxRunningSqueezeSec` (120 s; #8481).
+     - It runs in the session's control loop, so it never overlaps a freeze, and it skips a frozen VM.
+     - A session that keeps building holds ~350 MB on average, not ~570 MB.
 2. **Compress frozen sessions** (finding 6). The same switch makes the freeze reclaim the paused guest into ADR-906 decision 6's memory-only swap: `frozenSwapReady` (zswap on, `memory.zswap.writeback=0`), then `memory.reclaim`, with `memory.swap.max` closed again before resume.
    - **Tenant memory never reaches a disk through swap.**
-   - **Result:** ~58 MB per worked session after the squeeze; first command after resume ~1 s.
+   - **Result:** ~58 MB per worked session after the squeeze (lz4), first command after resume ~1 s.
+   - **Compressor:** sandbox nodes use zstd (finding 9: 54 MB per worked session, 26 MB → ~20 MB per unused one). App nodes keep lz4 for the frozen tier's fast thaws. The compressor is host-wide, and a sandbox node runs no apps (#8482).
    - #8481 compresses on every sandbox freeze. A later step may compress only above `SandboxCompressWatermarkPercent`, if resume latency matters more than headroom.
    - **Node sizing:** zswap holds a swap slot for every page it stores, even with writeback off. A sandbox node therefore needs:
      - a swapfile at least as large as the uncompressed memory of its frozen sessions, about 65 GB for 500 sessions of ~130 MB. It is allocated on disk but never written.
@@ -178,26 +193,26 @@ Sandbox nodes run with ADR-908's pmem base (`FAAS_PMEM_BASE_DIR`), which is off 
 
 The table shows charges on a 100,238 MB ceiling with a 10% headroom (90,214 MB usable). Mix: 10% of sessions active, 40% idle and never used, 50% idle after doing work.
 
-| Session | Charge each | Sessions | Total |
-|---|---|---|---|
-| Active (build, install, browser) | ~570 MB (~885 MB with Chromium) | 50 | 28,500 MB |
-| Idle, never used | ~96 MB | 200 | 19,200 MB |
-| Idle after work, squeezed (§5.1) | ~150 MB | 250 | 37,500 MB |
-| **Total, squeeze only** | | **500** | **85,200 MB** |
-| Idle after work and idle never used, squeezed and compressed (§5.1, §5.2) | ~60 MB, ~40 MB | 250, 200 | 15,000 + 8,000 MB |
-| **Total, squeeze and compression** | | **500** | **51,500 MB** |
-| Same, active sessions on a pmem base (§8, −310 MB) | ~260 MB | 50 | −15,500 MB → **36,000 MB** |
+| Configuration | Active (50) | Idle, never used (200) | Idle after work (250) | **Total for 500** | Average |
+|---|---|---|---|---|---|
+| No reclaim (today) | 570 MB | 96 MB | 550 MB | **185,200 MB** (does not fit) | 370 MB |
+| Freeze squeeze only (§5.1) | 570 MB | 96 MB | 150 MB | **85,200 MB** | 170 MB |
+| + lz4 compression (§5.2) | 570 MB | 40 MB | 60 MB | **51,500 MB** | 103 MB |
+| + running squeeze (§5.1) and zstd (§5.2) | 350 MB | 20 MB | 54 MB | **35,000 MB** | 70 MB |
+| + pmem base (§8) and warm snapshots (§7) | ~250 MB (est.) | ~15 MB (est.) | ~50 MB (est.) | **~28,000 MB** | ~56 MB |
 
-- Without any reclaim, 500 sessions that each did some work need ~285 GB.
-- With §5.1 alone, 500 fit only when few are busy.
-- With §5.1 and §5.2, 500 fit with about 40 GB to spare, enough for ~70 more concurrently active sessions. §5.3 covers bursts beyond that.
+- With everything in #8481 and #8482 (row 4), 500 sessions use 35 GB, under 40% of the usable 90 GB.
+- At the same mix, a node holds about **1,290 sessions** (90,214 / 70 MB).
+- With §7 and §8, about 1,600 sessions.
+- §5.3 covers bursts of active sessions beyond that.
 
-The per-session figures are measured (findings 5, 6, 8; one to three sessions each). The mix is an assumption; §6's soak replaces both.
+Rows 1–4 come from measured sessions (findings 5, 6, 9, 10, 11; one to three sessions each); row 5 is an estimate. The mix is an assumption; §6's soak replaces both.
 
 ## Limits (`pkg/api/limits.go`, proposed)
 
 | Name | Value | Meaning |
 |---|---|---|
+| `SandboxRunningSqueezeSec` | 120 | interval between squeezes of a running session (added in #8481) |
 | `SandboxChargeFloorMB` | 64 | least charge for a sampled session |
 | `SandboxStartChargeMB` | 256 | charge before the first sample |
 | `SandboxReservationFloorMB` | 256 | least reservation in the overcommit bound |
