@@ -1,0 +1,150 @@
+# ADR-20261205144951: Secret rotation hygiene
+
+- Status: Accepted (owner decisions 2026-12-05)
+- Date: 2026-12-05
+- Amends: ADR-20261128195037 (one variable model: listings gain the value's
+  age), ADR-20261130214124 (secret groups: values carry a rotation policy)
+- Related: ADR-020 (customer secrets), ADR-089 (per-secret rotation and
+  reseal), ADR-1139 (project environment secrets), ADR-20261019120021
+  (envelope reseal and key retirement)
+
+## Context
+
+A customer cannot tell how old a sealed value is. `gregale secrets audit
+--older-than 90d` exists, but it reads `app_secrets.updated_at`, which moves
+when the same value is set again and covers only app secrets: secret-group
+values and project environment secrets are not scanned. Nothing reminds
+anyone that a key is due, so a credential that should be rotated every 90
+days is rotated when someone remembers.
+
+Re-sealing a value under a new platform key (ADR-089, ADR-20261019120021)
+rewrites `ciphertext` and `kid` but not the value, so it must not count as a
+rotation either.
+
+## Decision
+
+### 1. A value's age is when its value last changed
+
+`app_secrets`, `secret_group_values` and `project_environment_secrets` gain
+`value_changed_at timestamptz`. A `BEFORE INSERT OR UPDATE` trigger
+owns it, so every writer (apid, secretd, the clone worker, the PR-preview
+sync, the rekey job) keeps it right without knowing about it:
+
+- insert: `now()`;
+- update: `now()` when `value_hash` differs from the old row's; otherwise the
+  old value. A row whose `value_hash` is NULL on either side (app secrets
+  sealed before ADR-117 PR-C) counts a change when `ciphertext` changes and
+  `kid` does not, so a reseal under a new key is never a rotation.
+
+The migration adds the column nullable, installs the trigger, and backfills
+`value_changed_at = updated_at`, the best estimate there is. Release N-1
+writers keep working because the trigger fills the column. It stays nullable
+until a later contract migration; readers use `updated_at` for a NULL.
+
+Managed credentials (managed Postgres bindings, object storage credentials,
+`managed_credential_ref`) are rotated by the platform. They carry the column
+but are left out of policies, reports and reminders.
+
+Every listing that returns these rows (app secrets, scoped secrets, the
+account secrets page, secret-group values, project environment secrets) adds
+`value_changed_at` (`omitempty`). The CLI shows it as an age: `rotated 12d
+ago`.
+
+### 2. A rotation policy is set per key, with an account default
+
+A policy says "rotate this key every N days". It is set on:
+
+- an app secret (app, scope, key);
+- a secret-group value (group, key);
+- a project environment secret (project, environment, key);
+- the owner (personal account or organization) as a default for every
+  sealed key without its own policy.
+
+A key's own policy wins over the default; without either the key has no
+policy. Policies are off unless set. N is whole days in
+`[SecretRotationEveryMinDays, SecretRotationEveryMaxDays]` = [1, 3650]; a
+policy row per owner is capped by `SecretRotationPolicyCountMax` (5,000),
+both in `pkg/api/limits.go`.
+
+Policies live in one table, `secret_rotation_policies`, keyed by owner,
+target kind (`app`, `group`, `project_environment`, `default`), target id,
+scope or environment, and key. A policy outlives `env unset` and a re-set of
+the value, so setting the key again keeps its schedule; `rotation clear`
+removes it. Deleting the app, group or project removes its policies.
+
+Setting a key's policy needs the same permission as writing that key; the
+default needs account admin.
+
+CLI:
+
+```
+gregale secrets rotation set KEY --every 90d --app api [--scope staging]
+gregale secrets rotation set KEY --every 90d --group stripe-live
+gregale secrets rotation set KEY --every 90d --project shop --env production
+gregale secrets rotation set --default --every 180d
+gregale secrets rotation clear ...      # same target flags
+gregale secrets rotation list           # every policy of the owner
+```
+
+`env set`, `secret-group set` and `environment env set` take
+`--rotate-every 90d` to set the keys' policy in the same command.
+
+### 3. Overdue and due soon
+
+A key with a policy is due at `value_changed_at + N days`. It is **overdue**
+after that and **due soon** within `SecretRotationDueSoonDays` (7) of it.
+
+`GET /v1/secrets/rotation` returns every key with a policy, owner-wide:
+kind, target (app and scope, group, project and environment), key,
+`value_changed_at`, policy days, policy source (`key` or `default`), `due_at`
+and status (`ok`, `due_soon`, `overdue`), filterable by status. Never a value
+or value hash.
+
+`gregale secrets audit` without `--older-than` reports from it and
+`--fail-on-stale` exits non-zero when a key is overdue (for CI). With
+`--older-than` it keeps today's meaning, now on `value_changed_at` and
+across all three kinds.
+
+`env list`, `secret-group get` and `environment env list` mark overdue and
+due-soon keys.
+
+### 4. Deploys warn and never block
+
+`deploy` and `release` print one line when the app being deployed reads an
+overdue key (its own secrets, its linked groups, its project environment's
+secrets): `2 secrets are overdue for rotation: STRIPE_KEY (group
+stripe-live, 34 days over), DB_PASSWORD. See gregale secrets audit.` The
+deploy response carries `overdue_secrets` (`omitempty`; at most 5 named).
+A deploy is never refused.
+
+### 5. A weekly digest email
+
+On Mondays, an owner with at least one overdue or due-soon key gets one
+email listing them (at most `SecretRotationDigestItemsMax` = 20, then a
+count and the `secrets audit` command). A personal account's email goes to
+the account; an organization's to its owners. At most one per owner per
+ISO week; an owner with nothing due gets nothing. It is a platform mail
+outbox kind, `secret_rotation_due`, built like `quota_warning`, behind the
+hot runtime flag `secret_rotation_digest_enabled` (default off until
+verified on production).
+
+## Consequences
+
+- Age means "value changed", so re-entering the same value or a platform
+  reseal does not reset a schedule.
+- Backfilled ages are `updated_at`, which may be younger than the real
+  value; the first report after release can only under-count overdue keys.
+- No enforcement: a team that wants a gate runs `secrets audit
+  --fail-on-stale` in CI.
+
+## Slices
+
+1. `value_changed_at` (migration + trigger), listings, CLI ages, `secrets
+   audit --older-than` on it across all three kinds.
+2. Policies: table, API, `secrets rotation set|clear|list`,
+   `--rotate-every`, overdue markers in listings.
+3. `GET /v1/secrets/rotation`, `secrets audit` policy mode, deploy warning.
+4. Digest email (`secret_rotation_due`), flag, production verification.
+
+Each slice has unit tests; the journey `TestSecretRotation` (set a policy,
+see the age and status, audit) lands with slice 3.
