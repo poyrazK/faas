@@ -42,6 +42,8 @@ func TestDesktopActionCommands(t *testing.T) {
 			[]string{"click", "0", "7", "--button", "left"}},
 		{"double right click", desktopAction("desktop_click", "", "", &vmmdpb.RunSandboxDesktopAction{X: 3, Y: 4, HasPoint: true, Button: "right",
 			Double: true, SettleMs: 500}), []string{"click", "3", "4", "--button", "right", "--double"}},
+		{"triple click", desktopAction("desktop_click", "", "", &vmmdpb.RunSandboxDesktopAction{X: 3, Y: 4, HasPoint: true, Button: "left",
+			Double: true, Triple: true, SettleMs: 500}), []string{"click", "3", "4", "--button", "left", "--triple"}},
 		{"drag", desktopAction("desktop_drag", "", "", &vmmdpb.RunSandboxDesktopAction{X: 1, Y: 2, HasPoint: true, ToX: 30, ToY: 40, SettleMs: 500}),
 			[]string{"drag", "1", "2", "30", "40"}},
 		{"scroll at", desktopAction("desktop_scroll", "", "down", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true, SettleMs: 500}),

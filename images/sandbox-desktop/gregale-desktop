@@ -8,7 +8,7 @@ operation with an argv, never shell text:
 
   screenshot [--format png|jpeg] [--quality N] [--base64]
                                                  the screen on stdout
-  click X Y [--button left|right|middle] [--double]
+  click X Y [--button left|right|middle] [--double|--triple]
   move X Y
   down [--button B] / up [--button B]
   drag X1 Y1 X2 Y2
@@ -150,6 +150,14 @@ def press(button):
     return ["mousedown", button, "sleep", "0.02", "mouseup", button]
 
 
+def type_argv(text):
+    """The xdotool argv that types text. This xdotool sends a newline as
+    Linefeed, which GTK and Qt text fields ignore, and a carriage return as
+    Return: every line break goes as a carriage return."""
+    text = text.replace("\r\n", "\r").replace("\n", "\r")
+    return ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", text]
+
+
 def xdotool_argv(cmd, args, size):
     """The xdotool argv for an input command; raises UsageError.
 
@@ -163,7 +171,9 @@ def xdotool_argv(cmd, args, size):
     if cmd == "click":
         x, y = parse_point(args.x, args.y, size)
         argv = ["xdotool", "mousemove", x, y] + press(BUTTONS[args.button])
-        if args.double:
+        # A double or triple click repeats the press 80 ms apart, inside every
+        # toolkit's multi-click interval; a triple click selects a line or field.
+        for _ in range(2 if args.triple else 1 if args.double else 0):
             argv += ["sleep", "0.08"] + press(BUTTONS[args.button])
         return argv
     if cmd == "move":
@@ -190,7 +200,7 @@ def xdotool_argv(cmd, args, size):
         text = args.text
         if len(text) > TYPE_MAX_CHARS:
             raise UsageError(f"type takes at most {TYPE_MAX_CHARS} characters; got {len(text)}")
-        return ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", text]
+        return type_argv(text)
     if cmd == "key":
         if not args.keys:
             raise UsageError("key needs at least one key")
@@ -1562,7 +1572,7 @@ def element_do(node, entry, action, text, screen, xdo):
             xdo(["xdotool", "mousemove", str(x), str(y), "click", "1"])
         xdo(["xdotool", "key", "--clearmodifiers", "ctrl+a"])
         if text:
-            xdo(["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", text])
+            xdo(type_argv(text))
         else:
             xdo(["xdotool", "key", "--clearmodifiers", "BackSpace"])
         return f"{label}: text typed"
@@ -1868,7 +1878,9 @@ def parser():
     s.add_argument("x")
     s.add_argument("y")
     s.add_argument("--button", choices=sorted(BUTTONS), default="left")
-    s.add_argument("--double", action="store_true")
+    clicks = s.add_mutually_exclusive_group()
+    clicks.add_argument("--double", action="store_true")
+    clicks.add_argument("--triple", action="store_true")
     s = sub.add_parser("move")
     s.add_argument("x")
     s.add_argument("y")

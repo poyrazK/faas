@@ -291,6 +291,14 @@ type Server struct {
 	// without a close or a pause, by instance, until a reattach takes one
 	// over or its grace ends (ADR-20261122132055 §7).
 	sandboxDetached sync.Map
+	// sandboxActivityOwners names, by instance, the session VM whose
+	// activity tracker entry it is (a *sandboxActivityOwner); an instance
+	// name is the sandbox's, so a resumed session reuses it.
+	// sandboxActivityMu makes a claim and its Begin, or an owner check and
+	// its Forget, one step: an old VM's cleanup never forgets the entry of a
+	// newer VM that is still starting.
+	sandboxActivityOwners sync.Map
+	sandboxActivityMu     sync.Mutex
 	// sandboxDetachMu guards sandboxStopping against a detach in flight: a
 	// stopping vmmd keeps no VM for a reattach (ADR-20261122132055 §7).
 	sandboxDetachMu sync.Mutex

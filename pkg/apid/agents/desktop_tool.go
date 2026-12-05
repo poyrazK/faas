@@ -37,12 +37,12 @@ type DesktopOpener func(ctx context.Context, acct state.Account, resolution stri
 // desktopToolActions are the tool's actions besides open and close, each
 // recorded as its desktop_ kind; the click kinds set the button.
 var desktopToolActions = map[string]string{"screenshot": "desktop_screenshot", "click": "desktop_click",
-	"double_click": "desktop_click", "right_click": "desktop_click", "middle_click": "desktop_click", "move": "desktop_move",
+	"double_click": "desktop_click", "triple_click": "desktop_click", "right_click": "desktop_click", "middle_click": "desktop_click", "move": "desktop_move",
 	"drag": "desktop_drag", "mouse_down": "desktop_mouse_down", "mouse_up": "desktop_mouse_up", "scroll": "desktop_scroll",
 	"type": "desktop_type", "key": "desktop_key", "launch": "desktop_launch", "open_target": "desktop_open", "windows": "desktop_windows",
 	"tree": "desktop_tree", "element": "desktop_element"}
 
-var desktopToolActionNames = []string{"open", "screenshot", "click", "double_click", "right_click", "middle_click", "move", "drag",
+var desktopToolActionNames = []string{"open", "screenshot", "click", "double_click", "triple_click", "right_click", "middle_click", "move", "drag",
 	"mouse_down", "mouse_up", "scroll", "type", "key", "launch", "open_target", "windows", "tree", "element", "close"}
 
 type desktopArguments struct {
@@ -73,7 +73,7 @@ func desktopTool() rapTool {
 	return rapTool{
 		Name: toolDesktop,
 		Description: "Use a Linux desktop (Xfce with Chromium, Firefox, a terminal and an editor), one action per call. open starts " +
-			"a desktop and returns its session_id with a screenshot of it. screenshot, click/double_click/right_click/middle_click " +
+			"a desktop and returns its session_id with a screenshot of it. screenshot, click/double_click/triple_click (selects a line)/right_click/middle_click " +
 			"and move (x, y), drag (x, y to to_x, to_y), mouse_down/mouse_up (button), scroll (direction, amount, optional x, y), " +
 			"type (text), key (keys: key names or chords like ctrl+l), launch (app, args), open_target (a file path or URL) and " +
 			"windows act on that session; close ends it. tree (scope, app) lists the focused window's buttons, fields, menus and " +
@@ -154,6 +154,9 @@ func desktopArgs(raw json.RawMessage) (desktopArguments, string, agentstore.Sand
 	switch args.Action {
 	case "double_click":
 		act.Double = true
+	case "triple_click":
+		// Double too: an older vmmd without triple double clicks.
+		act.Double, act.Triple = true, true
 	case "right_click":
 		act.Button = "right"
 	case "middle_click":

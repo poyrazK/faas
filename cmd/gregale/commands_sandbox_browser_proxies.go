@@ -22,7 +22,7 @@ import (
 
 const (
 	sandboxBrowserProxiesUsage   = "usage: gregale sandbox browser proxies <list|add|rm> [args]"
-	sandboxBrowserProxyAddUsage  = "usage: gregale sandbox browser proxies add <name> --accept-aup < proxy-url.txt"
+	sandboxBrowserProxyAddUsage  = "usage: gregale sandbox browser proxies add <name> --accept-aup [--country CC] < proxy-url.txt"
 	sandboxBrowserProxyRmUsage   = "usage: gregale sandbox browser proxies rm <name>"
 	sandboxBrowserProxyListUsage = "usage: gregale sandbox browser proxies list"
 )
@@ -65,7 +65,12 @@ func cmdSandboxBrowserProxyList(args []string) int {
 		return 0
 	}
 	for _, p := range out.EgressProxies {
-		_, _ = fmt.Fprintf(osStdout, "%-32s %s://%s:%d  added %s\n", p.Name, p.Scheme, p.Host, p.Port, p.CreatedAt.Local().Format(time.DateOnly))
+		country := p.Country
+		if country == "" {
+			country = "-"
+		}
+		_, _ = fmt.Fprintf(osStdout, "%-32s %s://%s:%d  %-2s  added %s\n", p.Name, p.Scheme, p.Host, p.Port, country,
+			p.CreatedAt.Local().Format(time.DateOnly))
 	}
 	return 0
 }
@@ -74,6 +79,7 @@ func cmdSandboxBrowserProxyAdd(args []string) int {
 	flags, positional := splitArgsForFlags(args, "accept-aup")
 	fs := newFlagSet("sandbox browser proxies add", flag.ContinueOnError)
 	acceptAUP := fs.Bool("accept-aup", false, "accept the egress proxy addendum of the Acceptable Use Policy")
+	country := fs.String("country", "", "the ISO country the proxy exits in, such as DE: sessions default to its language and timezone")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
@@ -94,7 +100,8 @@ func cmdSandboxBrowserProxyAdd(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	p, err := client.CreateSandboxEgressProxy(context.Background(), api.CreateSandboxEgressProxyRequest{Name: positional[0], URL: proxyURL, AcceptAUP: true})
+	p, err := client.CreateSandboxEgressProxy(context.Background(), api.CreateSandboxEgressProxyRequest{Name: positional[0], URL: proxyURL, AcceptAUP: true,
+		Country: strings.ToUpper(*country)})
 	if err != nil {
 		return printErr("Could not add the egress proxy", err)
 	}
