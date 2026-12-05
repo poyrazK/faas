@@ -7031,6 +7031,17 @@ func (c *Client) MoveIntoOrg(ctx context.Context, slug string, req OrgMoveReques
 	return out, c.do(ctx, "POST", "/v1/orgs/"+slug+"/moves", req, &out)
 }
 
+// ConvertOrgToPersonal moves every project and standalone app of an
+// organization whose only member is the caller into the caller's personal
+// account, revokes the organization's API keys and deletes it
+// (ADR-20261204061753). DryRun lists what would move. The API takes it only
+// from a signed-in browser session, so an API-key client gets
+// browser_session_required.
+func (c *Client) ConvertOrgToPersonal(ctx context.Context, slug string, req OrgConvertRequest) (OrgConvertResponse, error) {
+	var out OrgConvertResponse
+	return out, c.do(ctx, "POST", "/v1/orgs/"+slug+"/convert", req, &out)
+}
+
 // AddOrgOwner makes an active member another owner (ADR-20261201201442).
 // The API takes it only from a signed-in browser session, so an API-key
 // client gets browser_session_required.

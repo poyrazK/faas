@@ -32,6 +32,7 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxstream"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 )
@@ -79,12 +80,21 @@ type Nodes interface {
 // Resumer, when set, resumes a paused session for a private port's request
 // that carries the port's preview token (resume.go); nil keeps such a
 // request's 503.
+//
+// Admit, when set, enrolls a request for a live session's exposed port under
+// the session's account traffic security scope and stamps the snapshot on
+// the response (ADR-570): the public hop refuses a successful compute-owned
+// answer without one, the token redirect included, so a production gateway
+// must set it. It returns the context the request runs on, which ends when
+// the account is revoked, and the release to run once the response is
+// complete, or ok=false after writing the refusal.
 type Handler struct {
 	Domain  string
 	Routes  Routes
 	Tokens  Tokens
 	Nodes   Nodes
 	Resumer Resumer
+	Admit   func(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID string) (context.Context, func(), bool)
 	Log     *slog.Logger
 	Now     func() time.Time
 
@@ -151,6 +161,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !found || !route.Live || visibility == "" {
 		http.NotFound(w, r)
 		return
+	}
+	if h.Admit != nil {
+		ctx, release, ok := h.Admit(r.Context(), w, r, route.AccountID)
+		if !ok {
+			return
+		}
+		defer release()
+		r = r.WithContext(ctx)
 	}
 	// A public port's requests are view: nobody proved they may control
 	// what it serves (ADR-20261128180713 §1).
@@ -361,6 +379,12 @@ func (h *Handler) init() {
 		Transport:     transport,
 		FlushInterval: -1,
 		ErrorHandler:  h.proxyError,
+		// The snapshot header is the gateway's: a guest's copy would
+		// forge or double the one Admit stamped, so it never passes.
+		ModifyResponse: func(resp *http.Response) error {
+			resp.Header.Del(gateway.TrafficSecurityHeader)
+			return nil
+		},
 	}
 	h.routes = map[string]cachedRoute{}
 	h.session = map[string]*sessionUse{}
