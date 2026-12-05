@@ -108713,7 +108713,7 @@ const requestTelemetryCircuitBreakerSummary = `-- name: RequestTelemetryCircuitB
 WITH weighted AS (
     SELECT latency_ms,
            SUM(count::bigint) AS requests,
-           SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600) AS server_errors,
+           SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600 AND status <> 501) AS server_errors,
            SUM(count::bigint) FILTER (WHERE cold_boot) AS cold_boot_requests,
            COALESCE(SUM(count::bigint) FILTER (WHERE NOT long_lived), 0) AS latency_requests,
            COALESCE(SUM(count::bigint) FILTER (WHERE cold_boot AND NOT long_lived), 0) AS cold_boot_latency_requests

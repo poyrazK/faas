@@ -244,14 +244,14 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		status, code, detail = 503, "object_storage_bucket_transition", "The bucket is finishing a versioning or capacity inventory; retry after the Retry-After delay."
 		w.Header().Set("Retry-After", strconv.Itoa(api.ObjectBucketTransitionRetryAfterSeconds))
 	case errors.Is(err, state.ErrObjectBucketBusy):
-		status, code, detail = 503, "object_storage_busy", "Other work on this object has not settled yet; retry after the Retry-After delay."
+		status, code, detail = 503, "object_storage_busy", "Other work on this object has not settled yet, such as an unfinished upload or an unused signed upload URL (it holds the object until it is used or expires, at most 15 minutes); retry after the Retry-After delay."
 		w.Header().Set("Retry-After", "1")
 	case errors.Is(err, state.ErrObjectMultipartResumeMismatch):
 		status, code, detail = 409, "object_multipart_resume_mismatch", "Choose the original file for this upload. To upload a different file, abort the unfinished session first."
 	case errors.Is(err, errMultipartChecksumMismatch):
 		status, code, detail = 409, "object_multipart_checksum_mismatch", "Storage could not verify the selected parts. Check the unfinished upload before completing it again."
 	case errors.Is(err, state.ErrConflict), errors.Is(err, objectstorage.ErrConflict):
-		status, code, detail = 409, "object_storage_conflict", "Bucket is busy, conflicts with this request, or the bucket limit was reached."
+		status, code, detail = 409, "object_storage_conflict", "Bucket is busy, conflicts with this request, or the bucket limit was reached. An unfinished upload or an unused signed upload URL holds its object until it is used or expires (at most 15 minutes)."
 	}
 	problem := api.NewProblem(status, code, http.StatusText(status), detail)
 	var limit *state.ObjectStorageLimitError
@@ -263,7 +263,7 @@ func BucketProblem(w http.ResponseWriter, err error) {
 	if errors.Is(err, objectstorage.ErrNotEmpty) {
 		// The refusal named no way to empty the bucket, and the CLI has no
 		// one-step empty (prod hunt r25).
-		problem.Hint = "List what it holds with gregale bucket version list APP BUCKET_ID, delete each object with gregale bucket deletion create APP BUCKET_ID KEY REQUEST_UUID (retained versions with gregale bucket version delete), then delete the bucket again."
+		problem.Hint = "Empty it with gregale bucket purge APP BUCKET_ID --yes (without --yes it only counts the objects; retained versions go with gregale bucket version delete), then delete the bucket again."
 	}
 	if errors.Is(err, ErrObjectStorageDisabled) {
 		// Without its own hint the CLI's 5xx fallback said "check Gregale's

@@ -8962,7 +8962,7 @@ List, re-key or delete a function&#39;s inbound webhook endpoints
 
 update reads the provider&#39;s new signing secret from stdin or a variable, never an argument.
 
-A redeploy also applies a changed signing_secret_env value.
+A redeploy replaces an existing endpoint&#39;s signing secret with its signing_secret_env value only when GREGALE_APPLY_WEBHOOK_SECRETS=1 is set; otherwise use update.
 
 #### webhook inbound list
 

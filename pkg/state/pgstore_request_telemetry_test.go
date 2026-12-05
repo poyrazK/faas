@@ -801,6 +801,9 @@ func TestPgStoreRequestTelemetry_CircuitBreakerSummaryIncludesColdBootP95(t *tes
 		{status: 200, latency: 300, count: 1},
 		{status: 200, latency: 60_000, longLived: true, count: 3},
 		{status: 503, latency: 90_000, coldBoot: true, longLived: true, count: 1},
+		// Prod hunt r113: a 501 is a method the app never implemented, a
+		// request but not a server error.
+		{status: 501, latency: 300, count: 1},
 	}
 	for i, sample := range rows {
 		if err := store.InsertRequestTelemetry(ctx, sqlc.InsertRequestTelemetryParams{
@@ -828,8 +831,8 @@ func TestPgStoreRequestTelemetry_CircuitBreakerSummaryIncludesColdBootP95(t *tes
 	if err != nil {
 		t.Fatalf("RequestTelemetryCircuitBreakerSummary: %v", err)
 	}
-	if requests != 18 || serverErrors != 3 || p95 != 300 {
-		t.Errorf("overall summary = requests:%d errors:%d p95:%g, want 18/3/300", requests, serverErrors, p95)
+	if requests != 19 || serverErrors != 3 || p95 != 300 {
+		t.Errorf("overall summary = requests:%d errors:%d p95:%g, want 19/3/300", requests, serverErrors, p95)
 	}
 	if coldBootRequests != 5 || coldBootP95 != 200 {
 		t.Errorf("cold-boot summary = requests:%d p95:%g, want 5/200", coldBootRequests, coldBootP95)

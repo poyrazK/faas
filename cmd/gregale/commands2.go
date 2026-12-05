@@ -6474,6 +6474,7 @@ func cmdCrons(args []string) int {
 		}
 		pathSet := false
 		retryFlagsSet := false
+		badLimit := ""
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "path" {
 				pathSet = true
@@ -6481,7 +6482,18 @@ func cmdCrons(args []string) int {
 			if f.Name == "retry-max" || f.Name == "retry-backoff-seconds" {
 				retryFlagsSet = true
 			}
+			// Prod hunt r97: an explicit 0 silently became the 600-second default.
+			if f.Name == "timeout-seconds" && *timeoutSeconds <= 0 {
+				badLimit = "--timeout-seconds must be at least 1; omit it for the 600-second default"
+			}
+			if f.Name == "max-output-bytes" && *maxOutputBytes <= 0 {
+				badLimit = "--max-output-bytes must be at least 1; omit it for the 1048576-byte default"
+			}
 		})
+		if badLimit != "" {
+			fmt.Fprintln(os.Stderr, badLimit)
+			return 1
+		}
 		if *command != "" && pathSet {
 			fmt.Fprintln(os.Stderr, "--path and --command are mutually exclusive")
 			return 1
@@ -7172,10 +7184,10 @@ func cmdUsageList(args []string) int {
 		// trailing column is noise.
 		if u.TXBytes > 0 || u.NetTxBytes > 0 {
 			_, _ = fmt.Fprintf(osStdout, "%s — %d · %.3f · %s\n",
-				appLabel(slugs, u.AppID), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds), usageTrafficCell(u.TXBytes, u.NetTxBytes))
+				usageAppLabel(slugs, u), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds), usageTrafficCell(u.TXBytes, u.NetTxBytes))
 			continue
 		}
-		_, _ = fmt.Fprintf(osStdout, "%s — %d · %.3f\n", appLabel(slugs, u.AppID), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds))
+		_, _ = fmt.Fprintf(osStdout, "%s — %d · %.3f\n", usageAppLabel(slugs, u), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds))
 	}
 	_, _ = fmt.Fprintf(osStdout, "Total: %.3f GB-hours across %d apps\n", api.GBHoursFromMBSeconds(totalMBSeconds), len(rows))
 	_, _ = fmt.Fprintf(osStdout, "Plan allowance: included %d GB-h this month, shared by every app\n", rows[0].IncludedGBHours)

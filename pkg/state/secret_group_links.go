@@ -114,6 +114,9 @@ type SecretGroupLinkStore interface {
 type SecretGroupReach struct {
 	AppID, AppSlug, Scope string
 	Booted, Stale         int
+	// OverriddenKeys are the group's keys the app scope sets itself; its
+	// own value wins there (prod hunt r106).
+	OverriddenKeys []string
 }
 
 // secretGroupHoldingStates are the instance states whose guest has read its
@@ -170,7 +173,18 @@ func (m *MemStore) SecretGroupReach(_ context.Context, accountID, name string) (
 	}
 	out := []SecretGroupReach{}
 	for target, changed := range reached {
-		row := SecretGroupReach{AppID: target.app, AppSlug: m.apps[target.app].Slug, Scope: target.scope}
+		row := SecretGroupReach{AppID: target.app, AppSlug: m.apps[target.app].Slug, Scope: target.scope, OverriddenKeys: []string{}}
+		for _, value := range m.secretGroupValues {
+			if value.GroupID != group.ID {
+				continue
+			}
+			_, secret := m.secrets[secretKey{target.app, target.scope, value.Key}]
+			_, env := m.envs[envKey{target.app, target.scope, value.Key}]
+			if secret || env {
+				row.OverriddenKeys = append(row.OverriddenKeys, value.Key)
+			}
+		}
+		sort.Strings(row.OverriddenKeys)
 		for _, inst := range m.instances {
 			d, ok := m.deployments[inst.DeploymentID]
 			if !ok || inst.AppID != target.app || normalizedScope(d.Scope) != target.scope || !secretGroupHoldingStates[inst.State] {

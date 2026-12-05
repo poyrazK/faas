@@ -156,7 +156,10 @@ func leadingWordNamesApp(fs *flag.FlagSet, app, word string) bool {
 		return word == app
 	}
 	if linked, err := resolveAppFlagOrContext(""); err == nil && linked != "" {
-		return word == linked
+		// Prod hunt r100: in a checkout linked to another app,
+		// `env unset other-app KEY` took "other-app" for a key and failed
+		// "Invalid secret key". A word no key can spell names the app.
+		return word == linked || api.ValidateSecretKey(word) != nil
 	}
 	return true
 }

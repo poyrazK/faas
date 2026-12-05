@@ -2995,7 +2995,7 @@ func (s *server) planRollback(r *http.Request, acct state.Account, app state.App
 		if err != nil {
 			switch {
 			case errors.Is(err, state.ErrNoRollbackTarget):
-				return rollbackPlan{}, api.ErrRollbackTargetNotFound(fmt.Sprintf("no rollback-eligible deployment with id %q belongs to app %q", *req.TargetDeploymentID, app.ID))
+				return rollbackPlan{}, api.ErrRollbackTargetNotFound(fmt.Sprintf("no rollback-eligible deployment with id %q belongs to app %q", *req.TargetDeploymentID, app.Slug))
 			case errors.Is(err, state.ErrRollbackTargetAlreadyLive):
 				candidate, readErr := s.store.DeploymentByID(ctx, *req.TargetDeploymentID)
 				if readErr != nil {
@@ -5672,8 +5672,14 @@ func (s *server) getUsage(w http.ResponseWriter, r *http.Request, acct state.Acc
 	limits := api.MustLimitsFor(acct.Plan)
 	out := make([]api.UsageResponse, 0, len(rows))
 	for _, u := range rows {
+		slug := ""
+		// AppByID also answers for deleted apps, whose usage still bills.
+		if app, err := s.store.AppByID(r.Context(), u.AppID); err == nil {
+			slug = app.Slug
+		}
 		out = append(out, api.UsageResponse{
 			AppID:           u.AppID,
+			AppSlug:         slug,
 			MBSeconds:       u.MBSeconds,
 			Requests:        u.Requests,
 			IncludedGBHours: int64(limits.IncludedGBHours),

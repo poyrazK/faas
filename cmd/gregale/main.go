@@ -194,6 +194,9 @@ func run(args []string) (status int) {
 		if errors.As(err, new(errFoldFlagRequired)) {
 			return printErr("Missing required flag", err)
 		}
+		if errors.As(err, new(errTreeVerbMissing)) {
+			return printErr("Unknown subcommand", err)
+		}
 		return printErr("Invalid app target", err)
 	}
 	if code, moved := movedOperatorCommand(args); moved {

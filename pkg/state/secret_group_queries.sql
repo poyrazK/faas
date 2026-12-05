@@ -166,7 +166,9 @@ ORDER BY l.target_kind, v.key, g.name;
 -- value set, a key unset (its retained 'delete' version), or the link that
 -- reaches the scope. They keep the older set until they boot again. The
 -- group's updated_at advances on every value write, so an unset still counts
--- after its retained version is purged.
+-- after its retained version is purged. overridden_keys are the group's keys
+-- the app scope sets itself: its own value wins, so a rotation never reaches
+-- it there (prod hunt r106).
 WITH g AS (
     SELECT id, updated_at FROM secret_groups WHERE account_id = sqlc.arg(account_id)::uuid AND name = sqlc.arg(name)::text
 ), latest AS (
@@ -196,7 +198,12 @@ WITH g AS (
 )
 SELECT r.app_id, r.slug::text AS app_slug, r.scope::text AS scope,
     count(i.id)::bigint AS booted,
-    count(i.id) FILTER (WHERE i.started_at < r.changed_at)::bigint AS stale
+    count(i.id) FILTER (WHERE i.started_at < r.changed_at)::bigint AS stale,
+    coalesce((SELECT array_agg(v.key ORDER BY v.key) FROM secret_group_values v
+        WHERE v.group_id = (SELECT id FROM g)
+          AND (EXISTS (SELECT 1 FROM app_secrets s WHERE s.app_id = r.app_id AND s.scope = r.scope AND s.key = v.key)
+            OR EXISTS (SELECT 1 FROM app_envs e WHERE e.app_id = r.app_id AND e.scope = r.scope AND e.key = v.key))),
+        '{}')::text[] AS overridden_keys
 FROM reached r
 LEFT JOIN deployments d ON d.app_id = r.app_id AND coalesce(nullif(d.scope, ''), 'default') = r.scope
 LEFT JOIN instances i ON i.deployment_id = d.id AND i.state IN ('running', 'warm', 'frozen')

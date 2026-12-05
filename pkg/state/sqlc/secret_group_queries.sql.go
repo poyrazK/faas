@@ -846,7 +846,12 @@ WITH g AS (
 )
 SELECT r.app_id, r.slug::text AS app_slug, r.scope::text AS scope,
     count(i.id)::bigint AS booted,
-    count(i.id) FILTER (WHERE i.started_at < r.changed_at)::bigint AS stale
+    count(i.id) FILTER (WHERE i.started_at < r.changed_at)::bigint AS stale,
+    coalesce((SELECT array_agg(v.key ORDER BY v.key) FROM secret_group_values v
+        WHERE v.group_id = (SELECT id FROM g)
+          AND (EXISTS (SELECT 1 FROM app_secrets s WHERE s.app_id = r.app_id AND s.scope = r.scope AND s.key = v.key)
+            OR EXISTS (SELECT 1 FROM app_envs e WHERE e.app_id = r.app_id AND e.scope = r.scope AND e.key = v.key))),
+        '{}')::text[] AS overridden_keys
 FROM reached r
 LEFT JOIN deployments d ON d.app_id = r.app_id AND coalesce(nullif(d.scope, ''), 'default') = r.scope
 LEFT JOIN instances i ON i.deployment_id = d.id AND i.state IN ('running', 'warm', 'frozen')
@@ -861,11 +866,12 @@ type SecretGroupReachParams struct {
 }
 
 type SecretGroupReachRow struct {
-	AppID   pgtype.UUID
-	AppSlug string
-	Scope   string
-	Booted  int64
-	Stale   int64
+	AppID          pgtype.UUID
+	AppSlug        string
+	Scope          string
+	Booted         int64
+	Stale          int64
+	OverriddenKeys []string
 }
 
 // The app scopes a group reaches and their booted instances; stale counts
@@ -889,6 +895,7 @@ func (q *Queries) SecretGroupReach(ctx context.Context, db DBTX, arg SecretGroup
 			&i.Scope,
 			&i.Booted,
 			&i.Stale,
+			&i.OverriddenKeys,
 		); err != nil {
 			return nil, err
 		}

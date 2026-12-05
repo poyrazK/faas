@@ -4370,11 +4370,13 @@ GROUP BY route, latency_ms;
 -- overall p95, and cold-boot-only p95 in SQL so each progression tick transfers
 -- only one row. A long-lived session's duration (WebSocket, event or gRPC
 -- stream) is not a request latency: it counts as a request and a 5xx but stays
--- out of both percentiles (ADR-20261028110044 amendment 7).
+-- out of both percentiles (ADR-20261028110044 amendment 7). A 501 is the
+-- app declining a method it never implemented (HEAD, OPTIONS, PUT probes),
+-- not a failure: prod hunt r113 rolled back a fresh release on six of them.
 WITH weighted AS (
     SELECT latency_ms,
            SUM(count::bigint) AS requests,
-           SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600) AS server_errors,
+           SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600 AND status <> 501) AS server_errors,
            SUM(count::bigint) FILTER (WHERE cold_boot) AS cold_boot_requests,
            COALESCE(SUM(count::bigint) FILTER (WHERE NOT long_lived), 0) AS latency_requests,
            COALESCE(SUM(count::bigint) FILTER (WHERE cold_boot AND NOT long_lived), 0) AS cold_boot_latency_requests

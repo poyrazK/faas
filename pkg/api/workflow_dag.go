@@ -28,7 +28,7 @@ var (
 	ErrWorkflowInvalidTrigger           = errors.New("workflow: invalid manual, schedule, or event trigger")
 	ErrWorkflowDuplicateStep            = errors.New("workflow: duplicate step name")
 	ErrWorkflowInvalidStepTarget        = errors.New("workflow: step must specify exactly one of run, path, outbound, wait_for_event, wait_for_callback, wait_for_duration, wait_for_condition, join, or for_each")
-	ErrWorkflowInvalidPath              = errors.New("workflow: step path must start with '/'")
+	ErrWorkflowInvalidPath              = errors.New("workflow: step path must start with '/' and be literal (no {{templates}} or . / .. segments)")
 	ErrWorkflowInvalidMethod            = errors.New("workflow: step method is not supported")
 	ErrWorkflowInvalidRun               = errors.New("workflow: step run cannot be empty")
 	ErrWorkflowInvalidInput             = errors.New("workflow: step input must be valid JSON")
@@ -846,8 +846,20 @@ func validWorkflowRunName(value string) bool {
 	return true
 }
 
+// validWorkflowPath accepts a literal handler path. Prod hunt r116: a step
+// path is sent as written, so `{{input...}}` reached the app unexpanded and
+// `/../../admin` passed validation; only outbound paths expand templates.
 func validWorkflowPath(value string) bool {
-	return strings.HasPrefix(value, "/") && !strings.ContainsAny(value, "\r\n")
+	if !strings.HasPrefix(value, "/") || strings.ContainsAny(value, "\r\n") || strings.Contains(value, "{{") {
+		return false
+	}
+	path, _, _ := strings.Cut(value, "?")
+	for _, segment := range strings.Split(path, "/") {
+		if segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func validWorkflowMethod(value string) bool {
