@@ -4469,6 +4469,9 @@ type SandboxRunDesktopAction struct {
 	Ref           int32  `protobuf:"varint,14,opt,name=ref,proto3" json:"ref,omitempty"`
 	ElementAction string `protobuf:"bytes,15,opt,name=element_action,json=elementAction,proto3" json:"element_action,omitempty"`
 	Scope         string `protobuf:"bytes,16,opt,name=scope,proto3" json:"scope,omitempty"`
+	// triple clicks three times (ADR-20261124075005 amendment 11); double
+	// is set with it, so a peer older than the field double clicks.
+	Triple        bool `protobuf:"varint,17,opt,name=triple,proto3" json:"triple,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4613,6 +4616,13 @@ func (x *SandboxRunDesktopAction) GetScope() string {
 		return x.Scope
 	}
 	return ""
+}
+
+func (x *SandboxRunDesktopAction) GetTriple() bool {
+	if x != nil {
+		return x.Triple
+	}
+	return false
 }
 
 // SandboxRunActionDone is an action's end, as vmmd's RunSandboxActionDone.
@@ -12168,7 +12178,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x03tab\x18\x11 \x01(\x05R\x03tab\x12H\n" +
 	"\adesktop\x18\x12 \x01(\v2..onebox.faas.schedd.v1.SandboxRunDesktopActionR\adesktop\x12\x19\n" +
 	"\bmcp_tool\x18\x13 \x01(\tR\amcpTool\x12#\n" +
-	"\rmcp_arguments\x18\x14 \x01(\tR\fmcpArguments\"\x85\x03\n" +
+	"\rmcp_arguments\x18\x14 \x01(\tR\fmcpArguments\"\x9d\x03\n" +
 	"\x17SandboxRunDesktopAction\x12\f\n" +
 	"\x01x\x18\x01 \x01(\x05R\x01x\x12\f\n" +
 	"\x01y\x18\x02 \x01(\x05R\x01y\x12\x1b\n" +
@@ -12186,7 +12196,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\tsettle_ms\x18\r \x01(\x05R\bsettleMs\x12\x10\n" +
 	"\x03ref\x18\x0e \x01(\x05R\x03ref\x12%\n" +
 	"\x0eelement_action\x18\x0f \x01(\tR\relementAction\x12\x14\n" +
-	"\x05scope\x18\x10 \x01(\tR\x05scope\"\xe4\x01\n" +
+	"\x05scope\x18\x10 \x01(\tR\x05scope\x12\x16\n" +
+	"\x06triple\x18\x11 \x01(\bR\x06triple\"\xe4\x01\n" +
 	"\x14SandboxRunActionDone\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x1b\n" +
 	"\texit_code\x18\x02 \x01(\x05R\bexitCode\x12\x16\n" +
