@@ -116753,6 +116753,7 @@ components:
       type: object
       required: [members]
       properties:
+        scenario_test: { type: boolean, description: "Set by `gregale test`: the run is a scenario test and needs the scenario-tests capability even with members only. A `gregale dev --all` group join omits it." }
         suspend_resume: { $ref: '#/components/schemas/ScenarioSuspendResumeSpec' }
         cold_start: { $ref: '#/components/schemas/ScenarioColdStartSpec' }
         managed_work: { $ref: '#/components/schemas/ScenarioManagedWorkPlan' }
