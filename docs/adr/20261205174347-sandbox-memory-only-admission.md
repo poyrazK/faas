@@ -94,7 +94,7 @@ Already true; no change is needed. Since ADR-20261109172421 the vCPU and physica
 ### 3. No count caps below memory
 
 - **Node VM count.** Already none: placement does not enforce `compute_nodes.max_concurrency`, and vmmd's `MaxSlots` is 10,000, the jailer uid range (20000–29999).
-- **agentd.** The per-replica session cap, 64 and hard-coded, was the only count cap. It becomes a setting, `FAAS_AGENTD_SANDBOX_CONCURRENCY` (default 64, max 4,000), rendered by `agentd_service` as `faas_agentd_sandbox_concurrency` (#8487). A deployment sizes it to its sandbox nodes.
+- **agentd.** The per-replica session cap, 64 and hard-coded, was the only count cap. It becomes a setting, `FAAS_AGENTD_SANDBOX_CONCURRENCY` (default 64, max 1,000), rendered by `agentd_service` as `faas_agentd_sandbox_concurrency` when set (#8487). A deployment sizes it to its sandbox nodes. The max is what agentd's 4-connection Postgres pool carries for lease renewals (~100 UPDATEs a second at 1,000); more sessions per replica need a `DaemonMaxConnections` budget for agentd first, or more replicas.
 
 ### 4. Measured charge and reservation for sessions
 
@@ -222,7 +222,7 @@ Rows 1–4 come from measured sessions (findings 5, 6, 9, 10, 11; one to three s
 | `SandboxCompressAfterSec` | 120 | frozen time before compression |
 | `SandboxCompressWatermarkPercent` | 60 | measured charge share of the ceiling above which compression runs |
 | `SandboxPressurePauseWatermarkPercent` | 85 | above this, idle sessions pause to a snapshot |
-| `AgentdSandboxConcurrencyMax` | 4,000 | upper bound for `FAAS_AGENTD_SANDBOX_CONCURRENCY` (#8487) |
+| `AgentdSandboxConcurrencyMax` | 1,000 | upper bound for `FAAS_AGENTD_SANDBOX_CONCURRENCY` (#8487) |
 
 ## Metrics (§12 additions)
 
