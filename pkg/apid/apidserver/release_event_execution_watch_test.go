@@ -23,7 +23,9 @@ func TestReleaseEventExecutionWatchPostgresHTTP(t *testing.T) {
 
 func testReleaseEventExecutionWatchPostgresHTTP(t *testing.T, retire bool) {
 	e := apidserver.SetupPGHandler(t, api.PlanPro)
-	store := (*e.Store()).(*state.PgStore)
+	// Judge each sample at once: this test records every answer before it
+	// samples, so the grace for answers still in flight has nothing to wait for.
+	store := (*e.Store()).(*state.PgStore).WithReleaseEventExecutionAnswerGrace(0)
 	pool, ctx, account := *e.Pool(), t.Context(), *e.Acct()
 	project, err := store.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "invoice-execution"})
 	if err != nil {

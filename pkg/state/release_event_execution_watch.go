@@ -117,11 +117,11 @@ func (s *PgStore) SampleReleaseEventExecutionWatch(ctx context.Context, id strin
 	setReleaseEventExecutionRollbackPolicy(&report, row.MaxTerminalFailedEvents, row.PreviousDeploymentID)
 	if err := sampleReleaseEventExecutionAttempts(ctx, tx, &report, row.DeploymentID, sqlc.ReleaseEventExecutionWatchAttemptsParams{
 		WindowID: windowID, AccountID: row.AccountID, AppID: row.AppID, WindowEnd: pgtypeFromTime(earlierReleaseEventLossTime(now, end)),
-		AnswerGraceSince: pgtypeFromTime(now.Add(-api.ReleaseEventExecutionAnswerGrace)),
+		AnswerGraceSince: pgtypeFromTime(now.Add(-s.releaseEventExecutionAnswerGrace())),
 	}); err != nil {
 		return nil, err
 	}
-	judgeReleaseEventExecutionWatch(&report, now, end)
+	judgeReleaseEventExecutionWatch(&report, now, end, s.releaseEventExecutionAnswerGrace())
 	var due pgtype.Timestamptz
 	if releaseEventExecutionTerminalBudgetExceeded(&report) {
 		due = pgtypeFromTime(now)
@@ -252,12 +252,28 @@ func countReleaseEventExecutionAttempt(report *api.ReleaseEventExecutionWatch, d
 	counts.failed[row.OutboxID] = struct{}{}
 }
 
-func judgeReleaseEventExecutionWatch(report *api.ReleaseEventExecutionWatch, now, end time.Time) {
+// WithReleaseEventExecutionAnswerGrace returns a store that waits grace,
+// instead of api.ReleaseEventExecutionAnswerGrace, for answers an execution
+// watch has not seen recorded yet. Tests that judge a watch at once use 0.
+func (s *PgStore) WithReleaseEventExecutionAnswerGrace(grace time.Duration) *PgStore {
+	store := *s
+	store.executionAnswerGrace = &grace
+	return &store
+}
+
+func (s *PgStore) releaseEventExecutionAnswerGrace() time.Duration {
+	if s.executionAnswerGrace != nil {
+		return *s.executionAnswerGrace
+	}
+	return api.ReleaseEventExecutionAnswerGrace
+}
+
+func judgeReleaseEventExecutionWatch(report *api.ReleaseEventExecutionWatch, now, end time.Time, grace time.Duration) {
 	report.Status, report.Reason = api.ReleaseEventLossWatchObserving, "collecting"
 	// Answers are recorded just after their attempts (see
 	// api.ReleaseEventExecutionAnswerGrace), so the final verdict waits for
 	// the ones attempts near the end of the window have not recorded yet.
-	if !now.Before(end.Add(api.ReleaseEventExecutionAnswerGrace)) {
+	if !now.Before(end.Add(grace)) {
 		report.FinishedAt = &now
 		switch {
 		case report.Truncated || report.Unknown > 0 || report.Pending > 0:

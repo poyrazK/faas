@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -24,7 +25,7 @@ func (s *PgStore) createReleaseEventExecutionRollbackTx(ctx context.Context, tx 
 	if err != nil || op.ID != "" {
 		return op, err
 	}
-	if err := checkReleaseEventExecutionRollbackEvidence(ctx, tx, mustPgUUID(windowID), row); err != nil {
+	if err := checkReleaseEventExecutionRollbackEvidence(ctx, tx, mustPgUUID(windowID), row, s.releaseEventExecutionAnswerGrace()); err != nil {
 		return api.RollbackOperation{}, err
 	}
 	return s.prepareReleaseEventWatchRollbackTx(ctx, tx, acct, app, target, current, reason, windowID, api.ReleaseEventExecutionRollbackTrigger)
@@ -44,7 +45,7 @@ func lockReleaseEventExecutionRollback(ctx context.Context, tx pgx.Tx, app, wind
 	return row, nil
 }
 
-func checkReleaseEventExecutionRollbackEvidence(ctx context.Context, tx pgx.Tx, windowID pgtype.UUID, row sqlc.LockReleaseEventExecutionRollbackRow) error {
+func checkReleaseEventExecutionRollbackEvidence(ctx context.Context, tx pgx.Tx, windowID pgtype.UUID, row sqlc.LockReleaseEventExecutionRollbackRow, grace time.Duration) error {
 	if row.ClosedAt.Valid {
 		return ErrCheckedRollbackChanged
 	}
@@ -60,7 +61,7 @@ func checkReleaseEventExecutionRollbackEvidence(ctx context.Context, tx pgx.Tx, 
 	setReleaseEventExecutionRollbackPolicy(&report, row.MaxTerminalFailedEvents, row.PreviousDeploymentID)
 	if err := sampleReleaseEventExecutionAttempts(ctx, tx, &report, row.DeploymentID, sqlc.ReleaseEventExecutionWatchAttemptsParams{
 		WindowID: windowID, AccountID: row.AccountID, AppID: row.AppID, WindowEnd: clock,
-		AnswerGraceSince: pgtypeFromTime(clock.Time.Add(-api.ReleaseEventExecutionAnswerGrace)),
+		AnswerGraceSince: pgtypeFromTime(clock.Time.Add(-grace)),
 	}); err != nil {
 		return err
 	}

@@ -74,6 +74,9 @@ type PgStore struct {
 	taskToolExecutionSlots             *semaphore.Weighted
 	finalUsage                         *finalUsageBeforeCache
 	observeHandlerRetryCapacityAttempt func(trigger, outcome string, wakeToClaim time.Duration, pendingSlotRelease bool)
+	// executionAnswerGrace overrides api.ReleaseEventExecutionAnswerGrace
+	// (WithReleaseEventExecutionAnswerGrace); nil uses the limit.
+	executionAnswerGrace *time.Duration
 }
 
 // NewPgStore wraps a pool. The pool is owned by the caller; PgStore does not

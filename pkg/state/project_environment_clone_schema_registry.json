@@ -20142,6 +20142,7 @@
     "table": "release_event_windows",
     "columns": [
       "app_id",
+      "checked_project_rollback_id",
       "closed_at",
       "deployment_id",
       "id",

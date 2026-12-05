@@ -369,7 +369,7 @@ func (s *PgStore) CommitCheckedRollback(ctx context.Context, snapshot api.Rollba
 		if err != nil {
 			return r, err
 		}
-		if err := checkReleaseEventExecutionRollbackEvidence(ctx, tx, mustPgUUID(r.ID), row); err != nil {
+		if err := checkReleaseEventExecutionRollbackEvidence(ctx, tx, mustPgUUID(r.ID), row, s.releaseEventExecutionAnswerGrace()); err != nil {
 			return r, err
 		}
 	}
