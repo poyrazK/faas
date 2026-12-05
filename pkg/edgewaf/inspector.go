@@ -75,6 +75,9 @@ type Inspector struct {
 	// emergencyNetworkBudgets are each client network's share of its
 	// app's emergency budget, keyed by emergencyNetworkKey.
 	emergencyNetworkBudgets budgets
+	// emergencyActive counts each app's recently active networks, for the
+	// fair share while the app is under pressure (amendment 6).
+	emergencyActive *activeNetworks
 }
 
 // job is a queued sample with the worker time charged for it on admission.
@@ -108,6 +111,7 @@ func New(obs Observer, log *slog.Logger) *Inspector {
 		emergencySlots:          newSlotPool(api.EdgeWAFEmergencySlots(runtime.GOMAXPROCS(0)), api.EdgeWAFInlineAccountSharePercent).withNetworkShare(api.EdgeWAFEmergencyNetworkSlotSharePercent),
 		emergencyBudgets:        newBudgets(emergencyRate),
 		emergencyNetworkBudgets: newBudgetsUpTo(emergencyNetworkRate, maxTrackedNetworks),
+		emergencyActive:         newEmergencyActiveNetworks(),
 	}
 }
 

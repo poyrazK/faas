@@ -188,17 +188,19 @@ type Builderd struct {
 	executionEnvironmentStorage  storage.StorageBackend
 	// releasePaused reports the break-glass release pause (ADR
 	// 20261022140000); while it is true no queued build is claimed.
-	releasePaused  func() bool
-	buildPublisher buildpublisher.Signer
-	validatorBuild func(context.Context, string, string, string, string) error
-	store          state.Store
-	notif          Notifier
-	vm             VM
-	cache          *Cache
-	detector       *Detector
-	resid          ResidencyProbe
-	cfg            Config
-	log            *slog.Logger
+	releasePaused func() bool
+	// developerOwnerAffinity is dev_layer_upload_async_enabled (WithDeveloperOwnerAffinity).
+	developerOwnerAffinity func() bool
+	buildPublisher         buildpublisher.Signer
+	validatorBuild         func(context.Context, string, string, string, string) error
+	store                  state.Store
+	notif                  Notifier
+	vm                     VM
+	cache                  *Cache
+	detector               *Detector
+	resid                  ResidencyProbe
+	cfg                    Config
+	log                    *slog.Logger
 	// ops is the build-metrics sink (ADR-030). nil in unit tests that
 	// don't care about metrics; all observations guard on nil (the
 	// ObserveBuild* methods are also nil-safe). Wired in production via
@@ -463,6 +465,19 @@ func (b *Builderd) claimsPaused() bool {
 	return b.releasePaused != nil && b.releasePaused()
 }
 
+// WithDeveloperOwnerAffinity makes the affinity claims prefer a developer
+// build's owner node while enabled() is true (dev_layer_upload_async_enabled,
+// ADR-20261204195146): imaged hands a developer layer off before its upload
+// only when it was built there.
+func (b *Builderd) WithDeveloperOwnerAffinity(enabled func() bool) *Builderd {
+	b.developerOwnerAffinity = enabled
+	return b
+}
+
+func (b *Builderd) claimContext(ctx context.Context) context.Context {
+	return state.WithDeveloperBuildOwnerAffinity(ctx, b.developerOwnerAffinity != nil && b.developerOwnerAffinity())
+}
+
 // WithEvents attaches the events Platform (issue #517 / PR-C /
 // ADR-064) and returns the same Builderd for chaining. Mirrors
 // schedd.Engine.WithEvents / vmmd.Server.WithEvents. When non-nil,
@@ -630,7 +645,7 @@ func (b *Builderd) ProcessOne(ctx context.Context, buildID string) (BuildResult,
 	var build state.Build
 	var err error
 	if affinity, ok := b.store.(state.BuildAffinityClaimStore); ok && b.builderNodeID != "" && b.cfg.CacheAffinityGrace > 0 {
-		build, err = affinity.ClaimQueuedBuildWithNodeAffinity(ctx, buildID, b.builderNodeID, b.cfg.CacheAffinityGrace)
+		build, err = affinity.ClaimQueuedBuildWithNodeAffinity(b.claimContext(ctx), buildID, b.builderNodeID, b.cfg.CacheAffinityGrace)
 	} else {
 		build, err = b.store.ClaimQueuedBuild(ctx, buildID)
 	}
@@ -676,7 +691,7 @@ func (b *Builderd) ProcessNext(ctx context.Context) (BuildResult, error) {
 	var build state.Build
 	var err error
 	if affinity, ok := b.store.(state.BuildAffinityClaimStore); ok && b.builderNodeID != "" && b.cfg.CacheAffinityGrace > 0 {
-		build, err = affinity.ClaimNextQueuedBuildWithNodeAffinity(ctx, b.builderNodeID, b.cfg.CacheAffinityGrace, b.cfg.FairnessWindow)
+		build, err = affinity.ClaimNextQueuedBuildWithNodeAffinity(b.claimContext(ctx), b.builderNodeID, b.cfg.CacheAffinityGrace, b.cfg.FairnessWindow)
 	} else if b.cfg.FairnessWindow > 0 {
 		build, err = b.store.ClaimNextQueuedBuildWithFairness(ctx, b.cfg.FairnessWindow)
 	} else {

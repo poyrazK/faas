@@ -14784,7 +14784,10 @@ func (s *PgStore) ClaimQueuedBuildWithNodeAffinity(ctx context.Context, id, node
 		        and (o.not_before is null or o.not_before <= now())
 		        and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=o.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=o.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes')))))
 		   and d.id = b.deployment_id
-		   and (
+		   and (`+developerBuildOwnerSQL+` is null
+		     or `+developerBuildOwnerSQL+` = $2
+		     or b.enqueued_at <= now() - $3::interval)
+		   and (`+developerBuildOwnerSQL+` is not null or
 		     (b.coalesced_with is not null and (
 		       coalesce((select w.finished_at from builds w where w.id = b.coalesced_with), '-infinity'::timestamptz) <= now() - $3::interval
 		       or coalesce((select nullif(bp.builder_node_id, '') from build_provenance bp where bp.build_id = b.coalesced_with), $2) = $2))
@@ -14807,7 +14810,7 @@ func (s *PgStore) ClaimQueuedBuildWithNodeAffinity(ctx context.Context, id, node
 		           b.started_at, b.finished_at, b.enqueued_at,
 		           b.cancelled_at, b.cancelled_by_deployment_cascade,
 		           coalesce(b.cache_status,''), coalesce(b.cache_key_sha256,'')`,
-		id, nodeID, fmt.Sprintf("%d milliseconds", affinityGrace.Milliseconds()))
+		id, nodeID, fmt.Sprintf("%d milliseconds", affinityGrace.Milliseconds()), developerBuildOwnerAffinity(ctx))
 	b, err := scanBuild(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -14914,7 +14917,10 @@ func (s *PgStore) ClaimNextQueuedBuildWithNodeAffinity(ctx context.Context, node
 		     join apps a on a.id = d.app_id
 		    where b.status = 'queued' and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=b.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=b.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes')))
 		      and (b.not_before is null or b.not_before <= now())
-		      and (
+		      and (`+developerBuildOwnerSQL+` is null
+		        or `+developerBuildOwnerSQL+` = $1
+		        or b.enqueued_at <= now() - $2::interval)
+		      and (`+developerBuildOwnerSQL+` is not null or
 		        (b.coalesced_with is not null and (
 		          coalesce((select w.finished_at from builds w where w.id = b.coalesced_with), '-infinity'::timestamptz) <= now() - $2::interval
 		          or coalesce((select nullif(bp.builder_node_id, '') from build_provenance bp where bp.build_id = b.coalesced_with), $1) = $1))
@@ -14948,7 +14954,8 @@ func (s *PgStore) ClaimNextQueuedBuildWithNodeAffinity(ctx context.Context, node
 		           coalesce(cache_status,''), coalesce(cache_key_sha256,'')`,
 		nodeID,
 		fmt.Sprintf("%d milliseconds", affinityGrace.Milliseconds()),
-		fmt.Sprintf("%d milliseconds", fairnessWindow.Milliseconds()))
+		fmt.Sprintf("%d milliseconds", fairnessWindow.Milliseconds()),
+		developerBuildOwnerAffinity(ctx))
 	b, err := scanBuild(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
