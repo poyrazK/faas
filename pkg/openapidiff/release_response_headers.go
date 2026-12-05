@@ -149,7 +149,8 @@ func releaseHeaderSchema(spec *Spec, settings map[string]any, work *requestWork)
 	}
 	_, object := raw.(map[string]any)
 	_, boolean := raw.(bool)
-	if !object && !(boolean && strings.HasPrefix(spec.version, "3.1.")) {
+	validBoolean := boolean && strings.HasPrefix(spec.version, "3.1.")
+	if !object && !validBoolean {
 		return nil, media, false
 	}
 	schema, err := spec.schemaParser(releaseSchemaProjection).parseSchema(raw)
