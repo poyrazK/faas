@@ -47,10 +47,23 @@ Readings:
 
 1. **An unused session is small: about 90 MB.** About 1,000 of them fit in 100 GB.
 2. **A session that did any real work keeps about 550 MB until it ends.** Most of that is guest page cache: files the guest read, such as `node_modules` and the Chromium binary. The guest no longer needs those pages, but the host still holds them. At that size, 100 GB holds about 180 sessions.
-3. **Free page reporting did not return freed memory.** The balloon device is attached (virtio device type 5, `virtio_balloon` bound, guest kernel 6.18 with `PAGE_REPORTING` per ADR-907). Yet 360 MB the guest freed was still resident on the host after 60 s. Either reporting doesn't fire for these pages, or Firecracker doesn't discard them. This is a defect to fix before anything here depends on it (§6).
+3. **Free page reporting returns little of what the guest frees.** The balloon device is attached (virtio device type 5, `virtio_balloon` bound, guest kernel 6.18 with `PAGE_REPORTING` per ADR-907, `page_reporting_order=5`). Across four follow-up runs it returned between 0 and 30% of the memory a guest `drop_caches` freed. Free memory merged into large blocks after the drop, yet host memory didn't move for 40 s. Compacting guest memory and lowering the reporting order to 0 returned more, but not all. Reporting is not a mechanism to build on; the balloon itself is (finding 5).
 4. **`memory.current` overstates a session by 400–450 MB of host page cache.** That's the `file` pages from the VM's drive I/O, charged to its cgroup. It's reclaimable, so it must not count as the session's memory. It also sits against `memory.max`: the build peaked at 1,032 MB of a 1,056 MB limit.
+5. **Inflating the balloon returns the guest's page cache in about a second.** A session after the Vite build held 551 MB. Inflating its balloon to 850 MiB took about a second; deflating it to 0 afterwards left the host at 142 MB. Deflated pages stay unbacked until the guest touches them, and a rebuild afterwards worked. A balloon on a paused guest doesn't inflate: the squeeze must run before the freeze's pause.
+6. **zswap compresses a frozen session about 2.2× (lz4).**
+   - Without a squeeze first: 572 MB → 239 MB.
+   - After a squeeze: 142 MB → **58 MB** for the whole cgroup, in 0.4 s.
+   - Resume: the first command answered in about 1 s, and a full rebuild took 950 ms. That command pulled 283 MB back out of zswap.
+   - bhs-3 already has memory-only zswap on `faas-tenant.slice` (`memory.zswap.writeback=0`); ADR-906's `Freeze{Reclaim}` uses it.
+7. **Restored VMs are mostly clean snapshot pages.** On bhs-3, restored app VMs hold 70% of their resident memory as clean pages of the snapshot memory file (102 of 152 MB, 57 of 83, 44 of 55). Sessions restored from one warm snapshot would hold those pages once per node.
+8. **A third of an active session is base image files.** An active session with a Vite build and a Chromium page held 885 MB. A `mincore` survey of the guest's page cache showed where it came from:
+   - Chromium: 212 MB.
+   - Node: 65 MB.
+   - init, fonts and libraries: about 30 MB.
+   - The rest was the session's own writes: npm cache 151 MB, `/work` 101 MB.
+   - With the base on pmem with DAX (ADR-908, `rootflags=dax`), those ~310 MB would be read from one host copy per account, not copied into each guest.
 
-**Not measured yet** (owed in §6): sharing of clean pages between sessions restored from one warm snapshot (`FAAS_SCHEDD_SANDBOX_SNAPSHOTS` is off in production), and zswap compression of a frozen session. ADR-20261027090015 measured both for agent runs on a nested host: a warm restore cuts Codex's private memory from 335 to 62 MB, and a compressed wait holds 21–36 MB.
+Findings 3–8 come from throwaway sessions on bhs-3 on 2026-12-05. The balloon was driven through each VM's Firecracker API by hand; production goes through vmmd (#8481). Warm sandbox snapshots (`FAAS_SCHEDD_SANDBOX_SNAPSHOTS`) are off in production, so finding 7 uses app VMs. ADR-20261027090015 measured a warm restore cutting Codex's private memory from 335 to 62 MB on a nested host.
 
 ## Decision
 
@@ -110,13 +123,22 @@ Its property tests are amended, not deleted, and CLAUDE.md is updated when this 
 
 Finding 2 makes reclaim the condition for density. Without it, a node of sessions that have each done some work holds about 180. vmmd runs these steps on a sandbox node in order; each is behind its own switch.
 
-1. **Drop clean page cache on freeze.** When a session freezes after `SandboxIdleFreezeSec` (30 s), guest-init first drops the guest's clean page cache (`drop_caches=1`), and free page reporting returns the pages. It needs §6's fix to report reliably.
-   - **Cost:** the next command after a freeze re-reads its files from the drive. That's local NVMe, and often still in the host's page cache.
-   - **Target:** a session that did work falls from ~550 MB to its used memory, plus guest kernel overhead, about 150–200 MB.
-2. **Compress frozen sessions.** A session frozen for `SandboxCompressAfterSec` is compressed while the node's measured charge is above `SandboxCompressWatermarkPercent` of the ceiling. Longest-frozen sessions go first.
-   - It uses ADR-906 decision 6's memory-only swap (`frozenSwapReady`: zswap on, `memory.zswap.writeback=0`), with `memory.reclaim` and `memory.swap.max` closed before resume.
+1. **Squeeze the balloon before the freeze** (finding 5; #8481, `FAAS_SANDBOX_FREEZE_RECLAIM`). When a session freezes after `SandboxIdleFreezeSec` (30 s), vmmd first inflates its balloon and then deflates it.
+   - Sandbox session balloons boot with statistics every 5 s, so vmmd knows the guest's free memory and page cache.
+   - **Target:** free memory + page cache − 64 MiB. The guest's balloon driver allocates without retrying or invoking the OOM killer, and the guest has no swap. So the balloon takes only free and reclaimable pages, and processes left running in the session keep their memory.
+   - vmmd waits up to 3 s for the guest to fill the balloon, then deflates it.
+   - A request that arrives meanwhile keeps the guest running. A VM without balloon statistics, such as an older capture, freezes without a squeeze.
+   - **Cost:** the next command re-reads its files, from the host's page cache or local NVMe. Measured: a rebuild ran in 950 ms after squeeze and compression.
+   - **Result:** a session that did work falls from ~550 MB to ~140 MB.
+2. **Compress frozen sessions** (finding 6). The same switch makes the freeze reclaim the paused guest into ADR-906 decision 6's memory-only swap: `frozenSwapReady` (zswap on, `memory.zswap.writeback=0`), then `memory.reclaim`, with `memory.swap.max` closed again before resume.
    - **Tenant memory never reaches a disk through swap.**
-   - Expected: tens of MB per session (ADR-20261027090015 §1 measured 21–36 MB for agent runs). §6 confirms it for sessions.
+   - **Result:** ~58 MB per worked session after the squeeze; first command after resume ~1 s.
+   - #8481 compresses on every sandbox freeze. A later step may compress only above `SandboxCompressWatermarkPercent`, if resume latency matters more than headroom.
+   - **Node sizing:** zswap holds a swap slot for every page it stores, even with writeback off. A sandbox node therefore needs:
+     - a swapfile at least as large as the uncompressed memory of its frozen sessions, about 65 GB for 500 sessions of ~130 MB. It is allocated on disk but never written.
+     - `faas_zswap_tenant_max` above the compressed total, about 30 GB for 500 sessions. bhs-3 has 8 GiB.
+     - `max_pool_percent` covering the same, 25% of a 128 GB node = 32 GB.
+     - The zswap role and the sandbox-node manifest set these.
 3. **Pause idle sessions to a snapshot.** Above `SandboxPressurePauseWatermarkPercent`, the longest-idle sessions pause to a snapshot and free all their memory.
    - This is ADR-20261122132055's pause capture, extended from persistent sessions to ephemeral ones on sandbox nodes.
    - Their next call resumes them by implicit resume (ADR-20261122132055 §1), and paused seconds are not billed.
@@ -128,17 +150,29 @@ Finding 2 makes reclaim the condition for density. Without it, a node of session
 
 Each check runs on bhs-3, or a sandbox node of the same class, with its results recorded here:
 
-| Check | Pass |
-|---|---|
-| Free page reporting: after a guest `drop_caches`, host anon falls by ≥ 80% of what the guest freed within 30 s | Fix the defect in finding 3 first (Firecracker discard, reporting order or guest config) |
-| Warm sandbox snapshot sharing: 20 sessions restored from one warm snapshot | Per-session private memory ≤ 60% of a cold boot's, with `Shared_Clean` covering the snapshot pages |
-| Compression of a frozen session that ran the build workload | Charge after compression ≤ 120 MB; resume to the first exec answer ≤ 500 ms p95 |
-| Drop-cache cost: first command after a freeze in a session that built | ≤ 1 s added p95 |
-| Density soak: 500 sessions, 10% active at once, 30 minutes | No eviction; memory PSI some avg10 < 10%; Σ charges below the ceiling minus the headroom |
+| Check | Pass | Status (2026-12-05) |
+|---|---|---|
+| Page cache returned on freeze | After the squeeze, host anon of a session that built ≤ 200 MB | **Met by hand** (finding 5: 142 MB). Free page reporting failed it (finding 3), so §5.1 uses the balloon. Repeat through vmmd once #8481 is on. |
+| Compression of a frozen session that ran the build workload | Charge after compression ≤ 120 MB; first exec answer after resume ≤ 1 s p95 | **Charge met** (58 MB). Resume ~1 s in two runs; needs a p95 from the soak. |
+| Warm sandbox snapshot sharing: 20 sessions restored from one warm snapshot | Per-session private memory ≤ 60% of a cold boot's, with `Shared_Clean` covering the snapshot pages | Indirect (finding 7: 70% clean pages on restored app VMs). Owed with `FAAS_SCHEDD_SANDBOX_SNAPSHOTS` on. |
+| pmem/DAX base for sessions (§8) | An active Chromium + Vite session's anon falls by ≥ 250 MB against virtio-blk | Estimated from finding 8. Owed: `test-metal`, then a sandbox node with `FAAS_PMEM_BASE_DIR` on. |
+| Density soak: 500 sessions, 10% active at once, 30 minutes | No eviction; memory PSI some avg10 < 10%; Σ charges below the ceiling minus the headroom | Owed |
 
 ### 7. Warm snapshots on sandbox nodes
 
 `FAAS_SCHEDD_SANDBOX_SNAPSHOTS=1` becomes the default on sandbox nodes once §6's sharing check passes. Sessions restore from a warm snapshot of their shape. The snapshot file is bind-mounted into each jail and mapped copy-on-write (`mem_backend` File), so its clean pages are held once per node. Cold boot stays the fallback (ADR-005).
+
+### 8. Base image on pmem for sessions
+
+Sandbox nodes run with ADR-908's pmem base (`FAAS_PMEM_BASE_DIR`), which is off on bhs-3 today.
+- **How it works:** the read-only base is attached as a pmem device and mounted with DAX. Guests read Chromium, Node and the libraries straight from one host copy per account, not into their own page cache.
+- **Saving:** about 310 MB of an active session (finding 8).
+- **Isolation is unchanged:** the copy stays per account (ADR-908), so no two accounts map the same pages.
+- **Cost:** none for sessions under `pmemEligible`, which needs a lease with an `AccountID` that is neither a builder nor networkless. Sessions carry the account, so a networked session qualifies.
+- **Before switch-on:**
+  - confirm it with `test-metal` on a native host;
+  - check that warm snapshots and pause captures restore with the pmem device;
+  - then turn it on per sandbox node. Turning it on restarts vmmd, which quarantines that node's running VMs, so do it while the node has no apps and is drained.
 
 ## Capacity
 
@@ -146,18 +180,19 @@ The table shows charges on a 100,238 MB ceiling with a 10% headroom (90,214 MB u
 
 | Session | Charge each | Sessions | Total |
 |---|---|---|---|
-| Active (build, install, browser) | ~570 MB | 50 | 28,500 MB |
+| Active (build, install, browser) | ~570 MB (~885 MB with Chromium) | 50 | 28,500 MB |
 | Idle, never used | ~96 MB | 200 | 19,200 MB |
-| Idle after work, cache dropped (§5.1) | ~180 MB | 250 | 45,000 MB |
-| **Total, without compression** | | **500** | **92,700 MB** (just over) |
-| Idle after work, compressed (§5.2) instead | ~60 MB | 250 | 15,000 MB |
-| **Total, with compression** | | **500** | **62,700 MB** |
+| Idle after work, squeezed (§5.1) | ~150 MB | 250 | 37,500 MB |
+| **Total, squeeze only** | | **500** | **85,200 MB** |
+| Idle after work and idle never used, squeezed and compressed (§5.1, §5.2) | ~60 MB, ~40 MB | 250, 200 | 15,000 + 8,000 MB |
+| **Total, squeeze and compression** | | **500** | **51,500 MB** |
+| Same, active sessions on a pmem base (§8, −310 MB) | ~260 MB | 50 | −15,500 MB → **36,000 MB** |
 
 - Without any reclaim, 500 sessions that each did some work need ~285 GB.
-- With §5.1 alone, 500 sessions fit only when few are busy.
-- With §5.1 and §5.2, 500 fit with room left. §5.3 covers bursts beyond that.
+- With §5.1 alone, 500 fit only when few are busy.
+- With §5.1 and §5.2, 500 fit with about 40 GB to spare, enough for ~70 more concurrently active sessions. §5.3 covers bursts beyond that.
 
-These are estimates from three measured sessions; §6's soak replaces them.
+The per-session figures are measured (findings 5, 6, 8; one to three sessions each). The mix is an assumption; §6's soak replaces both.
 
 ## Limits (`pkg/api/limits.go`, proposed)
 
@@ -176,24 +211,25 @@ These are estimates from three measured sessions; §6's soak replaces them.
 
 - `sandbox_node_sessions{state="running|frozen|compressed|paused"}`
 - `sandbox_session_charge_mb` (histogram, per node)
-- `sandbox_reclaim_total{step="drop_cache|compress|pause|evict",outcome}`
+- `sandbox_reclaim_total{step="squeeze|compress|pause|evict",outcome}`
 - `sandbox_node_cpu_pressure` (PSI cpu some avg10), alerting only
 
 ## Rollout
 
 Each step is a PR behind its own switch, off by default. A step goes on in production only after the check that covers it passes.
 
-1. **Owed checks (§6):** the free page reporting defect, and the warm snapshot sharing and compression measurements.
+1. **Reclaim §5.1 and §5.2:** the balloon squeeze and compression on freeze (#8481, `FAAS_SANDBOX_FREEZE_RECLAIM`), plus zswap sizing for sandbox nodes (zswap role and manifest).
 2. **CPU and count gates (§2, §3):** the sandbox-node marker, ledger exemption, `max_concurrency` exemption, and `FAAS_AGENTD_SANDBOX_CONCURRENCY`.
 3. **Measured session charge and reservation (§4):** session VMs join vmmd's memory sample.
-4. **Reclaim §5.1 and §5.2:** drop cache on freeze; compress frozen sessions.
+4. **pmem base for sessions (§8):** the metal check, then `FAAS_PMEM_BASE_DIR` on sandbox nodes.
 5. **Pause on pressure (§5.3)** for ephemeral sessions on sandbox nodes.
-6. **Production:** mark bhs-3 as a sandbox node, move its apps off, and turn on steps 2–5 in order, with the soak (§6) at the end.
+6. **Production:** mark bhs-3 as a sandbox node, move its apps off, and turn on steps 1–5 in order, with the soak (§6) at the end. Step 1 can go on before the rest: by itself it only shrinks frozen sessions, and admission still books `ram_mb + 8`.
 
 ## Rejected alternatives
 
 - **KSM:** cross-tenant page merging is a side channel and costs CPU continuously (ADR-20261027090015).
 - **Swap or zswap writeback to NVMe:** tenant memory would reach a disk through swap. ADR-906 decision 6 and the security rules forbid it.
+- **Free page reporting with a guest `drop_caches` on freeze:** measured to return 0–30% of the freed memory (finding 3). The balloon squeeze is deterministic and needs no guest cooperation.
 - **A smaller default session:** builds and browsers need the burst. The build above peaked at the 1 GB limit.
 - **Raising the overcommit factor and keeping `ram_mb` reservations:** 500 sessions of 1 GB need a factor of ~5. That makes the bound meaningless and ignores what sessions actually hold.
 - **Keeping the vCPU budget with a larger overcommit:** the owner chose memory as the only limit. A CPU budget large enough for 500 sessions isn't a limit.
