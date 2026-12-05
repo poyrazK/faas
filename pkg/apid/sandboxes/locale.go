@@ -33,7 +33,7 @@ func validLocale(a *agentstore.SandboxAdmission, in sessionLocaleInput, proxyCou
 		return nil
 	case named && !browser && !desktop:
 		return api.ErrValidation("locale, timezone and geolocation go with browser: true or preset desktop")
-	case in.Geolocation != nil && !browser:
+	case in.Geolocation != nil && (!browser || desktop):
 		return api.ErrValidation("geolocation goes with browser: true; a desktop's Chromium is yours to configure")
 	}
 	loc, prob := checkLocale(in)

@@ -3,6 +3,7 @@
 package api
 
 import (
+	"math"
 	"testing"
 	"time"
 	_ "time/tzdata"
@@ -58,6 +59,7 @@ func TestSandboxLocaleProblem(t *testing.T) {
 		"dollar in zone":    {Timezone: "$HOME"},
 		"no accuracy":       {Geo: &SandboxGeolocation{Latitude: 1, Longitude: 2}},
 		"latitude":          {Geo: &SandboxGeolocation{Latitude: 91, Longitude: 2, Accuracy: 1}},
+		"NaN longitude":     {Geo: &SandboxGeolocation{Latitude: 1, Longitude: math.NaN(), Accuracy: 1}},
 	} {
 		if s.Problem() == "" {
 			t.Errorf("%s: no problem", name)

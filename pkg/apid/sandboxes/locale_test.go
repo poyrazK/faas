@@ -41,6 +41,7 @@ func TestCreateRefusesLocale(t *testing.T) {
 	for name, body := range map[string]string{
 		"not a browser":       `{"preset":"codex","locale":"de-DE"}`,
 		"desktop location":    `{"preset":"desktop","geolocation":{"latitude":1,"longitude":2}}`,
+		"desktop browser loc": `{"preset":"desktop","browser":true,"geolocation":{"latitude":1,"longitude":2}}`,
 		"bad locale":          `{"preset":"codex","browser":true,"locale":"de DE"}`,
 		"shell in locale":     `{"preset":"codex","browser":true,"locale":"de;rm"}`,
 		"unknown zone":        `{"preset":"codex","browser":true,"timezone":"Mars/Olympus"}`,

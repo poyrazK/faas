@@ -266,32 +266,43 @@ export function localeArgs(settings) {
 }
 
 // localePageCommands are the DevTools commands that give one page the
-// session's settings before it runs: the same overrides Playwright's
-// locale, timezoneId and geolocation options send.
+// session's settings before it runs. Only the location is one: the language
+// and zone are Chromium's own (--lang, TZ), because Blink lets one DevTools
+// client hold a locale or timezone override and refuses a second, which
+// would break a customer's Playwright locale or timezoneId.
 export function localePageCommands(settings) {
-  const out = [];
-  if (settings.locale) {
-    out.push(['Emulation.setLocaleOverride', { locale: settings.locale }]);
-  }
-  if (settings.timezone) {
-    out.push(['Emulation.setTimezoneOverride', { timezoneId: settings.timezone }]);
-  }
-  if (settings.geo) {
-    out.push(['Emulation.setGeolocationOverride', settings.geo]);
-  }
-  return out;
+  return settings.geo ? [['Emulation.setGeolocationOverride', settings.geo]] : [];
 }
 
-// watchLocale keeps every page the browser opens on the session's settings,
+// localeWatch is watchLocale's progress: attached() resolves once its
+// current connection has attached and granted (at once without settings),
+// so start and a profile load wait for it before pages can open.
+const localeWatch = {
+  generation: 0,
+  waiters: [],
+  done: true,
+  attached() {
+    return this.done ? Promise.resolve() : new Promise((r) => this.waiters.push(r));
+  },
+  set(done) {
+    this.done = done;
+    if (done) {
+      this.waiters.splice(0).forEach((r) => r());
+    }
+  },
+};
+
+// watchLocale keeps every page the browser opens at the session's location,
 // reconnecting after Chromium restarts (a profile load). It attaches to
-// each page as it is created, paused, sets the overrides and lets it run;
-// a page whose overrides failed still runs. The location permission is
+// each page as it is created, paused, sets the override and lets it run;
+// a page whose override failed still runs. The location permission is
 // granted to every origin: the page still asks for it.
 async function watchLocale(port = CDP_PORT, settings = localeSettings()) {
   const commands = localePageCommands(settings);
   if (commands.length === 0) {
     return;
   }
+  localeWatch.set(false);
   for (;;) {
     try {
       const version = await cdpJSON(port, 'GET', '/json/version');
@@ -312,12 +323,19 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings()) {
         await cdp.send('Browser.grantPermissions', { permissions: ['geolocation'] });
       }
       await cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+      localeWatch.set(true);
       await closed;
+      localeWatch.set(false);
     } catch {
       // Chromium is starting or restarting.
     }
-    await new Promise((r) => setTimeout(r, 1000));
+    await new Promise((r) => setTimeout(r, 250));
   }
+}
+
+// withinMs resolves when p does or after ms, whichever is first.
+function withinMs(p, ms) {
+  return Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
 }
 
 // prewarm runs Chromium once and stops it, leaving its files in the page
@@ -370,7 +388,9 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
       return;
     }
     reloading = true;
-    const done = (status) => {
+    const done = async (status) => {
+      // The reloaded browser's pages get the session's location first.
+      await withinMs(localeWatch.attached(), 10_000);
       reloading = false;
       writeFileSync(join(stateDir(), 'reloaded'), JSON.stringify(status), { mode: 0o600 });
     };
@@ -383,9 +403,12 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
       done({ ok: false, error: `the profile was not loaded: ${err.message}` });
     });
   });
+  watchLocale().catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
+  // The relay is what the ready check polls: a session is ready once its
+  // pages get its location.
+  await withinMs(localeWatch.attached(), 10_000);
   relay();
   watchDownloads().catch((err) => console.error(`gregale-browser: downloads: ${err.message}`));
-  watchLocale().catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
   if (live.viewers > 0) {
     liveServer(LIVE_PORT, live);
   }

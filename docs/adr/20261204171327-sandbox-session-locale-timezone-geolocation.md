@@ -67,12 +67,17 @@ shell; a guest from before this ADR ignores the variables.
 `gregale-browser`:
 
 - starts Chromium with `TZ`, `--lang` and `--accept-lang` (the
-  `Accept-Language` header), and
-- keeps a browser-level DevTools session, as downloads do, that grants the
-  `geolocation` permission and, on every page it attaches to, sets
-  `Emulation.setLocaleOverride`, `Emulation.setTimezoneOverride` and
-  `Emulation.setGeolocationOverride` before the page runs. Pages still ask
-  for the location through the Geolocation API and get the stated one.
+  `Accept-Language` header): the zone, `navigator.language` and `Intl`
+  follow them. They are not DevTools overrides, because Blink lets one
+  DevTools client hold a locale or timezone override and refuses a
+  second: a customer's Playwright `locale` or `timezoneId` keeps working.
+- with a location, keeps a browser-level DevTools session, as downloads do,
+  that grants the `geolocation` permission and sets
+  `Emulation.setGeolocationOverride` on every page before it runs. Pages
+  still ask through the Geolocation API and get the stated one.
+- reports ready (starts its relay) only once that session has attached,
+  and finishes a profile load only once it has re-attached, so no page runs
+  without the location.
 
 ### 4. Desktop sessions
 
@@ -110,9 +115,11 @@ sessions.
   customer knows where their proxy exits.
 - **Derive geolocation from the proxy country.** Rejected: a location is a
   statement the caller makes, not one Gregale invents.
-- **Chromium flags only.** `--lang` does not set `navigator.language` in every
-  headless build, and there is no flag for a location; the DevTools overrides
-  are what Playwright's own `locale`/`timezoneId`/`geolocation` use.
+- **DevTools overrides for locale and timezone too**, as Playwright's own
+  `locale`/`timezoneId` do. Rejected: Blink refuses a second client's
+  override, so a customer's Playwright context with its own locale or
+  timezone would fail on a session that set one. There is no flag for a
+  location, so that one stays an override.
 
 ## Rollout
 

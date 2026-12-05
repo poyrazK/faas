@@ -3713,8 +3713,6 @@ func (x *SandboxRunResume) GetForkedFrom() string {
 	return ""
 }
 
-// SandboxRunStart is the session's machine, already checked against the
-// account's plan.
 // SandboxLocale is a browser session's locale, timezone and location
 // (ADR-20261204171327 §3): empty strings and has_geo false are unset.
 type SandboxLocale struct {
@@ -3801,6 +3799,8 @@ func (x *SandboxLocale) GetAccuracyM() int32 {
 	return 0
 }
 
+// SandboxRunStart is the session's machine, already checked against the
+// account's plan.
 type SandboxRunStart struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SandboxId     string                 `protobuf:"bytes,1,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`

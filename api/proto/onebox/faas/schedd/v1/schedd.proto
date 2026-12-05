@@ -1412,8 +1412,6 @@ message SandboxRunResume {
   string forked_from = 8;
 }
 
-// SandboxRunStart is the session's machine, already checked against the
-// account's plan.
 // SandboxLocale is a browser session's locale, timezone and location
 // (ADR-20261204171327 §3): empty strings and has_geo false are unset.
 message SandboxLocale {
@@ -1425,6 +1423,8 @@ message SandboxLocale {
   int32 accuracy_m = 6;
 }
 
+// SandboxRunStart is the session's machine, already checked against the
+// account's plan.
 message SandboxRunStart {
   string sandbox_id = 1;
   string account_id = 2;

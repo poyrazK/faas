@@ -221,6 +221,9 @@ class Sandbox:
             volume_gb=volume_gb,
             vcpu=vcpu,
             resolution=resolution,
+            locale=locale,
+            timezone=timezone,
+            geolocation=geolocation,
         )
         body["browser"] = True if browser else None
         if not browser_profile and (browser_profile_org or browser_profile_mode):
@@ -236,9 +239,6 @@ class Sandbox:
         )
         body["record"] = True if record else None
         body["max_actions"] = max_actions or None
-        body["locale"] = locale or None
-        body["timezone"] = timezone or None
-        body["geolocation"] = _geolocation(geolocation)
         api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
         try:
             view = api.control("POST", "/v1/sandboxes", json_body=body)
@@ -673,6 +673,9 @@ def _create_body(
     volume_gb: Optional[int] = None,
     vcpu: Optional[int] = None,
     resolution: Optional[Tuple[int, int]] = None,
+    locale: Optional[str] = None,
+    timezone: Optional[str] = None,
+    geolocation: Optional[Tuple[float, ...]] = None,
 ) -> Dict[str, Any]:
     """The create request for these options, as POST /v1/sandboxes takes it."""
     name = template or "base"
@@ -700,6 +703,9 @@ def _create_body(
         "volume_gb": volume_gb,
         "vcpu": vcpu,
         "resolution": f"{resolution[0]}x{resolution[1]}" if resolution else None,
+        "locale": locale or None,
+        "timezone": timezone or None,
+        "geolocation": _geolocation(geolocation),
     }
 
 

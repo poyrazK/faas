@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -184,7 +185,7 @@ func sandboxGeolocationFlag(v string) (*api.SandboxGeolocation, error) {
 	}
 	lat, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
 	long, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
-	if err1 != nil || err2 != nil {
+	if err1 != nil || err2 != nil || math.IsNaN(lat) || math.IsInf(lat, 0) || math.IsNaN(long) || math.IsInf(long, 0) {
 		return nil, fmt.Errorf("--geolocation latitude and longitude are numbers such as 52.52,13.405; got %q", v)
 	}
 	geo := &api.SandboxGeolocation{Latitude: lat, Longitude: long}

@@ -18,7 +18,9 @@ import (
 // sandboxLocaleProbe serves one page on 127.0.0.1 (a secure context, which
 // the Geolocation API needs), opens it in the session's Chromium through
 // DevTools, and prints what the page reported in its title (which
-// /json/list HTML-escapes).
+// /json/list HTML-escapes). Then, as a customer's Playwright would, it sets
+// its own timezone and locale overrides on the page over DevTools and
+// reports whether Chromium took them.
 const sandboxLocaleProbe = `
 const http = require('http');
 let accept = '';
@@ -29,12 +31,34 @@ const page = '<script>' +
   'navigator.geolocation.getCurrentPosition(p => { o.geo = [p.coords.latitude, p.coords.longitude, p.coords.accuracy]; done(); },' +
   ' e => { o.geoerr = e.message; done(); }, {timeout: 10000});' +
   '</script>';
+async function clientOverrides(url) {
+  const ws = new WebSocket(url);
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+  let id = 0;
+  const send = (method, params) => new Promise((r) => {
+    const n = ++id;
+    ws.addEventListener('message', function on(ev) {
+      const m = JSON.parse(ev.data);
+      if (m.id === n) { ws.removeEventListener('message', on); r(m.error ? m.error.message : 'ok'); }
+    });
+    ws.send(JSON.stringify({id: n, method, params}));
+  });
+  const tz = await send('Emulation.setTimezoneOverride', {timezoneId: 'America/New_York'});
+  const locale = await send('Emulation.setLocaleOverride', {locale: 'fr-FR'});
+  ws.close();
+  return tz + ' ' + locale;
+}
 http.createServer((req, res) => { accept = req.headers['accept-language'] || ''; res.end(page); }).listen(8765, '127.0.0.1', async () => {
   await fetch('http://127.0.0.1:9222/json/new?http://127.0.0.1:8765/', {method: 'PUT'});
   for (let i = 0; i < 80; i++) {
     const list = await (await fetch('http://127.0.0.1:9222/json/list')).json();
     const t = list.find((x) => x.title.startsWith('R{'));
-    if (t) { const o = JSON.parse(t.title.slice(1).replace(/&quot;/g, '"').replace(/&amp;/g, '&')); o.accept = accept; console.log(JSON.stringify(o)); process.exit(0); }
+    if (t) {
+      const o = JSON.parse(t.title.slice(1).replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+      o.accept = accept;
+      o.client = await clientOverrides(t.webSocketDebuggerUrl);
+      console.log(JSON.stringify(o)); process.exit(0);
+    }
     await new Promise((r) => setTimeout(r, 250));
   }
   console.log('timeout'); process.exit(1);
@@ -66,12 +90,18 @@ func TestMetalSandboxBrowserLocale(t *testing.T) {
 		Geo    []float64 `json:"geo"`
 		GeoErr string    `json:"geoerr"`
 		Accept string    `json:"accept"`
+		Client string    `json:"client"`
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
 		t.Fatalf("probe output %q: %v", out, err)
 	}
 	if got.Lang != "de-DE" || !strings.HasPrefix(got.Accept, "de-DE") || got.TZ != "Asia/Tokyo" || got.Month != "Januar" {
 		t.Errorf("language %q accept %q zone %q month %q; want de-DE, de-DE…, Asia/Tokyo, Januar", got.Lang, got.Accept, got.TZ, got.Month)
+	}
+	// adr: 20261204171327 §3 — the session's settings leave a customer's
+	// own DevTools timezone and locale overrides free.
+	if got.Client != "ok ok" {
+		t.Errorf("a client's timezone and locale overrides = %q, want ok ok", got.Client)
 	}
 	if len(got.Geo) != 3 || got.Geo[0] != 52.52 || got.Geo[1] != 13.405 || got.Geo[2] != 50 {
 		t.Errorf("geolocation %v (error %q); want [52.52 13.405 50]", got.Geo, got.GeoErr)

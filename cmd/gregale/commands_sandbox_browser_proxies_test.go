@@ -220,7 +220,13 @@ func TestSandboxSessionCreateLocale(t *testing.T) {
 		f.created.Geolocation == nil || *f.created.Geolocation != (api.SandboxGeolocation{Latitude: 1, Longitude: 2}) {
 		t.Fatalf("no accuracy = %d %+v", code, f.created.Geolocation)
 	}
-	for _, geo := range []string{"1", "1,2,3,4", "north,2", "1,2,0", "1,2,x"} {
+	// A southern or western coordinate is the flag's value, not a flag.
+	f.created = api.CreateSandboxRequest{}
+	if code := main.Run([]string{"sandbox-sessions", "create", "--browser", "--geolocation", "-33.86,-151.2", "--locale", "en-AU"}); code != 0 ||
+		f.created.Geolocation == nil || *f.created.Geolocation != (api.SandboxGeolocation{Latitude: -33.86, Longitude: -151.2}) || f.created.Locale != "en-AU" {
+		t.Fatalf("southern = %d %+v", code, f.created)
+	}
+	for _, geo := range []string{"1", "1,2,3,4", "north,2", "1,2,0", "1,2,x", "NaN,2", "1,Inf"} {
 		if code := main.Run([]string{"sandbox-sessions", "create", "--browser", "--geolocation", geo}); code == 0 {
 			t.Errorf("--geolocation %q was accepted", geo)
 		}

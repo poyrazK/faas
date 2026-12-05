@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 )
@@ -40,6 +41,8 @@ func ValidSandboxTimezoneName(s string) bool { return len(s) <= 64 && timezoneRE
 // "" when it is.
 func ValidSandboxGeolocation(g SandboxGeolocation) string {
 	switch {
+	case math.IsNaN(g.Latitude) || math.IsNaN(g.Longitude):
+		return "geolocation.latitude and longitude must be numbers"
 	case g.Latitude < -90 || g.Latitude > 90:
 		return "geolocation.latitude must be between -90 and 90"
 	case g.Longitude < -180 || g.Longitude > 180:
