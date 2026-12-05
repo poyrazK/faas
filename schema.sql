@@ -9936,7 +9936,9 @@ BEGIN
     event_payload := jsonb_build_object(
         'app_id', NEW.app_id,
         'deployment_id', NEW.id,
-        'status', NEW.status
+        'status', NEW.status,
+        'environment', CASE WHEN COALESCE(NULLIF(NEW.scope, ''), 'default') IN ('default', 'production')
+                            THEN 'production' ELSE NEW.scope END
     );
     IF NEW.status = 'failed' THEN
         event_payload := event_payload || jsonb_strip_nulls(jsonb_build_object(
