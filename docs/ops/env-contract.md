@@ -35,6 +35,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_AGENTD_OUTPUT_FILES` | agentd | `dropin` |  |  | `` | ADR-20261027090010 §8 output files: 1 stores runs' output file contents in the artifact store (FAAS_STORAGE_*) under agents/outputs/; unset keeps only their names and digests |
 | `FAAS_AGENTD_S3_ENDPOINT` | agentd | `dropin` |  |  | `` | ADR-20261027090010 §8 bucket deliveries: the S3 gateway's https origin agentd writes Gregale buckets through with upload grants; unset fails bucket deliveries |
 | `FAAS_AGENTD_SANDBOXES` | agentd | `dropin` |  |  | `` | ADR-20261027090013 sandbox sessions: 1, with FAAS_AGENTD_AGENT_RUNS=1, claims queued sandbox sessions and holds each on a schedd RunSandbox stream; unset leaves every session queued |
+| `FAAS_AGENTD_SANDBOX_CONCURRENCY` | agentd | `dropin` |  |  | `` | ADR-20261205174347 §3: the sandbox sessions one replica holds at once, up to api.AgentdSandboxConcurrencyMax; written by agentd_service when faas_agentd_sandbox_concurrency is set; unset holds api.AgentdSandboxConcurrencyDefault |
 | `FAAS_AGENTD_SANDBOX_WORKSPACES` | agentd | `dropin` |  |  | `` | ADR-20261027090013 step 7 persisted workspaces: 1, with FAAS_AGENTD_SANDBOXES=1, grants workspace:persist reservations and sweeps the archives from the artifact store (FAAS_STORAGE_*) under agents/workspaces/; unset refuses persists |
 | `FAAS_AGENTD_SCHEDD_TARGET` | agentd | `dropin` |  | unix:///run/faas/schedd.sock | `` | ADR-20261027090014 agentd: schedd gRPC target; tcp:// targets need the FAAS_AGENTD_SCHEDD_TLS_* client certificate |
 | `FAAS_AGENTD_SCHEDD_TLS_CA_PATH` | agentd | `dropin` |  |  | `` | ADR-20261027090014 agentd: CA that verifies schedd; used with FAAS_AGENTD_SCHEDD_TLS_CERT_PATH |
@@ -1206,6 +1207,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_TEST_EXECUTION_TEMPLATE_BARRIER_ROOT` | vmmd, shared | `dev-only` |  |  | `` | test-only root-owned template fault barrier; forbidden on production daemons |
 | `FAAS_TEST_KERNEL` | shared | `dev-only` |  |  | `` | must never be set on a production host |
 | `FAAS_TEST_RUN_FIXTURE_ROOT` | vmmd, shared | `dev-only` |  |  | `` | root-owned qualification fixture boundary; forbidden on production daemons |
+| `FAAS_TEST_UPSTREAM_BASE_REGISTRY` | imaged, shared | `dev-only` |  |  | `` | metal acceptance serves the upstream base catalog from its own registry (ADR-20261205152258); refused on a named node |
 | `FAAS_TLS_CONTACT_EMAIL` | shared | `default` |  |  | `` | legacy tenant-surface certificate issuer; production public TLS is upstream |
 | `FAAS_TLS_CUTOVER_STATE_FILE` | apid, shared | `default` |  |  | `` | optional operator override for the durable issue #252 TLS cutover state path |
 | `FAAS_TLS_DIR` | vmmd | `default` |  |  | `` |  |
