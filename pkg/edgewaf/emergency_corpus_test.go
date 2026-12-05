@@ -1,7 +1,7 @@
 package edgewaf
 
 import (
-	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -78,15 +78,16 @@ func TestEmergencyLibraryCorpus(t *testing.T) {
 	attacks := map[string]*tally{}
 	var benignHits, otherHits, missed []string
 	for _, path := range strings.Split(paths, ",") {
-		f, err := os.Open(path)
+		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 1<<20), 16<<20)
-		for sc.Scan() {
+		for line := range bytes.Lines(raw) {
+			if len(bytes.TrimSpace(line)) == 0 {
+				continue
+			}
 			var r corpusRequest
-			if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
+			if err := json.Unmarshal(line, &r); err != nil {
 				t.Fatalf("%s: %v", path, err)
 			}
 			got, err := e.Check(r.sample(), nil)
@@ -126,10 +127,6 @@ func TestEmergencyLibraryCorpus(t *testing.T) {
 				otherHits = append(otherHits, fmt.Sprintf("%v %s", ids, r.ID))
 			}
 		}
-		if err := sc.Err(); err != nil {
-			t.Fatalf("%s: %v", path, err)
-		}
-		_ = f.Close()
 	}
 	keys := make([]string, 0, len(bySource))
 	for k := range bySource {
