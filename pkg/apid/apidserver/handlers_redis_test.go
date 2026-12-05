@@ -180,6 +180,19 @@ func TestRedisCacheRestartKeepsSnapshots(t *testing.T) {
 			t.Fatalf("activate: %v", err)
 		}
 	}
+	// While the create's VM is still starting, a restart waits for it (prod
+	// hunt 2026-12-05: a restart mid-change raced the handoff).
+	if rec := e.do(t, "POST", "/v1/redis/sessions/restart", nil, map[string]string{"Idempotency-Key": "restart-0"}); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "redis_change_in_progress") {
+		t.Fatalf("restart during create: %d %s, want 409 redis_change_in_progress", rec.Code, rec.Body.String())
+	}
+	dep, err := e.store.LatestDeployment(context.Background(), app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.UpdateDeploymentStatus(context.Background(), dep.ID, state.DeployLive, ""); err != nil {
+		t.Fatal(err)
+	}
 	// ?fresh=true would discard snapshots; a cache restart ignores it.
 	rec := e.do(t, "POST", "/v1/redis/sessions/restart?fresh=true", nil, map[string]string{"Idempotency-Key": "restart-1"})
 	if rec.Code != http.StatusAccepted {
