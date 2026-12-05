@@ -29,6 +29,12 @@ func TestFeatureLeavesStayOutOfTheRequiredSets(t *testing.T) {
 				}
 				continue
 			}
+			if box == "compute-only" && FeatureControlPlaneOnly(feature) {
+				if len(roles) != 0 {
+					t.Errorf("%s: compute carries %d leaves of a control-plane-only feature", feature, len(roles))
+				}
+				continue
+			}
 			if len(roles) == 0 {
 				t.Fatalf("%s: %s carries no leaf", feature, box)
 			}
@@ -288,5 +294,49 @@ func TestOutboundRelayFeatureLeaves(t *testing.T) {
 	}
 	if got := leafAt(node, client[0]).Subject.CommonName; got != "fsn-3.faas" {
 		t.Errorf("replaced client leaf CN = %q", got)
+	}
+}
+
+// adr: 20261027090013 — agentd's schedd client leaf is a control-plane
+// feature leaf: one client leaf under agentd/, CN agentd.faas, verifiable for
+// client auth, kept when unchanged, and never issued to compute.
+func TestAgentdScheddClientLeaf(t *testing.T) {
+	ca := t.TempDir()
+	caCert, _, err := EnsureCA(ca, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	issued, err := EnsureFeatureLeaves(ca, root, FeatureAgentd, "control-plane")
+	if err != nil || len(issued) != 1 {
+		t.Fatalf("control-plane leaves = %v, %v", issued, err)
+	}
+	role := issued[0]
+	if role.CommonName != AgentdScheddClient || role.Kind != KindClient || role.Directory != "agentd" || role.Filename != "schedd-client" ||
+		RoleUsesNodeIdentity(role) {
+		t.Fatalf("agentd leaf = %+v", role)
+	}
+	certPath, keyPath := LeafPaths(root, role)
+	pair, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(caCert)
+	if leaf.Subject.CommonName != AgentdScheddClient {
+		t.Fatalf("CN=%s", leaf.Subject.CommonName)
+	}
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := EnsureFeatureLeaves(ca, root, FeatureAgentd, "control-plane"); err != nil || len(again) != 0 {
+		t.Fatalf("unchanged leaf reissued: %v, %v", again, err)
+	}
+	if got := FeatureRoles(FeatureAgentd, "compute-only"); len(got) != 0 {
+		t.Fatalf("compute agentd leaves = %v", got)
 	}
 }
