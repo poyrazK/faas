@@ -137,9 +137,11 @@ exist before any service started, hit the same wall.
      `postgres:manage`. In an organization, the caller also needs
      `org.bind_postgres`: anyone who could bind an app could already do the
      same through it.
-   - **Agent approval:** for agent keys, write mode is a production write in
-     `pkg/agentapproval`, as `POST /v1/apps/{}/tasks` is. Read mode is not
-     gated, like queries.
+   - **Agent approval:** for agent keys, a database task is a production
+     write in `pkg/agentapproval`, as `POST /v1/apps/{}/tasks` is. That holds
+     in both modes: approval is decided by route, and the mode is in the
+     body. Read mode therefore asks where a query does not; a separate read
+     route can lift that later if agents hit it.
    - **Audit:** apid records `postgres.database_task` at admission, with the
      database, task, mode, script SHA-256 and byte count, never the script
      text or any rows. The outcome is the task's status and exit code.

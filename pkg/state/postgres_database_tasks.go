@@ -1,0 +1,203 @@
+// adr: 20261204214006 — SQL on a database no app is bound to runs as a
+// database task.
+package state
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/onebox-faas/faas/pkg/api"
+	taskdb "github.com/onebox-faas/faas/pkg/state/postgresdatabasetaskdb"
+)
+
+// ErrPostgresDatabaseTaskActive refuses a database task while another task of
+// the same database is queued, starting or running: one at a time per
+// database (ADR-20261204214006 §7).
+var ErrPostgresDatabaseTaskActive = errors.New("state: another task of this database is in progress")
+
+// ErrPostgresDatabaseTaskInvalid reports a database task whose fields break
+// the table's checks; apid validates first, so this is a programming error.
+var ErrPostgresDatabaseTaskInvalid = errors.New("state: invalid postgres database task")
+
+// PostgresDatabaseTaskStatus is a database task's lifecycle state. apid
+// creates a task as queued; schedd owns every later state.
+type PostgresDatabaseTaskStatus string
+
+const (
+	PostgresDatabaseTaskQueued    PostgresDatabaseTaskStatus = "queued"
+	PostgresDatabaseTaskStarting  PostgresDatabaseTaskStatus = "starting"
+	PostgresDatabaseTaskRunning   PostgresDatabaseTaskStatus = "running"
+	PostgresDatabaseTaskSucceeded PostgresDatabaseTaskStatus = "succeeded"
+	PostgresDatabaseTaskFailed    PostgresDatabaseTaskStatus = "failed"
+	PostgresDatabaseTaskTimedOut  PostgresDatabaseTaskStatus = "timed_out"
+	PostgresDatabaseTaskCancelled PostgresDatabaseTaskStatus = "cancelled"
+)
+
+// Active reports whether the status holds the database's one task slot.
+func (s PostgresDatabaseTaskStatus) Active() bool {
+	return s == PostgresDatabaseTaskQueued || s == PostgresDatabaseTaskStarting || s == PostgresDatabaseTaskRunning
+}
+
+// PostgresDatabaseTask is one database task. The script is never stored:
+// only its SHA-256 and size, which the task's argv carries to guest-init.
+type PostgresDatabaseTask struct {
+	ID                string
+	AccountID         string
+	DatabaseID        string
+	Mode              api.PostgresTaskSQLMode
+	ScriptSHA256      [sha256.Size]byte
+	ScriptBytes       int
+	MaxRows           int
+	TimeoutSeconds    int
+	Status            PostgresDatabaseTaskStatus
+	CancelRequestedAt *time.Time
+	ExitCode          *int
+	FailureCode       string
+	FailureMessage    string
+	StartedAt         *time.Time
+	FinishedAt        *time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
+// Command is the argv the task VM runs: the database task SQL built-in with
+// the credential schedd delivers under api.PostgresDatabaseTaskEnvKey.
+func (t PostgresDatabaseTask) Command() []string {
+	return api.PostgresTaskSQLCommandForDigest(api.PostgresDatabaseTaskEnvKey, t.Mode, t.ScriptSHA256, t.ScriptBytes, t.MaxRows, t.TimeoutSeconds)
+}
+
+// CreatePostgresDatabaseTaskParams is an admitted database task request.
+type CreatePostgresDatabaseTaskParams struct {
+	AccountID         string
+	DatabaseID        string
+	Mode              api.PostgresTaskSQLMode
+	ScriptSHA256      [sha256.Size]byte
+	ScriptBytes       int
+	MaxRows           int
+	TimeoutSeconds    int
+	AttachTokenSHA256 [sha256.Size]byte
+}
+
+func (p CreatePostgresDatabaseTaskParams) validate() error {
+	if _, err := uuid.Parse(p.AccountID); err != nil {
+		return fmt.Errorf("%w: account id", ErrPostgresDatabaseTaskInvalid)
+	}
+	if _, err := uuid.Parse(p.DatabaseID); err != nil {
+		return fmt.Errorf("%w: database id", ErrPostgresDatabaseTaskInvalid)
+	}
+	command := api.PostgresTaskSQLCommandForDigest(api.PostgresDatabaseTaskEnvKey, p.Mode, p.ScriptSHA256, p.ScriptBytes, p.MaxRows, p.TimeoutSeconds)
+	if _, ok := api.ParsePostgresTaskSQLCommand(command); !ok {
+		return fmt.Errorf("%w: mode, script, rows or timeout out of range", ErrPostgresDatabaseTaskInvalid)
+	}
+	if p.AttachTokenSHA256 == ([sha256.Size]byte{}) {
+		return fmt.Errorf("%w: attach token", ErrPostgresDatabaseTaskInvalid)
+	}
+	return nil
+}
+
+// PostgresDatabaseTaskStore records database tasks. apid creates them; the
+// claim and lifecycle methods schedd needs come with the task VM.
+type PostgresDatabaseTaskStore interface {
+	CreatePostgresDatabaseTask(context.Context, CreatePostgresDatabaseTaskParams) (PostgresDatabaseTask, error)
+	PostgresDatabaseTaskByID(ctx context.Context, accountID, databaseID, id string) (PostgresDatabaseTask, error)
+}
+
+const postgresDatabaseTaskOneActiveIndex = "postgres_database_tasks_one_active_idx"
+
+func (s *PgStore) CreatePostgresDatabaseTask(ctx context.Context, p CreatePostgresDatabaseTaskParams) (PostgresDatabaseTask, error) {
+	if err := p.validate(); err != nil {
+		return PostgresDatabaseTask{}, err
+	}
+	accountID, _ := parsePgUUID(p.AccountID)
+	databaseID, _ := parsePgUUID(p.DatabaseID)
+	row, err := taskdb.New().InsertPostgresDatabaseTask(ctx, s.pool, taskdb.InsertPostgresDatabaseTaskParams{
+		AccountID: accountID, DatabaseID: databaseID, Mode: string(p.Mode),
+		ScriptSha256: p.ScriptSHA256[:], ScriptBytes: int32(p.ScriptBytes), MaxRows: int32(p.MaxRows),
+		TimeoutSeconds: int32(p.TimeoutSeconds), AttachTokenSha256: p.AttachTokenSHA256[:],
+	})
+	var pgErr *pgconn.PgError
+	switch {
+	case errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == postgresDatabaseTaskOneActiveIndex:
+		return PostgresDatabaseTask{}, ErrPostgresDatabaseTaskActive
+	case errors.As(err, &pgErr) && pgErr.Code == "23503":
+		return PostgresDatabaseTask{}, ErrNotFound
+	case err != nil:
+		return PostgresDatabaseTask{}, mapErr(err)
+	}
+	return pgPostgresDatabaseTask(row), nil
+}
+
+func (s *PgStore) PostgresDatabaseTaskByID(ctx context.Context, accountID, databaseID, id string) (PostgresDatabaseTask, error) {
+	account, accountErr := parsePgUUID(accountID)
+	database, databaseErr := parsePgUUID(databaseID)
+	task, taskErr := parsePgUUID(id)
+	if accountErr != nil || databaseErr != nil || taskErr != nil {
+		return PostgresDatabaseTask{}, ErrNotFound
+	}
+	row, err := taskdb.New().GetPostgresDatabaseTask(ctx, s.pool, taskdb.GetPostgresDatabaseTaskParams{
+		AccountID: account, DatabaseID: database, ID: task,
+	})
+	if err != nil {
+		return PostgresDatabaseTask{}, mapErr(err)
+	}
+	return pgPostgresDatabaseTask(row), nil
+}
+
+func pgPostgresDatabaseTask(row taskdb.PostgresDatabaseTask) PostgresDatabaseTask {
+	task := PostgresDatabaseTask{
+		ID: uuidString(row.ID), AccountID: uuidString(row.AccountID), DatabaseID: uuidString(row.DatabaseID),
+		Mode: api.PostgresTaskSQLMode(row.Mode), ScriptBytes: int(row.ScriptBytes), MaxRows: int(row.MaxRows),
+		TimeoutSeconds: int(row.TimeoutSeconds), Status: PostgresDatabaseTaskStatus(row.Status),
+		CancelRequestedAt: pgTimePtr(row.CancelRequestedAt), FailureCode: row.FailureCode.String,
+		FailureMessage: row.FailureMessage.String, StartedAt: pgTimePtr(row.StartedAt),
+		FinishedAt: pgTimePtr(row.FinishedAt), CreatedAt: timeFromPgtype(row.CreatedAt), UpdatedAt: timeFromPgtype(row.UpdatedAt),
+	}
+	copy(task.ScriptSHA256[:], row.ScriptSha256)
+	if row.ExitCode.Valid {
+		code := int(row.ExitCode.Int32)
+		task.ExitCode = &code
+	}
+	return task
+}
+
+func (m *MemStore) CreatePostgresDatabaseTask(_ context.Context, p CreatePostgresDatabaseTaskParams) (PostgresDatabaseTask, error) {
+	if err := p.validate(); err != nil {
+		return PostgresDatabaseTask{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.accounts[p.AccountID]; !ok {
+		return PostgresDatabaseTask{}, ErrNotFound
+	}
+	for _, task := range m.postgresDatabaseTasks {
+		if task.DatabaseID == p.DatabaseID && task.Status.Active() {
+			return PostgresDatabaseTask{}, ErrPostgresDatabaseTaskActive
+		}
+	}
+	now := time.Now().UTC()
+	task := PostgresDatabaseTask{
+		ID: uuid.NewString(), AccountID: p.AccountID, DatabaseID: p.DatabaseID, Mode: p.Mode,
+		ScriptSHA256: p.ScriptSHA256, ScriptBytes: p.ScriptBytes, MaxRows: p.MaxRows, TimeoutSeconds: p.TimeoutSeconds,
+		Status: PostgresDatabaseTaskQueued, CreatedAt: now, UpdatedAt: now,
+	}
+	if m.postgresDatabaseTasks == nil {
+		m.postgresDatabaseTasks = make(map[string]PostgresDatabaseTask)
+	}
+	m.postgresDatabaseTasks[task.ID] = task
+	return task, nil
+}
+
+func (m *MemStore) PostgresDatabaseTaskByID(_ context.Context, accountID, databaseID, id string) (PostgresDatabaseTask, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	task, ok := m.postgresDatabaseTasks[id]
+	if !ok || task.AccountID != accountID || task.DatabaseID != databaseID {
+		return PostgresDatabaseTask{}, ErrNotFound
+	}
+	return task, nil
+}
