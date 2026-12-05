@@ -473,6 +473,14 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		defer t.Stop()
 		volumeTick = t.C
 	}
+	// A session that keeps running is squeezed on a timer (ADR-20261205174347
+	// §5.1); an idle one is squeezed by its freeze.
+	var squeezeTick <-chan time.Time
+	if s.sandboxFreezeReclaim {
+		t := time.NewTicker(api.SandboxRunningSqueezeSec * time.Second)
+		defer t.Stop()
+		squeezeTick = t.C
+	}
 	// finishClose sends the last records before the stream ends, so a
 	// closed session's domains and usage are complete.
 	finishClose := func() error {
@@ -571,6 +579,12 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 			}
 		case <-volumeTick:
 			s.backupSandboxVolume(ctx, act)
+		case <-squeezeTick:
+			// Synchronous, so it never races this loop's freeze; a close
+			// saving its profile needs the guest's memory as it is.
+			if closeSaved == nil {
+				s.squeezeRunningSandbox(ctx, instance)
+			}
 		case <-usageTick.C:
 			if act.usage != nil {
 				u := act.usage.Snapshot()
@@ -610,6 +624,40 @@ func sandboxUsageEvent(u *fcvm.AgentRunUsage) *vmmdpb.RunSandboxEvent {
 	return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Usage{Usage: agentRunUsageToProto(u)}}
 }
 
+// WithSandboxFreezeReclaim makes an idle sandbox session's freeze squeeze its
+// balloon first and compress the paused guest into memory-only swap
+// (ADR-20261205174347 §5). Off, the freeze only pauses.
+func (s *Server) WithSandboxFreezeReclaim(on bool) *Server {
+	s.sandboxFreezeReclaim = on
+	return s
+}
+
+// runningSqueezer squeezes a running VM's balloon; *fcvm.Manager implements
+// it.
+type runningSqueezer interface {
+	SqueezeRunning(ctx context.Context, instance string) (fcvm.BalloonSqueeze, error)
+}
+
+// squeezeRunningSandbox squeezes a running session's balloon. A frozen
+// session is skipped; a failure is logged and the session runs on.
+func (s *Server) squeezeRunningSandbox(ctx context.Context, instance string) {
+	sq, ok := s.vmm.(runningSqueezer)
+	if !ok {
+		return
+	}
+	rep, err := sq.SqueezeRunning(ctx, instance)
+	switch {
+	case errors.Is(err, fcvm.ErrSqueezeUnavailable), errors.Is(err, fcvm.ErrInstanceBusy):
+		s.log.Debug("sandbox: running squeeze skipped", "instance", instance, "err", err)
+	case err != nil:
+		s.log.Warn("sandbox: running squeeze failed", "instance", instance, "err", err)
+	case rep.TargetMiB > 0:
+		s.log.Info("sandbox: running squeeze", "instance", instance, "target_mib", rep.TargetMiB,
+			"reached_mib", rep.ReachedMiB, "anon_before_bytes", rep.BeforeAnonBytes,
+			"anon_after_bytes", rep.AfterAnonBytes, "took_ms", rep.Took.Milliseconds())
+	}
+}
+
 // freezeSandbox pauses the idle VM in place. A call in flight refuses the
 // freeze; so does any failure, which leaves the guest running.
 func (s *Server) freezeSandbox(ctx context.Context, instance string) *vmmdpb.RunSandboxEvent {
@@ -620,7 +668,8 @@ func (s *Server) freezeSandbox(ctx context.Context, instance string) *vmmdpb.Run
 	if !ok {
 		return refused("unsupported")
 	}
-	if _, err := f.Freeze(ctx, instance, fcvm.FreezeOptions{}); err != nil {
+	opts := fcvm.FreezeOptions{Squeeze: s.sandboxFreezeReclaim, Reclaim: s.sandboxFreezeReclaim}
+	if _, err := f.Freeze(ctx, instance, opts); err != nil {
 		if errors.Is(err, fcvm.ErrInstanceBusy) {
 			return refused("busy")
 		}

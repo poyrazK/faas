@@ -6982,6 +6982,25 @@ var cliCommands = []cliCommand{
 				}, Examples: []string{"gregale data-api cron runs shop-data cleanup"}},
 				{Name: "remove", Short: "Remove a job: its cron, alert and definition", Positionals: []string{"<name>", "<job>"}, Examples: []string{"gregale data-api cron remove shop-data cleanup"}},
 			}},
+			{Name: "agents", Short: "Per-agent scopes for MCP data tools: tables, functions, subject, read-only", Subcommands: []cliSub{
+				{Name: "add", Short: "Give an agent connection its own scope, or change it", Positionals: []string{"<name>", "<agent>"}, Notes: []string{
+					"--connection is the id `gregale mcp connection list` shows; it covers agent keys and hosted OAuth connections alike.",
+					"With neither list the agent reaches every table and function; once either is given both are allowlists, so --tables alone allows no function calls.",
+					"Requests carry the gregale_agent claim for row-level security once the API runs a runtime deployed after this release."}, Flags: []cliFlag{
+					{Name: "connection", Value: "ID", Short: "the agent's connection id", Req: true},
+					{Name: "tables", Value: "TABLE[,...]", Short: "tables and views the agent may use (bare: the default schema; schema.name otherwise)"},
+					{Name: "functions", Value: "FUNCTION[,...]", Short: "functions the agent may call (bare: the default schema; schema.name otherwise)"},
+					{Name: "subject", Value: "SUBJECT", Short: "JWT subject the agent acts as under RLS (default: the API's --mcp-subject)"},
+					{Name: "read-only", Bool: true, Short: "the agent may only read"},
+				}, Examples: []string{"gregale data-api agents add shop-data support-bot --connection 55555555-5555-5555-5555-555555555555 --tables orders,customers --functions refund_order --subject svc_support --read-only"}},
+				{Name: "list", Short: "List agent scopes and whether unlisted agents may connect", Positionals: []string{"<name>"}, Examples: []string{"gregale data-api agents list shop-data"}},
+				{Name: "remove", Short: "Remove an agent's scope", Positionals: []string{"<name>", "<agent>"}, Examples: []string{"gregale data-api agents remove shop-data support-bot"}},
+				{Name: "mode", Short: "Let unlisted agents in (all) or refuse them (only-listed)", Positionals: []string{"<name>", "<all|only-listed>"}, Notes: []string{"Your own keys and sessions are never agents and keep working."}, Examples: []string{"gregale data-api agents mode shop-data only-listed"}},
+				{Name: "activity", Short: "Recent agent writes, deletes, file links and refusals", Positionals: []string{"<name>"}, Notes: []string{"Reads are not recorded."}, Flags: []cliFlag{
+					{Name: "agent", Value: "AGENT", Short: "only this agent's activity"},
+					{Name: "limit", Value: "N", Short: "events to show, 1 to 100 (default 20)"},
+				}, Examples: []string{"gregale data-api agents activity shop-data --agent support-bot"}},
+			}},
 			{Name: "deploy", Short: "Deploy the current Data API runtime and run migrations on release", Notes: []string{"Deploys the runtime the control plane serves.", "A single-app API deployed from a directory holding migrations/ runs them without --migrations; --runtime-only upgrades the runtime alone."}, Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "migrations", Value: "DIR", Short: "migration directory run with MIGRATION_DATABASE_URL (default ./migrations on a single-app API)"},
 				{Name: "runtime-only", Bool: true, Short: "deploy only the runtime, even when ./migrations exists"},

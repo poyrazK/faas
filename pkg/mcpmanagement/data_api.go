@@ -74,6 +74,7 @@ func registerDataAPI(s *mcp.Server, m *management) {
 		register(s, m, "gregale_query_data", "Read rows from a Data API table or view with a PostgREST query string. Row-level security applies, as the subject the owner chose."+dataUntrusted, m.queryData)
 		register(s, m, "gregale_get_data_insights", "Rank a Data API's query shapes (columns and operators, never values) by database time from its request log, optionally against the previous deployment, and advise missing indexes from the live ones. Index advice needs the owner's MCP data tools on. Write an advised index with gregale data-api insights APP --write-migration SHAPE.", m.getDataInsights)
 		register(s, m, "gregale_call_data_function", "Call a read-only (STABLE or IMMUTABLE) Data API function by GET with named arguments."+dataUntrusted, m.callDataFunction)
+		register(s, m, "gregale_get_data_agent_activity", "Show a Data API's recent MCP agent writes, deletes, file links and refusals newest first, naming the agent scope that applied (data-api agents). Reads are not recorded. Read-only.", m.getDataAgentActivity)
 		register(s, m, "gregale_create_data_file_link", "Make a signed link to a file in a Data API's storage that anyone holding it can download until it expires (1 hour by default, at most 7 days); replacing or removing the file ends it early. storage_objects' row-level security decides, as the subject the owner chose. Share the link only with the people the user names.", m.createDataFileLink)
 	}
 	// Writes need the data consent the reads need plus write access. Hosted
@@ -332,6 +333,32 @@ func (m *management) callDataWriteFunction(ctx context.Context, a dataFunctionAr
 		body = json.RawMessage("{}")
 	}
 	return m.dataRequest(ctx, a.App, api.DataAPIMCPRequest{Operation: api.DataAPIMCPWriteRPC, Schema: a.Schema, Function: a.Function, Body: body})
+}
+
+// dataAgentActivityArgs shape gregale_get_data_agent_activity
+// (ADR-20261205134954).
+type dataAgentActivityArgs struct {
+	App   string `json:"app" jsonschema:"Data API app slug"`
+	Agent string `json:"agent,omitempty" jsonschema:"Only this agent's activity (a name from data-api agents list)"`
+	Limit int    `json:"limit,omitempty" jsonschema:"Events to return, 1 to 100 (default 20)"`
+}
+
+func (m *management) getDataAgentActivity(ctx context.Context, a dataAgentActivityArgs) (any, error) {
+	if a.Limit == 0 {
+		a.Limit = api.DataAPIMCPAgentActivityLimit
+	}
+	if !api.ValidAppSlug(a.App) || (a.Agent != "" && !api.ValidDataAPIMCPAgentName(a.Agent)) || a.Limit < 1 || a.Limit > api.DataAPIMCPAgentActivityMax {
+		return nil, invalid("invalid_argument", fmt.Sprintf("app must be a Data API app slug, agent an agent name, limit 1 to %d", api.DataAPIMCPAgentActivityMax))
+	}
+	app, err := m.consentedApp(ctx, a.App, false)
+	if err != nil {
+		return nil, err
+	}
+	events, err := m.client.DataAPIMCPAgentActivity(ctx, app.ID, a.App, a.Agent, a.Limit)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"app": a.App, "events": events}, nil
 }
 
 // dataInsightsArgs shape gregale_get_data_insights (ADR-20261130200000).
