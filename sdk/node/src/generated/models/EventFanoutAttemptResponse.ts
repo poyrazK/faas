@@ -11,6 +11,10 @@ export type EventFanoutAttemptResponse = {
    */
   filter_reason?: 'schema_version_mismatch';
   /**
+   * Recorded filter decision code. Known values include schema_version_mismatch, content_filter_mismatch, and subscription_disabled_or_removed.
+   */
+  filter_reason_code?: string;
+  /**
    * Why automatic routing retries stopped; failure_code retains the underlying cause.
    */
   retry_stop_reason?: 'non_retryable' | 'max_attempts' | 'max_duration' | 'delivery_expired';

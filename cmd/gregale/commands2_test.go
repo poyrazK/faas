@@ -1399,7 +1399,7 @@ func TestCmdDeployTarball_NoTrafficSendsExplicitZero(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(source, "gregale.yaml"), []byte("triggers:\n  - kind: cron\n    app: dark-source\n    schedule: '0 * * * *'\n    path: /tick\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			var gotTraffic string
+			var gotTraffic, gotNoTriggers string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.URL.Path == "/v1/apps" && r.Method == http.MethodPost:
@@ -1409,6 +1409,7 @@ func TestCmdDeployTarball_NoTrafficSendsExplicitZero(t *testing.T) {
 						t.Errorf("ParseMultipartForm: %v", err)
 					}
 					gotTraffic = r.FormValue("traffic_percent")
+					gotNoTriggers = r.FormValue("no_triggers")
 					writeJSONTest(w, api.DeploymentResponse{ID: "dep-id", AppID: "app-id", Status: "pending", TrafficPercent: 0})
 				default:
 					http.Error(w, "unexpected route", http.StatusNotFound)
@@ -1424,7 +1425,9 @@ func TestCmdDeployTarball_NoTrafficSendsExplicitZero(t *testing.T) {
 			if gotTraffic != "0" {
 				t.Fatalf("traffic_percent form value = %q, want explicit zero", gotTraffic)
 			}
-
+			if gotNoTriggers == "true" {
+				t.Fatal("zero-traffic deploy suppressed the event subscription intent")
+			}
 		})
 	}
 }

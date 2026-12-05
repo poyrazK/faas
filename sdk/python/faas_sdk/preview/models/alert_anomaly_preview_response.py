@@ -31,7 +31,7 @@ class AlertAnomalyPreviewResponse:
     last_check_at: datetime.datetime
     step_seconds: AlertAnomalyPreviewResponseStepSeconds
     evaluated: int
-    """Windows with enough data to evaluate"""
+    """Windows with enough data to evaluate, including breaches."""
     skipped: int
     """Checks with missing telemetry, insufficient baseline history, or too few eligible requests."""
     skipped_windows: list[AlertAnomalyPreviewSkippedWindow]

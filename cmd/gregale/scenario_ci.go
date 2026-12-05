@@ -578,8 +578,8 @@ func renderTestCIVMWorkflow(options generatedTestCIOptions) ([]byte, error) {
 			Run:   generatedTestCIVMConfigCommand(options.RepeatOptions...),
 			Shell: "bash",
 			Env: map[string]string{
-				"FAAS_API":          "${{ vars.GREGALE_TEST_API_URL }}",
-				"FAAS_TOKEN":        "${{ secrets.GREGALE_TEST_TOKEN }}",
+				"GREGALE_API_URL":   "${{ vars.GREGALE_TEST_API_URL }}",
+				"GREGALE_TOKEN":     "${{ secrets.GREGALE_TEST_TOKEN }}",
 				"GREGALE_CI_REPEAT": "${{ inputs.repeat }}",
 			},
 		},
@@ -642,8 +642,8 @@ func renderTestCIVMWorkflow(options generatedTestCIOptions) ([]byte, error) {
 
 func generatedTestCIVMCommandEnv(options generatedTestCIOptions) map[string]string {
 	return map[string]string{
-		"FAAS_API":                        "${{ vars.GREGALE_TEST_API_URL }}",
-		"FAAS_TOKEN":                      "${{ secrets.GREGALE_TEST_TOKEN }}",
+		"GREGALE_API_URL":                 "${{ vars.GREGALE_TEST_API_URL }}",
+		"GREGALE_TOKEN":                   "${{ secrets.GREGALE_TEST_TOKEN }}",
 		"GREGALE_CI_MANIFEST":             options.Manifest,
 		"GREGALE_CI_SUITE":                options.Suite,
 		"GREGALE_CI_PROFILE":              "${{ matrix.profile }}",
@@ -657,11 +657,11 @@ func generatedTestCIVMConfigCommand(repeats ...string) string {
 		repeats = []string{"1", "2", "3"}
 	}
 	return `set -euo pipefail
-if [ -z "${FAAS_API:-}" ]; then
+if [ -z "${GREGALE_API_URL:-}" ]; then
   echo '::error::Set GREGALE_TEST_API_URL in the configured GitHub environment.'
   exit 1
 fi
-if [ -z "${FAAS_TOKEN:-}" ]; then
+if [ -z "${GREGALE_TOKEN:-}" ]; then
   echo '::error::Set GREGALE_TEST_TOKEN in the configured GitHub environment.'
   exit 1
 fi
@@ -669,7 +669,7 @@ case "$GREGALE_CI_REPEAT" in
   ` + strings.Join(repeats, "|") + `) ;;
   *) echo '::error::repeat must be one of: ` + strings.Join(repeats, ", ") + `. Larger repeat counts exceed this workflow job limit.'; exit 1 ;;
 esac
-api="${FAAS_API%/}"
+api="${GREGALE_API_URL%/}"
 curl --fail --silent --show-error --max-time 15 "$api/healthz" >/dev/null`
 }
 

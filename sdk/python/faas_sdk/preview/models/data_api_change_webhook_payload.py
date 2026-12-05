@@ -23,7 +23,7 @@ class DataAPIChangeWebhookPayload:
     id: UUID
     """Stable change event ID."""
     type_: str
-    """SCHEMA.TABLE.inserted, .updated or .deleted."""
+    """Change webhook event type containing the schema, table, and row operation."""
     data: Any
     """The change: schema, table, op, key, new, old, changed, sequence and txid."""
     time: datetime.datetime | Unset = UNSET

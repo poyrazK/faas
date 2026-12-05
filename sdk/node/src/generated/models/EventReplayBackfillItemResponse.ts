@@ -2,10 +2,20 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { EventRecoveryExecution } from './EventRecoveryExecution.js';
 /**
  * Metadata-only outcome for one envelope included in a durable backfill.
  */
 export type EventReplayBackfillItemResponse = {
+  /**
+   * Exact invocation admitted by this release backfill.
+   */
+  invocation_id?: string;
+  /**
+   * Generation captured at admission.
+   */
+  replay_generation?: number;
+  execution?: EventRecoveryExecution;
   event_source: string;
   event_id: string;
   event_type: string;
