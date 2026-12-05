@@ -40,7 +40,7 @@ export type IssueSplitPreview = {
   nonmatching_event_count: number;
   unavailable_history_event_count: number;
   /**
-   * Newest matching occurrence IDs
+   * Newest matching occurrence IDs, bounded independently of total matches.
    */
   matching_event_ids: Array<string>;
 };

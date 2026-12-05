@@ -140,10 +140,27 @@ func DBNodeLogin(daemonRole, nodeName string) string {
 	return daemonRole + "_" + hex.EncodeToString(sum[:])[:12]
 }
 
+// FeatureAgentd is agentd's client leaf for schedd (ADR-20261027090010,
+// ADR-20261027090013): agentd drives agent runs and sandbox sessions through
+// the control plane's schedd, which admits it by this CN. It is a feature
+// leaf, not a required one, so a control plane that runs no agentd never
+// needs it and existing hosts need no issuance migration; the agentd_service
+// role issues and renews it. Control plane only.
+const FeatureAgentd = "agentd"
+
+// AgentdScheddClient is agentd's schedd client CN.
+const AgentdScheddClient = "agentd.faas"
+
 // FeatureComputeOnly reports whether feature has leaves on compute hosts
 // only.
 func FeatureComputeOnly(feature string) bool {
 	return feature == FeatureDBLogin
+}
+
+// FeatureControlPlaneOnly reports whether feature has leaves on the control
+// plane only.
+func FeatureControlPlaneOnly(feature string) bool {
+	return feature == FeatureAgentd
 }
 
 // SharedDirectoryFeatureLeaf reports whether a feature leaf may sit in a
@@ -154,7 +171,7 @@ func SharedDirectoryFeatureLeaf(role Role) bool {
 
 // Features lists the known feature-leaf sets.
 func Features() []string {
-	return []string{FeatureLiveQueries, FeaturePlatformLogs, FeatureOutboundRelay, FeatureArtifactSigner, FeatureSecretOpener, FeatureDBLogin}
+	return []string{FeatureLiveQueries, FeaturePlatformLogs, FeatureOutboundRelay, FeatureArtifactSigner, FeatureSecretOpener, FeatureDBLogin, FeatureAgentd}
 }
 
 // FeatureRoles returns the leaves a host of boxRole carries for feature, or
@@ -188,6 +205,8 @@ func FeatureRoles(feature, boxRole string) []Role {
 			{CommonName: ApidRegistryCheckClient, Kind: KindClient, Directory: "secretd-registry-check", Filename: "apid", AltNames: ProductionSANs(ApidRegistryCheckClient)},
 		}
 		compute = []Role{{CommonName: VmmdSecretdClient, Kind: KindClient, Directory: SecretdClientDirectory, Filename: "vmmd", AltNames: ProductionSANs(VmmdSecretdClient)}}
+	case FeatureAgentd:
+		controlPlane = []Role{{CommonName: AgentdScheddClient, Kind: KindClient, Directory: "agentd", Filename: "schedd-client", AltNames: ProductionSANs(AgentdScheddClient)}}
 	case FeatureDBLogin:
 		units := make([]string, 0, len(DBLoginDaemonRoles))
 		for unit := range DBLoginDaemonRoles {

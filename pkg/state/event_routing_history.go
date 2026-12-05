@@ -92,7 +92,7 @@ func recordBoundedEventHistory(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, 
 	bounded, truncated := boundedEventHistoryProgress(p)
 	historyID, err := q.EventRecipientAppendHistory(ctx, tx, sqlc.EventRecipientAppendHistoryParams{
 		OutboxID: id, AppID: mustPgUUID(app), SubscriptionID: sub, Action: action, State: p.State, Attempts: int32(p.Attempts),
-		FilterReason: p.FilterReason, RetryStopReason: p.RetryStopReason, FailureCode: bounded.FailureCode, Retryable: p.Retryable, LastError: bounded.LastError, OccurredAt: pgtypeFromTime(p.UpdatedAt),
+		FilterReason: p.FilterReason, FilterReasonCode: p.FilterReasonCode, RetryStopReason: p.RetryStopReason, FailureCode: bounded.FailureCode, Retryable: p.Retryable, LastError: bounded.LastError, OccurredAt: pgtypeFromTime(p.UpdatedAt),
 		CapacityScope: scope, CapacityDeferrals: int64(p.CapacityDeferrals), DetailsTruncated: truncated,
 	})
 	if err != nil {
@@ -175,8 +175,8 @@ func (s *PgStore) listEventHistory(ctx context.Context, app string, limit int, b
 		out = append(out, EventFanoutAttempt{
 			ID: r.ID, OutboxID: r.OutboxID, AppID: uuidString(r.AppID), EventID: r.EventID, EventSource: r.EventSource, EventType: r.EventType,
 			SubscriptionID: r.SubscriptionID, Action: r.Action, State: r.State, Attempts: int(r.Attempts), FailureCode: r.FailureCode, Retryable: r.Retryable,
-			FilterReason: r.FilterReason, RetryStopReason: r.RetryStopReason, LastError: r.LastError, OccurredAt: timeFromPgtype(r.OccurredAt), CapacityScope: r.CapacityScope, CapacityDeferrals: r.CapacityDeferrals,
-			DetailsTruncated: r.DetailsTruncated, HistoryBytes: r.HistoryBytes,
+			FilterReason: r.FilterReason, FilterReasonCode: r.FilterReasonCode, RetryStopReason: r.RetryStopReason, LastError: r.LastError, OccurredAt: timeFromPgtype(r.OccurredAt), CapacityScope: r.CapacityScope, CapacityDeferrals: r.CapacityDeferrals,
+			DetailsTruncated: r.DetailsTruncated, HistoryBytes: r.HistoryBytes + int64(len(r.FilterReasonCode)),
 		})
 	}
 	return out, nil
@@ -234,8 +234,8 @@ func (m *MemStore) recordEventFanoutHistoryLocked(work *PublishedEventWork, app 
 	id := m.eventFanoutAttemptNextID
 	a := EventFanoutAttempt{ID: id, OutboxID: work.ID, AppID: app, EventID: event.ID, EventSource: event.Source, EventType: event.Type,
 		SubscriptionID: sub, Action: action, State: p.State, Attempts: p.Attempts, FailureCode: p.FailureCode, Retryable: p.Retryable,
-		FilterReason: p.FilterReason, RetryStopReason: p.RetryStopReason, LastError: p.LastError, OccurredAt: p.UpdatedAt, CapacityScope: scope, CapacityDeferrals: int64(p.CapacityDeferrals), DetailsTruncated: truncated}
-	a.HistoryBytes = int64(api.EventRoutingHistoryRowOverheadBytes + len(sub) + len(action) + len(p.State) + len(p.FailureCode) + len(p.LastError) + len(scope) + len(p.RetryStopReason) + len(p.FilterReason))
+		FilterReason: p.FilterReason, FilterReasonCode: p.FilterReasonCode, RetryStopReason: p.RetryStopReason, LastError: p.LastError, OccurredAt: p.UpdatedAt, CapacityScope: scope, CapacityDeferrals: int64(p.CapacityDeferrals), DetailsTruncated: truncated}
+	a.HistoryBytes = int64(api.EventRoutingHistoryRowOverheadBytes + len(sub) + len(action) + len(p.State) + len(p.FailureCode) + len(p.LastError) + len(scope) + len(p.RetryStopReason) + len(p.FilterReason) + len(p.FilterReasonCode))
 	m.eventFanoutAttempts = append(m.eventFanoutAttempts, a)
 	summary.latestID = id
 	if eventHistoryFailure(action, p) {

@@ -148,6 +148,9 @@ func TestRenderManifestAnsibleFiles_DerivesRouting(t *testing.T) {
 		!strings.Contains(controlVars, `faas_meterd_egress_socket: "tcp://egress.faas:9092"`) {
 		t.Errorf("control host vars missing managed meterd egress route:\n%s", controlVars)
 	}
+	if !strings.Contains(controlVars, "faas_agentd_schedd_target: \"tcp://") || strings.Contains(computeVars, "faas_agentd_schedd_target") {
+		t.Errorf("agentd's schedd target belongs to the control host only:\ncontrol:\n%s\ncompute:\n%s", controlVars, computeVars)
+	}
 	if !strings.Contains(computeVars, `faas_control_plane_allowed_cidrs: ["10.42.0.1/32"]`) {
 		t.Errorf("compute host vars missing control-plane service allowlist:\n%s", computeVars)
 	}

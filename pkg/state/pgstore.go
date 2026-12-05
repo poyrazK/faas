@@ -68,11 +68,15 @@ func newPgCore(pool *pgxpool.Pool) pgCore {
 // is safe for concurrent use.
 type PgStore struct {
 	pgCore
-	trafficAppsSuffix      string
-	trafficScopedBinding   bool
-	realtimeEventSchemas   *realtimeEventSchemaCache
-	taskToolExecutionSlots *semaphore.Weighted
-	finalUsage             *finalUsageBeforeCache
+	trafficAppsSuffix                  string
+	trafficScopedBinding               bool
+	realtimeEventSchemas               *realtimeEventSchemaCache
+	taskToolExecutionSlots             *semaphore.Weighted
+	finalUsage                         *finalUsageBeforeCache
+	observeHandlerRetryCapacityAttempt func(trigger, outcome string, wakeToClaim time.Duration, pendingSlotRelease bool)
+	// executionAnswerGrace overrides api.ReleaseEventExecutionAnswerGrace
+	// (WithReleaseEventExecutionAnswerGrace); nil uses the limit.
+	executionAnswerGrace *time.Duration
 }
 
 // NewPgStore wraps a pool. The pool is owned by the caller; PgStore does not
@@ -989,6 +993,9 @@ func (s *PgStore) UpdateAccountPlan(ctx context.Context, id string, plan api.Pla
 		   set plan = $2, updated_at = now()
 		 where personal_org = true and personal_owner_account_id = $1`, id, string(plan)); err != nil {
 		return fmt.Errorf("state: sync personal org plan: %w", err)
+	}
+	if err := wakeFollowupsAfterAccountPlanIncrease(ctx, tx, id, api.Plan(from), plan); err != nil {
+		return fmt.Errorf("state: wake follow-ups after account plan upgrade: %w", err)
 	}
 	return tx.Commit(ctx)
 }
@@ -8039,6 +8046,7 @@ func (s *PgStore) ListGithubInstallBindingsForAccount(ctx context.Context, accou
 func (s *PgStore) CreateDeployment(ctx context.Context, d Deployment) (Deployment, error) {
 	d.submissionAttemptID = deploymentSubmissionAttempt(ctx)
 	d.eventSubscriptionIntent = deploymentEventSubscriptionIntent(ctx)
+	d.eventSubscriptionConfig = deploymentEventSubscriptionConfig(ctx)
 	d.releaseConfigAttempt = projectReleaseConfigAttempt(ctx)
 	d.releaseWorkerAttempt = projectReleaseWorkerAttempt(ctx)
 	d.retryDeploymentID = deploymentRetryTarget(ctx, d.AppID)
@@ -8049,6 +8057,7 @@ func (s *PgStore) CreateDeployment(ctx context.Context, d Deployment) (Deploymen
 func (s *PgStore) CreateDeploymentWithActivity(ctx context.Context, d Deployment, activity OrgActivity) (Deployment, int64, error) {
 	d.submissionAttemptID = deploymentSubmissionAttempt(ctx)
 	d.eventSubscriptionIntent = deploymentEventSubscriptionIntent(ctx)
+	d.eventSubscriptionConfig = deploymentEventSubscriptionConfig(ctx)
 	d.releaseConfigAttempt = projectReleaseConfigAttempt(ctx)
 	d.releaseWorkerAttempt = projectReleaseWorkerAttempt(ctx)
 	d.retryDeploymentID = deploymentRetryTarget(ctx, d.AppID)
@@ -8508,8 +8517,8 @@ func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activi
 			return Deployment{}, 0, err
 		}
 	}
-	if d.eventSubscriptionIntent != nil {
-		if err := recordDeploymentEventSubscriptionIntentTx(ctx, tx, created, *d.eventSubscriptionIntent); err != nil {
+	if d.eventSubscriptionIntent != nil || d.eventSubscriptionConfig != nil {
+		if err := recordDeploymentEventSubscriptionIntentTx(ctx, tx, created, d.eventSubscriptionIntent, d.eventSubscriptionConfig); err != nil {
 			return Deployment{}, 0, err
 		}
 	}
@@ -9332,7 +9341,8 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 			return Deployment{}, mapErr(err)
 		}
 	}
-	if _, err := pgLockCanaryRouteSnapshot(ctx, tx, id); err != nil {
+	snapshot, err := pgLockCanaryRouteSnapshot(ctx, tx, id)
+	if err != nil {
 		return Deployment{}, err
 	}
 	currentTraffic, err := sqlc.New().ReadLifecycleCurrentTraffic(ctx, tx, id)
@@ -9340,7 +9350,7 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 		return Deployment{}, routePolicyReadError(err)
 	}
 	if newPercent > int(currentTraffic) {
-		if err := s.authorizeProductionLifecycle(ctx, tx, id, false); err != nil {
+		if err := s.authorizeProductionLifecycle(ctx, tx, id, false, newPercent == 100); err != nil {
 			return Deployment{}, err
 		}
 	}
@@ -9465,6 +9475,11 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 	if err := pgAuthorizeBindingRelease(ctx, tx); err != nil {
 		return Deployment{}, err
 	}
+	if currentTrafficPercent != 100 || hasExplicitEventLossPromotion(ctx) {
+		if _, err := checkEventLossPromotionTx(ctx, tx, snapshot.Account.ID, appID, id, newPercent, weightedEventLossCutover, nil); err != nil {
+			return Deployment{}, err
+		}
+	}
 	if guard != nil {
 		current, err := s.checkBindingTrafficGuard(ctx, tx, guard)
 		if err != nil {
@@ -9559,7 +9574,7 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 	}
 	for i, sibling := range siblings {
 		if newWeights[i] > sibling.Prior {
-			if err := s.authorizeProductionLifecycle(ctx, tx, sibling.ID, false); err != nil {
+			if err := s.authorizeProductionLifecycle(ctx, tx, sibling.ID, false, newWeights[i] == 100); err != nil {
 				return Deployment{}, err
 			}
 		}
@@ -9823,16 +9838,6 @@ func (s *PgStore) AdvanceCanary(ctx context.Context, id string, params CanaryAdv
 	if err := stampRouteHealthAudit(&params); err != nil {
 		return Deployment{}, 0, err
 	}
-	// A telemetry query must not carry an expired worker lease into a traffic write.
-	transitionClock, err := (&sqlc.Queries{}).RouteHealthClock(ctx, tx)
-	if err != nil {
-		return Deployment{}, 0, fmt.Errorf("read canary transition clock after health checks: %w", err)
-	}
-	now = transitionClock.Time
-	if params.RequireSafeReleaseLease && !safeReleaseLeaseExpiresAt.After(now) {
-		return Deployment{}, 0, ErrSafeReleaseLeaseUnavailable
-	}
-
 	if err := stampRouteGateAudit(&params); err != nil {
 		return Deployment{}, 0, err
 	}
@@ -9872,6 +9877,36 @@ func (s *PgStore) AdvanceCanary(ctx context.Context, id string, params CanaryAdv
 		if err != nil {
 			return Deployment{}, 0, err
 		}
+		predecessor := soleEventLossPredecessor(siblings)
+		report, err := checkEventLossPromotionTx(ctx, tx, snapshot.Account.ID, dep.AppID, dep.ID, 100, canaryEventLossCutover, &predecessor)
+		if errors.Is(err, ErrEventLossPromotionBlocked) {
+			hold, holdErr := eventLossRolloutHold(dep, params, report, now)
+			if holdErr != nil {
+				return Deployment{}, 0, holdErr
+			}
+			if _, _, holdErr := pgRecordRolloutHold(ctx, tx, hold); holdErr != nil {
+				return Deployment{}, 0, holdErr
+			}
+			if commitErr := tx.Commit(ctx); commitErr != nil {
+				return Deployment{}, 0, fmt.Errorf("commit held canary event loss evidence: %w", commitErr)
+			}
+		}
+		if err != nil {
+			return Deployment{}, 0, err
+		}
+		if err := stampEventLossAdvance(dep, &params, report, now); err != nil {
+			return Deployment{}, 0, err
+		}
+	}
+	// Health and event checks may take time. Recheck the worker lease before
+	// writing traffic and anchor the next stage to the transition clock.
+	transitionClock, err := (&sqlc.Queries{}).RouteHealthClock(ctx, tx)
+	if err != nil {
+		return Deployment{}, 0, fmt.Errorf("read canary transition clock after gate checks: %w", err)
+	}
+	now = transitionClock.Time
+	if params.RequireSafeReleaseLease && !safeReleaseLeaseExpiresAt.After(now) {
+		return Deployment{}, 0, ErrSafeReleaseLeaseUnavailable
 	}
 	newWeights := RedistributeTraffic(siblings, 100-params.TrafficPercent)
 	if terminal {
@@ -11372,8 +11407,8 @@ func (s *PgStore) markDeploymentLiveOnce(ctx context.Context, id string, fenceLa
 		return err
 	}
 	var appManifestJSON []byte
-	var appStatus string
-	if err := tx.QueryRow(ctx, `select coalesce(manifest, '{}'::jsonb), status from apps where id = $1 for update`, appID).Scan(&appManifestJSON, &appStatus); err != nil {
+	var appStatus, accountID string
+	if err := tx.QueryRow(ctx, `select coalesce(manifest, '{}'::jsonb), status, account_id from apps where id = $1 for update`, appID).Scan(&appManifestJSON, &appStatus, &accountID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -11761,6 +11796,9 @@ func (s *PgStore) markDeploymentLiveOnce(ctx context.Context, id string, fenceLa
 	if len(siblings) == 0 && dep.TrafficPercent != 100 {
 		// A first deployment has no residual bucket. Complete it at
 		// 100% rather than exposing an invalid one-row split.
+		if report, err := checkEventLossPromotionTx(ctx, tx, accountID, dep.AppID, dep.ID, 100, canaryEventLossCutover, nil); err != nil {
+			return eventLossActivationError(report, err)
+		}
 		if _, err := tx.Exec(ctx,
 			`update deployments set
 				status = 'live', error = '',
@@ -11773,6 +11811,9 @@ func (s *PgStore) markDeploymentLiveOnce(ctx context.Context, id string, fenceLa
 			return fmt.Errorf("state: mark first canary live: %w", err)
 		}
 	} else {
+		if err := pgStartCanaryEventLoss(ctx, tx, accountID, dep); err != nil {
+			return fmt.Errorf("start canary event loss observation: %w", err)
+		}
 		if _, err := tx.Exec(ctx,
 			`update deployments set
 				status = 'live', error = '',
@@ -28470,6 +28511,10 @@ func mapErr(err error) error {
 	var admission *pgconn.PgError
 	if errors.As(err, &admission) {
 		switch admission.ConstraintName {
+		case "release_event_handler_check_required":
+			return ErrReleaseEventHandlerCheckRequired
+		case "release_event_handler_check_stage":
+			return ErrInvalidArgument
 		case "alert_rules_named_scope_bound":
 			return ErrInvalidArgument
 		case "notification_channels_pagerduty_recovery":
@@ -32607,6 +32652,12 @@ func (s *PgStore) ListRequestTelemetryDependencySpans(ctx context.Context, arg s
 	})
 }
 
+func (s *PgStore) ListReleaseCompareTraceSamples(ctx context.Context, arg sqlc.ListReleaseCompareTraceSamplesParams) ([]sqlc.ListReleaseCompareTraceSamplesRow, error) {
+	return routeAnalyticsRead(ctx, s, func(db sqlc.DBTX) ([]sqlc.ListReleaseCompareTraceSamplesRow, error) {
+		return s.appErrorsQueries().ListReleaseCompareTraceSamples(ctx, db, arg)
+	})
+}
+
 // RequestTelemetryCoverage backs the debugger coverage endpoint. The
 // aggregate is weighted by collapsed-row count and remains bounded by the
 // caller's plan retention window.
@@ -33927,7 +33978,7 @@ func (s *PgStore) DeadLetterEventByAccountID(ctx context.Context, accountID, eve
 // ReplayDeadLetterEventForAccount atomically redrives one event from the
 // account-wide projection, including job and workflow sources.
 func (s *PgStore) ReplayDeadLetterEventForAccount(ctx context.Context, accountID, eventID string) (DeadLetterEvent, error) {
-	return s.productionDeadLetterReplay(ctx, accountID, "", eventID)
+	return s.productionDeadLetterReplay(ctx, accountID, "", eventID, nil)
 }
 
 // ReplayDeadLetterEventsForAccount replays up to limit account-wide events.
@@ -33954,7 +34005,7 @@ func (s *PgStore) DeadLetterEventByID(ctx context.Context, appID, eventID string
 // unified event. Queue receipts retain failure history across repeated replay;
 // external broker receipts retain their existing reset behavior.
 func (s *PgStore) ReplayDeadLetterEvent(ctx context.Context, accountID, appID, eventID string) (DeadLetterEvent, error) {
-	return s.productionDeadLetterReplay(ctx, accountID, appID, eventID)
+	return s.productionDeadLetterReplay(ctx, accountID, appID, eventID, nil)
 }
 
 // ReplayDeadLetterEvents replays up to limit pending events in one transaction.
@@ -34008,7 +34059,7 @@ const (
 	deadLetterEventsMaxLimit     = 200
 )
 
-func replayDeadLetterEventTx(ctx context.Context, tx pgx.Tx, accountID, appID string, ev DeadLetterEvent) (time.Time, error) {
+func replayDeadLetterEventTx(ctx context.Context, tx pgx.Tx, accountID, appID string, ev DeadLetterEvent, generation pgtype.Int8) (time.Time, error) {
 	var tag pgconn.CommandTag
 	var err error
 	switch ev.Source {
@@ -34032,7 +34083,7 @@ func replayDeadLetterEventTx(ctx context.Context, tx pgx.Tx, accountID, appID st
 			return time.Time{}, err
 		}
 		n, updateErr := sqlc.New().ReplayProductionDeadLetterInvocation(ctx, tx, sqlc.ReplayProductionDeadLetterInvocationParams{
-			InvocationID: args.EventID, AccountID: args.AccountID, AppID: args.AppID,
+			InvocationID: args.EventID, AccountID: args.AccountID, AppID: args.AppID, ExpectedReplayGeneration: generation,
 		})
 		err = updateErr
 		tag = pgconn.NewCommandTag(fmt.Sprintf("UPDATE %d", n))

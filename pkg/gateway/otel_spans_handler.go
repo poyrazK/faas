@@ -377,12 +377,17 @@ func summarizeResourceSpan(sp *tracepb.Span, resource map[string]string) summari
 	if status == "error" {
 		errorType = spanErrorType(attrs, sp.GetEvents())
 	}
+	var parentRemote *bool
+	if sp.GetFlags()&uint32(tracepb.SpanFlags_SPAN_FLAGS_CONTEXT_HAS_IS_REMOTE_MASK) != 0 {
+		parentRemote = new(sp.GetFlags()&uint32(tracepb.SpanFlags_SPAN_FLAGS_CONTEXT_IS_REMOTE_MASK) != 0)
+	}
 	// boundSpan caps every field's size and drops the status message, so a
 	// customer span cannot carry megabytes into the shared telemetry rows.
 	return boundSpan(summarizedSpan{
 		TraceID:           formatTraceID(sp.GetTraceId()),
 		SpanID:            formatSpanID(sp.GetSpanId()),
 		ParentSpanID:      formatSpanID(sp.GetParentSpanId()),
+		ParentRemote:      parentRemote,
 		Name:              sp.GetName(),
 		Kind:              sp.GetKind().String(),
 		StartTimeUnixNano: start,

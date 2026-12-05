@@ -21,6 +21,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/onebox-faas/faas/pkg/apid/releaserouting"
 	"log/slog"
 	"net"
 	"net/http"
@@ -881,6 +882,17 @@ func run(ctx context.Context, log *slog.Logger) error {
 			srv.runAgentActivitySweep(ctx)
 		})
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostReleaseWatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventLossWatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingWatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingReceiptWatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingRecoveryNoticeWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingDeferredRetryWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingRetryBatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingRetryBatchNoticeWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingRetryHandlerNoticeWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingHandlerRetrySelectionWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingHandlerRetrySelectionNoticeWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingHandlerRetryProtectionWarningWorker(ctx) })
 		// ADR-20261116120000: create the protection baseline for enrolled apps.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionHealthProber(ctx) })
@@ -1038,6 +1050,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// surface can be dark-launched with the ginstal kill-switch
 		// that the apid gRPC receiver (Stage 4) already honors.
 		startDebugRegressionCron(ctx, srv, log, deps.getenv)
+		startAutomaticReleasePerformanceSnapshots(ctx, srv, log, deps.getenv)
 		startProfileDeploymentChecks(ctx, srv, log)
 		// API monetization workers pause while no account has it
 		// (ADR-20261018090210) and skip accounts it is not released to
@@ -1803,6 +1816,15 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// expiries; the domain doctor records them, nothing else can see them.
 	if expiryStore, ok := srv.store.(state.CustomDomainCertExpiryStore); ok {
 		ops.Registry().MustRegister(certexpiry.New(expiryStore, time.Now, srv.log))
+	}
+	if wakeHealth, ok := srv.store.(state.ReleaseEventRoutingHandlerRetryWakeHealthStore); ok {
+		ops.Registry().MustRegister(releaserouting.NewHandlerRetryWakeHealthCollector(wakeHealth, srv.log))
+	}
+	if wakeHealth, ok := srv.store.(state.ReleaseEventRoutingHandlerRetrySlotReleaseWakeHealthStore); ok {
+		ops.Registry().MustRegister(releaserouting.NewHandlerRetrySlotReleaseWakeHealthCollector(wakeHealth, srv.log))
+	}
+	if wakeHealth, ok := srv.store.(state.ReleaseEventRoutingHandlerRetryCapacityChangeWakeHealthStore); ok {
+		ops.Registry().MustRegister(releaserouting.NewHandlerRetryCapacityChangeWakeHealthCollectors(wakeHealth, srv.log)...)
 	}
 
 	srv.customMetricHistoryEnabled = deps.getenv("FAAS_CUSTOM_METRIC_HISTORY_ENABLED") == "1"

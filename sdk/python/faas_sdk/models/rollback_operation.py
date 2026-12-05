@@ -46,7 +46,7 @@ class RollbackOperation:
     completed_at: datetime.datetime | None | Unset = UNSET
     audit_id: str | Unset = UNSET
     trigger: RollbackOperationTrigger | Unset = UNSET
-    """What started a plain rollback. Absent for a checked rollback."""
+    """What started a plain rollback or an automatic event-loss checked rollback."""
     recovery_ms: int | Unset = UNSET
     """Milliseconds from the plain rollback request until its target served. Present once a plain rollback is
     complete."""

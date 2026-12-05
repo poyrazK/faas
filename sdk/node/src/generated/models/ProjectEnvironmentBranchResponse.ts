@@ -27,7 +27,7 @@ export type ProjectEnvironmentBranchResponse = {
    */
   private_networks: 'off' | 'join';
   /**
-   * 1 for a branch of an ordinary environment
+   * 1 for a branch of an ordinary environment, 2 for a branch of a branch.
    */
   depth: number;
   /**

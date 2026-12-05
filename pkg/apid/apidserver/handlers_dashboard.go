@@ -117,6 +117,8 @@ func (s *server) dashboardHandler(log *slog.Logger) http.HandlerFunc {
 			s.renderAsyncInvocationDetail(w, r, log, acct, id)
 		case path == "/dashboard/failed-events":
 			s.renderFailedEvents(w, r, log, acct)
+		case path == dashboardEventDetailPath:
+			s.renderEventDetail(w, r, log, acct)
 		case path == "/dashboard/apps/new":
 			// Issue #961 / Mega-B PR-3 — thin dashboard deploy
 			// wizard. The CLI's `gregale connect repo <owner>/<name>`

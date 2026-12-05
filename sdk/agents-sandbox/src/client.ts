@@ -79,6 +79,18 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * SandboxBrowserActionsMax; the plan's when omitted.
    */
   maxActions?: number;
+  /**
+   * The browser's or desktop's language, a BCP 47 tag such as de-DE; the
+   * egress proxy's country's, else en-US, when omitted.
+   */
+  locale?: string;
+  /**
+   * The browser's or desktop's IANA timezone such as Europe/Berlin; the
+   * egress proxy's country's, else UTC, when omitted.
+   */
+  timezone?: string;
+  /** Where a browser session's pages are, when they ask. */
+  geolocation?: Geolocation;
   /** Visibility of ports resolveExposedPort exposes; private by default. */
   portVisibility?: 'private' | 'public';
   /** How long create and resume wait for the VM; 120 s by default. */
@@ -95,6 +107,14 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
   /** A persistent session's vCPUs, within the plan. */
   vcpu?: number;
 }
+
+/** Where a browser session's pages are (ADR-20261204171327 §1). */
+export type Geolocation = {
+  latitude: number;
+  longitude: number;
+  /** Metres; 100 when omitted. */
+  accuracy?: number;
+};
 
 /** A saved browser profile (ADR-20261128180713 §2). */
 export type GregaleBrowserProfile = {
@@ -348,6 +368,9 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     desktop_profile: options.desktopProfile,
     record: options.record || undefined,
     max_actions: options.maxActions || undefined,
+    locale: options.locale || undefined,
+    timezone: options.timezone || undefined,
+    geolocation: options.geolocation,
   };
 }
 

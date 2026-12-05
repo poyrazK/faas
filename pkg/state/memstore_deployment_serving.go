@@ -39,6 +39,7 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 	m.consumeMCPReadinessOverrideLocked(prev, d)
 	d = m.preserveFailedRollbackTargetLocked(id, d)
 	m.recordAppliedLifecycleLocked(prev, d, existed)
+	m.recordFirstTrafficLocked(d)
 	switch {
 	case deploymentServing(d):
 		delete(m.deploymentServingEndedAt, id)
@@ -59,6 +60,12 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 		d.ServingEndedAt = &at
 	}
 	m.deployments[id] = d
+	if !rolloutInFlight(d) || d.DeletedAt != nil {
+		delete(m.canaryEventLoss, id)
+	}
+	if IsProductionScope(d.Scope) && (prev.Status != d.Status || prev.TrafficPercent != d.TrafficPercent || prev.RolloutState != d.RolloutState) {
+		m.applyServingEventSubscriptionsLocked(d.AppID)
+	}
 }
 
 // preserveFailedRollbackTargetLocked mirrors the rollback failure trigger

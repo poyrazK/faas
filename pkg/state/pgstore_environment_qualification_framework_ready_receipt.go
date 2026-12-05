@@ -115,8 +115,7 @@ func (s *PgStore) RecordEnvironmentQualificationFrameworkReadyReceipt(ctx contex
 	if err != nil {
 		return EnvironmentQualificationFrameworkReadyReceipt{}, mapErr(err)
 	}
-	inputs, err := runtimeConfigInputsFromSQL(runtimeRow.Scope, runtimeRow.BoundaryAt, runtimeRow.Variables, runtimeRow.SecretVersions,
-		runtimeRow.SecretRefs, runtimeRow.SidecarSecretVersions, runtimeRow.AllSecrets)
+	inputs, err := runtimeInstanceConfigInputsFromSQL(runtimeRow)
 	if err != nil || pgUUIDString(runtimeRow.WakeID) != frame.WakeID {
 		return EnvironmentQualificationFrameworkReadyReceipt{}, errors.Join(err, ErrConflict)
 	}

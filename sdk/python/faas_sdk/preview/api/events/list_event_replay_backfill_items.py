@@ -20,6 +20,7 @@ def _get_kwargs(
     *,
     state: ListEventReplayBackfillItemsState | Unset = UNSET,
     after: str | Unset = UNSET,
+    acceptance_id: int | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> dict[str, Any]:
 
@@ -32,6 +33,8 @@ def _get_kwargs(
     params["state"] = json_state
 
     params["after"] = after
+
+    params["acceptance_id"] = acceptance_id
 
     params["limit"] = limit
 
@@ -104,6 +107,7 @@ def sync_detailed(
     client: AuthenticatedClient,
     state: ListEventReplayBackfillItemsState | Unset = UNSET,
     after: str | Unset = UNSET,
+    acceptance_id: int | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> Response[EventReplayBackfillItemsResponse | Problem]:
     """List per-envelope outcomes for a durable backfill.
@@ -115,6 +119,7 @@ def sync_detailed(
         job_id (UUID):
         state (ListEventReplayBackfillItemsState | Unset):
         after (str | Unset):
+        acceptance_id (int | Unset):
         limit (int | Unset):  Default: 50.
 
     Raises:
@@ -129,6 +134,7 @@ def sync_detailed(
         job_id=job_id,
         state=state,
         after=after,
+        acceptance_id=acceptance_id,
         limit=limit,
     )
 
@@ -145,6 +151,7 @@ def sync(
     client: AuthenticatedClient,
     state: ListEventReplayBackfillItemsState | Unset = UNSET,
     after: str | Unset = UNSET,
+    acceptance_id: int | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> EventReplayBackfillItemsResponse | Problem | None:
     """List per-envelope outcomes for a durable backfill.
@@ -156,6 +163,7 @@ def sync(
         job_id (UUID):
         state (ListEventReplayBackfillItemsState | Unset):
         after (str | Unset):
+        acceptance_id (int | Unset):
         limit (int | Unset):  Default: 50.
 
     Raises:
@@ -171,6 +179,7 @@ def sync(
         client=client,
         state=state,
         after=after,
+        acceptance_id=acceptance_id,
         limit=limit,
     ).parsed
 
@@ -181,6 +190,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient,
     state: ListEventReplayBackfillItemsState | Unset = UNSET,
     after: str | Unset = UNSET,
+    acceptance_id: int | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> Response[EventReplayBackfillItemsResponse | Problem]:
     """List per-envelope outcomes for a durable backfill.
@@ -192,6 +202,7 @@ async def asyncio_detailed(
         job_id (UUID):
         state (ListEventReplayBackfillItemsState | Unset):
         after (str | Unset):
+        acceptance_id (int | Unset):
         limit (int | Unset):  Default: 50.
 
     Raises:
@@ -206,6 +217,7 @@ async def asyncio_detailed(
         job_id=job_id,
         state=state,
         after=after,
+        acceptance_id=acceptance_id,
         limit=limit,
     )
 
@@ -220,6 +232,7 @@ async def asyncio(
     client: AuthenticatedClient,
     state: ListEventReplayBackfillItemsState | Unset = UNSET,
     after: str | Unset = UNSET,
+    acceptance_id: int | Unset = UNSET,
     limit: int | Unset = 50,
 ) -> EventReplayBackfillItemsResponse | Problem | None:
     """List per-envelope outcomes for a durable backfill.
@@ -231,6 +244,7 @@ async def asyncio(
         job_id (UUID):
         state (ListEventReplayBackfillItemsState | Unset):
         after (str | Unset):
+        acceptance_id (int | Unset):
         limit (int | Unset):  Default: 50.
 
     Raises:
@@ -247,6 +261,7 @@ async def asyncio(
             client=client,
             state=state,
             after=after,
+            acceptance_id=acceptance_id,
             limit=limit,
         )
     ).parsed

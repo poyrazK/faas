@@ -24,7 +24,7 @@ EOF
 cat >"$BIN/rclone" <<'EOF'
 #!/usr/bin/env bash
 echo "rclone $*" >>"$MOCK_LOG"
-[[ "$1" == check && "${MOCK_RCLONE_FAIL:-0}" == 1 ]] && exit 9
+[[ ( "$1" == check || "$1" == cryptcheck ) && "${MOCK_RCLONE_FAIL:-0}" == 1 ]] && exit 9
 exit 0
 EOF
 chmod +x "$BIN/gregalectl" "$BIN/rclone"
@@ -68,4 +68,16 @@ grep -q '^faas_cp_state_backup_last_success_timestamp_seconds [0-9]' "$ROOT/cp_s
   || { echo "FAIL: no success metric" >&2; exit 1; }
 grep -q -- "--recipients $ROOT/recipients" "$ROOT/log" || { echo "FAIL: seal did not use the recipients" >&2; exit 1; }
 grep -q "rclone copy .* offhostbox:faas-cp-state/cp-1/" "$ROOT/log" || { echo "FAIL: pushed to the wrong remote path" >&2; exit 1; }
-echo "PASS: control-plane state backup seals to recipients, verifies off-host and prunes locally"
+grep -q "^rclone check .* offhostbox:faas-cp-state/cp-1/" "$ROOT/log" || { echo "FAIL: a plain remote was not verified with check" >&2; exit 1; }
+
+# A crypt remote is verified with cryptcheck: plain check has no hash in
+# common with it and would compare sizes only.
+printf '[offhostbox-s3]\ntype = memory\n\n[offhostbox]\ntype = crypt\nremote = offhostbox-s3:bucket\n' >"$ROOT/rclone.conf"
+: >"$ROOT/log"
+run >/dev/null
+grep -q "^rclone cryptcheck .* offhostbox:faas-cp-state/cp-1/" "$ROOT/log" || { echo "FAIL: crypt remote not verified with cryptcheck" >&2; exit 1; }
+if grep -q "^rclone check " "$ROOT/log"; then echo "FAIL: crypt remote verified with size-only check" >&2; exit 1; fi
+if MOCK_RCLONE_FAIL=1 run >/dev/null 2>&1; then
+  echo "FAIL: a failed cryptcheck passed" >&2; exit 1
+fi
+echo "PASS: control-plane state backup seals to recipients, verifies off-host (cryptcheck on crypt) and prunes locally"

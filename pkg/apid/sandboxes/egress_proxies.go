@@ -25,7 +25,7 @@ import (
 type EgressProxyStore interface {
 	CreateEgressProxy(ctx context.Context, p agentstore.NewEgressProxy) (agentstore.EgressProxy, error)
 	EgressProxies(ctx context.Context, accountID string) ([]agentstore.EgressProxy, error)
-	EgressProxyID(ctx context.Context, accountID, name string) (string, error)
+	EgressProxyRef(ctx context.Context, accountID, name string) (agentstore.EgressProxyRef, error)
 	DeleteEgressProxy(ctx context.Context, accountID, name string) error
 }
 
@@ -88,7 +88,7 @@ func (h *Handler) CreateEgressProxy(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	p, err := store.CreateEgressProxy(r.Context(), agentstore.NewEgressProxy{ID: id, AccountID: acct.ID, Name: body.Name,
-		Host: up.Host, Port: int(up.Port), Scheme: up.Scheme, SealedURL: sealed, AUPAcceptedBy: acct.ID,
+		Host: up.Host, Port: int(up.Port), Scheme: up.Scheme, SealedURL: sealed, AUPAcceptedBy: acct.ID, Country: body.Country,
 		Max: api.SandboxEgressProxiesMax[acct.Plan.PlanIndex()]})
 	if err != nil {
 		if prob := egressProxyProblem(err, body.Name); prob != nil {
@@ -120,6 +120,10 @@ func validEgressProxy(body api.CreateSandboxEgressProxyRequest) (*agentproxy.Ups
 	if !body.AcceptAUP {
 		return nil, api.ErrValidation("accept_aup must be true: traffic through the proxy is the account's under the " +
 			"acceptable use policy addendum for customer egress proxies")
+	}
+	if body.Country != "" && !api.ValidSandboxProxyCountry(body.Country) {
+		return nil, api.ErrValidation(fmt.Sprintf("country %q is not an ISO 3166-1 code Gregale has locale defaults for "+
+			"(uppercase, such as DE); leave it out and name locale and timezone on each session instead", body.Country))
 	}
 	up, err := agentproxy.ParseUpstream(body.URL)
 	if err != nil {
@@ -178,11 +182,13 @@ func (h *Handler) DeleteEgressProxy(w http.ResponseWriter, r *http.Request, acct
 
 func egressProxyView(p agentstore.EgressProxy) api.SandboxEgressProxy {
 	return api.SandboxEgressProxy{Name: p.Name, Scheme: p.Scheme, Host: p.Host, Port: p.Port,
-		AUPAcceptedAt: p.AUPAcceptedAt, CreatedAt: p.CreatedAt}
+		AUPAcceptedAt: p.AUPAcceptedAt, CreatedAt: p.CreatedAt, Country: p.Country}
 }
 
-// applyEgressProxy admits a web-mode session's named proxy as its id.
-func (h *Handler) applyEgressProxy(ctx context.Context, acct state.Account, a *agentstore.SandboxAdmission, n *api.SandboxNetwork) *api.Problem {
+// applyEgressProxy admits a web-mode session's named proxy as its id, and
+// reports the country it exits in.
+func (h *Handler) applyEgressProxy(ctx context.Context, acct state.Account, a *agentstore.SandboxAdmission, n *api.SandboxNetwork,
+	country *string) *api.Problem {
 	if n == nil || n.EgressProxy == "" {
 		return nil
 	}
@@ -196,7 +202,7 @@ func (h *Handler) applyEgressProxy(ctx context.Context, acct state.Account, a *a
 	if api.SandboxEgressProxiesMax[acct.Plan.PlanIndex()] == 0 {
 		return api.ErrAgentLimit(acct.Plan, "SandboxEgressProxiesMax", 0, 1)
 	}
-	id, err := store.EgressProxyID(ctx, acct.ID, n.EgressProxy)
+	ref, err := store.EgressProxyRef(ctx, acct.ID, n.EgressProxy)
 	if err != nil {
 		if prob := egressProxyProblem(err, n.EgressProxy); prob != nil {
 			prob.Status = http.StatusUnprocessableEntity
@@ -204,6 +210,6 @@ func (h *Handler) applyEgressProxy(ctx context.Context, acct state.Account, a *a
 		}
 		return h.problem(acct, "sandbox.egress_proxy.find", err)
 	}
-	a.EgressProxyID = id
+	a.EgressProxyID, *country = ref.ID, ref.Country
 	return nil
 }

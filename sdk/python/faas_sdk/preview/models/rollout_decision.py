@@ -13,6 +13,7 @@ from ..models.rollout_decision_rule import RolloutDecisionRule, check_rollout_de
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.event_loss_promotion_report import EventLossPromotionReport
     from ..models.release_gate_result import ReleaseGateResult
     from ..models.rollout_decision_sample import RolloutDecisionSample
     from ..models.rollout_decision_signals import RolloutDecisionSignals
@@ -23,8 +24,8 @@ T = TypeVar("T", bound="RolloutDecision")
 
 @_attrs_define
 class RolloutDecision:
-    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted. Aggregates only;
-    no request payloads, routes, URLs or customer text.
+    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted. Worker decisions
+    contain aggregates. Control-plane decisions can also include retained-event evidence.
 
     """
 
@@ -53,6 +54,8 @@ class RolloutDecision:
     """The candidate's OOM kills and both sides' liveness-driven restarts over the window."""
     gates: list[ReleaseGateResult] | Unset = UNSET
     """The release gates judged with this decision."""
+    event_loss_promotion: EventLossPromotionReport | Unset = UNSET
+    """Retained-event evidence and the gate decision for a production promotion."""
     rollback_skipped: str | Unset = UNSET
     """Post-release decisions only: why an automatic rollback did not take the release off: the problem code that
     refused it, such as rollback_crosses_release, or rollback_failed when it ran and did not restore the previous
@@ -105,6 +108,10 @@ class RolloutDecision:
                 gates_item = gates_item_data.to_dict()
                 gates.append(gates_item)
 
+        event_loss_promotion: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.event_loss_promotion, Unset):
+            event_loss_promotion = self.event_loss_promotion.to_dict()
+
         rollback_skipped = self.rollback_skipped
 
         field_dict: dict[str, Any] = {}
@@ -136,6 +143,8 @@ class RolloutDecision:
             field_dict["signals"] = signals
         if gates is not UNSET:
             field_dict["gates"] = gates
+        if event_loss_promotion is not UNSET:
+            field_dict["event_loss_promotion"] = event_loss_promotion
         if rollback_skipped is not UNSET:
             field_dict["rollback_skipped"] = rollback_skipped
 
@@ -143,6 +152,7 @@ class RolloutDecision:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.event_loss_promotion_report import EventLossPromotionReport
         from ..models.release_gate_result import ReleaseGateResult
         from ..models.rollout_decision_sample import RolloutDecisionSample
         from ..models.rollout_decision_signals import RolloutDecisionSignals
@@ -213,6 +223,13 @@ class RolloutDecision:
 
                 gates.append(gates_item)
 
+        _event_loss_promotion = d.pop("event_loss_promotion", UNSET)
+        event_loss_promotion: EventLossPromotionReport | Unset
+        if isinstance(_event_loss_promotion, Unset):
+            event_loss_promotion = UNSET
+        else:
+            event_loss_promotion = EventLossPromotionReport.from_dict(_event_loss_promotion)
+
         rollback_skipped = d.pop("rollback_skipped", UNSET)
 
         rollout_decision = cls(
@@ -230,6 +247,7 @@ class RolloutDecision:
             probes_included=probes_included,
             signals=signals,
             gates=gates,
+            event_loss_promotion=event_loss_promotion,
             rollback_skipped=rollback_skipped,
         )
 

@@ -171,7 +171,7 @@ func (s *PgStore) qualificationServiceEndpointTx(ctx context.Context, tx pgx.Tx,
 	if pgUUIDString(config.WakeID) != ins.WakeID || config.Scope != request.FrozenInputs.Scope {
 		return zero, Instance{}, ErrConflict
 	}
-	inputs, err := runtimeConfigInputsFromSQL(config.Scope, config.BoundaryAt, config.Variables, config.SecretVersions, config.SecretRefs, config.SidecarSecretVersions, config.AllSecrets)
+	inputs, err := runtimeInstanceConfigInputsFromSQL(config)
 	if err != nil {
 		return zero, Instance{}, err
 	}

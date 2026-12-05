@@ -76,7 +76,11 @@ func registerDataAPI(s *mcp.Server, m *management) {
 		register(s, m, "gregale_call_data_function", "Call a read-only (STABLE or IMMUTABLE) Data API function by GET with named arguments."+dataUntrusted, m.callDataFunction)
 		register(s, m, "gregale_create_data_file_link", "Make a signed link to a file in a Data API's storage that anyone holding it can download until it expires (1 hour by default, at most 7 days); replacing or removing the file ends it early. storage_objects' row-level security decides, as the subject the owner chose. Share the link only with the people the user names.", m.createDataFileLink)
 	}
-	if m.opts.AllowWrites && m.hasCapability(api.ScopeDeployWrite) {
+	// Writes need the data consent the reads need plus write access. Hosted
+	// capabilities never carry deploy:write (keyOptions, keyCapabilities):
+	// AllowWrites is already that grant (an agent key's deploy:write, an
+	// OAuth grant's write scope).
+	if m.opts.AllowWrites && m.hasCapability(api.ScopeDataRead) {
 		registerTool(s, m, "gregale_insert_data", "Insert or upsert rows into a Data API table and return them. A person approves each write: follow the approval_required recovery, then repeat this call with the same inputs. Row-level security applies.", false, m.insertData)
 		registerTool(s, m, "gregale_update_data", "Update the rows a filter picks in a Data API table and return them. A filter is required. A person approves each write first. Row-level security applies.", false, m.updateData)
 		registerTool(s, m, "gregale_delete_data", "Delete the rows a filter picks from a Data API table and return them. A filter is required. A person approves each delete first. Row-level security applies.", false, m.deleteData)

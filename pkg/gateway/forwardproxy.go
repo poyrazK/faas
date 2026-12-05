@@ -708,6 +708,7 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 				<-bodyErrCh
 				return
 			}
+			recordGuestResponse(r.Context(), t.DeploymentID)
 			recordForwardedFirstByte(r.Context())
 			// The session context drops only the handshake budget after a
 			// successful long response. Its lifetime fence still interrupts writes.

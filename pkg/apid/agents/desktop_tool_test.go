@@ -76,6 +76,8 @@ func TestDesktopOpensAndActsForItsThread(t *testing.T) {
 		{map[string]any{"action": "click", "x": 10, "y": 20}, "desktop_click", agentstore.SandboxActionArgs{X: intp(10), Y: intp(20), Screenshot: true}},
 		{map[string]any{"action": "double_click", "x": 0, "y": 0, "settle_ms": 0}, "desktop_click",
 			agentstore.SandboxActionArgs{X: intp(0), Y: intp(0), Double: true, SettleMS: intp(0), Screenshot: true}},
+		{map[string]any{"action": "triple_click", "x": 5, "y": 6}, "desktop_click",
+			agentstore.SandboxActionArgs{X: intp(5), Y: intp(6), Double: true, Triple: true, Screenshot: true}},
 		{map[string]any{"action": "right_click", "x": 1, "y": 2}, "desktop_click", agentstore.SandboxActionArgs{X: intp(1), Y: intp(2), Button: "right", Screenshot: true}},
 		{map[string]any{"action": "type", "text": "hello", "screenshot": false}, "desktop_type", agentstore.SandboxActionArgs{Text: "hello"}},
 		{map[string]any{"action": "key", "keys": []string{"ctrl+l"}}, "desktop_key", agentstore.SandboxActionArgs{Keys: []string{"ctrl+l"}, Screenshot: true}},
