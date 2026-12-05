@@ -1349,3 +1349,56 @@ func TestDeploymentContractChecksRequiredResponseHeaders(t *testing.T) {
 		}
 	})
 }
+
+func TestDeploymentContractResolvesResponseHeaderSchemas(t *testing.T) {
+	const local = `{"$ref":"#/components/schemas/Quota"}`
+	const renamed = `{"$ref":"#/components/schemas/RenamedQuota"}`
+	const external = `{"$ref":"https://example.com/headers.yaml#/Quota"}`
+	document := func(t *testing.T, header, quotaType string) *Spec {
+		t.Helper()
+		return deploymentContractFixture(t, fmt.Sprintf(`{
+			"openapi":"3.1.0",
+			"components":{"schemas":{"Quota":{"type":%[1]q},"RenamedQuota":{"type":%[1]q}}},
+			"paths":{"/orders":{"get":{"responses":{"200":{"description":"OK","headers":{"X-Quota":%[2]s}}}}}}
+		}`, quotaType, header))
+	}
+	schema := func(raw string) string { return `{"required":true,"schema":` + raw + `}` }
+	content := func(raw string) string {
+		return `{"required":true,"content":{"application/json":{"schema":` + raw + `}}}`
+	}
+	for _, test := range []struct {
+		name, before, after, targetType, finding string
+		breaking                                 bool
+	}{
+		{name: "unchanged reference", before: schema(local), after: schema(local), targetType: "integer"},
+		{name: "equivalent renamed reference", before: schema(local), after: schema(renamed), targetType: "integer"},
+		{name: "changed referenced type", before: schema(local), after: schema(local), targetType: "string",
+			finding: "response_header_schema_breaking", breaking: true},
+		{name: "changed referenced content type schema", before: content(local), after: content(local), targetType: "string",
+			finding: "response_header_schema_breaking", breaking: true},
+		{name: "external reference unresolved", before: schema(external), after: schema(external), targetType: "integer",
+			finding: "response_header_comparison_incomplete"},
+		{name: "missing nested reference", before: schema(local), after: schema(`{"type":"array","items":{"$ref":"#/components/schemas/Missing"}}`), targetType: "integer",
+			finding: "response_header_comparison_incomplete"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var out api.ReleaseDiffAPIContract
+			CompareDeploymentContracts(document(t, test.before, "integer"), document(t, test.after, test.targetType), true, &out)
+			if test.finding == "" {
+				if out.Status != api.ReleaseDiffContractComplete || out.BreakingCount+out.UnknownCount+out.AdditionCount != 0 {
+					t.Fatalf("equivalent schemas reported a change: %+v", out)
+				}
+				return
+			}
+			findings := out.Unknowns
+			if test.breaking {
+				findings = out.Breaking
+			} else if out.Status != api.ReleaseDiffContractPartial || out.BreakingCount != 0 {
+				t.Fatalf("unresolved schema should produce partial evidence: %+v", out)
+			}
+			if len(findings) != 1 || findings[0].Kind != test.finding || findings[0].Location != "/headers/x-quota" {
+				t.Fatalf("expected %s at the header: %+v", test.finding, out)
+			}
+		})
+	}
+}

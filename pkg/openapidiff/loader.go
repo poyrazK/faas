@@ -375,6 +375,17 @@ type schemaParser struct {
 	dialect    string
 }
 
+func (spec *Spec) schemaParser(projection schemaProjection) schemaParser {
+	parser := schemaParser{projection: projection, version: spec.version}
+	if projection == releaseSchemaProjection && strings.HasPrefix(spec.version, "3.1.") {
+		parser.dialect = defaultOpenAPIResponseDialect
+		if dialect := responseDialect(spec.Raw["jsonSchemaDialect"]); dialect != "" {
+			parser.dialect = dialect
+		}
+	}
+	return parser
+}
+
 func loadBytes(data []byte, projection schemaProjection) (*Spec, error) {
 	var doc map[string]any
 	if err := yaml.Unmarshal(data, &doc); err != nil {
@@ -405,13 +416,7 @@ func loadBytes(data []byte, projection schemaProjection) (*Spec, error) {
 	if v, ok := doc["openapi"].(string); ok {
 		spec.version = v
 	}
-	parser := schemaParser{projection: projection, version: spec.version}
-	if projection == releaseSchemaProjection && strings.HasPrefix(spec.version, "3.1.") {
-		parser.dialect = defaultOpenAPIResponseDialect
-		if dialect := responseDialect(spec.Raw["jsonSchemaDialect"]); dialect != "" {
-			parser.dialect = dialect
-		}
-	}
+	parser := spec.schemaParser(projection)
 	// Top-level paths.
 	if rawPaths, ok := doc["paths"].(map[string]any); ok {
 		for pathKey, rawPI := range rawPaths {

@@ -27,7 +27,7 @@ func TestBuildComparesSeparateWindowsAroundCutover(t *testing.T) {
 		{"partial handoff minute", cutover.Add(5 * time.Second), cutover.Add(time.Hour), cutover.Add(-30 * time.Minute),
 			cutover.Add(time.Minute), cutover.Add(31 * time.Minute), false, false, ""},
 		{"still settling", cutover, cutover.Add(5*time.Minute + 10*time.Second), cutover.Add(-30 * time.Minute),
-			cutover, cutover.Add(4 * time.Minute), false, true, ""},
+			cutover, cutover.Add(3 * time.Minute), false, true, ""},
 		{"baseline retention", cutover, cutover.Add(24*time.Hour - 15*time.Minute), cutover.Add(-15 * time.Minute),
 			cutover, cutover.Add(30 * time.Minute), true, false, ""},
 		{"subminute duration", cutover, cutover.Add(time.Hour), cutover.Add(-time.Minute),

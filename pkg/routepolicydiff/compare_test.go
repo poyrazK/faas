@@ -89,6 +89,28 @@ func TestCompareStructuredMatchIgnoresConditionOrder(t *testing.T) {
 	}
 }
 
+func TestCompareStructuredMembershipUsesSets(t *testing.T) {
+	for _, op := range []string{"in", "not_in"} {
+		t.Run(op, func(t *testing.T) {
+			base := api.EdgeRuleResponse{ID: "rule", Kind: "throttle", Action: json.RawMessage(`{}`),
+				Match: &api.EdgeRuleMatchExpr{Field: "method", Op: op, Values: []string{"GET", "POST"}}}
+			next := base
+			next.Match = &api.EdgeRuleMatchExpr{Field: "method", Op: op, Values: []string{"POST", "GET", "POST"}}
+			var out api.ReleaseDiffRoutePolicy
+			Compare([]api.EdgeRuleResponse{base}, []api.EdgeRuleResponse{next}, &out)
+			if out.Status != api.ReleaseDiffRoutePolicyComplete || out.ChangeCount != 0 {
+				t.Fatalf("equivalent membership predicates differ: %+v", out)
+			}
+
+			next.Match.Values[1] = "PUT"
+			Compare([]api.EdgeRuleResponse{base}, []api.EdgeRuleResponse{next}, &out)
+			if out.ChangeCount != 1 || !slices.Equal(out.Changes[0].ChangedFields, []string{"match_expression"}) {
+				t.Fatalf("changed membership was missed: %+v", out)
+			}
+		})
+	}
+}
+
 func TestCompareLimitsChangesButPreservesCount(t *testing.T) {
 	rules := make([]api.EdgeRuleResponse, api.ReleaseDiffRoutePolicyChangesMax+2)
 	for i := range rules {

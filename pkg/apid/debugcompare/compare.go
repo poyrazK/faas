@@ -92,7 +92,7 @@ func sharedWindow(req api.DebugCompareRequest, retentionDays int, now time.Time)
 	if !ok {
 		return bounds{}, false, api.ErrValidation("since must be a positive duration or whole days")
 	}
-	end := now.UTC().Add(-api.RequestAnalyticsSettleLag).Truncate(time.Minute)
+	end := settledTelemetryUntil(now)
 	if req.Until != "" {
 		var err error
 		end, err = time.Parse(time.RFC3339Nano, req.Until)

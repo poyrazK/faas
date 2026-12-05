@@ -83,7 +83,7 @@ func savedInterval(input api.DebugCompareInterval, now time.Time) (bounds, bool)
 }
 
 func settledTelemetryUntil(now time.Time) time.Time {
-	return now.UTC().Add(-api.RouteHealthIngestionLag).Truncate(time.Minute)
+	return now.UTC().Add(-api.RequestAnalyticsSettleLag).Truncate(time.Minute)
 }
 
 func isCompleteMinute(at time.Time) bool {

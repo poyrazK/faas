@@ -69,8 +69,12 @@ func TestBuildRolloutEvidenceStates(t *testing.T) {
 			req := api.DebugCompareRequest{Source: sourceID, Mirror: targetID, RolloutStage: &tc.selects}
 			reads := 0
 			out, problem := debugcompare.BuildRollout(t.Context(), "app", req, 1, now,
-				func(context.Context, string, time.Time, time.Time, string) (map[string]debugcompare.Stats, error) {
+				func(_ context.Context, _ string, _, until time.Time, _ string) (map[string]debugcompare.Stats, error) {
 					reads++
+					want := time.Date(2026, 12, 1, 14, 58, 0, 0, time.UTC)
+					if !until.Equal(want) {
+						t.Fatalf("rollout read through %s, want settled cutoff %s", until, want)
+					}
 					return map[string]debugcompare.Stats{"/checkout": {N: 19, P95: 180}}, nil
 				}, func(context.Context, string, string, api.DebugCompareRolloutStageRequest) ([]api.DebugCompareRolloutStage, error) {
 					return tc.stages, nil

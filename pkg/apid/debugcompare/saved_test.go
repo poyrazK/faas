@@ -79,6 +79,7 @@ func TestSavedRolloutKeepsTheOriginalCutoff(t *testing.T) {
 		{name: "stage advanced", now: boundary.Add(time.Hour), interval: saved},
 		{name: "partially expired", now: from.Add(24*time.Hour + time.Minute), interval: saved, code: "release_comparison_window_expired"},
 		{name: "out of stage", now: boundary.Add(time.Hour), interval: api.DebugCompareInterval{Start: saved.Start, End: boundary.Add(time.Minute).Format(time.RFC3339)}, code: "validation_failed"},
+		{name: "not settled", now: until.Add(time.Minute), interval: saved, code: "validation_failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := api.DebugCompareRequest{Source: sourceID, Mirror: targetID,

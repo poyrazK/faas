@@ -100,10 +100,25 @@ func equalMatchExpression(before, after *api.EdgeRuleMatchExpr) bool {
 	if before == nil || after == nil {
 		return before == after
 	}
-	return before.Field == after.Field && before.Op == after.Op && before.Value == after.Value &&
-		before.List == after.List && slices.Equal(before.Values, after.Values) &&
+	return before.Field == after.Field && before.Op == after.Op && before.List == after.List &&
+		equalMatchValues(before, after) &&
 		equalMatchExpression(before.Not, after.Not) &&
 		equalMatchChildren(before.All, after.All) && equalMatchChildren(before.Any, after.Any)
+}
+
+func equalMatchValues(before, after *api.EdgeRuleMatchExpr) bool {
+	if before.Op != "in" && before.Op != "not_in" {
+		return before.Value == after.Value && slices.Equal(before.Values, after.Values)
+	}
+	values := func(expr *api.EdgeRuleMatchExpr) []string {
+		if expr.Value != "" {
+			return []string{expr.Value}
+		}
+		return expr.Values
+	}
+	left, right := values(before), values(after)
+	return !slices.ContainsFunc(left, func(value string) bool { return !slices.Contains(right, value) }) &&
+		!slices.ContainsFunc(right, func(value string) bool { return !slices.Contains(left, value) })
 }
 
 // Both all and any match independently of the order of their children.
