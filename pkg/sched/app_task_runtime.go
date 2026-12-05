@@ -112,6 +112,12 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 	if err != nil {
 		return ResolvedAppTaskRuntime{}, withAppTaskStage("placement", err)
 	}
+	// ADR-20261204195146: a developer layer still uploading boots only where
+	// it is.
+	placementRequest, err = e.pinPendingLayer(ctx, placementRequest, app, dep)
+	if err != nil {
+		return ResolvedAppTaskRuntime{}, withAppTaskStage("placement", err)
+	}
 	placement, err := e.choosePlacementLocked(ctx, placementRequest)
 	if err != nil {
 		return ResolvedAppTaskRuntime{}, withAppTaskStage("placement", err)

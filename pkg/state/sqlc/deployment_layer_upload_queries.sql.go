@@ -77,6 +77,7 @@ ON CONFLICT (deployment_id) DO UPDATE
    SET node_id = EXCLUDED.node_id,
        layer_key = EXCLUDED.layer_key,
        state = 'pending',
+       created_at = clock_timestamp(),
        updated_at = clock_timestamp()
 `
 

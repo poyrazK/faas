@@ -1016,6 +1016,16 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 	// ADR-20261204195146: a developer layer built on its owner's node is
 	// written to this node's cache only and uploaded after the hand-off.
 	buildCtx, devLayerNode := h.devLayerBuildContext(ctx, be, app, *dep, appsKey)
+	devLayerHeld := false
+	if devLayerNode != "" {
+		// A layer written node-first and never recorded pending would stay
+		// pinned with no upload: leave it to the cache's eviction.
+		defer func() {
+			if !devLayerHeld {
+				h.releaseDevLayer(be, dep.ID, appsKey)
+			}
+		}()
+	}
 	result, err := h.localOCIAppLayer(buildCtx, app, *dep, acct, source, runtime, manifest, rootfs.BuildInput{
 		GuestInitPath:  h.guestInitPath,
 		Plan:           acct.Plan,
@@ -1054,6 +1064,7 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 	if err != nil {
 		return err
 	}
+	devLayerHeld = pendingLayer
 	if err := h.publishSourceRootfs(ctx, app, *dep, appsKey, result, source); err != nil {
 		return fmt.Errorf("imaged: stamp local OCI rootfs: %w", err)
 	}

@@ -181,13 +181,12 @@ func (m *MemStore) MarkDeploymentLayerPending(_ context.Context, deploymentID, n
 	if m.deploymentLayerUploads == nil {
 		m.deploymentLayerUploads = map[string]DeploymentLayerUpload{}
 	}
+	// A record marked pending again starts a new upload window.
 	now := time.Now()
-	rec, ok := m.deploymentLayerUploads[deploymentID]
-	if !ok {
-		rec.CreatedAt = now
+	m.deploymentLayerUploads[deploymentID] = DeploymentLayerUpload{
+		DeploymentID: deploymentID, NodeID: nodeID, LayerKey: layerKey, State: DeploymentLayerPending,
+		CreatedAt: now, UpdatedAt: now,
 	}
-	rec.DeploymentID, rec.NodeID, rec.LayerKey, rec.State, rec.UpdatedAt = deploymentID, nodeID, layerKey, DeploymentLayerPending, now
-	m.deploymentLayerUploads[deploymentID] = rec
 	return nil
 }
 

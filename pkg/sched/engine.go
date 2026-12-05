@@ -3880,7 +3880,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 	if retry, werr := e.retryPendingLayerPlacement(ctx, &placementRequest, dep.ID, err); werr != nil {
 		return WakeResult{}, werr
 	} else if retry {
-		ins, placement, releaseRestorePressure, err = e.createWithNodePlacement(ctx, placementRequest, restore, createInstance)
+		ins, placement, releaseRestorePressure, err = e.createWithNodePlacement(withPlacementPrefetch(ctx, placementAhead), placementRequest, restore, createInstance)
 	}
 	if err != nil && restore && isCapacityProblem(err) && e.snapshotExcludesNodes(ctx, snap) {
 		// ADR-20261024225612 amendment 1: another CPU platform's live row

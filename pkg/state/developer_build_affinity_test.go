@@ -15,13 +15,15 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// adr: 20261204195146 — a developer environment's build is claimable only by
-// its app's owner node during the affinity grace, even when another node built
-// the app last; after the grace any node claims it. An environment branch's
-// deployment keeps the cache affinity.
+// adr: 20261204195146 — with the opt-in, a developer environment's build is
+// claimable only by its app's owner node during the affinity grace, even when
+// another node built the app last; after the grace any node claims it. An
+// environment branch's deployment, and every build without the opt-in, keeps
+// the cache affinity.
 func exerciseDeveloperBuildOwnerAffinity(t *testing.T, store contractTestStore, age func(buildID string)) {
 	t.Helper()
-	ctx := context.Background()
+	plain := context.Background()
+	ctx := state.WithDeveloperBuildOwnerAffinity(plain, true)
 	tag := uuid.NewString()[:8]
 	node := func(name string) state.ComputeNode {
 		t.Helper()
@@ -71,6 +73,15 @@ func exerciseDeveloperBuildOwnerAffinity(t *testing.T, store contractTestStore, 
 		BuildID: prior.ID, BuilderNodeID: other.Name, StartedAt: claim.StartedAt, FinishedAt: time.Now(),
 	}); err != nil {
 		t.Fatal(err)
+	}
+
+	// Without the opt-in the last builder keeps the build.
+	cached := build("")
+	if _, err := store.ClaimQueuedBuildWithNodeAffinity(plain, cached.ID, owner.Name, time.Hour); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("owner's claim without the opt-in = %v, want ErrNotFound (cache affinity)", err)
+	}
+	if _, err := store.ClaimQueuedBuildWithNodeAffinity(plain, cached.ID, other.Name, time.Hour); err != nil {
+		t.Fatalf("last builder's claim without the opt-in: %v", err)
 	}
 
 	fresh := build("")

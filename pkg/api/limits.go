@@ -16860,8 +16860,15 @@ const LayerVerifyTimeout = 2 * time.Minute
 
 // DevLayerUploadWait bounds how long a boot of a developer deployment waits
 // for its layer's background upload when the node holding the layer cannot
-// take it (ADR-20261204195146 §3). Uploads measured 3–33 s on prod.
-const DevLayerUploadWait = 2 * time.Minute
+// take it (ADR-20261204195146 §3). The wait holds the app's lock, so it stays
+// under the gateway's 30 s wake queue; a longer upload (3–33 s on prod) is
+// refused with a retryable 503.
+const DevLayerUploadWait = 20 * time.Second
+
+// DevLayerUploadAttemptTimeout bounds one attempt of a developer layer's
+// background upload, so a stalled transfer is retried and the give-up
+// deadline is honoured.
+const DevLayerUploadAttemptTimeout = 10 * time.Minute
 
 // DevLayerUploadGiveUp is how long imaged retries a developer layer's
 // background upload before it marks the layer lost and unpins the node's

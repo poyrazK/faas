@@ -88,6 +88,17 @@ func (h *Handler) holdDevLayerUpload(ctx context.Context, be storage.StorageBack
 	return true, nil
 }
 
+// releaseDevLayer unpins a node-first layer that was never recorded pending
+// (the build failed after writing it), so it does not hold the node's disk.
+func (h *Handler) releaseDevLayer(be storage.StorageBackend, deploymentID, key string) {
+	if !storage.LocalOnly(be, key) {
+		return
+	}
+	if err := storage.UnpinLocal(be, key); err != nil {
+		h.log.Warn("imaged: unpin unrecorded developer layer", "deployment", deploymentID, "layer", key, "err", err)
+	}
+}
+
 func (h *Handler) publishDevLayerNow(ctx context.Context, be storage.StorageBackend, key string) error {
 	if _, err := storage.PublishLocal(ctx, be, key); err != nil {
 		return fmt.Errorf("imaged: upload developer layer %q: %w", key, err)
@@ -173,12 +184,16 @@ func (h *Handler) uploadDevLayer(ctx context.Context, deploymentID, key string, 
 		return
 	}
 	retry, retryMax, giveUp := h.devLayerUploads.limits()
-	for attempt := 1; ; attempt++ {
+	for n := 1; ; n++ {
 		start := time.Now()
-		done, err := h.publishDevLayerOnce(ctx, be, uploads, deploymentID, key)
+		// A stalled transfer must not outlive the give-up deadline.
+		attempt := min(api.DevLayerUploadAttemptTimeout, max(time.Until(since.Add(giveUp)), retry))
+		attemptCtx, cancel := context.WithTimeout(ctx, attempt)
+		done, err := h.publishDevLayerOnce(attemptCtx, be, uploads, deploymentID, key)
+		cancel()
 		if done {
 			h.log.Info("imaged: developer layer uploaded", "deployment", deploymentID, "layer", key,
-				"attempt", attempt, "upload_ms", time.Since(start).Milliseconds(), "pending_ms", time.Since(since).Milliseconds())
+				"attempt", n, "upload_ms", time.Since(start).Milliseconds(), "pending_ms", time.Since(since).Milliseconds())
 			return
 		}
 		if time.Since(since) >= giveUp {
@@ -186,7 +201,7 @@ func (h *Handler) uploadDevLayer(ctx context.Context, deploymentID, key string, 
 			return
 		}
 		h.log.Warn("imaged: developer layer upload failed; retrying", "deployment", deploymentID, "layer", key,
-			"attempt", attempt, "retry_in", retry.String(), "err", err)
+			"attempt", n, "retry_in", retry.String(), "err", err)
 		timer := time.NewTimer(retry)
 		select {
 		case <-ctx.Done():
@@ -227,8 +242,16 @@ func (h *Handler) publishDevLayerOnce(ctx context.Context, be storage.StorageBac
 }
 
 func (h *Handler) markDevLayerLost(ctx context.Context, be storage.StorageBackend, uploads state.DeploymentLayerUploadStore, deploymentID, key string, cause error) {
-	if _, err := uploads.MarkDeploymentLayerLost(ctx, deploymentID, key); err != nil {
+	marked, err := uploads.MarkDeploymentLayerLost(ctx, deploymentID, key)
+	if err != nil {
 		h.log.Error("imaged: mark developer layer lost", "deployment", deploymentID, "layer", key, "err", err)
+		return
+	}
+	if !marked {
+		// No pending record for this key: the deployment was deleted, or
+		// rebuilt under another key. Nothing to report.
+		h.log.Debug("imaged: developer layer upload stopped; no pending record", "deployment", deploymentID, "layer", key, "err", cause)
+		h.releaseDevLayer(be, deploymentID, key)
 		return
 	}
 	// The cache may evict what is left; nothing will upload it.

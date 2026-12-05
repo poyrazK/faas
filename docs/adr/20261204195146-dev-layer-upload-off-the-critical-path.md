@@ -37,7 +37,8 @@ runtime setting `dev_layer_upload_async_enabled` (default off):
 
 1. **Build on the owner's node.** A developer deployment's build prefers
    the app's owner node (`apps.node_id`) for the builders' existing
-   affinity grace, in place of the cache affinity other builds use. The
+   affinity grace, in place of the cache affinity other builds use, while
+   the setting is on (builderd follows it too; off, nothing changes). The
    owner schedd primes the app and verifies its layer (ADR-038) from its
    own node's storage, so a layer that exists only on another node could
    not be verified there.
@@ -54,8 +55,12 @@ runtime setting `dev_layer_upload_async_enabled` (default off):
 3. **Boot where the layer is, else wait.** While a deployment's layer is
    pending, schedd places every boot of it (the prime, wakes, restores,
    scale-out) on the pending node. If that node has no room, or the app's
-   owner has moved to another node, the boot waits for the upload and then
-   places normally. It is never slower than today. Restores are pinned too,
+   owner has moved to another node, the boot waits for the upload (at most
+   `DevLayerUploadWait`, 20 s, because it holds the app's lock and the
+   gateway queues a wake for 30 s; past that it is refused with a retryable
+   503) and then places normally. Best-effort boots (warm-pool fills,
+   snapshot refreshes, app tasks) are pinned the same way but never wait;
+   they are skipped or retried. Restores are pinned too,
    so a snapshot captured while the upload runs needs no gate: until the
    upload completes it restores only where its layer is, and after it
    anywhere.

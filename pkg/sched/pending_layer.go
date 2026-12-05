@@ -39,6 +39,17 @@ func (e *Engine) deploymentLayerUpload(ctx context.Context, deploymentID string)
 // boot. Only a developer environment's deployment can have a pending layer,
 // so no other boot reads the record.
 func (e *Engine) withPendingLayerPlacement(ctx context.Context, r Request, app state.App, dep state.Deployment) (Request, error) {
+	return e.pendingLayerPlacement(ctx, r, app, dep, true)
+}
+
+// pinPendingLayer is withPendingLayerPlacement for best-effort boots (warm
+// fills, snapshot refreshes, app tasks): it never waits, and refuses with a
+// retryable capacity problem where the other would wait.
+func (e *Engine) pinPendingLayer(ctx context.Context, r Request, app state.App, dep state.Deployment) (Request, error) {
+	return e.pendingLayerPlacement(ctx, r, app, dep, false)
+}
+
+func (e *Engine) pendingLayerPlacement(ctx context.Context, r Request, app state.App, dep state.Deployment, wait bool) (Request, error) {
 	if !state.DeveloperPrimeEligible(app, dep) {
 		return r, nil
 	}
@@ -51,6 +62,9 @@ func (e *Engine) withPendingLayerPlacement(ctx context.Context, r Request, app s
 		return r, layerLostProblem(deploymentID)
 	}
 	if e.ownerNodeID != "" && rec.NodeID != e.ownerNodeID {
+		if !wait {
+			return r, layerUploadingProblem()
+		}
 		return r, e.awaitLayerUpload(ctx, deploymentID)
 	}
 	r.PendingLayerNodeID = rec.NodeID
@@ -75,7 +89,8 @@ func (e *Engine) retryPendingLayerPlacement(ctx context.Context, r *Request, dep
 }
 
 // awaitLayerUpload waits up to api.DevLayerUploadWait for the shared store to
-// hold the deployment's layer.
+// hold the deployment's layer. Its callers hold the app lock, so the bound is
+// kept under the gateway's wake queue timeout.
 func (e *Engine) awaitLayerUpload(ctx context.Context, deploymentID string) error {
 	waitCtx, cancel := context.WithTimeout(ctx, api.DevLayerUploadWait)
 	defer cancel()
@@ -96,13 +111,17 @@ func (e *Engine) awaitLayerUpload(ctx context.Context, deploymentID string) erro
 			if ctx.Err() != nil {
 				return fmt.Errorf("sched: wait for layer upload of %s: %w", deploymentID, ctx.Err())
 			}
-			return api.NewProblem(503, api.CodeCapacity,
-				"app layer is still uploading",
-				"The deployment's app layer is still uploading and its node is full; retry shortly.").
-				WithHeader("Retry-After", "5")
+			return layerUploadingProblem()
 		case <-ticker.C:
 		}
 	}
+}
+
+func layerUploadingProblem() *api.Problem {
+	return api.NewProblem(503, api.CodeCapacity,
+		"app layer is still uploading",
+		"The deployment's app layer is still uploading to shared storage; retry shortly.").
+		WithHeader("Retry-After", "5")
 }
 
 func layerLostProblem(deploymentID string) *api.Problem {

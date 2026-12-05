@@ -14764,7 +14764,7 @@ func (s *PgStore) ClaimQueuedBuildWithNodeAffinity(ctx context.Context, id, node
 		           b.started_at, b.finished_at, b.enqueued_at,
 		           b.cancelled_at, b.cancelled_by_deployment_cascade,
 		           coalesce(b.cache_status,''), coalesce(b.cache_key_sha256,'')`,
-		id, nodeID, fmt.Sprintf("%d milliseconds", affinityGrace.Milliseconds()))
+		id, nodeID, fmt.Sprintf("%d milliseconds", affinityGrace.Milliseconds()), developerBuildOwnerAffinity(ctx))
 	b, err := scanBuild(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -14908,7 +14908,8 @@ func (s *PgStore) ClaimNextQueuedBuildWithNodeAffinity(ctx context.Context, node
 		           coalesce(cache_status,''), coalesce(cache_key_sha256,'')`,
 		nodeID,
 		fmt.Sprintf("%d milliseconds", affinityGrace.Milliseconds()),
-		fmt.Sprintf("%d milliseconds", fairnessWindow.Milliseconds()))
+		fmt.Sprintf("%d milliseconds", fairnessWindow.Milliseconds()),
+		developerBuildOwnerAffinity(ctx))
 	b, err := scanBuild(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
