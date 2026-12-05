@@ -1713,31 +1713,7 @@ func (s *Server) Stats(ctx context.Context, _ *vmmdpb.StatsRequest) (*vmmdpb.Sta
 		}
 		s.addQuietPauseState(row)
 		s.addFrozenState(row)
-		if provider, ok := s.vmm.(interface {
-			DiskUsage(string) (fcvm.DiskUsage, bool)
-		}); ok {
-			if usage, present := provider.DiskUsage(inst); present {
-				row.DiskUsedBytes = wrapperspb.Int64(usage.UsedBytes)
-				row.DiskCapacityBytes = wrapperspb.Int64(usage.CapacityBytes)
-			}
-		}
-		if provider, ok := s.vmm.(interface {
-			EgressFanout(string) (fcvm.EgressFanout, bool)
-		}); ok {
-			if fanout, present := provider.EgressFanout(inst); present {
-				row.EgressNewDestinationsPerMin = wrapperspb.Int64(fanout.NewDestinationsPerMinute)
-				row.EgressNewDestinationsLimitPerMin = fanout.Limit
-				row.EgressFloodDropsPerMin = wrapperspb.Int64(fanout.FloodDropsPerMinute)
-				row.EgressFloodDropsLimitPerMin = fanout.FloodLimit
-			}
-		}
-		if provider, ok := s.vmm.(interface {
-			InternalEgressBytes(string) (uint64, bool)
-		}); ok {
-			if internal, present := provider.InternalEgressBytes(inst); present {
-				row.InternalTxBytes = wrapperspb.Int64(int64(min(internal, uint64(1<<62))))
-			}
-		}
+		s.addVMMStats(row, inst)
 		row.OpenConns = openConns[inst]
 		if _, measured := openConns[inst]; flowTelemetry.wired && !measured {
 			// conntrack could not be read for this instance: tell schedd the
@@ -1759,6 +1735,36 @@ func (s *Server) Stats(ctx context.Context, _ *vmmdpb.StatsRequest) (*vmmdpb.Sta
 		}
 	}
 	return resp, nil
+}
+
+// addVMMStats adds the figures the VMM keeps per instance: its disk usage,
+// egress fan-out and internal egress bytes, each when the VMM reports it.
+func (s *Server) addVMMStats(row *vmmdpb.InstanceStats, inst string) {
+	if provider, ok := s.vmm.(interface {
+		DiskUsage(string) (fcvm.DiskUsage, bool)
+	}); ok {
+		if usage, present := provider.DiskUsage(inst); present {
+			row.DiskUsedBytes = wrapperspb.Int64(usage.UsedBytes)
+			row.DiskCapacityBytes = wrapperspb.Int64(usage.CapacityBytes)
+		}
+	}
+	if provider, ok := s.vmm.(interface {
+		EgressFanout(string) (fcvm.EgressFanout, bool)
+	}); ok {
+		if fanout, present := provider.EgressFanout(inst); present {
+			row.EgressNewDestinationsPerMin = wrapperspb.Int64(fanout.NewDestinationsPerMinute)
+			row.EgressNewDestinationsLimitPerMin = fanout.Limit
+			row.EgressFloodDropsPerMin = wrapperspb.Int64(fanout.FloodDropsPerMinute)
+			row.EgressFloodDropsLimitPerMin = fanout.FloodLimit
+		}
+	}
+	if provider, ok := s.vmm.(interface {
+		InternalEgressBytes(string) (uint64, bool)
+	}); ok {
+		if internal, present := provider.InternalEgressBytes(inst); present {
+			row.InternalTxBytes = wrapperspb.Int64(int64(min(internal, uint64(1<<62))))
+		}
+	}
 }
 
 // openConns performs one bulk conntrack walk for the current live set and

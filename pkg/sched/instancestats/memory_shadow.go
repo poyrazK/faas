@@ -209,18 +209,30 @@ func bytesToMB(b *int64) float64 {
 	return float64(*b) / float64(1024*1024)
 }
 
-// vmSamplesFromTelemetry reads every VM in the nodes' capacity stream
+// vmSamplesFromTelemetry reads every VM in the nodes' fresh capacity stream
 // batches, VMs without an instances row (agent runs, sandbox sessions)
-// included.
+// included. A VM two nodes' batches list, as during a move, counts once, on
+// the node whose batch is newest.
 func vmSamplesFromTelemetry(snapshot []sched.NodeTelemetryWithNode) []vmSample {
-	out := make([]vmSample, 0, len(snapshot))
+	type pick struct {
+		at time.Time
+		s  vmSample
+	}
+	byInstance := make(map[string]pick, len(snapshot))
 	for _, cached := range snapshot {
 		in := cached.Telemetry
 		if in.InstanceID == "" || cached.NodeID == "" {
 			continue
 		}
-		out = append(out, vmSample{node: cached.NodeID, instance: in.InstanceID,
-			resident: bytesToMB(in.ResidentBytes), charge: bytesToMB(in.ChargeBytes)})
+		if prev, seen := byInstance[in.InstanceID]; seen && !cached.SampledAt.After(prev.at) {
+			continue
+		}
+		byInstance[in.InstanceID] = pick{at: cached.SampledAt, s: vmSample{node: cached.NodeID, instance: in.InstanceID,
+			resident: bytesToMB(in.ResidentBytes), charge: bytesToMB(in.ChargeBytes)}}
+	}
+	out := make([]vmSample, 0, len(byInstance))
+	for _, p := range byInstance {
+		out = append(out, p.s)
 	}
 	return out
 }
@@ -237,16 +249,6 @@ func vmSamplesFromStats(nodeID string, snap *sched.StatsSnapshot) []vmSample {
 		}
 		out = append(out, vmSample{node: nodeID, instance: in.InstanceID,
 			resident: bytesToMB(in.ResidentBytes), charge: bytesToMB(in.ChargeBytes)})
-	}
-	return out
-}
-
-// vmSamplesFromRows is the fleet path's fallback: the joined rows, which
-// carry memory.current only.
-func vmSamplesFromRows(rows []InstanceStat) []vmSample {
-	out := make([]vmSample, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, vmSample{node: row.NodeID, instance: row.InstanceID, resident: row.RSSMB, charge: math.NaN()})
 	}
 	return out
 }
@@ -297,6 +299,9 @@ func (r *Reader) VMCharge(nodeID string, now time.Time) (map[string]float64, tim
 	}
 	return snap.charge[nodeID], snap.asOf, true
 }
+
+// VMMemory and VMCharge return the snapshot's own maps, shared by every
+// caller until the next tick: callers must not modify them.
 
 // VMMemory is every VM's latest memory sample (MB) on a node and when the
 // tick that read it started. ok is false when the sample is older than

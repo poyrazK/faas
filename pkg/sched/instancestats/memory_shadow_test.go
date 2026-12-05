@@ -222,9 +222,10 @@ func TestReaderVMMemory(t *testing.T) {
 	r := NewReader()
 	now := time.Unix(1_800_000_000, 0)
 	p := &Poller{Reader: r}
-	p.publishVMMemory(vmSamplesFromRows([]InstanceStat{{InstanceID: "a", NodeID: "n1", RSSMB: 200},
-		{InstanceID: "agent-r1", NodeID: "n1", RSSMB: 310},
-		{InstanceID: "agent-r2", NodeID: "n1", RSSMB: math.NaN()}}), now)
+	nan := math.NaN()
+	p.publishVMMemory([]vmSample{{node: "n1", instance: "a", resident: 200, charge: nan},
+		{node: "n1", instance: "agent-r1", resident: 310, charge: nan},
+		{node: "n1", instance: "agent-r2", resident: nan, charge: nan}}, now)
 	mb, asOf, ok := r.VMMemory("n1", now)
 	if !ok || !asOf.Equal(now) || len(mb) != 2 || mb["a"] != 200 || mb["agent-r1"] != 310 {
 		t.Fatalf("VMMemory = %v, %v, %v", mb, asOf, ok)
@@ -263,6 +264,19 @@ func TestReaderVMCharge(t *testing.T) {
 	}
 	if _, _, ok := r.VMCharge("n1", now.Add(time.Duration(api.MeasuredAdmissionSampleMaxAgeMillis+1)*time.Millisecond)); ok {
 		t.Fatal("a stale sample was reported fresh")
+	}
+
+	// A VM two nodes' batches list, as during a move, counts once, on the
+	// node whose batch is newest.
+	p.publishVMMemory(vmSamplesFromTelemetry([]sched.NodeTelemetryWithNode{
+		{NodeID: "n1", SampledAt: now.Add(-time.Second), Telemetry: sched.NodeTelemetry{InstanceID: "agent-moved", ResidentBytes: mib(500), ChargeBytes: mib(400)}},
+		{NodeID: "n2", SampledAt: now, Telemetry: sched.NodeTelemetry{InstanceID: "agent-moved", ResidentBytes: mib(300), ChargeBytes: mib(200)}},
+	}), now)
+	if c1, _, _ := r.VMCharge("n1", now); len(c1) != 0 {
+		t.Fatalf("the moved VM still counts on its old node: %v", c1)
+	}
+	if c2, _, _ := r.VMCharge("n2", now); c2["agent-moved"] != 200 {
+		t.Fatalf("VMCharge(n2) = %v, want the moved VM at 200", c2)
 	}
 
 	p.publishVMMemory(vmSamplesFromStats("n3", &sched.StatsSnapshot{Instances: []sched.VMInstanceStat{
