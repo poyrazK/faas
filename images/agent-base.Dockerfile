@@ -82,6 +82,12 @@ RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt \
 ENV DISABLE_AUTOUPDATER=1 \
     USE_BUILTIN_RIPGREP=0
 
+# Layer extraction keeps only permission bits, so imaged restores setuid on
+# sudo when it stages this base (pkg/imaged baseSetuidPaths). The label
+# records that contract in the image config: a base staged before the restore
+# existed has a different config digest and is restaged on the next pin.
+LABEL dev.gregale.base.setuid="/usr/bin/sudo"
+
 # One-shot run layout (ADR-20261027090010 §3): guest-init unpacks the read-only input
 # drive to /input; the harness works in /work and writes results to
 # /work/output.

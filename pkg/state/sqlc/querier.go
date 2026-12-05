@@ -2942,6 +2942,7 @@ type Querier interface {
 	GetPostgresMigrationRehearsal(ctx context.Context, db DBTX, arg GetPostgresMigrationRehearsalParams) (ManagedPostgresMigrationRehearsal, error)
 	GetPostgresRehearsalPullRequest(ctx context.Context, db DBTX, arg GetPostgresRehearsalPullRequestParams) (ManagedPostgresRehearsalPullRequest, error)
 	GetPrivateNetworkTransportIdentity(ctx context.Context, db DBTX, arg GetPrivateNetworkTransportIdentityParams) (int32, error)
+	GetProjectComposeDatastores(ctx context.Context, db DBTX, arg GetProjectComposeDatastoresParams) ([][]string, error)
 	GetProjectMigration(ctx context.Context, db DBTX, arg GetProjectMigrationParams) (GetProjectMigrationRow, error)
 	GetPublishedApplicationStandardInstance(ctx context.Context, db DBTX, instanceID pgtype.UUID) (GetPublishedApplicationStandardInstanceRow, error)
 	GetReadinessSubscription(ctx context.Context, db DBTX, arg GetReadinessSubscriptionParams) (CustomerWorkflowReadinessSubscription, error)
@@ -9851,6 +9852,9 @@ type Querier interface {
 	// full row as stored.
 	UpsertOIDCTrustPolicy(ctx context.Context, db DBTX, arg UpsertOIDCTrustPolicyParams) (UpsertOIDCTrustPolicyRow, error)
 	UpsertOrgAgentPolicy(ctx context.Context, db DBTX, arg UpsertOrgAgentPolicyParams) (OrgAgentPolicy, error)
+	// ADR-20261019120004 amendment 2: the Compose datastore services a project's
+	// last non-atomic deploy declared.
+	UpsertProjectComposeDatastores(ctx context.Context, db DBTX, arg UpsertProjectComposeDatastoresParams) (int64, error)
 	UpsertProjectEnvironmentSecret(ctx context.Context, db DBTX, arg UpsertProjectEnvironmentSecretParams) (UpsertProjectEnvironmentSecretRow, error)
 	UpsertQueueLeaseReceipt(ctx context.Context, db DBTX, arg UpsertQueueLeaseReceiptParams) error
 	// Persist a regression observation. PRIMARY KEY (app_id, deployment_id,

@@ -60175,6 +60175,19 @@ CREATE TABLE public.project_binding_verification_runs (
 
 
 --
+-- Name: project_compose_datastores; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_compose_datastores (
+    project_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    names text[] DEFAULT '{}'::text[] NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT project_compose_datastores_names_bound CHECK ((cardinality(names) <= 256))
+);
+
+
+--
 -- Name: project_deploy_rollback_members; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -81832,6 +81845,14 @@ ALTER TABLE ONLY public.project_app_stage_admissions
 
 ALTER TABLE ONLY public.project_binding_verification_runs
     ADD CONSTRAINT project_binding_verification_runs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: project_compose_datastores project_compose_datastores_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_compose_datastores
+    ADD CONSTRAINT project_compose_datastores_pkey PRIMARY KEY (project_id);
 
 
 --
@@ -121366,6 +121387,14 @@ ALTER TABLE ONLY public.project_binding_verification_runs
 
 ALTER TABLE ONLY public.project_binding_verification_runs
     ADD CONSTRAINT project_binding_verification_runs_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id);
+
+
+--
+-- Name: project_compose_datastores project_compose_datastores_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_compose_datastores
+    ADD CONSTRAINT project_compose_datastores_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
 
 
 --
