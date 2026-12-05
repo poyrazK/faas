@@ -108,3 +108,30 @@ Owner decisions (2026-11-29), second improvement batch:
   conversion per call.
 - **Always add org claims to tokens.** Rejected: most apps have no
   organizations, and the claims would be empty noise.
+
+## Amendment 1 (2026-12-05): writes need data:read too
+
+**Context.** The MCP bridge listed the write tools only when the connection's
+capabilities held `deploy:write`. Hosted capabilities never hold it: they
+carry data and other consent scopes, and write access arrives as the
+connection's write grant (an agent key's `deploy:write`, an OAuth grant's
+write scope). So hosted agents never saw the write tools. Separately, apid's
+write and delete routes checked only `deploy:write`, yet insert, update and
+delete return the rows they change, so a key without `data:read` could read
+rows through an approved write.
+
+**Decision.**
+
+- The bridge lists `gregale_insert_data`, `gregale_update_data`,
+  `gregale_delete_data`, `gregale_call_data_write_function` and
+  `gregale_restore_data_history` on write connections that also hold
+  `data:read`.
+- `POST /v1/apps/{slug}/data-api/mcp/write` and `.../mcp/delete` require both
+  `deploy:write` and `data:read` (admin keys and dashboard sessions pass both).
+- The OAuth consent text for `data:read` says that with write access the
+  agent may also ask to change rows, each change approved by a person.
+
+**Consequences.** OAuth connections with write access and `data:read` now get
+the write tools; every write still waits for a person's approval. An API key
+with `deploy:write` but not `data:read` can no longer call the write or
+delete routes.
