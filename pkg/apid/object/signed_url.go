@@ -84,7 +84,7 @@ func (s *Service) issueSignedBucketObject(w http.ResponseWriter, r *http.Request
 		// Grant composite reads only after verifying the provider's part layout.
 		req.VerifyMultipart = manifest != nil
 	}
-	out, err := s.issueBucketObjectCapability(r, b, req, permission)
+	out, err := s.issueBucketObjectCapability(r, b, req, permission, nil)
 	if err != nil {
 		BucketProblem(w, err)
 		return
@@ -93,9 +93,18 @@ func (s *Service) issueSignedBucketObject(w http.ResponseWriter, r *http.Request
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
+// IssueJobArtifactReadCapability issues an exact-key GET through the metered gateway.
+// The caller must have already authorized read access to this ready bucket.
+func (s *Service) IssueJobArtifactReadCapability(r *http.Request, b state.ObjectBucket, req objectstorage.SignRequest, artifact state.ObjectURLJobArtifact) (objectstorage.SignedRequest, error) {
+	if req.Method != http.MethodGet {
+		return objectstorage.SignedRequest{}, objectstorage.ErrInvalid
+	}
+	return s.issueBucketObjectCapability(r, b, req, state.ObjectBucketPermissionRead, &artifact)
+}
+
 // The caller has authenticated and authorized the exact bucket before issuing
 // this short-lived gateway capability.
-func (s *Service) issueBucketObjectCapability(r *http.Request, b state.ObjectBucket, req objectstorage.SignRequest, permission string) (objectstorage.SignedRequest, error) {
+func (s *Service) issueBucketObjectCapability(r *http.Request, b state.ObjectBucket, req objectstorage.SignRequest, permission string, artifact *state.ObjectURLJobArtifact) (objectstorage.SignedRequest, error) {
 	store, ok := s.Host.Store().(state.ObjectURLCapabilityStore)
 	if !ok {
 		return objectstorage.SignedRequest{}, objectstorage.ErrUnavailable
@@ -104,6 +113,7 @@ func (s *Service) issueBucketObjectCapability(r *http.Request, b state.ObjectBuc
 	if err != nil {
 		return objectstorage.SignedRequest{}, err
 	}
+	c.URL.JobArtifact = artifact
 	c, receipt, err = store.IssueObjectURLCredential(r.Context(), c, receipt, s.Host.ObjectStorage().Accounting)
 	if err != nil {
 		return objectstorage.SignedRequest{}, err

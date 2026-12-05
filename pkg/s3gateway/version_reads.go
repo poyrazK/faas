@@ -94,7 +94,7 @@ func (h *Handler) prepareGatewayRead(r *http.Request, req requestContext, key, n
 	for name, value := range signed.Headers {
 		upstream.Header.Set(name, value)
 	}
-	if req.credential.URL != nil && req.credential.URL.Request.ChecksumMode != "" {
+	if req.credential.URL != nil && (req.credential.URL.Request.ChecksumMode != "" || req.credential.URL.JobArtifact != nil) {
 		// Preserve the provider's wire bytes and disable automatic transport decoding.
 		upstream.Header.Set("Accept-Encoding", "identity")
 	}
