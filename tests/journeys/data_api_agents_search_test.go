@@ -83,6 +83,7 @@ type dataAPIAgentsSearchJourney struct {
 	integration string
 	mcp         *mcpSession
 	deleted     bool
+	noAI        bool // GREGALE_E2E_DATA_API_NO_AI: the target offers no AI gateway
 }
 
 // TestDataAPIAgentsAndSearch is a customer's journey with a Data API that
@@ -107,22 +108,40 @@ func TestDataAPIAgentsAndSearch(t *testing.T) {
 	t.Cleanup(func() { j.cleanupDatabase(t) })
 	t.Cleanup(func() { j.cleanupAPI(t) })
 	t.Cleanup(func() { j.cleanupIntegration(t) })
+	// With GREGALE_E2E_DATA_API_NO_AI=1 the steps that need an AI
+	// integration report skipped, for targets whose AI gateway is off; the
+	// search migration still ships, so release and schema checks cover it.
+	j.noAI = os.Getenv("GREGALE_E2E_DATA_API_NO_AI") == "1"
+	features := []string{"managed-postgres", "data-api", "ai-gateway"}
+	if j.noAI {
+		features = features[:2]
+	}
 	s := newStory(t)
-	s.step("features_enabled", func(t *testing.T) { featureEnabled(t, tg, "managed-postgres", "data-api", "ai-gateway") })
+	s.step("features_enabled", func(t *testing.T) { featureEnabled(t, tg, features...) })
 	s.step("create_database", j.createDatabase)
 	s.step("write_migrations", j.writeMigrations)
 	s.step("create_api", j.createAPI)
-	s.step("add_ai_and_redeploy", j.addAIAndRedeploy)
-	s.check("search_status_reports_backfill", j.backfillReported)
+	s.step("add_ai_and_redeploy", j.needsAI(j.addAIAndRedeploy))
+	s.check("search_status_reports_backfill", j.needsAI(j.backfillReported))
 	s.step("mcp_on", j.mcpOn)
 	s.check("mcp_reads_schema_and_rows", j.mcpReads)
-	s.check("mcp_searches_by_text", j.mcpSearches)
+	s.check("mcp_searches_by_text", j.needsAI(j.mcpSearches))
 	s.check("mcp_write_waits_for_approval", j.mcpWriteWaits)
 	s.check("query_insights_rank_shapes", j.queryInsights)
 	s.check("drain_schedule_set_and_removed", j.drainSchedule)
 	s.check("scheduled_job_runs_as_cron_and_is_removed", j.scheduledJob)
 	s.check("signed_file_link_lasts_and_ends_on_replace", j.signedFileLink)
 	s.step("data_api_delete", j.deleteAPI)
+}
+
+// needsAI skips fn when the run has no AI gateway.
+func (j *dataAPIAgentsSearchJourney) needsAI(fn func(t *testing.T)) func(t *testing.T) {
+	return func(t *testing.T) {
+		if j.noAI {
+			t.Skip("GREGALE_E2E_DATA_API_NO_AI=1: needs an AI integration")
+		}
+		fn(t)
+	}
 }
 
 func (j *dataAPIAgentsSearchJourney) createDatabase(t *testing.T) {
