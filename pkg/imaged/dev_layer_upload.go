@@ -84,7 +84,7 @@ func (h *Handler) holdDevLayerUpload(ctx context.Context, be storage.StorageBack
 			"deployment", deploymentID, "layer", key, "err", err)
 		return false, h.publishDevLayerNow(ctx, be, key)
 	}
-	h.startDevLayerUpload(deploymentID, key, time.Now())
+	h.startDevLayerUpload(ctx, deploymentID, key, time.Now())
 	return true, nil
 }
 
@@ -125,7 +125,7 @@ func (h *Handler) ResumeDevLayerUploads(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("imaged: resume developer layer uploads: %w", err)
 	}
 	for _, rec := range pending {
-		h.startDevLayerUpload(rec.DeploymentID, rec.LayerKey, rec.CreatedAt)
+		h.startDevLayerUpload(ctx, rec.DeploymentID, rec.LayerKey, rec.CreatedAt)
 	}
 	return len(pending), nil
 }
@@ -133,7 +133,10 @@ func (h *Handler) ResumeDevLayerUploads(ctx context.Context) (int, error) {
 // WaitDevLayerUploads waits for the uploads in flight; tests use it.
 func (h *Handler) WaitDevLayerUploads() { h.devLayerUploads.wg.Wait() }
 
-func (h *Handler) startDevLayerUpload(deploymentID, key string, since time.Time) {
+// The upload outlives the request that started it, so it keeps ctx's values
+// but not its cancellation.
+func (h *Handler) startDevLayerUpload(ctx context.Context, deploymentID, key string, since time.Time) {
+	ctx = context.WithoutCancel(ctx)
 	u := &h.devLayerUploads
 	u.mu.Lock()
 	if u.running[deploymentID] {
@@ -153,7 +156,7 @@ func (h *Handler) startDevLayerUpload(deploymentID, key string, since time.Time)
 			u.mu.Unlock()
 			u.wg.Done()
 		}()
-		h.uploadDevLayer(context.Background(), deploymentID, key, since)
+		h.uploadDevLayer(ctx, deploymentID, key, since)
 	}()
 }
 
