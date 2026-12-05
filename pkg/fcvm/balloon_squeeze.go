@@ -81,20 +81,22 @@ type BalloonSqueeze struct {
 // squeeze reads. Memory figures are bytes and absent until the guest's first
 // report.
 type balloonStats struct {
-	TargetMiB  int    `json:"target_mib"`
-	ActualMiB  int    `json:"actual_mib"`
-	FreeMemory *int64 `json:"free_memory,omitempty"`
-	DiskCaches *int64 `json:"disk_caches,omitempty"`
+	TargetMiB       int    `json:"target_mib"`
+	ActualMiB       int    `json:"actual_mib"`
+	AvailableMemory *int64 `json:"available_memory,omitempty"`
 }
 
-// squeezeTargetMiB is the balloon size a squeeze asks for: the guest's free
-// memory and page cache less squeezeHeadroomMiB, or false before the guest's
-// first statistics report.
+// squeezeTargetMiB is the balloon size a squeeze asks for: the guest's
+// available memory (MemAvailable) less squeezeHeadroomMiB, or false before
+// the guest's first statistics report. Not free memory + disk_caches: the
+// balloon's cache figure counts shmem and tmpfs, which a guest without swap
+// cannot free, and a target that includes them would make the guest reclaim
+// a running process's pages (ADR-20261205174347 §5.1).
 func (st balloonStats) squeezeTargetMiB() (int, bool) {
-	if st.FreeMemory == nil || st.DiskCaches == nil {
+	if st.AvailableMemory == nil {
 		return 0, false
 	}
-	return int((*st.FreeMemory+*st.DiskCaches)>>20) - squeezeHeadroomMiB, true
+	return int(*st.AvailableMemory>>20) - squeezeHeadroomMiB, true
 }
 
 // WithSandboxBalloonSqueeze turns on balloon statistics for sandbox session

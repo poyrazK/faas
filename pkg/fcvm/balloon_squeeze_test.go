@@ -27,6 +27,7 @@ type fakeBalloonAPI struct {
 	noReport  bool
 	freeMiB   int64
 	cacheMiB  int64
+	shmemMiB  int64 // part of cacheMiB the guest cannot free
 	fillStep  int
 	target    int
 	actual    int
@@ -65,6 +66,7 @@ func (f *fakeBalloonAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !f.noReport {
 			st["free_memory"] = f.freeMiB << 20
 			st["disk_caches"] = f.cacheMiB << 20
+			st["available_memory"] = (f.freeMiB + f.cacheMiB - f.shmemMiB) << 20
 		}
 		_ = json.NewEncoder(w).Encode(st)
 	default:
@@ -113,6 +115,11 @@ func TestSqueezeGuestMemory(t *testing.T) {
 			// 500 free + 370 cache - 64 headroom.
 			name: "worked session", api: &fakeBalloonAPI{freeMiB: 500, cacheMiB: 370, fillStep: 300},
 			wantPatches: []int{806, 0}, wantTarget: 806, wantReached: 806,
+		},
+		{
+			// 300 MB of the cache is tmpfs: 500 + 370 - 300 - 64.
+			name: "tmpfs is not reclaimable", api: &fakeBalloonAPI{freeMiB: 500, cacheMiB: 370, shmemMiB: 300, fillStep: 300},
+			wantPatches: []int{506, 0}, wantTarget: 506, wantReached: 506,
 		},
 		{
 			// The guest fills what it can; the squeeze still deflates.
