@@ -381,6 +381,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"debug trace", "trace"},
 	{"debug issue", "issues"},
 	{"debug explain", "debug rollout"},
+	{"debug resume", "debug continue"},
+	{"debug incident note create", "debug incidents note"},
 	{"debug", "debug"},
 	{"dashboard", "dashboards"},
 	{"open dashboard", "dashboard"},

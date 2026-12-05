@@ -117,7 +117,7 @@ func cmdDebugBundle(args []string) int {
 		return printErr("Invalid bundle options", errors.New("--startup-group requires --signal latency with --route or --top-route"))
 	}
 	if len(positional) > 2 {
-		PrintUsage(os.Stderr, "usage: gregale debug bundle [<slug>] [--environment ENV] [--top-route | --route 'METHOD /path' [--window-end RFC3339 --serving-releases IDS]] [--signal errors|latency|auto] [--wait DURATION] [--startup-group warm|cold-start] [--output PATH | --incident-dir DIR] or gregale debug bundle <slug> <request-id-or-row-id> [--since D] [--source ID --mirror ID] [--route P] [--output PATH | --incident-dir DIR]", debugCmdDocsTopic)
+		PrintUsage(os.Stderr, "usage: gregale debug bundle [<slug>] [--env ENV] [--top-route | --route 'METHOD /path' [--window-end RFC3339 --serving-releases IDS]] [--signal errors|latency|auto] [--wait DURATION] [--startup-group warm|cold-start] [--output PATH | --incident-dir DIR] or gregale debug bundle <slug> <request-id-or-row-id> [--since D] [--source ID --mirror ID] [--route P] [--output PATH | --incident-dir DIR]", debugCmdDocsTopic)
 		return 1
 	}
 	if len(positional) < 2 {
