@@ -26,3 +26,14 @@ faas_zswap_enabled: "{{ (faas_join_database_node | default(faas_node_name | defa
 # memory, about 0.6 GB once compressed (6-7x with lz4, ADR-906); the
 # compressed pool itself stays capped at 25% of RAM.
 faas_zswap_swapfile_size_mb: 4096
+
+# Sandbox nodes (ADR-20261205174347 §5.2) compress every idle session on its
+# freeze: about 130 MB of slots and 60 MB of pool per session that did work,
+# so 500 sessions need ~65 GB of slots and ~30 GB of pool. They get a second,
+# slots-only swapfile on /var/lib/faas (the encrypted volume; 535 GB free on
+# bhs-3, 2026-12-05) and a larger tenant pool. The host-wide pool stays at
+# max_pool_percent (25% of 128 GB = 32 GB). A node must also be a zswap
+# canary. Adding one writes 64 GB once on its next rollout.
+faas_zswap_sandbox_nodes: []
+faas_zswap_slots_swapfile_size_mb: "{{ 65536 if (faas_join_database_node | default(faas_node_name | default(''))) in faas_zswap_sandbox_nodes else 0 }}"
+faas_zswap_tenant_max: "{{ '30G' if (faas_join_database_node | default(faas_node_name | default(''))) in faas_zswap_sandbox_nodes else '8G' }}"
