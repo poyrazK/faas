@@ -143,7 +143,8 @@ func TestActRunsTheActionThenAnswersWithTheScreen(t *testing.T) {
 	f := desktopFake(t)
 	cs, _ := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
 
-	res, out := desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "scroll", "x": 100, "y": 200, "direction": "down", "settle_ms": 0})
+	res, out := desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "scroll", "x": 100, "y": 200, "direction": "down", "settle_ms": 0,
+		"tree": true})
 	if res.IsError || resultImage(res) == nil || stringField(t, out, "action") != "scroll" || !strings.Contains(stringField(t, out, "tree"), `[2] button "Go"`) {
 		t.Fatalf("scroll = %v content=%+v", out, res.Content)
 	}
@@ -167,29 +168,38 @@ func TestActRunsTheActionThenAnswersWithTheScreen(t *testing.T) {
 	}
 }
 
-// TestTreeByDefault: every screenshot and act answer carries the focused
-// window's tree unless the call says tree false; a tree that cannot be read
-// by default is tree_error beside the screen (ADR-20261124075005
-// amendment 11).
-func TestTreeByDefault(t *testing.T) {
+// TestTreeOnRequest: a screenshot or act answer carries the focused
+// window's tree only when the call asks for it, with tree true or a tree
+// scope or app (ADR-20261124075005 amendment 13). After an action a tree
+// that cannot be read is tree_error beside the screen.
+func TestTreeOnRequest(t *testing.T) {
 	f := desktopFake(t)
 	cs, _ := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
 	lastArgv := func() []any { return f.execs[len(f.execs)-1]["cmd"].([]any)[1:] }
 
 	res, out := desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop"})
-	if res.IsError || !strings.Contains(stringField(t, out, "tree"), `[2] button "Go"`) || !reflect.DeepEqual(lastArgv(), []any{"tree", "--scope", "window"}) {
-		t.Fatalf("default screenshot = %v, last run %v", out, lastArgv())
-	}
-	f.execs = nil
-	res, out = desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "tree": false})
 	if res.IsError || out["tree"] != nil || len(f.execs) != 1 {
-		t.Fatalf("tree false = %v, runs %v", out, f.execs)
+		t.Fatalf("default screenshot = %v, runs %v", out, f.execs)
+	}
+	res, out = desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "tree": true})
+	if res.IsError || !strings.Contains(stringField(t, out, "tree"), `[2] button "Go"`) || !reflect.DeepEqual(lastArgv(), []any{"tree", "--scope", "window"}) {
+		t.Fatalf("tree true = %v, last run %v", out, lastArgv())
+	}
+	res, out = desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "tree_app": "chromium"})
+	if res.IsError || !reflect.DeepEqual(lastArgv(), []any{"tree", "--scope", "window", "--app", "chromium"}) {
+		t.Fatalf("tree_app alone = %v, last run %v", out, lastArgv())
 	}
 	f.execs = nil
 	res, out = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "key", "keys": []string{"Return"},
-		"settle_ms": 0, "tree": false})
+		"settle_ms": 0})
 	if res.IsError || out["tree"] != nil || len(f.execs) != 2 {
-		t.Fatalf("act tree false = %v, runs %v", out, f.execs)
+		t.Fatalf("default act = %v, runs %v", out, f.execs)
+	}
+	f.execs = nil
+	res, out = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "key", "keys": []string{"Return"},
+		"settle_ms": 0, "tree": true})
+	if res.IsError || !strings.Contains(stringField(t, out, "tree"), `[2] button "Go"`) || len(f.execs) != 3 {
+		t.Fatalf("act tree true = %v, runs %v", out, f.execs)
 	}
 	res, _ = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "key", "keys": []string{"Return"},
 		"screenshot": false, "tree": true})
@@ -204,12 +214,8 @@ func TestTreeByDefault(t *testing.T) {
 		}
 		return answer(body)
 	}
-	res, out = desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop"})
-	if res.IsError || resultImage(res) == nil || !strings.Contains(stringField(t, out, "tree_error"), "no accessibility") {
-		t.Fatalf("default tree that fails = %v", out)
-	}
 	res, out = desktopCall(t, cs, "gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "action": "key", "keys": []string{"Return"},
-		"settle_ms": 0})
+		"settle_ms": 0, "tree": true})
 	if res.IsError || resultImage(res) == nil || !strings.Contains(stringField(t, out, "tree_error"), "no accessibility") {
 		t.Fatalf("act whose tree fails = %v", out)
 	}
