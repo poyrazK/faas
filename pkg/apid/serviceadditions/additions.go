@@ -18,9 +18,19 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// Plan selects the apps of an atomic project release. localImages names the
-// workloads that deploy a local upload; tag pins come from safe.
-func Plan(ctx context.Context, store any, account state.Account, project state.Project, safe *api.ProjectSafeRelease, apps []state.App, scan reposcan.Result, localImages ...string) ([]state.App, error) {
+// PlanSources is what the caller established outside the scan about where a
+// release's artifacts come from and what it leaves alone.
+type PlanSources struct {
+	// LocalImages names the workloads that deploy a local upload.
+	LocalImages []string
+	// DatastoresVerified: the project's Compose datastores are already
+	// provided and unchanged (ADR-20261019120004 amendment 2).
+	DatastoresVerified bool
+}
+
+// Plan selects the apps of an atomic project release. Tag pins come from
+// safe.
+func Plan(ctx context.Context, store any, account state.Account, project state.Project, safe *api.ProjectSafeRelease, apps []state.App, scan reposcan.Result, sources PlanSources) ([]state.App, error) {
 	var err error
 	apps, err = state.ProjectAppsForEnvironment(ctx, store, account.ID, project.ID, "production", apps)
 	if err != nil {
@@ -45,7 +55,9 @@ func Plan(ctx context.Context, store any, account state.Account, project state.P
 				serving = append(serving, app)
 			}
 		}
-		return reconcile.ProjectSafeReleaseApps(serving, scan, safe.ReleaseCommand != nil, safe.Worker != nil, reconcile.NewProjectReleaseSources(localImages, safe.ImagePins))
+		releaseSources := reconcile.NewProjectReleaseSources(sources.LocalImages, safe.ImagePins)
+		releaseSources.DatastoresVerified = sources.DatastoresVerified
+		return reconcile.ProjectSafeReleaseApps(serving, scan, safe.ReleaseCommand != nil, safe.Worker != nil, releaseSources)
 	}
 	if !available {
 		return nil, fmt.Errorf("service addition reservations are unavailable")
@@ -71,6 +83,11 @@ func Plan(ctx context.Context, store any, account state.Account, project state.P
 		if !serving[member.AppID] {
 			return nil, fmt.Errorf("serving baseline membership changed")
 		}
+	}
+	if sources.DatastoresVerified {
+		// Verified datastores stay as they are; a new service that would
+		// need one bound was refused by the verification.
+		scan.Managed = nil
 	}
 	selected, drafts, additions, err := reconcile.ProjectSourceAdditions(project, account.Plan, safe.TTLSeconds, apps, dormant, scan)
 	if err != nil {
