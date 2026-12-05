@@ -107,7 +107,7 @@ func encryptPlaintext(stanzas []age.Recipient, plaintext []byte) ([]byte, error)
 //
 // Open is a 1-element convenience wrapper around OpenMulti and exists
 // for backward compatibility — new callers (issue #316 / ADR-057
-// rotation) should pass `[]*age.X25519Identity{ident}` directly to
+// rotation) should pass `[]*agekey.Identity{ident}` directly to
 // OpenMulti to enable the multi-recipient fallback across current +
 // previous identities during the rotation overlap window.
 func Open(identity *agekey.Identity, blob []byte) (Envelope, error) {
@@ -152,8 +152,8 @@ func openPlaintext(identities []*agekey.Identity, blob []byte) ([]byte, error) {
 	if len(blob) == 0 {
 		return nil, errors.New("secretbox: empty blob")
 	}
-	// age.Decrypt panics on a nil *age.X25519Identity (x25519.go:158
-	// Unwrap dereferences). Filter silently-supplied nil entries
+	// age.Decrypt panics on a nil *agekey.Identity (its Unwrap
+	// dereferences the wrapped key). Filter silently-supplied nil entries
 	// before widening; the unwrap path would otherwise SIGSEGV.
 	filtered := identities[:0:0]
 	for _, id := range identities {
@@ -279,7 +279,7 @@ func dedupeRecipients(recipients []*agekey.Recipient) ([]age.Recipient, error) {
 //
 // OpenBytes is a 1-element convenience wrapper around OpenBytesMulti
 // and exists for backward compatibility — new callers (issue #316
-// / ADR-057 rotation) should pass `[]*age.X25519Identity{ident}`
+// / ADR-057 rotation) should pass `[]*agekey.Identity{ident}`
 // directly to OpenBytesMulti to enable the multi-recipient fallback
 // across current + previous identities during the rotation overlap
 // window.
@@ -301,8 +301,8 @@ func OpenBytesMulti(identities []*agekey.Identity, blob []byte) (namespace strin
 	if len(blob) == 0 {
 		return "", nil, errors.New("secretbox: empty blob")
 	}
-	// age.Decrypt panics on a nil *age.X25519Identity (x25519.go:158
-	// Unwrap dereferences). Filter silently-supplied nil entries
+	// age.Decrypt panics on a nil *agekey.Identity (its Unwrap
+	// dereferences the wrapped key). Filter silently-supplied nil entries
 	// before widening; the unwrap path would otherwise SIGSEGV.
 	// A nil entry here is always a caller bug — the loader closure
 	// returned a slice with a nil slot — not a runtime condition we

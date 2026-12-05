@@ -12,7 +12,7 @@
 //     this handler, and is sealed by pkg/secretbox.SealOne against the
 //     host age recipient before it lands in PG. The ciphertext flows back
 //     out of apid only via schedd → vmmd at wake time.
-//   - s.recipient is the *age.X25519Recipient loaded at startup from
+//   - s.recipient is the *agekey.Recipient loaded at startup from
 //     /etc/faas/secrets/host.age.pub. apid refuses to start if the file
 //     is missing — a misconfigured box must NOT silently accept plaintext
 //     it has nowhere to seal to.
@@ -42,8 +42,8 @@ import (
 // (avoids the `ctx` shadowing the local variable pattern in some handlers).
 type stdctx = context.Context
 
-// setSecretRecipient is the host X25519 recipient apid loads once at
-// startup. Held as a *age.X25519Recipient because SealOne doesn't need the
+// setSecretRecipient is the host age recipient apid loads once at
+// startup. Held as a *agekey.Recipient because SealOne doesn't need the
 // private half — only vmmd holds that (pkg/fcvm loads host.age at boot).
 //
 // Setting this is the responsibility of cmd/apid/main.go's run path. The

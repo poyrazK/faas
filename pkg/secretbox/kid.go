@@ -68,7 +68,7 @@ func IdentityFingerprint(identities []*agekey.Identity) (string, error) {
 	return identities[0].Recipient().String(), nil
 }
 
-// CurrentRecipient returns the parsed *age.X25519Recipient of the
+// CurrentRecipient returns the parsed *agekey.Recipient of the
 // CURRENT identity. Use this when you need the recipient object
 // itself (e.g. to call Seal) rather than its string fingerprint.
 //

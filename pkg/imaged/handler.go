@@ -1006,7 +1006,7 @@ func (h *Handler) WithVMMClient(c VMMClientIface) *Handler {
 // FAAS_HOST_AGE_IDENTITY_PATH loading — same file, same key,
 // same in-process lifetime.
 //
-// The identity is the SAME age.X25519Identity vmmd uses for
+// The identity is the SAME *agekey.Identity vmmd uses for
 // seal/unseal across the box. imaged does NOT load the
 // recipient; that's apid-only. The identity is required only
 // when an app has a private-registry credential stored; nil =
