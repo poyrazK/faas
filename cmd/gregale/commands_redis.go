@@ -146,11 +146,28 @@ func cmdRedisGet(args []string) int {
 		cache.Name, cache.Engine, cache.Host, cache.Port, cache.MemoryMB, cache.EvictionPolicy, cache.IdleTimeoutS, cache.Status)
 	_, _ = fmt.Fprintf(osStdout, "Billed:    %d MB VM while running (about %d GB-h a month if it never parks)\n",
 		api.ManagedValkeyVMRAMMB(cache.MemoryMB), api.ManagedValkeyAlwaysOnGBHours(cache.MemoryMB))
-	if len(cache.BoundApps) > 0 {
-		_, _ = fmt.Fprintf(osStdout, "Bound to:  %s\n", strings.Join(cache.BoundApps, ", "))
+	if bound := redisBoundApps(cache); len(bound) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "Bound to:  %s\n", strings.Join(bound, ", "))
 	}
 	printRedisUsage(cache.Usage)
 	return 0
+}
+
+// redisBoundApps names each bound app, with the environment a binding serves
+// when it is not production. An apid without bindings sends bound_apps only.
+func redisBoundApps(cache api.RedisCache) []string {
+	if len(cache.Bindings) == 0 {
+		return cache.BoundApps
+	}
+	out := make([]string, 0, len(cache.Bindings))
+	for _, binding := range cache.Bindings {
+		name := binding.App
+		if binding.Environment != "" {
+			name += " (" + binding.Environment + ")"
+		}
+		out = append(out, name)
+	}
+	return out
 }
 
 // printRedisUsage prints the cache's latest usage sample, or says why there
@@ -170,12 +187,13 @@ func printRedisUsage(usage *api.RedisCacheUsage) {
 }
 
 func cmdRedisBind(args []string) int {
-	const usage = "usage: gregale redis bind NAME [--app APP] [--env KEY] [--replace]"
+	const usage = "usage: gregale redis bind NAME [--app APP] [--env KEY] [--environment ENV] [--replace]"
 	flags, positional := splitArgsForFlags(args, "replace")
 	fs := newFlagSet("redis bind", flag.ContinueOnError)
 	app := fs.String("app", "", "app that receives the connection URL")
 	envKey := fs.String("env", "", "environment variable to set (default REDIS_URL)")
 	replace := fs.Bool("replace", false, "overwrite the variable when the app already has it")
+	environment := fs.String("environment", "", "project environment the binding serves (default production); only that environment's deployments may connect")
 	if err := fs.Parse(append(flags, positional...)); err != nil {
 		return 1
 	}
@@ -191,12 +209,17 @@ func cmdRedisBind(args []string) int {
 		return printErr("Not logged in", err)
 	}
 	ctx := context.Background()
-	binding, err := client.BindRedisCache(ctx, fs.Arg(0), api.BindRedisCacheRequest{App: *app, EnvKey: *envKey, Replace: *replace})
+	binding, err := client.BindRedisCache(ctx, fs.Arg(0), api.BindRedisCacheRequest{App: *app, EnvKey: *envKey, Replace: *replace, Environment: *environment})
 	if err != nil {
 		return printErr("Could not bind Redis cache", redisBindError(ctx, client, fs.Arg(0), *app, err))
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(binding))
+	}
+	if binding.Environment != "" {
+		_, _ = fmt.Fprintf(osStdout, "Set %s on %s in %s; it takes effect at its next deploy or wake there. Only %s's deployments may connect.\n",
+			binding.EnvKey, binding.App, binding.Environment, binding.Environment)
+		return 0
 	}
 	_, _ = fmt.Fprintf(osStdout, "Set %s on %s; it takes effect at the app's next deploy or wake.\n", binding.EnvKey, binding.App)
 	return 0

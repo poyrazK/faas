@@ -11044,6 +11044,7 @@ type ManagedValkeyCacheGrant struct {
 	CreatedAt  pgtype.Timestamptz
 	EnvKey     string
 	Source     string
+	Scope      string
 }
 
 type ManagedValkeyCacheSample struct {

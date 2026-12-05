@@ -30843,7 +30843,7 @@ func (q *Queries) GetManagedPostgresUsageProgress(ctx context.Context, db DBTX, 
 }
 
 const getManagedValkeyCacheGrant = `-- name: GetManagedValkeyCacheGrant :one
-SELECT env_key, source FROM managed_valkey_cache_grants
+SELECT env_key, source, scope FROM managed_valkey_cache_grants
 WHERE cache_app_id = $1::uuid AND app_id = $2::uuid
 `
 
@@ -30855,12 +30855,13 @@ type GetManagedValkeyCacheGrantParams struct {
 type GetManagedValkeyCacheGrantRow struct {
 	EnvKey string
 	Source string
+	Scope  string
 }
 
 func (q *Queries) GetManagedValkeyCacheGrant(ctx context.Context, db DBTX, arg GetManagedValkeyCacheGrantParams) (GetManagedValkeyCacheGrantRow, error) {
 	row := db.QueryRow(ctx, getManagedValkeyCacheGrant, arg.CacheAppID, arg.AppID)
 	var i GetManagedValkeyCacheGrantRow
-	err := row.Scan(&i.EnvKey, &i.Source)
+	err := row.Scan(&i.EnvKey, &i.Source, &i.Scope)
 	return i, err
 }
 
@@ -32609,10 +32610,10 @@ func (q *Queries) GitHubRepositoryIDsBoundToAccount(ctx context.Context, db DBTX
 }
 
 const grantManagedValkeyCache = `-- name: GrantManagedValkeyCache :exec
-INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id, env_key, source)
+INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id, env_key, source, scope)
 VALUES ($1::uuid, $2::uuid, $3::uuid,
-        $4::text, $5::text)
-ON CONFLICT (cache_app_id, app_id) DO UPDATE SET env_key = EXCLUDED.env_key,
+        $4::text, $5::text, $6::text)
+ON CONFLICT (cache_app_id, app_id) DO UPDATE SET env_key = EXCLUDED.env_key, scope = EXCLUDED.scope,
     source = CASE WHEN EXCLUDED.source = 'manifest' THEN managed_valkey_cache_grants.source ELSE EXCLUDED.source END
 `
 
@@ -32622,6 +32623,7 @@ type GrantManagedValkeyCacheParams struct {
 	AccountID  pgtype.UUID
 	EnvKey     string
 	Source     string
+	Scope      string
 }
 
 // A repeat binding records its variable. A hand or Compose binding keeps
@@ -32635,6 +32637,7 @@ func (q *Queries) GrantManagedValkeyCache(ctx context.Context, db DBTX, arg Gran
 		arg.AccountID,
 		arg.EnvKey,
 		arg.Source,
+		arg.Scope,
 	)
 	return err
 }
@@ -46748,7 +46751,7 @@ func (q *Queries) ListAccountDeletedApps(ctx context.Context, db DBTX, arg ListA
 }
 
 const listAccountManagedValkeyCacheGrants = `-- name: ListAccountManagedValkeyCacheGrants :many
-SELECT g.cache_app_id, a.slug AS app_slug, g.env_key, g.source
+SELECT g.cache_app_id, g.app_id, a.slug AS app_slug, g.env_key, g.source, g.scope
 FROM managed_valkey_cache_grants g
 JOIN apps a ON a.id = g.app_id
 WHERE g.account_id = $1::uuid
@@ -46758,9 +46761,11 @@ ORDER BY g.cache_app_id, a.slug
 
 type ListAccountManagedValkeyCacheGrantsRow struct {
 	CacheAppID pgtype.UUID
+	AppID      pgtype.UUID
 	AppSlug    string
 	EnvKey     string
 	Source     string
+	Scope      string
 }
 
 // Every binding of an account's caches to its live apps, so a deploy can
@@ -46776,9 +46781,11 @@ func (q *Queries) ListAccountManagedValkeyCacheGrants(ctx context.Context, db DB
 		var i ListAccountManagedValkeyCacheGrantsRow
 		if err := rows.Scan(
 			&i.CacheAppID,
+			&i.AppID,
 			&i.AppSlug,
 			&i.EnvKey,
 			&i.Source,
+			&i.Scope,
 		); err != nil {
 			return nil, err
 		}
@@ -56645,7 +56652,7 @@ func (q *Queries) ListManagedValkeyCacheGrantees(ctx context.Context, db DBTX, c
 }
 
 const listManagedValkeyCacheGrants = `-- name: ListManagedValkeyCacheGrants :many
-SELECT a.slug AS app_slug, g.env_key, g.source
+SELECT a.slug AS app_slug, g.env_key, g.source, g.scope
 FROM managed_valkey_cache_grants g
 JOIN apps a ON a.id = g.app_id
 WHERE g.cache_app_id = $1::uuid
@@ -56657,6 +56664,7 @@ type ListManagedValkeyCacheGrantsRow struct {
 	AppSlug string
 	EnvKey  string
 	Source  string
+	Scope   string
 }
 
 // One cache's bindings to live apps.
@@ -56669,7 +56677,12 @@ func (q *Queries) ListManagedValkeyCacheGrants(ctx context.Context, db DBTX, cac
 	items := []ListManagedValkeyCacheGrantsRow{}
 	for rows.Next() {
 		var i ListManagedValkeyCacheGrantsRow
-		if err := rows.Scan(&i.AppSlug, &i.EnvKey, &i.Source); err != nil {
+		if err := rows.Scan(
+			&i.AppSlug,
+			&i.EnvKey,
+			&i.Source,
+			&i.Scope,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -111945,7 +111958,7 @@ func (q *Queries) RevokeManagedPostgresCutoverCredential(ctx context.Context, db
 const revokeManagedValkeyCacheGrant = `-- name: RevokeManagedValkeyCacheGrant :one
 DELETE FROM managed_valkey_cache_grants
 WHERE cache_app_id = $1::uuid AND app_id = $2::uuid
-RETURNING env_key, source
+RETURNING env_key, source, scope
 `
 
 type RevokeManagedValkeyCacheGrantParams struct {
@@ -111956,12 +111969,13 @@ type RevokeManagedValkeyCacheGrantParams struct {
 type RevokeManagedValkeyCacheGrantRow struct {
 	EnvKey string
 	Source string
+	Scope  string
 }
 
 func (q *Queries) RevokeManagedValkeyCacheGrant(ctx context.Context, db DBTX, arg RevokeManagedValkeyCacheGrantParams) (RevokeManagedValkeyCacheGrantRow, error) {
 	row := db.QueryRow(ctx, revokeManagedValkeyCacheGrant, arg.CacheAppID, arg.AppID)
 	var i RevokeManagedValkeyCacheGrantRow
-	err := row.Scan(&i.EnvKey, &i.Source)
+	err := row.Scan(&i.EnvKey, &i.Source, &i.Scope)
 	return i, err
 }
 

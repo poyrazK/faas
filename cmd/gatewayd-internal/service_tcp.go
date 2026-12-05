@@ -221,15 +221,16 @@ func startServiceTCPProxy(ctx context.Context, deps runDeps, addr string, servic
 			session.IdleTimeout = idle
 			return session.ServeConnAwaitingDial(ctx, conn, target)
 		},
-		OriginalDestination: gateway.TCPOriginalDestination,
-		AddressCIDR:         api.ServiceAddressCIDR(),
-		ReservedPorts:       api.ServiceTCPReservedPorts(),
-		SessionsPerAccount:  func(plan api.Plan) int { return plan.ServiceTCPSessionsPerAccount() },
-		MaxSessions:         api.ServiceTCPSessionsPerNodeMax,
-		WakeTimeout:         api.ServiceTCPWakeTimeout,
-		Metrics:             metrics,
-		Log:                 log,
-		RedisStats:          redisStats,
+		OriginalDestination:    gateway.TCPOriginalDestination,
+		AddressCIDR:            api.ServiceAddressCIDR(),
+		ReservedPorts:          api.ServiceTCPReservedPorts(),
+		SessionsPerAccount:     func(plan api.Plan) int { return plan.ServiceTCPSessionsPerAccount() },
+		MaxSessions:            api.ServiceTCPSessionsPerNodeMax,
+		WakeTimeout:            api.ServiceTCPWakeTimeout,
+		Metrics:                metrics,
+		Log:                    log,
+		RedisStats:             redisStats,
+		CacheEnvironmentAllows: newServiceTCPCacheEnvironmentCheck(store),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("gatewayd: service TCP proxy: %w", err)
@@ -257,4 +258,34 @@ func startServiceTCPProxy(ctx context.Context, deps runDeps, addr string, servic
 			return drainCtx.Err()
 		}
 	}, nil
+}
+
+// newServiceTCPCacheEnvironmentCheck admits a caller to a managed cache only
+// from the environment its binding serves (ADR-20261116192126 amendment 5).
+// A caller without a binding (a standalone app under the account policy)
+// reaches a cache from production only. A caller with no deployment is a
+// legacy production instance.
+func newServiceTCPCacheEnvironmentCheck(store state.Store) func(context.Context, string, string, string) (bool, error) {
+	grants, ok := store.(state.ManagedValkeyGrantStore)
+	if !ok {
+		return nil
+	}
+	return func(ctx context.Context, callerAppID, callerDeploymentID, cacheAppID string) (bool, error) {
+		scope := api.DefaultEnvScope
+		if callerDeploymentID != "" {
+			dep, err := store.DeploymentByID(ctx, callerDeploymentID)
+			if err != nil {
+				return false, fmt.Errorf("load caller deployment: %w", err)
+			}
+			scope = dep.Scope
+		}
+		grant, err := grants.GetManagedValkeyCacheGrant(ctx, cacheAppID, callerAppID)
+		if errors.Is(err, state.ErrNotFound) {
+			return state.IsProductionScope(scope), nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("load cache binding: %w", err)
+		}
+		return state.ManagedValkeyGrantAllows(grant.Scope, scope), nil
+	}
 }

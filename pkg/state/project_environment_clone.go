@@ -70,8 +70,12 @@ type ProjectEnvironmentCloneResult struct {
 	ProjectSecretsCopied   int // ADR-1139
 	WorkloadsCopied        int
 	BindingsCopied         int
-	RoutesCopied           int
-	PoliciesCopied         int
+	// CacheVariablesRemoved names ("app KEY") the cache URLs apid removed
+	// from the new environment after the copy (ADR-20261116192126
+	// amendment 5); the store never fills it.
+	CacheVariablesRemoved []string
+	RoutesCopied          int
+	PoliciesCopied        int
 	// CronsCopied counts the crons a full clone copied paused
 	// (ADR-20261104120000 amendment 2026-11-12).
 	CronsCopied int

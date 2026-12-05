@@ -53995,7 +53995,9 @@ CREATE TABLE public.managed_valkey_cache_grants (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     env_key text DEFAULT ''::text NOT NULL,
     source text DEFAULT 'cli'::text NOT NULL,
+    scope text DEFAULT 'default'::text NOT NULL,
     CONSTRAINT managed_valkey_cache_grants_check CHECK ((cache_app_id <> app_id)),
+    CONSTRAINT managed_valkey_cache_grants_scope_chk CHECK ((scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)),
     CONSTRAINT managed_valkey_cache_grants_source_chk CHECK ((source = ANY (ARRAY['cli'::text, 'compose'::text, 'manifest'::text])))
 );
 

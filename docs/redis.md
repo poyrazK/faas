@@ -165,7 +165,14 @@ create, or why it will not.
 
 An idle cache parks. Its memory is saved with it, so keys are still there when
 it wakes. The next connection wakes it, and the first command waits for the
-wake. `gregale app park NAME` parks it now, with its data, instead of waiting
+wake.
+
+Idle means no commands that read or write data. An app's open connection
+pool does not keep the cache up: its connections stay open while the cache
+parks, `PING` and other housekeeping are answered without waking it, and the
+next data command wakes it. A connection with a pub/sub subscription,
+client-side tracking or an open `MULTI` or `WATCH` does keep the cache up for
+as long as it stays open. `gregale app park NAME` parks it now, with its data, instead of waiting
 for the idle timeout.
 
 ## What is kept

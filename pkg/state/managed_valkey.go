@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -82,6 +83,29 @@ type ManagedValkeyCacheGrant struct {
 	AccountID  string
 	EnvKey     string
 	Source     string
+	// Scope is the environment the binding serves: the variable lives in
+	// that scope and only that environment's deployments may connect
+	// (ADR-20261116192126 amendment 5). Empty means the default scope.
+	Scope string
+}
+
+// ManagedValkeyGrantScope returns the grant's environment scope, defaulting
+// an empty one to the production default scope.
+func ManagedValkeyGrantScope(scope string) string {
+	if scope == "" {
+		return api.DefaultEnvScope
+	}
+	return scope
+}
+
+// ManagedValkeyGrantAllows reports whether a deployment in callerScope may
+// use a grant made for grantScope. The production names ("", "default",
+// "production") are one environment.
+func ManagedValkeyGrantAllows(grantScope, callerScope string) bool {
+	if IsProductionScope(grantScope) {
+		return IsProductionScope(callerScope)
+	}
+	return grantScope == callerScope
 }
 
 // ManagedValkeyCacheGrantReader is the read half the service authorizer
@@ -100,7 +124,7 @@ var _ ManagedValkeyCacheGrantReader = servicePolicyReader{}
 func (s *PgStore) GrantManagedValkeyCache(ctx context.Context, grant ManagedValkeyCacheGrant) error {
 	return mapErr(sqlc.New().GrantManagedValkeyCache(ctx, s.pool, sqlc.GrantManagedValkeyCacheParams{
 		CacheAppID: uuidToPgtype(grant.CacheAppID), AppID: uuidToPgtype(grant.AppID), AccountID: uuidToPgtype(grant.AccountID),
-		EnvKey: grant.EnvKey, Source: managedValkeyGrantSource(grant.Source)}))
+		EnvKey: grant.EnvKey, Source: managedValkeyGrantSource(grant.Source), Scope: ManagedValkeyGrantScope(grant.Scope)}))
 }
 
 // managedValkeyGrantSource defaults an empty source to a hand binding.
@@ -118,7 +142,7 @@ func (s *PgStore) RevokeManagedValkeyCacheGrant(ctx context.Context, cacheAppID,
 	if err != nil {
 		return ManagedValkeyCacheGrant{}, mapErr(err)
 	}
-	return ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: appID, EnvKey: row.EnvKey, Source: row.Source}, nil
+	return ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: appID, EnvKey: row.EnvKey, Source: row.Source, Scope: row.Scope}, nil
 }
 
 // ListManagedValkeyCacheGrants lists one cache's bindings to live apps.
@@ -129,7 +153,7 @@ func (s *PgStore) ListManagedValkeyCacheGrants(ctx context.Context, cacheAppID s
 	}
 	out := make([]ManagedValkeyCacheGrant, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppSlug: row.AppSlug, EnvKey: row.EnvKey, Source: row.Source})
+		out = append(out, ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppSlug: row.AppSlug, EnvKey: row.EnvKey, Source: row.Source, Scope: row.Scope})
 	}
 	return out, nil
 }
@@ -141,7 +165,7 @@ func (s *PgStore) GetManagedValkeyCacheGrant(ctx context.Context, cacheAppID, ap
 	if err != nil {
 		return ManagedValkeyCacheGrant{}, mapErr(err)
 	}
-	return ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: appID, EnvKey: row.EnvKey, Source: row.Source}, nil
+	return ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: appID, EnvKey: row.EnvKey, Source: row.Source, Scope: row.Scope}, nil
 }
 
 // ListAccountManagedValkeyCacheGrants lists the account's cache bindings
@@ -153,8 +177,8 @@ func (s *PgStore) ListAccountManagedValkeyCacheGrants(ctx context.Context, accou
 	}
 	out := make([]ManagedValkeyCacheGrant, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, ManagedValkeyCacheGrant{CacheAppID: uuidString(row.CacheAppID), AppSlug: row.AppSlug,
-			AccountID: accountID, EnvKey: row.EnvKey, Source: row.Source})
+		out = append(out, ManagedValkeyCacheGrant{CacheAppID: uuidString(row.CacheAppID), AppID: uuidString(row.AppID), AppSlug: row.AppSlug,
+			AccountID: accountID, EnvKey: row.EnvKey, Source: row.Source, Scope: row.Scope})
 	}
 	return out, nil
 }
@@ -197,6 +221,7 @@ func (m *MemStore) GrantManagedValkeyCache(ctx context.Context, grant ManagedVal
 		return fmt.Errorf("grant cache %s to itself: %w", grant.CacheAppID, ErrConflict)
 	}
 	grant.Source = managedValkeyGrantSource(grant.Source)
+	grant.Scope = ManagedValkeyGrantScope(grant.Scope)
 	grant.AppSlug = ""
 	key := managedValkeyGrantKey(grant.CacheAppID, grant.AppID)
 	m.managedValkeyGrantMu.Lock()

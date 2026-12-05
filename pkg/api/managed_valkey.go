@@ -410,6 +410,11 @@ type BindRedisCacheRequest struct {
 	// A deploy removes only manifest bindings (ADR-20261116192126
 	// amendment 3).
 	Source string `json:"source,omitempty"`
+	// Environment is the project environment the binding serves; empty is
+	// production. The variable is set in that environment only, and only
+	// that environment's deployments may connect (ADR-20261116192126
+	// amendment 5).
+	Environment string `json:"environment,omitempty"`
 }
 
 // Sources of a cache binding.
@@ -425,6 +430,9 @@ type RedisCacheBindingInfo struct {
 	EnvKey string `json:"env_key,omitempty"`
 	// Source is cli, compose or manifest.
 	Source string `json:"source"`
+	// Environment is the environment the binding serves; empty is
+	// production.
+	Environment string `json:"environment,omitempty"`
 }
 
 // managedValkeyBindingDeniedEnvKeys are variables the runtime, the shell or
@@ -453,9 +461,10 @@ func ValidateManagedValkeyBindingEnvKey(key string) *Problem {
 // RedisCacheBinding is the result of a binding. Binding also grants the app
 // the call to the cache (ADR-20261124174500).
 type RedisCacheBinding struct {
-	Cache  string `json:"cache"`
-	App    string `json:"app"`
-	EnvKey string `json:"env_key"`
+	Cache       string `json:"cache"`
+	App         string `json:"app"`
+	EnvKey      string `json:"env_key"`
+	Environment string `json:"environment,omitempty"`
 }
 
 // RedisCacheUnbinding answers DELETE /v1/redis/{name}/bindings/{app}: the
@@ -478,4 +487,14 @@ func ManagedValkeyEffectiveIdleTimeoutS(configured int) int {
 		return ManagedValkeyDefaultIdleTimeoutS
 	}
 	return min(max(configured, ManagedValkeyMinIdleTimeoutS), ManagedValkeyMaxIdleTimeoutS)
+}
+
+// RedisBindingEnvironment is the environment name a client sees for a
+// binding scope: empty for production.
+func RedisBindingEnvironment(scope string) string {
+	switch scope {
+	case "", DefaultEnvScope, "production":
+		return ""
+	}
+	return scope
 }
