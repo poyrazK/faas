@@ -3753,6 +3753,14 @@ func startImaged(t *testing.T, h *Harness, bin, dbURL, tmp, appsRoot string, ext
 	// extraEnv last so a caller can override a harness default — a test
 	// that needs FAAS_STORAGE_ROOT somewhere writable, for instance.
 	env = append(env, extraEnv...)
+	// Like FAAS_E2E_APID_NODE_NAME: name imaged alone, as a compute node's
+	// imaged is named, without renaming schedd (which refuses an explicit
+	// default-local) or the gateway.
+	for _, entry := range extraEnv {
+		if nodeName, ok := strings.CutPrefix(entry, "FAAS_E2E_IMAGED_NODE_NAME="); ok && nodeName != "" {
+			env = append(env, "FAAS_NODE_NAME="+nodeName)
+		}
+	}
 	imagedStart := time.Now()
 	imagedCmd := startProc(t, bin, "imaged", env)
 	h.procs = append(h.procs, imagedCmd)

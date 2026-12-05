@@ -67,7 +67,7 @@ func TestDevLayerUploadAsyncMetal(t *testing.T) {
 	cacheDir := filepath.Join(t.TempDir(), "node-cache")
 	env := append(pinnedRuntimeBaseEnv(t),
 		"FAAS_STORAGE_CACHE_DIR="+cacheDir,
-		"FAAS_NODE_NAME="+state.DefaultLocalNodeName)
+		"FAAS_E2E_IMAGED_NODE_NAME="+state.DefaultLocalNodeName)
 	h := e2etest.Start(t, pool, e2etest.All, env...)
 	defer h.DumpLogs(t)
 	key := h.SeedAccount(ctx, api.PlanPro)
