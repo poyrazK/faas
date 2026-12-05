@@ -195,6 +195,27 @@ func (m *Manager) Freeze(ctx context.Context, instance string, opts FreezeOption
 	return rep, nil
 }
 
+// SqueezeRunning squeezes a running instance's balloon (ADR-20261205174347
+// §5.1): a sandbox session with a call in flight never reaches its idle
+// freeze, so vmmd squeezes it on a timer. A frozen instance is left alone;
+// one with another operation in flight, such as a freeze, fails with
+// ErrInstanceBusy.
+func (m *Manager) SqueezeRunning(ctx context.Context, instance string) (BalloonSqueeze, error) {
+	s, ok := m.vmm.(vmSqueezer)
+	if !ok {
+		return BalloonSqueeze{}, fmt.Errorf("squeeze %s: %w", instance, ErrSqueezeUnavailable)
+	}
+	operationCtx, inst, flight, err := m.registerLiveInstanceFlight(ctx, instance)
+	if err != nil {
+		return BalloonSqueeze{}, fmt.Errorf("squeeze %s: %w", instance, err)
+	}
+	defer m.finishInstanceFlight(instance, flight)
+	if m.isFrozen(inst) {
+		return BalloonSqueeze{}, nil
+	}
+	return s.SqueezeGuestMemory(operationCtx, inst.Lease)
+}
+
 // squeezeBeforeFreeze runs a balloon squeeze on a guest about to be frozen.
 // A VMM without the capability, a VM whose balloon cannot be squeezed, and a
 // failed squeeze all leave the freeze to go on without one.

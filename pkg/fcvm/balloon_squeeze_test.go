@@ -267,3 +267,42 @@ func TestFreezeRefusesForwardThatArrivesDuringTheSqueeze(t *testing.T) {
 		t.Fatal("instance frozen with a forward in flight")
 	}
 }
+
+// TestSqueezeRunning pins the running-session squeeze: it squeezes a running
+// guest, leaves a frozen one alone, and yields to an operation in flight.
+func TestSqueezeRunning(t *testing.T) {
+	v := &squeezingVMM{freezingVMM: &freezingVMM{fakeVMM: &fakeVMM{}, resident: 90 << 20}}
+	m := newTestManager(&fakeRunner{}, v)
+	if _, err := m.Wake(t.Context(), admissionWake("f")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Destroy(context.Background(), "f") })
+
+	rep, err := m.SqueezeRunning(t.Context(), "f")
+	if err != nil || rep.TargetMiB != 800 {
+		t.Fatalf("SqueezeRunning(running) = %+v, %v", rep, err)
+	}
+	if _, err := m.SqueezeRunning(t.Context(), "missing"); err == nil {
+		t.Fatal("SqueezeRunning(missing) succeeded")
+	}
+
+	// Another operation holds the instance: the squeeze yields.
+	_, _, flight, err := m.registerLiveInstanceFlight(t.Context(), "f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SqueezeRunning(t.Context(), "f"); !errors.Is(err, ErrInstanceBusy) {
+		t.Fatalf("SqueezeRunning during another operation = %v, want ErrInstanceBusy", err)
+	}
+	m.finishInstanceFlight("f", flight)
+
+	if _, err := m.Freeze(t.Context(), "f", FreezeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := m.SqueezeRunning(t.Context(), "f"); err != nil || rep.TargetMiB != 0 {
+		t.Fatalf("SqueezeRunning(frozen) = %+v, %v; want no squeeze", rep, err)
+	}
+	if got := v.callList(); !slices.Equal(got, []string{"squeeze:f", "pause:f"}) {
+		t.Fatalf("VMM calls = %v, want one squeeze then the freeze's pause", got)
+	}
+}
