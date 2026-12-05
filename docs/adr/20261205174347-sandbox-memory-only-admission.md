@@ -110,7 +110,9 @@ These terms replace `ram_mb + 8` for a session, behind schedd `FAAS_SCHEDD_SANDB
 The charge is capped at `ram_mb` + 8 MB.
 - Host page cache (`file`) is excluded: it's reclaimable, and finding 4 shows it overstates a session by up to 450 MB.
 - vmmd reports the figure as `InstanceStats.charge_bytes` from each VM's `memory.stat`, forwarded on the capacity stream (#8488). schedd keeps it per VM for every VM, VMs without an instances row included (`Reader.VMCharge`), and uses `memory.current` for a VM whose vmmd predates the field.
-- vmmd streams to its own schedd only, so samples reach the schedd local to the session's node. A schedd admitting for another node charges its sessions `SandboxStartChargeMB` + 8 MB: the switch goes on the pool node's local schedd.
+- The start charge covers a session only while its VM may still be booting: admitted after the latest sample, or within `SandboxStartChargeGraceSec` (30 s) before it. A session the samples still miss after that, and every session while the samples are stale, is charged `ram_mb` + 8 MB, because the node measurement never includes it.
+- vmmd streams to its own schedd only, so samples reach the schedd local to the session's node. A schedd admitting for another node therefore charges that node's sessions `ram_mb` + 8 MB, as today: the switch goes on the pool node's local schedd.
+- The placement chooser uses the same terms (start charge, ceiling less the headroom), so it never picks a node Admit then refuses.
 - Without a fresh node measurement, the node falls back to reservations and every session counts at `ram_mb` + 8 MB again.
 
 **Reservation**, the ADR-909 overcommit term:
@@ -122,6 +124,8 @@ Here reservation = min(`ram_mb`, `SandboxReservationFloorMB`), fixed at admissio
 **Thaw headroom.** A frozen or squeezed session grows back when it resumes, with no admission. A new session is admitted only while the node's measured figure plus its start charge stays within ceiling × (1 − `SandboxThawHeadroomPercent`).
 - 10% of a 100,238 MB ceiling is ~10 GB. A resumed session grows by ~300–500 MB (findings 6 and 10), so the headroom covers 20–35 sessions resuming at once: 2–4% of a full node.
 - More simultaneous resumes than that push the node past its ceiling, into §5.3 (pause to snapshot) and §5.5. The headroom is a guess until §6's soak measures peak concurrent resume growth. If the soak fails, the headroom is sized from that measurement (concurrent resumes × growth per resume), not raised blindly.
+- The headroom binds new sessions only. A sandbox node runs no apps (§1), so the other admissions that could take it are agent runs on the same pool and prewarm captures. Agent runs are not placed on sandbox nodes in the target deployment, and a capture runs only below `SandboxPrewarmMaxResidencyPct` (50%) of the ceiling. A node that mixes agent runs and sessions needs the headroom node-wide; that is left to the ADR that opens mixed nodes.
+- Prewarm captures stay charged at `ram_mb` + 8 MB: they are short, and charging them in full errs safe.
 
 **Unchanged:**
 - `memory.max = ram_mb + 8 + 24` (`api.AppVMMemoryMaxMB`): no session can exceed its configured RAM.
@@ -224,6 +228,7 @@ Rows 1–4 come from measured sessions (findings 5, 6, 9, 10, 11; one to three s
 | `SandboxRunningSqueezeSec` | 120 | interval between squeezes of a running session (added in #8481) |
 | `SandboxChargeFloorMB` | 64 | least charge for a sampled session (#8490) |
 | `SandboxStartChargeMB` | 256 | charge before the first sample (#8490) |
+| `SandboxStartChargeGraceSec` | 30 | how long after admission a session the samples miss keeps the start charge before it counts `ram_mb` + 8 (#8490) |
 | `SandboxReservationFloorMB` | 256 | a session's reservation, at most `ram_mb` (#8490) |
 | `SandboxThawHeadroomPercent` | 10 | ceiling share kept for sessions growing back after reclaim (#8490) |
 | `SandboxCompressWatermarkPercent` | 60 | later step (§5.2): measured charge share of the ceiling above which compression runs; #8481 compresses on every freeze |
