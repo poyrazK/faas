@@ -3600,6 +3600,9 @@ type DeploymentResponse struct {
 	// pending while it waits, or how its latest schedule ended
 	// (ADR-20261021152201).
 	ScheduledRelease *ScheduledRelease `json:"scheduled_release,omitempty"`
+	// HeldChange is set on a release held in a protected environment: it
+	// waits without traffic until an owner or admin approves the change.
+	HeldChange *EnvironmentChange `json:"held_change,omitempty"`
 	// DatabaseSwitch is set on the response to a rollback that restores the
 	// database (ADR-20261023181931).
 	DatabaseSwitch *DatabaseSwitch `json:"database_switch,omitempty"`

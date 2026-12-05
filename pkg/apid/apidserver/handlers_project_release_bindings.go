@@ -203,7 +203,7 @@ func (s *server) releaseSetMembersGuardProblem(ctx context.Context, environment 
 			return api.ErrCapacity("could not read a release graph member's app")
 		}
 		if !rollback {
-			if p := protectedEnvironmentReleaseProblem(ctx, s.store, app, environment); p != nil {
+			if p := s.protectedDeployProblem(ctx, app, environment, "publishing or activating a release set"); p != nil {
 				return p
 			}
 		}

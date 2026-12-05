@@ -44,6 +44,11 @@ type releaseSchedule struct {
 	override    string
 	overrideIDs []string
 	canary      *api.CanaryPresetSpec
+	// hold is set on a deploy held in a protected environment
+	// (ADR-20261205155648): the release is staged without traffic and
+	// waits for approval. A held release has no scheduled time.
+	hold       *heldDeploy
+	holdResult *state.DeploymentHoldResult
 }
 
 // releaseFreezeOrSchedule checks a deploy against deploy freezes. An
@@ -54,15 +59,27 @@ func (s *server) releaseFreezeOrSchedule(r *http.Request, acct state.Account, ap
 	if p := s.platformReleasePauseProblem(); p != nil {
 		return nil, p
 	}
+	hold, p := s.deploymentHold(r, app, req)
+	if p != nil {
+		return nil, p
+	}
 	if strings.TrimSpace(req.ReleaseAt) == "" {
 		if len(req.ReleaseNotify) > 0 {
 			return nil, api.ErrValidation("release_notify needs release_at")
 		}
 		p, overridden := s.checkReleaseFreeze(r, acct, app, req.Scope, req.OverrideFreeze)
-		if p == nil {
-			deferFreezeOverrideAudit(r, overridden)
+		if p != nil {
+			return nil, p
 		}
-		return nil, p
+		deferFreezeOverrideAudit(r, overridden)
+		if hold == nil {
+			return nil, nil
+		}
+		return &releaseSchedule{hold: hold}, nil
+	}
+	if hold != nil {
+		return nil, api.ErrValidation("this release is held for approval in the protected " + hold.environment.Slug +
+			" environment and starts once approved; drop release_at")
 	}
 	at, p := api.ParseReleaseAt("release_at", req.ReleaseAt, time.Now().UTC())
 	if p != nil {
@@ -177,6 +194,12 @@ func (s *server) withDeploymentSchedule(ctx context.Context, w http.ResponseWrit
 	if sched == nil {
 		return ctx, nil, true
 	}
+	if sched.hold != nil {
+		ctx, sched.holdResult = state.ContextWithDeploymentHold(ctx, sched.hold.change)
+	}
+	if sched.at.IsZero() {
+		return ctx, nil, true
+	}
 	if _, ok := s.scheduledReleaseStore(w); !ok {
 		return ctx, nil, false
 	}
@@ -184,8 +207,11 @@ func (s *server) withDeploymentSchedule(ctx context.Context, w http.ResponseWrit
 	return ctx, result, true
 }
 
-func (s *server) auditDeploymentSchedule(r *http.Request, acct state.Account, app state.App, d state.Deployment, result *state.DeploymentScheduleResult) {
+func (s *server) auditDeploymentSchedule(r *http.Request, acct state.Account, app state.App, d state.Deployment, sched *releaseSchedule, result *state.DeploymentScheduleResult) {
 	s.auditFreezeOverride(r, acct, d)
+	if sched != nil && sched.holdResult != nil {
+		s.auditDeploymentHeld(r, acct, app, *sched.holdResult)
+	}
 	if result != nil {
 		s.auditScheduleRecorded(r, acct, app, result.Created, result.Replaced)
 	}

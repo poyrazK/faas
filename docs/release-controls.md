@@ -164,6 +164,64 @@ The app's **Release safety** page in the dashboard
 waiting for approval, next to the app's freezes, gates and scheduled
 releases.
 
+## Protected environments
+
+> Preview: on for an organization once Gregale turns on protected
+> environment approvals for it. Until then, a protected environment other
+> than production refuses direct releases instead.
+
+Protecting a project environment (`gregale environment protect <project>
+<environment>`, owners and admins only) makes a developer's deploy wait for
+an owner's or admin's approval. Production can be protected too.
+
+```sh
+gregale environment protect shop production
+```
+
+**Who waits.** A developer's deploy, and a deploy made with an API key, a CI
+deploy token or a GitHub push, is held. Owners and admins deploy directly.
+An organization API key whose role is owner or admin deploys directly only
+when it carries the `protected_environments:direct` scope, and only while the
+member who created it is still an owner or admin. In a personal account
+nothing waits.
+
+**How a held deploy waits.** The build and the release command run as usual,
+and the release is staged with no traffic: users keep the release that serves
+now. The deploy prints the change's id, its review page and the command that
+approves it:
+
+```
+✓ Deployment 3f1c… is staged with no traffic: the production environment is protected, so it waits for an owner or admin to approve it.
+  change: 9a2e… (expires 2026-12-08 16:04)
+  review: https://gregale.dev/dashboard/changes/9a2e…
+  approve: gregale environment change approve shop production 9a2e…
+```
+
+With `--json` the deployment carries `held_change`. Until the change is
+approved, a developer can't give the release traffic by hand (`409
+environment_change_held`). A newer held deploy of the same app supersedes an
+older pending one. A pending change expires after 72 hours.
+
+**Deciding.** An owner or admin, signed in (API keys can't decide), approves
+or rejects; nobody decides their own change, and a rejection needs a reason.
+
+```sh
+gregale environment change list shop production
+gregale environment change approve shop production <change-id>
+gregale environment change reject shop production <change-id> --comment "wait for the migration"
+```
+
+`approve` also starts the release through the ordinary promote, so it meets
+every check a staged release meets when it starts: freezes, the platform
+release pause, the app's release approvals and its bindings. If the start is
+refused, the release stays approved and staged; start it later with
+`gregale release traffic promote --release <id>`, or approve with
+`--no-start` to start it yourself.
+
+Not held, so incident response stays fast: lowering traffic, aborting a
+rollout, automatic rollbacks and pausing an app. Releasing a release set into
+a protected environment needs an owner or admin for now.
+
 ## Deploy freezes
 
 A freeze stops new production releases of one app, or of all of its owner's

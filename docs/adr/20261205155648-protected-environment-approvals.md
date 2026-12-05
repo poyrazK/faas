@@ -59,12 +59,16 @@ The owner decided these on 2026-12-05.
    pausing or parking an app, and anything an owner or admin does.
 6. **A held deploy builds now and waits before any traffic.** The build and
    the release command run as usual; the release is staged with no traffic
-   (like `--no-traffic`). Approval starts it the way a staged release starts
-   (ADR-20261021152201): request apps take the environment's default rollout,
-   services and workers their readiness-gated rollout. Deploy freezes are
-   checked again when it starts. A newer held deploy of the same app and
-   environment supersedes an older pending one, which cannot be approved
-   any more.
+   (like `--no-traffic`). Approval unlocks the staged release, and the
+   approver's CLI or approval page starts it at once through the ordinary
+   promote (`POST /v1/deployments/{id}/promote`), so a held release meets
+   exactly the checks any staged release meets when it starts: the
+   break-glass pause, freezes, the app's release approvals and its bindings.
+   If that start is refused (a freeze, say), the release stays approved and
+   staged, and anyone who may deploy can start it later. Until it is
+   approved, a developer cannot give it traffic by hand. A newer held deploy
+   of the same app and environment supersedes an older pending one, which
+   cannot be approved any more.
 7. **A held configuration change applies on approval.** The request records
    the change; secret values are sealed in it as they are at rest and never
    shown to the approver, who sees the keys and whether each value changes.
@@ -97,7 +101,16 @@ The owner decided these on 2026-12-05.
 1. Protection rules (decisions 1–4, 10), held deploys and promotions
    (5–6), deciding (8), listing and the page (9), CLI (11). Flag
    `protected_environment_approvals`; with it off, today's behaviour is
-   unchanged.
+   unchanged. Built: every deploy path (source, image, Git ref, tarball,
+   upload session, GitHub push) holds; giving a staged release traffic
+   (traffic, promote, rollback to it, release-set activation) waits for its
+   approval; release-set publish and activation are refused to developers
+   until they can be held. The held change's routes live under the project
+   environment (`…/environments/{env}/changes[/{id}[/approve|/reject]]`,
+   personal and organization paths); `--json` output carries
+   `held_change`. Left for slice 1b: the per-environment expiry and
+   notification channels, meterd's `requested`/`approved`/`rejected`/
+   `expired` events and the requester's mail, and the CLI's `--wait`.
 2. Rollbacks.
 3. Configuration, secret and feature-flag changes (7).
 4. Scaling and routing.
@@ -122,7 +135,9 @@ The owner decided these on 2026-12-05.
 
 - Teams that protected a staging environment see a behaviour change once the
   flag is on: owners and admins can deploy there directly, and developers are
-  held instead of refused. The release notes say so.
+  held instead of refused. The release notes say so. A production that was
+  already marked protected, which had no effect on direct releases until
+  now, starts holding developers' deploys too.
 - Every path that releases or configures an environment must ask one guard
   (`envapproval.Decide`) whether to apply, hold or refuse; slices add their
   paths to its table, and a test fails when a write route skips it.

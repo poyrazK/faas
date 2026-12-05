@@ -477,6 +477,8 @@ type MemStore struct {
 	releaseFreezes map[string]ReleaseFreeze
 	// orgResourceMoves mirrors org_resource_moves (ADR-20261129140000).
 	orgResourceMoves []OrgResourceMove
+	// environmentChanges mirrors environment_changes (ADR-20261205155648).
+	environmentChanges map[string]EnvironmentChange
 	// releaseGates mirrors app_release_gates (ADR-20261019071734).
 	releaseGates map[string]ReleaseGate
 	// releaseGateProbes mirrors release_gate_probe_results
@@ -9078,6 +9080,13 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 	if err != nil {
 		return Deployment{}, 0, err
 	}
+	hold, err := deploymentHoldForCreate(ctx, d)
+	if err != nil {
+		return Deployment{}, 0, err
+	}
+	if hold.result != nil && !hold.change.ExpiresAt.After(time.Now()) {
+		return Deployment{}, 0, ErrInvalidArgument
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.checkOrgAccessLocked(ctx); err != nil {
@@ -9487,6 +9496,9 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 	if schedule.result != nil {
 		schedule.schedule.DeploymentID = d.ID
 		schedule.result.Created, schedule.result.Replaced = m.scheduleReleaseLocked(schedule.schedule, schedule.replacedCode, schedule.replacedDetail, time.Now())
+	}
+	if hold.result != nil {
+		*hold.result = m.holdDeploymentLocked(hold, d.ID)
 	}
 	d.StageState = m.deployments[d.ID].StageState
 	return d, outboxID, nil

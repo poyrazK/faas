@@ -44994,6 +44994,38 @@ CREATE TABLE public.environment_build_artifact_pins (
 
 
 --
+-- Name: environment_changes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.environment_changes (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    kind text NOT NULL,
+    app_id uuid,
+    deployment_id uuid,
+    summary jsonb DEFAULT '{}'::jsonb NOT NULL,
+    requested_by_account_id uuid,
+    requested_by_principal text NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    decided_by_account_id uuid,
+    decided_by_principal text DEFAULT ''::text NOT NULL,
+    decision_comment text DEFAULT ''::text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    decided_at timestamp with time zone,
+    CONSTRAINT environment_changes_comment_check CHECK ((length(decision_comment) <= 1000)),
+    CONSTRAINT environment_changes_decided_check CHECK (((state = 'pending'::text) = (decided_at IS NULL))),
+    CONSTRAINT environment_changes_deploy_check CHECK (((kind <> 'deploy'::text) OR ((app_id IS NOT NULL) AND (deployment_id IS NOT NULL)))),
+    CONSTRAINT environment_changes_expiry_check CHECK ((expires_at > created_at)),
+    CONSTRAINT environment_changes_kind_check CHECK ((kind = 'deploy'::text)),
+    CONSTRAINT environment_changes_principal_check CHECK (((length(requested_by_principal) >= 1) AND (length(requested_by_principal) <= 200))),
+    CONSTRAINT environment_changes_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text, 'superseded'::text])))
+);
+
+
+--
 -- Name: environment_deployment_cron_activations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -75766,6 +75798,14 @@ ALTER TABLE ONLY public.environment_build_artifact_pins
 
 
 --
+-- Name: environment_changes environment_changes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.environment_changes
+    ADD CONSTRAINT environment_changes_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: environment_deployment_cron_activations environment_deployment_cron_activations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -91389,6 +91429,27 @@ CREATE INDEX environment_branch_capture_objects_created_idx ON public.environmen
 --
 
 CREATE INDEX environment_branch_captures_requested_idx ON public.environment_branch_captures USING btree (requested_at) WHERE (state = 'requested'::text);
+
+
+--
+-- Name: environment_changes_environment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX environment_changes_environment_idx ON public.environment_changes USING btree (environment_id, created_at DESC, id DESC);
+
+
+--
+-- Name: environment_changes_live_deployment_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX environment_changes_live_deployment_uniq ON public.environment_changes USING btree (deployment_id) WHERE (state = ANY (ARRAY['pending'::text, 'approved'::text]));
+
+
+--
+-- Name: environment_changes_pending_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX environment_changes_pending_app_idx ON public.environment_changes USING btree (app_id, environment_id) WHERE (state = 'pending'::text);
 
 
 --
@@ -114998,6 +115059,30 @@ ALTER TABLE ONLY public.environment_build_artifact_pins
 
 ALTER TABLE ONLY public.environment_build_artifact_pins
     ADD CONSTRAINT environment_build_artifact_pins_source_id_fkey FOREIGN KEY (source_id) REFERENCES public.environment_git_sources(id) ON DELETE CASCADE;
+
+
+--
+-- Name: environment_changes environment_changes_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.environment_changes
+    ADD CONSTRAINT environment_changes_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: environment_changes environment_changes_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.environment_changes
+    ADD CONSTRAINT environment_changes_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: environment_changes environment_changes_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.environment_changes
+    ADD CONSTRAINT environment_changes_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
 
 
 --

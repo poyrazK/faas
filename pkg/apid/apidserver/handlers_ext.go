@@ -6930,6 +6930,7 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 		resp.OverrideCmd = d.OverrideCmd
 	}
 	resp.ScheduledRelease = s.deploymentScheduleView(parent, d, app)
+	resp.HeldChange = s.heldChangeView(parent, d, app)
 	if len(d.OverrideEnv) > 0 {
 		// Decode the jsonb map to surface the KEYS only. Values are
 		// never echoed (ADR-053 §Decision 4). Stable order: sorted

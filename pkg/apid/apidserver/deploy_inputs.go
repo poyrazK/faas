@@ -695,7 +695,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			published := s.recordDevPatchSource(r.Context(), app, d.ID, sourcePath, devPatchRoot, devPatch)
 			s.settleDeferredDevBuild(r.Context(), app, d.ID, buildNotBefore, published, devPatch.preview)
 		}
-		s.auditDeploymentSchedule(r, acct, app, d, scheduleResult)
+		s.auditDeploymentSchedule(r, acct, app, d, sched, scheduleResult)
 		response := s.deploymentResponse(r.Context(), d, app)
 		response.DevPatch = devPatch.preview
 		writeJSON(w, http.StatusAccepted, response)

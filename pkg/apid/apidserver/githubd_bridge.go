@@ -117,7 +117,15 @@ type githubdBridge struct {
 	// previews.
 	prBranches           pullRequestBranches
 	postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error
+	// pushHold decides whether a push into a protected environment is held
+	// for approval (ADR-20261205155648); nil keeps amendment 9's refusal.
+	pushHold bridgePushHolder
 }
+
+// bridgePushHolder returns the held change a push into scope records with
+// its staged release, nil when the push applies at once; refuse is set when
+// the push may not release there at all.
+type bridgePushHolder func(ctx context.Context, app state.App, scope string) (hold *heldDeploy, refuse *api.Problem)
 
 // bridgeSettingsApplier is server.applyBridgeSourceSettings. push names the
 // environment the push deploys ("" is production) and who pushed.
@@ -579,14 +587,29 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 			return nil, status.Error(codes.FailedPrecondition, freeze.Summary(app.Slug, active))
 		}
 		// ADR-20261019071733 amendment 9: a push does not release into a
-		// protected environment other than production.
-		if p := protectedEnvironmentReleaseProblem(ctx, g.store, app, req.DeploymentScope); p != nil {
+		// protected environment other than production. With protected
+		// environment approvals on, it is staged without traffic and held
+		// for an owner's or admin's approval instead (ADR-20261205155648).
+		var hold *heldDeploy
+		if g.pushHold != nil {
+			var p *api.Problem
+			if hold, p = g.pushHold(ctx, app, req.DeploymentScope); p != nil {
+				return nil, grpcerr.ToStatus(p)
+			}
+		} else if p := protectedEnvironmentReleaseProblem(ctx, g.store, app, req.DeploymentScope); p != nil {
 			return nil, status.Error(codes.FailedPrecondition, p.Detail)
 		}
-		release.ApplyDefaultToEnqueue(ctx, g.store, g.log, app, resource.Plan, req.DeploymentScope, &params)
+		if hold != nil {
+			params.TrafficPercent, params.TrafficPercentExplicit = 0, true
+			params.CanaryPreset, params.CanaryTotalSteps = "", 0
+			ctx, _ = state.ContextWithDeploymentHold(ctx, hold.change)
+		} else {
+			release.ApplyDefaultToEnqueue(ctx, g.store, g.log, app, resource.Plan, req.DeploymentScope, &params)
+		}
 		// ADR-20261020085706: a push to an app that requires approvals must
-		// wait in a canary; githubd reports the refusal on the commit.
-		if params.CanaryPreset == "" {
+		// wait in a canary; githubd reports the refusal on the commit. A held
+		// push meets the policy when it is approved and started.
+		if params.CanaryPreset == "" && hold == nil {
 			required, approvalErr := approval.CanaryRequired(ctx, g.store, app, req.DeploymentScope, "")
 			if approvalErr != nil {
 				return nil, status.Error(codes.Unavailable, "could not read the app's release approval policy")
@@ -989,7 +1012,7 @@ func deploymentKindToWireLabel(k state.DeploymentKind) string {
 // allowlist-checks req.SourcePath against. Empty stagingRoot
 // disables the check (test-only path; production wiring MUST set
 // it).
-func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error) {
+func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder) {
 	githubdpb.RegisterGithubdServer(s, &githubdBridge{
 		store:       store,
 		notif:       notif,
@@ -1008,6 +1031,7 @@ func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githu
 		githubSubscriptions:  githubSubscriptions,
 		prBranches:           prBranches,
 		postgresMigrationPRs: postgresMigrationPRs,
+		pushHold:             pushHold,
 	})
 }
 
