@@ -730,6 +730,7 @@ type Querier interface {
 	ClearCustomDomainCertificateAttempt(ctx context.Context, db DBTX, domain string) error
 	ClearCustomDomainProbeObservation(ctx context.Context, db DBTX, domain string) error
 	ClearDatabaseStandbySlotDrop(ctx context.Context, db DBTX, databaseID pgtype.UUID) (int64, error)
+	ClearDeploymentLayerUpload(ctx context.Context, db DBTX, arg ClearDeploymentLayerUploadParams) error
 	// schedd: a fork command's output comes from inside a copy of production
 	// memory, so it is emptied once the fork has been over for the retention
 	// window (api.AppForkExecOutputRetention). The command record stays.
@@ -1555,6 +1556,7 @@ type Querier interface {
 	// The environment an in-guest publish belongs to: the publishing
 	// deployment's stage, or '' for production and project-less apps.
 	DeploymentEventEnvironment(ctx context.Context, db DBTX, arg DeploymentEventEnvironmentParams) (string, error)
+	DeploymentLayerUploadByDeployment(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (DeploymentLayerUpload, error)
 	// Immutable probe configuration only; do not project customer credentials or
 	// unrelated manifest settings into the gateway's bounded readiness refresh.
 	DeploymentReadinessConfigs(ctx context.Context, db DBTX, deploymentIds []pgtype.UUID) ([]DeploymentReadinessConfigsRow, error)
@@ -5812,6 +5814,9 @@ type Querier interface {
 	// always allowed.
 	MarkDatabaseStandbySynced(ctx context.Context, db DBTX, arg MarkDatabaseStandbySyncedParams) (int64, error)
 	MarkDatabaseUpgradeRehearsalRestoring(ctx context.Context, db DBTX, drillID pgtype.UUID) error
+	MarkDeploymentLayerLost(ctx context.Context, db DBTX, arg MarkDeploymentLayerLostParams) (int64, error)
+	// ADR-20261204195146: developer layers handed off before their upload.
+	MarkDeploymentLayerPending(ctx context.Context, db DBTX, arg MarkDeploymentLayerPendingParams) error
 	MarkDeploymentLive(ctx context.Context, db DBTX, id pgtype.UUID) error
 	MarkDeploymentSuperseded(ctx context.Context, db DBTX, id pgtype.UUID) error
 	MarkDomainVerified(ctx context.Context, db DBTX, domain interface{}) error
@@ -6623,6 +6628,7 @@ type Querier interface {
 	// The key's notifications still waiting whose requests are still pending and
 	// unexpired: what one email lists.
 	PendingAgentApprovalNotificationsForKey(ctx context.Context, db DBTX, keyID pgtype.UUID) ([]PendingAgentApprovalNotificationsForKeyRow, error)
+	PendingDeploymentLayerUploadsOnNode(ctx context.Context, db DBTX, nodeID pgtype.UUID) ([]DeploymentLayerUpload, error)
 	PendingEnvironmentGitOpsEffects(ctx context.Context, db DBTX, sourceID pgtype.UUID) ([]EnvironmentGitopsEffect, error)
 	PendingEnvironmentGitOpsRuntime(ctx context.Context, db DBTX, sourceID pgtype.UUID) ([]EnvironmentGitopsRuntimeEffect, error)
 	// ADR-20261019121546: settled managed S3 credentials of a graph's enforced

@@ -5181,6 +5181,15 @@ type DeploymentImagePreparation struct {
 	PhaseStartedAt pgtype.Timestamptz
 }
 
+type DeploymentLayerUpload struct {
+	DeploymentID pgtype.UUID
+	NodeID       pgtype.UUID
+	LayerKey     string
+	State        string
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type DeploymentLog struct {
 	DeploymentID pgtype.UUID
 	Seq          int64

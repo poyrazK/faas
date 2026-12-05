@@ -1075,6 +1075,11 @@ const (
 	// with the same code. ADR-038 §Consequences Compatibility.
 	CodeSigInvalid       = "sig_invalid"
 	CodeNoRollbackTarget = "no_rollback_target"
+	// CodeLayerLost is returned by schedd when a developer deployment's app
+	// layer was handed off before its upload and its only copy is gone
+	// (ADR-20261204195146). The developer's next sync builds a new
+	// deployment.
+	CodeLayerLost = "layer_lost"
 	// CodeRollbackTargetNotFound is returned when the caller passes an
 	// explicit target_deployment_id that doesn't match any deployment of
 	// this app (or doesn't exist at all). Distinct from
