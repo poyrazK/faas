@@ -209,3 +209,27 @@ func readScanSidecar(ctx context.Context, be storage.StorageBackend, key string)
 	}
 	return out, json.Unmarshal(body, &out)
 }
+
+// adr: 20261027090013 — only the agent and Ubuntu sandbox bases restore
+// setuid on sudo; every other base, and any key that merely starts like
+// theirs, gets none.
+func TestBaseSetuidPaths(t *testing.T) {
+	tests := []struct {
+		key  string
+		want []string
+	}{
+		{key: storagekey.BaseForArch(storagekey.AgentRunBaseRuntime, "amd64"), want: []string{"/usr/bin/sudo"}},
+		{key: storagekey.BaseForArch(storagekey.AgentRunBaseRuntime, "arm64"), want: []string{"/usr/bin/sudo"}},
+		{key: storagekey.BaseForArch("node22", "amd64")},
+		{key: storagekey.BaseForArch("", "amd64")},
+		{key: storagekey.BaseForArch(storagekey.SandboxUbuntuBaseRuntime, "amd64"), want: []string{"/usr/bin/sudo"}},
+		{key: storagekey.BaseForArch(storagekey.AgentRunBaseRuntime, "amd64") + ".digest"},
+		{key: strings.TrimSuffix(storagekey.BaseForArch(storagekey.AgentRunBaseRuntime, "amd64"), "amd64.ext4") + "x/y.ext4"},
+	}
+	for _, tc := range tests {
+		got := baseSetuidPaths(tc.key)
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("baseSetuidPaths(%q) = %v, want %v", tc.key, got, tc.want)
+		}
+	}
+}
