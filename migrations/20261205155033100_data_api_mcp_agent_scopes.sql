@@ -1,4 +1,4 @@
--- filename: 20261205134954100_data_api_mcp_agent_scopes.sql
+-- filename: 20261205155033100_data_api_mcp_agent_scopes.sql
 -- migration-compat: expand
 -- ADR-20261205134954: per-agent scopes for a Data API's MCP data tools. One
 -- row per API and connected agent (the API key it uses); the scopes go with

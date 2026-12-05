@@ -13,7 +13,7 @@ CREATE TABLE data_api_mcp_keys (
  read_only boolean NOT NULL DEFAULT false,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
--- Migration 20261205134954100 (ADR-20261205134954).
+-- Migration 20261205155033100 (ADR-20261205134954).
 ALTER TABLE data_api_mcp_keys ADD COLUMN agents_only_listed boolean NOT NULL DEFAULT false;
 CREATE TABLE data_api_mcp_agent_scopes (
  app_id uuid NOT NULL,
