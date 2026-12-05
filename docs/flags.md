@@ -10,6 +10,47 @@ cohort evidence. Business
 logic must explicitly check a flag. Flags do not grant
 permissions or paid entitlements and are independent from deployment traffic splits.
 
+## Start in five minutes
+
+1. **Start from the example, or add Flags to your app.** `gregale init
+   --template flags-node` scaffolds a Node.js app with one flag and one
+   tracked event and no dependencies (its README walks through customers,
+   rollout and results). In an existing app, run this in its directory:
+
+   ```bash
+   gregale flag init new-export        # creates the flag, off, and prints the code for Node, Python or Go
+   ```
+
+   The SDK reads the API URL from `GREGALE_API_URL`, which Gregale sets in
+   every app.
+
+2. **Check the flag where the behavior changes, and deploy.**
+
+   ```ts
+   const on = flags.boolean('new-export', false).value;
+   flags.used('new-export');
+   ```
+
+3. **Turn it on step by step.** Flag commands run in a linked checkout take
+   the project from it; elsewhere add `--project`.
+
+   ```bash
+   gregale flag rollout set new-export 10                          # 10% of customers
+   gregale flag rollout set new-export 10 --stages 10,50,100 --every 1h --metric export_done
+   ```
+
+   With `--every`, each stage advances on its own after a healthy hour and
+   rolls back if `export_done` clearly drops; without it, `gregale flag
+   promote` advances it.
+
+4. **Measure it.** `flags.track('export_done')` records an event for the
+   request's customer. `gregale insight event list export_done --by
+   flag:new-export` splits it by the flag's value; an experiment on a variant
+   flag (below) gives significance.
+
+5. **Stop it at once if needed.** `gregale flag kill set new-export` serves
+   your code's fallback from the next request.
+
 ## Change one flag from the CLI
 
 The short commands read the current configuration, change one thing and
@@ -259,7 +300,7 @@ arbitrary public request by itself.
 ```ts
 import { createGregaleFetch, GregaleFlags, GREGALE_FLAG_EVIDENCE_HEADER } from '@gregale/sdk-node/preview';
 
-const flags = new GregaleFlags({ apiURL: 'https://api.gregale.dev' });
+const flags = new GregaleFlags({ apiURL: process.env.GREGALE_API_URL! });
 await flags.start();
 const serviceFetch = createGregaleFetch(fetch, { flags });
 
@@ -326,9 +367,10 @@ decision headers from Gregale's gateway, pins one bundle for the request, and
 replaces the response evidence header before response headers are sent:
 
 ~~~python
+import os
 from faas_sdk.preview import GregaleFlags, GregaleFlagsMiddleware
 
-flags = GregaleFlags(api_url="https://api.gregale.dev")
+flags = GregaleFlags(api_url=os.environ["GREGALE_API_URL"])
 async def on_startup():
     await flags.start()
 
@@ -383,7 +425,7 @@ its middleware to handlers served behind the Gregale gateway:
 
 ```go
 flags, err := preview.NewGregaleFlags(preview.GregaleFlagsOptions{
-    APIURL: "https://api.gregale.dev",
+    APIURL: os.Getenv("GREGALE_API_URL"),
 })
 if err != nil {
     return err
@@ -1041,7 +1083,25 @@ toolset).
 
 ## Promote a guarded rollout stage
 
-Attach a progression plan to a boolean rule that selects `true`. The rule's
+For the everyone-percent rollout, one command writes the plan:
+
+```bash
+gregale flag rollout set new-export 1 --stages 1,5,25,100                 # manual: promote each stage
+gregale flag rollout set new-export 1 --stages 1,5,25,100 --every 30m \
+  --min-requests 25 --max-error-rate 2 --max-p95 800ms                    # advances on its own while healthy
+gregale flag rollout set new-export 5 --stages 1,5,25,100 --every 1h \
+  --metric checkout_completed --max-decrease 0.5                          # also guarded by a track() event
+gregale flag rollout set new-export 25 --stages none                      # keep 25%, drop the plan
+```
+
+The first number is the current stage and must be one of `--stages`; a list
+that stops short of 100 gets 100 added. Unset thresholds default to 100 used
+requests, a 1% 5xx rate, a 2 s p95 and a 1 h window. `--max-decrease` is in
+conversion points (default 1) and `--min-units` is the customers each group
+needs before the metric decides (default 100). While a plan is attached, a
+plain `rollout set` is refused, so a stage is not skipped by accident.
+
+For any other boolean rule, attach a progression plan to a boolean rule that selects `true`. The rule's
 `rollout` must equal its current stage; stages use basis points, increase
 strictly, and end at 10000 (100%). The rule's stable allocation seed keeps
 customers in the same cohort as the percentage grows.

@@ -563,6 +563,7 @@ var templateNames13 = []string{
 	"data-api-starter",
 	"data-api-teams",
 	"data-api-support-console",
+	"flags-node",
 }
 
 // cliCommands is the manifest. One entry per top-level command in

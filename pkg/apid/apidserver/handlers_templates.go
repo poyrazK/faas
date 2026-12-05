@@ -46,6 +46,8 @@ type templateView struct {
 // these out of the <select>.
 func templateDescription(name string) string {
 	switch name {
+	case "flags-node":
+		return "Node.js app that checks a feature flag per customer and tracks an event — no dependencies"
 	case "auth":
 		return "Application Auth for your users on your own Postgres — create it with gregale auth create"
 	case "durable-entity-node":
