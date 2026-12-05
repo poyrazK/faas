@@ -650,6 +650,20 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 		contentOutcome = ""
 	}
 	executionPath, executionWakeID, wakeWaitMS := requestExecutionEvidence(req)
+	receivedAt := msToTime(req.GetReceivedAtUnixMs())
+	var admittedMinute pgtype.Timestamptz
+	if ms := req.GetAdmittedMinuteUnixMs(); ms > 0 {
+		minute := msToTime(ms)
+		if minute.Equal(minute.Truncate(time.Minute)) && !minute.After(receivedAt) {
+			admittedMinute = state.NewPgtypeTime(minute)
+		}
+	}
+	// The exact latency sum route request time reads; NULL when the
+	// gateway sent none or one its bucket cannot hold.
+	var latencySum pgtype.Int8
+	if sumMS, _, ok := exactRowLatency(req, count); ok {
+		latencySum = pgtype.Int8{Int64: sumMS, Valid: true}
+	}
 	return out, &state.RequestTelemetryInsert{EventID: eventID, Params: sqlc.InsertRequestTelemetryParams{
 		AccountID:                   state.NewPgtypeUUID(accountID),
 		AppID:                       state.NewPgtypeUUID(appID),
@@ -660,7 +674,8 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 		LatencyMs:                   int32(req.GetLatencyMs()),
 		ColdBoot:                    req.GetColdBoot(),
 		TraceID:                     pgtype.Text{String: req.GetTraceId(), Valid: req.GetTraceId() != ""},
-		ReceivedAt:                  state.NewPgtypeTime(msToTime(req.GetReceivedAtUnixMs())),
+		ReceivedAt:                  state.NewPgtypeTime(receivedAt),
+		AdmittedMinute:              admittedMinute,
 		Count:                       int32(count),
 		UaFamily:                    uaFamily,
 		ReferrerHost:                referrerHost,
@@ -669,6 +684,7 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 		ExecutionPath:               executionPath,
 		ExecutionWakeID:             executionWakeID,
 		WakeWaitMs:                  wakeWaitMS,
+		LatencySumMs:                latencySum,
 		InstanceID:                  pgtype.Text{String: req.GetInstanceId(), Valid: req.GetInstanceId() != ""},
 		TraceInferred:               req.GetTraceInferred() && req.GetTraceId() != "", // ADR-1138: only meaningful on a trace id
 		PlatformRefusal:             req.GetPlatformRefusal() && req.GetHttpStatus() >= 500,

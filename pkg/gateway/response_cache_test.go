@@ -147,10 +147,11 @@ func TestResponseCache_GetPastFresh_StaleWhileRevalidateEligible(t *testing.T) {
 type memorySharedResponseCache struct {
 	entries map[string]*cacheEntry
 	err     error
+	readErr error
 }
 
 func (m *memorySharedResponseCache) Get(k CacheKey) (*cacheEntry, error) {
-	return m.entries[k.String()], nil
+	return m.entries[k.String()], m.readErr
 }
 func (m *memorySharedResponseCache) Put(entry *cacheEntry) error {
 	m.entries[entry.key.String()] = entry

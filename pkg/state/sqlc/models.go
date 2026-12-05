@@ -3247,6 +3247,12 @@ type BuilderVmCleanup struct {
 	UpdatedAt     pgtype.Timestamptz
 }
 
+type CacheInspectionRosterGuard struct {
+	Singleton  bool
+	Generation int64
+	ObservedAt pgtype.Timestamptz
+}
+
 type CanaryCachePreflight struct {
 	DeploymentID  pgtype.UUID
 	PlanUpdatedAt pgtype.Timestamptz
@@ -5036,6 +5042,7 @@ type Deployment struct {
 	CommitChangesIntent        []byte
 	CommitChangesReconciledAt  pgtype.Timestamptz
 	CommitChangesAttemptAt     pgtype.Timestamptz
+	RouteProductionServingGaps pgtype.Multirange[pgtype.Range[pgtype.Timestamptz]]
 }
 
 type DeploymentAlias struct {
@@ -16319,6 +16326,13 @@ type RequestAnalyticsAppGap struct {
 	PendingSince pgtype.Timestamptz
 }
 
+type RequestAnalyticsCleanDrain struct {
+	NodeName       string
+	DrainedAt      pgtype.Timestamptz
+	DeliveredUntil pgtype.Timestamptz
+	ResumedAt      pgtype.Timestamptz
+}
+
 type RequestAnalyticsCoverageGap struct {
 	NodeName          string
 	SourceKind        string
@@ -16494,6 +16508,8 @@ type RequestTelemetry struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type RequestTelemetry202612 struct {
@@ -16539,6 +16555,8 @@ type RequestTelemetry202612 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type RequestTelemetry202701 struct {
@@ -16584,6 +16602,8 @@ type RequestTelemetry202701 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type RequestTelemetry202702 struct {
@@ -16629,6 +16649,8 @@ type RequestTelemetry202702 struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type RequestTelemetryAppGap struct {
@@ -16701,6 +16723,8 @@ type RequestTelemetryDefault struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type ReservedIpInventory struct {
@@ -16877,6 +16901,18 @@ type ResponseCacheRollbackTarget struct {
 	RollbackOperationID pgtype.UUID
 }
 
+type ResponseCacheSavedCheck struct {
+	ID                     pgtype.UUID
+	AppID                  pgtype.UUID
+	RuleID                 pgtype.UUID
+	Host                   string
+	Path                   string
+	CreatedAt              pgtype.Timestamptz
+	CheckedAt              pgtype.Timestamptz
+	LastRun                []byte
+	ExpectedContentVersion string
+}
+
 type ResponseCacheWakeRefill struct {
 	InstanceID pgtype.UUID
 	WakeID     pgtype.UUID
@@ -17032,6 +17068,26 @@ type RouteRegressionEvidence struct {
 	AccountID pgtype.UUID
 	SavedAt   pgtype.Timestamptz
 	Body      []byte
+}
+
+type RouteReleaseReviewSnapshot struct {
+	AppID                 pgtype.UUID
+	AccountID             pgtype.UUID
+	CandidateDeploymentID pgtype.UUID
+	Scope                 string
+	EnvironmentID         pgtype.UUID
+	EvidenceSha256        string
+	SavedAt               pgtype.Timestamptz
+	Evidence              []byte
+}
+
+type RouteReleaseVerdictSnapshot struct {
+	AppID                 pgtype.UUID
+	AccountID             pgtype.UUID
+	CandidateDeploymentID pgtype.UUID
+	EvidenceSha256        string
+	SavedAt               pgtype.Timestamptz
+	Evidence              []byte
 }
 
 type RouteRemovalApproval struct {

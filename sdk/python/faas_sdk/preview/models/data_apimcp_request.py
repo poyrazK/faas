@@ -24,8 +24,13 @@ class DataAPIMCPRequest:
     query: str | Unset = UNSET
     """PostgREST query string: select=, filters, order=, limit= (select defaults to 100, at most 1000)."""
     body: Any | Unset = UNSET
-    """JSON rows or values to write, or a write RPC's arguments; at most 256 KiB."""
+    """JSON rows or values to write, or a write RPC's arguments; at most 256 KiB. For sign_file, the optional sign
+    options {expires_in, download}, at most 4 KiB."""
     upsert: bool | Unset = UNSET
+    bucket: str | Unset = UNSET
+    """sign_file: the storage bucket name, as in storage_objects.bucket."""
+    file: str | Unset = UNSET
+    """sign_file: the stored file name, as in storage_objects.name."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -42,6 +47,10 @@ class DataAPIMCPRequest:
         body = self.body
 
         upsert = self.upsert
+
+        bucket = self.bucket
+
+        file = self.file
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -62,6 +71,10 @@ class DataAPIMCPRequest:
             field_dict["body"] = body
         if upsert is not UNSET:
             field_dict["upsert"] = upsert
+        if bucket is not UNSET:
+            field_dict["bucket"] = bucket
+        if file is not UNSET:
+            field_dict["file"] = file
 
         return field_dict
 
@@ -82,6 +95,10 @@ class DataAPIMCPRequest:
 
         upsert = d.pop("upsert", UNSET)
 
+        bucket = d.pop("bucket", UNSET)
+
+        file = d.pop("file", UNSET)
+
         data_apimcp_request = cls(
             operation=operation,
             schema=schema,
@@ -90,6 +107,8 @@ class DataAPIMCPRequest:
             query=query,
             body=body,
             upsert=upsert,
+            bucket=bucket,
+            file=file,
         )
 
         data_apimcp_request.additional_properties = d

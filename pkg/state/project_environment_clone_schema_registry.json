@@ -4124,6 +4124,15 @@
     "kind": "operational"
   },
   {
+    "table": "cache_inspection_roster_guard",
+    "columns": [
+      "generation",
+      "observed_at",
+      "singleton"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "canary_route_gates",
     "columns": [
       "account_id",
@@ -6706,6 +6715,7 @@
       "rootfs_bytes",
       "rootfs_key",
       "rootfs_path",
+      "route_production_serving_gaps",
       "runtime_base",
       "runtime_upgrade_routing_token",
       "scan_result",
@@ -19866,6 +19876,7 @@
     "table": "request_telemetry",
     "columns": [
       "account_id",
+      "admitted_minute",
       "app_id",
       "cold_boot",
       "commit_sha",
@@ -19891,6 +19902,7 @@
       "image_digest",
       "instance_id",
       "latency_ms",
+      "latency_sum_ms",
       "long_lived",
       "method",
       "node_id",
@@ -20143,6 +20155,21 @@
     "kind": "operational"
   },
   {
+    "table": "response_cache_saved_checks",
+    "columns": [
+      "app_id",
+      "checked_at",
+      "created_at",
+      "expected_content_version",
+      "host",
+      "id",
+      "last_run",
+      "path",
+      "rule_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "response_cache_purge_change_log",
     "columns": [
       "app_id",
@@ -20305,6 +20332,32 @@
       "app_id",
       "body",
       "id",
+      "saved_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "route_release_review_snapshots",
+    "columns": [
+      "account_id",
+      "app_id",
+      "candidate_deployment_id",
+      "environment_id",
+      "evidence",
+      "evidence_sha256",
+      "saved_at",
+      "scope"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "route_release_verdict_snapshots",
+    "columns": [
+      "account_id",
+      "app_id",
+      "candidate_deployment_id",
+      "evidence",
+      "evidence_sha256",
       "saved_at"
     ],
     "kind": "operational"
@@ -23929,6 +23982,16 @@
       "covered_until",
       "node_name",
       "source_kind"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "request_analytics_clean_drains",
+    "columns": [
+      "delivered_until",
+      "drained_at",
+      "node_name",
+      "resumed_at"
     ],
     "kind": "operational"
   },

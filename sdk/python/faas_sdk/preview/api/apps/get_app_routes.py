@@ -94,18 +94,15 @@ def sync_detailed(
     environment: str | Unset = UNSET,
     scope: GetAppRoutesScope | Unset = UNSET,
 ) -> Response[AppRoutesResponse | Problem]:
-    r"""Per-route breakdown for opt-in apps.
+    """Per-route breakdown for opt-in apps.
 
      Returns the `routes` array of the per-app metrics surface.
-    Production reads the fleet Prometheus aggregate; single-box
-    development may use the gateway loopback listener.
-    The array is empty when `route_metrics_enabled` is false
-    on the app (the gateway handler returns 200 + empty
-    rows rather than 404 — the customer-facing \"feature off\"
-    state is not a 404). Labels use declared templates when available,
-    otherwise common numeric/UUID/long-hex segments become `{id}`.
-    Unrecognized slug segments remain literal, and `__route_other__`
-    marks the per-app metrics cardinality overflow.
+    Without a selector, reads the app-wide fleet Prometheus aggregate
+    and merges retained discoveries. Single-box development may use
+    the gateway loopback snapshot. Explicit selectors read deployment-
+    attributed history for the selected scope. Labels use declared
+    templates when available. Common numeric, UUID and long hex
+    segments otherwise become `{id}`.
 
     Args:
         slug (str):
@@ -140,18 +137,15 @@ def sync(
     environment: str | Unset = UNSET,
     scope: GetAppRoutesScope | Unset = UNSET,
 ) -> AppRoutesResponse | Problem | None:
-    r"""Per-route breakdown for opt-in apps.
+    """Per-route breakdown for opt-in apps.
 
      Returns the `routes` array of the per-app metrics surface.
-    Production reads the fleet Prometheus aggregate; single-box
-    development may use the gateway loopback listener.
-    The array is empty when `route_metrics_enabled` is false
-    on the app (the gateway handler returns 200 + empty
-    rows rather than 404 — the customer-facing \"feature off\"
-    state is not a 404). Labels use declared templates when available,
-    otherwise common numeric/UUID/long-hex segments become `{id}`.
-    Unrecognized slug segments remain literal, and `__route_other__`
-    marks the per-app metrics cardinality overflow.
+    Without a selector, reads the app-wide fleet Prometheus aggregate
+    and merges retained discoveries. Single-box development may use
+    the gateway loopback snapshot. Explicit selectors read deployment-
+    attributed history for the selected scope. Labels use declared
+    templates when available. Common numeric, UUID and long hex
+    segments otherwise become `{id}`.
 
     Args:
         slug (str):
@@ -181,18 +175,15 @@ async def asyncio_detailed(
     environment: str | Unset = UNSET,
     scope: GetAppRoutesScope | Unset = UNSET,
 ) -> Response[AppRoutesResponse | Problem]:
-    r"""Per-route breakdown for opt-in apps.
+    """Per-route breakdown for opt-in apps.
 
      Returns the `routes` array of the per-app metrics surface.
-    Production reads the fleet Prometheus aggregate; single-box
-    development may use the gateway loopback listener.
-    The array is empty when `route_metrics_enabled` is false
-    on the app (the gateway handler returns 200 + empty
-    rows rather than 404 — the customer-facing \"feature off\"
-    state is not a 404). Labels use declared templates when available,
-    otherwise common numeric/UUID/long-hex segments become `{id}`.
-    Unrecognized slug segments remain literal, and `__route_other__`
-    marks the per-app metrics cardinality overflow.
+    Without a selector, reads the app-wide fleet Prometheus aggregate
+    and merges retained discoveries. Single-box development may use
+    the gateway loopback snapshot. Explicit selectors read deployment-
+    attributed history for the selected scope. Labels use declared
+    templates when available. Common numeric, UUID and long hex
+    segments otherwise become `{id}`.
 
     Args:
         slug (str):
@@ -225,18 +216,15 @@ async def asyncio(
     environment: str | Unset = UNSET,
     scope: GetAppRoutesScope | Unset = UNSET,
 ) -> AppRoutesResponse | Problem | None:
-    r"""Per-route breakdown for opt-in apps.
+    """Per-route breakdown for opt-in apps.
 
      Returns the `routes` array of the per-app metrics surface.
-    Production reads the fleet Prometheus aggregate; single-box
-    development may use the gateway loopback listener.
-    The array is empty when `route_metrics_enabled` is false
-    on the app (the gateway handler returns 200 + empty
-    rows rather than 404 — the customer-facing \"feature off\"
-    state is not a 404). Labels use declared templates when available,
-    otherwise common numeric/UUID/long-hex segments become `{id}`.
-    Unrecognized slug segments remain literal, and `__route_other__`
-    marks the per-app metrics cardinality overflow.
+    Without a selector, reads the app-wide fleet Prometheus aggregate
+    and merges retained discoveries. Single-box development may use
+    the gateway loopback snapshot. Explicit selectors read deployment-
+    attributed history for the selected scope. Labels use declared
+    templates when available. Common numeric, UUID and long hex
+    segments otherwise become `{id}`.
 
     Args:
         slug (str):

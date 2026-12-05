@@ -14,20 +14,22 @@ import (
 // contract. Callers must persist the returned checkpoint and its graph/config
 // effects in the same transaction before using it to route production work.
 type ProjectCanaryPolicyState struct {
-	Stabilizing        bool                       `json:"stabilizing,omitempty"`
-	Control            *api.ProjectReleaseControl `json:"control,omitempty"`
-	ID                 string                     `json:"id"`
-	BaselineReleaseID  string                     `json:"baseline_release_id"`
-	CandidateReleaseID string                     `json:"candidate_release_id"`
-	WorkerRequired     bool                       `json:"worker_required"`
-	Percent            int                        `json:"percent"`
-	Status             string                     `json:"status"`
-	Generation         uint64                     `json:"generation"`
-	StageStartedAt     time.Time                  `json:"stage_started_at"`
-	Deadline           time.Time                  `json:"deadline"`
-	CheckedAt          *time.Time                 `json:"checked_at,omitempty"`
-	HealthyRounds      int                        `json:"healthy_rounds"`
-	RegressedRounds    int                        `json:"regressed_rounds"`
+	Stabilizing            bool                       `json:"stabilizing,omitempty"`
+	Control                *api.ProjectReleaseControl `json:"control,omitempty"`
+	ID                     string                     `json:"id"`
+	BaselineReleaseID      string                     `json:"baseline_release_id"`
+	CandidateReleaseID     string                     `json:"candidate_release_id"`
+	WorkerRequired         bool                       `json:"worker_required"`
+	Percent                int                        `json:"percent"`
+	Status                 string                     `json:"status"`
+	Generation             uint64                     `json:"generation"`
+	SharedTrafficStartedAt *time.Time                 `json:"shared_traffic_started_at,omitempty"`
+	SharedTrafficEndedAt   *time.Time                 `json:"shared_traffic_ended_at,omitempty"`
+	StageStartedAt         time.Time                  `json:"stage_started_at"`
+	Deadline               time.Time                  `json:"deadline"`
+	CheckedAt              *time.Time                 `json:"checked_at,omitempty"`
+	HealthyRounds          int                        `json:"healthy_rounds"`
+	RegressedRounds        int                        `json:"regressed_rounds"`
 }
 
 // ProjectCanaryObservation uses separate HTTP and worker verdicts so HTTP
@@ -66,7 +68,7 @@ func NewProjectCanaryPolicy(id, baseline, candidate string, workerRequired bool,
 	s := ProjectCanaryPolicyState{
 		ID: id, BaselineReleaseID: baseline, CandidateReleaseID: candidate,
 		WorkerRequired: workerRequired, Percent: api.ProjectCanaryInitialPercent,
-		Status: "running", Generation: 1, StageStartedAt: now,
+		Status: "running", Generation: 1, StageStartedAt: now, SharedTrafficStartedAt: &now,
 		Deadline: now.Add(api.ProjectReleaseVerificationTimeout),
 	}
 	return s, s.validate()
@@ -137,7 +139,7 @@ func DecideProjectCanary(s ProjectCanaryPolicyState, o ProjectCanaryObservation,
 	}
 	baselineHealthy := o.BaselineHealthy && !o.BaselineCheckedAt.After(now) && now.Sub(o.BaselineCheckedAt) < api.ProjectReleaseVerificationInterval
 	if !now.Before(s.Deadline) {
-		return stopProjectCanary(s, baselineHealthy)
+		return stopProjectCanary(s, baselineHealthy, s.Deadline)
 	}
 	// A stage needs a complete, disjoint observation interval after activation.
 	last := s.StageStartedAt
@@ -177,7 +179,7 @@ func DecideProjectCanary(s ProjectCanaryPolicyState, o ProjectCanaryObservation,
 		s.HealthyRounds, s.RegressedRounds = 0, 0
 	}
 	if s.RegressedRounds == api.ProjectReleaseVerificationRounds {
-		return stopProjectCanary(s, true)
+		return stopProjectCanary(s, true, now)
 	}
 	if s.HealthyRounds < api.ProjectReleaseVerificationRounds {
 		return s, ProjectCanaryNoEffect, nil
@@ -190,6 +192,7 @@ func DecideProjectCanary(s ProjectCanaryPolicyState, o ProjectCanaryObservation,
 	if s.Percent == api.ProjectCanaryInitialPercent {
 		s.Percent = api.ProjectCanaryMiddlePercent
 	} else {
+		s.endSharedTraffic(now)
 		s.Percent = api.ProjectCanaryFinalPercent
 		effect = ProjectCanaryActivate
 	}
@@ -199,7 +202,18 @@ func DecideProjectCanary(s ProjectCanaryPolicyState, o ProjectCanaryObservation,
 	return s, effect, nil
 }
 
-func stopProjectCanary(s ProjectCanaryPolicyState, baselineHealthy bool) (ProjectCanaryPolicyState, ProjectCanaryEffect, error) {
+func (s *ProjectCanaryPolicyState) endSharedTraffic(at time.Time) {
+	if s.Percent < api.ProjectCanaryFinalPercent && s.SharedTrafficEndedAt == nil {
+		end := at.UTC()
+		if s.Deadline.Before(end) {
+			end = s.Deadline
+		}
+		s.SharedTrafficEndedAt = &end
+	}
+}
+
+func stopProjectCanary(s ProjectCanaryPolicyState, baselineHealthy bool, endedAt time.Time) (ProjectCanaryPolicyState, ProjectCanaryEffect, error) {
+	s.endSharedTraffic(endedAt)
 	s.Generation++
 	if !baselineHealthy {
 		s.Status = "needs_operator"

@@ -231,11 +231,11 @@ func TestServiceProxyReadinessWithdrawalPreservesHalfOpenProbe(t *testing.T) {
 	clock = clock.Add(2 * time.Second)
 	proxy := NewServiceProxy(ServiceProxyConfig{Provider: b, Breaker: group})
 	b.SetInstanceReadiness("app-orders", "instance", "unready", at.Add(time.Second), 2)
-	if _, picked, eligible := proxy.pickForAttempt("app-orders", snapshot.Endpoints); picked || eligible {
+	if _, picked, eligible, _ := proxy.pickForAttempt("app-orders", snapshot.Endpoints); picked || eligible {
 		t.Fatal("withdrawn cached endpoint entered the breaker")
 	}
 	b.SetInstanceReadiness("app-orders", "instance", "ready", at.Add(2*time.Second), 3)
-	if endpoint, picked, eligible := proxy.pickForAttempt("app-orders", snapshot.Endpoints); !picked || !eligible || endpoint.InstanceID != "instance" {
+	if endpoint, picked, eligible, _ := proxy.pickForAttempt("app-orders", snapshot.Endpoints); !picked || !eligible || endpoint.InstanceID != "instance" {
 		t.Fatalf("readiness refusal consumed the recovering circuit's only probe: %+v picked=%v eligible=%v", endpoint, picked, eligible)
 	}
 	proxy.healthy("app-orders", "instance")

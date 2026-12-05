@@ -60,6 +60,31 @@ func TestDecorate_AppLayerTooLarge_NamesPartsAndPlan(t *testing.T) {
 		t.Errorf("ceiling Why = %q", p.Why)
 	}
 
+	// A whole image (a Dockerfile not on Gregale's runtime base) counts its
+	// base image: the copy says so and leads with deploying without the
+	// Dockerfile, not with trimming dependencies (prod 2026-12-04).
+	whole := b
+	whole.FullRootfs, whole.FitsPlan = true, api.PlanHobby
+	p = api.NewProblem(0, api.CodeAppLayerTooBig, "title", "detail")
+	Decorate(p, api.CodeAppLayerTooBig, whole)
+	if !strings.HasPrefix(p.Why, "the whole image counts, its base image included; this build needs 1300 MB") {
+		t.Errorf("full-rootfs Why = %q", p.Why)
+	}
+	if !strings.HasPrefix(p.Fix, "• for Node, Python or Go source, deploy without the Dockerfile") ||
+		!strings.Contains(p.Fix, "smaller base image") || !strings.Contains(p.Fix, "`gregale billing plan hobby`") ||
+		strings.Contains(p.Fix, "largest dependencies") {
+		t.Errorf("full-rootfs Fix = %q", p.Fix)
+	}
+	if len(p.Fix) > 512 {
+		t.Errorf("full-rootfs Fix is %d bytes", len(p.Fix))
+	}
+	long.FullRootfs = true
+	p = api.NewProblem(0, api.CodeAppLayerTooBig, "title", "detail")
+	Decorate(p, api.CodeAppLayerTooBig, long)
+	if len(p.Why) > 512 {
+		t.Errorf("full-rootfs Why is %d bytes with long names: %q", len(p.Why), p.Why)
+	}
+
 	// Names from the image may be any bytes: the copy stays valid UTF-8,
 	// and a long name is cut on a character boundary.
 	odd := b

@@ -181,6 +181,7 @@ var AllowedAlertRuleMetrics = []string{
 	"edge_rule_hits",
 	"edge_rule_log_hits",
 	"edge_rule_activity",
+	AlertMetricCacheRefreshWakes,
 
 	"new_error_fingerprint",
 	"cold_wake_rate_pct",
@@ -703,7 +704,8 @@ const (
 	// AlertMetricEdgeRuleActivity counts a rule's matches in either mode
 	// (enforced + log-mode), so an alert keeps working when the rule is
 	// switched from log mode to enforce (ADR-1192 amendment).
-	AlertMetricEdgeRuleActivity = "edge_rule_activity"
+	AlertMetricEdgeRuleActivity  = "edge_rule_activity"
+	AlertMetricCacheRefreshWakes = "cache_refresh_wakes"
 )
 
 // AlertMetricRouteInsightsDetected counts an app's route insights that
@@ -857,10 +859,10 @@ func ValidateAIBudgetAlert(metric, windowSpec, appID string) *Problem {
 // sub-hour windows cannot be answered and 15d outlives retention.
 var EdgeRuleAlertWindowSpecs = []string{"1h", "6h", "24h", "7d"}
 
-// IsEdgeRuleAlertMetric reports whether metric counts edge-rule hits
+// IsEdgeRuleAlertMetric reports whether metric uses an edge-rule selector
 // (ADR-1192).
 func IsEdgeRuleAlertMetric(metric string) bool {
-	return metric == AlertMetricEdgeRuleHits || metric == AlertMetricEdgeRuleLogHits || metric == AlertMetricEdgeRuleActivity
+	return metric == AlertMetricEdgeRuleHits || metric == AlertMetricEdgeRuleLogHits || metric == AlertMetricEdgeRuleActivity || metric == AlertMetricCacheRefreshWakes
 }
 
 func IsEventConsumerAlertMetric(metric string) bool {

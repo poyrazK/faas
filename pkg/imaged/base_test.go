@@ -10,8 +10,11 @@
 package imaged
 
 import (
+	"maps"
 	"strings"
 	"testing"
+
+	"github.com/onebox-faas/faas/pkg/statefuldenylist"
 )
 
 // TestStatefulDenyListMatch_KnownStateful: every well-known stateful
@@ -321,5 +324,14 @@ func TestResolveDeployBaseRef_RetiresGlobalAndAllowsTestRedirect(t *testing.T) {
 		return ""
 	}); err == nil || !strings.Contains(err.Error(), "test-only") {
 		t.Fatalf("named-node test redirect error = %v, want test-only error", err)
+	}
+}
+
+// TestStatefulBaseImageDenylist_MatchesSharedSet: the imaged copy carries the
+// same keys and remediation hints as pkg/statefuldenylist.Set, so the apid
+// gate and the imaged pull path tell the customer the same thing.
+func TestStatefulBaseImageDenylist_MatchesSharedSet(t *testing.T) {
+	if !maps.Equal(StatefulBaseImageDenylist, statefuldenylist.Set) {
+		t.Errorf("StatefulBaseImageDenylist drifted from statefuldenylist.Set:\n imaged: %v\n shared: %v", StatefulBaseImageDenylist, statefuldenylist.Set)
 	}
 }

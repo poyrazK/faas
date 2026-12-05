@@ -1,6 +1,7 @@
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
+from uuid import UUID
 
 import httpx
 
@@ -18,6 +19,7 @@ def _get_kwargs(
     window: GetEdgeRuleStatsWindow | Unset = "24h",
     series: bool | Unset = False,
     cache_activity: bool | Unset = False,
+    cache_refresh_impact_rule_id: UUID | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -31,6 +33,11 @@ def _get_kwargs(
     params["series"] = series
 
     params["cache_activity"] = cache_activity
+
+    json_cache_refresh_impact_rule_id: str | Unset = UNSET
+    if not isinstance(cache_refresh_impact_rule_id, Unset):
+        json_cache_refresh_impact_rule_id = str(cache_refresh_impact_rule_id)
+    params["cache_refresh_impact_rule_id"] = json_cache_refresh_impact_rule_id
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -97,6 +104,7 @@ def sync_detailed(
     window: GetEdgeRuleStatsWindow | Unset = "24h",
     series: bool | Unset = False,
     cache_activity: bool | Unset = False,
+    cache_refresh_impact_rule_id: UUID | Unset = UNSET,
 ) -> Response[EdgeRuleStatsResponse | Problem]:
     """Per-rule match counts for an app over a window.
 
@@ -110,6 +118,7 @@ def sync_detailed(
         window (GetEdgeRuleStatsWindow | Unset):  Default: '24h'.
         series (bool | Unset):  Default: False.
         cache_activity (bool | Unset):  Default: False.
+        cache_refresh_impact_rule_id (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -124,6 +133,7 @@ def sync_detailed(
         window=window,
         series=series,
         cache_activity=cache_activity,
+        cache_refresh_impact_rule_id=cache_refresh_impact_rule_id,
     )
 
     response = client.get_httpx_client().request(
@@ -140,6 +150,7 @@ def sync(
     window: GetEdgeRuleStatsWindow | Unset = "24h",
     series: bool | Unset = False,
     cache_activity: bool | Unset = False,
+    cache_refresh_impact_rule_id: UUID | Unset = UNSET,
 ) -> EdgeRuleStatsResponse | Problem | None:
     """Per-rule match counts for an app over a window.
 
@@ -153,6 +164,7 @@ def sync(
         window (GetEdgeRuleStatsWindow | Unset):  Default: '24h'.
         series (bool | Unset):  Default: False.
         cache_activity (bool | Unset):  Default: False.
+        cache_refresh_impact_rule_id (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -168,6 +180,7 @@ def sync(
         window=window,
         series=series,
         cache_activity=cache_activity,
+        cache_refresh_impact_rule_id=cache_refresh_impact_rule_id,
     ).parsed
 
 
@@ -178,6 +191,7 @@ async def asyncio_detailed(
     window: GetEdgeRuleStatsWindow | Unset = "24h",
     series: bool | Unset = False,
     cache_activity: bool | Unset = False,
+    cache_refresh_impact_rule_id: UUID | Unset = UNSET,
 ) -> Response[EdgeRuleStatsResponse | Problem]:
     """Per-rule match counts for an app over a window.
 
@@ -191,6 +205,7 @@ async def asyncio_detailed(
         window (GetEdgeRuleStatsWindow | Unset):  Default: '24h'.
         series (bool | Unset):  Default: False.
         cache_activity (bool | Unset):  Default: False.
+        cache_refresh_impact_rule_id (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -205,6 +220,7 @@ async def asyncio_detailed(
         window=window,
         series=series,
         cache_activity=cache_activity,
+        cache_refresh_impact_rule_id=cache_refresh_impact_rule_id,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -219,6 +235,7 @@ async def asyncio(
     window: GetEdgeRuleStatsWindow | Unset = "24h",
     series: bool | Unset = False,
     cache_activity: bool | Unset = False,
+    cache_refresh_impact_rule_id: UUID | Unset = UNSET,
 ) -> EdgeRuleStatsResponse | Problem | None:
     """Per-rule match counts for an app over a window.
 
@@ -232,6 +249,7 @@ async def asyncio(
         window (GetEdgeRuleStatsWindow | Unset):  Default: '24h'.
         series (bool | Unset):  Default: False.
         cache_activity (bool | Unset):  Default: False.
+        cache_refresh_impact_rule_id (UUID | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -248,5 +266,6 @@ async def asyncio(
             window=window,
             series=series,
             cache_activity=cache_activity,
+            cache_refresh_impact_rule_id=cache_refresh_impact_rule_id,
         )
     ).parsed

@@ -28,6 +28,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/bindingrun"
 	"github.com/onebox-faas/faas/pkg/chaos"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
+	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 )
 
@@ -3460,6 +3461,12 @@ var (
 	DataAPIHistoryTarget      = parseDataAPIHistoryTarget
 )
 
+// Data API signed file links (ADR-20261021101510 amendment 4).
+var (
+	DataAPIStorageLink        = dataAPIStorageLink
+	DataAPIStorageLinkOptions = dataAPIStorageLinkOptions
+)
+
 type (
 	DataAPIHistoryTargetSpec     = dataAPIHistoryTarget
 	DataAPIHistoryRestoreReceipt = dataAPIHistoryRestoreReceipt
@@ -3553,4 +3560,16 @@ func CreateDataAPIBinding(ctx context.Context, client *api.Client, database, key
 	dataAPIBindingRetryBudget, dataAPIBindingRetryDelay = budget, delay
 	defer func() { dataAPIBindingRetryBudget, dataAPIBindingRetryDelay = oldBudget, oldDelay }()
 	return createDataAPIBinding(ctx, client, database, key, req)
+}
+
+// ResolveAtomicImagePinsForTest pins the Compose image tags of an atomic
+// release with a fake registry and no credentials.
+func ResolveAtomicImagePinsForTest(ctx context.Context, root string, local map[string]bool, resolve func(ref string) (oci.ImageResolution, error)) (map[string]api.ProjectImagePin, error) {
+	return resolveAtomicImagePins(ctx, root, local, fakeAtomicImageResolver(resolve), func(context.Context, string) *oci.BasicAuth { return nil })
+}
+
+type fakeAtomicImageResolver func(ref string) (oci.ImageResolution, error)
+
+func (f fakeAtomicImageResolver) ResolveImage(_ context.Context, ref string, _ *oci.BasicAuth) (oci.ImageResolution, error) {
+	return f(ref)
 }

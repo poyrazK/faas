@@ -73,8 +73,14 @@ const files = createStorageClient({ url: 'https://my-data.gregale.dev', accessTo
 const stored = await files.upload(`${userId}/report.pdf`, file)   // { bucket, name, owner, size, content_type, ... }
 const response = await files.download(`${userId}/report.pdf`, { range: { start: 0, end: 1023 } })
 const { url, expiresAt } = await files.signedUrl(`${userId}/report.pdf`)
+const shared = await files.signedUrl(`${userId}/report.pdf`, { expiresIn: 86400, download: 'Q4 report.pdf' })
 await files.remove(`${userId}/report.pdf`)
 ```
+
+Signed links work without a token for 60 seconds by default; `expiresIn`
+asks for up to 604800 seconds (7 days). Replacing or removing the file ends
+its links early. `download: true` makes browsers save the file instead of
+showing it, and a string saves it under that name.
 
 Refusals throw `StorageError` with the Data API's `code`, such as
 `storage_forbidden` or `storage_not_found`. List files by querying

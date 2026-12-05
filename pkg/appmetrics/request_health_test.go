@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,7 +27,18 @@ func TestRequestHealth_SameWindowAndFreshness(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			queries := []string{}
+			var evaluation time.Time
+			var mu sync.Mutex
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				at, err := time.Parse(time.RFC3339Nano, r.URL.Query().Get("time"))
+				if err != nil || (!evaluation.IsZero() && !at.Equal(evaluation)) {
+					t.Errorf("request health queries need the same evaluation time: got %s, first %s, error %v", at, evaluation, err)
+					http.Error(w, "invalid evaluation time", http.StatusBadRequest)
+					return
+				}
+				evaluation = at
 				q := r.URL.Query().Get("query")
 				queries = append(queries, q)
 				if tt.failSignal != "" && strings.Contains(q, tt.failSignal) {
@@ -38,7 +50,8 @@ func TestRequestHealth_SameWindowAndFreshness(t *testing.T) {
 					value = 5
 				}
 				if strings.Contains(q, "timestamp(") {
-					value = 1791201600
+					// A later scrape may arrive before this query returns.
+					value = float64(at.Add(time.Second).Unix())
 				}
 				if strings.Contains(q, "count(count by") {
 					value = 1
@@ -50,6 +63,8 @@ func TestRequestHealth_SameWindowAndFreshness(t *testing.T) {
 			}))
 			defer srv.Close()
 			out := FetchRequestHealth(t.Context(), promql.NewClient(srv.URL, srv.Client()), "app", []string{"serving"})
+			mu.Lock()
+			defer mu.Unlock()
 			if out.Source != tt.want {
 				t.Fatalf("%+v", out)
 			}
@@ -57,8 +72,8 @@ func TestRequestHealth_SameWindowAndFreshness(t *testing.T) {
 				if out.RequestCount != 100 || out.ServerErrors != 5 || out.ErrorRatePct != 5 {
 					t.Fatalf("%+v", out)
 				}
-				if _, err := time.Parse(time.RFC3339Nano, out.AsOf); err != nil {
-					t.Fatal(err)
+				if asOf, err := time.Parse(time.RFC3339Nano, out.AsOf); err != nil || !asOf.Equal(evaluation) {
+					t.Fatalf("a later sample must not advance the request window: got %q, want %s", out.AsOf, evaluation)
 				}
 				if len(queries) != 5 {
 					t.Fatalf("%d queries", len(queries))

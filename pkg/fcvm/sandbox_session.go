@@ -237,17 +237,6 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		inst.Net.SandboxWeb != (network == api.SandboxNetworkWeb) {
 		return destroy(fmt.Errorf("fcvm: sandbox wake did not produce a %s sandbox VM", req.Network))
 	}
-	// Disk writes must throttle, not OOM-kill the VM (sandboxMemoryHighGapMB).
-	// A failure only logs: the session runs with memory.max alone, as before.
-	// A warm capture's VM keeps 512 MB and only boots to be captured, and it
-	// is the one sandbox capture the native producer can take (pause and
-	// fork always publish through storage), whose allowance widens only
-	// memory.max: it is left without memory.high.
-	if !req.warmCapture {
-		if err := setSandboxMemoryHigh(inst.Lease); err != nil {
-			m.log.Warn("fcvm: sandbox memory.high not set", "instance", req.Instance, "err", err)
-		}
-	}
 	if err := awaitSandboxListener(ctx, dialer, req.Instance, agentRunDialWindow+req.ReadyTimeout); err != nil {
 		return destroy(err)
 	}

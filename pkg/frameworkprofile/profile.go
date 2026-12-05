@@ -503,14 +503,16 @@ func nonHTTPServiceWarning(dockerfile string) (Warning, bool) {
 // is refused built or as an image (stateless_only_violation): an app parks to
 // a snapshot and keeps no data.
 func datastoreWarning(server, hosted string) Warning {
-	managed := hosted
+	next := fmt.Sprintf("%s, and read its URL from the environment: `gregale env set --app <app> %s_URL=<url>`.",
+		upperFirst(hosted), strings.ToUpper(server))
 	if server == "postgres" {
-		managed = "use managed PostgreSQL: `gregale postgres create <name>`"
+		// Same command the deploy refusal names (pkg/statefuldenylist.Set);
+		// it creates the database and binds DATABASE_URL in one step.
+		next = "Use managed PostgreSQL on the Hobby plan and up: `gregale add postgres --app <app>` creates the database and sets DATABASE_URL on the app."
 	}
 	return Warning{Code: "non_http_service", Sources: []string{"Dockerfile"}, Message: fmt.Sprintf(
-		"this builds %s, a datastore. Gregale does not run datastores, built or as an image: an app parks to a snapshot and keeps no data. "+
-			"%s, and read its URL from the environment: `gregale env set --app <app> %s_URL=<url>`.",
-		server, upperFirst(managed), strings.ToUpper(server))}
+		"this builds %s, a datastore. Gregale does not run datastores, built or as an image: an app parks to a snapshot and keeps no data. %s",
+		server, next)}
 }
 
 // imageName is an image reference's last path segment without tag or digest:
