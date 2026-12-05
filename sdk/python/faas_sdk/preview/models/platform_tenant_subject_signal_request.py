@@ -20,7 +20,7 @@ class PlatformTenantSubjectSignalRequest:
     """One named event for the authenticated customer's own active operations of a definition about one business subject."""
 
     definition_id: UUID
-    """Operation definition whose app"""
+    """Operation definition whose app, environment and name select the operations."""
     subject: OperationSubject
     """Immutable public business correlation metadata. Captured at admission and preserved through recovery and
     redeploy. Never an ownership or authorization claim."""

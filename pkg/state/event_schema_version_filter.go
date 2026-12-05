@@ -21,6 +21,7 @@ func EventSchemaVersionFilteredProgress(previous PublishedEventRecipientProgress
 	p := previous
 	p.State, p.Attempts, p.UpdatedAt = PublishedEventRecipientFiltered, attempts, now
 	p.FilterReason = "schema_version_mismatch"
+	p.FilterReasonCode = ""
 	p.FailureCode, p.RetryStopReason, p.LastError, p.CapacityScope, p.DeliveryControlReason = "", "", "", "", ""
 	p.Retryable, p.NextAttemptAt = false, nil
 	return p

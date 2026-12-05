@@ -2873,6 +2873,37 @@ var methodRouteMap = map[string]string{
 
 	// ADR-645: historical subscription replay is a metadata-only preview.
 	"GET /v1/apps/{slug}/event-subscriptions/{subscriptionID}/replay-preview": "PreviewEventReplay",
+	"POST /v1/apps/{slug}/event-subscriptions/impact-preview":                 "PreviewEventRoutingImpact",
+	"GET /v1/deployments/{id}/event-recovery":                                 "PreviewReleaseEventRecovery",
+	"GET /v1/deployments/{id}/event-handler-check":                            "GetReleaseEventHandlerCheck",
+	"POST /v1/deployments/{id}/event-handler-check":                           "StartReleaseEventHandlerCheck",
+	"POST /v1/deployments/{id}/event-recovery":                                "ApplyReleaseEventRecovery",
+	"GET /v1/deployments/{id}/event-recovery/executions":                      "PreviewReleaseEventExecutionRecovery",
+	"POST /v1/deployments/{id}/event-recovery/executions":                     "ApplyReleaseEventExecutionRecovery",
+	"GET /v1/deployments/{id}/event-recovery/executions/{jobID}/items":        "ListReleaseEventExecutionRecoveryItems",
+
+	// Release event-routing incidents use the explicit operation names in the Go SDK.
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/impact":                                                                     "GetReleaseEventRoutingImpact",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery":                                                                   "PreviewReleaseEventRoutingRecovery",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt":                                                           "RecheckReleaseEventRoutingReceipt",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt-watches/{watch_id}/review":                                 "ReviewReleaseEventRoutingReceiptWatch",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches":                                                     "ListReleaseEventRoutingRetryBatches",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}":                                          "GetReleaseEventRoutingRetryBatch",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers":                           "ListReleaseEventRoutingHandlerRetrySelections",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}":            "GetReleaseEventRoutingHandlerRetrySelection",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/follow-up":  "PreviewReleaseEventRoutingHandlerFollowup",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-handlers":                                                    "ListReleaseEventRoutingIncidentHandlerRetrySelections",
+	"GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/status":                                                            "GetReleaseEventRoutingRecoveryStatus",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery":                                                                  "ApplyReleaseEventRoutingRecovery",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt-watches":                                                  "StartReleaseEventRoutingReceiptWatch",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry":                                                            "RetryReleaseEventRoutingRecoveryItem",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches":                                                    "CreateReleaseEventRoutingRetryBatch",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/cancel":                                  "CancelReleaseEventRoutingRetryBatch",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handler":                           "RetryReleaseEventRoutingBatchHandler",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers":                          "CreateReleaseEventRoutingHandlerRetrySelection",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/cancel":    "CancelReleaseEventRoutingHandlerRetrySelection",
+	"POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/follow-up": "CreateReleaseEventRoutingHandlerFollowup",
+
 	// ADR-639: historical subscription replay is a bounded durable backfill.
 	"POST /v1/apps/{slug}/event-subscriptions/{subscriptionID}/replays": "CreateEventReplayBackfill",
 	"GET /v1/event-replays/{jobID}":                                     "GetEventReplayBackfill",

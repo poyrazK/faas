@@ -19,7 +19,7 @@ export type RealtimeUsageHour = {
    */
   connection_seconds: number;
   /**
-   * Messages sent to clients
+   * Messages sent to clients, one per recipient.
    */
   delivered_messages: number;
   /**

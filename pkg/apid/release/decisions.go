@@ -31,6 +31,10 @@ func WorkerDecision(decision *api.RolloutDecision, kind string) (json.RawMessage
 	if decision == nil {
 		return nil, nil
 	}
+	if decision.Rule == api.RolloutRuleHoldEventLoss || decision.Rule == api.RolloutRuleAdvanceEventLoss ||
+		decision.Rule == api.RolloutRuleAbortEventLossTimeout || decision.EventLossPromotion != nil {
+		return nil, fmt.Errorf("event loss decisions are recorded by the control plane")
+	}
 	if err := decision.Validate(); err != nil {
 		return nil, err
 	}

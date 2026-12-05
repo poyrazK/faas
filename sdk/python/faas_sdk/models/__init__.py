@@ -345,6 +345,7 @@ from .app_webhook_retry_delivery_response import AppWebhookRetryDeliveryResponse
 from .applied_build import AppliedBuild
 from .apply_app_scaling_request import ApplyAppScalingRequest
 from .apply_cached_project_plan_request import ApplyCachedProjectPlanRequest
+from .apply_release_event_execution_recovery_body import ApplyReleaseEventExecutionRecoveryBody
 from .apply_response import ApplyResponse
 from .apply_response_apps_item import ApplyResponseAppsItem
 from .apps_metrics_response import AppsMetricsResponse
@@ -1021,6 +1022,11 @@ from .event_execution_lineage_retry_job_control_filters_action import EventExecu
 from .event_execution_lineage_retry_job_control_filters_credential_type import (
     EventExecutionLineageRetryJobControlFiltersCredentialType,
 )
+from .event_loss_canary_hold import EventLossCanaryHold
+from .event_loss_gate import EventLossGate
+from .event_loss_gate_status import EventLossGateStatus
+from .event_loss_promotion_policy import EventLossPromotionPolicy
+from .event_loss_promotion_report import EventLossPromotionReport
 from .event_recovery_execution import EventRecoveryExecution
 from .event_recovery_execution_evidence_source import EventRecoveryExecutionEvidenceSource
 from .event_recovery_execution_finished_webhook_payload import EventRecoveryExecutionFinishedWebhookPayload
@@ -1043,9 +1049,32 @@ from .event_recovery_finished_webhook_payload_mode import EventRecoveryFinishedW
 from .event_recovery_finished_webhook_payload_outcome import EventRecoveryFinishedWebhookPayloadOutcome
 from .event_recovery_finished_webhook_payload_pending_count import EventRecoveryFinishedWebhookPayloadPendingCount
 from .event_recovery_finished_webhook_payload_state import EventRecoveryFinishedWebhookPayloadState
+from .event_recovery_item import EventRecoveryItem
+from .event_recovery_item_reason import EventRecoveryItemReason
+from .event_recovery_item_state import EventRecoveryItemState
+from .event_recovery_items import EventRecoveryItems
+from .event_recovery_job import EventRecoveryJob
+from .event_recovery_job_coverage import EventRecoveryJobCoverage
+from .event_recovery_job_state import EventRecoveryJobState
 from .event_recovery_request import EventRecoveryRequest
 from .event_recovery_request_mode import EventRecoveryRequestMode
 from .event_recovery_request_outcome import EventRecoveryRequestOutcome
+from .event_replay_backfill_job_response import EventReplayBackfillJobResponse
+from .event_replay_backfill_job_response_consumer_kind import EventReplayBackfillJobResponseConsumerKind
+from .event_replay_backfill_job_response_duplicate_policy import EventReplayBackfillJobResponseDuplicatePolicy
+from .event_replay_backfill_job_response_last_failure import EventReplayBackfillJobResponseLastFailure
+from .event_replay_backfill_job_response_state import EventReplayBackfillJobResponseState
+from .event_replay_backfill_progress import EventReplayBackfillProgress
+from .event_replay_backfill_retry_response import EventReplayBackfillRetryResponse
+from .event_routing_impact_change import EventRoutingImpactChange
+from .event_routing_impact_example import EventRoutingImpactExample
+from .event_routing_impact_response import EventRoutingImpactResponse
+from .event_routing_impact_response_gain_reasons import EventRoutingImpactResponseGainReasons
+from .event_routing_impact_response_loss_reasons import EventRoutingImpactResponseLossReasons
+from .event_routing_retry_policy import EventRoutingRetryPolicy
+from .event_subscription_spec import EventSubscriptionSpec
+from .event_subscription_spec_filter import EventSubscriptionSpecFilter
+from .event_subscription_spec_work_action import EventSubscriptionSpecWorkAction
 from .event_workflow_recovery_plan import EventWorkflowRecoveryPlan
 from .event_workflow_recovery_target import EventWorkflowRecoveryTarget
 from .execution_artifact_input import ExecutionArtifactInput
@@ -1385,6 +1414,9 @@ from .list_org_activity_response import ListOrgActivityResponse
 from .list_org_api_keys_response import ListOrgAPIKeysResponse
 from .list_org_bucket_objects_response_200 import ListOrgBucketObjectsResponse200
 from .list_org_bucket_objects_response_200_items_item import ListOrgBucketObjectsResponse200ItemsItem
+from .list_release_event_routing_incident_handler_retry_selections_filter import (
+    ListReleaseEventRoutingIncidentHandlerRetrySelectionsFilter,
+)
 from .list_schedule_occurrences_response import ListScheduleOccurrencesResponse
 from .list_secrets_for_account_response import ListSecretsForAccountResponse
 from .list_stored_workflow_live_baselines_response import ListStoredWorkflowLiveBaselinesResponse
@@ -2752,6 +2784,124 @@ from .release_efficiency_measurements import ReleaseEfficiencyMeasurements
 from .release_efficiency_response import ReleaseEfficiencyResponse
 from .release_efficiency_response_status import ReleaseEfficiencyResponseStatus
 from .release_efficiency_window import ReleaseEfficiencyWindow
+from .release_event_execution_recovery_preview import ReleaseEventExecutionRecoveryPreview
+from .release_event_execution_recovery_preview_skipped import ReleaseEventExecutionRecoveryPreviewSkipped
+from .release_event_execution_watch import ReleaseEventExecutionWatch
+from .release_event_execution_watch_on_breach import ReleaseEventExecutionWatchOnBreach
+from .release_event_execution_watch_reason import ReleaseEventExecutionWatchReason
+from .release_event_execution_watch_status import ReleaseEventExecutionWatchStatus
+from .release_event_handler_check import ReleaseEventHandlerCheck
+from .release_event_handler_check_status import ReleaseEventHandlerCheckStatus
+from .release_event_handler_delivery_evidence import ReleaseEventHandlerDeliveryEvidence
+from .release_event_handler_delivery_evidence_stage import ReleaseEventHandlerDeliveryEvidenceStage
+from .release_event_handler_delivery_evidence_status import ReleaseEventHandlerDeliveryEvidenceStatus
+from .release_event_handler_event_evidence import ReleaseEventHandlerEventEvidence
+from .release_event_handler_event_evidence_status import ReleaseEventHandlerEventEvidenceStatus
+from .release_event_handler_result import ReleaseEventHandlerResult
+from .release_event_handler_result_status import ReleaseEventHandlerResultStatus
+from .release_event_handler_subscriber import ReleaseEventHandlerSubscriber
+from .release_event_loss_rollback import ReleaseEventLossRollback
+from .release_event_loss_rollback_status import ReleaseEventLossRollbackStatus
+from .release_event_loss_rollback_trigger import ReleaseEventLossRollbackTrigger
+from .release_event_loss_watch import ReleaseEventLossWatch
+from .release_event_loss_watch_on_breach import ReleaseEventLossWatchOnBreach
+from .release_event_loss_watch_reason import ReleaseEventLossWatchReason
+from .release_event_loss_watch_status import ReleaseEventLossWatchStatus
+from .release_event_recovery_job import ReleaseEventRecoveryJob
+from .release_event_recovery_job_state import ReleaseEventRecoveryJobState
+from .release_event_recovery_preview import ReleaseEventRecoveryPreview
+from .release_event_recovery_preview_skipped import ReleaseEventRecoveryPreviewSkipped
+from .release_event_recovery_receipt import ReleaseEventRecoveryReceipt
+from .release_event_recovery_request import ReleaseEventRecoveryRequest
+from .release_event_recovery_status import ReleaseEventRecoveryStatus
+from .release_event_recovery_target import ReleaseEventRecoveryTarget
+from .release_event_routing_deferred_retry import ReleaseEventRoutingDeferredRetry
+from .release_event_routing_deferred_retry_reason import ReleaseEventRoutingDeferredRetryReason
+from .release_event_routing_deferred_retry_state import ReleaseEventRoutingDeferredRetryState
+from .release_event_routing_handler_followup_preview import ReleaseEventRoutingHandlerFollowupPreview
+from .release_event_routing_handler_followup_preview_item import ReleaseEventRoutingHandlerFollowupPreviewItem
+from .release_event_routing_handler_followup_preview_item_reason import (
+    ReleaseEventRoutingHandlerFollowupPreviewItemReason,
+)
+from .release_event_routing_handler_followup_request import ReleaseEventRoutingHandlerFollowupRequest
+from .release_event_routing_handler_retry_item_recovery import ReleaseEventRoutingHandlerRetryItemRecovery
+from .release_event_routing_handler_retry_item_recovery_status import ReleaseEventRoutingHandlerRetryItemRecoveryStatus
+from .release_event_routing_handler_retry_protection_expiring_webhook_payload import (
+    ReleaseEventRoutingHandlerRetryProtectionExpiringWebhookPayload,
+)
+from .release_event_routing_handler_retry_selection import ReleaseEventRoutingHandlerRetrySelection
+from .release_event_routing_handler_retry_selection_finished_webhook_payload import (
+    ReleaseEventRoutingHandlerRetrySelectionFinishedWebhookPayload,
+)
+from .release_event_routing_handler_retry_selection_item import ReleaseEventRoutingHandlerRetrySelectionItem
+from .release_event_routing_handler_retry_selection_item_capacity_wait_scope import (
+    ReleaseEventRoutingHandlerRetrySelectionItemCapacityWaitScope,
+)
+from .release_event_routing_handler_retry_selection_item_last_attempt_trigger import (
+    ReleaseEventRoutingHandlerRetrySelectionItemLastAttemptTrigger,
+)
+from .release_event_routing_handler_retry_selection_item_outcome import (
+    ReleaseEventRoutingHandlerRetrySelectionItemOutcome,
+)
+from .release_event_routing_handler_retry_selection_item_reason import (
+    ReleaseEventRoutingHandlerRetrySelectionItemReason,
+)
+from .release_event_routing_handler_retry_selection_item_state import ReleaseEventRoutingHandlerRetrySelectionItemState
+from .release_event_routing_handler_retry_selection_item_wait_reason import (
+    ReleaseEventRoutingHandlerRetrySelectionItemWaitReason,
+)
+from .release_event_routing_handler_retry_selection_outcome_counts import (
+    ReleaseEventRoutingHandlerRetrySelectionOutcomeCounts,
+)
+from .release_event_routing_handler_retry_selection_page import ReleaseEventRoutingHandlerRetrySelectionPage
+from .release_event_routing_handler_retry_selection_request import ReleaseEventRoutingHandlerRetrySelectionRequest
+from .release_event_routing_handler_retry_selection_summary import ReleaseEventRoutingHandlerRetrySelectionSummary
+from .release_event_routing_handler_retry_selection_summary_status import (
+    ReleaseEventRoutingHandlerRetrySelectionSummaryStatus,
+)
+from .release_event_routing_impact import ReleaseEventRoutingImpact
+from .release_event_routing_impact_coverage import ReleaseEventRoutingImpactCoverage
+from .release_event_routing_impact_finding import ReleaseEventRoutingImpactFinding
+from .release_event_routing_impact_finding_kind import ReleaseEventRoutingImpactFindingKind
+from .release_event_routing_receipt_evidence import ReleaseEventRoutingReceiptEvidence
+from .release_event_routing_receipt_recovery import ReleaseEventRoutingReceiptRecovery
+from .release_event_routing_receipt_watch import ReleaseEventRoutingReceiptWatch
+from .release_event_routing_receipt_watch_request import ReleaseEventRoutingReceiptWatchRequest
+from .release_event_routing_receipt_watch_status import ReleaseEventRoutingReceiptWatchStatus
+from .release_event_routing_recovery_finished_webhook_payload import ReleaseEventRoutingRecoveryFinishedWebhookPayload
+from .release_event_routing_recovery_finished_webhook_payload_outcome import (
+    ReleaseEventRoutingRecoveryFinishedWebhookPayloadOutcome,
+)
+from .release_event_routing_recovery_finished_webhook_payload_stage import (
+    ReleaseEventRoutingRecoveryFinishedWebhookPayloadStage,
+)
+from .release_event_routing_recovery_group import ReleaseEventRoutingRecoveryGroup
+from .release_event_routing_recovery_preview import ReleaseEventRoutingRecoveryPreview
+from .release_event_routing_recovery_retry_request import ReleaseEventRoutingRecoveryRetryRequest
+from .release_event_routing_recovery_status import ReleaseEventRoutingRecoveryStatus
+from .release_event_routing_recovery_status_item import ReleaseEventRoutingRecoveryStatusItem
+from .release_event_routing_recovery_status_item_status import ReleaseEventRoutingRecoveryStatusItemStatus
+from .release_event_routing_retry_batch import ReleaseEventRoutingRetryBatch
+from .release_event_routing_retry_batch_cancellation import ReleaseEventRoutingRetryBatchCancellation
+from .release_event_routing_retry_batch_delivery import ReleaseEventRoutingRetryBatchDelivery
+from .release_event_routing_retry_batch_delivery_routing_state import ReleaseEventRoutingRetryBatchDeliveryRoutingState
+from .release_event_routing_retry_batch_delivery_status import ReleaseEventRoutingRetryBatchDeliveryStatus
+from .release_event_routing_retry_batch_finished_webhook_payload import (
+    ReleaseEventRoutingRetryBatchFinishedWebhookPayload,
+)
+from .release_event_routing_retry_batch_handler_replay import ReleaseEventRoutingRetryBatchHandlerReplay
+from .release_event_routing_retry_batch_handler_request import ReleaseEventRoutingRetryBatchHandlerRequest
+from .release_event_routing_retry_batch_item import ReleaseEventRoutingRetryBatchItem
+from .release_event_routing_retry_batch_item_reason import ReleaseEventRoutingRetryBatchItemReason
+from .release_event_routing_retry_batch_item_state import ReleaseEventRoutingRetryBatchItemState
+from .release_event_routing_retry_batch_outcome_counts import ReleaseEventRoutingRetryBatchOutcomeCounts
+from .release_event_routing_retry_batch_page import ReleaseEventRoutingRetryBatchPage
+from .release_event_routing_retry_batch_request import ReleaseEventRoutingRetryBatchRequest
+from .release_event_routing_retry_batch_summary import ReleaseEventRoutingRetryBatchSummary
+from .release_event_routing_retry_handler_finished_item import ReleaseEventRoutingRetryHandlerFinishedItem
+from .release_event_routing_retry_handler_finished_webhook_payload import (
+    ReleaseEventRoutingRetryHandlerFinishedWebhookPayload,
+)
 from .release_freeze import ReleaseFreeze
 from .release_freeze_kind import ReleaseFreezeKind
 from .release_freeze_source import ReleaseFreezeSource
@@ -3821,6 +3971,7 @@ __all__ = (
     "AppLogDrainResponseKind",
     "ApplyAppScalingRequest",
     "ApplyCachedProjectPlanRequest",
+    "ApplyReleaseEventExecutionRecoveryBody",
     "ApplyResponse",
     "ApplyResponseAppsItem",
     "AppManifest",
@@ -4591,6 +4742,11 @@ __all__ = (
     "EventExecutionLineageRetryJobControlFilters",
     "EventExecutionLineageRetryJobControlFiltersAction",
     "EventExecutionLineageRetryJobControlFiltersCredentialType",
+    "EventLossCanaryHold",
+    "EventLossGate",
+    "EventLossGateStatus",
+    "EventLossPromotionPolicy",
+    "EventLossPromotionReport",
     "EventRecoveryExecution",
     "EventRecoveryExecutionEvidenceSource",
     "EventRecoveryExecutionFinishedWebhookPayload",
@@ -4607,9 +4763,32 @@ __all__ = (
     "EventRecoveryFinishedWebhookPayloadOutcome",
     "EventRecoveryFinishedWebhookPayloadPendingCount",
     "EventRecoveryFinishedWebhookPayloadState",
+    "EventRecoveryItem",
+    "EventRecoveryItemReason",
+    "EventRecoveryItems",
+    "EventRecoveryItemState",
+    "EventRecoveryJob",
+    "EventRecoveryJobCoverage",
+    "EventRecoveryJobState",
     "EventRecoveryRequest",
     "EventRecoveryRequestMode",
     "EventRecoveryRequestOutcome",
+    "EventReplayBackfillJobResponse",
+    "EventReplayBackfillJobResponseConsumerKind",
+    "EventReplayBackfillJobResponseDuplicatePolicy",
+    "EventReplayBackfillJobResponseLastFailure",
+    "EventReplayBackfillJobResponseState",
+    "EventReplayBackfillProgress",
+    "EventReplayBackfillRetryResponse",
+    "EventRoutingImpactChange",
+    "EventRoutingImpactExample",
+    "EventRoutingImpactResponse",
+    "EventRoutingImpactResponseGainReasons",
+    "EventRoutingImpactResponseLossReasons",
+    "EventRoutingRetryPolicy",
+    "EventSubscriptionSpec",
+    "EventSubscriptionSpecFilter",
+    "EventSubscriptionSpecWorkAction",
     "EventWorkflowRecoveryPlan",
     "EventWorkflowRecoveryTarget",
     "ExecutionArtifactInput",
@@ -4939,6 +5118,7 @@ __all__ = (
     "ListOrgAPIKeysResponse",
     "ListOrgBucketObjectsResponse200",
     "ListOrgBucketObjectsResponse200ItemsItem",
+    "ListReleaseEventRoutingIncidentHandlerRetrySelectionsFilter",
     "ListScheduleOccurrencesResponse",
     "ListSecretsForAccountResponse",
     "ListStoredWorkflowLiveBaselinesResponse",
@@ -6172,6 +6352,96 @@ __all__ = (
     "ReleaseEfficiencyResponse",
     "ReleaseEfficiencyResponseStatus",
     "ReleaseEfficiencyWindow",
+    "ReleaseEventExecutionRecoveryPreview",
+    "ReleaseEventExecutionRecoveryPreviewSkipped",
+    "ReleaseEventExecutionWatch",
+    "ReleaseEventExecutionWatchOnBreach",
+    "ReleaseEventExecutionWatchReason",
+    "ReleaseEventExecutionWatchStatus",
+    "ReleaseEventHandlerCheck",
+    "ReleaseEventHandlerCheckStatus",
+    "ReleaseEventHandlerDeliveryEvidence",
+    "ReleaseEventHandlerDeliveryEvidenceStage",
+    "ReleaseEventHandlerDeliveryEvidenceStatus",
+    "ReleaseEventHandlerEventEvidence",
+    "ReleaseEventHandlerEventEvidenceStatus",
+    "ReleaseEventHandlerResult",
+    "ReleaseEventHandlerResultStatus",
+    "ReleaseEventHandlerSubscriber",
+    "ReleaseEventLossRollback",
+    "ReleaseEventLossRollbackStatus",
+    "ReleaseEventLossRollbackTrigger",
+    "ReleaseEventLossWatch",
+    "ReleaseEventLossWatchOnBreach",
+    "ReleaseEventLossWatchReason",
+    "ReleaseEventLossWatchStatus",
+    "ReleaseEventRecoveryJob",
+    "ReleaseEventRecoveryJobState",
+    "ReleaseEventRecoveryPreview",
+    "ReleaseEventRecoveryPreviewSkipped",
+    "ReleaseEventRecoveryReceipt",
+    "ReleaseEventRecoveryRequest",
+    "ReleaseEventRecoveryStatus",
+    "ReleaseEventRecoveryTarget",
+    "ReleaseEventRoutingDeferredRetry",
+    "ReleaseEventRoutingDeferredRetryReason",
+    "ReleaseEventRoutingDeferredRetryState",
+    "ReleaseEventRoutingHandlerFollowupPreview",
+    "ReleaseEventRoutingHandlerFollowupPreviewItem",
+    "ReleaseEventRoutingHandlerFollowupPreviewItemReason",
+    "ReleaseEventRoutingHandlerFollowupRequest",
+    "ReleaseEventRoutingHandlerRetryItemRecovery",
+    "ReleaseEventRoutingHandlerRetryItemRecoveryStatus",
+    "ReleaseEventRoutingHandlerRetryProtectionExpiringWebhookPayload",
+    "ReleaseEventRoutingHandlerRetrySelection",
+    "ReleaseEventRoutingHandlerRetrySelectionFinishedWebhookPayload",
+    "ReleaseEventRoutingHandlerRetrySelectionItem",
+    "ReleaseEventRoutingHandlerRetrySelectionItemCapacityWaitScope",
+    "ReleaseEventRoutingHandlerRetrySelectionItemLastAttemptTrigger",
+    "ReleaseEventRoutingHandlerRetrySelectionItemOutcome",
+    "ReleaseEventRoutingHandlerRetrySelectionItemReason",
+    "ReleaseEventRoutingHandlerRetrySelectionItemState",
+    "ReleaseEventRoutingHandlerRetrySelectionItemWaitReason",
+    "ReleaseEventRoutingHandlerRetrySelectionOutcomeCounts",
+    "ReleaseEventRoutingHandlerRetrySelectionPage",
+    "ReleaseEventRoutingHandlerRetrySelectionRequest",
+    "ReleaseEventRoutingHandlerRetrySelectionSummary",
+    "ReleaseEventRoutingHandlerRetrySelectionSummaryStatus",
+    "ReleaseEventRoutingImpact",
+    "ReleaseEventRoutingImpactCoverage",
+    "ReleaseEventRoutingImpactFinding",
+    "ReleaseEventRoutingImpactFindingKind",
+    "ReleaseEventRoutingReceiptEvidence",
+    "ReleaseEventRoutingReceiptRecovery",
+    "ReleaseEventRoutingReceiptWatch",
+    "ReleaseEventRoutingReceiptWatchRequest",
+    "ReleaseEventRoutingReceiptWatchStatus",
+    "ReleaseEventRoutingRecoveryFinishedWebhookPayload",
+    "ReleaseEventRoutingRecoveryFinishedWebhookPayloadOutcome",
+    "ReleaseEventRoutingRecoveryFinishedWebhookPayloadStage",
+    "ReleaseEventRoutingRecoveryGroup",
+    "ReleaseEventRoutingRecoveryPreview",
+    "ReleaseEventRoutingRecoveryRetryRequest",
+    "ReleaseEventRoutingRecoveryStatus",
+    "ReleaseEventRoutingRecoveryStatusItem",
+    "ReleaseEventRoutingRecoveryStatusItemStatus",
+    "ReleaseEventRoutingRetryBatch",
+    "ReleaseEventRoutingRetryBatchCancellation",
+    "ReleaseEventRoutingRetryBatchDelivery",
+    "ReleaseEventRoutingRetryBatchDeliveryRoutingState",
+    "ReleaseEventRoutingRetryBatchDeliveryStatus",
+    "ReleaseEventRoutingRetryBatchFinishedWebhookPayload",
+    "ReleaseEventRoutingRetryBatchHandlerReplay",
+    "ReleaseEventRoutingRetryBatchHandlerRequest",
+    "ReleaseEventRoutingRetryBatchItem",
+    "ReleaseEventRoutingRetryBatchItemReason",
+    "ReleaseEventRoutingRetryBatchItemState",
+    "ReleaseEventRoutingRetryBatchOutcomeCounts",
+    "ReleaseEventRoutingRetryBatchPage",
+    "ReleaseEventRoutingRetryBatchRequest",
+    "ReleaseEventRoutingRetryBatchSummary",
+    "ReleaseEventRoutingRetryHandlerFinishedItem",
+    "ReleaseEventRoutingRetryHandlerFinishedWebhookPayload",
     "ReleaseFreeze",
     "ReleaseFreezeKind",
     "ReleaseFreezeSource",

@@ -26,6 +26,7 @@ from ..models.event_replay_backfill_job_response_state import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.event_recovery_execution_summary import EventRecoveryExecutionSummary
     from ..models.event_replay_backfill_progress import EventReplayBackfillProgress
 
 
@@ -55,6 +56,14 @@ class EventReplayBackfillJobResponse:
     """Durable scan outcomes and current routing state for a backfill job."""
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    release_deployment_id: UUID | Unset = UNSET
+    """Rolled-back deployment whose recovery approved this job."""
+    execution: EventRecoveryExecutionSummary | Unset = UNSET
+    """Observations of admitted execution- and workflow-mode recovery and release recovery backfill items. Both
+    modes prefer the first saved terminal result, then live evidence of the exact admitted generation. Later native
+    resumes report superseded only without an earlier saved terminal result. Missing evidence without a saved result
+    is unknown. Native failed/dead runs count as failed. Counts sum to tracked_count and are separate from job
+    admission state. Omitted for routing recovery. Saved results in both modes share recovery job retention."""
     workflow_name: str | Unset = UNSET
     """Workflow name for workflow jobs."""
     workflow_revision: str | Unset = UNSET
@@ -95,6 +104,14 @@ class EventReplayBackfillJobResponse:
         created_at = self.created_at.isoformat()
 
         updated_at = self.updated_at.isoformat()
+
+        release_deployment_id: str | Unset = UNSET
+        if not isinstance(self.release_deployment_id, Unset):
+            release_deployment_id = str(self.release_deployment_id)
+
+        execution: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.execution, Unset):
+            execution = self.execution.to_dict()
 
         workflow_name = self.workflow_name
 
@@ -137,6 +154,10 @@ class EventReplayBackfillJobResponse:
                 "updated_at": updated_at,
             }
         )
+        if release_deployment_id is not UNSET:
+            field_dict["release_deployment_id"] = release_deployment_id
+        if execution is not UNSET:
+            field_dict["execution"] = execution
         if workflow_name is not UNSET:
             field_dict["workflow_name"] = workflow_name
         if workflow_revision is not UNSET:
@@ -156,6 +177,7 @@ class EventReplayBackfillJobResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.event_recovery_execution_summary import EventRecoveryExecutionSummary
         from ..models.event_replay_backfill_progress import EventReplayBackfillProgress
 
         d = dict(src_dict)
@@ -184,6 +206,20 @@ class EventReplayBackfillJobResponse:
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
         updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
+
+        _release_deployment_id = d.pop("release_deployment_id", UNSET)
+        release_deployment_id: UUID | Unset
+        if isinstance(_release_deployment_id, Unset):
+            release_deployment_id = UNSET
+        else:
+            release_deployment_id = UUID(_release_deployment_id)
+
+        _execution = d.pop("execution", UNSET)
+        execution: EventRecoveryExecutionSummary | Unset
+        if isinstance(_execution, Unset):
+            execution = UNSET
+        else:
+            execution = EventRecoveryExecutionSummary.from_dict(_execution)
 
         workflow_name = d.pop("workflow_name", UNSET)
 
@@ -233,6 +269,8 @@ class EventReplayBackfillJobResponse:
             progress=progress,
             created_at=created_at,
             updated_at=updated_at,
+            release_deployment_id=release_deployment_id,
+            execution=execution,
             workflow_name=workflow_name,
             workflow_revision=workflow_revision,
             subscription_id=subscription_id,
