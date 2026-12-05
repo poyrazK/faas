@@ -9,11 +9,15 @@ import (
 	"strings"
 )
 
-// ChargeBytes is each running VM's guest memory, anon + shmem + zswap pool
-// bytes from its cgroup's memory.stat (ADR-20261205174347 §4), keyed like
-// ResidentBytes. It leaves out the host page cache of the VM's drives that
-// memory.current counts, which is reclaimable, and keeps the compressed pool
-// of a frozen guest whose pages went to zswap. A scope whose memory.stat
+// ChargeBytes is each running VM's guest memory, anon + shmem + file_mapped
+// + zswap pool bytes from its cgroup's memory.stat (ADR-20261205174347 §4),
+// keyed like ResidentBytes. It leaves out the host page cache of the VM's
+// drives that memory.current counts, which is reclaimable and unmapped
+// (Firecracker reads drives with pread), and keeps the compressed pool of a
+// frozen guest whose pages went to zswap. file_mapped holds the guest
+// memory of a VM restored from a snapshot that it has read but not written:
+// the restore maps the snapshot file privately, so those pages are file
+// pages, not anon. A scope whose memory.stat
 // cannot be read is left out. The boolean is false on non-Linux hosts.
 func ChargeBytes() (map[string]int64, bool) {
 	if runtime.GOOS != "linux" {
@@ -34,8 +38,8 @@ func chargeBytesAt(root string) map[string]int64 {
 	return out
 }
 
-// readChargeBytes sums memory.stat's anon, shmem and zswap. ok is false
-// when the file cannot be read or has no anon line.
+// readChargeBytes sums memory.stat's anon, shmem, file_mapped and zswap. ok
+// is false when the file cannot be read or has no anon line.
 func readChargeBytes(path string) (int64, bool) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -51,7 +55,7 @@ func readChargeBytes(path string) (int64, bool) {
 			continue
 		}
 		switch key {
-		case "anon", "shmem", "zswap":
+		case "anon", "shmem", "file_mapped", "zswap":
 			n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 			if err != nil {
 				return 0, false
