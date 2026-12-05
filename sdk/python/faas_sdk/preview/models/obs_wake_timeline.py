@@ -24,7 +24,7 @@ class ObsWakeTimeline:
     truncated: bool
     """True when the wake recorded more than 1000 events."""
     subject: str | Unset = UNSET
-    """The first subject the events name (the app)"""
+    """The first subject the events name (the app), when any does."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

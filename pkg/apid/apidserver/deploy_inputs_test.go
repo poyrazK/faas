@@ -88,9 +88,21 @@ func TestCreateDeploymentMultipart_ReconcilesManifestEventSubscriptions(t *testi
 			if err != nil {
 				t.Fatalf("AppBySlug: %v", err)
 			}
-			subs, err := e.store.ListEventSubscriptionsForApp(context.Background(), app.ID)
+			ctx := t.Context()
+			subs, err := e.store.ListEventSubscriptionsForApp(ctx, app.ID)
+			if err != nil || len(subs) != 0 {
+				t.Fatalf("subscriptions before cutover = %v, %v", subs, err)
+			}
+			var deployment api.DeploymentResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &deployment); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.store.MarkDeploymentLive(ctx, deployment.ID); err != nil {
+				t.Fatal(err)
+			}
+			subs, err = e.store.ListEventSubscriptionsForApp(ctx, app.ID)
 			if err != nil {
-				t.Fatalf("ListEventSubscriptionsForApp: %v", err)
+				t.Fatal(err)
 			}
 			if len(subs) != tc.wantSubs {
 				t.Fatalf("subscriptions = %d, want %d (%+v)", len(subs), tc.wantSubs, subs)

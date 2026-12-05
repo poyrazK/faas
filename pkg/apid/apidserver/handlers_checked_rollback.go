@@ -120,6 +120,13 @@ func (s *server) persistCheckedRollback(ctx context.Context, acct state.Account,
 	}
 	operation, err := store.CreateCheckedRollback(ctx, acct.ID, app.ID, target.ID, currentID, req.Reason)
 	if err != nil {
+		var refused *state.ReleaseEventLossRollbackRefusal
+		if errors.As(err, &refused) {
+			return operation, target, api.NewProblem(http.StatusConflict, refused.Code, "Event watch rollback blocked", "The watch's rollback safety checks did not pass.")
+		}
+		if errors.Is(err, state.ErrReleaseEventLossAwaitingSample) {
+			return operation, target, api.ErrCapacity("Event loss rollback is waiting for a fresh, fully checked sample.")
+		}
 		if problem := rollbackAttemptProblem(err); problem != nil {
 			return operation, target, problem
 		}

@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} — onebox faas</title>
+  <style nonce="{{.Nonce}}">
+    :root { color-scheme: light dark; }
+    body { font-family: ui-sans-serif, system-ui, sans-serif; margin: 0 auto; max-width: 70rem; padding: 0 1.5rem; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 1rem 0; border-bottom: 1px solid GrayText; }
+    nav { display: flex; flex-wrap: wrap; gap: 1rem; }
+    main { padding: 1rem 0 2rem; }
+    h1 { margin: 0.25rem 0 1rem; }
+    h2, h3, h4 { margin: 0 0 0.65rem; }
+    form { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; margin-bottom: 1.5rem; }
+    label { flex: 1 1 12rem; display: grid; gap: 0.35rem; }
+    input, button { font: inherit; padding: 0.45rem 0.6rem; }
+    input { min-width: 0; }
+    .replay { display: block; margin-top: 0.75rem; }
+    .replay form { display: block; margin: 0.5rem 0; }
+    .receipt, article { border: 1px solid GrayText; border-radius: 0.45rem; padding: 1rem; margin-bottom: 1rem; }
+    .receipt dl, .stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0.75rem 1.5rem; }
+    dl, dd { margin: 0; }
+    dt, .label { color: GrayText; font-size: 0.875rem; }
+    code, dd, .message { overflow-wrap: anywhere; }
+    .label { margin: 0 0 0.35rem; }
+    .message { margin: 0.5rem 0; }
+    .attempts { border-top: 1px solid GrayText; margin-top: 1rem; padding-top: 1rem; }
+    .table-scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 0.75rem; }
+    th, td { border-bottom: 1px solid GrayText; padding: 0.45rem 0.6rem; text-align: left; vertical-align: top; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>onebox faas</strong>
+    <nav aria-label="Dashboard">
+      <a href="/dashboard/">Overview</a>
+      <a href="/dashboard/apps">Apps</a>
+      <a href="/dashboard/failed-events">Failed events</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Event receipt</h1>
+    <form method="get" action="/dashboard/failed-events/event">
+      <label>Event source<input name="source" value="{{.Data.Source}}" required maxlength="256"></label>
+      <label>Event ID<input name="id" value="{{.Data.ID}}" required maxlength="256"></label>
+      <button type="submit">Find event</button>
+    </form>
+    {{if .Data.ErrorMessage}}<p role="alert">{{.Data.ErrorMessage}}</p>{{end}}
+    {{if .Data.ReplayMessage}}<p role="status">{{.Data.ReplayMessage}}</p>{{end}}
+    {{with .Data.Receipt}}
+      <section class="receipt" aria-label="Receipt summary">
+        <h2><code>{{.EventType}}</code></h2>
+        <dl>
+          <div><dt>Source</dt><dd><code>{{.EventSource}}</code></dd></div>
+          <div><dt>Event ID</dt><dd><code>{{.EventID}}</code></dd></div>
+          <div><dt>Accepted</dt><dd><time datetime="{{.AcceptedAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{.AcceptedAt.UTC.Format "2006-01-02 15:04:05 UTC"}}</time></dd></div>
+          {{if .SchemaVersion}}<div><dt>Schema version</dt><dd><code>{{.SchemaVersion}}</code></dd></div>{{end}}
+          {{with .RoutingSettledAt}}<div><dt>Routing settled</dt><dd>{{.UTC.Format "2006-01-02 15:04:05 UTC"}}</dd></div>{{end}}
+          {{with .RetainUntil}}<div><dt>Retained until</dt><dd>{{.UTC.Format "2006-01-02 15:04:05 UTC"}}</dd></div>{{end}}
+        </dl>
+      </section>
+      <section aria-labelledby="event-recipients">
+        <h2 id="event-recipients">Recipients</h2>
+        {{if not .SnapshotCaptured}}<p>The recipient snapshot is unavailable for this receipt.</p>{{end}}
+        {{range $.Data.Recipients}}
+          <article>
+            <h3>{{if .AppSlug}}{{.AppSlug}}{{else if .AppID}}App <code>{{.AppID}}</code>{{else}}Recipient{{end}}</h3>
+            <p class="label">{{if .WorkflowName}}Workflow <code>{{.WorkflowName}}</code>{{else}}Subscription <code>{{.SubscriptionID}}</code>{{end}}{{if eq .Origin "backfill"}} · Backfill{{end}}</p>
+            <div class="stages">
+              <div>
+                <h4>Routing</h4>
+                <p class="message"><code>{{.Routing.State}}</code> · {{.Routing.Attempts}} attempts{{with .Routing.Generation}} · generation {{.}}{{end}}</p>
+                {{with .RoutingReason}}<p class="message">{{.}}</p>{{end}}
+                {{if and .Routing.CapacityScope (eq .Routing.State "pending")}}<p class="message">Waiting for <code>{{.Routing.CapacityScope}}</code> capacity.</p>{{end}}
+                {{with .Routing.FailureCode}}<p class="message"><code>{{.}}</code></p>{{end}}
+                {{with .Routing.RetryStopReason}}<p class="message">Retry stopped · <code>{{.}}</code></p>{{end}}
+                {{with .Routing.LastError}}<p class="message">{{.}}</p>{{end}}
+                {{with .Routing.NextAttemptAt}}<p class="message">Next routing attempt {{.UTC.Format "2006-01-02 15:04:05 UTC"}}</p>{{end}}
+                {{if and .RoutingAttemptsURL (not .RoutingAttemptsSelected)}}<p><a href="{{.RoutingAttemptsURL}}">View routing attempts</a></p>{{end}}
+                {{if .RoutingRetryExpired}}<p>The delivery deadline has passed.</p>{{end}}
+                {{if and .RoutingRetryURL $.Data.ActionCSRF}}
+                  <details class="replay">
+                    <summary>Retry routing</summary>
+                    <form action="{{.RoutingRetryURL}}" method="post">
+                      <p>Retry routing for <strong>{{.AppSlug}}</strong>, subscription <code>{{.SubscriptionID}}</code>.</p>
+                      {{with .Routing.DeliveryDeadlineAt}}<p>Delivery deadline {{.UTC.Format "2006-01-02 15:04:05 UTC"}}</p>{{end}}
+                      <input type="hidden" name="csrf_token" value="{{$.Data.ActionCSRF}}">
+                      <input type="hidden" name="routing_generation" value="{{.Routing.Generation}}">
+                      <button type="submit">Queue routing retry</button>
+                    </form>
+                  </details>
+                {{end}}
+              </div>
+              <div>
+                <h4>{{if .WorkflowName}}Workflow run{{else}}Handler{{end}}</h4>
+                {{if .WorkflowRunID}}
+                  <p class="message"><code>{{.WorkflowRunStatus}}</code> · <code>{{.WorkflowRunID}}</code></p>
+                {{else if .Execution}}
+                  <p class="message"><code>{{.Execution.State}}</code> · {{.Execution.Attempts}} attempts{{if .Execution.ReplayGeneration}} · replay {{.Execution.ReplayGeneration}}{{end}}</p>
+                  {{with .Execution.LastError}}<p class="message">{{.}}</p>{{end}}
+                  {{with .Execution.NextAttemptAt}}<p class="message">Next handler attempt {{.UTC.Format "2006-01-02 15:04:05 UTC"}}</p>{{end}}
+                {{else if .Cancellation}}
+                  <p class="message">{{.Cancellation.CancelledCount}} pending invocations cancelled.</p>
+                {{else if eq .ExecutionUnavailable "record_unavailable"}}
+                  <p class="message">Handler execution record is unavailable.</p>
+                {{else}}
+                  <p class="message">No {{if .WorkflowName}}workflow run{{else}}handler invocation{{end}} recorded.</p>
+                {{end}}
+                {{with .Recovery}}{{with .LatestReplay}}
+                  <p class="message">Latest replay <code>{{.State}}</code> · {{.Attempts}} attempts</p>
+                  {{with .LastError}}<p class="message">{{.}}</p>{{end}}
+                {{end}}{{end}}
+                {{if and .AttemptsURL (not .AttemptsSelected)}}<p><a href="{{.AttemptsURL}}">View handler attempts</a></p>{{end}}
+                {{if and .ReplayURL $.Data.ActionCSRF}}
+                  <details class="replay">
+                    <summary>Recover this recipient</summary>
+                    <form action="{{.ReplayURL}}" method="post">
+                      <p>Replay the dead-lettered handler for <strong>{{.AppSlug}}</strong>, subscription <code>{{.SubscriptionID}}</code>.</p>
+                      <input type="hidden" name="csrf_token" value="{{$.Data.ActionCSRF}}">
+                      <input type="hidden" name="dead_letter_id" value="{{.DeadLetterID}}">
+                      <input type="hidden" name="replay_generation" value="{{.ReplayGeneration}}">
+                      <button type="submit">Replay handler</button>
+                    </form>
+                  </details>
+                {{end}}
+              </div>
+            </div>
+            {{if .RoutingAttemptsSelected}}
+              <section id="routing-attempts" class="attempts" aria-labelledby="routing-attempts-heading">
+                <h4 id="routing-attempts-heading">Routing attempts</h4>
+                {{with .RoutingAttemptsMessage}}<p role="status">{{.}}</p>{{end}}
+                {{if .RoutingAttempts}}
+                  <div class="table-scroll">
+                    <table>
+                      <thead><tr><th scope="col">Time</th><th scope="col">Action</th><th scope="col">Outcome</th><th scope="col">Details</th></tr></thead>
+                      <tbody>
+                        {{range .RoutingAttempts}}
+                          <tr>
+                            <td>{{.OccurredAt.UTC.Format "2006-01-02 15:04:05 UTC"}}</td>
+                            <td>{{if eq .Action "operator_replay"}}Routing retry{{else if eq .Action "backfill_attempt"}}Backfill attempt {{.AttemptNumber}}{{else}}Attempt {{.AttemptNumber}}{{end}}</td>
+                            <td><code>{{.State}}</code></td>
+                            <td>
+                              {{with .FailureCode}}<div><code>{{.}}</code></div>{{end}}
+                              {{with .RetryStopReason}}<div>Retry stopped · <code>{{.}}</code></div>{{end}}
+                              {{with .RoutingReason}}<div>{{.}}</div>{{end}}
+                              {{with .CapacityScope}}<div>Waiting for <code>{{.}}</code> capacity</div>{{end}}
+                              {{with .LastError}}<div class="message">{{.}}</div>{{end}}
+                              {{if .DetailsTruncated}}<div>Details truncated.</div>{{end}}
+                            </td>
+                          </tr>
+                        {{end}}
+                      </tbody>
+                    </table>
+                  </div>
+                {{end}}
+                {{if .OlderRoutingAttemptsURL}}<p><a href="{{.OlderRoutingAttemptsURL}}">Older routing attempts</a></p>{{end}}
+              </section>
+            {{end}}
+            {{if .AttemptsSelected}}
+              <section id="handler-attempts" class="attempts" aria-labelledby="handler-attempts-heading">
+                <h4 id="handler-attempts-heading">Handler attempts</h4>
+                {{with .AttemptsMessage}}<p role="status">{{.}}</p>{{end}}
+                {{if .Attempts}}
+                  <div class="table-scroll">
+                    <table>
+                      <thead><tr><th scope="col">Attempt</th><th scope="col">Started</th><th scope="col">Outcome</th><th scope="col">Error</th></tr></thead>
+                      <tbody>
+                        {{range .Attempts}}
+                          <tr><td>{{.Attempt}}{{if .ReplayGeneration}} · replay {{.ReplayGeneration}}{{end}}</td><td>{{.StartedAt.UTC.Format "2006-01-02 15:04:05 UTC"}}</td><td><code>{{.Outcome}}</code></td><td>{{.ErrorDetail}}</td></tr>
+                        {{end}}
+                      </tbody>
+                    </table>
+                  </div>
+                {{end}}
+                {{if .OlderAttemptsURL}}<p><a href="{{.OlderAttemptsURL}}">Older attempts</a></p>{{end}}
+              </section>
+            {{end}}
+          </article>
+        {{else}}
+          {{if .SnapshotCaptured}}<p>No recipients to display on this page.</p>{{end}}
+        {{end}}
+        {{if $.Data.NextPageURL}}<p><a href="{{$.Data.NextPageURL}}">Next recipients</a></p>{{end}}
+      </section>
+    {{end}}
+  </main>
+</body>
+</html>

@@ -19,7 +19,7 @@ class EdgeWAFReviewResponse:
     """An app's sampled kind=waf detections grouped for a false-positive review."""
 
     since: datetime.datetime
-    """Start of the reviewed window"""
+    """Start of the reviewed window, after the plan clamp."""
     scanned: int
     """Detection events read."""
     truncated: bool

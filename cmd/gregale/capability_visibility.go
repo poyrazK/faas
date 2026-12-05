@@ -260,6 +260,7 @@ var localCommands = map[string]bool{
 	"debug incidents merge":        true,
 	"run tasks validate":           true,
 	"run tasks generate":           true,
+	"events test":                  true,
 	"postgres migration preflight": true,
 }
 

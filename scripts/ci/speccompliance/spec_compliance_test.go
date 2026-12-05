@@ -902,6 +902,10 @@ func init() {
 // they cross the apid/CLI boundary — but they belong to non-public surfaces
 // (CLI device-code, public status page).
 var dtoExclude = map[string]bool{
+	"ReleaseEventHandlerCheckPolicy":         true, // Source manifest declaration.
+	"ReleaseEventHandlerFixture":             true, // Source manifest fixture.
+	"ReleaseEventHandlerExpectedEvent":       true, // Source manifest assertion.
+	"ReleaseEventExecutionWatchPolicy":       true, // Source manifest declaration.
 	"ListReleasePerformanceSnapshotsOptions": true, // Client-side query options, represented as parameters.
 	"ProjectReleaseActivationDiffOptions":    true, // Client-side query options, represented as parameters.
 	"ReleasePerformanceSnapshotEvidence":     true, // Embedded in ReleasePerformanceSnapshot.
@@ -972,10 +976,17 @@ var dtoExclude = map[string]bool{
 	"OperationWorkflowPerformanceOptions":         true,
 	"OperationWorkflowPerformanceInstanceOptions": true,
 
-	"EventReplayPreviewOptions":      true, // client-only query options; the wire parameters are declared on the route
-	"EventReplayBackfillItemsQuery":  true, // client-only pagination/filter options; the wire parameters are declared on the route
-	"WorkflowSchedulePreviewInput":   true, // client-side request builder input; the wire parameters are query fields
-	"WorkflowSchedulePreviewOptions": true, // client-only query options; the wire parameters are declared on the route
+	"ReleaseEventRecoveryPreviewOptions":       true, // client-only query options; parameters are declared on the route
+	"ReleaseEventRoutingReceiptQuery":          true, // client-only query options; parameters are declared on the route
+	"ReleaseEventRoutingRecoveryStatusOptions": true, // query parameters are declared on the recovery status route
+	"ReleaseEventLossWatchPolicy":              true, // deployment manifest policy
+	"EventLossCanaryPolicy":                    true, // deployment manifest policy
+	"CanaryEventLossRecoveryRequest":           true, // worker-only Safe Deploy request
+	"CanaryEventLossRecoveryResponse":          true, // worker-only Safe Deploy response
+	"EventReplayPreviewOptions":                true, // client-only query options; the wire parameters are declared on the route
+	"EventReplayBackfillItemsQuery":            true, // client-only pagination/filter options; the wire parameters are declared on the route
+	"WorkflowSchedulePreviewInput":             true, // client-side request builder input; the wire parameters are query fields
+	"WorkflowSchedulePreviewOptions":           true, // client-only query options; the wire parameters are declared on the route
 	// Version listing carries these fields as individual query parameters,
 	// documented on the GET route; it has no JSON request body.
 	"ObjectVersionListRequest":          true,
@@ -1988,6 +1999,16 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "mcp_readiness_fallback.go"),
 
 		filepath.Join(root, "pkg", "api", "event_replay_preview.go"),
+		filepath.Join(root, "pkg", "api", "event_routing_impact.go"),
+		filepath.Join(root, "pkg", "api", "release_event_recovery.go"),
+		filepath.Join(root, "pkg", "api", "release_event_loss_watch.go"),
+		filepath.Join(root, "pkg", "api", "release_event_execution_watch.go"),
+		filepath.Join(root, "pkg", "api", "release_event_handler_check.go"),
+		filepath.Join(root, "pkg", "api", "release_event_routing_impact.go"),
+		filepath.Join(root, "pkg", "api", "release_event_routing_recovery.go"),
+		filepath.Join(root, "pkg", "api", "release_event_routing_recovery_status.go"),
+		filepath.Join(root, "pkg", "api", "release_event_routing_retry_batch.go"),
+		filepath.Join(root, "pkg", "api", "release_event_routing_receipt_watch.go"),
 		filepath.Join(root, "pkg", "api", eventReplayBackfillFile),
 		filepath.Join(root, "pkg", "api", "event_circuit_breaker.go"),
 		filepath.Join(root, "pkg", "api", "event_consumer_execution_health.go"),

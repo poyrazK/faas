@@ -257,6 +257,17 @@ func renderResourceStatus(status api.ResourceStatus) int {
 		}
 		_, _ = fmt.Fprintf(osStdout, "  Read replica: %s, WAL replay backlog %s (%s)\n", state, lag, age)
 	}
+	renderTrafficEventLoss(osStdout, status.EventLossPromotion)
+	for _, line := range releaseEventExecutionWatchLines(status.EventExecutionWatch) {
+		_, _ = fmt.Fprintln(osStdout, line)
+	}
+	for _, line := range releaseEventLossWatchLines(status.EventLossWatch) {
+		_, _ = fmt.Fprintln(osStdout, line)
+	}
+	lines := append(releaseEventHandlerCheckLines(status.EventHandlerCheck), releaseEventRecoveryLines(status.Name, status.EventRecovery)...)
+	for _, line := range lines {
+		_, _ = fmt.Fprintln(osStdout, line)
+	}
 	if status.Kind == api.ResourceKindApp {
 		_, _ = fmt.Fprintf(osStdout, "Evidence: gregale app health %s\n", status.Name)
 	}

@@ -53,7 +53,7 @@ class MCPReadinessIncidentEvent:
     rule_id: UUID
     scopes: list[str]
     occurred_at: datetime.datetime
-    """Logical event time"""
+    """Logical event time, retained across retries."""
     incident_status: MCPReadinessIncidentEventIncidentStatus
     """Current incident state independent of notification success."""
     delivery_status: MCPReadinessIncidentEventDeliveryStatus

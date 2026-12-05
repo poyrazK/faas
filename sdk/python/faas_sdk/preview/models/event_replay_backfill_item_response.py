@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -12,6 +12,10 @@ from ..models.event_replay_backfill_item_response_state import (
     check_event_replay_backfill_item_response_state,
 )
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.event_recovery_execution import EventRecoveryExecution
+
 
 T = TypeVar("T", bound="EventReplayBackfillItemResponse")
 
@@ -28,6 +32,19 @@ class EventReplayBackfillItemResponse:
     attempts: int
     retryable: bool
     updated_at: datetime.datetime
+    invocation_id: UUID | Unset = UNSET
+    """Exact invocation admitted by this release backfill."""
+    replay_generation: int | Unset = UNSET
+    """Generation captured at admission."""
+    execution: EventRecoveryExecution | Unset = UNSET
+    """Read-only observation of the exact admitted replay, workflow resume, or release recovery backfill
+    invocation. Invocation mode prefers saved confirmed terminal results, retained with the recovery job. Workflow
+    mode prefers saved terminal results for the admitted resume, then live retained run and resume evidence. Missing
+    evidence without a saved result is unknown. Native failed/dead runs both report failed. Pending and running
+    workflow states report queued and running; awaiting_event also reports running. Without a saved result, later
+    native resumes report superseded with no completion time. Saved native results survive workflow-history pruning
+    for the recovery job retention period; the first confirmed terminal result wins across later resumes. Omitted
+    for routing recovery and items not admitted."""
     schema_version: str | Unset = UNSET
     failure_code: str | Unset = UNSET
     last_error: str | Unset = UNSET
@@ -61,6 +78,16 @@ class EventReplayBackfillItemResponse:
 
         updated_at = self.updated_at.isoformat()
 
+        invocation_id: str | Unset = UNSET
+        if not isinstance(self.invocation_id, Unset):
+            invocation_id = str(self.invocation_id)
+
+        replay_generation = self.replay_generation
+
+        execution: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.execution, Unset):
+            execution = self.execution.to_dict()
+
         schema_version = self.schema_version
 
         failure_code = self.failure_code
@@ -93,6 +120,12 @@ class EventReplayBackfillItemResponse:
                 "updated_at": updated_at,
             }
         )
+        if invocation_id is not UNSET:
+            field_dict["invocation_id"] = invocation_id
+        if replay_generation is not UNSET:
+            field_dict["replay_generation"] = replay_generation
+        if execution is not UNSET:
+            field_dict["execution"] = execution
         if schema_version is not UNSET:
             field_dict["schema_version"] = schema_version
         if failure_code is not UNSET:
@@ -114,6 +147,8 @@ class EventReplayBackfillItemResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.event_recovery_execution import EventRecoveryExecution
+
         d = dict(src_dict)
         event_source = d.pop("event_source")
 
@@ -130,6 +165,22 @@ class EventReplayBackfillItemResponse:
         retryable = d.pop("retryable")
 
         updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
+
+        _invocation_id = d.pop("invocation_id", UNSET)
+        invocation_id: UUID | Unset
+        if isinstance(_invocation_id, Unset):
+            invocation_id = UNSET
+        else:
+            invocation_id = UUID(_invocation_id)
+
+        replay_generation = d.pop("replay_generation", UNSET)
+
+        _execution = d.pop("execution", UNSET)
+        execution: EventRecoveryExecution | Unset
+        if isinstance(_execution, Unset):
+            execution = UNSET
+        else:
+            execution = EventRecoveryExecution.from_dict(_execution)
 
         schema_version = d.pop("schema_version", UNSET)
 
@@ -161,6 +212,9 @@ class EventReplayBackfillItemResponse:
             attempts=attempts,
             retryable=retryable,
             updated_at=updated_at,
+            invocation_id=invocation_id,
+            replay_generation=replay_generation,
+            execution=execution,
             schema_version=schema_version,
             failure_code=failure_code,
             last_error=last_error,

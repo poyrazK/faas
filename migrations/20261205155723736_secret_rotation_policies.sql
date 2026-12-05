@@ -53,13 +53,12 @@ CREATE OR REPLACE TRIGGER secret_rotation_policies_app_deleted
     AFTER DELETE ON apps FOR EACH ROW EXECUTE FUNCTION delete_secret_rotation_policies_of_target('app');
 CREATE OR REPLACE TRIGGER secret_rotation_policies_group_deleted
     AFTER DELETE ON secret_groups FOR EACH ROW EXECUTE FUNCTION delete_secret_rotation_policies_of_target('group');
-CREATE OR REPLACE TRIGGER secret_rotation_policies_project_deleted
-    AFTER DELETE ON projects FOR EACH ROW EXECUTE FUNCTION delete_secret_rotation_policies_of_target('project_environment');
+-- The projects trigger is the next migration: one transaction locks at most
+-- three existing tables.
 
 -- +goose Down
 SET lock_timeout = '5s';
 DROP TRIGGER IF EXISTS secret_rotation_policies_app_deleted ON apps;
 DROP TRIGGER IF EXISTS secret_rotation_policies_group_deleted ON secret_groups;
-DROP TRIGGER IF EXISTS secret_rotation_policies_project_deleted ON projects;
 DROP FUNCTION IF EXISTS delete_secret_rotation_policies_of_target();
 DROP TABLE IF EXISTS secret_rotation_policies;

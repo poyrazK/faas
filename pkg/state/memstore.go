@@ -749,6 +749,8 @@ type MemStore struct {
 	environmentCronActivations map[string]cronActivation
 	// eventSubscriptionIntents is keyed by deployment id (ADR-20261101030512).
 	eventSubscriptionIntents map[string]memEventSubscriptionIntent
+	canaryEventLoss          map[string]*memCanaryEventLossObservation
+	eventSubscriptionRelease map[string]string
 	deploymentCronOutcomes   map[string]cronOutcome
 	deploymentCronBefore     map[string][]Cron
 	// deploymentServingEndedAt mirrors deployments.serving_ended_at; see
@@ -6633,6 +6635,29 @@ func (m *MemStore) AdvanceCanary(ctx context.Context, id string, params CanaryAd
 	if err := m.checkBindingReleaseTrafficLocked(ctx, proposed); err != nil {
 		return Deployment{}, 0, err
 	}
+	if terminal {
+		predecessor := soleEventLossPredecessor(toHelperSiblings(siblings))
+		report, err := m.checkEventLossPromotionLocked(ctx, d, 100, true, &predecessor)
+		if errors.Is(err, ErrEventLossPromotionBlocked) {
+			hold, holdErr := eventLossRolloutHold(d, params, report, now)
+			if holdErr != nil {
+				return Deployment{}, 0, holdErr
+			}
+			if _, _, holdErr := m.recordRolloutHoldLocked(hold); holdErr != nil {
+				return Deployment{}, 0, holdErr
+			}
+		}
+		if err != nil {
+			return Deployment{}, 0, err
+		}
+		if err := stampEventLossAdvance(d, &params, report, now); err != nil {
+			return Deployment{}, 0, err
+		}
+		now = time.Now().UTC()
+		if params.RequireSafeReleaseLease && !now.Before(m.safeReleaseWorkerLeaseUntil) {
+			return Deployment{}, 0, ErrSafeReleaseLeaseUnavailable
+		}
+	}
 	d.CanaryStep = persistedStep
 	d.CanaryStepStartedAt = &now
 	d.TrafficPercent = params.TrafficPercent
@@ -6779,6 +6804,11 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 		if other.AppID == d.AppID && normalizedDeploymentScope(other.Scope) == normalizedDeploymentScope(d.Scope) && other.Status == DeployLive && other.CanaryTotalSteps > 0 &&
 			(other.RolloutState == "pending" || other.RolloutState == "rolling_out") {
 			return Deployment{}, ErrTrafficChangeDuringCanary
+		}
+	}
+	if d.TrafficPercent != 100 || hasExplicitEventLossPromotion(ctx) {
+		if _, err := m.checkEventLossPromotionLocked(ctx, d, newPercent, false, nil); err != nil {
+			return Deployment{}, err
 		}
 	}
 	if guard != nil {
@@ -9050,6 +9080,7 @@ func (m *MemStore) GetGithubInstallBindingForApp(_ context.Context, appID, accou
 func (m *MemStore) CreateDeployment(ctx context.Context, d Deployment) (Deployment, error) {
 	d.submissionAttemptID = deploymentSubmissionAttempt(ctx)
 	d.eventSubscriptionIntent = deploymentEventSubscriptionIntent(ctx)
+	d.eventSubscriptionConfig = deploymentEventSubscriptionConfig(ctx)
 	d.releaseConfigAttempt = projectReleaseConfigAttempt(ctx)
 	d.releaseWorkerAttempt = projectReleaseWorkerAttempt(ctx)
 	d.retryDeploymentID = deploymentRetryTarget(ctx, d.AppID)
@@ -9060,6 +9091,7 @@ func (m *MemStore) CreateDeployment(ctx context.Context, d Deployment) (Deployme
 func (m *MemStore) CreateDeploymentWithActivity(ctx context.Context, d Deployment, activity OrgActivity) (Deployment, int64, error) {
 	d.submissionAttemptID = deploymentSubmissionAttempt(ctx)
 	d.eventSubscriptionIntent = deploymentEventSubscriptionIntent(ctx)
+	d.eventSubscriptionConfig = deploymentEventSubscriptionConfig(ctx)
 	d.releaseConfigAttempt = projectReleaseConfigAttempt(ctx)
 	d.releaseWorkerAttempt = projectReleaseWorkerAttempt(ctx)
 	d.retryDeploymentID = deploymentRetryTarget(ctx, d.AppID)
@@ -9440,8 +9472,9 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 	if d.submissionAttemptID != "" {
 		m.saveDeploymentSubmissionLocked(d.submissionAttemptID, d)
 	}
-	if d.eventSubscriptionIntent != nil {
-		m.recordDeploymentEventSubscriptionIntentLocked(d, *d.eventSubscriptionIntent)
+	if d.eventSubscriptionIntent != nil || d.eventSubscriptionConfig != nil {
+		m.recordDeploymentEventSubscriptionIntentLocked(d, d.eventSubscriptionIntent, d.eventSubscriptionConfig)
+		m.applyServingEventSubscriptionsLocked(d.AppID)
 	}
 	if dependencyGate != nil {
 		m.deploymentDependencyGates[d.ID] = *dependencyGate
@@ -11222,6 +11255,9 @@ func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLates
 	}
 	sort.SliceStable(siblings, func(i, j int) bool { return siblings[i].ID < siblings[j].ID })
 	if len(siblings) == 0 && d.TrafficPercent != 100 {
+		if report, err := m.checkEventLossPromotionLocked(ctx, d, 100, true, nil); err != nil {
+			return eventLossActivationError(report, err)
+		}
 		if err := m.checkMCPReadinessLocked(d, 100); err != nil {
 			return err
 		}
@@ -11285,6 +11321,9 @@ func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLates
 		return err
 	}
 	if err := m.enqueueDeploymentOutcomeActivityLocked(id, "live", ""); err != nil {
+		return err
+	}
+	if err := m.startCanaryEventLossLocked(d, now); err != nil {
 		return err
 	}
 	m.recordFirstTrafficLocked(d)
