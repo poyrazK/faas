@@ -37344,6 +37344,13 @@ components:
         migration_headroom: {type: integer, format: int64, minimum: 0}
         modeled_peak_connections: {type: integer, format: int64, minimum: 0}
         runtime_observations: {$ref: '#/components/schemas/ConnectionBudgetRuntimeObservations'}
+    DataAPISignedLink:
+      description: A signed link to a stored file, as a sign_file operation's body carries it. Anyone holding the link can download the file until expires_at.
+      type: object
+      required: [url, expires_at]
+      properties:
+        url: {type: string, format: uri}
+        expires_at: {type: string, format: date-time}
     ConnectionBudgetRuntimeObservations:
       description: Authenticated workload reports of configured resident Data API pools, including the refresh reader. Not live SQL sessions or independent guest attestation. Parked runtimes and future wakes remain estimates; this does not verify Auth or external consumers.
       type: object

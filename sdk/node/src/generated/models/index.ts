@@ -755,6 +755,7 @@ export type { DataAPIRuntime } from './DataAPIRuntime.js';
 export type { DataAPIRuntimeConnectionReport } from './DataAPIRuntimeConnectionReport.js';
 export type { DataAPIServerKey } from './DataAPIServerKey.js';
 export type { DataAPIServerKeyPermissionSet } from './DataAPIServerKeyPermissionSet.js';
+export type { DataAPISignedLink } from './DataAPISignedLink.js';
 export type { DataAPIStatus } from './DataAPIStatus.js';
 export type { DataAPIUsage } from './DataAPIUsage.js';
 export type { DataAPIUsageBucket } from './DataAPIUsageBucket.js';

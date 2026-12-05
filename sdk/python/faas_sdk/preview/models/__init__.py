@@ -1402,6 +1402,7 @@ from .data_api_server_key import DataAPIServerKey
 from .data_api_server_key_permission_set import DataAPIServerKeyPermissionSet
 from .data_api_server_key_permission_set_access import DataAPIServerKeyPermissionSetAccess
 from .data_api_server_key_slot import DataAPIServerKeySlot
+from .data_api_signed_link import DataAPISignedLink
 from .data_api_status import DataAPIStatus
 from .data_api_status_runtime_reports import DataAPIStatusRuntimeReports
 from .data_api_usage import DataAPIUsage
@@ -9345,6 +9346,7 @@ __all__ = (
     "DataAPIServerKeyPermissionSet",
     "DataAPIServerKeyPermissionSetAccess",
     "DataAPIServerKeySlot",
+    "DataAPISignedLink",
     "DataAPIStatus",
     "DataAPIStatusRuntimeReports",
     "DataAPIUsage",

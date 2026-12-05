@@ -760,6 +760,7 @@ export type { DataAPIRuntime } from './models/DataAPIRuntime.js';
 export type { DataAPIRuntimeConnectionReport } from './models/DataAPIRuntimeConnectionReport.js';
 export type { DataAPIServerKey } from './models/DataAPIServerKey.js';
 export type { DataAPIServerKeyPermissionSet } from './models/DataAPIServerKeyPermissionSet.js';
+export type { DataAPISignedLink } from './models/DataAPISignedLink.js';
 export type { DataAPIStatus } from './models/DataAPIStatus.js';
 export type { DataAPIUsage } from './models/DataAPIUsage.js';
 export type { DataAPIUsageBucket } from './models/DataAPIUsageBucket.js';
