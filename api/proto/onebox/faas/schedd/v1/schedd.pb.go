@@ -2638,8 +2638,12 @@ type InstanceTelemetry struct {
 	// vmmd's InstanceStats.open_conns_unavailable: conntrack could not be read,
 	// so open_conns is not a real zero.
 	OpenConnsUnavailable bool `protobuf:"varint,28,opt,name=open_conns_unavailable,json=openConnsUnavailable,proto3" json:"open_conns_unavailable,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// vmmd's InstanceStats.charge_bytes: the VM's guest memory (anon + shmem +
+	// zswap pool), without the host page cache resident_bytes counts
+	// (ADR-20261205174347 §4). Absent on older nodes. Additive.
+	ChargeBytes   *wrapperspb.Int64Value `protobuf:"bytes,29,opt,name=charge_bytes,json=chargeBytes,proto3" json:"charge_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *InstanceTelemetry) Reset() {
@@ -2866,6 +2870,13 @@ func (x *InstanceTelemetry) GetOpenConnsUnavailable() bool {
 		return x.OpenConnsUnavailable
 	}
 	return false
+}
+
+func (x *InstanceTelemetry) GetChargeBytes() *wrapperspb.Int64Value {
+	if x != nil {
+		return x.ChargeBytes
+	}
+	return nil
 }
 
 // ReportCapacityAck is the typed "I consumed all your messages"
@@ -12100,7 +12111,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x15NodeInstanceInventory\x12\x1a\n" +
 	"\bcomplete\x18\x01 \x01(\bR\bcomplete\x12!\n" +
 	"\finstance_ids\x18\x02 \x03(\tR\vinstanceIds\x12%\n" +
-	"\x0enode_signature\x18\x03 \x01(\fR\rnodeSignature\"\xc7\x0e\n" +
+	"\x0enode_signature\x18\x03 \x01(\fR\rnodeSignature\"\x87\x0f\n" +
 	"\x11InstanceTelemetry\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
 	"instanceId\x12B\n" +
@@ -12135,7 +12146,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x11idle_ladder_level\x18\x19 \x01(\x05R\x0fidleLadderLevel\x12G\n" +
 	"\x11internal_tx_bytes\x18\x1a \x01(\v2\x1b.google.protobuf.Int64ValueR\x0finternalTxBytes\x12I\n" +
 	"\x12open_inbound_conns\x18\x1b \x01(\v2\x1b.google.protobuf.Int64ValueR\x10openInboundConns\x124\n" +
-	"\x16open_conns_unavailable\x18\x1c \x01(\bR\x14openConnsUnavailable\"\x13\n" +
+	"\x16open_conns_unavailable\x18\x1c \x01(\bR\x14openConnsUnavailable\x12>\n" +
+	"\fcharge_bytes\x18\x1d \x01(\v2\x1b.google.protobuf.Int64ValueR\vchargeBytes\"\x13\n" +
 	"\x11ReportCapacityAck\"q\n" +
 	"\x11EnsureWakeRequest\x12\x15\n" +
 	"\x06app_id\x18\x01 \x01(\tR\x05appId\x12\x18\n" +
@@ -13197,237 +13209,238 @@ var file_onebox_faas_schedd_v1_schedd_proto_depIdxs = []int32{
 	148, // 36: onebox.faas.schedd.v1.InstanceTelemetry.quiet_paused_ns_total:type_name -> google.protobuf.Int64Value
 	148, // 37: onebox.faas.schedd.v1.InstanceTelemetry.internal_tx_bytes:type_name -> google.protobuf.Int64Value
 	148, // 38: onebox.faas.schedd.v1.InstanceTelemetry.open_inbound_conns:type_name -> google.protobuf.Int64Value
-	0,   // 39: onebox.faas.schedd.v1.EnsureWakeResponse.method:type_name -> onebox.faas.schedd.v1.WakeMethod
-	147, // 40: onebox.faas.schedd.v1.EnsureWakeResponse.problem:type_name -> google.protobuf.Struct
-	9,   // 41: onebox.faas.schedd.v1.EnsureWakeResponse.additional_instances:type_name -> onebox.faas.schedd.v1.AdmitInstanceResponse
-	6,   // 42: onebox.faas.schedd.v1.EnsureWakeResponse.identity:type_name -> onebox.faas.schedd.v1.PlatformIdentity
-	41,  // 43: onebox.faas.schedd.v1.SandboxRunRequest.start:type_name -> onebox.faas.schedd.v1.SandboxRunStart
-	74,  // 44: onebox.faas.schedd.v1.SandboxRunRequest.proceed:type_name -> onebox.faas.schedd.v1.AgentRunProceed
-	47,  // 45: onebox.faas.schedd.v1.SandboxRunRequest.freeze:type_name -> onebox.faas.schedd.v1.SandboxRunFreeze
-	48,  // 46: onebox.faas.schedd.v1.SandboxRunRequest.close:type_name -> onebox.faas.schedd.v1.SandboxRunClose
-	69,  // 47: onebox.faas.schedd.v1.SandboxRunRequest.persist_grant:type_name -> onebox.faas.schedd.v1.SandboxRunPersistGrant
-	71,  // 48: onebox.faas.schedd.v1.SandboxRunRequest.persist_recorded:type_name -> onebox.faas.schedd.v1.SandboxRunPersistRecorded
-	43,  // 49: onebox.faas.schedd.v1.SandboxRunRequest.action:type_name -> onebox.faas.schedd.v1.SandboxRunAction
-	37,  // 50: onebox.faas.schedd.v1.SandboxRunRequest.pause:type_name -> onebox.faas.schedd.v1.SandboxRunPause
-	36,  // 51: onebox.faas.schedd.v1.SandboxRunRequest.fork:type_name -> onebox.faas.schedd.v1.SandboxRunFork
-	42,  // 52: onebox.faas.schedd.v1.SandboxRunStart.task:type_name -> onebox.faas.schedd.v1.SandboxRunTask
-	38,  // 53: onebox.faas.schedd.v1.SandboxRunStart.resume:type_name -> onebox.faas.schedd.v1.SandboxRunResume
-	50,  // 54: onebox.faas.schedd.v1.SandboxRunStart.reattach:type_name -> onebox.faas.schedd.v1.SandboxRunReattach
-	65,  // 55: onebox.faas.schedd.v1.SandboxRunStart.browser_profile:type_name -> onebox.faas.schedd.v1.SandboxBrowserProfile
-	66,  // 56: onebox.faas.schedd.v1.SandboxRunStart.browser_recording:type_name -> onebox.faas.schedd.v1.SandboxBrowserRecording
-	39,  // 57: onebox.faas.schedd.v1.SandboxRunStart.locale:type_name -> onebox.faas.schedd.v1.SandboxLocale
-	40,  // 58: onebox.faas.schedd.v1.SandboxRunStart.device:type_name -> onebox.faas.schedd.v1.SandboxDevice
-	44,  // 59: onebox.faas.schedd.v1.SandboxRunAction.desktop:type_name -> onebox.faas.schedd.v1.SandboxRunDesktopAction
-	79,  // 60: onebox.faas.schedd.v1.SandboxRunEvent.placed:type_name -> onebox.faas.schedd.v1.AgentRunPlaced
-	80,  // 61: onebox.faas.schedd.v1.SandboxRunEvent.booted:type_name -> onebox.faas.schedd.v1.AgentRunBooted
-	61,  // 62: onebox.faas.schedd.v1.SandboxRunEvent.activity:type_name -> onebox.faas.schedd.v1.SandboxRunActivity
-	62,  // 63: onebox.faas.schedd.v1.SandboxRunEvent.frozen:type_name -> onebox.faas.schedd.v1.SandboxRunFrozen
-	63,  // 64: onebox.faas.schedd.v1.SandboxRunEvent.freeze_refused:type_name -> onebox.faas.schedd.v1.SandboxRunFreezeRefused
-	64,  // 65: onebox.faas.schedd.v1.SandboxRunEvent.thawed:type_name -> onebox.faas.schedd.v1.SandboxRunThawed
-	67,  // 66: onebox.faas.schedd.v1.SandboxRunEvent.persist_requested:type_name -> onebox.faas.schedd.v1.SandboxRunPersistRequested
-	70,  // 67: onebox.faas.schedd.v1.SandboxRunEvent.persist_done:type_name -> onebox.faas.schedd.v1.SandboxRunPersistDone
-	83,  // 68: onebox.faas.schedd.v1.SandboxRunEvent.usage:type_name -> onebox.faas.schedd.v1.AgentRunUsage
-	46,  // 69: onebox.faas.schedd.v1.SandboxRunEvent.task_done:type_name -> onebox.faas.schedd.v1.SandboxRunTaskDone
-	45,  // 70: onebox.faas.schedd.v1.SandboxRunEvent.action_done:type_name -> onebox.faas.schedd.v1.SandboxRunActionDone
-	59,  // 71: onebox.faas.schedd.v1.SandboxRunEvent.web_domains:type_name -> onebox.faas.schedd.v1.SandboxRunWebDomains
-	57,  // 72: onebox.faas.schedd.v1.SandboxRunEvent.paused:type_name -> onebox.faas.schedd.v1.SandboxRunPaused
-	58,  // 73: onebox.faas.schedd.v1.SandboxRunEvent.pause_refused:type_name -> onebox.faas.schedd.v1.SandboxRunPauseRefused
-	54,  // 74: onebox.faas.schedd.v1.SandboxRunEvent.volume_backup:type_name -> onebox.faas.schedd.v1.SandboxRunVolumeBackup
-	52,  // 75: onebox.faas.schedd.v1.SandboxRunEvent.forked:type_name -> onebox.faas.schedd.v1.SandboxRunForked
-	53,  // 76: onebox.faas.schedd.v1.SandboxRunEvent.fork_refused:type_name -> onebox.faas.schedd.v1.SandboxRunForkRefused
-	51,  // 77: onebox.faas.schedd.v1.SandboxRunEvent.evacuate:type_name -> onebox.faas.schedd.v1.SandboxRunEvacuate
-	60,  // 78: onebox.faas.schedd.v1.SandboxRunWebDomains.domains:type_name -> onebox.faas.schedd.v1.SandboxRunWebDomain
-	68,  // 79: onebox.faas.schedd.v1.SandboxRunPersistRequested.segment:type_name -> onebox.faas.schedd.v1.SandboxRecordingSegment
-	75,  // 80: onebox.faas.schedd.v1.AgentRunRequest.start:type_name -> onebox.faas.schedd.v1.AgentRunStart
-	77,  // 81: onebox.faas.schedd.v1.AgentRunRequest.cancel:type_name -> onebox.faas.schedd.v1.AgentRunCancel
-	74,  // 82: onebox.faas.schedd.v1.AgentRunRequest.proceed:type_name -> onebox.faas.schedd.v1.AgentRunProceed
-	73,  // 83: onebox.faas.schedd.v1.AgentRunRequest.extend:type_name -> onebox.faas.schedd.v1.AgentRunExtend
-	76,  // 84: onebox.faas.schedd.v1.AgentRunStart.relay:type_name -> onebox.faas.schedd.v1.AgentRunRelay
-	79,  // 85: onebox.faas.schedd.v1.AgentRunEvent.placed:type_name -> onebox.faas.schedd.v1.AgentRunPlaced
-	80,  // 86: onebox.faas.schedd.v1.AgentRunEvent.booted:type_name -> onebox.faas.schedd.v1.AgentRunBooted
-	81,  // 87: onebox.faas.schedd.v1.AgentRunEvent.output:type_name -> onebox.faas.schedd.v1.AgentRunOutput
-	82,  // 88: onebox.faas.schedd.v1.AgentRunEvent.result:type_name -> onebox.faas.schedd.v1.AgentRunResult
-	83,  // 89: onebox.faas.schedd.v1.AgentRunEvent.usage:type_name -> onebox.faas.schedd.v1.AgentRunUsage
-	151, // 90: onebox.faas.schedd.v1.ListDatabaseSessionsResponse.sample:type_name -> onebox.faas.vmmd.v1.DatabaseSessionSample
-	92,  // 91: onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsRequest.active:type_name -> onebox.faas.schedd.v1.DatabaseQueryTarget
-	93,  // 92: onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsRequest.results:type_name -> onebox.faas.schedd.v1.DatabaseQueryControlResult
-	92,  // 93: onebox.faas.schedd.v1.DatabaseQueryCommand.target:type_name -> onebox.faas.schedd.v1.DatabaseQueryTarget
-	149, // 94: onebox.faas.schedd.v1.DatabaseQueryCommand.expires_at:type_name -> google.protobuf.Timestamp
-	95,  // 95: onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsResponse.cancel:type_name -> onebox.faas.schedd.v1.DatabaseQueryCommand
-	149, // 96: onebox.faas.schedd.v1.DatabasePooledError.observed_at:type_name -> google.protobuf.Timestamp
-	97,  // 97: onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryRequest.events:type_name -> onebox.faas.schedd.v1.DatabasePooledError
-	98,  // 98: onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryResponse.policies:type_name -> onebox.faas.schedd.v1.DatabaseErrorHistoryPolicy
-	152, // 99: onebox.faas.schedd.v1.DatabaseDiagnosticsRequest.table_health_options:type_name -> onebox.faas.vmmd.v1.DatabaseTableHealthOptions
-	153, // 100: onebox.faas.schedd.v1.DatabaseDiagnosticsResponse.activity:type_name -> onebox.faas.vmmd.v1.DatabaseActivitySample
-	154, // 101: onebox.faas.schedd.v1.DatabaseDiagnosticsResponse.table_health:type_name -> onebox.faas.vmmd.v1.DatabaseTableHealthSample
-	149, // 102: onebox.faas.schedd.v1.DatabaseRestoreDrill.started_at:type_name -> google.protobuf.Timestamp
-	149, // 103: onebox.faas.schedd.v1.DatabaseRestoreDrill.target_at:type_name -> google.protobuf.Timestamp
-	149, // 104: onebox.faas.schedd.v1.DatabaseRestoreDrill.finished_at:type_name -> google.protobuf.Timestamp
-	149, // 105: onebox.faas.schedd.v1.DatabaseRestoreDrill.recovered_to:type_name -> google.protobuf.Timestamp
-	105, // 106: onebox.faas.schedd.v1.DatabaseUpgradeRehearsal.drill:type_name -> onebox.faas.schedd.v1.DatabaseRestoreDrill
-	155, // 107: onebox.faas.schedd.v1.DatabaseAutovacuumResponse.effective:type_name -> onebox.faas.vmmd.v1.DatabaseAutovacuumSettings
-	155, // 108: onebox.faas.schedd.v1.DatabaseAutovacuumResponse.replica_effective:type_name -> onebox.faas.vmmd.v1.DatabaseAutovacuumSettings
-	156, // 109: onebox.faas.schedd.v1.DatabaseExtensionsResponse.catalog:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionCatalog
-	157, // 110: onebox.faas.schedd.v1.DatabaseExtensionsResponse.incompatible_extensions:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionVersion
-	114, // 111: onebox.faas.schedd.v1.RestoreDatabaseRequest.database:type_name -> onebox.faas.schedd.v1.ProvisionDatabaseRequest
-	149, // 112: onebox.faas.schedd.v1.RestoreDatabaseRequest.point_in_time:type_name -> google.protobuf.Timestamp
-	115, // 113: onebox.faas.schedd.v1.RestoreDatabaseFromRecoveryRequest.restore:type_name -> onebox.faas.schedd.v1.RestoreDatabaseRequest
-	149, // 114: onebox.faas.schedd.v1.CaptureDatabaseSnapshotRequest.point_in_time:type_name -> google.protobuf.Timestamp
-	149, // 115: onebox.faas.schedd.v1.DatabaseSnapshot.point_in_time:type_name -> google.protobuf.Timestamp
-	149, // 116: onebox.faas.schedd.v1.DatabaseSnapshot.created_at:type_name -> google.protobuf.Timestamp
-	149, // 117: onebox.faas.schedd.v1.DatabaseReplicaStatus.observed_at:type_name -> google.protobuf.Timestamp
-	149, // 118: onebox.faas.schedd.v1.DatabaseRuntime.restore_target:type_name -> google.protobuf.Timestamp
-	149, // 119: onebox.faas.schedd.v1.DatabaseRuntime.restore_recovered_to:type_name -> google.protobuf.Timestamp
-	149, // 120: onebox.faas.schedd.v1.DatabaseRuntime.created_at:type_name -> google.protobuf.Timestamp
-	128, // 121: onebox.faas.schedd.v1.DatabaseRuntime.upgrade:type_name -> onebox.faas.schedd.v1.DatabaseUpgrade
-	126, // 122: onebox.faas.schedd.v1.DatabaseRuntime.major_history:type_name -> onebox.faas.schedd.v1.DatabaseMajorSpan
-	149, // 123: onebox.faas.schedd.v1.DatabaseMajorSpan.until:type_name -> google.protobuf.Timestamp
-	158, // 124: onebox.faas.schedd.v1.DatabaseMigrationActivationRequest.activation:type_name -> onebox.faas.vmmd.v1.DatabaseMigrationActivation
-	129, // 125: onebox.faas.schedd.v1.VerifyDatabaseMigrationRequest.source:type_name -> onebox.faas.schedd.v1.ImportDatabaseRequest
-	129, // 126: onebox.faas.schedd.v1.CustomerDatabaseImportRequest.source:type_name -> onebox.faas.schedd.v1.ImportDatabaseRequest
-	149, // 127: onebox.faas.schedd.v1.DatabaseImportProgress.started_at:type_name -> google.protobuf.Timestamp
-	149, // 128: onebox.faas.schedd.v1.DatabaseImportProgress.finished_at:type_name -> google.protobuf.Timestamp
-	157, // 129: onebox.faas.schedd.v1.DatabaseImportProgress.incompatible_extensions:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionVersion
-	149, // 130: onebox.faas.schedd.v1.DatabaseUsageRequest.from:type_name -> google.protobuf.Timestamp
-	149, // 131: onebox.faas.schedd.v1.DatabaseUsageRequest.to:type_name -> google.protobuf.Timestamp
-	149, // 132: onebox.faas.schedd.v1.InterruptHostedTaskWorkerRequest.observed_at:type_name -> google.protobuf.Timestamp
-	149, // 133: onebox.faas.schedd.v1.CheckDatabaseRestoreRequest.point_in_time:type_name -> google.protobuf.Timestamp
-	149, // 134: onebox.faas.schedd.v1.CheckDatabaseRestoreResponse.backup_completed_at:type_name -> google.protobuf.Timestamp
-	149, // 135: onebox.faas.schedd.v1.CheckDatabaseRestoreResponse.wal_stop_at:type_name -> google.protobuf.Timestamp
-	149, // 136: onebox.faas.schedd.v1.CheckDatabaseRestoreResponse.recovery_point:type_name -> google.protobuf.Timestamp
-	5,   // 137: onebox.faas.schedd.v1.Schedd.Wake:input_type -> onebox.faas.schedd.v1.WakeRequest
-	8,   // 138: onebox.faas.schedd.v1.Schedd.AdmitInstance:input_type -> onebox.faas.schedd.v1.AdmitInstanceRequest
-	11,  // 139: onebox.faas.schedd.v1.Schedd.ReportActivity:input_type -> onebox.faas.schedd.v1.ReportActivityRequest
-	32,  // 140: onebox.faas.schedd.v1.Schedd.ReportFrameworkReady:input_type -> onebox.faas.schedd.v1.FrameworkReadyReport
-	13,  // 141: onebox.faas.schedd.v1.Schedd.ParkInstance:input_type -> onebox.faas.schedd.v1.ParkInstanceRequest
-	15,  // 142: onebox.faas.schedd.v1.Schedd.ForceColdBootNextWake:input_type -> onebox.faas.schedd.v1.ForceColdBootNextWakeRequest
-	17,  // 143: onebox.faas.schedd.v1.Schedd.ForceRestartInstance:input_type -> onebox.faas.schedd.v1.ForceRestartInstanceRequest
-	20,  // 144: onebox.faas.schedd.v1.Schedd.ListInstanceStats:input_type -> onebox.faas.schedd.v1.ListInstanceStatsRequest
-	22,  // 145: onebox.faas.schedd.v1.Schedd.StreamAppLogs:input_type -> onebox.faas.schedd.v1.StreamAppLogsRequest
-	24,  // 146: onebox.faas.schedd.v1.Schedd.StreamWarmHints:input_type -> onebox.faas.schedd.v1.StreamWarmHintsRequest
-	26,  // 147: onebox.faas.schedd.v1.Schedd.ReportCapacity:input_type -> onebox.faas.schedd.v1.CapacityReport
-	1,   // 148: onebox.faas.schedd.v1.Schedd.ReportLivenessFailed:input_type -> onebox.faas.schedd.v1.LivenessFailedReport
-	30,  // 149: onebox.faas.schedd.v1.Schedd.EnsureWake:input_type -> onebox.faas.schedd.v1.EnsureWakeRequest
-	3,   // 150: onebox.faas.schedd.v1.Schedd.ReportWorkloadOOM:input_type -> onebox.faas.schedd.v1.ReportWorkloadOOMRequest
-	72,  // 151: onebox.faas.schedd.v1.Schedd.RunAgent:input_type -> onebox.faas.schedd.v1.AgentRunRequest
-	35,  // 152: onebox.faas.schedd.v1.Schedd.RunSandbox:input_type -> onebox.faas.schedd.v1.SandboxRunRequest
-	55,  // 153: onebox.faas.schedd.v1.Schedd.DeleteSandboxVolume:input_type -> onebox.faas.schedd.v1.DeleteSandboxVolumeRequest
-	84,  // 154: onebox.faas.schedd.v1.Schedd.ReportMemoryPressure:input_type -> onebox.faas.schedd.v1.ReportMemoryPressureRequest
-	86,  // 155: onebox.faas.schedd.v1.Schedd.ReportSlowRequest:input_type -> onebox.faas.schedd.v1.ReportSlowRequestRequest
-	114, // 156: onebox.faas.schedd.v1.Schedd.ProvisionDatabase:input_type -> onebox.faas.schedd.v1.ProvisionDatabaseRequest
-	113, // 157: onebox.faas.schedd.v1.Schedd.WakeDatabase:input_type -> onebox.faas.schedd.v1.DatabaseRef
-	113, // 158: onebox.faas.schedd.v1.Schedd.ParkDatabase:input_type -> onebox.faas.schedd.v1.DatabaseRef
-	136, // 159: onebox.faas.schedd.v1.Schedd.TouchDatabase:input_type -> onebox.faas.schedd.v1.TouchDatabaseRequest
-	140, // 160: onebox.faas.schedd.v1.Schedd.DatabaseAdmin:input_type -> onebox.faas.schedd.v1.DatabaseAdminRequest
-	113, // 161: onebox.faas.schedd.v1.Schedd.DeleteDatabase:input_type -> onebox.faas.schedd.v1.DatabaseRef
-	113, // 162: onebox.faas.schedd.v1.Schedd.GetDatabase:input_type -> onebox.faas.schedd.v1.DatabaseRef
-	113, // 163: onebox.faas.schedd.v1.Schedd.GetDatabaseReplica:input_type -> onebox.faas.schedd.v1.DatabaseRef
-	101, // 164: onebox.faas.schedd.v1.Schedd.GetDatabaseDiagnostics:input_type -> onebox.faas.schedd.v1.DatabaseDiagnosticsRequest
-	111, // 165: onebox.faas.schedd.v1.Schedd.DatabaseExtensions:input_type -> onebox.faas.schedd.v1.DatabaseExtensionsRequest
-	109, // 166: onebox.faas.schedd.v1.Schedd.DatabaseAutovacuum:input_type -> onebox.faas.schedd.v1.DatabaseAutovacuumRequest
-	103, // 167: onebox.faas.schedd.v1.Schedd.RequestDatabaseRestoreDrill:input_type -> onebox.faas.schedd.v1.RequestDatabaseRestoreDrillRequest
-	104, // 168: onebox.faas.schedd.v1.Schedd.GetDatabaseRestoreDrill:input_type -> onebox.faas.schedd.v1.GetDatabaseRestoreDrillRequest
-	106, // 169: onebox.faas.schedd.v1.Schedd.RequestDatabaseUpgradeRehearsal:input_type -> onebox.faas.schedd.v1.RequestDatabaseUpgradeRehearsalRequest
-	107, // 170: onebox.faas.schedd.v1.Schedd.GetDatabaseUpgradeRehearsal:input_type -> onebox.faas.schedd.v1.GetDatabaseUpgradeRehearsalRequest
-	88,  // 171: onebox.faas.schedd.v1.Schedd.ListDatabaseSessions:input_type -> onebox.faas.schedd.v1.ListDatabaseSessionsRequest
-	90,  // 172: onebox.faas.schedd.v1.Schedd.CancelDatabaseQuery:input_type -> onebox.faas.schedd.v1.CancelDatabaseQueryRequest
-	94,  // 173: onebox.faas.schedd.v1.Schedd.ExchangeDatabaseQueryControls:input_type -> onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsRequest
-	99,  // 174: onebox.faas.schedd.v1.Schedd.ExchangeDatabaseErrorHistory:input_type -> onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryRequest
-	159, // 175: onebox.faas.schedd.v1.Schedd.StreamDatabaseExport:input_type -> onebox.faas.vmmd.v1.DatabaseExportRequest
-	160, // 176: onebox.faas.schedd.v1.Schedd.StreamDatabaseArchiveImport:input_type -> onebox.faas.vmmd.v1.DatabaseArchiveImportFrame
-	145, // 177: onebox.faas.schedd.v1.Schedd.CheckDatabaseRestore:input_type -> onebox.faas.schedd.v1.CheckDatabaseRestoreRequest
-	121, // 178: onebox.faas.schedd.v1.Schedd.SetDatabaseAlwaysOn:input_type -> onebox.faas.schedd.v1.SetDatabaseAlwaysOnRequest
-	115, // 179: onebox.faas.schedd.v1.Schedd.RestoreDatabase:input_type -> onebox.faas.schedd.v1.RestoreDatabaseRequest
-	116, // 180: onebox.faas.schedd.v1.Schedd.RestoreDatabaseFromRecovery:input_type -> onebox.faas.schedd.v1.RestoreDatabaseFromRecoveryRequest
-	138, // 181: onebox.faas.schedd.v1.Schedd.DatabaseUsage:input_type -> onebox.faas.schedd.v1.DatabaseUsageRequest
-	135, // 182: onebox.faas.schedd.v1.Schedd.ResizeDatabase:input_type -> onebox.faas.schedd.v1.ResizeDatabaseRequest
-	134, // 183: onebox.faas.schedd.v1.Schedd.AutoGrowDatabaseStorage:input_type -> onebox.faas.schedd.v1.AutoGrowDatabaseStorageRequest
-	127, // 184: onebox.faas.schedd.v1.Schedd.UpgradeDatabase:input_type -> onebox.faas.schedd.v1.UpgradeDatabaseRequest
-	129, // 185: onebox.faas.schedd.v1.Schedd.ImportDatabase:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
-	132, // 186: onebox.faas.schedd.v1.Schedd.CustomerDatabaseImport:input_type -> onebox.faas.schedd.v1.CustomerDatabaseImportRequest
-	129, // 187: onebox.faas.schedd.v1.Schedd.CheckDatabaseMigration:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
-	129, // 188: onebox.faas.schedd.v1.Schedd.StartDatabaseMigration:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
-	130, // 189: onebox.faas.schedd.v1.Schedd.ControlDatabaseMigrationActivation:input_type -> onebox.faas.schedd.v1.DatabaseMigrationActivationRequest
-	131, // 190: onebox.faas.schedd.v1.Schedd.VerifyDatabaseMigration:input_type -> onebox.faas.schedd.v1.VerifyDatabaseMigrationRequest
-	129, // 191: onebox.faas.schedd.v1.Schedd.PrepareDatabaseMigration:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
-	129, // 192: onebox.faas.schedd.v1.Schedd.StopDatabaseMigration:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
-	113, // 193: onebox.faas.schedd.v1.Schedd.DatabaseMigrationStatus:input_type -> onebox.faas.schedd.v1.DatabaseRef
-	113, // 194: onebox.faas.schedd.v1.Schedd.DatabaseImportStatus:input_type -> onebox.faas.schedd.v1.DatabaseRef
-	117, // 195: onebox.faas.schedd.v1.Schedd.CaptureDatabaseSnapshot:input_type -> onebox.faas.schedd.v1.CaptureDatabaseSnapshotRequest
-	118, // 196: onebox.faas.schedd.v1.Schedd.GetDatabaseSnapshot:input_type -> onebox.faas.schedd.v1.DatabaseSnapshotRef
-	118, // 197: onebox.faas.schedd.v1.Schedd.DeleteDatabaseSnapshot:input_type -> onebox.faas.schedd.v1.DatabaseSnapshotRef
-	122, // 198: onebox.faas.schedd.v1.Schedd.HoldDatabase:input_type -> onebox.faas.schedd.v1.HoldDatabaseRequest
-	123, // 199: onebox.faas.schedd.v1.Schedd.SetDatabaseComputeQuota:input_type -> onebox.faas.schedd.v1.SetDatabaseComputeQuotaRequest
-	143, // 200: onebox.faas.schedd.v1.Schedd.InterruptHostedTaskWorker:input_type -> onebox.faas.schedd.v1.InterruptHostedTaskWorkerRequest
-	7,   // 201: onebox.faas.schedd.v1.Schedd.Wake:output_type -> onebox.faas.schedd.v1.WakeResponse
-	9,   // 202: onebox.faas.schedd.v1.Schedd.AdmitInstance:output_type -> onebox.faas.schedd.v1.AdmitInstanceResponse
-	12,  // 203: onebox.faas.schedd.v1.Schedd.ReportActivity:output_type -> onebox.faas.schedd.v1.ReportActivityResponse
-	33,  // 204: onebox.faas.schedd.v1.Schedd.ReportFrameworkReady:output_type -> onebox.faas.schedd.v1.FrameworkReadyAck
-	14,  // 205: onebox.faas.schedd.v1.Schedd.ParkInstance:output_type -> onebox.faas.schedd.v1.ParkInstanceResponse
-	16,  // 206: onebox.faas.schedd.v1.Schedd.ForceColdBootNextWake:output_type -> onebox.faas.schedd.v1.ForceColdBootNextWakeResponse
-	18,  // 207: onebox.faas.schedd.v1.Schedd.ForceRestartInstance:output_type -> onebox.faas.schedd.v1.ForceRestartInstanceResponse
-	21,  // 208: onebox.faas.schedd.v1.Schedd.ListInstanceStats:output_type -> onebox.faas.schedd.v1.ListInstanceStatsResponse
-	23,  // 209: onebox.faas.schedd.v1.Schedd.StreamAppLogs:output_type -> onebox.faas.schedd.v1.StreamAppLogsResponse
-	25,  // 210: onebox.faas.schedd.v1.Schedd.StreamWarmHints:output_type -> onebox.faas.schedd.v1.StreamWarmHintsResponse
-	29,  // 211: onebox.faas.schedd.v1.Schedd.ReportCapacity:output_type -> onebox.faas.schedd.v1.ReportCapacityAck
-	2,   // 212: onebox.faas.schedd.v1.Schedd.ReportLivenessFailed:output_type -> onebox.faas.schedd.v1.LivenessFailedAck
-	31,  // 213: onebox.faas.schedd.v1.Schedd.EnsureWake:output_type -> onebox.faas.schedd.v1.EnsureWakeResponse
-	4,   // 214: onebox.faas.schedd.v1.Schedd.ReportWorkloadOOM:output_type -> onebox.faas.schedd.v1.ReportWorkloadOOMAck
-	78,  // 215: onebox.faas.schedd.v1.Schedd.RunAgent:output_type -> onebox.faas.schedd.v1.AgentRunEvent
-	49,  // 216: onebox.faas.schedd.v1.Schedd.RunSandbox:output_type -> onebox.faas.schedd.v1.SandboxRunEvent
-	56,  // 217: onebox.faas.schedd.v1.Schedd.DeleteSandboxVolume:output_type -> onebox.faas.schedd.v1.DeleteSandboxVolumeResponse
-	85,  // 218: onebox.faas.schedd.v1.Schedd.ReportMemoryPressure:output_type -> onebox.faas.schedd.v1.ReportMemoryPressureAck
-	87,  // 219: onebox.faas.schedd.v1.Schedd.ReportSlowRequest:output_type -> onebox.faas.schedd.v1.ReportSlowRequestAck
-	125, // 220: onebox.faas.schedd.v1.Schedd.ProvisionDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	125, // 221: onebox.faas.schedd.v1.Schedd.WakeDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	125, // 222: onebox.faas.schedd.v1.Schedd.ParkDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	137, // 223: onebox.faas.schedd.v1.Schedd.TouchDatabase:output_type -> onebox.faas.schedd.v1.TouchDatabaseResponse
-	141, // 224: onebox.faas.schedd.v1.Schedd.DatabaseAdmin:output_type -> onebox.faas.schedd.v1.DatabaseAdminResponse
-	142, // 225: onebox.faas.schedd.v1.Schedd.DeleteDatabase:output_type -> onebox.faas.schedd.v1.DeleteDatabaseResponse
-	125, // 226: onebox.faas.schedd.v1.Schedd.GetDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	124, // 227: onebox.faas.schedd.v1.Schedd.GetDatabaseReplica:output_type -> onebox.faas.schedd.v1.DatabaseReplicaStatus
-	102, // 228: onebox.faas.schedd.v1.Schedd.GetDatabaseDiagnostics:output_type -> onebox.faas.schedd.v1.DatabaseDiagnosticsResponse
-	112, // 229: onebox.faas.schedd.v1.Schedd.DatabaseExtensions:output_type -> onebox.faas.schedd.v1.DatabaseExtensionsResponse
-	110, // 230: onebox.faas.schedd.v1.Schedd.DatabaseAutovacuum:output_type -> onebox.faas.schedd.v1.DatabaseAutovacuumResponse
-	105, // 231: onebox.faas.schedd.v1.Schedd.RequestDatabaseRestoreDrill:output_type -> onebox.faas.schedd.v1.DatabaseRestoreDrill
-	105, // 232: onebox.faas.schedd.v1.Schedd.GetDatabaseRestoreDrill:output_type -> onebox.faas.schedd.v1.DatabaseRestoreDrill
-	108, // 233: onebox.faas.schedd.v1.Schedd.RequestDatabaseUpgradeRehearsal:output_type -> onebox.faas.schedd.v1.DatabaseUpgradeRehearsal
-	108, // 234: onebox.faas.schedd.v1.Schedd.GetDatabaseUpgradeRehearsal:output_type -> onebox.faas.schedd.v1.DatabaseUpgradeRehearsal
-	89,  // 235: onebox.faas.schedd.v1.Schedd.ListDatabaseSessions:output_type -> onebox.faas.schedd.v1.ListDatabaseSessionsResponse
-	91,  // 236: onebox.faas.schedd.v1.Schedd.CancelDatabaseQuery:output_type -> onebox.faas.schedd.v1.CancelDatabaseQueryResponse
-	96,  // 237: onebox.faas.schedd.v1.Schedd.ExchangeDatabaseQueryControls:output_type -> onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsResponse
-	100, // 238: onebox.faas.schedd.v1.Schedd.ExchangeDatabaseErrorHistory:output_type -> onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryResponse
-	161, // 239: onebox.faas.schedd.v1.Schedd.StreamDatabaseExport:output_type -> onebox.faas.vmmd.v1.DatabaseExportFrame
-	162, // 240: onebox.faas.schedd.v1.Schedd.StreamDatabaseArchiveImport:output_type -> onebox.faas.vmmd.v1.DatabaseArchiveImportProgress
-	146, // 241: onebox.faas.schedd.v1.Schedd.CheckDatabaseRestore:output_type -> onebox.faas.schedd.v1.CheckDatabaseRestoreResponse
-	125, // 242: onebox.faas.schedd.v1.Schedd.SetDatabaseAlwaysOn:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	125, // 243: onebox.faas.schedd.v1.Schedd.RestoreDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	125, // 244: onebox.faas.schedd.v1.Schedd.RestoreDatabaseFromRecovery:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	139, // 245: onebox.faas.schedd.v1.Schedd.DatabaseUsage:output_type -> onebox.faas.schedd.v1.DatabaseUsageResponse
-	125, // 246: onebox.faas.schedd.v1.Schedd.ResizeDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	125, // 247: onebox.faas.schedd.v1.Schedd.AutoGrowDatabaseStorage:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	125, // 248: onebox.faas.schedd.v1.Schedd.UpgradeDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	133, // 249: onebox.faas.schedd.v1.Schedd.ImportDatabase:output_type -> onebox.faas.schedd.v1.DatabaseImportProgress
-	133, // 250: onebox.faas.schedd.v1.Schedd.CustomerDatabaseImport:output_type -> onebox.faas.schedd.v1.DatabaseImportProgress
-	163, // 251: onebox.faas.schedd.v1.Schedd.CheckDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationCheck
-	164, // 252: onebox.faas.schedd.v1.Schedd.StartDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
-	113, // 253: onebox.faas.schedd.v1.Schedd.ControlDatabaseMigrationActivation:output_type -> onebox.faas.schedd.v1.DatabaseRef
-	164, // 254: onebox.faas.schedd.v1.Schedd.VerifyDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
-	164, // 255: onebox.faas.schedd.v1.Schedd.PrepareDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
-	164, // 256: onebox.faas.schedd.v1.Schedd.StopDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
-	164, // 257: onebox.faas.schedd.v1.Schedd.DatabaseMigrationStatus:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
-	133, // 258: onebox.faas.schedd.v1.Schedd.DatabaseImportStatus:output_type -> onebox.faas.schedd.v1.DatabaseImportProgress
-	119, // 259: onebox.faas.schedd.v1.Schedd.CaptureDatabaseSnapshot:output_type -> onebox.faas.schedd.v1.DatabaseSnapshot
-	119, // 260: onebox.faas.schedd.v1.Schedd.GetDatabaseSnapshot:output_type -> onebox.faas.schedd.v1.DatabaseSnapshot
-	120, // 261: onebox.faas.schedd.v1.Schedd.DeleteDatabaseSnapshot:output_type -> onebox.faas.schedd.v1.DeleteDatabaseSnapshotResponse
-	125, // 262: onebox.faas.schedd.v1.Schedd.HoldDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	125, // 263: onebox.faas.schedd.v1.Schedd.SetDatabaseComputeQuota:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
-	144, // 264: onebox.faas.schedd.v1.Schedd.InterruptHostedTaskWorker:output_type -> onebox.faas.schedd.v1.InterruptHostedTaskWorkerResponse
-	201, // [201:265] is the sub-list for method output_type
-	137, // [137:201] is the sub-list for method input_type
-	137, // [137:137] is the sub-list for extension type_name
-	137, // [137:137] is the sub-list for extension extendee
-	0,   // [0:137] is the sub-list for field type_name
+	148, // 39: onebox.faas.schedd.v1.InstanceTelemetry.charge_bytes:type_name -> google.protobuf.Int64Value
+	0,   // 40: onebox.faas.schedd.v1.EnsureWakeResponse.method:type_name -> onebox.faas.schedd.v1.WakeMethod
+	147, // 41: onebox.faas.schedd.v1.EnsureWakeResponse.problem:type_name -> google.protobuf.Struct
+	9,   // 42: onebox.faas.schedd.v1.EnsureWakeResponse.additional_instances:type_name -> onebox.faas.schedd.v1.AdmitInstanceResponse
+	6,   // 43: onebox.faas.schedd.v1.EnsureWakeResponse.identity:type_name -> onebox.faas.schedd.v1.PlatformIdentity
+	41,  // 44: onebox.faas.schedd.v1.SandboxRunRequest.start:type_name -> onebox.faas.schedd.v1.SandboxRunStart
+	74,  // 45: onebox.faas.schedd.v1.SandboxRunRequest.proceed:type_name -> onebox.faas.schedd.v1.AgentRunProceed
+	47,  // 46: onebox.faas.schedd.v1.SandboxRunRequest.freeze:type_name -> onebox.faas.schedd.v1.SandboxRunFreeze
+	48,  // 47: onebox.faas.schedd.v1.SandboxRunRequest.close:type_name -> onebox.faas.schedd.v1.SandboxRunClose
+	69,  // 48: onebox.faas.schedd.v1.SandboxRunRequest.persist_grant:type_name -> onebox.faas.schedd.v1.SandboxRunPersistGrant
+	71,  // 49: onebox.faas.schedd.v1.SandboxRunRequest.persist_recorded:type_name -> onebox.faas.schedd.v1.SandboxRunPersistRecorded
+	43,  // 50: onebox.faas.schedd.v1.SandboxRunRequest.action:type_name -> onebox.faas.schedd.v1.SandboxRunAction
+	37,  // 51: onebox.faas.schedd.v1.SandboxRunRequest.pause:type_name -> onebox.faas.schedd.v1.SandboxRunPause
+	36,  // 52: onebox.faas.schedd.v1.SandboxRunRequest.fork:type_name -> onebox.faas.schedd.v1.SandboxRunFork
+	42,  // 53: onebox.faas.schedd.v1.SandboxRunStart.task:type_name -> onebox.faas.schedd.v1.SandboxRunTask
+	38,  // 54: onebox.faas.schedd.v1.SandboxRunStart.resume:type_name -> onebox.faas.schedd.v1.SandboxRunResume
+	50,  // 55: onebox.faas.schedd.v1.SandboxRunStart.reattach:type_name -> onebox.faas.schedd.v1.SandboxRunReattach
+	65,  // 56: onebox.faas.schedd.v1.SandboxRunStart.browser_profile:type_name -> onebox.faas.schedd.v1.SandboxBrowserProfile
+	66,  // 57: onebox.faas.schedd.v1.SandboxRunStart.browser_recording:type_name -> onebox.faas.schedd.v1.SandboxBrowserRecording
+	39,  // 58: onebox.faas.schedd.v1.SandboxRunStart.locale:type_name -> onebox.faas.schedd.v1.SandboxLocale
+	40,  // 59: onebox.faas.schedd.v1.SandboxRunStart.device:type_name -> onebox.faas.schedd.v1.SandboxDevice
+	44,  // 60: onebox.faas.schedd.v1.SandboxRunAction.desktop:type_name -> onebox.faas.schedd.v1.SandboxRunDesktopAction
+	79,  // 61: onebox.faas.schedd.v1.SandboxRunEvent.placed:type_name -> onebox.faas.schedd.v1.AgentRunPlaced
+	80,  // 62: onebox.faas.schedd.v1.SandboxRunEvent.booted:type_name -> onebox.faas.schedd.v1.AgentRunBooted
+	61,  // 63: onebox.faas.schedd.v1.SandboxRunEvent.activity:type_name -> onebox.faas.schedd.v1.SandboxRunActivity
+	62,  // 64: onebox.faas.schedd.v1.SandboxRunEvent.frozen:type_name -> onebox.faas.schedd.v1.SandboxRunFrozen
+	63,  // 65: onebox.faas.schedd.v1.SandboxRunEvent.freeze_refused:type_name -> onebox.faas.schedd.v1.SandboxRunFreezeRefused
+	64,  // 66: onebox.faas.schedd.v1.SandboxRunEvent.thawed:type_name -> onebox.faas.schedd.v1.SandboxRunThawed
+	67,  // 67: onebox.faas.schedd.v1.SandboxRunEvent.persist_requested:type_name -> onebox.faas.schedd.v1.SandboxRunPersistRequested
+	70,  // 68: onebox.faas.schedd.v1.SandboxRunEvent.persist_done:type_name -> onebox.faas.schedd.v1.SandboxRunPersistDone
+	83,  // 69: onebox.faas.schedd.v1.SandboxRunEvent.usage:type_name -> onebox.faas.schedd.v1.AgentRunUsage
+	46,  // 70: onebox.faas.schedd.v1.SandboxRunEvent.task_done:type_name -> onebox.faas.schedd.v1.SandboxRunTaskDone
+	45,  // 71: onebox.faas.schedd.v1.SandboxRunEvent.action_done:type_name -> onebox.faas.schedd.v1.SandboxRunActionDone
+	59,  // 72: onebox.faas.schedd.v1.SandboxRunEvent.web_domains:type_name -> onebox.faas.schedd.v1.SandboxRunWebDomains
+	57,  // 73: onebox.faas.schedd.v1.SandboxRunEvent.paused:type_name -> onebox.faas.schedd.v1.SandboxRunPaused
+	58,  // 74: onebox.faas.schedd.v1.SandboxRunEvent.pause_refused:type_name -> onebox.faas.schedd.v1.SandboxRunPauseRefused
+	54,  // 75: onebox.faas.schedd.v1.SandboxRunEvent.volume_backup:type_name -> onebox.faas.schedd.v1.SandboxRunVolumeBackup
+	52,  // 76: onebox.faas.schedd.v1.SandboxRunEvent.forked:type_name -> onebox.faas.schedd.v1.SandboxRunForked
+	53,  // 77: onebox.faas.schedd.v1.SandboxRunEvent.fork_refused:type_name -> onebox.faas.schedd.v1.SandboxRunForkRefused
+	51,  // 78: onebox.faas.schedd.v1.SandboxRunEvent.evacuate:type_name -> onebox.faas.schedd.v1.SandboxRunEvacuate
+	60,  // 79: onebox.faas.schedd.v1.SandboxRunWebDomains.domains:type_name -> onebox.faas.schedd.v1.SandboxRunWebDomain
+	68,  // 80: onebox.faas.schedd.v1.SandboxRunPersistRequested.segment:type_name -> onebox.faas.schedd.v1.SandboxRecordingSegment
+	75,  // 81: onebox.faas.schedd.v1.AgentRunRequest.start:type_name -> onebox.faas.schedd.v1.AgentRunStart
+	77,  // 82: onebox.faas.schedd.v1.AgentRunRequest.cancel:type_name -> onebox.faas.schedd.v1.AgentRunCancel
+	74,  // 83: onebox.faas.schedd.v1.AgentRunRequest.proceed:type_name -> onebox.faas.schedd.v1.AgentRunProceed
+	73,  // 84: onebox.faas.schedd.v1.AgentRunRequest.extend:type_name -> onebox.faas.schedd.v1.AgentRunExtend
+	76,  // 85: onebox.faas.schedd.v1.AgentRunStart.relay:type_name -> onebox.faas.schedd.v1.AgentRunRelay
+	79,  // 86: onebox.faas.schedd.v1.AgentRunEvent.placed:type_name -> onebox.faas.schedd.v1.AgentRunPlaced
+	80,  // 87: onebox.faas.schedd.v1.AgentRunEvent.booted:type_name -> onebox.faas.schedd.v1.AgentRunBooted
+	81,  // 88: onebox.faas.schedd.v1.AgentRunEvent.output:type_name -> onebox.faas.schedd.v1.AgentRunOutput
+	82,  // 89: onebox.faas.schedd.v1.AgentRunEvent.result:type_name -> onebox.faas.schedd.v1.AgentRunResult
+	83,  // 90: onebox.faas.schedd.v1.AgentRunEvent.usage:type_name -> onebox.faas.schedd.v1.AgentRunUsage
+	151, // 91: onebox.faas.schedd.v1.ListDatabaseSessionsResponse.sample:type_name -> onebox.faas.vmmd.v1.DatabaseSessionSample
+	92,  // 92: onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsRequest.active:type_name -> onebox.faas.schedd.v1.DatabaseQueryTarget
+	93,  // 93: onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsRequest.results:type_name -> onebox.faas.schedd.v1.DatabaseQueryControlResult
+	92,  // 94: onebox.faas.schedd.v1.DatabaseQueryCommand.target:type_name -> onebox.faas.schedd.v1.DatabaseQueryTarget
+	149, // 95: onebox.faas.schedd.v1.DatabaseQueryCommand.expires_at:type_name -> google.protobuf.Timestamp
+	95,  // 96: onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsResponse.cancel:type_name -> onebox.faas.schedd.v1.DatabaseQueryCommand
+	149, // 97: onebox.faas.schedd.v1.DatabasePooledError.observed_at:type_name -> google.protobuf.Timestamp
+	97,  // 98: onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryRequest.events:type_name -> onebox.faas.schedd.v1.DatabasePooledError
+	98,  // 99: onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryResponse.policies:type_name -> onebox.faas.schedd.v1.DatabaseErrorHistoryPolicy
+	152, // 100: onebox.faas.schedd.v1.DatabaseDiagnosticsRequest.table_health_options:type_name -> onebox.faas.vmmd.v1.DatabaseTableHealthOptions
+	153, // 101: onebox.faas.schedd.v1.DatabaseDiagnosticsResponse.activity:type_name -> onebox.faas.vmmd.v1.DatabaseActivitySample
+	154, // 102: onebox.faas.schedd.v1.DatabaseDiagnosticsResponse.table_health:type_name -> onebox.faas.vmmd.v1.DatabaseTableHealthSample
+	149, // 103: onebox.faas.schedd.v1.DatabaseRestoreDrill.started_at:type_name -> google.protobuf.Timestamp
+	149, // 104: onebox.faas.schedd.v1.DatabaseRestoreDrill.target_at:type_name -> google.protobuf.Timestamp
+	149, // 105: onebox.faas.schedd.v1.DatabaseRestoreDrill.finished_at:type_name -> google.protobuf.Timestamp
+	149, // 106: onebox.faas.schedd.v1.DatabaseRestoreDrill.recovered_to:type_name -> google.protobuf.Timestamp
+	105, // 107: onebox.faas.schedd.v1.DatabaseUpgradeRehearsal.drill:type_name -> onebox.faas.schedd.v1.DatabaseRestoreDrill
+	155, // 108: onebox.faas.schedd.v1.DatabaseAutovacuumResponse.effective:type_name -> onebox.faas.vmmd.v1.DatabaseAutovacuumSettings
+	155, // 109: onebox.faas.schedd.v1.DatabaseAutovacuumResponse.replica_effective:type_name -> onebox.faas.vmmd.v1.DatabaseAutovacuumSettings
+	156, // 110: onebox.faas.schedd.v1.DatabaseExtensionsResponse.catalog:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionCatalog
+	157, // 111: onebox.faas.schedd.v1.DatabaseExtensionsResponse.incompatible_extensions:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionVersion
+	114, // 112: onebox.faas.schedd.v1.RestoreDatabaseRequest.database:type_name -> onebox.faas.schedd.v1.ProvisionDatabaseRequest
+	149, // 113: onebox.faas.schedd.v1.RestoreDatabaseRequest.point_in_time:type_name -> google.protobuf.Timestamp
+	115, // 114: onebox.faas.schedd.v1.RestoreDatabaseFromRecoveryRequest.restore:type_name -> onebox.faas.schedd.v1.RestoreDatabaseRequest
+	149, // 115: onebox.faas.schedd.v1.CaptureDatabaseSnapshotRequest.point_in_time:type_name -> google.protobuf.Timestamp
+	149, // 116: onebox.faas.schedd.v1.DatabaseSnapshot.point_in_time:type_name -> google.protobuf.Timestamp
+	149, // 117: onebox.faas.schedd.v1.DatabaseSnapshot.created_at:type_name -> google.protobuf.Timestamp
+	149, // 118: onebox.faas.schedd.v1.DatabaseReplicaStatus.observed_at:type_name -> google.protobuf.Timestamp
+	149, // 119: onebox.faas.schedd.v1.DatabaseRuntime.restore_target:type_name -> google.protobuf.Timestamp
+	149, // 120: onebox.faas.schedd.v1.DatabaseRuntime.restore_recovered_to:type_name -> google.protobuf.Timestamp
+	149, // 121: onebox.faas.schedd.v1.DatabaseRuntime.created_at:type_name -> google.protobuf.Timestamp
+	128, // 122: onebox.faas.schedd.v1.DatabaseRuntime.upgrade:type_name -> onebox.faas.schedd.v1.DatabaseUpgrade
+	126, // 123: onebox.faas.schedd.v1.DatabaseRuntime.major_history:type_name -> onebox.faas.schedd.v1.DatabaseMajorSpan
+	149, // 124: onebox.faas.schedd.v1.DatabaseMajorSpan.until:type_name -> google.protobuf.Timestamp
+	158, // 125: onebox.faas.schedd.v1.DatabaseMigrationActivationRequest.activation:type_name -> onebox.faas.vmmd.v1.DatabaseMigrationActivation
+	129, // 126: onebox.faas.schedd.v1.VerifyDatabaseMigrationRequest.source:type_name -> onebox.faas.schedd.v1.ImportDatabaseRequest
+	129, // 127: onebox.faas.schedd.v1.CustomerDatabaseImportRequest.source:type_name -> onebox.faas.schedd.v1.ImportDatabaseRequest
+	149, // 128: onebox.faas.schedd.v1.DatabaseImportProgress.started_at:type_name -> google.protobuf.Timestamp
+	149, // 129: onebox.faas.schedd.v1.DatabaseImportProgress.finished_at:type_name -> google.protobuf.Timestamp
+	157, // 130: onebox.faas.schedd.v1.DatabaseImportProgress.incompatible_extensions:type_name -> onebox.faas.vmmd.v1.DatabaseExtensionVersion
+	149, // 131: onebox.faas.schedd.v1.DatabaseUsageRequest.from:type_name -> google.protobuf.Timestamp
+	149, // 132: onebox.faas.schedd.v1.DatabaseUsageRequest.to:type_name -> google.protobuf.Timestamp
+	149, // 133: onebox.faas.schedd.v1.InterruptHostedTaskWorkerRequest.observed_at:type_name -> google.protobuf.Timestamp
+	149, // 134: onebox.faas.schedd.v1.CheckDatabaseRestoreRequest.point_in_time:type_name -> google.protobuf.Timestamp
+	149, // 135: onebox.faas.schedd.v1.CheckDatabaseRestoreResponse.backup_completed_at:type_name -> google.protobuf.Timestamp
+	149, // 136: onebox.faas.schedd.v1.CheckDatabaseRestoreResponse.wal_stop_at:type_name -> google.protobuf.Timestamp
+	149, // 137: onebox.faas.schedd.v1.CheckDatabaseRestoreResponse.recovery_point:type_name -> google.protobuf.Timestamp
+	5,   // 138: onebox.faas.schedd.v1.Schedd.Wake:input_type -> onebox.faas.schedd.v1.WakeRequest
+	8,   // 139: onebox.faas.schedd.v1.Schedd.AdmitInstance:input_type -> onebox.faas.schedd.v1.AdmitInstanceRequest
+	11,  // 140: onebox.faas.schedd.v1.Schedd.ReportActivity:input_type -> onebox.faas.schedd.v1.ReportActivityRequest
+	32,  // 141: onebox.faas.schedd.v1.Schedd.ReportFrameworkReady:input_type -> onebox.faas.schedd.v1.FrameworkReadyReport
+	13,  // 142: onebox.faas.schedd.v1.Schedd.ParkInstance:input_type -> onebox.faas.schedd.v1.ParkInstanceRequest
+	15,  // 143: onebox.faas.schedd.v1.Schedd.ForceColdBootNextWake:input_type -> onebox.faas.schedd.v1.ForceColdBootNextWakeRequest
+	17,  // 144: onebox.faas.schedd.v1.Schedd.ForceRestartInstance:input_type -> onebox.faas.schedd.v1.ForceRestartInstanceRequest
+	20,  // 145: onebox.faas.schedd.v1.Schedd.ListInstanceStats:input_type -> onebox.faas.schedd.v1.ListInstanceStatsRequest
+	22,  // 146: onebox.faas.schedd.v1.Schedd.StreamAppLogs:input_type -> onebox.faas.schedd.v1.StreamAppLogsRequest
+	24,  // 147: onebox.faas.schedd.v1.Schedd.StreamWarmHints:input_type -> onebox.faas.schedd.v1.StreamWarmHintsRequest
+	26,  // 148: onebox.faas.schedd.v1.Schedd.ReportCapacity:input_type -> onebox.faas.schedd.v1.CapacityReport
+	1,   // 149: onebox.faas.schedd.v1.Schedd.ReportLivenessFailed:input_type -> onebox.faas.schedd.v1.LivenessFailedReport
+	30,  // 150: onebox.faas.schedd.v1.Schedd.EnsureWake:input_type -> onebox.faas.schedd.v1.EnsureWakeRequest
+	3,   // 151: onebox.faas.schedd.v1.Schedd.ReportWorkloadOOM:input_type -> onebox.faas.schedd.v1.ReportWorkloadOOMRequest
+	72,  // 152: onebox.faas.schedd.v1.Schedd.RunAgent:input_type -> onebox.faas.schedd.v1.AgentRunRequest
+	35,  // 153: onebox.faas.schedd.v1.Schedd.RunSandbox:input_type -> onebox.faas.schedd.v1.SandboxRunRequest
+	55,  // 154: onebox.faas.schedd.v1.Schedd.DeleteSandboxVolume:input_type -> onebox.faas.schedd.v1.DeleteSandboxVolumeRequest
+	84,  // 155: onebox.faas.schedd.v1.Schedd.ReportMemoryPressure:input_type -> onebox.faas.schedd.v1.ReportMemoryPressureRequest
+	86,  // 156: onebox.faas.schedd.v1.Schedd.ReportSlowRequest:input_type -> onebox.faas.schedd.v1.ReportSlowRequestRequest
+	114, // 157: onebox.faas.schedd.v1.Schedd.ProvisionDatabase:input_type -> onebox.faas.schedd.v1.ProvisionDatabaseRequest
+	113, // 158: onebox.faas.schedd.v1.Schedd.WakeDatabase:input_type -> onebox.faas.schedd.v1.DatabaseRef
+	113, // 159: onebox.faas.schedd.v1.Schedd.ParkDatabase:input_type -> onebox.faas.schedd.v1.DatabaseRef
+	136, // 160: onebox.faas.schedd.v1.Schedd.TouchDatabase:input_type -> onebox.faas.schedd.v1.TouchDatabaseRequest
+	140, // 161: onebox.faas.schedd.v1.Schedd.DatabaseAdmin:input_type -> onebox.faas.schedd.v1.DatabaseAdminRequest
+	113, // 162: onebox.faas.schedd.v1.Schedd.DeleteDatabase:input_type -> onebox.faas.schedd.v1.DatabaseRef
+	113, // 163: onebox.faas.schedd.v1.Schedd.GetDatabase:input_type -> onebox.faas.schedd.v1.DatabaseRef
+	113, // 164: onebox.faas.schedd.v1.Schedd.GetDatabaseReplica:input_type -> onebox.faas.schedd.v1.DatabaseRef
+	101, // 165: onebox.faas.schedd.v1.Schedd.GetDatabaseDiagnostics:input_type -> onebox.faas.schedd.v1.DatabaseDiagnosticsRequest
+	111, // 166: onebox.faas.schedd.v1.Schedd.DatabaseExtensions:input_type -> onebox.faas.schedd.v1.DatabaseExtensionsRequest
+	109, // 167: onebox.faas.schedd.v1.Schedd.DatabaseAutovacuum:input_type -> onebox.faas.schedd.v1.DatabaseAutovacuumRequest
+	103, // 168: onebox.faas.schedd.v1.Schedd.RequestDatabaseRestoreDrill:input_type -> onebox.faas.schedd.v1.RequestDatabaseRestoreDrillRequest
+	104, // 169: onebox.faas.schedd.v1.Schedd.GetDatabaseRestoreDrill:input_type -> onebox.faas.schedd.v1.GetDatabaseRestoreDrillRequest
+	106, // 170: onebox.faas.schedd.v1.Schedd.RequestDatabaseUpgradeRehearsal:input_type -> onebox.faas.schedd.v1.RequestDatabaseUpgradeRehearsalRequest
+	107, // 171: onebox.faas.schedd.v1.Schedd.GetDatabaseUpgradeRehearsal:input_type -> onebox.faas.schedd.v1.GetDatabaseUpgradeRehearsalRequest
+	88,  // 172: onebox.faas.schedd.v1.Schedd.ListDatabaseSessions:input_type -> onebox.faas.schedd.v1.ListDatabaseSessionsRequest
+	90,  // 173: onebox.faas.schedd.v1.Schedd.CancelDatabaseQuery:input_type -> onebox.faas.schedd.v1.CancelDatabaseQueryRequest
+	94,  // 174: onebox.faas.schedd.v1.Schedd.ExchangeDatabaseQueryControls:input_type -> onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsRequest
+	99,  // 175: onebox.faas.schedd.v1.Schedd.ExchangeDatabaseErrorHistory:input_type -> onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryRequest
+	159, // 176: onebox.faas.schedd.v1.Schedd.StreamDatabaseExport:input_type -> onebox.faas.vmmd.v1.DatabaseExportRequest
+	160, // 177: onebox.faas.schedd.v1.Schedd.StreamDatabaseArchiveImport:input_type -> onebox.faas.vmmd.v1.DatabaseArchiveImportFrame
+	145, // 178: onebox.faas.schedd.v1.Schedd.CheckDatabaseRestore:input_type -> onebox.faas.schedd.v1.CheckDatabaseRestoreRequest
+	121, // 179: onebox.faas.schedd.v1.Schedd.SetDatabaseAlwaysOn:input_type -> onebox.faas.schedd.v1.SetDatabaseAlwaysOnRequest
+	115, // 180: onebox.faas.schedd.v1.Schedd.RestoreDatabase:input_type -> onebox.faas.schedd.v1.RestoreDatabaseRequest
+	116, // 181: onebox.faas.schedd.v1.Schedd.RestoreDatabaseFromRecovery:input_type -> onebox.faas.schedd.v1.RestoreDatabaseFromRecoveryRequest
+	138, // 182: onebox.faas.schedd.v1.Schedd.DatabaseUsage:input_type -> onebox.faas.schedd.v1.DatabaseUsageRequest
+	135, // 183: onebox.faas.schedd.v1.Schedd.ResizeDatabase:input_type -> onebox.faas.schedd.v1.ResizeDatabaseRequest
+	134, // 184: onebox.faas.schedd.v1.Schedd.AutoGrowDatabaseStorage:input_type -> onebox.faas.schedd.v1.AutoGrowDatabaseStorageRequest
+	127, // 185: onebox.faas.schedd.v1.Schedd.UpgradeDatabase:input_type -> onebox.faas.schedd.v1.UpgradeDatabaseRequest
+	129, // 186: onebox.faas.schedd.v1.Schedd.ImportDatabase:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
+	132, // 187: onebox.faas.schedd.v1.Schedd.CustomerDatabaseImport:input_type -> onebox.faas.schedd.v1.CustomerDatabaseImportRequest
+	129, // 188: onebox.faas.schedd.v1.Schedd.CheckDatabaseMigration:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
+	129, // 189: onebox.faas.schedd.v1.Schedd.StartDatabaseMigration:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
+	130, // 190: onebox.faas.schedd.v1.Schedd.ControlDatabaseMigrationActivation:input_type -> onebox.faas.schedd.v1.DatabaseMigrationActivationRequest
+	131, // 191: onebox.faas.schedd.v1.Schedd.VerifyDatabaseMigration:input_type -> onebox.faas.schedd.v1.VerifyDatabaseMigrationRequest
+	129, // 192: onebox.faas.schedd.v1.Schedd.PrepareDatabaseMigration:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
+	129, // 193: onebox.faas.schedd.v1.Schedd.StopDatabaseMigration:input_type -> onebox.faas.schedd.v1.ImportDatabaseRequest
+	113, // 194: onebox.faas.schedd.v1.Schedd.DatabaseMigrationStatus:input_type -> onebox.faas.schedd.v1.DatabaseRef
+	113, // 195: onebox.faas.schedd.v1.Schedd.DatabaseImportStatus:input_type -> onebox.faas.schedd.v1.DatabaseRef
+	117, // 196: onebox.faas.schedd.v1.Schedd.CaptureDatabaseSnapshot:input_type -> onebox.faas.schedd.v1.CaptureDatabaseSnapshotRequest
+	118, // 197: onebox.faas.schedd.v1.Schedd.GetDatabaseSnapshot:input_type -> onebox.faas.schedd.v1.DatabaseSnapshotRef
+	118, // 198: onebox.faas.schedd.v1.Schedd.DeleteDatabaseSnapshot:input_type -> onebox.faas.schedd.v1.DatabaseSnapshotRef
+	122, // 199: onebox.faas.schedd.v1.Schedd.HoldDatabase:input_type -> onebox.faas.schedd.v1.HoldDatabaseRequest
+	123, // 200: onebox.faas.schedd.v1.Schedd.SetDatabaseComputeQuota:input_type -> onebox.faas.schedd.v1.SetDatabaseComputeQuotaRequest
+	143, // 201: onebox.faas.schedd.v1.Schedd.InterruptHostedTaskWorker:input_type -> onebox.faas.schedd.v1.InterruptHostedTaskWorkerRequest
+	7,   // 202: onebox.faas.schedd.v1.Schedd.Wake:output_type -> onebox.faas.schedd.v1.WakeResponse
+	9,   // 203: onebox.faas.schedd.v1.Schedd.AdmitInstance:output_type -> onebox.faas.schedd.v1.AdmitInstanceResponse
+	12,  // 204: onebox.faas.schedd.v1.Schedd.ReportActivity:output_type -> onebox.faas.schedd.v1.ReportActivityResponse
+	33,  // 205: onebox.faas.schedd.v1.Schedd.ReportFrameworkReady:output_type -> onebox.faas.schedd.v1.FrameworkReadyAck
+	14,  // 206: onebox.faas.schedd.v1.Schedd.ParkInstance:output_type -> onebox.faas.schedd.v1.ParkInstanceResponse
+	16,  // 207: onebox.faas.schedd.v1.Schedd.ForceColdBootNextWake:output_type -> onebox.faas.schedd.v1.ForceColdBootNextWakeResponse
+	18,  // 208: onebox.faas.schedd.v1.Schedd.ForceRestartInstance:output_type -> onebox.faas.schedd.v1.ForceRestartInstanceResponse
+	21,  // 209: onebox.faas.schedd.v1.Schedd.ListInstanceStats:output_type -> onebox.faas.schedd.v1.ListInstanceStatsResponse
+	23,  // 210: onebox.faas.schedd.v1.Schedd.StreamAppLogs:output_type -> onebox.faas.schedd.v1.StreamAppLogsResponse
+	25,  // 211: onebox.faas.schedd.v1.Schedd.StreamWarmHints:output_type -> onebox.faas.schedd.v1.StreamWarmHintsResponse
+	29,  // 212: onebox.faas.schedd.v1.Schedd.ReportCapacity:output_type -> onebox.faas.schedd.v1.ReportCapacityAck
+	2,   // 213: onebox.faas.schedd.v1.Schedd.ReportLivenessFailed:output_type -> onebox.faas.schedd.v1.LivenessFailedAck
+	31,  // 214: onebox.faas.schedd.v1.Schedd.EnsureWake:output_type -> onebox.faas.schedd.v1.EnsureWakeResponse
+	4,   // 215: onebox.faas.schedd.v1.Schedd.ReportWorkloadOOM:output_type -> onebox.faas.schedd.v1.ReportWorkloadOOMAck
+	78,  // 216: onebox.faas.schedd.v1.Schedd.RunAgent:output_type -> onebox.faas.schedd.v1.AgentRunEvent
+	49,  // 217: onebox.faas.schedd.v1.Schedd.RunSandbox:output_type -> onebox.faas.schedd.v1.SandboxRunEvent
+	56,  // 218: onebox.faas.schedd.v1.Schedd.DeleteSandboxVolume:output_type -> onebox.faas.schedd.v1.DeleteSandboxVolumeResponse
+	85,  // 219: onebox.faas.schedd.v1.Schedd.ReportMemoryPressure:output_type -> onebox.faas.schedd.v1.ReportMemoryPressureAck
+	87,  // 220: onebox.faas.schedd.v1.Schedd.ReportSlowRequest:output_type -> onebox.faas.schedd.v1.ReportSlowRequestAck
+	125, // 221: onebox.faas.schedd.v1.Schedd.ProvisionDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	125, // 222: onebox.faas.schedd.v1.Schedd.WakeDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	125, // 223: onebox.faas.schedd.v1.Schedd.ParkDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	137, // 224: onebox.faas.schedd.v1.Schedd.TouchDatabase:output_type -> onebox.faas.schedd.v1.TouchDatabaseResponse
+	141, // 225: onebox.faas.schedd.v1.Schedd.DatabaseAdmin:output_type -> onebox.faas.schedd.v1.DatabaseAdminResponse
+	142, // 226: onebox.faas.schedd.v1.Schedd.DeleteDatabase:output_type -> onebox.faas.schedd.v1.DeleteDatabaseResponse
+	125, // 227: onebox.faas.schedd.v1.Schedd.GetDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	124, // 228: onebox.faas.schedd.v1.Schedd.GetDatabaseReplica:output_type -> onebox.faas.schedd.v1.DatabaseReplicaStatus
+	102, // 229: onebox.faas.schedd.v1.Schedd.GetDatabaseDiagnostics:output_type -> onebox.faas.schedd.v1.DatabaseDiagnosticsResponse
+	112, // 230: onebox.faas.schedd.v1.Schedd.DatabaseExtensions:output_type -> onebox.faas.schedd.v1.DatabaseExtensionsResponse
+	110, // 231: onebox.faas.schedd.v1.Schedd.DatabaseAutovacuum:output_type -> onebox.faas.schedd.v1.DatabaseAutovacuumResponse
+	105, // 232: onebox.faas.schedd.v1.Schedd.RequestDatabaseRestoreDrill:output_type -> onebox.faas.schedd.v1.DatabaseRestoreDrill
+	105, // 233: onebox.faas.schedd.v1.Schedd.GetDatabaseRestoreDrill:output_type -> onebox.faas.schedd.v1.DatabaseRestoreDrill
+	108, // 234: onebox.faas.schedd.v1.Schedd.RequestDatabaseUpgradeRehearsal:output_type -> onebox.faas.schedd.v1.DatabaseUpgradeRehearsal
+	108, // 235: onebox.faas.schedd.v1.Schedd.GetDatabaseUpgradeRehearsal:output_type -> onebox.faas.schedd.v1.DatabaseUpgradeRehearsal
+	89,  // 236: onebox.faas.schedd.v1.Schedd.ListDatabaseSessions:output_type -> onebox.faas.schedd.v1.ListDatabaseSessionsResponse
+	91,  // 237: onebox.faas.schedd.v1.Schedd.CancelDatabaseQuery:output_type -> onebox.faas.schedd.v1.CancelDatabaseQueryResponse
+	96,  // 238: onebox.faas.schedd.v1.Schedd.ExchangeDatabaseQueryControls:output_type -> onebox.faas.schedd.v1.ExchangeDatabaseQueryControlsResponse
+	100, // 239: onebox.faas.schedd.v1.Schedd.ExchangeDatabaseErrorHistory:output_type -> onebox.faas.schedd.v1.ExchangeDatabaseErrorHistoryResponse
+	161, // 240: onebox.faas.schedd.v1.Schedd.StreamDatabaseExport:output_type -> onebox.faas.vmmd.v1.DatabaseExportFrame
+	162, // 241: onebox.faas.schedd.v1.Schedd.StreamDatabaseArchiveImport:output_type -> onebox.faas.vmmd.v1.DatabaseArchiveImportProgress
+	146, // 242: onebox.faas.schedd.v1.Schedd.CheckDatabaseRestore:output_type -> onebox.faas.schedd.v1.CheckDatabaseRestoreResponse
+	125, // 243: onebox.faas.schedd.v1.Schedd.SetDatabaseAlwaysOn:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	125, // 244: onebox.faas.schedd.v1.Schedd.RestoreDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	125, // 245: onebox.faas.schedd.v1.Schedd.RestoreDatabaseFromRecovery:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	139, // 246: onebox.faas.schedd.v1.Schedd.DatabaseUsage:output_type -> onebox.faas.schedd.v1.DatabaseUsageResponse
+	125, // 247: onebox.faas.schedd.v1.Schedd.ResizeDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	125, // 248: onebox.faas.schedd.v1.Schedd.AutoGrowDatabaseStorage:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	125, // 249: onebox.faas.schedd.v1.Schedd.UpgradeDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	133, // 250: onebox.faas.schedd.v1.Schedd.ImportDatabase:output_type -> onebox.faas.schedd.v1.DatabaseImportProgress
+	133, // 251: onebox.faas.schedd.v1.Schedd.CustomerDatabaseImport:output_type -> onebox.faas.schedd.v1.DatabaseImportProgress
+	163, // 252: onebox.faas.schedd.v1.Schedd.CheckDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationCheck
+	164, // 253: onebox.faas.schedd.v1.Schedd.StartDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
+	113, // 254: onebox.faas.schedd.v1.Schedd.ControlDatabaseMigrationActivation:output_type -> onebox.faas.schedd.v1.DatabaseRef
+	164, // 255: onebox.faas.schedd.v1.Schedd.VerifyDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
+	164, // 256: onebox.faas.schedd.v1.Schedd.PrepareDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
+	164, // 257: onebox.faas.schedd.v1.Schedd.StopDatabaseMigration:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
+	164, // 258: onebox.faas.schedd.v1.Schedd.DatabaseMigrationStatus:output_type -> onebox.faas.vmmd.v1.DatabaseMigrationProgress
+	133, // 259: onebox.faas.schedd.v1.Schedd.DatabaseImportStatus:output_type -> onebox.faas.schedd.v1.DatabaseImportProgress
+	119, // 260: onebox.faas.schedd.v1.Schedd.CaptureDatabaseSnapshot:output_type -> onebox.faas.schedd.v1.DatabaseSnapshot
+	119, // 261: onebox.faas.schedd.v1.Schedd.GetDatabaseSnapshot:output_type -> onebox.faas.schedd.v1.DatabaseSnapshot
+	120, // 262: onebox.faas.schedd.v1.Schedd.DeleteDatabaseSnapshot:output_type -> onebox.faas.schedd.v1.DeleteDatabaseSnapshotResponse
+	125, // 263: onebox.faas.schedd.v1.Schedd.HoldDatabase:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	125, // 264: onebox.faas.schedd.v1.Schedd.SetDatabaseComputeQuota:output_type -> onebox.faas.schedd.v1.DatabaseRuntime
+	144, // 265: onebox.faas.schedd.v1.Schedd.InterruptHostedTaskWorker:output_type -> onebox.faas.schedd.v1.InterruptHostedTaskWorkerResponse
+	202, // [202:266] is the sub-list for method output_type
+	138, // [138:202] is the sub-list for method input_type
+	138, // [138:138] is the sub-list for extension type_name
+	138, // [138:138] is the sub-list for extension extendee
+	0,   // [0:138] is the sub-list for field type_name
 }
 
 func init() { file_onebox_faas_schedd_v1_schedd_proto_init() }

@@ -14,12 +14,16 @@
       - faas_agentd_s3_endpoint | length == 0 or faas_agentd_s3_endpoint is match('^https://')
       - faas_agentd_schedd_target | length == 0 or faas_agentd_schedd_target is match('^(unix|tcp)://[^\s]+$')
       - not (faas_agentd_sandbox_workspaces | bool) or (faas_agentd_sandboxes | bool)
+      - (faas_agentd_sandbox_concurrency | string | length == 0) or
+        ((faas_agentd_sandbox_concurrency | string) is match('^[0-9]+$') and
+         faas_agentd_sandbox_concurrency | int >= 1 and faas_agentd_sandbox_concurrency | int <= 1000)
     fail_msg: >-
       agentd runs on a control-plane (or single-box) host and needs
       faas_agentd_env_src (its DATABASE_URL), a concurrency of 1-256, a
       loopback metrics listener, an https S3 endpoint when one is set, a
-      unix:// or tcp:// schedd target when one is set, and sandbox sessions
-      on for persisted workspaces. See roles/agentd_service/README.md.
+      unix:// or tcp:// schedd target when one is set, sandbox sessions
+      on for persisted workspaces, and a sandbox concurrency of 1-1000 when
+      one is set. See roles/agentd_service/README.md.
   when: faas_agentd_enabled | bool
 
 - name: agentd_service — install systemd unit

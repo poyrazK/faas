@@ -133,7 +133,7 @@ type SandboxConfig struct {
 
 func (c SandboxConfig) withDefaults() SandboxConfig {
 	if c.Concurrency <= 0 {
-		c.Concurrency = 64
+		c.Concurrency = api.AgentdSandboxConcurrencyDefault
 	}
 	if c.Tick <= 0 {
 		c.Tick = time.Second

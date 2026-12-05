@@ -696,7 +696,8 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
   (keys or chords such as `ctrl+l`), `launch` (a program such as `firefox`)
   and `open` (a file or URL), or acts on a tree element by its `ref`
   (`element`: `click`, `focus`, `set_text` or one of its actions). It waits
-  `settle_ms` (500 by default) and answers with the screen after the action,
+  for the screen to stop changing, `settle_ms` at most (500 by default), and
+  answers with the screen after the action,
   so each step of the loop is one call; `tree: true` adds the focused
   window's new tree, and `screenshot: false` skips the screen.
 
