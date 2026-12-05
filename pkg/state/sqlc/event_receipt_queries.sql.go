@@ -806,7 +806,7 @@ func (q *Queries) EventReceiptReplayTarget(ctx context.Context, db DBTX, arg Eve
 }
 
 const eventReceiptScope = `-- name: EventReceiptScope :one
-SELECT coalesce(o.payload->>'producer', '')::text AS producer,
+SELECT o.id AS outbox_id, coalesce(o.payload->>'producer', '')::text AS producer,
        coalesce((SELECT jsonb_object_agg(s.recipient->>'id', s.recipient->>'app_id') FROM (
            SELECT captured.recipient FROM jsonb_array_elements(coalesce(o.recipient_snapshot, '[]'::jsonb)) captured(recipient)
            UNION ALL
@@ -823,6 +823,7 @@ type EventReceiptScopeParams struct {
 }
 
 type EventReceiptScopeRow struct {
+	OutboxID      int64
 	Producer      string
 	RecipientApps []byte
 }
@@ -832,7 +833,7 @@ type EventReceiptScopeRow struct {
 func (q *Queries) EventReceiptScope(ctx context.Context, db DBTX, arg EventReceiptScopeParams) (EventReceiptScopeRow, error) {
 	row := db.QueryRow(ctx, eventReceiptScope, arg.AccountID, arg.EventSource, arg.EventID)
 	var i EventReceiptScopeRow
-	err := row.Scan(&i.Producer, &i.RecipientApps)
+	err := row.Scan(&i.OutboxID, &i.Producer, &i.RecipientApps)
 	return i, err
 }
 

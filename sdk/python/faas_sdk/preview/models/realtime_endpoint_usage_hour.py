@@ -21,7 +21,7 @@ class RealtimeEndpointUsageHour:
     connection_seconds: int
     """Connections held multiplied by seconds."""
     delivered_messages: int
-    """Messages sent to clients"""
+    """Messages sent to clients, one per recipient."""
     delivered_bytes: int
     """Bytes of delivered messages."""
     received_messages: int

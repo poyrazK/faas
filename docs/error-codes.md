@@ -1360,6 +1360,14 @@ HTTP 400 Bad Request · Handler required
 
 See [Functions and runtimes](functions.md).
 
+### `handler_retry_selection_key_conflict`
+
+HTTP 409 Conflict · Handler selection key already used
+
+### `handler_retry_target_changed`
+
+HTTP 409 Conflict · Subscriber release changed
+
 ### `header_mutation_forbidden`
 
 HTTP 422 Unprocessable Entity · Header mutation forbidden
@@ -3178,9 +3186,11 @@ HTTP 409 Conflict · Deployment control conflicted
 
 ### `project_release_rollback_required`
 
-HTTP 409 Conflict · Project release owns traffic; Project release rollback required
+HTTP 409 Conflict · Project release needs alert-only event watches; Project release owns traffic; Project release rollback required
 
 Roll back the project environment release, then retry this app rollback if needed.
+
+Stage a release with on_breach: alert or omit on_breach before publishing the project release.
 
 ### `project_release_secrets_pinned`
 
@@ -3508,6 +3518,24 @@ HTTP 409 Conflict · Target window is settling
 
 HTTP 409 Conflict · Recorded cutover unavailable
 
+### `release_event_handler_check_required`
+
+HTTP 409 Conflict · Event handler check required; Event routing changed since rehearsal
+
+Restore the tested subscriber deployment and subscription routes, or stage a release with a fresh rehearsal.
+
+### `release_event_handler_check_unavailable`
+
+HTTP 409 Conflict · Event handler check unavailable
+
+### `release_event_recovery_changed`
+
+HTTP 409 Conflict · Routing attempt changed; Event acceptance changed; Receipt evidence changed
+
+### `release_event_recovery_unavailable`
+
+HTTP 409 Conflict · Delivery expired; Receipt expired; Receipt unavailable
+
 ### `release_freeze_limit`
 
 HTTP 409 Conflict · Too many freezes
@@ -3638,6 +3666,14 @@ See [Account and organization management](account.md#profile-sign-in-and-session
 
 HTTP 413 Request Entity Too Large · Response exceeded plan cap
 
+### `retry_batch_handler_unavailable`
+
+HTTP 409 Conflict · Handler retry unavailable
+
+### `retry_batch_key_conflict`
+
+HTTP 409 Conflict · Retry batch key already used
+
 ### `rollback_attempt_accepted`
 
 HTTP 409 Conflict · Rollback already accepted
@@ -3725,6 +3761,10 @@ HTTP 409 Conflict · Rule conflicts with a route split
 ### `route_split_unsupported`
 
 HTTP 409 Conflict or 422 Unprocessable Entity · Split not supported for this app; Binding not ready; No live build
+
+### `routing_receipt_watch_limit`
+
+HTTP 429 Too Many Requests · Active receipt watch limit reached
 
 ### `run_artifact_destination_limit`
 

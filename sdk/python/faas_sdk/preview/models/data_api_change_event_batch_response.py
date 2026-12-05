@@ -17,7 +17,7 @@ class DataAPIChangeEventBatchResponse:
     """Per-event outcomes in input order, with the app source the events published under."""
 
     source: str
-    """The app's producer source"""
+    """The app's producer source, app.APP_UUID."""
     results: list[PublishEventBatchResult]
 
     def to_dict(self) -> dict[str, Any]:

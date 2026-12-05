@@ -761,6 +761,9 @@ func renderManifestHostVars(host manifest.Host, ansibleHost, targetURL, gatewayS
 		b.WriteString("faas_meterd_schedd_tls_cert_path: /etc/faas/tls/meterd/schedd-client.crt\n")
 		b.WriteString("faas_meterd_schedd_tls_key_path: /etc/faas/tls/meterd/schedd-client.key\n")
 		b.WriteString("faas_meterd_schedd_tls_ca_path: /etc/faas/tls/ca/ca.crt\n")
+		// ADR-20261027090013: agentd dials the same schedd, with its own
+		// agentd.faas leaf (agentd_service issues it for a tcp:// target).
+		fmt.Fprintf(&b, "faas_agentd_schedd_target: %q\n", scheddTarget)
 		fmt.Fprintf(&b, "faas_schedd_gateway_synth_target: %q\n", gatewaySynthTarget)
 		// gatewayd-internal deliberately binds its control/metrics
 		// listener to loopback. Do not generate an unreachable remote

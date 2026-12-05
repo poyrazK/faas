@@ -4,8 +4,9 @@ inside the eval desktop. Each submission is one JSON line in
 /tmp/signup/submissions.jsonl, with only the fields the browser sent."""
 
 import json
+import threading
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 LOG = Path("/tmp/signup/submissions.jsonl")
@@ -31,7 +32,14 @@ input[type=text],input[type=email],select{width:100%;padding:.4rem}fieldset{marg
 </form></body></html>"""
 
 
+# One thread per connection, each with a read timeout: Chromium opens
+# speculative connections that send nothing, and a single-threaded server
+# waits on one of them while every real request hangs.
+WRITE_LOCK = threading.Lock()
+
+
 class Handler(BaseHTTPRequestHandler):
+    timeout = 10
     def _send(self, status: int, body: str) -> None:
         data = body.encode()
         self.send_response(status)
@@ -47,7 +55,7 @@ class Handler(BaseHTTPRequestHandler):
         length = min(int(self.headers.get("Content-Length") or 0), 64 << 10)
         fields = dict(urllib.parse.parse_qsl(self.rfile.read(length).decode(errors="replace")))
         LOG.parent.mkdir(parents=True, exist_ok=True)
-        with LOG.open("a") as f:
+        with WRITE_LOCK, LOG.open("a") as f:
             f.write(json.dumps(fields) + "\n")
         self._send(200, "<!doctype html><title>Welcome</title><h1>Thanks for signing up!</h1>")
 
@@ -56,4 +64,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    HTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
+    server = ThreadingHTTPServer(("127.0.0.1", 8000), Handler)
+    server.daemon_threads = True
+    server.serve_forever()

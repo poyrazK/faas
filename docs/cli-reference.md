@@ -129,7 +129,7 @@ gregale init --agents --name my-api
 
 Deploy an app, function, or project
 
-`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--docker-config <PATH>] [--local-image <NAME>] [--boot] [--boot-env-file <FILE>] [--image-archive <PATH>] [--local-images] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--postgres-capacity] [--postgres-pool-max <N>] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
+`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--docker-config <PATH>] [--local-image <NAME>] [--boot] [--boot-env-file <FILE>] [--image-archive <PATH>] [--local-images] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--event-fixtures <PATH>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--max-event-loss <N>] [--postgres-capacity] [--postgres-pool-max <N>] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
 
 Source defaults to committed HEAD when origin exists; otherwise local files. Use --source=worktree to include local changes.
 
@@ -236,6 +236,11 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--preview` | print the local deploy plan (framework, port, resources); deploys nothing, no login, not a preview environment |  |
 | `--plan` | alias of --preview |  |
 | `--dry-run` | check against remote state without deploying |  |
+| `--event-fixtures <PATH>` | compare active and proposed event routing for a single-app source dry run |  |
+| `--event-history-from <RFC3339>` | inclusive acceptance timestamp for retained-event routing impact |  |
+| `--event-history-until <RFC3339>` | exclusive acceptance timestamp for retained-event routing impact |  |
+| `--event-history-limit <N>` | bound the retained-event scan (default 50, maximum 100) |  |
+| `--max-event-loss <N>` | require a nonempty, untruncated history scan with at most N lost events, including with --lenient |  |
 | `--postgres-capacity` | check PostgreSQL rollout overlap in an authenticated single-app dry run |  |
 | `--postgres-pool-max <N>` | pool size per replica per database (1–1000); enables --postgres-capacity |  |
 | `--explain-files` | with --dry-run, inspect local payload files and exclusion rules without login or remote calls |  |
@@ -1452,11 +1457,21 @@ With --rollback-impact, the positional release is expected to serve all traffic 
 
 Show a release&#39;s rollout, gates, approvals and history
 
-`gregale release timeline [--app <SLUG>] <id|vN>`
+`gregale release timeline [--app <SLUG>] [--routing-incident <ID>] [--preview-recovery] [--recovery-status] [--retryable-only] [--cursor <CURSOR>] [--approve-recovery <SELECTION>] [--recheck-receipt <EVENT_ID>] [--watch-receipt <EVENT_ID>] [--source <SOURCE>] [--expected-accepted-at <TIME>] <id|vN>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug, to resolve vN revisions |  |
+| `--routing-incident <ID>` | inspect delivery impact from this routing incident |  |
+| `--preview-recovery` | review confirmed misses from the restored routing incident |  |
+| `--recovery-status` | show approved items for the routing incident |  |
+| `--retryable-only` | show only routing failures with a retry path |  |
+| `--cursor <CURSOR>` | continue the routing recovery preview or status with its next cursor (also --after) |  |
+| `--approve-recovery <SELECTION>` | approve the exact receipts in a routing recovery selection |  |
+| `--recheck-receipt <EVENT_ID>` | recheck one receipt from the routing incident |  |
+| `--watch-receipt <EVENT_ID>` | watch one unresolved receipt from the routing incident |  |
+| `--source <SOURCE>` | source of the receipt to recheck or watch |  |
+| `--expected-accepted-at <TIME>` | receipt acceptance timestamp, required when starting a watch |  |
 
 Examples:
 
@@ -1464,6 +1479,81 @@ Examples:
 gregale release timeline v42 --app my-api
 gregale release timeline v42 --app my-api --json
 ```
+
+### release event
+
+Verify declared event handler fixtures before promotion
+
+#### release event check
+
+Verify declared event handler fixtures before promotion
+
+`gregale release event check <start|status>`
+
+##### release event check start
+
+Start a contained event handler check
+
+`gregale release event check start [--app <SLUG>] <id|vN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug for a vN revision |  |
+
+##### release event check status
+
+Show fixture results for a release event handler check
+
+`gregale release event check status [--app <SLUG>] <id|vN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug for a vN revision |  |
+
+### release event-recovery
+
+Recover missed deliveries or failed handlers after a rollback
+
+#### release event-recovery list
+
+Preview recoverable receipts for a rolled-back release
+
+`gregale release event-recovery list [--app <SLUG>] [--subscription-id <UUID>] [--executions] [--limit <N>] [--cursor <CURSOR>] <id|vN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug, to resolve a vN revision |  |
+| `--subscription-id <UUID>` | restored subscription to check |  |
+| `--executions` | preview confirmed terminal handler failures |  |
+| `--limit <N>` | receipts to examine per page (default 50, maximum 100) |  |
+| `--cursor <CURSOR>` | continuation cursor from the preview (also --after) |  |
+
+#### release event-recovery apply
+
+Approve recovery for the deliveries in a preview selection
+
+`gregale release event-recovery apply [--app <SLUG>] --selection <TOKEN> --yes [--executions] [--idempotency-key <KEY>] <id|vN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug, to resolve a vN revision |  |
+| `--selection <TOKEN>` | selection from the preview | required |
+| `--yes` | approve the selected recovery | required |
+| `--executions` | replay the selected confirmed terminal handler failures |  |
+| `--idempotency-key <KEY>` | key for a separate approval of the same selection |  |
+
+#### release event-recovery items
+
+Show individual outcomes for a release handler recovery job
+
+`gregale release event-recovery items [--app <SLUG>] --job <ID> [--after <POSITION>] [--limit <N>] <id|vN>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug, to resolve a vN revision |  |
+| `--job <ID>` | handler recovery job ID | required |
+| `--after <POSITION>` | return items after this position |  |
+| `--limit <N>` | items per page (maximum 100) |  |
 
 ### release resolve
 
@@ -1721,7 +1811,7 @@ gregale release traffic set --app my-api --release v7 --percent 30
 
 Promote a live deployment to 100% production traffic
 
-`gregale release traffic promote [--app <SLUG>] --release <ID> [--at <WHEN>] [--release-notify <CHANNEL,...>] [--if-serving <ID>] [--require-bindings] [--max-verification-age <DURATION>] [--allow-unsupported] [--require-application-ack] [--route-removal-mode <MODE>] [--route-readiness <PATH>] [--route-mapping <PATH>] [--route-owner-approval <PATH>] [--route-evidence-max-age <DURATION>]`
+`gregale release traffic promote [--app <SLUG>] --release <ID> [--at <WHEN>] [--release-notify <CHANNEL,...>] [--if-serving <ID>] [--max-event-loss <N>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--require-bindings] [--max-verification-age <DURATION>] [--allow-unsupported] [--require-application-ack] [--route-removal-mode <MODE>] [--route-readiness <PATH>] [--route-mapping <PATH>] [--route-owner-approval <PATH>] [--route-evidence-max-age <DURATION>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -1730,6 +1820,10 @@ Promote a live deployment to 100% production traffic
 | `--at <WHEN>` | start the release&#39;s rollout at this time instead of now: +2h, 09:00, &#34;2026-10-22 09:00&#34; (local) or RFC 3339 |  |
 | `--release-notify <CHANNEL,...>` | Slack or email channels told when the scheduled release starts or cannot start (with --at) |  |
 | `--if-serving <ID>` | require this deployment id or vN revision to remain at 100% traffic |  |
+| `--max-event-loss <N>` | enforce an event loss budget at immediate production cutover |  |
+| `--event-history-from <RFC3339>` | inclusive acceptance timestamp for the cutover check |  |
+| `--event-history-until <RFC3339>` | exclusive acceptance timestamp for the cutover check |  |
+| `--event-history-limit <N>` | bound the retained-event scan (default 50, maximum 100) |  |
 | `--require-bindings` | enforce a bindings check at the server&#39;s traffic write |  |
 | `--max-verification-age <DURATION>` | maximum probe age (default 10m); requires --require-bindings |  |
 | `--allow-unsupported` | waive unsupported queue/outbound probes; requires --require-bindings |  |

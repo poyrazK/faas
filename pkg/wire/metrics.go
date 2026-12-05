@@ -4092,6 +4092,8 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 	// calls that would silently drift apart.
 	commonCollectors := []prometheus.Collector{
 		eventDelivery.deferrals, eventDelivery.waiting, eventDelivery.oldest, eventDelivery.outcomes,
+		eventDelivery.handlerRetryCapacityAttempts, eventDelivery.handlerRetryCapacityOutcomes, eventDelivery.handlerRetryWakeToClaim,
+		eventDelivery.handlerRetryScheduledWithPendingSlotRelease,
 		invocationDispatch.used, invocationDispatch.size,
 		workerRecovery.apps, workerRecovery.replicas, workerRecovery.observedAt,
 		queue.depth, queue.inFlight, queue.oldestAge, queue.deadLetter,
@@ -5122,6 +5124,10 @@ func NewOpsMetrics(prefix string) *OpsMetrics {
 	// (gatewayd-internal builds its auditor with nil metrics).
 	auditors := []string{"apid", "githubd", "meterd", "schedd"}
 	commonCollectors = withoutForeignCollectors(prefix, commonCollectors, map[prometheus.Collector][]string{
+		eventDelivery.handlerRetryCapacityAttempts:                {"apid"},
+		eventDelivery.handlerRetryCapacityOutcomes:                {"apid"},
+		eventDelivery.handlerRetryWakeToClaim:                     {"apid"},
+		eventDelivery.handlerRetryScheduledWithPendingSlotRelease: {"apid"},
 		// Spec §4 names vmmd as the waitUntil tail owner; nothing
 		// writes these yet.
 		guestTailSeconds:     {"vmmd"},
