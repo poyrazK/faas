@@ -209,13 +209,33 @@ func SnapshotWarmVMState(deploymentID string) string {
 //   - runtime != "": base/runner-<runtime>-<arch>.ext4
 //
 // A runtime that shares another runtime's base (binary → go124, ADR-987)
-// resolves to that base's key.
+// resolves to that base's key. An upstream base (ADR-20261205152258) is
+// base/<runtime>-<arch>.ext4: its id already names the image and digest, and
+// it must not match the runner-* rules that key on the runtime name.
 func BaseForArch(runtime, arch string) string {
 	if runtime == "" {
 		return "base/base-" + arch + ".ext4"
 	}
+	if api.IsUpstreamBaseRuntime(runtime) {
+		return "base/" + runtime + "-" + arch + ".ext4"
+	}
 	return "base/runner-" + api.FunctionBaseRuntime(runtime) + "-" + arch + ".ext4"
 }
+
+// UpstreamBaseIndexPrefix holds imaged's index of upstream base digests
+// (ADR-20261205152258): one JSON object per catalog entry and linux/amd64
+// manifest digest, base/index/upstream/<name>/<hex>.json. It is a hint for
+// matching; staging re-resolves and verifies the digest it names.
+const UpstreamBaseIndexPrefix = "base/index/upstream/"
+
+// UpstreamBaseIndexEntry is the index object of catalog entry name at the
+// manifest digest hex (64 lowercase hex characters).
+func UpstreamBaseIndexEntry(name, digestHex string) string {
+	return UpstreamBaseIndexPrefix + name + "/" + digestHex + ".json"
+}
+
+// UpstreamBaseKeyPrefix starts every staged upstream base ext4 and sidecar.
+const UpstreamBaseKeyPrefix = "base/" + api.UpstreamBaseRuntimePrefix
 
 // BaseGenerationsPrefix holds every generation-addressed runtime base in
 // shared storage (ADR-20261026181418).
