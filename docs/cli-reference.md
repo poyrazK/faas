@@ -1416,21 +1416,37 @@ Retry baseline health verification for a blocked progressive deploy
 
 Show what changed since the previous release
 
-`gregale release diff [--against <ID|vN>] [--app <SLUG>] <id|vN>`
+`gregale release diff [--against <ID|vN>] [--activation <ID|list>] [--cursor <CURSOR>] [--limit <N>] [--app <SLUG>] [--rollback-impact] [--restore-impact] [--performance-impact] [--trace-breakdown <ROUTE>] [--around-cutover] [--rollout-stage <STEP|UUID|latest|list>] [--since <DURATION>] [--until <RFC3339>] [--baseline-until <RFC3339>] [--target-until <RFC3339>] <id|vN>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--against <ID|vN>` | release to compare with (default: the release that served before it) |  |
+| `--activation <ID|list>` | select a committed project activation by ID or list recorded activations |  |
+| `--cursor <CURSOR>` | next-page cursor for --activation list (also --after) |  |
+| `--limit <N>` | page size for --activation list |  |
 | `--app <SLUG>` | app slug, to resolve vN revisions |  |
+| `--rollback-impact` | preview rollback from the serving release to the comparison baseline |  |
+| `--restore-impact` | preview the managed database restore for the rollback pair |  |
+| `--performance-impact` | compare per-route p95 latency, request counts, and 5xx rates for the release pair |  |
+| `--trace-breakdown <ROUTE>` | compare slow-request trace patterns for one exact route label |  |
+| `--around-cutover` | compare performance before and after the recorded handoff |  |
+| `--rollout-stage <STEP|UUID|latest|list>` | list or compare recorded canary stages for the release pair |  |
+| `--since <DURATION>` | window duration (default 1h, or 30m around cutover) |  |
+| `--until <RFC3339>` | performance window end (defaults to now) |  |
+| `--baseline-until <RFC3339>` | manual baseline window end with --around-cutover |  |
+| `--target-until <RFC3339>` | manual target window end with --around-cutover |  |
 
 Examples:
 
 ```sh
 gregale release diff v42 --app my-api
-gregale release diff v42 --against v38 --app my-api
+gregale release diff v42 --against v38 --app my-api --rollback-impact --json
+gregale release diff v42 --against v41 --app my-api --around-cutover --json
 ```
 
 Covers code, config keys, packages, runtime settings and the release command.
+
+With --rollback-impact, the positional release is expected to serve all traffic and the comparison baseline is the rollback target. The check is read-only.
 
 ### release timeline
 

@@ -13,7 +13,11 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const streamBridgeSocketDirectory = "/var/run/faas/stream"
+// streamBridgeSocketDirectory holds root bridges' sockets (root:faas 0770,
+// per the tmpfiles.d entry). A variable only so this package's tests use a
+// directory of their own: on a host that runs vmmd (the control plane's build
+// runner) the real one exists and the test user cannot write it.
+var streamBridgeSocketDirectory = "/var/run/faas/stream"
 
 // FenceStaleStreamBridges runs before a new vmmd serves forwarding RPCs. A
 // responsive old bridge refuses startup: its permits belonged to another

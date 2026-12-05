@@ -169,6 +169,17 @@ def pre_normalize_spec(spec: Path) -> Path:
         if set(content) != {"application/offset+octet-stream"}:
             raise ValueError("Source upload binary media adaptation needs review")
         append["requestBody"]["content"] = {"application/octet-stream": content["application/offset+octet-stream"]}
+    # Snapshot proofs cover the original RFC3339 strings. Python datetime
+    # would round sub-microsecond timestamps and rewrite the UTC suffix.
+    snapshot = fixed["components"]["schemas"].get("SaveReleasePerformanceSnapshotRequest")
+    if snapshot is not None:
+        properties = snapshot["properties"]
+        comparison = {"$ref": "#/components/schemas/DebugCompareResponse"}
+        if properties["comparison"] != comparison or properties["trace_comparisons"]["items"] != comparison:
+            raise ValueError("Performance snapshot raw comparison adaptation needs review")
+        raw_comparison = {"description": "Original comparison JSON, including timestamp strings and snapshot_proof."}
+        properties["comparison"] = raw_comparison
+        properties["trace_comparisons"]["items"] = raw_comparison
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json", prefix="openapi-", delete=False) as fh:
         tmp = Path(fh.name)
         json.dump(fixed, fh, indent=2, sort_keys=False, default=str)

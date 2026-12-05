@@ -71,6 +71,12 @@ func (s *PgStore) ReadRouteTraffic(ctx context.Context, arg sqlc.ReadRouteTraffi
 	})
 }
 
+func (s *PgStore) RouteReleaseCandidateInEnvironment(ctx context.Context, arg sqlc.RouteReleaseCandidateInEnvironmentParams) (bool, error) {
+	return routeAnalyticsRead(ctx, s, func(db sqlc.DBTX) (bool, error) {
+		return sqlc.New().RouteReleaseCandidateInEnvironment(ctx, db, arg)
+	})
+}
+
 func (s *PgStore) ListRouteTrafficReleases(ctx context.Context, arg sqlc.ListRouteTrafficReleasesParams) ([]sqlc.ListRouteTrafficReleasesRow, error) {
 	return routeAnalyticsRead(ctx, s, func(db sqlc.DBTX) ([]sqlc.ListRouteTrafficReleasesRow, error) {
 		return sqlc.New().ListRouteTrafficReleases(ctx, db, arg)
@@ -95,6 +101,29 @@ func (s *PgStore) ReadRouteReleaseWindow(ctx context.Context, arg sqlc.ReadRoute
 // reported as telemetry_coverage_unknown; an empty list proves full delivery.
 func (s *PgStore) RequestTelemetryCompleteness(ctx context.Context, appID string, from, until time.Time) ([]string, error) {
 	return pgRequestAnalyticsCoverageGaps(ctx, s.pool, appID, from, until, false)
+}
+
+// RequestTelemetryCaptureCompleteness distinguishes a gateway that can still
+// deliver the comparison window from an expired delivery watermark.
+func (s *PgStore) RequestTelemetryCaptureCompleteness(ctx context.Context, appID string, from, until time.Time) ([]string, error) {
+	id, err := uuid.Parse(appID)
+	if err != nil {
+		return nil, fmt.Errorf("request telemetry capture completeness: app id: %w", err)
+	}
+	rows, err := sqlc.New().RequestTelemetryCaptureCoverageGaps(ctx, s.pool, sqlc.RequestTelemetryCaptureCoverageGapsParams{
+		AppIds:            []pgtype.UUID{NewPgtypeUUID(id)},
+		WindowFrom:        NewPgtypeTime(from),
+		WindowUntil:       NewPgtypeTime(until),
+		RetryWatermarkLag: true,
+	})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	gaps := make([]string, 0, len(rows))
+	for _, row := range rows {
+		gaps = append(gaps, row.Reason)
+	}
+	return gaps, nil
 }
 
 // RouteReleaseTelemetryCompleteness checks delivery through completionUntil
