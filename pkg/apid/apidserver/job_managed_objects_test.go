@@ -183,6 +183,7 @@ func TestJobManagedArtifactThroughMeteredGateway(t *testing.T) {
 	t.Cleanup(teardown)
 	output := "abc"
 	var providerReads atomic.Int64
+	var closeFenceOnRead atomic.Bool
 	var stored atomic.Pointer[string]
 	stored.Store(&output)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -191,6 +192,9 @@ func TestJobManagedArtifactThroughMeteredGateway(t *testing.T) {
 			return
 		}
 		providerReads.Add(1)
+		if closeFenceOnRead.Swap(false) {
+			e.store.SetObjectStorageTimelineForTest("00000003")
+		}
 		data := stored.Load()
 		if data == nil {
 			w.WriteHeader(http.StatusNotFound)
@@ -284,6 +288,32 @@ func TestJobManagedArtifactThroughMeteredGateway(t *testing.T) {
 	if denied.Code != http.StatusForbidden || providerReads.Load() != 0 || !strings.Contains(denied.Body.String(), "object_storage_access_denied") {
 		t.Fatalf("missing bucket grant: status=%d reads=%d", denied.Code, providerReads.Load())
 	}
+	if err := e.store.BootstrapObjectStorageTimeline(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.store.SetObjectStorageTimelineForTest("00000002")
+	fenced := e.do(t, http.MethodGet, path, nil, nil)
+	if fenced.Code != http.StatusServiceUnavailable || !strings.Contains(fenced.Body.String(), "object_storage_restore_fenced") || providerReads.Load() != 0 {
+		t.Fatalf("closed restore fence: status=%d provider reads=%d", fenced.Code, providerReads.Load())
+	}
+	if _, err := e.store.AcceptObjectStorageTimeline(ctx, "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	registry.Accounting.MaxMonthlyAuthorizations = 1
+	limited := e.do(t, http.MethodGet, path, nil, nil)
+	if limited.Code != http.StatusPaymentRequired || !strings.Contains(limited.Body.String(), "authorizations") || providerReads.Load() != 0 {
+		t.Fatalf("one authorization left: status=%d provider reads=%d", limited.Code, providerReads.Load())
+	}
+	registry.Accounting.MaxMonthlyAuthorizations = policy.MaxMonthlyAuthorizations
+	closeFenceOnRead.Store(true)
+	fenced = e.do(t, http.MethodGet, path, nil, nil)
+	if fenced.Code != http.StatusServiceUnavailable || !strings.Contains(fenced.Body.String(), "object_storage_restore_fenced") ||
+		strings.Contains(fenced.Body.String(), "X-Amz-Signature") || providerReads.Load() != 1 {
+		t.Fatalf("timeline changed during verification: status=%d provider reads=%d", fenced.Code, providerReads.Load())
+	}
+	if _, err := e.store.AcceptObjectStorageTimeline(ctx, "fixture"); err != nil {
+		t.Fatal(err)
+	}
 	stored.Store(nil)
 	missing := e.do(t, http.MethodGet, path, nil, nil)
 	if missing.Code != http.StatusNotFound || strings.Contains(missing.Body.String(), "X-Amz-Signature") {
@@ -300,7 +330,7 @@ func TestJobManagedArtifactThroughMeteredGateway(t *testing.T) {
 	var result api.JobArtifactDownloadResponse
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil ||
 		result.Name != "report" || result.SizeBytes != int64(len(output)) || result.SHA256 != digest ||
-		!strings.HasPrefix(result.Download.URL, public.URL+"/") || rec.Header().Get("Cache-Control") != "no-store" || providerReads.Load() != 3 {
+		!strings.HasPrefix(result.Download.URL, public.URL+"/") || rec.Header().Get("Cache-Control") != "no-store" || providerReads.Load() != 4 {
 		t.Fatalf("expected verified gateway-only URL, status=%d, provider reads=%d", rec.Code, providerReads.Load())
 	}
 

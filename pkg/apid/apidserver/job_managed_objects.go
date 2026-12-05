@@ -276,6 +276,13 @@ var jobArtifactVerificationSlots = make(chan struct{}, api.JobArtifactVerificati
 // Size and concurrency limits bound work even for objects that later fail
 // verification. The gateway independently binds redemption to these bytes.
 func (s *server) verifyMeteredJobArtifact(ctx context.Context, bucket state.ObjectBucket, provider objectstorage.Provider, key string, artifact jobresult.Artifact) error {
+	timelines, ok := s.store.(state.ObjectStorageTimelineStore)
+	if !ok {
+		return state.ErrObjectStorageRestoreFenced
+	}
+	if err := state.CheckObjectStorageServingTimeline(ctx, timelines); err != nil {
+		return err
+	}
 	if artifact.SizeBytes > api.JobArtifactVerificationMaxBytes {
 		return api.NewProblem(http.StatusUnprocessableEntity, "job_artifact_verification_limit", "Artifact exceeds verification limit", "Use the bucket download command and verify the result against the manifest.")
 	}
@@ -290,23 +297,14 @@ func (s *server) verifyMeteredJobArtifact(ctx context.Context, bucket state.Obje
 		return state.ErrObjectUsageStale
 	}
 	policy := s.objectStorage.Accounting
-	checkDownload := func() error {
+	checkDownload := func(needsVerification bool) error {
 		d, err := admission.ObjectReadAdmission(ctx, bucket.AccountID, bucket.ID, time.Now().UTC(), policy)
 		if err != nil {
 			return err
 		}
-		if d.Err != nil {
-			return d.Err
-		}
-		if d.DownloadErr != nil {
-			return d.DownloadErr
-		}
-		if artifact.SizeBytes > d.MaxEgressBytes-d.EgressBytes {
-			return state.ErrObjectBudget
-		}
-		return nil
+		return d.CheckJobArtifactDownload(artifact.SizeBytes, needsVerification)
 	}
-	if err := checkDownload(); err != nil {
+	if err := checkDownload(true); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
@@ -327,6 +325,11 @@ func (s *server) verifyMeteredJobArtifact(ctx context.Context, bucket state.Obje
 	if err := objectstorage.RecordGatewayProviderRequest(ctx, metrics, bucket.ID, time.Now().UTC(), policy); err != nil {
 		return err
 	}
+	// Check again immediately before dispatch. Issuance checks the fence
+	// inside the store transaction after verification, including on failover.
+	if err := state.CheckObjectStorageServingTimeline(ctx, timelines); err != nil {
+		return err
+	}
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -336,7 +339,7 @@ func (s *server) verifyMeteredJobArtifact(ctx context.Context, bucket state.Obje
 		if _, err := verifyJobArtifactStream(resp.Body, artifact); err != nil {
 			return err
 		}
-		return checkDownload() // Verification may have spent the last request.
+		return checkDownload(false)
 	}
 	_ = resp.Body.Close()
 	switch resp.StatusCode {
