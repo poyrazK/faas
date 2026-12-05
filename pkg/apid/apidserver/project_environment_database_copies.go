@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -165,6 +166,30 @@ func (s *server) ensureProjectEnvironmentDatabaseClone(ctx context.Context, acct
 		return managedpostgres.Database{}, fmt.Errorf("isolated PostgreSQL copy is not ready: %w", managedpostgres.ErrConflict)
 	}
 	return cloned, nil
+}
+
+// awaitProjectEnvironmentDatabaseClone makes the copy for a request that
+// commits the environment before it answers (environment create --from). The
+// provider restores a copy in seconds, but the first pass usually finds it
+// still provisioning; failing then rolled the copy back and answered
+// "resource conflict" (prod 2026-12-04, Neon). Re-ensuring adopts the same
+// copy, as the asynchronous branch path does every second, until it is ready
+// or api.ProjectEnvironmentCloneCopyWait passes.
+func (s *server) awaitProjectEnvironmentDatabaseClone(ctx context.Context, acct state.Account, copy projectEnvironmentDatabaseCopy, cleanup *[]func(context.Context) error) (managedpostgres.Database, error) {
+	deadline := time.Now().Add(api.ProjectEnvironmentCloneCopyWait)
+	for {
+		database, err := s.ensureProjectEnvironmentDatabaseClone(ctx, acct, copy, cleanup)
+		if err == nil || !errors.Is(err, errDatabaseCopyInProgress) || !time.Now().Add(environmentBranchDataInProgressRetry).Before(deadline) {
+			return database, err
+		}
+		timer := time.NewTimer(environmentBranchDataInProgressRetry)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return database, err
+		case <-timer.C:
+		}
+	}
 }
 
 // errDatabaseCopyInProgress marks a copy the provider is still restoring: a

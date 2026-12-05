@@ -17,6 +17,10 @@ type environmentClonePostgresProvider struct {
 	sourceRefManagedPostgresProvider
 	restores  []managedpostgres.RestoreRequest
 	onRestore func() error
+	// pendingRestores answers that many restore passes as still
+	// provisioning, as Neon does while it creates the branch.
+	pendingRestores int
+	inspects        int
 }
 
 func (p *environmentClonePostgresProvider) Capabilities() managedpostgres.Capabilities {
@@ -33,7 +37,19 @@ func (p *environmentClonePostgresProvider) Restore(_ context.Context, request ma
 			return managedpostgres.ObservedDatabase{}, err
 		}
 	}
+	status := managedpostgres.ProviderStatusReady
+	if len(p.restores) <= p.pendingRestores {
+		status = managedpostgres.ProviderStatusPending
+	}
 	return managedpostgres.ObservedDatabase{ProviderResourceID: "restore-" + request.ResourceID, DataResourceID: "restore-" + request.ResourceID,
+		Status: status, ComputeState: managedpostgres.ComputeStateActive, Spec: request.Spec,
+		RestoreLineage: &managedpostgres.RestoreLineage{SourceResourceID: request.SourceResourceID, PointInTime: request.PointInTime}}, nil
+}
+
+// InspectRestore observes a copy on later passes, as Neon's provider does.
+func (p *environmentClonePostgresProvider) InspectRestore(_ context.Context, resourceID string, request managedpostgres.RestoreRequest) (managedpostgres.ObservedDatabase, error) {
+	p.inspects++
+	return managedpostgres.ObservedDatabase{ProviderResourceID: resourceID, DataResourceID: resourceID,
 		Status: managedpostgres.ProviderStatusReady, ComputeState: managedpostgres.ComputeStateActive, Spec: request.Spec,
 		RestoreLineage: &managedpostgres.RestoreLineage{SourceResourceID: request.SourceResourceID, PointInTime: request.PointInTime}}, nil
 }
@@ -305,5 +321,79 @@ func TestProjectEnvironmentDatabaseCopiesAdoptOneLegacyCopy(t *testing.T) {
 				t.Fatalf("legacy copy was not adopted: %+v, %v", copies, err)
 			}
 		})
+	}
+}
+
+// environment create --from commits before it answers, so a copy whose first
+// restore pass is still provisioning must be waited for, not rolled back as a
+// conflict (prod 2026-12-04, Neon: "Managed PostgreSQL resource conflict").
+func TestProjectEnvironmentCloneWaitsForCopyStillRestoring(t *testing.T) {
+	srv, store, acct, _, app := newProjectLifecycleFixture(t)
+	ctx := context.Background()
+	provider := &environmentClonePostgresProvider{pendingRestores: 1}
+	registry, err := managedpostgres.NewRegistry(managedpostgres.Config{DefaultRegion: "eu", Defaults: map[string]string{"eu": "test"}, MaxDatabasesPerAccount: 3,
+		Backends: []managedpostgres.BackendConfig{{ID: "test", Driver: "test", Region: "eu", Namespace: "environment-clone"}}},
+		func(string) string { return "" }, map[string]managedpostgres.Factory{
+			"test": func(managedpostgres.BackendConfig, func(string) string) (managedpostgres.Provider, error) {
+				return provider, nil
+			},
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	databaseStore := managedpostgres.NewMemoryStore()
+	service, err := managedpostgres.NewService(registry, databaseStore, managedpostgres.ServiceOptions{ProvisioningEnabled: func() bool { return true }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink, err := newAppSecretCredentialSink(store, func() *age.X25519Recipient { return identity.Recipient() }, func() []byte { return []byte("0123456789abcdef0123456789abcdef") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := managedpostgres.NewBindingService(registry, databaseStore, databaseStore, sink, managedpostgres.BindingServiceOptions{ProvisioningEnabled: func() bool { return true }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.WithManagedPostgres(service, nil, bindings, nil, nil, nil)
+	source, err := service.Create(ctx, managedpostgres.CreateRequest{AccountID: acct.ID, Name: "orders", Spec: managedpostgres.Spec{
+		Region: "eu", PostgresMajor: 17, Class: managedpostgres.ClassDevelopment, Availability: managedpostgres.AvailabilitySingleZone,
+		ScaleToZero: true, StorageLimitBytes: 1 << 30, RestoreWindowSeconds: 3600,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bindings.Create(ctx, managedpostgres.CreateBindingRequest{AccountID: acct.ID, DatabaseID: source.ID, AppID: app.ID,
+		Scope: "default", EnvironmentKey: "DATABASE_URL", Access: managedpostgres.CredentialReadWrite}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	req, rec := projectRequest(http.MethodPost, "/v1/projects/shop/environments", "shop", []byte(`{"slug":"staging","from_environment":"production"}`))
+	srv.createProjectEnvironment(rec, req, acct)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("clone status=%d body=%s restores=%d", rec.Code, rec.Body.String(), len(provider.restores))
+	}
+	if len(provider.restores) != 1 || provider.inspects == 0 {
+		t.Fatalf("clone should make one copy and wait on it: restores=%d inspects=%d", len(provider.restores), provider.inspects)
+	}
+	secret, err := store.GetAppSecretInScope(ctx, acct.ID, app.ID, "staging", "DATABASE_URL")
+	if err != nil || secret.Key != "DATABASE_URL" {
+		t.Fatalf("cloned environment lacks its copy's binding: %+v %v", secret, err)
+	}
+	copies, err := service.List(ctx, acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := 0
+	for _, database := range copies {
+		if database.DeletedAt == nil {
+			live++
+		}
+	}
+	if live != 2 {
+		t.Fatalf("want the source and one copy, got %d live databases: %+v", live, copies)
 	}
 }

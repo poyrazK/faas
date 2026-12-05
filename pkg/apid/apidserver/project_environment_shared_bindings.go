@@ -300,7 +300,7 @@ func (s *server) prepareIsolatedProjectEnvironmentBindings(r *http.Request, acct
 			database, ok := databases[plan.database.ID]
 			if !ok {
 				var err error
-				database, err = s.ensureProjectEnvironmentDatabaseClone(r.Context(), acct, databaseCopies[plan.database.ID], &cleanup)
+				database, err = s.awaitProjectEnvironmentDatabaseClone(r.Context(), acct, databaseCopies[plan.database.ID], &cleanup)
 				if err != nil {
 					return nil, 0, nil, rollback(r.Context(), fmt.Errorf("create isolated PostgreSQL database for workload %q: %w", plan.app.Slug, err))
 				}
