@@ -98,6 +98,20 @@ func TestCollapseRequestTelemetrySeparatesOutboxedAndLegacyUsage(t *testing.T) {
 	}
 }
 
+func TestCollapseRequestTelemetryPreservesAdmissionMinute(t *testing.T) {
+	finished := time.Date(2026, 12, 3, 11, 12, 4, 0, time.UTC)
+	late := makeCollapseRow(uuid.New(), uuid.New(), uuid.New(), "GET /checkout", "GET", 200, 20, false, "", finished)
+	late.AdmittedMinute = finished.Add(-time.Minute).Truncate(time.Minute)
+	quick := late
+	quick.AdmittedMinute = finished.Truncate(time.Minute)
+	rows := collapseRequestTelemetry([]RequestTelemetryRow{late, quick, late})
+	if len(rows) != 2 || rows[0].Count != 2 || rows[1].Count != 1 ||
+		!rows[0].AdmittedMinute.Equal(late.AdmittedMinute) || !rows[1].AdmittedMinute.Equal(quick.AdmittedMinute) ||
+		!rows[0].ReceivedAt.Equal(finished.Truncate(time.Minute)) || !rows[1].ReceivedAt.Equal(rows[0].ReceivedAt) {
+		t.Fatalf("completion-minute aggregation lost distinct admission cohorts: %+v", rows)
+	}
+}
+
 func TestCollapseRequestTelemetrySeparatesConsumers(t *testing.T) {
 	t.Parallel()
 	accountID, appID, deploymentID := uuid.New(), uuid.New(), uuid.New()

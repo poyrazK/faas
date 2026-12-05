@@ -1789,14 +1789,18 @@ func TestCmdAppsDispatch_RoutesSubcommand(t *testing.T) {
 	resetJSONOut(t)
 	var hit string
 	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hit = r.URL.Path
-		writeJSONTest(w, api.AppRoutesResponse{
+		hit = r.URL.RequestURI()
+		resp := api.AppRoutesResponse{
 			Slug:   "demo",
 			AppID:  "app-uuid-1",
 			Routes: []string{"GET /users"},
 			Source: "live",
 			CapHit: false,
-		})
+		}
+		if environment := r.URL.Query().Get("environment"); environment != "" {
+			resp.Scope, resp.EnvironmentID = environment, "env-uuid-1"
+		}
+		writeJSONTest(w, resp)
 	}))
 	defer sink.Close()
 	t.Setenv("HOME", t.TempDir())
@@ -1809,6 +1813,12 @@ func TestCmdAppsDispatch_RoutesSubcommand(t *testing.T) {
 	if hit != "/v1/apps/demo/routes" {
 		t.Errorf("apps routes demo hit %q, want /v1/apps/demo/routes", hit)
 	}
+	if code := run([]string{"apps", "routes", "demo", "--environment", "staging"}); code != 0 {
+		t.Fatalf("scoped apps routes exit = %d, want 0", code)
+	}
+	if want := "/v1/apps/demo/routes?environment=staging"; hit != want {
+		t.Errorf("scoped apps routes hit %q, want %q", hit, want)
+	}
 }
 
 // TestCmdAppDispatch_RoutesSubcommandSingular exercises the
@@ -1820,8 +1830,9 @@ func TestCmdAppDispatch_RoutesSubcommandSingular(t *testing.T) {
 	resetJSONOut(t)
 	var hit string
 	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hit = r.URL.Path
+		hit = r.URL.RequestURI()
 		writeJSONTest(w, api.AppRoutesResponse{
+			Scope:  r.URL.Query().Get("scope"),
 			Slug:   "demo",
 			AppID:  "app-uuid-1",
 			Routes: []string{"GET /users"},
@@ -1839,6 +1850,12 @@ func TestCmdAppDispatch_RoutesSubcommandSingular(t *testing.T) {
 	}
 	if hit != "/v1/apps/demo/routes" {
 		t.Errorf("app demo routes hit %q, want /v1/apps/demo/routes", hit)
+	}
+	if code := run([]string{"app", "demo", "routes", "--scope", "default"}); code != 0 {
+		t.Fatalf("default app routes exit = %d, want 0", code)
+	}
+	if want := "/v1/apps/demo/routes?scope=default"; hit != want {
+		t.Errorf("default app routes hit %q, want %q", hit, want)
 	}
 }
 

@@ -3872,7 +3872,7 @@ INSERT INTO request_telemetry (
     platform_tenant_id,
     guest_cpu_time_ms, guest_peak_rss_mb, guest_resource_usage_available, flag_evidence,
     content_outcome, trace_inferred, platform_refusal, deployment_pinned, long_lived,
-    execution_path, execution_wake_id, wake_wait_ms, latency_sum_ms
+    execution_path, execution_wake_id, wake_wait_ms, latency_sum_ms, admitted_minute
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10, $11,
@@ -3900,7 +3900,8 @@ INSERT INTO request_telemetry (
     sqlc.arg('execution_path')::text,
     sqlc.arg('execution_wake_id')::text,
     sqlc.arg('wake_wait_ms')::int,
-    sqlc.narg('latency_sum_ms')::bigint
+    sqlc.narg('latency_sum_ms')::bigint,
+    sqlc.narg('admitted_minute')::timestamptz
 );
 
 -- name: RequestTelemetryExecutionPaths :many

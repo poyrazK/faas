@@ -3094,6 +3094,14 @@ func (s *server) handler() http.Handler {
 	// (a customer who shouldn't see a route set on app X
 	// cannot enumerate it through this endpoint).
 	mux.HandleFunc("GET /v1/apps/{slug}/routes", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getAppRoutes)))
+	mux.HandleFunc("GET /v1/apps/{slug}/routes/traffic", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getAppRouteTraffic)))
+	mux.HandleFunc("GET /v1/apps/{slug}/routes/releases", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppRouteReleases))))
+	mux.HandleFunc("POST /v1/apps/{slug}/routes/verdicts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.saveAppRouteReleaseVerdict))))
+	mux.HandleFunc("GET /v1/apps/{slug}/deployments/{id}/route-verdicts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAppRouteReleaseVerdicts))))
+	mux.HandleFunc("GET /v1/apps/{slug}/deployments/{id}/route-review", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppRouteReleaseReview))))
+	mux.HandleFunc("POST /v1/apps/{slug}/deployments/{id}/route-review", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.saveAppRouteReleaseReview))))
+	mux.HandleFunc("GET /v1/apps/{slug}/deployments/{id}/route-reviews", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAppRouteReleaseReviews))))
+	mux.HandleFunc("GET /v1/apps/{slug}/deployments/{id}/route-review-window", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppRouteReleaseReviewWindow))))
 	mux.HandleFunc("GET /v1/apps/{slug}/audit/requests", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppRequestAudit))))
 	mux.HandleFunc("GET /v1/apps/{slug}/discovered-routes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppDiscoveredRoutes))))
 	// ADR-091 D20.5 amendment / issue #881 — per-route throttle

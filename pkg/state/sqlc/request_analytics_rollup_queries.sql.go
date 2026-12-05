@@ -306,69 +306,19 @@ func (q *Queries) RecordRequestAnalyticsWindow(ctx context.Context, db DBTX, arg
 }
 
 const requestAnalyticsCoverageGaps = `-- name: RequestAnalyticsCoverageGaps :many
-WITH scope AS (
- SELECT DISTINCT unnest($1::uuid[]) AS app_id
-), participating_nodes AS (
- -- A node that went silent may still have served the window, but one that
- -- finished draining out of the fleet before it began served none of it
- -- (prod 2026-11-24: two nodes retired days earlier left every window
- -- telemetry_coverage_unknown).
- SELECT w.node_name FROM request_analytics_coverage_watermarks w WHERE w.registered_at < $2::timestamptz
- AND NOT EXISTS(SELECT 1 FROM compute_nodes c WHERE c.name=w.node_name AND NOT c.active
-  AND c.drain_completed_at <= $3::timestamptz AND w.source_at <= c.drain_completed_at)
- UNION
- SELECT name AS node_name FROM compute_nodes WHERE active AND created_at < $2::timestamptz
- UNION
- SELECT node_name FROM request_analytics_coverage_intervals WHERE covered_since < $2::timestamptz AND covered_until>=$3::timestamptz
-), evidence AS (
- SELECT n.node_name, CASE WHEN $4::boolean AND EXISTS(
- SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=n.node_name AND i.source_kind='analytics'
- AND i.covered_since<=$3::timestamptz AND i.covered_until>=$2::timestamptz
- ) THEN 'analytics' ELSE 'raw' END::text AS source_kind FROM participating_nodes n
-), pending_app_gaps AS (
- SELECT node_name,'raw'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_telemetry_app_gaps WHERE pending_count>0
- UNION ALL
- SELECT node_name,'analytics'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_analytics_app_gaps WHERE pending_count>0
-), gaps AS (
- SELECT scope.app_id, 'telemetry_coverage_unknown'::text AS reason FROM scope WHERE NOT EXISTS(SELECT 1 FROM evidence)
- OR ($4::boolean AND EXISTS(SELECT 1 FROM evidence WHERE source_kind='raw') AND NOT EXISTS(
- SELECT 1 FROM request_analytics_rollup_audit WHERE app_id=scope.app_id AND audited_since<=$3::timestamptz))
- OR EXISTS(SELECT 1 FROM request_analytics_coverage_gaps g JOIN evidence e USING(node_name,source_kind)
- WHERE g.app_id=scope.app_id AND g.history_incomplete AND g.gap_from>$3::timestamptz)
- OR EXISTS(SELECT 1 FROM evidence e WHERE NOT EXISTS(
- SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=e.node_name AND i.source_kind=e.source_kind
- AND i.covered_since<=$3::timestamptz AND i.covered_until>=$2::timestamptz))
- UNION
- SELECT scope.app_id, 'telemetry_window_incomplete'::text FROM scope WHERE EXISTS(
- SELECT 1 FROM request_analytics_coverage_gaps g JOIN evidence e USING(node_name,source_kind)
- WHERE g.app_id=scope.app_id AND g.gap_from<$2::timestamptz AND g.gap_until>=$3::timestamptz)
- UNION
- -- A live backlog holds rows recorded since it began: since the heartbeat
- -- before the one that first reported it, which had not counted them.
- -- Earlier windows keep their proof.
- -- Loss is a coverage gap, above.
- SELECT scope.app_id, 'telemetry_ingestion_pending'::text FROM scope WHERE EXISTS(
- SELECT 1 FROM pending_app_gaps p JOIN evidence e USING(node_name,source_kind)
- WHERE p.app_id=scope.app_id AND $2::timestamptz>p.pending_since)
- UNION
- -- A pending rollup marker that outlived the rollup cadence was settled by a
- -- rollup that did not clear it if its own minute rolled up; otherwise that
- -- minute was never counted. An hour row proves nothing about one minute.
- SELECT w.app_id, CASE WHEN w.state='lost' THEN 'telemetry_window_incomplete'
- WHEN w.bucket_start>=now()-interval '15 minutes' THEN 'telemetry_ingestion_pending'
- WHEN EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=w.app_id AND m.bucket_start=w.bucket_start) THEN NULL
- ELSE 'telemetry_window_incomplete' END
- FROM request_analytics_rollup_windows w JOIN scope USING (app_id) WHERE $4::boolean
- AND w.bucket_start<$2::timestamptz AND w.bucket_start+interval '1 minute'>$3::timestamptz
-)
-SELECT DISTINCT app_id::uuid AS app_id, reason::text AS reason FROM gaps WHERE reason IS NOT NULL ORDER BY app_id, reason
+SELECT g.app_id::uuid AS app_id, g.reason::text AS reason
+FROM request_analytics_coverage_gaps(
+ $1::uuid[], $2::timestamptz,
+ $3::timestamptz, $4::timestamptz, $5::boolean
+) g ORDER BY g.app_id, g.reason
 `
 
 type RequestAnalyticsCoverageGapsParams struct {
-	AppIds      []pgtype.UUID
-	WindowUntil pgtype.Timestamptz
-	WindowFrom  pgtype.Timestamptz
-	Rollups     bool
+	AppIds         []pgtype.UUID
+	AdmissionUntil pgtype.Timestamptz
+	WindowUntil    pgtype.Timestamptz
+	WindowFrom     pgtype.Timestamptz
+	Rollups        bool
 }
 
 type RequestAnalyticsCoverageGapsRow struct {
@@ -376,11 +326,10 @@ type RequestAnalyticsCoverageGapsRow struct {
 	Reason string
 }
 
-// Prefer independent gateway counting proof for rollups, while raw responses
-// require raw delivery proof. Later heartbeats never rewrite historical proof.
 func (q *Queries) RequestAnalyticsCoverageGaps(ctx context.Context, db DBTX, arg RequestAnalyticsCoverageGapsParams) ([]RequestAnalyticsCoverageGapsRow, error) {
 	rows, err := db.Query(ctx, requestAnalyticsCoverageGaps,
 		arg.AppIds,
+		arg.AdmissionUntil,
 		arg.WindowUntil,
 		arg.WindowFrom,
 		arg.Rollups,

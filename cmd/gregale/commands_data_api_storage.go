@@ -57,10 +57,12 @@ type dataAPIStorageBucket struct {
 
 func cmdDataAPIStorage(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale data-api storage <sql|enable|status|disable>", "data-api")
+		PrintUsage(os.Stderr, "usage: gregale data-api storage <sql|enable|status|link|disable>", "data-api")
 		return 1
 	}
 	switch args[0] {
+	case "link":
+		return cmdDataAPIStorageLink(args[1:])
 	case "sql":
 		return cmdDataAPIStorageSQL(args[1:])
 	case "enable":

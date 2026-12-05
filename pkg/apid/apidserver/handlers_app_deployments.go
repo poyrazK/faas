@@ -57,6 +57,22 @@ func (s *server) listAppDeployments(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	resp := api.DeploymentListResponse{Items: s.deploymentResponses(r.Context(), rows, func(state.Deployment) state.App { return app })}
+	if before.IsZero() && app.ProjectID != "" && r.URL.Query().Get("include_production_graph") == "true" {
+		resolver, ok := s.store.(interface {
+			ReadProductionGraphDeployments(context.Context, state.App) (string, string, error)
+		})
+		if !ok {
+			api.WriteProblem(w, api.ErrCapacity("could not resolve the active Production release graph"))
+			return
+		}
+		deploymentID, candidateID, err := resolver.ReadProductionGraphDeployments(r.Context(), app)
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not resolve the active Production release graph"))
+			return
+		}
+		resp.ProductionGraphDeploymentID = deploymentID
+		resp.ProductionGraphCandidateDeploymentID = candidateID
+	}
 	if len(rows) == limit && len(rows) > 0 {
 		resp.NextBefore = rows[len(rows)-1].CreatedAt.UTC().Format(time.RFC3339Nano)
 	}
