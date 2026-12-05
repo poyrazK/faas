@@ -14,6 +14,14 @@ const PRESETS = new Set(['codex', 'opencode', 'claude-code', 'code-interpreter',
 /** Template names E2B code commonly passes for the stock image. */
 const DEFAULT_TEMPLATES = new Set(['base', 'default']);
 
+/** Where a browser session's pages are (ADR-20261204171327 §1). */
+export type Geolocation = {
+  latitude: number;
+  longitude: number;
+  /** Metres; 100 when omitted. */
+  accuracy?: number;
+};
+
 export type ConnectionOpts = ApiOptions & { requestTimeoutMs?: number; signal?: AbortSignal };
 
 export type SandboxOpts = ConnectionOpts & {
@@ -37,6 +45,11 @@ export type SandboxOpts = ConnectionOpts & {
   // Gregale options.
   /** none, registries (the default) or web. Overrides allowInternetAccess. */
   network?: 'none' | 'registries' | 'web';
+  /**
+   * The account's egress proxy a web session leaves through, by name
+   * (gregale sandbox browser proxies). Implies network web.
+   */
+  egressProxy?: string;
   /** VM memory, a multiple of 512 within the plan's limit. */
   ramMb?: number;
   /** The session's lifetime in ms, within the plan's limit. */
@@ -67,6 +80,23 @@ export type SandboxOpts = ConnectionOpts & {
    * windows and actions, kept for the plan's retention days.
    */
   record?: boolean;
+  /**
+   * The most desktop or browser actions the session runs, below the plan's
+   * SandboxBrowserActionsMax; the plan's when omitted.
+   */
+  maxActions?: number;
+  /**
+   * The browser's or desktop's language, a BCP 47 tag such as de-DE; the
+   * egress proxy's country's, else en-US, when omitted.
+   */
+  locale?: string;
+  /**
+   * The browser's or desktop's IANA timezone such as Europe/Berlin; the
+   * egress proxy's country's, else UTC, when omitted.
+   */
+  timezone?: string;
+  /** Where a browser session's pages are, when they ask. */
+  geolocation?: Geolocation;
 };
 
 export type ForkOpts = ConnectionOpts & Pick<SandboxOpts, 'portVisibility' | 'readyTimeoutMs'> & {
@@ -524,11 +554,16 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
   const template = opts.template ?? 'base';
   // A name that is not a preset is one of the account's templates.
   const source = PRESETS.has(template) ? { preset: template } : DEFAULT_TEMPLATES.has(template) ? { preset: 'codex' } : { template };
-  const network = opts.network ?? (opts.allowInternetAccess === true ? 'web' : opts.allowInternetAccess === false ? 'none' : undefined);
+  let network = opts.network ?? (opts.allowInternetAccess === true ? 'web' : opts.allowInternetAccess === false ? 'none' : undefined);
+  if (opts.egressProxy) {
+    // A customer egress proxy is for web sessions (ADR-20261202083459 §1).
+    if (network !== undefined && network !== 'web') throw new InvalidArgumentError("egressProxy needs network 'web'");
+    network = 'web';
+  }
   return {
     ...source,
     ram_mb: opts.ramMb,
-    network: network ? { mode: network } : undefined,
+    network: network ? { mode: network, egress_proxy: opts.egressProxy || undefined } : undefined,
     idle_timeout_s: opts.timeoutMs ? Math.ceil(opts.timeoutMs / 1000) : undefined,
     lifetime_s: opts.lifetimeMs ? Math.ceil(opts.lifetimeMs / 1000) : undefined,
     labels: opts.metadata,
@@ -538,5 +573,9 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     vcpu: opts.vcpu,
     resolution: opts.resolution ? `${opts.resolution[0]}x${opts.resolution[1]}` : undefined,
     record: opts.record || undefined,
+    max_actions: opts.maxActions || undefined,
+    locale: opts.locale || undefined,
+    timezone: opts.timezone || undefined,
+    geolocation: opts.geolocation,
   };
 }

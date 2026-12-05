@@ -177,6 +177,8 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return s.setSessionEnv(req.Env), nil
 	case sandboxproto.OpForked:
 		return s.forked(req.ForkedFrom), nil
+	case sandboxproto.OpGrowWorkspace:
+		return growSandboxLayer(ctx, s.log, req.DeviceBytes)
 	case sandboxproto.OpCodeRun:
 		return s.codeRun(ctx, req, call)
 	case sandboxproto.OpCodeContext:

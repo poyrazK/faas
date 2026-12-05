@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CommandExitError, NotFoundError, Sandbox, SandboxError, SandboxNotFoundError, UnsupportedError } from '../src/index.js';
+import { CommandExitError, InvalidArgumentError, NotFoundError, Sandbox, SandboxError, SandboxNotFoundError, UnsupportedError } from '../src/index.js';
 
 const API = 'https://api.gregale.test';
 const ID = '0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10';
@@ -264,6 +264,30 @@ test('Sandbox.create maps E2B options and waits for the VM', async () => {
   const custom = await Sandbox.create('my-template', opts);
   assert.equal(custom.sandboxId, ID);
   assert.deepEqual(fake.created, { template: 'my-template' });
+});
+
+test('Sandbox.create names an egress proxy on a web session', async () => {
+  // adr: 20261202083459 §1
+  const { fake, opts } = setup();
+  await Sandbox.create('base', { ...opts, egressProxy: 'office' });
+  assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', egress_proxy: 'office' } });
+  await assert.rejects(Sandbox.create('base', { ...opts, network: 'none', egressProxy: 'office' }), (err) => err instanceof InvalidArgumentError);
+});
+
+test('Sandbox.create caps the session\'s actions', async () => {
+  // adr: 20261203195815 §4
+  const { fake, opts } = setup();
+  await Sandbox.create('base', { ...opts, maxActions: 40 });
+  assert.deepEqual(fake.created, { preset: 'codex', max_actions: 40 });
+});
+
+test('Sandbox.create sets the locale, timezone and location', async () => {
+  // adr: 20261204171327 §1, §5
+  const { fake, opts } = setup();
+  await Sandbox.create('base', { ...opts, locale: 'de-DE', timezone: 'Europe/Berlin', geolocation: { latitude: 52.52, longitude: 13.405 } });
+  assert.deepEqual(fake.created, {
+    preset: 'codex', locale: 'de-DE', timezone: 'Europe/Berlin', geolocation: { latitude: 52.52, longitude: 13.405 },
+  });
 });
 
 test('foreground commands answer results, stream to callbacks and throw on failure', async () => {

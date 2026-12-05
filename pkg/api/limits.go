@@ -52,6 +52,14 @@ const AsyncHopLimit = 16
 // image still counts against the plan's app layer cap.
 const MaxProjectLocalImages = 32
 
+// MaxProjectImagePins bounds how many Compose image tags one atomic project
+// release may pin to digests, on every plan (ADR-20261019120004 amendment 1),
+// and ProjectImagePinsMaxBytes bounds the image_pins field that carries them.
+const (
+	MaxProjectImagePins      = 64
+	ProjectImagePinsMaxBytes = 32 << 10
+)
+
 // Sealed value history (ADR-20261128195037 §2), on every plan: a replaced or
 // removed value is kept at most SecretVersionRetentionDays, and at most
 // SecretVersionsPerKey per key. The app_secrets version trigger and the
@@ -397,6 +405,26 @@ const (
 	ObsEgressPrometheusBudget = 3 * time.Second
 	ObsEgressLongWindowBudget = 10 * time.Second
 )
+
+// Operator WAF emergency rule report (ADR-20261202210153 amendment 2). The
+// window runs from ObsWAFEmergencyWindowMin to ObsWAFEmergencyWindowMax
+// (default ObsWAFEmergencyWindowDefault). Each rule lists the
+// ObsWAFEmergencyAppsPerRule apps it matched most, and each of those apps'
+// sampled events (at most ObsWAFEmergencyEventsPerApp) give its
+// false-positive hint. Prometheus is read under
+// ObsWAFEmergencyPrometheusBudget.
+const (
+	ObsWAFEmergencyWindowDefault    = 24 * time.Hour
+	ObsWAFEmergencyWindowMin        = 5 * time.Minute
+	ObsWAFEmergencyWindowMax        = 7 * 24 * time.Hour
+	ObsWAFEmergencyAppsPerRule      = 5
+	ObsWAFEmergencyEventsPerApp     = 200
+	ObsWAFEmergencyPrometheusBudget = 5 * time.Second
+)
+
+// ObsWAFEmergencyDocsURL documents the WAF emergency rule report and its
+// window bounds.
+const ObsWAFEmergencyDocsURL = "https://github.com/poyrazK/faas/blob/main/docs/ops/waf-emergency-rules.md"
 
 // ObsEgressDocsURL documents the egress report and its window bounds.
 const ObsEgressDocsURL = "https://github.com/poyrazK/faas/blob/main/docs/adr/20261127100000-operator-egress-denials-report.md"
@@ -904,6 +932,12 @@ const (
 	ProjectMigrationRequestMaxBytes       = 2 << 20
 	ProjectMigrationPersistTimeout        = 5 * time.Second
 	ProjectMigrationLeaseGrace            = 15 * time.Second
+
+	// ProjectEnvironmentCloneCopyWait bounds how long `environment create
+	// --from` waits, inside the request, for its isolated PostgreSQL copies to
+	// finish restoring. Neon copies take a few seconds; under Cloudflare's
+	// ~100 s origin timeout and apid's write timeout.
+	ProjectEnvironmentCloneCopyWait = 60 * time.Second
 
 	MigrationCutoverMaxHostnameBytes       = 253
 	MigrationCutoverMaxLabelBytes          = 63
@@ -2272,6 +2306,7 @@ const (
 	StoredWorkflowRecoveryPreviewMaxLimit      = 25
 	EventReplayPreviewPageDefault              = 50
 	EventReplayPreviewPageMax                  = 100
+	EventRoutingImpactExampleMax               = 5
 	EventReplayPreviewCursorMaxBytes           = 4096
 	EventReplayPreviewReadTimeout              = 5 * time.Second
 )
@@ -2289,6 +2324,7 @@ const (
 	EventReplayBackfillItemsPageMax        = 100
 	EventReplayBackfillItemsCursorMaxBytes = 4096
 	EventReplayBackfillRequestTimeout      = 5 * time.Second
+	ReleaseEventRecoveryRecentJobsMax      = 10
 )
 
 // Invocation retention (ADR-20261029012000). Each minute's pass reaps,
@@ -2447,6 +2483,38 @@ const PostReleaseWatchBaseline = 30 * time.Minute
 const PostReleaseWatchCheckIntervalSeconds = 15
 const PostReleaseWatchBatchSize = 100
 
+// Release event routing retry workers (deferred retries, retry batch items
+// and handler retry selection items). A worker bounds each lock wait by
+// RoutingRetryWorkerLockTimeout; one attempt waits on at most about a dozen
+// locks (the grant's actor, org, membership and credential, the replay job,
+// the item, then the routing scope, receipt and recipient while it applies),
+// so it settles in under RoutingRetryAttemptBudget. A worker starts an attempt
+// only while its context has that budget left, so an attempt is never cut off
+// before it records its outcome. RoutingRetryAttemptBudget stays below
+// EventReplayBackfillRequestTimeout, the deadline the sweep gives each call.
+const RoutingRetryWorkerLockTimeout = 200 * time.Millisecond
+const RoutingRetryAttemptBudget = 3 * time.Second
+
+// A retry whose claim a request changed is skipped, and the worker claims the
+// next due one, up to RoutingRetryClaimAttempts times per call. A claim
+// considers the RoutingRetryClaimWindow earliest-due retries, skipping those
+// other workers hold.
+const RoutingRetryClaimAttempts = 3
+const RoutingRetryClaimWindow = 64
+
+// Each unexpected retry failure doubles the wait after
+// PostReleaseWatchCheckIntervalSeconds, at most RoutingRetryBackoffMaxDoublings
+// times and never past RoutingRetryBackoffMax. Waiting on a lock another
+// worker or request holds is not a failure, until a retry has done so
+// RoutingRetryContentionLimit attempts in a row: from then on each such
+// attempt also counts as a failure and is logged, so a retry that never gets
+// its locks backs off and shows up instead of polling silently.
+const RoutingRetryBackoffMaxDoublings = 8
+const RoutingRetryBackoffMax = time.Hour
+const RoutingRetryContentionLimit = 4
+
+const ReleaseEventRoutingReceiptWatchMaxActive = 100
+
 // Guarded, reversible config changes (ADR-1451). Each customer write to an
 // app scope's variables or secrets records a revision; apid keeps the newest
 // ConfigRevisionsRetained per scope (plus any watching guard's base). A write
@@ -2458,6 +2526,11 @@ const PostReleaseWatchBatchSize = 100
 // Plan-independent, like the first-wake rollback.
 const ConfigRevisionsRetained = 100
 const ConfigRevisionsListMax = 100
+
+// ProjectEnvironmentConfigVersionsListDefault is how many configuration
+// versions `environment env history` lists without --limit
+// (ADR-20261128195037 §1.6); at most ConfigRevisionsListMax.
+const ProjectEnvironmentConfigVersionsListDefault = 20
 const ConfigGuardWindowMinutes = 10
 const ConfigGuardMaxWait = 24 * time.Hour
 const ConfigGuardBaseline = time.Hour
@@ -2598,6 +2671,16 @@ const RollbackOutcomeBatchSize = 100
 // readable, zero OOM-kill signal. Unavailable signals still hold indefinitely.
 // Plan-independent: it bounds a wait, it does not price anything.
 const CanaryLowTrafficMaxHold = 5 * time.Minute
+
+// An idle app has no users for a canary to protect (ADR-1321 amendment 1).
+// Once its first stage has advanced on evidence, a rollout whose candidate
+// and predecessor together served fewer than CanaryIdleAppMaxRequests real
+// requests since CanaryIdleAppLookback before the rollout started goes to
+// 100% at once instead of holding each later stage for synthetic probes.
+const (
+	CanaryIdleAppLookback    = 15 * time.Minute
+	CanaryIdleAppMaxRequests = 20
+)
 
 // Explained rollout decisions (ADR-1447). A decision record is aggregate-only
 // evidence, bounded so a malformed worker request cannot grow the deployment
@@ -10681,6 +10764,50 @@ const (
 	// groups it returns (ADR-831 amendment 13).
 	EdgeWAFReviewMaxEvents = 5000
 	EdgeWAFReviewMaxGroups = 50
+	// EdgeWAFEmergencyRulesMax bounds the WAF emergency rules in the
+	// platform's set and EdgeWAFEmergencyRuleBytes the SecLang of each
+	// (ADR-20261202210153): every request to every app is checked against
+	// the active ones, so the set stays small.
+	EdgeWAFEmergencyRulesMax  = 50
+	EdgeWAFEmergencyRuleBytes = 8 << 10
+	// EdgeWAFEmergencyTitleMaxBytes and EdgeWAFEmergencyReferenceMaxBytes
+	// bound the title and reference customers see for each rule.
+	EdgeWAFEmergencyTitleMaxBytes     = 200
+	EdgeWAFEmergencyReferenceMaxBytes = 500
+	// EdgeWAFEmergencyMsPerAppPerSecond and EdgeWAFEmergencyMsPerAppBurst
+	// bound one app's in-path emergency checks in worker milliseconds. They
+	// are a budget of their own, with slots of their own
+	// (EdgeWAFEmergencySlots per node), so emergency checks never spend what an
+	// app's kind=waf rule needs (ADR-20261202210153 decision 5). The full
+	// 50-rule set costs about 0.06 ms a request without a body, so 250 ms/s
+	// checks a few thousand requests a second per app.
+	EdgeWAFEmergencyMsPerAppPerSecond = 250
+	EdgeWAFEmergencyMsPerAppBurst     = 500
+	// EdgeWAFEmergencyMsPerNetworkPerSecond and
+	// EdgeWAFEmergencyMsPerNetworkBurst are one client network's share
+	// (/24, IPv6 /48) of an app's emergency budget, a fifth of it, so one
+	// network's flood cannot use up the checks of the app's other clients.
+	// While a block-mode rule applies to the app, a network over its share
+	// gets 429 for EdgeWAFEmergencyNetworkRetryAfterSeconds instead of
+	// passing unchecked (ADR-20261202210153 amendment 4).
+	EdgeWAFEmergencyMsPerNetworkPerSecond    = 50
+	EdgeWAFEmergencyMsPerNetworkBurst        = 100
+	EdgeWAFEmergencyNetworkRetryAfterSeconds = 1
+	// EdgeWAFEmergencyNetworkSlotSharePercent is the share of a gateway's
+	// emergency check slots (at least one) one client network may hold for
+	// an app while every slot is busy. Without it a flood's checks under
+	// its time share queue for a slot and some pass unchecked after the
+	// slot wait; with it the flood's checks beyond its share get the same
+	// 429 (ADR-20261202210153 amendment 5). A free slot still goes to any
+	// check.
+	EdgeWAFEmergencyNetworkSlotSharePercent = 25
+	// EdgeWAFEmergencyEventsPerRuleApp is how many matches of one emergency
+	// rule on one app a gateway keeps as events per minute, and
+	// EdgeWAFEmergencyEventsMax how many emergency events it keeps per
+	// minute in all: a quarter of its 2,000-event queue, so a fleet-wide
+	// exploit scan cannot crowd out the events of customers' own rules.
+	EdgeWAFEmergencyEventsPerRuleApp = 10
+	EdgeWAFEmergencyEventsMax        = 500
 	// EdgeWAFPromotionMinRuleAgeDays is how old an observe or warn WAF rule
 	// must be before suggestions offer to switch it to block
 	// (ADR-20261020105000 amendment 2). The review behind the offer reads
@@ -12250,6 +12377,20 @@ func EdgeWAFInlineSlots(procs int) int {
 	return min(max(procs-1, EdgeWAFInlineMinSlots), EdgeWAFInlineMaxSlots)
 }
 
+// EdgeWAFEmergencySlots is the number of in-path WAF emergency check slots
+// for a gatewayd-internal with procs processors: half the kind=waf in-path
+// slots (EdgeWAFInlineSlots), rounded up, at least two, in a pool of their
+// own (ADR-20261202210153 decision 5, amendment 1), so kind=waf load can
+// never switch emergency rules off. A single slot queued checks at 500
+// req/s on a 4-vCPU node and skipped up to 1% of them. The two pools
+// together exceed procs-1: under a flood of both, in-path checks can hold
+// every processor. Emergency checks are short (about 0.2 ms for the full
+// set) and budgeted per app (EdgeWAFEmergencyMsPerAppPerSecond), so that
+// takes a flood across many apps.
+func EdgeWAFEmergencySlots(procs int) int {
+	return max((EdgeWAFInlineSlots(procs)+1)/2, 2)
+}
+
 // EffectiveRetryMaxAttempts resolves a requested durable-invocation attempt
 // count against the account plan. Zero means "inherit" on input, never
 // "unlimited" on output. Plans without a retry allowance still receive one
@@ -12280,6 +12421,9 @@ func EffectiveRetryMaxAttempts(requested, planLimit int) int {
 const (
 	JobInputManifestMaxBytes         int64 = 16 << 20
 	JobArtifactDownloadURLExpiresSec int64 = 300
+	// Gateway-safe verification is bounded at both the control plane and the gateway.
+	JobArtifactVerificationMaxBytes int64 = 64 << 20
+	JobArtifactVerificationSlots          = 4
 )
 
 var (
@@ -12472,6 +12616,13 @@ var (
 	SandboxBrowserProfileMaxMB              = [4]int{0, 100, 250, 500}
 	SandboxBrowserProfileIdleDays           = [4]int{0, 30, 90, 90}
 	SandboxBrowserProfileDowngradeGraceDays = 30
+	// ADR-20261124075005 amendment 10: an account keeps at most
+	// SandboxDesktopProfilesMax desktop profiles (a desktop user's home
+	// without caches), each saved at most SandboxDesktopProfileMaxMB.
+	// Idle deletion, the downgrade grace and the stored-bytes quota are the
+	// browser profiles'.
+	SandboxDesktopProfilesMax  = [4]int{0, 5, 50, 200}
+	SandboxDesktopProfileMaxMB = [4]int{0, 250, 500, 1000}
 	// ADR-20261201081510 §4: a browser session started with record: true
 	// writes at most SandboxBrowserRecordingFPS frames a second, in segments
 	// of SandboxBrowserRecordingSegmentSec, up to SandboxBrowserRecordingMaxMB
@@ -12545,6 +12696,11 @@ var (
 	SandboxDesktopAppArgsMax         = 16
 	SandboxDesktopArgMaxBytes        = 1024
 	SandboxDesktopTargetMaxBytes     = 2048
+	// A desktop's accessibility tree (amendment 9) lists at most
+	// SandboxDesktopTreeMaxElements elements; gregale-desktop tree cuts the
+	// rest and says so. A tree's refs number its elements from 1, so an
+	// element action's ref is at most this too.
+	SandboxDesktopTreeMaxElements = 400
 	// SandboxWebDistinctDomains bounds the registrable domains one web-mode
 	// session may reach (ADR-20261112121456 §4); vmmd grants no new one past
 	// it. A browser touches many domains per page, so it is above the per-run
@@ -12584,8 +12740,26 @@ var (
 	// command.
 	SandboxExecTimeoutMaxSec  = [4]int{0, 300, 1800, 3600}
 	SandboxExecOutputMaxBytes = [4]int{0, 1 << 20, 4 << 20, 16 << 20}
-	// SandboxWorkspaceMaxMB sizes a session's /workspace scratch drive.
-	SandboxWorkspaceMaxMB = [4]int{0, 2048, 8192, 20_480}
+	// SandboxWorkspaceMaxMB is an ephemeral session's writable disk, which
+	// holds /workspace and every other write: vmmd sparse-extends its drive1
+	// to it (ADR-20261027090013 amendment "workspace disk").
+	SandboxWorkspaceMaxMB = [4]int{0, 2048, 4096, 10_240}
+	// SandboxWorkspaceArchiveMaxMB caps one workspace archive: an upload,
+	// a persisted snapshot and what starting from one unpacks. It keeps the
+	// caps from before the workspace disk amendment, so archives persisted
+	// under them (a session with a volume could fill one) still unpack, and
+	// volume sessions keep that room. An ephemeral session's archive cannot
+	// outgrow its disk anyway.
+	SandboxWorkspaceArchiveMaxMB = [4]int{0, 2048, 8192, 20_480}
+	// An ephemeral session's drive1 is sparse-extended on the node's disk,
+	// and nothing reserves that space: vmmd refuses a new session for
+	// capacity while the filesystem holding its drive1 has less than the
+	// operator's sandbox_node_min_free_disk_gb free (hot runtime config), so
+	// schedd places it elsewhere or later. 0 turns the floor off. The
+	// default is twice the largest workspace (Scale's 10 GB), low enough
+	// for small dev and test hosts.
+	SandboxNodeMinFreeDiskGBDefault = 20
+	SandboxNodeMinFreeDiskGBMax     = 10_000
 	// SandboxSnapshotBytesPerAccount and SandboxSnapshotRetentionDays bound
 	// persisted workspaces.
 	SandboxSnapshotBytesPerAccount = [4]int64{0, 1 << 30, 10 << 30, 50 << 30}
@@ -15520,6 +15694,15 @@ const (
 	DeveloperLeaseMin     = time.Hour
 )
 
+// DevPostgresLocalLoginMaxTTL is the longest a `gregale dev --local` login
+// on a developer database lives; it also ends with the session's lease.
+// DevPostgresLocalLoginsPerSession is how many such logins one developer
+// session may hold at once (ADR-20261203140817).
+const (
+	DevPostgresLocalLoginMaxTTL      = 12 * time.Hour
+	DevPostgresLocalLoginsPerSession = 4
+)
+
 // DeveloperLeaseMax returns the longest `gregale dev` lease the plan allows.
 // Unknown plans fail closed to the default lease.
 func (p Plan) DeveloperLeaseMax() time.Duration {
@@ -16736,6 +16919,31 @@ const AttestationWarmRetryBackoff = 5 * time.Minute
 // caller that gives up, so the next wake finds the layer verified.
 const LayerVerifyTimeout = 2 * time.Minute
 
+// DevLayerUploadWait bounds how long a boot of a developer deployment waits
+// for its layer's background upload when the node holding the layer cannot
+// take it (ADR-20261204195146 §3). The wait holds the app's lock, so it stays
+// under the gateway's 30 s wake queue; a longer upload (3–33 s on prod) is
+// refused with a retryable 503.
+const DevLayerUploadWait = 20 * time.Second
+
+// DevLayerUploadAttemptTimeout bounds one attempt of a developer layer's
+// background upload, so a stalled transfer is retried and the give-up
+// deadline is honoured.
+const DevLayerUploadAttemptTimeout = 10 * time.Minute
+
+// DevLayerUploadGiveUp is how long imaged retries a developer layer's
+// background upload before it marks the layer lost and unpins the node's
+// copy (ADR-20261204195146 §4).
+const DevLayerUploadGiveUp = time.Hour
+
+// DevLayerUploadRetryMin and DevLayerUploadRetryMax bound the backoff between
+// attempts of a developer layer's background upload, as for node-first
+// sandbox captures (ADR-20261122132055 §2).
+const (
+	DevLayerUploadRetryMin = 2 * time.Second
+	DevLayerUploadRetryMax = 5 * time.Minute
+)
+
 // LayerAttestationRecordMaxAgeHours is how long schedd trusts a remembered
 // layer verification across restarts (ADR-038 amendment, 2026-10-24). A
 // record only stands for the exact node-cache file that was hashed; past
@@ -17639,6 +17847,7 @@ const (
 	RouteHealthProbeRequestsPerMinute = 10
 	DefaultRouteProbeRequestsPerRound = 20
 	RouteHealthProbeRequestTimeout    = 10 * time.Second
+	CacheSavedChecksMaxPerApp         = 10
 	RouteHealthProbeChallengeTTL      = 2 * time.Minute
 	RouteHealthProbePollInterval      = 15 * time.Second
 	RouteHealthProbeRoundTimeout      = 55 * time.Second
@@ -18246,6 +18455,8 @@ const (
 	AppHealthMetricsRange           = "5m"
 	AppHealthMetricsWindow          = 5 * time.Minute
 	AppHealthEvidenceMaxAge         = 2 * time.Minute
+	// Health timestamps are recorded by the server and checked by clients.
+	AppHealthClockSkewAllowance     = 5 * time.Second
 	AppHealthCollectionTimeout      = 10 * time.Second
 	AppHealthFindingLimit           = 64
 	AppHealthMetricsDeploymentLimit = 256
@@ -18524,6 +18735,13 @@ const (
 	DataAPIChangeEventsOwnerRequests = 1
 	DataAPIStorageTransferTimeout    = 120 * time.Second
 	DataAPIStorageSignedURLTTL       = 60 * time.Second
+	// A caller may ask for a longer signed link, up to SigV4's own 7-day
+	// cap, and name the file a browser saves it as (ADR-20261021101510
+	// amendment 4). The sign request's JSON body is at most
+	// DataAPIStorageSignBodyMaxBytes.
+	DataAPIStorageSignedURLMaxTTL      = 7 * 24 * time.Hour
+	DataAPIStorageSignBodyMaxBytes     = 4 << 10
+	DataAPIStorageDownloadNameMaxBytes = 255
 	// One signed-in user or anonymous visitor holds at most this many of an
 	// instance's transfers, so one slow client cannot keep storage busy for
 	// everyone. Server keys (trusted backends) are bounded only by the total.
@@ -19764,6 +19982,29 @@ const EventDeliveryHealthSLOPercentageMax = 100.0
 const EventExecutionLedgerRetention = 30 * 24 * time.Hour
 const EventExecutionLedgerPruneBatchDefault = 500
 const EventExecutionLedgerPruneBatchMax = 5000
+
+const ReleaseEventExecutionWatchMaxDeliveries = 1000
+const ReleaseEventExecutionWatchMaxAttempts = 5000
+
+// gatewayd-internal records which deployment answered an event subscription
+// delivery off the delivery path: at most ReleaseEventExecutionAnswerWriters
+// writes run in the background, each bounded by
+// ReleaseEventExecutionAnswerTimeout, and a delivery records inline when all
+// are busy. The execution watch counts an attempt that finished less than
+// ReleaseEventExecutionAnswerGrace ago with no answer yet as still running,
+// so a background write that lands after the attempt finished is not counted
+// as an unknown answer.
+const ReleaseEventExecutionAnswerWriters = 64
+const ReleaseEventExecutionAnswerTimeout = 500 * time.Millisecond
+const ReleaseEventExecutionAnswerGrace = 5 * time.Second
+
+const (
+	ReleaseEventHandlerCheckMaxFixtures           = 10
+	ReleaseEventHandlerCheckJSONMaxBytes          = 16 << 10
+	ReleaseEventHandlerCheckTimeoutDefault        = 180
+	ReleaseEventHandlerCheckTimeoutMax            = 900
+	ReleaseEventHandlerCheckAcknowledgmentSeconds = 30
+)
 
 // Native recovery execution monitoring is advisory (ADR-1006).
 const (
@@ -21955,4 +22196,27 @@ const (
 	SandboxDesktopMCPQualityMax         = 95
 	SandboxDesktopMCPScreenshotMaxBytes = 3 << 20
 	SandboxDesktopMCPWindowsMax         = 100
+)
+
+// SandboxSessionActionsMax is the actions a session may run: the plan's
+// SandboxBrowserActionsMax, or the session's own max_actions when lower
+// (ADR-20261203195815 §4). sessionMax 0 is the plan's.
+func SandboxSessionActionsMax(plan Plan, sessionMax int) int {
+	return SessionActionsCap(SandboxBrowserActionsMax[plan.PlanIndex()], sessionMax)
+}
+
+// SessionActionsCap is limit, or sessionMax when it is set and lower.
+func SessionActionsCap(limit, sessionMax int) int {
+	if sessionMax > 0 && sessionMax < limit {
+		return sessionMax
+	}
+	return limit
+}
+
+// Sandbox session locations (ADR-20261204171327 §1): a browser session's
+// geolocation is at most SandboxGeoAccuracyMaxM metres uncertain, and one
+// that names none is SandboxGeoAccuracyDefaultM.
+var (
+	SandboxGeoAccuracyMaxM     = 100000
+	SandboxGeoAccuracyDefaultM = 100
 )

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 )
 
 const (
@@ -88,6 +89,10 @@ type HealthWindow struct {
 // CircuitBreakerObservation compares the candidate with its currently
 // serving predecessor and carries the independent per-deployment OOM signal.
 type CircuitBreakerObservation struct {
+	// WindowStart is where the request windows begin. It can be later than
+	// the start the caller asked for when telemetry covers less; zero when
+	// the store does not say.
+	WindowStart        time.Time
 	Candidate          HealthWindow
 	Stable             HealthWindow
 	StableDeploymentID string

@@ -20,8 +20,9 @@ export function createWorkflowStarter(config, fetchImpl = fetch) {
   return async ({ name, org, user, input, idempotencyKey }) => {
     const body = {
       // The key makes a retried start with the same idempotency key return
-      // the original receipt instead of starting a second run.
-      key: `workflow-start.${name}.${user}.${idempotencyKey}`,
+      // the original receipt instead of starting a second run. It names the
+      // organization, so one key reused in another organization starts there.
+      key: `workflow-start.${name}.${org}.${user}.${idempotencyKey}`,
       type: 'auth.workflow.start',
       data: { workflow: name, org_id: org, user_id: user, input: input ?? null },
     }

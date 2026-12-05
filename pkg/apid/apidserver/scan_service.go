@@ -60,6 +60,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/cronexpr"
 	"github.com/onebox-faas/faas/pkg/featurehints"
 	"github.com/onebox-faas/faas/pkg/githubd"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -116,7 +117,11 @@ type scanPlanRequest struct {
 	// LocalImages maps each service `deploy --local-images` supplies from
 	// local Docker to its staged upload ID; a scan sends empty IDs
 	// (ADR-20261130140000).
-	LocalImages  map[string]string
+	LocalImages map[string]string
+	// ImagePins maps each image workload whose Compose image is a tag to the
+	// digest the CLI pinned it to, for an atomic release
+	// (ADR-20261019120004 amendment 1).
+	ImagePins    map[string]api.ProjectImagePin
 	Migration    bool
 	SourcePath   string // spool path after validateAndSpool + extractTarGzToDir
 	SourceSHA256 string // hex digest of the original compressed bytes
@@ -1135,6 +1140,32 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			continue
 		}
 		workload := workloadByName[strings.ToLower(app.WorkloadName)]
+		// A local image workload deploys its upload below; a registry image
+		// workload deploys the digest its Compose reference or tag pin names
+		// (ADR-20261019120004 amendment 1).
+		safeImage := safe && workload.Image != "" && projectLocalImageUpload(ctx, projectAppServiceName(app)) == ""
+		if safeImage {
+			release := tracker.Receipt.Apply.SafeRelease
+			image, err := reconcile.PinnedProjectReleaseImage(app, workload, workloads, reconcile.NewProjectReleaseSources(nil, release.ImagePins), release.ReleaseCommand != nil, release.Worker != nil)
+			if err != nil {
+				res.Error = err.Error()
+				out = append(out, res)
+				continue
+			}
+			// Keep the reviewed digest on this candidate copy only. The
+			// organization admission path may have reloaded app settings.
+			app.Manifest.ProjectImage = image
+			if prob := enforceSignatureGate(ctx, s, acct, app, &api.CreateDeploymentRequest{Image: app.Manifest.ProjectImage}); prob != nil {
+				res.Error = prob.Detail
+				out = append(out, res)
+				continue
+			}
+			if prob := s.enforceSecurityPostureGate(ctx, app); prob != nil {
+				res.Error = prob.Detail
+				out = append(out, res)
+				continue
+			}
+		}
 		kind := state.DeploymentKindTarball
 		if app.Manifest.BuildDockerfile != "" {
 			kind = state.DeploymentKindDockerfile
@@ -1217,6 +1248,12 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			_ = os.Remove(staged)
 			res.Error = "operation or release declaration invalid"
 			s.log.Warn("apid: apply manifest invalid", "app_id", app.ID, "project_id", project.ID, "detail", logsanitize.Field(manifestProblem.Detail))
+			out = append(out, res)
+			continue
+		}
+		if safe && workload.Image != "" && manifest != nil {
+			_ = os.Remove(staged)
+			res.Error = api.AtomicImageSourceManifestMessage
 			out = append(out, res)
 			continue
 		}
@@ -2038,6 +2075,24 @@ func (s *server) scanService(
 		}
 	}
 
+	// These selectors must be shared by preview and apply: a service omitted
+	// by --only or --exclude is a reference, not a reconcile target.
+	reconcileExclusions := maps.Clone(req.Exclude)
+	if reconcileExclusions == nil {
+		reconcileExclusions = make(map[string]bool)
+	}
+	for name := range excludedNames {
+		reconcileExclusions[name] = true
+	}
+	if len(req.Only) > 0 {
+		for _, workload := range result.Workloads {
+			name := strings.ToLower(workload.Name)
+			if !onlyNames[name] {
+				reconcileExclusions[name] = true
+			}
+		}
+	}
+
 	// Crons: any workload with a Schedule string is also a cron. Map
 	// to planCron with the workload name; resolve AppID in the apply
 	// path from the just-inserted apps.
@@ -2283,7 +2338,10 @@ func (s *server) scanService(
 		callableServices = append(callableServices, w.Name)
 	}
 	planScope := req.Environment
-	if planScope == "" {
+	if planScope == "" || req.SafeRelease != nil {
+		// An atomic release names production explicitly; its configuration
+		// lives in the default scope a production deploy writes. A normal
+		// deploy plans in the scope it applies to.
 		planScope = api.DefaultEnvScope
 	}
 	// Compose postgres services become managed databases where the account
@@ -2377,6 +2435,7 @@ func (s *server) scanService(
 		pw.UnsetEnvKeys, pw.ImportedEnvKeys, pw.UnsetEnvKeyReasons = projectsetup.SplitEnvImport(
 			withoutRedisProvidedKeys(w.Name, withoutProvidedKeys(w.Name, unset, composePostgres), composeRedis), envImport)
 		warnings = append(warnings, projectsetup.RewrittenEnvNotes(w.Name, pw.ImportedEnvKeys, envImport)...)
+		warnings = append(warnings, projectsetup.ReservedEnvNotes(w.Name, envImport, composeEnv.Kubernetes[w.Name])...)
 		slug := w.AppSlug
 		if slug == "" {
 			slug = w.Name
@@ -2469,15 +2528,10 @@ func (s *server) scanService(
 		// does nothing with it (default-OFF posture).
 		PersistExclude: req.PersistExclude,
 		SourceSHA256:   req.SourceSHA256,
-		// ADR-124 partition projection. Skipped is the operator --exclude
-		// subset; Unaffected is every account app not in the scan keys;
-		// WillDeploy keeps reposcan's order so the i-alignment with
-		// respWorkloads (one row per post-`--only`/post-`--exclude`
-		// workload) is preserved. Removed is the destructive subset —
-		// populated from the partition on preview (project-scoped
-		// apps whose key isn't in the scan set), and from removedSlugs
-		// on apply (the canonical reconcile-engine result overrides
-		// the partition projection below at the apply-path tail).
+		// Preserve the selector and identity partitions for admission.
+		// The ordinary production preview refines WillDeploy and
+		// Unaffected after the workload inventory has been populated.
+		// Apply replaces Removed with the reconcile result.
 		WillDeploy: partition.WillDeploy,
 		Unaffected: partition.Unaffected,
 		Skipped:    partition.Skipped,
@@ -2496,6 +2550,44 @@ func (s *server) scanService(
 		// the deploy with exclude_unknown_slug.
 		StalePersistedExclusions: stalePersistedSlugs,
 	}
+	if reconcileProductionEnvironment(req.Environment) {
+		if warning := projectPathRoutePlanWarning(resolvedManifest.Routes, resolvedManifest.RoutesPresent, noTriggers); warning != "" {
+			resp.FeatureHints = append(resp.FeatureHints, api.FeatureHint{ID: featurehints.IDProjectPathRoutes, Applied: warning})
+		}
+	}
+	// Keep admission and inventory based on the full selection; refine only
+	// the operator-facing build and configuration outcomes.
+	ordinaryProduction := reconcileProductionEnvironment(req.Environment) &&
+		req.SafeRelease == nil && !req.Migration && len(req.RetryTargets) == 0 && len(req.LocalImages) == 0
+	var projectConfig map[string][]string
+	if ordinaryProduction && projectID != "" {
+		var err error
+		bindingNotes := projectBindingNotes(filteredW, resolvedManifest.PostgresBindings, manifestBuckets, composePostgres, composeRedis)
+		if resolvedManifest.RoutesPresent && !noTriggers {
+			routeNotes, problem := s.projectPathRouteNotes(r.Context(), acct, resolvedManifest.Routes, selectedProjectManifestApps(filteredW, projectApps))
+			if problem != nil {
+				return nil, state.Project{}, nil, nil, nil, nil, problem
+			}
+			for slug, notes := range routeNotes {
+				bindingNotes[slug] = append(bindingNotes[slug], notes...)
+			}
+		}
+		projectConfig, err = s.projectBuildConfigurations(r.Context(), acct, *req, resp, filteredW, projectApps, bindingNotes)
+		if err != nil {
+			return nil, state.Project{}, nil, nil, nil, nil, customerInternalProblem(s.log, "inspect configuration for project deploy",
+				"Gregale could not check which workload settings would change.", "Retry the project deployment plan.", err)
+		}
+	}
+	if !apply && ordinaryProduction && projectID != "" {
+		scan := reposcan.Result{Workloads: filteredW, Managed: filteredMc, DependencyReferences: dependencyReferences}
+		project := state.Project{ID: projectID, AccountID: acct.ID}
+		if err := s.refineProductionBuildPreview(r.Context(), acct, resp, project, scan, projectApps, reconcileExclusions, noTriggers, desiredCrons, projectConfig); err != nil {
+			return nil, state.Project{}, nil, nil, nil, nil, customerInternalProblem(s.log, "inspect production builds for project preview",
+				"Gregale could not check which workloads need a deployment.",
+				"Retry the preview in a moment.", err)
+		}
+	}
+
 	resp.WorkloadNames = map[string]string{}
 	for _, app := range acctApps {
 		resp.WorkloadNames[app.Slug] = app.WorkloadName
@@ -2505,6 +2597,21 @@ func (s *server) scanService(
 	}
 
 	if req.SafeRelease != nil {
+		for _, workload := range filteredW {
+			if workload.Image == "" {
+				continue
+			}
+			present, err := gregalemanifest.HasSourceManifest(os.DirFS(req.ScanDir), workload.RootDir)
+			if err != nil {
+				return nil, state.Project{}, nil, nil, nil, nil, api.ErrSourceInvalid("the workload source could not be checked for a Gregale manifest")
+			}
+			if present {
+				return nil, state.Project{}, nil, nil, nil, nil, api.ErrValidation(fmt.Sprintf("workload %q: %s", workload.Name, api.AtomicImageSourceManifestMessage))
+			}
+		}
+		if prob := s.verifySafeReleaseDatastores(r.Context(), acct, req.ProjectSlug, filteredMc, composePostgres, composeRedis); prob != nil {
+			return nil, state.Project{}, nil, nil, nil, nil, prob
+		}
 		if _, _, prob := s.safeProjectSourceApps(r, acct, req, reposcan.Result{Workloads: filteredW, Managed: filteredMc, Tier: result.Tier}); prob != nil {
 			return nil, state.Project{}, nil, nil, nil, nil, prob
 		}
@@ -2606,6 +2713,9 @@ func (s *server) scanService(
 	}
 
 	if req.SafeRelease != nil {
+		if prob := s.verifySafeReleaseDatastores(r.Context(), acct, req.ProjectSlug, filteredMc, composePostgres, composeRedis); prob != nil {
+			return nil, state.Project{}, nil, nil, nil, nil, prob
+		}
 		project, apps, prob := s.safeProjectSourceApps(r, acct, req, reposcan.Result{Workloads: filteredW, Managed: filteredMc, Tier: result.Tier})
 		if prob != nil {
 			return nil, state.Project{}, nil, nil, nil, nil, prob
@@ -2620,7 +2730,9 @@ func (s *server) scanService(
 		if prob != nil {
 			return resp, state.Project{}, nil, nil, nil, nil, prob
 		}
-		builds := s.applyBuildsForAddedChangedOrdered(r.Context(), r, acct, project, req.ScanDir, filteredW, filteredMc, nil, apps, req.Environment, req.OverrideFreeze, noTriggers, nil)
+		// Local images join the atomic release like built services
+		// (ADR-20261130140000 amendment 1): staged dark, cut over together.
+		builds := s.applyBuildsForAddedChangedOrdered(withProjectLocalImages(r.Context(), req.LocalImages), r, acct, project, req.ScanDir, filteredW, filteredMc, nil, apps, req.Environment, req.OverrideFreeze, noTriggers, nil)
 		added, serving := serviceadditions.Partition(apps, req.SafeRelease)
 		return resp, project, added, serving, nil, builds, nil
 	}
@@ -2797,34 +2909,11 @@ func (s *server) scanService(
 	}
 
 	reconcileInputs := toReconcileInputs(*req, project, filteredScan)
-	// req.Exclude is map[string]bool (slug-set on the wire
-	// boundary); reconcile.Service.Reconcile takes []string.
-	// Convert at the call site so the engine signature stays
-	// ordered/dupe-tolerant (the wire side is a set, the engine
-	// is a list — pkg/reconcile dedupes via the map filter).
-	excludeList := make([]string, 0, len(req.Exclude)+len(result.Workloads))
-	excludeSeen := make(map[string]bool, len(req.Exclude)+len(result.Workloads))
-	for slug := range req.Exclude {
-		excludeList = append(excludeList, slug)
-		excludeSeen[slug] = true
+	excludeList := make([]string, 0, len(reconcileExclusions))
+	for selector := range reconcileExclusions {
+		excludeList = append(excludeList, selector)
 	}
-	for name := range excludedNames {
-		if excludeSeen[name] {
-			continue
-		}
-		excludeList = append(excludeList, name)
-		excludeSeen[name] = true
-	}
-	if len(req.Only) > 0 {
-		for _, workload := range result.Workloads {
-			name := strings.ToLower(workload.Name)
-			if onlyNames[name] || excludeSeen[name] {
-				continue
-			}
-			excludeList = append(excludeList, name)
-			excludeSeen[name] = true
-		}
-	}
+	sort.Strings(excludeList)
 	var rec reconcile.Result
 	var recErr error
 	if reconcileProductionEnvironment(req.Environment) {
@@ -3039,7 +3128,7 @@ func (s *server) scanService(
 		}
 		problem := projectsetup.Apply(r.Context(), s.store, acct.ID, scope, apps, req.InitialSecrets, limits,
 			func(ctx context.Context, app state.App, scope, key, value string) *api.Problem {
-				return s.persistProjectInitialSecret(ctx, acct, app, scope, key, value, limits)
+				return s.persistProjectInitialSecret(r.WithContext(ctx), acct, app, scope, key, value, limits)
 			})
 		if problem != nil {
 			return postReconcileProblem(problem)
@@ -3080,6 +3169,7 @@ func (s *server) scanService(
 			return postReconcileProblem(problem)
 		}
 	}
+	s.recordProjectComposeDatastores(r.Context(), acct, project, req.Environment, result.Managed)
 	if len(manifestBuckets) > 0 {
 		apps, err := s.store.AppsForProject(r.Context(), acct.ID, project.ID)
 		if err != nil {
@@ -3116,6 +3206,12 @@ func (s *server) scanService(
 	// inside applyActions (pkg/reconcile/apply.go:242-251), already
 	// audited and idempotent — this is just the wire projection.
 	resp.Removed = removedSlugs
+	if ordinaryProduction {
+		recordProductionAcceptedBuilds(resp, builds, rec.Added, projectConfig)
+		if tracker := deploystaging.ProjectSubmissionFromContext(r.Context()); tracker != nil {
+			tracker.RecordConfigurationOnly(resp.FeatureHints, currentProjectApps)
+		}
+	}
 	return resp, project, rec.Added, rec.Changed, removedSlugs, builds, nil
 }
 
@@ -3168,6 +3264,7 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 		initialSecrets         api.ProjectInitialSecrets
 		initialSecretsSet      bool
 		localImages            map[string]string
+		imagePins              map[string]api.ProjectImagePin
 	)
 	parsed := false
 	defer func() {
@@ -3230,6 +3327,14 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 			}
 			var prob *api.Problem
 			if localImages, prob = parseProjectLocalImages(part); prob != nil {
+				return nil, prob
+			}
+		case api.ProjectImagePinsField:
+			if imagePins != nil {
+				return nil, api.ErrValidation("image_pins must be supplied once")
+			}
+			var prob *api.Problem
+			if imagePins, prob = serviceadditions.ParseImagePins(part); prob != nil {
 				return nil, prob
 			}
 		case "app_slug_prefix":
@@ -3412,6 +3517,7 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 		AppSlugs:               appSlugs,
 		AppSlugPrefix:          appSlugPrefix,
 		LocalImages:            localImages,
+		ImagePins:              imagePins,
 		Migration:              migration,
 		SourcePath:             sourcePath,
 		SourceSHA256:           hash,

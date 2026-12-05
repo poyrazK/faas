@@ -11,33 +11,422 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const insertRouteReleaseReviewSnapshot = `-- name: InsertRouteReleaseReviewSnapshot :one
+WITH eligible AS MATERIALIZED (
+ SELECT a.id AS app_id,a.account_id,d.id AS candidate_id
+ FROM apps a JOIN deployments d ON d.app_id=a.id
+ WHERE a.id=$1 AND a.account_id=$2 AND a.status<>'deleted'
+ AND d.id=$3 AND d.deleted_at IS NULL
+), coverage AS MATERIALIZED (
+ SELECT CASE WHEN $4::boolean AND EXISTS (SELECT 1 FROM eligible) THEN
+  ARRAY(SELECT g.reason FROM request_analytics_coverage_gaps(ARRAY[$1::uuid],
+   $5::timestamptz, $6::timestamptz,
+   $7::timestamptz, false) g ORDER BY g.reason)
+  = coalesce($8::text[],'{}'::text[])
+ ELSE true END AS matches
+), validation AS MATERIALIZED (
+ SELECT matches AS coverage_matches,
+  CASE WHEN $4::boolean AND matches AND EXISTS (SELECT 1 FROM eligible) THEN
+   route_release_measurements_match(
+    $2::uuid, $1::uuid, $9::text, $10::uuid,
+    $11::uuid, $3::uuid, $7::timestamptz,
+    $5::timestamptz, $6::timestamptz, $12::jsonb)
+  ELSE true END AS measurements_match
+ FROM coverage
+), inserted AS (
+ INSERT INTO route_release_review_snapshots(app_id,account_id,candidate_deployment_id,scope,environment_id,evidence_sha256,evidence)
+ SELECT e.app_id,e.account_id,e.candidate_id,$9,$10::uuid,$13,$14::jsonb
+ FROM eligible e CROSS JOIN validation
+ WHERE validation.coverage_matches AND validation.measurements_match
+ ON CONFLICT(app_id,evidence_sha256) DO NOTHING
+)
+SELECT EXISTS (SELECT 1 FROM eligible) AS candidate_eligible,
+ coverage_matches::boolean, measurements_match::boolean FROM validation
+`
+
+type InsertRouteReleaseReviewSnapshotParams struct {
+	AppID                 pgtype.UUID
+	AccountID             pgtype.UUID
+	CandidateDeploymentID pgtype.UUID
+	RequireCurrent        bool
+	AdmissionUntil        pgtype.Timestamptz
+	CompletionUntil       pgtype.Timestamptz
+	WindowFrom            pgtype.Timestamptz
+	ExpectedGaps          []string
+	Scope                 string
+	EnvironmentID         pgtype.UUID
+	BaselineDeploymentID  pgtype.UUID
+	ExpectedMeasurements  []byte
+	EvidenceSha256        string
+	Evidence              []byte
+}
+
+type InsertRouteReleaseReviewSnapshotRow struct {
+	CandidateEligible bool
+	CoverageMatches   bool
+	MeasurementsMatch bool
+}
+
+func (q *Queries) InsertRouteReleaseReviewSnapshot(ctx context.Context, db DBTX, arg InsertRouteReleaseReviewSnapshotParams) (InsertRouteReleaseReviewSnapshotRow, error) {
+	row := db.QueryRow(ctx, insertRouteReleaseReviewSnapshot,
+		arg.AppID,
+		arg.AccountID,
+		arg.CandidateDeploymentID,
+		arg.RequireCurrent,
+		arg.AdmissionUntil,
+		arg.CompletionUntil,
+		arg.WindowFrom,
+		arg.ExpectedGaps,
+		arg.Scope,
+		arg.EnvironmentID,
+		arg.BaselineDeploymentID,
+		arg.ExpectedMeasurements,
+		arg.EvidenceSha256,
+		arg.Evidence,
+	)
+	var i InsertRouteReleaseReviewSnapshotRow
+	err := row.Scan(&i.CandidateEligible, &i.CoverageMatches, &i.MeasurementsMatch)
+	return i, err
+}
+
+const insertRouteReleaseVerdictSnapshot = `-- name: InsertRouteReleaseVerdictSnapshot :one
+WITH eligible AS MATERIALIZED (
+ SELECT a.id AS app_id,a.account_id,d.id AS candidate_id
+ FROM apps a JOIN deployments d ON d.app_id=a.id
+ WHERE a.id=$1 AND a.account_id=$2 AND a.status<>'deleted'
+ AND d.id=$3 AND d.deleted_at IS NULL
+), coverage AS MATERIALIZED (
+ SELECT CASE WHEN $4::boolean AND EXISTS (SELECT 1 FROM eligible) THEN
+  ARRAY(SELECT g.reason FROM request_analytics_coverage_gaps(ARRAY[$1::uuid],
+   $5::timestamptz, $6::timestamptz,
+   $7::timestamptz, false) g ORDER BY g.reason)
+  = coalesce($8::text[],'{}'::text[])
+ ELSE true END AS matches
+), validation AS MATERIALIZED (
+ SELECT matches AS coverage_matches,
+  CASE WHEN $4::boolean AND matches AND EXISTS (SELECT 1 FROM eligible) THEN
+   route_release_measurements_match(
+    $2::uuid, $1::uuid, $9::text, $10::uuid,
+    $11::uuid, $3::uuid, $7::timestamptz,
+    $5::timestamptz, $6::timestamptz, $12::jsonb)
+  ELSE true END AS measurements_match
+ FROM coverage
+), inserted AS (
+ INSERT INTO route_release_verdict_snapshots(app_id,account_id,candidate_deployment_id,evidence_sha256,evidence)
+ SELECT e.app_id,e.account_id,e.candidate_id,$13,$14::jsonb
+ FROM eligible e CROSS JOIN validation
+ WHERE validation.coverage_matches AND validation.measurements_match
+ ON CONFLICT(app_id,evidence_sha256) DO NOTHING
+)
+SELECT EXISTS (SELECT 1 FROM eligible) AS candidate_eligible,
+ coverage_matches::boolean, measurements_match::boolean FROM validation
+`
+
+type InsertRouteReleaseVerdictSnapshotParams struct {
+	AppID                 pgtype.UUID
+	AccountID             pgtype.UUID
+	CandidateDeploymentID pgtype.UUID
+	RequireCurrent        bool
+	AdmissionUntil        pgtype.Timestamptz
+	CompletionUntil       pgtype.Timestamptz
+	WindowFrom            pgtype.Timestamptz
+	ExpectedGaps          []string
+	Scope                 string
+	EnvironmentID         pgtype.UUID
+	BaselineDeploymentID  pgtype.UUID
+	ExpectedMeasurements  []byte
+	EvidenceSha256        string
+	Evidence              []byte
+}
+
+type InsertRouteReleaseVerdictSnapshotRow struct {
+	CandidateEligible bool
+	CoverageMatches   bool
+	MeasurementsMatch bool
+}
+
+func (q *Queries) InsertRouteReleaseVerdictSnapshot(ctx context.Context, db DBTX, arg InsertRouteReleaseVerdictSnapshotParams) (InsertRouteReleaseVerdictSnapshotRow, error) {
+	row := db.QueryRow(ctx, insertRouteReleaseVerdictSnapshot,
+		arg.AppID,
+		arg.AccountID,
+		arg.CandidateDeploymentID,
+		arg.RequireCurrent,
+		arg.AdmissionUntil,
+		arg.CompletionUntil,
+		arg.WindowFrom,
+		arg.ExpectedGaps,
+		arg.Scope,
+		arg.EnvironmentID,
+		arg.BaselineDeploymentID,
+		arg.ExpectedMeasurements,
+		arg.EvidenceSha256,
+		arg.Evidence,
+	)
+	var i InsertRouteReleaseVerdictSnapshotRow
+	err := row.Scan(&i.CandidateEligible, &i.CoverageMatches, &i.MeasurementsMatch)
+	return i, err
+}
+
+const listRouteReleaseReviewSnapshots = `-- name: ListRouteReleaseReviewSnapshots :many
+WITH scoped AS NOT MATERIALIZED (
+  SELECT evidence_sha256,saved_at,evidence FROM route_release_review_snapshots
+  WHERE app_id=$3 AND account_id=$4
+  AND candidate_deployment_id=$5 AND scope=$6
+  AND environment_id IS NOT DISTINCT FROM $7::uuid
+)
+SELECT v.evidence_sha256,v.saved_at,v.evidence FROM scoped v
+WHERE $1::text='' OR (v.saved_at,v.evidence_sha256) <
+  (SELECT b.saved_at,b.evidence_sha256 FROM scoped b WHERE b.evidence_sha256=$1::text)
+ORDER BY v.saved_at DESC,v.evidence_sha256 DESC LIMIT $2
+`
+
+type ListRouteReleaseReviewSnapshotsParams struct {
+	BeforeDigest          string
+	RowLimit              int32
+	AppID                 pgtype.UUID
+	AccountID             pgtype.UUID
+	CandidateDeploymentID pgtype.UUID
+	Scope                 string
+	EnvironmentID         pgtype.UUID
+}
+
+type ListRouteReleaseReviewSnapshotsRow struct {
+	EvidenceSha256 string
+	SavedAt        pgtype.Timestamptz
+	Evidence       []byte
+}
+
+func (q *Queries) ListRouteReleaseReviewSnapshots(ctx context.Context, db DBTX, arg ListRouteReleaseReviewSnapshotsParams) ([]ListRouteReleaseReviewSnapshotsRow, error) {
+	rows, err := db.Query(ctx, listRouteReleaseReviewSnapshots,
+		arg.BeforeDigest,
+		arg.RowLimit,
+		arg.AppID,
+		arg.AccountID,
+		arg.CandidateDeploymentID,
+		arg.Scope,
+		arg.EnvironmentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRouteReleaseReviewSnapshotsRow{}
+	for rows.Next() {
+		var i ListRouteReleaseReviewSnapshotsRow
+		if err := rows.Scan(&i.EvidenceSha256, &i.SavedAt, &i.Evidence); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRouteReleaseVerdictSnapshots = `-- name: ListRouteReleaseVerdictSnapshots :many
+SELECT v.evidence_sha256,v.saved_at,v.evidence FROM route_release_verdict_snapshots v
+WHERE v.app_id=$1 AND v.account_id=$2 AND v.candidate_deployment_id=$3
+AND ($4::text='' OR (v.saved_at,v.evidence_sha256) <
+  (SELECT b.saved_at,b.evidence_sha256 FROM route_release_verdict_snapshots b
+   WHERE b.app_id=v.app_id AND b.account_id=v.account_id AND b.candidate_deployment_id=v.candidate_deployment_id
+   AND b.evidence_sha256=$4::text))
+ORDER BY v.saved_at DESC,v.evidence_sha256 DESC LIMIT $5
+`
+
+type ListRouteReleaseVerdictSnapshotsParams struct {
+	AppID                 pgtype.UUID
+	AccountID             pgtype.UUID
+	CandidateDeploymentID pgtype.UUID
+	BeforeDigest          string
+	RowLimit              int32
+}
+
+type ListRouteReleaseVerdictSnapshotsRow struct {
+	EvidenceSha256 string
+	SavedAt        pgtype.Timestamptz
+	Evidence       []byte
+}
+
+func (q *Queries) ListRouteReleaseVerdictSnapshots(ctx context.Context, db DBTX, arg ListRouteReleaseVerdictSnapshotsParams) ([]ListRouteReleaseVerdictSnapshotsRow, error) {
+	rows, err := db.Query(ctx, listRouteReleaseVerdictSnapshots,
+		arg.AppID,
+		arg.AccountID,
+		arg.CandidateDeploymentID,
+		arg.BeforeDigest,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRouteReleaseVerdictSnapshotsRow{}
+	for rows.Next() {
+		var i ListRouteReleaseVerdictSnapshotsRow
+		if err := rows.Scan(&i.EvidenceSha256, &i.SavedAt, &i.Evidence); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRouteTrafficReleases = `-- name: ListRouteTrafficReleases :many
+WITH releases AS (
+  SELECT d.id, d.scope, d.revision, d.commit_sha, d.status, d.traffic_percent,
+         coalesce(least(f.recorded_at, graph.recorded_at),
+                  CASE WHEN d.rollout_started_at<$1::timestamptz THEN d.rollout_started_at END,
+                  CASE WHEN d.promoted_at<$1::timestamptz THEN d.promoted_at END,
+                  d.created_at)::timestamptz AS marker_at,
+         (CASE WHEN graph.recorded_at IS NOT NULL AND (f.recorded_at IS NULL OR graph.recorded_at < f.recorded_at) THEN 'promoted'
+               WHEN f.recorded_at IS NOT NULL THEN
+                 CASE WHEN f.entered_at_full_traffic THEN 'promoted' ELSE 'rollout_started' END
+               WHEN d.rollout_started_at<$1::timestamptz THEN 'rollout_started'
+               WHEN d.promoted_at<$1::timestamptz THEN 'promoted'
+               ELSE 'created' END)::text AS marker_kind,
+         (d.id IN ($2::uuid, $3::uuid)) AS selected,
+         active_graph.serving AS graph_serving
+  FROM deployments d JOIN apps a ON a.id=d.app_id
+  LEFT JOIN deployment_first_traffic f ON f.deployment_id=d.id
+  LEFT JOIN project_environments e ON e.project_id=a.project_id AND e.account_id=a.account_id
+    AND e.slug=CASE WHEN $4::text='default' THEN 'production' ELSE $4::text END
+    AND ($5::uuid IS NULL OR e.id=$5::uuid)
+  LEFT JOIN LATERAL (
+    SELECT min(r.recorded_at) AS recorded_at
+    FROM project_release_activation_receipts r
+    WHERE r.deployment_id=d.id AND r.project_id=e.project_id AND r.environment=e.slug AND r.recorded_at>=e.created_at
+  ) graph ON true
+  CROSS JOIN LATERAL (
+    SELECT EXISTS (
+      SELECT 1 FROM project_release_sets rs JOIN project_release_members member ON member.release_id=rs.id
+      WHERE rs.project_id=e.project_id AND rs.account_id=e.account_id AND rs.environment_slug=e.slug
+        AND rs.active AND member.app_id=a.id AND member.deployment_id=d.id
+    ) AS serving
+  ) active_graph
+  WHERE a.id=$6::uuid AND a.account_id=$7::uuid AND a.status<>'deleted'
+  AND (d.deleted_at IS NULL OR d.id=$2::uuid)
+  AND (f.deployment_id IS NOT NULL OR graph.recorded_at IS NOT NULL OR d.status IN ('live', 'superseded')
+       OR d.promoted_at IS NOT NULL OR d.rollout_started_at IS NOT NULL)
+  AND (d.scope=$4::text OR ($4::text='production' AND d.scope='default'))
+  AND (d.scope='default' OR route_release_environment_attribution(
+    d.id, e.id, e.slug, statement_timestamp()
+  ) IS TRUE)
+)
+SELECT id::text AS id, scope, revision, commit_sha, status, traffic_percent, marker_at, marker_kind
+FROM releases
+WHERE selected OR marker_at<$1::timestamptz OR graph_serving OR (status='live' AND traffic_percent>0)
+ORDER BY selected DESC NULLS LAST, graph_serving DESC, (status='live' AND traffic_percent>0) DESC, marker_at DESC, id DESC
+LIMIT 51
+`
+
+type ListRouteTrafficReleasesParams struct {
+	WindowUntil   pgtype.Timestamptz
+	BaselineID    pgtype.UUID
+	CandidateID   pgtype.UUID
+	Scope         string
+	EnvironmentID pgtype.UUID
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+}
+
+type ListRouteTrafficReleasesRow struct {
+	ID             string
+	Scope          string
+	Revision       int32
+	CommitSha      pgtype.Text
+	Status         string
+	TrafficPercent int32
+	MarkerAt       pgtype.Timestamptz
+	MarkerKind     string
+}
+
+// Weighted traffic and project graph receipts both retain the original handoff.
+func (q *Queries) ListRouteTrafficReleases(ctx context.Context, db DBTX, arg ListRouteTrafficReleasesParams) ([]ListRouteTrafficReleasesRow, error) {
+	rows, err := db.Query(ctx, listRouteTrafficReleases,
+		arg.WindowUntil,
+		arg.BaselineID,
+		arg.CandidateID,
+		arg.Scope,
+		arg.EnvironmentID,
+		arg.AppID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRouteTrafficReleasesRow{}
+	for rows.Next() {
+		var i ListRouteTrafficReleasesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Scope,
+			&i.Revision,
+			&i.CommitSha,
+			&i.Status,
+			&i.TrafficPercent,
+			&i.MarkerAt,
+			&i.MarkerKind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listScopedObservedRoutes = `-- name: ListScopedObservedRoutes :many
-SELECT DISTINCT (t.method || ' ' || t.route)::text AS route
-FROM request_telemetry t JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
-JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
-WHERE a.id=$1 AND a.account_id=$2 AND a.status<>'deleted'
-AND d.scope=$3 AND t.received_at>=$4 AND t.received_at<=$5
-AND t.route<>'' AND t.method<>''
-ORDER BY route LIMIT $6
+WITH observed AS (
+  SELECT DISTINCT (CASE WHEN starts_with(t.route, t.method || ' ')
+    THEN t.route ELSE t.method || ' ' || t.route END)::text AS route
+  FROM request_telemetry t JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
+  JOIN apps a ON a.id=d.app_id AND a.account_id=t.account_id
+  WHERE a.id=$2 AND a.account_id=$3 AND a.status<>'deleted'
+  AND t.received_at>=$4 AND t.received_at<$5
+  AND (
+    (d.scope='default' AND ($6::text='default' OR (
+      $6::text='production' AND t.received_at>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
+      AND route_legacy_production_attribution(d.route_production_serving_gaps,d.serving_ended_at,t.admitted_minute,t.received_at)
+    ))) OR (d.scope=$6::text AND route_release_environment_attribution(
+      d.id, nullif($7::text,'')::uuid, $6::text, t.received_at
+    ))
+  )
+  AND t.route<>'' AND t.method<>''
+  AND t.route NOT IN ('__route_other__', t.method || ' __route_other__')
+  AND NOT t.platform_refusal AND t.status NOT BETWEEN 400 AND 499
+)
+SELECT route FROM observed ORDER BY route LIMIT $1
 `
 
 type ListScopedObservedRoutesParams struct {
-	AppID     pgtype.UUID
-	AccountID pgtype.UUID
-	Scope     string
-	Since     pgtype.Timestamptz
-	Until     pgtype.Timestamptz
-	RowLimit  int32
+	RowLimit      int32
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+	Since         pgtype.Timestamptz
+	Until         pgtype.Timestamptz
+	Scope         string
+	EnvironmentID string
 }
 
+// Fetch one extra named route so callers can detect truncation. The fallback
+// label also represents unclassified requests and cannot establish overflow.
+// App-wide labels can be reused across deployments. Only responses that
+// establish the route in this scope count toward the inventory.
 func (q *Queries) ListScopedObservedRoutes(ctx context.Context, db DBTX, arg ListScopedObservedRoutesParams) ([]string, error) {
 	rows, err := db.Query(ctx, listScopedObservedRoutes,
+		arg.RowLimit,
 		arg.AppID,
 		arg.AccountID,
-		arg.Scope,
 		arg.Since,
 		arg.Until,
-		arg.RowLimit,
+		arg.Scope,
+		arg.EnvironmentID,
 	)
 	if err != nil {
 		return nil, err
@@ -286,6 +675,364 @@ func (q *Queries) ReadEnvironmentRouteBudgets(ctx context.Context, db DBTX, arg 
 	return to_jsonb, err
 }
 
+const readProjectCanaryForDeployment = `-- name: ReadProjectCanaryForDeployment :one
+SELECT c.policy, c.created_at, baseline.deployment_id::text AS baseline_deployment_id
+FROM project_release_canaries c
+JOIN project_release_members candidate ON candidate.release_id=(c.policy->>'candidate_release_id')::uuid
+JOIN project_release_members baseline ON baseline.release_id=(c.policy->>'baseline_release_id')::uuid
+ AND baseline.app_id=candidate.app_id AND baseline.deployment_id<>candidate.deployment_id
+WHERE c.account_id=$1::uuid AND c.project_id=$2::uuid
+ AND candidate.app_id=$3::uuid AND candidate.deployment_id=$4::uuid
+ORDER BY c.created_at DESC,c.attempt_id DESC LIMIT 1
+`
+
+type ReadProjectCanaryForDeploymentParams struct {
+	AccountID    pgtype.UUID
+	ProjectID    pgtype.UUID
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+}
+
+type ReadProjectCanaryForDeploymentRow struct {
+	Policy               []byte
+	CreatedAt            pgtype.Timestamptz
+	BaselineDeploymentID string
+}
+
+func (q *Queries) ReadProjectCanaryForDeployment(ctx context.Context, db DBTX, arg ReadProjectCanaryForDeploymentParams) (ReadProjectCanaryForDeploymentRow, error) {
+	row := db.QueryRow(ctx, readProjectCanaryForDeployment,
+		arg.AccountID,
+		arg.ProjectID,
+		arg.AppID,
+		arg.DeploymentID,
+	)
+	var i ReadProjectCanaryForDeploymentRow
+	err := row.Scan(&i.Policy, &i.CreatedAt, &i.BaselineDeploymentID)
+	return i, err
+}
+
+const readRouteReleaseOverlap = `-- name: ReadRouteReleaseOverlap :many
+SELECT
+ m.route_ordinal::bigint AS route_ordinal, m.deployment_id::text AS deployment_id, m.requests::bigint AS requests,
+ m.weighted_sample_requests::bigint AS weighted_sample_requests, m.server_error_rate_pct::double precision AS server_error_rate_pct, m.latency_requests::bigint AS latency_requests,
+ m.weighted_latency_sample_requests::bigint AS weighted_latency_sample_requests, m.p95_ms::int AS p95_ms, m.shared_minutes::bigint AS shared_minutes,
+ m.latency_shared_minutes::bigint AS latency_shared_minutes, m.shared_from::timestamptz AS shared_from, m.shared_until::timestamptz AS shared_until,
+ m.unattributed::boolean AS unattributed, m.admission_unknown::boolean AS admission_unknown, m.route_unknown::boolean AS route_unknown,
+ m.ambiguous_scope::boolean AS ambiguous_scope, m.latency_unattributed::boolean AS latency_unattributed, m.latency_admission_unknown::boolean AS latency_admission_unknown,
+ m.latency_route_unknown::boolean AS latency_route_unknown, m.latency_ambiguous_scope::boolean AS latency_ambiguous_scope, m.measurement_fingerprint::text AS measurement_fingerprint
+FROM route_release_overlap_measurements(
+ $1::text[], $2::text[], $3::text,
+ $4::uuid, $5::uuid, $6::uuid,
+ $7::uuid, $8::timestamptz, $9::timestamptz,
+ $10::timestamptz
+) m
+`
+
+type ReadRouteReleaseOverlapParams struct {
+	Methods         []string
+	Paths           []string
+	Scope           string
+	AccountID       pgtype.UUID
+	AppID           pgtype.UUID
+	BaselineID      pgtype.UUID
+	CandidateID     pgtype.UUID
+	WindowFrom      pgtype.Timestamptz
+	CompletionUntil pgtype.Timestamptz
+	WindowUntil     pgtype.Timestamptz
+}
+
+type ReadRouteReleaseOverlapRow struct {
+	RouteOrdinal                  int64
+	DeploymentID                  string
+	Requests                      int64
+	WeightedSampleRequests        int64
+	ServerErrorRatePct            float64
+	LatencyRequests               int64
+	WeightedLatencySampleRequests int64
+	P95Ms                         int32
+	SharedMinutes                 int64
+	LatencySharedMinutes          int64
+	SharedFrom                    pgtype.Timestamptz
+	SharedUntil                   pgtype.Timestamptz
+	Unattributed                  bool
+	AdmissionUnknown              bool
+	RouteUnknown                  bool
+	AmbiguousScope                bool
+	LatencyUnattributed           bool
+	LatencyAdmissionUnknown       bool
+	LatencyRouteUnknown           bool
+	LatencyAmbiguousScope         bool
+	MeasurementFingerprint        string
+}
+
+// Each requested route has its own shared UTC minutes. Keep route identity
+// through the latency and coverage aggregates so unrelated traffic cannot
+// supply evidence for a budget.
+func (q *Queries) ReadRouteReleaseOverlap(ctx context.Context, db DBTX, arg ReadRouteReleaseOverlapParams) ([]ReadRouteReleaseOverlapRow, error) {
+	rows, err := db.Query(ctx, readRouteReleaseOverlap,
+		arg.Methods,
+		arg.Paths,
+		arg.Scope,
+		arg.AccountID,
+		arg.AppID,
+		arg.BaselineID,
+		arg.CandidateID,
+		arg.WindowFrom,
+		arg.CompletionUntil,
+		arg.WindowUntil,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadRouteReleaseOverlapRow{}
+	for rows.Next() {
+		var i ReadRouteReleaseOverlapRow
+		if err := rows.Scan(
+			&i.RouteOrdinal,
+			&i.DeploymentID,
+			&i.Requests,
+			&i.WeightedSampleRequests,
+			&i.ServerErrorRatePct,
+			&i.LatencyRequests,
+			&i.WeightedLatencySampleRequests,
+			&i.P95Ms,
+			&i.SharedMinutes,
+			&i.LatencySharedMinutes,
+			&i.SharedFrom,
+			&i.SharedUntil,
+			&i.Unattributed,
+			&i.AdmissionUnknown,
+			&i.RouteUnknown,
+			&i.AmbiguousScope,
+			&i.LatencyUnattributed,
+			&i.LatencyAdmissionUnknown,
+			&i.LatencyRouteUnknown,
+			&i.LatencyAmbiguousScope,
+			&i.MeasurementFingerprint,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readRouteReleaseReviewSnapshot = `-- name: ReadRouteReleaseReviewSnapshot :one
+SELECT evidence_sha256,saved_at,evidence FROM route_release_review_snapshots
+WHERE app_id=$1 AND account_id=$2 AND evidence_sha256=$3
+`
+
+type ReadRouteReleaseReviewSnapshotParams struct {
+	AppID          pgtype.UUID
+	AccountID      pgtype.UUID
+	EvidenceSha256 string
+}
+
+type ReadRouteReleaseReviewSnapshotRow struct {
+	EvidenceSha256 string
+	SavedAt        pgtype.Timestamptz
+	Evidence       []byte
+}
+
+func (q *Queries) ReadRouteReleaseReviewSnapshot(ctx context.Context, db DBTX, arg ReadRouteReleaseReviewSnapshotParams) (ReadRouteReleaseReviewSnapshotRow, error) {
+	row := db.QueryRow(ctx, readRouteReleaseReviewSnapshot, arg.AppID, arg.AccountID, arg.EvidenceSha256)
+	var i ReadRouteReleaseReviewSnapshotRow
+	err := row.Scan(&i.EvidenceSha256, &i.SavedAt, &i.Evidence)
+	return i, err
+}
+
+const readRouteReleaseVerdictSnapshot = `-- name: ReadRouteReleaseVerdictSnapshot :one
+SELECT evidence_sha256,saved_at,evidence FROM route_release_verdict_snapshots
+WHERE app_id=$1 AND account_id=$2 AND evidence_sha256=$3
+`
+
+type ReadRouteReleaseVerdictSnapshotParams struct {
+	AppID          pgtype.UUID
+	AccountID      pgtype.UUID
+	EvidenceSha256 string
+}
+
+type ReadRouteReleaseVerdictSnapshotRow struct {
+	EvidenceSha256 string
+	SavedAt        pgtype.Timestamptz
+	Evidence       []byte
+}
+
+func (q *Queries) ReadRouteReleaseVerdictSnapshot(ctx context.Context, db DBTX, arg ReadRouteReleaseVerdictSnapshotParams) (ReadRouteReleaseVerdictSnapshotRow, error) {
+	row := db.QueryRow(ctx, readRouteReleaseVerdictSnapshot, arg.AppID, arg.AccountID, arg.EvidenceSha256)
+	var i ReadRouteReleaseVerdictSnapshotRow
+	err := row.Scan(&i.EvidenceSha256, &i.SavedAt, &i.Evidence)
+	return i, err
+}
+
+const readRouteReleaseWindow = `-- name: ReadRouteReleaseWindow :many
+WITH candidate_minutes AS MATERIALIZED (
+  SELECT DISTINCT t.admitted_minute AS bucket
+  FROM request_telemetry t JOIN deployments c ON c.id=t.deployment_id AND c.app_id=t.app_id
+  WHERE t.app_id=$1::uuid AND t.account_id=$2::uuid
+    AND t.deployment_id=$5::uuid
+    AND t.received_at>=$3::timestamptz AND t.received_at<$4::timestamptz
+    AND t.admitted_minute>=greatest($3::timestamptz,date_bin('1 minute',c.created_at,'epoch'::timestamptz))
+    AND t.admitted_minute<$9::timestamptz
+    AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal
+    AND ($7::text<>'production' OR c.scope<>'default'
+         OR route_legacy_production_attribution(c.route_production_serving_gaps,c.serving_ended_at,t.admitted_minute,t.received_at))
+    AND (c.scope IN ('', 'default') OR (c.scope=$7::text AND route_release_environment_attribution(
+      c.id, nullif($8::text,'')::uuid, $7::text, t.received_at
+    ) IS TRUE))
+)
+SELECT d.id::text AS baseline_id, min(m.bucket)::timestamptz AS window_from,
+       (max(m.bucket) + interval '1 minute')::timestamptz AS window_until,
+       count(DISTINCT m.bucket)::bigint AS shared_minutes
+FROM request_telemetry t
+JOIN candidate_minutes m ON m.bucket=t.admitted_minute
+JOIN deployments d ON d.id=t.deployment_id AND d.app_id=t.app_id
+WHERE t.app_id=$1::uuid AND t.account_id=$2::uuid
+  AND t.received_at>=$3::timestamptz AND t.received_at<$4::timestamptz
+  AND t.count>0 AND NOT t.deployment_pinned AND NOT t.platform_refusal
+  AND d.id<>$5::uuid
+  AND d.id=coalesce($6::uuid,d.id)
+  AND (d.scope=$7::text OR ($7::text='production' AND d.scope='default'))
+  -- Only count provable shared admission minutes across a legacy cutover.
+  AND ($7::text<>'production' OR d.scope<>'default'
+       OR route_legacy_production_attribution(d.route_production_serving_gaps,d.serving_ended_at,t.admitted_minute,t.received_at))
+  AND m.bucket>=date_bin('1 minute',d.created_at,'epoch'::timestamptz)
+  AND (d.scope='default' OR route_release_environment_attribution(
+    d.id, nullif($8::text,'')::uuid, $7::text, t.received_at
+  ))
+GROUP BY d.id
+LIMIT 2
+`
+
+type ReadRouteReleaseWindowParams struct {
+	AppID           pgtype.UUID
+	AccountID       pgtype.UUID
+	WindowFrom      pgtype.Timestamptz
+	CompletionUntil pgtype.Timestamptz
+	CandidateID     pgtype.UUID
+	BaselineID      pgtype.UUID
+	Scope           string
+	EnvironmentID   string
+	WindowUntil     pgtype.Timestamptz
+}
+
+type ReadRouteReleaseWindowRow struct {
+	BaselineID    string
+	WindowFrom    pgtype.Timestamptz
+	WindowUntil   pgtype.Timestamptz
+	SharedMinutes int64
+}
+
+// Use whole minutes of ordinary traffic attributed to both releases. Two
+// possible baselines are enough to report ambiguity without picking one.
+// An unknown admission minute cannot establish overlap. The verdict query
+// still reports missing admission evidence for the selected pair.
+func (q *Queries) ReadRouteReleaseWindow(ctx context.Context, db DBTX, arg ReadRouteReleaseWindowParams) ([]ReadRouteReleaseWindowRow, error) {
+	rows, err := db.Query(ctx, readRouteReleaseWindow,
+		arg.AppID,
+		arg.AccountID,
+		arg.WindowFrom,
+		arg.CompletionUntil,
+		arg.CandidateID,
+		arg.BaselineID,
+		arg.Scope,
+		arg.EnvironmentID,
+		arg.WindowUntil,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadRouteReleaseWindowRow{}
+	for rows.Next() {
+		var i ReadRouteReleaseWindowRow
+		if err := rows.Scan(
+			&i.BaselineID,
+			&i.WindowFrom,
+			&i.WindowUntil,
+			&i.SharedMinutes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readRouteTraffic = `-- name: ReadRouteTraffic :one
+SELECT
+ m.requests::bigint AS requests, m.error_requests::bigint AS error_requests, m.latency_requests::bigint AS latency_requests,
+ m.p95_ms::int AS p95_ms, m.last_observed_at::timestamptz AS last_observed_at, m.ambiguous_scope::boolean AS ambiguous_scope,
+ m.route_unknown::boolean AS route_unknown, m.admission_unknown::boolean AS admission_unknown, m.measurement_fingerprint::text AS measurement_fingerprint
+FROM route_traffic_measurements(
+ $1::text, $2::text, $3::uuid,
+ $4::uuid, $5::uuid, $6::text,
+ $7::text, $8::timestamptz, $9::timestamptz,
+ $10::timestamptz
+) m
+`
+
+type ReadRouteTrafficParams struct {
+	Scope                string
+	EnvironmentID        string
+	AccountID            pgtype.UUID
+	AppID                pgtype.UUID
+	DeploymentID         pgtype.UUID
+	Method               string
+	Path                 string
+	WindowFrom           pgtype.Timestamptz
+	WindowUntil          pgtype.Timestamptz
+	CohortCompletedUntil pgtype.Timestamptz
+}
+
+type ReadRouteTrafficRow struct {
+	Requests               int64
+	ErrorRequests          int64
+	LatencyRequests        int64
+	P95Ms                  int32
+	LastObservedAt         pgtype.Timestamptz
+	AmbiguousScope         bool
+	RouteUnknown           bool
+	AdmissionUnknown       bool
+	MeasurementFingerprint string
+}
+
+// Counts are weighted by collapsed telemetry rows, as in request analytics.
+func (q *Queries) ReadRouteTraffic(ctx context.Context, db DBTX, arg ReadRouteTrafficParams) (ReadRouteTrafficRow, error) {
+	row := db.QueryRow(ctx, readRouteTraffic,
+		arg.Scope,
+		arg.EnvironmentID,
+		arg.AccountID,
+		arg.AppID,
+		arg.DeploymentID,
+		arg.Method,
+		arg.Path,
+		arg.WindowFrom,
+		arg.WindowUntil,
+		arg.CohortCompletedUntil,
+	)
+	var i ReadRouteTrafficRow
+	err := row.Scan(
+		&i.Requests,
+		&i.ErrorRequests,
+		&i.LatencyRequests,
+		&i.P95Ms,
+		&i.LastObservedAt,
+		&i.AmbiguousScope,
+		&i.RouteUnknown,
+		&i.AdmissionUnknown,
+		&i.MeasurementFingerprint,
+	)
+	return i, err
+}
+
 const readWorkerRolloutObservation = `-- name: ReadWorkerRolloutObservation :one
 WITH candidate AS (
  SELECT d.id,d.app_id,d.scope,d.status FROM deployments d JOIN apps a ON a.id=d.app_id
@@ -341,6 +1088,36 @@ func (q *Queries) ReadWorkerRolloutObservation(ctx context.Context, db DBTX, arg
 		&i.OtherResidents,
 	)
 	return i, err
+}
+
+const routeReleaseCandidateInEnvironment = `-- name: RouteReleaseCandidateInEnvironment :one
+SELECT EXISTS (
+  SELECT 1 FROM deployments d
+  WHERE d.id=$1::uuid AND d.app_id=$2::uuid
+    AND d.scope=$3::text
+    AND route_release_environment_attribution(
+      d.id, $4::uuid, d.scope, statement_timestamp()
+    ) IS TRUE
+) AS eligible
+`
+
+type RouteReleaseCandidateInEnvironmentParams struct {
+	DeploymentID  pgtype.UUID
+	AppID         pgtype.UUID
+	Scope         string
+	EnvironmentID pgtype.UUID
+}
+
+func (q *Queries) RouteReleaseCandidateInEnvironment(ctx context.Context, db DBTX, arg RouteReleaseCandidateInEnvironmentParams) (bool, error) {
+	row := db.QueryRow(ctx, routeReleaseCandidateInEnvironment,
+		arg.DeploymentID,
+		arg.AppID,
+		arg.Scope,
+		arg.EnvironmentID,
+	)
+	var eligible bool
+	err := row.Scan(&eligible)
+	return eligible, err
 }
 
 const scopedOpenMonitorIncident = `-- name: ScopedOpenMonitorIncident :one

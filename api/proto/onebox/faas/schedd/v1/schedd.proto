@@ -1412,6 +1412,17 @@ message SandboxRunResume {
   string forked_from = 8;
 }
 
+// SandboxLocale is a browser session's locale, timezone and location
+// (ADR-20261204171327 §3): empty strings and has_geo false are unset.
+message SandboxLocale {
+  string locale = 1;
+  string timezone = 2;
+  bool has_geo = 3;
+  double latitude = 4;
+  double longitude = 5;
+  int32 accuracy_m = 6;
+}
+
 // SandboxRunStart is the session's machine, already checked against the
 // account's plan.
 message SandboxRunStart {
@@ -1492,6 +1503,8 @@ message SandboxRunStart {
   // egress proxy, passed through to vmmd (ADR-20261202083459 §1).
   string egress_proxy_id = 30;
   bytes egress_proxy_sealed = 31;
+  // ADR-20261204171327 §3: the browser's locale, timezone and location.
+  SandboxLocale locale = 32;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.
@@ -1574,6 +1587,16 @@ message SandboxRunDesktopAction {
   string target = 12;
   // settle_ms is the wait after the command before the screenshot.
   int32 settle_ms = 13;
+  // ADR-20261124075005 amendment 9: ref is an element of the last tree and
+  // element_action what an element action does to it (set_text's text is
+  // the action's); scope is what a tree reads, window or all, its program
+  // filter in app.
+  int32 ref = 14;
+  string element_action = 15;
+  string scope = 16;
+  // triple clicks three times (ADR-20261124075005 amendment 11); double
+  // is set with it, so a peer older than the field double clicks.
+  bool triple = 17;
 }
 
 // SandboxRunActionDone is an action's end, as vmmd's RunSandboxActionDone.
@@ -1739,6 +1762,14 @@ message SandboxBrowserProfile {
   string storage_key = 3;
   bytes sealed_key = 4;
   int64 max_bytes = 5;
+  // "desktop" for a desktop profile (ADR-20261124075005 amendment 10);
+  // empty is a browser profile.
+  string kind = 6;
+  // owner_id is the profile's owner namespace: the session's account for a
+  // personal profile, the organization for an org one
+  // (ADR-20261203195815 §1). storage_key sits under it. Empty means the
+  // session's account (callers before the field).
+  string owner_id = 7;
 }
 
 // A browser session's recording, as vmmd's RunSandboxRecording.

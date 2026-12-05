@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -221,6 +222,10 @@ const (
 	// CodeSandboxWorkspaceUnavailable: a session's persisted workspace could
 	// not be unpacked when it booted, or a persist could not be recorded.
 	CodeSandboxWorkspaceUnavailable = "sandbox_workspace_unavailable"
+	// CodeSandboxEgressProxyUnavailable: the node could not send a session
+	// through its customer egress proxy (ADR-20261202083459 §3); the session
+	// ends rather than waiting for a node that can.
+	CodeSandboxEgressProxyUnavailable = "egress_proxy_unavailable"
 
 	// Exposed ports (ADR-20261027090013 §11).
 	// CodeSandboxPortClosed: nothing listens on the exposed guest port.
@@ -353,12 +358,30 @@ type CreateSandboxRequest struct {
 	// (ADR-20261128180713 §2): created on first use, saved back on close
 	// when its mode is read_write (the default). It needs Browser.
 	BrowserProfile *SandboxBrowserProfileRef `json:"browser_profile,omitempty"`
+	// DesktopProfile starts a preset desktop session on a saved desktop
+	// profile, its user's home (ADR-20261124075005 amendment 10): created
+	// on first use, saved back on close and on hand-back when its mode is
+	// read_write (the default). It needs preset desktop.
+	DesktopProfile *SandboxBrowserProfileRef `json:"desktop_profile,omitempty"`
 	// Record records the browser session (ADR-20261201081510), or the
 	// desktop of a preset desktop session (ADR-20261124075005 amendment 7):
 	// its frames, paused while a person holds control, and a timeline of
 	// its actions, kept for the plan's SandboxBrowserRecordingRetentionDays.
 	// It needs Browser or preset desktop.
 	Record bool `json:"record,omitempty"`
+	// MaxActions caps the actions the session runs below the plan's
+	// SandboxBrowserActionsMax (ADR-20261203195815 §4); 0 is the plan's.
+	// It needs Browser or preset desktop.
+	MaxActions int `json:"max_actions,omitempty"`
+	// Locale (a BCP 47 tag such as de-DE), Timezone (an IANA zone such as
+	// Europe/Berlin) and Geolocation set what a browser or desktop
+	// session's pages and apps see (ADR-20261204171327 §1). Unset, a
+	// session leaving through an egress proxy that names its country takes
+	// that country's locale and timezone; otherwise en-US and UTC.
+	// Geolocation is for browser sessions only.
+	Locale      string              `json:"locale,omitempty"`
+	Timezone    string              `json:"timezone,omitempty"`
+	Geolocation *SandboxGeolocation `json:"geolocation,omitempty"`
 	// Pull and RegistryAuth go with Image, as on image runs: "always"
 	// re-pulls a cached image so a moved tag resolves again, and
 	// RegistryAuth is stored sealed on the image's runner job for its
@@ -433,9 +456,27 @@ var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "
 // SandboxDesktopActionKinds are a desktop session's action kinds
 // (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
 // gregale-desktop command that vmmd runs under act with a screenshot after
-// it. desktop_screenshot runs no command.
+// it. desktop_screenshot runs no command. desktop_tree and desktop_element
+// read the accessibility tree and act on one of its elements (amendment 9).
 var SandboxDesktopActionKinds = []string{"desktop_screenshot", "desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down",
-	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows"}
+	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows",
+	"desktop_tree", "desktop_element"}
+
+// SandboxDesktopTreeScopes are what a desktop tree reads (ADR-20261124075005
+// amendment 9): the focused program's active window, or every program's
+// showing windows.
+var SandboxDesktopTreeScopes = []string{"window", "all"}
+
+// sandboxDesktopElementAction is an element action gregale-desktop element
+// takes: click, mouse_click, focus, set_text or an accessibility action
+// named in the tree, such as press or expand_or_contract.
+var sandboxDesktopElementAction = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9 _-]{0,31}$`)
+
+// ValidSandboxDesktopElementAction reports whether action is an element
+// action name (ADR-20261124075005 amendment 9 §4).
+func ValidSandboxDesktopElementAction(action string) bool {
+	return sandboxDesktopElementAction.MatchString(action)
+}
 
 // SandboxDesktopButtons are the mouse buttons a desktop action presses.
 var SandboxDesktopButtons = []string{"left", "middle", "right"}
@@ -474,6 +515,9 @@ type SandboxEgressProxy struct {
 	Port          int       `json:"port"`
 	AUPAcceptedAt time.Time `json:"aup_accepted_at"`
 	CreatedAt     time.Time `json:"created_at"`
+	// Country is the ISO 3166-1 country the proxy exits in, if named
+	// (ADR-20261204171327 §2).
+	Country string `json:"country,omitempty"`
 }
 
 // CreateSandboxEgressProxyRequest is POST /v1/sandbox-egress-proxies.
@@ -483,6 +527,30 @@ type CreateSandboxEgressProxyRequest struct {
 	Name      string `json:"name"`
 	URL       string `json:"url"`
 	AcceptAUP bool   `json:"accept_aup"`
+	// Country is the ISO 3166-1 country the proxy exits in (one of
+	// CountryDefaults): sessions through it default to its locale and
+	// timezone (ADR-20261204171327 §2).
+	Country string `json:"country,omitempty"`
+}
+
+// SandboxBrowserChallengeChannels is PUT
+// /v1/sandbox-browser-challenge-channels: the account's notification
+// channels, by name, that get its sandbox browsers' CAPTCHA alerts
+// (ADR-20261202083459 §3). An empty list unbinds all.
+type SandboxBrowserChallengeChannels struct {
+	Channels []string `json:"channels"`
+}
+
+// SandboxBrowserChallengeChannel is a bound channel.
+type SandboxBrowserChallengeChannel struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+}
+
+// SandboxBrowserChallengeChannelsView answers GET and PUT
+// /v1/sandbox-browser-challenge-channels.
+type SandboxBrowserChallengeChannelsView struct {
+	Channels []SandboxBrowserChallengeChannel `json:"channels"`
 }
 
 // SandboxEgressProxyNamespace binds a proxy's sealed URL to the proxy, so
@@ -691,6 +759,11 @@ type Sandbox struct {
 	// StoredBytes is what the session keeps stored: its pause capture and
 	// its workspace volume's newest backup (ADR-20261122132055 §8).
 	StoredBytes int64 `json:"stored_bytes,omitempty"`
+	// Locale, Timezone and Geolocation are what the session was admitted
+	// with, a proxy country's defaults included (ADR-20261204171327 §1).
+	Locale      string              `json:"locale,omitempty"`
+	Timezone    string              `json:"timezone,omitempty"`
+	Geolocation *SandboxGeolocation `json:"geolocation,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a
@@ -1019,6 +1092,9 @@ type SandboxActionRequest struct {
 type SandboxBrowserProfileRef struct {
 	Name string `json:"name"`
 	Mode string `json:"mode,omitempty"`
+	// Org is the slug of the organization that owns the profile
+	// (ADR-20261203195815 §2); empty is the caller's own.
+	Org string `json:"org,omitempty"`
 }
 
 // Browser profile modes.
@@ -1039,8 +1115,21 @@ type SandboxBrowserProfile struct {
 	InUseBy    string    `json:"in_use_by,omitempty"`
 }
 
+// CreateBrowserProfileRequest creates an organization's empty browser
+// profile (ADR-20261203195815 §3).
+type CreateBrowserProfileRequest struct {
+	Name string `json:"name"`
+}
+
 // SandboxBrowserProfileList is an account's browser profiles, by name.
 type SandboxBrowserProfileList struct {
+	Items []SandboxBrowserProfile `json:"items"`
+}
+
+// SandboxDesktopProfileList is an account's desktop profiles, by name
+// (ADR-20261124075005 amendment 10); each item has a browser profile's
+// fields.
+type SandboxDesktopProfileList struct {
 	Items []SandboxBrowserProfile `json:"items"`
 }
 
@@ -1176,6 +1265,15 @@ const (
 	CodeBrowserProfileInUse       = "browser_profile_in_use"
 	CodeBrowserProfileNotFound    = "browser_profile_not_found"
 	CodeBrowserProfileUnavailable = "browser_profile_unavailable"
+	// ADR-20261203195815 §1: an organization's profiles need it to own its
+	// resources, and a create takes a free name.
+	CodeBrowserProfileOwnershipRequired = "browser_profile_ownership_required"
+	CodeBrowserProfileExists            = "browser_profile_exists"
+	// The desktop profile codes, as the browser ones (ADR-20261124075005
+	// amendment 10).
+	CodeDesktopProfileInUse       = "desktop_profile_in_use"
+	CodeDesktopProfileNotFound    = "desktop_profile_not_found"
+	CodeDesktopProfileUnavailable = "desktop_profile_unavailable"
 	CodeBrowserRecordingNotFound  = "browser_recording_not_found"
 	// CodeSandboxEgressProxyNotFound: no proxy of that name.
 	// CodeSandboxEgressProxyExists: a proxy of that name is registered.

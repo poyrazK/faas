@@ -982,6 +982,48 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		Name:    dispatchWAFEmergency,
+		DocSlug: "waf-emergency",
+		Short:   "Platform WAF rules for a new exploit, checked in-path for every app (ADR-20261202210153)",
+		Subcommands: []cliSub{
+			{Name: "list", Short: "List the emergency rules, their modes and the setting's apply status"},
+			{Name: "stats", Short: "Show each rule's matches by action and app, with a hint per app, and the check's skips and p95", Flags: []cliFlag{
+				{Name: "window", Short: "window to report, 5m to 168h (default 24h)"},
+				{Name: "id", Short: "show one rule only"},
+				{Name: "admin-token", Short: obsAdminTokenUsage},
+				{Name: "timeout", Short: "HTTP timeout (default 30s)"},
+			}},
+			{Name: "check", Short: "Compile one rule file without writing it", Flags: []cliFlag{
+				{Name: "id", Short: "rule id, GM-0001 to GM-9999", Req: true},
+				{Name: "rule-file", Short: "file holding one SecRule (- for stdin)", Req: true},
+			}},
+			{Name: "add", Short: "Add a rule (observe by default); --replace changes an existing one", Flags: []cliFlag{
+				{Name: "id", Short: "rule id, GM-0001 to GM-9999", Req: true},
+				{Name: "title", Short: "what the rule stops (shown to customers)", Req: true},
+				{Name: "reference", Short: "CVE or advisory (shown to customers)", Req: true},
+				{Name: "rule-file", Short: "file holding one SecRule (- for stdin)", Req: true},
+				{Name: "mode", Short: "observe, block or off"},
+				{Name: "replace", Short: "replace the rule with this id"},
+				{Name: "reason", Short: "audit reason (3..500 characters)", Req: true},
+				{Name: "yes", Short: "acknowledge the change to every app's traffic", Req: true},
+				{Name: "trace-id", Short: "OTel 32-char-hex trace id (auto-generated when empty)"},
+			}},
+			{Name: "mode", Short: "Set a rule to observe, block or off (the kill switch)", Flags: []cliFlag{
+				{Name: "id", Short: "rule id", Req: true},
+				{Name: "mode", Short: "observe, block or off", Req: true},
+				{Name: "reason", Short: "audit reason (3..500 characters)", Req: true},
+				{Name: "yes", Short: "acknowledge the change to every app's traffic", Req: true},
+				{Name: "trace-id", Short: "OTel 32-char-hex trace id (auto-generated when empty)"},
+			}},
+			{Name: "remove", Short: "Remove a rule", Flags: []cliFlag{
+				{Name: "id", Short: "rule id", Req: true},
+				{Name: "reason", Short: "audit reason (3..500 characters)", Req: true},
+				{Name: "yes", Short: "acknowledge the change to every app's traffic", Req: true},
+				{Name: "trace-id", Short: "OTel 32-char-hex trace id (auto-generated when empty)"},
+			}},
+		},
+	},
+	{
 		Name:    dispatchFlags,
 		DocSlug: "flags",
 		Short:   "Release platform features to selected accounts (ADR-1700)",

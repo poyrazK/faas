@@ -53,7 +53,52 @@ const (
 	browserProfileArchiveSuffix = ".tar.gz"
 	// sandboxBrowserCmd is the guest's browser helper.
 	sandboxBrowserCmd = "gregale-browser"
+	// profileKindDesktop is a desktop profile's kind (ADR-20261124075005
+	// amendment 10); an empty kind is a browser profile.
+	profileKindDesktop = "desktop"
 )
+
+// profileTool is the guest helper that loads and saves a session's
+// profile, by its kind: gregale-browser copies Chromium's profile,
+// gregale-desktop the desktop user's home (ADR-20261124075005 amendment
+// 10). Both take the same profile-load, profile-save, profile-save-clear
+// and profile-handback commands and use the same guest area.
+type profileTool struct {
+	cmd     string
+	desktop bool
+}
+
+func profileToolFor(kind string) profileTool {
+	if kind == profileKindDesktop {
+		return profileTool{cmd: sandboxDesktopCmd, desktop: true}
+	}
+	return profileTool{cmd: sandboxBrowserCmd}
+}
+
+// what names the profile in problems and logs.
+func (t profileTool) what() string {
+	if t.desktop {
+		return "desktop profile"
+	}
+	return "browser profile"
+}
+
+// problem is an unavailable profile of the tool's kind.
+func (t profileTool) problem(status int, detail string) *api.Problem {
+	if t.desktop {
+		return api.NewProblem(status, api.CodeDesktopProfileUnavailable, "Desktop profile unavailable", detail)
+	}
+	return browserProfileProblem(status, detail)
+}
+
+// maxBytes is the plan's size for a save of the tool's kind, and the
+// limit's name.
+func (t profileTool) maxBytes(plan api.Plan) (int64, string) {
+	if t.desktop {
+		return int64(api.SandboxDesktopProfileMaxMB[plan.PlanIndex()]) << 20, "SandboxDesktopProfileMaxMB"
+	}
+	return int64(api.SandboxBrowserProfileMaxMB[plan.PlanIndex()]) << 20, "SandboxBrowserProfileMaxMB"
+}
 
 // browserProfileKeys seals and opens profile save keys; *fcvm.Manager
 // implements it.
@@ -67,8 +112,13 @@ func browserProfileProblem(status int, detail string) *api.Problem {
 }
 
 // validBrowserProfile checks a start's profile: its archive, if any, is
-// the session account's and the profile's.
+// the profile's and sits under its owner, the session's account or, for an
+// organization profile, the organization (ADR-20261203195815 §1).
 func validBrowserProfile(p *vmmdpb.RunSandboxBrowserProfile, accountID string) error {
+	owner := accountID
+	if p.GetOwnerId() != "" {
+		owner = p.GetOwnerId()
+	}
 	switch {
 	case p == nil:
 		return nil
@@ -78,10 +128,14 @@ func validBrowserProfile(p *vmmdpb.RunSandboxBrowserProfile, accountID string) e
 		return errors.New("browser_profile mode must be read_write or read_only")
 	case p.GetMaxBytes() < 1 || p.GetMaxBytes() > sandboxproto.MaxArchiveBytes:
 		return errors.New("browser_profile needs max_bytes")
+	case p.GetKind() != "" && p.GetKind() != profileKindDesktop:
+		return errors.New("browser_profile kind must be empty or desktop")
 	case p.GetStorageKey() == "":
 		return nil
-	case !strings.HasPrefix(p.GetStorageKey(), browserProfilePrefix(accountID, p.GetProfileId())) || len(p.GetSealedKey()) == 0:
-		return errors.New("browser_profile's archive is not the session account's profile, or has no key")
+	case owner != accountID && uuid.Validate(owner) != nil:
+		return errors.New("browser_profile's owner is not an id")
+	case !strings.HasPrefix(p.GetStorageKey(), browserProfilePrefix(owner, p.GetProfileId())) || len(p.GetSealedKey()) == 0:
+		return errors.New("browser_profile's archive is not its owner's profile, or has no key")
 	}
 	_, err := browserProfileSaveID(p.GetStorageKey())
 	return err
@@ -104,11 +158,12 @@ func browserProfileSaveID(key string) (string, error) {
 // loadBrowserProfile unpacks the session's saved profile into the guest and
 // restarts the browser on it. Its problem fails the session's start.
 func (s *Server) loadBrowserProfile(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, p *vmmdpb.RunSandboxBrowserProfile) *api.Problem {
-	unavailable := func(detail string) *api.Problem { return browserProfileProblem(http.StatusConflict, detail) }
+	tool := profileToolFor(p.GetKind())
+	unavailable := func(detail string) *api.Problem { return tool.problem(http.StatusConflict, detail) }
 	keys, ok := s.vmm.(browserProfileKeys)
 	sessions, dial := s.vmm.(sandboxSessions)
 	if s.sandboxStorage == nil || !ok || !dial || runner == nil {
-		return unavailable("this node cannot load browser profiles")
+		return unavailable("this node cannot load " + tool.what() + "s")
 	}
 	saveID, err := browserProfileSaveID(p.GetStorageKey())
 	if err != nil {
@@ -116,8 +171,8 @@ func (s *Server) loadBrowserProfile(ctx context.Context, runner sandboxTaskRunne
 	}
 	identity, err := keys.OpenBrowserProfileKey(saveID, p.GetSealedKey())
 	if err != nil {
-		s.log.Warn("sandbox: open browser profile key failed", "instance", wake.Instance, "err", err)
-		return unavailable("the browser profile's key could not be opened on this node")
+		s.log.Warn("sandbox: open profile key failed", "instance", wake.Instance, "kind", tool.what(), "err", err)
+		return unavailable("the " + tool.what() + "'s key could not be opened on this node")
 	}
 	s.beginActivity(wake.Instance)
 	defer s.endActivity(wake.Instance)
@@ -126,8 +181,8 @@ func (s *Server) loadBrowserProfile(ctx context.Context, runner sandboxTaskRunne
 	}
 	archive, err := crashcrypt.Backend{Inner: s.sandboxStorage, Identity: identity}.Get(ctx, p.GetStorageKey())
 	if err != nil {
-		s.log.Warn("sandbox: read browser profile failed", "instance", wake.Instance, "err", err)
-		return unavailable("the browser profile could not be read")
+		s.log.Warn("sandbox: read profile failed", "instance", wake.Instance, "kind", tool.what(), "err", err)
+		return unavailable("the " + tool.what() + " could not be read")
 	}
 	defer func() { _ = archive.Close() }()
 	conn, err := sessions.DialSandboxSession(ctx, wake.Instance, wake.SandboxID)
@@ -137,16 +192,19 @@ func (s *Server) loadBrowserProfile(ctx context.Context, runner sandboxTaskRunne
 	req := sandboxproto.Request{Op: sandboxproto.OpArchiveExtract, Area: sandboxproto.AreaBrowserProfile, Path: "load",
 		MaxBytes: p.GetMaxBytes(), MaxEntries: api.SandboxArchiveEntriesMax}
 	if err := uploadArchive(ctx, conn, req, archive); err != nil {
-		s.log.Warn("sandbox: unpack browser profile failed", "instance", wake.Instance, "err", err)
+		s.log.Warn("sandbox: unpack profile failed", "instance", wake.Instance, "kind", tool.what(), "err", err)
 		if guestPredatesArea(err) {
-			return unavailable("this session's VM image is too old to load browser profiles; start a new session")
+			return unavailable("this session's VM image is too old to load " + tool.what() + "s; start a new session")
 		}
-		return unavailable(fmt.Sprintf("the browser profile could not be unpacked: %s", hydrateCause(err)))
+		return unavailable(fmt.Sprintf("the %s could not be unpacked: %s", tool.what(), hydrateCause(err)))
 	}
-	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, []string{sandboxBrowserCmd, "profile-load"},
+	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, []string{tool.cmd, "profile-load"},
 		browserProfileCommandTimeout, browserProfileCommandOutput)
 	if err != nil || res.ExitCode != 0 {
-		s.log.Warn("sandbox: browser profile load failed", "instance", wake.Instance, "exit", res.ExitCode, "err", err)
+		s.log.Warn("sandbox: profile load failed", "instance", wake.Instance, "kind", tool.what(), "exit", res.ExitCode, "err", err)
+		if tool.desktop {
+			return unavailable("the desktop did not start again on the profile; an older desktop image cannot load profiles")
+		}
 		return unavailable("the browser did not start on the profile")
 	}
 	return nil
@@ -168,20 +226,21 @@ type browserProfileCopy struct {
 }
 
 // browserProfileCopyTooLarge says why a profile copy is over what a load
-// unpacks (the plan's profile size, SandboxArchiveEntriesMax entries), or
-// "": a save the load would refuse is never recorded. A copy reported
-// without its counts passes; the archive's own cap still bounds it.
-func browserProfileCopyTooLarge(output []byte, plan api.Plan) string {
+// unpacks (the plan's profile size of the tool's kind,
+// SandboxArchiveEntriesMax entries), or "": a save the load would refuse
+// is never recorded. A copy reported without its counts passes; the
+// archive's own cap still bounds it.
+func browserProfileCopyTooLarge(output []byte, plan api.Plan, tool profileTool) string {
 	var c browserProfileCopy
 	if json.Unmarshal(bytes.TrimSpace(output), &c) != nil {
 		return ""
 	}
-	maxBytes := int64(api.SandboxBrowserProfileMaxMB[plan.PlanIndex()]) << 20
+	maxBytes, limit := tool.maxBytes(plan)
 	switch {
 	case c.Bytes > maxBytes:
-		return fmt.Sprintf("the browser profile is %d bytes unpacked, over the plan's %d (SandboxBrowserProfileMaxMB)", c.Bytes, maxBytes)
+		return fmt.Sprintf("the %s is %d bytes unpacked, over the plan's %d (%s)", tool.what(), c.Bytes, maxBytes, limit)
 	case c.Entries > api.SandboxArchiveEntriesMax:
-		return fmt.Sprintf("the browser profile has %d files and directories, over %d (SandboxArchiveEntriesMax)", c.Entries, api.SandboxArchiveEntriesMax)
+		return fmt.Sprintf("the %s has %d files and directories, over %d (SandboxArchiveEntriesMax)", tool.what(), c.Entries, api.SandboxArchiveEntriesMax)
 	}
 	return ""
 }
@@ -211,7 +270,7 @@ func (s *Server) SaveSandboxBrowserProfile(ctx context.Context, req *vmmdpb.Save
 		return nil, status.Error(codes.NotFound, "no such sandbox session")
 	}
 	if act.saveProfile == nil {
-		return nil, grpcerr.ToStatus(api.ErrValidation("the session holds no browser profile read_write"))
+		return nil, grpcerr.ToStatus(api.ErrValidation("the session holds no browser or desktop profile read_write"))
 	}
 	ctx, cancel := context.WithTimeout(ctx, browserProfileCloseTimeout)
 	defer cancel()
@@ -230,13 +289,14 @@ func (s *Server) SaveSandboxBrowserProfile(ctx context.Context, req *vmmdpb.Save
 // copies it into its area, agentd reserves the save, and the area's archive
 // goes sealed to the reserved key. Actions wait while it runs: the copy
 // reads the browser's live profile.
-func (s *Server) saveBrowserProfile(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, act *sandboxActivity) (sandboxproto.ArchiveResult, error) {
+func (s *Server) saveBrowserProfile(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, act *sandboxActivity,
+	tool profileTool) (sandboxproto.ArchiveResult, error) {
 	keys, ok := s.vmm.(browserProfileKeys)
 	if s.sandboxStorage == nil || !ok || runner == nil {
-		return sandboxproto.ArchiveResult{}, status.Error(codes.Unimplemented, "this vmmd saves no browser profiles")
+		return sandboxproto.ArchiveResult{}, status.Error(codes.Unimplemented, "this vmmd saves no "+tool.what()+"s")
 	}
 	if err := act.lockActions(ctx); err != nil {
-		return sandboxproto.ArchiveResult{}, status.Error(codes.DeadlineExceeded, "another browser action or profile save is still running; retry")
+		return sandboxproto.ArchiveResult{}, status.Error(codes.DeadlineExceeded, "another action or profile save is still running; retry")
 	}
 	defer act.unlockActions()
 	s.beginActivity(wake.Instance)
@@ -247,14 +307,14 @@ func (s *Server) saveBrowserProfile(ctx context.Context, runner sandboxTaskRunne
 	if err := s.prepareGuest(ctx, wake.Instance); err != nil {
 		return sandboxproto.ArchiveResult{}, status.Error(codes.Unavailable, "the sandbox is frozen or resuming; retry")
 	}
-	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, []string{sandboxBrowserCmd, "profile-save"},
+	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, []string{tool.cmd, "profile-save"},
 		browserProfileCommandTimeout, browserProfileCommandOutput)
 	if err != nil || res.ExitCode != 0 {
-		s.log.Warn("sandbox: browser profile copy failed", "instance", wake.Instance, "exit", res.ExitCode, "err", err)
-		return sandboxproto.ArchiveResult{}, grpcerr.ToStatus(browserProfileProblem(http.StatusServiceUnavailable,
-			"the browser profile could not be copied; save again"))
+		s.log.Warn("sandbox: profile copy failed", "instance", wake.Instance, "kind", tool.what(), "exit", res.ExitCode, "err", err)
+		return sandboxproto.ArchiveResult{}, grpcerr.ToStatus(tool.problem(http.StatusServiceUnavailable,
+			"the "+tool.what()+" could not be copied; save again"))
 	}
-	if problem := browserProfileCopyTooLarge(res.Output, wake.Plan); problem != "" {
+	if problem := browserProfileCopyTooLarge(res.Output, wake.Plan, tool); problem != "" {
 		return sandboxproto.ArchiveResult{}, grpcerr.ToStatus(sandboxproto.Problem(sandboxproto.ErrorFrame{Code: sandboxproto.CodeTooLarge, Message: problem}))
 	}
 	grant, err := s.persistGrantKind(ctx, act, persistKindBrowserProfile)
@@ -264,18 +324,18 @@ func (s *Server) saveBrowserProfile(ctx context.Context, runner sandboxTaskRunne
 	identity, sealed, err := keys.SealBrowserProfileKey(grant.GetSnapshotId())
 	if err != nil {
 		s.persistFailed(ctx, act, grant)
-		s.log.Warn("sandbox: seal browser profile key failed", "instance", wake.Instance, "err", err)
-		return sandboxproto.ArchiveResult{}, grpcerr.ToStatus(browserProfileProblem(http.StatusServiceUnavailable,
-			"this node cannot seal browser profiles"))
+		s.log.Warn("sandbox: seal profile key failed", "instance", wake.Instance, "kind", tool.what(), "err", err)
+		return sandboxproto.ArchiveResult{}, grpcerr.ToStatus(tool.problem(http.StatusServiceUnavailable,
+			"this node cannot seal "+tool.what()+"s"))
 	}
 	sealedStore := crashcrypt.Backend{Inner: s.sandboxStorage, Identity: identity, Chunked: true}
 	req := sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Area: sandboxproto.AreaBrowserProfile, Path: "save", MaxBytes: grant.GetMaxBytes()}
 	result, err := s.writeGuestArchive(ctx, wake.Instance, wake.SandboxID, req, sealedStore, grant.GetStorageKey())
 	// The archived (or failed) copy is a second profile in the guest's
 	// memory; it goes now rather than at the next save.
-	if _, clearErr := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, []string{sandboxBrowserCmd, "profile-save-clear"},
+	if _, clearErr := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, []string{tool.cmd, "profile-save-clear"},
 		browserProfileCommandTimeout, browserProfileCommandOutput); clearErr != nil {
-		s.log.Warn("sandbox: clear the browser profile copy failed", "instance", wake.Instance, "err", clearErr)
+		s.log.Warn("sandbox: clear the profile copy failed", "instance", wake.Instance, "kind", tool.what(), "err", clearErr)
 	}
 	if err != nil {
 		s.persistFailed(ctx, act, grant)
@@ -284,14 +344,14 @@ func (s *Server) saveBrowserProfile(ctx context.Context, runner sandboxTaskRunne
 	if err := s.persistRecordSealed(ctx, act, grant, result, sealed, sealedStore); err != nil {
 		return sandboxproto.ArchiveResult{}, err
 	}
-	s.log.Info("sandbox: browser profile saved", "instance", wake.Instance, "bytes", result.Bytes)
+	s.log.Info("sandbox: profile saved", "instance", wake.Instance, "kind", tool.what(), "bytes", result.Bytes)
 	return result, nil
 }
 
 // watchHandback saves the profile after a person hands back control in the
 // live view (a login likely just happened). It asks the guest every
 // browserProfileHandbackEvery while the VM runs; a frozen VM is not woken.
-func (s *Server) watchHandback(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, act *sandboxActivity) {
+func (s *Server) watchHandback(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, act *sandboxActivity, tool profileTool) {
 	tick := time.NewTicker(browserProfileHandbackEvery)
 	defer tick.Stop()
 	// pending: a hand-back was read (reading clears the guest's marker)
@@ -308,7 +368,7 @@ func (s *Server) watchHandback(ctx context.Context, runner sandboxTaskRunner, wa
 		if act.closing.Load() {
 			continue
 		}
-		if !pending && !s.handedBack(ctx, runner, wake) {
+		if !pending && !s.handedBack(ctx, runner, wake, tool) {
 			continue
 		}
 		pending = true
@@ -318,7 +378,7 @@ func (s *Server) watchHandback(ctx context.Context, runner sandboxTaskRunner, wa
 		pending = false
 		saveCtx, cancel := context.WithTimeout(ctx, browserProfileCloseTimeout)
 		if _, err := act.saveProfile(saveCtx); err != nil {
-			s.log.Warn("sandbox: browser profile save after hand-back failed", "instance", wake.Instance, "err", err)
+			s.log.Warn("sandbox: profile save after hand-back failed", "instance", wake.Instance, "kind", tool.what(), "err", err)
 		}
 		cancel()
 		act.end(time.Now())
@@ -329,7 +389,7 @@ func (s *Server) watchHandback(ctx context.Context, runner sandboxTaskRunner, wa
 // asked, without waking a frozen or quiet-paused VM: a person in the live
 // view keeps the guest running, and a hand-back the guest records just
 // before a quiet pause is seen at its next wake or saved at close.
-func (s *Server) handedBack(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest) bool {
+func (s *Server) handedBack(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, tool profileTool) bool {
 	if q, ok := s.vmm.(quietReporter); ok && q.QuietPauseReport(wake.Instance).Paused {
 		return false
 	}
@@ -338,7 +398,7 @@ func (s *Server) handedBack(ctx context.Context, runner sandboxTaskRunner, wake 
 	if s.prepareGuest(ctx, wake.Instance) != nil {
 		return false
 	}
-	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, []string{sandboxBrowserCmd, "profile-handback"},
+	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, []string{tool.cmd, "profile-handback"},
 		10*time.Second, browserProfileCommandOutput)
 	return err == nil && res.ExitCode == 0 && strings.Contains(string(res.Output), `"handback":true`)
 }

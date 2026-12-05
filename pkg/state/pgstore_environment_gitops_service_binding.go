@@ -147,6 +147,7 @@ func (s *PgStore) ResolveEnvironmentGitOpsServiceBinding(ctx context.Context, ca
 	return EnvironmentGitOpsServiceBindingRoute{
 		CallerAppID: callerAppID, CallerDeploymentID: callerDeploymentID,
 		TargetAppID: targetAppID, TargetDeploymentID: targetDeploymentID,
+		Scope:        targetDeployment.Scope,
 		ReleaseSetID: release.ID, AccountID: callerApp.AccountID,
 		RequireHTTPS: requireHTTPS, CallScope: callScope, Reliability: reliability,
 		ReconciliationActive: reconciling,

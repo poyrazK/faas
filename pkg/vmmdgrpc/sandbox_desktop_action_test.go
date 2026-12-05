@@ -1,4 +1,4 @@
-// adr: 20261124075005 amendment 4 — a desktop session runs each desktop_
+// adr: 20261124075005 amendments 4 and 9 — a desktop session runs each desktop_
 // action as one gregale-desktop act command, built from validated fields
 // with every value a single argv entry, and keeps the screenshot where
 // vmmd reads an action's; desktop and browser kinds run only in their own
@@ -42,6 +42,8 @@ func TestDesktopActionCommands(t *testing.T) {
 			[]string{"click", "0", "7", "--button", "left"}},
 		{"double right click", desktopAction("desktop_click", "", "", &vmmdpb.RunSandboxDesktopAction{X: 3, Y: 4, HasPoint: true, Button: "right",
 			Double: true, SettleMs: 500}), []string{"click", "3", "4", "--button", "right", "--double"}},
+		{"triple click", desktopAction("desktop_click", "", "", &vmmdpb.RunSandboxDesktopAction{X: 3, Y: 4, HasPoint: true, Button: "left",
+			Double: true, Triple: true, SettleMs: 500}), []string{"click", "3", "4", "--button", "left", "--triple"}},
 		{"drag", desktopAction("desktop_drag", "", "", &vmmdpb.RunSandboxDesktopAction{X: 1, Y: 2, HasPoint: true, ToX: 30, ToY: 40, SettleMs: 500}),
 			[]string{"drag", "1", "2", "30", "40"}},
 		{"scroll at", desktopAction("desktop_scroll", "", "down", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true, SettleMs: 500}),
@@ -55,6 +57,14 @@ func TestDesktopActionCommands(t *testing.T) {
 		{"open", desktopAction("desktop_open", "", "", &vmmdpb.RunSandboxDesktopAction{Target: "/workspace/a.pdf", SettleMs: 500}),
 			[]string{"open", "/workspace/a.pdf"}},
 		{"windows", desktopAction("desktop_windows", "", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}), []string{"windows"}},
+		{"tree", desktopAction("desktop_tree", "", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
+			[]string{"tree", "--scope", "window"}},
+		{"tree of an app", desktopAction("desktop_tree", "", "", &vmmdpb.RunSandboxDesktopAction{Scope: "all", App: "chromium", SettleMs: 500}),
+			[]string{"tree", "--scope", "all", "--app", "chromium"}},
+		{"element press", desktopAction("desktop_element", "", "", &vmmdpb.RunSandboxDesktopAction{Ref: 12, ElementAction: "expand or contract",
+			SettleMs: 500}), []string{"element", "12", "expand or contract"}},
+		{"element set_text", desktopAction("desktop_element", "--help; rm -rf /", "", &vmmdpb.RunSandboxDesktopAction{Ref: 3,
+			ElementAction: "set_text", SettleMs: 500}), []string{"element", "3", "set_text", "--", "--help; rm -rf /"}},
 	} {
 		argv, problem := vmmdgrpc.SessionActionCommand(tc.a, desktopWake())
 		want := slices.Clone(head)
@@ -88,6 +98,15 @@ func TestDesktopActionRefusals(t *testing.T) {
 		{"target flag", desktopAction("desktop_open", "", "", &vmmdpb.RunSandboxDesktopAction{Target: "-x"}), desktopWake(), "target"},
 		{"long text", desktopAction("desktop_type", strings.Repeat("a", api.SandboxDesktopActionTypeMaxChars+1), "",
 			&vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "text"},
+		{"tree scope", desktopAction("desktop_tree", "", "", &vmmdpb.RunSandboxDesktopAction{Scope: "screen"}), desktopWake(), "scope"},
+		{"tree app", desktopAction("desktop_tree", "", "", &vmmdpb.RunSandboxDesktopAction{App: "-x"}), desktopWake(), "program name"},
+		{"no ref", desktopAction("desktop_element", "", "", &vmmdpb.RunSandboxDesktopAction{ElementAction: "click"}), desktopWake(), "ref"},
+		{"ref past the tree", desktopAction("desktop_element", "", "", &vmmdpb.RunSandboxDesktopAction{Ref: int32(api.SandboxDesktopTreeMaxElements + 1),
+			ElementAction: "click"}), desktopWake(), "ref"},
+		{"element action flag", desktopAction("desktop_element", "", "", &vmmdpb.RunSandboxDesktopAction{Ref: 1, ElementAction: "--x"}),
+			desktopWake(), "element_action"},
+		{"text for click", desktopAction("desktop_element", "x", "", &vmmdpb.RunSandboxDesktopAction{Ref: 1, ElementAction: "click"}),
+			desktopWake(), "only set_text"},
 		{"unknown", desktopAction("desktop_exec", "", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "no browser actions"},
 	} {
 		if argv, problem := vmmdgrpc.SessionActionCommand(tc.a, tc.wake); !strings.Contains(problem, tc.want) {

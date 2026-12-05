@@ -180,6 +180,9 @@ type Handler struct {
 	// therefore handle only notifications addressed to their own node.
 	// Empty preserves the legacy single-box behaviour.
 	nodeName string
+	// devLayerUploads uploads developer layers handed off before their
+	// upload (ADR-20261204195146, dev_layer_upload_async_enabled).
+	devLayerUploads devLayerUploader
 	// jobMaterializationLeaseOverride lets tests exercise lease renewal on a
 	// short clock. Production uses the package's conservative default lease.
 	jobMaterializationLeaseOverride time.Duration

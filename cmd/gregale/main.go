@@ -98,6 +98,13 @@ func init() {
 	gregaleVersion = wire.Version
 }
 
+// debugOfflineVerbs are the `gregale debug` verbs that read saved incidents
+// and so run before the connection profile is checked.
+var debugOfflineVerbs = map[string]bool{
+	"continue": true, "handoff": true, "incidents": true,
+	"investigate": true, "evidence": true, "verify": true,
+}
+
 func run(args []string) (status int) {
 	args = protectImageRunCommandArgs(args)
 	previousHTTPTimeout := httpRequestTimeout
@@ -272,6 +279,13 @@ func run(args []string) (status int) {
 	if !cliCommandAvailable(args[0]) {
 		return unknownCommand(args[0])
 	}
+	// Saved incident status can be read even when the connection or its
+	// capability cache is unusable.
+	if len(args) > 2 && args[0] == "debug" && args[1] == "status" && !jsonUsageHelp {
+		if usesSavedDebugIncidentStatus(args[2:]) {
+			return cmdDebugStatus(args[2:])
+		}
+	}
 	// ADR-20261023115741: a command whose capability is off for the account
 	// answers like an unknown one.
 	if args[0] != "help" {
@@ -306,6 +320,10 @@ func run(args []string) (status int) {
 	args = linkedAppAsArgument(rewritten)
 	// Help and version must remain available when saved configuration is broken.
 	switch args[0] {
+	case "events":
+		if len(args) > 1 && args[1] == "test" {
+			return cmdEvents(args[1:])
+		}
 	case "version", "--version", "-v":
 		// `gregale version --help` prints usage + docs link; bare
 		// `gregale version foo` still prints the version string (POSIX
@@ -359,6 +377,13 @@ func run(args []string) (status int) {
 	case "guide":
 		// ADR-20261112223000 §4: the task index; offline, like man.
 		return cmdGuide(args[1:])
+	case "debug":
+		// Saved incidents can be read before checking the connection. A set,
+		// not a nested switch: TestCompletion_ManifestDrift reads every case
+		// arm in this file as a top-level command.
+		if len(args) > 1 && debugOfflineVerbs[args[1]] {
+			return cmdDebug(args[1:])
+		}
 	}
 	if err := validateSelectedProfile(); err != nil {
 		return printErr("Invalid connection profile", err)
@@ -553,7 +578,7 @@ func run(args []string) (status int) {
 	case "secret-group":
 		return cmdSecretGroup(args[1:])
 	case "auth":
-		if !applicationAuthCLI() {
+		if !applicationAuthForAccount() {
 			return unknownCommand(args[0])
 		}
 		return cmdAuth(args[1:])
@@ -654,6 +679,8 @@ func run(args []string) (status int) {
 		return cmdSandboxSessions(args[1:])
 	case "sandbox-browser":
 		return cmdSandboxBrowser(args[1:])
+	case "sandbox-desktop":
+		return cmdSandboxDesktop(args[1:])
 	case "agents":
 		// Hosted agent runs' approvals (ADR-20261027090016 amendment 2).
 		return cmdAgents(args[1:])

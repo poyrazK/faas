@@ -30,6 +30,7 @@ import (
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -104,6 +105,12 @@ type SandboxConfig struct {
 	Concurrency int
 	// Tick is how often a session's timers are checked.
 	Tick time.Duration
+	// ActionTick is how often held sessions are sent their next pending
+	// browser or desktop action while actions are under way (Tick
+	// otherwise); unless set, sandboxActionTick, or Tick if that is
+	// shorter. An agent waits on each action before its next step, so a
+	// second's tick added up to a second to every one.
+	ActionTick time.Duration
 	// IdleFreeze is how long a session goes without calls before its VM is
 	// frozen; SandboxIdleFreezeSec unless set.
 	IdleFreeze time.Duration
@@ -130,6 +137,9 @@ func (c SandboxConfig) withDefaults() SandboxConfig {
 	}
 	if c.Tick <= 0 {
 		c.Tick = time.Second
+	}
+	if c.ActionTick <= 0 {
+		c.ActionTick = min(sandboxActionTick, c.Tick)
 	}
 	if c.IdleFreeze <= 0 {
 		c.IdleFreeze = api.SandboxIdleFreezeSec * time.Second
@@ -211,7 +221,8 @@ type Sandboxes struct {
 // NewSandboxes returns a replica's session driver; cfg is the replica's
 // lease and poll configuration.
 func (a *Agentd) NewSandboxes(store SandboxStore, schedd SandboxSchedd, scfg SandboxConfig) *Sandboxes {
-	return &Sandboxes{store: store, schedd: schedd, cfg: a.cfg, scfg: scfg.withDefaults(), log: a.log, metrics: a.metrics, now: time.Now}
+	return &Sandboxes{store: store, schedd: schedd, cfg: a.cfg, scfg: scfg.withDefaults(), log: a.log, metrics: a.metrics, now: time.Now,
+		actions: sandboxActions{ended: make(chan struct{}, 1)}}
 }
 
 // Run claims and holds sessions until ctx ends, and sweeps their expired
@@ -450,6 +461,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
 		Persistent: persistent, Base: sandboxBase(claim),
 		EgressProxyId: claim.EgressProxyID, EgressProxySealed: claim.EgressProxySealed,
+		Locale: sandboxLocaleToProto(claim),
 	}
 	profile, profileStart, err := s.sessionBrowserProfile(ctx, claim)
 	if err != nil {
@@ -588,6 +600,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 			return
 		}
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeVMLost, "the session's VM ended unexpectedly"})
+	case egressProxyRefused(recvErr):
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeEgressProxy, "the node could not send the session through its egress proxy"})
 	case code == codes.DataLoss:
 		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, sandboxOutcomeWorkspace, "the session's persisted workspace could not be unpacked"})
 	case code == codes.FailedPrecondition || code == codes.InvalidArgument:
@@ -595,6 +609,13 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	default:
 		s.requeue(ctx, claim, recvErr)
 	}
+}
+
+// egressProxyRefused reports a boot that vmmd refused because the node
+// could not use the session's customer egress proxy (ADR-20261202083459 §3).
+func egressProxyRefused(err error) bool {
+	p, ok := grpcerr.FromStatus(err)
+	return ok && p != nil && p.Code == api.CodeSandboxEgressProxyUnavailable
 }
 
 // receive handles schedd's events until the stream ends.
@@ -681,7 +702,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			s.log.Info("agentd: sandbox ready", "sandbox_id", ss.claim.ID, "node", placed.GetNodeId(),
 				"method", ev.GetBooted().GetMethod(), "boot_ms", ev.GetBooted().GetBootMs())
 			if ev.GetBooted().GetActions() && takesActions(ss.claim) {
-				s.actions.add(ss, send)
+				s.actions.add(ss, send, s.now())
 			}
 		case ev.GetActivity() != nil:
 			a := ev.GetActivity()

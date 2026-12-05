@@ -114,6 +114,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release recover", "deploy recover"},
 	{"release diff", "deployment diff"},
 	{"release timeline", "deployment timeline"},
+	{"release event check", "deployment event-check"},
+	{"release event-recovery", "deployment event-recovery"},
+	{"release event-recovery list", "deployment event-recovery preview"},
 	{"release resolve", "deployment resolve"},
 	{"release hide", "deploys clear"},
 	{"release prune", "deploys clear-obsolete"},
@@ -180,7 +183,9 @@ var cliTreeAliases = []cliTreeAlias{
 	// `sandbox` alone is the agent runs group (owner's call).
 	{"sandbox session", "sandbox-sessions"},
 	{"sandbox browser watch", "sandbox-browser live"},
+	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	{"sandbox browser", "sandbox-browser"},
+	{"sandbox desktop", "sandbox-desktop"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},
@@ -208,6 +213,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"environment env set", "projects environments env set"},
 	{"environment env push", "projects environments env push"},
 	{"environment env unset", "projects environments env unset"},
+	{"environment env history", "projects environments env history"},
 	{"domain default set", "domains set-default"},
 	{"domain", "domains"},
 	{"edge rule", "edge-rules"},
@@ -375,6 +381,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"debug trace", "trace"},
 	{"debug issue", "issues"},
 	{"debug explain", "debug rollout"},
+	{"debug incident advance", "debug continue"},
+	{"debug incident note create", "debug incidents note"},
 	{"debug", "debug"},
 	{"dashboard", "dashboards"},
 	{"open dashboard", "dashboard"},
@@ -729,6 +737,10 @@ var cliTreeAliases = []cliTreeAlias{
 	// billing-connection's modes are manifest verbs, and status reads a
 	// stored record.
 	{"edge rule waf update", "edge-rules waf-exclude"},
+	// ADR-20261202210153: Gregale WAF emergency rules an app can exclude.
+	{"edge rule emergency list", "edge-rules waf-emergency"},
+	{"edge rule emergency disable", "edge-rules waf-emergency-exclude"},
+	{"edge rule emergency enable", "edge-rules waf-emergency-include"},
 	{"account billing-connection get", "account billing-connection status"},
 	// Round 12 (2026-10-31): the postgres verbs. Overage shows or sets a
 	// setting, so it gets both verbs; a compute policy is set, and the

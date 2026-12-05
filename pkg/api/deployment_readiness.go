@@ -27,7 +27,14 @@ type ProjectDeploymentCheckRequest struct {
 	ReleaseConfig     json.RawMessage                  `json:"release_config,omitempty"`
 	Workloads         []ProjectDeploymentCheckWorkload `json:"workloads,omitempty"`
 	Managed           []string                         `json:"managed,omitempty"`
+	// ImagePins and LocalImages say where an atomic release's image workloads
+	// come from, as on the release itself (ADR-20261019120004 amendment 1).
+	ImagePins   map[string]ProjectImagePin `json:"image_pins,omitempty"`
+	LocalImages []string                   `json:"local_images,omitempty"`
 }
+
+// AtomicImageSourceManifestMessage is shared by preflight and apply.
+const AtomicImageSourceManifestMessage = "atomic image releases require a Compose source without gregale.yaml, gregale.yml, or gregale.toml"
 
 type ProjectDeploymentCheckWorkload struct {
 	Workload            PlanWorkload `json:"workload"`
@@ -35,6 +42,11 @@ type ProjectDeploymentCheckWorkload struct {
 	ReleaseCommand      []string     `json:"release_command,omitempty"`
 	ReleaseCommandShell bool         `json:"release_command_shell,omitempty"`
 	ProvidedKeys        []string     `json:"provided_keys,omitempty"`
+	// ReadinessCheck and InternalPorts are not exposed by PlanWorkload JSON.
+	ReadinessCheck *DeploymentHealthcheck `json:"readiness_check,omitempty"`
+	InternalPorts  []WorkloadPort         `json:"internal_ports,omitempty"`
+	// Nil means the caller did not inspect the selected source for a manifest.
+	SourceManifestPresent *bool `json:"source_manifest_present,omitempty"`
 }
 
 // Checks contain only bounded public messages, identities and key names.

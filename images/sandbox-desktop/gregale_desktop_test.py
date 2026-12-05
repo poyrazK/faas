@@ -1,13 +1,17 @@
 """Unit tests for gregale-desktop's argument checks (ADR-20261124075005 §4),
-recorder (amendment 7) and live view server (amendment 8).
+recorder (amendment 7), live view server (amendment 8), accessibility tree
+(amendment 9) and desktop profiles (amendment 10).
 
 They need no X server: they check the xdotool argv each input command
 builds and the input each command refuses. The image smoke test runs the
 real desktop.
 """
 
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
+import json
 import os
 import struct
 import unittest
@@ -34,6 +38,10 @@ class InputArgv(unittest.TestCase):
             ("click", "10", "20", "--button", "right", "--double"):
                 ["xdotool", "mousemove", "10", "20", "mousedown", "3", "sleep", "0.02", "mouseup", "3",
                  "sleep", "0.08", "mousedown", "3", "sleep", "0.02", "mouseup", "3"],
+            ("click", "5", "6", "--triple"):
+                ["xdotool", "mousemove", "5", "6", "mousedown", "1", "sleep", "0.02", "mouseup", "1",
+                 "sleep", "0.08", "mousedown", "1", "sleep", "0.02", "mouseup", "1",
+                 "sleep", "0.08", "mousedown", "1", "sleep", "0.02", "mouseup", "1"],
             ("move", "0", "767"): ["xdotool", "mousemove", "0", "767"],
             ("down", "--button", "middle"): ["xdotool", "mousedown", "2"],
             ("up",): ["xdotool", "mouseup", "1"],
@@ -43,6 +51,9 @@ class InputArgv(unittest.TestCase):
             ("scroll", "left", "2"): ["xdotool", "mousedown", "6", "sleep", "0.02", "mouseup", "6",
                                       "sleep", "0.03", "mousedown", "6", "sleep", "0.02", "mouseup", "6"],
             ("type", "--", "-rf /; $(reboot)"): ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", "-rf /; $(reboot)"],
+            # A line break goes as Return: this xdotool types a newline as
+            # Linefeed, which GTK text fields drop.
+            ("type", "--", "a\nb\r\nc"): ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", "a\rb\rc"],
             ("key", "enter", "ctrl+c", "ctrl+shift+T", "+"):
                 ["xdotool", "key", "--clearmodifiers", "--", "Return", "ctrl+c", "ctrl+shift+T", "plus"],
         }
@@ -54,6 +65,7 @@ class InputArgv(unittest.TestCase):
         refused = [
             ("click", "1024", "0"),
             ("click", "-1", "0"),
+            ("click", "1", "2", "--double", "--triple"),
             ("click", "1.5", "2"),
             ("move", "0", "768"),
             ("drag", "0", "0", "2000", "0"),
@@ -98,6 +110,69 @@ class Launch(unittest.TestCase):
     def test_open_refuses_options(self):
         with self.assertRaises(gd.UsageError):
             gd.cmd_open(gd.parse(["open", "--", "--help"]))
+
+    def test_waits_for_the_new_window_to_take_focus(self):
+        # The program maps its window on the third look and focus moves to
+        # it on the fourth; the window that was already there never counts.
+        looks = [["1\tthunar.Thunar\tHome"], ["1\tthunar.Thunar\tHome"],
+                 ["1\tthunar.Thunar\tHome", "2\tmousepad.Mousepad\tUntitled"]]
+        focus = ["1", "1", "1", "2"]
+        clock = [0.0]
+
+        def lines():
+            return looks[min(len(focus_seen), len(looks) - 1)]
+
+        focus_seen = []
+
+        def active():
+            focus_seen.append(1)
+            return focus[min(len(focus_seen) - 1, len(focus) - 1)]
+
+        def sleep(d):
+            clock[0] += d
+
+        line = gd.wait_new_window({"1": "1\tthunar.Thunar\tHome"}, "mousepad", timeout=5, lines=lines, active=active, now=lambda: clock[0], sleep=sleep)
+        self.assertEqual(line, "2\tmousepad.Mousepad\tUntitled")
+        self.assertLess(clock[0], 1)
+
+    def test_a_program_that_reuses_its_window(self):
+        # Chromium already runs: the launch opens a tab in its focused window.
+        clock = [0.0]
+
+        def sleep(d):
+            clock[0] += d
+
+        line = gd.wait_new_window({"7": "7\tchromium.Chromium\tPage"}, "chromium", timeout=8, lines=lambda: ["7\tchromium.Chromium\tPage"],
+                                  active=lambda: "7", now=lambda: clock[0], sleep=sleep)
+        self.assertEqual(line, "7\tchromium.Chromium\tPage")
+        self.assertGreaterEqual(clock[0], gd.LAUNCH_REUSE_S)
+        self.assertLess(clock[0], gd.LAUNCH_REUSE_S + 0.5)
+
+    def test_open_in_a_running_browser(self):
+        # open has no program name: the browser's tab retitles its window.
+        clock = [0.0]
+
+        def sleep(d):
+            clock[0] += d
+
+        def lines():
+            return ["7\tchromium.Chromium\t" + ("Page" if clock[0] < 0.5 else "Other")]
+
+        line = gd.wait_new_window({"7": "7\tchromium.Chromium\tPage"}, timeout=8, lines=lines,
+                                  active=lambda: "7", now=lambda: clock[0], sleep=sleep)
+        self.assertEqual(line, "7\tchromium.Chromium\tOther")
+        self.assertLess(clock[0], gd.LAUNCH_REUSE_S + 0.5)
+
+    def test_gives_up_at_the_deadline(self):
+        clock = [0.0]
+
+        def sleep(d):
+            clock[0] += d
+
+        line = gd.wait_new_window({"1": "1\tthunar.Thunar\tHome"}, timeout=2, lines=lambda: ["1\tthunar.Thunar\tHome"], active=lambda: "1",
+                                  now=lambda: clock[0], sleep=sleep)
+        self.assertEqual(line, "")
+        self.assertGreaterEqual(clock[0], 2)
 
     def test_launch_args_after_dashes(self):
         args = gd.parse(["launch", "chromium", "--", "--incognito", "https://example.com"])
@@ -317,6 +392,189 @@ class Clipboard(unittest.TestCase):
             with self.assertRaises(gd.UsageError, msg=argv):
                 gd.dispatch(gd.parse(argv))
         self.assertEqual(self.calls, [])
+
+
+class FakeNode:
+    """An accessible element for the tree tests."""
+
+    def __init__(self, role, name="", box=(0, 0, 100, 20), states=("showing",), actions=(), value="", children=(),
+                 editable=False):
+        self.r, self.n, self.b, self.s = role, name, box, set(states)
+        self.a, self.v, self.kids, self.editable = list(actions), value, list(children), editable
+        self.done, self.focused_now, self.text = [], False, None
+
+    def role(self):
+        return self.r
+
+    def name(self):
+        return self.n
+
+    def child_count(self):
+        return len(self.kids)
+
+    def child(self, i):
+        return self.kids[i]
+
+    def states(self):
+        return self.s
+
+    def box(self):
+        return self.b
+
+    def actions(self):
+        return self.a
+
+    def value(self):
+        return self.v
+
+    def do_action(self, i):
+        self.done.append(self.a[i])
+        return True
+
+    def grab_focus(self):
+        self.focused_now = True
+        return True
+
+    def set_text(self, text):
+        if not self.editable:
+            return False
+        self.text = text
+        return True
+
+
+class Tree(unittest.TestCase):
+    """The accessibility tree and element actions (ADR-20261124075005
+    amendment 9), on fake elements: the image smoke test reads a real one."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.saved_file = gd.TREE_FILE
+        gd.TREE_FILE = os.path.join(self.tmp.name, "tree.json")
+        self.save = FakeNode("push button", "Save", (10, 40, 80, 24), ("showing", "focusable"), ["click"])
+        self.field = FakeNode("text", "Name", (10, 70, 200, 24), ("showing", "focusable", "editable", "focused"),
+                              value="Ada", editable=True)
+        self.secret = FakeNode("password text", "Password", (10, 100, 200, 24), ("showing", "editable"), value="hunter2")
+        hidden = FakeNode("push button", "Hidden", states=())
+        offscreen = FakeNode("push button", "Far", (5000, 5000, 10, 10))
+        filler = FakeNode("filler", "", children=[self.save, self.field, self.secret, hidden, offscreen])
+        self.frame = FakeNode("frame", "Editor", (0, 0, 1024, 768), ("showing", "active"), children=[filler])
+        other = FakeNode("frame", "Other", (0, 0, 1024, 768), ("showing",))
+        self.app = FakeNode("application", "mousepad", children=[other, self.frame])
+        self.apps = [(42, "mousepad", self.app), (7, "xfce4-panel", FakeNode("application", "xfce4-panel"))]
+
+    def tearDown(self):
+        gd.TREE_FILE = self.saved_file
+        self.tmp.cleanup()
+
+    def tree(self, *argv, active_pid=42):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gd.cmd_tree(gd.parse(["tree", *argv]), apps=self.apps, active_pid=active_pid, screen=(1024, 768))
+        return out.getvalue().splitlines()
+
+    def element(self, *argv, xdo=None):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gd.cmd_element(gd.parse(["element", *argv]), apps=self.apps, screen=(1024, 768),
+                           xdo=(xdo if xdo is not None else []).append)
+        return out.getvalue().strip()
+
+    def test_tree_lists_the_active_window(self):
+        lines = self.tree()
+        self.assertEqual(lines, [
+            "screen 1024x768, 4 elements",
+            '[1] frame "Editor" @0,0 1024x768',
+            '  [2] push button "Save" @10,40 80x24 actions=click',
+            '  [3] text "Name" @10,70 200x24 value="Ada" focused editable',
+            '  [4] password text "Password" @10,100 200x24 editable',
+        ])
+
+    def test_scope_all_and_app_filter(self):
+        lines = self.tree("--scope", "all")
+        self.assertIn("# mousepad (pid 42)", lines)
+        self.assertIn('[1] frame "Other" @0,0 1024x768', lines)
+        self.assertNotIn("# xfce4-panel (pid 7)", lines)  # it shows no window
+        with self.assertRaises(RuntimeError):
+            self.tree("--scope", "all", "--app", "panel")
+        with self.assertRaises(RuntimeError):
+            self.tree(active_pid=None)
+        with self.assertRaises(RuntimeError):
+            self.tree(active_pid=999)
+        with self.assertRaises(gd.UsageError):
+            self.tree("--scope", "screen")
+
+    def test_truncates(self):
+        many = FakeNode("list", "", children=[FakeNode("list item", f"item {i}") for i in range(500)])
+        self.apps = [(42, "big", FakeNode("application", "big", children=[FakeNode("frame", "Big", children=[many],
+                                                                                  states=("showing", "active"))]))]
+        lines = self.tree()
+        self.assertEqual(lines[0], f"screen 1024x768, {gd.TREE_MAX_ELEMENTS} elements")
+        self.assertTrue(lines[-1].startswith("(truncated"))
+
+    def test_element_actions(self):
+        self.tree()
+        self.assertEqual(self.element("2", "click"), '[2] push button "Save": click (accessibility)')
+        self.assertEqual(self.save.done, ["click"])
+        xdo = []
+        self.assertEqual(self.element("2", "mouse_click", xdo=xdo), '[2] push button "Save": clicked at 50,52')
+        self.assertEqual(xdo, [["xdotool", "mousemove", "50", "52", "click", "1"]])
+        self.element("3", "click", xdo=xdo)  # no click action: the mouse
+        self.assertEqual(xdo[-1][2:4], ["110", "82"])
+        self.assertEqual(self.element("3", "set_text", "--", "Grace"), '[3] text "Name": text set')
+        self.assertEqual(self.field.text, "Grace")
+        self.element("3", "focus")
+        self.assertTrue(self.field.focused_now)
+        self.save.a = ["press", "Expand or contract"]
+        self.element("2", "expand_or_contract")
+        self.assertEqual(self.save.done[-1], "Expand or contract")
+
+    def test_element_refusals(self):
+        self.tree()
+        with self.assertRaises(RuntimeError):
+            self.element("9", "click")  # not in the tree
+        with self.assertRaises(RuntimeError):
+            self.element("2", "toggle")  # not one of its actions
+        with self.assertRaises(RuntimeError):
+            self.element("2", "set_text", "--", "x")  # not editable
+        # Editable but without EditableText, as Chromium's fields: focus,
+        # select all and type.
+        xdo = []
+        self.assertEqual(self.element("4", "set_text", "--", "s3cret", xdo=xdo), '[4] password text "Password": text typed')
+        self.assertEqual(xdo, [["xdotool", "key", "--clearmodifiers", "ctrl+a"],
+                               ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", "s3cret"]])
+        for argv in (("x", "click"), ("0", "click"), ("2", "do;rm"), ("2", "-x"), ("3", "set_text"), ("2", "click", "--", "x"),
+                     ("3", "set_text", "--", "x" * (gd.TYPE_MAX_CHARS + 1))):
+            with self.assertRaises(gd.UsageError, msg=argv):
+                self.element(*argv)
+        self.save.n = "Save as"
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            self.element("2", "click")
+        self.app.kids[1].kids = []
+        with self.assertRaisesRegex(RuntimeError, "gone"):
+            self.element("3", "focus")
+        self.apps = self.apps[1:]
+        with self.assertRaisesRegex(RuntimeError, "exited"):
+            self.element("3", "focus")
+
+    def test_chromium_noise(self):
+        # Chromium gives every element doDefault and showContextMenu and
+        # stands U+FFFC in a container's text for each child.
+        go = FakeNode("push button", "Go", (10, 40, 30, 20), actions=["press", "showContextMenu"], value="￼")
+        panel = FakeNode("panel", "", (0, 0, 500, 500), actions=["doDefault", "showContextMenu"], value="￼￼",
+                         children=[go])
+        frame = FakeNode("frame", "Page", (0, 0, 500, 500), ("showing", "active"), children=[panel])
+        self.apps = [(42, "Chromium", FakeNode("application", "Chromium", children=[frame]))]
+        self.assertEqual(self.tree()[1:], ['[1] frame "Page" @0,0 500x500', '  [2] push button "Go" @10,40 30x20 actions=press'])
+        self.assertEqual(self.element("2", "click"), '[2] push button "Go": press (accessibility)')
+
+    def test_act_runs_tree_and_element(self):
+        self.assertIn("tree", gd.ACT_COMMANDS)
+        self.assertIn("element", gd.ACT_COMMANDS)
 
 
 class Wait(unittest.TestCase):
@@ -610,6 +868,145 @@ class Recording(unittest.TestCase):
     def test_recorder_is_supervised(self):
         procs = dict(gd.desktop_processes())
         self.assertEqual(procs["recorder"][-1], "record-loop")
+
+
+class Profile(unittest.TestCase):
+    """Desktop profiles (ADR-20261124075005 amendment 10)."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = os.path.join(self.tmp.name, "home")
+        self.area = os.path.join(self.tmp.name, "area")
+        os.makedirs(self.area)
+        saved = (gd.RELOAD_REQUEST, gd.RELOAD_DONE, gd.HANDBACK_MARKER)
+        gd.RELOAD_REQUEST = os.path.join(self.tmp.name, "reload.json")
+        gd.RELOAD_DONE = os.path.join(self.tmp.name, "reloaded.json")
+        gd.HANDBACK_MARKER = os.path.join(self.tmp.name, "logs", "handback")
+        self.addCleanup(lambda: setattr(gd, "RELOAD_REQUEST", saved[0]) or setattr(gd, "RELOAD_DONE", saved[1])
+                        or setattr(gd, "HANDBACK_MARKER", saved[2]))
+
+    def write(self, rel, data=b"x"):
+        path = os.path.join(self.home, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def files(self, root):
+        out = []
+        for d, _dirs, names in os.walk(root):
+            out += [os.path.relpath(os.path.join(d, n), root) for n in names]
+        return sorted(out)
+
+    def test_save_keeps_home_without_caches_and_links(self):
+        self.write("Desktop/notes.txt", b"hello")
+        self.write(".config/chromium/Default/Cookies", b"c" * 10)
+        self.write(".config/chromium/Default/Cache/data_0")
+        self.write(".config/chromium/SingletonLock")
+        self.write(".cache/fontconfig/x")
+        self.write(".local/share/Trash/files/old")
+        self.write(".xsession-errors")
+        self.write("Documents/Cache/kept")
+        os.symlink("/etc/passwd", os.path.join(self.home, "link"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gd.cmd_profile_save(None, area=self.area, home=self.home)
+        save = os.path.join(self.area, "save")
+        self.assertEqual(self.files(save), [".config/chromium/Default/Cookies", "Desktop/notes.txt", "Documents/Cache/kept"])
+        counts = json.loads(out.getvalue())
+        self.assertEqual(counts["bytes"], 5 + 10 + 1)
+        self.assertEqual(counts["files"], 3)
+        # Files plus .config, .config/chromium, Default, Desktop, Documents,
+        # Documents/Cache, and .local and .local/share (Trash left out).
+        self.assertEqual(counts["entries"], 3 + 8)
+        gd.cmd_profile_save_clear(None, area=self.area)
+        self.assertFalse(os.path.exists(save))
+
+    def test_put_profile_replaces_home(self):
+        self.write("old.txt")
+        load = os.path.join(self.area, "load")
+        os.makedirs(os.path.join(load, "Desktop"))
+        with open(os.path.join(load, "Desktop", "kept.txt"), "w") as f:
+            f.write("k")
+        gd.put_profile(load, self.home)
+        self.assertEqual(self.files(self.home), ["Desktop/kept.txt"])
+        self.assertFalse(os.path.exists(load))
+
+    def test_stop_keeps_the_desktop_helpers(self):
+        class P:
+            def __init__(self, pid):
+                self.pid = pid
+
+            def poll(self):
+                return None
+
+        procs = {"xfce": [[], P(20), 0.0], "x11vnc": [[], P(30), 0.0], "novnc": [[], P(40), 0.0]}
+        # 10 Xvfb; 20 xfce with 21 panel; 30 x11vnc; 40 novnc with 41 its
+        # worker; 50 an app started from the panel; 60 profile-load.
+        alive = {10: 1, 20: 5, 21: 20, 30: 5, 40: 5, 41: 40, 50: 1, 60: 1}
+        killed = []
+
+        def kill(pid, sig):
+            killed.append((pid, sig))
+            alive.pop(pid, None)
+
+        gd.stop_session_programs(procs, 10, 60, own=lambda: sorted(alive), parents=lambda: dict(alive), kill=kill, grace=0.2)
+        self.assertEqual(sorted(p for p, _ in killed), [20, 21, 50])
+        self.assertEqual(sorted(alive), [10, 30, 40, 41, 60])
+
+    def test_reload_session_puts_the_profile_and_restarts_xfce(self):
+        self.write("old.txt")
+        load = os.path.join(self.area, "load")
+        os.makedirs(load)
+        with open(os.path.join(load, "new.txt"), "w") as f:
+            f.write("n")
+        gd.write_json_atomic(gd.RELOAD_REQUEST, {"pid": 60})
+
+        class P:
+            pid, terminated = 20, False
+
+            def poll(self):
+                return None
+
+            def terminate(self):
+                P.terminated = True
+
+        procs = {"xfce": [["xfce-argv"], P(), 0.0]}
+        stopped, spawned = [], []
+        gd.reload_session(procs, 10, area=self.area, home=self.home, stop=lambda p, x, loader: stopped.append((x, loader)),
+                          spawner=lambda name, argv: (spawned.append((name, argv)), "new-xfce")[1])
+        self.assertEqual(stopped, [(10, 60)])
+        self.assertTrue(P.terminated)
+        self.assertEqual(spawned, [("xfce", ["xfce-argv"])])
+        self.assertEqual(procs["xfce"][1], "new-xfce")
+        self.assertEqual(self.files(self.home), ["new.txt"])
+        self.assertEqual(gd.read_json(gd.RELOAD_DONE, {}), {"ok": True})
+        self.assertFalse(os.path.exists(gd.RELOAD_REQUEST))
+
+    def test_handback_marks_a_client_leaving(self):
+        states = [False, True, True, False, False]
+        clock = [0.0]
+
+        def now():
+            clock[0] += 1.0
+            return clock[0]
+
+        w = gd.HandbackWatch(connected=lambda: states.pop(0), now=now)
+        for _ in range(3):
+            w.check()
+        self.assertFalse(os.path.exists(gd.HANDBACK_MARKER))
+        w.check()
+        self.assertTrue(os.path.exists(gd.HANDBACK_MARKER))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gd.cmd_profile_handback(None)
+            gd.cmd_profile_handback(None)
+        self.assertEqual(out.getvalue().split(), ['{"handback":true}', '{"handback":false}'])
+
+    def test_profile_commands_parse(self):
+        for name in ("profile-save", "profile-save-clear", "profile-load", "profile-handback"):
+            self.assertIn(gd.parse([name]).cmd, gd.COMMANDS)
 
 
 if __name__ == "__main__":

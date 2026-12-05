@@ -275,6 +275,23 @@ func TestGetAppOpenAPI_Auto_NoImportsHealthyCollectors(t *testing.T) {
 	}
 }
 
+func TestRenderOpenAPISpecJSONPreservesInventoryCap(t *testing.T) {
+	body := renderOpenAPISpecJSON(nil, openapidiff.GenerateFromAppMeta{}, state.App{Slug: "capped-routes"},
+		observedRoutesSnapshot{InventoryAvailable: true, InventoryCapHit: true})
+	var doc struct {
+		Observed struct {
+			CapHit          bool `json:"cap_hit"`
+			InventoryCapHit bool `json:"inventory_cap_hit"`
+		} `json:"x-faas-observed-routes"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if !doc.Observed.CapHit || !doc.Observed.InventoryCapHit {
+		t.Fatalf("generated document dropped the inventory cap: %s", body)
+	}
+}
+
 // TestGetAppOpenAPI_Auto_WithImport_CacheMiss verifies the
 // auto-gen path fills the cache on first read (X-Faas-Cache:
 // miss). The Source header is "auto" when an import is present

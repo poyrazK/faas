@@ -8,9 +8,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -70,7 +72,7 @@ func attachDevLocalRemote(ctx context.Context, sourcePath, name string, progress
 		return r
 	}
 	r.App = session.App.Slug
-	if session.Postgres != nil {
+	if session.Postgres != nil && !r.attachPostgresLocalLogin(ctx, client, target.Project, target.WorkspaceID, *session.Postgres) {
 		r.attachPostgres(ctx, client, *session.Postgres, progress)
 	}
 	for _, b := range session.Buckets {
@@ -131,6 +133,99 @@ func (r *devLocalRemote) attachPostgres(ctx context.Context, client *api.Client,
 	r.Env[pg.EnvironmentKey] = localPostgresURL(target, relayLn.Addr().(*net.TCPAddr).Port)
 	r.postgresKey = pg.EnvironmentKey
 	r.note("Postgres %s: %s points at a local tunnel (TLS to the database is verified as its binding asks)", pg.Name, pg.EnvironmentKey)
+}
+
+// attachPostgresLocalLogin connects through a local login on the session's
+// database (ADR-20261203140817), which needs no deployed session app and no
+// task VM. It reports false when apid cannot issue one, so the caller falls
+// back to reading the app's binding in a task VM.
+func (r *devLocalRemote) attachPostgresLocalLogin(ctx context.Context, client *api.Client, project, workspaceID string, pg api.DevPostgresResponse) bool {
+	issueCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	login, err := client.IssueDevPostgresLocalLogin(issueCtx, project, workspaceID)
+	cancel()
+	if err != nil {
+		if !devLocalLoginRouteMissing(err) {
+			r.note("Postgres %s: no local login (%v); reading the session app's binding instead", pg.Name, err)
+		}
+		return false
+	}
+	revoke := func() {
+		revokeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		if err := client.RevokeDevPostgresLocalLogin(revokeCtx, project, workspaceID, login.ID); err != nil {
+			_, _ = fmt.Fprintf(osStderr, "! could not revoke the local database login %s: %v; it expires at %s\n", login.ID, err, login.ExpiresAt.Local().Format(time.Kitchen))
+		}
+	}
+	readWrite, err := parsePostgresConnectTarget(login.DatabaseURL)
+	migration, migrationErr := parsePostgresConnectTarget(login.MigrationDatabaseURL)
+	if err != nil || migrationErr != nil {
+		revoke()
+		r.note("Postgres %s: not connected (%v)", pg.Name, errors.Join(err, migrationErr))
+		return true
+	}
+	pgCtx, stop := context.WithCancel(ctx)
+	var listeners []net.Listener
+	closeRelays := func() {
+		stop()
+		for _, ln := range listeners {
+			_ = ln.Close()
+		}
+	}
+	// One relay per database host: a backend may give the migration login a
+	// direct host and the read_write login a pooled one. The relay carries
+	// each connection's own startup message, so logins on one host share it.
+	relays := map[string]int{}
+	relayFor := func(target postgresConnectTarget) (int, error) {
+		if port, ok := relays[target.hostPort]; ok {
+			return port, nil
+		}
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return 0, err
+		}
+		listeners = append(listeners, ln)
+		go pgRelay{upstream: target.hostPort, host: target.host, sslMode: target.sslMode}.serve(pgCtx, ln)
+		port := ln.Addr().(*net.TCPAddr).Port
+		relays[target.hostPort] = port
+		return port, nil
+	}
+	readWritePort, err := relayFor(readWrite)
+	migrationPort, migrationErr := relayFor(migration)
+	if err != nil || migrationErr != nil {
+		closeRelays()
+		revoke()
+		r.note("Postgres %s: not connected (%v)", pg.Name, errors.Join(err, migrationErr))
+		return true
+	}
+	r.cleanup = append(r.cleanup, func() {
+		closeRelays()
+		revoke()
+	})
+	key := pg.EnvironmentKey
+	if key == "" {
+		key = "DATABASE_URL"
+	}
+	r.Env[key] = localPostgresURL(readWrite, readWritePort)
+	r.Env["MIGRATION_DATABASE_URL"] = localPostgresURL(migration, migrationPort)
+	r.postgresKey = key
+	r.note("Postgres %s: %s and MIGRATION_DATABASE_URL use a login for this session, revoked when you stop (TLS to the database is verified)", pg.Name, key)
+	return true
+}
+
+// devLocalLoginRouteMissing reports an apid that predates local logins: the
+// route is unknown (404 without a problem code of its own, or 405).
+func devLocalLoginRouteMissing(err error) bool {
+	var ae *api.APIError
+	if !errors.As(err, &ae) {
+		return false
+	}
+	switch ae.Problem.Status {
+	case http.StatusMethodNotAllowed:
+		return true
+	case http.StatusNotFound:
+		return ae.Problem.Code != api.CodeDevPostgresNotProvisioned
+	}
+	return false
 }
 
 func (r *devLocalRemote) attachBucket(ctx context.Context, client *api.Client, b api.DevBucketResponse) {

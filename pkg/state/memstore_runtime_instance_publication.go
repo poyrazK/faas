@@ -58,6 +58,7 @@ func (m *MemStore) PublishOwnedInstanceRuntime(ctx context.Context, p RuntimeIns
 			}
 			m.runtimeUpgradeAcceptances[acceptance.DeploymentID] = *acceptance
 		}
+		m.recordDeploymentRuntimeConfigLocked(p, instance)
 		m.recordPublicationBookkeepingLocked(p, instance.DeploymentID)
 		return instance, nil
 	}
@@ -85,6 +86,7 @@ func (m *MemStore) PublishOwnedInstanceRuntime(ctx context.Context, p RuntimeIns
 		}
 		m.runtimeUpgradeAcceptances[acceptance.DeploymentID] = *acceptance
 	}
+	m.recordDeploymentRuntimeConfigLocked(p, instance)
 	m.recordPublicationBookkeepingLocked(p, instance.DeploymentID)
 	return instance, nil
 }

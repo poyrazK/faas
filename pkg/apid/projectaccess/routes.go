@@ -9,6 +9,8 @@ import (
 // Routes are individually reviewed. A route left out of this table is refused
 // to every member of a company project, owners included.
 var routeActions = map[string]authz.OrgAction{
+	"GET /v1/projects/{slug}/environments/{environment}/release-sets/activations":                              authz.OrgActionReadProject,
+	"GET /v1/projects/{slug}/environments/{environment}/release-sets/activations/{activation}":                 authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/rollback-attempts/{attempt_id}": authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/promotion-attempts/{attempt_id}":                       authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/workloads/{workload}/queue-bindings":                   authz.OrgActionReadQueues,
@@ -36,6 +38,7 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/projects/{slug}/environments/{environment}/diff":                        authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/config":                      authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/config/diff":                 authz.OrgActionReadProject,
+	"GET /v1/projects/{slug}/environments/{environment}/config/versions":             authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/secrets":                     authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/promotion-preview":           authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/approvals/{approval}":        authz.OrgActionReadProject,

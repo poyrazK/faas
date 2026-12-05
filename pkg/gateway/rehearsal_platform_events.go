@@ -40,7 +40,7 @@ func serveRehearsalEventPublish(w http.ResponseWriter, r *http.Request, call reh
 		api.WriteProblem(w, api.ErrValidation("invalid JSON body"))
 		return
 	}
-	receipt, problem, _ := captureRehearsalEvent(r.Context(), call, req)
+	receipt, problem, _ := captureRehearsalEvent(r.Context(), call, req, r.Header.Get(api.ReleaseEventHandlerFixtureInvocationHeader))
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -76,6 +76,7 @@ func serveRehearsalEventBatch(w http.ResponseWriter, r *http.Request, call rehea
 		return
 	}
 	response := api.PublishEventBatchResponse{Results: make([]api.PublishEventBatchResult, 0, len(wire.Events))}
+	fixture := r.Header.Get(api.ReleaseEventHandlerFixtureInvocationHeader)
 	for index, raw := range wire.Events {
 		result := api.PublishEventBatchResult{Index: index, Status: "accepted"}
 		var req api.PublishEventRequest
@@ -84,7 +85,7 @@ func serveRehearsalEventBatch(w http.ResponseWriter, r *http.Request, call rehea
 			response.Results = append(response.Results, result)
 			continue
 		}
-		receipt, problem, duplicate := captureRehearsalEvent(r.Context(), call, req)
+		receipt, problem, duplicate := captureRehearsalEvent(r.Context(), call, req, fixture)
 		switch {
 		case problem != nil:
 			result.Status, result.Problem, result.Retryable = "rejected", problem, problem.Status >= http.StatusInternalServerError
@@ -104,12 +105,14 @@ func serveRehearsalEventBatch(w http.ResponseWriter, r *http.Request, call rehea
 
 // captureRehearsalEvent validates one publish as the public API does and
 // records it. A repeat of a captured event is a duplicate, as in production.
-func captureRehearsalEvent(ctx context.Context, call rehearsalPlatformCall, req api.PublishEventRequest) (api.PublishEventResponse, *api.Problem, bool) {
+func captureRehearsalEvent(ctx context.Context, call rehearsalPlatformCall, req api.PublishEventRequest, fixture string) (api.PublishEventResponse, *api.Problem, bool) {
 	envelope, err := events.NormalizeCapturedPublish(ctx, call.store, call.policy.AccountID, req, call.now)
 	if err != nil {
 		return api.PublishEventResponse{}, rehearsalEventProblem(err), false
 	}
-	captured, err := call.store.CaptureScenarioEvent(ctx, call.caller, call.policy.RunID, events.ScenarioCapture(envelope))
+	event := events.ScenarioCapture(envelope)
+	event.FixtureInvocationID = fixture
+	captured, err := call.store.CaptureScenarioEvent(ctx, call.caller, call.policy.RunID, event)
 	duplicate := errors.Is(err, state.ErrScenarioEventDuplicate)
 	switch {
 	case duplicate:
@@ -118,6 +121,11 @@ func captureRehearsalEvent(ctx context.Context, call rehearsalPlatformCall, req 
 			"source and id already identify an event with different type, schema version, or data"), false
 	case errors.Is(err, state.ErrScenarioActionsSealed):
 		return api.PublishEventResponse{}, rehearsalSealedProblem(), false
+	case errors.Is(err, state.ErrInvalidArgument):
+		return api.PublishEventResponse{}, api.ErrValidation("fixture invocation ID must be a UUID"), false
+	case errors.Is(err, state.ErrNotFound):
+		return api.PublishEventResponse{}, api.NewProblem(http.StatusConflict, api.CodeConflict, "Fixture invocation unavailable",
+			"the fixture invocation must be active in this contained run"), false
 	case err != nil || !captured:
 		return api.PublishEventResponse{}, api.ErrCapacity("rehearsal event capture unavailable; retry the same source and id"), false
 	}

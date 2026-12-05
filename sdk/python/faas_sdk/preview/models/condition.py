@@ -28,7 +28,7 @@ class Condition:
     message: str
     """For people; may change."""
     since: datetime.datetime | Unset = UNSET
-    """When the condition last changed"""
+    """When the condition last changed, only when a recorded time says so."""
     terminal: bool | Unset = UNSET
     """True when the condition will not change without a new request."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

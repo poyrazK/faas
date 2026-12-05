@@ -424,14 +424,20 @@ type appLayerReport struct {
 	// the staged tree will hold them. Only the Nitro choice reads it.
 	trackSizes bool
 	keptSizes  map[string]keptFile
+	// inodes numbers the files keptSizes records; the last number given.
+	inodes int
 	// layer is the index of the layer being filtered.
 	layer int
 }
 
-// keptFile is a kept file's size and the layer that wrote it.
+// keptFile is a kept file's size, the layer that wrote it, and the file it
+// is: a hard link shares its target's inode, and a later layer's file at a
+// name is a new inode, so a link made before the name was replaced still
+// holds the old file.
 type keptFile struct {
 	size  int64
 	layer int
+	inode int
 }
 
 // keepName returns the name a kept entry has in the filtered layer: an /app
@@ -923,6 +929,9 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		return fmt.Errorf("imaged: Compose healthcheck: %w", err)
 	}
 	config = applySourceBuildProcess(config, *dep)
+	if config, err = applyUploadedImageCommand(config, *dep); err != nil {
+		return fmt.Errorf("imaged: frozen image command: %w", err)
+	}
 	if app.SandboxTemplate && len(config.Entrypoint) == 0 && len(config.Cmd) == 0 {
 		// A template image never runs its own command: sessions run
 		// guest-init's sandbox server, and their commands need a shell.
@@ -1004,7 +1013,20 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		return h.ensureDeploymentRuntimeBase(ctx, selected)
 	})
 	ctx = withImageProgress(ctx, h.store, dep.ID, "app image")
-	result, err := h.localOCIAppLayer(ctx, app, *dep, acct, source, runtime, manifest, rootfs.BuildInput{
+	// ADR-20261204195146: a developer layer built on its owner's node is
+	// written to this node's cache only and uploaded after the hand-off.
+	buildCtx, devLayerNode := h.devLayerBuildContext(ctx, be, app, *dep, appsKey)
+	devLayerHeld := false
+	if devLayerNode != "" {
+		// A layer written node-first and never recorded pending would stay
+		// pinned with no upload: leave it to the cache's eviction.
+		defer func() {
+			if !devLayerHeld {
+				h.releaseDevLayer(be, dep.ID, appsKey)
+			}
+		}()
+	}
+	result, err := h.localOCIAppLayer(buildCtx, app, *dep, acct, source, runtime, manifest, rootfs.BuildInput{
 		GuestInitPath:  h.guestInitPath,
 		Plan:           acct.Plan,
 		Storage:        be,
@@ -1036,11 +1058,21 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 			return fmt.Errorf("imaged: stamp runtime base: %w", err)
 		}
 	}
+	// The pending record goes before the rootfs stamp, so no boot of the
+	// deployment can be placed without it.
+	pendingLayer, err := h.holdDevLayerUpload(ctx, be, dep.ID, devLayerNode, appsKey)
+	if err != nil {
+		return err
+	}
+	devLayerHeld = pendingLayer
 	if err := h.publishSourceRootfs(ctx, app, *dep, appsKey, result, source); err != nil {
 		return fmt.Errorf("imaged: stamp local OCI rootfs: %w", err)
 	}
-	if err := h.replicateLayer(ctx, appsKey); err != nil {
-		return err
+	if !pendingLayer {
+		// A pending layer is replicated after its upload.
+		if err := h.replicateLayer(ctx, appsKey); err != nil {
+			return err
+		}
 	}
 	markLayerPhase(ctx, "publish_rootfs")
 	h.log.Info("imaged: build local OCI app layer", "app", app.Slug, "bytes", result.ContentBytes)

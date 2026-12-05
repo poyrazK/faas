@@ -77,6 +77,44 @@ func sandboxDesktopActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (arg
 	return argv, timeout, a.GetMaxOutputBytes(), ""
 }
 
+// desktopTreeCommand is gregale-desktop tree or element for an
+// accessibility action (ADR-20261124075005 amendment 9).
+func desktopTreeCommand(kind, text string, d *vmmdpb.RunSandboxDesktopAction) ([]string, string) {
+	if kind == "desktop_tree" {
+		scope := d.GetScope()
+		if scope == "" {
+			scope = "window"
+		}
+		if !slices.Contains(api.SandboxDesktopTreeScopes, scope) {
+			return nil, "scope must be window or all"
+		}
+		argv := []string{"tree", "--scope", scope}
+		if app := d.GetApp(); app != "" {
+			if !sandboxDesktopApp.MatchString(app) {
+				return nil, "app is not a program name"
+			}
+			argv = append(argv, "--app", app)
+		}
+		return argv, ""
+	}
+	action := d.GetElementAction()
+	switch {
+	case d.GetRef() < 1 || int(d.GetRef()) > api.SandboxDesktopTreeMaxElements:
+		return nil, "ref is not an element of a tree"
+	case !api.ValidSandboxDesktopElementAction(action):
+		return nil, "element_action is not an element action"
+	case action != "set_text" && text != "":
+		return nil, "only set_text takes text"
+	case !utf8.ValidString(text) || strings.ContainsRune(text, 0) || utf8.RuneCountInString(text) > api.SandboxDesktopActionTypeMaxChars:
+		return nil, "text is too long or not text"
+	}
+	argv := []string{"element", strconv.Itoa(int(d.GetRef())), action}
+	if action == "set_text" {
+		argv = append(argv, "--", text)
+	}
+	return argv, ""
+}
+
 // desktopInnerCommand is the gregale-desktop command a desktop kind runs
 // under act; desktop_screenshot runs none.
 func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDesktopAction) ([]string, string) {
@@ -102,13 +140,18 @@ func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDeskt
 		return nil, ""
 	case "desktop_windows":
 		return []string{"windows"}, ""
+	case "desktop_tree", "desktop_element":
+		return desktopTreeCommand(kind, text, d)
 	case "desktop_click":
 		xy, p := point()
 		if p != "" {
 			return nil, p
 		}
 		argv := append(append([]string{"click"}, xy...), "--button", button)
-		if d.GetDouble() {
+		switch {
+		case d.GetTriple():
+			argv = append(argv, "--triple")
+		case d.GetDouble():
 			argv = append(argv, "--double")
 		}
 		return argv, ""

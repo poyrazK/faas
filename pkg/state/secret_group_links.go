@@ -292,7 +292,7 @@ func (m *MemStore) LinkSecretGroup(_ context.Context, name string, link SecretGr
 	link.ID, link.GroupID, link.CreatedAt = newID(), group.ID, time.Now().UTC()
 	link.ProjectSlug, link.AppSlug = "", ""
 	m.secretGroupLinks[link.ID] = link
-	m.secretGroupLinkChangedLocked(link)
+	m.secretGroupLinkChangedLocked(link, true)
 	return m.decorateSecretGroupLinkLocked(link), true, nil
 }
 
@@ -307,7 +307,7 @@ func (m *MemStore) UnlinkSecretGroup(_ context.Context, accountID, name string, 
 	for id, link := range m.secretGroupLinks {
 		if link.GroupID == group.ID && link.Target.same(target) {
 			delete(m.secretGroupLinks, id)
-			m.secretGroupLinkChangedLocked(link)
+			m.secretGroupLinkChangedLocked(link, true)
 			return nil
 		}
 	}
@@ -416,6 +416,28 @@ func (m *MemStore) secretGroupKeyProviderLocked(groupID string, target SecretGro
 	return others[0]
 }
 
+// secretGroupLinkedToLocked reports whether group is linked to target.
+func (m *MemStore) secretGroupLinkedToLocked(groupID string, target SecretGroupLinkTarget) bool {
+	for _, link := range m.secretGroupLinksSortedLocked() {
+		if link.GroupID == groupID && link.Target.same(target) {
+			return true
+		}
+	}
+	return false
+}
+
+// secretGroupConflictsAtLocked reports whether linking group to target would
+// give target a key another linked group already gives, as LinkSecretGroup
+// refuses; it mirrors SecretGroupLinkConflict.
+func (m *MemStore) secretGroupConflictsAtLocked(groupID string, target SecretGroupLinkTarget) bool {
+	for _, value := range m.secretGroupValuesLocked(groupID) {
+		if m.secretGroupKeyProviderLocked(groupID, target, value.Key) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // secretGroupKeyConflictLocked reports a new key of group that another group
 // already gives one of group's targets.
 func (m *MemStore) secretGroupKeyConflictLocked(groupID, key string) error {
@@ -438,7 +460,13 @@ func (m *MemStore) secretGroupKeyConflictLocked(groupID, key string) error {
 // secretGroupLinkChangedLocked mirrors secret_group_link_stamp's advance of
 // an environment's shared secret generation: what the environment inherits
 // changed, so qualification evidence against the old set no longer holds.
-func (m *MemStore) secretGroupLinkChangedLocked(link SecretGroupLink) {
+func (m *MemStore) secretGroupLinkChangedLocked(link SecretGroupLink, presenceChanged bool) {
+	if presenceChanged {
+		if m.secretGroupPresenceChangedAt == nil {
+			m.secretGroupPresenceChangedAt = make(map[SecretGroupLinkTarget]time.Time)
+		}
+		m.secretGroupPresenceChangedAt[link.Target] = time.Now().UTC()
+	}
 	if link.Target.Kind == SecretGroupTargetEnvironment {
 		m.advanceProjectSharedSecretGenerationLocked(link.Target.ProjectID, link.Target.EnvironmentSlug)
 	}
@@ -446,10 +474,10 @@ func (m *MemStore) secretGroupLinkChangedLocked(link SecretGroupLink) {
 
 // secretGroupValuesChangedLocked stamps every link of a group whose values
 // changed.
-func (m *MemStore) secretGroupValuesChangedLocked(groupID string) {
+func (m *MemStore) secretGroupValuesChangedLocked(groupID string, presenceChanged bool) {
 	for _, link := range m.secretGroupLinksSortedLocked() {
 		if link.GroupID == groupID {
-			m.secretGroupLinkChangedLocked(link)
+			m.secretGroupLinkChangedLocked(link, presenceChanged)
 		}
 	}
 }

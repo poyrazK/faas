@@ -27,9 +27,9 @@ export type RollbackOperation = {
   completed_at?: string | null;
   audit_id?: string;
   /**
-   * What started a plain rollback. Absent for a checked rollback.
+   * What started a plain rollback or an automatic event-loss checked rollback.
    */
-  trigger?: 'manual' | 'auto_5xx' | 'alert';
+  trigger?: 'manual' | 'auto_5xx' | 'alert' | 'post_release' | 'event_loss_watch' | 'event_execution_watch';
   /**
    * Milliseconds from the plain rollback request until its target served. Present once a plain rollback is complete.
    */

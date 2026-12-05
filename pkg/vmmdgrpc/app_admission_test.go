@@ -36,3 +36,13 @@ func TestAppAdmissionProblemHasStableSafeCode(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261202083459 §3 — a wake refused for the session's egress proxy
+// reaches schedd and agentd as a stable code, never as Internal.
+func TestEgressProxyUnavailableProblem(t *testing.T) {
+	wireErr := grpcerr.ToStatus(toProblem(fmt.Errorf("wake sandbox: %w", fcvm.ErrEgressProxyUnavailable)))
+	roundTrip, ok := grpcerr.FromStatus(wireErr)
+	if status.Code(wireErr) != codes.FailedPrecondition || !ok || roundTrip.Code != api.CodeSandboxEgressProxyUnavailable {
+		t.Fatalf("egress proxy refusal = %v", wireErr)
+	}
+}

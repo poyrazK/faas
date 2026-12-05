@@ -49,6 +49,7 @@ var toolsetOf = map[string]string{
 	"gregale_get_data_insights":        ToolsetDiagnose,
 	"gregale_query_data":               ToolsetDiagnose,
 	"gregale_call_data_function":       ToolsetDiagnose,
+	"gregale_create_data_file_link":    ToolsetDiagnose,
 	"gregale_insert_data":              ToolsetOperate,
 	"gregale_update_data":              ToolsetOperate,
 	"gregale_delete_data":              ToolsetOperate,
@@ -151,6 +152,7 @@ var toolsetOf = map[string]string{
 	"gregale_search_docs":                       ToolsetCore,
 	"gregale_get_docs_page":                     ToolsetCore,
 	"gregale_list_error_groups":                 ToolsetCore,
+	"gregale_get_request_evidence":              ToolsetCore,
 	"gregale_plan_local_deploy":                 ToolsetCore,
 	"gregale_apply_local_deploy":                ToolsetCore,
 	"gregale_plan_env_change":                   ToolsetCore,
@@ -194,6 +196,7 @@ var toolsetOf = map[string]string{
 	"gregale_list_saved_insights":         ToolsetDiagnose,
 	"gregale_run_saved_insight":           ToolsetDiagnose,
 	"gregale_get_environment":             ToolsetRelease,
+	"gregale_get_release_review":          ToolsetRelease,
 	"gregale_plan_environment_promotion":  ToolsetRelease,
 	"gregale_apply_environment_promotion": ToolsetRelease,
 	"gregale_get_environment_promotion":   ToolsetRelease,
@@ -205,7 +208,6 @@ var toolsetOf = map[string]string{
 
 	"gregale_get_request":                      ToolsetDiagnose,
 	"gregale_list_requests":                    ToolsetDiagnose,
-	"gregale_get_request_evidence":             ToolsetDiagnose,
 	"gregale_get_request_analytics":            ToolsetDiagnose,
 	"gregale_get_request_analytics_timeseries": ToolsetDiagnose,
 	"gregale_list_error_requests":              ToolsetDiagnose,
@@ -222,6 +224,9 @@ var toolsetOf = map[string]string{
 	"gregale_apply_regression_action":          ToolsetDiagnose,
 	"gregale_get_trace":                        ToolsetDiagnose,
 	"gregale_get_incident_bundle":              ToolsetDiagnose,
+	"gregale_get_scoped_incident_bundle":       ToolsetDiagnose,
+	releaseDiffTool:                            ToolsetDiagnose,
+	"gregale_verify_incident_recovery":         ToolsetDiagnose,
 	"gregale_get_running_causes":               ToolsetDiagnose,
 	"gregale_list_instances":                   ToolsetDiagnose,
 	"gregale_get_routes":                       ToolsetDiagnose,
@@ -301,6 +306,9 @@ var toolsetOf = map[string]string{
 	"gregale_validate_verification_contract":    ToolsetRelease,
 	"gregale_get_verification_contract":         ToolsetRelease,
 	"gregale_plan_verification_contract_change": ToolsetRelease,
+	"gregale_get_route_resources":               ToolsetDiagnose,
+	"gregale_list_route_splits":                 ToolsetOperate,
+	"gregale_plan_route_split":                  ToolsetOperate,
 }
 
 func toolsetIncludes(name, selected string) bool {
@@ -312,6 +320,9 @@ func toolsetIncludes(name, selected string) bool {
 		return selected == ToolsetRelease
 	case "gregale_create_source_upload":
 		return selected == ToolsetBuildTools
+	case "gregale_get_route_resources":
+		// The operate toolset plans route splits from this read.
+		return selected == ToolsetOperate
 	case "gregale_list_actions", "gregale_get_action":
 		return selected == ToolsetCore || selected == ToolsetRelease || selected == ToolsetDiagnose || selected == ToolsetProvision
 	case "gregale_get_saved_plan", "gregale_check_plan", "gregale_get_action_outcome":
@@ -320,6 +331,8 @@ func toolsetIncludes(name, selected string) bool {
 		return selected == ToolsetCore || selected == ToolsetRelease || selected == ToolsetProvision
 	case "gregale_get_restart":
 		return selected == ToolsetCore
+	case "gregale_get_request_evidence", "gregale_get_health", "gregale_get_rollback":
+		return selected == ToolsetDiagnose
 	case "gregale_apply_operation":
 		return selected == ToolsetProvision
 	case "gregale_apply_reviewed_change":
@@ -450,7 +463,7 @@ func (m *management) toolListed(name string) bool {
 		// App-bound native credentials deliberately cannot enumerate global
 		// inventory or operate on project/environment registries.
 		switch name {
-		case "gregale_list_deployments", "gregale_list_environments", "gregale_get_environment", "gregale_plan_environment_promotion", "gregale_apply_environment_promotion", "gregale_get_environment_promotion", "gregale_plan_environment_rollback", "gregale_apply_environment_rollback", "gregale_plan_domain", "gregale_check_domain", "gregale_plan_cron", "gregale_plan_cron_change", "gregale_plan_domain_removal":
+		case "gregale_list_deployments", "gregale_list_environments", "gregale_get_environment", "gregale_get_release_review", "gregale_plan_environment_promotion", "gregale_apply_environment_promotion", "gregale_get_environment_promotion", "gregale_plan_environment_rollback", "gregale_apply_environment_rollback", "gregale_plan_domain", "gregale_check_domain", "gregale_plan_cron", "gregale_plan_cron_change", "gregale_plan_domain_removal":
 			return false
 		}
 	}

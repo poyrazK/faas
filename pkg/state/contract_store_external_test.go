@@ -27,8 +27,11 @@ type contractTestStore interface {
 	state.ExecutionAdmissionStore
 	state.Store // teststorecheck:allow the one Store-sized interface the contracts alias
 	state.RollbackTrafficStore
+	state.DeploymentLayerUploadStore
+	state.BuildAffinityClaimStore
 	state.SecretGroupStore
 	state.SecretGroupLinkStore
+	state.WAFEmergencyExclusionStore
 	state.SecretGroupVersionStore
 	state.SecretVersionStore
 	state.APIConsumerEnvironmentStore
@@ -81,6 +84,7 @@ type contractTestStore interface {
 	state.EventReceiptScopeStore
 	state.EventReceiptStore
 	state.EventReplayPreviewStore
+	state.EventRoutingImpactStore
 	state.EventStorageUsageStore
 	state.EventSubscriptionControlStore
 	state.EventSubscriptionStore

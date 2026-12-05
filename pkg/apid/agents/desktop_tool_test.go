@@ -76,6 +76,8 @@ func TestDesktopOpensAndActsForItsThread(t *testing.T) {
 		{map[string]any{"action": "click", "x": 10, "y": 20}, "desktop_click", agentstore.SandboxActionArgs{X: intp(10), Y: intp(20), Screenshot: true}},
 		{map[string]any{"action": "double_click", "x": 0, "y": 0, "settle_ms": 0}, "desktop_click",
 			agentstore.SandboxActionArgs{X: intp(0), Y: intp(0), Double: true, SettleMS: intp(0), Screenshot: true}},
+		{map[string]any{"action": "triple_click", "x": 5, "y": 6}, "desktop_click",
+			agentstore.SandboxActionArgs{X: intp(5), Y: intp(6), Double: true, Triple: true, Screenshot: true}},
 		{map[string]any{"action": "right_click", "x": 1, "y": 2}, "desktop_click", agentstore.SandboxActionArgs{X: intp(1), Y: intp(2), Button: "right", Screenshot: true}},
 		{map[string]any{"action": "type", "text": "hello", "screenshot": false}, "desktop_type", agentstore.SandboxActionArgs{Text: "hello"}},
 		{map[string]any{"action": "key", "keys": []string{"ctrl+l"}}, "desktop_key", agentstore.SandboxActionArgs{Keys: []string{"ctrl+l"}, Screenshot: true}},
@@ -84,6 +86,10 @@ func TestDesktopOpensAndActsForItsThread(t *testing.T) {
 			agentstore.SandboxActionArgs{App: "firefox", AppArgs: []string{"https://e.com"}, Screenshot: true}},
 		{map[string]any{"action": "open_target", "target": "/workspace/a.pdf"}, "desktop_open", agentstore.SandboxActionArgs{Target: "/workspace/a.pdf", Screenshot: true}},
 		{map[string]any{"action": "screenshot"}, "desktop_screenshot", agentstore.SandboxActionArgs{Screenshot: true}},
+		{map[string]any{"action": "tree", "scope": "all", "app": "chromium", "screenshot": false}, "desktop_tree",
+			agentstore.SandboxActionArgs{Scope: "all", App: "chromium"}},
+		{map[string]any{"action": "element", "ref": 12, "element_action": "set_text", "text": "Ada"}, "desktop_element",
+			agentstore.SandboxActionArgs{Ref: 12, ElementAction: "set_text", Text: "Ada", Screenshot: true}},
 	} {
 		tc.args["session_id"] = "sbx-1"
 		if code := f.invokeAs(t, desktopInvocation(token, "t-1", fmt.Sprintf("act_%d", i), tc.args), &caller); code != http.StatusOK {
@@ -121,6 +127,11 @@ func TestDesktopRefusalsAreToolResults(t *testing.T) {
 		{"too much text", map[string]any{"action": "type", "session_id": "sbx-1",
 			"text": strings.Repeat("y", api.SandboxDesktopActionTypeMaxChars+1)}, "gregale_desktop: type needs text"},
 		{"a long settle", map[string]any{"action": "screenshot", "session_id": "sbx-1", "settle_ms": 9000}, "gregale_desktop: settle_ms must be"},
+		{"a tree of the screen", map[string]any{"action": "tree", "session_id": "sbx-1", "scope": "screen"}, "gregale_desktop: scope must be"},
+		{"an element without a ref", map[string]any{"action": "element", "session_id": "sbx-1", "element_action": "click"},
+			"gregale_desktop: element needs ref"},
+		{"a flag as an element action", map[string]any{"action": "element", "session_id": "sbx-1", "ref": 1, "element_action": "--x"},
+			"gregale_desktop: element needs element_action"},
 		{"another thread's session", map[string]any{"action": "screenshot", "session_id": "sbx-other"}, "gregale_desktop: no desktop session"},
 		{"an ended session", map[string]any{"action": "screenshot", "session_id": "sbx-ended"}, "gregale_desktop: the session ended"},
 		{"a full session", map[string]any{"action": "screenshot", "session_id": "sbx-full"}, "gregale_desktop: the session ran its"},

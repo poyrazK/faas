@@ -85,6 +85,10 @@ func (s *server) appChangeTimeline(ctx context.Context, acct state.Account, app 
 		AppID: app.ID, AppSlug: app.Slug, Since: since, Until: until,
 		Events: []api.AppChangeEvent{}, UnavailableSources: []string{},
 	}
+	// A deploy the account audit records (auditDeploymentSummaries) shows
+	// only when deployment_audit, read first, has no row of that kind for
+	// the deployment.
+	recorded := map[deploymentChangeKey]bool{}
 	for _, src := range s.changeTimelineSources(acct, app, since, until, now) {
 		events, err := src.fetch(ctx)
 		if err != nil {
@@ -95,6 +99,14 @@ func (s *server) appChangeTimeline(ctx context.Context, acct state.Account, app 
 			continue
 		}
 		for _, e := range events {
+			if e.Source == api.ChangeSourceDeployment && e.DeploymentID != "" {
+				k := newDeploymentChangeKey(e)
+				if src.name == api.ChangeSourceDeployment {
+					recorded[k] = true
+				} else if recorded[k] {
+					continue
+				}
+			}
 			if !e.At.Before(since) && e.At.Before(until) {
 				resp.Events = append(resp.Events, e)
 			}
@@ -105,6 +117,18 @@ func (s *server) appChangeTimeline(ctx context.Context, acct state.Account, app 
 		resp.Events, resp.Truncated = resp.Events[:api.ChangeTimelineMaxEvents], true
 	}
 	return resp
+}
+
+type deploymentChangeKey struct{ kind, deployment string }
+
+// newDeploymentChangeKey normalizes the deployment id: deployment_audit and
+// the account audit spell the same UUID differently.
+func newDeploymentChangeKey(e api.AppChangeEvent) deploymentChangeKey {
+	id := e.DeploymentID
+	if parsed, err := uuid.Parse(id); err == nil {
+		id = parsed.String()
+	}
+	return deploymentChangeKey{e.Kind, id}
 }
 
 // changeTimelineSourceRows reads one row past the response cap from each
@@ -287,7 +311,9 @@ func (s *server) healthChangeEvents(ctx context.Context, acct state.Account, app
 			// healthy<->unknown is a confidence change (no traffic to
 			// sample, e.g. every park), not a change to the app; it filled
 			// the timeline and pushed real changes past its cap (prod hunt
-			// r84).
+			// r84). So is a status that stayed the same, or a first
+			// reading with nothing to sample yet (rechecked on rc.391: a
+			// new app showed "Health recorded as unknown" twice).
 			continue
 		}
 		summary := "Health recorded as " + entry.Assessment.Status
@@ -301,8 +327,13 @@ func (s *server) healthChangeEvents(ctx context.Context, acct state.Account, app
 	return out, nil
 }
 
-// healthConfidenceFlap reports a transition between healthy and unknown.
+// healthConfidenceFlap reports a health entry that changes nothing: a
+// transition between healthy and unknown, an unchanged status, or a first
+// reading of unknown.
 func healthConfidenceFlap(previous, current string) bool {
+	if previous == current || (previous == "" && current == "unknown") {
+		return true
+	}
 	return (previous == "healthy" && current == "unknown") || (previous == "unknown" && current == "healthy")
 }
 
@@ -342,6 +373,17 @@ var auditChangeSummaries = map[string]string{
 	"config.rollback":            "Configuration rolled back%s",
 }
 
+// auditDeploymentSummaries are the account audit kinds that record a new
+// deployment. deployment_audit holds no row for them, so the timeline
+// missed every deploy itself and showed only rollouts (rechecked on rc.391:
+// an app's first deploy was absent). Each maps to the deployment kind the
+// timeline shows.
+var auditDeploymentSummaries = map[string]string{
+	"deploy.local_tarball": "deploy.local_tarball",
+	"deploy.source_ref":    "deploy.source_ref",
+	"app.deployed":         "deploy.created",
+}
+
 func (s *server) auditChangeEvents(ctx context.Context, acct state.Account, app state.App, since, until time.Time, orgActivity bool) ([]api.AppChangeEvent, error) {
 	lister, ok := s.store.(state.CustomerEventLister)
 	if !ok {
@@ -353,6 +395,19 @@ func (s *server) auditChangeEvents(ctx context.Context, acct state.Account, app 
 	}
 	var out []api.AppChangeEvent
 	for _, row := range rows {
+		if kind, ok := auditDeploymentSummaries[row.Kind]; ok {
+			var data struct {
+				DeploymentID string `json:"deployment_id"`
+			}
+			if json.Unmarshal(row.Data, &data) != nil || data.DeploymentID == "" {
+				continue
+			}
+			out = append(out, api.AppChangeEvent{
+				At: row.At.UTC(), Source: api.ChangeSourceDeployment, Kind: kind, DeploymentID: data.DeploymentID,
+				Summary: deploymentChangeSummary(state.AppChangeRow{Kind: kind, DeploymentID: data.DeploymentID}),
+			})
+			continue
+		}
 		format, ok := auditChangeSummaries[row.Kind]
 		if !ok {
 			continue

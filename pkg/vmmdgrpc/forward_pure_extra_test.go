@@ -18,6 +18,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -275,7 +276,7 @@ func TestResolveStreamBridgePath_FallsBackWhenEnvEmpty(t *testing.T) {
 // --- streamBridgeSockPath ----------------------------------------
 
 func TestStreamBridgeSockPath(t *testing.T) {
-	if got := streamBridgeSockPath("inst-1", bridgeIdentity{}); got != "/var/run/faas/stream/inst-1.sock" {
+	if got := streamBridgeSockPath("inst-1", bridgeIdentity{}); got != filepath.Join(streamBridgeSocketDirectory, "inst-1.sock") {
 		t.Errorf("got %q", got)
 	}
 }
@@ -286,7 +287,7 @@ func TestStreamBridgeSockPathForRequestIsUnique(t *testing.T) {
 	if first == second {
 		t.Fatalf("request socket paths collided: %q", first)
 	}
-	wantPrefix := "/var/run/faas/stream/inst-1-"
+	wantPrefix := filepath.Join(streamBridgeSocketDirectory, "inst-1-")
 	if !strings.HasPrefix(first, wantPrefix) || !strings.HasSuffix(first, ".sock") {
 		t.Errorf("request socket path = %q, want %q*.sock", first, wantPrefix)
 	}

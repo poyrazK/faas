@@ -43,8 +43,8 @@ func TestSandboxBackgroundTerminalInput(t *testing.T) {
 	input(sandboxproto.Request{CloseInput: true})
 	out := pollUntilExit(t, f, handle)
 	text := strings.ReplaceAll(string(out.Stdout), "\r", "")
-	if !strings.Contains(text, "33 101\n") || !strings.Contains(text, "got hi\n") || out.ExitCode != 0 {
-		t.Fatalf("terminal output %q, exit %d", text, out.ExitCode)
+	if !strings.Contains(text, "33 101\n") || !strings.Contains(text, "got hi\n") || !exitedZero(out.Command) {
+		t.Fatalf("terminal output %q, exit %v", text, out.ExitCode)
 	}
 }
 
@@ -68,8 +68,8 @@ func TestSandboxTerminalEOFAfterAPartialLine(t *testing.T) {
 	input(sandboxproto.Request{Input: []byte("more\n")})
 	out := pollUntilExit(t, f, handle)
 	text := strings.ReplaceAll(string(out.Stdout), "\r", "")
-	if !strings.Contains(text, "after-eof\n") || !strings.Contains(text, "then more\n") || out.ExitCode != 0 {
-		t.Fatalf("terminal output %q, exit %d", text, out.ExitCode)
+	if !strings.Contains(text, "after-eof\n") || !strings.Contains(text, "then more\n") || !exitedZero(out.Command) {
+		t.Fatalf("terminal output %q, exit %v", text, out.ExitCode)
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/apid/devloop"
+	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/imageupload"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -86,6 +87,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/profilecapture"
 	"github.com/onebox-faas/faas/pkg/apid/projectaccess"
 	"github.com/onebox-faas/faas/pkg/apid/queueleases"
+	"github.com/onebox-faas/faas/pkg/apid/releaseevents"
 	"github.com/onebox-faas/faas/pkg/apid/routejobs"
 	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/apid/servicemap"
@@ -146,9 +148,10 @@ import (
 // wires a stub that returns 503 for every RPC; slices 7-8 replace with a
 // live socket-dialed client.
 type server struct {
+	releasePerformanceCaptureEnabled func() bool
 	// envExec opens non-production values for `gregale env exec`; nil keeps
 	// it off (env_exec.go, ADR-20261128195037 §3).
-	envExec                  envExecOpener
+	envExec                  envvars.Opener
 	apiSandboxProbeClient    *http.Client
 	apiSandboxReceiverClient *http.Client
 	privateTools             *toolregistry.PrivateExecutor
@@ -332,6 +335,10 @@ type server struct {
 	managedPostgresReconciler     *managedpostgres.Reconciler
 	managedPostgresBindings       *managedpostgres.BindingService
 	managedPostgresCutovers       *managedpostgres.CutoverService
+	// devLocalLogins issues developer-database local logins
+	// (ADR-20261203140817); built on first use by devPostgresLocalLogins.
+	devLocalLoginsMu sync.Mutex
+	devLocalLogins   *managedpostgres.LocalLoginService
 	// logArchive reaches the runtime-log archive bucket; nil when this apid
 	// has none configured. The grace sweep erases archived logs through it.
 	logArchive logerasure.Objects
@@ -462,8 +469,10 @@ type server struct {
 	// gatewaydControlFromRegistry resolves the control URL per request from
 	// the compute-node registry (ADR-20261022004500); gatewayControlNext
 	// rotates through the active nodes.
-	gatewaydControlFromRegistry bool
-	gatewayControlNext          atomic.Uint64
+	gatewaydControlFromRegistry    bool
+	cacheInspectionEdgeTargets     []string
+	cacheInspectionEdgeTargetsFile string
+	gatewayControlNext             atomic.Uint64
 	// realtimeClient is retained so the leased fleet adapter can use the local
 	// Unix owner for endpoint registration and connection discovery.
 	realtimeClient *realtime.Client
@@ -1894,6 +1903,8 @@ func newServerWithDeps(
 	s.edgeRules.SealHeaderValue = sealEdgeRuleHeaderValue
 	s.edgeRules.EnvironmentPolicyHost = s.environmentPolicyHost
 	s.edgeRules.RouteSplitGuard = s.routeSplitRuleProblem
+	s.edgeRules.EmergencyRules = s.wafEmergencyRuleSet
+	s.edgeRules.StoredEmergencyRules = s.configuredWAFEmergencyRuleSet
 	s.profileCaptures.Host = profileCaptureHost{s}
 	s.queueLeases.Host = queueLeasesHost{s}
 	s.queueLeases.Waiters = &queueleases.WaiterSlots{}
@@ -2261,8 +2272,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/apps/{slug}/data-api/mcp", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.Enable)))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/data-api/mcp", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.Disable)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/data-api/mcp/read", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDataReadSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("read"))))))
-	mux.HandleFunc("POST /v1/apps/{slug}/data-api/mcp/write", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("write"))))))
-	mux.HandleFunc("POST /v1/apps/{slug}/data-api/mcp/delete", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("delete"))))))
+	mux.HandleFunc("POST /v1/apps/{slug}/data-api/mcp/write", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireScope(api.ScopesDataReadSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("write")))))))
+	mux.HandleFunc("POST /v1/apps/{slug}/data-api/mcp/delete", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireScope(api.ScopesDataReadSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("delete")))))))
 	mux.HandleFunc("GET /v1/apps/{slug}/data-api/connection-budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.appDataAPIConnectionBudget))))
 	mux.HandleFunc("GET /v1/apps/{slug}/data-api/pool-evidence/{binding}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.appDataAPIPoolEvidence))))
 	// ADR-20261031095954: the CLI deploys the runtime apid serves.
@@ -2473,6 +2484,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/orgs/{slug}/owners", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.loadOrg(s.orgOwnersAvailable(s.requireStepUp(5*time.Minute)(s.addOrgOwner)))))))
 	mux.HandleFunc("POST /v1/orgs/{slug}/transfer_ownership", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.loadOrg(s.requireStepUp(5*time.Minute)(s.transferOrgOwnership))))))
 	mux.HandleFunc("POST /v1/orgs/{slug}/moves", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.loadOrg(s.orgMovesAvailable(s.requireStepUp(5*time.Minute)(s.moveIntoOrg)))))))
+	mux.HandleFunc("POST /v1/orgs/{slug}/convert", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.loadOrg(s.orgMovesAvailable(s.requireStepUp(5*time.Minute)(s.convertOrgToPersonal)))))))
 	mux.HandleFunc("GET /v1/invitations/{token}", s.authLimited(s.peekInvitation))
 	// Invitation acceptance requires the invitee's verified browser session.
 	// Bearer keys remain refused; recent MFA follows the invitee's policy.
@@ -2633,6 +2645,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/dev/test-runs/{run_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteScenarioTest))))
 	mux.HandleFunc("POST /v1/dev/sessions/{project}/syncs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.recordDevSync)))))
 	mux.HandleFunc("POST /v1/dev/sessions/{project}/seed", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.seedDevSessionFromEnvironmentBranch)))))
+	mux.HandleFunc("POST /v1/dev/sessions/{project}/postgres/local-logins", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.issueDevPostgresLocalLogin)))))
+	mux.HandleFunc("DELETE /v1/dev/sessions/{project}/postgres/local-logins/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.revokeDevPostgresLocalLogin)))))
 	mux.HandleFunc("GET /v1/dev/sessions/{project}/history", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listDevSyncHistory))))
 	mux.HandleFunc("GET /v1/apps/{slug}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployTargetReadSurface...)(s.getApp))))
 	// App-owned raw TCP listeners. The public port is stable and the
@@ -3083,6 +3097,14 @@ func (s *server) handler() http.Handler {
 	// (a customer who shouldn't see a route set on app X
 	// cannot enumerate it through this endpoint).
 	mux.HandleFunc("GET /v1/apps/{slug}/routes", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getAppRoutes)))
+	mux.HandleFunc("GET /v1/apps/{slug}/routes/traffic", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getAppRouteTraffic)))
+	mux.HandleFunc("GET /v1/apps/{slug}/routes/releases", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppRouteReleases))))
+	mux.HandleFunc("POST /v1/apps/{slug}/routes/verdicts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.saveAppRouteReleaseVerdict))))
+	mux.HandleFunc("GET /v1/apps/{slug}/deployments/{id}/route-verdicts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAppRouteReleaseVerdicts))))
+	mux.HandleFunc("GET /v1/apps/{slug}/deployments/{id}/route-review", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppRouteReleaseReview))))
+	mux.HandleFunc("POST /v1/apps/{slug}/deployments/{id}/route-review", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.saveAppRouteReleaseReview))))
+	mux.HandleFunc("GET /v1/apps/{slug}/deployments/{id}/route-reviews", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAppRouteReleaseReviews))))
+	mux.HandleFunc("GET /v1/apps/{slug}/deployments/{id}/route-review-window", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppRouteReleaseReviewWindow))))
 	mux.HandleFunc("GET /v1/apps/{slug}/audit/requests", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppRequestAudit))))
 	mux.HandleFunc("GET /v1/apps/{slug}/discovered-routes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAppDiscoveredRoutes))))
 	// ADR-091 D20.5 amendment / issue #881 — per-route throttle
@@ -3707,6 +3729,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/apps/{slug}/rollbacks/{operation}", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getCheckedRollback)))
 	mux.HandleFunc("POST /v1/apps/{slug}/rollback", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.rollbackApp)))))
 	// ADR-20261023181931: rollbacks that restore the database.
+	mux.HandleFunc("GET /v1/apps/{slug}/database-switches/rollback-preview", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.previewRollbackDatabaseRestore)))
 	mux.HandleFunc("GET /v1/apps/{slug}/database-switches", s.authLimited(s.requireScope(api.ScopesReadSurface...)(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
 		s.listDatabaseSwitches(w, r, acct, false)
 	})))
@@ -3880,6 +3903,12 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/actions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CreateAction)))))
 	mux.HandleFunc("GET /v1/browser-profiles", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListBrowserProfiles)))))
 	mux.HandleFunc("DELETE /v1/browser-profiles/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteBrowserProfile)))))
+	// ADR-20261203195815 §3: an organization's browser profiles.
+	mux.HandleFunc("GET /v1/orgs/{organization}/browser-profiles", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListOrgBrowserProfiles)))))
+	mux.HandleFunc("POST /v1/orgs/{organization}/browser-profiles", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreateOrgBrowserProfile))))))
+	mux.HandleFunc("DELETE /v1/orgs/{organization}/browser-profiles/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteOrgBrowserProfile)))))
+	mux.HandleFunc("GET /v1/desktop-profiles", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListDesktopProfiles)))))
+	mux.HandleFunc("DELETE /v1/desktop-profiles/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteDesktopProfile)))))
 	// ADR-20261201081510 §5: browser session recordings.
 	mux.HandleFunc("GET /v1/browser-recordings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListRecordings)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/recording", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetRecording)))))
@@ -3895,6 +3924,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandbox-egress-proxies", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListEgressProxies)))))
 	mux.HandleFunc("POST /v1/sandbox-egress-proxies", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreateEgressProxy))))))
 	mux.HandleFunc("DELETE /v1/sandbox-egress-proxies/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteEgressProxy)))))
+	mux.HandleFunc("GET /v1/sandbox-browser-challenge-channels", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetChallengeChannels)))))
+	mux.HandleFunc("PUT /v1/sandbox-browser-challenge-channels", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutChallengeChannels))))))
 	mux.HandleFunc("GET /v1/sandbox-egress-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetEgressPolicy)))))
 	mux.HandleFunc("PUT /v1/sandbox-egress-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutEgressPolicy))))))
 	// ADR-20261027090013 §11: exposed ports. Exposing or reading one port
@@ -4006,6 +4037,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/event-schemas:preview-rollout", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.appEvents.PreviewEventSchemaRollout))))
 	mux.HandleFunc("GET /v1/apps/{slug}/event-subscriptions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.appEvents.ListEventSubscriptions))))
 	mux.HandleFunc("GET /v1/apps/{slug}/event-subscriptions/{subscriptionID}/replay-preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.appEvents.PreviewEventReplay))))
+	mux.HandleFunc("POST /v1/apps/{slug}/event-subscriptions/impact-preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.appEvents.PreviewEventRoutingImpact))))
 	mux.HandleFunc("GET /v1/apps/{slug}/workflow-event-replay-preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.previewWorkflowEventReplay))))
 	mux.HandleFunc("POST /v1/apps/{slug}/event-subscriptions/{subscriptionID}/replays", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.appEvents.CreateEventReplayBackfill)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/workflow-event-replays", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.appEvents.CreateWorkflowEventReplayBackfill)))))
@@ -4283,6 +4315,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/release-sets", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listProjectReleaseSets))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/release-sets/active", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getActiveProjectReleaseSet))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/release-sets/{release}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getProjectReleaseSet))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/release-sets/activations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listProjectReleaseActivations))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/release-sets/activations/{activation}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getProjectReleaseActivationDiff))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/release-sets/staging", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.stageCheckedProjectRelease))))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/release-sets/staging/{stage}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getProjectReleaseStage))))
 	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/release-sets/staging/{stage}", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.cancelProjectReleaseStage))))))
@@ -4330,6 +4364,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/config", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getProjectEnvironmentConfig))))
 	mux.HandleFunc("PUT /v1/projects/{slug}/environments/{environment}/config", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.updateProjectEnvironmentConfig)))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/config/diff", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.diffProjectEnvironmentConfig))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/config/versions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listProjectEnvironmentConfigVersions))))
 	// ADR-1139: secrets shared by every service of a project environment.
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/secrets", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.projectSecrets().List))))
 	mux.HandleFunc("PUT /v1/projects/{slug}/environments/{environment}/secrets/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.projectSecrets().Set))))
@@ -4437,7 +4472,16 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/apps/{slug}/edge-rules", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.edgeRules.ListEdgeRulesForApp))))
 	mux.HandleFunc("POST /v1/apps/{slug}/edge-rules", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.edgeRules.CreateEdgeRule)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/edge-rules/{id}/cache-check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.checkEdgeRuleCache)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/edge-rules/{id}/cache-inspect", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.inspectEdgeRuleCache))))
+	mux.HandleFunc("GET /v1/apps/{slug}/cache-saved-checks", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listCacheSavedChecks))))
+	mux.HandleFunc("POST /v1/apps/{slug}/cache-saved-checks", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createCacheSavedCheck)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/cache-saved-checks/{check_id}/run", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.runCacheSavedCheck))))
+	mux.HandleFunc("PATCH /v1/apps/{slug}/cache-saved-checks/{check_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setCacheSavedCheckVersion))))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/cache-saved-checks/{check_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteCacheSavedCheck))))
 	mux.HandleFunc("POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createCacheRefresh)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/recheck", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.recheckCacheRefresh))))
+	mux.HandleFunc("POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/recheck-all", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.recheckAllCacheRefreshRoutes))))
+	mux.HandleFunc("POST /v1/apps/{slug}/edge-rules/{id}/cache-refresh/{receipt_id}/save-check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.saveCacheRefreshCheck))))
 	mux.HandleFunc("GET /v1/apps/{slug}/cache-refresh-plan", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getCacheDeployPlan))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/cache-refresh-plan", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setCacheDeployPlan))))
 	mux.HandleFunc("PATCH /v1/apps/{slug}/cache-refresh-plan", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setCacheWakeRefillPause))))
@@ -4471,7 +4515,7 @@ func (s *server) handler() http.Handler {
 				return
 			}
 			allow = "GET, HEAD, POST"
-		case resource == "cache-check":
+		case resource == "cache-check" || resource == "cache-inspect":
 			allow = "POST"
 		default:
 			r.Pattern = ""
@@ -4493,6 +4537,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/apps/{slug}/edge-rules/events", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.edgeRules.ListEdgeRuleEvents))))
 	// ADR-831 amendment 13: the WAF false-positive review and one-step exclusions.
 	mux.HandleFunc("GET /v1/apps/{slug}/edge-rules/waf-review", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.edgeRules.GetEdgeWAFReview))))
+	mux.HandleFunc("GET /v1/apps/{slug}/edge-rules/waf-emergency", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.edgeRules.GetEdgeWAFEmergency))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.edgeRules.ExcludeEdgeWAFEmergencyRule))))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/edge-rules/waf-emergency/{rule}/exclusion", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.edgeRules.IncludeEdgeWAFEmergencyRule))))
 	mux.HandleFunc("POST /v1/edge-rules/{id}/waf-exclusions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.edgeRules.UpdateEdgeWAFExclusions)))))
 	// ADR-963 reusable edge-rule lists (account scope).
 	mux.HandleFunc("GET /v1/edge-rule-lists", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.edgeRules.ListEdgeRuleLists))))
@@ -5045,6 +5092,8 @@ func (s *server) handler() http.Handler {
 	// id. CSV and NDJSON are both metadata-only; request bodies and headers are
 	// never captured.
 	mux.HandleFunc("GET /v1/apps/{slug}/debug/requests/export", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.debugTelemetryExportHandler))))
+	mux.HandleFunc("GET /v1/apps/{slug}/debug/requests/route-recovery", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.debugRouteRecoveryHandler))))
+	mux.HandleFunc("GET /v1/apps/{slug}/debug/requests/route-discovery", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.debugRouteDiscoveryHandler))))
 	mux.HandleFunc("GET /v1/apps/{slug}/debug/requests/{req_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.debugTelemetryGetHandler))))
 	mux.HandleFunc("GET /v1/apps/{slug}/debug/requests/{req_id}/evidence", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.debugRequestEvidenceHandler))))
 	mux.HandleFunc("GET /v1/apps/{slug}/debug/requests/{req_id}/sandbox-scenario-draft", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getDebugSandboxScenarioDraft))))
@@ -5058,6 +5107,9 @@ func (s *server) handler() http.Handler {
 	// ADR-127 PR-B: deployment-vs-deployment compare (POST body
 	// holds the two deployment_ids + optional route filter).
 	mux.HandleFunc("POST /v1/apps/{slug}/debug/compare", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.debugCompareHandler))))
+	mux.HandleFunc("GET /v1/apps/{slug}/release-performance-snapshots", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listReleasePerformanceSnapshots))))
+	mux.HandleFunc("GET /v1/apps/{slug}/release-performance-snapshots/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getReleasePerformanceSnapshot))))
+	mux.HandleFunc("POST /v1/apps/{slug}/release-performance-snapshots", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.saveReleasePerformanceSnapshot))))
 	// ADR-127: replay a retained request through its enabled mirror rule.
 	// Idempotent-wrapped because a retried POST after a network blip must
 	// not enqueue duplicate replay invocations.
@@ -5298,6 +5350,9 @@ func (s *server) handler() http.Handler {
 	// Egress denials and abuse signals, fleet-wide (ADR-20261127100000).
 	mux.HandleFunc("GET /v1/admin/obs/egress",
 		s.authLimited(s.requireOperatorSessionRead(s.obsEgress)))
+	// WAF emergency rule matches by rule and app (ADR-20261202210153 amendment 2).
+	mux.HandleFunc("GET /v1/admin/obs/waf-emergency",
+		s.authLimited(s.requireOperatorSessionRead(s.obsWAFEmergency)))
 	mux.HandleFunc("GET /v1/admin/obs/nodes/{name}/heartbeats",
 		s.authLimited(s.requireOperatorRead(s.obsNodeHeartbeats)))
 	mux.HandleFunc("GET /v1/admin/obs/nodes/{name}/probe-notifications",
@@ -5663,8 +5718,36 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/deployments/{id}/release-outcome", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.recordReleaseOutcomeCheck)))))
 	// Release diff (ADR-20261021101117).
 	mux.HandleFunc("GET /v1/deployments/{id}/diff", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getReleaseDiff)))
+	mux.HandleFunc("GET /v1/deployments/{id}/diff/activations", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listReleaseDiffActivations)))
 	// ADR-20261022120744: one release's phase and history.
 	mux.HandleFunc("GET /v1/deployments/{id}/timeline", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getReleaseTimeline)))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/impact", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.RoutingImpact)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.RoutingRecovery)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/status", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.RoutingRecoveryStatus)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-handlers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.ListIncidentHandlerRetrySelections)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.releaseEventsRoute(releaseevents.Handler.RetryRoutingRecoveryItem))))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.ListRetryBatches)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.CreateRetryBatch)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.RetryBatch)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.CancelRetryBatch)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handler", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.RetryBatchHandler)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.ListHandlerRetrySelections)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.CreateHandlerRetrySelection)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.HandlerRetrySelection)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/follow-up", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.PreviewHandlerFollowup)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/follow-up", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.CreateHandlerFollowup)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/retry-batches/{batch_id}/retry-handlers/{selection_id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.CancelHandlerRetrySelection)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.RecheckRoutingReceipt)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt-watches", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.StartReceiptWatch)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery/receipt-watches/{watch_id}/review", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.ReviewReceiptWatch)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-routing-incidents/{incident_id}/recovery", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.RoutingRecovery)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-recovery", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.PreviewRecovery)))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-handler-check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.HandlerCheck)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-handler-check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseEventsRoute(releaseevents.Handler.HandlerCheck)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-recovery", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.releaseEventsRoute(releaseevents.Handler.ApplyRecovery))))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-recovery/executions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.PreviewExecutionRecovery)))))
+	mux.HandleFunc("POST /v1/deployments/{id}/event-recovery/executions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.releaseEventsRoute(releaseevents.Handler.ApplyExecutionRecovery))))))
+	mux.HandleFunc("GET /v1/deployments/{id}/event-recovery/executions/{jobID}/items", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseEventsRoute(releaseevents.Handler.ListExecutionRecoveryItems)))))
 	// Scheduled releases (ADR-20261021152201).
 	mux.HandleFunc("GET /v1/scheduled-releases", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listScheduledReleases)))
 	mux.HandleFunc("GET /v1/deployments/{id}/schedule", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getDeploymentSchedule)))
@@ -6226,6 +6309,7 @@ func (s *server) handler() http.Handler {
 	mux.Handle("GET /dashboard/orgs/{slug}/transfer", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardOrgTransfer))))
 	mux.Handle("GET /dashboard/orgs/{slug}/delete", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardOrgDelete))))
 	mux.Handle("GET /dashboard/orgs/{slug}/move", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardOrgMove))))
+	mux.Handle("GET /dashboard/orgs/{slug}/convert", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardOrgConvert))))
 	mux.Handle("GET /dashboard/orgs/{slug}/owners/add", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardOrgOwnerAdd))))
 	mux.Handle("GET /dashboard/orgs/{slug}/owners/remove", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardOrgOwnerRemove))))
 	mux.Handle("POST /dashboard/mfa", s.dashboardAuthChain(middleware.AuthLimitConfig{
@@ -6356,6 +6440,8 @@ func (s *server) handler() http.Handler {
 	mux.Handle("POST /dashboard/jobs/{name}/runs/{id}/replay-failed", s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardReplayFailedJobRun))))
 	// Unified customer failure inbox. These actions use the same named CSRF
 	// envelope and source transition as the app-scoped JSON DLQ endpoints.
+	mux.Handle("POST "+dashboardEventDetailReplayPath, s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardReplayEventRecipient))))
+	mux.Handle("POST "+dashboardEventRoutingRetryPath, s.dashboardChain(s.sessionAuth(http.HandlerFunc(s.dashboardRetryEventRouting))))
 	mux.Handle("POST /dashboard/failed-events/replay-all", s.dashboardChain(s.sessionAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.dashboardFailedEventsBulkAction(w, r, "replay")
 	}))))

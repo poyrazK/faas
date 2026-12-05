@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from gregale_sandbox_e2b import (
     CommandExitException,
+    InvalidArgumentException,
     NotFoundException,
     PtySize,
     Sandbox,
@@ -287,6 +288,36 @@ class ShimTest(unittest.TestCase):
         custom = Sandbox("my-template", **self.opts)
         self.assertEqual(custom.sandbox_id, ID)
         self.assertEqual(self.fake.created, {"template": "my-template"})
+
+    def test_create_names_an_egress_proxy_on_a_web_session(self) -> None:
+        # adr: 20261202083459 §1 — an egress proxy implies network web.
+        Sandbox.create("base", egress_proxy="office", **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "network": {"mode": "web", "egress_proxy": "office"}})
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", network="none", egress_proxy="office", **self.opts)
+
+    def test_create_caps_actions_and_names_an_org_profile(self) -> None:
+        # adr: 20261203195815 §2, §4 — an organization's profile by slug and
+        # the session's own action cap.
+        Sandbox.create("base", network="web", browser=True, browser_profile="crm", browser_profile_org="acme",
+                       browser_profile_mode="read_only", max_actions=40, **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "network": {"mode": "web"}, "browser": True,
+                                             "browser_profile": {"name": "crm", "mode": "read_only", "org": "acme"},
+                                             "max_actions": 40})
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", network="web", browser=True, browser_profile_org="acme", **self.opts)
+
+    def test_create_sets_locale_timezone_and_geolocation(self) -> None:
+        # adr: 20261204171327 §1, §5
+        Sandbox.create("base", network="web", browser=True, locale="de-DE", timezone="Europe/Berlin",
+                       geolocation=(52.52, 13.405), **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "network": {"mode": "web"}, "browser": True,
+                                             "locale": "de-DE", "timezone": "Europe/Berlin",
+                                             "geolocation": {"latitude": 52.52, "longitude": 13.405}})
+        Sandbox.create("base", browser=True, geolocation=(1, 2, 50), **self.opts)
+        self.assertEqual(self.fake.created["geolocation"], {"latitude": 1.0, "longitude": 2.0, "accuracy": 50})
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", browser=True, geolocation=(1,), **self.opts)
 
     def test_browser_starts_chromium_and_answers_its_cdp_endpoint(self) -> None:
         # adr: 20261201180101 §1 — browser() starts Chromium once and hands

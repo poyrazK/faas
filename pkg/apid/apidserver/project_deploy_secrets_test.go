@@ -48,7 +48,7 @@ func projectSecretArchive(t *testing.T) []byte {
 	return projectSecretArchiveCompose(t, projectSecretDefaultCompose)
 }
 
-func projectSecretArchiveCompose(t *testing.T, composeYAML string) []byte {
+func projectSecretArchiveCompose(t *testing.T, composeYAML string, withManifest ...bool) []byte {
 	t.Helper()
 	var b bytes.Buffer
 	gz := gzip.NewWriter(&b)
@@ -68,6 +68,15 @@ func projectSecretArchiveCompose(t *testing.T, composeYAML string) []byte {
 	}
 	if _, err := tw.Write(compose); err != nil {
 		t.Fatal(err)
+	}
+	if len(withManifest) > 0 && withManifest[0] {
+		body := []byte("schema_version: 1\n")
+		if err := tw.WriteHeader(&tar.Header{Name: "repo/gregale.yml", Mode: 0600, Size: int64(len(body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(body); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
@@ -113,7 +122,12 @@ func projectSecretsRequest(t *testing.T, s *server, key, path string, secrets st
 	return projectSecretsRequestCompose(t, s, key, path, secrets, fields, projectSecretDefaultCompose)
 }
 
-func projectSecretsRequestCompose(t *testing.T, s *server, key, path string, secrets string, fields map[string]string, composeYAML string) *httptest.ResponseRecorder {
+func projectSecretsRequestCompose(t *testing.T, s *server, key, path string, secrets string, fields map[string]string, composeYAML string, withManifest ...bool) *httptest.ResponseRecorder {
+	t.Helper()
+	return projectSourceTestRequest(t, s, key, path, secrets, fields, projectSecretArchiveCompose(t, composeYAML, withManifest...))
+}
+
+func projectSourceTestRequest(t *testing.T, s *server, key, path, secrets string, fields map[string]string, source []byte) *httptest.ResponseRecorder {
 	t.Helper()
 	var b bytes.Buffer
 	w := multipart.NewWriter(&b)
@@ -137,7 +151,7 @@ func projectSecretsRequestCompose(t *testing.T, s *server, key, path string, sec
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Write(projectSecretArchiveCompose(t, composeYAML)); err != nil {
+	if _, err := p.Write(source); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.Close(); err != nil {

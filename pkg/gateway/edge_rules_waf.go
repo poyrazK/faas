@@ -147,6 +147,10 @@ const (
 	// (api.EdgeWAFInlineAccountSharePercent), so other accounts were served
 	// first. One account's own load, not a node capacity shortfall.
 	WAFInlineSkipAccountShare = "account_share"
+	// WAFInlineSkipNetworkBudget: the client's network (/24, IPv6 /48) had
+	// used its share of the app's WAF emergency budget (ADR-20261202210153
+	// amendment 4). Emergency checks only.
+	WAFInlineSkipNetworkBudget = "network_budget"
 )
 
 // WAFInlineChecker scores a sample's headers and URI on the request
@@ -181,10 +185,15 @@ func (h *Handler) WithWAFInlineChecker(checker WAFInlineChecker) *Handler {
 // blocked. For an account the edge_waf_blocking platform flag leaves out,
 // warn and block rules are inspected as observe (ADR-20261023113721).
 func (h *Handler) applyEdgeRuleWAF(w http.ResponseWriter, r *http.Request, app App, rec *statusRecorder) (handled bool, submit func()) {
+	return h.applyEdgeRuleWAFBody(w, r, app, rec, &wafInlineBody{})
+}
+
+// applyEdgeRuleWAFBody is applyEdgeRuleWAF with the request's in-path body
+// read, which the emergency check (ADR-20261202210153) may already have done.
+func (h *Handler) applyEdgeRuleWAFBody(w http.ResponseWriter, r *http.Request, app App, rec *statusRecorder, body *wafInlineBody) (handled bool, submit func()) {
 	var submits []func()
-	var body wafInlineBody
 	for _, rule := range h.matchEdgeRuleWAF(r, app) {
-		handled, submit := h.applyEdgeRuleWAFRule(w, r, app, rec, rule, &body)
+		handled, submit := h.applyEdgeRuleWAFRule(w, r, app, rec, rule, body)
 		if handled {
 			return true, nil
 		}

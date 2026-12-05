@@ -168,6 +168,59 @@ func TestAuthDatabaseCost(t *testing.T) {
 	}
 }
 
+// The Auth app is a deployed app: a full plan is refused before init makes
+// and waits for a database it could not use.
+func TestAuthAppRoom(t *testing.T) {
+	full := api.AccountResponse{Plan: "hobby", AppCount: 5, Limits: api.AccountLimits{DeployedApps: 5}}
+	if err := main.AuthAppRoom(full); err == nil || !strings.Contains(err.Error(), "allows 5 deployed apps and 5 are in use") {
+		t.Errorf("full plan: %v", err)
+	}
+	if err := main.AuthAppRoom(api.AccountResponse{Plan: "hobby", AppCount: 4, Limits: api.AccountLimits{DeployedApps: 5}}); err != nil {
+		t.Errorf("one place left: %v", err)
+	}
+	if err := main.AuthAppRoom(api.AccountResponse{Plan: "scale", AppCount: 900}); err != nil {
+		t.Errorf("no limit reported: %v", err)
+	}
+}
+
+// A new Auth app without an email provider cannot confirm sign-ups, so init
+// says so first; one with a provider, or with autoconfirm, needs no step.
+func TestAuthInitEmailStep(t *testing.T) {
+	var settings main.AuthPublicSettings
+	settings.Signup.Enabled = true
+	if !main.AuthNeedsEmailProvider(settings) {
+		t.Error("open sign-up with no provider must ask for one")
+	}
+	settings.Signup.Autoconfirm = true
+	if main.AuthNeedsEmailProvider(settings) {
+		t.Error("autoconfirm sends no confirmation")
+	}
+	settings.Signup.Autoconfirm, settings.Email.Configured = false, true
+	if main.AuthNeedsEmailProvider(settings) {
+		t.Error("a configured provider sends it")
+	}
+	if step := main.AuthEmailStep("shop-auth"); !strings.Contains(step, "gregale auth config shop-auth --email-provider resend") || !strings.Contains(step, "email_provider_unconfigured") {
+		t.Errorf("step = %q", step)
+	}
+}
+
+// A custom domain added after the Auth app was made moves the app's URL but
+// not the issuer its tokens carry (AUTH_EXTERNAL_URL is fixed at creation).
+func TestAuthIssuerMoved(t *testing.T) {
+	var settings main.AuthPublicSettings
+	if got := main.AuthIssuerMoved(settings, "https://auth.shop.example/auth/v1"); got != "" {
+		t.Errorf("an app without the issuer field must not warn: %q", got)
+	}
+	settings.Issuer = "https://shop-auth.gregale.app/auth/v1"
+	if got := main.AuthIssuerMoved(settings, settings.Issuer); got != "" {
+		t.Errorf("same issuer warned: %q", got)
+	}
+	got := main.AuthIssuerMoved(settings, "https://auth.shop.example/auth/v1")
+	if !strings.Contains(got, "issued by https://shop-auth.gregale.app/auth/v1") || !strings.Contains(got, "custom domains are not supported") {
+		t.Errorf("warning = %q", got)
+	}
+}
+
 func TestWireAuthProjectNeverOverwrites(t *testing.T) {
 	dir := writeAuthProject(t, map[string]string{
 		"package.json":           "{\n  \"dependencies\": {\n    \"next\": \"^15.0.0\"\n  }\n}\n",

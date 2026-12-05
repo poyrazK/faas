@@ -3616,6 +3616,17 @@ message RunSandboxPause {
   string capture_id = 1;
 }
 
+// RunSandboxLocale is a browser session's locale, timezone and location
+// (ADR-20261204171327 §3): empty strings and has_geo false are unset.
+message RunSandboxLocale {
+  string locale = 1;
+  string timezone = 2;
+  bool has_geo = 3;
+  double latitude = 4;
+  double longitude = 5;
+  int32 accuracy_m = 6;
+}
+
 message RunSandboxStart {
   string instance = 1;
   string sandbox_id = 2;
@@ -3723,6 +3734,9 @@ message RunSandboxStart {
   // session (egress_proxy_unavailable), never sending it out unproxied.
   string egress_proxy_id = 33;
   bytes egress_proxy_sealed = 34;
+  // ADR-20261204171327 §3: the browser's locale, timezone and location,
+  // which vmmd puts in gregale-browser's start command.
+  RunSandboxLocale locale = 35;
 }
 
 // RunSandboxAction is one browser action on a live session
@@ -3799,6 +3813,16 @@ message RunSandboxDesktopAction {
   string target = 12;
   // settle_ms is the wait after the command before the screenshot.
   int32 settle_ms = 13;
+  // ADR-20261124075005 amendment 9: ref is an element of the last tree and
+  // element_action what an element action does to it (set_text's text is
+  // the action's); scope is what a tree reads, window or all, its program
+  // filter in app.
+  int32 ref = 14;
+  string element_action = 15;
+  string scope = 16;
+  // triple clicks three times (ADR-20261124075005 amendment 11); double
+  // is set with it, so a peer older than the field double clicks.
+  bool triple = 17;
 }
 
 // RunSandboxActionDone is an action's end: the command's exit code and
@@ -4035,6 +4059,15 @@ message RunSandboxBrowserProfile {
   string storage_key = 3;
   bytes sealed_key = 4;
   int64 max_bytes = 5;
+  // "desktop" for a desktop profile, a desktop user's home
+  // (ADR-20261124075005 amendment 10); empty is a browser profile. vmmd
+  // refuses a kind that does not match the session.
+  string kind = 6;
+  // owner_id is the profile's owner namespace: the session's account for a
+  // personal profile, the organization for an org one
+  // (ADR-20261203195815 §1). storage_key sits under it. Empty means the
+  // session's account (callers before the field).
+  string owner_id = 7;
 }
 
 // A browser session's recording (ADR-20261201081510 §1): max_bytes is what

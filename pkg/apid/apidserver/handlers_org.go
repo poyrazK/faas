@@ -243,19 +243,36 @@ func (s *server) softDeleteOrg(w http.ResponseWriter, r *http.Request, acct stat
 	if !ok {
 		return
 	}
+	if problem := s.deleteEmptyOrg(r.Context(), org); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+
+	s.audit.Emit(r.Context(), "org.deleted", &acct.ID, map[string]any{
+		"org_id": org.ID,
+		"slug":   org.Slug,
+		"soft":   true,
+	})
+	s.mailOrgSecurityEvent(r.Context(), "org_deleted", org.ID,
+		s.orgMemberLabel(r.Context(), acct.ID)+" deleted the organization and ended its subscription", s.orgAdminIDs(r.Context(), org.ID)...)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// deleteEmptyOrg deletes an organization that holds no apps and ends its
+// subscription at the end of the period. Deleting and converting to a
+// personal account (ADR-20261204061753) both end here.
+func (s *server) deleteEmptyOrg(ctx context.Context, org state.Org) *api.Problem {
 	// Organizations are never purged, so deleting one with apps left them,
 	// their deployments, secrets and artifacts, in place forever, and blocked
 	// their creators' own account erasure (bug hunt 2026-10-28 B20).
 	if lister, ok := s.store.(state.OrgAppLister); ok {
-		apps, err := lister.ListAppsByOrg(r.Context(), org.ID)
+		apps, err := lister.ListAppsByOrg(ctx, org.ID)
 		if err != nil {
-			api.WriteProblem(w, api.ErrCapacity("could not check the organization's apps; try again"))
-			return
+			return api.ErrCapacity("could not check the organization's apps; try again")
 		}
 		if len(apps) > 0 {
-			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Organization has apps",
-				fmt.Sprintf("delete the organization's %d apps before deleting the organization", len(apps))))
-			return
+			return api.NewProblem(http.StatusConflict, api.CodeConflict, "Organization has apps",
+				fmt.Sprintf("delete the organization's %d apps before deleting the organization", len(apps)))
 		}
 	}
 	// A deleted organization must not keep paying (Hunt 17 H17-2), and
@@ -274,19 +291,7 @@ func (s *server) softDeleteOrg(w http.ResponseWriter, r *http.Request, acct stat
 		}
 		return nil
 	}
-	if problem := postgresaccess.DeleteOrganization(r.Context(), s.store, s.managedPostgres, org, endBilling); problem != nil {
-		api.WriteProblem(w, problem)
-		return
-	}
-
-	s.audit.Emit(r.Context(), "org.deleted", &acct.ID, map[string]any{
-		"org_id": org.ID,
-		"slug":   org.Slug,
-		"soft":   true,
-	})
-	s.mailOrgSecurityEvent(r.Context(), "org_deleted", org.ID,
-		s.orgMemberLabel(r.Context(), acct.ID)+" deleted the organization and ended its subscription", s.orgAdminIDs(r.Context(), org.ID)...)
-	w.WriteHeader(http.StatusNoContent)
+	return postgresaccess.DeleteOrganization(ctx, s.store, s.managedPostgres, org, endBilling)
 }
 
 // getOrgSeatUsage returns {used, limit, plan} for the active org.

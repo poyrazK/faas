@@ -13,20 +13,29 @@ import (
 // holds less than its share of the pool, then to the rest in arrival order.
 // One account's flood of matching requests across its apps therefore cannot
 // keep another account's checks waiting until they fail open as busy.
+//
+// A pool with a network share (withNetworkShare) also bounds what one client
+// network may hold while slots are contended: a check whose network already
+// holds its share does not wait for a slot (overNetwork), so one network's
+// flood cannot keep the slots busy and leave other networks' checks to fail
+// open as busy (ADR-20261202210153 amendment 5).
 type slotPool struct {
-	size  int
-	share int
+	size     int
+	share    int
+	netShare int // 0: no network share
 
-	mu     sync.Mutex
-	busy   int
-	held   map[string]int // granted slots by tenant
-	queued map[string]int // within-share waiters by tenant
-	within []*slotWaiter
-	over   []*slotWaiter
+	mu      sync.Mutex
+	busy    int
+	held    map[string]int // granted slots by tenant
+	heldNet map[string]int // granted slots by network
+	queued  map[string]int // within-share waiters by tenant
+	within  []*slotWaiter
+	over    []*slotWaiter
 }
 
 type slotWaiter struct {
 	tenant  string
+	network string
 	within  bool
 	ready   chan struct{}
 	granted bool
@@ -37,29 +46,50 @@ type slotWaiter struct {
 func newSlotPool(size, sharePercent int) *slotPool {
 	size = max(size, 1)
 	return &slotPool{
-		size:   size,
-		share:  max(size*sharePercent/100, 1),
-		held:   map[string]int{},
-		queued: map[string]int{},
+		size:    size,
+		share:   max(size*sharePercent/100, 1),
+		held:    map[string]int{},
+		heldNet: map[string]int{},
+		queued:  map[string]int{},
 	}
+}
+
+// withNetworkShare lets one client network hold sharePercent of the slots
+// (at least one) while every slot is busy.
+func (p *slotPool) withNetworkShare(sharePercent int) *slotPool {
+	p.netShare = max(p.size*sharePercent/100, 1)
+	return p
 }
 
 // acquire takes a slot for tenant, waiting up to wait when every slot is
 // busy. When it times out, overShare reports that the tenant was waiting
 // beyond its share: other tenants were served first.
 func (p *slotPool) acquire(tenant string, wait time.Duration) (ok, overShare bool) {
+	ok, overShare, _ = p.acquireFor(tenant, "", wait)
+	return ok, overShare
+}
+
+// acquireFor is acquire for a check from a client network. A free slot goes
+// to any check; when none is free, a check whose network already holds the
+// pool's network share fails at once with overNetwork rather than wait. An
+// empty network has no share.
+func (p *slotPool) acquireFor(tenant, network string, wait time.Duration) (ok, overShare, overNetwork bool) {
 	p.mu.Lock()
 	if p.busy < p.size {
-		p.grantLocked(tenant)
+		p.grantLocked(tenant, network)
 		p.mu.Unlock()
-		return true, false
+		return true, false, false
+	}
+	if p.netShare > 0 && network != "" && p.heldNet[network] >= p.netShare {
+		p.mu.Unlock()
+		return false, false, true
 	}
 	if wait <= 0 {
 		over := p.held[tenant] >= p.share
 		p.mu.Unlock()
-		return false, over
+		return false, over, false
 	}
-	w := &slotWaiter{tenant: tenant, ready: make(chan struct{})}
+	w := &slotWaiter{tenant: tenant, network: network, ready: make(chan struct{})}
 	if p.held[tenant]+p.queued[tenant] < p.share {
 		w.within = true
 		p.queued[tenant]++
@@ -73,13 +103,13 @@ func (p *slotPool) acquire(tenant string, wait time.Duration) (ok, overShare boo
 	defer t.Stop()
 	select {
 	case <-w.ready:
-		return true, false
+		return true, false, false
 	case <-t.C:
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if w.granted {
-		return true, false
+		return true, false, false
 	}
 	if w.within {
 		p.within = slices.DeleteFunc(p.within, func(x *slotWaiter) bool { return x == w })
@@ -87,15 +117,26 @@ func (p *slotPool) acquire(tenant string, wait time.Duration) (ok, overShare boo
 	} else {
 		p.over = slices.DeleteFunc(p.over, func(x *slotWaiter) bool { return x == w })
 	}
-	return false, !w.within
+	return false, !w.within, false
 }
 
 // release frees tenant's slot, handing it straight to the next waiter.
 func (p *slotPool) release(tenant string) {
+	p.releaseFor(tenant, "")
+}
+
+// releaseFor frees the slot acquireFor gave tenant's check from network,
+// handing it straight to the next waiter.
+func (p *slotPool) releaseFor(tenant, network string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.held[tenant]--; p.held[tenant] <= 0 {
 		delete(p.held, tenant)
+	}
+	if network != "" {
+		if p.heldNet[network]--; p.heldNet[network] <= 0 {
+			delete(p.heldNet, network)
+		}
 	}
 	p.busy--
 	var w *slotWaiter
@@ -108,14 +149,17 @@ func (p *slotPool) release(tenant string) {
 	default:
 		return
 	}
-	p.grantLocked(w.tenant)
+	p.grantLocked(w.tenant, w.network)
 	w.granted = true
 	close(w.ready)
 }
 
-func (p *slotPool) grantLocked(tenant string) {
+func (p *slotPool) grantLocked(tenant, network string) {
 	p.busy++
 	p.held[tenant]++
+	if network != "" {
+		p.heldNet[network]++
+	}
 }
 
 func (p *slotPool) dequeuedLocked(w *slotWaiter) {

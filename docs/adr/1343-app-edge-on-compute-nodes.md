@@ -191,8 +191,12 @@ Two mechanisms carry this out without an operator step:
   The edge keeps answering tunnel traffic and sends every request to the
   other active nodes. That is a planned route, so it does not count as a
   local-gateway fallback (`gatewayd_public_edge_node_drained` is 1 instead).
-  The edge withdraws only while the registry is readable and another node is
-  active: a drain must not move traffic to nowhere.
+  The local path requires an active entry in the edge's gateway inventory.
+  During a registry outage that entry can serve for up to ten minutes from
+  the start of the last successful inventory read. Once it expires, the
+  edge tries the compute pool and returns unavailable if it has no eligible
+  gateway. A compute edge starting during an outage waits for its first
+  successful inventory read before it can route locally.
 - **Stop, restart or reboot.** `faas-cloudflared` is ordered after the edge
   unit, so it stops first. On SIGTERM it withdraws from the tunnel and serves
   in-flight requests for its grace period (30 s), through the edge that is

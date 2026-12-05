@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/gofrs/flock"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/featurehints"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 )
 
@@ -26,6 +28,8 @@ type savedProjectDeploy struct {
 	ID                string                  `json:"project_id,omitempty"`
 	Environment       string                  `json:"environment,omitempty"`
 	Apps              []api.ApplyResponseApp  `json:"apps,omitempty"`
+	NoBuild           []string                `json:"no_build,omitempty"`
+	ConfigurationOnly []string                `json:"configuration_only,omitempty"`
 	Workloads         []savedProjectWorkload  `json:"workloads"`
 }
 type savedProjectWorkload struct {
@@ -73,6 +77,7 @@ func newSavedProjectDeploy(c *Client, slug, environment string, apply api.ApplyR
 		return nil, nil, err
 	}
 	p := &savedProjectDeploy{SafeRelease: savedSafeProjectRelease(apply.SafeRelease), Slug: slug, ID: apply.ProjectID, Environment: environment, Apps: append([]api.ApplyResponseApp{}, apply.Apps...)}
+	p.rememberConfigurationResults(apply)
 	for _, build := range apply.Builds {
 		row := savedProjectWorkload{Slug: build.Slug, AppID: build.AppID, DeploymentID: build.DeploymentID, BuildID: build.BuildID, NotAccepted: build.DeploymentID == "", PostgresChanges: build.PostgresChanges}
 		if build.Configuration != nil && build.Configuration.Crons.Status != "not_managed" {
@@ -115,6 +120,33 @@ func projectRecoveryID(id string) bool {
 	}
 	return true
 }
+
+// Persist only known app slugs, never server-provided hint descriptions.
+func (p *savedProjectDeploy) rememberConfigurationResults(apply api.ApplyResponse) {
+	p.NoBuild, p.ConfigurationOnly = nil, nil
+	membership := make(map[string]bool, len(apply.Apps))
+	for _, app := range apply.Apps {
+		if api.ValidAppSlug(app.Slug) && projectRecoveryID(app.ID) {
+			membership[app.Slug] = true
+		}
+	}
+	add := func(dst *[]string, slug string) {
+		if membership[slug] && !slices.Contains(*dst, slug) {
+			*dst = append(*dst, slug)
+		}
+	}
+	for _, slug := range apply.Unchanged {
+		add(&p.NoBuild, slug)
+	}
+	for _, hint := range apply.FeatureHints {
+		if hint.ID == featurehints.IDProjectConfigurationOnly {
+			for _, slug := range hint.Workloads {
+				add(&p.ConfigurationOnly, slug)
+			}
+		}
+	}
+}
+
 func validateSavedProjectDeploy(r deploySessionRecord) error {
 	p := r.Project
 	if p == nil {
@@ -145,9 +177,20 @@ func validateSavedProjectDeploy(r deploySessionRecord) error {
 		}
 	}
 	seenApps, seenDeployments := map[string]bool{}, map[string]bool{}
+	memberSlugs := make(map[string]bool, len(p.Apps))
 	for _, app := range p.Apps {
 		if !api.ValidAppSlug(app.Slug) || !projectRecoveryID(app.ID) {
 			return invalid
+		}
+		memberSlugs[app.Slug] = true
+	}
+	for _, list := range [][]string{p.NoBuild, p.ConfigurationOnly} {
+		seen := make(map[string]bool, len(list))
+		for _, slug := range list {
+			if !memberSlugs[slug] || seen[slug] {
+				return invalid
+			}
+			seen[slug] = true
 		}
 	}
 	for _, row := range p.Workloads {
@@ -179,6 +222,13 @@ func validateSavedProjectDeploy(r deploySessionRecord) error {
 func (s *savedDeploySession) projectApplyReceipt() api.ApplyResponse {
 	p := s.record.Project
 	apply := api.ApplyResponse{PlanResponse: api.PlanResponse{SafeRelease: p.SafeRelease}, ProjectID: p.ID, Apps: append([]api.ApplyResponseApp{}, p.Apps...)}
+	apply.Unchanged = append([]string(nil), p.NoBuild...)
+	for _, slug := range p.ConfigurationOnly {
+		apply.FeatureHints = append(apply.FeatureHints, api.FeatureHint{
+			ID: featurehints.IDProjectConfigurationOnly, Workloads: []string{slug},
+			Applied: slug + ": configuration reconciled without a new deployment.",
+		})
+	}
 	for _, saved := range p.Workloads {
 		row := api.AppliedBuild{Slug: saved.Slug, AppID: saved.AppID, DeploymentID: saved.DeploymentID, BuildID: saved.BuildID, PostgresChanges: saved.PostgresChanges}
 		if saved.NotAccepted {
@@ -332,6 +382,7 @@ func (s *savedDeploySession) rememberProjectApply(apply api.ApplyResponse) error
 	}
 	p.SafeRelease = savedSafeProjectRelease(apply.SafeRelease)
 	p.ID, p.Apps = apply.ProjectID, append([]api.ApplyResponseApp{}, apply.Apps...)
+	p.rememberConfigurationResults(apply)
 	previous := make(map[string]savedProjectWorkload, len(p.Workloads))
 	for _, row := range p.Workloads {
 		previous[row.DeploymentID] = row

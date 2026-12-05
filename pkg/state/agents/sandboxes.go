@@ -103,6 +103,9 @@ type Sandbox struct {
 	// StoredBytes is what the session keeps stored: its pause capture and
 	// its newest volume backup's data (ADR-20261122132055 §8).
 	StoredBytes int64
+	// Locale is the session's locale, timezone and location
+	// (ADR-20261204171327 §1).
+	Locale SessionLocale
 }
 
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
@@ -110,7 +113,13 @@ type Sandbox struct {
 type SandboxAdmission struct {
 	// EgressProxyID is the customer egress proxy a web session leaves
 	// through (ADR-20261202083459 §1).
-	EgressProxyID  string
+	EgressProxyID string
+	// MaxActions is the session's own action cap (ADR-20261203195815 §4);
+	// 0 is the plan's.
+	MaxActions int
+	// Locale is a browser or desktop session's locale, timezone and
+	// location (ADR-20261204171327 §1), defaults already applied.
+	Locale         SessionLocale
 	AccountID      string
 	TenantID       string
 	Kind           string
@@ -232,6 +241,16 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 			return "", err
 		}
 	}
+	if a.EgressProxyID != "" {
+		// Delete holds the same lock (ADR-20261202083459 §3).
+		present, err := s.q.SandboxEgressProxyExists(ctx, tx, sqlc.SandboxEgressProxyExistsParams{ID: a.EgressProxyID, AccountID: a.AccountID})
+		if err != nil {
+			return "", fmt.Errorf("check egress proxy: %w", err)
+		}
+		if !present {
+			return "", ErrEgressProxyGone
+		}
+	}
 	runs, err := s.q.CountQueuedAgentRuns(ctx, tx, a.AccountID)
 	if err != nil {
 		return "", fmt.Errorf("count queued runs: %w", err)
@@ -257,7 +276,9 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels, WorkspaceSnapshotID: optText(a.WorkspaceSnapshotID),
 		ImageRef: optText(a.ImageRef), ImageJobID: optText(a.ImageJobID), TemplateID: optText(a.TemplateID), Browser: a.Browser,
 		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
-		EgressProxyID: optText(a.EgressProxyID)}
+		EgressProxyID: optText(a.EgressProxyID), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
+		Timezone: optText(a.Locale.Timezone)}
+	params.GeoLatitude, params.GeoLongitude, params.GeoAccuracyM = a.Locale.geoParams()
 	if a.Task != nil {
 		params.TaskKind, params.TaskUrl, params.TaskMaxChars = optText(a.Task.Kind), optText(a.Task.URL), optInt(a.Task.MaxChars)
 	}
@@ -495,7 +516,8 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		NodeID: row.NodeID, InstanceID: row.InstanceID, WorkspaceSnapshotID: row.WorkspaceSnapshotID, ImageRef: row.ImageRef, Browser: row.Browser, DesktopResolution: row.DesktopResolution,
 		EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, VCPU: int(row.Vcpu), VolumeGB: int(row.VolumeGb),
 		PauseRequestedAt: optTime(row.PauseRequestedAt), ResumeRequestedAt: optTime(row.ResumeRequestedAt), PausedAt: optTime(row.PausedAt),
-		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, StoredBytes: row.StoredBytes}
+		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, StoredBytes: row.StoredBytes,
+		Locale: localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM)}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {
 		return Sandbox{}, fmt.Errorf("decode sandbox labels: %w", err)
 	}

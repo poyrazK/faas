@@ -71,6 +71,9 @@ func TestRuntimeValuesDeliverProjectSecretsBelowAppSecrets(t *testing.T) {
 	if len(loaded.Inputs.SecretVersions) > 1 {
 		t.Fatalf("receipt secret inputs = %v, want only the app's own", loaded.Inputs.SecretVersions)
 	}
+	if keys := loaded.Inputs.InheritedSecretKeys; len(keys) != 1 || keys[0] != "DATABASE_PASSWORD" {
+		t.Fatalf("receipt inherited secret keys = %v, want DATABASE_PASSWORD", keys)
+	}
 
 	// An explicit selection is a least-privilege grant.
 	grants, _ := json.Marshal(map[string]string{"APP_OWN": api.SecretRefPrefix + "APP_OWN"})
@@ -86,6 +89,9 @@ func TestRuntimeValuesDeliverProjectSecretsBelowAppSecrets(t *testing.T) {
 		if entry.Key == "DATABASE_PASSWORD" {
 			t.Fatalf("an explicit selection inherited a project secret: %+v", loaded.MainSecrets.Entries)
 		}
+	}
+	if keys := loaded.Inputs.InheritedSecretKeys; keys == nil || len(keys) != 0 {
+		t.Fatalf("receipt inherited secret keys = %#v, want confirmed empty", keys)
 	}
 }
 

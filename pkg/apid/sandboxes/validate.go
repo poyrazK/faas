@@ -61,6 +61,9 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		}
 		a.WorkspaceSnapshotID = id.String()
 	}
+	// proxyCountry is the named egress proxy's country, whose locale and
+	// timezone are the session's defaults (ADR-20261204171327 §2).
+	var proxyCountry string
 	checks := []func() *api.Problem{
 		func() *api.Problem { return h.validKind(acct.Plan, &a) },
 		func() *api.Problem {
@@ -71,14 +74,19 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		func() *api.Problem { return validTenant(&a, in.Tenant) },
 		func() *api.Problem { return validNetwork(&a, in.Network, h.WebNetwork) },
 		func() *api.Problem { return h.applyEgress(ctx, acct, &a, in.Network) },
-		func() *api.Problem { return h.applyEgressProxy(ctx, acct, &a, in.Network) },
+		func() *api.Problem { return h.applyEgressProxy(ctx, acct, &a, in.Network, &proxyCountry) },
 		func() *api.Problem { return h.validPorts(acct, &a, in.Ports) },
 		func() *api.Problem { return h.validBrowser(acct, &a, in) },
 		func() *api.Problem {
 			return validDesktop(acct, h.ephemeralShape(acct.Plan), &a, in, body.desktop, h.PreviewDomain != "")
 		},
-		func() *api.Problem { return h.validBrowserProfile(acct, &a, in.BrowserProfile) },
+		func() *api.Problem { return h.validBrowserProfile(ctx, acct, &a, in.BrowserProfile) },
+		func() *api.Problem { return h.validDesktopProfile(acct, &a, in.DesktopProfile, body.desktop) },
 		func() *api.Problem { return h.validRecord(acct, &a, in.Record) },
+		func() *api.Problem { return validMaxActions(acct.Plan, &a, in.MaxActions) },
+		func() *api.Problem {
+			return validLocale(&a, sessionLocaleInput{Locale: in.Locale, Timezone: in.Timezone, Geolocation: in.Geolocation}, proxyCountry)
+		},
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },
 	}
 	for _, check := range checks {
@@ -105,6 +113,25 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 	}
 	a.IdleTimeoutSec, a.ExpiresAt = idle, h.now().UTC().Add(time.Duration(lifetime)*time.Second)
 	return a, nil
+}
+
+// validMaxActions admits a session's own action cap (ADR-20261203195815
+// §4): 1 to the plan's SandboxBrowserActionsMax, on a session that runs
+// actions.
+func validMaxActions(plan api.Plan, a *agentstore.SandboxAdmission, n int) *api.Problem {
+	limit := api.SandboxBrowserActionsMax[plan.PlanIndex()]
+	switch {
+	case n == 0:
+		return nil
+	case !a.Browser && a.Preset != api.SandboxPresetDesktop:
+		return api.ErrValidation("max_actions goes with browser: true or preset desktop")
+	case n < 1:
+		return api.ErrValidation(fmt.Sprintf("max_actions must be at least 1; got %d", n))
+	case n > limit:
+		return api.ErrAgentLimit(plan, "SandboxBrowserActionsMax", limit, n)
+	}
+	a.MaxActions = n
+	return nil
 }
 
 // validPorts checks the ports exposed at create as the ports route does,

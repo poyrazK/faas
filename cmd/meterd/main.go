@@ -1237,7 +1237,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	go runAlertTestSends(ctx, evaluator, log)
 	startAgentApprovalNotifications(ctx, store, mailer, evaluator, ops.Registry(), log)
 	if pool != nil {
-		startSandboxChallengeNotifications(ctx, agentstore.New(pool), store, mailer, ops.Registry(), log)
+		startSandboxChallengeNotifications(ctx, agentstore.New(pool), store, mailer, evaluator, ops.Registry(), log)
 	}
 	startSavedInsights(ctx, store, evaluator, release, ops.Registry(), log)
 	startFlagNotifications(ctx, store, evaluator, release, ops.Registry(), log)

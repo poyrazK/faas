@@ -1,11 +1,16 @@
 from typing import Literal
 
-RollbackOperationTrigger = Literal["alert", "auto_5xx", "manual"]
+RollbackOperationTrigger = Literal[
+    "alert", "auto_5xx", "event_execution_watch", "event_loss_watch", "manual", "post_release"
+]
 
 ROLLBACK_OPERATION_TRIGGER_VALUES: set[RollbackOperationTrigger] = {
     "alert",
     "auto_5xx",
+    "event_execution_watch",
+    "event_loss_watch",
     "manual",
+    "post_release",
 }
 
 

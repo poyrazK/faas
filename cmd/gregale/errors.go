@@ -77,6 +77,7 @@ var errorDocsURL = map[string]string{
 	api.CodeAppStartupTimeout:           cliDocsURL,
 	api.CodeAppStartupCrash:             cliDocsURL,
 	api.CodeFunctionInitFailed:          cliDocsURL,
+	api.CodeFunctionHandlerNotFound:     cliDocsURL,
 	api.CodeExecutionModeConflict:       cliDocsURL,
 }
 

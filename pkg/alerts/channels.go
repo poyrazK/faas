@@ -225,6 +225,14 @@ func (e *Evaluator) channelMessage(ctx context.Context, rule state.AlertRule, ev
 				}
 			}
 		}
+		if rule.Metric == state.AlertMetricCacheRefreshWakes {
+			msg.DashboardURL = e.dashboardBaseURL + cacheWakeSettingsPath(msg.AppSlug, rule.EdgeRuleID)
+		}
+	}
+	if rule.Metric == state.AlertMetricCacheRefreshWakes {
+		if edge, err := e.cacheRuleForAlert(ctx, rule); err == nil {
+			msg.Notes = append(msg.Notes, "Cache rule "+edge.MatchPath+" · "+edge.MatchHost)
+		}
 	}
 	if event == alertchannels.EventFire {
 		if lc, ok := e.readLogContext(ctx, rule, msg.AppSlug, now); ok {

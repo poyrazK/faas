@@ -26,6 +26,13 @@ func TestDesktopCommands(t *testing.T) {
 		{"another preset", agentstore.SandboxClaim{Preset: api.SandboxPresetUbuntu, DesktopResolution: "1280x800"}, "", false},
 		{"an image", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, ImageKey: "jobs/j.ext4", DesktopResolution: "1280x800"}, "", false},
 		{"shell text", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1280x800; reboot"}, "", false},
+		// adr: 20261204171327 §4 — the session's timezone and language.
+		{"locale", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1280x800",
+			Locale: agentstore.SessionLocale{Locale: "de-DE", Timezone: "Europe/Berlin"}},
+			"TZ=Europe/Berlin LANG=de_DE.UTF-8 LANGUAGE=de_DE gregale-desktop start --resolution 1280x800", true},
+		{"bad locale", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1280x800",
+			Locale: agentstore.SessionLocale{Timezone: "$(reboot)"}},
+			"gregale-desktop start --resolution 1280x800", true},
 	} {
 		start, ready, timeout, ok := desktopCommands(tc.claim)
 		if ok != tc.ok || start != tc.start {
@@ -60,5 +67,13 @@ func TestDesktopActionFrames(t *testing.T) {
 	d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_scroll", Args: agentstore.SandboxActionArgs{Direction: "down", Amount: 4}})
 	if d.GetHasPoint() || d.GetAmount() != 4 || int(d.GetSettleMs()) != api.SandboxDesktopSettleDefaultMS {
 		t.Fatalf("scroll frame = %+v", d)
+	}
+	d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_element", Args: agentstore.SandboxActionArgs{Ref: 7, ElementAction: "set_text", Text: "x"}})
+	if d.GetRef() != 7 || d.GetElementAction() != "set_text" {
+		t.Fatalf("element frame = %+v", d)
+	}
+	d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_tree", Args: agentstore.SandboxActionArgs{Scope: "all", App: "chromium"}})
+	if d.GetScope() != "all" || d.GetApp() != "chromium" {
+		t.Fatalf("tree frame = %+v", d)
 	}
 }

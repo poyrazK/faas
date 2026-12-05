@@ -33,6 +33,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/apid/orgbilling"
 	"github.com/onebox-faas/faas/pkg/apid/release"
+	"github.com/onebox-faas/faas/pkg/apid/releaseevents"
 	"github.com/onebox-faas/faas/pkg/apid/trafficguard"
 	"github.com/onebox-faas/faas/pkg/apid/trafficproblem"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
@@ -2283,7 +2284,8 @@ func (s *server) getDeployment(w http.ResponseWriter, r *http.Request, acct stat
 		}
 		response.Configuration = &configuration
 	}
-	writeJSON(w, http.StatusOK, s.withRelease(r.Context(), response, d))
+	response = s.withRelease(r.Context(), response, d)
+	writeJSON(w, http.StatusOK, s.withDeploymentFailureEvidence(r.Context(), response))
 }
 
 // updateDeploymentMinInstances (issue #557 closure / ADR-074) is the
@@ -2503,6 +2505,12 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, api.ErrValidation("reviewed promotion requires the exact named environment at 100% traffic and a serving guard"))
 		return
 	}
+	guardCtx, eventLoss, problem := releaseevents.PrepareLossPromotion(guardCtx, s.store, acct.ID, d, req.TrafficPercent, req.EventLossPolicy)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	r = r.WithContext(guardCtx)
 	// Each serving release needs its own instance; refuse a split the app
 	// could not run whole.
 	releaseLimit := api.TrafficSplitMaxReleases(app.MaxConcurrency, acct.Plan)
@@ -2524,6 +2532,11 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 		}
 		return writeErr
 	})
+	releaseevents.RecordLossPromotion(guardCtx, s.audit, acct, app, eventLoss)
+	if problem := releaseevents.LossPromotionProblem(err, eventLoss); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	if gateProblem != nil {
 		api.WriteProblem(w, gateProblem)
 		return
@@ -2570,6 +2583,8 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 			api.WriteProblem(w, api.ErrTrafficSplitReleaseLimit(limitErr.Limit, limitErr.Requested))
 		case errors.Is(err, state.ErrMCPTaskCompatibilityGate):
 			api.WriteProblem(w, api.ErrMCPTaskCompatibilityGate(err.Error()))
+		case errors.Is(err, state.ErrReleaseEventHandlerCheckRequired):
+			api.WriteProblem(w, trafficproblem.Policy(err, nil))
 		default:
 			writeCustomerInternalProblem(w, r, s.log, "update deployment traffic split",
 				"Gregale could not update this deployment's traffic split.",
@@ -2602,7 +2617,9 @@ func (s *server) updateDeploymentTraffic(w http.ResponseWriter, r *http.Request,
 			s.log.Warn("apid: notify deployment_changed (traffic) failed", "err", err)
 		}
 	}
-	writeJSON(w, http.StatusOK, s.deploymentResponse(guardCtx, updated, app))
+	resp := s.deploymentResponse(guardCtx, updated, app)
+	resp.EventLossPromotion = releaseevents.LossPromotionReceipt(eventLoss)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // planMaxFor resolves the per-plan MaxMinInstances cap for the
@@ -3729,6 +3746,10 @@ func (s *server) createDomain(w http.ResponseWriter, r *http.Request, acct state
 	if app.PreviewOfSlug != "" {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict,
 			"Previews cannot have custom domains", "attach the domain to the production app; a preview answers on its own pr-<N>-<app> host"))
+		return
+	}
+	if problem := s.managedCacheDomainProblem(r.Context(), app); problem != nil {
+		s.refuseRedis(w, r, problem, nil, "app_id", app.ID)
 		return
 	}
 	if !s.domainOutsideForeignWildcard(r.Context(), w, domain, app) {
@@ -6892,6 +6913,7 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 		RolloutState:         state.NormalizeRolloutState(d.RolloutState),
 		RolloutStartedAt:     d.RolloutStartedAt,
 		RolloutCompletedAt:   d.RolloutCompletedAt,
+		PromotedAt:           d.PromotedAt,
 		RolloutAbortedAt:     d.RolloutAbortedAt,
 		RolloutAbortedReason: d.RolloutAbortedReason,
 		RolloutDecision:      release.DecodeDecision(d.RolloutDecision),

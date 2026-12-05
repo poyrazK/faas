@@ -18042,6 +18042,37 @@ func (q *Queries) EnqueueAppHealthNotification(ctx context.Context, db DBTX, arg
 	return err
 }
 
+const enqueueAppWebhookNotification = `-- name: EnqueueAppWebhookNotification :exec
+WITH recipients AS (
+ SELECT array_agg(id ORDER BY id) AS ids FROM app_webhooks
+ WHERE app_id=$2::text::uuid AND account_id=$1::text::uuid AND scope='app' AND enabled
+ AND (cardinality(event_filter)=0 OR $3::text=ANY(event_filter))
+)
+INSERT INTO app_webhook_event_outbox(account_id,app_id,event,source_id,payload,recipient_webhook_ids)
+SELECT $1::text::uuid,$2::text::uuid,$3::text,
+ $4::text::uuid,$5::jsonb,ids
+FROM recipients WHERE cardinality(ids)>0 ON CONFLICT(event,source_id) DO NOTHING
+`
+
+type EnqueueAppWebhookNotificationParams struct {
+	AccountID string
+	AppID     string
+	Event     string
+	SourceID  string
+	Payload   []byte
+}
+
+func (q *Queries) EnqueueAppWebhookNotification(ctx context.Context, db DBTX, arg EnqueueAppWebhookNotificationParams) error {
+	_, err := db.Exec(ctx, enqueueAppWebhookNotification,
+		arg.AccountID,
+		arg.AppID,
+		arg.Event,
+		arg.SourceID,
+		arg.Payload,
+	)
+	return err
+}
+
 const enqueueEnvironmentGitNotification = `-- name: EnqueueEnvironmentGitNotification :exec
 INSERT INTO app_webhook_deliveries
     (source_event_id, webhook_id, account_id, event, payload, created_at, updated_at, next_attempt_at)
@@ -18328,37 +18359,6 @@ func (q *Queries) EnqueueInvocationRow(ctx context.Context, db DBTX, arg Enqueue
 		&i.EdgeJwtSubject,
 	)
 	return i, err
-}
-
-const enqueueProfileAlertNotification = `-- name: EnqueueProfileAlertNotification :exec
-WITH recipients AS (
- SELECT array_agg(id ORDER BY id) AS ids FROM app_webhooks
- WHERE app_id=$2::text::uuid AND account_id=$1::text::uuid AND scope='app' AND enabled
- AND (cardinality(event_filter)=0 OR $3::text=ANY(event_filter))
-)
-INSERT INTO app_webhook_event_outbox(account_id,app_id,event,source_id,payload,recipient_webhook_ids)
-SELECT $1::text::uuid,$2::text::uuid,$3::text,
- $4::text::uuid,$5::jsonb,ids
-FROM recipients WHERE cardinality(ids)>0 ON CONFLICT(event,source_id) DO NOTHING
-`
-
-type EnqueueProfileAlertNotificationParams struct {
-	AccountID string
-	AppID     string
-	Event     string
-	SourceID  string
-	Payload   []byte
-}
-
-func (q *Queries) EnqueueProfileAlertNotification(ctx context.Context, db DBTX, arg EnqueueProfileAlertNotificationParams) error {
-	_, err := db.Exec(ctx, enqueueProfileAlertNotification,
-		arg.AccountID,
-		arg.AppID,
-		arg.Event,
-		arg.SourceID,
-		arg.Payload,
-	)
-	return err
 }
 
 const enqueueProjectWorkerReconcile = `-- name: EnqueueProjectWorkerReconcile :exec
@@ -36458,8 +36458,9 @@ func (q *Queries) InsertDeploymentArtifactScan(ctx context.Context, db DBTX, arg
 }
 
 const insertDeploymentEventSubscriptionIntent = `-- name: InsertDeploymentEventSubscriptionIntent :exec
-INSERT INTO deployment_event_subscription_intents (deployment_id, app_id, declared_subscription_ids)
-VALUES ($1::uuid, $2::uuid, $3::uuid[])
+INSERT INTO deployment_event_subscription_intents (deployment_id, app_id, declared_subscription_ids, release_config, status)
+VALUES ($1::uuid, $2::uuid, $3::uuid[],
+        $4::jsonb, CASE WHEN $4::jsonb IS NULL THEN 'prepared' ELSE 'staged' END)
 ON CONFLICT (deployment_id) DO NOTHING
 `
 
@@ -36467,12 +36468,18 @@ type InsertDeploymentEventSubscriptionIntentParams struct {
 	DeploymentID            pgtype.UUID
 	AppID                   pgtype.UUID
 	DeclaredSubscriptionIds []pgtype.UUID
+	ReleaseConfig           []byte
 }
 
 // ADR-20261101030512: the event subscriptions a production manifest deploy
 // declares, applied once the deployment serves all production traffic.
 func (q *Queries) InsertDeploymentEventSubscriptionIntent(ctx context.Context, db DBTX, arg InsertDeploymentEventSubscriptionIntentParams) error {
-	_, err := db.Exec(ctx, insertDeploymentEventSubscriptionIntent, arg.DeploymentID, arg.AppID, arg.DeclaredSubscriptionIds)
+	_, err := db.Exec(ctx, insertDeploymentEventSubscriptionIntent,
+		arg.DeploymentID,
+		arg.AppID,
+		arg.DeclaredSubscriptionIds,
+		arg.ReleaseConfig,
+	)
 	return err
 }
 
@@ -40683,7 +40690,7 @@ INSERT INTO request_telemetry (
     platform_tenant_id,
     guest_cpu_time_ms, guest_peak_rss_mb, guest_resource_usage_available, flag_evidence,
     content_outcome, trace_inferred, platform_refusal, deployment_pinned, long_lived,
-    execution_path, execution_wake_id, wake_wait_ms
+    execution_path, execution_wake_id, wake_wait_ms, latency_sum_ms, admitted_minute
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10, $11,
@@ -40710,7 +40717,9 @@ INSERT INTO request_telemetry (
     $37::bool,
     $38::text,
     $39::text,
-    $40::int
+    $40::int,
+    $41::bigint,
+    $42::timestamptz
 )
 `
 
@@ -40755,6 +40764,8 @@ type InsertRequestTelemetryParams struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 // ---------------------------------------------------------------------------
@@ -40833,6 +40844,8 @@ func (q *Queries) InsertRequestTelemetry(ctx context.Context, db DBTX, arg Inser
 		arg.ExecutionPath,
 		arg.ExecutionWakeID,
 		arg.WakeWaitMs,
+		arg.LatencySumMs,
+		arg.AdmittedMinute,
 	)
 	return err
 }
@@ -41290,9 +41303,9 @@ func (q *Queries) InsertScheduledWorkflowRun(ctx context.Context, db DBTX, arg I
 }
 
 const insertSnapshotRuntimeConfigReceipt = `-- name: InsertSnapshotRuntimeConfigReceipt :exec
-INSERT INTO snapshot_runtime_config_receipts(snapshot_id, scope, boundary_at, variables, secret_versions, all_secrets,secret_refs,sidecar_secret_versions)
+INSERT INTO snapshot_runtime_config_receipts(snapshot_id, scope, boundary_at, variables, secret_versions, all_secrets,secret_refs,sidecar_secret_versions,project_config)
 VALUES ($1::uuid, $2::text, $3::timestamptz, $4::jsonb,
-    $5::jsonb, $6::boolean,$7::jsonb,$8::jsonb)
+    $5::jsonb, $6::boolean,$7::jsonb,$8::jsonb,$9::jsonb)
 `
 
 type InsertSnapshotRuntimeConfigReceiptParams struct {
@@ -41304,6 +41317,7 @@ type InsertSnapshotRuntimeConfigReceiptParams struct {
 	AllSecrets            bool
 	SecretRefs            []byte
 	SidecarSecretVersions []byte
+	ProjectConfig         []byte
 }
 
 func (q *Queries) InsertSnapshotRuntimeConfigReceipt(ctx context.Context, db DBTX, arg InsertSnapshotRuntimeConfigReceiptParams) error {
@@ -41316,6 +41330,7 @@ func (q *Queries) InsertSnapshotRuntimeConfigReceipt(ctx context.Context, db DBT
 		arg.AllSecrets,
 		arg.SecretRefs,
 		arg.SidecarSecretVersions,
+		arg.ProjectConfig,
 	)
 	return err
 }
@@ -42201,7 +42216,7 @@ func (q *Queries) InstanceLogsOwnedByApp(ctx context.Context, db DBTX, arg Insta
 }
 
 const instanceRuntimeConfigReceipt = `-- name: InstanceRuntimeConfigReceipt :one
-SELECT r.instance_id, r.wake_id, r.scope, r.boundary_at, r.variables, r.secret_versions, r.all_secrets, r.acknowledged_at, r.secret_refs, r.sidecar_secret_versions FROM instance_runtime_config_receipts r JOIN instances i ON i.id = r.instance_id AND i.wake_id = r.wake_id
+SELECT r.instance_id, r.wake_id, r.scope, r.boundary_at, r.variables, r.secret_versions, r.all_secrets, r.acknowledged_at, r.secret_refs, r.sidecar_secret_versions, r.project_config FROM instance_runtime_config_receipts r JOIN instances i ON i.id = r.instance_id AND i.wake_id = r.wake_id
 WHERE r.instance_id = $1::uuid
 `
 
@@ -42219,6 +42234,7 @@ func (q *Queries) InstanceRuntimeConfigReceipt(ctx context.Context, db DBTX, ins
 		&i.AcknowledgedAt,
 		&i.SecretRefs,
 		&i.SidecarSecretVersions,
+		&i.ProjectConfig,
 	)
 	return i, err
 }
@@ -54838,7 +54854,7 @@ func (q *Queries) ListInvoiceSnapshots(ctx context.Context, db DBTX, arg ListInv
 }
 
 const listLatestDeploymentPerApp = `-- name: ListLatestDeploymentPerApp :many
-select distinct on (d.app_id) d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at
+select distinct on (d.app_id) d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at, d.route_production_serving_gaps, d.release_config_capture
 from deployments d
 join apps a on a.id = d.app_id
 where a.account_id = $1 and a.status <> 'deleted' and d.deleted_at IS NULL
@@ -54971,6 +54987,8 @@ func (q *Queries) ListLatestDeploymentPerApp(ctx context.Context, db DBTX, accou
 			&i.CommitChangesIntent,
 			&i.CommitChangesReconciledAt,
 			&i.CommitChangesAttemptAt,
+			&i.RouteProductionServingGaps,
+			&i.ReleaseConfigCapture,
 		); err != nil {
 			return nil, err
 		}
@@ -58956,6 +58974,82 @@ func (q *Queries) ListRecentEventsForAccount(ctx context.Context, db DBTX, arg L
 	return items, nil
 }
 
+const listReleaseCompareTraceSamples = `-- name: ListReleaseCompareTraceSamples :many
+SELECT id, trace_id, trace_inferred, spans_summary
+FROM request_telemetry
+WHERE app_id = $1
+  AND account_id = $2
+  AND deployment_id = $3
+  AND route = $4
+  AND received_at >= $5
+  AND received_at < $6
+  AND latency_ms >= $7
+  AND (NOT $8::boolean
+       OR (NOT platform_refusal AND NOT deployment_pinned AND NOT long_lived AND NOT cold_boot))
+  AND count = 1
+  AND (received_at <> date_trunc('minute', received_at)
+       OR (trace_id IS NOT NULL AND NOT trace_inferred AND spans_summary IS NOT NULL))
+ORDER BY received_at DESC, id DESC
+LIMIT $9::int
+`
+
+type ListReleaseCompareTraceSamplesParams struct {
+	AppID        pgtype.UUID
+	AccountID    pgtype.UUID
+	DeploymentID pgtype.UUID
+	Route        string
+	WindowStart  pgtype.Timestamptz
+	WindowEnd    pgtype.Timestamptz
+	MinLatencyMs int32
+	WarmOnly     bool
+	SampleLimit  int32
+}
+
+type ListReleaseCompareTraceSamplesRow struct {
+	ID            pgtype.UUID
+	TraceID       pgtype.Text
+	TraceInferred bool
+	SpansSummary  []byte
+}
+
+// Release trace breakdowns compare the newest individually retained slow
+// requests, including rows with missing spans so coverage remains visible.
+// At minute boundaries, retain single-request rows with span evidence.
+func (q *Queries) ListReleaseCompareTraceSamples(ctx context.Context, db DBTX, arg ListReleaseCompareTraceSamplesParams) ([]ListReleaseCompareTraceSamplesRow, error) {
+	rows, err := db.Query(ctx, listReleaseCompareTraceSamples,
+		arg.AppID,
+		arg.AccountID,
+		arg.DeploymentID,
+		arg.Route,
+		arg.WindowStart,
+		arg.WindowEnd,
+		arg.MinLatencyMs,
+		arg.WarmOnly,
+		arg.SampleLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReleaseCompareTraceSamplesRow{}
+	for rows.Next() {
+		var i ListReleaseCompareTraceSamplesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TraceID,
+			&i.TraceInferred,
+			&i.SpansSummary,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRequestTelemetryByAccountTrace = `-- name: ListRequestTelemetryByAccountTrace :many
 SELECT DISTINCT ON (app_id)
        app_id, id, deployment_id, route, method, status, latency_ms, count,
@@ -59068,7 +59162,8 @@ SELECT id, deployment_id, route, method, status, latency_ms, count,
        cold_boot, trace_id, received_at, wake_id, instance_id,
        guest_duration_ms, guest_runtime, guest_outcome, guest_error_class,
        consumer_id, node_id, region, commit_sha, deployment_tag,
-       deployment_created_at, image_digest
+       deployment_created_at, image_digest,
+       (trace_id IS NOT NULL AND NOT trace_inferred AND spans_summary IS NOT NULL)::boolean AS has_trace_evidence
 FROM request_telemetry
 WHERE app_id = $1
   AND received_at >= $2
@@ -59076,36 +59171,40 @@ WHERE app_id = $1
   AND ($4::timestamptz IS NULL
        OR (received_at, id) < ($4::timestamptz,
                                $5::uuid))
-  -- Route labels carry their method ("GET /checkout"). A filter that is a
-  -- bare path ("/checkout") matches the path under every method.
+  -- Legacy bare-path filters also match method-qualified labels. Release
+  -- comparisons use the exact label from their per-route aggregation.
   AND ($6::text = '' OR route = $6::text
-       OR ($7::text = '' AND left($6::text, 1) = '/'
+       OR (NOT $7::boolean AND $8::text = '' AND left($6::text, 1) = '/'
            AND split_part(route, ' ', 2) = $6::text))
-  AND ($7::text = '' OR request_analytics_method(method) = $7::text)
-  AND ($8::int = 0 OR status >= $8::int)
+  AND ($8::text = '' OR request_analytics_method(method) = $8::text)
+  AND ($9::int = 0 OR status >= $9::int)
   -- Filters are explicit query parameters so sqlc keeps the generated
   -- params stable. The cursor stores the same values and the handler
   -- rejects a page walk when they change.
-  AND ($9::text = ''
-       OR deployment_id = NULLIF($9::text, '')::uuid)
-  AND ($10::int = 0
-       OR status = $10::int)
-  AND ($11::int = -1
-       OR cold_boot = ($11::int = 1))
+  AND ($10::text = ''
+       OR deployment_id = NULLIF($10::text, '')::uuid)
+  AND ($11::int = 0
+       OR status = $11::int)
+  AND ($12::int = -1
+       OR cold_boot = ($12::int = 1))
   AND (
-       ($12::boolean AND consumer_id IS NULL)
+       ($13::boolean AND consumer_id IS NULL)
        OR (
-           NOT $12::boolean
+           NOT $13::boolean
            AND (
-               $13::text = ''
-               OR consumer_id = NULLIF($13::text, '')::uuid
+               $14::text = ''
+               OR consumer_id = NULLIF($14::text, '')::uuid
            )
        )
   )
-  AND ($14::int = 0
-       OR latency_ms >= $14::int)
+  -- Same warm cohort as RequestTelemetryBaselineP95ByRoute.
+  AND (NOT $15::boolean
+       OR (NOT platform_refusal AND NOT deployment_pinned AND NOT long_lived AND NOT cold_boot))
+  AND ($16::int = 0
+       OR latency_ms >= $16::int)
+  AND (NOT $17::boolean OR count = 1)
 ORDER BY received_at DESC, id DESC
-LIMIT $15::int
+LIMIT $18::int
 `
 
 type ListRequestTelemetryByAppParams struct {
@@ -59115,6 +59214,7 @@ type ListRequestTelemetryByAppParams struct {
 	CursorReceivedAt  pgtype.Timestamptz
 	CursorID          pgtype.UUID
 	Route             string
+	ExactRoute        bool
 	Method            string
 	MinStatus         int32
 	DeploymentID      string
@@ -59122,7 +59222,9 @@ type ListRequestTelemetryByAppParams struct {
 	ColdBootFilter    int32
 	ConsumerAnonymous bool
 	ConsumerID        string
+	WarmOnly          bool
 	MinLatencyMs      int32
+	ExactOnly         bool
 	Limit             int32
 }
 
@@ -59150,6 +59252,7 @@ type ListRequestTelemetryByAppRow struct {
 	DeploymentTag       string
 	DeploymentCreatedAt string
 	ImageDigest         string
+	HasTraceEvidence    bool
 }
 
 // Canonical read pattern: "give me the last N requests for this app".
@@ -59166,6 +59269,7 @@ func (q *Queries) ListRequestTelemetryByApp(ctx context.Context, db DBTX, arg Li
 		arg.CursorReceivedAt,
 		arg.CursorID,
 		arg.Route,
+		arg.ExactRoute,
 		arg.Method,
 		arg.MinStatus,
 		arg.DeploymentID,
@@ -59173,7 +59277,9 @@ func (q *Queries) ListRequestTelemetryByApp(ctx context.Context, db DBTX, arg Li
 		arg.ColdBootFilter,
 		arg.ConsumerAnonymous,
 		arg.ConsumerID,
+		arg.WarmOnly,
 		arg.MinLatencyMs,
+		arg.ExactOnly,
 		arg.Limit,
 	)
 	if err != nil {
@@ -59207,6 +59313,7 @@ func (q *Queries) ListRequestTelemetryByApp(ctx context.Context, db DBTX, arg Li
 			&i.DeploymentTag,
 			&i.DeploymentCreatedAt,
 			&i.ImageDigest,
+			&i.HasTraceEvidence,
 		); err != nil {
 			return nil, err
 		}
@@ -66539,7 +66646,7 @@ func (q *Queries) LockProjectEnvironmentCloneGitSources(ctx context.Context, db 
 }
 
 const lockProjectEnvironmentCloneMaterializedEnvironment = `-- name: LockProjectEnvironmentCloneMaterializedEnvironment :one
-SELECT id, account_id, project_id, slug, protected, created_at, updated_at, shared_secret_generation FROM project_environments WHERE id=$1 AND account_id=$2 AND project_id=$3 AND slug=$4 FOR UPDATE
+SELECT id, account_id, project_id, slug, protected, created_at, updated_at, shared_secret_generation, secret_group_presence_changed_at FROM project_environments WHERE id=$1 AND account_id=$2 AND project_id=$3 AND slug=$4 FOR UPDATE
 `
 
 type LockProjectEnvironmentCloneMaterializedEnvironmentParams struct {
@@ -66566,6 +66673,7 @@ func (q *Queries) LockProjectEnvironmentCloneMaterializedEnvironment(ctx context
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SharedSecretGeneration,
+		&i.SecretGroupPresenceChangedAt,
 	)
 	return i, err
 }
@@ -99124,18 +99232,30 @@ SELECT (SELECT values_json FROM deployment_release_secret_snapshots WHERE deploy
     COALESCE((SELECT jsonb_agg(jsonb_build_object('key',s.key,'ciphertext',encode(s.ciphertext,'base64'),
         'secret_class',s.secret_class,'kid',s.kid,'value_hash',s.value_hash,'secret_version',s.secret_version,'delivery_version',s.delivery_version,
         'created_at',s.created_at,'updated_at',s.updated_at,'managed_postgres_binding_id',s.managed_postgres_binding_id,
-        'managed_postgres_access',COALESCE((SELECT b.access FROM managed_postgres_bindings b WHERE b.id=s.managed_postgres_binding_id AND b.account_id=owner.account_id AND b.app_id=owner.app_id AND b.scope=owner.scope AND b.environment_key=s.key AND b.state<>'deleted'),''),
+        'managed_postgres_access',COALESCE(b.access,''),
+        'managed_postgres_database_id',COALESCE(b.database_id::text,''),
+        'managed_postgres_database_name',COALESCE(db.name,''),
         'managed_credential_ref',s.managed_credential_ref,'managed_credential_generation',s.managed_credential_generation,
         'managed_object_storage_credential_id',s.managed_object_storage_credential_id) ORDER BY s.key)
-        FROM app_secrets s WHERE s.account_id=owner.account_id AND s.app_id=owner.app_id AND s.scope=owner.scope),'[]'::jsonb)::jsonb AS secrets,
+        FROM app_secrets s
+        LEFT JOIN managed_postgres_bindings b ON b.id=s.managed_postgres_binding_id
+            AND b.account_id=owner.account_id AND b.app_id=owner.app_id AND b.scope=owner.scope AND b.environment_key=s.key AND b.state<>'deleted'
+        LEFT JOIN managed_postgres_databases db ON db.id=b.database_id AND db.account_id=b.database_account_id
+        WHERE s.account_id=owner.account_id AND s.app_id=owner.app_id AND s.scope=owner.scope),'[]'::jsonb)::jsonb AS secrets,
     COALESCE((SELECT jsonb_object_agg(signal.sidecar_name,signal.signal) FROM deployment_sidecar_secret_reload_signals signal
         WHERE signal.deployment_id=owner.id),'{}'::jsonb)::jsonb AS reload_signals,
     -- ADR-1136: the project environment configuration the deployment inherits.
-    COALESCE((SELECT jsonb_build_object('values',c.config_json,'created_at',c.created_at)
-        FROM project_environment_config_versions c
-        WHERE owner.inherits_project_environment AND c.account_id=owner.account_id AND c.project_id=owner.project_id
-            AND c.environment_slug=CASE WHEN owner.scope='default' THEN 'production' ELSE owner.scope END
-        ORDER BY c.version DESC LIMIT 1),'{}'::jsonb)::jsonb AS project_config,
+    COALESCE((SELECT jsonb_build_object('values',COALESCE(c.config_json,'{}'::jsonb),'created_at',c.created_at,
+        'environment_id',e.id,'version',COALESCE(c.version,0))
+        FROM project_environments e
+        LEFT JOIN LATERAL (
+            SELECT c.config_json,c.created_at,c.version FROM project_environment_config_versions c
+            WHERE c.account_id=e.account_id AND c.project_id=e.project_id AND c.environment_slug=e.slug
+            ORDER BY c.version DESC LIMIT 1
+        ) c ON true
+        WHERE owner.inherits_project_environment AND e.account_id=owner.account_id AND e.project_id=owner.project_id
+            AND e.slug=CASE WHEN owner.scope='default' THEN 'production' ELSE owner.scope END
+            AND (owner.environment_id='' OR e.id::text=owner.environment_id)),'{}'::jsonb)::jsonb AS project_config,
     owner.project_id,
     -- ADR-1139: the project environment secrets the deployment inherits.
     COALESCE((SELECT jsonb_agg(jsonb_build_object('key',p.key,'ciphertext',encode(p.ciphertext,'base64'),'kid',p.kid,
@@ -103319,19 +103439,31 @@ func (q *Queries) RecordInstanceApplicationStandardReceipt(ctx context.Context, 
 }
 
 const recordInstanceRuntimeConfigReceipt = `-- name: RecordInstanceRuntimeConfigReceipt :execrows
-INSERT INTO instance_runtime_config_receipts(instance_id, wake_id, scope, boundary_at, variables, secret_versions, all_secrets,secret_refs,sidecar_secret_versions)
-SELECT i.id, i.wake_id, d.scope, $1::timestamptz, $2::jsonb, $3::jsonb, $4::boolean,$5::jsonb,$6::jsonb
+INSERT INTO instance_runtime_config_receipts(instance_id, wake_id, scope, boundary_at, variables, secret_versions, all_secrets,secret_refs,sidecar_secret_versions,project_config)
+SELECT i.id, i.wake_id, d.scope, $1::timestamptz, $2::jsonb, $3::jsonb, $4::boolean,$5::jsonb,$6::jsonb,
+    $7::jsonb || jsonb_build_object('wake_id',i.wake_id)
 FROM instances i JOIN deployments d ON d.id = i.deployment_id
-WHERE i.id = $7::uuid AND i.wake_id = $8::uuid AND i.state = 'running'
-AND d.scope = $9::text FOR UPDATE OF i
+WHERE i.id = $8::uuid AND i.wake_id = $9::uuid AND i.state = 'running'
+AND d.scope = $10::text FOR UPDATE OF i
 ON CONFLICT (instance_id) DO UPDATE SET wake_id = excluded.wake_id, scope = excluded.scope,
     boundary_at = excluded.boundary_at, variables = excluded.variables, secret_versions = excluded.secret_versions,
-    all_secrets = excluded.all_secrets,secret_refs=excluded.secret_refs,sidecar_secret_versions=excluded.sidecar_secret_versions, acknowledged_at = now()
+    all_secrets = excluded.all_secrets,secret_refs=excluded.secret_refs,sidecar_secret_versions=excluded.sidecar_secret_versions, acknowledged_at = now(),
+    project_config=CASE WHEN instance_runtime_config_receipts.wake_id=excluded.wake_id
+                             AND instance_runtime_config_receipts.project_config->>'wake_id'=excluded.wake_id::text
+        THEN coalesce(instance_runtime_config_receipts.project_config || excluded.project_config,
+                      instance_runtime_config_receipts.project_config, excluded.project_config)
+        ELSE excluded.project_config END
 WHERE instance_runtime_config_receipts.wake_id <> excluded.wake_id OR
     (instance_runtime_config_receipts.scope = excluded.scope AND instance_runtime_config_receipts.boundary_at = excluded.boundary_at
      AND instance_runtime_config_receipts.variables = excluded.variables AND instance_runtime_config_receipts.secret_versions = excluded.secret_versions
      AND instance_runtime_config_receipts.all_secrets = excluded.all_secrets AND instance_runtime_config_receipts.secret_refs=excluded.secret_refs
-     AND instance_runtime_config_receipts.sidecar_secret_versions=excluded.sidecar_secret_versions)
+     AND instance_runtime_config_receipts.sidecar_secret_versions=excluded.sidecar_secret_versions
+     AND (excluded.project_config IS NULL
+        OR (instance_runtime_config_receipts.project_config->>'wake_id') IS DISTINCT FROM excluded.wake_id::text
+        OR (instance_runtime_config_receipts.project_config - 'inherited_secret_keys' = excluded.project_config - 'inherited_secret_keys'
+            AND (NOT (instance_runtime_config_receipts.project_config ? 'inherited_secret_keys')
+                 OR NOT (excluded.project_config ? 'inherited_secret_keys')
+                 OR instance_runtime_config_receipts.project_config->'inherited_secret_keys' = excluded.project_config->'inherited_secret_keys'))))
 `
 
 type RecordInstanceRuntimeConfigReceiptParams struct {
@@ -103341,6 +103473,7 @@ type RecordInstanceRuntimeConfigReceiptParams struct {
 	AllSecrets            bool
 	SecretRefs            []byte
 	SidecarSecretVersions []byte
+	ProjectConfig         []byte
 	InstanceID            pgtype.UUID
 	WakeID                pgtype.UUID
 	Scope                 string
@@ -103354,6 +103487,7 @@ func (q *Queries) RecordInstanceRuntimeConfigReceipt(ctx context.Context, db DBT
 		arg.AllSecrets,
 		arg.SecretRefs,
 		arg.SidecarSecretVersions,
+		arg.ProjectConfig,
 		arg.InstanceID,
 		arg.WakeID,
 		arg.Scope,
@@ -106162,7 +106296,7 @@ func (q *Queries) ReleaseProjectEnvironmentCloneWorkerLease(ctx context.Context,
 }
 
 const releaseRunReplacing = `-- name: ReleaseRunReplacing :many
-SELECT t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
+SELECT t.id::text AS task_id, t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
 FROM deployments target
 JOIN app_tasks t ON t.app_id = target.app_id
   AND t.kind = 'release'
@@ -106185,6 +106319,7 @@ type ReleaseRunReplacingParams struct {
 }
 
 type ReleaseRunReplacingRow struct {
+	TaskID       string
 	DeploymentID string
 	Revision     int32
 	Status       string
@@ -106209,6 +106344,7 @@ func (q *Queries) ReleaseRunReplacing(ctx context.Context, db DBTX, arg ReleaseR
 	for rows.Next() {
 		var i ReleaseRunReplacingRow
 		if err := rows.Scan(
+			&i.TaskID,
 			&i.DeploymentID,
 			&i.Revision,
 			&i.Status,
@@ -106225,7 +106361,7 @@ func (q *Queries) ReleaseRunReplacing(ctx context.Context, db DBTX, arg ReleaseR
 }
 
 const releaseRunsCrossedBy = `-- name: ReleaseRunsCrossedBy :many
-SELECT t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
+SELECT t.id::text AS task_id, t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
 FROM deployments target
 JOIN app_tasks t ON t.app_id = target.app_id
   AND t.kind IN ('release', 'schema')
@@ -106244,6 +106380,7 @@ type ReleaseRunsCrossedByParams struct {
 }
 
 type ReleaseRunsCrossedByRow struct {
+	TaskID       string
 	DeploymentID string
 	Revision     int32
 	Status       string
@@ -106265,6 +106402,7 @@ func (q *Queries) ReleaseRunsCrossedBy(ctx context.Context, db DBTX, arg Release
 	for rows.Next() {
 		var i ReleaseRunsCrossedByRow
 		if err := rows.Scan(
+			&i.TaskID,
 			&i.DeploymentID,
 			&i.Revision,
 			&i.Status,
@@ -106844,17 +106982,25 @@ UPDATE invocations i SET state='pending',attempts=0,last_error=NULL,outcome=NULL
     -- letter's result and retention horizon do not carry over.
     result=NULL,result_retention_until=NULL
 FROM production_invocation_work p WHERE p.id=i.id AND i.id=$1::uuid
-    AND i.account_id=$2::uuid AND i.app_id=$3::uuid AND i.state='dead_letter' AND NOT EXISTS(SELECT 1 FROM customer_operation_executions e WHERE e.invocation_id=i.id)
+    AND i.account_id=$2::uuid AND i.app_id=$3::uuid AND i.state='dead_letter'
+    AND ($4::bigint IS NULL OR i.replay_generation=$4::bigint)
+    AND NOT EXISTS(SELECT 1 FROM customer_operation_executions e WHERE e.invocation_id=i.id)
 `
 
 type ReplayProductionDeadLetterInvocationParams struct {
-	InvocationID pgtype.UUID
-	AccountID    pgtype.UUID
-	AppID        pgtype.UUID
+	InvocationID             pgtype.UUID
+	AccountID                pgtype.UUID
+	AppID                    pgtype.UUID
+	ExpectedReplayGeneration pgtype.Int8
 }
 
 func (q *Queries) ReplayProductionDeadLetterInvocation(ctx context.Context, db DBTX, arg ReplayProductionDeadLetterInvocationParams) (int64, error) {
-	result, err := db.Exec(ctx, replayProductionDeadLetterInvocation, arg.InvocationID, arg.AccountID, arg.AppID)
+	result, err := db.Exec(ctx, replayProductionDeadLetterInvocation,
+		arg.InvocationID,
+		arg.AccountID,
+		arg.AppID,
+		arg.ExpectedReplayGeneration,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -107441,6 +107587,7 @@ WITH filtered AS (
         END::text AS dimension,
         CASE WHEN $5::text = 'route' THEN request_analytics_method(method)::text ELSE '' END AS method,
         latency_ms,
+        latency_sum_ms,
         cold_boot,
         status,
         guest_duration_ms,
@@ -107469,6 +107616,7 @@ WITH filtered AS (
             ELSE filtered.method
         END AS method,
         filtered.latency_ms,
+        filtered.latency_sum_ms,
         filtered.cold_boot,
         filtered.status,
         filtered.guest_duration_ms,
@@ -107563,13 +107711,24 @@ WITH filtered AS (
     SELECT dimension,
            method,
            latency_ms,
+           sample_count,
            SUM(sample_count) OVER (PARTITION BY dimension, method ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total,
+           -- Interpolated inside the bucket like the latency percentiles.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM cold_latency_values
 ), cold_percentiles AS (
     SELECT dimension,
            method,
-           (MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.95))::int AS cold_request_p95_ms
+           (MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95))::int AS cold_request_p95_ms
     FROM cold_ranked
     GROUP BY dimension, method
 ), guest_latency_values AS (
@@ -107584,14 +107743,25 @@ WITH filtered AS (
     SELECT dimension,
            method,
            guest_duration_ms,
+           sample_count,
            SUM(sample_count) OVER (PARTITION BY dimension, method ORDER BY guest_duration_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total,
+           -- The publisher buckets guest duration with the latency buckets.
+           guest_duration_ms - CASE
+               WHEN guest_duration_ms <= 0 THEN 0
+               WHEN guest_duration_ms <= 1000 AND guest_duration_ms % 10 = 0 THEN 10
+               WHEN guest_duration_ms <= 5000 AND guest_duration_ms % 50 = 0 THEN 50
+               WHEN guest_duration_ms <= 10000 AND guest_duration_ms % 250 = 0 THEN 250
+               WHEN guest_duration_ms <= 30000 AND guest_duration_ms % 1000 = 0 THEN 1000
+               WHEN guest_duration_ms > 30000 AND guest_duration_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM guest_latency_values
 ), guest_percentiles AS (
     SELECT dimension,
            method,
-           (MIN(guest_duration_ms) FILTER (WHERE cumulative >= total * 0.50))::int AS guest_execution_p50_ms,
-           (MIN(guest_duration_ms) FILTER (WHERE cumulative >= total * 0.95))::int AS guest_execution_p95_ms
+           (MAX(bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (guest_duration_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50))::int AS guest_execution_p50_ms,
+           (MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (guest_duration_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95))::int AS guest_execution_p95_ms
     FROM guest_ranked
     GROUP BY dimension, method
 ), guest_cpu_values AS (
@@ -107606,8 +107776,19 @@ WITH filtered AS (
     SELECT dimension,
            method,
            guest_cpu_time_ms,
+           sample_count,
            SUM(sample_count) OVER (PARTITION BY dimension, method ORDER BY guest_cpu_time_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total,
+           -- The publisher's CPU buckets
+           -- (gateway.requestTelemetryCPUTimeBucketUpperBound).
+           guest_cpu_time_ms - CASE
+               WHEN guest_cpu_time_ms <= 0 THEN 0
+               WHEN guest_cpu_time_ms <= 100 THEN 1
+               WHEN guest_cpu_time_ms <= 500 AND guest_cpu_time_ms % 5 = 0 THEN 5
+               WHEN guest_cpu_time_ms <= 2000 AND guest_cpu_time_ms % 25 = 0 THEN 25
+               WHEN guest_cpu_time_ms > 2000 AND guest_cpu_time_ms % 100 = 0 THEN 100
+               ELSE 0
+           END AS bucket_floor_ms
     FROM guest_cpu_values
 ), guest_resource_metrics AS (
     SELECT assigned.dimension,
@@ -107621,7 +107802,7 @@ WITH filtered AS (
 ), guest_cpu_percentiles AS (
     SELECT dimension,
            method,
-           (MIN(guest_cpu_time_ms) FILTER (WHERE cumulative >= total * 0.95))::int AS guest_cpu_p95_ms
+           (MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (guest_cpu_time_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95))::int AS guest_cpu_p95_ms
     FROM guest_cpu_ranked
     GROUP BY dimension, method
 ), percentiles AS (
@@ -107640,7 +107821,19 @@ WITH filtered AS (
            COALESCE(SUM(request_count) FILTER (WHERE cold_boot), 0)::bigint AS cold_boots,
            -- Total gateway-observed request time; route cost is allocated by
            -- this share (ADR-743) because time, not request count, holds RAM.
-           COALESCE(SUM(latency_ms::bigint * request_count), 0)::bigint AS request_time_ms
+           -- A row's exact latency sum when its gateway sent one; else the
+           -- middle of its latency bucket, not the upper bound, which made
+           -- fast routes read up to 10 ms a request.
+           COALESCE(SUM(COALESCE(latency_sum_ms,
+               round((latency_ms + (latency_ms - CASE
+                   WHEN latency_ms <= 0 THEN 0
+                   WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+                   WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+                   WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+                   WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+                   WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+                   ELSE 0
+               END))::numeric / 2 * request_count)::bigint)), 0)::bigint AS request_time_ms
     FROM assigned
     GROUP BY dimension, method
 )
@@ -108449,7 +108642,8 @@ const requestTelemetryBaselineP95ByRoute = `-- name: RequestTelemetryBaselineP95
 WITH weighted AS (
     SELECT route,
            latency_ms,
-           SUM(count::bigint) AS weight
+           SUM(count::bigint) AS weight,
+           COALESCE(SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600), 0)::bigint AS server_errors
     FROM request_telemetry
     WHERE app_id = $1
       AND deployment_id = $2
@@ -108460,6 +108654,8 @@ WITH weighted AS (
 ), ranked AS (
     SELECT route,
            latency_ms,
+           server_errors,
+           weight,
            SUM(weight) OVER (
                PARTITION BY route
                ORDER BY latency_ms
@@ -108470,6 +108666,11 @@ WITH weighted AS (
 ), targets AS (
     SELECT route,
            total,
+           SUM(server_errors)::bigint AS server_errors,
+           COALESCE(SUM(weight) FILTER (
+               WHERE $6::int > 0
+                 AND latency_ms >= $6::int
+           ), 0)::bigint AS slow_requests,
            (total - 1)::numeric * 0.50 AS p50_rank,
            (total - 1)::numeric * 0.95 AS p95_rank,
            (total - 1)::numeric * 0.99 AS p99_rank
@@ -108478,6 +108679,8 @@ WITH weighted AS (
 ), values_at_rank AS (
     SELECT r.route,
            t.total,
+           t.server_errors,
+           t.slow_requests,
            t.p50_rank,
            t.p95_rank,
            t.p99_rank,
@@ -108501,7 +108704,7 @@ WITH weighted AS (
            ) AS p99_high
     FROM ranked AS r
     JOIN targets AS t USING (route)
-    GROUP BY r.route, t.total, t.p50_rank, t.p95_rank, t.p99_rank
+    GROUP BY r.route, t.total, t.server_errors, t.slow_requests, t.p50_rank, t.p95_rank, t.p99_rank
 )
 SELECT route,
        (p50_low + (p50_high - p50_low) *
@@ -108510,31 +108713,36 @@ SELECT route,
            (p95_rank - floor(p95_rank)))::int AS p95_ms,
        (p99_low + (p99_high - p99_low) *
            (p99_rank - floor(p99_rank)))::int AS p99_ms,
-       total::bigint AS n
+       total::bigint AS n,
+       server_errors::bigint AS server_errors,
+       slow_requests::bigint AS slow_requests
 FROM values_at_rank
 `
 
 type RequestTelemetryBaselineP95ByRouteParams struct {
-	AppID        pgtype.UUID
-	DeploymentID pgtype.UUID
-	ReceivedAt   pgtype.Timestamptz
-	ReceivedAt_2 pgtype.Timestamptz
-	Column5      bool
+	AppID                  pgtype.UUID
+	DeploymentID           pgtype.UUID
+	ReceivedAt             pgtype.Timestamptz
+	ReceivedAt_2           pgtype.Timestamptz
+	Column5                bool
+	SlowRequestThresholdMs int32
 }
 
 type RequestTelemetryBaselineP95ByRouteRow struct {
-	Route string
-	P50Ms int32
-	P95Ms int32
-	P99Ms int32
-	N     int64
+	Route        string
+	P50Ms        int32
+	P95Ms        int32
+	P99Ms        int32
+	N            int64
+	ServerErrors int64
+	SlowRequests int64
 }
 
-// Per-route p50/p95/p99 latency + represented request count for the
+// Per-route p50/p95/p99 latency, represented requests, and 5xx counts for the
 // compare endpoint and the regression detector (ADR-127 PR-B
 // cron + PR Debugger UX v1 compare handler). Single index scan
 // over the existing request_telemetry_app_dep_received_idx
-// (PR-A migration 00427) so the four aggregates share one
+// (PR-A migration 00427) so all aggregates share one
 // window. The recorder collapses burst traffic into bounded
 // latency-bucket rows with a `count` weight; expand that weight
 // mathematically instead of treating each aggregate row as one
@@ -108545,6 +108753,8 @@ type RequestTelemetryBaselineP95ByRouteRow struct {
 // not the deployment's own warm latency, as the release gates do:
 // platform refusals, requests pinned to a deployment, long-lived
 // streams and cold boots. Other callers pass false.
+// A positive slow_request_threshold_ms counts represented requests whose
+// stored latency (the upper bound for a bucket) meets the inclusive cutoff.
 func (q *Queries) RequestTelemetryBaselineP95ByRoute(ctx context.Context, db DBTX, arg RequestTelemetryBaselineP95ByRouteParams) ([]RequestTelemetryBaselineP95ByRouteRow, error) {
 	rows, err := db.Query(ctx, requestTelemetryBaselineP95ByRoute,
 		arg.AppID,
@@ -108552,6 +108762,7 @@ func (q *Queries) RequestTelemetryBaselineP95ByRoute(ctx context.Context, db DBT
 		arg.ReceivedAt,
 		arg.ReceivedAt_2,
 		arg.Column5,
+		arg.SlowRequestThresholdMs,
 	)
 	if err != nil {
 		return nil, err
@@ -108566,6 +108777,8 @@ func (q *Queries) RequestTelemetryBaselineP95ByRoute(ctx context.Context, db DBT
 			&i.P95Ms,
 			&i.P99Ms,
 			&i.N,
+			&i.ServerErrors,
+			&i.SlowRequests,
 		); err != nil {
 			return nil, err
 		}
@@ -110304,6 +110517,25 @@ func (q *Queries) RestoreDeploymentHTTPcrons(ctx context.Context, db DBTX, arg R
 	return result.RowsAffected(), nil
 }
 
+const restoreServiceRolloutTraffic = `-- name: RestoreServiceRolloutTraffic :exec
+UPDATE deployments
+SET traffic_percent = CASE WHEN id = $1::uuid THEN 100 ELSE 0 END,
+    promoted_at = CASE WHEN id = $1::uuid AND traffic_percent < 100
+                       THEN clock_timestamp() ELSE promoted_at END
+WHERE app_id = $2::uuid AND scope = $3 AND status = 'live'
+`
+
+type RestoreServiceRolloutTrafficParams struct {
+	PredecessorID pgtype.UUID
+	AppID         pgtype.UUID
+	Scope         string
+}
+
+func (q *Queries) RestoreServiceRolloutTraffic(ctx context.Context, db DBTX, arg RestoreServiceRolloutTrafficParams) error {
+	_, err := db.Exec(ctx, restoreServiceRolloutTraffic, arg.PredecessorID, arg.AppID, arg.Scope)
+	return err
+}
+
 const restoreTrafficPolicyAnalysisSettings = `-- name: RestoreTrafficPolicyAnalysisSettings :one
 SELECT set_config('statement_timeout', $1::text, true)::text AS timeout,
     set_config('jit', $2::text, true)::text AS jit
@@ -110642,7 +110874,7 @@ func (q *Queries) RetainStagedProjectRelease(ctx context.Context, db DBTX, arg R
 
 const retainedLayerBytesWithClonePins = `-- name: RetainedLayerBytesWithClonePins :one
 WITH retained_deployments AS (
-    SELECT d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at FROM deployments d JOIN apps a ON a.id = d.app_id
+    SELECT d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at, d.route_production_serving_gaps, d.release_config_capture FROM deployments d JOIN apps a ON a.id = d.app_id
     WHERE d.app_id = $1::uuid AND a.status <> 'deleted'
       AND (d.deleted_at IS NULL
            OR EXISTS (SELECT 1 FROM environment_recovery_retained_deployments p WHERE p.deployment_id=d.id)
@@ -115588,6 +115820,24 @@ func (q *Queries) SetInvoiceEnrichment(ctx context.Context, db DBTX, arg SetInvo
 	return err
 }
 
+const setLiveDeploymentTrafficWeight = `-- name: SetLiveDeploymentTrafficWeight :exec
+UPDATE deployments
+SET traffic_percent = $1::int,
+    promoted_at = CASE WHEN $1::int = 100 AND traffic_percent < 100
+                       THEN clock_timestamp() ELSE promoted_at END
+WHERE id = $2::uuid AND status = 'live'
+`
+
+type SetLiveDeploymentTrafficWeightParams struct {
+	Weight       int32
+	DeploymentID pgtype.UUID
+}
+
+func (q *Queries) SetLiveDeploymentTrafficWeight(ctx context.Context, db DBTX, arg SetLiveDeploymentTrafficWeightParams) error {
+	_, err := db.Exec(ctx, setLiveDeploymentTrafficWeight, arg.Weight, arg.DeploymentID)
+	return err
+}
+
 const setManagedPostgresDatabaseExpiry = `-- name: SetManagedPostgresDatabaseExpiry :one
 UPDATE managed_postgres_databases SET expires_at=$1::timestamptz
 WHERE id=$2::uuid RETURNING id, account_id, name, region, postgres_major, service_class, availability, scale_to_zero, storage_limit_bytes, restore_window_seconds, backend_id, backend_fingerprint, provider_resource_id, state, desired_generation, observed_generation, last_error_code, lease_token, lease_until, created_at, updated_at, deleted_at, attempt_count, retry_at, restore_source_database_id, restore_source_resource_id, restore_point_in_time, cutover_id, environment_clone_operation_id, data_resource_id, clone_resource_role, accounting_required, org_id, purge_after, restore_slot_until, labels, previews, preview_source_database_id, preview_environment_id, preview_pr_number, expires_at, data_api_inspection_revision, recovery_region, restore_from_recovery, restore_recovery_timeline
@@ -115943,17 +116193,22 @@ UPDATE deployments d SET status = CASE WHEN $1::integer>0
     OR EXISTS(SELECT 1 FROM project_release_members rm JOIN project_release_sets rs ON rs.id=rm.release_id
         WHERE rm.deployment_id=d.id AND (rs.active OR rs.expires_at>now()))
     OR EXISTS(SELECT 1 FROM durable_work_retained_deployment_refs retained WHERE retained.deployment_id=d.id)
-    THEN 'live' ELSE 'superseded' END, traffic_percent=$1::integer
-WHERE d.id=$2::uuid
+    THEN 'live' ELSE 'superseded' END, traffic_percent=$1::integer,
+    promoted_at=CASE WHEN $1::integer=100
+        AND (d.traffic_percent<100 OR $2::timestamptz IS NOT NULL)
+        THEN COALESCE($2::timestamptz, clock_timestamp())
+        ELSE d.promoted_at END
+WHERE d.id=$3::uuid
 `
 
 type SetRetainedServiceRolloutSiblingTrafficParams struct {
 	TrafficPercent int32
+	PromotionAt    pgtype.Timestamptz
 	DeploymentID   pgtype.UUID
 }
 
 func (q *Queries) SetRetainedServiceRolloutSiblingTraffic(ctx context.Context, db DBTX, arg SetRetainedServiceRolloutSiblingTrafficParams) (int64, error) {
-	result, err := db.Exec(ctx, setRetainedServiceRolloutSiblingTraffic, arg.TrafficPercent, arg.DeploymentID)
+	result, err := db.Exec(ctx, setRetainedServiceRolloutSiblingTraffic, arg.TrafficPercent, arg.PromotionAt, arg.DeploymentID)
 	if err != nil {
 		return 0, err
 	}
@@ -116458,7 +116713,7 @@ func (q *Queries) SnapshotPublicationSource(ctx context.Context, db DBTX, instan
 }
 
 const snapshotRuntimeConfigReceipt = `-- name: SnapshotRuntimeConfigReceipt :one
-SELECT snapshot_id, scope, boundary_at, variables, secret_versions, all_secrets, secret_refs, sidecar_secret_versions FROM snapshot_runtime_config_receipts WHERE snapshot_id = $1::uuid
+SELECT snapshot_id, scope, boundary_at, variables, secret_versions, all_secrets, secret_refs, sidecar_secret_versions, project_config FROM snapshot_runtime_config_receipts WHERE snapshot_id = $1::uuid
 `
 
 func (q *Queries) SnapshotRuntimeConfigReceipt(ctx context.Context, db DBTX, snapshotID pgtype.UUID) (SnapshotRuntimeConfigReceipt, error) {
@@ -116473,6 +116728,7 @@ func (q *Queries) SnapshotRuntimeConfigReceipt(ctx context.Context, db DBTX, sna
 		&i.AllSecrets,
 		&i.SecretRefs,
 		&i.SidecarSecretVersions,
+		&i.ProjectConfig,
 	)
 	return i, err
 }

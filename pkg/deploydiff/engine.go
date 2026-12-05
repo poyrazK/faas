@@ -57,6 +57,7 @@ func Compute(slug string, plan Plan, baseline Baseline, pending Pending) Diff {
 
 	// 3. Crons.
 	diffCrons(&out, baseline.Crons, pending.Crons)
+	diffEventSubscriptions(&out, baseline.EventSubscriptions, pending.EventSubscriptions)
 
 	// 4. Edge rules.
 	diffEdgeRules(&out, baseline.EdgeRules, pending.EdgeRules)

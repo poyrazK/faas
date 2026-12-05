@@ -291,6 +291,14 @@ type Server struct {
 	// without a close or a pause, by instance, until a reattach takes one
 	// over or its grace ends (ADR-20261122132055 §7).
 	sandboxDetached sync.Map
+	// sandboxActivityOwners names, by instance, the session VM whose
+	// activity tracker entry it is (a *sandboxActivityOwner); an instance
+	// name is the sandbox's, so a resumed session reuses it.
+	// sandboxActivityMu makes a claim and its Begin, or an owner check and
+	// its Forget, one step: an old VM's cleanup never forgets the entry of a
+	// newer VM that is still starting.
+	sandboxActivityOwners sync.Map
+	sandboxActivityMu     sync.Mutex
 	// sandboxDetachMu guards sandboxStopping against a detach in flight: a
 	// stopping vmmd keeps no VM for a reattach (ADR-20261122132055 §7).
 	sandboxDetachMu sync.Mutex
@@ -2653,6 +2661,10 @@ func toProblem(err error) *api.Problem {
 		return api.NewProblem(402, "financial_budget_held", "Compute budget held", "The workload cannot reserve its next compute execution window.")
 	}
 
+	if errors.Is(err, fcvm.ErrEgressProxyUnavailable) {
+		return api.NewProblem(409, api.CodeSandboxEgressProxyUnavailable,
+			"Egress proxy unavailable", "the node could not send the session through its egress proxy")
+	}
 	if errors.Is(err, fcvm.ErrAppAdmissionFenced) {
 		return api.NewProblem(409, api.CodeDatabaseCutoverFenced,
 			"Database cutover in progress", "app admission is fenced for a managed PostgreSQL cutover")
@@ -2664,6 +2676,10 @@ func toProblem(err error) *api.Problem {
 	if errors.Is(err, fcvm.ErrNotFreezable) {
 		return api.NewProblem(409, api.CodeInstanceNotFreezable,
 			"Instance cannot be frozen", err.Error())
+	}
+	if errors.Is(err, fcvm.ErrSandboxDiskLow) {
+		return api.NewProblem(503, api.CodeCapacity,
+			"Node disk low", "this node's sandbox disk is below its free-space floor (sandbox_node_min_free_disk_gb)")
 	}
 	if errors.Is(err, fcvm.ErrInstanceBusy) {
 		return api.NewProblem(409, api.CodeInstanceBusy,

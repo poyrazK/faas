@@ -512,6 +512,7 @@ migrations-land: ## Merge origin/main into a migration-carrying branch: take mai
 .PHONY: agent-eval-test
 agent-eval-test: ## Unit tests of agent-eval and first-hour acceptance; no live runs (ADR-20261026152009)
 	python3 scripts/agent-eval/agent_eval_test.py
+	python3 scripts/agent-eval/desktop_eval_test.py
 	python3 -I scripts/first-hour/baseline_test.py
 	python3 -I scripts/first-hour/qualify_release_test.py
 	python3 -I scripts/first-hour/onboarding_test.py
@@ -557,6 +558,10 @@ release-scripts-check: ## Verify release.yml's moving Action tag (stable tags, f
 .PHONY: environment-preflight-action-check
 environment-preflight-action-check: ## Verify the OIDC capability and promotion gate contract in the environment preflight Action
 	@bash scripts/ci/test_environment_preflight_action.sh
+
+.PHONY: route-release-review-action-check
+route-release-review-action-check: ## Verify the settled window and saved artifact contract in the Routes review Action
+	@python3 -B scripts/ci/route_release_review_action_test.py
 
 .PHONY: canary-alert-test
 canary-alert-test: ## Exercise the synthetic-canary Alertmanager payload against a fixture receiver
@@ -797,9 +802,8 @@ e2e: ## End-to-end tests in cmd/e2e (needs Postgres reachable; metal subset via 
 	# reruns + cold-cache cold-runner edge cases.
 	$(GO) test -race -count=1 -timeout=20m ./cmd/e2e/...
 
-# E2E_GENERAL_RUN narrows e2e-general to one group (the e2e-general workflow
-# runs the two groups as separate jobs).
-E2E_GENERAL_RUN ?= ^TestE2E_(NormalPath|Routes)_
+# E2E_GENERAL_RUN narrows e2e-general to one test group.
+E2E_GENERAL_RUN ?= ^TestE2E_(NormalPath|Routes|RouteReleaseGateModes)_
 
 .PHONY: e2e-general
 e2e-general: ## Focused KVM-free general-path and routes acceptance gate (real daemons + Postgres; needs DATABASE_URL).

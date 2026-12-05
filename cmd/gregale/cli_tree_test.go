@@ -34,6 +34,9 @@ var cliTreeVerbs = []string{
 	"open", "fail", "move",
 	// `bucket sign` mints a signed URL (ADR-20261106114500).
 	"sign",
+	// `org convert` turns an organization into its owner's personal account
+	// (ADR-20261204061753).
+	"convert",
 	// `postgres query` runs one SQL query (alias `postgres sql`).
 	"query",
 	// `sandbox session fork` starts copies of a paused or running persistent
@@ -78,7 +81,7 @@ var cliTreeCompoundWords = []string{
 	"grace-window", "payment-method", "server-key", "egress-overage",
 	"ack-sync", "billing-connection", "content-policy", "tag-limit", "app-limit", "request-policy", "legal-hold",
 	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map",
-	"suspend-timeout", "app-wake",
+	"suspend-timeout", "app-wake", "captcha-channels",
 }
 
 // cliTreeValueWord matches a word that is a value, not a verb: today's

@@ -686,7 +686,9 @@ func sandboxCommandView(c sandboxproto.Command) map[string]any {
 		v["tty"] = true
 	}
 	if !c.Running {
-		v["exit_code"] = c.ExitCode
+		// A guest from before exit codes became optional omits 0.
+		code, _ := c.Exited()
+		v["exit_code"] = code
 		if c.Signal != 0 {
 			v["signal"] = c.Signal
 		}

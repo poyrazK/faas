@@ -55,6 +55,7 @@ if TYPE_CHECKING:
     from ..models.deployment_cache_preflight import DeploymentCachePreflight
     from ..models.deployment_companion import DeploymentCompanion
     from ..models.deployment_configuration_status import DeploymentConfigurationStatus
+    from ..models.deployment_failure_evidence import DeploymentFailureEvidence
     from ..models.deployment_healthcheck import DeploymentHealthcheck
     from ..models.deployment_liveness_probe import DeploymentLivenessProbe
     from ..models.deployment_promotion_hold import DeploymentPromotionHold
@@ -66,6 +67,7 @@ if TYPE_CHECKING:
     from ..models.deployment_worker_drain_status import DeploymentWorkerDrainStatus
     from ..models.dev_patch_preview import DevPatchPreview
     from ..models.durable_entity_validator_deployment_info import DurableEntityValidatorDeploymentInfo
+    from ..models.event_loss_promotion_report import EventLossPromotionReport
     from ..models.log_excerpt import LogExcerpt
     from ..models.rollback_operation import RollbackOperation
     from ..models.rollout_decision import RolloutDecision
@@ -97,6 +99,8 @@ class DeploymentResponse:
     kind: str
     status: str
     created_at: datetime.datetime
+    event_loss_promotion: EventLossPromotionReport | Unset = UNSET
+    """Retained-event evidence and the gate decision for a production promotion."""
     canary_cache_preflight: DeploymentCachePreflight | Unset = UNSET
     """The saved cache routes checked on a running deployment candidate and any preparation deadline."""
     canary_cache_preparation: CanaryCachePreparation | Unset = UNSET
@@ -104,6 +108,8 @@ class DeploymentResponse:
     configuration: DeploymentConfigurationStatus | Unset = UNSET
     """Server-managed cron activation diagnostics. CLI-owned settings are additionally reflected in CLI receipt
     configuration_complete. Reads never create builds or modify schedules."""
+    failure_evidence: DeploymentFailureEvidence | Unset = UNSET
+    """Recorded stage and an observation of live traffic in the failed deployment's environment."""
     staged_review: AppReleaseReview | Unset = UNSET
     """Atomic app configuration and serving-deployment identities used to fence release admission."""
     worker_drain: DeploymentWorkerDrainStatus | Unset = UNSET
@@ -292,16 +298,18 @@ class DeploymentResponse:
     """Wall-clock timestamp at which rollout processing began."""
     rollout_completed_at: datetime.datetime | None | Unset = UNSET
     """Wall-clock timestamp at which the rollout reached complete."""
+    promoted_at: datetime.datetime | Unset = UNSET
+    """Latest recorded transition to 100% traffic in this environment."""
     rollout_aborted_at: datetime.datetime | None | Unset = UNSET
     """Wall-clock timestamp at which the rollout was aborted."""
     rollout_aborted_reason: str | Unset = UNSET
     """Operator or orchestrator reason recorded when the rollout is aborted."""
     rollout_decision: RolloutDecision | Unset = UNSET
-    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted.
-    Aggregates only; no request payloads, routes, URLs or customer text."""
+    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted. Worker
+    decisions contain aggregates. Control-plane decisions can also include retained-event evidence."""
     rollout_hold: RolloutDecision | Unset = UNSET
-    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted.
-    Aggregates only; no request payloads, routes, URLs or customer text."""
+    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted. Worker
+    decisions contain aggregates. Control-plane decisions can also include retained-event evidence."""
     release: DeploymentRelease | Unset = UNSET
     """A deployment's release command run."""
     rollback_operation: RollbackOperation | Unset = UNSET
@@ -334,6 +342,10 @@ class DeploymentResponse:
 
         created_at = self.created_at.isoformat()
 
+        event_loss_promotion: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.event_loss_promotion, Unset):
+            event_loss_promotion = self.event_loss_promotion.to_dict()
+
         canary_cache_preflight: dict[str, Any] | Unset = UNSET
         if not isinstance(self.canary_cache_preflight, Unset):
             canary_cache_preflight = self.canary_cache_preflight.to_dict()
@@ -345,6 +357,10 @@ class DeploymentResponse:
         configuration: dict[str, Any] | Unset = UNSET
         if not isinstance(self.configuration, Unset):
             configuration = self.configuration.to_dict()
+
+        failure_evidence: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.failure_evidence, Unset):
+            failure_evidence = self.failure_evidence.to_dict()
 
         staged_review: dict[str, Any] | Unset = UNSET
         if not isinstance(self.staged_review, Unset):
@@ -660,6 +676,10 @@ class DeploymentResponse:
         else:
             rollout_completed_at = self.rollout_completed_at
 
+        promoted_at: str | Unset = UNSET
+        if not isinstance(self.promoted_at, Unset):
+            promoted_at = self.promoted_at.isoformat()
+
         rollout_aborted_at: None | str | Unset
         if isinstance(self.rollout_aborted_at, Unset):
             rollout_aborted_at = UNSET
@@ -702,12 +722,16 @@ class DeploymentResponse:
                 "created_at": created_at,
             }
         )
+        if event_loss_promotion is not UNSET:
+            field_dict["event_loss_promotion"] = event_loss_promotion
         if canary_cache_preflight is not UNSET:
             field_dict["canary_cache_preflight"] = canary_cache_preflight
         if canary_cache_preparation is not UNSET:
             field_dict["canary_cache_preparation"] = canary_cache_preparation
         if configuration is not UNSET:
             field_dict["configuration"] = configuration
+        if failure_evidence is not UNSET:
+            field_dict["failure_evidence"] = failure_evidence
         if staged_review is not UNSET:
             field_dict["staged_review"] = staged_review
         if worker_drain is not UNSET:
@@ -830,6 +854,8 @@ class DeploymentResponse:
             field_dict["rollout_started_at"] = rollout_started_at
         if rollout_completed_at is not UNSET:
             field_dict["rollout_completed_at"] = rollout_completed_at
+        if promoted_at is not UNSET:
+            field_dict["promoted_at"] = promoted_at
         if rollout_aborted_at is not UNSET:
             field_dict["rollout_aborted_at"] = rollout_aborted_at
         if rollout_aborted_reason is not UNSET:
@@ -856,6 +882,7 @@ class DeploymentResponse:
         from ..models.deployment_cache_preflight import DeploymentCachePreflight
         from ..models.deployment_companion import DeploymentCompanion
         from ..models.deployment_configuration_status import DeploymentConfigurationStatus
+        from ..models.deployment_failure_evidence import DeploymentFailureEvidence
         from ..models.deployment_healthcheck import DeploymentHealthcheck
         from ..models.deployment_liveness_probe import DeploymentLivenessProbe
         from ..models.deployment_promotion_hold import DeploymentPromotionHold
@@ -867,6 +894,7 @@ class DeploymentResponse:
         from ..models.deployment_worker_drain_status import DeploymentWorkerDrainStatus
         from ..models.dev_patch_preview import DevPatchPreview
         from ..models.durable_entity_validator_deployment_info import DurableEntityValidatorDeploymentInfo
+        from ..models.event_loss_promotion_report import EventLossPromotionReport
         from ..models.log_excerpt import LogExcerpt
         from ..models.rollback_operation import RollbackOperation
         from ..models.rollout_decision import RolloutDecision
@@ -891,6 +919,13 @@ class DeploymentResponse:
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
+        _event_loss_promotion = d.pop("event_loss_promotion", UNSET)
+        event_loss_promotion: EventLossPromotionReport | Unset
+        if isinstance(_event_loss_promotion, Unset):
+            event_loss_promotion = UNSET
+        else:
+            event_loss_promotion = EventLossPromotionReport.from_dict(_event_loss_promotion)
+
         _canary_cache_preflight = d.pop("canary_cache_preflight", UNSET)
         canary_cache_preflight: DeploymentCachePreflight | Unset
         if isinstance(_canary_cache_preflight, Unset):
@@ -911,6 +946,13 @@ class DeploymentResponse:
             configuration = UNSET
         else:
             configuration = DeploymentConfigurationStatus.from_dict(_configuration)
+
+        _failure_evidence = d.pop("failure_evidence", UNSET)
+        failure_evidence: DeploymentFailureEvidence | Unset
+        if isinstance(_failure_evidence, Unset):
+            failure_evidence = UNSET
+        else:
+            failure_evidence = DeploymentFailureEvidence.from_dict(_failure_evidence)
 
         _staged_review = d.pop("staged_review", UNSET)
         staged_review: AppReleaseReview | Unset
@@ -1481,6 +1523,13 @@ class DeploymentResponse:
 
         rollout_completed_at = _parse_rollout_completed_at(d.pop("rollout_completed_at", UNSET))
 
+        _promoted_at = d.pop("promoted_at", UNSET)
+        promoted_at: datetime.datetime | Unset
+        if isinstance(_promoted_at, Unset):
+            promoted_at = UNSET
+        else:
+            promoted_at = datetime.datetime.fromisoformat(_promoted_at)
+
         def _parse_rollout_aborted_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -1542,9 +1591,11 @@ class DeploymentResponse:
             kind=kind,
             status=status,
             created_at=created_at,
+            event_loss_promotion=event_loss_promotion,
             canary_cache_preflight=canary_cache_preflight,
             canary_cache_preparation=canary_cache_preparation,
             configuration=configuration,
+            failure_evidence=failure_evidence,
             staged_review=staged_review,
             worker_drain=worker_drain,
             promotion_hold=promotion_hold,
@@ -1606,6 +1657,7 @@ class DeploymentResponse:
             rollout_state=rollout_state,
             rollout_started_at=rollout_started_at,
             rollout_completed_at=rollout_completed_at,
+            promoted_at=promoted_at,
             rollout_aborted_at=rollout_aborted_at,
             rollout_aborted_reason=rollout_aborted_reason,
             rollout_decision=rollout_decision,

@@ -41,6 +41,8 @@ import type { OrgAgentPolicyResponse } from '../models/OrgAgentPolicyResponse.js
 import type { OrgAppListResponse } from '../models/OrgAppListResponse.js';
 import type { OrgBillingEmailRequest } from '../models/OrgBillingEmailRequest.js';
 import type { OrgBillingEmailResponse } from '../models/OrgBillingEmailResponse.js';
+import type { OrgConvertRequest } from '../models/OrgConvertRequest.js';
+import type { OrgConvertResponse } from '../models/OrgConvertResponse.js';
 import type { OrgInvitationResponse } from '../models/OrgInvitationResponse.js';
 import type { OrgListResponse } from '../models/OrgListResponse.js';
 import type { OrgMemberResponse } from '../models/OrgMemberResponse.js';
@@ -1588,6 +1590,65 @@ export class OrgsService {
     });
   }
   /**
+   * Convert an organization to your personal account.
+   * Moves every project, with its apps, and every app outside a project
+   * from `{slug}` into the caller's personal account in one step, then
+   * deletes `{slug}`. Only an organization whose one active member is the
+   * caller, an owner, converts. Databases, caches, domains, crons, queues,
+   * buckets, alert rules, secrets and environment variables bound to the
+   * apps move with them. The organization's API keys and pending
+   * invitations are revoked; its subscription ends at the end of the
+   * billing period and usage so far stays with it. The personal plan must
+   * fit everything that moves. Needs a signed-in browser session with a
+   * recent sign-in; an API key gets `browser_session_required`. With
+   * `dry_run` nothing changes and the answer lists what would move.
+   * Released per organization; while it is off the route answers 404.
+   *
+   * @returns OrgConvertResponse What moved into the personal account (or would, on a dry run).
+   * @throws ApiError
+   */
+  public static convertOrgToPersonal({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * Org slug. Lowercase letters, digits, hyphens; must start
+     * and end with alnum. 3..32 chars. Mirrors `OrgSlugPattern` exactly so the spec drift gate
+     * (`make spec-check`) stays green.
+     *
+     */
+    slug: string,
+    requestBody?: OrgConvertRequest,
+  }): CancelablePromise<OrgConvertResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{slug}/convert',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `The caller is not an owner of \`{slug}\`, the request did not come
+        from a browser session, or the personal plan does not fit what
+        would move (\`plan_limit_apps\`, \`plan_limit_ram\`,
+        \`managed_postgres_quota_exceeded\` with limit and observed value).
+        `,
+        404: `code: not_found (no such organization, or converting is not available)`,
+        409: `code: conflict (a personal organization, other members, or the detail lists what blocks the conversion: apps or projects another account created, databases or buckets bound to no app, or anything that blocks moving a project or app)`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
    * Move a project or a standalone app into this organization.
    * Moves a project with every app in it, or one app that is not in a
    * project, from `from_org` into `{slug}`, with the managed PostgreSQL
@@ -2472,6 +2533,7 @@ export class OrgsService {
   public static getOrgFinancialCosts({
     slug,
     month,
+    by,
   }: {
     /**
      * Org slug. Lowercase letters, digits, hyphens; must start
@@ -2484,6 +2546,10 @@ export class OrgsService {
      * UTC usage month of the organization's report; defaults to the current month.
      */
     month?: string,
+    /**
+     * Also group the organization's usage: `project`, `creator` (the member who created each app) or `deployer` (the member who made the deployment that ran). `creator` and `deployer` need an owner, admin or billing member.
+     */
+    by?: 'project' | 'creator' | 'deployer',
   }): CancelablePromise<FinancialCostsResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -2493,6 +2559,7 @@ export class OrgsService {
       },
       query: {
         'month': month,
+        'by': by,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,

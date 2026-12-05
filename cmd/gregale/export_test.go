@@ -28,6 +28,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/bindingrun"
 	"github.com/onebox-faas/faas/pkg/chaos"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
+	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 )
 
@@ -579,6 +580,7 @@ var GitPipeWaitDelay = &gitPipeWaitDelay
 var WithProjectWaitProgress = withProjectWaitProgress
 var ProjectBuildStepInterval = &projectBuildStepInterval
 var WaitForProjectApplyTimeouts = waitForProjectApplyTimeouts
+var CrashExcerptLines = crashExcerptLines
 var OsStdin = &osStdin
 var OsStdout = &osStdout
 var ProfileOverride = &profileOverride
@@ -633,6 +635,13 @@ var ApplyTestSweepBaseline = applyTestSweepBaseline
 var ApprovalPolicyRequest = approvalPolicyRequest
 var AssertOneProblem = assertOneProblem
 var AssessTestPreflight = assessTestPreflight
+var TestSessionLease = testSessionLease
+var RegisterScenarioTestRun = registerScenarioTestRun
+var ScenarioTestsOptInHint = scenarioTestsOptInHint
+var TestManifestYAMLError = testManifestYAMLError
+var ChaosManifestError = chaosManifestError
+var AbsoluteTestOutputPaths = absoluteTestOutputPaths
+var ValidateScenarioChaosSpec = validateScenarioChaosSpec
 var AttachDataAPIConnectionBudget = attachDataAPIConnectionBudget
 var AttachPreviewRoutePolicyDrift = attachPreviewRoutePolicyDrift
 var AttachPreviewRouteRequirements = attachPreviewRouteRequirements
@@ -2033,6 +2042,10 @@ var ScaffoldTestHTTPRequests = scaffoldTestHTTPRequests
 var ScanEnvRefs = scanEnvRefs
 var ScanSource = scanSource
 var ScenarioInternalServiceURLs = scenarioInternalServiceURLs
+
+type TestInvocationEvidence = testInvocationEvidence
+
+var CompletedTestInvocation = completedTestInvocation
 var ScheduledReleaseLines = scheduledReleaseLines
 var SecondsOrDurationFlag = secondsOrDurationFlag
 var SecretAckProgress = secretAckProgress
@@ -3102,6 +3115,15 @@ func RealtimePreviewInView(tier bool, hidden ...string) bool {
 	return realtimePreviewInView(accountCapabilityView(hidden))
 }
 
+// ApplicationAuthInView is applicationAuthInView for the tier defaults (tier)
+// or for an account view that hides hidden.
+func ApplicationAuthInView(tier bool, hidden ...string) bool {
+	if tier {
+		return applicationAuthInView(capabilityView{tier: true})
+	}
+	return applicationAuthInView(accountCapabilityView(hidden))
+}
+
 // MonetizationInView is monetizationInView for the tier defaults (tier) or
 // for an account view that hides hidden.
 func MonetizationInView(tier bool, hidden ...string) bool {
@@ -3111,12 +3133,21 @@ func MonetizationInView(tier bool, hidden ...string) bool {
 	return monetizationInView(accountCapabilityView(hidden))
 }
 
+// MCPGatewayInView is mcpGatewayInView for tier defaults or an account view
+// hiding hidden.
+func MCPGatewayInView(tier bool, hidden ...string) bool {
+	if tier {
+		return mcpGatewayInView(capabilityView{tier: true})
+	}
+	return mcpGatewayInView(accountCapabilityView(hidden))
+}
+
 // VerbsDiscoveredBy lists the verbs of command that discovery shows to an
 // account whose view hides hidden.
 func VerbsDiscoveredBy(command string, hidden ...string) []string {
 	view := accountCapabilityView(hidden)
 	var names []string
-	for _, c := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
+	for _, c := range view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view), mcpGatewayInView(view))) {
 		if c.Name == command {
 			for _, sub := range c.Subcommands {
 				names = append(names, sub.Name)
@@ -3131,7 +3162,7 @@ func VerbsDiscoveredBy(command string, hidden ...string) []string {
 func RealtimeVerbsDiscoveredBy(hidden ...string) []string {
 	view := accountCapabilityView(hidden)
 	var names []string
-	for _, command := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
+	for _, command := range view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view), mcpGatewayInView(view))) {
 		if command.Name == "realtime" {
 			for _, sub := range command.Subcommands {
 				names = append(names, sub.Name)
@@ -3359,14 +3390,19 @@ type AuthFile = authFile
 type AuthInitResult = authInitResult
 
 var (
-	DetectAuthProject     = detectAuthProject
-	AuthProjectFiles      = authProjectFiles
-	AddPackageDependency  = addPackageDependency
-	AuthDatabaseCost      = authDatabaseCost
-	WireAuthProject       = wireAuthProject
-	AuthNextSteps         = authNextSteps
-	DefaultAuthAppName    = defaultAuthAppName
-	AuthAllowsRedirectURL = func(siteURL string, redirects []string, target string) bool {
+	DetectAuthProject      = detectAuthProject
+	AuthProjectFiles       = authProjectFiles
+	AddPackageDependency   = addPackageDependency
+	AuthDatabaseCost       = authDatabaseCost
+	AuthAppRoom            = authAppRoom
+	AuthNeedsEmailProvider = authNeedsEmailProvider
+	AuthEmailStep          = authEmailStep
+	AuthIssuerMoved        = authIssuerMoved
+	AuthSigningIssuer      = authSigningIssuer
+	WireAuthProject        = wireAuthProject
+	AuthNextSteps          = authNextSteps
+	DefaultAuthAppName     = defaultAuthAppName
+	AuthAllowsRedirectURL  = func(siteURL string, redirects []string, target string) bool {
 		return authAllowsRedirect(authPublicSettings{SiteURL: siteURL, RedirectURLs: redirects}, target)
 	}
 	AuthPathTaken         = authPathTaken
@@ -3439,6 +3475,12 @@ var (
 	DataAPIHistoryRestore     = dataAPIHistoryRestore
 	DataAPIHistoryRestoreText = dataAPIHistoryRestoreText
 	DataAPIHistoryTarget      = parseDataAPIHistoryTarget
+)
+
+// Data API signed file links (ADR-20261021101510 amendment 4).
+var (
+	DataAPIStorageLink        = dataAPIStorageLink
+	DataAPIStorageLinkOptions = dataAPIStorageLinkOptions
 )
 
 type (
@@ -3526,3 +3568,24 @@ func DevComposeSessionEnv(dir string, cfgJSON []byte, sessionEnv map[string]stri
 
 // DataAPIPgvectorHint is the generated migration's pgvector hint.
 const DataAPIPgvectorHint = dataAPIPgvectorHint
+
+// CreateDataAPIBinding is createDataAPIBinding with a test-sized retry
+// budget and delay.
+func CreateDataAPIBinding(ctx context.Context, client *api.Client, database, key string, req api.CreateManagedPostgresBindingRequest, budget, delay time.Duration) (api.ManagedPostgresBinding, error) {
+	oldBudget, oldDelay := dataAPIBindingRetryBudget, dataAPIBindingRetryDelay
+	dataAPIBindingRetryBudget, dataAPIBindingRetryDelay = budget, delay
+	defer func() { dataAPIBindingRetryBudget, dataAPIBindingRetryDelay = oldBudget, oldDelay }()
+	return createDataAPIBinding(ctx, client, database, key, req)
+}
+
+// ResolveAtomicImagePinsForTest pins the Compose image tags of an atomic
+// release with a fake registry and no credentials.
+func ResolveAtomicImagePinsForTest(ctx context.Context, root string, local map[string]bool, resolve func(ref string) (oci.ImageResolution, error)) (map[string]api.ProjectImagePin, error) {
+	return resolveAtomicImagePins(ctx, root, local, fakeAtomicImageResolver(resolve), func(context.Context, string) *oci.BasicAuth { return nil })
+}
+
+type fakeAtomicImageResolver func(ref string) (oci.ImageResolution, error)
+
+func (f fakeAtomicImageResolver) ResolveImage(_ context.Context, ref string, _ *oci.BasicAuth) (oci.ImageResolution, error) {
+	return f(ref)
+}

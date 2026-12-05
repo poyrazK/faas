@@ -1215,6 +1215,8 @@ func (e *Evaluator) observe(ctx context.Context, rule state.AlertRule) (float64,
 		return value, compareFloat(value, rule.Comparison, rule.Threshold), ""
 	case state.AlertMetricEdgeRuleHits, state.AlertMetricEdgeRuleLogHits, state.AlertMetricEdgeRuleActivity:
 		return e.observeEdgeRuleHits(ctx, rule)
+	case state.AlertMetricCacheRefreshWakes:
+		return e.observeCacheRefreshWakes(ctx, rule)
 	case state.AlertMetricRouteInsightsDetected:
 		return e.observeRouteInsights(ctx, rule)
 	case state.AlertMetricRouteMonitorIncidents, state.AlertMetricRouteHealthHolds:
@@ -1707,6 +1709,7 @@ type investigationPaths struct {
 	mcpConvergence   *api.MCPPolicyConvergenceSnapshot
 	observations     string
 	dashboard        string
+	cacheRulePath    string
 	appID            string
 	workflowRuns     string
 	workflowDeadRuns string
@@ -1715,7 +1718,8 @@ type investigationPaths struct {
 
 func (e *Evaluator) investigationPaths(ctx context.Context, rule state.AlertRule) investigationPaths {
 	workflow := isWorkflowMetric(rule.Metric)
-	if (!workflow && !preAuthObservationMetric(rule.Metric)) || rule.AppID == "" {
+	cacheWakes := rule.Metric == state.AlertMetricCacheRefreshWakes
+	if (!workflow && !cacheWakes && !preAuthObservationMetric(rule.Metric)) || rule.AppID == "" {
 		return investigationPaths{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, api.WorkflowAlertSnapshotReadTimeout)
@@ -1726,6 +1730,13 @@ func (e *Evaluator) investigationPaths(ctx context.Context, rule state.AlertRule
 		return investigationPaths{}
 	}
 	slug, rng := url.PathEscape(app.Slug), url.QueryEscape(string(rule.WindowSpec))
+	if cacheWakes {
+		paths := investigationPaths{dashboard: cacheWakeSettingsPath(app.Slug, rule.EdgeRuleID)}
+		if edge, err := e.cacheRuleForAlert(ctx, rule); err == nil {
+			paths.cacheRulePath = edge.MatchPath
+		}
+		return paths
+	}
 	if workflow {
 		paths := investigationPaths{appID: app.ID, storedWorkflows: "/v1/apps/" + slug + "/workflows/stored"}
 		paths.workflowRuns = "/v1/apps/" + slug + "/workflows/runs"
@@ -1805,7 +1816,12 @@ func buildPayload(rule state.AlertRule, observed float64, paths investigationPat
 	}
 	if paths.observations != "" {
 		m["observations_path"] = paths.observations
+	}
+	if paths.dashboard != "" {
 		m["dashboard_path"] = paths.dashboard
+	}
+	if paths.cacheRulePath != "" {
+		m["cache_rule_path"] = paths.cacheRulePath
 	}
 	if paths.workflowRuns != "" {
 		m["app_id"] = paths.appID

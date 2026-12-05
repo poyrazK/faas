@@ -111,13 +111,20 @@ const (
 	// reseed_on_fork get SIGUSR2 to reseed their own PRNG state. Only vmmd
 	// sends it, once, right after the restore.
 	OpForked = "forked"
+	// OpGrowWorkspace grows an ephemeral session's drive1 filesystem online
+	// to its drive's size, which vmmd extended to the plan's workspace
+	// (SandboxWorkspaceMaxMB): the session's /workspace and every other
+	// write live on it. Only vmmd sends it, right after the boot or restore.
+	OpGrowWorkspace = "grow_workspace"
 )
 
 // ForkedFromEnv names the fork's source session in a fork's commands.
 const ForkedFromEnv = "GREGALE_FORKED_FROM"
 
 // IsHostOnly reports whether only vmmd may send op, never a caller.
-func IsHostOnly(op string) bool { return op == OpTemplateStart || op == OpForked }
+func IsHostOnly(op string) bool {
+	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace
+}
 
 // Command users (ADR-20261027090013 §10).
 const (
@@ -226,6 +233,10 @@ type Request struct {
 	Mode      uint32 `json:"mode,omitempty"`
 	Depth     int    `json:"depth,omitempty"`
 	MaxBytes  int64  `json:"max_bytes,omitempty"`
+	// DeviceBytes is grow_workspace's drive size: the guest waits for its
+	// block device to reach it before resizing, since after a restore the
+	// kernel applies a rescanned capacity asynchronously.
+	DeviceBytes int64 `json:"device_bytes,omitempty"`
 	// MaxEntries bounds an extracted archive.
 	MaxEntries int `json:"max_entries,omitempty"`
 	// Area names where an archive operation's path is: empty is the
@@ -256,6 +267,13 @@ type Request struct {
 // ForkedResult answers forked: how many running commands got SIGUSR2.
 type ForkedResult struct {
 	Signaled int `json:"signaled"`
+}
+
+// GrowWorkspaceResult answers grow_workspace: the filesystem's size before
+// and after, in bytes.
+type GrowWorkspaceResult struct {
+	FromBytes int64 `json:"from_bytes"`
+	ToBytes   int64 `json:"to_bytes"`
 }
 
 // handleRE is a background command's handle.
@@ -311,6 +329,10 @@ func (r Request) Validate() error {
 	case OpForked:
 		if !forkSourceRE.MatchString(r.ForkedFrom) {
 			err = errors.New("forked_from must be a session id")
+		}
+	case OpGrowWorkspace:
+		if r.DeviceBytes < 0 {
+			err = errors.New("device_bytes must not be negative")
 		}
 	default:
 		err = fmt.Errorf("unknown op %q", r.Op)
@@ -620,10 +642,21 @@ type Command struct {
 	Argv    []string `json:"argv"`
 	Running bool     `json:"running"`
 	// TTY: the command runs on a terminal, whose output is all stdout.
-	TTY           bool  `json:"tty,omitempty"`
-	ExitCode      int   `json:"exit_code,omitempty"`
+	TTY bool `json:"tty,omitempty"`
+	// ExitCode is set once the command has finished, 0 included: an int
+	// with omitempty dropped a successful exit, so a client waiting for
+	// exit_code beside running:false never saw one.
+	ExitCode      *int  `json:"exit_code,omitempty"`
 	Signal        int   `json:"signal,omitempty"`
 	StartedAtUnix int64 `json:"started_at_unix_ms"`
+}
+
+// Exited reports the command's exit code, and whether it has finished.
+func (c Command) Exited() (int, bool) {
+	if c.ExitCode == nil {
+		return 0, false
+	}
+	return *c.ExitCode, true
 }
 
 // ExecList answers exec_list.

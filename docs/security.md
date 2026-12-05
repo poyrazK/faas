@@ -472,6 +472,58 @@ produces more false positives; it is available in `observe` only. The
 `edge_waf_detections` alert preset notifies you of bursts, and blocked
 requests also count toward `edge_rejection_pressure`.
 
+### Gregale emergency rules
+
+When an exploit for widely used software is published, Gregale can add an
+emergency rule (`GM-0001`, `GM-0002`, ...) that checks every app's requests
+for it, on every plan and whether or not the app has a `waf` rule. A rule in
+observe records its matches; a rule in block answers 403 naming the rule.
+Gregale usually starts a rule in observe and blocks once it has checked the
+rule does not catch normal traffic. The rules run before your app's own edge
+rules.
+
+Each client network (/24, IPv6 /48) gets a share of the checking time your
+app has for these rules. While a rule in block applies to your app, a
+network that sends more than its share gets 429
+`waf_emergency_network_limited` with `Retry-After: 1`, so a flood cannot
+carry an exploit past the check. If your own backend sends thousands of
+requests a second to the app from one network, turn the rule off for that
+app (below).
+
+Matches appear in `gregale edge rule events` and the WAF review as
+"Gregale emergency rule GM-NNNN". List the active rules, how often each
+matched your app's requests (observed or blocked, over `--window` 1h, 24h or
+7d) and what your app excludes:
+
+```
+gregale edge rule emergency list --app my-api --window 7d
+```
+
+Open a rule's example requests in the WAF review:
+
+```
+gregale edge rule waf review --app my-api --rule GM-0001
+```
+
+If a rule refuses requests your app needs, turn it off for that app; the
+change reaches every gateway within seconds:
+
+```
+gregale edge rule emergency disable GM-0001 --app my-api
+gregale edge rule emergency enable GM-0001 --app my-api
+```
+
+An app can turn off at most 50 rules; rules Gregale has since removed do
+not count. A turned-off rule does not protect that app, so patch the
+affected software instead. Turning a rule off or on also empties the app's
+edge response cache.
+
+The list shows the rules the gateways run. A new or changed rule reaches
+every gateway within seconds; if the gateways cannot load a change, they keep
+running the rules they had, and so does the list. A rule that reads
+request bodies sees them only on accounts where in-path body inspection for
+WAF rules has been released, as for your own `waf` rules.
+
 ## Browser challenge
 
 A `kind=challenge` edge rule keeps scripts and scrapers off browser pages.
