@@ -300,6 +300,7 @@ func (m *MemStore) AbortServiceRollout(ctx context.Context, id, reason string) (
 	}
 	delete(m.revisionPins, previous.id)
 	previousID := previous.id
+	now := time.Now().UTC()
 	for _, row := range rows {
 		if row.id == id {
 			continue
@@ -308,6 +309,9 @@ func (m *MemStore) AbortServiceRollout(ctx context.Context, id, reason string) (
 		if row.id == previousID {
 			other.Status = DeployLive
 			other.TrafficPercent = 100
+			if target.ServiceRolloutHandoff.abortRoutingStarted() {
+				other.PromotedAt = &now
+			}
 		} else if m.deploymentRevisionRetainedLocked(row.id) || m.deploymentInUsableReleaseLocked(row.id) {
 			other.Status = DeployLive
 			other.TrafficPercent = 0
@@ -317,7 +321,6 @@ func (m *MemStore) AbortServiceRollout(ctx context.Context, id, reason string) (
 		}
 		m.putDeploymentLocked(row.id, other)
 	}
-	now := time.Now().UTC()
 	target.Status = DeploySuperseded
 	if m.durableWorkRetainsDeploymentLocked(target.ID) {
 		target.Status = DeployLive

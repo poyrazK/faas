@@ -204,14 +204,17 @@ func TestPgRouteReleaseOverlapSurvivesRollbackPreparation(t *testing.T) {
 	args := sqlc.ReadRouteReleaseOverlapParams{
 		AccountID: mustPgUUID(t, account.ID), AppID: mustPgUUID(t, app.ID),
 		BaselineID: mustPgUUID(t, baseline.ID), CandidateID: mustPgUUID(t, candidate.ID),
-		Method: "GET", Path: "/checkout", WindowFrom: state.NewPgtypeTime(from), WindowUntil: state.NewPgtypeTime(until),
+		Scope: api.DefaultEnvScope, Methods: []string{"GET"}, Paths: []string{"/checkout"},
+		WindowFrom: state.NewPgtypeTime(from), WindowUntil: state.NewPgtypeTime(until),
+		CompletionUntil: state.NewPgtypeTime(until.Add(api.CustomerRequestEnvelopeTimeout)),
 	}
 	for at := from; at.Before(until); at = at.Add(time.Minute) {
 		for _, deployment := range []pgtype.UUID{args.BaselineID, args.CandidateID} {
 			if err := q.InsertRequestTelemetry(ctx, pool, sqlc.InsertRequestTelemetryParams{
 				AccountID: args.AccountID, AppID: args.AppID, DeploymentID: deployment,
 				Route: "GET /checkout", Method: "GET", Status: 200, Count: 100, LatencyMs: 100,
-				ReceivedAt: state.NewPgtypeTime(at.Add(time.Second)), UaFamily: "__unknown__", ReferrerHost: "__none__",
+				ReceivedAt: state.NewPgtypeTime(at.Add(time.Second)), AdmittedMinute: state.NewPgtypeTime(at),
+				UaFamily: "__unknown__", ReferrerHost: "__none__",
 				Country: "__unknown__", GuestRuntime: "__unknown__", GuestOutcome: "missing", FlagEvidenceJson: "[]",
 			}); err != nil {
 				t.Fatal(err)
@@ -240,20 +243,20 @@ func TestPgRouteReleaseOverlapSurvivesRollbackPreparation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	insertOther := func(deploymentID string, receivedAt time.Time) {
+	insertOther := func(deploymentID string, admittedAt time.Time) {
 		t.Helper()
-		_, err := pool.Exec(ctx, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,count,received_at) VALUES($1,$2,$3,'GET /checkout','GET',503,900,250,$4)",
-			account.ID, app.ID, deploymentID, receivedAt)
+		_, err := pool.Exec(ctx, `INSERT INTO request_telemetry
+			(account_id,app_id,deployment_id,route,method,status,latency_ms,count,received_at,admitted_minute)
+			VALUES($1,$2,$3,'GET /checkout','GET',503,900,250,$4,$5)`,
+			account.ID, app.ID, deploymentID, admittedAt.Add(time.Second), admittedAt)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	insertOther(other.ID, from.Add(time.Second))
-	args.WindowUntil = state.NewPgtypeTime(until.Add(time.Minute))
-	orphan := uuid.NewString()
-	insertOther(orphan, until.Add(time.Second))
+	insertOther(other.ID, from)
+	insertOther(uuid.Nil.String(), until)
 	assertOverlap(false)
-	insertOther(orphan, from.Add(time.Second))
+	insertOther(uuid.Nil.String(), from)
 	assertOverlap(true)
 }
 

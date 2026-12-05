@@ -338,24 +338,11 @@ func releaseDiffLines(d api.ReleaseDiff) []string {
 		lines = append(lines, fmt.Sprintf("Config evidence: baseline %s · target %s",
 			releaseConfigEvidenceLabel(d.Config.FromEvidence.Source), releaseConfigEvidenceLabel(d.Config.ToEvidence.Source)))
 	}
-	for _, k := range d.Config.Variables {
-		lines = append(lines, "Variable "+releaseConfigKeyText(k))
-	}
-	for _, k := range d.Config.Secrets {
-		lines = append(lines, "Secret "+releaseConfigKeyText(k))
-	}
+	lines = append(lines, releaseDiffKeyLines(d.Config)...)
 	if !d.Dependencies.Known {
 		lines = append(lines, "Packages: unknown ("+d.Dependencies.Note+")")
 	}
-	for _, p := range d.Dependencies.Changed {
-		lines = append(lines, fmt.Sprintf("Package %s %s → %s", p.Name, p.From, p.To))
-	}
-	for _, p := range d.Dependencies.Added {
-		lines = append(lines, fmt.Sprintf("Package %s added (%s)", p.Name, p.To))
-	}
-	for _, p := range d.Dependencies.Removed {
-		lines = append(lines, fmt.Sprintf("Package %s removed (was %s)", p.Name, p.From))
-	}
+	lines = append(lines, releaseDiffPackageLines(d.Dependencies)...)
 	if d.Dependencies.Truncated {
 		lines = append(lines, fmt.Sprintf("Packages: lists cut at %d; use --json for what was returned", api.ReleaseDiffPackagesMax))
 	}
@@ -692,6 +679,31 @@ func releaseConfigKeyText(key api.ReleaseDiffKey) string {
 		line += " (" + label + ")"
 	}
 	return line
+}
+
+func releaseDiffKeyLines(config api.ReleaseDiffConfig) []string {
+	var lines []string
+	for _, k := range config.Variables {
+		lines = append(lines, "Variable "+releaseConfigKeyText(k))
+	}
+	for _, k := range config.Secrets {
+		lines = append(lines, "Secret "+releaseConfigKeyText(k))
+	}
+	return lines
+}
+
+func releaseDiffPackageLines(dependencies api.ReleaseDiffDependencies) []string {
+	var lines []string
+	for _, p := range dependencies.Changed {
+		lines = append(lines, fmt.Sprintf("Package %s %s → %s", p.Name, p.From, p.To))
+	}
+	for _, p := range dependencies.Added {
+		lines = append(lines, fmt.Sprintf("Package %s added (%s)", p.Name, p.To))
+	}
+	for _, p := range dependencies.Removed {
+		lines = append(lines, fmt.Sprintf("Package %s removed (was %s)", p.Name, p.From))
+	}
+	return lines
 }
 
 func shortCommit(commit string) string {

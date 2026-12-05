@@ -19,7 +19,7 @@ T = TypeVar("T", bound="RouteReleaseTraffic")
 
 @_attrs_define
 class RouteReleaseTraffic:
-    """Release markers and any requested deployment comparison for one route and scope."""
+    """Release markers for a scoped route window and an optional comparison of two selected deployments."""
 
     app_id: str
     scope: str
@@ -33,7 +33,7 @@ class RouteReleaseTraffic:
     environment_id: str | Unset = UNSET
     releases_truncated: bool | Unset = UNSET
     comparison: RouteReleaseComparison | Unset = UNSET
-    """Baseline and candidate telemetry with the resulting verdict for the selected route."""
+    """Observed traffic and an optional advisory verdict for an exact baseline and candidate deployment pair."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

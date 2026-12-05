@@ -28,21 +28,24 @@ type RouteReleaseComparison struct {
 	Baseline            RouteTrafficWindow   `json:"baseline"`
 	Candidate           RouteTrafficWindow   `json:"candidate"`
 	Verdict             *RouteReleaseVerdict `json:"verdict,omitempty"`
+	EvidenceSHA256      string               `json:"evidence_sha256,omitempty"`
 }
 
 // RouteReleaseVerdict applies the current route budget to shared settled
 // observation minutes. It has no rollout or recovery side effects.
 type RouteReleaseVerdict struct {
-	Status            string                      `json:"status"`
-	Reason            string                      `json:"reason"`
-	BudgetSource      string                      `json:"budget_source,omitempty"`
-	BudgetRevision    *int64                      `json:"budget_revision,omitempty"`
-	SharedMinutes     int64                       `json:"shared_minutes"`
-	From              *time.Time                  `json:"from,omitempty"`
-	Until             *time.Time                  `json:"until,omitempty"`
-	BaselineRequests  *int64                      `json:"baseline_requests,omitempty"`
-	CandidateRequests *int64                      `json:"candidate_requests,omitempty"`
-	Signals           []RouteReleaseVerdictSignal `json:"signals"`
+	Status               string                      `json:"status"`
+	Reason               string                      `json:"reason"`
+	BudgetSource         string                      `json:"budget_source,omitempty"`
+	BudgetRevision       *int64                      `json:"budget_revision,omitempty"`
+	SharedMinutes        int64                       `json:"shared_minutes"`
+	MinimumSharedMinutes int64                       `json:"minimum_shared_minutes,omitempty"`
+	TelemetryGaps        []string                    `json:"telemetry_gaps,omitempty"`
+	From                 *time.Time                  `json:"from,omitempty"`
+	Until                *time.Time                  `json:"until,omitempty"`
+	BaselineRequests     *int64                      `json:"baseline_requests,omitempty"`
+	CandidateRequests    *int64                      `json:"candidate_requests,omitempty"`
+	Signals              []RouteReleaseVerdictSignal `json:"signals"`
 }
 
 type RouteReleaseVerdictSignal struct {
@@ -72,6 +75,13 @@ type RouteReleaseTraffic struct {
 }
 
 func (c *Client) GetAppRouteReleases(ctx context.Context, slug string, opts RouteReleaseOptions) (RouteReleaseTraffic, error) {
+	query := routeReleaseQueryValues(opts)
+	var out RouteReleaseTraffic
+	err := c.do(ctx, http.MethodGet, "/v1/apps/"+url.PathEscape(slug)+"/routes/releases?"+query.Encode(), nil, &out)
+	return out, err
+}
+
+func routeReleaseQueryValues(opts RouteReleaseOptions) url.Values {
 	query := routeTrafficQueryValues(opts.RouteTrafficOptions)
 	if opts.BaselineDeployment != "" {
 		query.Set("baseline", opts.BaselineDeployment)
@@ -79,7 +89,5 @@ func (c *Client) GetAppRouteReleases(ctx context.Context, slug string, opts Rout
 	if opts.CandidateDeployment != "" {
 		query.Set("candidate", opts.CandidateDeployment)
 	}
-	var out RouteReleaseTraffic
-	err := c.do(ctx, http.MethodGet, "/v1/apps/"+url.PathEscape(slug)+"/routes/releases?"+query.Encode(), nil, &out)
-	return out, err
+	return query
 }

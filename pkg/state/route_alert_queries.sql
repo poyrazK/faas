@@ -99,17 +99,23 @@ FROM held WHERE s.deployment_id = held.deployment_id
 RETURNING coalesce(held.blocked_decision_id::text, '')::text AS blocked_decision_id;
 
 -- name: RouteLabelPins :many
--- ADR-20261028110044 amendment 4: the route labels ("METHOD /path") an app's
--- route health guard or production monitor selects. The gateway keeps their
--- telemetry labels in a full route set so their evidence never folds into
--- __route_other__.
-SELECT DISTINCT ((r->>'method') || ' ' || (r->>'path'))::text AS label
+-- Keep app-level pins and include only the requested environment's budgets.
+-- Inherited budgets already have the app monitor's pins.
+SELECT ((r->>'method') || ' ' || (r->>'path'))::text AS label, bool_or(app_pin)::boolean AS app_pin
 FROM (
-  SELECT jsonb_array_elements(g.routes) AS r FROM route_health_gates g WHERE g.app_id = sqlc.arg(app_id)::text::uuid
+  SELECT jsonb_array_elements(g.routes) AS r, true AS app_pin FROM route_health_gates g WHERE g.app_id = sqlc.arg(app_id)::text::uuid
   UNION ALL
-  SELECT jsonb_array_elements(m.routes) AS r FROM route_monitors m WHERE m.app_id = sqlc.arg(app_id)::text::uuid
+  SELECT jsonb_array_elements(m.routes) AS r, true AS app_pin FROM route_monitors m WHERE m.app_id = sqlc.arg(app_id)::text::uuid
+  UNION ALL
+  SELECT jsonb_array_elements(b.routes) AS r, false AS app_pin
+  FROM app_environment_route_budgets b JOIN apps a ON a.id=b.app_id AND a.account_id=b.account_id
+  LEFT JOIN project_environments e ON e.id=b.environment_id AND e.project_id=b.project_id
+    AND e.project_id=a.project_id AND e.account_id=a.account_id AND e.slug=b.scope
+  WHERE b.app_id=sqlc.arg(app_id)::text::uuid AND b.scope=sqlc.arg(scope)::text AND b.enabled AND NOT b.inherit
+    AND ((b.scope='default' AND b.project_id IS NULL AND b.environment_id IS NULL) OR e.id IS NOT NULL)
 ) selected
 WHERE coalesce(r->>'method', '') <> '' AND coalesce(r->>'path', '') <> ''
+GROUP BY label
 ORDER BY label;
 
 -- name: RouteRemovalBaselineDoc :one

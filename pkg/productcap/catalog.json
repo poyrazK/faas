@@ -86,6 +86,7 @@
         "/v1/browser-profiles",
         "/v1/browser-recordings",
         "/v1/desktop-profiles",
+        "/v1/orgs/{}/browser-profiles",
         "/v1/sandbox-browser-challenge-channels",
         "/v1/sandbox-egress-policy",
         "/v1/sandbox-egress-proxies",
@@ -97,6 +98,7 @@
       "cli": [
         "agents",
         "sandbox-browser",
+        "sandbox-desktop",
         "sandbox-sessions",
         "sandbox-templates"
       ],
@@ -490,6 +492,10 @@
       ],
       "cli": [
         "app health",
+        "debug bundle",
+        "debug start",
+        "debug status",
+        "debug verify",
         "inspect"
       ]
     },
@@ -1557,7 +1563,14 @@
         "/dashboard/apps/{}/cache",
         "/v1/apps/{}/cache",
         "/v1/apps/{}/edge-rules/{}/cache-check",
+        "/v1/apps/{}/edge-rules/{}/cache-inspect",
+        "/v1/apps/{}/cache-saved-checks",
+        "/v1/apps/{}/cache-saved-checks/{}",
+        "/v1/apps/{}/cache-saved-checks/{}/run",
         "/v1/apps/{}/edge-rules/{}/cache-refresh",
+        "/v1/apps/{}/edge-rules/{}/cache-refresh/{}/recheck",
+        "/v1/apps/{}/edge-rules/{}/cache-refresh/{}/recheck-all",
+        "/v1/apps/{}/edge-rules/{}/cache-refresh/{}/save-check",
         "/v1/apps/{}/cache-refresh-plan",
         "/v1/apps/{}/deployments/{}/cache-refresh",
         "/v1/apps/{}/deployments/{}/cache-preflight",
@@ -4748,11 +4761,9 @@
         "/v1/apps/{}/debug/status"
       ],
       "cli": [
-        "debug bundle",
         "debug compare",
         "debug requests",
-        "debug rollout",
-        "debug status"
+        "debug rollout"
       ]
     },
     {
@@ -5532,7 +5543,12 @@
         "/v1/apps/{}/discovered-routes",
         "/v1/apps/{}/routes",
         "/v1/apps/{}/routes/traffic",
-        "/v1/apps/{}/routes/releases"
+        "/v1/apps/{}/routes/releases",
+        "/v1/apps/{}/routes/verdicts",
+        "/v1/apps/{}/deployments/{}/route-verdicts",
+        "/v1/apps/{}/deployments/{}/route-review",
+        "/v1/apps/{}/deployments/{}/route-review-window",
+        "/v1/apps/{}/deployments/{}/route-reviews"
       ],
       "cli": [
         "app routes",

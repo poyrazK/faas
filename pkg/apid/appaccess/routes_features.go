@@ -241,10 +241,10 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"POST /v1/apps/{slug}/database-switches/migration":             authz.OrgActionDeployApp,
 	"POST /v1/apps/{slug}/database-switches/migration/{id}/cancel": authz.OrgActionDeployApp,
 	// debug
-	"POST /v1/apps/{slug}/debug/compare":                     authz.OrgActionReadAppLogs, // read-only; POST only carries the body
 	"GET /v1/apps/{slug}/release-performance-snapshots":      authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/release-performance-snapshots/{id}": authz.OrgActionReadAppLogs,
 	"POST /v1/apps/{slug}/release-performance-snapshots":     authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/debug/compare":                     authz.OrgActionReadAppLogs, // read-only; POST only carries the body
 	"GET /v1/apps/{slug}/debug/coverage":                     authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/debug/critical-paths":               authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/debug/dependencies":                 authz.OrgActionReadAppLogs,
@@ -254,6 +254,8 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/debug/regressions/review":           authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/debug/requests":                     authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/debug/requests/export":              authz.OrgActionReadAppLogs,
+	"GET /v1/apps/{slug}/debug/requests/route-discovery":     authz.OrgActionReadAppLogs,
+	"GET /v1/apps/{slug}/debug/requests/route-recovery":      authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/debug/requests/{req_id}":            authz.OrgActionReadAppLogs,
 	"GET /v1/apps/{slug}/debug/requests/{req_id}/evidence":   authz.OrgActionReadAppLogs,
 	"POST /v1/apps/{slug}/debug/requests/{req_id}/replay":    authz.OrgActionDeployApp,
@@ -895,6 +897,13 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/route-monitor/regressions/{incident}": authz.OrgActionReadApp,
 	"POST /v1/apps/{slug}/route-monitor/preview":               authz.OrgActionConfigureApp,
 	"GET /v1/apps/{slug}/route-monitor/report":                 authz.OrgActionReadApp,
+	// Release evidence can drive a release gate. Keep shared access at
+	// the owner/admin boundary used by the existing creator fallback.
+	"GET /v1/apps/{slug}/deployments/{id}/route-review":        authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/deployments/{id}/route-review-window": authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/deployments/{id}/route-reviews":       authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/deployments/{id}/route-verdicts":      authz.OrgActionManageAppSecurity,
+	"POST /v1/apps/{slug}/deployments/{id}/route-review":       authz.OrgActionManageAppSecurity,
 	// route-priorities
 	"DELETE /v1/apps/{slug}/route-priorities": authz.OrgActionConfigureApp,
 	"GET /v1/apps/{slug}/route-priorities":    authz.OrgActionReadApp,
@@ -916,12 +925,13 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"PUT /v1/apps/{slug}/route-requirements/gate":                                   authz.OrgActionManageAppSecurity,
 	// routes
 	"GET /v1/apps/{slug}/routes":                    authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/routes/traffic":            authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/routes/releases":           authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/routes/advice":             authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/routes/awake":              authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/routes/insights":           authz.OrgActionReadApp,
 	"POST /v1/apps/{slug}/routes/insights/{id}/fix": authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/routes/releases":           authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/routes/traffic":            authz.OrgActionManageAppSecurity,
+	"POST /v1/apps/{slug}/routes/verdicts":          authz.OrgActionManageAppSecurity,
 	// runtime-config-restarts
 	"GET /v1/apps/{slug}/runtime-config-restarts/{wake_id}": authz.OrgActionReadApp,
 	// secret-references

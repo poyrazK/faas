@@ -549,6 +549,9 @@ var routeExclude = map[string]bool{
 	"DELETE /v1/sandbox-egress-proxies/{name}":                  true,
 	"GET /v1/sandbox-browser-challenge-channels":                true,
 	"PUT /v1/sandbox-browser-challenge-channels":                true,
+	"GET /v1/orgs/{organization}/browser-profiles":              true,
+	"POST /v1/orgs/{organization}/browser-profiles":             true,
+	"DELETE /v1/orgs/{organization}/browser-profiles/{name}":    true,
 	"GET /v1/agents":                                            true,
 	"GET /v1/agents/{agent}":                                    true,
 	"DELETE /v1/agents/{agent}":                                 true,
@@ -600,6 +603,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/admin/obs/disk-pressure":                true, // operator disk pressure report (ADR-20261124150000)
 	"GET /v1/admin/obs/control-plane":                true, // operator control-plane health report (ADR-20261126120000)
 	"GET /v1/admin/obs/egress":                       true, // operator egress denials and abuse report (ADR-20261127100000)
+	"GET /v1/admin/obs/waf-emergency":                true, // operator WAF emergency rule report (ADR-20261202210153 amendment 2)
 	"GET /v1/admin/obs/tenants/{id}":                 true, // ADR-091 — operator-only
 	"GET /v1/admin/obs/tenants/{id}/activity":        true, // operator-only tenant activity drill-down
 	"GET /v1/admin/obs/apps/{id}":                    true, // operator-only app workload drill-down
@@ -900,14 +904,17 @@ var dtoExclude = map[string]bool{
 	"ListReleasePerformanceSnapshotsOptions": true, // Client-side query options, represented as parameters.
 	"ProjectReleaseActivationDiffOptions":    true, // Client-side query options, represented as parameters.
 	"ReleasePerformanceSnapshotEvidence":     true, // Embedded in ReleasePerformanceSnapshot.
-	"RouteReleaseOptions":                    true, // Client-side query options, represented as parameters.
-	"RouteTrafficOptions":                    true, // Client-side query options, represented as parameters.
 	"APISandboxPartnerStep":                  true, // internal permit for an in-flight guest request
 	"ImageBaseLayer":                         true, // declared inline as ImageBase.layers items
+	// Gateway control listener messages are internal.
+	"CacheInspectControlRequest":  true,
+	"CacheInspectControlResponse": true,
+	"CacheInspectFreshnessTiming": true,
 	// Client query builders; their filters are declared on the slow-route and
 	// workspace regression history routes.
 	"SlowRoutesOptions":                    true,
 	"WorkspaceRouteRegressionHistoryQuery": true,
+	"DebugRouteRecoveryOptions":            true, // Client query parameters are declared on the route.
 	// ADR-20261130140000: the slice of a change event apid reads to match
 	// webhook rules; the payload's data is documented as an open object.
 	"DataAPIChangeData": true,
@@ -1286,6 +1293,10 @@ var dtoExclude = map[string]bool{
 	// Export options are encoded as inline query parameters on the binary
 	// export endpoint, not as a standalone wire object.
 	"DebugTelemetryExportOptions": true,
+	// Route SDK options are encoded as inline query parameters.
+	"RouteTrafficOptions":       true,
+	"RouteReleaseOptions":       true,
+	"RouteReleaseReviewOptions": true,
 }
 
 // codeExclude lists Code* constants that are intentionally not in the
@@ -1409,6 +1420,7 @@ var schemaSpecOnly = map[string]bool{
 	"BillingRunExport":                   true, // ADR-1503: enum shared by run and schedule DTOs, which carry it as a string field.
 	"BillingRunSources":                  true, // ADR-1503: array enum shared by run and schedule DTOs, which carry it as []string.
 	"BillingProvider":                    true, // ADR-1507: enum shared by connection and export DTOs, which carry it as a string field.
+	"DebugRouteStartupGroup":             true, // String field validated by api.ValidDebugRouteStartupGroup.
 	// Scheduled-work policy structs live in pkg/workpolicy and are embedded
 	// in the pkg/api request/response DTOs. This scanner only indexes structs
 	// declared directly in pkg/api; request field parity still checks them.
@@ -1932,7 +1944,11 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", dtoFile),
 		filepath.Join(root, "pkg", "api", "support.go"),
 		filepath.Join(root, "pkg", "api", "deleted_apps.go"),
+		filepath.Join(root, "pkg", "api", "app_health_triage.go"),
+		filepath.Join(root, "pkg", "api", "debug_route_discovery.go"),
+		filepath.Join(root, "pkg", "api", "deployment_failure.go"),
 		filepath.Join(root, "pkg", "api", "deployment_response_check.go"),
+		filepath.Join(root, "pkg", "api", "route_recovery.go"),
 		filepath.Join(root, "pkg", "api", devBucketsFile),
 		filepath.Join(root, "pkg", "api", "mcp_policy.go"),
 		filepath.Join(root, "pkg", "api", "mcp_access_fingerprint.go"),
@@ -2294,6 +2310,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "cache_check.go"),
 		filepath.Join(root, "pkg", "api", "cache_preflight.go"),
 		filepath.Join(root, "pkg", "api", "cache_refresh.go"),
+		filepath.Join(root, "pkg", "api", "cache_inspect.go"),
+		filepath.Join(root, "pkg", "api", "cache_saved_checks.go"),
 		filepath.Join(root, "pkg", "api", "project_rollback_operations.go"),
 		filepath.Join(root, "pkg", "api", "alert_rollbacks.go"),
 		filepath.Join(root, "pkg", "api", "binding_application_adoption.go"),
@@ -2420,6 +2438,10 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "route_monitor_regression.go"),
 		filepath.Join(root, "pkg", "api", "route_regression_evidence.go"),
 		filepath.Join(root, "pkg", "api", "route_regression_customer_impact.go"),
+		filepath.Join(root, "pkg", "api", "route_traffic.go"),
+		filepath.Join(root, "pkg", "api", "route_release_traffic.go"),
+		filepath.Join(root, "pkg", "api", "route_release_review.go"),
+		filepath.Join(root, "pkg", "api", "route_release_verdict_snapshot.go"),
 		filepath.Join(root, "pkg", "api", "canary_impact.go"),
 		filepath.Join(root, "pkg", "api", "execution_path_history.go"),
 		filepath.Join(root, "pkg", "api", "release_efficiency.go"),
@@ -2468,6 +2490,10 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 	// The preview response embeds the stable database switch's fields.
 	for field := range dtos["DatabaseSwitch"] {
 		dtos["MigrationDatabaseSwitch"][field] = true
+	}
+	// The latency sample also serializes the embedded request evidence fields.
+	for field := range dtos["DebugRouteRecoveryExample"] {
+		dtos["DebugRouteLatencySample"][field] = true
 	}
 	addRuntimeBuildSchemas(t, root, spec, dtos)
 	// The guest, scheduler and API share diagnostic DTOs. Check their

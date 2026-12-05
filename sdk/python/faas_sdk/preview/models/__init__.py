@@ -395,12 +395,16 @@ from .app_health_history_entry_kind import AppHealthHistoryEntryKind
 from .app_health_history_entry_previous_status import AppHealthHistoryEntryPreviousStatus
 from .app_health_history_page import AppHealthHistoryPage
 from .app_health_history_page_scope import AppHealthHistoryPageScope
+from .app_health_next_action import AppHealthNextAction
+from .app_health_next_action_kind import AppHealthNextActionKind
 from .app_health_request_policy import AppHealthRequestPolicy
 from .app_health_requests import AppHealthRequests
 from .app_health_requests_coverage import AppHealthRequestsCoverage
 from .app_health_response import AppHealthResponse
 from .app_health_response_phase import AppHealthResponsePhase
 from .app_health_response_status import AppHealthResponseStatus
+from .app_health_triage import AppHealthTriage
+from .app_health_triage_code import AppHealthTriageCode
 from .app_log_drain_analytics_bucket import AppLogDrainAnalyticsBucket
 from .app_log_drain_analytics_response import AppLogDrainAnalyticsResponse
 from .app_log_drain_analytics_response_bucket_interval import AppLogDrainAnalyticsResponseBucketInterval
@@ -839,10 +843,31 @@ from .cache_deploy_plan import CacheDeployPlan
 from .cache_deploy_plan_canary_preparation_policy import CacheDeployPlanCanaryPreparationPolicy
 from .cache_deploy_plan_wake_refill_controls import CacheDeployPlanWakeRefillControls
 from .cache_deploy_plan_wake_refill_evidence import CacheDeployPlanWakeRefillEvidence
+from .cache_inspect_request import CacheInspectRequest
+from .cache_inspect_result import CacheInspectResult
+from .cache_inspect_result_reason import CacheInspectResultReason
+from .cache_inspect_result_state import CacheInspectResultState
+from .cache_inspect_result_tier import CacheInspectResultTier
+from .cache_refresh_group_recheck_result import CacheRefreshGroupRecheckResult
+from .cache_refresh_impact import CacheRefreshImpact
+from .cache_refresh_impact_change import CacheRefreshImpactChange
+from .cache_refresh_impact_state import CacheRefreshImpactState
+from .cache_refresh_impact_window import CacheRefreshImpactWindow
 from .cache_refresh_receipt import CacheRefreshReceipt
 from .cache_refresh_receipt_state import CacheRefreshReceiptState
+from .cache_refresh_recheck_request import CacheRefreshRecheckRequest
+from .cache_refresh_recheck_result import CacheRefreshRecheckResult
 from .cache_refresh_request import CacheRefreshRequest
+from .cache_refresh_route_recheck_result import CacheRefreshRouteRecheckResult
+from .cache_refresh_save_check_request import CacheRefreshSaveCheckRequest
+from .cache_refresh_save_check_result import CacheRefreshSaveCheckResult
 from .cache_refresh_undo import CacheRefreshUndo
+from .cache_saved_check import CacheSavedCheck
+from .cache_saved_check_gateway_result import CacheSavedCheckGatewayResult
+from .cache_saved_check_request import CacheSavedCheckRequest
+from .cache_saved_check_run import CacheSavedCheckRun
+from .cache_saved_check_version_confirmation import CacheSavedCheckVersionConfirmation
+from .cache_saved_check_version_request import CacheSavedCheckVersionRequest
 from .cache_staging_progress import CacheStagingProgress
 from .cache_wake_refill_control import CacheWakeRefillControl
 from .cache_wake_refill_evidence import CacheWakeRefillEvidence
@@ -1377,6 +1402,7 @@ from .data_api_server_key import DataAPIServerKey
 from .data_api_server_key_permission_set import DataAPIServerKeyPermissionSet
 from .data_api_server_key_permission_set_access import DataAPIServerKeyPermissionSetAccess
 from .data_api_server_key_slot import DataAPIServerKeySlot
+from .data_api_signed_link import DataAPISignedLink
 from .data_api_status import DataAPIStatus
 from .data_api_status_runtime_reports import DataAPIStatusRuntimeReports
 from .data_api_usage import DataAPIUsage
@@ -1568,6 +1594,27 @@ from .debug_request_evidence_response import DebugRequestEvidenceResponse
 from .debug_rollout_explanation import DebugRolloutExplanation
 from .debug_rollout_explanation_state import DebugRolloutExplanationState
 from .debug_rollout_route import DebugRolloutRoute
+from .debug_route_discovery import DebugRouteDiscovery
+from .debug_route_discovery_coverage import DebugRouteDiscoveryCoverage
+from .debug_route_finding import DebugRouteFinding
+from .debug_route_finding_reason import DebugRouteFindingReason
+from .debug_route_latency_cohort import DebugRouteLatencyCohort
+from .debug_route_latency_cohort_window import DebugRouteLatencyCohortWindow
+from .debug_route_latency_finding import DebugRouteLatencyFinding
+from .debug_route_latency_finding_baseline_basis import DebugRouteLatencyFindingBaselineBasis
+from .debug_route_latency_sample import DebugRouteLatencySample
+from .debug_route_latency_startup_breakdown import DebugRouteLatencyStartupBreakdown
+from .debug_route_latency_startup_samples import DebugRouteLatencyStartupSamples
+from .debug_route_latency_startup_window import DebugRouteLatencyStartupWindow
+from .debug_route_latency_window import DebugRouteLatencyWindow
+from .debug_route_recovery_evidence import DebugRouteRecoveryEvidence
+from .debug_route_recovery_evidence_coverage import DebugRouteRecoveryEvidenceCoverage
+from .debug_route_recovery_example import DebugRouteRecoveryExample
+from .debug_route_rollout_comparison import DebugRouteRolloutComparison
+from .debug_route_rollout_window import DebugRouteRolloutWindow
+from .debug_route_selector import DebugRouteSelector
+from .debug_route_startup_group import DebugRouteStartupGroup
+from .debug_route_successful_sample import DebugRouteSuccessfulSample
 from .debug_running_cause import DebugRunningCause
 from .debug_running_cause_code import DebugRunningCauseCode
 from .debug_running_config import DebugRunningConfig
@@ -1662,6 +1709,7 @@ from .deployment_dependency_gate_status import DeploymentDependencyGateStatus
 from .deployment_dependency_pin import DeploymentDependencyPin
 from .deployment_failed_webhook_payload import DeploymentFailedWebhookPayload
 from .deployment_failed_webhook_payload_status import DeploymentFailedWebhookPayloadStatus
+from .deployment_failure_evidence import DeploymentFailureEvidence
 from .deployment_grpc_healthcheck import DeploymentGRPCHealthcheck
 from .deployment_grpc_liveness_probe import DeploymentGRPCLivenessProbe
 from .deployment_healthcheck import DeploymentHealthcheck
@@ -1698,6 +1746,7 @@ from .deployment_retry_intent_version import DeploymentRetryIntentVersion
 from .deployment_route_policy_snapshot_response import DeploymentRoutePolicySnapshotResponse
 from .deployment_runtime_response import DeploymentRuntimeResponse
 from .deployment_runtime_response_status import DeploymentRuntimeResponseStatus
+from .deployment_serving_release import DeploymentServingRelease
 from .deployment_stage_history_entry import DeploymentStageHistoryEntry
 from .deployment_stage_history_entry_name import DeploymentStageHistoryEntryName
 from .deployment_stage_history_entry_status import DeploymentStageHistoryEntryStatus
@@ -1857,6 +1906,7 @@ from .edge_rule_cache_action_methods_item import EdgeRuleCacheActionMethodsItem
 from .edge_rule_cache_action_vary_on_item import EdgeRuleCacheActionVaryOnItem
 from .edge_rule_cache_activity import EdgeRuleCacheActivity
 from .edge_rule_cache_activity_row import EdgeRuleCacheActivityRow
+from .edge_rule_cache_wake_reasons import EdgeRuleCacheWakeReasons
 from .edge_rule_challenge_action import EdgeRuleChallengeAction
 from .edge_rule_circuit_breaker_action import EdgeRuleCircuitBreakerAction
 from .edge_rule_cors_action import EdgeRuleCORSAction
@@ -1918,6 +1968,8 @@ from .edge_rule_validate_parameters_query import EdgeRuleValidateParametersQuery
 from .edge_rule_waf_action import EdgeRuleWAFAction
 from .edge_rule_waf_action_mode import EdgeRuleWAFActionMode
 from .edge_waf_emergency_app_response import EdgeWAFEmergencyAppResponse
+from .edge_waf_emergency_app_response_matches import EdgeWAFEmergencyAppResponseMatches
+from .edge_waf_emergency_app_response_window import EdgeWAFEmergencyAppResponseWindow
 from .edge_waf_emergency_app_rule import EdgeWAFEmergencyAppRule
 from .edge_waf_emergency_app_rule_mode import EdgeWAFEmergencyAppRuleMode
 from .edge_waf_exclusions_request import EdgeWAFExclusionsRequest
@@ -2690,6 +2742,10 @@ from .gdpr_audit_export_response_data import GdprAuditExportResponseData
 from .gdpr_audit_export_response_source import GdprAuditExportResponseSource
 from .get_account_slo_window import GetAccountSLOWindow
 from .get_app_data_api_usage_granularity import GetAppDataAPIUsageGranularity
+from .get_app_debug_route_discovery_method import GetAppDebugRouteDiscoveryMethod
+from .get_app_debug_route_discovery_signal import GetAppDebugRouteDiscoverySignal
+from .get_app_debug_route_recovery_method import GetAppDebugRouteRecoveryMethod
+from .get_app_debug_route_recovery_signal import GetAppDebugRouteRecoverySignal
 from .get_app_edge_protection_range import GetAppEdgeProtectionRange
 from .get_app_execution_path_history_method import GetAppExecutionPathHistoryMethod
 from .get_app_log_drain_analytics_window import GetAppLogDrainAnalyticsWindow
@@ -2706,6 +2762,8 @@ from .get_app_request_analytics_timeseries_group_by import GetAppRequestAnalytic
 from .get_app_request_analytics_timeseries_method import GetAppRequestAnalyticsTimeseriesMethod
 from .get_app_request_execution_paths_method import GetAppRequestExecutionPathsMethod
 from .get_app_resource_inventory_kind import GetAppResourceInventoryKind
+from .get_app_route_release_review_scope import GetAppRouteReleaseReviewScope
+from .get_app_route_release_review_window_scope import GetAppRouteReleaseReviewWindowScope
 from .get_app_route_releases_scope import GetAppRouteReleasesScope
 from .get_app_route_traffic_compare import GetAppRouteTrafficCompare
 from .get_app_route_traffic_scope import GetAppRouteTrafficScope
@@ -2720,6 +2778,7 @@ from .get_data_api_contract_task_output import GetDataAPIContractTaskOutput
 from .get_deployment_open_api_doc_response_200 import GetDeploymentOpenAPIDocResponse200
 from .get_durable_entity_readiness_response_200 import GetDurableEntityReadinessResponse200
 from .get_edge_rule_stats_window import GetEdgeRuleStatsWindow
+from .get_edge_waf_emergency_window import GetEdgeWAFEmergencyWindow
 from .get_environment_route_budget_receipt_scope import GetEnvironmentRouteBudgetReceiptScope
 from .get_environment_route_budgets_scope import GetEnvironmentRouteBudgetsScope
 from .get_event_backlog_capacity_scope import GetEventBacklogCapacityScope
@@ -3103,6 +3162,7 @@ from .list_account_workflow_readiness_queue_requirement import ListAccountWorkfl
 from .list_admin_status_events_kind import ListAdminStatusEventsKind
 from .list_app_debug_requests_method import ListAppDebugRequestsMethod
 from .list_app_release_performance_snapshots_view import ListAppReleasePerformanceSnapshotsView
+from .list_app_route_release_reviews_scope import ListAppRouteReleaseReviewsScope
 from .list_audit_events_response import ListAuditEventsResponse
 from .list_audit_log_response import ListAuditLogResponse
 from .list_billing_run_items_outcome import ListBillingRunItemsOutcome
@@ -5692,6 +5752,7 @@ from .project_binding_verification_run_status import ProjectBindingVerificationR
 from .project_delete_preview_response import ProjectDeletePreviewResponse
 from .project_deployment_check import ProjectDeploymentCheck
 from .project_deployment_check_request import ProjectDeploymentCheckRequest
+from .project_deployment_check_request_image_pins import ProjectDeploymentCheckRequestImagePins
 from .project_deployment_check_status import ProjectDeploymentCheckStatus
 from .project_deployment_check_workload import ProjectDeploymentCheckWorkload
 from .project_deployment_readiness import ProjectDeploymentReadiness
@@ -5842,6 +5903,7 @@ from .project_environment_variable_change_response import ProjectEnvironmentVari
 from .project_environment_variable_change_response_kind import ProjectEnvironmentVariableChangeResponseKind
 from .project_environment_variable_response import ProjectEnvironmentVariableResponse
 from .project_environment_workload_diff_response import ProjectEnvironmentWorkloadDiffResponse
+from .project_image_pin import ProjectImagePin
 from .project_image_upload_request import ProjectImageUploadRequest
 from .project_initial_secrets import ProjectInitialSecrets
 from .project_initial_secrets_additional_property import ProjectInitialSecretsAdditionalProperty
@@ -6012,6 +6074,7 @@ from .project_rollback_traffic_status import ProjectRollbackTrafficStatus
 from .project_rollback_undo_artifacts import ProjectRollbackUndoArtifacts
 from .project_rollback_undo_request import ProjectRollbackUndoRequest
 from .project_safe_release import ProjectSafeRelease
+from .project_safe_release_image_pins import ProjectSafeReleaseImagePins
 from .project_safe_release_status import ProjectSafeReleaseStatus
 from .project_scan_request import ProjectScanRequest
 from .project_scan_request_app_slugs import ProjectScanRequestAppSlugs
@@ -6801,11 +6864,22 @@ from .route_regression_rollback_reason import RouteRegressionRollbackReason
 from .route_regression_rollback_status import RouteRegressionRollbackStatus
 from .route_regression_snapshot import RouteRegressionSnapshot
 from .route_release_comparison import RouteReleaseComparison
+from .route_release_review import RouteReleaseReview
+from .route_release_review_evidence import RouteReleaseReviewEvidence
+from .route_release_review_reason import RouteReleaseReviewReason
+from .route_release_review_row import RouteReleaseReviewRow
+from .route_release_review_snapshot import RouteReleaseReviewSnapshot
+from .route_release_review_snapshot_page import RouteReleaseReviewSnapshotPage
+from .route_release_review_window import RouteReleaseReviewWindow
+from .route_release_review_window_status import RouteReleaseReviewWindowStatus
 from .route_release_traffic import RouteReleaseTraffic
 from .route_release_verdict import RouteReleaseVerdict
+from .route_release_verdict_evidence import RouteReleaseVerdictEvidence
 from .route_release_verdict_signal import RouteReleaseVerdictSignal
 from .route_release_verdict_signal_metric import RouteReleaseVerdictSignalMetric
 from .route_release_verdict_signal_status import RouteReleaseVerdictSignalStatus
+from .route_release_verdict_snapshot import RouteReleaseVerdictSnapshot
+from .route_release_verdict_snapshot_page import RouteReleaseVerdictSnapshotPage
 from .route_release_verdict_status import RouteReleaseVerdictStatus
 from .route_removal_approval import RouteRemovalApproval
 from .route_removal_approval_coverage import RouteRemovalApprovalCoverage
@@ -6891,9 +6965,13 @@ from .safe_apply_project_project_release_mode import SafeApplyProjectProjectRele
 from .safe_apply_project_project_stabilization import SafeApplyProjectProjectStabilization
 from .safe_apply_project_project_worker_health import SafeApplyProjectProjectWorkerHealth
 from .sales_inquiry_challenge_response_200 import SalesInquiryChallengeResponse200
+from .save_app_route_release_review_scope import SaveAppRouteReleaseReviewScope
+from .save_app_route_release_verdict_scope import SaveAppRouteReleaseVerdictScope
 from .save_profile_deployment_policy_request import SaveProfileDeploymentPolicyRequest
 from .save_profile_investigation_request import SaveProfileInvestigationRequest
 from .save_release_performance_snapshot_request import SaveReleasePerformanceSnapshotRequest
+from .save_route_release_review_request import SaveRouteReleaseReviewRequest
+from .save_route_release_verdict_request import SaveRouteReleaseVerdictRequest
 from .save_route_requirements_request import SaveRouteRequirementsRequest
 from .save_stored_workflow_draft_request import SaveStoredWorkflowDraftRequest
 from .save_stored_workflow_live_suite_request import SaveStoredWorkflowLiveSuiteRequest
@@ -8438,12 +8516,16 @@ __all__ = (
     "AppHealthHistoryEntryPreviousStatus",
     "AppHealthHistoryPage",
     "AppHealthHistoryPageScope",
+    "AppHealthNextAction",
+    "AppHealthNextActionKind",
     "AppHealthRequestPolicy",
     "AppHealthRequests",
     "AppHealthRequestsCoverage",
     "AppHealthResponse",
     "AppHealthResponsePhase",
     "AppHealthResponseStatus",
+    "AppHealthTriage",
+    "AppHealthTriageCode",
     "ApplicationStandardAdoption",
     "ApplicationStandardAssignment",
     "ApplicationStandardAssignmentList",
@@ -8876,10 +8958,31 @@ __all__ = (
     "CacheDeployPlanCanaryPreparationPolicy",
     "CacheDeployPlanWakeRefillControls",
     "CacheDeployPlanWakeRefillEvidence",
+    "CacheInspectRequest",
+    "CacheInspectResult",
+    "CacheInspectResultReason",
+    "CacheInspectResultState",
+    "CacheInspectResultTier",
+    "CacheRefreshGroupRecheckResult",
+    "CacheRefreshImpact",
+    "CacheRefreshImpactChange",
+    "CacheRefreshImpactState",
+    "CacheRefreshImpactWindow",
     "CacheRefreshReceipt",
     "CacheRefreshReceiptState",
+    "CacheRefreshRecheckRequest",
+    "CacheRefreshRecheckResult",
     "CacheRefreshRequest",
+    "CacheRefreshRouteRecheckResult",
+    "CacheRefreshSaveCheckRequest",
+    "CacheRefreshSaveCheckResult",
     "CacheRefreshUndo",
+    "CacheSavedCheck",
+    "CacheSavedCheckGatewayResult",
+    "CacheSavedCheckRequest",
+    "CacheSavedCheckRun",
+    "CacheSavedCheckVersionConfirmation",
+    "CacheSavedCheckVersionRequest",
     "CacheStagingProgress",
     "CacheWakeRefillControl",
     "CacheWakeRefillEvidence",
@@ -9389,6 +9492,7 @@ __all__ = (
     "DataAPIServerKeyPermissionSet",
     "DataAPIServerKeyPermissionSetAccess",
     "DataAPIServerKeySlot",
+    "DataAPISignedLink",
     "DataAPIStatus",
     "DataAPIStatusRuntimeReports",
     "DataAPIUsage",
@@ -9575,6 +9679,27 @@ __all__ = (
     "DebugRolloutExplanation",
     "DebugRolloutExplanationState",
     "DebugRolloutRoute",
+    "DebugRouteDiscovery",
+    "DebugRouteDiscoveryCoverage",
+    "DebugRouteFinding",
+    "DebugRouteFindingReason",
+    "DebugRouteLatencyCohort",
+    "DebugRouteLatencyCohortWindow",
+    "DebugRouteLatencyFinding",
+    "DebugRouteLatencyFindingBaselineBasis",
+    "DebugRouteLatencySample",
+    "DebugRouteLatencyStartupBreakdown",
+    "DebugRouteLatencyStartupSamples",
+    "DebugRouteLatencyStartupWindow",
+    "DebugRouteLatencyWindow",
+    "DebugRouteRecoveryEvidence",
+    "DebugRouteRecoveryEvidenceCoverage",
+    "DebugRouteRecoveryExample",
+    "DebugRouteRolloutComparison",
+    "DebugRouteRolloutWindow",
+    "DebugRouteSelector",
+    "DebugRouteStartupGroup",
+    "DebugRouteSuccessfulSample",
     "DebugRunningCause",
     "DebugRunningCauseCode",
     "DebugRunningConfig",
@@ -9666,6 +9791,7 @@ __all__ = (
     "DeploymentDependencyPin",
     "DeploymentFailedWebhookPayload",
     "DeploymentFailedWebhookPayloadStatus",
+    "DeploymentFailureEvidence",
     "DeploymentGRPCHealthcheck",
     "DeploymentGRPCLivenessProbe",
     "DeploymentHealthcheck",
@@ -9702,6 +9828,7 @@ __all__ = (
     "DeploymentRoutePolicySnapshotResponse",
     "DeploymentRuntimeResponse",
     "DeploymentRuntimeResponseStatus",
+    "DeploymentServingRelease",
     "DeploymentStageHistoryEntry",
     "DeploymentStageHistoryEntryName",
     "DeploymentStageHistoryEntryStatus",
@@ -9862,6 +9989,7 @@ __all__ = (
     "EdgeRuleCacheActionVaryOnItem",
     "EdgeRuleCacheActivity",
     "EdgeRuleCacheActivityRow",
+    "EdgeRuleCacheWakeReasons",
     "EdgeRuleChallengeAction",
     "EdgeRuleCircuitBreakerAction",
     "EdgeRuleCORSAction",
@@ -9923,6 +10051,8 @@ __all__ = (
     "EdgeRuleWAFAction",
     "EdgeRuleWAFActionMode",
     "EdgeWAFEmergencyAppResponse",
+    "EdgeWAFEmergencyAppResponseMatches",
+    "EdgeWAFEmergencyAppResponseWindow",
     "EdgeWAFEmergencyAppRule",
     "EdgeWAFEmergencyAppRuleMode",
     "EdgeWAFExclusionsRequest",
@@ -10657,6 +10787,10 @@ __all__ = (
     "GdprAuditExportResponseSource",
     "GetAccountSLOWindow",
     "GetAppDataAPIUsageGranularity",
+    "GetAppDebugRouteDiscoveryMethod",
+    "GetAppDebugRouteDiscoverySignal",
+    "GetAppDebugRouteRecoveryMethod",
+    "GetAppDebugRouteRecoverySignal",
     "GetAppEdgeProtectionRange",
     "GetAppExecutionPathHistoryMethod",
     "GetAppLogDrainAnalyticsWindow",
@@ -10673,6 +10807,8 @@ __all__ = (
     "GetAppRequestAnalyticsTimeseriesMethod",
     "GetAppRequestExecutionPathsMethod",
     "GetAppResourceInventoryKind",
+    "GetAppRouteReleaseReviewScope",
+    "GetAppRouteReleaseReviewWindowScope",
     "GetAppRouteReleasesScope",
     "GetAppRoutesScope",
     "GetAppRouteTrafficCompare",
@@ -10687,6 +10823,7 @@ __all__ = (
     "GetDeploymentOpenAPIDocResponse200",
     "GetDurableEntityReadinessResponse200",
     "GetEdgeRuleStatsWindow",
+    "GetEdgeWAFEmergencyWindow",
     "GetEnvironmentRouteBudgetReceiptScope",
     "GetEnvironmentRouteBudgetsScope",
     "GetEventBacklogCapacityScope",
@@ -11058,6 +11195,7 @@ __all__ = (
     "ListAdminStatusEventsKind",
     "ListAppDebugRequestsMethod",
     "ListAppReleasePerformanceSnapshotsView",
+    "ListAppRouteReleaseReviewsScope",
     "ListAuditEventsResponse",
     "ListAuditLogResponse",
     "ListBillingRunItemsOutcome",
@@ -13457,6 +13595,7 @@ __all__ = (
     "ProjectDeletePreviewResponse",
     "ProjectDeploymentCheck",
     "ProjectDeploymentCheckRequest",
+    "ProjectDeploymentCheckRequestImagePins",
     "ProjectDeploymentCheckStatus",
     "ProjectDeploymentCheckWorkload",
     "ProjectDeploymentReadiness",
@@ -13579,6 +13718,7 @@ __all__ = (
     "ProjectEnvironmentVariableChangeResponseKind",
     "ProjectEnvironmentVariableResponse",
     "ProjectEnvironmentWorkloadDiffResponse",
+    "ProjectImagePin",
     "ProjectImageUploadRequest",
     "ProjectInitialSecrets",
     "ProjectInitialSecretsAdditionalProperty",
@@ -13745,6 +13885,7 @@ __all__ = (
     "ProjectRollbackUndoArtifacts",
     "ProjectRollbackUndoRequest",
     "ProjectSafeRelease",
+    "ProjectSafeReleaseImagePins",
     "ProjectSafeReleaseStatus",
     "ProjectScanRequest",
     "ProjectScanRequestAppSlugs",
@@ -14522,11 +14663,22 @@ __all__ = (
     "RouteRegressionRollbackStatus",
     "RouteRegressionSnapshot",
     "RouteReleaseComparison",
+    "RouteReleaseReview",
+    "RouteReleaseReviewEvidence",
+    "RouteReleaseReviewReason",
+    "RouteReleaseReviewRow",
+    "RouteReleaseReviewSnapshot",
+    "RouteReleaseReviewSnapshotPage",
+    "RouteReleaseReviewWindow",
+    "RouteReleaseReviewWindowStatus",
     "RouteReleaseTraffic",
     "RouteReleaseVerdict",
+    "RouteReleaseVerdictEvidence",
     "RouteReleaseVerdictSignal",
     "RouteReleaseVerdictSignalMetric",
     "RouteReleaseVerdictSignalStatus",
+    "RouteReleaseVerdictSnapshot",
+    "RouteReleaseVerdictSnapshotPage",
     "RouteReleaseVerdictStatus",
     "RouteRemovalApproval",
     "RouteRemovalApprovalCoverage",
@@ -14612,6 +14764,8 @@ __all__ = (
     "SafeApplyProjectProjectStabilization",
     "SafeApplyProjectProjectWorkerHealth",
     "SalesInquiryChallengeResponse200",
+    "SaveAppRouteReleaseReviewScope",
+    "SaveAppRouteReleaseVerdictScope",
     "SavedInsight",
     "SavedInsightAlert",
     "SavedInsightAlertComparison",
@@ -14626,6 +14780,8 @@ __all__ = (
     "SaveProfileDeploymentPolicyRequest",
     "SaveProfileInvestigationRequest",
     "SaveReleasePerformanceSnapshotRequest",
+    "SaveRouteReleaseReviewRequest",
+    "SaveRouteReleaseVerdictRequest",
     "SaveRouteRequirementsRequest",
     "SaveStoredWorkflowDraftRequest",
     "SaveStoredWorkflowLiveSuiteRequest",

@@ -39,6 +39,9 @@ func (h *Handler) linkClaims(w http.ResponseWriter, r *http.Request, write bool)
 		writeUnavailable(w, "file links are not available on this gateway")
 		return sandboxtoken.Claims{}, "", false
 	}
+	if !h.admit(w, r, fc.AccountID) {
+		return sandboxtoken.Claims{}, "", false
+	}
 	return sandboxtoken.Claims{SandboxID: fc.SandboxID, AccountID: fc.AccountID, IssuedAt: fc.IssuedAt, ExpiresAt: fc.ExpiresAt}, fc.Path, true
 }
 

@@ -75,6 +75,11 @@ const cookieOnlyAdminStatusPath = "/v1/admin/status/incidents"
 const (
 	maxResponseBodyBytes  = int64(4 << 20)
 	maxAccountExportBytes = int64(1 << 30)
+	// A gateway observation can include a fully JSON-escaped content version.
+	// The response limits also reserve space for receipt and saved check metadata.
+	cacheGatewayObservationMaxBytes          = 1 << 10
+	cacheRefreshGroupRecheckMaxResponseBytes = int64(CacheRefreshMaxRoutes*TrafficRuntimeObservationMaxNodes*cacheGatewayObservationMaxBytes + (128 << 10))
+	cacheSavedCheckListMaxResponseBytes      = int64(CacheSavedChecksMaxPerApp * (TrafficRuntimeObservationMaxNodes*cacheGatewayObservationMaxBytes + (32 << 10)))
 	// rollbackRequestTimeout covers the server-side durability check for a
 	// historical rootfs. On an OCI cache miss apid downloads and hashes the
 	// signed layer before accepting the rollback; the normal 30s JSON timeout
@@ -233,7 +238,9 @@ func newClientTransport() http.RoundTripper {
 	if transport, ok := http.DefaultTransport.(*http.Transport); ok {
 		clone := transport.Clone()
 		clone.ResponseHeaderTimeout = DefaultClientTimeout
-		return agentReasonTransport{next: clone}
+		recheck := clone.Clone()
+		recheck.ResponseHeaderTimeout = CacheRefreshRecheckTimeout
+		return agentReasonTransport{next: clone, cacheRecheck: recheck}
 	}
 	return agentReasonTransport{next: http.DefaultTransport}
 }
@@ -580,6 +587,10 @@ func (c *Client) doReqWithSuccessAndResponseMeta(cli *http.Client, req *http.Req
 		switch out.(type) {
 		case *RouteCheckHistoryEntry, *AutomaticRouteCheck:
 			limit = RouteCheckHistoryEntryMaxBytes
+		case *CacheRefreshGroupRecheckResult:
+			limit = cacheRefreshGroupRecheckMaxResponseBytes
+		case *[]CacheSavedCheck:
+			limit = cacheSavedCheckListMaxResponseBytes
 		}
 	}
 	data, err := readBoundedResponse(resp, limit)
@@ -712,7 +723,14 @@ func apiErrorFromResponse(resp *http.Response, data []byte) error {
 	}
 	if ra := resp.Header.Get("Retry-After"); ra != "" {
 		p = *p.WithHeader("Retry-After", ra)
-		if seconds, err := strconv.ParseInt(strings.TrimSpace(ra), 10, 64); err == nil && seconds >= 0 {
+		value := strings.TrimSpace(ra)
+		if seconds, err := strconv.ParseInt(value, 10, 64); err == nil && seconds >= 0 {
+			p.RetryAfterSeconds = &seconds
+		} else if at, err := http.ParseTime(value); err == nil {
+			// HTTP dates have second precision. Round up so the client waits
+			// until the advertised time, even if the current second is partial.
+			seconds := max(at.Unix()-time.Now().Unix(), 0)
+			seconds = min(seconds, int64((1<<63-1)/time.Second))
 			p.RetryAfterSeconds = &seconds
 		}
 	}
@@ -2140,6 +2158,9 @@ func (c *Client) ScanProjectWithBindingEnvironment(
 	if err := writeProjectLocalImages(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build local images field: %w", err)
 	}
+	if err := writeProjectImagePins(ctx, w); err != nil {
+		return PlanResponse{}, fmt.Errorf("build image pins field: %w", err)
+	}
 	if err := w.Close(); err != nil {
 		return PlanResponse{}, fmt.Errorf("close multipart writer: %w", err)
 	}
@@ -2284,6 +2305,9 @@ func (c *Client) applyProjectPlan(
 	}
 	if err := writeProjectLocalImages(ctx, w); err != nil {
 		return ApplyResponse{}, fmt.Errorf("build local images field: %w", err)
+	}
+	if err := writeProjectImagePins(ctx, w); err != nil {
+		return ApplyResponse{}, fmt.Errorf("build image pins field: %w", err)
 	}
 	if len(secrets) > 0 {
 		payload, err := json.Marshal(secrets)
@@ -6358,6 +6382,10 @@ func (c *Client) ListLatestDeploymentsByApp(ctx context.Context) (LatestDeployme
 // ListAppDeployments returns one cursor page of deployments for slug. The
 // app-scoped route avoids making app-centric callers scan account-wide pages.
 func (c *Client) ListAppDeployments(ctx context.Context, slug, before string, limit int) (DeploymentListResponse, error) {
+	return c.listAppDeployments(ctx, slug, before, limit, false)
+}
+
+func (c *Client) listAppDeployments(ctx context.Context, slug, before string, limit int, includeProductionGraph bool) (DeploymentListResponse, error) {
 	var out DeploymentListResponse
 	q := url.Values{}
 	if before != "" {
@@ -6365,6 +6393,9 @@ func (c *Client) ListAppDeployments(ctx context.Context, slug, before string, li
 	}
 	if limit > 0 {
 		q.Set("limit", strconv.Itoa(limit))
+	}
+	if includeProductionGraph {
+		q.Set("include_production_graph", "true")
 	}
 	path := "/v1/apps/" + slug + "/deployments"
 	if encoded := q.Encode(); encoded != "" {

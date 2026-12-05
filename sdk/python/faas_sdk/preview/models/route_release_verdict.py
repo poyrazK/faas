@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -27,6 +27,10 @@ class RouteReleaseVerdict:
     signals: list[RouteReleaseVerdictSignal]
     budget_source: str | Unset = UNSET
     budget_revision: int | Unset = UNSET
+    minimum_shared_minutes: int | Unset = UNSET
+    """Shared settled minutes required before evaluating the budget."""
+    telemetry_gaps: list[str] | Unset = UNSET
+    """Reasons the selected window could not be confirmed, including pending ingestion or missing coverage."""
     from_: datetime.datetime | Unset = UNSET
     until: datetime.datetime | Unset = UNSET
     baseline_requests: int | Unset = UNSET
@@ -48,6 +52,12 @@ class RouteReleaseVerdict:
         budget_source = self.budget_source
 
         budget_revision = self.budget_revision
+
+        minimum_shared_minutes = self.minimum_shared_minutes
+
+        telemetry_gaps: list[str] | Unset = UNSET
+        if not isinstance(self.telemetry_gaps, Unset):
+            telemetry_gaps = self.telemetry_gaps
 
         from_: str | Unset = UNSET
         if not isinstance(self.from_, Unset):
@@ -75,6 +85,10 @@ class RouteReleaseVerdict:
             field_dict["budget_source"] = budget_source
         if budget_revision is not UNSET:
             field_dict["budget_revision"] = budget_revision
+        if minimum_shared_minutes is not UNSET:
+            field_dict["minimum_shared_minutes"] = minimum_shared_minutes
+        if telemetry_gaps is not UNSET:
+            field_dict["telemetry_gaps"] = telemetry_gaps
         if from_ is not UNSET:
             field_dict["from"] = from_
         if until is not UNSET:
@@ -108,6 +122,10 @@ class RouteReleaseVerdict:
 
         budget_revision = d.pop("budget_revision", UNSET)
 
+        minimum_shared_minutes = d.pop("minimum_shared_minutes", UNSET)
+
+        telemetry_gaps = cast(list[str], d.pop("telemetry_gaps", UNSET))
+
         _from_ = d.pop("from", UNSET)
         from_: datetime.datetime | Unset
         if isinstance(_from_, Unset):
@@ -133,6 +151,8 @@ class RouteReleaseVerdict:
             signals=signals,
             budget_source=budget_source,
             budget_revision=budget_revision,
+            minimum_shared_minutes=minimum_shared_minutes,
+            telemetry_gaps=telemetry_gaps,
             from_=from_,
             until=until,
             baseline_requests=baseline_requests,

@@ -3589,6 +3589,7 @@ type DeploymentResponse struct {
 	CanaryCachePreflight   *DeploymentCachePreflight      `json:"canary_cache_preflight,omitempty"`
 	CanaryCachePreparation *CanaryCachePreparation        `json:"canary_cache_preparation,omitempty"`
 	Configuration          *DeploymentConfigurationStatus `json:"configuration,omitempty"`
+	FailureEvidence        *DeploymentFailureEvidence     `json:"failure_evidence,omitempty"`
 	// StagedReview is the intent snapshot committed with a reviewed candidate.
 	StagedReview           *AppReleaseReview                     `json:"staged_review,omitempty"`
 	WorkerDrain            *DeploymentWorkerDrainStatus          `json:"worker_drain,omitempty"`
@@ -3886,6 +3887,7 @@ type DeploymentResponse struct {
 	RolloutState         string     `json:"rollout_state,omitempty"`
 	RolloutStartedAt     *time.Time `json:"rollout_started_at,omitempty"`
 	RolloutCompletedAt   *time.Time `json:"rollout_completed_at,omitempty"`
+	PromotedAt           *time.Time `json:"promoted_at,omitempty"`
 	RolloutAbortedAt     *time.Time `json:"rollout_aborted_at,omitempty"`
 	RolloutAbortedReason string     `json:"rollout_aborted_reason,omitempty"`
 	// RolloutDecision is the evidence recorded with the latest rollout
@@ -5296,8 +5298,10 @@ func (u UsageResponse) TotalEgressGB() float64 {
 //
 // Cursor format: RFC3339Nano (matches state.Deployment.CreatedAt).
 type DeploymentListResponse struct {
-	Items      []DeploymentResponse `json:"items"`
-	NextBefore string               `json:"next_before,omitempty"`
+	Items                                []DeploymentResponse `json:"items"`
+	NextBefore                           string               `json:"next_before,omitempty"`
+	ProductionGraphDeploymentID          string               `json:"production_graph_deployment_id,omitempty"`
+	ProductionGraphCandidateDeploymentID string               `json:"production_graph_candidate_deployment_id,omitempty"`
 }
 
 // LatestDeploymentsByAppResponse is the account-scoped batch shape returned
@@ -11344,10 +11348,11 @@ type EdgeRuleHitStatsResponse struct {
 
 // EdgeRuleStatsResponse is GET /v1/apps/{slug}/edge-rules/stats.
 type EdgeRuleStatsResponse struct {
-	Window        string                     `json:"window"`
-	Since         time.Time                  `json:"since"`
-	Rules         []EdgeRuleHitStatsResponse `json:"rules"`
-	CacheActivity *EdgeRuleCacheActivity     `json:"cache_activity,omitempty"`
+	Window             string                     `json:"window"`
+	Since              time.Time                  `json:"since"`
+	Rules              []EdgeRuleHitStatsResponse `json:"rules"`
+	CacheActivity      *EdgeRuleCacheActivity     `json:"cache_activity,omitempty"`
+	CacheRefreshImpact *CacheRefreshImpact        `json:"cache_refresh_impact,omitempty"`
 }
 
 // EdgeRuleCacheActivity is gateway telemetry for the exact requested window.
@@ -11361,18 +11366,27 @@ type EdgeRuleCacheActivity struct {
 // EdgeRuleCacheActivityRow counts responses and dispatches separately.
 // Serving stale after an origin failure contributes to both counts.
 type EdgeRuleCacheActivityRow struct {
-	RuleID                   string `json:"rule_id"`
-	EdgeResponses            int64  `json:"edge_responses"`
-	OriginRequests           int64  `json:"origin_requests"`
-	RefreshWakes             int64  `json:"refresh_wakes"`
-	BypassCredentials        int64  `json:"bypass_credentials"`
-	BypassRequest            int64  `json:"bypass_request"`
-	EligibleGETs             int64  `json:"eligible_gets,omitempty"`
-	RouteWakes               int64  `json:"route_wakes,omitempty"`
-	WakeRefilled             int64  `json:"wake_refilled,omitempty"`
-	WakeRefillSkipped        int64  `json:"wake_refill_skipped,omitempty"`
-	WakeRefillOriginRequests int64  `json:"wake_refill_origin_requests,omitempty"`
-	WakeRefillUsed           *int64 `json:"wake_refill_used,omitempty"`
+	RuleID                   string                    `json:"rule_id"`
+	EdgeResponses            int64                     `json:"edge_responses"`
+	OriginRequests           int64                     `json:"origin_requests"`
+	RefreshWakes             int64                     `json:"refresh_wakes"`
+	BypassCredentials        int64                     `json:"bypass_credentials"`
+	BypassRequest            int64                     `json:"bypass_request"`
+	EligibleGETs             int64                     `json:"eligible_gets,omitempty"`
+	RouteWakes               int64                     `json:"route_wakes,omitempty"`
+	RouteWakeReasons         *EdgeRuleCacheWakeReasons `json:"route_wake_reasons,omitempty"`
+	WakeRefilled             int64                     `json:"wake_refilled,omitempty"`
+	WakeRefillSkipped        int64                     `json:"wake_refill_skipped,omitempty"`
+	WakeRefillOriginRequests int64                     `json:"wake_refill_origin_requests,omitempty"`
+	WakeRefillUsed           *int64                    `json:"wake_refill_used,omitempty"`
+}
+
+// EdgeRuleCacheWakeReasons breaks down sampled request-triggered wakes.
+type EdgeRuleCacheWakeReasons struct {
+	ExpiredCopy           int64 `json:"expired_copy"`
+	NoUsableCopy          int64 `json:"no_usable_copy"`
+	CacheStoreUnavailable int64 `json:"cache_store_unavailable"`
+	Unknown               int64 `json:"unknown"`
 }
 
 // EdgeRuleEventResponse (ADR-964) is one sampled rule match, kind=waf
@@ -14354,6 +14368,7 @@ type AppHealthResponse struct {
 	Capacity             AppHealthCapacity  `json:"capacity"`
 	Checks               []AppHealthCheck   `json:"checks"`
 	Requests             *AppHealthRequests `json:"requests,omitempty"`
+	Triage               *AppHealthTriage   `json:"triage,omitempty"`
 }
 
 type AppHealthCapacity struct {

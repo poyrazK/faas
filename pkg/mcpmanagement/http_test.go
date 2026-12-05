@@ -426,7 +426,7 @@ func TestRemoteManagementOAuthAccountIsolation(t *testing.T) {
 				t.Fatal(err)
 			}
 			aliceNames := toolNamesOf(aliceCatalog.Tools)
-			if len(aliceNames) != 205 || !slices.Contains(aliceNames, "gregale_get_release_review") {
+			if len(aliceNames) != 208 || !slices.Contains(aliceNames, "gregale_get_release_review") {
 				t.Fatalf("alice tool count=%d names=%v", len(aliceNames), aliceNames)
 			}
 			bobCatalog, err := bobSession.ListTools(ctx, nil)
@@ -434,7 +434,7 @@ func TestRemoteManagementOAuthAccountIsolation(t *testing.T) {
 				t.Fatal(err)
 			}
 			bobNames := toolNamesOf(bobCatalog.Tools)
-			if len(bobNames) != 151 || !slices.Contains(bobNames, "gregale_get_release_review") {
+			if len(bobNames) != 154 || !slices.Contains(bobNames, "gregale_get_release_review") {
 				t.Fatalf("bob tool count=%d names=%v", len(bobNames), bobNames)
 			}
 			aliceContext := callTool(t, ctx, aliceSession, "gregale_context", map[string]any{}, false)

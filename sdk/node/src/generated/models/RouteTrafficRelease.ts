@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * A release marker with its deployment identity, revision, and observed traffic share.
+ * A deployment release marker with its configured traffic weight when the deployment is live.
  */
 export type RouteTrafficRelease = {
   deployment_id: string;

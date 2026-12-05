@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -36,6 +37,11 @@ const (
 	// DataAPIMCPIndexes reads the live index inventory of the exposed
 	// tables, for `gregale data-api insights` (ADR-20261130200000).
 	DataAPIMCPIndexes = "indexes"
+	// DataAPIMCPSignFile makes a signed link to one stored file, for
+	// `gregale data-api storage link` and the MCP file link tool
+	// (ADR-20261021101510 amendment 4). Body is the runtime's optional
+	// {"expires_in", "download"}.
+	DataAPIMCPSignFile = "sign_file"
 )
 
 // Problem codes of the MCP data routes.
@@ -51,6 +57,7 @@ var (
 	dataAPIMCPSchema   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 	dataAPIMCPRelation = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 	dataAPIMCPFunction = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+	dataAPIMCPBucket   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 	// dataAPIMCPOptions are query parameters PostgREST reads as options
 	// rather than filters; and=, or= and every column name filter.
 	dataAPIMCPOptions = map[string]bool{"select": true, "order": true, "limit": true, "offset": true, "on_conflict": true, "columns": true}
@@ -100,6 +107,9 @@ type DataAPIMCPRequest struct {
 	Query     string          `json:"query,omitempty"`
 	Body      json.RawMessage `json:"body,omitempty"`
 	Upsert    bool            `json:"upsert,omitempty"`
+	// Bucket and File name a stored file for sign_file.
+	Bucket string `json:"bucket,omitempty"`
+	File   string `json:"file,omitempty"`
 }
 
 // DataAPIMCPResponse is the Data API's answer. Body is its JSON.
@@ -115,7 +125,7 @@ type DataAPIMCPResponse struct {
 // delete. It is empty for an unknown operation.
 func DataAPIMCPRoute(operation string) string {
 	switch operation {
-	case DataAPIMCPSchema, DataAPIMCPSelect, DataAPIMCPReadRPC, DataAPIMCPIndexes:
+	case DataAPIMCPSchema, DataAPIMCPSelect, DataAPIMCPReadRPC, DataAPIMCPIndexes, DataAPIMCPSignFile:
 		return "read"
 	case DataAPIMCPInsert, DataAPIMCPUpdate, DataAPIMCPWriteRPC:
 		return "write"
@@ -134,6 +144,12 @@ func (r DataAPIMCPRequest) Validate(route string) (url.Values, error) {
 	}
 	if r.Schema != "" && !dataAPIMCPSchema.MatchString(r.Schema) {
 		return nil, errors.New("schema must be a lowercase identifier")
+	}
+	if r.Operation == DataAPIMCPSignFile {
+		return url.Values{}, r.validateSignFile()
+	}
+	if r.Bucket != "" || r.File != "" {
+		return nil, errors.New("bucket and file apply to sign_file only")
 	}
 	rpc := r.Operation == DataAPIMCPReadRPC || r.Operation == DataAPIMCPWriteRPC
 	if r.Operation == DataAPIMCPSchema || r.Operation == DataAPIMCPIndexes {
@@ -177,10 +193,80 @@ func (r DataAPIMCPRequest) Validate(route string) (url.Values, error) {
 	return query, nil
 }
 
+// validateSignFile checks a sign_file request the way the runtime's storage
+// routes do: a bucket identifier, a stored file name, and an optional JSON
+// object body the runtime validates in full.
+func (r DataAPIMCPRequest) validateSignFile() error {
+	if r.Relation != "" || r.Function != "" || r.Query != "" || r.Schema != "" || r.Upsert {
+		return errors.New("sign_file takes a bucket, a file and an optional body only")
+	}
+	if !dataAPIMCPBucket.MatchString(r.Bucket) {
+		return errors.New("bucket must be a lowercase identifier")
+	}
+	if !ValidDataAPIStorageName(r.File) {
+		return errors.New("file must be a stored file name of 1 to 1024 bytes, without control characters, backslashes, or empty, . or .. segments")
+	}
+	if len(r.Body) > DataAPIStorageSignBodyMaxBytes {
+		return errors.New("body must be at most 4 KiB")
+	}
+	if len(r.Body) > 0 {
+		var options map[string]json.RawMessage
+		if json.Unmarshal(r.Body, &options) != nil || options == nil {
+			return errors.New("body must be a JSON object")
+		}
+	}
+	return nil
+}
+
+// DataAPISignedLink is the link a sign_file answer carries.
+type DataAPISignedLink struct {
+	URL       string `json:"url"`
+	ExpiresAt string `json:"expires_at"`
+}
+
+// ErrDataAPISignedLinkShort reports a runtime from before amendment 4: it
+// ignores the requested lifetime and signs for 60 seconds.
+var ErrDataAPISignedLinkShort = errors.New("the Data API's runtime signs only 60-second links")
+
+// ParseDataAPISignedLink reads a successful sign_file answer and checks that
+// the runtime signed the link for expiresIn seconds, so a shorter link is
+// never handed out as the one asked for.
+func ParseDataAPISignedLink(body json.RawMessage, expiresIn int64) (DataAPISignedLink, error) {
+	var link DataAPISignedLink
+	if err := json.Unmarshal(body, &link); err != nil || link.URL == "" {
+		return link, errors.New("the Data API's answer has no link")
+	}
+	parsed, err := url.Parse(link.URL)
+	if err != nil || parsed.Query().Get("X-Amz-Expires") != strconv.FormatInt(expiresIn, 10) {
+		return link, ErrDataAPISignedLinkShort
+	}
+	return link, nil
+}
+
+// ValidDataAPIStorageName reports whether name is a file name the Data API's
+// storage routes accept: 1–1024 bytes, no control characters or backslashes,
+// and no empty, "." or ".." segments.
+func ValidDataAPIStorageName(name string) bool {
+	if name == "" || len(name) > 1024 || !utf8.ValidString(name) {
+		return false
+	}
+	for _, c := range name {
+		if c < 0x20 || c == 0x7f || c == '\\' {
+			return false
+		}
+	}
+	for _, segment := range strings.Split(name, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
+}
+
 // HTTPMethod is the Data API method of the operation.
 func (r DataAPIMCPRequest) HTTPMethod() string {
 	switch r.Operation {
-	case DataAPIMCPInsert, DataAPIMCPWriteRPC:
+	case DataAPIMCPInsert, DataAPIMCPWriteRPC, DataAPIMCPSignFile:
 		return http.MethodPost
 	case DataAPIMCPUpdate:
 		return http.MethodPatch
@@ -197,6 +283,13 @@ func (r DataAPIMCPRequest) Path() string {
 	}
 	if r.Operation == DataAPIMCPIndexes {
 		return "/__gregale/indexes"
+	}
+	if r.Operation == DataAPIMCPSignFile {
+		segments := strings.Split(r.File, "/")
+		for i, segment := range segments {
+			segments[i] = url.PathEscape(segment)
+		}
+		return "/storage/v1/sign/" + r.Bucket + "/" + strings.Join(segments, "/")
 	}
 	if r.Function != "" {
 		return "/rest/v1/rpc/" + r.Function

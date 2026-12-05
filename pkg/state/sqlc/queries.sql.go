@@ -40683,7 +40683,7 @@ INSERT INTO request_telemetry (
     platform_tenant_id,
     guest_cpu_time_ms, guest_peak_rss_mb, guest_resource_usage_available, flag_evidence,
     content_outcome, trace_inferred, platform_refusal, deployment_pinned, long_lived,
-    execution_path, execution_wake_id, wake_wait_ms
+    execution_path, execution_wake_id, wake_wait_ms, latency_sum_ms, admitted_minute
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10, $11,
@@ -40710,7 +40710,9 @@ INSERT INTO request_telemetry (
     $37::bool,
     $38::text,
     $39::text,
-    $40::int
+    $40::int,
+    $41::bigint,
+    $42::timestamptz
 )
 `
 
@@ -40755,6 +40757,8 @@ type InsertRequestTelemetryParams struct {
 	ExecutionPath               string
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 // ---------------------------------------------------------------------------
@@ -40833,6 +40837,8 @@ func (q *Queries) InsertRequestTelemetry(ctx context.Context, db DBTX, arg Inser
 		arg.ExecutionPath,
 		arg.ExecutionWakeID,
 		arg.WakeWaitMs,
+		arg.LatencySumMs,
+		arg.AdmittedMinute,
 	)
 	return err
 }
@@ -54841,7 +54847,7 @@ func (q *Queries) ListInvoiceSnapshots(ctx context.Context, db DBTX, arg ListInv
 }
 
 const listLatestDeploymentPerApp = `-- name: ListLatestDeploymentPerApp :many
-select distinct on (d.app_id) d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at, d.release_config_capture
+select distinct on (d.app_id) d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at, d.route_production_serving_gaps, d.release_config_capture
 from deployments d
 join apps a on a.id = d.app_id
 where a.account_id = $1 and a.status <> 'deleted' and d.deleted_at IS NULL
@@ -54974,6 +54980,7 @@ func (q *Queries) ListLatestDeploymentPerApp(ctx context.Context, db DBTX, accou
 			&i.CommitChangesIntent,
 			&i.CommitChangesReconciledAt,
 			&i.CommitChangesAttemptAt,
+			&i.RouteProductionServingGaps,
 			&i.ReleaseConfigCapture,
 		); err != nil {
 			return nil, err
@@ -59188,8 +59195,9 @@ WHERE app_id = $1
        OR (NOT platform_refusal AND NOT deployment_pinned AND NOT long_lived AND NOT cold_boot))
   AND ($16::int = 0
        OR latency_ms >= $16::int)
+  AND (NOT $17::boolean OR count = 1)
 ORDER BY received_at DESC, id DESC
-LIMIT $17::int
+LIMIT $18::int
 `
 
 type ListRequestTelemetryByAppParams struct {
@@ -59209,6 +59217,7 @@ type ListRequestTelemetryByAppParams struct {
 	ConsumerID        string
 	WarmOnly          bool
 	MinLatencyMs      int32
+	ExactOnly         bool
 	Limit             int32
 }
 
@@ -59263,6 +59272,7 @@ func (q *Queries) ListRequestTelemetryByApp(ctx context.Context, db DBTX, arg Li
 		arg.ConsumerID,
 		arg.WarmOnly,
 		arg.MinLatencyMs,
+		arg.ExactOnly,
 		arg.Limit,
 	)
 	if err != nil {
@@ -107562,6 +107572,7 @@ WITH filtered AS (
         END::text AS dimension,
         CASE WHEN $5::text = 'route' THEN request_analytics_method(method)::text ELSE '' END AS method,
         latency_ms,
+        latency_sum_ms,
         cold_boot,
         status,
         guest_duration_ms,
@@ -107590,6 +107601,7 @@ WITH filtered AS (
             ELSE filtered.method
         END AS method,
         filtered.latency_ms,
+        filtered.latency_sum_ms,
         filtered.cold_boot,
         filtered.status,
         filtered.guest_duration_ms,
@@ -107684,13 +107696,24 @@ WITH filtered AS (
     SELECT dimension,
            method,
            latency_ms,
+           sample_count,
            SUM(sample_count) OVER (PARTITION BY dimension, method ORDER BY latency_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total,
+           -- Interpolated inside the bucket like the latency percentiles.
+           latency_ms - CASE
+               WHEN latency_ms <= 0 THEN 0
+               WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+               WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+               WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+               WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+               WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM cold_latency_values
 ), cold_percentiles AS (
     SELECT dimension,
            method,
-           (MIN(latency_ms) FILTER (WHERE cumulative >= total * 0.95))::int AS cold_request_p95_ms
+           (MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (latency_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95))::int AS cold_request_p95_ms
     FROM cold_ranked
     GROUP BY dimension, method
 ), guest_latency_values AS (
@@ -107705,14 +107728,25 @@ WITH filtered AS (
     SELECT dimension,
            method,
            guest_duration_ms,
+           sample_count,
            SUM(sample_count) OVER (PARTITION BY dimension, method ORDER BY guest_duration_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total,
+           -- The publisher buckets guest duration with the latency buckets.
+           guest_duration_ms - CASE
+               WHEN guest_duration_ms <= 0 THEN 0
+               WHEN guest_duration_ms <= 1000 AND guest_duration_ms % 10 = 0 THEN 10
+               WHEN guest_duration_ms <= 5000 AND guest_duration_ms % 50 = 0 THEN 50
+               WHEN guest_duration_ms <= 10000 AND guest_duration_ms % 250 = 0 THEN 250
+               WHEN guest_duration_ms <= 30000 AND guest_duration_ms % 1000 = 0 THEN 1000
+               WHEN guest_duration_ms > 30000 AND guest_duration_ms % 5000 = 0 THEN 5000
+               ELSE 0
+           END AS bucket_floor_ms
     FROM guest_latency_values
 ), guest_percentiles AS (
     SELECT dimension,
            method,
-           (MIN(guest_duration_ms) FILTER (WHERE cumulative >= total * 0.50))::int AS guest_execution_p50_ms,
-           (MIN(guest_duration_ms) FILTER (WHERE cumulative >= total * 0.95))::int AS guest_execution_p95_ms
+           (MAX(bucket_floor_ms + ceil((total * 0.50 - (cumulative - sample_count)) * (guest_duration_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.50 AND cumulative - sample_count < total * 0.50))::int AS guest_execution_p50_ms,
+           (MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (guest_duration_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95))::int AS guest_execution_p95_ms
     FROM guest_ranked
     GROUP BY dimension, method
 ), guest_cpu_values AS (
@@ -107727,8 +107761,19 @@ WITH filtered AS (
     SELECT dimension,
            method,
            guest_cpu_time_ms,
+           sample_count,
            SUM(sample_count) OVER (PARTITION BY dimension, method ORDER BY guest_cpu_time_ms ROWS UNBOUNDED PRECEDING) AS cumulative,
-           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total
+           SUM(sample_count) OVER (PARTITION BY dimension, method) AS total,
+           -- The publisher's CPU buckets
+           -- (gateway.requestTelemetryCPUTimeBucketUpperBound).
+           guest_cpu_time_ms - CASE
+               WHEN guest_cpu_time_ms <= 0 THEN 0
+               WHEN guest_cpu_time_ms <= 100 THEN 1
+               WHEN guest_cpu_time_ms <= 500 AND guest_cpu_time_ms % 5 = 0 THEN 5
+               WHEN guest_cpu_time_ms <= 2000 AND guest_cpu_time_ms % 25 = 0 THEN 25
+               WHEN guest_cpu_time_ms > 2000 AND guest_cpu_time_ms % 100 = 0 THEN 100
+               ELSE 0
+           END AS bucket_floor_ms
     FROM guest_cpu_values
 ), guest_resource_metrics AS (
     SELECT assigned.dimension,
@@ -107742,7 +107787,7 @@ WITH filtered AS (
 ), guest_cpu_percentiles AS (
     SELECT dimension,
            method,
-           (MIN(guest_cpu_time_ms) FILTER (WHERE cumulative >= total * 0.95))::int AS guest_cpu_p95_ms
+           (MAX(bucket_floor_ms + ceil((total * 0.95 - (cumulative - sample_count)) * (guest_cpu_time_ms - bucket_floor_ms) / sample_count)) FILTER (WHERE cumulative >= total * 0.95 AND cumulative - sample_count < total * 0.95))::int AS guest_cpu_p95_ms
     FROM guest_cpu_ranked
     GROUP BY dimension, method
 ), percentiles AS (
@@ -107761,7 +107806,19 @@ WITH filtered AS (
            COALESCE(SUM(request_count) FILTER (WHERE cold_boot), 0)::bigint AS cold_boots,
            -- Total gateway-observed request time; route cost is allocated by
            -- this share (ADR-743) because time, not request count, holds RAM.
-           COALESCE(SUM(latency_ms::bigint * request_count), 0)::bigint AS request_time_ms
+           -- A row's exact latency sum when its gateway sent one; else the
+           -- middle of its latency bucket, not the upper bound, which made
+           -- fast routes read up to 10 ms a request.
+           COALESCE(SUM(COALESCE(latency_sum_ms,
+               round((latency_ms + (latency_ms - CASE
+                   WHEN latency_ms <= 0 THEN 0
+                   WHEN latency_ms <= 1000 AND latency_ms % 10 = 0 THEN 10
+                   WHEN latency_ms <= 5000 AND latency_ms % 50 = 0 THEN 50
+                   WHEN latency_ms <= 10000 AND latency_ms % 250 = 0 THEN 250
+                   WHEN latency_ms <= 30000 AND latency_ms % 1000 = 0 THEN 1000
+                   WHEN latency_ms > 30000 AND latency_ms % 5000 = 0 THEN 5000
+                   ELSE 0
+               END))::numeric / 2 * request_count)::bigint)), 0)::bigint AS request_time_ms
     FROM assigned
     GROUP BY dimension, method
 )
@@ -110445,6 +110502,25 @@ func (q *Queries) RestoreDeploymentHTTPcrons(ctx context.Context, db DBTX, arg R
 	return result.RowsAffected(), nil
 }
 
+const restoreServiceRolloutTraffic = `-- name: RestoreServiceRolloutTraffic :exec
+UPDATE deployments
+SET traffic_percent = CASE WHEN id = $1::uuid THEN 100 ELSE 0 END,
+    promoted_at = CASE WHEN id = $1::uuid AND traffic_percent < 100
+                       THEN clock_timestamp() ELSE promoted_at END
+WHERE app_id = $2::uuid AND scope = $3 AND status = 'live'
+`
+
+type RestoreServiceRolloutTrafficParams struct {
+	PredecessorID pgtype.UUID
+	AppID         pgtype.UUID
+	Scope         string
+}
+
+func (q *Queries) RestoreServiceRolloutTraffic(ctx context.Context, db DBTX, arg RestoreServiceRolloutTrafficParams) error {
+	_, err := db.Exec(ctx, restoreServiceRolloutTraffic, arg.PredecessorID, arg.AppID, arg.Scope)
+	return err
+}
+
 const restoreTrafficPolicyAnalysisSettings = `-- name: RestoreTrafficPolicyAnalysisSettings :one
 SELECT set_config('statement_timeout', $1::text, true)::text AS timeout,
     set_config('jit', $2::text, true)::text AS jit
@@ -110783,7 +110859,7 @@ func (q *Queries) RetainStagedProjectRelease(ctx context.Context, db DBTX, arg R
 
 const retainedLayerBytesWithClonePins = `-- name: RetainedLayerBytesWithClonePins :one
 WITH retained_deployments AS (
-    SELECT d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at, d.release_config_capture FROM deployments d JOIN apps a ON a.id = d.app_id
+    SELECT d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at, d.route_production_serving_gaps, d.release_config_capture FROM deployments d JOIN apps a ON a.id = d.app_id
     WHERE d.app_id = $1::uuid AND a.status <> 'deleted'
       AND (d.deleted_at IS NULL
            OR EXISTS (SELECT 1 FROM environment_recovery_retained_deployments p WHERE p.deployment_id=d.id)
@@ -115729,6 +115805,24 @@ func (q *Queries) SetInvoiceEnrichment(ctx context.Context, db DBTX, arg SetInvo
 	return err
 }
 
+const setLiveDeploymentTrafficWeight = `-- name: SetLiveDeploymentTrafficWeight :exec
+UPDATE deployments
+SET traffic_percent = $1::int,
+    promoted_at = CASE WHEN $1::int = 100 AND traffic_percent < 100
+                       THEN clock_timestamp() ELSE promoted_at END
+WHERE id = $2::uuid AND status = 'live'
+`
+
+type SetLiveDeploymentTrafficWeightParams struct {
+	Weight       int32
+	DeploymentID pgtype.UUID
+}
+
+func (q *Queries) SetLiveDeploymentTrafficWeight(ctx context.Context, db DBTX, arg SetLiveDeploymentTrafficWeightParams) error {
+	_, err := db.Exec(ctx, setLiveDeploymentTrafficWeight, arg.Weight, arg.DeploymentID)
+	return err
+}
+
 const setManagedPostgresDatabaseExpiry = `-- name: SetManagedPostgresDatabaseExpiry :one
 UPDATE managed_postgres_databases SET expires_at=$1::timestamptz
 WHERE id=$2::uuid RETURNING id, account_id, name, region, postgres_major, service_class, availability, scale_to_zero, storage_limit_bytes, restore_window_seconds, backend_id, backend_fingerprint, provider_resource_id, state, desired_generation, observed_generation, last_error_code, lease_token, lease_until, created_at, updated_at, deleted_at, attempt_count, retry_at, restore_source_database_id, restore_source_resource_id, restore_point_in_time, cutover_id, environment_clone_operation_id, data_resource_id, clone_resource_role, accounting_required, org_id, purge_after, restore_slot_until, labels, previews, preview_source_database_id, preview_environment_id, preview_pr_number, expires_at, data_api_inspection_revision, recovery_region, restore_from_recovery, restore_recovery_timeline
@@ -116084,17 +116178,22 @@ UPDATE deployments d SET status = CASE WHEN $1::integer>0
     OR EXISTS(SELECT 1 FROM project_release_members rm JOIN project_release_sets rs ON rs.id=rm.release_id
         WHERE rm.deployment_id=d.id AND (rs.active OR rs.expires_at>now()))
     OR EXISTS(SELECT 1 FROM durable_work_retained_deployment_refs retained WHERE retained.deployment_id=d.id)
-    THEN 'live' ELSE 'superseded' END, traffic_percent=$1::integer
-WHERE d.id=$2::uuid
+    THEN 'live' ELSE 'superseded' END, traffic_percent=$1::integer,
+    promoted_at=CASE WHEN $1::integer=100
+        AND (d.traffic_percent<100 OR $2::timestamptz IS NOT NULL)
+        THEN COALESCE($2::timestamptz, clock_timestamp())
+        ELSE d.promoted_at END
+WHERE d.id=$3::uuid
 `
 
 type SetRetainedServiceRolloutSiblingTrafficParams struct {
 	TrafficPercent int32
+	PromotionAt    pgtype.Timestamptz
 	DeploymentID   pgtype.UUID
 }
 
 func (q *Queries) SetRetainedServiceRolloutSiblingTraffic(ctx context.Context, db DBTX, arg SetRetainedServiceRolloutSiblingTrafficParams) (int64, error) {
-	result, err := db.Exec(ctx, setRetainedServiceRolloutSiblingTraffic, arg.TrafficPercent, arg.DeploymentID)
+	result, err := db.Exec(ctx, setRetainedServiceRolloutSiblingTraffic, arg.TrafficPercent, arg.PromotionAt, arg.DeploymentID)
 	if err != nil {
 		return 0, err
 	}

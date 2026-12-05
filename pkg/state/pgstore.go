@@ -10608,7 +10608,9 @@ func rebalanceTrafficAfterFailure(ctx context.Context, tx pgx.Tx, appID, failedI
 		return err
 	}
 	if fallbackID != "" {
-		if _, err := tx.Exec(ctx, `update deployments set traffic_percent=100 where id=$1`, fallbackID); err != nil {
+		if err := sqlc.New().SetLiveDeploymentTrafficWeight(ctx, tx, sqlc.SetLiveDeploymentTrafficWeightParams{
+			DeploymentID: fallback, Weight: 100,
+		}); err != nil {
 			return err
 		}
 	}
@@ -11119,7 +11121,8 @@ func (s *PgStore) recoverRolloutTx(ctx context.Context, tx pgx.Tx, appID, deploy
 				return Deployment{}, 0, fmt.Errorf("state: recover_rollout zero exact-scope siblings: %w", err)
 			}
 			if _, err := tx.Exec(ctx,
-				`update deployments set traffic_percent = 100
+				`update deployments set traffic_percent = 100,
+				    promoted_at = case when traffic_percent < 100 then clock_timestamp() else promoted_at end
 				  where app_id = $1 and scope = $2 and id = $3::uuid and status = 'live'`,
 				appID, dep.Scope, expectedPredecessorID); err != nil {
 				return Deployment{}, 0, fmt.Errorf("state: recover_rollout restore predecessor: %w", err)
@@ -11158,9 +11161,9 @@ func (s *PgStore) recoverRolloutTx(ctx context.Context, tx pgx.Tx, appID, deploy
 			}
 			newWeights := RedistributeTraffic(siblings, 100)
 			for i, sibling := range siblings {
-				if _, err := tx.Exec(ctx,
-					`update deployments set traffic_percent = $2 where id = $1`,
-					sibling.ID, newWeights[i]); err != nil {
+				if err := sqlc.New().SetLiveDeploymentTrafficWeight(ctx, tx, sqlc.SetLiveDeploymentTrafficWeightParams{
+					DeploymentID: mustPgUUID(sibling.ID), Weight: int32(newWeights[i]),
+				}); err != nil {
 					return Deployment{}, 0, fmt.Errorf("state: recover_rollout stamp abort sibling %s: %w", sibling.ID, err)
 				}
 			}
@@ -11673,6 +11676,8 @@ func (s *PgStore) markDeploymentLiveOnce(ctx context.Context, id string, fenceLa
 				status = 'live',
 				error = '',
 				traffic_percent = 100,
+				promoted_at = case when rollout_completed_at is not null
+					and (status <> 'live' or traffic_percent < 100) then clock_timestamp() else promoted_at end,
 				rollout_state = 'complete',
 				rollout_completed_at = coalesce(rollout_completed_at, now())
 			 where id = $1`, id); err != nil {
@@ -27739,7 +27744,7 @@ const deploymentSelectColumnsWithRootfs = `
 	coalesce(release_command, ARRAY[]::text[]), release_command_shell,
 		disable_startup_cpu_boost, override_readiness_probe, override_main_depends_on,
 	coalesce(environment_workload_runtime::text,''),
-	environment_workload_held, secret_reload_signal, runtime_base, before_checkpoint_hook, serving_ended_at`
+	environment_workload_held, secret_reload_signal, runtime_base, before_checkpoint_hook, serving_ended_at, promoted_at`
 
 // Compile-time anchors for the deployment column constants. See the
 // appsSelectColumns comment above for rationale.
@@ -27800,7 +27805,7 @@ const deploymentSelectColumnsQualified = `
 	coalesce(d.release_command, ARRAY[]::text[]), d.release_command_shell,
 		d.disable_startup_cpu_boost, d.override_readiness_probe, d.override_main_depends_on,
 	coalesce(d.environment_workload_runtime::text,''),
-	d.environment_workload_held, d.secret_reload_signal, d.runtime_base, d.before_checkpoint_hook, d.serving_ended_at`
+	d.environment_workload_held, d.secret_reload_signal, d.runtime_base, d.before_checkpoint_hook, d.serving_ended_at, d.promoted_at`
 
 var _ = deploymentSelectColumnsQualified
 
@@ -27925,7 +27930,7 @@ func scanDeploymentInto(d *Deployment, row pgx.Row, rootfsPath, rootfsKey *strin
 		&d.InferredProfile, &d.ReleaseCommand, &d.ReleaseCommandShell, &d.DisableStartupCPUBoost,
 		&d.OverrideReadinessProbe, &d.OverrideMainDependsOn,
 		&d.EnvironmentWorkloadRuntime, &environmentWorkloadHeld, &secretReloadSignal, &d.RuntimeBase, &beforeCheckpointHook,
-		&d.ServingEndedAt,
+		&d.ServingEndedAt, &d.PromotedAt,
 	); err != nil {
 		return mapErr(err)
 	}

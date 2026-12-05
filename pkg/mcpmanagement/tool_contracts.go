@@ -252,6 +252,14 @@ func toolSuccessSchema(name string) map[string]any {
 		required = []string{"id", "app_id", "status"}
 		add("string", "id", "app_id", "status", "scope", "kind")
 		add("integer", "traffic_percent")
+		add("object", "failure_evidence", "build_logs", "next")
+		add("string", "build_logs_status")
+	case name == releaseDiffTool:
+		required = []string{"app", "scope", "deployment_id", "against", "summary", "config", "dependencies", "runtime", "details_truncated"}
+		add("string", "app", "scope", "deployment_id", "against", "summary", "package_name")
+		add("object", "config", "dependencies")
+		props["runtime"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"field"}}}
+		add("boolean", "code_changed", "image_changed", "release_command_changed", "details_truncated")
 	case name == "gregale_get_release_review":
 		required = []string{"project", "environment", "workspace", "activation_id", "activated_at", "through", "review_path", "sources", "events", "page_counts"}
 		add("string", "project", "environment", "workspace", "activation_id", "review_path", "review_url", "change_kind")

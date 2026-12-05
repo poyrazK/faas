@@ -362,6 +362,13 @@ ON CONFLICT(id) DO NOTHING;
 DELETE FROM request_analytics_rollup_windows WHERE id=sqlc.arg(id)::uuid AND state='pending';
 
 -- name: RequestAnalyticsCoverageGaps :many
+SELECT g.app_id::uuid AS app_id, g.reason::text AS reason
+FROM request_analytics_coverage_gaps(
+ sqlc.arg(app_ids)::uuid[], sqlc.narg(admission_until)::timestamptz,
+ sqlc.arg(window_until)::timestamptz, sqlc.arg(window_from)::timestamptz, sqlc.arg(rollups)::boolean
+) g ORDER BY g.app_id, g.reason;
+
+-- name: RequestTelemetryCaptureCoverageGaps :many
 -- Prefer independent gateway counting proof for rollups, while raw responses
 -- require raw delivery proof. Later heartbeats never rewrite historical proof.
 WITH scope AS (

@@ -70,12 +70,12 @@ func (s *server) getAppRouteReleases(w http.ResponseWriter, r *http.Request, acc
 		return
 	}
 	retention := time.Duration(limits.DebugTelemetryRetentionDays) * 24 * time.Hour
-	window, err := parseRequestAnalyticsWindowInput(r, time.Now().UTC(), retention, "24h")
-	if err != nil {
-		api.WriteProblem(w, api.ErrValidation(err.Error()))
+	window, problem := routeReleaseTrafficWindow(r, time.Now().UTC().Truncate(time.Microsecond), retention, baseline != "")
+	if problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
-	out, problem := s.readAppRouteReleases(r.Context(), acct.ID, app.ID, env.ID, scope, selection, settleRouteTrafficWindow(window), baseline, candidate)
+	out, problem := s.readAppRouteReleases(r.Context(), acct.ID, app.ID, env.ID, scope, selection, window, baseline, candidate, nil)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -84,11 +84,23 @@ func (s *server) getAppRouteReleases(w http.ResponseWriter, r *http.Request, acc
 		api.WriteProblem(w, problem)
 		return
 	}
+	if out.Comparison != nil && out.Comparison.Verdict != nil && !out.Until.After(window.AsOf.Add(-api.RouteReleaseEvidenceSettleLag)) {
+		if _, digest, err := routeVerdictEvidence(out); err == nil {
+			out.Comparison.EvidenceSHA256 = digest
+		}
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, environmentID, scope string, selection routeTrafficSelection, window requestAnalyticsWindow, baseline, candidate string) (api.RouteReleaseTraffic, *api.Problem) {
+func routeReleaseTrafficWindow(r *http.Request, now time.Time, retention time.Duration, compare bool) (requestAnalyticsWindow, *api.Problem) {
+	if compare {
+		r = withDefaultSettledRouteEnd(r, now)
+	}
+	return parseRouteTrafficWindow(r, now, retention, api.RequestAnalyticsSettleLag)
+}
+
+func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, environmentID, scope string, selection routeTrafficSelection, window requestAnalyticsWindow, baseline, candidate string, measurements *state.RouteReleaseMeasurements) (api.RouteReleaseTraffic, *api.Problem) {
 	out := api.RouteReleaseTraffic{
 		AppID: appID, Scope: scope, EnvironmentID: environmentID, Method: selection.method, Path: selection.path,
 		From: window.From, Until: window.Until, Releases: []api.RouteTrafficRelease{},
@@ -102,67 +114,84 @@ func (s *server) readAppRouteReleases(ctx context.Context, accountID, appID, env
 	defer cancel()
 	params := sqlc.ReadRouteTrafficParams{
 		AccountID: stringToPgUUID(accountID), AppID: stringToPgUUID(appID), EnvironmentID: environmentID,
-		Method: selection.method, Path: selection.path,
+		Scope: scope, Method: selection.method, Path: selection.path,
 	}
-	rows, err := reader.ListRouteTrafficReleases(ctx, sqlc.ListRouteTrafficReleasesParams{
-		AccountID: params.AccountID, AppID: params.AppID, Scope: scope, EnvironmentID: stringToPgUUID(environmentID),
-		BaselineID: stringToPgUUID(baseline), CandidateID: stringToPgUUID(candidate),
-		WindowUntil: pgtype.Timestamptz{Time: window.Until, Valid: true},
-	})
+	rows, err := loadRouteTrafficReleaseRows(ctx, reader, accountID, appID, environmentID, scope, baseline, candidate, window.Until)
 	if err != nil {
 		return out, routeAnalyticsProblem(err, "route release history")
 	}
-	out.ReleasesTruncated = len(rows) > routeTrafficReleaseLimit
+	out.Releases, out.ReleasesTruncated = routeTrafficReleaseMarkers(rows), len(rows) > routeTrafficReleaseLimit
 	selected := make(map[string]sqlc.ListRouteTrafficReleasesRow, 2)
-	for _, row := range rows[:min(len(rows), routeTrafficReleaseLimit)] {
-		marker := api.RouteTrafficRelease{DeploymentID: row.ID, Revision: row.Revision, CommitSHA: row.CommitSha.String,
-			Status: row.Status, MarkerAt: row.MarkerAt.Time, MarkerKind: row.MarkerKind}
-		if row.Status == "live" {
-			marker.TrafficPercent = &row.TrafficPercent
-		}
-		out.Releases = append(out.Releases, marker)
+	for _, row := range rows {
 		if row.ID == baseline || row.ID == candidate {
 			selected[row.ID] = row
 		}
 	}
+
 	if baseline == "" {
 		return out, nil
 	}
 	if len(selected) != 2 {
 		return out, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Release not found", "Both releases must belong to the selected app and environment")
 	}
-	complete, gaps := requestAnalyticsCompletenessFrom(ctx, reader, s.log, appID, window)
+	complete, gaps, err := readRouteReleaseCoverage(ctx, reader, appID, window)
+	if err != nil {
+		return out, routeAnalyticsProblem(err, "route release telemetry coverage")
+	}
 	complete, gaps = coverageUnknownVerdict(complete, gaps)
-	read := func(row sqlc.ListRouteTrafficReleasesRow) api.RouteTrafficWindow {
+	read := func(row sqlc.ListRouteTrafficReleasesRow, fingerprint *string) (api.RouteTrafficWindow, error) {
 		data := api.RouteTrafficWindow{From: window.From, Until: window.Until, TelemetryComplete: complete, TelemetryGaps: gaps}
 		if complete == nil || !*complete {
-			return data
+			return data, nil
 		}
 		arg := params
-		arg.Scope, arg.DeploymentID = row.Scope, stringToPgUUID(row.ID)
-		if _, err := readConfirmedRouteTraffic(ctx, reader, arg, &data); err != nil {
-			data.TelemetryComplete = nil
-			data.TelemetryGaps = []string{"telemetry_read_unavailable"}
+		arg.DeploymentID = stringToPgUUID(row.ID)
+		arg.CohortCompletedUntil = pgtype.Timestamptz{Time: window.Until.Add(api.CustomerRequestEnvelopeTimeout), Valid: true}
+		if _, err := readConfirmedRouteTraffic(ctx, reader, arg, &data, fingerprint); err != nil {
+			return data, err
 		}
-		limitRouteReleaseMetrics(&data)
-		return data
+		return data, nil
+	}
+	trafficMeasurements := state.RouteReleaseTrafficMeasurement{Method: selection.method, Path: selection.path}
+	baselineTraffic, err := read(selected[baseline], &trafficMeasurements.Baseline)
+	if err != nil {
+		return out, routeAnalyticsProblem(err, "baseline route traffic")
+	}
+	candidateTraffic, err := read(selected[candidate], &trafficMeasurements.Candidate)
+	if err != nil {
+		return out, routeAnalyticsProblem(err, "candidate route traffic")
+	}
+	if measurements != nil && complete != nil && *complete {
+		measurements.Traffic = &trafficMeasurements
+	}
+	verdict, problem := s.routeReleaseVerdict(ctx, accountID, window, out, baseline, candidate, complete, gaps, measurements)
+	if problem != nil {
+		return out, problem
 	}
 	out.Comparison = &api.RouteReleaseComparison{
 		BaselineDeployment: baseline, CandidateDeployment: candidate,
-		Baseline: read(selected[baseline]), Candidate: read(selected[candidate]),
+		Baseline: baselineTraffic, Candidate: candidateTraffic, Verdict: verdict,
 	}
-	out.Comparison.Verdict = s.routeReleaseVerdict(ctx, accountID, window, out, baseline, candidate, complete)
 	return out, nil
 }
 
-func limitRouteReleaseMetrics(window *api.RouteTrafficWindow) {
-	if window.Requests == nil {
-		return
+func loadRouteTrafficReleaseRows(ctx context.Context, reader routeReleaseReader, accountID, appID, environmentID, scope, baseline, candidate string, until time.Time) ([]sqlc.ListRouteTrafficReleasesRow, error) {
+	return reader.ListRouteTrafficReleases(ctx, sqlc.ListRouteTrafficReleasesParams{
+		AccountID: stringToPgUUID(accountID), AppID: stringToPgUUID(appID), Scope: scope, EnvironmentID: stringToPgUUID(environmentID),
+		BaselineID: stringToPgUUID(baseline), CandidateID: stringToPgUUID(candidate),
+		WindowUntil: pgtype.Timestamptz{Time: until, Valid: true},
+	})
+}
+
+func routeTrafficReleaseMarkers(rows []sqlc.ListRouteTrafficReleasesRow) []api.RouteTrafficRelease {
+	markers := make([]api.RouteTrafficRelease, 0, min(len(rows), routeTrafficReleaseLimit))
+	for _, row := range rows[:min(len(rows), routeTrafficReleaseLimit)] {
+		marker := api.RouteTrafficRelease{DeploymentID: row.ID, Revision: row.Revision, CommitSHA: row.CommitSha.String,
+			Status: row.Status, MarkerAt: row.MarkerAt.Time, MarkerKind: row.MarkerKind}
+		if row.Status == "live" {
+			marker.TrafficPercent = &row.TrafficPercent
+		}
+		markers = append(markers, marker)
 	}
-	if *window.Requests < api.RouteHealthMinRequests {
-		window.ErrorRatePct = nil
-	}
-	if *window.Requests < api.RouteHealthMinLatencyRequests {
-		window.P95MS = nil
-	}
+	return markers
 }

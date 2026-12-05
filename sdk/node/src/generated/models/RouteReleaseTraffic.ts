@@ -5,7 +5,7 @@
 import type { RouteReleaseComparison } from './RouteReleaseComparison.js';
 import type { RouteTrafficRelease } from './RouteTrafficRelease.js';
 /**
- * Release markers and any requested deployment comparison for one route and scope.
+ * Release markers for a scoped route window and an optional comparison of two selected deployments.
  */
 export type RouteReleaseTraffic = {
   app_id: string;

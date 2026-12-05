@@ -46,6 +46,42 @@ func (h ServiceRolloutHandoff) ActiveAbort() bool {
 	return h.Action == ServiceRolloutActionAbort && h.Phase != ServiceRolloutPhaseComplete
 }
 
+// PromotionServingSince returns the confirmed routing boundary for the current
+// traffic step. A split step needs gateway acknowledgement. Full traffic also
+// needs rollout finalization.
+func (h ServiceRolloutHandoff) PromotionServingSince(trafficPercent int) (time.Time, bool) {
+	if h.Action != ServiceRolloutActionPromote {
+		return time.Time{}, true
+	}
+	var since *time.Time
+	switch {
+	case trafficPercent > 0 && h.Phase == ServiceRolloutPhaseComplete:
+		since = h.CompletedAt
+	case trafficPercent > 0 && trafficPercent < 100 && h.Phase == ServiceRolloutPhaseDraining:
+		since = h.AcknowledgedAt
+	}
+	if since == nil || since.IsZero() || len(h.MissingGateways) != 0 {
+		return time.Time{}, false
+	}
+	return *since, true
+}
+
+// ServiceAbortPending reports whether the scoped serving weights still depend
+// on an unfinished abort. The withdrawing deployment may have zero weight.
+func ServiceAbortPending(live []Deployment, scope string) bool {
+	for _, d := range live {
+		if d.Status == DeployLive && d.DeletedAt == nil && normalizedDeploymentScope(d.Scope) == normalizedDeploymentScope(scope) &&
+			d.ServiceRolloutHandoff.ActiveAbort() {
+			return true
+		}
+	}
+	return false
+}
+
+func (h ServiceRolloutHandoff) abortRoutingStarted() bool {
+	return h.ActiveAbort() && (h.Phase == ServiceRolloutPhaseRouting || h.Phase == ServiceRolloutPhaseDraining)
+}
+
 // A scheduler may finish a route-ACK wait after an operator has requested an
 // abort. Such stale progress must not replace the abort intent or a newer
 // routing generation.

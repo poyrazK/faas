@@ -19,6 +19,14 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 	if existed {
 		d.ProjectDeployGroupID = prev.ProjectDeployGroupID
 		d.projectDeployProjectID = prev.projectDeployProjectID
+		if d.PromotedAt == nil || prev.PromotedAt != nil && prev.PromotedAt.After(*d.PromotedAt) {
+			d.PromotedAt = prev.PromotedAt
+		}
+		if d.Status == DeployLive && d.TrafficPercent == 100 &&
+			(prev.Status == DeployLive && prev.TrafficPercent < 100 || prev.Status != DeployLive && prev.RolloutCompletedAt != nil) {
+			now := time.Now().UTC()
+			d.PromotedAt = &now
+		}
 	}
 	if existed && prev.Status != DeployLive && d.Status == DeployLive && IsServiceRollout(d) {
 		now := time.Now().UTC()

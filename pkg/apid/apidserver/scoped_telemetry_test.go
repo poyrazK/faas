@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -13,35 +14,77 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type scopedRoutesTestStore struct {
-	*state.MemStore // teststorecheck:allow exposes the optional scoped observed-routes reader
+	*state.MemStore // teststorecheck:allow scoped routes type-asserts the optional state.ScopedRouteStore
+	extraRoutes     int
+}
+
+type scopedTelemetryIdentityTestStore struct {
+	Store       state.Store
+	environment state.ProjectEnvironment
+	err         error
+}
+
+func (s scopedTelemetryIdentityTestStore) ProjectEnvironmentBySlug(context.Context, string, string, string) (state.ProjectEnvironment, error) {
+	return s.environment, s.err
+}
+
+func TestScopedTelemetryIdentityClassifiesLookupErrors(t *testing.T) {
+	env := state.ProjectEnvironment{ID: "selected-environment", Slug: "staging"}
+	for _, tc := range []struct {
+		name   string
+		store  scopedTelemetryIdentityTestStore
+		status int
+	}{
+		{name: "same environment", store: scopedTelemetryIdentityTestStore{environment: env}},
+		{name: "replaced", store: scopedTelemetryIdentityTestStore{environment: state.ProjectEnvironment{ID: "replacement"}}, status: http.StatusConflict},
+		{name: "deleted", store: scopedTelemetryIdentityTestStore{err: fmt.Errorf("environment lookup: %w", state.ErrNotFound)}, status: http.StatusConflict},
+		{name: "temporary lookup failure", store: scopedTelemetryIdentityTestStore{err: context.DeadlineExceeded}, status: http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &server{store: statetest.NewStore(tc.store)}
+			problem := s.scopedTelemetryIdentity(t.Context(), state.Account{}, state.App{}, env)
+			if tc.status == 0 && problem != nil || tc.status != 0 && (problem == nil || problem.Status != tc.status) {
+				t.Fatalf("identity problem = %+v, want status %d", problem, tc.status)
+			}
+		})
+	}
 }
 
 type routeComparisonHTTPStore struct {
-	*state.MemStore // teststorecheck:allow exposes the optional route comparison and telemetry readers
+	*state.MemStore // teststorecheck:allow route traffic type-asserts the optional routeTrafficReader
 	previousUntil   time.Time
 }
 
-func (s routeComparisonHTTPStore) RequestTelemetryCompleteness(context.Context, string, time.Time, time.Time) ([]string, error) {
+func (s routeComparisonHTTPStore) RouteReleaseTelemetryCompleteness(context.Context, string, time.Time, time.Time, time.Time) ([]string, error) {
 	return nil, nil
 }
 
 func (s routeComparisonHTTPStore) ReadRouteTraffic(_ context.Context, args sqlc.ReadRouteTrafficParams) (sqlc.ReadRouteTrafficRow, error) {
-	row := sqlc.ReadRouteTrafficRow{Requests: 900, ErrorRequests: 9, P95Ms: 181}
+	row := sqlc.ReadRouteTrafficRow{Requests: 900, ErrorRequests: 9, LatencyRequests: 900, P95Ms: 181}
 	if args.Scope == "staging" && args.EnvironmentID != "" {
-		row = sqlc.ReadRouteTrafficRow{Requests: 120, ErrorRequests: 6, P95Ms: 42}
+		row = sqlc.ReadRouteTrafficRow{Requests: 120, ErrorRequests: 6, LatencyRequests: 120, P95Ms: 42}
 	}
 	if args.WindowUntil.Time.Equal(s.previousUntil) {
 		row.Requests /= 2
+		row.LatencyRequests /= 2
 		row.ErrorRequests = 0
 		row.P95Ms /= 2
 	}
 	return row, nil
 }
 
-func (s scopedRoutesTestStore) ListScopedObservedRoutes(_ context.Context, _ string, _ string, scope, _ string, _ time.Time, _ time.Time) ([]string, error) {
+func (s scopedRoutesTestStore) ListScopedObservedRoutes(_ context.Context, _, _, scope, environmentID string, _, _ time.Time) ([]string, error) {
+	if scope == "production" && environmentID != "" {
+		routes := []string{"GET /default", "GET /production", "GET __route_other__"}
+		for i := range s.extraRoutes {
+			routes = append(routes, fmt.Sprintf("GET /extra-%d", i))
+		}
+		return routes, nil
+	}
 	return []string{"GET /" + scope, "GET __route_other__"}, nil
 }
 
@@ -99,11 +142,17 @@ func TestScopedTelemetryHTTP(t *testing.T) {
 	}
 	r = e.do(t, http.MethodGet, "/v1/apps/telemetry-app/routes?environment=production", nil, nil)
 	routes = api.AppRoutesResponse{}
-	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &routes) != nil || routes.Scope != "production" || routes.EnvironmentID == "" || len(routes.Routes) != 1 ||
-		routes.Routes[0] != "GET /production" || !routes.CapHit || !routes.ObservedCapHit || routes.RetainedCapHit {
-		t.Fatalf("production route inventory should preserve overflow: %d %s", r.Code, r.Body)
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &routes) != nil || routes.Scope != "production" || routes.EnvironmentID == "" || len(routes.Routes) != 2 || routes.Routes[0] != "GET /default" || routes.Routes[1] != "GET /production" || routes.CapHit || routes.ObservedCapHit {
+		t.Fatalf("production should show both lanes without treating unclassified requests as overflow: %d %s", r.Code, r.Body)
 	}
-	compareUntil := time.Now().UTC().Add(-5 * time.Minute).Truncate(time.Second)
+	e.s.store = scopedRoutesTestStore{MemStore: e.store, extraRoutes: api.RouteMetricsPerAppCap - 1}
+	r = e.do(t, http.MethodGet, "/v1/apps/telemetry-app/routes?environment=production", nil, nil)
+	routes = api.AppRoutesResponse{}
+	if r.Code != http.StatusOK || json.Unmarshal(r.Body.Bytes(), &routes) != nil ||
+		len(routes.Routes) != api.RouteMetricsPerAppCap || !routes.CapHit || !routes.ObservedCapHit {
+		t.Fatalf("production should report truncation when there are too many named routes: %d %s", r.Code, r.Body)
+	}
+	compareUntil := time.Now().UTC().Add(-api.RouteReleaseEvidenceSettleLag - time.Minute).Truncate(time.Minute)
 	e.s.store = routeComparisonHTTPStore{MemStore: e.store, previousUntil: compareUntil.Add(-time.Hour)}
 	for _, tc := range []struct {
 		environment string

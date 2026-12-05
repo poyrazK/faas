@@ -45,8 +45,14 @@ gregalectl waf-emergency check --id GM-0001 --rule-file log4shell.conf
 
 1. Add it in observe:
    `gregalectl waf-emergency add --id GM-0001 --title "Log4Shell JNDI lookup" --reference CVE-2021-44228 --rule-file log4shell.conf --reason "..." --yes`
-2. Watch `gateway_waf_emergency_matches_total{rule="GM-0001"}` by app.
-   Look at the sampled events for false positives before blocking.
+2. Watch it: `gregalectl waf-emergency stats --id GM-0001 [--window 24h]`
+   lists its matches by action, the apps it matched most and a hint for
+   each from its sampled events: `likely_attack` (mostly clients that hit
+   many paths, as scanners do), `possible_false_positive` (many clients on
+   many networks over hours, none dominant: it looks like the app's real
+   traffic) or `review`. Open the examples of every
+   `possible_false_positive` app (the app's WAF review) before blocking.
+   The first line also gives the check's skips by reason and its p95.
 3. Block: `gregalectl waf-emergency mode --id GM-0001 --mode block --reason "..." --yes`.
 4. Kill switch: `--mode off` stops the rule within seconds and keeps it in
    the set. `remove` deletes it.
@@ -68,8 +74,18 @@ budget per app (250 ms of checking a second), apart from the slots and budget
 of apps' `kind=waf` rules, so a flood of emergency checks never takes an app's own
 WAF rule's slots or budget. A check that cannot get a slot or budget lets the request
 through and counts `gateway_waf_emergency_checks_total{outcome="skipped"}`;
-`gateway_waf_emergency_skips_total{app,reason}` says why (`budget`, `busy` or
-`account_share`).
+`gateway_waf_emergency_skips_total{app,reason}` says why (`budget`,
+`network_budget`, `busy` or `account_share`).
+
+Each client network (/24, IPv6 /48) gets a fifth of its app's budget (50 ms
+a second), so one network's flood leaves the app's other clients checked.
+While a block rule applies to the app, a network over its share gets 429
+`waf_emergency_network_limited` with `Retry-After: 1` instead of passing
+unchecked (`outcome="refused"`); with only observe rules it passes. A
+customer whose own backend sends thousands of requests a second from one
+/24 sees those 429s during a block rollout: exclude the rule for that app or
+switch it back to observe. A flood spread over many networks can still spend
+the app's whole budget, and those requests pass unchecked (`budget`).
 `gatewayd_waf_emergency_exclusion_read_failures_total` counts failed reads of
 an app's exclusions; the gateway then serves the app as last read, within the
 stale window.

@@ -50,6 +50,8 @@ func cmdRoutes(args []string) int {
 			return cmdRoutesStatus(routesAppFlagAsPositional(args[1:]))
 		case "compare":
 			return cmdRoutesCompare(routesAppFlagAsPositional(args[1:]))
+		case "reviews":
+			return cmdRoutesSavedReviews(args[1:])
 		case "advise":
 			return cmdRoutesAdvise(routesAppFlagAsPositional(args[1:]))
 		case "awake":
@@ -64,7 +66,7 @@ func cmdRoutes(args []string) int {
 			return unknownSubcommandChoices(osStderr, "routes", nestedCliCommand("routes"), args[0])
 		}
 	}
-	PrintUsage(osStderr, "usage: gregale api route <status|compare|advise|awake|insights|priority|requirements|gate|health|monitor|check|results|plan|apply|impact|contract|lifecycle|sunsets|migration> [slug] [flags]", "cli")
+	PrintUsage(osStderr, "usage: gregale api route <status|compare|reviews|advise|awake|insights|priority|requirements|gate|health|monitor|check|results|plan|apply|impact|contract|lifecycle|sunsets|migration> [slug] [flags]", "cli")
 	return 1
 }
 

@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -54,6 +55,9 @@ func (s *server) scopedTelemetryIdentity(ctx context.Context, acct state.Account
 		return nil
 	}
 	current, err := s.store.ProjectEnvironmentBySlug(ctx, acct.ID, app.ProjectID, env.Slug)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return api.ErrCapacity("could not verify the selected environment")
+	}
 	if err != nil || current.ID != env.ID {
 		return api.NewProblem(409, api.CodeConflict, "Environment changed", "Inspect the environment again")
 	}
@@ -76,16 +80,15 @@ func (s *server) scopedRoutes(ctx context.Context, acct state.Account, app state
 	out.Source = api.AppRoutesSourcePartial
 	for _, route := range rows {
 		if strings.HasSuffix(route, " __route_other__") || route == "__route_other__" {
-			out.ObservedCapHit = true
 			continue
 		}
 		out.Routes = append(out.Routes, route)
 	}
 	if len(out.Routes) > api.RouteMetricsPerAppCap {
 		out.Routes = out.Routes[:api.RouteMetricsPerAppCap]
+		out.CapHit = true
 		out.ObservedCapHit = true
 	}
-	out.CapHit = out.ObservedCapHit
 	return out
 }
 func (s *server) scopedOperationalSummary(ctx context.Context, acct state.Account, app state.App, env state.ProjectEnvironment, scope string) api.AppOperationalSummary {

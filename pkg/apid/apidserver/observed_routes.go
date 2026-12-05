@@ -301,7 +301,7 @@ func mergeObservedRouteSamples(routeSamples []promql.VectorSample, healthyIDs ma
 	// __route_other__ also counts requests that ended without a route label
 	// (a timeout or an OOM), so its presence alone is not the 50-route cap:
 	// an app with 9 routes was told it had hit the cap (prod 2026-11-19).
-	capHit, sawOther := false, false
+	sawOther := false
 	for _, sample := range routeSamples {
 		if _, ok := healthyIDs[strings.TrimSpace(sample.Labels["node_id"])]; !ok {
 			// Ignore stale series from a drained/replaced node and any series
@@ -324,8 +324,8 @@ func mergeObservedRouteSamples(routeSamples []promql.VectorSample, healthyIDs ma
 		routes = append(routes, route)
 	}
 	sort.Strings(routes)
+	capHit := len(routes) >= api.RouteMetricsPerAppCap
 	if len(routes) > api.RouteMetricsPerAppCap {
-		capHit = true
 		routes = routes[:api.RouteMetricsPerAppCap]
 	}
 	if capHit || sawOther {

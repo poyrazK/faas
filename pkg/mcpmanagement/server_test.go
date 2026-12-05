@@ -158,7 +158,7 @@ func TestManagementMCPJourney(t *testing.T) {
 				t.Fatal(err)
 			}
 			names := toolNamesOf(catalog.Tools)
-			if len(names) != 189 || !slices.Contains(names, "gregale_get_release_review") {
+			if len(names) != 193 || !slices.Contains(names, "gregale_get_release_review") {
 				t.Fatalf("catalog count=%d names=%v", len(names), names)
 			}
 			for _, tool := range catalog.Tools {

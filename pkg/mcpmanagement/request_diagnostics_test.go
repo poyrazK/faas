@@ -82,8 +82,13 @@ func TestRequestDiagnosticsConsentAndProjection(t *testing.T) {
 				}))
 				defer backend.Close()
 				cs, ctx := connectConfiguredTestServer(t, backend, Options{APIBase: backend.URL, Environments: test.consent}, version)
+				core, coreCtx := connectSelectedTestServer(t, backend, Options{APIBase: backend.URL, Environments: test.consent, Toolsets: []string{ToolsetCore}}, version)
 				for _, tool := range []string{"gregale_get_request", "gregale_get_request_evidence"} {
-					out := callTool(t, ctx, cs, tool, requestArgs{App: "alpha", RequestID: "public-request"}, test.denied)
+					session, readCtx := cs, ctx
+					if tool == "gregale_get_request_evidence" {
+						session, readCtx = core, coreCtx
+					}
+					out := callTool(t, readCtx, session, tool, requestArgs{App: "alpha", RequestID: "public-request"}, test.denied)
 					if test.denied {
 						if string(out["code"]) != `"request_access_denied"` {
 							t.Fatalf("denial=%s", out)
@@ -94,6 +99,10 @@ func TestRequestDiagnosticsConsentAndProjection(t *testing.T) {
 					if tool == "gregale_get_request_evidence" {
 						request = map[string]json.RawMessage{}
 						_ = json.Unmarshal(out["request"], &request)
+						var summary requestEvidenceSummary
+						if err := json.Unmarshal(out["summary"], &summary); err != nil || summary.FindingRef == "" || summary.NextRef == "" {
+							t.Fatalf("core evidence summary = %s, decode error = %v", out["summary"], err)
+						}
 					}
 					var guest requestGuestView
 					_ = json.Unmarshal(request["guest"], &guest)

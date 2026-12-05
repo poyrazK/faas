@@ -5,7 +5,7 @@
 import type { RouteReleaseVerdict } from './RouteReleaseVerdict.js';
 import type { RouteTrafficWindow } from './RouteTrafficWindow.js';
 /**
- * Baseline and candidate telemetry with the resulting verdict for the selected route.
+ * Observed traffic and an optional advisory verdict for an exact baseline and candidate deployment pair.
  */
 export type RouteReleaseComparison = {
   baseline_deployment_id: string;
@@ -13,5 +13,9 @@ export type RouteReleaseComparison = {
   baseline: RouteTrafficWindow;
   candidate: RouteTrafficWindow;
   verdict?: RouteReleaseVerdict;
+  /**
+   * Digest of the settled comparison evidence.
+   */
+  evidence_sha256?: string;
 };
 

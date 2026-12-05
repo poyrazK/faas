@@ -80,7 +80,7 @@ func TestBuildJoinsProtectionsAndGaps(t *testing.T) {
 		t.Errorf("debug = %+v", debug)
 	}
 	legacy := byKey["DELETE /legacy"]
-	if legacy.Protection != "none" || !reflect.DeepEqual(legacy.Gaps, []string{GapNoTraffic}) {
+	if legacy.Protection != "none" || legacy.TrafficKnown || hasGap(legacy, GapNoTraffic) {
 		t.Errorf("legacy = %+v", legacy)
 	}
 	if s.Summary != (Summary{Routes: 5, Protected: 3, Unprotected: 1, Rollback: 1}) {
@@ -99,22 +99,25 @@ func TestBuildAmbiguousShapeAndUnavailableSections(t *testing.T) {
 			usage("GET", "/items/{id}", 10, 1),
 			usage("GET", "/items/{slug}", 10, 1),
 		}},
-		Unavailable: map[string]string{"monitor": "request telemetry is not included in this plan"},
+		Unavailable: map[string]string{"production_report": "the monitor report covers a different deployment"},
 	}
 	s := Build(in)
 	if len(s.Routes) != 3 {
 		t.Fatalf("ambiguous shape merged rows: %+v", s.Routes)
 	}
 	for _, r := range s.Routes {
-		if r.Path == "/items/{itemId}" && (!r.InContract || !reflect.DeepEqual(r.Gaps, []string{GapNoTraffic})) {
+		if r.Path == "/items/{itemId}" && (!r.InContract || r.TrafficKnown || hasGap(r, GapNoTraffic)) {
 			t.Errorf("contract row = %+v", r)
 		}
 		if r.Path != "/items/{itemId}" && (r.InContract || r.ContractPath != "") {
 			t.Errorf("observed row joined an ambiguous contract operation: %+v", r)
 		}
+		if r.Requests > 0 && (r.Protection != "unknown" || !hasGap(r, GapProtectionUnknown) || hasGap(r, GapUnprotected)) {
+			t.Errorf("missing monitor evidence was classified as absent protection: %+v", r)
+		}
 	}
-	if s.Unavailable["monitor"] == "" {
-		t.Error("unavailable section was dropped")
+	if s.Unavailable["production_report"] == "" || s.Summary.Protected != 0 || s.Summary.Unprotected != 0 {
+		t.Errorf("unavailable monitor contaminated the protection summary: %+v", s)
 	}
 	if empty := Build(Inputs{App: "api"}); empty.Routes == nil || len(empty.Routes) != 0 || empty.Summary.Routes != 0 {
 		t.Errorf("empty build = %+v", empty)
@@ -136,5 +139,16 @@ func TestBuildTruncatedTrafficDoesNotProveZeroRequests(t *testing.T) {
 	}
 	if len(s.Routes) != 2 || !s.Routes[0].TrafficKnown || s.Routes[0].Requests != 10 || s.Routes[1].TrafficKnown || hasGap(s.Routes[1], GapNoTraffic) {
 		t.Fatalf("routes = %+v", s.Routes)
+	}
+}
+
+func TestBuildEmptyObservedTrafficDoesNotProveZeroRequests(t *testing.T) {
+	s := Build(Inputs{
+		ContractCaptured: true,
+		Contract:         []Operation{{Method: "GET", Path: "/missing"}},
+		Usage:            &api.RouteCustomerUsageResponse{Coverage: "observed_only"},
+	})
+	if len(s.Routes) != 1 || s.Routes[0].TrafficKnown || hasGap(s.Routes[0], GapNoTraffic) {
+		t.Fatalf("empty observed traffic was treated as known zero: %+v", s.Routes)
 	}
 }

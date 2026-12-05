@@ -14,7 +14,7 @@ import (
 )
 
 func cmdRoutesCompare(args []string) int {
-	flags, positional := splitArgsForFlags(args, "fail-on-regression")
+	flags, positional := splitArgsForFlags(args, "fail-on-regression", "fail-on-incomplete", "save-verdict", "save-review", "require-current", "budgeted")
 	fs := newFlagSet("routes compare", flag.ContinueOnError)
 	route := fs.String("route", "", "exact METHOD /path route label")
 	opts := api.RouteTrafficOptions{ComparePrevious: true}
@@ -25,22 +25,61 @@ func cmdRoutesCompare(args []string) int {
 	baseline := fs.String("baseline", "", "baseline deployment UUID")
 	candidate := fs.String("candidate", "", "candidate deployment UUID")
 	failOnRegression := fs.Bool("fail-on-regression", false, "exit 1 when the advisory release verdict is Regressed")
+	failOnIncomplete := fs.Bool("fail-on-incomplete", false, "exit 1 when the release review lacks comparison evidence")
+	saveVerdict := fs.Bool("save-verdict", false, "save the exact verdict and emit the saved artifact with --json")
+	saveReview := fs.Bool("save-review", false, "save the budgeted route review and emit the saved artifact with --json")
+	requireCurrent := fs.Bool("require-current", false, "revalidate saved evidence against current budgets and telemetry")
+	evidenceDigest := fs.String("evidence-sha256", "", "pin --save-review to a digest from an exact window and release pair")
+	budgeted := fs.Bool("budgeted", false, "review all routes with a budget for one candidate release")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
+	checks := routeReleaseChecks{failOnRegression: *failOnRegression, failOnIncomplete: *failOnIncomplete, requireCurrent: *requireCurrent}
 	method, path, _ := strings.Cut(strings.TrimSpace(*route), " ")
 	opts.Method, opts.Path = strings.ToUpper(method), path
-	if len(positional) != 1 || !validCLISlug(positional[0]) || method == "" || !strings.HasPrefix(path, "/") {
-		PrintUsage(osStderr, "usage: gregale api route compare APP --route 'GET /path' [--environment ENV | --scope default] [--baseline ID --candidate ID [--fail-on-regression]] [--since 24h] [--until RFC3339]", "cli")
+	if len(positional) != 1 || !validCLISlug(positional[0]) || (!*budgeted && (method == "" || !strings.HasPrefix(path, "/"))) {
+		PrintUsage(osStderr, "usage: gregale api route compare APP (--route 'GET /path' | --budgeted --candidate ID [--save-review]) [--environment ENV | --scope default] [--baseline ID] [--since 24h] [--until RFC3339] [--fail-on-incomplete]", "cli")
 		return 1
 	}
 	if (opts.Scope != "" && (opts.Scope != "default" || opts.Environment != "")) ||
 		(opts.Environment != "" && !api.ValidProjectEnvironmentSlug(opts.Environment)) {
 		return printErr("Invalid route comparison scope", errors.New("use --environment with a registered environment slug or --scope default"))
 	}
+	if *evidenceDigest != "" && (!*budgeted || !*saveReview || !validSavedRouteReviewDigest(*evidenceDigest)) {
+		return printErr("Invalid review digest", errors.New("provide a lowercase SHA256 digest with --budgeted --save-review"))
+	}
+	if *requireCurrent && !*saveReview && !*saveVerdict {
+		return printErr("Invalid route comparison", errors.New("--require-current requires --save-review or --save-verdict"))
+	}
+	if *budgeted {
+		if *route != "" || *saveVerdict {
+			return printErr("Invalid route release review", errors.New("--route and --save-verdict apply to single-route comparisons"))
+		}
+		if !canonicalRouteHealthID(*candidate) ||
+			(*baseline != "" && (!canonicalRouteHealthID(*baseline) || *baseline == *candidate)) ||
+			(opts.Scope == "" && opts.Environment == "") {
+			return printErr("Invalid route release review", errors.New("--budgeted needs --candidate and --environment or --scope default. Use --baseline to select a different release"))
+		}
+		explicitSince := false
+		fs.Visit(func(f *flag.Flag) {
+			explicitSince = explicitSince || f.Name == "since"
+		})
+		return cmdRouteReleaseReview(positional[0], *candidate, api.RouteReleaseReviewOptions{
+			Scope: opts.Scope, Environment: opts.Environment, Since: opts.Since, Until: opts.Until, BaselineDeployment: *baseline,
+		}, checks, explicitSince, *saveReview, *evidenceDigest)
+	}
+	if *saveReview {
+		return printErr("Invalid route release review", errors.New("--save-review requires --budgeted"))
+	}
 	releaseMode := *baseline != "" || *candidate != ""
 	if *failOnRegression && !releaseMode {
 		return printErr("Invalid route comparison", errors.New("--fail-on-regression requires --baseline and --candidate"))
+	}
+	if *failOnIncomplete && !releaseMode {
+		return printErr("Invalid route comparison", errors.New("--fail-on-incomplete requires --baseline and --candidate or --budgeted --candidate"))
+	}
+	if *saveVerdict && !releaseMode {
+		return printErr("Invalid route comparison", errors.New("--save-verdict requires --baseline and --candidate"))
 	}
 	if releaseMode && (!canonicalRouteHealthID(*baseline) || !canonicalRouteHealthID(*candidate) ||
 		*baseline == *candidate || (opts.Environment == "" && opts.Scope == "")) {
@@ -50,13 +89,13 @@ func cmdRoutesCompare(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	if releaseMode {
+		return cmdRouteReleaseComparison(context.Background(), client, positional[0], api.RouteReleaseOptions{
+			RouteTrafficOptions: opts, BaselineDeployment: *baseline, CandidateDeployment: *candidate,
+		}, checks, *saveVerdict)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), api.RouteCheckTimeout)
 	defer cancel()
-	if releaseMode {
-		return cmdRouteReleaseComparison(ctx, client, positional[0], api.RouteReleaseOptions{
-			RouteTrafficOptions: opts, BaselineDeployment: *baseline, CandidateDeployment: *candidate,
-		}, *failOnRegression)
-	}
 	report, err := client.GetAppRouteTraffic(ctx, positional[0], opts)
 	if err != nil {
 		return printErr("Could not compare route traffic", err)
@@ -122,8 +161,10 @@ func renderRouteComparisonTable(w io.Writer, leftLabel, rightLabel string, left,
 	}
 }
 
-func cmdRouteReleaseComparison(ctx context.Context, client *api.Client, slug string, opts api.RouteReleaseOptions, failOnRegression bool) int {
-	report, err := client.GetAppRouteReleases(ctx, slug, opts)
+func cmdRouteReleaseComparison(ctx context.Context, client *api.Client, slug string, opts api.RouteReleaseOptions, checks routeReleaseChecks, saveVerdict bool) int {
+	readCtx, cancelRead := context.WithTimeout(ctx, api.RouteCheckTimeout)
+	report, err := client.GetAppRouteReleases(readCtx, slug, opts)
+	cancelRead()
 	if err != nil {
 		return printErr("Could not compare releases", err)
 	}
@@ -140,8 +181,43 @@ func cmdRouteReleaseComparison(ctx context.Context, client *api.Client, slug str
 		!pair.Candidate.From.Equal(report.From) || !pair.Candidate.Until.Equal(report.Until) {
 		return printErr("Invalid release comparison response", errors.New("response did not match the selected releases, route, scope and shared window"))
 	}
+	requestedEnd := opts.Until
+	if requestedEnd == "" {
+		// For an exact route comparison, the API chooses the end before
+		// resolving a duration lookback against it.
+		requestedEnd = report.Until.Format(time.RFC3339Nano)
+	}
+	if err := checks.validateWindow(opts.Since, requestedEnd, report.From, report.Until); err != nil {
+		return printErr("Release comparison window changed", err)
+	}
+	var output any = report
+	savedDigest := ""
+	if saveVerdict {
+		if pair.Verdict == nil || pair.EvidenceSHA256 == "" {
+			return printErr("Could not save route verdict", errors.New("the selected window has no savable verdict"))
+		}
+		opts.Since = report.From.UTC().Format(time.RFC3339Nano)
+		opts.Until = report.Until.UTC().Format(time.RFC3339Nano)
+		saveCtx, cancelSave := context.WithTimeout(ctx, api.RouteCheckTimeout)
+		saved, err := client.SaveAppRouteReleaseVerdict(saveCtx, slug, opts, api.SaveRouteReleaseVerdictRequest{
+			EvidenceSHA256: pair.EvidenceSHA256, RequireCurrent: checks.revalidateSave(),
+		})
+		cancelSave()
+		if err != nil {
+			return printErr("Could not save route verdict", err)
+		}
+		evidence := saved.Evidence
+		if saved.EvidenceSHA256 != pair.EvidenceSHA256 || evidence.AppID != report.AppID || evidence.Scope != report.Scope ||
+			evidence.EnvironmentID != report.EnvironmentID || evidence.Method != report.Method || evidence.Path != report.Path ||
+			!evidence.From.Equal(report.From) || !evidence.Until.Equal(report.Until) ||
+			evidence.Comparison.BaselineDeployment != pair.BaselineDeployment ||
+			evidence.Comparison.CandidateDeployment != pair.CandidateDeployment || evidence.Comparison.Verdict == nil {
+			return printErr("Invalid saved route verdict", errors.New("the artifact did not match the selected comparison"))
+		}
+		output, savedDigest = saved, saved.EvidenceSHA256
+	}
 	if jsonOutput {
-		if code := jsonOut(writeJSON(report)); code != 0 {
+		if code := jsonOut(writeJSON(output)); code != 0 {
 			return code
 		}
 	} else {
@@ -150,8 +226,14 @@ func cmdRouteReleaseComparison(ctx context.Context, client *api.Client, slug str
 		_, _ = fmt.Fprintf(osStdout, "Baseline  %s\nCandidate %s\n\n", pair.BaselineDeployment, pair.CandidateDeployment)
 		renderRouteComparisonTable(osStdout, "Baseline", "Candidate", pair.Baseline, pair.Candidate)
 		renderRouteReleaseVerdict(osStdout, pair.Verdict)
+		if savedDigest != "" {
+			_, _ = fmt.Fprintf(osStdout, "Saved verdict  %s\n", savedDigest)
+		}
 	}
-	if failOnRegression && pair.Verdict != nil && pair.Verdict.Status == "regressed" {
+	if checks.failOnIncomplete && !routeReleaseEvidenceComplete(pair.Verdict) {
+		return 1
+	}
+	if checks.failOnRegression && pair.Verdict != nil && pair.Verdict.Status == "regressed" {
 		return 1
 	}
 	return 0
@@ -164,15 +246,50 @@ func renderRouteReleaseVerdict(w io.Writer, verdict *api.RouteReleaseVerdict) {
 	}
 	_, _ = fmt.Fprintf(w, "\nAdvisory verdict  %s (%s)\n", routeReleaseVerdictLabel(verdict.Status),
 		previewReportText(strings.ReplaceAll(verdict.Reason, "_", " ")))
-	if verdict.SharedMinutes > 0 {
+	if verdict.Reason == "insufficient_shared_minutes" {
+		if verdict.MinimumSharedMinutes > 0 {
+			_, _ = fmt.Fprintf(w, "%d of %d shared settled minutes.\n", verdict.SharedMinutes, verdict.MinimumSharedMinutes)
+		}
+		_, _ = fmt.Fprintln(w, "Choose a window in which both releases served traffic.")
+	} else if verdict.SharedMinutes > 0 {
 		_, _ = fmt.Fprintf(w, "%d shared settled minutes, %s baseline requests, %s candidate requests\n",
 			verdict.SharedMinutes, comparisonMetric(true, verdict.BaselineRequests, "%d"),
 			comparisonMetric(true, verdict.CandidateRequests, "%d"))
+	}
+	switch verdict.Reason {
+	case "telemetry_unavailable":
+		renderRouteVerdictCoverage(w, verdict.TelemetryGaps)
+	case "telemetry_unattributed":
+		_, _ = fmt.Fprintln(w, "Some requests lack a deployment ID. Check deployment attribution for this route.")
+	case "telemetry_route_unknown":
+		_, _ = fmt.Fprintln(w, "Some requests lack a route label. The selected route's evidence is incomplete.")
+	case "telemetry_admission_unknown":
+		_, _ = fmt.Fprintln(w, "Some requests lack an admission timestamp. Select a window collected by gateways that report request admission time.")
 	}
 	for _, signal := range verdict.Signals {
 		label, unit, deltaUnit := "p95 latency", " ms", " ms"
 		if signal.Metric == "server_error_rate_pct" {
 			label, unit, deltaUnit = "5xx error rate", "%", " pp"
+		}
+		if signal.Reason == "insufficient_latency_shared_minutes" {
+			_, _ = fmt.Fprintf(w, "  %s  Unknown (fewer than %d shared minutes with latency samples).\n", label, api.RouteHealthWindows)
+			continue
+		}
+		if signal.Reason == "insufficient_requests" {
+			if signal.Metric == "p95_ms" {
+				_, _ = fmt.Fprintf(w, "  %s  Unknown (budget %.2f%s). Collect at least %d latency samples per release.\n",
+					label, signal.Threshold, unit, signal.MinimumRequests)
+				continue
+			}
+			_, _ = fmt.Fprintf(w, "  %s  Unknown (budget %.2f%s, baseline %s of %d requests, candidate %s of %d requests). Inspect a window with larger samples.\n",
+				label, signal.Threshold, unit, comparisonMetric(true, verdict.BaselineRequests, "%d"), signal.MinimumRequests,
+				comparisonMetric(true, verdict.CandidateRequests, "%d"), signal.MinimumRequests)
+			continue
+		}
+		if signal.Reason == "insufficient_weighted_support" {
+			_, _ = fmt.Fprintf(w, "  %s  Unknown (budget %.2f%s). Collect more samples from both releases in the busiest shared minutes.\n",
+				label, signal.Threshold, unit)
+			continue
 		}
 		format := "%.2f" + strings.ReplaceAll(unit, "%", "%%")
 		_, _ = fmt.Fprintf(w, "  %s  %s (budget %.2f%s, baseline %s, candidate %s, change %s, minimum %d per release)\n",
@@ -180,6 +297,30 @@ func renderRouteReleaseVerdict(w io.Writer, verdict *api.RouteReleaseVerdict) {
 			comparisonMetric(true, signal.Baseline, format),
 			comparisonMetric(true, signal.Candidate, format),
 			comparisonMetric(true, signal.Delta, "%+.2f"+deltaUnit), signal.MinimumRequests)
+		if signal.Reason == "candidate_exceeds_budget_without_regression" {
+			_, _ = fmt.Fprintln(w, "    The candidate remains over budget with a flat or improved result.")
+		}
+	}
+}
+
+func renderRouteVerdictCoverage(w io.Writer, gaps []string) {
+	if len(gaps) == 0 {
+		_, _ = fmt.Fprintln(w, "Check telemetry coverage for the selected window.")
+		return
+	}
+	seen := make(map[string]bool, len(gaps))
+	for _, gap := range gaps {
+		message := "Telemetry coverage could not be confirmed. Check coverage or inspect another window."
+		switch gap {
+		case "telemetry_ingestion_pending":
+			message = "Request telemetry is still settling. Rerun the comparison after ingestion catches up."
+		case "telemetry_window_incomplete":
+			message = "The selected window has a telemetry gap. Choose a fully covered window."
+		}
+		if !seen[message] {
+			_, _ = fmt.Fprintln(w, message)
+			seen[message] = true
+		}
 	}
 }
 

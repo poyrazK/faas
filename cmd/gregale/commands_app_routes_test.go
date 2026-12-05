@@ -162,6 +162,36 @@ func TestCmdAppsRoutes_NoSlugExitsOne(t *testing.T) {
 	}
 }
 
+func TestCmdAppsRoutes_RejectsInvalidSelectors(t *testing.T) {
+	for _, args := range [][]string{
+		{"--environment="},
+		{"--environment", "default"},
+		{"--scope", "staging"},
+		{"--scope", "default", "--environment", "staging"},
+		{"--region", "staging"},
+		{"staging"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			main.ResetJSONOut(t)
+			f := main.AuthedFakeAPI(t, `{}`, http.StatusOK)
+			if code := main.CmdAppsRoutes("demo", args); code != 1 {
+				t.Fatalf("exit = %d, want 1", code)
+			}
+			if path := *f.SawPath(); path != "" {
+				t.Fatalf("invalid route selector made a request to %q", path)
+			}
+		})
+	}
+}
+
+func TestCmdAppsRoutes_RejectsUnscopedResponse(t *testing.T) {
+	main.ResetJSONOut(t)
+	main.AuthedFakeAPI(t, `{"slug":"demo","routes":["GET /production"],"source":"live"}`, http.StatusOK)
+	if code := main.CmdAppsRoutes("demo", []string{"--environment", "staging"}); code != 1 {
+		t.Fatalf("unscoped route inventory exit = %d, want 1", code)
+	}
+}
+
 // --- auth-gate: no FAAS_TOKEN exits with auth-error code (2 per CLI §3.2) ---
 
 func TestCmdAppsRoutes_RequiresLogin(t *testing.T) {

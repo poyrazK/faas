@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/labels"
@@ -29,7 +30,8 @@ type deploymentsArgs struct {
 }
 
 type deploymentArgs struct {
-	DeploymentID string `json:"deployment_id" jsonschema:"Deployment ID from gregale_list_deployments"`
+	DeploymentID     string `json:"deployment_id" jsonschema:"Exact deployment ID from a deploy receipt or gregale_list_app_deployments"`
+	IncludeBuildLogs bool   `json:"include_build_logs,omitempty" jsonschema:"Include the newest retained build/deploy logs for this exact deployment"`
 }
 
 type appView struct {
@@ -217,6 +219,10 @@ type deploymentView struct {
 	ErrorFix              string                             `json:"error_fix,omitempty"`
 	Scope                 string                             `json:"scope"`
 	TrafficPercent        int                                `json:"traffic_percent"`
+	FailureEvidence       *api.DeploymentFailureEvidence     `json:"failure_evidence,omitempty"`
+	Next                  *Recovery                          `json:"next,omitempty"`
+	BuildLogs             *logSnapshot                       `json:"build_logs,omitempty"`
+	BuildLogsStatus       string                             `json:"build_logs_status,omitempty"`
 }
 
 func projectDeployment(d api.DeploymentResponse) deploymentView {
@@ -257,10 +263,16 @@ func (m *management) getDeployment(ctx context.Context, args deploymentArgs) (an
 		return nil, err
 	}
 	d, err := m.client.GetDeployment(ctx, args.DeploymentID)
-	if err == nil {
-		err = m.deploymentAccess(ctx, d)
+	if err != nil {
+		return nil, err
 	}
-	return projectDeployment(d), err
+	if !strings.EqualFold(d.ID, args.DeploymentID) {
+		return nil, invalid("invalid_response", "deployment does not match the requested ID")
+	}
+	if err := m.deploymentAccess(ctx, d); err != nil {
+		return nil, err
+	}
+	return m.deploymentDiagnosis(ctx, d, args.IncludeBuildLogs), nil
 }
 
 type metricsArgs struct {
