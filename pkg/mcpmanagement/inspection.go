@@ -13,7 +13,7 @@ import (
 func registerInspection(s *mcp.Server, m *management) {
 	register(s, m, "gregale_list_app_deployments", "List a bounded deployment history for one app. Continue with next_before.", m.listAppDeployments)
 	register(s, m, "gregale_list_instances", "Inspect a bounded page of app instances. Host addresses are excluded.", m.listInstances)
-	register(s, m, "gregale_get_health", "Read current app health, observation freshness, serving releases, and readiness checks. Build success alone does not establish health.", m.getHealth)
+	register(s, m, "gregale_get_health", "Read scoped health, serving releases, and the primary finding. Set routes for recurring 5xx with app consent.", m.getHealth)
 	register(s, m, "gregale_get_routes", "Read observed app routes and telemetry coverage. An unavailable source is not evidence that there are no routes.", m.getRoutes)
 	register(s, m, "gregale_get_operational_summary", "Inspect independently observed monitoring and recovery operations, including checked rollback progress.", m.getOperationalSummary)
 	register(s, m, "gregale_get_rollback", "Inspect a checked rollback operation's progress and stable blocker codes.", m.getRollback)
@@ -114,11 +114,56 @@ func (m *management) listInstances(ctx context.Context, args instancesArgs) (any
 	return out, nil
 }
 
-func (m *management) getHealth(ctx context.Context, args appArgs) (any, error) {
+type healthArgs struct {
+	appArgs
+	Routes bool `json:"routes,omitempty" jsonschema:"Include ranked route 5xx findings for the serving scope. Requires per-app request diagnostic consent."`
+}
+
+func (m *management) getHealth(ctx context.Context, args healthArgs) (any, error) {
 	if err := validateSegment(args.App, "app"); err != nil {
 		return nil, err
 	}
-	return m.scopedHealth(ctx, args)
+	health, err := m.scopedHealth(ctx, args.appArgs)
+	if err != nil {
+		return nil, err
+	}
+	triage := health.CurrentTriage(time.Now())
+	health.Triage = &triage
+	out := struct {
+		api.AppHealthResponse
+		Next   *Recovery           `json:"next,omitempty"`
+		Routes *DebugRouteFindings `json:"routes,omitempty"`
+	}{AppHealthResponse: health}
+	if action := triage.Next; action != nil {
+		switch action.Kind {
+		case api.AppHealthInspectRequest:
+			out.Next = RequestEvidenceRecovery(args.App, action.RequestID)
+		case api.AppHealthInspectBuild:
+			if action.DeploymentID != "" {
+				next := DeploymentBuildLogsRecovery(action.DeploymentID)
+				out.Next = &next
+			}
+		}
+	}
+	if !args.Routes {
+		return out, nil
+	}
+	routes := m.discoverDebugRoutes(ctx, args.appArgs, health)
+	out.Routes = &routes
+	if routes.WindowEnd == nil {
+		return out, nil
+	}
+	return &guardedRead{value: out, check: func(ctx context.Context) error {
+		app, env, err := m.scopedIncidentTarget(ctx, args.appArgs)
+		if err != nil {
+			return err
+		}
+		if health.AppID != app.ID || env.ID != health.EnvironmentID || (env.ID != "" && health.ProjectID != env.ProjectID) ||
+			!m.requestReadAllowed(args.App, app.ID) {
+			return invalid("app_access_denied", "app, environment, or request diagnostic access changed during route discovery")
+		}
+		return nil
+	}}, nil
 }
 
 func (m *management) getRoutes(ctx context.Context, args appArgs) (any, error) {

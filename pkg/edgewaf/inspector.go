@@ -34,6 +34,12 @@ const (
 // which at worst grants each app one fresh burst.
 const maxTrackedApps = 10000
 
+// maxTrackedNetworks bounds the per-app client network map of emergency
+// budgets (about 100 bytes an entry). Past it the map is reset, which
+// grants each network one fresh burst; the per-app budgets still bound the
+// checks.
+const maxTrackedNetworks = 100000
+
 // Inspector is the node-wide WAF worker pool. Submit never blocks: a sample
 // from an app that has used its share of worker time is sampled out, and one
 // that finds the queue full is dropped. Both are counted.
@@ -66,6 +72,9 @@ type Inspector struct {
 	emergencySlots   *slotPool
 	emergencyMu      sync.Mutex
 	emergencyBudgets budgets
+	// emergencyNetworkBudgets are each client network's share of its
+	// app's emergency budget, keyed by emergencyNetworkKey.
+	emergencyNetworkBudgets budgets
 }
 
 // job is a queued sample with the worker time charged for it on admission.
@@ -96,8 +105,9 @@ func New(obs Observer, log *slog.Logger) *Inspector {
 		inlineWait:    api.EdgeWAFInlineSlotWait,
 		inlineBudgets: newBudgets(inlineRate),
 
-		emergencySlots:   newSlotPool(api.EdgeWAFEmergencySlots(runtime.GOMAXPROCS(0)), api.EdgeWAFInlineAccountSharePercent),
-		emergencyBudgets: newBudgets(emergencyRate),
+		emergencySlots:          newSlotPool(api.EdgeWAFEmergencySlots(runtime.GOMAXPROCS(0)), api.EdgeWAFInlineAccountSharePercent),
+		emergencyBudgets:        newBudgets(emergencyRate),
+		emergencyNetworkBudgets: newBudgetsUpTo(emergencyNetworkRate, maxTrackedNetworks),
 	}
 }
 

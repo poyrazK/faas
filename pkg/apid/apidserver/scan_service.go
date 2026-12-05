@@ -117,7 +117,11 @@ type scanPlanRequest struct {
 	// LocalImages maps each service `deploy --local-images` supplies from
 	// local Docker to its staged upload ID; a scan sends empty IDs
 	// (ADR-20261130140000).
-	LocalImages  map[string]string
+	LocalImages map[string]string
+	// ImagePins maps each image workload whose Compose image is a tag to the
+	// digest the CLI pinned it to, for an atomic release
+	// (ADR-20261019120004 amendment 1).
+	ImagePins    map[string]api.ProjectImagePin
 	Migration    bool
 	SourcePath   string // spool path after validateAndSpool + extractTarGzToDir
 	SourceSHA256 string // hex digest of the original compressed bytes
@@ -1136,9 +1140,13 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			continue
 		}
 		workload := workloadByName[strings.ToLower(app.WorkloadName)]
-		safeImage := safe && workload.Image != ""
+		// A local image workload deploys its upload below; a registry image
+		// workload deploys the digest its Compose reference or tag pin names
+		// (ADR-20261019120004 amendment 1).
+		safeImage := safe && workload.Image != "" && projectLocalImageUpload(ctx, projectAppServiceName(app)) == ""
 		if safeImage {
-			image, err := reconcile.PinnedProjectReleaseImage(app, workload, workloads)
+			release := tracker.Receipt.Apply.SafeRelease
+			image, err := reconcile.PinnedProjectReleaseImage(app, workload, workloads, reconcile.NewProjectReleaseSources(nil, release.ImagePins), release.ReleaseCommand != nil, release.Worker != nil)
 			if err != nil {
 				res.Error = err.Error()
 				out = append(out, res)
@@ -1243,7 +1251,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			out = append(out, res)
 			continue
 		}
-		if safeImage && manifest != nil {
+		if safe && workload.Image != "" && manifest != nil {
 			_ = os.Remove(staged)
 			res.Error = api.AtomicImageSourceManifestMessage
 			out = append(out, res)
@@ -3245,6 +3253,7 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 		initialSecrets         api.ProjectInitialSecrets
 		initialSecretsSet      bool
 		localImages            map[string]string
+		imagePins              map[string]api.ProjectImagePin
 	)
 	parsed := false
 	defer func() {
@@ -3307,6 +3316,14 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 			}
 			var prob *api.Problem
 			if localImages, prob = parseProjectLocalImages(part); prob != nil {
+				return nil, prob
+			}
+		case api.ProjectImagePinsField:
+			if imagePins != nil {
+				return nil, api.ErrValidation("image_pins must be supplied once")
+			}
+			var prob *api.Problem
+			if imagePins, prob = serviceadditions.ParseImagePins(part); prob != nil {
 				return nil, prob
 			}
 		case "app_slug_prefix":
@@ -3489,6 +3506,7 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 		AppSlugs:               appSlugs,
 		AppSlugPrefix:          appSlugPrefix,
 		LocalImages:            localImages,
+		ImagePins:              imagePins,
 		Migration:              migration,
 		SourcePath:             sourcePath,
 		SourceSHA256:           hash,

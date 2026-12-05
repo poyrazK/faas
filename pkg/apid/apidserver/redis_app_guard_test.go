@@ -63,6 +63,12 @@ func TestManagedCacheRefusesAppRoutes(t *testing.T) {
 	if rec := e.Do(t, "POST", "/v1/redis/sessions/restart", nil, map[string]string{"Idempotency-Key": "redis-restart"}); rec.Code != http.StatusAccepted {
 		t.Fatalf("redis restart = %d %s, want 202", rec.Code, rec.Body.String())
 	}
+	// Parking keeps a cache's data (its memory is captured), so the guard
+	// lets it through; the Redis journey parks a cache this way. It runs
+	// after the restart, which a parked cache refuses.
+	if rec := e.Do(t, "POST", "/v1/apps/sessions/park", nil, map[string]string{"Idempotency-Key": "park"}); strings.Contains(rec.Body.String(), "managed_cache_app") {
+		t.Fatalf("park of a cache = %d %s, want it through the guard", rec.Code, rec.Body.String())
+	}
 	// A cache never takes a binding: it does not read env.
 	if rec := e.Do(t, "POST", "/v1/redis/sessions/bindings", api.BindRedisCacheRequest{App: "other"}, nil); rec.Code != http.StatusBadRequest ||
 		!strings.Contains(rec.Body.String(), "cannot be bound to another cache") {

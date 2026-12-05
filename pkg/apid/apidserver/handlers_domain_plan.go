@@ -116,6 +116,9 @@ func (s *server) domainPlanInput(r *http.Request, actor state.Account, manifest 
 		if problem != nil {
 			return in, problem
 		}
+		if problem := s.managedCacheDomainProblem(r.Context(), app); problem != nil {
+			return in, problem
+		}
 		if in.AccountID == "" {
 			in.AccountID, in.OrgID = app.AccountID, app.OrgID
 			var ok bool

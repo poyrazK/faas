@@ -80,4 +80,33 @@ func TestCacheCheckLimitsRequestsToOwnedRuleAndHost(t *testing.T) {
 		out.Outcome != "hit" || out.AgeSeconds == nil || *out.AgeSeconds != 0 || calls.Load() != 1 {
 		t.Fatalf("cache check: %d %s, live requests %d", rec.Code, rec.Body, calls.Load())
 	}
+
+	var inspections atomic.Int32
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inspections.Add(1)
+		var input api.CacheInspectControlRequest
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/internal/apps/shop/cache-inspect" ||
+			json.NewDecoder(r.Body).Decode(&input) != nil || input.AppID != appID || input.RuleID != rule.ID ||
+			input.Host != "prices.example.com" || input.Path != "/api/pricing?currency=USD" {
+			t.Errorf("unexpected metadata request: %s %s %+v", r.Method, r.URL, input)
+		}
+		zero, seconds := int64(0), int64(60)
+		_ = json.NewEncoder(w).Encode(api.CacheInspectControlResponse{AppID: appID, RuleID: rule.ID,
+			Result: api.CacheInspectResult{State: "fresh", Tier: "local", AgeSeconds: &zero, FreshForSeconds: &seconds},
+		})
+	}))
+	defer control.Close()
+	(*env.S()).WithGatewaydControlURL(control.URL)
+	inspectPath := "/v1/apps/shop/edge-rules/" + rule.ID + "/cache-inspect"
+	bad := env.Do(t, "POST", inspectPath, api.CacheInspectRequest{Host: "other.example.com", Path: "/api/pricing"}, nil)
+	if bad.Code != http.StatusUnprocessableEntity || inspections.Load() != 0 {
+		t.Fatalf("inspection crossed the app's hostname boundary: %d %s", bad.Code, bad.Body)
+	}
+	rec = env.Do(t, "POST", inspectPath, api.CacheInspectRequest{Host: "prices.example.com", Path: "/api/pricing?currency=USD"}, nil)
+	var inspection api.CacheInspectResult
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &inspection) != nil ||
+		inspection.State != "fresh" || inspection.FreshForSeconds == nil || *inspection.FreshForSeconds != 60 ||
+		rec.Header().Get("Cache-Control") != "no-store" || inspections.Load() != 1 || calls.Load() != 1 {
+		t.Fatalf("inspection: %d %s, metadata requests %d, live requests %d", rec.Code, rec.Body, inspections.Load(), calls.Load())
+	}
 }

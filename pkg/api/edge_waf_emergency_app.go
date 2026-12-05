@@ -21,7 +21,22 @@ type EdgeWAFEmergencyAppRule struct {
 	// Excluded is true when the app's owner excluded the rule: it does not
 	// run for this app.
 	Excluded bool `json:"excluded"`
+	// Observed and Blocked count the rule's matches on this app's requests
+	// over the response's window, by what the match did
+	// (ADR-20261202210153 amendment 3). Zero when Matches is not
+	// "observed".
+	Observed int64 `json:"observed"`
+	Blocked  int64 `json:"blocked"`
 }
+
+// EdgeWAFEmergencyMatches* say whether a list's match counts were read:
+// "observed", "unavailable" (the metrics store did not answer) or
+// "not_configured" (none is set up).
+const (
+	EdgeWAFEmergencyMatchesObserved      = "observed"
+	EdgeWAFEmergencyMatchesUnavailable   = "unavailable"
+	EdgeWAFEmergencyMatchesNotConfigured = "not_configured"
+)
 
 // EdgeWAFEmergencyAppResponse is GET /v1/apps/{slug}/edge-rules/waf-emergency
 // and the result of an exclude or include.
@@ -32,6 +47,11 @@ type EdgeWAFEmergencyAppResponse struct {
 	// has since retired.
 	Exclusions    []string `json:"exclusions"`
 	MaxExclusions int      `json:"max_exclusions"`
+	// Window and Matches describe the rules' match counts: GET reads them
+	// (?window=1h|24h|7d, default 24h); an exclude or include answers
+	// without them.
+	Window  string `json:"window,omitempty"`
+	Matches string `json:"matches,omitempty"`
 }
 
 // EdgeWAFEmergencyAppView builds an app's view of the rule set: the rules in
@@ -69,10 +89,15 @@ func ErrEdgeWAFEmergencyExclusionLimit(observed int) *Problem {
 }
 
 // GetEdgeWAFEmergency returns the WAF emergency rules that check an app's
-// requests and the ones it excludes.
-func (c *Client) GetEdgeWAFEmergency(ctx context.Context, slug string) (EdgeWAFEmergencyAppResponse, error) {
+// requests, their matches over window (1h, 24h or 7d; "" is 24h) and the
+// rules the app excludes.
+func (c *Client) GetEdgeWAFEmergency(ctx context.Context, slug, window string) (EdgeWAFEmergencyAppResponse, error) {
 	var out EdgeWAFEmergencyAppResponse
-	return out, c.do(ctx, "GET", "/v1/apps/"+url.PathEscape(slug)+"/edge-rules/waf-emergency", nil, &out)
+	path := "/v1/apps/" + url.PathEscape(slug) + "/edge-rules/waf-emergency"
+	if window != "" {
+		path += "?window=" + url.QueryEscape(window)
+	}
+	return out, c.do(ctx, "GET", path, nil, &out)
 }
 
 // SetEdgeWAFEmergencyExclusion excludes (exclude=true) or includes again one

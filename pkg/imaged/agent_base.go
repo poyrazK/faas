@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -248,6 +249,27 @@ func writePlatformLayerTree(staging string, layer platformLayer, lchown func(str
 	for _, path := range append(dirs, marker) {
 		if err := lchown(path, 0, 0); err != nil {
 			return fmt.Errorf("imaged: %s ownership %s: %w", layer.label, path, err)
+		}
+	}
+	return nil
+}
+
+// sandboxBaseSetuidPaths are the binaries whose setuid bit the agent and
+// Ubuntu sandbox base builds restore (rootfs.BaseBuildInput.SetuidPaths).
+// Both images install sudo so app has passwordless root inside its own VM
+// (ADR-20261027090013 §10).
+var sandboxBaseSetuidPaths = []string{"/usr/bin/sudo"}
+
+// baseSetuidPaths names the setuid binaries of the base staged at baseKey:
+// sudo for the agent and Ubuntu sandbox bases on any arch, none for every
+// other base. Customer images never reach this path, so their setuid bits
+// stay stripped.
+func baseSetuidPaths(baseKey string) []string {
+	for _, runtime := range []string{storagekey.AgentRunBaseRuntime, storagekey.SandboxUbuntuBaseRuntime} {
+		prefix := strings.TrimSuffix(storagekey.BaseForArch(runtime, "-"), "-.ext4")
+		arch, ok := strings.CutPrefix(baseKey, prefix)
+		if ok && strings.HasSuffix(arch, ".ext4") && !strings.Contains(arch, "/") {
+			return slices.Clone(sandboxBaseSetuidPaths)
 		}
 	}
 	return nil

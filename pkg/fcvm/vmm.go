@@ -1951,6 +1951,14 @@ func (v *JailerVMM) applyPreBootCgroupFence(l Lease, workloads []WorkloadSpec) e
 	if err := writeLeaseCgroup(l, l.MemoryMaxMiB); err != nil {
 		return err
 	}
+	// Disk writes through the host page cache must throttle, not OOM-kill
+	// the VM (vmMemoryHighGapMB). A native producer's capture allowance
+	// widens only memory.max, so native nodes keep memory.high unset.
+	if v.nativeRecovery == nil {
+		if err := setVMMemoryHigh(l); err != nil {
+			return err
+		}
+	}
 	if err := v.trackCgroupFence(l); err != nil {
 		return err
 	}

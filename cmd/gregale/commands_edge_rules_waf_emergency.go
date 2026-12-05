@@ -9,23 +9,25 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const (
-	edgeWAFEmergencyListUsage      = "usage: gregale edge rule emergency list [--app <slug>]"
+	edgeWAFEmergencyListUsage      = "usage: gregale edge rule emergency list [--app <slug>] [--window 1h|24h|7d]"
 	edgeWAFEmergencyExclusionUsage = "usage: gregale edge rule emergency <disable|enable> <GM-NNNN> [--app <slug>]"
 )
 
 func cmdEdgeRulesWAFEmergency(args []string) int {
 	fs := newFlagSet("edge-rules waf-emergency", flag.ContinueOnError)
 	appFlag := fs.String("app", "", "app slug (defaults to linked project context)")
+	window := fs.String("window", "24h", "count each rule's matches over 1h, 24h or 7d")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
-	if fs.NArg() != 0 {
+	if fs.NArg() != 0 || !slices.Contains([]string{"1h", "24h", "7d"}, *window) {
 		PrintUsage(os.Stderr, edgeWAFEmergencyListUsage, "edge-rules")
 		return 1
 	}
@@ -37,7 +39,7 @@ func cmdEdgeRulesWAFEmergency(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	out, err := client.GetEdgeWAFEmergency(context.Background(), slug)
+	out, err := client.GetEdgeWAFEmergency(context.Background(), slug, *window)
 	if err != nil {
 		return printErr("Could not read WAF emergency rules", err)
 	}
@@ -106,15 +108,21 @@ func printEdgeWAFEmergency(slug string, out api.EdgeWAFEmergencyAppResponse) {
 	if len(out.Rules) == 0 {
 		_, _ = fmt.Fprintln(osStdout, "(no Gregale WAF emergency rules are active)")
 	} else {
-		_, _ = fmt.Fprintf(osStdout, "%-8s %-8s %-9s %-18s %s\n", "RULE", "MODE", "FOR APP", "REFERENCE", "TITLE")
+		counted := out.Matches == api.EdgeWAFEmergencyMatchesObserved
+		_, _ = fmt.Fprintf(osStdout, "%-8s %-8s %-9s %-9s %-8s %-18s %s\n", "RULE", "MODE", "FOR APP", "OBSERVED", "BLOCKED", "REFERENCE", "TITLE")
 		for _, r := range out.Rules {
 			state := "checked"
 			if r.Excluded {
 				state = "excluded"
 			}
-			_, _ = fmt.Fprintf(osStdout, "%-8s %-8s %-9s %-18s %s\n", r.ID, r.Mode, state,
+			observed, blocked := "-", "-"
+			if counted {
+				observed, blocked = fmt.Sprint(r.Observed), fmt.Sprint(r.Blocked)
+			}
+			_, _ = fmt.Fprintf(osStdout, "%-8s %-8s %-9s %-9s %-8s %-18s %s\n", r.ID, r.Mode, state, observed, blocked,
 				terminalSafe(truncate(r.Reference, 18)), terminalSafe(truncate(r.Title, 80)))
 		}
+		printEdgeWAFEmergencyMatchesNote(slug, out)
 	}
 	active := map[string]bool{}
 	for _, r := range out.Rules {
@@ -131,5 +139,25 @@ func printEdgeWAFEmergency(slug string, out api.EdgeWAFEmergencyAppResponse) {
 	}
 	if len(out.Rules) > 0 {
 		_, _ = fmt.Fprintf(osStdout, "Exclude one for %s: gregale edge rule emergency disable GM-NNNN --app %s\n", slug, slug)
+	}
+}
+
+// printEdgeWAFEmergencyMatchesNote says what the OBSERVED and BLOCKED
+// columns count, or why they are empty, and where a matched rule's example
+// requests are.
+func printEdgeWAFEmergencyMatchesNote(slug string, out api.EdgeWAFEmergencyAppResponse) {
+	switch out.Matches {
+	case api.EdgeWAFEmergencyMatchesObserved:
+		_, _ = fmt.Fprintf(osStdout, "Matches on %s's requests over the last %s.\n", slug, out.Window)
+	case api.EdgeWAFEmergencyMatchesUnavailable:
+		_, _ = fmt.Fprintln(osStdout, "Match counts are unavailable right now; try again shortly.")
+		return
+	default:
+		return
+	}
+	for _, r := range out.Rules {
+		if r.Observed+r.Blocked > 0 {
+			_, _ = fmt.Fprintf(osStdout, "Example requests for %s: gregale edge rule waf review --app %s --rule %s\n", r.ID, slug, r.ID)
+		}
 	}
 }

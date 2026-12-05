@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -131,6 +132,45 @@ func TransientReadError(err error) bool {
 	return transientReadTransport(err)
 }
 
+type readRetryError struct {
+	error
+	at time.Time
+}
+
+func (e *readRetryError) Unwrap() error { return e.error }
+
+// WithReadRetryAt attaches an observed retry time to a failed read.
+func WithReadRetryAt(err error, at time.Time) error {
+	if err == nil || at.IsZero() {
+		return err
+	}
+	return &readRetryError{error: err, at: at}
+}
+
+// RetryAfterAt returns the server's retry time for a failed read, when available.
+// Callers should apply their own wait deadline.
+func RetryAfterAt(err error, now time.Time) time.Time {
+	var retryAt time.Time
+	var readErr *readRetryError
+	if errors.As(err, &readErr) && readErr.at.After(now) {
+		retryAt = readErr.at
+	}
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		return retryAt
+	}
+	if seconds := apiErr.Problem.RetryAfterSeconds; seconds != nil && *seconds > 0 {
+		if at := now.Add(time.Duration(min(*seconds, math.MaxInt64/int64(time.Second))) * time.Second); at.After(retryAt) {
+			retryAt = at
+		}
+	} else if raw := apiErr.Problem.HasHeader("Retry-After"); len(raw) == 1 {
+		if at, err := http.ParseTime(strings.TrimSpace(raw[0])); err == nil && at.After(now) && at.After(retryAt) {
+			retryAt = at
+		}
+	}
+	return retryAt
+}
+
 func transientReadProblem(status int, code string) bool {
 	if status == http.StatusTooManyRequests {
 		return code == CodeAPIRateLimited || code == "rate_limited" || code == "http_error"
@@ -139,7 +179,7 @@ func transientReadProblem(status int, code string) bool {
 		return false
 	}
 	switch code {
-	case "http_error", CodeInternal, CodeGatewayOverloaded, "service_unavailable", "temporarily_unavailable", "bad_gateway", "gateway_timeout":
+	case "http_error", CodeInternal, CodeCapacity, CodeGatewayOverloaded, "service_unavailable", "temporarily_unavailable", "bad_gateway", "gateway_timeout":
 		return true
 	}
 	return false

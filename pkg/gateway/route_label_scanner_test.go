@@ -92,8 +92,8 @@ func TestScannerNotFoundPathsDoNotExhaustRouteLabels(t *testing.T) {
 
 func TestStatusEstablishesRoute(t *testing.T) {
 	for status, want := range map[int]bool{
-		200: true, 204: true, 301: true, 304: true, 409: true, 422: true, 429: true, 500: true, 502: true, 503: true,
-		400: false, 401: false, 403: false, 404: false, 405: false, 410: false, 414: false, 431: false, 501: false, 0: false, 101: false,
+		101: true, 200: true, 204: true, 301: true, 304: true, 409: true, 422: true, 429: true, 500: true, 502: true, 503: true,
+		0: false, 100: false, 103: false, 400: false, 401: false, 403: false, 404: false, 405: false, 410: false, 414: false, 431: false, 501: false,
 	} {
 		if got := statusEstablishesRoute(status); got != want {
 			t.Errorf("statusEstablishesRoute(%d) = %v, want %v", status, got, want)

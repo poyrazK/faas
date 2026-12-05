@@ -43,7 +43,6 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`github`](#github) | Connect GitHub and bind apps to repositories |
 | [`registry`](#registry) | Manage registry credentials, signing keys and published images |
 | [`app`](#app) | Inspect, change, scale and operate apps |
-| [`sandbox`](#sandbox) | Run code in disposable sandboxes and inspect past runs |
 | [`invocation`](#invocation) | Run apps and functions, inspect calls and wait for results |
 | [`function`](#function) | Generate typed clients for calls between a project&#39;s functions |
 | [`env`](#env) | Set, list and sync an app&#39;s sealed variables |
@@ -3417,35 +3416,6 @@ Show policy convergence and fresh gateway traffic wiring
 `gregale app traffic-status [<app>]`
 
 
-## sandbox
-
-Run code in disposable sandboxes and inspect past runs
-
-`gregale sandbox [<subcommand>]`
-
-### sandbox desktop
-
-Manage sandbox desktop profiles
-
-#### sandbox desktop profiles
-
-List or delete saved desktop profiles (a desktop&#39;s home between sessions)
-
-`gregale sandbox desktop profiles <list|rm>`
-
-##### sandbox desktop profiles list
-
-List saved desktop profiles and the session holding each
-
-`gregale sandbox desktop profiles list`
-
-##### sandbox desktop profiles rm
-
-Delete a profile; refused while a live session holds it
-
-`gregale sandbox desktop profiles rm <name>`
-
-
 ## invocation
 
 Run apps and functions, inspect calls and wait for results
@@ -4380,7 +4350,7 @@ Group WAF detections by rule and path to find false positives
 | Flag | Meaning | |
 |---|---|---|
 | `--app <slug>` | app slug (defaults to linked project context) |  |
-| `--rule <ID>` | only this kind=waf rule id |  |
+| `--rule <ID>` | only this kind=waf rule id, or a Gregale emergency rule (GM-NNNN) |  |
 | `--since <DURATION>` | how far back, e.g. 24h or 7d (default 7d, clamped to the plan window) |  |
 
 Examples:
@@ -4539,21 +4509,25 @@ list · disable · enable
 
 List the Gregale WAF emergency rules that check the app&#39;s requests
 
-`gregale edge rule emergency list [--app <slug>]`
+`gregale edge rule emergency list [--app <slug>] [--window <WINDOW>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <slug>` | app slug (defaults to linked project context) |  |
+| `--window <WINDOW>` | count matches over 1h, 24h or 7d (default 24h) |  |
 
 Examples:
 
 ```sh
 gregale edge rule emergency list --app my-api
+gregale edge rule emergency list --app my-api --window 7d
 ```
 
 Gregale emergency rules are virtual patches for newly published exploits, checked for every app on every plan before its own rules. observe records matches; block answers 403.
 
 Their matches appear in edge rule events as &#34;Gregale emergency rule GM-NNNN&#34;.
+
+OBSERVED and BLOCKED count each rule&#39;s matches on the app&#39;s requests over --window; `gregale edge rule waf review --rule GM-NNNN` shows example requests.
 
 ##### edge rule emergency disable
 
@@ -5103,7 +5077,7 @@ Delete a list no rule references
 
 ### edge cache
 
-Cache, refresh, or purge an app&#39;s responses at the edge
+Cache, refresh, verify, or purge an app&#39;s responses at the edge
 
 #### edge cache purge
 
@@ -5142,6 +5116,36 @@ Examples:
 gregale edge cache refresh shop --path /api/pricing --path /api/plans --expect-release pricing-42 --retain-previous --wait 2m
 gregale edge cache refresh shop --rule 11111111111111111111111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df
 ```
+
+#### edge cache verify
+
+Check the current cached version against a confirmed refresh receipt
+
+`gregale edge cache verify [--app <SLUG>] --rule <ID> --receipt <UUID> [--min-fresh-for <DURATION>] [--wait <DURATION>] [<slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to linked project context) |  |
+| `--rule <ID>` | cache rule UUID from the receipt | required |
+| `--receipt <UUID>` | confirmed cache refresh receipt ID | required |
+| `--min-fresh-for <DURATION>` | minimum remaining freshness on every gateway |  |
+| `--wait <DURATION>` | time to retry temporary gateway failures (0 for one check) |  |
+
+Examples:
+
+```sh
+gregale edge cache verify shop --rule 11111111-1111-1111-1111-111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df --json
+gregale edge cache verify shop --rule 11111111-1111-1111-1111-111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df --min-fresh-for 30s --json
+gregale edge cache verify shop --rule 11111111-1111-1111-1111-111111111111 --receipt 8acb4147-2e44-4dee-a5f6-f8d482b199df --wait 45s --json
+```
+
+Checks every receipt route on the serving gateways using cache metadata, without waking the app.
+
+Use --min-fresh-for to also require a positive freshness window, rounded up to whole seconds.
+
+Use --wait to retry temporary gateway failures after reading the receipt. Each retry checks all routes again.
+
+Exits 0 on success, 10 for a version mismatch, 11 for an incomplete check, or 12 for a freshness failure.
 
 #### edge cache set
 
@@ -9026,6 +9030,205 @@ Inspect requests, traces, issues, profiles and regressions
 
 `gregale debug [<subcommand>] [flags] <slug> [<request-id>]`
 
+### debug status
+
+Read app health or show the next step for a saved incident
+
+`gregale debug status [--app <SLUG>] [--env <ENV>] [--since <DURATION>] [--routes] [--incident-dir <DIR>] [--latest] [--root <DIR>] [<slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+| `--env <ENV>` | registered environment (also --environment) |  |
+| `--since <DURATION>` | include historical debugger evidence in the default scope |  |
+| `--routes` | show recurring 5xx by serving route |  |
+| `--incident-dir <DIR>` | show the saved incident and its next action offline |  |
+| `--latest` | show the newest saved incident for the app and environment offline |  |
+| `--root <DIR>` | directory to search with --latest (defaults to the current directory) |  |
+
+Examples:
+
+```sh
+gregale debug status
+gregale debug status checkout-api --environment staging --routes
+gregale debug status --latest
+gregale debug status --incident-dir checkout-incident
+```
+
+Use --latest with --app, --environment, or --root to select a saved incident. Use --incident-dir on its own to open a specific saved incident.
+
+### debug start
+
+Capture and save a debugging incident automatically
+
+`gregale debug start [--app <SLUG>] [--env <ENV>] [--wait <DURATION>] [<slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+| `--env <ENV>` | registered environment for automatic capture (also --environment) |  |
+| `--wait <DURATION>` | maximum time to wait for automatic capture evidence |  |
+
+Examples:
+
+```sh
+gregale debug start
+gregale debug start --app checkout --environment staging
+```
+
+Creates a private incident directory in the current directory and shows the saved finding and next action.
+
+### debug incidents
+
+List saved incident directories offline
+
+`gregale debug incidents [compare|export|import|merge|note] [--root <DIR>] [--app <SLUG>] [--env <ENV>] [--actionable] [--follow-ups] [--completed] [--activity] [--since <TIME>] [--until <RFC3339>] [--summary] [--export <DIR>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--root <DIR>` | directory to search (defaults to the current directory) |  |
+| `--app <SLUG>` | filter by saved app slug |  |
+| `--env <ENV>` | filter by saved environment (also --environment) |  |
+| `--actionable` | show unresolved incidents that can be acted on now |  |
+| `--follow-ups` | show open investigation follow-ups oldest first |  |
+| `--completed` | show completed follow-ups newest first (requires --follow-ups) |  |
+| `--activity` | show follow-up activity newest first (requires --follow-ups) |  |
+| `--since <TIME>` | filter follow-up activity by duration or RFC3339 timestamp (requires --activity) |  |
+| `--until <RFC3339>` | exclude activity at or after this RFC3339 timestamp (requires --activity) |  |
+| `--summary` | show one row per changed follow-up (requires --activity) |  |
+| `--export <DIR>` | write the summary and incident archives to a new directory (requires --summary) |  |
+
+Examples:
+
+```sh
+gregale debug incidents --app checkout --environment staging
+gregale --json debug incidents --actionable --root ./incidents
+gregale debug incidents --follow-ups --root ./incidents --environment staging
+gregale debug incidents --follow-ups --completed --environment staging
+gregale debug incidents --follow-ups --activity --since 24h --environment staging
+gregale debug incidents --follow-ups --activity --summary --since 24h --environment staging
+gregale debug incidents --follow-ups --activity --summary --since "$SHIFT_START" --until "$SHIFT_END"
+gregale debug incidents --follow-ups --activity --summary --since "$SHIFT_START" --until "$SHIFT_END" --export ./shift-handoff
+```
+
+Searches the selected directory and its immediate subdirectories. Lists the newest saved status first. An actionable list shows the earliest retry time when incidents are waiting. Choose --actionable or --follow-ups to change the view. Add --completed to --follow-ups to see completed steps or --activity to see their activity across saved incidents. Add --summary to --activity for one row per changed follow-up. Use --until to fix the exclusive end of an activity window.
+
+#### debug incidents compare
+
+Compare local incidents with an archive or shift handoff offline
+
+`gregale debug incidents compare [--archive <PATH>] [--package <DIR>] [--incident-dir <DIR>] [--root <DIR>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--archive <PATH>` | saved incident archive to compare |  |
+| `--package <DIR>` | portable shift handoff directory to compare |  |
+| `--incident-dir <DIR>` | existing private incident directory to compare |  |
+| `--root <DIR>` | directory to search for an archive match (defaults to the current directory) |  |
+
+Examples:
+
+```sh
+gregale debug incidents compare --archive checkout-updated.incident.json
+gregale debug incidents compare --archive checkout-updated.incident.json --incident-dir checkout-incident
+gregale debug incidents compare --package ./shift-handoff --root ./incidents
+```
+
+Choose --archive PATH or --package DIR. Matches the original capture in the current directory and its immediate subdirectories. Use --root to search elsewhere. Use --incident-dir with --archive to choose a directory explicitly. Package comparison shows a status, merge preview, and suggested next action for each archive where available.
+
+#### debug incidents export
+
+Package a saved incident and its verification history into one file
+
+`gregale debug incidents export [--incident-dir <DIR>] [--latest] [--root <DIR>] [--app <SLUG>] [--env <ENV>] --output <PATH>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--incident-dir <DIR>` | private directory containing the saved incident |  |
+| `--latest` | select the newest saved incident for the app and environment |  |
+| `--root <DIR>` | directory to search with --latest (defaults to the current directory) |  |
+| `--app <SLUG>` | app slug for --latest (defaults to linked context) |  |
+| `--env <ENV>` | environment for --latest (also --environment) |  |
+| `--output <PATH>` | write the incident archive to a new JSON file | required |
+
+Examples:
+
+```sh
+gregale debug incidents export --latest --output checkout.incident.json
+```
+
+Runs offline. Choose --latest or --incident-dir. Includes the original bytes and fingerprints of saved incident artifacts.
+
+#### debug incidents import
+
+Restore an incident archive into a new private directory
+
+`gregale debug incidents import <archive> --incident-dir <DIR>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--incident-dir <DIR>` | restore the incident to a new private directory | required |
+
+Examples:
+
+```sh
+gregale debug incidents import checkout.incident.json --incident-dir checkout-incident
+```
+
+Runs offline. Verifies artifact fingerprints and report associations before restoring the incident. Shows the saved incident status and next action after import.
+
+#### debug incidents merge
+
+Merge a completed baseline and verification reports into a saved incident
+
+`gregale debug incidents merge <archive> --incident-dir <DIR> [--dry-run] [--expect-plan <SHA256>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--incident-dir <DIR>` | existing private incident directory to update | required |
+| `--dry-run` | preview the merge without writing saved artifacts |  |
+| `--expect-plan <SHA256>` | merge only if the reviewed plan fingerprint still matches |  |
+
+Examples:
+
+```sh
+gregale debug incidents merge checkout-updated.incident.json --incident-dir checkout-incident
+gregale --json debug incidents merge checkout-updated.incident.json --incident-dir checkout-incident --dry-run
+gregale debug incidents merge checkout-updated.incident.json --incident-dir checkout-incident --expect-plan "$PLAN_SHA256"
+```
+
+Runs offline. A pending incident can adopt a completed baseline when the original capture fingerprints match. New reports must match an exact capture fingerprint. A completed merge shows the saved incident status and next action. Conflicts and stale plans return exit 1. If --expect-plan is stale, the command returns the current preview without writing any artifacts.
+
+#### debug incidents note
+
+Record an investigation note in a saved incident
+
+`gregale debug incidents note --incident-dir <DIR> [--kind <KIND>] [--text <TEXT>] [--verification-sha256 <SHA256>] [--source <JSON>] [--for-follow-up <NOTE_ID>] [--completes <NOTE_ID>] [--from-result <RESULT_NOTE_ID>] [--reopens <COMPLETION_NOTE_ID>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--incident-dir <DIR>` | private directory containing the saved incident | required |
+| `--kind <KIND>` | hypothesis, test_result, or next_step |  |
+| `--text <TEXT>` | note text |  |
+| `--verification-sha256 <SHA256>` | link a saved verification by SHA-256 |  |
+| `--source <JSON>` | link a saved evidence source JSON object |  |
+| `--for-follow-up <NOTE_ID>` | link a test result to this follow-up and keep the step open |  |
+| `--completes <NOTE_ID>` | close the next-step note with this ID using a test result |  |
+| `--from-result <RESULT_NOTE_ID>` | reuse a saved progress result and its evidence (requires --completes) |  |
+| `--reopens <COMPLETION_NOTE_ID>` | reopen the follow-up closed by this completion note ID |  |
+
+Examples:
+
+```sh
+gregale debug incidents note --incident-dir checkout-incident --kind next_step --text 'Check timeout errors on /checkout'
+gregale debug incidents note --incident-dir checkout-incident --kind test_result --text 'Too few requests to confirm the timeout hypothesis' --for-follow-up "$NOTE_ID"
+gregale debug incidents note --incident-dir checkout-incident --kind test_result --text 'Timeout errors returned to baseline' --completes "$NOTE_ID"
+gregale debug incidents note --incident-dir checkout-incident --completes "$NOTE_ID" --from-result "$RESULT_NOTE_ID"
+gregale debug incidents note --incident-dir checkout-incident --reopens "$COMPLETION_NOTE_ID" --text='Timeouts returned after the rollout'
+```
+
+Supply --kind and --text to write a note, or use --completes and --from-result to reuse saved progress. Use --reopens with --text to reopen the latest completion. Runs offline. Incident handoffs and exports include the notes and their saved evidence links.
+
 ### debug dependencies
 
 Show observed dependency latency and regressions
@@ -9152,6 +9355,229 @@ Roll back an app from the regressions view
 |---|---|---|
 | `--to <ID>` | target superseded deployment ID |  |
 | `--yes` | confirm the rollback | required |
+
+### debug bundle
+
+Export or review an incident bundle
+
+`gregale debug bundle [--app <SLUG>] [--env <ENV>] [--since <DURATION>] [--route <ROUTE>] [--top-route] [--signal <SIGNAL>] [--startup-group <GROUP>] [--window-end <RFC3339>] [--serving-releases <IDS>] [--finding-environment-id <ID>] [--source <ID>] [--mirror <ID>] [--output <PATH>] [--report <PATH>] [--incident-dir <DIR>] [--wait <DURATION>] [--resume-capture] [<slug>] [<request-id-or-row-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional; defaults to linked context) |  |
+| `--env <ENV>` | registered environment for scoped capture (also --environment) |  |
+| `--since <DURATION>` | exact-request mode regression and comparison lookback |  |
+| `--route <ROUTE>` | exact method and path for scoped capture, or a route filter for deployment comparison |  |
+| `--top-route` | find and capture the top confirmed route for the selected signal |  |
+| `--signal <SIGNAL>` | errors or latency for --route or --top-route, or auto for --top-route |  |
+| `--startup-group <GROUP>` | startup group for route latency (warm or cold-start) |  |
+| `--window-end <RFC3339>` | original closed route finding window end (requires --route and --serving-releases) |  |
+| `--serving-releases <IDS>` | original route finding serving release IDs, comma-separated |  |
+| `--finding-environment-id <ID>` | original named environment ID from route discovery |  |
+| `--source <ID>` | source deployment ID (requires --mirror) |  |
+| `--mirror <ID>` | comparison deployment ID (requires --source) |  |
+| `--output <PATH>` | write bundle to PATH (default stdout; use - for stdout) |  |
+| `--report <PATH>` | review a saved incident bundle offline |  |
+| `--incident-dir <DIR>` | create the incident bundle in a private directory |  |
+| `--wait <DURATION>` | maximum time to wait for automatic capture evidence |  |
+| `--resume-capture` | resume a pending automatic capture in --incident-dir |  |
+
+Examples:
+
+```sh
+gregale debug bundle --output incident.json
+gregale debug bundle checkout-api --environment staging --top-route --output incident.json
+gregale debug bundle checkout-api --environment staging --top-route --signal latency --output slowdown.json
+gregale debug bundle checkout-api --environment staging --route 'POST /checkout'
+gregale debug bundle checkout-api --environment staging --route 'POST /checkout' --signal latency --output slowdown.json
+gregale debug bundle checkout-api --environment staging --route 'POST /checkout' --signal latency --startup-group cold-start --output slowdown.json
+gregale debug bundle checkout-api --environment staging --top-route --signal latency --startup-group cold-start --output slowdown.json
+gregale debug bundle --report incident.json
+gregale debug bundle checkout --environment staging --top-route --incident-dir checkout-incident
+gregale debug bundle checkout --environment staging --top-route --signal auto --incident-dir checkout-incident
+gregale debug bundle checkout --environment staging --top-route --signal auto --wait 5m --incident-dir checkout-incident
+gregale debug bundle --incident-dir checkout-incident --resume-capture --wait 5m
+```
+
+### debug verify
+
+Verify 5xx or latency recovery against a captured incident
+
+`gregale debug verify [--from <PATH>] [--after <RFC3339>] [--release <ID>] [--rollback-operation <UUID>] [--startup-group <GROUP>] [--wait <DURATION>] [--output <PATH>] [--report <PATH>] [--against <PATH>] [--archive <PATH>] [--verification-sha256 <SHA256>] [--against-sha256 <SHA256>] [--resume <PATH>] [--save-next] [--incident-dir <DIR>] [--resume-latest] [--save-on-failure] [--for-follow-up <NOTE_ID>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <PATH>` | scoped incident bundle JSON file |  |
+| `--after <RFC3339>` | recorded change completion time |  |
+| `--release <ID>` | pin a deployment using its recorded rollout completion time with --after (also --deployment) |  |
+| `--rollback-operation <UUID>` | exact rollback operation UUID (exclusive with --after) |  |
+| `--startup-group <GROUP>` | latency verification target (warm or cold-start) |  |
+| `--wait <DURATION>` | maximum time to wait for rollout or rollback completion and post-change evidence |  |
+| `--output <PATH>` | save the final result to a new private JSON file |  |
+| `--report <PATH>` | review a saved verification report offline |  |
+| `--against <PATH>` | compare with another saved verification report (requires --report) |  |
+| `--archive <PATH>` | review or compare saved checks in an exported incident archive |  |
+| `--verification-sha256 <SHA256>` | SHA-256 of the saved check to review |  |
+| `--against-sha256 <SHA256>` | SHA-256 of the previous saved check to compare |  |
+| `--resume <PATH>` | resume an inconclusive report with the original --from bundle |  |
+| `--save-next` | save the next check or retry time in a new private report beside --resume |  |
+| `--incident-dir <DIR>` | verify the saved bundle and append a report in this directory |  |
+| `--resume-latest` | resume the latest inconclusive report in --incident-dir |  |
+| `--save-on-failure` | collect and save evidence after a failed replacement check in --incident-dir |  |
+| `--for-follow-up <NOTE_ID>` | record verification as progress on an open follow-up in --incident-dir |  |
+
+Examples:
+
+```sh
+gregale debug verify --from incident.json
+gregale debug verify --from incident.json --wait 10m
+gregale debug verify --from incident.json --rollback-operation OPERATION_ID --wait 10m
+gregale debug verify --from slowdown.json --wait 10m
+gregale debug verify --from slowdown.json --startup-group cold-start --wait 10m
+gregale debug verify --from incident.json --wait 10m --output recovery.json
+gregale debug verify --report recovery.json
+gregale debug verify --report retry.json --against first-check.json
+gregale debug verify --incident-dir checkout-incident --verification-sha256 "$CHECK_SHA"
+gregale debug verify --archive checkout.incident.json --verification-sha256 "$CHECK_SHA" --against-sha256 "$PREVIOUS_SHA"
+gregale debug verify --from incident.json --resume first-check.json --wait 10m --output retry.json
+gregale debug verify --incident-dir checkout-incident --wait 10m
+gregale debug verify --incident-dir checkout-incident --resume-latest --wait 10m
+gregale debug verify --incident-dir checkout-incident --resume-latest --save-on-failure
+gregale debug verify --incident-dir checkout-incident --for-follow-up "$NOTE_ID" --wait 10m
+```
+
+Use --from or --incident-dir to verify live. Use --verification-sha256 with --archive or --incident-dir to review a saved check offline. Add --against-sha256 to compare it with another saved check. Offline review and comparison return the selected check&#39;s verdict exit code.
+
+### debug continue
+
+Advance a saved incident by one step
+
+`gregale debug continue [--incident-dir <DIR>] [--latest] [--actionable] [--root <DIR>] [--app <SLUG>] [--env <ENV>] [--after <RFC3339>] [--rollback-operation <UUID>] [--follow-replacement <DEPLOYMENT_ID>] [--wait <DURATION>] [--save-on-failure] [--for-follow-up <NOTE_ID>] [--dry-run] [--expect-plan <SHA256>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--incident-dir <DIR>` | private directory containing the saved incident |  |
+| `--latest` | select the newest saved incident for the app and environment |  |
+| `--actionable` | select the newest unresolved incident whose next step is available now (requires --latest) |  |
+| `--root <DIR>` | directory to search with --latest (defaults to the current directory) |  |
+| `--app <SLUG>` | app slug for --latest (defaults to linked context) |  |
+| `--env <ENV>` | environment for --latest (also --environment) |  |
+| `--after <RFC3339>` | recorded change completion time |  |
+| `--rollback-operation <UUID>` | exact rollback operation UUID (exclusive with --after) |  |
+| `--follow-replacement <DEPLOYMENT_ID>` | verify an exact deployment from the saved replacement candidates |  |
+| `--wait <DURATION>` | maximum time to wait for the next capture or verification |  |
+| `--save-on-failure` | collect and save evidence after a failed replacement check |  |
+| `--for-follow-up <NOTE_ID>` | record verification as progress on an open follow-up in --incident-dir |  |
+| `--dry-run` | preview the selected incident and next step offline |  |
+| `--expect-plan <SHA256>` | continue only if the fingerprint from a dry-run preview still matches |  |
+
+Examples:
+
+```sh
+gregale debug continue --incident-dir checkout-incident --wait 10m
+gregale debug continue --latest --wait 5m
+gregale debug continue --latest --actionable
+gregale debug continue --latest --actionable --dry-run
+gregale debug continue --latest --app checkout --environment staging --root ./incidents
+gregale debug continue --incident-dir checkout-incident --after "$CHANGE_TIME" --wait 10m
+gregale debug continue --incident-dir checkout-incident --follow-replacement "$DEPLOYMENT_ID" --wait 10m
+gregale debug continue --incident-dir checkout-incident --follow-replacement "$DEPLOYMENT_ID" --wait 10m --save-on-failure
+```
+
+Choose --incident-dir DIR or --latest. With --actionable, selection uses saved next steps that are available now. Use --dry-run to preview the action and get a guarded command for the selected directory. Use --json for the selected incident directory, action taken, resulting state, and next action.
+
+### debug investigate
+
+Open the evidence behind a saved investigation lead
+
+`gregale debug investigate [--incident-dir <DIR>] [--verification-sha256 <SHA256>] [--against-sha256 <SHA256>] [--latest] [--root <DIR>] [--app <SLUG>] [--env <ENV>] [--offline] [--save] [--retry-missing]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--incident-dir <DIR>` | private directory containing the saved incident |  |
+| `--verification-sha256 <SHA256>` | select the verification with this exact SHA-256 (requires --incident-dir) |  |
+| `--against-sha256 <SHA256>` | save a recovery diff against this failed check (requires --verification-sha256 and --save) |  |
+| `--latest` | select the newest saved incident for the app and environment |  |
+| `--root <DIR>` | directory to search with --latest (defaults to the current directory) |  |
+| `--app <SLUG>` | app slug for --latest (defaults to linked context) |  |
+| `--env <ENV>` | environment for --latest (also --environment) |  |
+| `--offline` | show saved evidence without making API calls |  |
+| `--save` | save evidence alongside the selected verification |  |
+| `--retry-missing` | retry and save only missing evidence with a retryable read |  |
+
+Examples:
+
+```sh
+gregale debug investigate --latest
+gregale --json debug investigate --incident-dir checkout-incident
+gregale debug investigate --latest --offline
+gregale debug investigate --incident-dir checkout-incident --save
+gregale debug investigate --incident-dir checkout-incident --retry-missing
+gregale debug investigate --incident-dir checkout-incident --verification-sha256 "$CHECK_SHA" --save
+gregale debug investigate --incident-dir checkout-incident --verification-sha256 "$RECOVERED_SHA" --against-sha256 "$FAILED_SHA" --save
+```
+
+Choose --incident-dir DIR or --latest. Use --json for the selected incident, saved lead, and evidence result.
+
+### debug handoff
+
+Review a saved incident or portable shift handoff
+
+`gregale debug handoff [--from <PATH>] [--archive <PATH>] [--package <DIR>] [--follow-up <NOTE_ID>] [--until <RFC3339>] [--verification <PATH>]... [--incident-dir <DIR>] [--latest] [--root <DIR>] [--app <SLUG>] [--env <ENV>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <PATH>` | saved incident bundle JSON file |  |
+| `--archive <PATH>` | review an exported incident archive directly |  |
+| `--package <DIR>` | open a portable shift handoff and check its archives offline |  |
+| `--follow-up <NOTE_ID>` | review a saved follow-up by its exact note ID |  |
+| `--until <RFC3339>` | review a follow-up before this RFC3339 timestamp (requires --follow-up) |  |
+| `--verification <PATH>` | saved verification report JSON file |  |
+| `--incident-dir <DIR>` | private directory containing the saved incident |  |
+| `--latest` | select the newest saved incident for the app and environment |  |
+| `--root <DIR>` | directory to search with --latest (defaults to the current directory) |  |
+| `--app <SLUG>` | app slug for --latest (defaults to linked context) |  |
+| `--env <ENV>` | environment for --latest (also --environment) |  |
+
+Examples:
+
+```sh
+gregale debug handoff --from incident.json --verification first-check.json --verification retry.json
+gregale --json debug handoff --from incident.json --verification retry.json
+gregale debug handoff --incident-dir checkout-incident
+gregale debug handoff --latest
+gregale debug handoff --archive checkout.incident.json
+gregale debug handoff --package ./shift-handoff
+gregale debug handoff --incident-dir checkout-incident --follow-up "$NOTE_ID"
+gregale debug handoff --archive checkout.incident.json --follow-up "$NOTE_ID" --until "$SHIFT_END"
+```
+
+Runs offline. Use --package DIR on its own to check the archives in a portable shift handoff and open its summary. Archive issues return exit 1 while preserving valid rows. Use --follow-up with a saved incident directory or archive to review the exact step and its results. Add --until for a read-only historical follow-up review. The default output is Markdown. Use --json for the structured handoff or follow-up review.
+
+### debug evidence
+
+Open verified fields from saved incident evidence
+
+`gregale debug evidence [--incident-dir <DIR>] [--archive <PATH>] [--source <JSON>] [--summary] [--verification-sha256 <SHA256>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--incident-dir <DIR>` | private directory containing the saved incident |  |
+| `--archive <PATH>` | exported incident archive |  |
+| `--source <JSON>` | source object from the evidence summary |  |
+| `--summary` | open all sources from the latest saved failed replacement |  |
+| `--verification-sha256 <SHA256>` | open the failed verification with this exact SHA-256 (requires --summary) |  |
+
+Examples:
+
+```sh
+gregale debug evidence --incident-dir checkout-incident --source "$SOURCE"
+gregale debug evidence --archive checkout.incident.json --source "$SOURCE"
+gregale debug evidence --incident-dir checkout-incident --summary
+gregale debug evidence --archive checkout.incident.json --summary --verification-sha256 "$CHECK_SHA"
+```
+
+Choose --incident-dir DIR or --archive PATH. Use --source to open one field or --summary to open the latest failed replacement&#39;s evidence. Summary output reports a value or error for each source and exits 1 when any item fails.
 
 
 ## audit
@@ -9429,7 +9855,7 @@ Add an alert rule
 | `--app <slug>` | app slug (defaults to the linked app) |  |
 | `--env <ENV>` | project environment the rule watches; a stage watches its own requests, errors, latency, cold starts or failed invocations; omitted is production (also --environment) |  |
 | `--name <NAME>` | rule name (3..120 chars) | required |
-| `--metric <METRIC>` | metric (mcp_tasks_metrics_stale includes the min=0 observer heartbeat) | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
+| `--metric <METRIC>` | metric (mcp_tasks_metrics_stale includes the min=0 observer heartbeat) | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
 | `--comparison <OP>` | gt\|gte\|lt\|lte\|above_baseline\|below_baseline |  |
 | `--threshold <N>` | threshold value |  |
 | `--window-spec <WINDOW>` | 5m\|15m\|1h\|6h\|24h\|7d\|15d |  |
@@ -9502,7 +9928,7 @@ Update one alert rule
 | `--app <slug>` | app slug (linked app or picker in interactive mode) |  |
 | `--name <NAME>` | rule name (3..120 chars) |  |
 | `--enabled` | turn the rule on or off (--enabled=false pauses it) |  |
-| `--metric <METRIC>` | metric | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
+| `--metric <METRIC>` | metric | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
 | `--comparison <OP>` | gt\|gte\|lt\|lte\|above_baseline\|below_baseline |  |
 | `--threshold <N>` | threshold value |  |
 | `--window-spec <WINDOW>` | 5m\|15m\|1h\|6h\|24h\|7d\|15d |  |

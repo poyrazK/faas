@@ -37,6 +37,13 @@ var managedCacheAppRoutes = map[string]bool{
 	"POST /v1/apps/{slug}/alerts/{id}/rotate-secret":   true,
 	"POST /v1/apps/{slug}/alert-presets/{name}/enable": true,
 	"POST /v1/apps/{slug}/alert-presets/{name}/test":   true,
+	// Parking a cache captures its memory like an idle park
+	// (keepsMemoryAtPark), so its data is kept; it stops the billed VM
+	// early, and the Redis journey parks through it (prod rc.391).
+	"POST /v1/apps/{slug}/park": true,
+	// A cache takes no domain (managedCacheDomainProblem), but one attached
+	// before that refusal (prod rc.391) must still come off.
+	"DELETE /v1/domains/{domain}": true,
 }
 
 // refuseManagedCacheAppChange refuses a mutating /v1 app route that
@@ -83,6 +90,18 @@ func (s *server) isManagedCacheApp(ctx context.Context, appID string) bool {
 		s.log.WarnContext(ctx, "apid: managed cache lookup failed", "app_id", appID, "err", err)
 	}
 	return err == nil
+}
+
+// managedCacheDomainProblem refuses a custom domain on a managed cache. The
+// domain routes name the app in the request body, so the URL guard above
+// never saw them and prod rc.391 attached a domain to a cache.
+func (s *server) managedCacheDomainProblem(ctx context.Context, app state.App) *api.Problem {
+	if !s.isManagedCacheApp(ctx, app.ID) {
+		return nil
+	}
+	return api.NewProblem(http.StatusConflict, "managed_cache_app", "Redis-compatible cache",
+		fmt.Sprintf("%s is a Redis-compatible cache; it has no public address, so it takes no custom domain", app.Slug)).
+		WithHint(fmt.Sprintf("Attach the domain to the app that uses the cache; bound apps reach the cache at %s.", api.ManagedValkeyAddr(app.Slug)))
 }
 
 func readOnlyMethod(method string) bool {

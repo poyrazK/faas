@@ -402,6 +402,9 @@ message IncrementRequestTelemetryRequest {
   // 10 ms). Unset from an older gateway: apid then uses latency_ms.
   optional int64 latency_sum_ms = 46;
   optional int32 latency_max_ms = 47;
+  // UTC minute of request admission for release comparisons. The raw
+  // telemetry clock stays in received_at_unix_ms. Unset by older gateways.
+  int64 admitted_minute_unix_ms = 48;
 }
 
 // RequestAnalyticsRollupRow is one per-minute analytics rollup a gateway

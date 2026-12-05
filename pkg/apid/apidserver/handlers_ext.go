@@ -2283,7 +2283,8 @@ func (s *server) getDeployment(w http.ResponseWriter, r *http.Request, acct stat
 		}
 		response.Configuration = &configuration
 	}
-	writeJSON(w, http.StatusOK, s.withRelease(r.Context(), response, d))
+	response = s.withRelease(r.Context(), response, d)
+	writeJSON(w, http.StatusOK, s.withDeploymentFailureEvidence(r.Context(), response))
 }
 
 // updateDeploymentMinInstances (issue #557 closure / ADR-074) is the
@@ -3729,6 +3730,10 @@ func (s *server) createDomain(w http.ResponseWriter, r *http.Request, acct state
 	if app.PreviewOfSlug != "" {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict,
 			"Previews cannot have custom domains", "attach the domain to the production app; a preview answers on its own pr-<N>-<app> host"))
+		return
+	}
+	if problem := s.managedCacheDomainProblem(r.Context(), app); problem != nil {
+		s.refuseRedis(w, r, problem, nil, "app_id", app.ID)
 		return
 	}
 	if !s.domainOutsideForeignWildcard(r.Context(), w, domain, app) {
@@ -6892,6 +6897,7 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 		RolloutState:         state.NormalizeRolloutState(d.RolloutState),
 		RolloutStartedAt:     d.RolloutStartedAt,
 		RolloutCompletedAt:   d.RolloutCompletedAt,
+		PromotedAt:           d.PromotedAt,
 		RolloutAbortedAt:     d.RolloutAbortedAt,
 		RolloutAbortedReason: d.RolloutAbortedReason,
 		RolloutDecision:      release.DecodeDecision(d.RolloutDecision),

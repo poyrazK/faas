@@ -3675,6 +3675,7 @@ var storeDispatched = map[string]bool{
 	"ListMirrorRules":                               true,
 	"ListOrphanedAppsPage":                          true,
 	"ListPublicStatusEvents":                        true,
+	"ListRequestTelemetryByApp":                     true,
 	"ListRequestTelemetryByPlatformTenant":          true,
 	"MarkSnapshotStale":                             true,
 	"Ping":                                          true,
@@ -3694,6 +3695,7 @@ var storeDispatched = map[string]bool{
 	"ListAppTrustedSignersForApp":                   true,
 	"ListDeploymentsForOperator":                    true,
 	"ProjectByOrgSlug":                              true,
+	"ProjectEnvironmentBySlug":                      true,
 	"ListProjectsForOrg":                            true,
 }
 
@@ -3920,6 +3922,15 @@ func (s *Store) ListPublicStatusEvents(p0 context.Context, p1 state.StatusEventL
 		return o.ListPublicStatusEvents(p0, p1)
 	}
 	return s.Store.ListPublicStatusEvents(p0, p1)
+}
+
+func (s *Store) ListRequestTelemetryByApp(ctx context.Context, query sqlc.ListRequestTelemetryByAppParams) ([]sqlc.ListRequestTelemetryByAppRow, error) {
+	if o, ok := s.over.(interface {
+		ListRequestTelemetryByApp(context.Context, sqlc.ListRequestTelemetryByAppParams) ([]sqlc.ListRequestTelemetryByAppRow, error)
+	}); ok {
+		return o.ListRequestTelemetryByApp(ctx, query)
+	}
+	return s.Store.ListRequestTelemetryByApp(ctx, query)
 }
 
 func (s *Store) ListRequestTelemetryByPlatformTenant(p0 context.Context, p1 sqlc.ListRequestTelemetryByPlatformTenantParams) ([]sqlc.ListRequestTelemetryByPlatformTenantRow, error) {
@@ -5057,6 +5068,15 @@ func (s *Store) ListDeploymentsForOperator(p0 context.Context, p1 state.Operator
 		return o.ListDeploymentsForOperator(p0, p1)
 	}
 	return s.Store.ListDeploymentsForOperator(p0, p1)
+}
+
+func (s *Store) ProjectEnvironmentBySlug(ctx context.Context, accountID, projectID, slug string) (state.ProjectEnvironment, error) {
+	if over, ok := s.over.(interface {
+		ProjectEnvironmentBySlug(context.Context, string, string, string) (state.ProjectEnvironment, error)
+	}); ok {
+		return over.ProjectEnvironmentBySlug(ctx, accountID, projectID, slug)
+	}
+	return s.Store.ProjectEnvironmentBySlug(ctx, accountID, projectID, slug)
 }
 
 func (s *Store) ProjectByOrgSlug(ctx context.Context, orgID, slug string) (state.Project, error) {

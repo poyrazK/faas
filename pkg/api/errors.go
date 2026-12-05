@@ -146,9 +146,9 @@ type Problem struct {
 	// DocsURL points the user at the single next action.
 	DocsURL string `json:"docs_url,omitempty"`
 	// RetryAfterSeconds is populated by SDK clients from the HTTP Retry-After
-	// header when it contains a delta in seconds. Keeping the value in the
-	// decoded Problem lets JSON-mode callers act on back-pressure without
-	// reaching into transport-specific response headers.
+	// header, including HTTP dates converted to a delay. Keeping the value
+	// in the decoded Problem lets JSON-mode callers act on back-pressure
+	// without reaching into transport-specific response headers.
 	RetryAfterSeconds *int64 `json:"retry_after_seconds,omitempty"`
 	// CheckoutURL is the provider-neutral hosted checkout URL for a paid
 	// upgrade. PaddleCheckoutURL remains below for backwards compatibility
@@ -1998,6 +1998,13 @@ const (
 	// FunctionInitFailedMarker line in the workload output names it; it is
 	// otherwise an app_startup_crash, and customer-caused like one.
 	CodeFunctionInitFailed = "function_init_failed"
+	// CodeFunctionHandlerNotFound means a function deployment's source has
+	// no file at the handler path its runtime calls. Before it had a code,
+	// it reached the customer as deploy_failed with the raw rootfs error
+	// (prod 2026-11-30: a Python repository with a Dockerfile, created as a
+	// Node function, failed looking for /app/handler.js). Customer-caused:
+	// the source and the app's type decide the handler file.
+	CodeFunctionHandlerNotFound = "function_handler_not_found"
 	// CodeFunctionInputInvalid is a function adapter's 422 for a typed-client
 	// call whose body does not match the function's input schema
 	// (ADR-20261111150000); the detail names the failing path.
@@ -2603,6 +2610,7 @@ func StatusForCode(code string) int {
 		CodeAppStartupTimeout,
 		CodeAppStartupCrash,
 		CodeFunctionInitFailed,
+		CodeFunctionHandlerNotFound,
 		CodeExecutionModeConflict,
 		CodeDeploymentSmokeFailed,
 		CodeDeploymentVerificationContractFailed,
@@ -3143,6 +3151,16 @@ func ErrAppLayerTooManyEntries(l Limits, limit int) *Problem {
 		fmt.Sprintf("image layers contain more than %d files, directories and links in total; %s plan builds stop at that limit.", limit, l.Plan)).
 		WithLimit(int64(limit), int64(limit)+1).
 		WithDocs(docsBase + "/build#limits")
+}
+
+// ErrFunctionHandlerNotFound is returned when a function build's source has
+// no file at handlerPath, the guest path its runtime calls. The pkg/whycopy
+// row explains the function/web app split and the fix.
+func ErrFunctionHandlerNotFound(handlerPath string) *Problem {
+	return NewProblem(http.StatusUnprocessableEntity, CodeFunctionHandlerNotFound,
+		"Function handler not found",
+		fmt.Sprintf("this app is a function, so the build looks for its handler file at %s; the deployed source has no file there.", handlerPath)).
+		WithDocs(docsBase + "/functions")
 }
 
 // ErrPlanLimitConcurrency is returned when waking another instance would exceed
@@ -3883,8 +3901,9 @@ func ErrDevSourceBaseMissing() *Problem {
 func ErrStatelessOnlyViolation(kind, detail string) *Problem {
 	return NewProblem(http.StatusUnprocessableEntity, CodeStatelessOnlyViolation,
 		"Stateless-only platform",
-		fmt.Sprintf("%s: %s — this platform is stateless in year one; "+
-			"use a managed service (S3/R2/Neon/Upstash/MongoDB Atlas).",
+		fmt.Sprintf("%s: %s — Gregale apps keep no data on local disk between wakes; "+
+			"put files in object storage (`gregale add bucket`) and databases in "+
+			"managed PostgreSQL (`gregale add postgres`, Hobby plan and up) or another hosted service.",
 			kind, detail)).
 		// Every WithDocs() in this file is sourced from
 		// docsBase (the package-local constant), which is
@@ -3893,6 +3912,18 @@ func ErrStatelessOnlyViolation(kind, detail string) *Problem {
 		// is added by PR-B (Wave 0, faas init + reference
 		// templates) — until then the URL 404s, consistent
 		// with every other docs URL in the file.
+		WithDocs(docsBase + "/storage")
+}
+
+// ErrStatelessDatastore is the stateless_only_violation for a deploy whose
+// image or final Dockerfile stage runs a datastore (postgres, redis, …).
+// detail already names the datastore and carries its remediation hint from
+// pkg/statefuldenylist, so unlike ErrStatelessOnlyViolation it adds no
+// generic managed-service advice that would repeat the hint.
+func ErrStatelessDatastore(kind, detail string) *Problem {
+	return NewProblem(http.StatusUnprocessableEntity, CodeStatelessOnlyViolation,
+		"Stateless-only platform",
+		fmt.Sprintf("%s: %s.", kind, detail)).
 		WithDocs(docsBase + "/storage")
 }
 
@@ -4798,6 +4829,11 @@ const (
 	// CodeWAFBlocked is the 403 a blocking kind=waf edge rule sends. It
 	// answered insufficient_scope, the API-key scope code (Hunt 33 H33-18).
 	CodeWAFBlocked = "waf_blocked"
+	// CodeWAFEmergencyNetworkLimited is the 429 a client network gets while
+	// it is over its share of an app's WAF emergency check budget and a
+	// block-mode emergency rule applies to the app (ADR-20261202210153
+	// amendment 4).
+	CodeWAFEmergencyNetworkLimited = "waf_emergency_network_limited"
 	// CodeRequestValidationFailed is the 422 a kind=validate edge
 	// rule emits when the inbound request body fails the customer's
 	// JSON Schema. Carries Problem.Errors (Cloudflare / Stripe shape)
@@ -6892,7 +6928,7 @@ func ErrSidecarStatefulDenied(name, image string) *Problem {
 
 // ErrSidecarStatefulDeniedWithHint is the API-gate sidecar variant
 // of ErrSidecarStatefulDenied that surfaces the remediation hint
-// from pkg/statefuldenylist.Set ("use Neon", "use Upstash", …) in
+// from pkg/statefuldenylist.Set ("use Gregale managed PostgreSQL", "use Upstash", …) in
 // the RFC 7807 Detail field. The customer-facing copy is the hint
 // (so the dashboard / CLI can render actionable remediation);
 // name + image are present in the body so audit-log consumers can

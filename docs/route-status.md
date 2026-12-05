@@ -31,7 +31,7 @@ health.
 | Gap | Meaning |
 | --- | --- |
 | `traffic_without_protection` | The route has traffic but no canary selector or production budget. |
-| `traffic_outside_contract` | The route has traffic but the captured contract does not declare it. |
+| `traffic_outside_contract` | The route has traffic and is absent from a complete captured contract. |
 | `contract_route_without_traffic` | The contract declares the route but no traffic was observed. |
 | `rollback_needs_error_budget` | The monitor rolls back, but this route only has a latency budget. |
 | `advice_available` | The [route advisor](route-advisor.md) has a suggestion for this route. |
@@ -39,5 +39,7 @@ health.
 The latest production incident and its automatic rollback decision are listed
 below the table. The command only reads. Each source is read separately: if
 one is unavailable, for example request telemetry on a plan without it, that
-section is listed under `Unavailable` and the rest is still shown. Saved
-requirement groups are not expanded into routes.
+section is listed under `Unavailable` and the rest is still shown. A truncated
+OpenAPI capture still confirms the operations it contains. For other routes,
+contract coverage is unknown, and `Unavailable` shows why. Saved requirement
+groups are not expanded into routes.

@@ -2,6 +2,9 @@ package journeys
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,6 +36,13 @@ INSERT INTO api.journey_docs (id, title, body) VALUES
   ('refunds', 'Refund policy', 'Refunds are paid within fourteen days of a return'),
   ('shipping', 'Shipping times', 'Parcels leave the warehouse every weekday morning'),
   ('privacy', 'Privacy notice', 'We keep account data only while the account is open');
+`
+
+// dataAPIStoragePolicySQL lets server keys manage every stored file.
+const dataAPIStoragePolicySQL = `
+CREATE POLICY servers_manage_files ON api.storage_objects
+  USING ((current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_access') = 'server')
+  WITH CHECK ((current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_access') = 'server');
 `
 
 // dataAPIJobsSQL is the scheduled job's table and functions
@@ -111,6 +121,7 @@ func TestDataAPIAgentsAndSearch(t *testing.T) {
 	s.check("query_insights_rank_shapes", j.queryInsights)
 	s.check("drain_schedule_set_and_removed", j.drainSchedule)
 	s.check("scheduled_job_runs_as_cron_and_is_removed", j.scheduledJob)
+	s.check("signed_file_link_lasts_and_ends_on_replace", j.signedFileLink)
 	s.step("data_api_delete", j.deleteAPI)
 }
 
@@ -140,6 +151,12 @@ func (j *dataAPIAgentsSearchJourney) writeMigrations(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(migrations, "sql", "0101_journey_jobs.sql"), []byte(dataAPIJobsSQL), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// File storage, with files a server key manages (signed links,
+	// ADR-20261021101510 amendment 4).
+	storage := string(j.tg.ok(t, time.Minute, "data-api", "storage", "sql").stdout) + dataAPIStoragePolicySQL
+	if err := os.WriteFile(filepath.Join(migrations, "sql", "0102_journey_storage.sql"), []byte(storage), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// Row history (ADR-20261130180000) records what the cleanup job deletes.
@@ -362,6 +379,69 @@ func (j *dataAPIAgentsSearchJourney) queryInsights(t *testing.T) {
 	tool := j.mcp.callTool(t, "gregale_get_data_insights", map[string]any{"app": j.app, "since": "1h"})
 	if !strings.Contains(tool, "journey_docs") {
 		t.Fatalf("gregale_get_data_insights does not rank the journey_docs reads: %s", tail(tool, 600))
+	}
+}
+
+// signedFileLink stores a file with a server key, signs a 7-day download
+// link with the CLI and the MCP tool, fetches it straight from the bucket,
+// then replaces the file: the old link stops working, the new bytes have
+// their own links (ADR-20261021101510 amendment 4).
+func (j *dataAPIAgentsSearchJourney) signedFileLink(t *testing.T) {
+	enabled := object(t, j.tg.ok(t, 5*time.Minute, "data-api", "storage", "enable", j.app, "--bucket", j.tg.slug("files")).stdout)
+	buckets := asList(field(enabled, "buckets"))
+	if len(buckets) != 1 || str(buckets[0], "name") == "" {
+		t.Fatalf("storage enable bound no bucket: %s", compact(enabled))
+	}
+	bucket := str(buckets[0], "name")
+	t.Cleanup(func() { j.removeStorage(t) })
+	key := str(object(t, j.tg.ok(t, 5*time.Minute, "data-api", "server-key", "create", j.app).stdout), "key")
+	if key == "" {
+		t.Fatal("server-key create showed no key")
+	}
+	j.tg.addSensitive(key)
+	fileURL := j.tg.appURL(j.app) + "/storage/v1/object/" + bucket + "/journey/report.txt"
+	upload := func(body string) {
+		eventually(t, "upload "+body, 5*time.Minute, 10*time.Second, func() (bool, string) {
+			r := send(http.MethodPut, fileURL, map[string]string{"Authorization": "Bearer " + key, "Content-Type": "text/plain"}, []byte(body))
+			return r.status == http.StatusOK, fmt.Sprintf("status %d %s", r.status, tail(string(r.body), 200))
+		})
+	}
+	upload("first version")
+
+	doc := object(t, j.tg.ok(t, time.Minute, "data-api", "storage", "link", j.app, bucket+"/journey/report.txt", "--expires", "7d", "--download-as", "Q4 report.txt").stdout)
+	link := str(doc, "url")
+	if parsed, err := url.Parse(link); err != nil || parsed.Query().Get("X-Amz-Expires") != "604800" {
+		t.Fatalf("storage link did not sign for 7 days: %s", compact(doc))
+	}
+	got := get(link)
+	if got.status != http.StatusOK || string(got.body) != "first version" || !strings.Contains(got.header.Get("Content-Disposition"), `filename="Q4 report.txt"`) {
+		t.Fatalf("the signed link served %d %q with Content-Disposition %q", got.status, tail(string(got.body), 200), got.header.Get("Content-Disposition"))
+	}
+	viaMCP := j.mcp.callTool(t, "gregale_create_data_file_link", map[string]any{"app": j.app, "bucket": bucket, "file": "journey/report.txt", "expires_in_seconds": 600})
+	if !strings.Contains(viaMCP, "X-Amz-Expires=600") {
+		t.Fatalf("the MCP tool did not sign for 600 seconds: %s", tail(viaMCP, 400))
+	}
+
+	upload("second version")
+	eventually(t, "the replaced file's link ends", 2*time.Minute, 10*time.Second, func() (bool, string) {
+		r := get(link)
+		return r.status != http.StatusOK, fmt.Sprintf("old link still answers %d %q", r.status, tail(string(r.body), 100))
+	})
+	fresh := str(object(t, j.tg.ok(t, time.Minute, "data-api", "storage", "link", j.app, bucket+"/journey/report.txt").stdout), "url")
+	if r := get(fresh); r.status != http.StatusOK || string(r.body) != "second version" {
+		t.Fatalf("a new link to the replaced file served %d %q", r.status, tail(string(r.body), 200))
+	}
+	if r := fetch(http.MethodDelete, fileURL, map[string]string{"Authorization": "Bearer " + key}); r.status != http.StatusNoContent {
+		t.Fatalf("removing the file answered %d %s", r.status, tail(string(r.body), 200))
+	}
+}
+
+// removeStorage deletes the bucket storage enable created: data-api delete
+// refuses an app that owns one.
+func (j *dataAPIAgentsSearchJourney) removeStorage(t *testing.T) {
+	key := j.tg.scopedKey(t, "storage")
+	if id := j.tg.findBucket(key, j.app); id != "" {
+		j.tg.removeBucket(t, key, &journeyBucket{app: j.app, id: id})
 	}
 }
 
