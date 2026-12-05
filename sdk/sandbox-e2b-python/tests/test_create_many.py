@@ -96,6 +96,12 @@ class CreateManyTest(unittest.TestCase):
         self.assertEqual(self.fake.batch, {"preset": "codex", "labels": {"eval": "run-7"}, "count": 3})
         self.assertEqual(self.fake.deleted, [])
 
+    def test_batch_takes_locale_timezone_and_geolocation(self) -> None:
+        # adr: 20261204171327 §5 — create_many takes create's options.
+        Sandbox.create_many(2, "base", locale="de-DE", timezone="Europe/Berlin", geolocation=(-33.86, 151.2), **self.opts)
+        self.assertEqual(self.fake.batch, {"preset": "codex", "count": 2, "locale": "de-DE", "timezone": "Europe/Berlin",
+                                           "geolocation": {"latitude": -33.86, "longitude": 151.2}})
+
     def test_refusals_start_nothing_and_a_failed_start_closes_the_batch(self) -> None:
         with self.assertRaises(InvalidArgumentException):
             Sandbox.create_many(0, **self.opts)

@@ -307,6 +307,18 @@ class ShimTest(unittest.TestCase):
         with self.assertRaises(InvalidArgumentException):
             Sandbox.create("base", network="web", browser=True, browser_profile_org="acme", **self.opts)
 
+    def test_create_sets_locale_timezone_and_geolocation(self) -> None:
+        # adr: 20261204171327 §1, §5
+        Sandbox.create("base", network="web", browser=True, locale="de-DE", timezone="Europe/Berlin",
+                       geolocation=(52.52, 13.405), **self.opts)
+        self.assertEqual(self.fake.created, {"preset": "codex", "network": {"mode": "web"}, "browser": True,
+                                             "locale": "de-DE", "timezone": "Europe/Berlin",
+                                             "geolocation": {"latitude": 52.52, "longitude": 13.405}})
+        Sandbox.create("base", browser=True, geolocation=(1, 2, 50), **self.opts)
+        self.assertEqual(self.fake.created["geolocation"], {"latitude": 1.0, "longitude": 2.0, "accuracy": 50})
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", browser=True, geolocation=(1,), **self.opts)
+
     def test_browser_starts_chromium_and_answers_its_cdp_endpoint(self) -> None:
         # adr: 20261201180101 §1 — browser() starts Chromium once and hands
         # back a private CDP URL with its preview token.
