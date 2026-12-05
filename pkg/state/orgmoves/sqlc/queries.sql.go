@@ -39,6 +39,225 @@ func (q *Queries) ApplyMove(ctx context.Context, db DBTX, arg ApplyMoveParams) (
 	return app_ids, err
 }
 
+const convertForeignNamespaces = `-- name: ConvertForeignNamespaces :many
+SELECT 'project'::text AS kind, p.slug::text AS name FROM projects p
+WHERE p.org_id = $1::uuid AND p.account_id <> $2::uuid
+UNION ALL
+SELECT 'app'::text, a.slug::text FROM apps a
+WHERE a.org_id = $1::uuid AND a.status <> 'deleted' AND a.account_id <> $2::uuid
+ORDER BY 1, 2
+`
+
+type ConvertForeignNamespacesParams struct {
+	OrgID     pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+type ConvertForeignNamespacesRow struct {
+	Kind string
+	Name string
+}
+
+// The organization's projects and live apps that live in another account's
+// namespace, which no move can take into the caller's personal account.
+func (q *Queries) ConvertForeignNamespaces(ctx context.Context, db DBTX, arg ConvertForeignNamespacesParams) ([]ConvertForeignNamespacesRow, error) {
+	rows, err := db.Query(ctx, convertForeignNamespaces, arg.OrgID, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ConvertForeignNamespacesRow
+	for rows.Next() {
+		var i ConvertForeignNamespacesRow
+		if err := rows.Scan(&i.Kind, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const convertLeftoverData = `-- name: ConvertLeftoverData :many
+SELECT 'database'::text AS kind, d.name::text AS name FROM managed_postgres_databases d
+WHERE d.org_id = $1::uuid AND d.state <> 'deleted'
+UNION ALL
+SELECT 'bucket'::text, b.name::text FROM object_buckets b
+WHERE b.org_id = $1::uuid AND b.state <> 'deleted'
+ORDER BY 1, 2
+`
+
+type ConvertLeftoverDataRow struct {
+	Kind string
+	Name string
+}
+
+// Managed databases and object buckets still in the organization after every
+// move: they are bound to no app, so no move carried them.
+func (q *Queries) ConvertLeftoverData(ctx context.Context, db DBTX, orgID pgtype.UUID) ([]ConvertLeftoverDataRow, error) {
+	rows, err := db.Query(ctx, convertLeftoverData, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ConvertLeftoverDataRow
+	for rows.Next() {
+		var i ConvertLeftoverDataRow
+		if err := rows.Scan(&i.Kind, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const convertLockOrg = `-- name: ConvertLockOrg :one
+SELECT id FROM orgs WHERE id = $1::uuid FOR UPDATE
+`
+
+// The converting organization, locked so a membership insert (whose foreign
+// key takes KEY SHARE on the row) waits for the conversion or is seen by the
+// member count that follows. Taken after the moves' namespace and NO KEY
+// UPDATE locks, so it only strengthens a lock this transaction holds.
+func (q *Queries) ConvertLockOrg(ctx context.Context, db DBTX, orgID pgtype.UUID) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, convertLockOrg, orgID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const convertOtherMembers = `-- name: ConvertOtherMembers :one
+SELECT count(*)::integer FROM org_memberships
+WHERE org_id = $1::uuid AND account_id <> $2::uuid AND removed_at IS NULL
+`
+
+type ConvertOtherMembersParams struct {
+	OrgID     pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+// Active members other than the caller, read after the moves locked the
+// organization.
+func (q *Queries) ConvertOtherMembers(ctx context.Context, db DBTX, arg ConvertOtherMembersParams) (int32, error) {
+	row := db.QueryRow(ctx, convertOtherMembers, arg.OrgID, arg.AccountID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const convertProjects = `-- name: ConvertProjects :many
+SELECT id, account_id, slug FROM projects WHERE org_id = $1::uuid ORDER BY slug, id
+`
+
+type ConvertProjectsRow struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Slug      string
+}
+
+// Every project of an organization being converted to a personal account
+// (ADR-20261204061753), with its storage namespace.
+func (q *Queries) ConvertProjects(ctx context.Context, db DBTX, orgID pgtype.UUID) ([]ConvertProjectsRow, error) {
+	rows, err := db.Query(ctx, convertProjects, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ConvertProjectsRow
+	for rows.Next() {
+		var i ConvertProjectsRow
+		if err := rows.Scan(&i.ID, &i.AccountID, &i.Slug); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const convertRevokeInvitations = `-- name: ConvertRevokeInvitations :exec
+UPDATE org_invitations SET revoked_at = now()
+WHERE org_id = $1::uuid AND consumed_at IS NULL AND revoked_at IS NULL
+`
+
+func (q *Queries) ConvertRevokeInvitations(ctx context.Context, db DBTX, orgID pgtype.UUID) error {
+	_, err := db.Exec(ctx, convertRevokeInvitations, orgID)
+	return err
+}
+
+const convertRevokeKeys = `-- name: ConvertRevokeKeys :many
+UPDATE api_keys SET status = 'revoked', revoked_at = coalesce(revoked_at, now())
+WHERE org_id = $1::uuid AND status <> 'revoked'
+RETURNING id, account_id, coalesce(label, '')::text AS label
+`
+
+type ConvertRevokeKeysRow struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Label     string
+}
+
+// Revokes the organization's API keys; their creators are mailed.
+func (q *Queries) ConvertRevokeKeys(ctx context.Context, db DBTX, orgID pgtype.UUID) ([]ConvertRevokeKeysRow, error) {
+	rows, err := db.Query(ctx, convertRevokeKeys, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ConvertRevokeKeysRow
+	for rows.Next() {
+		var i ConvertRevokeKeysRow
+		if err := rows.Scan(&i.ID, &i.AccountID, &i.Label); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const convertStandaloneApps = `-- name: ConvertStandaloneApps :many
+SELECT id, account_id, slug FROM apps
+WHERE org_id = $1::uuid AND project_id IS NULL AND status <> 'deleted'
+ORDER BY slug, id
+`
+
+type ConvertStandaloneAppsRow struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Slug      string
+}
+
+// Every live app of the organization outside a project.
+func (q *Queries) ConvertStandaloneApps(ctx context.Context, db DBTX, orgID pgtype.UUID) ([]ConvertStandaloneAppsRow, error) {
+	rows, err := db.Query(ctx, convertStandaloneApps, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ConvertStandaloneAppsRow
+	for rows.Next() {
+		var i ConvertStandaloneAppsRow
+		if err := rows.Scan(&i.ID, &i.AccountID, &i.Slug); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMoves = `-- name: ListMoves :many
 SELECT id, kind, subject_id, from_org_id, to_org_id, actor_account_id, app_ids, database_ids, created_at
 FROM org_resource_moves

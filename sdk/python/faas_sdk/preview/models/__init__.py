@@ -5202,6 +5202,8 @@ from .org_app_summary import OrgAppSummary
 from .org_app_summary_type import OrgAppSummaryType
 from .org_billing_email_request import OrgBillingEmailRequest
 from .org_billing_email_response import OrgBillingEmailResponse
+from .org_convert_request import OrgConvertRequest
+from .org_convert_response import OrgConvertResponse
 from .org_invitation_response import OrgInvitationResponse
 from .org_invitation_response_role import OrgInvitationResponseRole
 from .org_invitation_response_status import OrgInvitationResponseStatus
@@ -13072,6 +13074,8 @@ __all__ = (
     "OrgAppSummaryType",
     "OrgBillingEmailRequest",
     "OrgBillingEmailResponse",
+    "OrgConvertRequest",
+    "OrgConvertResponse",
     "OrgInvitationResponse",
     "OrgInvitationResponseRole",
     "OrgInvitationResponseStatus",
