@@ -743,6 +743,7 @@ func (s *server) deleteProjectEnvironment(w http.ResponseWriter, r *http.Request
 		"environment_id": environment.ID, "environment_slug": environment.Slug,
 		"retired_deployments": retire,
 	})
+	s.revokeEnvironmentCacheGrants(context.WithoutCancel(r.Context()), acct, project.ID, environmentSlug)
 	if cleanupJob.ID != "" {
 		cleanupErr := s.cleanupProjectEnvironmentManagedResourcePayload(context.WithoutCancel(r.Context()), acct, cleanupJob.Resources)
 		if cleanupErr == nil {

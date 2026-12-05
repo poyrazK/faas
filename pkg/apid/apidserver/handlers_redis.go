@@ -308,6 +308,16 @@ func (s *server) admitRedisCache(r *http.Request, store state.ManagedValkeyStore
 // createRedisCacheApp creates the cache's internal app: port 6379, at most
 // one instance (two would be two different caches), scale to zero.
 func (s *server) createRedisCacheApp(r *http.Request, acct state.Account, req api.CreateRedisCacheRequest) (state.App, *api.Problem) {
+	// buildApp words these as app slugs; a cache has a name (prod hunt
+	// 2026-12-05).
+	if api.IsReservedAppSlug(req.Name) {
+		return state.App{}, api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
+			"Reserved cache name", fmt.Sprintf("cache name %q is reserved for a Gregale service", req.Name))
+	}
+	if !validSlug(req.Name) {
+		return state.App{}, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
+			"Invalid cache name", "cache name must be 3–40 chars, lowercase letters, digits, and hyphens")
+	}
 	limits := api.MustLimitsFor(acct.Plan)
 	app, problem := s.buildApp(acct, api.CreateAppRequest{
 		Slug:       req.Name,

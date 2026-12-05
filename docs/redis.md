@@ -129,6 +129,24 @@ caches included, without a binding. Keep data that one app must not see from
 another in a separate account, or put the apps in projects and bind only the
 apps that need each cache.
 
+### Environments
+
+A binding serves one environment of the app's project. Without
+`--environment` it is production's; to give staging its own cache:
+
+```bash
+gregale redis create sessions-staging
+gregale redis bind sessions-staging --app web --environment staging
+```
+
+The variable is set in that environment only, and only that environment's
+deployments may connect: a staging deployment that still has production's
+URL is refused (`environment_denied`). Copying an environment does not copy
+its cache URLs (the copy lists them under `cache_variables_removed`), so a
+new environment has no cache until you bind one. Deleting an environment
+removes its bindings; the caches themselves stay until `gregale redis delete`.
+`gregale project get` lists the caches bound to the project's apps.
+
 ## Run a command from your machine
 
 ```bash
@@ -147,7 +165,16 @@ redeploy.
 
 It sends one command per call and waits for one reply, so commands that stream
 (`SUBSCRIBE`, `MONITOR`) are refused. Put `--` before a command whose first
-word starts with a dash.
+word starts with a dash. An error reply (`WRONGTYPE …`) prints as the error and
+exits 1; `--json` prints the reply, error and exit code as one object.
+
+Each command runs as an app task, so `gregale app tasks` lists it. A key
+without `deploy:write` (an `apps:read` key, say) sees only the command's name
+there, not its arguments or reply.
+
+Agents connected over MCP can ask for a cache with `gregale_plan_redis`:
+the review names the cache it creates or reuses and the variable it sets,
+and `gregale_apply_provision` creates and binds it.
 
 ## Docker Compose
 
@@ -160,6 +187,14 @@ of those services may call the cache. A key you have already set keeps its
 value; for a service that already had its key set before caches granted calls,
 run `gregale redis bind` once to let it connect. The deploy plan shows each cache it will
 create, or why it will not.
+
+The cache takes its size from the service's `--maxmemory` (for example
+`command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lfu`),
+or else its `mem_limit` or `deploy.resources.limits.memory`, rounded up to
+32 MB and held to the plan's largest cache; `--maxmemory-policy` sets its
+eviction policy. A non-production environment gets its own cache,
+`<project>-<environment>-<service>`. `gregale project export` writes each
+bound cache back as a `valkey` service with its size and policy.
 
 ## Scale to zero
 

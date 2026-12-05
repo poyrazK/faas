@@ -31,6 +31,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/url"
 	"os"
@@ -2135,6 +2136,11 @@ func parseManifest(b []byte) (*Manifest, error) {
 	dec.KnownFields(true)
 	m := &Manifest{}
 	if err := dec.Decode(m); err != nil {
+		// An empty or comments-only file declares nothing; it read as
+		// "decode: EOF" (prod hunt 2026-12-05).
+		if errors.Is(err, io.EOF) {
+			return m, nil
+		}
 		return nil, humanizeYAMLError(err)
 	}
 	return m, nil

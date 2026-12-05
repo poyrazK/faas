@@ -60,6 +60,8 @@ func (m *management) recoveryTool(r Recovery, tool string, args map[string]any) 
 		capability = api.ScopeStorageManage
 	case "gregale_plan_postgres":
 		capability = api.ScopeManagedPostgresManage
+	case "gregale_plan_redis":
+		capability = api.ScopeSecretsWrite
 	}
 	if capability != "" && !m.hasCapability(capability) {
 		return Recovery{Action: "request_access"}

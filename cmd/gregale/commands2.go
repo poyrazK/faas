@@ -6854,7 +6854,7 @@ func cmdKeys(args []string) int {
 		return 0
 	case subAdd:
 		if hasHelpFlag(args[1:]) {
-			PrintUsage(osStdout, "usage: gregale key create <label> [--agent] [--scopes scope,...] [--projects slug,...] [--approvals category,...|none]", "keys")
+			PrintUsage(osStdout, "usage: gregale key create <label> [--agent] [--scopes scope,...] [--projects slug,...] [--approvals category,...|none] [--expires duration]", "keys")
 			return 0
 		}
 		flags, positional := splitArgsForFlags(args[1:], "agent")
@@ -6862,12 +6862,13 @@ func cmdKeys(args []string) int {
 		scopesCSV := fs.String("scopes", "", "comma-separated API key scopes (default: admin)")
 		projectsCSV := fs.String("projects", "", "limit an agent key to these projects, comma-separated slugs")
 		approvalsCSV := fs.String("approvals", "", "kinds of action an agent key must have a person approve: delete,production,credentials,billing, all or none (default all)")
+		expires := fs.Duration("expires", 0, "expire the key after this long, e.g. 2h or 720h (default: the key's full lifetime)")
 		agentKey := fs.Bool("agent", false, "a key for a coding agent: adds the agent scope, so risky requests need a person's approval and always-on cost is held to the agent's budget (default scopes: "+strings.Join(agentKeyDefaultScopes, ",")+")")
 		if err := fs.Parse(flags); err != nil {
 			return 1
 		}
 		if rejectUnexpectedFlagArgs(fs) || len(positional) != 1 {
-			PrintUsage(os.Stderr, "usage: gregale key create <label> [--agent] [--scopes scope,...] [--projects slug,...] [--approvals category,...|none]", "keys")
+			PrintUsage(os.Stderr, "usage: gregale key create <label> [--agent] [--scopes scope,...] [--projects slug,...] [--approvals category,...|none] [--expires duration]", "keys")
 			return 1
 		}
 		if strings.TrimSpace(positional[0]) == "" {
@@ -6914,7 +6915,10 @@ func cmdKeys(args []string) int {
 		if err != nil {
 			return printErr("Invalid approvals", err)
 		}
-		k, err := client.CreateKeyWith(context.Background(), api.CreateKeyRequest{Label: positional[0], Scopes: scopes, Projects: projects, ApprovalCategories: approvals})
+		if flagWasSet(fs, "expires") && *expires < api.MinAPIKeyRequestedLifetime {
+			return printErr("Invalid expiry", fmt.Errorf("--expires must be at least %s", api.MinAPIKeyRequestedLifetime))
+		}
+		k, err := client.CreateKeyWith(context.Background(), api.CreateKeyRequest{Label: positional[0], Scopes: scopes, Projects: projects, ApprovalCategories: approvals, ExpiresInS: int64(expires.Seconds())})
 		if err != nil {
 			return printErr("Could not create API key", err)
 		}
@@ -6922,6 +6926,9 @@ func cmdKeys(args []string) int {
 			return jsonOut(writeJSON(k))
 		}
 		PrintOK(osStdout, "New API key (shown ONCE):\n  %s", k.Plaintext)
+		if k.ExpiresAt != "" {
+			_, _ = fmt.Fprintf(osStdout, "  expires %s\n", k.ExpiresAt)
+		}
 		return 0
 	case subRm:
 		// Every other delete takes --yes; scripts that passed it here got

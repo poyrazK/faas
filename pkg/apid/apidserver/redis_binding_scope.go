@@ -74,6 +74,39 @@ func (s *server) dropClonedCacheVariables(ctx context.Context, acct state.Accoun
 	return removed
 }
 
+// revokeEnvironmentCacheGrants removes the cache bindings that served a
+// deleted environment of a project. Its variables went with the environment;
+// a grant left behind would let a later environment of the same name connect
+// without a bind. A failure is logged: the environment is already gone.
+func (s *server) revokeEnvironmentCacheGrants(ctx context.Context, acct state.Account, projectID, scope string) {
+	grants, ok := s.store.(state.ManagedValkeyGrantStore)
+	if !ok || state.IsProductionScope(scope) {
+		return
+	}
+	apps, err := s.store.AppsForProject(ctx, acct.ID, projectID)
+	if err != nil {
+		s.log.WarnContext(ctx, "apid: environment delete: list project apps", "project_id", projectID, "err", err)
+		return
+	}
+	members := make(map[string]bool, len(apps))
+	for _, app := range apps {
+		members[app.ID] = true
+	}
+	all, err := grants.ListAccountManagedValkeyCacheGrants(ctx, acct.ID)
+	if err != nil {
+		s.log.WarnContext(ctx, "apid: environment delete: list cache bindings", "project_id", projectID, "err", err)
+		return
+	}
+	for _, grant := range all {
+		if !members[grant.AppID] || state.ManagedValkeyGrantScope(grant.Scope) != scope {
+			continue
+		}
+		if _, err := grants.RevokeManagedValkeyCacheGrant(ctx, grant.CacheAppID, grant.AppID); err != nil && !errors.Is(err, state.ErrNotFound) {
+			s.log.WarnContext(ctx, "apid: environment delete: revoke cache binding", "cache_app_id", grant.CacheAppID, "app_id", grant.AppID, "err", err)
+		}
+	}
+}
+
 // dropCacheVariable removes key from app's scope while it still holds url,
 // sealed or plain. Anything else under that name is the customer's own value
 // and stays.
