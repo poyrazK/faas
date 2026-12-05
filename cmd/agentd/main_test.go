@@ -19,13 +19,13 @@ func TestSandboxConfigFromEnv(t *testing.T) {
 			return ""
 		}
 	}
-	for v, want := range map[string]int{"": api.AgentdSandboxConcurrencyDefault, "600": 600, "4000": 4000} {
+	for v, want := range map[string]int{"": api.AgentdSandboxConcurrencyDefault, "600": 600, "1000": 1000} {
 		scfg, err := sandboxConfigFromEnv(env(v))
 		if err != nil || scfg.Concurrency != want {
 			t.Errorf("FAAS_AGENTD_SANDBOX_CONCURRENCY=%q: %d, %v; want %d", v, scfg.Concurrency, err, want)
 		}
 	}
-	for _, v := range []string{"0", "-1", "4001", "many"} {
+	for _, v := range []string{"0", "-1", "1001", "many"} {
 		if _, err := sandboxConfigFromEnv(env(v)); err == nil {
 			t.Errorf("FAAS_AGENTD_SANDBOX_CONCURRENCY=%q accepted", v)
 		}
