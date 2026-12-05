@@ -802,6 +802,7 @@ The cause is the first of these that matches the start's timing:
 | `app_wake` | `app-wake` is on and an app bound to the database woke. |
 | `cron` | A cron of a bound app fired just before. The cron's path is shown. |
 | `request` | A request woke a bound app. |
+| `platform` | Gregale booted a bound app, for example to refresh its snapshot after maintenance, and the app connected while it booted. The detail says why (`snapshot_refresh`). There is nothing for you to change. |
 | `app_start` | A bound app started without a request and connected at once. |
 | `running_app` | A bound app was already running, for example holding pool connections. |
 | `external` | None of these: a local client, a BI tool, a monitor, or a copied connection string. |
@@ -818,8 +819,8 @@ sweep, so the latest can lag by up to an hour, and kept 30 days. Reading
 Gregale also emails you once a week about a database that was awake 6 hours
 a day or more over the last week (Monday to Monday, UTC) when one cause
 other than requests started at least half of its starts. The email names
-the cause and the fix. Requests are your app's real traffic, so they never
-trigger it.
+the cause and the fix. Requests are your app's real traffic and platform
+boots are Gregale's, so neither triggers it.
 
 ## Delete, recover and purge
 

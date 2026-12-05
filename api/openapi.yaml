@@ -104745,10 +104745,10 @@ components:
       type: object
       required: [cause, starts, awake_seconds, first_started_at]
       properties:
-        cause: { type: string, enum: [app_wake, cron, request, app_start, running_app, external] }
+        cause: { type: string, enum: [app_wake, cron, request, platform, app_start, running_app, external] }
         app_id: { type: string }
         app_slug: { type: string }
-        detail: { type: string, description: "The cron's path for a cron cause." }
+        detail: { type: string, description: "The cron's path for a cron cause; for a platform cause, why Gregale booted the app (snapshot_refresh)." }
         starts: { type: integer }
         awake_seconds: { type: integer, format: int64 }
         first_started_at: { type: string, format: date-time }
@@ -104759,7 +104759,7 @@ components:
       properties:
         started_at: { type: string, format: date-time }
         suspended_at: { type: string, format: date-time, description: "Omitted while the compute runs or its suspend has not been read yet." }
-        cause: { type: string, enum: [app_wake, cron, request, app_start, running_app, external] }
+        cause: { type: string, enum: [app_wake, cron, request, platform, app_start, running_app, external] }
         app_id: { type: string }
         app_slug: { type: string }
         detail: { type: string }

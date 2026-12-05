@@ -1402,7 +1402,7 @@ CREATE TABLE IF NOT EXISTS managed_postgres_compute_starts (
     provider_operation_id text NOT NULL CHECK (provider_operation_id ~ '^[A-Za-z0-9_-]{1,128}$'),
     started_at timestamptz NOT NULL CHECK (isfinite(started_at)),
     suspended_at timestamptz CHECK (suspended_at IS NULL OR (isfinite(suspended_at) AND suspended_at >= started_at)),
-    cause text NOT NULL CHECK (cause IN ('app_wake', 'cron', 'request', 'app_start', 'running_app', 'external')),
+    cause text NOT NULL CHECK (cause IN ('app_wake', 'cron', 'request', 'platform', 'app_start', 'running_app', 'external')),
     cause_app_id uuid,
     cause_detail text NOT NULL DEFAULT '' CHECK (length(cause_detail) <= 512),
     recorded_at timestamptz NOT NULL DEFAULT now() CHECK (isfinite(recorded_at)),

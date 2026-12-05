@@ -1,12 +1,15 @@
 from typing import Literal
 
-ManagedPostgresActivityCauseCause = Literal["app_start", "app_wake", "cron", "external", "request", "running_app"]
+ManagedPostgresActivityCauseCause = Literal[
+    "app_start", "app_wake", "cron", "external", "platform", "request", "running_app"
+]
 
 MANAGED_POSTGRES_ACTIVITY_CAUSE_CAUSE_VALUES: set[ManagedPostgresActivityCauseCause] = {
     "app_start",
     "app_wake",
     "cron",
     "external",
+    "platform",
     "request",
     "running_app",
 }
