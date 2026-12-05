@@ -71,7 +71,7 @@ func TestBrowserSessionStartsTheBrowserAfterAColdBoot(t *testing.T) {
 			starts = append(starts, r)
 		}
 	}
-	if len(starts) != 1 || starts[0].StartCmd != sandboxBrowserStartCommand(browserWake("sbx-browser").Plan) || starts[0].ReadyCmd != sandboxBrowserReadyCmd ||
+	if len(starts) != 1 || starts[0].StartCmd != sandboxBrowserStartCommand(browserWake("sbx-browser").Plan, api.SandboxLocaleSettings{}) || starts[0].ReadyCmd != sandboxBrowserReadyCmd ||
 		starts[0].TimeoutMillis != sandboxBrowserReadyTimeout.Milliseconds() {
 		t.Fatalf("template starts %+v; want the browser's commands once", starts)
 	}
@@ -201,8 +201,24 @@ func TestBrowserStartCommandNamesThePlansLiveView(t *testing.T) {
 		api.PlanHobby: "GREGALE_BROWSER_DOWNLOAD_MAX_MB=100 gregale-browser --live-viewers 2 --live-fps 5",
 		api.PlanScale: "GREGALE_BROWSER_DOWNLOAD_MAX_MB=1024 gregale-browser --live-viewers 10 --live-fps 10",
 	} {
-		if got := sandboxBrowserStartCommand(plan); got != want {
+		if got := sandboxBrowserStartCommand(plan, api.SandboxLocaleSettings{}); got != want {
 			t.Errorf("%s: start command %q; want %q", plan, got, want)
 		}
+	}
+}
+
+// adr: 20261204171327 §3 — the session's locale, timezone and location ride
+// the start command's environment; a value with shell syntax never does.
+func TestBrowserStartCommandCarriesLocale(t *testing.T) {
+	loc := api.SandboxLocaleSettings{Locale: "de-DE", Timezone: "Europe/Berlin",
+		Geo: &api.SandboxGeolocation{Latitude: 52.52, Longitude: 13.405, Accuracy: 100}}
+	want := "GREGALE_BROWSER_DOWNLOAD_MAX_MB=0 GREGALE_BROWSER_LOCALE=de-DE GREGALE_BROWSER_TIMEZONE=Europe/Berlin " +
+		"GREGALE_BROWSER_GEO=52.52,13.405,100 gregale-browser --live-viewers 0"
+	if got := sandboxBrowserStartCommand(api.PlanFree, loc); got != want {
+		t.Errorf("start command %q; want %q", got, want)
+	}
+	bad := api.SandboxLocaleSettings{Locale: "de;reboot"}
+	if got := sandboxBrowserStartCommand(api.PlanFree, bad); got != "GREGALE_BROWSER_DOWNLOAD_MAX_MB=0 gregale-browser --live-viewers 0" {
+		t.Errorf("a bad locale reached the start command: %q", got)
 	}
 }

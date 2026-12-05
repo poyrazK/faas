@@ -44,7 +44,13 @@ func newWebMetalManager(t *testing.T) (*Manager, string) {
 		t.Skip("set FAAS_TEST_KERNEL and FAAS_TEST_AGENT_RUN_BASE (an agent-base with the sandbox browser)")
 	}
 	withCgroupRootAt(t, "/sys/fs/cgroup")
-	m := NewManager(wire.ExecRunner{}, newMetalVMM(t, 120*time.Second), Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)
+	vmm := newMetalVMM(t, 120*time.Second)
+	// A test host's disk is not a node's: keep a floor, but not the 20 GB
+	// default a shared 60 GB test volume rarely has free.
+	if err := vmm.SetSandboxMinFreeDiskGB(1); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(wire.ExecRunner{}, vmm, Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)
 	// The test host has no tenant egress gateway; web sessions leave from
 	// the node, as on development fleets.
 	m.WithSandboxWebNodeEgress(true)

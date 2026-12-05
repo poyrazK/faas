@@ -38,7 +38,8 @@ func (f *fakeStore) CreateEgressProxy(_ context.Context, p agentstore.NewEgressP
 }
 
 func proxyRow(p agentstore.NewEgressProxy) agentstore.EgressProxy {
-	return agentstore.EgressProxy{ID: p.ID, Name: p.Name, Host: p.Host, Port: p.Port, Scheme: p.Scheme, AUPAcceptedBy: p.AUPAcceptedBy}
+	return agentstore.EgressProxy{ID: p.ID, Name: p.Name, Host: p.Host, Port: p.Port, Scheme: p.Scheme, AUPAcceptedBy: p.AUPAcceptedBy,
+		Country: p.Country}
 }
 
 func (f *fakeStore) EgressProxies(_ context.Context, accountID string) ([]agentstore.EgressProxy, error) {
@@ -53,15 +54,15 @@ func (f *fakeStore) EgressProxies(_ context.Context, accountID string) ([]agents
 	return out, nil
 }
 
-func (f *fakeStore) EgressProxyID(_ context.Context, accountID, name string) (string, error) {
+func (f *fakeStore) EgressProxyRef(_ context.Context, accountID, name string) (agentstore.EgressProxyRef, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, p := range f.proxies {
 		if p.AccountID == accountID && p.Name == name {
-			return p.ID, nil
+			return agentstore.EgressProxyRef{ID: p.ID, Country: p.Country}, nil
 		}
 	}
-	return "", agentstore.ErrNotFound
+	return agentstore.EgressProxyRef{}, agentstore.ErrNotFound
 }
 
 func (f *fakeStore) DeleteEgressProxy(_ context.Context, accountID, name string) error {

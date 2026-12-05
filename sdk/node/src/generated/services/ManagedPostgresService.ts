@@ -2380,7 +2380,7 @@ export class ManagedPostgresService {
   }
   /**
    * Write data through MCP data tools
-   * Sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval for every request (production category, on any app). Update needs at least one filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only.
+   * Sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval for every request (production category, on any app). Update needs at least one filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs both deploy:write and data:read, because the answer carries the written rows.
    * @returns DataAPIMCPResponse The Data API's answer to the write
    * @returns Problem Validation, approval, read-only, disabled tools or unreachable Data API
    * @throws ApiError
@@ -2407,7 +2407,7 @@ export class ManagedPostgresService {
   }
   /**
    * Delete rows through MCP data tools
-   * Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete category). A filter is required.
+   * Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete category). A filter is required. An API key needs both deploy:write and data:read, because the answer carries the deleted rows.
    * @returns DataAPIMCPResponse The Data API's answer to the delete
    * @returns Problem Validation, approval, read-only, disabled tools or unreachable Data API for a delete
    * @throws ApiError

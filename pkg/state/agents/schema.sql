@@ -282,7 +282,12 @@ CREATE TABLE sandbox_sessions (
  forked_from uuid,
  resume_not_before timestamptz,
  egress_proxy_id uuid,
- max_actions integer
+ max_actions integer,
+ locale text,
+ timezone text,
+ geo_latitude double precision,
+ geo_longitude double precision,
+ geo_accuracy_m integer
 );
 
 CREATE TABLE sandbox_session_captures (
@@ -485,6 +490,7 @@ CREATE TABLE sandbox_egress_proxies (
  aup_accepted_by uuid NOT NULL,
  aup_accepted_at timestamptz NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
+ country text,
  UNIQUE (account_id, name)
 );
 CREATE TABLE sandbox_browser_challenges (
