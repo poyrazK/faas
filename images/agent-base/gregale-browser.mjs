@@ -230,7 +230,7 @@ function launch(profile, extra, settings = localeSettings()) {
     '--disable-domain-reliability', '--metrics-recording-only', '--no-pings', '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${CDP_PORT}`,
     '--remote-allow-origins=*', `--user-data-dir=${profile}`, ...browserIdentityArgs(chromiumUserAgent(chromiumPath())),
     ...localeArgs(settings), ...extra, 'about:blank'];
-  const env = settings.timezone ? { ...process.env, TZ: settings.timezone } : process.env;
+  const env = { ...process.env, ...localeEnv(settings) };
   return spawn(chromiumPath(), args, { stdio: ['ignore', 'inherit', 'inherit'], env });
 }
 
@@ -250,6 +250,24 @@ export function localeSettings(env = process.env) {
   const geo = (env.GREGALE_BROWSER_GEO || '').split(',').map(Number);
   if (geo.length === 3 && geo.every(Number.isFinite) && Math.abs(geo[0]) <= 90 && Math.abs(geo[1]) <= 180 && geo[2] >= 1 && geo[2] <= 100000) {
     out.geo = { latitude: geo[0], longitude: geo[1], accuracy: geo[2] };
+  }
+  return out;
+}
+
+// localeEnv is Chromium's environment for settings: TZ for its zone, and
+// LANG and LANGUAGE, from which ICU takes the default locale Intl formats
+// with (--lang alone leaves it en-US in headless Chromium).
+export function localeEnv(settings) {
+  const out = {};
+  if (settings.timezone) {
+    out.TZ = settings.timezone;
+  }
+  if (settings.locale) {
+    const [lang, ...rest] = settings.locale.split('-');
+    const region = rest.find((p) => p.length === 2);
+    const posix = region ? `${lang.toLowerCase()}_${region.toUpperCase()}` : lang.toLowerCase();
+    out.LANG = `${posix}.UTF-8`;
+    out.LANGUAGE = posix;
   }
   return out;
 }

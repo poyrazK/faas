@@ -66,9 +66,9 @@ shell; a guest from before this ADR ignores the variables.
 
 `gregale-browser`:
 
-- starts Chromium with `TZ`, `--lang` and `--accept-lang` (the
-  `Accept-Language` header): the zone, `navigator.language` and `Intl`
-  follow them. They are not DevTools overrides, because Blink lets one
+- starts Chromium with `TZ`, `LANG`/`LANGUAGE` (ICU's default locale,
+  which `Intl` formats with), `--lang` (`navigator.language`) and
+  `--accept-lang` (the `Accept-Language` header). They are not DevTools overrides, because Blink lets one
   DevTools client hold a locale or timezone override and refuses a
   second: a customer's Playwright `locale` or `timezoneId` keeps working.
 - with a location, keeps a browser-level DevTools session, as downloads do,

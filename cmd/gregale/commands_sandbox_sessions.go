@@ -63,7 +63,7 @@ func cmdSandboxSessions(args []string) int {
 // cmdSandboxSessionCreate queues sessions alike: one create, or with
 // --count above 1 one batch that is admitted whole or not at all.
 func cmdSandboxSessionCreate(args []string) int {
-	flags, positional := splitArgsForFlags(args)
+	flags, positional := splitArgsForFlags(args, "browser", "record")
 	fs := newFlagSet("sandbox session create", flag.ContinueOnError)
 	count := fs.Int("count", 1, "sessions to start, within the plan's SandboxBatchCreateMax")
 	preset := fs.String("preset", "", "the harness preset (default codex)")
