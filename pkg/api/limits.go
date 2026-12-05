@@ -22113,3 +22113,11 @@ func SessionActionsCap(limit, sessionMax int) int {
 	}
 	return limit
 }
+
+// Sandbox session locations (ADR-20261204171327 §1): a browser session's
+// geolocation is at most SandboxGeoAccuracyMaxM metres uncertain, and one
+// that names none is SandboxGeoAccuracyDefaultM.
+var (
+	SandboxGeoAccuracyMaxM     = 100000
+	SandboxGeoAccuracyDefaultM = 100
+)

@@ -43,6 +43,15 @@ const (
 	// reaches its thread within about one interval.
 	runCallbackBatch    = 64
 	runCallbackInterval = 5 * time.Second
+	// sandboxActionInterval paces gregale_browser and gregale_desktop action
+	// results on their own: an agent waits on each one before its next
+	// step, so the 5 s run cadence would add up to 5 s to every click. The
+	// undelivered query reads a partial index of ended, undelivered actions.
+	sandboxActionInterval = 250 * time.Millisecond
+	// sandboxActionLogEvery bounds the warning of a delivery that keeps
+	// failing: retried every sandboxActionInterval, it would log 4 times a
+	// second.
+	sandboxActionLogEvery = time.Minute
 	// runOutcomeTextMax keeps a long outcome message from crowding out the
 	// rest of the tool result.
 	runOutcomeTextMax = 1024
@@ -151,6 +160,9 @@ func (h *Handler) RunRunCallbacks(ctx context.Context) {
 	if (h.RunCallbacks == nil && h.TaskCallbacks == nil && h.PipelineCallbacks == nil && h.SandboxTasks == nil && h.BrowserSessions == nil) || !h.callbacksConfigured() {
 		return
 	}
+	if h.BrowserSessions != nil {
+		go h.runSandboxActionCallbacks(ctx)
+	}
 	ticker := time.NewTicker(runCallbackInterval)
 	defer ticker.Stop()
 	for {
@@ -171,10 +183,38 @@ func (h *Handler) RunRunCallbacks(ctx context.Context) {
 		if _, err := h.DeliverSandboxTasks(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
 			h.Log.Warn("agent browse results", "err", err)
 		}
-		if _, err := h.DeliverSandboxActions(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
-			h.Log.Warn("agent browser actions", "err", err)
-		}
 		h.sweepGitHubSubscriptions(ctx)
+	}
+}
+
+// runSandboxActionCallbacks publishes ended browser and desktop actions
+// into their threads every sandboxActionInterval until ctx ends. Every apid
+// runs it and nothing claims the rows: two passes over one action publish
+// it once, because the inbox append is keyed by the tool call
+// (callbackIdempotencyKey, unique per channel), and marking it delivered
+// twice is harmless. A delivery that keeps failing is retried on every
+// pass, so its warning is logged at most once per sandboxActionLogEvery.
+func (h *Handler) runSandboxActionCallbacks(ctx context.Context) {
+	ticker := time.NewTicker(sandboxActionInterval)
+	defer ticker.Stop()
+	var lastLog time.Time
+	suppressed := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		_, err := h.DeliverSandboxActions(ctx)
+		if err == nil || ctx.Err() != nil || h.Log == nil {
+			continue
+		}
+		if now := time.Now(); now.Sub(lastLog) >= sandboxActionLogEvery {
+			h.Log.Warn("agent sandbox actions", "err", err, "suppressed", suppressed)
+			lastLog, suppressed = now, 0
+		} else {
+			suppressed++
+		}
 	}
 }
 

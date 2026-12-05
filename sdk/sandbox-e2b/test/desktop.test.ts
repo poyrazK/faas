@@ -115,6 +115,7 @@ test('actions run gregale-desktop as an argv with DISPLAY', async () => {
   await d.leftClick(10, 20);
   await d.rightClick(1, 2);
   await d.doubleClick(3, 4);
+  await d.tripleClick(3, 4);
   await d.middleClick();
   await d.moveMouse(5, 6);
   await d.mousePress('right');
@@ -130,6 +131,7 @@ test('actions run gregale-desktop as an argv with DISPLAY', async () => {
     ['click', '10', '20', '--button', 'left'],
     ['click', '1', '2', '--button', 'right'],
     ['click', '3', '4', '--button', 'left', '--double'],
+    ['click', '3', '4', '--button', 'left', '--triple'],
     ['cursor'],
     ['click', '17', '42', '--button', 'middle'],
     ['move', '5', '6'],
