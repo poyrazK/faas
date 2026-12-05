@@ -1,7 +1,9 @@
 package api
 
 import (
+	"fmt"
 	"math"
+	"os"
 	"strings"
 	"testing"
 )
@@ -88,6 +90,24 @@ func TestSandboxDeviceSettingsBrowserEnv(t *testing.T) {
 	} {
 		if bad.Problem() == "" {
 			t.Errorf("%+v passed", bad)
+		}
+	}
+}
+
+// gregale-browser checks the device again against the bounds in
+// limits.go; this keeps its copy of them the same.
+func TestGuestDeviceBoundsMatchLimits(t *testing.T) {
+	src, err := os.ReadFile("../../images/agent-base/gregale-browser.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		fmt.Sprintf("width >= %d && width <= %d && height >= %d && height <= %d && scale >= 1 && scale <= %g",
+			SandboxViewportMinPx, SandboxViewportMaxWidthPx, SandboxViewportMinPx, SandboxViewportMaxHeightPx, SandboxViewportMaxScale),
+		fmt.Sprintf("ua.length >= 1 && ua.length <= %d", SandboxUserAgentMaxLen),
+	} {
+		if !strings.Contains(string(src), want) {
+			t.Errorf("gregale-browser.mjs does not check %q", want)
 		}
 	}
 }

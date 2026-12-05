@@ -733,6 +733,8 @@ def _viewport(vp: Optional[Tuple[float, ...]], mobile: bool) -> Optional[Dict[st
         return None
     if len(vp) not in (2, 3):
         raise InvalidArgumentException("viewport is (width, height) or (width, height, scale)")
+    if any(float(v) != int(v) for v in vp[:2]):
+        raise InvalidArgumentException("viewport width and height are whole CSS pixels")
     out: Dict[str, Any] = {"width": int(vp[0]), "height": int(vp[1])}
     if len(vp) == 3:
         out["scale"] = float(vp[2])

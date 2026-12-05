@@ -296,9 +296,51 @@ export function sessionViewport(settings = deviceSettings()) {
 // deviceUserAgent is template with {chrome} replaced by the Chromium
 // version desktopUA names (desktopUserAgent's), for a device user agent
 // that keeps the session's real version.
+//
+// Without a version it answers '' when template needs one: no override
+// beats a user agent with a hole in it.
 export function deviceUserAgent(template, desktopUA) {
-  const version = /Chrome\/(\d+\.\d+\.\d+\.\d+)/.exec(desktopUA || '')?.[1] || '';
+  const version = chromiumVersion(desktopUA);
+  if (!version && template.includes('{chrome}')) {
+    return '';
+  }
   return template.replaceAll('{chrome}', version);
+}
+
+// chromiumVersion is the full version desktopUA (desktopUserAgent's) names,
+// or ''.
+function chromiumVersion(desktopUA) {
+  return /Chrome\/(\d+\.\d+\.\d+\.\d+)/.exec(desktopUA || '')?.[1] || '';
+}
+
+// userAgentMetadata is the client-hints identity (Sec-CH-UA-*,
+// navigator.userAgentData) for an Android device user agent, so the hints
+// say what the user agent says. Any other user agent gets none: Chromium then
+// sends no client hints, as Chrome on iOS (WebKit) does not either.
+export function userAgentMetadata(ua, desktopUA) {
+  const android = /\(Linux; Android ([\d.]+); ([^)]+)\)/.exec(ua);
+  const version = chromiumVersion(desktopUA);
+  if (!android || !version) {
+    return null;
+  }
+  const major = version.split('.')[0];
+  return {
+    brands: [{ brand: 'Chromium', version: major }, { brand: 'Not_A Brand', version: '24' }],
+    fullVersionList: [{ brand: 'Chromium', version }, { brand: 'Not_A Brand', version: '24.0.0.0' }],
+    platform: 'Android', platformVersion: android[1], architecture: '', model: android[2], mobile: /\bMobile\b/.test(ua),
+  };
+}
+
+// screenshotParams are Page.captureScreenshot's for a page whose viewport
+// is view: a high-density device is captured at one image pixel per CSS
+// pixel, so a phone's screenshot stays the size of its viewport rather than
+// three times it, and within the action's size cap.
+export function screenshotParams(view) {
+  const params = { format: 'jpeg', quality: 70 };
+  if (view && view.dpr > 1 && view.width > 0 && view.height > 0) {
+    params.clip = { x: view.x, y: view.y, width: view.width, height: view.height, scale: 1 / view.dpr };
+  }
+  return params;
 }
 
 // userAgentPlatform is navigator.platform for a user agent's device, or ''
@@ -364,6 +406,9 @@ export function localePageCommands(settings) {
       // The override replaces Accept-Language too: keep the session's.
       ua.acceptLanguage = localeArgs(settings)[1].slice('--accept-lang='.length);
     }
+    if (settings.userAgentMetadata) {
+      ua.userAgentMetadata = settings.userAgentMetadata;
+    }
     out.push(['Emulation.setUserAgentOverride', ua]);
   }
   return out;
@@ -401,8 +446,9 @@ const localeWatch = {
 // a page whose override failed still runs. The location permission is
 // granted to every origin: the page still asks for it.
 async function watchLocale(port = CDP_PORT, settings = localeSettings()) {
-  const ua = settings.userAgent ? deviceUserAgent(settings.userAgent, chromiumUserAgent(chromiumPath())) : '';
-  const commands = localePageCommands({ ...settings, userAgent: ua });
+  const desktopUA = settings.userAgent ? chromiumUserAgent(chromiumPath()) : '';
+  const ua = settings.userAgent ? deviceUserAgent(settings.userAgent, desktopUA) : '';
+  const commands = localePageCommands({ ...settings, userAgent: ua, userAgentMetadata: ua ? userAgentMetadata(ua, desktopUA) : null });
   if (commands.length === 0) {
     return;
   }
@@ -1442,7 +1488,8 @@ export async function actOn(port, args) {
       page.challenge = challenge;
     }
     if (args.screenshot) {
-      const shot = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 70 });
+      const view = await evaluate('({x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, dpr: devicePixelRatio})').catch(() => null);
+      const shot = await cdp.send('Page.captureScreenshot', screenshotParams(view));
       const image = Buffer.from(shot.data, 'base64');
       writeFileSync(args.screenshot, image, { mode: 0o600 });
       page.screenshot_bytes = image.length;
@@ -2178,7 +2225,7 @@ header{display:flex;gap:12px;align-items:center;padding:8px 16px;border-bottom:1
 button{font:inherit;padding:6px 12px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);cursor:pointer}
 button[hidden]{display:none}#tabs{display:flex;gap:6px;padding:6px 16px;overflow-x:auto;border-bottom:1px solid var(--line)}
 #tabs button{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}#tabs button.active{border-color:var(--accent)}
-main{padding:16px;display:flex;justify-content:center}#screen{max-width:100%;border:1px solid var(--line);background:#fff;outline:none}
+main{padding:16px;display:flex;justify-content:center}#screen{max-width:100%;height:auto;border:1px solid var(--line);background:#fff;outline:none}
 #screen.control{cursor:default;box-shadow:0 0 0 2px var(--accent)}#note{padding:0 16px;color:var(--muted)}
 </style></head><body>
 <header><span id="status">Connecting…</span><span id="url"></span>
@@ -2196,7 +2243,7 @@ const mods=(e)=>(e.altKey?1:0)|(e.ctrlKey?2:0)|(e.metaKey?4:0)|(e.shiftKey?8:0);
 const btn=(e)=>['left','middle','right'][e.button]||'left';
 function open(){ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
 ws.onmessage=(ev)=>{const m=JSON.parse(ev.data);if(m.type==='hello'){mode=m.mode;}else if(m.type==='control'){mode=m.mode;holder=m.holder;}
-else if(m.type==='frame'){screen.src='data:image/jpeg;base64,'+m.data;size={width:m.width,height:m.height};}
+else if(m.type==='frame'){screen.src='data:image/jpeg;base64,'+m.data;if(m.width!==size.width||m.height!==size.height){screen.width=m.width;screen.height=m.height;}size={width:m.width,height:m.height};}
 else if(m.type==='tabs'){const n=$('tabs');n.replaceChildren(...m.tabs.map((t)=>{const b=document.createElement('button');b.textContent=t.title||t.url||('Tab '+t.tab);
 b.title=t.url;if(t.active){b.className='active';$('url').textContent=t.url;}b.onclick=()=>sendj({type:'tab',tab:t.tab});return b;}));}status();};
 ws.onclose=()=>{$('status').textContent='Disconnected; reconnecting…';setTimeout(open,2000);};}

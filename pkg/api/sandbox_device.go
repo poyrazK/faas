@@ -137,7 +137,7 @@ func (s SandboxDeviceSettings) IsZero() bool { return s.Viewport == nil && s.Use
 func (s SandboxDeviceSettings) Problem() string {
 	switch {
 	case s.UserAgent != "" && !ValidSandboxUserAgent(s.UserAgent):
-		return "user_agent must be 1 to 512 printable ASCII characters"
+		return fmt.Sprintf("user_agent must be 1 to %d printable ASCII characters", SandboxUserAgentMaxLen)
 	case s.Viewport != nil && s.Viewport.Scale == 0:
 		return "viewport.scale must be set"
 	case s.Viewport != nil:

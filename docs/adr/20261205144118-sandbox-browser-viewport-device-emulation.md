@@ -98,7 +98,13 @@ this ADR ignores the variables and starts at 1280×800.
   the input clamp use the session's viewport instead of 1280×800.
 
 Screenshots (`--screenshot`, `gregale_browser`'s `screenshot: true`)
-capture the emulated viewport.
+capture the emulated viewport at one image pixel per CSS pixel, so a
+high-density device's screenshot stays within the action's size cap. The
+live viewer takes each frame's shape.
+
+An Android device's user agent override carries matching client hints
+(`userAgentMetadata`: platform, version, model, mobile). Chrome on iOS
+sends none, so an iOS device's override has none either.
 
 ### 4. Surfaces
 
@@ -116,11 +122,9 @@ capture the emulated viewport.
 - Release skew: new proto fields and guest variables are ignored by older
   vmmd and guests, which start at 1280×800 as today.
 - Six nullable columns, expand-only.
-- The user agent override covers pages, not service workers. A service
-  worker a page starts sends the desktop user agent. This is documented.
-- Client hints (`Sec-CH-UA-*`) are not overridden. Chromium omits the
-  high-entropy hints when the user agent is overridden, and sites fall back
-  to the user agent.
+- The overrides cover the default context's pages. Out-of-process iframes,
+  workers and service workers keep the desktop user agent. This is
+  documented.
 
 ## Alternatives considered
 

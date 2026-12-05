@@ -31,7 +31,8 @@ let ua = '';
 // mobile page without one lays out at 980 px, as on a real phone.
 const page = '<meta name="viewport" content="width=device-width,initial-scale=1"><script>' +
   'const o = {w: innerWidth, h: innerHeight, sw: screen.width, dpr: devicePixelRatio, touch: navigator.maxTouchPoints,' +
-  ' coarse: matchMedia("(pointer: coarse)").matches, ua: navigator.userAgent, platform: navigator.platform};' +
+  ' coarse: matchMedia("(pointer: coarse)").matches, ua: navigator.userAgent, platform: navigator.platform,' +
+  ' hints: navigator.userAgentData ? [navigator.userAgentData.platform, navigator.userAgentData.mobile] : null};' +
   'document.title = "R" + JSON.stringify(o);' +
   '</script>';
 async function clientOverride(url) {
@@ -103,6 +104,7 @@ func TestMetalSandboxBrowserDevice(t *testing.T) {
 		Coarse   bool    `json:"coarse"`
 		UA       string  `json:"ua"`
 		Platform string  `json:"platform"`
+		Hints    []any   `json:"hints"`
 		Header   string  `json:"header"`
 		Client   string  `json:"client"`
 	}
@@ -116,6 +118,10 @@ func TestMetalSandboxBrowserDevice(t *testing.T) {
 	version := regexp.MustCompile(`Chrome/\d+\.\d+\.\d+\.\d+ Mobile`)
 	if !strings.Contains(got.UA, "Pixel 8") || !version.MatchString(got.UA) || got.Header != got.UA || got.Platform != "Linux armv8l" {
 		t.Errorf("user agent %q header %q platform %q; want the Pixel 8 one with Chromium's version, on the wire too", got.UA, got.Header, got.Platform)
+	}
+	// The client hints say what the user agent says.
+	if len(got.Hints) != 2 || got.Hints[0] != "Android" || got.Hints[1] != true {
+		t.Errorf("navigator.userAgentData %v; want [Android true]", got.Hints)
 	}
 	// The session's device leaves a customer's own context override free.
 	if got.Client != "ok ok" {

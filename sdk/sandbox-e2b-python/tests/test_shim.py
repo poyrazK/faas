@@ -316,6 +316,8 @@ class ShimTest(unittest.TestCase):
         with self.assertRaises(InvalidArgumentException):
             Sandbox.create("base", browser=True, viewport=(768,), **self.opts)
         with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", browser=True, viewport=(390.9, 844), **self.opts)
+        with self.assertRaises(InvalidArgumentException):
             Sandbox.create("base", browser=True, mobile=True, **self.opts)
 
     def test_create_sets_locale_timezone_and_geolocation(self) -> None:
