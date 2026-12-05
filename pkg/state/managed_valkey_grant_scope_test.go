@@ -51,3 +51,30 @@ func TestMemStoreManagedValkeyGrantScope(t *testing.T) {
 		t.Fatalf("rebound grant scope = %q, want stg", got.Scope)
 	}
 }
+
+// The cost report labels a cache's usage from the history, which keeps
+// every cache an account made (prod hunt 2026-12-05: a deleted cache lost
+// its "(Redis cache)" label).
+func TestMemStoreManagedValkeyCacheHistory(t *testing.T) {
+	ctx := context.Background()
+	m := NewMemStore()
+	acct, err := m.CreateAccount(ctx, "cache-history@local", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := m.CreateApp(ctx, App{AccountID: acct.ID, Slug: "sessions", Type: AppTypeApp, Status: AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CreateManagedValkeyCache(ctx, ManagedValkeyCache{AppID: app.ID, AccountID: acct.ID, MemoryMB: 32, EvictionPolicy: "allkeys-lru"}); err != nil {
+		t.Fatal(err)
+	}
+	m.managedValkeyCaches.Delete(app.ID) // what a purge leaves behind
+	ids, err := m.ManagedValkeyCacheHistoryAppIDs(ctx, acct.ID)
+	if err != nil || len(ids) != 1 || ids[0] != app.ID {
+		t.Fatalf("history = %v, %v; want [%s]", ids, err, app.ID)
+	}
+	if other, _ := m.ManagedValkeyCacheHistoryAppIDs(ctx, "other-account"); len(other) != 0 {
+		t.Fatalf("another account sees %v", other)
+	}
+}

@@ -143,7 +143,7 @@ func cmdRedisGet(args []string) int {
 		return jsonOut(writeJSON(cache))
 	}
 	_, _ = fmt.Fprintf(osStdout, "Name:      %s\nEngine:    %s\nHost:      %s:%d\nMemory:    %d MB\nEviction:  %s\nIdle park: %ds\nStatus:    %s\n",
-		cache.Name, cache.Engine, cache.Host, cache.Port, cache.MemoryMB, cache.EvictionPolicy, cache.IdleTimeoutS, cache.Status)
+		cache.Name, cache.Engine, cache.Host, cache.Port, cache.MemoryMB, cache.EvictionPolicy, cache.IdleTimeoutS, redisCacheStatus(cache))
 	_, _ = fmt.Fprintf(osStdout, "Billed:    %d MB VM while running (about %d GB-h a month if it never parks)\n",
 		api.ManagedValkeyVMRAMMB(cache.MemoryMB), api.ManagedValkeyAlwaysOnGBHours(cache.MemoryMB))
 	if bound := redisBoundApps(cache); len(bound) > 0 {
@@ -151,6 +151,19 @@ func cmdRedisGet(args []string) int {
 	}
 	printRedisUsage(cache.Usage)
 	return 0
+}
+
+// redisCacheStatus is what `redis get` shows: running, starting or parked
+// (with its next connection waking it). An older apid sends only the app
+// status, whose evicted_cold means parked.
+func redisCacheStatus(cache api.RedisCache) string {
+	switch {
+	case cache.State == "parked" || (cache.State == "" && cache.Status == "evicted_cold"):
+		return "parked (the next connection wakes it with its data)"
+	case cache.State != "":
+		return cache.State
+	}
+	return cache.Status
 }
 
 // redisBoundApps names each bound app, with the environment a binding serves
@@ -329,6 +342,10 @@ func cmdRedisUpgrade(args []string) int {
 func printRedisChange(out api.RedisCacheChange, verb string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(out))
+	}
+	if out.UpToDate {
+		_, _ = fmt.Fprintf(osStdout, "Redis cache %s already runs the current Valkey release; nothing changed.\n", out.Cache.Name)
+		return 0
 	}
 	_, _ = fmt.Fprintf(osStdout, "%s Redis cache %s (%d MB, %s). The new VM copies the data before it serves; open connections are closed at the switch, so clients reconnect. Deployment %s.\n",
 		verb, out.Cache.Name, out.Cache.MemoryMB, out.Cache.EvictionPolicy, out.DeploymentID)

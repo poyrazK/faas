@@ -54003,6 +54003,17 @@ CREATE TABLE public.managed_valkey_cache_grants (
 
 
 --
+-- Name: managed_valkey_cache_history; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_valkey_cache_history (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: managed_valkey_cache_samples; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -79067,6 +79078,14 @@ ALTER TABLE ONLY public.managed_valkey_cache_grants
 
 
 --
+-- Name: managed_valkey_cache_history managed_valkey_cache_history_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_valkey_cache_history
+    ADD CONSTRAINT managed_valkey_cache_history_pkey PRIMARY KEY (app_id);
+
+
+--
 -- Name: managed_valkey_cache_samples managed_valkey_cache_samples_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -93698,6 +93717,13 @@ CREATE INDEX managed_valkey_cache_grants_account_idx ON public.managed_valkey_ca
 --
 
 CREATE INDEX managed_valkey_cache_grants_app_idx ON public.managed_valkey_cache_grants USING btree (app_id);
+
+
+--
+-- Name: managed_valkey_cache_history_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_valkey_cache_history_account_idx ON public.managed_valkey_cache_history USING btree (account_id);
 
 
 --

@@ -107,7 +107,36 @@ func (s *server) getRedisCache(w http.ResponseWriter, r *http.Request, acct stat
 		}
 	}
 	response.Usage = s.redisCacheUsage(r.Context(), app.ID)
+	response.State = s.redisCacheState(r.Context(), app)
 	writeJSON(w, http.StatusOK, response)
+}
+
+// Cache states `gregale redis get` shows.
+const (
+	redisCacheStateRunning  = "running"
+	redisCacheStateStarting = "starting"
+	redisCacheStateParked   = "parked"
+)
+
+// redisCacheState reads whether the cache's VM is running, starting or
+// parked from its latest instances. A failed read answers empty, and the
+// CLI falls back to the app status.
+func (s *server) redisCacheState(ctx context.Context, app state.App) string {
+	instances, err := s.store.ListLatestInstancesForApp(ctx, app.ID, api.DefaultInstanceHistoryLimit)
+	if err != nil {
+		s.log.WarnContext(ctx, "apid: redis get: read instances", "app_id", app.ID, "err", err)
+		return ""
+	}
+	out := redisCacheStateParked
+	for _, instance := range instances {
+		switch state.State(instance.State) {
+		case state.StateRunning:
+			return redisCacheStateRunning
+		case state.StateWaking, state.StateColdBooting:
+			out = redisCacheStateStarting
+		}
+	}
+	return out
 }
 
 // redisCacheUsage is the cache's latest usage sample, or nil when there is
@@ -354,10 +383,38 @@ func (s *server) deleteRedisCache(w http.ResponseWriter, r *http.Request, acct s
 		s.refuseRedisChange(w, r, app, problem, nil)
 		return
 	}
+	s.dropDeletedAppBindings(r.Context(), acct, app)
 	// The ordinary app delete tears down the VM and its snapshots; the
 	// marker row goes with the app (ON DELETE CASCADE at purge).
 	r.SetPathValue("slug", app.Slug)
 	s.deleteApp(w, r, acct)
+}
+
+// dropDeletedAppBindings removes the cache's bindings held by soft-deleted
+// apps, and the URL each one set, before the cache goes. A deleted app does
+// not block the delete, but restoring it brought back a URL to a deleted
+// cache with no warning (prod hunt 2026-12-05). Failures are logged: the
+// cache's delete still proceeds and the proxy refuses the dangling URL.
+func (s *server) dropDeletedAppBindings(ctx context.Context, acct state.Account, cacheApp state.App) {
+	reader, ok := s.store.(state.ManagedValkeyDeletedGrantsReader)
+	grants, isGrantStore := s.store.(state.ManagedValkeyGrantStore)
+	if !ok || !isGrantStore {
+		return
+	}
+	held, err := reader.ListManagedValkeyCacheGrantsOfDeletedApps(ctx, cacheApp.ID)
+	if err != nil {
+		s.log.WarnContext(ctx, "apid: redis delete: list deleted apps' bindings", "cache_app_id", cacheApp.ID, "err", err)
+		return
+	}
+	url := api.ManagedValkeyURL(cacheApp.Slug)
+	for _, grant := range held {
+		if grant.EnvKey != "" {
+			s.dropCacheVariable(ctx, acct, state.App{ID: grant.AppID}, state.ManagedValkeyGrantScope(grant.Scope), grant.EnvKey, url)
+		}
+		if _, err := grants.RevokeManagedValkeyCacheGrant(ctx, cacheApp.ID, grant.AppID); err != nil && !errors.Is(err, state.ErrNotFound) {
+			s.log.WarnContext(ctx, "apid: redis delete: drop deleted app's binding", "cache_app_id", cacheApp.ID, "app_id", grant.AppID, "err", err)
+		}
+	}
 }
 
 // redisCacheStillBound refuses to delete a cache live apps are bound to.
@@ -539,7 +596,30 @@ func (s *server) upgradeRedisCache(w http.ResponseWriter, r *http.Request, acct 
 		s.refuseRedisChange(w, r, app, problem, nil)
 		return
 	}
+	// A cache already on the current release needs no new VM; a handoff
+	// would only close every open connection (prod hunt 2026-12-05). One
+	// that outgrew its plan still goes to the handoff, which refuses it.
+	fits := api.ManagedValkeyVMRAMMB(cache.MemoryMB) <= api.MustLimitsFor(acct.Plan).RAMMB
+	if fits && s.redisRunsCurrentImage(r.Context(), app) {
+		writeJSON(w, http.StatusOK, api.RedisCacheChange{Cache: redisCacheResponse(app, cache), UpToDate: true})
+		return
+	}
 	s.handOffRedisCache(w, r, acct, app, cache)
+}
+
+// redisRunsCurrentImage reports whether every live deployment of the cache
+// runs ManagedValkeyImage. A failed read answers false, so the update runs.
+func (s *server) redisRunsCurrentImage(ctx context.Context, app state.App) bool {
+	live, err := s.store.LiveDeployments(ctx, app.ID)
+	if err != nil || len(live) == 0 {
+		return false
+	}
+	for _, dep := range live {
+		if dep.ImageDigest != api.ManagedValkeyImage {
+			return false
+		}
+	}
+	return true
 }
 
 // beginRedisCacheChange takes the cache's change lock and re-reads the
@@ -692,6 +772,12 @@ func (s *server) restartRedisCache(w http.ResponseWriter, r *http.Request, acct 
 	}
 	if app.Status != state.AppActive {
 		s.refuseRedisChange(w, r, app, redisRestartRefusal(app), nil)
+		return
+	}
+	// A restart during a resize or update would restart the VM the handoff
+	// is copying from (prod hunt 2026-12-05).
+	if problem := s.redisChangeInFlight(r.Context(), app); problem != nil {
+		s.refuseRedisChange(w, r, app, problem, nil)
 		return
 	}
 	query := r.URL.Query()

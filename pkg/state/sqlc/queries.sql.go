@@ -56693,6 +56693,49 @@ func (q *Queries) ListManagedValkeyCacheGrants(ctx context.Context, db DBTX, cac
 	return items, nil
 }
 
+const listManagedValkeyCacheGrantsOfDeletedApps = `-- name: ListManagedValkeyCacheGrantsOfDeletedApps :many
+SELECT g.app_id, g.env_key, g.source, g.scope
+FROM managed_valkey_cache_grants g
+JOIN apps a ON a.id = g.app_id
+WHERE g.cache_app_id = $1::uuid
+  AND (a.status = 'deleted' OR a.deleted_at IS NOT NULL)
+ORDER BY g.app_id
+`
+
+type ListManagedValkeyCacheGrantsOfDeletedAppsRow struct {
+	AppID  pgtype.UUID
+	EnvKey string
+	Source string
+	Scope  string
+}
+
+// A cache's bindings held by soft-deleted apps. Deleting the cache drops
+// them, so a restored app never comes back with a URL to a deleted cache.
+func (q *Queries) ListManagedValkeyCacheGrantsOfDeletedApps(ctx context.Context, db DBTX, cacheAppID pgtype.UUID) ([]ListManagedValkeyCacheGrantsOfDeletedAppsRow, error) {
+	rows, err := db.Query(ctx, listManagedValkeyCacheGrantsOfDeletedApps, cacheAppID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListManagedValkeyCacheGrantsOfDeletedAppsRow{}
+	for rows.Next() {
+		var i ListManagedValkeyCacheGrantsOfDeletedAppsRow
+		if err := rows.Scan(
+			&i.AppID,
+			&i.EnvKey,
+			&i.Source,
+			&i.Scope,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMatchingEventSubscriptionsForAccount = `-- name: ListMatchingEventSubscriptionsForAccount :many
 select s.id, s.account_id, s.app_id, s.source, s.type, s.filter, s.enabled, s.created_at, s.updated_at, s.routing_retry_policy, s.schema_versions, s.acknowledgment_lease_seconds, s.deployment_scope, s.environment_id, s.clone_paused
 from event_subscriptions s

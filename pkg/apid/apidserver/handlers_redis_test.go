@@ -273,9 +273,15 @@ func TestRedisCacheResizeAndUpgradeHandOff(t *testing.T) {
 	if err := e.store.UpdateDeploymentStatus(ctx, dep.ID, state.DeployLive, ""); err != nil {
 		t.Fatal(err)
 	}
+	// The live VM already runs the current release: an update deploys
+	// nothing and closes no connection (prod hunt 2026-12-05).
 	up := e.do(t, "POST", "/v1/redis/sessions/upgrade", nil, map[string]string{"Idempotency-Key": "upgrade"})
-	if up.Code != http.StatusAccepted {
-		t.Fatalf("upgrade: %d %s", up.Code, up.Body.String())
+	var upToDate api.RedisCacheChange
+	if up.Code != http.StatusOK || json.Unmarshal(up.Body.Bytes(), &upToDate) != nil || !upToDate.UpToDate || upToDate.DeploymentID != "" {
+		t.Fatalf("upgrade of a current cache: %d %s, want 200 up_to_date", up.Code, up.Body.String())
+	}
+	if latest, err := e.store.LatestDeployment(ctx, app.ID); err != nil || latest.ID != dep.ID {
+		t.Fatalf("an update of a current cache deployed %+v, %v", latest, err)
 	}
 	if rec := e.do(t, "PATCH", "/v1/redis/sessions", api.UpdateRedisCacheRequest{}, map[string]string{"Idempotency-Key": "noop"}); rec.Code != http.StatusBadRequest && rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("empty change: %d", rec.Code)

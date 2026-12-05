@@ -10758,6 +10758,16 @@ WHERE g.account_id = sqlc.arg(account_id)::uuid
   AND a.status <> 'deleted' AND a.deleted_at IS NULL
 ORDER BY g.cache_app_id, a.slug;
 
+-- name: ListManagedValkeyCacheGrantsOfDeletedApps :many
+-- A cache's bindings held by soft-deleted apps. Deleting the cache drops
+-- them, so a restored app never comes back with a URL to a deleted cache.
+SELECT g.app_id, g.env_key, g.source, g.scope
+FROM managed_valkey_cache_grants g
+JOIN apps a ON a.id = g.app_id
+WHERE g.cache_app_id = sqlc.arg(cache_app_id)::uuid
+  AND (a.status = 'deleted' OR a.deleted_at IS NOT NULL)
+ORDER BY g.app_id;
+
 -- name: ListManagedValkeyCacheGrantees :many
 -- The live apps bound to a cache, so deleting it can name them.
 SELECT a.slug FROM managed_valkey_cache_grants g

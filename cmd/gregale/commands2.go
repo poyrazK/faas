@@ -1157,6 +1157,11 @@ func cmdAppsRestore(args []string) int {
 		return jsonOut(writeJSON(app))
 	}
 	PrintOK(osStdout, "Restored %s", app.Slug)
+	// A cache's data is deleted with it: the restored cache is empty (prod
+	// hunt 2026-12-05). Any other app's lookup answers 404 and prints nothing.
+	if _, err := client.GetRedisCache(context.Background(), app.Slug); err == nil {
+		_, _ = fmt.Fprintf(osStdout, "%s is a Redis-compatible cache: its settings are back, but its data was deleted with it, so it starts empty.\n", app.Slug)
+	}
 	return 0
 }
 
@@ -5564,6 +5569,12 @@ func cmdPark(args []string) int {
 			"status": "parked",
 			"state":  "cold",
 		}))
+	}
+	// A cache keeps its data when it parks; "cold" read as emptied (prod
+	// hunt 2026-12-05). Any other app's lookup answers 404.
+	if _, cacheErr := client.GetRedisCache(context.Background(), args[0]); cacheErr == nil {
+		PrintOK(osStdout, "Parked Redis cache %s with its data; its next connection wakes it.", args[0])
+		return 0
 	}
 	PrintOK(osStdout, "Parked (cold)")
 	app, getErr := client.GetApp(context.Background(), args[0])

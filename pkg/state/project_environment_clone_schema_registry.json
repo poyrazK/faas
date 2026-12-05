@@ -24435,6 +24435,7 @@
       "cache_app_id",
       "created_at",
       "env_key",
+      "scope",
       "source"
     ],
     "kind": "operational"
@@ -24817,6 +24818,15 @@
       "start_ms",
       "state",
       "storage_key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_valkey_cache_history",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at"
     ],
     "kind": "operational"
   }

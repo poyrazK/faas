@@ -326,16 +326,20 @@ const (
 
 // RedisCache is one managed cache on the wire.
 type RedisCache struct {
-	Name           string    `json:"name"`
-	AppID          string    `json:"app_id"`
-	MemoryMB       int       `json:"memory_mb"`
-	EvictionPolicy string    `json:"eviction_policy"`
-	IdleTimeoutS   int       `json:"idle_timeout_s"`
-	Engine         string    `json:"engine"`
-	Host           string    `json:"host"`
-	Port           int       `json:"port"`
-	Status         string    `json:"status"`
-	CreatedAt      time.Time `json:"created_at"`
+	Name           string `json:"name"`
+	AppID          string `json:"app_id"`
+	MemoryMB       int    `json:"memory_mb"`
+	EvictionPolicy string `json:"eviction_policy"`
+	IdleTimeoutS   int    `json:"idle_timeout_s"`
+	Engine         string `json:"engine"`
+	Host           string `json:"host"`
+	Port           int    `json:"port"`
+	Status         string `json:"status"`
+	// State says whether the cache's VM is running, starting or parked
+	// (prod hunt 2026-12-05: Status is the app's status, which reads
+	// "active" for a parked cache). Empty from an older apid.
+	State     string    `json:"state,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 	// BoundApps are the apps bound to the cache, sorted. Only GET
 	// /v1/redis/{name} fills it.
 	BoundApps []string `json:"bound_apps,omitempty"`
@@ -396,6 +400,9 @@ type UpdateRedisCacheRequest struct {
 type RedisCacheChange struct {
 	Cache        RedisCache `json:"cache"`
 	DeploymentID string     `json:"deployment_id"`
+	// UpToDate answers an update of a cache that already runs the current
+	// Valkey release: nothing was deployed and no connection was closed.
+	UpToDate bool `json:"up_to_date,omitempty"`
 }
 
 // BindRedisCacheRequest is POST /v1/redis/{name}/bindings.

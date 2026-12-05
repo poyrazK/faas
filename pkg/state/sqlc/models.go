@@ -11047,6 +11047,12 @@ type ManagedValkeyCacheGrant struct {
 	Scope      string
 }
 
+type ManagedValkeyCacheHistory struct {
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
 type ManagedValkeyCacheSample struct {
 	AppID            pgtype.UUID
 	SampledAt        pgtype.Timestamptz
