@@ -574,6 +574,58 @@ func TestSandboxActionsRunInOrderAndEndWithTheSession(t *testing.T) {
 	}
 }
 
+// adr: 20261124075005 — when an action ends, the session's next pending one
+// goes out at once, not on the pump's next tick: an agent waits on each
+// action before its next step.
+func TestSandboxNextActionGoesOutWhenOneEnds(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	const endpoint = "66666666-6666-6666-6666-666666666666"
+	if _, err := pool.Exec(ctx, `INSERT INTO managed_realtime_endpoints VALUES ($1)`, endpoint); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := store.CreateSandbox(ctx, agentstore.SandboxAdmission{AccountID: account, Kind: "ephemeral", Preset: "codex",
+		RAMMB: 1024, NetworkMode: "web", Browser: true, IdleTimeoutSec: 600, ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	act := func(call, kind string, args agentstore.SandboxActionArgs) agentstore.SandboxAction {
+		a, _, err := store.CreateSandboxAction(ctx, account, sb.ID, kind, args, agentstore.SandboxTaskCall{EndpointID: endpoint,
+			ThreadID: "thread-1", ToolCallID: call, IssuedAt: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	act("call_1", "navigate", agentstore.SandboxActionArgs{URL: "https://example.com/"})
+	second := act("call_2", "click", agentstore.SandboxActionArgs{Ref: 4})
+	fake := &fakeSandboxSchedd{scripts: map[string]string{sb.ID: "actions"}}
+	// The pump's own tick never comes: only the first action's end can send
+	// the second. Run starts the pump that waits for it.
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{ActionTick: time.Hour})
+	runCtx, stop := context.WithCancel(ctx)
+	ran := make(chan error, 1)
+	go func() { ran <- sbx.Run(runCtx) }()
+	defer func() {
+		stop()
+		<-ran
+	}()
+	waitFor(t, "ready", func() bool { return sandboxState(t, store, sb.ID).State == agentstore.SandboxReady })
+	if err := sbx.PumpActionsOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the second action, sent when the first ended", func() bool {
+		var state string
+		if err := pool.QueryRow(ctx, `SELECT state FROM sandbox_actions WHERE id=$1`, second.ID).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state == agentstore.SandboxActionDone
+	})
+	if _, err := store.CloseSandbox(ctx, account, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // adr: 20261117091026 §3 — agentd sends a session's domain policy on its
 // start frame, and closes a session with a policy whose node boots it
 // without enforcing one.

@@ -55,6 +55,22 @@ type actionSession struct {
 type sandboxActions struct {
 	mu       sync.Mutex
 	sessions map[string]*actionSession
+	// ended wakes the pump when an action ends, so the session's next
+	// pending one goes out at once rather than on the next tick.
+	ended chan struct{}
+}
+
+// sandboxActionTick is how often the pump looks for pending actions
+// (SandboxConfig.ActionTick). The query runs only while a held session takes
+// actions and runs none, against the sessions' pending rows.
+const sandboxActionTick = 100 * time.Millisecond
+
+// actionEnded wakes the pump; a wake already waiting covers this one.
+func (a *sandboxActions) actionEnded() {
+	select {
+	case a.ended <- struct{}{}:
+	default:
+	}
 }
 
 func (a *sandboxActions) add(ss *session, send func(*scheddpb.SandboxRunRequest) error) {
@@ -81,13 +97,14 @@ func (s *Sandboxes) actionStore() SandboxActionStore {
 
 // pumpActions sends held sessions their next actions until ctx ends.
 func (s *Sandboxes) pumpActions(ctx context.Context) {
-	tick := time.NewTicker(s.scfg.Tick)
+	tick := time.NewTicker(s.scfg.ActionTick)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-s.actions.ended:
 		}
 		if err := s.PumpActionsOnce(ctx); err != nil && ctx.Err() == nil {
 			s.log.Warn("agentd: sandbox action pump failed", "err", err)
@@ -235,6 +252,7 @@ func (s *Sandboxes) endAction(ctx context.Context, as *actionSession, id string,
 		if err := store.FinishSandboxAction(context.WithoutCancel(ctx), id, as.ss.claim.LeaseToken, code, output, shot); err != nil {
 			s.log.Warn("agentd: finish sandbox action", "sandbox_id", as.ss.claim.ID, "action_id", id, "err", err)
 		}
+		s.actions.actionEnded()
 		if code != nil && *code == 0 {
 			s.recordChallenge(ctx, store, as.ss.claim, output)
 		}
