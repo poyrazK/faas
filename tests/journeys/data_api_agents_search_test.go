@@ -45,6 +45,22 @@ CREATE POLICY servers_manage_files ON api.storage_objects
   WITH CHECK ((current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_access') = 'server');
 `
 
+// dataAPIAgentNotesSQL is the scoped agent's table (ADR-20261205134954):
+// its policy reads the gregale_agent claim and the subject, so only the row
+// for journey-bot as svc_journey comes back.
+const dataAPIAgentNotesSQL = `CREATE TABLE api.journey_agent_notes (
+  note text PRIMARY KEY,
+  agent text NOT NULL,
+  subject text NOT NULL
+);
+ALTER TABLE api.journey_agent_notes ENABLE ROW LEVEL SECURITY;
+CREATE POLICY agent_reads_its_notes ON api.journey_agent_notes FOR SELECT
+  USING (agent = current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_agent'
+     AND subject = current_setting('request.jwt.claims', true)::jsonb ->> 'sub');
+INSERT INTO api.journey_agent_notes (note, agent, subject) VALUES
+  ('mine', 'journey-bot', 'svc_journey'), ('another-agents', 'other-bot', 'svc_journey'), ('another-subjects', 'journey-bot', 'svc_other');
+`
+
 // dataAPIJobsSQL is the scheduled job's table and functions
 // (ADR-20261130160000): two expired sessions and one live one; the cleanup
 // job deletes the expired ones as the cron identity, and the broken job
@@ -82,8 +98,10 @@ type dataAPIAgentsSearchJourney struct {
 	dir         string // the project holding migrations/
 	integration string
 	mcp         *mcpSession
-	deleted     bool
-	noAI        bool // GREGALE_E2E_DATA_API_NO_AI: the target offers no AI gateway
+	// mcpConnection is the agent key's id, the connection agent scopes name.
+	mcpConnection string
+	deleted       bool
+	noAI          bool // GREGALE_E2E_DATA_API_NO_AI: the target offers no AI gateway
 }
 
 // TestDataAPIAgentsAndSearch is a customer's journey with a Data API that
@@ -131,6 +149,8 @@ func TestDataAPIAgentsAndSearch(t *testing.T) {
 	s.check("drain_schedule_set_and_removed", j.drainSchedule)
 	s.check("scheduled_job_runs_as_cron_and_is_removed", j.scheduledJob)
 	s.check("signed_file_link_lasts_and_ends_on_replace", j.signedFileLink)
+	// Last of the MCP checks: the scope narrows the shared agent session.
+	s.check("agent_scope_holds_tables_subject_and_claim", j.agentScope)
 	s.step("data_api_delete", j.deleteAPI)
 }
 
@@ -170,6 +190,9 @@ func (j *dataAPIAgentsSearchJourney) writeMigrations(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(migrations, "sql", "0101_journey_jobs.sql"), []byte(dataAPIJobsSQL), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(migrations, "sql", "0103_journey_agent_notes.sql"), []byte(dataAPIAgentNotesSQL), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// File storage, with files a server key manages (signed links,
@@ -236,7 +259,8 @@ func (j *dataAPIAgentsSearchJourney) backfillReported(t *testing.T) {
 // may read data and deploy (writes still wait for a person).
 func (j *dataAPIAgentsSearchJourney) mcpOn(t *testing.T) {
 	j.tg.ok(t, 5*time.Minute, "data-api", "configure", j.app, "--mcp", "on")
-	key, _ := j.tg.scopedKeyWithID(t, j.root, "data-agent", "agent", "data:read", "deploy:write")
+	key, id := j.tg.scopedKeyWithID(t, j.root, "data-agent", "agent", "data:read", "deploy:write")
+	j.mcpConnection = id
 	// The data reads are diagnose tools and the writes operate tools; a
 	// session without toolsets lists only the core set.
 	j.mcp = openMCP(t, strings.TrimRight(j.tg.api, "/")+"/mcp", key, "diagnose,operate")
@@ -457,6 +481,48 @@ func (j *dataAPIAgentsSearchJourney) signedFileLink(t *testing.T) {
 
 // removeStorage deletes the bucket storage enable created: data-api delete
 // refuses an app that owns one.
+// agentScope lists the agent's connection with one table, its own subject
+// and reads only (ADR-20261205134954). It then sees only that table and only
+// the row its claim and subject pick, is refused elsewhere, and the refusal
+// shows in the activity. With only listed agents allowed, another agent
+// connection is refused.
+func (j *dataAPIAgentsSearchJourney) agentScope(t *testing.T) {
+	j.tg.ok(t, time.Minute, "data-api", "agents", "add", j.app, "journey-bot", "--connection", j.mcpConnection,
+		"--tables", "journey_agent_notes", "--subject", "svc_journey", "--read-only")
+	t.Cleanup(func() {
+		j.tg.run(t, time.Minute, "data-api", "agents", "mode", j.app, "all")
+		j.tg.run(t, time.Minute, "data-api", "agents", "remove", j.app, "journey-bot")
+	})
+	rows := j.mcp.callTool(t, "gregale_query_data", map[string]any{"app": j.app, "relation": "journey_agent_notes", "query": "select=note"})
+	if !strings.Contains(rows, `"mine"`) || strings.Contains(rows, "another-") {
+		t.Fatalf("the scoped agent did not read as journey-bot and svc_journey: %s", tail(rows, 400))
+	}
+	if schema := j.mcp.callTool(t, "gregale_get_data_schema", map[string]any{"app": j.app}); strings.Contains(schema, "journey_docs") {
+		t.Fatalf("the scoped agent's schema shows a table outside its scope: %s", tail(schema, 400))
+	}
+	if raw := toolCallText(t, j.mcp, "gregale_query_data", map[string]any{"app": j.app, "relation": "journey_docs"}); !strings.Contains(raw, "data_api_mcp_agent_scope") {
+		t.Fatalf("a table outside the scope was not refused: %s", tail(raw, 600))
+	}
+	activity := string(j.tg.ok(t, time.Minute, "data-api", "agents", "activity", j.app, "--agent", "journey-bot").stdout)
+	if !strings.Contains(activity, "outside_scope") || !strings.Contains(activity, "api.journey_docs") {
+		t.Fatalf("activity lacks the refusal: %s", tail(activity, 600))
+	}
+
+	j.tg.ok(t, time.Minute, "data-api", "agents", "mode", j.app, "only-listed")
+	key, _ := j.tg.scopedKeyWithID(t, j.root, "data-agent-unlisted", "agent", "data:read")
+	unlisted := openMCP(t, strings.TrimRight(j.tg.api, "/")+"/mcp", key, "diagnose")
+	if raw := toolCallText(t, unlisted, "gregale_query_data", map[string]any{"app": j.app, "relation": "journey_docs"}); !strings.Contains(raw, "data_api_mcp_agent_not_listed") {
+		t.Fatalf("an unlisted agent was not refused: %s", tail(raw, 600))
+	}
+}
+
+// toolCallText calls a tool that may fail and returns its whole result.
+func toolCallText(t *testing.T, s *mcpSession, name string, args map[string]any) string {
+	t.Helper()
+	raw, _ := json.Marshal(s.call(t, "tools/call", map[string]any{"name": name, "arguments": args}))
+	return string(raw)
+}
+
 func (j *dataAPIAgentsSearchJourney) removeStorage(t *testing.T) {
 	key := j.tg.scopedKey(t, "storage")
 	if id := j.tg.findBucket(key, j.app); id != "" {

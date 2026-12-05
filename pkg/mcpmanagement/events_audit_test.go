@@ -161,6 +161,30 @@ func TestAuditEventsFollowAppConsent(t *testing.T) {
 	}
 }
 
+// adr: 20261205134954 — agent activity reads the consented app's Data API
+// MCP audit lines.
+func TestDataAgentActivityReadsTheAppsAuditLines(t *testing.T) {
+	m, f := newEventsFixture(t, []string{api.ScopeDataRead}, map[string]string{"alpha": "app-one"})
+	if !m.toolNames["gregale_get_data_agent_activity"] || m.toolWrites["gregale_get_data_agent_activity"] {
+		t.Fatal("data:read catalog lacks gregale_get_data_agent_activity as a read tool")
+	}
+	out, err := m.getDataAgentActivity(t.Context(), dataAgentActivityArgs{App: "alpha", Agent: "support-bot"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.auditAppIDs) != 1 || f.auditAppIDs[0] != "app-one" || out.(map[string]any)["events"] == nil {
+		t.Fatalf("app ids %v, out %v", f.auditAppIDs, out)
+	}
+	for _, bad := range []dataAgentActivityArgs{{App: "alpha", Agent: "Bad Agent"}, {App: "alpha", Limit: 101}, {App: "Alpha!"}} {
+		if _, err := m.getDataAgentActivity(t.Context(), bad); err == nil {
+			t.Fatalf("%+v accepted", bad)
+		}
+	}
+	if len(f.auditAppIDs) != 1 {
+		t.Fatalf("bad arguments reached apid: %v", f.auditAppIDs)
+	}
+}
+
 func TestBudgetsNotifyOnly(t *testing.T) {
 	m, _ := newEventsFixture(t, nil, nil)
 	if m.toolNames["gregale_plan_budget_change"] || m.toolNames["gregale_get_spend_forecast"] || !m.toolNames["gregale_list_audit_events"] {

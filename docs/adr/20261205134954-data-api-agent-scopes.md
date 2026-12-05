@@ -37,7 +37,9 @@ tables, a different identity, or reads only.
     the agent may only read and write those relations and call those
     functions. `gregale_get_data_schema` shows only them. With an allowlist,
     signed file links need `storage_objects` in `--tables`, and index advice
-    (the owner's inventory) is refused. No list means no limit.
+    (the owner's inventory) is refused. No list at all means no limit; once
+    either is given both are allowlists, so `--tables` alone allows no
+    function calls (a security-definer function could read past the tables).
   - `--subject`: the agent acts as this `X-Gregale-Subject`, replacing the
     API-wide `--mcp-subject`.
   - `--read-only`: no writes for this agent, whatever its connection allows.
@@ -60,8 +62,12 @@ tables, a different identity, or reads only.
   holds the mode. Limits live in `pkg/api/limits.go`: scopes per API,
   entries per list, name length.
 - **Activity.** Write, delete and sign-file audit lines gain `agent` and
-  `connection_id`; `agents activity` and the MCP tool
-  `gregale_get_data_agent_activity` read them.
+  `connection_id`; refusals are audited as `data_api.mcp_refused` with a
+  reason (`not_listed`, `outside_scope`). Every Data API MCP audit line also
+  carries `app_id`, so `/v1/audit-events?app_id=` and
+  `gregale_list_audit_events` find them. `agents activity` and the MCP tool
+  `gregale_get_data_agent_activity` (diagnose, `data:read`) read them from
+  `/v1/audit-events`, with no new route. Reads stay unaudited.
 - **Who may manage scopes.** The same as `--mcp on`: `deploy:write` with
   MFA. Agent credentials may not change scopes.
 

@@ -112,7 +112,7 @@ func (h Handler) Enable(w http.ResponseWriter, r *http.Request, acct state.Accou
 		httpkit.WriteCustomerInternalProblem(w, r, h.Log, "data api mcp enable", "Could not store the MCP data tool key.", "Retry shortly.", err)
 		return
 	}
-	h.audit(r.Context(), "data_api.mcp_enabled", acct.ID, map[string]any{"app": app.Slug, "read_only": req.ReadOnly, "subject_set": req.Subject != ""})
+	h.audit(r.Context(), "data_api.mcp_enabled", acct.ID, map[string]any{"app": app.Slug, "app_id": app.ID, "read_only": req.ReadOnly, "subject_set": req.Subject != ""})
 	now := time.Now().UTC()
 	httpkit.WriteJSON(w, http.StatusOK, api.DataAPIMCPSettingsResponse{App: app.Slug, Enabled: true, Subject: req.Subject, ReadOnly: req.ReadOnly, UpdatedAt: &now})
 }
@@ -126,7 +126,7 @@ func (h Handler) Disable(w http.ResponseWriter, r *http.Request, acct state.Acco
 		httpkit.WriteCustomerInternalProblem(w, r, h.Log, "data api mcp disable", "Could not remove the MCP data tool key.", "Retry shortly.", err)
 		return
 	}
-	h.audit(r.Context(), "data_api.mcp_disabled", acct.ID, map[string]any{"app": app.Slug})
+	h.audit(r.Context(), "data_api.mcp_disabled", acct.ID, map[string]any{"app": app.Slug, "app_id": app.ID})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -172,7 +172,7 @@ func (h Handler) Request(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if req.Operation == api.DataAPIMCPSchema && scope != nil {
 		out.Body = filterSchema(out.Body, req.Schema, scope.Relations, scope.Functions)
 	}
-	h.auditRequest(r.Context(), acct.ID, app.Slug, route, req, out.Status, scope)
+	h.auditRequest(r.Context(), acct.ID, app, route, req, out.Status, scope)
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
@@ -180,9 +180,9 @@ func (h Handler) Request(w http.ResponseWriter, r *http.Request, acct state.Acco
 // whose scope applied. A signed link is a bearer share of the file for up to
 // 7 days, so it is audited although it travels the read route
 // (ADR-20261021101510 amendment 4).
-func (h Handler) auditRequest(ctx context.Context, accountID, app, route string, req api.DataAPIMCPRequest, status int, scope *keystore.AgentScope) {
+func (h Handler) auditRequest(ctx context.Context, accountID string, app state.App, route string, req api.DataAPIMCPRequest, status int, scope *keystore.AgentScope) {
 	var kind string
-	data := map[string]any{"app": app, "operation": req.Operation, "status": status}
+	data := map[string]any{"app": app.Slug, "app_id": app.ID, "operation": req.Operation, "status": status}
 	switch {
 	case req.Operation == api.DataAPIMCPSignFile:
 		kind, data["bucket"], data["file"] = "data_api.mcp_sign_file", req.Bucket, req.File
@@ -218,7 +218,7 @@ func (h Handler) agentScope(w http.ResponseWriter, r *http.Request, acct state.A
 		if !key.onlyListed {
 			return nil, true
 		}
-		h.audit(r.Context(), "data_api.mcp_refused", acct.ID, map[string]any{"app": app.Slug, "operation": req.Operation, "connection_id": connection, "reason": "not_listed"})
+		h.audit(r.Context(), "data_api.mcp_refused", acct.ID, map[string]any{"app": app.Slug, "app_id": app.ID, "operation": req.Operation, "connection_id": connection, "reason": "not_listed"})
 		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeDataAPIMCPAgentNotListed, "This agent has no scope on this Data API",
 			"the owner of "+app.Slug+" lets only listed agents use its MCP data tools").
 			WithHint("Ask the owner to run gregale data-api agents add "+app.Slug+" NAME --connection "+connection+"."))
@@ -229,7 +229,7 @@ func (h Handler) agentScope(w http.ResponseWriter, r *http.Request, acct state.A
 	}
 	if !api.DataAPIMCPAgentAllows(scope.Relations, scope.Functions, req) {
 		relation, function := req.DataAPIMCPQualifiedTarget()
-		h.audit(r.Context(), "data_api.mcp_refused", acct.ID, map[string]any{"app": app.Slug, "operation": req.Operation, "relation": relation, "function": function,
+		h.audit(r.Context(), "data_api.mcp_refused", acct.ID, map[string]any{"app": app.Slug, "app_id": app.ID, "operation": req.Operation, "relation": relation, "function": function,
 			"agent": scope.Name, "connection_id": connection, "reason": "outside_scope"})
 		api.WriteProblem(w, scopeProblem(app.Slug, scope, req, relation, function))
 		return nil, false

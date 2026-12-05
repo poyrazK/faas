@@ -64,7 +64,7 @@ func (h Handler) PutAgent(w http.ResponseWriter, r *http.Request, acct state.Acc
 		api.WriteProblem(w, prob)
 		return
 	}
-	h.audit(r.Context(), "data_api.mcp_agent_scope_set", acct.ID, map[string]any{"app": app.Slug, "agent": name, "connection_id": req.ConnectionID,
+	h.audit(r.Context(), "data_api.mcp_agent_scope_set", acct.ID, map[string]any{"app": app.Slug, "app_id": app.ID, "agent": name, "connection_id": req.ConnectionID,
 		"tables": tables, "functions": functions, "subject_set": req.Subject != "", "read_only": req.ReadOnly})
 	stored, err := h.Store.AgentScope(r.Context(), acct.ID, app.ID, req.ConnectionID)
 	if err != nil {
@@ -110,7 +110,7 @@ func (h Handler) DeleteAgent(w http.ResponseWriter, r *http.Request, acct state.
 		httpkit.WriteCustomerInternalProblem(w, r, h.Log, "data api mcp agent scope delete", "Could not remove the agent scope.", "Retry shortly.", err)
 		return
 	}
-	h.audit(r.Context(), "data_api.mcp_agent_scope_removed", acct.ID, map[string]any{"app": app.Slug, "agent": name})
+	h.audit(r.Context(), "data_api.mcp_agent_scope_removed", acct.ID, map[string]any{"app": app.Slug, "app_id": app.ID, "agent": name})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -136,7 +136,7 @@ func (h Handler) SetAgentsMode(w http.ResponseWriter, r *http.Request, acct stat
 		httpkit.WriteCustomerInternalProblem(w, r, h.Log, "data api mcp agents mode", "Could not change the agents mode.", "Retry shortly.", err)
 		return
 	}
-	h.audit(r.Context(), "data_api.mcp_agents_mode", acct.ID, map[string]any{"app": app.Slug, "mode": req.Mode})
+	h.audit(r.Context(), "data_api.mcp_agents_mode", acct.ID, map[string]any{"app": app.Slug, "app_id": app.ID, "mode": req.Mode})
 	h.Agents(w, r, acct, app)
 }
 

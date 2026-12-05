@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -148,8 +149,10 @@ func (r DataAPIMCPRequest) DataAPIMCPQualifiedTarget() (relation, function strin
 }
 
 // DataAPIMCPAgentAllows reports whether a scope with these tables and
-// functions may run req; empty lists allow everything. With any list, index
-// advice (the owner's inventory) is refused.
+// functions may run req. Two empty lists allow everything; once either is
+// set both are allowlists, so a table-only scope calls no functions (one
+// could read past the tables as its definer). With any list, index advice
+// (the owner's inventory) is refused.
 func DataAPIMCPAgentAllows(tables, functions []string, req DataAPIMCPRequest) bool {
 	if len(tables) == 0 && len(functions) == 0 {
 		return true
@@ -160,9 +163,9 @@ func DataAPIMCPAgentAllows(tables, functions []string, req DataAPIMCPRequest) bo
 	relation, function := req.DataAPIMCPQualifiedTarget()
 	switch {
 	case function != "":
-		return len(functions) == 0 || slices.Contains(functions, function)
+		return slices.Contains(functions, function)
 	case relation != "":
-		return len(tables) == 0 || slices.Contains(tables, relation)
+		return slices.Contains(tables, relation)
 	}
 	return true // the schema, filtered to the scope
 }
@@ -191,4 +194,63 @@ func (c *Client) SetDataAPIMCPAgentsMode(ctx context.Context, app, mode string) 
 	var out DataAPIMCPAgentsResponse
 	err := c.do(ctx, http.MethodPut, "/v1/apps/"+url.PathEscape(app)+"/data-api/mcp/agents-mode", DataAPIMCPAgentsModeRequest{Mode: mode}, &out)
 	return out, err
+}
+
+// DataAPIMCPAgentAuditPrefix is the kind prefix of every Data API MCP audit
+// line: requests, refusals and settings changes.
+const DataAPIMCPAgentAuditPrefix = "data_api.mcp_"
+
+// DataAPIMCPAgentEvent is one audited MCP data request or refusal, as
+// `data-api agents activity` and gregale_get_data_agent_activity show it.
+type DataAPIMCPAgentEvent struct {
+	At           string `json:"at"`
+	Kind         string `json:"kind"`
+	Agent        string `json:"agent,omitempty"`
+	ConnectionID string `json:"connection_id,omitempty"`
+	Operation    string `json:"operation,omitempty"`
+	Target       string `json:"target,omitempty"`
+	Status       int    `json:"status,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+}
+
+// DataAPIMCPAgentActivity keeps the request and refusal events of one app,
+// and of one agent when named, newest first, at most limit. Settings changes
+// share the kind prefix and are left out; reads are never audited.
+func DataAPIMCPAgentActivity(events []AuditEventResponse, slug, agent string, limit int) []DataAPIMCPAgentEvent {
+	out := []DataAPIMCPAgentEvent{}
+	for _, e := range events {
+		var data struct {
+			App          string `json:"app"`
+			Agent        string `json:"agent"`
+			ConnectionID string `json:"connection_id"`
+			Operation    string `json:"operation"`
+			Relation     string `json:"relation"`
+			Function     string `json:"function"`
+			Bucket       string `json:"bucket"`
+			File         string `json:"file"`
+			Status       int    `json:"status"`
+			Reason       string `json:"reason"`
+		}
+		if !dataAPIMCPRequestKind(e.Kind) || json.Unmarshal(e.Data, &data) != nil || data.App != slug || (agent != "" && data.Agent != agent) {
+			continue
+		}
+		target := data.Relation
+		switch {
+		case data.Function != "":
+			target = data.Function
+		case data.Bucket != "":
+			target = data.Bucket + "/" + data.File
+		}
+		out = append(out, DataAPIMCPAgentEvent{At: e.At, Kind: e.Kind, Agent: data.Agent, ConnectionID: data.ConnectionID, Operation: data.Operation,
+			Target: target, Status: data.Status, Reason: data.Reason})
+		if len(out) == limit {
+			break
+		}
+	}
+	return out
+}
+
+func dataAPIMCPRequestKind(kind string) bool {
+	rest, ok := strings.CutPrefix(kind, DataAPIMCPAgentAuditPrefix)
+	return ok && (rest == "write" || rest == "delete" || rest == "sign_file" || rest == "refused")
 }

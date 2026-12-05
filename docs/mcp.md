@@ -8861,6 +8861,12 @@ operators, never values. Index advice needs the owner's MCP data tools on;
 the agent writes an advised index with
 `gregale data-api insights APP --write-migration SHAPE`.
 
+The owner can hold one agent connection to some tables and functions, its own
+subject or reads only with [agent scopes](data-api.md#agent-scopes)
+(`gregale data-api agents add`); its requests carry the `gregale_agent` claim.
+`gregale_get_data_agent_activity` (toolset `diagnose`, `data:read`) shows
+recent agent writes, deletes, file links and refusals with the agent named.
+
 ## Queues, workflows and monitoring
 
 ADR-20261117232109. Reads (toolset `diagnose`): `gregale_get_queue_state`,
