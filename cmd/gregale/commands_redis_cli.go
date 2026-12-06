@@ -140,12 +140,34 @@ func cmdRedisCLI(args []string) int {
 		}
 	}
 	if jsonOutput {
-		if err := writeJSON(task); err != nil {
+		if err := writeJSON(redisCLIJSON(parsed.cache, app, parsed.command, task)); err != nil {
 			return jsonOut(err)
 		}
 		return appTaskExitCode(task)
 	}
 	return renderRedisCLITask(task, app)
+}
+
+// redisCLIResult is `gregale redis exec --json`: the reply, not the task
+// record that carried it (prod hunt 2026-12-05).
+type redisCLIResult struct {
+	Cache    string   `json:"cache"`
+	App      string   `json:"app"`
+	Command  []string `json:"command"`
+	Status   string   `json:"status"`
+	Reply    string   `json:"reply"`
+	Error    string   `json:"error,omitempty"`
+	ExitCode *int     `json:"exit_code,omitempty"`
+	TaskID   string   `json:"task_id"`
+}
+
+func redisCLIJSON(cache, app string, command []string, task api.AppTaskResponse) redisCLIResult {
+	out := redisCLIResult{Cache: cache, App: app, Command: command, Status: string(task.Status),
+		Reply: strings.TrimSuffix(task.StdoutTail, "\n"), ExitCode: task.ExitCode, TaskID: task.ID}
+	if task.Failure != nil {
+		out.Error = task.Failure.Message
+	}
+	return out
 }
 
 // redisCLIApp is the app the command runs through: --app, or the cache's only
@@ -177,8 +199,8 @@ func renderRedisCLITask(task api.AppTaskResponse, app string) int {
 		case "command_not_found":
 			// guest-init in the app's deployment predates the built-in.
 			PrintFail(osStderr, "%s runs a runtime from before `gregale redis exec`; redeploy it (gregale deploy --name %s) and retry.", app, app)
-		case "redis_unreachable":
-			// guest-init already printed what to check.
+		case "redis_unreachable", "redis_error":
+			// guest-init already printed what to check, or the error reply.
 		default:
 			PrintFail(osStderr, "%s: %s", task.Failure.Code, task.Failure.Message)
 		}

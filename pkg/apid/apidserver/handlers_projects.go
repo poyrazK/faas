@@ -459,6 +459,7 @@ func (s *server) createProjectEnvironment(w http.ResponseWriter, r *http.Request
 			SecretReferencesCopied: clone.SecretReferencesCopied,
 			ProjectSecretsCopied:   clone.ProjectSecretsCopied,
 			BindingsCopied:         clone.BindingsCopied, RoutesCopied: clone.RoutesCopied, PoliciesCopied: clone.PoliciesCopied, SharedResources: sharedResources,
+			CacheVariablesRemoved: clone.CacheVariablesRemoved,
 		}
 	}
 	writeJSON(w, http.StatusCreated, response)
@@ -548,6 +549,8 @@ func (s *server) persistProjectEnvironment(r *http.Request, acct state.Account, 
 		}
 		return state.ProjectEnvironment{}, result, err
 	}
+	// A cache binding serves one environment (ADR-20261116192126 amendment 5).
+	result.CacheVariablesRemoved = s.dropClonedCacheVariables(ctx, acct, apps, req.FromEnvironment, req.Slug)
 	if !req.ShareResources {
 		result.BindingsCopied = len(preparedBindingIDs)
 		return environment, result, nil
@@ -740,6 +743,7 @@ func (s *server) deleteProjectEnvironment(w http.ResponseWriter, r *http.Request
 		"environment_id": environment.ID, "environment_slug": environment.Slug,
 		"retired_deployments": retire,
 	})
+	s.revokeEnvironmentCacheGrants(context.WithoutCancel(r.Context()), acct, project.ID, environmentSlug)
 	if cleanupJob.ID != "" {
 		cleanupErr := s.cleanupProjectEnvironmentManagedResourcePayload(context.WithoutCancel(r.Context()), acct, cleanupJob.Resources)
 		if cleanupErr == nil {

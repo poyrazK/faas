@@ -567,6 +567,38 @@ closed by a later slice:
     GB-h a month if the cache never parks (`api.ManagedValkeyAlwaysOnGBHours`).
     Invoices carry totals only, with no line items, so a cache line on the
     invoice waits for invoice line items.
+- **Amendment 5 (2026-12-05): environments, idleness and read access.**
+  Prod bug hunts 3–5 (rc.391–rc.394) found that a project environment
+  copied production's `REDIS_URL`, so staging read and wrote the production
+  cache. Owner decisions:
+  - **A binding serves one environment.** `managed_valkey_cache_grants`
+    gains `scope` (default `default`, expand-only migration). `redis bind
+    --environment ENV` writes the variable in that environment's scope and
+    grants only its deployments; without it the binding is production's.
+    The service TCP proxy checks the calling deployment's scope against the
+    grant (`environment_denied`); a caller without a grant is held to
+    production. An environment copy drops the copied cache URLs
+    (`cache_variables_removed`), so a new environment has no cache until one
+    is bound to it. Deleting an environment revokes its bindings; Compose
+    caches made for it (`<project>-<env>-<service>`) are left unbound and
+    named in the delete preview, for `redis delete`.
+  - **Idle means no data commands.** Unchanged in code (the gateway's
+    Redis session already detaches idle connections); documented, with the
+    pub/sub, tracking, `MULTI` and `WATCH` exceptions.
+  - **Read keys see command names only.** `redis exec` tasks returned to a
+    caller without `deploy:write` keep the command name and drop its
+    arguments, reply and error text.
+  - **Restoring a deleted cache is allowed** and says the cache starts
+    empty; its data snapshots go at delete.
+  - Smaller fixes in the same change: error replies reach the CLI
+    (`redis_error`), `redis exec --json`, a history table
+    (`managed_valkey_cache_history`) keeps billing's cache labels after
+    delete and purge, `redis update` of a current cache answers
+    `up_to_date`, `redis restart` waits for a running change, `redis get`
+    shows running/starting/parked, Compose caches take the service's
+    `--maxmemory`, memory limit and `--maxmemory-policy` (and `valkey`
+    images), `project export` writes cache services, and MCP gains
+    `gregale_plan_redis`.
 
 ## Rejected alternatives
 
