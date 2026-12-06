@@ -189,7 +189,7 @@ func (h *Handler) materializeClaimedJobWork(ctx context.Context, images state.Jo
 		Storage:       be,
 		StorageKey:    key,
 	}); err != nil {
-		h.cleanupJobMaterializationArtifact(ctx, be, key)
+		h.cleanupJobMaterializationArtifact(ctx, be, key, false)
 		return h.failJobMaterialization(ctx, images, job, owner, fmt.Sprintf("build ext4: %v", err))
 	}
 	var publishErr error
@@ -205,7 +205,7 @@ func (h *Handler) materializeClaimedJobWork(ctx context.Context, images state.Jo
 		_, publishErr = images.JobSetImageMaterialization(ctx, job.ID, job.ImageRef, "ready", digest, key, "")
 	}
 	if publishErr != nil {
-		h.cleanupJobMaterializationArtifact(ctx, be, key)
+		h.cleanupJobMaterializationArtifact(ctx, be, key, true)
 		return fmt.Errorf("imaged: publish job %s materialization state: %w", job.ID, publishErr)
 	}
 	if cleanupErr := h.cleanupSupersededJobArtifacts(ctx, job.ID, key); cleanupErr != nil {
@@ -462,10 +462,17 @@ func (h *Handler) jobMaterializationClaimOwner() string {
 	return h.jobMaterializationOwner() + "/" + uuid.NewString()
 }
 
-func (h *Handler) cleanupJobMaterializationArtifact(ctx context.Context, be storage.StorageBackend, key string) {
+func (h *Handler) cleanupJobMaterializationArtifact(ctx context.Context, be storage.StorageBackend, key string, mightBePublished bool) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	if err := be.Delete(cleanupCtx, key); err != nil && !storage.IsNotFound(err) {
+	var err error
+	if mightBePublished {
+		// A lost commit response can leave the image published and pinned.
+		err = h.deleteJobArtifactKey(cleanupCtx, be, key)
+	} else {
+		err = be.Delete(cleanupCtx, key)
+	}
+	if err != nil && !storage.IsNotFound(err) {
 		h.log.Warn("imaged: cleanup job materialization artifact", "key", key, "err", err)
 	}
 }
