@@ -804,6 +804,16 @@ sql:
         emit_methods_with_db_argument: true
         omit_unused_structs: true
   - engine: postgresql
+    queries: pkg/state/envchanges/queries.sql
+    schema: pkg/state/envchanges/schema.sql
+    gen:
+      go:
+        package: sqlc
+        out: pkg/state/envchanges/sqlc
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        omit_unused_structs: true
+  - engine: postgresql
     queries: pkg/state/appquota/queries.sql
     schema: pkg/state/appquota/schema.sql
     gen:

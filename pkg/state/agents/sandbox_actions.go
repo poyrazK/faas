@@ -77,6 +77,11 @@ type SandboxActionArgs struct {
 	// Ref names (set_text's text in Text).
 	Scope         string `json:"scope,omitempty"`
 	ElementAction string `json:"element_action,omitempty"`
+	// ADR-20261124075005 amendment 17: the screen, WIDTHxHEIGHT, a
+	// gregale_desktop call's points were scaled from and its screenshot and
+	// tree are answered scaled for; empty when the call is not scaled. The
+	// points above are already the screen's.
+	ScaleFrom string `json:"scale_from,omitempty"`
 	// ADR-20261206083500 §4: a capture read's fields.
 	api.SandboxBrowserCapture
 }
@@ -493,6 +498,15 @@ type SandboxThread struct {
 	// MaxActions is the session's own action cap, 0 for the plan's
 	// (ADR-20261203195815 §4).
 	MaxActions int
+	// DesktopResolution is a desktop session's screen, WIDTHxHEIGHT, which
+	// gregale_desktop scales its screenshots and points from
+	// (ADR-20261124075005 amendment 17).
+	DesktopResolution string
+	// LastShot says an action of the session asked for a screenshot, and
+	// LastShotScaleFrom is the last such action's ScaleFrom: empty when it
+	// was answered full size (amendment 17).
+	LastShot          bool
+	LastShotScaleFrom string
 }
 
 // BrowserOpen is what a gregale_browser open asks for (ADR-20261117065818
@@ -537,7 +551,8 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 		return SandboxThread{}, fmt.Errorf("read browser session: %w", err)
 	}
 	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions),
-		CaptureReads: int(row.CaptureReads), Record: row.Record, Desktop: row.Desktop, MaxActions: int(row.MaxActions)}, nil
+		CaptureReads: int(row.CaptureReads), Record: row.Record, Desktop: row.Desktop, MaxActions: int(row.MaxActions),
+		DesktopResolution: row.DesktopResolution, LastShot: row.LastShot, LastShotScaleFrom: row.LastShotScaleFrom}, nil
 }
 
 // SandboxActionEnd is an ended action whose result apid has not yet
