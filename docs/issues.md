@@ -915,6 +915,19 @@ splitting an original member restores its own receipt. Expiry does not send an
 alert by itself. Frequency/customer-impact alerts, reminders, tracker notices and
 raw lifecycle webhooks keep their existing independent policies.
 
+### Customer impact
+
+Customer counts (`--sort impact`, `--min-customers`, the impact alert and the
+customer threshold of compound rules) count only *verified* customers: requests
+that Gregale itself authenticated. An occurrence gets a customer identity when its
+request carried a Gregale API consumer key (`gregale api consumer`) or a platform
+tenant credential, and the request is matched by its request ID or trace ID.
+Apps that authenticate their own users (sessions, their own API keys, an external
+identity provider) have no verified customers: every event is unattributed, the
+CLI shows `unavailable` instead of `0`, and customer thresholds never fire. For
+those apps use event-only rules: frequency alerts, or compound rules with
+`minimum_customers: 0`.
+
 ### Compound alerts: frequency and verified customer impact
 
 Compound rules require **both** an event threshold and a verified distinct-customer
@@ -933,7 +946,8 @@ The dashboard's **Compound alerts** page supports editing, removing and previewi
 unsaved rules. CLI save/remove preserves other rules and requires the current
 revision. API `GET|PUT /v1/apps/{slug}/issue-compound-alert-policy` reads or replaces
 the entire policy; use an empty rules array to clear it. Stale writes return 409.
-Up to ten rules are supported, with 1–100,000 events, 1–10,000 verified customers,
+Up to ten rules are supported, with 1–100,000 events, 0–10,000 verified customers
+(0 makes the rule event-only),
 60–86,400-second windows and 60–604,800-second cooldowns.
 
 `POST /v1/apps/{slug}/issue-compound-alert-policy/preview` accepts an existing

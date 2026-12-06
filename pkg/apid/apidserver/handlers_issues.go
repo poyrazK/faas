@@ -55,15 +55,15 @@ func (s *server) registerIssueRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/apps/{slug}/issue-events", s.ingestIssueEvent)
 	mux.HandleFunc("POST /v1/apps/{slug}/issue-events/otlp/{signal}", s.ingestIssueOTLP)
 	mux.HandleFunc("GET /v1/apps/{slug}/issues", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listIssues)))
-	mux.HandleFunc("GET /v1/apps/{slug}/issue-lifecycle-alert-policy", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getIssueLifecycleAlertPolicy)))
+	mux.HandleFunc("GET /v1/apps/{slug}/issue-lifecycle-alert-policy", s.authLimited(s.requireScope(issuePolicyReadScopes...)(s.getIssueLifecycleAlertPolicy)))
 	mux.HandleFunc("PUT /v1/apps/{slug}/issue-lifecycle-alert-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setIssueLifecycleAlertPolicy))))
 	mux.HandleFunc("POST /v1/apps/{slug}/issue-lifecycle-alert-policy/preview", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.previewIssueLifecycleAlert)))
-	mux.HandleFunc("GET /v1/apps/{slug}/issue-compound-alert-policy", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getIssueCompoundAlertPolicy)))
+	mux.HandleFunc("GET /v1/apps/{slug}/issue-compound-alert-policy", s.authLimited(s.requireScope(issuePolicyReadScopes...)(s.getIssueCompoundAlertPolicy)))
 	mux.HandleFunc("PUT /v1/apps/{slug}/issue-compound-alert-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setIssueCompoundAlertPolicy))))
 	mux.HandleFunc("POST /v1/apps/{slug}/issue-compound-alert-policy/preview", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.previewIssueCompoundAlert)))
-	mux.HandleFunc("GET /v1/apps/{slug}/issue-frequency-alert-policy", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getIssueFrequencyAlertPolicy)))
+	mux.HandleFunc("GET /v1/apps/{slug}/issue-frequency-alert-policy", s.authLimited(s.requireScope(issuePolicyReadScopes...)(s.getIssueFrequencyAlertPolicy)))
 	mux.HandleFunc("PUT /v1/apps/{slug}/issue-frequency-alert-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setIssueFrequencyAlertPolicy))))
-	mux.HandleFunc("GET /v1/apps/{slug}/issue-impact-alert-policy", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getIssueImpactAlertPolicy)))
+	mux.HandleFunc("GET /v1/apps/{slug}/issue-impact-alert-policy", s.authLimited(s.requireScope(issuePolicyReadScopes...)(s.getIssueImpactAlertPolicy)))
 	mux.HandleFunc("PUT /v1/apps/{slug}/issue-impact-alert-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setIssueImpactAlertPolicy))))
 	mux.HandleFunc("GET /v1/apps/{slug}/issue-ownership-rules", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getIssueOwnershipRules)))
 	mux.HandleFunc("PUT /v1/apps/{slug}/issue-ownership-rules", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setIssueOwnershipRules))))
@@ -78,6 +78,11 @@ func (s *server) registerIssueRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/apps/{slug}/issue-ingest-tokens", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.listIssueIngestTokens))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/issue-ingest-tokens/{token_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.revokeIssueIngestToken))))
 }
+
+// issuePolicyReadScopes lets a deploy:write key that may replace an alert
+// policy also read it, so it can send the policy's current revision (Issues
+// hunt r126: PUT worked, GET was 403).
+var issuePolicyReadScopes = append(append([]string{}, api.ScopesReadSurface...), api.ScopesDeployWriteSurface...)
 
 func (s *server) issueStore(w http.ResponseWriter, acct state.Account) (state.IssueStore, bool) {
 	if !acct.Plan.IssueLimits().Enabled {

@@ -3844,6 +3844,10 @@ type Querier interface {
 	IssueAddResolution(ctx context.Context, db DBTX, arg IssueAddResolutionParams) error
 	IssueAddTeamMember(ctx context.Context, db DBTX, arg IssueAddTeamMemberParams) error
 	IssueAddTransition(ctx context.Context, db DBTX, arg IssueAddTransitionParams) error
+	// The environments an app's issues can be filed under besides "application":
+	// its project release environments, its stage deployment scopes, and any
+	// environment an issue already carries (Issues hunt r143).
+	IssueAlertEnvironments(ctx context.Context, db DBTX, appID pgtype.UUID) ([]string, error)
 	IssueApplicationEscalationApp(ctx context.Context, db DBTX, entitledPlans []string) (pgtype.UUID, error)
 	IssueApplicationEscalationCancel(ctx context.Context, db DBTX, appID pgtype.UUID) error
 	IssueApplicationEscalationDue(ctx context.Context, db DBTX, arg IssueApplicationEscalationDueParams) (IssueApplicationEscalationDueRow, error)

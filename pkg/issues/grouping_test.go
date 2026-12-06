@@ -62,6 +62,9 @@ func TestIssueRecurrenceExcludesOldAndLateEvents(t *testing.T) {
 	if Recurs(in, "v42", now.Add(time.Minute)) || Recurs(in, "v43", now.Add(-time.Minute)) || !Recurs(in, "v43", now.Add(time.Minute)) {
 		t.Fatal("incorrect release-aware recurrence")
 	}
+	if !Recurs(in, "v43", now.Add(-35*time.Millisecond)) {
+		t.Fatal("a reporter clock 35 ms behind hid the regression")
+	}
 }
 
 func TestIssueFutureClockSkewUsesReceiptTime(t *testing.T) {

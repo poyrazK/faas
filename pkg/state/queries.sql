@@ -32921,3 +32921,12 @@ SELECT count(*)::bigint FROM invocations
    AND state IN ('failed', 'dead_letter')
    AND coalesce(completed_at, created_at) >= sqlc.arg(since)::timestamptz
    AND (sqlc.narg(source)::text IS NULL OR source = sqlc.narg(source)::text);
+
+-- name: IssueAlertEnvironments :many
+-- The environments an app's issues can be filed under besides "application":
+-- its project release environments, its stage deployment scopes, and any
+-- environment an issue already carries (Issues hunt r143).
+SELECT rs.environment_slug::text AS environment FROM project_release_members rm
+ JOIN project_release_sets rs ON rs.id = rm.release_id WHERE rm.app_id = sqlc.arg(app_id)
+UNION SELECT d.scope::text FROM deployments d WHERE d.app_id = sqlc.arg(app_id) AND d.scope NOT IN ('', 'production', 'default')
+UNION SELECT i.environment::text FROM app_issues i WHERE i.app_id = sqlc.arg(app_id);
