@@ -50,3 +50,28 @@ and cannot revive one that later retired. Normal credential issuance rejects
 these reserved identities. This gives the release controller a durable
 SQL-side decision to reconcile; it does not replace the release controller's
 ownership record, timeline pin, or in-flight admission barrier.
+
+## Control-plane continuation and acceptance
+
+The release-writer controller records the exact account, app, database
+incarnation, binding generation and old/new deployment IDs in a separate
+control database before the first effect. Only one unfinished reservation can
+own an app or database. The sequence is reservation, runtime fence, provider
+retirement, scoped credential delivery, and guarded traffic publication. It
+does not clear a fence on failure. An ambiguous reply is recovered using the
+original intent ID and the corresponding exact receipt.
+
+The local acceptance test uses PostgreSQL for both the control journal and the
+application database (separate databases), the native credential code, and
+an HTTP serving fixture. It holds a real source SQL session independently
+of HTTP, recreates the controller between steps, drops the first publication
+reply, and proves the same route writes on the successor only after the
+handoff. The source SQL session and a fresh source login both fail after
+retirement. This does not exercise the production runtime/network fence.
+
+Neither the catalog nor the controller is automatically installed by existing
+deploy endpoints. A real runtime adapter must prevent alternative routes,
+jobs, cron wakeups and existing pool leases from acquiring the next identity,
+seal delivery to the intended deployment (not an app-wide mutable secret),
+and use the release store's compare-and-swap for traffic. Keep the draft
+unmerged until that wiring and a disposable two-host partition run pass.
