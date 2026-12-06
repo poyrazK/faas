@@ -22,6 +22,10 @@ import (
 // reports a proper SQL error.
 const postgresTaskSQLGrace = 5 * time.Second
 
+// pgSQLStateQueryCanceled is SQLSTATE 57014: a statement_timeout or a cancel
+// request stopped the statement.
+const pgSQLStateQueryCanceled = "57014"
+
 // runPostgresTaskSQL runs a database task's SQL (ADR-20261204214006). The
 // script arrives on stdin and must match the size and SHA-256 that apid
 // admitted; the credential comes from the one environment variable the task
@@ -58,8 +62,9 @@ func runPostgresTaskSQL(ctx context.Context, session *apptaskproto.InteractiveSe
 		return &pgconn.CancelRequestContextWatcherHandler{Conn: conn, DeadlineDelay: postgresTaskSQLGrace}
 	}
 	stderr := session.Stderr
+	notices := newTaskSQLNotices(stderr, api.PostgresDatabaseTaskMaxNoticeBytes)
 	config.OnNotice = func(_ *pgconn.PgConn, notice *pgconn.Notice) {
-		_, _ = fmt.Fprintf(stderr, "%s: %s\n", notice.Severity, notice.Message)
+		notices.notice(notice.Severity, notice.Message)
 	}
 	timeout := time.Duration(args.TimeoutSeconds) * time.Second
 	deadline := time.Now().Add(timeout + postgresTaskSQLGrace)
@@ -99,7 +104,9 @@ type postgresTaskSQLRun struct {
 // read runs exactly one statement in a READ ONLY transaction that is always
 // rolled back. The extended protocol refuses a second statement, so the query
 // cannot end the transaction and keep going; that, the rollback and the READ
-// ONLY mode are what keep it from writing.
+// ONLY mode are what keep it from writing. Once a cap cuts the result, read
+// asks the server to cancel the statement and prints what it kept, without the
+// command tag the server never sent.
 func (r postgresTaskSQLRun) read(ctx context.Context, query string) (apptaskproto.Result, error) {
 	runCtx, cancel := context.WithDeadline(ctx, r.deadline)
 	defer cancel()
@@ -114,10 +121,20 @@ func (r postgresTaskSQLRun) read(ctx context.Context, query string) (apptaskprot
 	}()
 	reader := r.conn.ExecParams(runCtx, query, nil, nil, nil, nil)
 	r.out.begin(reader.FieldDescriptions())
+	stopped := false
 	for reader.NextRow() {
 		r.out.row(reader.Values())
+		if !stopped && r.out.truncated() {
+			stopped = true
+			r.stopRead(runCtx)
+		}
 	}
 	tag, err := reader.Close()
+	var pgErr *pgconn.PgError
+	if stopped && errors.As(err, &pgErr) && pgErr.Code == pgSQLStateQueryCanceled {
+		r.out.end("")
+		return postgresTaskSQLSucceeded(), nil
+	}
 	if err != nil {
 		return r.failure(ctx, runCtx, err, 0, false)
 	}
@@ -125,10 +142,21 @@ func (r postgresTaskSQLRun) read(ctx context.Context, query string) (apptaskprot
 	return postgresTaskSQLSucceeded(), nil
 }
 
+// stopRead sends the server a cancel request for the running read: every
+// further row would be dropped, and a large result would otherwise stream
+// until the statement timeout. Rows keep draining until the cancel lands. If
+// the cancel fails, or the statement ends first, the read runs to its end.
+func (r postgresTaskSQLRun) stopRead(ctx context.Context) {
+	cancelCtx, cancel := context.WithTimeout(ctx, appTaskSQLCloseTimeout)
+	defer cancel()
+	_ = r.conn.CancelRequest(cancelCtx)
+}
+
 // write sends the script as one simple-protocol query, as a schema run does:
 // several statements run in one implicit transaction unless the script
 // manages its own, and a lone statement that refuses a transaction block
-// (CREATE INDEX CONCURRENTLY, VACUUM) runs on its own.
+// (CREATE INDEX CONCURRENTLY, VACUUM) runs on its own. A result cut by a cap
+// still drains to its end: cancelling it would stop the rest of the script.
 func (r postgresTaskSQLRun) write(ctx context.Context, script string) (apptaskproto.Result, error) {
 	runCtx, cancel := context.WithDeadline(ctx, r.deadline)
 	defer cancel()
@@ -156,24 +184,30 @@ func (r postgresTaskSQLRun) write(ctx context.Context, script string) (apptaskpr
 	return postgresTaskSQLSucceeded(), nil
 }
 
-// failure reports a SQL error with its SQLSTATE, a run past the client
-// deadline as a timeout, and a lost connection as such. Only write mode can
-// have committed part of a script before losing the connection.
+// failure reports a cancelled statement (the server's statement_timeout, or
+// the client deadline with no answer from the server) as a timeout, any other
+// SQL error with its SQLSTATE, and a lost connection as such. Only write mode
+// can have committed part of a script before losing the connection or its
+// answer.
 func (r postgresTaskSQLRun) failure(ctx, runCtx context.Context, err error, statements int, write bool) (apptaskproto.Result, error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return apptaskproto.Result{}, ctxErr
 	}
 	var pgErr *pgconn.PgError
+	isPg := errors.As(err, &pgErr)
 	switch {
-	case errors.As(err, &pgErr) || write && runCtx.Err() == nil:
-		return appTaskSQLFailure(ctx, err, statements, r.stderr)
-	case runCtx.Err() != nil:
+	case isPg && pgErr.Code == pgSQLStateQueryCanceled:
+		writeAppTaskSQLError(r.stderr, pgErr)
+		return appTaskInfraFailure("sql_timeout", "the SQL ran past its timeout", 1), nil
+	case !isPg && runCtx.Err() != nil:
 		uncommitted := ""
 		if write {
 			uncommitted = fmt.Sprintf("; after %d statement(s) the script may or may not have committed", statements)
 		}
 		_, _ = fmt.Fprintf(r.stderr, "the SQL ran past its %s timeout and was cancelled%s\n", r.timeout, uncommitted)
 		return appTaskInfraFailure("sql_timeout", "the SQL ran past its timeout", 1), nil
+	case isPg || write:
+		return appTaskSQLFailure(ctx, err, statements, r.stderr)
 	default:
 		_, _ = fmt.Fprintln(r.stderr, "the database connection was lost; a read-only query writes nothing")
 		return appTaskInfraFailure("database_connection_lost", "the database connection was lost while the query ran", 1), nil

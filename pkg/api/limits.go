@@ -22073,15 +22073,16 @@ const (
 // runs in a task VM of PostgresDatabaseTaskRAMMB, on every plan that has
 // managed PostgreSQL. Each result keeps PostgresDatabaseTaskDefaultRows rows
 // unless the caller asks for up to PostgresDatabaseTaskMaxRows, and the
-// built-in prints at most PostgresDatabaseTaskMaxOutputBytes of result lines.
-// Read mode runs PostgresDatabaseTaskReadTimeoutSeconds unless the caller
-// asks; write mode uses the schema-run timeouts, and every script the
-// schema-run size cap.
+// built-in prints at most PostgresDatabaseTaskMaxOutputBytes of result lines
+// and PostgresDatabaseTaskMaxNoticeBytes of server notices. Read mode runs
+// PostgresDatabaseTaskReadTimeoutSeconds unless the caller asks; write mode
+// uses the schema-run timeouts, and every script the schema-run size cap.
 const (
 	PostgresDatabaseTaskRAMMB              = 128
 	PostgresDatabaseTaskDefaultRows        = 500
 	PostgresDatabaseTaskMaxRows            = 10_000
 	PostgresDatabaseTaskMaxOutputBytes     = 16 << 20
+	PostgresDatabaseTaskMaxNoticeBytes     = 64 << 10
 	PostgresDatabaseTaskReadTimeoutSeconds = 30
 )
 

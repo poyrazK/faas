@@ -28,7 +28,8 @@ type PostgresTaskSQLMode string
 const (
 	// PostgresTaskSQLRead runs one statement read-only and rolls back.
 	PostgresTaskSQLRead PostgresTaskSQLMode = "read"
-	// PostgresTaskSQLWrite runs the script in autocommit mode.
+	// PostgresTaskSQLWrite sends the script as one simple-protocol query: its
+	// statements run in one implicit transaction unless it manages its own.
 	PostgresTaskSQLWrite PostgresTaskSQLMode = "write"
 )
 
@@ -106,16 +107,24 @@ func ValidPostgresTaskSQLCommand(command []string, shell, interactive, tty bool)
 }
 
 // PostgresTaskSQLResult is one line of the built-in's stdout: one result of
-// the script, in the order PostgreSQL returned them.
+// the script, in the order PostgreSQL returned them. Once a line would pass
+// PostgresDatabaseTaskMaxOutputBytes, a last line with an empty command, no
+// columns and Truncated set prints instead, and no line follows it.
 type PostgresTaskSQLResult struct {
 	// Command is the result's command tag, such as "SELECT 3" or
-	// "CREATE TABLE".
+	// "CREATE TABLE". It is empty when the built-in stopped reading the
+	// result before PostgreSQL sent its tag: a read cut short at a cap.
 	Command string                  `json:"command"`
 	Columns []PostgresTaskSQLColumn `json:"columns"`
 	// Rows holds each kept row's values in PostgreSQL text form; nil is NULL.
+	// A value that is not valid UTF-8 is written as \x and its bytes in
+	// hex, and NonUTF8 is set.
 	Rows [][]*string `json:"rows"`
 	// Truncated is true when the row cap or the output cap dropped rows.
 	Truncated bool `json:"truncated"`
+	// NonUTF8 is true when a kept value was not valid UTF-8 and is written
+	// in hex.
+	NonUTF8 bool `json:"non_utf8,omitempty"`
 }
 
 // PostgresTaskSQLColumn names one result column and its type OID.

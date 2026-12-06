@@ -32,6 +32,7 @@ func TestPostgresTaskSQLFailures(t *testing.T) {
 	defer cancel()
 	lost := errors.New("read tcp 10.0.0.2:41000->10.1.2.3:5432: connection reset; password=secret")
 	pgErr := &pgconn.PgError{Severity: "ERROR", Code: "25006", Message: "cannot execute INSERT in a read-only transaction"}
+	timedOut := &pgconn.PgError{Severity: "ERROR", Code: "57014", Message: "canceling statement due to statement timeout"}
 	for name, tc := range map[string]struct {
 		runCtx context.Context
 		err    error
@@ -39,11 +40,13 @@ func TestPostgresTaskSQLFailures(t *testing.T) {
 		code   string
 		stderr string
 	}{
-		"read-only refusal": {context.Background(), pgErr, false, "sql_error", "25006"},
-		"read timeout":      {expired, lost, false, "sql_timeout", "timeout"},
-		"write timeout":     {expired, lost, true, "sql_timeout", "may or may not have committed"},
-		"read lost":         {context.Background(), lost, false, "database_connection_lost", "writes nothing"},
-		"write lost":        {context.Background(), lost, true, "database_connection_lost", "may or may not have committed"},
+		"read-only refusal":    {context.Background(), pgErr, false, "sql_error", "25006"},
+		"server read timeout":  {context.Background(), timedOut, false, "sql_timeout", "57014"},
+		"server write timeout": {context.Background(), timedOut, true, "sql_timeout", "statement timeout"},
+		"read timeout":         {expired, lost, false, "sql_timeout", "timeout"},
+		"write timeout":        {expired, lost, true, "sql_timeout", "may or may not have committed"},
+		"read lost":            {context.Background(), lost, false, "database_connection_lost", "writes nothing"},
+		"write lost":           {context.Background(), lost, true, "database_connection_lost", "may or may not have committed"},
 	} {
 		var stderr bytes.Buffer
 		run := postgresTaskSQLRun{timeout: 30 * time.Second, stderr: &stderr}
