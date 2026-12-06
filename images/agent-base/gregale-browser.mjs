@@ -75,6 +75,12 @@
 //                                            console capture, or write it as
 //                                            HAR (ADR-20261206083500 §4)
 //
+//   gregale-browser act storage_state_import --path P [--remove]
+//   gregale-browser act storage_state_export [--path P]
+//                                            load a Playwright storageState
+//                                            file into the default context,
+//                                            or write one (ADR-20261206194509)
+//
 // start saves downloads into /workspace/downloads, each at most
 // GREGALE_BROWSER_DOWNLOAD_MAX_MB (vmmd sets the plan's; 0 denies them).
 // GREGALE_BROWSER_LOCALE, GREGALE_BROWSER_TIMEZONE and GREGALE_BROWSER_GEO
@@ -486,6 +492,11 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
       dialogs.reset();
       watchCapture(cdp, tabOf, capture);
       watchDialogs(cdp, tabOf, dialogs, (s) => clientPage.get(s) || false);
+      cdp.on('Page.frameNavigated', ({ frame }, s) => {
+        if (s && !clientPage.get(s)) {
+          capture.visit(frame?.url);
+        }
+      });
       const apply = (list, sessionId) => Promise.all(list.map(([m, p]) => cdp.send(m, p, sessionId).catch(() => {})));
       cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo, waitingForDebugger }, parent) => {
         const run = () => {
@@ -3442,6 +3453,10 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
   let consoleDropped = 0;
   // The requests holding a body, oldest kept first.
   const withBody = new Set();
+  // visited: the http(s) origins the default context's pages and frames
+  // opened, least recent first, for a storage state export
+  // (ADR-20261206194509 §4).
+  const visited = new Set();
   let heldBytes = 0;
 
   const dropBody = (e) => {
@@ -3472,6 +3487,9 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
     bodies,
     bodiesMax,
     request(key, tab, p) {
+      if (storageStatePageURL(p.request?.url)) {
+        return; // the storage state tab's own page (ADR-20261206194509 §3)
+      }
       const prior = live.get(key);
       if (prior && p.redirectResponse) {
         respond(prior, p.redirectResponse);
@@ -3605,6 +3623,21 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
     },
     har() {
       return harLog(requests.filter((e) => e.state !== 'pending'));
+    },
+    // visit remembers url's origin for an export.
+    visit(url) {
+      const origin = webOrigin(url);
+      if (!origin || storageStatePageURL(url)) {
+        return;
+      }
+      visited.delete(origin);
+      visited.add(origin);
+      if (visited.size > ORIGINS_SEEN_MAX) {
+        visited.delete(visited.values().next().value);
+      }
+    },
+    origins() {
+      return [...visited].reverse();
     },
     // held is the bodies kept and their bytes.
     held() {
@@ -4079,6 +4112,9 @@ export function captureServer(store, path = captureSocket(), log = (m) => proces
         case '/har':
           out = store.har();
           break;
+        case '/origins':
+          out = { origins: store.origins() };
+          break;
         default:
           status = 404;
           out = { error: 'no such capture read' };
@@ -4289,9 +4325,374 @@ async function captureActMain(argv) {
   process.exit(code);
 }
 
+// ---- Storage state: import and export logins (ADR-20261206194509) ----------
+//
+// act storage_state_import loads a Playwright storageState file from
+// /workspace into the default context: cookies over the browser target,
+// localStorage per origin in a background tab whose requests are answered
+// inside the browser, so nothing reaches the network. act
+// storage_state_export writes the same format back. Gregale never holds the
+// file: it moves in and out of /workspace through the files API.
+
+// STORAGE_STATE_KINDS are act's storage state kinds, as
+// api.SandboxBrowserStorageStateKinds.
+export const STORAGE_STATE_KINDS = ['storage_state_import', 'storage_state_export'];
+// The limits, as api.SandboxBrowserStorageState*Max.
+export const STORAGE_STATE_MAX_BYTES = 5 << 20;
+export const STORAGE_STATE_COOKIES_MAX = 3000;
+export const STORAGE_STATE_ORIGINS_MAX = 200;
+export const STORAGE_STATE_DEFAULT_PATH = '/workspace/storage-state.json';
+// STORAGE_STATE_PAGE is the path the background tab opens on each origin;
+// the network capture leaves its requests out.
+export const STORAGE_STATE_PAGE = '/.gregale-storage-state';
+// ORIGINS_SEEN_MAX bounds the origins start remembers for an export.
+export const ORIGINS_SEEN_MAX = 1000;
+
+// storageStatePageURL reports whether u is the storage state tab's page.
+export function storageStatePageURL(u) {
+  try {
+    return new URL(u).pathname === STORAGE_STATE_PAGE;
+  } catch {
+    return false;
+  }
+}
+const COOKIE_SAME_SITE = ['Strict', 'Lax', 'None'];
+
+// storageStateArgs reads a storage state action's flags.
+export function storageStateArgs(argv) {
+  const kind = argv[0];
+  if (!STORAGE_STATE_KINDS.includes(kind)) {
+    throw new Error(`gregale-browser act: kind must be one of ${STORAGE_STATE_KINDS.join(', ')}`);
+  }
+  const out = { kind, timeout: 30, remove: false };
+  const flags = argv.slice(1);
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i];
+    if (flag === '--remove') {
+      out.remove = true;
+      continue;
+    }
+    const raw = flags[++i];
+    switch (flag) {
+      case '--path':
+        if (!uploadPath(raw)) {
+          throw new Error('gregale-browser act: --path must be a clean path of a file under /workspace');
+        }
+        out.path = raw;
+        break;
+      case '--timeout': {
+        const v = Number(raw);
+        if (!Number.isInteger(v) || v < 1) {
+          throw new Error('gregale-browser act: --timeout needs a positive integer');
+        }
+        out.timeout = v;
+        break;
+      }
+      case '--action-id':
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw || '')) {
+          throw new Error('gregale-browser act: --action-id must be a UUID');
+        }
+        out.actionId = raw;
+        break;
+      case '--max-chars':
+        break;
+      default:
+        throw new Error(`gregale-browser act: unknown flag ${flag}`);
+    }
+  }
+  if (kind === 'storage_state_import' && !out.path) {
+    throw new Error('gregale-browser act storage_state_import: missing --path');
+  }
+  if (kind === 'storage_state_export' && out.remove) {
+    throw new Error('gregale-browser act: --remove goes with storage_state_import');
+  }
+  return out;
+}
+
+// webOrigin is u's origin when it is an http(s) URL, else ''.
+export function webOrigin(u) {
+  try {
+    const url = new URL(u);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : '';
+  } catch {
+    return '';
+  }
+}
+
+// parseStorageState reads a storageState file's text into CDP cookies and
+// localStorage per origin. Expired and malformed cookies are skipped, not
+// fatal; too many of either, or a file that is not one, is refused.
+export function parseStorageState(text, now = Date.now()) {
+  if (Buffer.byteLength(text) > STORAGE_STATE_MAX_BYTES) {
+    throw new Error(`the storage state is over ${STORAGE_STATE_MAX_BYTES >> 20} MiB`);
+  }
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    throw new Error('the storage state is not JSON');
+  }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    throw new Error('the storage state is not a Playwright storageState object');
+  }
+  const rawCookies = doc.cookies ?? [];
+  const rawOrigins = doc.origins ?? [];
+  if (!Array.isArray(rawCookies) || !Array.isArray(rawOrigins)) {
+    throw new Error('the storage state\'s cookies and origins must be lists');
+  }
+  if (rawCookies.length > STORAGE_STATE_COOKIES_MAX) {
+    throw new Error(`the storage state has ${rawCookies.length} cookies; at most ${STORAGE_STATE_COOKIES_MAX}`);
+  }
+  if (rawOrigins.length > STORAGE_STATE_ORIGINS_MAX) {
+    throw new Error(`the storage state has ${rawOrigins.length} origins; at most ${STORAGE_STATE_ORIGINS_MAX}`);
+  }
+  const cookies = [];
+  let skipped = 0;
+  for (const c of rawCookies) {
+    const cookie = cdpCookie(c, now);
+    if (cookie) {
+      cookies.push(cookie);
+    } else {
+      skipped++;
+    }
+  }
+  const byOrigin = new Map();
+  for (const o of rawOrigins) {
+    const origin = o && typeof o.origin === 'string' ? webOrigin(o.origin) : '';
+    if (!origin || origin !== o.origin.replace(/\/$/, '') || !Array.isArray(o.localStorage)) {
+      throw new Error(`the storage state's origin ${JSON.stringify(o && o.origin)} is not an http(s) origin with a localStorage list`);
+    }
+    const items = byOrigin.get(origin) || [];
+    for (const it of o.localStorage) {
+      if (!it || typeof it.name !== 'string' || typeof it.value !== 'string') {
+        throw new Error(`a localStorage item of ${origin} needs a string name and value`);
+      }
+      items.push([it.name, it.value]);
+    }
+    byOrigin.set(origin, items);
+  }
+  return { cookies, origins: [...byOrigin].map(([origin, items]) => ({ origin, items })), skipped };
+}
+
+// cdpCookie is a storageState cookie as Storage.setCookies takes it, or
+// null for one that is expired or malformed.
+export function cdpCookie(c, now = Date.now()) {
+  if (!c || typeof c.name !== 'string' || typeof c.value !== 'string' || typeof c.domain !== 'string' || c.domain === '') {
+    return null;
+  }
+  const out = { name: c.name, value: c.value, domain: c.domain, path: typeof c.path === 'string' && c.path ? c.path : '/',
+    secure: c.secure === true, httpOnly: c.httpOnly === true };
+  if (COOKIE_SAME_SITE.includes(c.sameSite)) {
+    out.sameSite = c.sameSite;
+  }
+  if (typeof c.expires === 'number' && c.expires > 0) {
+    if (c.expires * 1000 <= now) {
+      return null;
+    }
+    out.expires = c.expires;
+  }
+  return out;
+}
+
+// storageStateCookie is a CDP cookie as storageState writes it.
+export function storageStateCookie(c) {
+  return { name: c.name, value: c.value, domain: c.domain, path: c.path || '/',
+    expires: c.session || !(c.expires > 0) ? -1 : c.expires, httpOnly: c.httpOnly === true, secure: c.secure === true,
+    sameSite: COOKIE_SAME_SITE.includes(c.sameSite) ? c.sameSite : 'Lax' };
+}
+
+// exportOrigins are the origins an export reads localStorage from: those
+// the session's pages visited, then each cookie domain's https origin, at
+// most max.
+export function exportOrigins(seen, cookies, max = STORAGE_STATE_ORIGINS_MAX) {
+  const out = new Set();
+  for (const o of seen) {
+    const origin = webOrigin(o);
+    if (origin) {
+      out.add(origin);
+    }
+  }
+  for (const c of cookies) {
+    const host = String(c.domain || '').replace(/^\./, '');
+    const origin = host ? webOrigin(`https://${host}`) : '';
+    if (origin) {
+      out.add(origin);
+    }
+  }
+  return [...out].slice(0, max);
+}
+
+// originTab runs fn(at) with a background tab of the default context whose
+// requests are all answered inside the browser with an empty page: at(origin)
+// opens the origin in it and evaluates an expression there. The tab is
+// closed afterwards.
+async function originTab(fn) {
+  const version = await cdpJSON(CDP_PORT, 'GET', '/json/version');
+  const ws = await connect(version);
+  const cdp = cdpSession(ws);
+  let targetId = '';
+  try {
+    ({ targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', background: true }));
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+    const body = Buffer.from('<!doctype html><title>gregale</title>').toString('base64');
+    cdp.on('Fetch.requestPaused', (p, s) => {
+      if (s === sessionId) {
+        cdp.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200,
+          responseHeaders: [{ name: 'Content-Type', value: 'text/html' }], body }, s).catch(() => {});
+      }
+    });
+    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] }, sessionId);
+    await cdp.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
+    const evaluate = async (expression) => {
+      const r = await cdp.send('Runtime.evaluate', { expression, returnByValue: true }, sessionId);
+      if (r.exceptionDetails) {
+        throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text || 'the script failed');
+      }
+      return r.result.value;
+    };
+    const at = async (origin, expression) => {
+      await cdp.send('Page.navigate', { url: origin + STORAGE_STATE_PAGE }, sessionId);
+      const until = Date.now() + 5_000;
+      while ((await evaluate('location.origin').catch(() => '')) !== origin) {
+        if (Date.now() > until) {
+          throw new Error(`${origin} did not open in the storage state tab`);
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      return evaluate(expression);
+    };
+    return await fn(at, cdp);
+  } finally {
+    if (targetId) {
+      await cdp.send('Target.closeTarget', { targetId }).catch(() => {});
+    }
+    ws.close();
+  }
+}
+
+// setCookies sets cookies on the default context, one at a time when the
+// batch is refused, and answers how many were set.
+async function setCookies(cdp, cookies) {
+  if (cookies.length === 0) {
+    return 0;
+  }
+  try {
+    await cdp.send('Storage.setCookies', { cookies });
+    return cookies.length;
+  } catch {
+    let set = 0;
+    for (const c of cookies) {
+      set += await cdp.send('Storage.setCookies', { cookies: [c] }).then(() => 1, () => 0);
+    }
+    return set;
+  }
+}
+
+// storageStateImport loads the file at args.path, removing it afterwards
+// when args.remove asks.
+export async function storageStateImport(args) {
+  let text;
+  try {
+    const size = statSync(args.path).size;
+    if (size > STORAGE_STATE_MAX_BYTES) {
+      throw new Error(`the storage state is ${size} bytes; at most ${STORAGE_STATE_MAX_BYTES >> 20} MiB`);
+    }
+    text = readFileSync(args.path, 'utf8');
+  } catch (err) {
+    throw new Error(err.code === 'ENOENT' ? `${args.path} does not exist` : err.message);
+  } finally {
+    if (args.remove) {
+      rmSync(args.path, { force: true });
+    }
+  }
+  const state = parseStorageState(text);
+  return originTab(async (at, cdp) => {
+    const set = await setCookies(cdp, state.cookies);
+    for (const o of state.origins) {
+      await at(o.origin, `(() => { for (const [k, v] of ${JSON.stringify(o.items)}) localStorage.setItem(k, v); return true; })()`);
+    }
+    return { cookies: set, origins: state.origins.length, skipped: state.skipped + state.cookies.length - set };
+  });
+}
+
+// storageStateExport writes the default context's cookies and localStorage
+// to args.path, mode 0600.
+export async function storageStateExport(args, { socket = captureSocket() } = {}) {
+  const path = args.path || STORAGE_STATE_DEFAULT_PATH;
+  const seen = await captureRead('/origins', socket).then((r) => r.origins || [], () => []);
+  const doc = await originTab(async (at, cdp) => {
+    const cookies = ((await cdp.send('Storage.getCookies', {})).cookies || []).slice(0, STORAGE_STATE_COOKIES_MAX);
+    const origins = [];
+    for (const origin of exportOrigins(seen, cookies)) {
+      const items = await at(origin, 'Object.entries(localStorage)').catch(() => []);
+      if (Array.isArray(items) && items.length > 0) {
+        origins.push({ origin, localStorage: items.map(([name, value]) => ({ name, value })) });
+      }
+    }
+    return { cookies: cookies.map(storageStateCookie), origins };
+  });
+  const text = JSON.stringify(doc, null, 2);
+  const bytes = Buffer.byteLength(text);
+  if (bytes > STORAGE_STATE_MAX_BYTES) {
+    throw new Error(`the storage state is ${bytes} bytes; at most ${STORAGE_STATE_MAX_BYTES >> 20} MiB`);
+  }
+  mkdirSync(path.slice(0, path.lastIndexOf('/')), { recursive: true });
+  const tmp = `${path}.tmp-${process.pid}`;
+  try {
+    writeFileSync(tmp, text, { mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw new Error(`the storage state was not written: ${err.message}`);
+  }
+  return { path, cookies: doc.cookies.length, origins: doc.origins.length, bytes };
+}
+
+// storageStateActMain is act for a storage state kind.
+async function storageStateActMain(argv) {
+  let code = 0;
+  let began = false;
+  let args;
+  let timer;
+  try {
+    args = storageStateArgs(argv);
+    if (!(await waitFor(CDP_PORT, 2))) {
+      throw new Error('the session browser is not running');
+    }
+    if (heldControl()) {
+      if (args.remove) {
+        rmSync(args.path, { force: true });
+      }
+      console.log('a person is controlling this browser in its live view; try again after they hand back');
+      process.exit(ACT_HUMAN_CONTROL);
+    }
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`gregale-browser act ${args.kind}: no answer within ${args.timeout} s`)), args.timeout * 1000);
+    });
+    recordEvent('action', { action_id: args.actionId, kind: args.kind });
+    began = true;
+    const out = await Promise.race([args.kind === 'storage_state_import' ? storageStateImport(args) : storageStateExport(args), late]);
+    recordEvent('storage_state', { action_id: args.actionId, kind: args.kind, cookies: out.cookies, origins: out.origins });
+    process.stdout.write(JSON.stringify(out) + '\n');
+  } catch (err) {
+    console.log(err.message);
+    code = 1;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (began) {
+    recordEvent('action_end', { action_id: args.actionId, exit_code: code });
+  }
+  process.exit(code);
+}
+
 async function main(argv) {
   if (argv[0] === 'act' && CAPTURE_KINDS.includes(argv[1])) {
     await captureActMain(argv.slice(1));
+    return;
+  }
+  if (argv[0] === 'act' && STORAGE_STATE_KINDS.includes(argv[1])) {
+    await storageStateActMain(argv.slice(1));
     return;
   }
   if (argv[0] === 'act') {

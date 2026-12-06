@@ -1253,3 +1253,73 @@ test('the live page\'s script parses', async () => {
   assert.doesNotThrow(() => new vm.Script(script));
   assert.match(LIVE_PAGE, /id="dialog"/);
 });
+
+// ---- Storage state (ADR-20261206194509) ------------------------------------
+
+test('storage_state act flags', () => {
+  assert.deepEqual(capture.storageStateArgs(['storage_state_import', '--path', '/workspace/s.json', '--remove']),
+    { kind: 'storage_state_import', timeout: 30, remove: true, path: '/workspace/s.json' });
+  assert.deepEqual(capture.storageStateArgs(['storage_state_export']), { kind: 'storage_state_export', timeout: 30, remove: false });
+  assert.throws(() => capture.storageStateArgs(['storage_state_import']), /missing --path/);
+  assert.throws(() => capture.storageStateArgs(['storage_state_export', '--remove']), /goes with storage_state_import/);
+  assert.throws(() => capture.storageStateArgs(['storage_state_export', '--path', '/etc/passwd']), /under \/workspace/);
+  assert.throws(() => capture.storageStateArgs(['storage_state_export', '--path', '/workspace/../x']), /under \/workspace/);
+});
+
+test('a storageState file reads into CDP cookies and localStorage per origin', () => {
+  const now = Date.UTC(2026, 11, 6);
+  const later = now / 1000 + 3600;
+  const state = capture.parseStorageState(JSON.stringify({
+    cookies: [
+      { name: 'sid', value: 'v', domain: '.e.com', path: '/', expires: later, httpOnly: true, secure: true, sameSite: 'Lax' },
+      { name: 'session', value: 's', domain: 'app.e.com', path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'None' },
+      { name: 'old', value: 'x', domain: 'e.com', path: '/', expires: now / 1000 - 1 },
+      { name: 'bad', value: 'x' },
+    ],
+    origins: [{ origin: 'https://app.e.com', localStorage: [{ name: 'token', value: 't' }] },
+      { origin: 'https://app.e.com/', localStorage: [{ name: 'more', value: 'm' }] }],
+    indexedDB: [],
+  }), now);
+  assert.deepEqual(state.cookies, [
+    { name: 'sid', value: 'v', domain: '.e.com', path: '/', secure: true, httpOnly: true, sameSite: 'Lax', expires: later },
+    { name: 'session', value: 's', domain: 'app.e.com', path: '/', secure: false, httpOnly: false, sameSite: 'None' }]);
+  assert.equal(state.skipped, 2, 'expired and malformed cookies are skipped');
+  assert.deepEqual(state.origins, [{ origin: 'https://app.e.com', items: [['token', 't'], ['more', 'm']] }]);
+  assert.throws(() => capture.parseStorageState('nope'), /not JSON/);
+  assert.throws(() => capture.parseStorageState('[]'), /storageState object/);
+  assert.throws(() => capture.parseStorageState(JSON.stringify({ origins: [{ origin: 'file:///x', localStorage: [] }] })), /http\(s\) origin/);
+  assert.throws(() => capture.parseStorageState(JSON.stringify({ cookies: new Array(capture.STORAGE_STATE_COOKIES_MAX + 1).fill({}) })), /at most 3000/);
+  assert.throws(() => capture.parseStorageState('x'.repeat(capture.STORAGE_STATE_MAX_BYTES + 1)), /over 5 MiB/);
+});
+
+test('an export writes cookies as Playwright does and reads the origins it saw', () => {
+  assert.deepEqual(capture.storageStateCookie({ name: 'a', value: 'b', domain: '.e.com', path: '/', expires: -1, session: true,
+    httpOnly: true, secure: true, sameSite: 'Strict', size: 2, priority: 'Medium' }),
+  { name: 'a', value: 'b', domain: '.e.com', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Strict' });
+  assert.equal(capture.storageStateCookie({ name: 'a', value: 'b', domain: 'e.com', expires: 99, session: false }).sameSite, 'Lax');
+  assert.deepEqual(capture.exportOrigins(['https://app.e.com', 'about:blank', 'http://x.test:8080'], [{ domain: '.e.com' }, { domain: 'app.e.com' }]),
+    ['https://app.e.com', 'http://x.test:8080', 'https://e.com']);
+  assert.equal(capture.exportOrigins(['https://a.com', 'https://b.com'], [], 1).length, 1);
+});
+
+test('the capture remembers visited origins and leaves the storage state tab out', async () => {
+  const store = capture.captureStore();
+  store.visit('https://a.com/x');
+  store.visit('https://b.com/');
+  store.visit('https://a.com/y');
+  store.visit('chrome://newtab/');
+  store.visit('https://c.com' + capture.STORAGE_STATE_PAGE);
+  assert.deepEqual(store.origins(), ['https://a.com', 'https://b.com']);
+  store.request('k', 'T1', { requestId: 'k', timestamp: 1, wallTime: 1,
+    request: { method: 'GET', url: 'https://c.com' + capture.STORAGE_STATE_PAGE, headers: {} } });
+  assert.equal(store.networkPage().entries.length, 0);
+  const dir = mkdtempSync(join(tmpdir(), 'gb-ss-'));
+  const socket = join(dir, 'capture.sock');
+  const server = capture.captureServer(store, socket);
+  await new Promise((r) => server.once('listening', r));
+  try {
+    assert.deepEqual(await capture.captureRead('/origins', socket), { origins: ['https://a.com', 'https://b.com'] });
+  } finally {
+    server.close();
+  }
+});
