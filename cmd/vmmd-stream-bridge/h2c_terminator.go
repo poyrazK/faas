@@ -71,7 +71,14 @@ import (
 // h2cIdleConnTimeout is the per-guest H2C client transport idle
 // conn timeout. The per-instance pool keeps active connections
 // reusable but releases them promptly while the bridge is idle.
-const h2cIdleConnTimeout = 30 * time.Second
+// An open bridge connection is an inbound flow that keeps the
+// instance running under the idle reaper's open-connection rule
+// (G7, ADR-20261107122928 amendment 11), so an idle pool must not
+// outlive a request by much: 5 s keeps reuse across bursts while
+// holding an instance far less than the shortest idle timeout
+// (functions, 30 s). A new connection on the guest's own tap costs
+// well under a millisecond.
+const h2cIdleConnTimeout = 5 * time.Second
 
 // h2cDialTimeout caps the inner-leg TCP dial against the guest for
 // the H2C path. Same 30s as dialTimeout; H2C requires no extra
