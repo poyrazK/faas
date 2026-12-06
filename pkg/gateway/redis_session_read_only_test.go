@@ -1,3 +1,4 @@
+// adr: 20261116192126 — read-only redis connect sessions refuse writes (amendment 6).
 package gateway
 
 import (
