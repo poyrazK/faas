@@ -8106,6 +8106,10 @@ func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activi
 	if err != nil {
 		return Deployment{}, 0, err
 	}
+	hold, err := deploymentHoldForCreate(ctx, d)
+	if err != nil {
+		return Deployment{}, 0, err
+	}
 	tx, err := s.beginAppTrafficMutation(ctx, d.AppID)
 	if err != nil {
 		return Deployment{}, 0, fmt.Errorf("state: begin tx: %w", err)
@@ -8615,11 +8619,20 @@ func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activi
 			return Deployment{}, 0, err
 		}
 	}
+	var held DeploymentHoldResult
+	if hold.result != nil {
+		if held, err = holdDeploymentTx(ctx, tx, hold, created.ID); err != nil {
+			return Deployment{}, 0, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Deployment{}, 0, fmt.Errorf("state: commit create deployment: %w", err)
 	}
 	if schedule.result != nil {
 		*schedule.result = schedules
+	}
+	if hold.result != nil {
+		*hold.result = held
 	}
 	return created, outboxID, nil
 }

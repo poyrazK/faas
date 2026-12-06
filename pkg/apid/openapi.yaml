@@ -50701,6 +50701,156 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/projects/{slug}/environments/{environment}/changes:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Personal project whose held changes you list.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: Protected environment whose held changes you list.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$' }
+    get:
+      tags: [projects]
+      operationId: listProjectEnvironmentChanges
+      summary: List changes held in a protected environment of a personal project.
+      description: |
+        A protected environment of a personal project holds a developer's or API key's
+        deploy, staged with no traffic, until an owner or admin approves it.
+        Lists the environment's held changes, newest first; a pending change
+        nobody decided before its expiry reads as expired.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Most held changes to return from a personal project, 1 to 200 (default 200).
+          schema: { type: integer, minimum: 1, maximum: 200 }
+      responses:
+        '200':
+          description: Held changes of the personal project's environment, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListEnvironmentChangesResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/projects/{slug}/environments/{environment}/changes/{id}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Personal project whose held changes you read.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: Protected environment whose held changes you read.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$' }
+      - name: id
+        in: path
+        required: true
+        description: Id of the personal project's held change to read.
+        schema: { type: string, format: uuid }
+    get:
+      tags: [projects]
+      operationId: getProjectEnvironmentChange
+      summary: Read one change held in a personal project's protected environment.
+      description: Returns a personal project's held change with its state, requester, decision and review page.
+      responses:
+        '200':
+          description: The personal project's held change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnvironmentChange' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/projects/{slug}/environments/{environment}/changes/{id}/approve:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Personal project whose held changes you approve.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: Protected environment whose held changes you approve.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$' }
+      - name: id
+        in: path
+        required: true
+        description: Id of the personal project's held change to approve.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [projects]
+      operationId: approveProjectEnvironmentChange
+      summary: Approve a change held in a personal project.
+      description: "An owner or admin of a personal project approves in person (a session or their own CLI login); organization API keys cannot decide, and nobody decides their own change. Approving a held deploy unlocks its staged release; start it with POST /v1/deployments/{id}/promote, which applies every check a staged release meets when it starts."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecideEnvironmentChangeRequest' }
+      responses:
+        '200':
+          description: The personal project's change, approved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DecideEnvironmentChangeResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/projects/{slug}/environments/{environment}/changes/{id}/reject:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Personal project whose held changes you reject.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: Protected environment whose held changes you reject.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$' }
+      - name: id
+        in: path
+        required: true
+        description: Id of the personal project's held change to reject.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [projects]
+      operationId: rejectProjectEnvironmentChange
+      summary: Reject a change held in a personal project.
+      description: "An owner or admin of a personal project rejects from a signed-in session, with a comment saying why. The staged release stays without traffic."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecideEnvironmentChangeRequest' }
+      responses:
+        '200':
+          description: The personal project's change, rejectd.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DecideEnvironmentChangeResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /v1/projects/{slug}/environments/{environment}/qualifications:
     parameters:
       - name: slug
@@ -81451,6 +81601,128 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+    get:
+      tags: [projects]
+      operationId: listOrgProjectEnvironmentChanges
+      summary: List changes held in a protected environment of a company project.
+      description: |
+        A protected environment of a company project holds a developer's or API key's
+        deploy, staged with no traffic, until an owner or admin approves it.
+        Lists the environment's held changes, newest first; a pending change
+        nobody decided before its expiry reads as expired.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Most held changes to return from a company project, 1 to 200 (default 200).
+          schema: { type: integer, minimum: 1, maximum: 200 }
+      responses:
+        '200':
+          description: Held changes of the company project's environment, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListEnvironmentChangesResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+      - name: id
+        in: path
+        required: true
+        description: Id of the company project's held change to read.
+        schema: { type: string, format: uuid }
+    get:
+      tags: [projects]
+      operationId: getOrgProjectEnvironmentChange
+      summary: Read one change held in a company project's protected environment.
+      description: Returns a company project's held change with its state, requester, decision and review page.
+      responses:
+        '200':
+          description: The company project's held change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnvironmentChange' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+      - name: id
+        in: path
+        required: true
+        description: Id of the company project's held change to approve.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [projects]
+      operationId: approveOrgProjectEnvironmentChange
+      summary: Approve a change held in a company project.
+      description: "An owner or admin of a company project approves in person (a session or their own CLI login); organization API keys cannot decide, and nobody decides their own change. Approving a held deploy unlocks its staged release; start it with POST /v1/deployments/{id}/promote, which applies every check a staged release meets when it starts."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecideEnvironmentChangeRequest' }
+      responses:
+        '200':
+          description: The company project's change, approved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DecideEnvironmentChangeResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+      - name: id
+        in: path
+        required: true
+        description: Id of the company project's held change to reject.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [projects]
+      operationId: rejectOrgProjectEnvironmentChange
+      summary: Reject a change held in a company project.
+      description: "An owner or admin of a company project rejects from a signed-in session, with a comment saying why. The staged release stays without traffic."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecideEnvironmentChangeRequest' }
+      responses:
+        '200':
+          description: The company project's change, rejectd.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DecideEnvironmentChangeResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '409': { $ref: '#/components/responses/Conflict' }
   /v1/orgs/{organization}/projects/{slug}/environments/{environment}/qualifications:
     parameters:
@@ -121388,6 +121660,9 @@ components:
         scheduled_release:
           $ref: '#/components/schemas/ScheduledRelease'
           description: The schedule of a release that waits live without traffic for its scheduled start, or how its latest schedule ended.
+        held_change:
+          $ref: '#/components/schemas/EnvironmentChange'
+          description: Set on a release held in a protected environment; it waits with no traffic until an owner or admin approves the change.
         database_switch:
           $ref: '#/components/schemas/DatabaseSwitch'
           description: The switch a rollback with restore_databases started.
@@ -135755,6 +136030,59 @@ components:
         http_status: { type: integer, minimum: 100, maximum: 599 }
         error_code: { type: string, enum: [preview_unavailable, request_failed, unexpected_status] }
 
+    EnvironmentChange:
+      description: A change held in a protected project environment until an owner or admin of the organization decides it.
+      type: object
+      required: [id, project, environment, kind, state, requested_by, created_at, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        project: { type: string }
+        environment: { type: string }
+        kind:
+          type: string
+          enum: [deploy]
+          description: deploy is a release staged with no traffic that starts once approved.
+        state: { type: string, enum: [pending, approved, rejected, superseded, expired] }
+        app: { type: string }
+        deployment:
+          type: string
+          description: The staged release a held deploy starts.
+        summary:
+          type: object
+          additionalProperties: true
+          description: What the approver is shown, such as the release's source. Never a secret value.
+        requested_by: { type: string }
+        decided_by: { type: string }
+        comment: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        decided_at: { type: string, format: date-time }
+        url:
+          type: string
+          description: The change's page, where an owner or admin decides it.
+        approve_command: { type: string }
+    ListEnvironmentChangesResponse:
+      description: A protected environment's held changes, newest first.
+      type: object
+      required: [changes]
+      properties:
+        changes:
+          type: array
+          items: { $ref: '#/components/schemas/EnvironmentChange' }
+    DecideEnvironmentChangeRequest:
+      description: An owner's or admin's decision on a held change.
+      type: object
+      properties:
+        comment:
+          type: string
+          maxLength: 1000
+          description: Why the change was decided so; required to reject.
+    DecideEnvironmentChangeResponse:
+      description: A held change after its decision.
+      type: object
+      required: [change]
+      properties:
+        change: { $ref: '#/components/schemas/EnvironmentChange' }
     ProjectEnvironmentQualificationResponse:
       description: Non-secret, 24-hour qualification receipt for an immutable release set and the exact source configuration and per-workload secret revision snapshots probed.
       type: object

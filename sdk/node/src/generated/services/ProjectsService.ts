@@ -21,7 +21,10 @@ import type { CreateProjectEnvironmentBranchRequest } from '../models/CreateProj
 import type { CreateProjectEnvironmentQualificationRequest } from '../models/CreateProjectEnvironmentQualificationRequest.js';
 import type { CreateProjectEnvironmentRequest } from '../models/CreateProjectEnvironmentRequest.js';
 import type { CreateProjectMigrationRequest } from '../models/CreateProjectMigrationRequest.js';
+import type { DecideEnvironmentChangeRequest } from '../models/DecideEnvironmentChangeRequest.js';
+import type { DecideEnvironmentChangeResponse } from '../models/DecideEnvironmentChangeResponse.js';
 import type { DetachEnvironmentGitSourceRequest } from '../models/DetachEnvironmentGitSourceRequest.js';
+import type { EnvironmentChange } from '../models/EnvironmentChange.js';
 import type { EnvironmentFieldOwnershipRequest } from '../models/EnvironmentFieldOwnershipRequest.js';
 import type { EnvironmentFieldOwnershipResponse } from '../models/EnvironmentFieldOwnershipResponse.js';
 import type { EnvironmentGitOpsOverrideRequest } from '../models/EnvironmentGitOpsOverrideRequest.js';
@@ -32,6 +35,7 @@ import type { EnvironmentGitSourceUpdate } from '../models/EnvironmentGitSourceU
 import type { EnvironmentPromotionReceipt } from '../models/EnvironmentPromotionReceipt.js';
 import type { EnvironmentRollbackReceipt } from '../models/EnvironmentRollbackReceipt.js';
 import type { ExtendProjectEnvironmentBranchRequest } from '../models/ExtendProjectEnvironmentBranchRequest.js';
+import type { ListEnvironmentChangesResponse } from '../models/ListEnvironmentChangesResponse.js';
 import type { ListEnvironmentGitReleasesResponse } from '../models/ListEnvironmentGitReleasesResponse.js';
 import type { PlanResponse } from '../models/PlanResponse.js';
 import type { PrepareProjectRollbackRequest } from '../models/PrepareProjectRollbackRequest.js';
@@ -3467,6 +3471,209 @@ export class ProjectsService {
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List changes held in a protected environment of a personal project.
+   * A protected environment of a personal project holds a developer's or API key's
+   * deploy, staged with no traffic, until an owner or admin approves it.
+   * Lists the environment's held changes, newest first; a pending change
+   * nobody decided before its expiry reads as expired.
+   *
+   * @returns ListEnvironmentChangesResponse Held changes of the personal project's environment, newest first.
+   * @throws ApiError
+   */
+  public static listProjectEnvironmentChanges({
+    slug,
+    environment,
+    limit,
+  }: {
+    /**
+     * Personal project whose held changes you list.
+     */
+    slug: string,
+    /**
+     * Protected environment whose held changes you list.
+     */
+    environment: string,
+    /**
+     * Most held changes to return from a personal project, 1 to 200 (default 200).
+     */
+    limit?: number,
+  }): CancelablePromise<ListEnvironmentChangesResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/changes',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read one change held in a personal project's protected environment.
+   * Returns a personal project's held change with its state, requester, decision and review page.
+   * @returns EnvironmentChange The personal project's held change.
+   * @throws ApiError
+   */
+  public static getProjectEnvironmentChange({
+    slug,
+    environment,
+    id,
+  }: {
+    /**
+     * Personal project whose held changes you read.
+     */
+    slug: string,
+    /**
+     * Protected environment whose held changes you read.
+     */
+    environment: string,
+    /**
+     * Id of the personal project's held change to read.
+     */
+    id: string,
+  }): CancelablePromise<EnvironmentChange> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/environments/{environment}/changes/{id}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Approve a change held in a personal project.
+   * An owner or admin of a personal project approves in person (a session or their own CLI login); organization API keys cannot decide, and nobody decides their own change. Approving a held deploy unlocks its staged release; start it with POST /v1/deployments/{id}/promote, which applies every check a staged release meets when it starts.
+   * @returns DecideEnvironmentChangeResponse The personal project's change, approved.
+   * @throws ApiError
+   */
+  public static approveProjectEnvironmentChange({
+    slug,
+    environment,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Personal project whose held changes you approve.
+     */
+    slug: string,
+    /**
+     * Protected environment whose held changes you approve.
+     */
+    environment: string,
+    /**
+     * Id of the personal project's held change to approve.
+     */
+    id: string,
+    requestBody?: DecideEnvironmentChangeRequest,
+  }): CancelablePromise<DecideEnvironmentChangeResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/environments/{environment}/changes/{id}/approve',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Reject a change held in a personal project.
+   * An owner or admin of a personal project rejects from a signed-in session, with a comment saying why. The staged release stays without traffic.
+   * @returns DecideEnvironmentChangeResponse The personal project's change, rejectd.
+   * @throws ApiError
+   */
+  public static rejectProjectEnvironmentChange({
+    slug,
+    environment,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Personal project whose held changes you reject.
+     */
+    slug: string,
+    /**
+     * Protected environment whose held changes you reject.
+     */
+    environment: string,
+    /**
+     * Id of the personal project's held change to reject.
+     */
+    id: string,
+    requestBody?: DecideEnvironmentChangeRequest,
+  }): CancelablePromise<DecideEnvironmentChangeResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/environments/{environment}/changes/{id}/reject',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
         409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses
@@ -7906,6 +8113,233 @@ export class ProjectsService {
         404: `code: not_found`,
         409: `code: conflict`,
         413: `code: source_too_large`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List changes held in a protected environment of a company project.
+   * A protected environment of a company project holds a developer's or API key's
+   * deploy, staged with no traffic, until an owner or admin approves it.
+   * Lists the environment's held changes, newest first; a pending change
+   * nobody decided before its expiry reads as expired.
+   *
+   * @returns ListEnvironmentChangesResponse Held changes of the company project's environment, newest first.
+   * @throws ApiError
+   */
+  public static listOrgProjectEnvironmentChanges({
+    organization,
+    slug,
+    environment,
+    limit,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Most held changes to return from a company project, 1 to 200 (default 200).
+     */
+    limit?: number,
+  }): CancelablePromise<ListEnvironmentChangesResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+      },
+      query: {
+        'limit': limit,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read one change held in a company project's protected environment.
+   * Returns a company project's held change with its state, requester, decision and review page.
+   * @returns EnvironmentChange The company project's held change.
+   * @throws ApiError
+   */
+  public static getOrgProjectEnvironmentChange({
+    organization,
+    slug,
+    environment,
+    id,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Id of the company project's held change to read.
+     */
+    id: string,
+  }): CancelablePromise<EnvironmentChange> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Approve a change held in a company project.
+   * An owner or admin of a company project approves in person (a session or their own CLI login); organization API keys cannot decide, and nobody decides their own change. Approving a held deploy unlocks its staged release; start it with POST /v1/deployments/{id}/promote, which applies every check a staged release meets when it starts.
+   * @returns DecideEnvironmentChangeResponse The company project's change, approved.
+   * @throws ApiError
+   */
+  public static approveOrgProjectEnvironmentChange({
+    organization,
+    slug,
+    environment,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Id of the company project's held change to approve.
+     */
+    id: string,
+    requestBody?: DecideEnvironmentChangeRequest,
+  }): CancelablePromise<DecideEnvironmentChangeResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/approve',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Reject a change held in a company project.
+   * An owner or admin of a company project rejects from a signed-in session, with a comment saying why. The staged release stays without traffic.
+   * @returns DecideEnvironmentChangeResponse The company project's change, rejectd.
+   * @throws ApiError
+   */
+  public static rejectOrgProjectEnvironmentChange({
+    organization,
+    slug,
+    environment,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Project slug within the organization named in the URL.
+     */
+    slug: string,
+    /**
+     * Registered environment in the addressed organization project.
+     */
+    environment: string,
+    /**
+     * Id of the company project's held change to reject.
+     */
+    id: string,
+    requestBody?: DecideEnvironmentChangeRequest,
+  }): CancelablePromise<DecideEnvironmentChangeResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/reject',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

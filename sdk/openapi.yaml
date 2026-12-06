@@ -43600,6 +43600,9 @@ components:
         scheduled_release:
           $ref: '#/components/schemas/ScheduledRelease'
           description: The schedule of a release that waits live without traffic for its scheduled start, or how its latest schedule ended.
+        held_change:
+          $ref: '#/components/schemas/EnvironmentChange'
+          description: Set on a release held in a protected environment; it waits with no traffic until an owner or admin approves the change.
         database_switch:
           $ref: '#/components/schemas/DatabaseSwitch'
           description: The switch a rollback with restore_databases started.
@@ -52194,6 +52197,37 @@ components:
           type: array
           maxItems: 1024
           items: {$ref: '#/components/schemas/ProjectDeploymentCheck'}
+    EnvironmentChange:
+      description: A change held in a protected project environment until an owner or admin of the organization decides it.
+      type: object
+      required: [id, project, environment, kind, state, requested_by, created_at, expires_at]
+      properties:
+        id: {type: string, format: uuid}
+        project: {type: string}
+        environment: {type: string}
+        kind:
+          type: string
+          enum: [deploy]
+          description: deploy is a release staged with no traffic that starts once approved.
+        state: {type: string, enum: [pending, approved, rejected, superseded, expired]}
+        app: {type: string}
+        deployment:
+          type: string
+          description: The staged release a held deploy starts.
+        summary:
+          type: object
+          additionalProperties: true
+          description: What the approver is shown, such as the release's source. Never a secret value.
+        requested_by: {type: string}
+        decided_by: {type: string}
+        comment: {type: string}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        decided_at: {type: string, format: date-time}
+        url:
+          type: string
+          description: The change's page, where an owner or admin decides it.
+        approve_command: {type: string}
     SecretEntryRequest:
       description: A secret the account owner is asked to enter on a one-time page.
       type: object
