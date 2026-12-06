@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { TemplateDeploy } from './TemplateDeploy.js';
 /**
  * A starter template entry from GET /v1/templates.
  */
@@ -18,5 +19,6 @@ export type TemplateView = {
    * One-line customer-facing blurb.
    */
   description: string;
+  deploy?: TemplateDeploy;
 };
 

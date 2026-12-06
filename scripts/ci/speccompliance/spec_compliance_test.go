@@ -839,7 +839,8 @@ var routeExclude = map[string]bool{
 	// per ADR-116. Mirror the exclusion in
 	// cmd/sdk-coverage/main.go::routeExclude; the two lists must
 	// move together.
-	"GET /v1/templates": true, // dashboard wizard hydrates from this; session-cookie-only
+	"GET /v1/templates":                true, // dashboard wizard hydrates from this; session-cookie-only
+	"GET /v1/templates/{name}/archive": true, // ADR-20261206162856: one-click starter archive; session-cookie-only
 
 	// ADR-127 PR-D: OTLP sidecar protocol — not a REST endpoint
 	// consumed by the generated SDK. OTel SDKs speak OTLP/HTTP
@@ -1406,6 +1407,7 @@ var schemaSpecOnly = map[string]bool{
 	"TriggerRoutedTo":         true,
 	"TriggerDeadLetterReason": true,
 	"TemplateView":            true, // issue #961 / Mega-B PR-3: inline {Name, Category, Description string} in cmd/apid/handlers_templates.go
+	"TemplateDeploy":          true, // ADR-20261206162856: unexported templateDeploy in pkg/apid/apidserver/handlers_templates.go
 	// Issue #757 / ADR-118 — typed string DTOs in pkg/api/trigger.go.
 	// Same pattern as TriggerKind above: the DTO scanner walks
 	// struct types only; a `type X string` definition isn't a
