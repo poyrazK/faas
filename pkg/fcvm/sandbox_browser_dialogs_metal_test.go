@@ -76,7 +76,9 @@ func metalDialogSession(t *testing.T, id, policy string) func(args ...string) me
 			t.Fatalf("act %v: %v", args, err)
 		}
 		if res.ExitCode != 0 || res.TimedOut {
-			t.Fatalf("act %v: exit %d timed out %v: %s", args, res.ExitCode, res.TimedOut, res.Output)
+			// The console capture lists the dialogs the session saw.
+			cons, _ := m.RunSandboxTask(ctx, req.Instance, req.SandboxID, []string{"gregale-browser", "act", "console", "--after", "0"}, 20*time.Second, 64<<10)
+			t.Fatalf("act %v: exit %d timed out %v: %s\nconsole: %s", args, res.ExitCode, res.TimedOut, res.Output, cons.Output)
 		}
 		var out metalDialogResult
 		if err := json.Unmarshal(res.Output, &out); err != nil {

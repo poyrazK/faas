@@ -1382,7 +1382,6 @@ export async function actOn(port, args, dialogs = null) {
       await c.send('Network.enable');
     };
     listen(cdp);
-    await enable(cdp);
     // ADR-20261206152828 §3-4: the action answers the tab's open dialog, or
     // arms an answer for the first one it opens; without one, a tab whose
     // dialog stays open is reported instead of hanging the action. The
@@ -1455,6 +1454,9 @@ export async function actOn(port, args, dialogs = null) {
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode });
     };
     const work = (async () => {
+      // Enabling Page on a tab whose dialog is open waits for the dialog,
+      // so it runs in the race with the blocked-tab check.
+      await enable(cdp);
       let waitMet;
       switch (args.kind) {
         case 'navigate':
