@@ -272,10 +272,15 @@ func PayloadDigest(in api.IssueEvent) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// RegressionClockSkew is how far a reporter's clock may run behind apid's
+// before an occurrence after the resolution reads as late delivery (r125: an
+// event 35 ms "before" resolved_at did not regress the issue).
+const RegressionClockSkew = 5 * time.Second
+
 // Recurs excludes late delivery and occurrences from older, co-serving releases.
 func Recurs(issue api.Issue, deployment string, occurred time.Time, newerRelease ...bool) bool {
 	sameOrNewer := deployment == issue.FixedDeploymentID || (len(newerRelease) > 0 && newerRelease[0])
-	return issue.State == "resolved" && issue.ResolvedAt != nil && occurred.After(*issue.ResolvedAt) && sameOrNewer
+	return issue.State == "resolved" && issue.ResolvedAt != nil && occurred.After(issue.ResolvedAt.Add(-RegressionClockSkew)) && sameOrNewer
 }
 
 // Preserve source directories so two same-named modules cannot collapse.

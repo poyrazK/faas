@@ -150,7 +150,7 @@ func cmdIssues(args []string) int {
 			}
 			identified, observed, unattributed := "—", "—", "—"
 			if i.Impact24h != nil {
-				identified = fmt.Sprint(i.Impact24h.IdentifiedCustomers)
+				identified = issueCustomerCount(*i.Impact24h)
 				observed = fmt.Sprint(i.Impact24h.ObservedEvents)
 				unattributed = fmt.Sprint(i.Impact24h.UnattributedEvents)
 			}
@@ -328,6 +328,17 @@ func cmdIssues(args []string) int {
 		return issueCLIUsage()
 	}
 }
+
+// issueCustomerCount shows "unavailable" rather than a bare 0 when none of
+// the window's events could be attributed to a verified customer: the app
+// does not use Gregale API consumer keys or platform tenants (r140).
+func issueCustomerCount(impact api.IssueImpactSummary) string {
+	if impact.IdentifiedCustomers == 0 && impact.ObservedEvents > 0 && impact.UnattributedEvents >= impact.ObservedEvents {
+		return "unavailable"
+	}
+	return fmt.Sprint(impact.IdentifiedCustomers)
+}
+
 func issueCLIUsage() int { PrintUsage(os.Stderr, issuesCmdUsage, "issues"); return 1 }
 
 // issueActions are the verbs cmdIssues's flag-parsing switch handles; the

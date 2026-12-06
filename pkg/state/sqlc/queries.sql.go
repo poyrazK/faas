@@ -42466,6 +42466,36 @@ func (q *Queries) IssueAddTransition(ctx context.Context, db DBTX, arg IssueAddT
 	return err
 }
 
+const issueAlertEnvironments = `-- name: IssueAlertEnvironments :many
+SELECT rs.environment_slug::text AS environment FROM project_release_members rm
+ JOIN project_release_sets rs ON rs.id = rm.release_id WHERE rm.app_id = $1
+UNION SELECT d.scope::text FROM deployments d WHERE d.app_id = $1 AND d.scope NOT IN ('', 'production', 'default')
+UNION SELECT i.environment::text FROM app_issues i WHERE i.app_id = $1
+`
+
+// The environments an app's issues can be filed under besides "application":
+// its project release environments, its stage deployment scopes, and any
+// environment an issue already carries (Issues hunt r143).
+func (q *Queries) IssueAlertEnvironments(ctx context.Context, db DBTX, appID pgtype.UUID) ([]string, error) {
+	rows, err := db.Query(ctx, issueAlertEnvironments, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var environment string
+		if err := rows.Scan(&environment); err != nil {
+			return nil, err
+		}
+		items = append(items, environment)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const issueApplySplitRule = `-- name: IssueApplySplitRule :one
 WITH selected AS MATERIALIZED (
  SELECT e.id,e.deployment_id,e.occurred_at,e.occurrence_count,
