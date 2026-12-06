@@ -41,6 +41,9 @@ const scenarios = {
       model: "gpt-settle-2026-01-01",
       max_tokens: 1000,
       stream: true,
+      // Streamed usage is opt-in: the gateway asks the provider for it
+      // either way, but returns it only to a caller that asked.
+      stream_options: { include_usage: true },
       messages: [{ role: "user", content: "Capital?" }],
     });
     let text = "";

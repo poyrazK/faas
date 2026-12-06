@@ -178,7 +178,8 @@ func TestOfficialSDKsThroughTheGateway(t *testing.T) {
 		// capped one can, and a 30,000-token ceiling never can.
 		{"openai-capped", api.OutboundAIProviderOpenAI, []string{"/v1"}, int64Ref(5_000)},
 		{"anthropic", api.OutboundAIProviderAnthropic, []string{"/v1"}, nil},
-		{"gemini", api.OutboundAIProviderGemini, []string{"/v1beta"}, nil},
+		// The prefixes `gregale add ai` sets: @google/genai calls /v1.
+		{"gemini", api.OutboundAIProviderGemini, []string{"/v1beta", "/v1", "/upload"}, nil},
 	} {
 		i, err := NewIntegration(spec.id, upstream.URL, "unused", []string{"app-1"}, 100, 10, 10, 30*time.Second)
 		if err != nil {
@@ -239,6 +240,15 @@ func TestOfficialSDKsThroughTheGateway(t *testing.T) {
 		}
 		results[r.Name] = r
 	}
+
+	t.Cleanup(func() {
+		if t.Failed() {
+			attempts.Range(func(path, n any) bool {
+				t.Logf("the gateway received %d request(s) for %s", *n.(*int64), path)
+				return true
+			})
+		}
+	})
 
 	t.Run("sdks parse every answer", func(t *testing.T) {
 		for _, name := range []string{"openai_chat", "openai_chat_stream", "openai_responses", "anthropic_message", "anthropic_stream", "gemini_generate", "gemini_stream"} {

@@ -478,6 +478,11 @@ cloudflare-ranges-check: ## Compare the pinned Cloudflare ranges with Cloudflare
 ai-prices-check: ## Compare the AI gateway price catalog with LiteLLM's newest prices (network; ADR-994)
 	bash scripts/ci/check_ai_price_catalog.sh "$(CURDIR)"
 
+.PHONY: test-ai-sdk-compat
+test-ai-sdk-compat: ## Official OpenAI/Anthropic/Gemini SDKs through the AI gateway against a provider stand-in (needs Node + npm; network for npm ci)
+	cd pkg/outbound/testdata/sdk_compat && npm ci --no-audit --no-fund --ignore-scripts
+	GREGALE_AI_SDK_COMPAT=1 $(GO_TEST) -count=1 -v -run '^TestOfficialSDKsThroughTheGateway$$' ./pkg/outbound/
+
 .PHONY: cloudflare-ranges-check-test
 cloudflare-ranges-check-test: ## Exercise the Cloudflare range check offline
 	bash scripts/ci/check_cloudflare_ranges_test.sh
