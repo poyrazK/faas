@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/executionpayload"
@@ -136,7 +136,7 @@ func testAgentPipelineFileInputs(t *testing.T, s *apidserver.Server, st state.St
 	check(err)
 	decode := func(run state.ExecutionClaim) executionpayload.DecodedPayload {
 		t.Helper()
-		payload, err := executionpayload.DecodeRequest(ctx, []*age.X25519Identity{identity}, run.SealedPayload, run.PayloadKID)
+		payload, err := executionpayload.DecodeRequest(ctx, []*agekey.Identity{identity}, run.SealedPayload, run.PayloadKID)
 		check(err)
 		return payload
 	}

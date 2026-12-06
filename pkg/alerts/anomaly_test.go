@@ -11,8 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/promql"
@@ -235,7 +234,7 @@ func TestAnomalyIneligibleBaselineDoesNotResolveOpenIncident(t *testing.T) {
 					prom.currentSamples, prom.pastSamples = float64(tc.observed), float64(baseline)
 				}
 				ev := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: store, PromQL: prom, Dispatcher: dispatch, Log: discardLog(),
-					Identity: func() *age.X25519Identity { return ident }, Now: func() time.Time { return now }})
+					Identity: func() *agekey.Identity { return ident }, Now: func() time.Time { return now }})
 				if stats, err := ev.RunOnce(t.Context()); err != nil || stats.Fired != 1-i {
 					t.Fatalf("check %d: stats=%+v err=%v", i, stats, err)
 				}
@@ -341,7 +340,7 @@ func TestAnomalyRuleAlignsBaselineAfterTrafficRamp(t *testing.T) {
 	dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200}}
 	ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store: store, PromQL: prom, Dispatcher: dispatch, Log: discardLog(),
-		Identity: func() *age.X25519Identity { return ident },
+		Identity: func() *agekey.Identity { return ident },
 		Now:      func() time.Time { return now },
 	})
 	for _, tc := range []struct {
@@ -373,7 +372,7 @@ func TestAnomalyRuleReportsRepeatNotificationCooldown(t *testing.T) {
 	dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200}}
 	ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store: store, PromQL: prom, Dispatcher: dispatch, Log: discardLog(),
-		Identity: func() *age.X25519Identity { return ident },
+		Identity: func() *agekey.Identity { return ident },
 		Now:      func() time.Time { return now },
 	})
 	const cooldown = api.AlertAnomalyNotificationCooldown
@@ -447,7 +446,7 @@ func TestAnomalyRulesShareMatchingBaseline(t *testing.T) {
 		now := start.Add(time.Second)
 		ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 			Store: store, PromQL: prom, Dispatcher: dispatch, Log: discardLog(),
-			Identity: func() *age.X25519Identity { return ident },
+			Identity: func() *agekey.Identity { return ident },
 			Now:      func() time.Time { return now },
 		})
 		stats, err := ev.RunOnceAt(t.Context(), start)
@@ -504,7 +503,7 @@ func TestAnomalyFireResumesFromClaimBeforeHealthyTick(t *testing.T) {
 			dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}}
 			ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 				Store: store, PromQL: prom, Dispatcher: dispatch, Log: discardLog(),
-				Identity: func() *age.X25519Identity { return ident },
+				Identity: func() *agekey.Identity { return ident },
 				Now:      func() time.Time { return failedTick.Add(3 * time.Minute) },
 			})
 			if _, err := ev.RunOnce(ctx); err != nil {
@@ -534,7 +533,7 @@ func TestAnomalyWarmupRetriesAfterRangeError(t *testing.T) {
 		now := rule.UpdatedAt.Add(time.Minute).Truncate(time.Second)
 		ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
 			Store: store, PromQL: prom, Dispatcher: &recordingDispatcher{}, Log: discardLog(),
-			Identity: func() *age.X25519Identity { return ident }, Now: func() time.Time { return now },
+			Identity: func() *agekey.Identity { return ident }, Now: func() time.Time { return now },
 		})
 		for range 3 {
 			if _, err := ev.RunOnceAt(t.Context(), now); err != nil {
@@ -557,7 +556,7 @@ func TestAnomalyMissingHistogramKeepsLatencyIncidentOpen(t *testing.T) {
 	for i, value := range []float64{2000, -1} {
 		now := start.Add(time.Duration(i) * time.Minute)
 		e := alerts.NewEvaluator(alerts.EvaluatorOptions{
-			Store: store, Identity: func() *age.X25519Identity { return identity },
+			Store: store, Identity: func() *agekey.Identity { return identity },
 			PromQL:     &anomalyProm{currentSamples: 400, currentValue: value, pastSamples: 400, pastValue: 100, trafficDays: 7},
 			Dispatcher: dispatch, Log: discardLog(), Now: func() time.Time { return now },
 		})

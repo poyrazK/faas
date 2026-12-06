@@ -24,6 +24,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/onebox-faas/faas/pkg/abusescan"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/approval"
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
@@ -48,8 +49,6 @@ import (
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/whycopy"
 	"github.com/onebox-faas/faas/pkg/wire"
-
-	"filippo.io/age"
 )
 
 const defaultHealthzPath = "/healthz"
@@ -380,12 +379,12 @@ type Handler struct {
 	// path apid loads for MFA unseal). Nil-safe: with no identity
 	// wired, the registry credential lookup is skipped and pulls
 	// stay anonymous (matches the Free plan / no-credential case).
-	secretboxIdentity   *age.X25519Identity
-	secretboxIdentities []*age.X25519Identity
+	secretboxIdentity   *agekey.Identity
+	secretboxIdentities []*agekey.Identity
 	// registryIdentities, when set, open private-registry passwords in
 	// place of the secretbox identities: the build seal-domain identity
 	// first, then the fleet and host identities (ADR 20261022111812).
-	registryIdentities []*age.X25519Identity
+	registryIdentities []*agekey.Identity
 	// registryProxy, when set, pulls private images through the control
 	// plane's secretd (ADR-20261110210000 slice 3j-2): this node never
 	// opens an app's registry password.
@@ -1022,7 +1021,7 @@ func (h *Handler) WithVMMClient(c VMMClientIface) *Handler {
 // FAAS_HOST_AGE_IDENTITY_PATH loading — same file, same key,
 // same in-process lifetime.
 //
-// The identity is the SAME age.X25519Identity vmmd uses for
+// The identity is the SAME *agekey.Identity vmmd uses for
 // seal/unseal across the box. imaged does NOT load the
 // recipient; that's apid-only. The identity is required only
 // when an app has a private-registry credential stored; nil =
@@ -1030,17 +1029,17 @@ func (h *Handler) WithVMMClient(c VMMClientIface) *Handler {
 // Hobby paths). Unit tests pass nil — the registry credential
 // path is exercised by a separate hermetic test file
 // (handler_auth_test.go).
-func (h *Handler) WithSecretboxIdentity(ident *age.X25519Identity) *Handler {
+func (h *Handler) WithSecretboxIdentity(ident *agekey.Identity) *Handler {
 	h.secretboxIdentity = ident
 	if ident != nil {
-		h.secretboxIdentities = []*age.X25519Identity{ident}
+		h.secretboxIdentities = []*agekey.Identity{ident}
 	}
 	return h
 }
 
 // WithRegistryIdentities sets the identities that open private-registry
 // passwords. Crash captures keep the secretbox identities.
-func (h *Handler) WithRegistryIdentities(identities []*age.X25519Identity) *Handler {
+func (h *Handler) WithRegistryIdentities(identities []*agekey.Identity) *Handler {
 	h.registryIdentities = identities
 	return h
 }
@@ -1054,21 +1053,21 @@ func (h *Handler) WithRegistryProxy(p *registryproxy.Proxy) *Handler {
 
 // registryCredentialIdentities returns the identities that open a
 // private-registry password; nil leaves pulls anonymous.
-func (h *Handler) registryCredentialIdentities() []*age.X25519Identity {
+func (h *Handler) registryCredentialIdentities() []*agekey.Identity {
 	switch {
 	case len(h.registryIdentities) > 0:
 		return h.registryIdentities
 	case len(h.secretboxIdentities) > 0:
 		return h.secretboxIdentities
 	case h.secretboxIdentity != nil:
-		return []*age.X25519Identity{h.secretboxIdentity}
+		return []*agekey.Identity{h.secretboxIdentity}
 	}
 	return nil
 }
 
 // WithSecretboxIdentities wires the fleet-first identity set while retaining
 // host identities for legacy ciphertext migration.
-func (h *Handler) WithSecretboxIdentities(identities []*age.X25519Identity) *Handler {
+func (h *Handler) WithSecretboxIdentities(identities []*agekey.Identity) *Handler {
 	h.secretboxIdentities = identities
 	if len(identities) > 0 {
 		h.secretboxIdentity = identities[0]

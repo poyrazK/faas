@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -58,7 +58,7 @@ func TestMCPReadinessFallbackEvaluator(t *testing.T) {
 	dispatcher := &fallbackCheckingDispatcher{t: t, primary: rule.WebhookURL, fallback: fallbackURL}
 	tick := func() {
 		t.Helper()
-		evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: source, Identity: func() *age.X25519Identity { return identity }, Dispatcher: dispatcher, Now: func() time.Time { return now }, Log: discardLog()})
+		evaluator := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: source, Identity: func() *agekey.Identity { return identity }, Dispatcher: dispatcher, Now: func() time.Time { return now }, Log: discardLog()})
 		if _, err := evaluator.RunOnce(t.Context()); err != nil {
 			t.Fatal(err)
 		}

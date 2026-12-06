@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -72,14 +71,14 @@ func loadRuntimeSecretBinding(getenv func(string) string) (bool, error) {
 
 // outboundDomainRecipient is the outbound domain's recipient once the
 // seal_domains role stages it; nil until then.
-var outboundDomainRecipient func() *age.X25519Recipient
+var outboundDomainRecipient func() *agekey.Recipient
 
 // outboundWriteMode picks the recipients of new outbound credentials.
 var outboundWriteMode sealdomain.WriteMode
 
 // sourceDomainRecipient is the source domain's recipient once the
 // seal_domains role stages it; nil until then.
-var sourceDomainRecipient func() *age.X25519Recipient
+var sourceDomainRecipient func() *agekey.Recipient
 
 // sourceWriteMode picks the recipients of a GitHub webhook secret's sealed
 // copy. githubd, which opens it, seals install tokens under the same mode.
@@ -87,7 +86,7 @@ var sourceWriteMode sealdomain.WriteMode
 
 // buildDomainRecipient is the build domain's recipient once the
 // seal_domains role stages it; nil until then.
-var buildDomainRecipient func() *age.X25519Recipient
+var buildDomainRecipient func() *agekey.Recipient
 
 // buildWriteMode picks the recipients of app and job private-registry
 // passwords, which imaged opens.
@@ -95,7 +94,7 @@ var buildWriteMode sealdomain.WriteMode
 
 // edgeDomainRecipient is the edge domain's recipient once the seal_domains
 // role stages it; nil until then.
-var edgeDomainRecipient func() *age.X25519Recipient
+var edgeDomainRecipient func() *agekey.Recipient
 
 // edgeWriteMode picks the recipients of app basic-auth credentials and log
 // drain authentication headers, which gatewayd-internal opens.
@@ -103,7 +102,7 @@ var edgeWriteMode sealdomain.WriteMode
 
 // alertingDomainRecipient is the alerting domain's recipient once the
 // seal_domains role stages it; nil until then.
-var alertingDomainRecipient func() *age.X25519Recipient
+var alertingDomainRecipient func() *agekey.Recipient
 
 // alertingWriteMode picks the recipients of alert rule webhook secrets,
 // notification channel destinations and MCP readiness provider keys, which
@@ -112,7 +111,7 @@ var alertingWriteMode sealdomain.WriteMode
 
 // storageDomainRecipient is the storage domain's recipient once the
 // seal_domains role stages it; nil until then.
-var storageDomainRecipient func() *age.X25519Recipient
+var storageDomainRecipient func() *agekey.Recipient
 
 // storageWriteMode picks the recipients of Gregale S3 secret access keys,
 // which s3-gatewayd opens.
@@ -120,7 +119,7 @@ var storageWriteMode sealdomain.WriteMode
 
 // deliveryDomainRecipient is the delivery domain's recipient once the
 // seal_domains role stages it; nil until then.
-var deliveryDomainRecipient func() *age.X25519Recipient
+var deliveryDomainRecipient func() *agekey.Recipient
 
 // deliveryWriteMode picks the recipients of app webhook signing secrets,
 // commit-source connections and execution payloads, which schedd opens.
@@ -132,14 +131,14 @@ var deliveryWriteMode sealdomain.WriteMode
 // webhook signing secrets, billing connection keys, managed workflow plans,
 // PagerDuty acknowledgement secrets, GitLab, Slack and Linear credentials,
 // product email values and managed realtime credentials with them.
-var accountDomainIdentities []*age.X25519Identity
+var accountDomainIdentities []*agekey.Identity
 
 // accountWriteMode picks the recipients of account values.
 var accountWriteMode sealdomain.WriteMode
 
 // runtimeDomainRecipient is the runtime domain's recipient once the
 // seal_domains role stages it; nil until then.
-var runtimeDomainRecipient func() *age.X25519Recipient
+var runtimeDomainRecipient func() *agekey.Recipient
 
 // runtimeWriteMode is fleet (the default) or domain. Runtime secrets are
 // sealed to one recipient: their writers span several packages that take
@@ -148,16 +147,17 @@ var runtimeDomainRecipient func() *age.X25519Recipient
 var runtimeWriteMode sealdomain.WriteMode
 
 // loadSealDomains reads each wired domain's recipient and write mode. A
-// mode that needs a recipient that is not staged fails the boot rather
-// than the first customer write.
+// mode that needs a recipient that is not staged, or a domain and fleet
+// recipient of different kinds (ADR-20261203090749 §2), fails the boot
+// rather than the first customer write.
 func loadSealDomains(getenv func(string) string, log *slog.Logger) error {
 	var err error
 	if outboundDomainRecipient, outboundWriteMode, err = loadDomainWriter(getenv, envSealDomainOutboundRecipient, envSealDomainOutboundWrites); err != nil {
 		return err
 	}
 	recipients, err := outboundCredentialRecipients()
-	if err != nil && outboundWriteMode != sealdomain.WriteAuto && outboundWriteMode != sealdomain.WriteFleet {
-		return fmt.Errorf("apid: outbound seal domain: %w", err)
+	if bootErr := sealdomain.BootError(outboundWriteMode, err); bootErr != nil {
+		return fmt.Errorf("apid: outbound seal domain: %w", bootErr)
 	}
 	log.Info("outbound seal domain", "write_mode", string(outboundWriteMode), "domain_recipient_staged", outboundDomainRecipient != nil, "recipients", len(recipients))
 
@@ -165,8 +165,8 @@ func loadSealDomains(getenv func(string) string, log *slog.Logger) error {
 		return err
 	}
 	sourceRecipients, err := githubWebhookSecretRecipients()
-	if err != nil && sourceWriteMode != sealdomain.WriteAuto && sourceWriteMode != sealdomain.WriteFleet {
-		return fmt.Errorf("apid: source seal domain: %w", err)
+	if bootErr := sealdomain.BootError(sourceWriteMode, err); bootErr != nil {
+		return fmt.Errorf("apid: source seal domain: %w", bootErr)
 	}
 	log.Info("source seal domain", "write_mode", string(sourceWriteMode), "domain_recipient_staged", sourceDomainRecipient != nil, "recipients", len(sourceRecipients))
 
@@ -174,8 +174,8 @@ func loadSealDomains(getenv func(string) string, log *slog.Logger) error {
 		return err
 	}
 	buildRecipients, err := registryCredentialRecipients()
-	if err != nil && buildWriteMode != sealdomain.WriteAuto && buildWriteMode != sealdomain.WriteFleet {
-		return fmt.Errorf("apid: build seal domain: %w", err)
+	if bootErr := sealdomain.BootError(buildWriteMode, err); bootErr != nil {
+		return fmt.Errorf("apid: build seal domain: %w", bootErr)
 	}
 	log.Info("build seal domain", "write_mode", string(buildWriteMode), "domain_recipient_staged", buildDomainRecipient != nil, "recipients", len(buildRecipients))
 
@@ -183,8 +183,8 @@ func loadSealDomains(getenv func(string) string, log *slog.Logger) error {
 		return err
 	}
 	edgeRecipients, err := edgeCredentialRecipients()
-	if err != nil && edgeWriteMode != sealdomain.WriteAuto && edgeWriteMode != sealdomain.WriteFleet {
-		return fmt.Errorf("apid: edge seal domain: %w", err)
+	if bootErr := sealdomain.BootError(edgeWriteMode, err); bootErr != nil {
+		return fmt.Errorf("apid: edge seal domain: %w", bootErr)
 	}
 	log.Info("edge seal domain", "write_mode", string(edgeWriteMode), "domain_recipient_staged", edgeDomainRecipient != nil, "recipients", len(edgeRecipients))
 
@@ -192,8 +192,8 @@ func loadSealDomains(getenv func(string) string, log *slog.Logger) error {
 		return err
 	}
 	alertingRecipients, err := alertingCredentialRecipients()
-	if err != nil && alertingWriteMode != sealdomain.WriteAuto && alertingWriteMode != sealdomain.WriteFleet {
-		return fmt.Errorf("apid: alerting seal domain: %w", err)
+	if bootErr := sealdomain.BootError(alertingWriteMode, err); bootErr != nil {
+		return fmt.Errorf("apid: alerting seal domain: %w", bootErr)
 	}
 	log.Info("alerting seal domain", "write_mode", string(alertingWriteMode), "domain_recipient_staged", alertingDomainRecipient != nil, "recipients", len(alertingRecipients))
 
@@ -201,8 +201,8 @@ func loadSealDomains(getenv func(string) string, log *slog.Logger) error {
 		return err
 	}
 	storageRecipients, _, err := storageCredentialRecipients()
-	if err != nil && storageWriteMode != sealdomain.WriteAuto && storageWriteMode != sealdomain.WriteFleet {
-		return fmt.Errorf("apid: storage seal domain: %w", err)
+	if bootErr := sealdomain.BootError(storageWriteMode, err); bootErr != nil {
+		return fmt.Errorf("apid: storage seal domain: %w", bootErr)
 	}
 	log.Info("storage seal domain", "write_mode", string(storageWriteMode), "domain_recipient_staged", storageDomainRecipient != nil, "recipients", len(storageRecipients))
 
@@ -210,8 +210,8 @@ func loadSealDomains(getenv func(string) string, log *slog.Logger) error {
 		return err
 	}
 	deliveryRecipients, err := deliveryValueRecipients()
-	if err != nil && deliveryWriteMode != sealdomain.WriteAuto && deliveryWriteMode != sealdomain.WriteFleet {
-		return fmt.Errorf("apid: delivery seal domain: %w", err)
+	if bootErr := sealdomain.BootError(deliveryWriteMode, err); bootErr != nil {
+		return fmt.Errorf("apid: delivery seal domain: %w", bootErr)
 	}
 	log.Info("delivery seal domain", "write_mode", string(deliveryWriteMode), "domain_recipient_staged", deliveryDomainRecipient != nil, "recipients", len(deliveryRecipients))
 
@@ -238,6 +238,9 @@ func loadRuntimeSealDomain(getenv func(string) string, log *slog.Logger) error {
 			return fmt.Errorf("apid: %s=domain needs %s", envSealDomainRuntimeWrites, envSealDomainRuntimeRecipient)
 		}
 	}
+	if err := checkRuntimeRecipient(); err != nil {
+		return err
+	}
 	if runtimeSecretsBound, err = loadRuntimeSecretBinding(getenv); err != nil {
 		return err
 	}
@@ -245,7 +248,7 @@ func loadRuntimeSealDomain(getenv func(string) string, log *slog.Logger) error {
 	return nil
 }
 
-func loadDomainWriter(getenv func(string) string, recipientEnv, writesEnv string) (func() *age.X25519Recipient, sealdomain.WriteMode, error) {
+func loadDomainWriter(getenv func(string) string, recipientEnv, writesEnv string) (func() *agekey.Recipient, sealdomain.WriteMode, error) {
 	mode, err := sealdomain.ParseWriteMode(getenv(writesEnv))
 	if err != nil {
 		return nil, "", fmt.Errorf("apid: %s: %w", writesEnv, err)
@@ -258,27 +261,27 @@ func loadDomainWriter(getenv func(string) string, recipientEnv, writesEnv string
 	if err != nil {
 		return nil, "", fmt.Errorf("apid: load seal domain recipient %q: %w", path, err)
 	}
-	return func() *age.X25519Recipient { return r }, mode, nil
+	return func() *agekey.Recipient { return r }, mode, nil
 }
 
 // outboundCredentialRecipients returns who new outbound credentials are
 // sealed to: the fleet recipient alone until the domain is staged, then the
 // domain and the fleet recipient, then the domain alone.
-func outboundCredentialRecipients() ([]*age.X25519Recipient, error) {
+func outboundCredentialRecipients() ([]*agekey.Recipient, error) {
 	return sealdomain.Recipients(outboundWriteMode, recipientOrNil(outboundDomainRecipient), recipientOrNil(outboundCredentialRecipient))
 }
 
 // githubWebhookSecretRecipients returns who a GitHub webhook secret's sealed
 // copy is sealed to: the fleet recipient alone until the source domain is
 // staged, then the domain and the fleet recipient, then the domain alone.
-func githubWebhookSecretRecipients() ([]*age.X25519Recipient, error) {
+func githubWebhookSecretRecipients() ([]*agekey.Recipient, error) {
 	return sealdomain.Recipients(sourceWriteMode, recipientOrNil(sourceDomainRecipient), hostSecretRecipient())
 }
 
 // registryCredentialRecipients returns who an app or job private-registry
 // password is sealed to: the fleet recipient alone until the build domain is
 // staged, then the domain and the fleet recipient, then the domain alone.
-func registryCredentialRecipients() ([]*age.X25519Recipient, error) {
+func registryCredentialRecipients() ([]*agekey.Recipient, error) {
 	return sealdomain.Recipients(buildWriteMode, recipientOrNil(buildDomainRecipient), hostSecretRecipient())
 }
 
@@ -286,7 +289,7 @@ func registryCredentialRecipients() ([]*age.X25519Recipient, error) {
 // log drain's authentication header is sealed to: the fleet recipient alone
 // until the edge domain is staged, then the domain and the fleet recipient,
 // then the domain alone.
-func edgeCredentialRecipients() ([]*age.X25519Recipient, error) {
+func edgeCredentialRecipients() ([]*agekey.Recipient, error) {
 	return sealdomain.Recipients(edgeWriteMode, recipientOrNil(edgeDomainRecipient), hostSecretRecipient())
 }
 
@@ -295,7 +298,7 @@ func edgeCredentialRecipients() ([]*age.X25519Recipient, error) {
 // sealed to: the fleet recipient alone until the alerting domain is staged,
 // then the domain and the fleet recipient, then the domain alone. apid sends
 // a test it cannot open through meterd (alert_test_relay.go).
-func alertingCredentialRecipients() ([]*age.X25519Recipient, error) {
+func alertingCredentialRecipients() ([]*agekey.Recipient, error) {
 	return sealdomain.Recipients(alertingWriteMode, recipientOrNil(alertingDomainRecipient), hostSecretRecipient())
 }
 
@@ -306,7 +309,7 @@ func alertingCredentialRecipients() ([]*age.X25519Recipient, error) {
 // key id is not its current key, so the id stays the fleet recipient while
 // the value opens with it, and becomes the domain's once only the domain
 // opens it.
-func storageCredentialRecipients() ([]*age.X25519Recipient, string, error) {
+func storageCredentialRecipients() ([]*agekey.Recipient, string, error) {
 	fleet := hostSecretRecipient()
 	recipients, err := sealdomain.Recipients(storageWriteMode, recipientOrNil(storageDomainRecipient), fleet)
 	if err != nil {
@@ -318,7 +321,7 @@ func storageCredentialRecipients() ([]*age.X25519Recipient, string, error) {
 // deliveryValueRecipients returns who an app webhook signing secret is sealed
 // to: the fleet recipient alone until the delivery domain is staged, then
 // the domain and the fleet recipient, then the domain alone.
-func deliveryValueRecipients() ([]*age.X25519Recipient, error) {
+func deliveryValueRecipients() ([]*agekey.Recipient, error) {
 	return sealdomain.Recipients(deliveryWriteMode, recipientOrNil(deliveryDomainRecipient), hostSecretRecipient())
 }
 
@@ -328,7 +331,7 @@ func deliveryValueRecipients() ([]*age.X25519Recipient, error) {
 // recipient too even in domain mode; every schedd now opens them with the
 // domain, so domain mode seals to the domain alone and the delivery
 // re-seal moves the stored ones (ADR 20261022111812).
-func triggerConfigRecipients() ([]*age.X25519Recipient, error) {
+func triggerConfigRecipients() ([]*agekey.Recipient, error) {
 	return deliveryValueRecipients()
 }
 
@@ -336,7 +339,7 @@ func triggerConfigRecipients() ([]*age.X25519Recipient, error) {
 // source's database connection. Its fleet recipient must be the shared one
 // (FAAS_FLEET_AGE_RECIPIENT_PATH), never a host's own: schedd on any node
 // opens it.
-func commitConnectionRecipients() ([]*age.X25519Recipient, error) {
+func commitConnectionRecipients() ([]*agekey.Recipient, error) {
 	return sealdomain.Recipients(deliveryWriteMode, recipientOrNil(deliveryDomainRecipient), recipientOrNil(outboundCredentialRecipient))
 }
 
@@ -345,7 +348,7 @@ func commitConnectionRecipients() ([]*age.X25519Recipient, error) {
 // opens a payload only with the identity its key id names, so the id stays
 // the fleet recipient while the payload opens with it, and becomes the
 // domain's once only the domain opens it.
-func executionPayloadRecipients() ([]*age.X25519Recipient, string, error) {
+func executionPayloadRecipients() ([]*agekey.Recipient, string, error) {
 	fleet := hostSecretRecipient()
 	recipients, err := sealdomain.Recipients(deliveryWriteMode, recipientOrNil(deliveryDomainRecipient), fleet)
 	if err != nil {
@@ -361,7 +364,7 @@ func loadAccountDomain(getenv func(string) string, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("apid: %s: %w", envSealDomainAccountWrites, err)
 	}
-	var ids []*age.X25519Identity
+	var ids []*agekey.Identity
 	if path := getenv(envSealDomainAccountIdentity); path != "" {
 		if ids, err = sealdomain.LoadReaderIdentities(path); err != nil {
 			return fmt.Errorf("apid: load account seal-domain identity: %w", err)
@@ -375,9 +378,41 @@ func loadAccountDomain(getenv func(string) string, log *slog.Logger) error {
 	return nil
 }
 
+// checkAccountRecipients fails the boot when account values could not be
+// sealed, rather than every account write. Most account writers seal beside
+// the host secret recipient: it gets BootError's full check, as the other
+// domains' writers do. MFA, product email and statement invoices seal beside
+// the fleet identity's recipient, which is nil without that identity (those
+// features answer 503 then): it fails the boot only on a kind error. Run it
+// after loadSealDomains and the fleet identity load.
+func checkAccountRecipients() error {
+	_, err := accountRecipients(hostSecretRecipient())
+	if bootErr := sealdomain.BootError(accountWriteMode, err); bootErr != nil {
+		return fmt.Errorf("apid: account seal domain: %w", bootErr)
+	}
+	if mfaRecipient != nil {
+		if _, err := accountRecipients(mfaRecipient()); sealdomain.IsKindError(err) {
+			return fmt.Errorf("apid: account seal domain, fleet identity recipient: %w", err)
+		}
+	}
+	return nil
+}
+
+// accountServiceRecipients is accountRecipients(hostSecretRecipient()) for a
+// service that treats no recipients as unconfigured and reports that itself.
+// checkAccountRecipients has failed the boot on every other error, so the
+// only one dropped here is that no recipient is staged.
+func accountServiceRecipients() []*agekey.Recipient {
+	recipients, err := accountRecipients(hostSecretRecipient())
+	if err != nil {
+		return nil
+	}
+	return recipients
+}
+
 // accountDomainRecipient is the current account identity's recipient, nil
 // until the domain is staged.
-func accountDomainRecipient() *age.X25519Recipient {
+func accountDomainRecipient() *agekey.Recipient {
 	if len(accountDomainIdentities) == 0 {
 		return nil
 	}
@@ -387,7 +422,7 @@ func accountDomainRecipient() *age.X25519Recipient {
 // accountRecipients returns who an account value is sealed to: legacy (the
 // recipient the value's writer sealed to before the domain) alone until the
 // domain is staged, then the domain and legacy, then the domain alone.
-func accountRecipients(legacy *age.X25519Recipient) ([]*age.X25519Recipient, error) {
+func accountRecipients(legacy *agekey.Recipient) ([]*agekey.Recipient, error) {
 	return sealdomain.Recipients(accountWriteMode, accountDomainRecipient(), legacy)
 }
 
@@ -395,14 +430,14 @@ func accountRecipients(legacy *age.X25519Recipient) ([]*age.X25519Recipient, err
 // the fleet and host identities for values sealed before the domain. It is
 // for opening only; the fleet identity stays first in mfaIdentities, which
 // other domains' writers derive their current recipient from.
-func accountIdentities() []*age.X25519Identity {
-	var legacy []*age.X25519Identity
+func accountIdentities() []*agekey.Identity {
+	var legacy []*agekey.Identity
 	if mfaIdentities != nil {
 		legacy = mfaIdentities()
 	}
 	if len(legacy) == 0 && mfaIdentity != nil {
 		if id := mfaIdentity(); id != nil {
-			legacy = []*age.X25519Identity{id}
+			legacy = []*agekey.Identity{id}
 		}
 	}
 	return accountIdentitiesWith(legacy)
@@ -410,10 +445,10 @@ func accountIdentities() []*age.X25519Identity {
 
 // accountIdentitiesWith is accountIdentities for a reader that has its own
 // legacy identities: the account domain first, then legacy, each once.
-func accountIdentitiesWith(legacy []*age.X25519Identity) []*age.X25519Identity {
-	out := make([]*age.X25519Identity, 0, len(accountDomainIdentities)+len(legacy))
+func accountIdentitiesWith(legacy []*agekey.Identity) []*agekey.Identity {
+	out := make([]*agekey.Identity, 0, len(accountDomainIdentities)+len(legacy))
 	seen := map[string]bool{}
-	for _, id := range append(append([]*age.X25519Identity(nil), accountDomainIdentities...), legacy...) {
+	for _, id := range append(append([]*agekey.Identity(nil), accountDomainIdentities...), legacy...) {
 		if id == nil || seen[id.Recipient().String()] {
 			continue
 		}
@@ -428,7 +463,7 @@ func accountIdentitiesWith(legacy []*age.X25519Identity) []*age.X25519Identity {
 // workflow worker opens a plan only with the identity its key id names, so
 // the id stays the fleet recipient while the plan opens with it, and becomes
 // the domain's once only the domain opens it.
-func workflowPlanRecipients() ([]*age.X25519Recipient, string, error) {
+func workflowPlanRecipients() ([]*agekey.Recipient, string, error) {
 	legacy := hostSecretRecipient()
 	recipients, err := accountRecipients(legacy)
 	if err != nil {
@@ -438,7 +473,7 @@ func workflowPlanRecipients() ([]*age.X25519Recipient, string, error) {
 }
 
 // holdsIdentityFor reports whether ids holds the identity of recipient kid.
-func holdsIdentityFor(ids []*age.X25519Identity, kid string) bool {
+func holdsIdentityFor(ids []*agekey.Identity, kid string) bool {
 	for _, id := range ids {
 		if id != nil && id.Recipient().String() == kid {
 			return true
@@ -454,7 +489,7 @@ func holdsIdentityFor(ids []*age.X25519Identity, kid string) bool {
 // place. The fleet recipient until the account domain is domain-only, the
 // domain's after; rows sealed before stay on the fleet key until their
 // clone finishes.
-func cloneSealRecipient() *age.X25519Recipient {
+func cloneSealRecipient() *agekey.Recipient {
 	if accountWriteMode == sealdomain.WriteDomain {
 		return accountDomainRecipient()
 	}
@@ -463,16 +498,34 @@ func cloneSealRecipient() *age.X25519Recipient {
 
 // accountIdentitiesFor is accountIdentities for a handler that takes the
 // request context.
-func accountIdentitiesFor(context.Context) []*age.X25519Identity { return accountIdentities() }
+func accountIdentitiesFor(context.Context) []*agekey.Identity { return accountIdentities() }
 
 // runtimeSecretRecipient is who app, project, release and binding secrets,
 // which vmmd opens at wake, are sealed to: the runtime domain in domain
 // mode, the fleet recipient otherwise. Each row's kid records which.
-func runtimeSecretRecipient() *age.X25519Recipient {
+func runtimeSecretRecipient() *agekey.Recipient {
 	if runtimeWriteMode == sealdomain.WriteDomain {
 		return recipientOrNil(runtimeDomainRecipient)
 	}
 	return hostSecretRecipient()
+}
+
+// checkRuntimeRecipient fails the boot when runtimeSecretRecipient is one
+// secretbox cannot seal to (ADR-20261203090749 §2), rather than every
+// runtime secret write. Runtime writers seal to that one recipient through
+// secretbox, never through sealdomain.Recipients, so the other domains'
+// BootError check does not reach them. A missing fleet recipient is not an
+// error here: secret writes answer 503 then. Run it after the fleet
+// recipient is loaded.
+func checkRuntimeRecipient() error {
+	mode := sealdomain.WriteFleet
+	if runtimeWriteMode == sealdomain.WriteDomain {
+		mode = sealdomain.WriteDomain
+	}
+	if _, err := sealdomain.Recipients(mode, recipientOrNil(runtimeDomainRecipient), hostSecretRecipient()); sealdomain.IsKindError(err) {
+		return fmt.Errorf("apid: runtime seal domain: %w", err)
+	}
+	return nil
 }
 
 // errRuntimeSealDomainOwnsRekey stops apid's rekey runner once runtime
@@ -488,7 +541,7 @@ func runtimeSealDomainBlocksRekey() error {
 	return nil
 }
 
-func recipientOrNil(f func() *age.X25519Recipient) *age.X25519Recipient {
+func recipientOrNil(f func() *agekey.Recipient) *agekey.Recipient {
 	if f == nil {
 		return nil
 	}

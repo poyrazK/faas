@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/e2etest"
@@ -88,7 +88,7 @@ func TestManagedPostgresNativeMetal(t *testing.T) {
 	base, _ := e2etest.BaseLayerImage("onebox-faas/deploy-base", "postgres-native")
 	_ = registry.AddImage("onebox-faas/deploy-base", base)
 	e2etest.OverrideDeployBase(t, registry.Host()+"/onebox-faas/deploy-base:latest")
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,8 +3,7 @@ package wire_test
 import (
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -17,11 +16,11 @@ func TestRegisterDefaultOpsCountsUnseals(t *testing.T) {
 	wire.RegisterDefaultOps(ops)
 	t.Cleanup(func() { wire.RegisterDefaultOps(nil) })
 
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := age.GenerateX25519Identity()
+	other, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

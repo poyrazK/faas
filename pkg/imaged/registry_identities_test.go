@@ -4,8 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -15,25 +14,25 @@ import (
 // (ADR 20261022111812) open a password sealed to the build domain alone, and
 // that the fleet identities, which crash captures keep, do not.
 func TestResolveRegistryAuth_BuildSealDomain(t *testing.T) {
-	newID := func() *age.X25519Identity {
-		id, err := age.GenerateX25519Identity()
+	newID := func() *agekey.Identity {
+		id, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatal(err)
 		}
 		return id
 	}
 	build, fleet := newID(), newID()
-	sealed, err := secretbox.SealBytesTo([]*age.X25519Recipient{build.Recipient()}, "registry_creds", []byte("s3cret"), 4096)
+	sealed, err := secretbox.SealBytesTo([]*agekey.Recipient{build.Recipient()}, "registry_creds", []byte("s3cret"), 4096)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
 		name     string
-		registry []*age.X25519Identity
+		registry []*agekey.Identity
 		wantAuth bool
 		wantErr  bool
 	}{
-		{name: "build domain staged", registry: []*age.X25519Identity{build, fleet}, wantAuth: true},
+		{name: "build domain staged", registry: []*agekey.Identity{build, fleet}, wantAuth: true},
 		{name: "fleet identity alone", wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -45,7 +44,7 @@ func TestResolveRegistryAuth_BuildSealDomain(t *testing.T) {
 				t.Fatal(err)
 			}
 			h := New(s, &fakeNotifier{}, &recordingPuller{}, &fakeBuilder{bytesOut: 1024}, "./init", t.TempDir(), silentLogger()).
-				WithSecretboxIdentities([]*age.X25519Identity{fleet})
+				WithSecretboxIdentities([]*agekey.Identity{fleet})
 			if tc.registry != nil {
 				h.WithRegistryIdentities(tc.registry)
 			}

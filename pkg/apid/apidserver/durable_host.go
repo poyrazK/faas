@@ -6,8 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/durable"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -44,7 +43,7 @@ func (h durableHost) ResultRetention(acct state.Account) *time.Time {
 	return retentionForRequest(nil, acct)
 }
 
-func (h durableHost) ExecutionPayloadRecipients() ([]*age.X25519Recipient, string, error) {
+func (h durableHost) ExecutionPayloadRecipients() ([]*agekey.Recipient, string, error) {
 	return executionPayloadRecipients()
 }
 

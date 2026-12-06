@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -71,10 +71,10 @@ func exerciseManagedPublication(t *testing.T, store state.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = secretbox.OpenBytesMulti([]*age.X25519Identity{p.Identity}, internal.Ciphertext); err == nil {
+	if _, _, err = secretbox.OpenBytesMulti([]*agekey.Identity{p.Identity}, internal.Ciphertext); err == nil {
 		t.Fatal("app identity opened managed credentials")
 	}
-	if _, _, err = secretbox.OpenBytesMulti([]*age.X25519Identity{m.AccountIdentity}, internal.Ciphertext); err != nil {
+	if _, _, err = secretbox.OpenBytesMulti([]*agekey.Identity{m.AccountIdentity}, internal.Ciphertext); err != nil {
 		t.Fatal("account identity could not open managed credentials", err)
 	}
 	if _, err = store.UpdateDeploymentTraffic(t.Context(), p.Candidate.ID, 100, p.Publication.Intent.ExpectedServingDeploymentID); err != nil {
@@ -205,7 +205,7 @@ func TestManagedPublicationSecretReflection(t *testing.T) {
 func TestManagedPublicationUnreadableSourceRequiresReconnect(t *testing.T) {
 	m := granttest.NewManagedPublication(t, state.NewMemStore())
 	p := m.Publication
-	other, err := age.GenerateX25519Identity()
+	other, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

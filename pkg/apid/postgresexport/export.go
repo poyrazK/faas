@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/pgexport"
@@ -32,11 +33,11 @@ type Service struct {
 	pool       *pgxpool.Pool
 	artifacts  storage.StorageBackend
 	source     Source
-	recipient  func() *age.X25519Recipient
-	identities func() []*age.X25519Identity
+	recipient  func() *agekey.Recipient
+	identities func() []*agekey.Identity
 }
 
-func New(pool *pgxpool.Pool, artifacts storage.StorageBackend, source Source, recipient func() *age.X25519Recipient, identities func() []*age.X25519Identity) *Service {
+func New(pool *pgxpool.Pool, artifacts storage.StorageBackend, source Source, recipient func() *agekey.Recipient, identities func() []*agekey.Identity) *Service {
 	if pool == nil || artifacts == nil || source == nil || recipient == nil || identities == nil {
 		return nil
 	}

@@ -8,7 +8,7 @@ import (
 	"sort"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -63,8 +63,8 @@ func (s *documentStore) RetireSecretEncryptionKey(context.Context, string) error
 func TestReleaseSnapshotRekeyRecovery(t *testing.T) {
 	for _, mode := range []string{"restart", "failure", "second_rotation"} {
 		t.Run(mode, func(t *testing.T) {
-			previous, _ := age.GenerateX25519Identity()
-			current, _ := age.GenerateX25519Identity()
+			previous, _ := agekey.GenerateClassicIdentity()
+			current, _ := agekey.GenerateClassicIdentity()
 			cipher, err := secretbox.SealOne(previous.Recipient(), "TOKEN", "private-value", 4096)
 			if err != nil {
 				t.Fatal(err)
@@ -80,8 +80,8 @@ func TestReleaseSnapshotRekeyRecovery(t *testing.T) {
 				doc := state.SecretRekeyDocument{Kind: kind, ID: "middle", Payload: raw}
 				store.documents[doc.Cursor()] = doc
 			}
-			newReplayer := func(identity *age.X25519Identity) *Replayer {
-				r, err := New(store, []*age.X25519Identity{identity, current, previous}, newTestHMACKey(t), RekeyConfig{BatchSize: 1, RowsPerSecond: 100000})
+			newReplayer := func(identity *agekey.Identity) *Replayer {
+				r, err := New(store, []*agekey.Identity{identity, current, previous}, newTestHMACKey(t), RekeyConfig{BatchSize: 1, RowsPerSecond: 100000})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -122,7 +122,7 @@ func TestReleaseSnapshotRekeyRecovery(t *testing.T) {
 				}
 			}
 			if mode == "second_rotation" {
-				next, _ := age.GenerateX25519Identity()
+				next, _ := agekey.GenerateClassicIdentity()
 				if err := newReplayer(next).Run(t.Context(), progress.LastID, func(p RekeyProgress) { progress = p }); err != nil {
 					t.Fatal(err)
 				}

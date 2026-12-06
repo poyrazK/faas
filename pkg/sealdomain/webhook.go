@@ -4,8 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
@@ -17,13 +16,13 @@ const (
 )
 
 // SealGithubWebhookSecret seals one webhook HMAC secret.
-func SealGithubWebhookSecret(recipients []*age.X25519Recipient, secret []byte) ([]byte, error) {
+func SealGithubWebhookSecret(recipients []*agekey.Recipient, secret []byte) ([]byte, error) {
 	return secretbox.SealBytesTo(recipients, GithubWebhookNamespace, secret, GithubWebhookMaxBytes)
 }
 
 // OpenGithubWebhookSecret opens a sealed webhook secret and checks its
 // namespace.
-func OpenGithubWebhookSecret(identities []*age.X25519Identity, sealed []byte) ([]byte, error) {
+func OpenGithubWebhookSecret(identities []*agekey.Identity, sealed []byte) ([]byte, error) {
 	ns, plaintext, err := secretbox.OpenBytesMulti(identities, sealed)
 	if err != nil {
 		return nil, fmt.Errorf("sealdomain: open webhook secret: %w", err)

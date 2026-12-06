@@ -7,8 +7,8 @@
 //     unit file or an Ansible drop-in. A unit may load the identities of
 //     the domains it reads (pkg/sealdomain); anything else is baseline.
 //   - loader: every direct identity load in daemon code (secretbox.LoadHostKey,
-//     LoadHostKeys, LoadFleetAndHostKeys, age.ParseX25519Identity,
-//     age.ParseIdentities), counted per file. New code loads through
+//     LoadHostKeys, LoadFleetAndHostKeys, agekey.ParseIdentity,
+//     age.ParseX25519Identity, age.ParseIdentities), counted per file. New code loads through
 //     sealdomain.LoadReaderIdentities. gregalectl, pkg/secretbox and
 //     pkg/sealdomain are the sanctioned loaders and are not counted.
 //   - plain: every bytea column in schema.sql is registered to a seal
@@ -237,12 +237,15 @@ func sealDomainContractTemplate(rel string) string {
 var loaderCalls = map[string]map[string]bool{
 	"secretbox": {"LoadHostKey": true, "LoadHostKeys": true, "LoadFleetAndHostKeys": true},
 	"age":       {"ParseX25519Identity": true, "ParseIdentities": true},
+	// agekey.ParseIdentity is age.ParseX25519Identity for either key kind
+	// (ADR-20261203090749).
+	"agekey": {"ParseIdentity": true},
 }
 
 // Sanctioned loaders: the operator CLIs and the packages that define the
 // loaders. pkg/crashcrypt defines the ADR-733 per-capture key: it parses a
 // data key it unsealed itself, never a fleet, host or domain identity.
-var loaderExempt = []string{"cmd/gregalectl/", "cmd/gregale/", "cmd/hostage-gen/", "pkg/secretbox/", "pkg/sealdomain/", "pkg/crashcrypt/"}
+var loaderExempt = []string{"cmd/gregalectl/", "cmd/gregale/", "cmd/hostage-gen/", "pkg/agekey/", "pkg/secretbox/", "pkg/sealdomain/", "pkg/crashcrypt/"}
 
 func scanLoaders(root string) (map[string]int, error) {
 	out := map[string]int{}
@@ -429,7 +432,7 @@ func countRunFileDataKeyParses(f *ast.File) int {
 				return true
 			}
 			pkg, ok := sel.X.(*ast.Ident)
-			if ok && pkg.Name == "age" && sel.Sel.Name == "ParseX25519Identity" {
+			if ok && (pkg.Name == "age" && sel.Sel.Name == "ParseX25519Identity" || pkg.Name == "agekey" && sel.Sel.Name == "ParseIdentity") {
 				n++
 			}
 			return true

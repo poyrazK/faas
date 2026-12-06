@@ -9,8 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
@@ -42,7 +41,7 @@ func TestAccountValues_FollowTheAccountDomain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			assertOpens(t, sealed, api.InboundWebhookSecretNamespace, "whsec_account", map[*age.X25519Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens})
+			assertOpens(t, sealed, api.InboundWebhookSecretNamespace, "whsec_account", map[*agekey.Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens})
 			if len(planRecipients) != len(recipients) {
 				t.Fatalf("plan recipients = %d, want the account recipients (%d)", len(planRecipients), len(recipients))
 			}
@@ -76,7 +75,7 @@ func TestAccountReaders_OpenDomainOnlyValues(t *testing.T) {
 	if prob != nil {
 		t.Fatal(prob)
 	}
-	assertOpens(t, webhook, api.InboundWebhookSecretNamespace, "whsec_inbound_account", map[*age.X25519Identity]bool{fleet: false, domain: true})
+	assertOpens(t, webhook, api.InboundWebhookSecretNamespace, "whsec_inbound_account", map[*agekey.Identity]bool{fleet: false, domain: true})
 	// Stripe verification opens the secret before it checks the signature:
 	// a bad-signature answer means the secret opened.
 	_, _, prob = apidserver.VerifyInboundWebhook(ctx, state.InboundWebhookEndpoint{Provider: state.InboundWebhookProviderStripe, SigningSecretSealed: webhook}, http.Header{}, []byte(`{}`), time.Now())
@@ -90,7 +89,7 @@ func TestAccountReaders_OpenDomainOnlyValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertOpens(t, key, namespace, "sk_test_account", map[*age.X25519Identity]bool{fleet: false, domain: true})
+	assertOpens(t, key, namespace, "sk_test_account", map[*agekey.Identity]bool{fleet: false, domain: true})
 	if ns, plain, err := open(key); err != nil || ns != namespace || string(plain) != "sk_test_account" {
 		t.Fatalf("billing key open = %q, %v", ns, err)
 	}
@@ -99,7 +98,7 @@ func TestAccountReaders_OpenDomainOnlyValues(t *testing.T) {
 	if prob != nil {
 		t.Fatal(prob)
 	}
-	assertOpens(t, ack, api.MCPReadinessPagerDutyWebhookSecretNamespace, "pd-ack-secret", map[*age.X25519Identity]bool{fleet: false, domain: true})
+	assertOpens(t, ack, api.MCPReadinessPagerDutyWebhookSecretNamespace, "pd-ack-secret", map[*agekey.Identity]bool{fleet: false, domain: true})
 }
 
 // TestMFA_EnrollsAndConfirmsInTheAccountDomain runs /enroll and /confirm
@@ -167,10 +166,55 @@ func TestLoadSealDomainsAccount(t *testing.T) {
 	}
 }
 
+// TestCheckAccountRecipients pins that apid's boot, not each account write,
+// fails when account values could not be sealed: a mode that cannot pick
+// recipients beside the host secret recipient, and a kind error beside
+// either the host secret or the fleet identity's recipient
+// (ADR-20261203090749 §2).
+func TestCheckAccountRecipients(t *testing.T) {
+	classic, domain := mustSealIdentity(t), mustSealIdentity(t)
+	hybrid, err := agekey.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		fleet   *agekey.Identity
+		staged  *agekey.Identity
+		mode    sealdomain.WriteMode
+		mfa     *agekey.Recipient
+		noMFA   bool
+		wantErr bool
+	}{
+		{name: "nothing loaded", mode: sealdomain.WriteAuto},
+		{name: "fleet only", fleet: classic, mode: sealdomain.WriteAuto},
+		{name: "fleet mode without the fleet", mode: sealdomain.WriteFleet},
+		{name: "dual with both", fleet: classic, staged: domain, mode: sealdomain.WriteDual},
+		{name: "dual without the domain", fleet: classic, mode: sealdomain.WriteDual, wantErr: true},
+		{name: "auto with a domain of another kind", fleet: classic, staged: hybrid, mode: sealdomain.WriteAuto, wantErr: true},
+		{name: "domain mode with a hybrid domain before slice 2", fleet: classic, staged: hybrid, mode: sealdomain.WriteDomain, wantErr: true},
+		{name: "fleet identity recipient of another kind", fleet: classic, staged: domain, mode: sealdomain.WriteDual, mfa: hybrid.Recipient(), wantErr: true},
+		{name: "no fleet identity", fleet: classic, staged: domain, mode: sealdomain.WriteDual, noMFA: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withAccountDomain(t, tc.fleet, tc.staged != nil, tc.staged, tc.mode)
+			if tc.mfa != nil {
+				*apidserver.MfaRecipient = func() *agekey.Recipient { return tc.mfa }
+			}
+			if tc.noMFA {
+				*apidserver.MfaRecipient = nil
+			}
+			if err := apidserver.CheckAccountRecipients(); (err != nil) != tc.wantErr {
+				t.Fatalf("CheckAccountRecipients = %v, want error %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 // withAccountDomain stages the account rollout: fleet is apid's fleet
 // identity (what it opens with and seals to before the domain), domain the
 // account identity once staged.
-func withAccountDomain(t *testing.T, fleet *age.X25519Identity, staged bool, domain *age.X25519Identity, mode sealdomain.WriteMode) {
+func withAccountDomain(t *testing.T, fleet *agekey.Identity, staged bool, domain *agekey.Identity, mode sealdomain.WriteMode) {
 	t.Helper()
 	prevIdents, prevIdent, prevRecipient, prevSecret := *apidserver.MfaIdentities, *apidserver.MfaIdentity, *apidserver.MfaRecipient, *apidserver.SetSecretRecipient
 	prevDomain, prevMode := *apidserver.AccountDomainIdentities, *apidserver.AccountWriteMode
@@ -180,14 +224,14 @@ func withAccountDomain(t *testing.T, fleet *age.X25519Identity, staged bool, dom
 	})
 	*apidserver.MfaIdentities, *apidserver.MfaIdentity, *apidserver.MfaRecipient, *apidserver.SetSecretRecipient = nil, nil, nil, nil
 	if fleet != nil {
-		*apidserver.MfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{fleet} }
-		*apidserver.MfaIdentity = func() *age.X25519Identity { return fleet }
-		*apidserver.MfaRecipient = func() *age.X25519Recipient { return fleet.Recipient() }
-		*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return fleet.Recipient() }
+		*apidserver.MfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{fleet} }
+		*apidserver.MfaIdentity = func() *agekey.Identity { return fleet }
+		*apidserver.MfaRecipient = func() *agekey.Recipient { return fleet.Recipient() }
+		*apidserver.SetSecretRecipient = func() *agekey.Recipient { return fleet.Recipient() }
 	}
 	*apidserver.AccountDomainIdentities = nil
 	if staged {
-		*apidserver.AccountDomainIdentities = []*age.X25519Identity{domain}
+		*apidserver.AccountDomainIdentities = []*agekey.Identity{domain}
 	}
 	*apidserver.AccountWriteMode = mode
 }

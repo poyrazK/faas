@@ -12,8 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/durableentity"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -48,7 +47,7 @@ func (fakeHost) EnqueuePreparedInvocation(context.Context, state.Invocation, str
 
 func (fakeHost) ResultRetention(state.Account) *time.Time { return nil }
 
-func (fakeHost) ExecutionPayloadRecipients() ([]*age.X25519Recipient, string, error) {
+func (fakeHost) ExecutionPayloadRecipients() ([]*agekey.Recipient, string, error) {
 	return nil, "", errors.New("no execution payload recipient")
 }
 

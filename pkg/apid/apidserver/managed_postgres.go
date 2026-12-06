@@ -9,10 +9,10 @@ import (
 	"net/http"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/managedpg"
 	"github.com/onebox-faas/faas/pkg/billing"
@@ -321,7 +321,7 @@ func loadManagedPostgres(ctx context.Context, pool *pgxpool.Pool, getenv func(st
 	}
 	secretSink, err := newAppSecretCredentialSink(
 		accountStore,
-		func() *age.X25519Recipient {
+		func() *agekey.Recipient {
 			if setSecretRecipient == nil {
 				return nil
 			}
@@ -424,7 +424,7 @@ func hostCredentialHMACKey() []byte {
 	return hostHMACKeyBytes()
 }
 
-func hostCredentialIdentities() []*age.X25519Identity {
+func hostCredentialIdentities() []*agekey.Identity {
 	if mfaIdentities != nil {
 		if ids := mfaIdentities(); len(ids) > 0 {
 			return ids
@@ -432,7 +432,7 @@ func hostCredentialIdentities() []*age.X25519Identity {
 	}
 	if mfaIdentity != nil {
 		if id := mfaIdentity(); id != nil {
-			return []*age.X25519Identity{id}
+			return []*agekey.Identity{id}
 		}
 	}
 	return nil

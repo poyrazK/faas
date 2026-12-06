@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/crashcrypt"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretd"
@@ -191,7 +191,7 @@ func (f *fakeStore) RecordOpen(_ context.Context, nodeID, appID, via string, _ i
 
 type fixture struct {
 	store  *fakeStore
-	id     *age.X25519Identity
+	id     *agekey.Identity
 	caller string
 	now    time.Time
 	server *secretd.Server
@@ -201,7 +201,7 @@ type fixture struct {
 
 func newFixture(t *testing.T, budget int) *fixture {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,12 +219,12 @@ func newFixture(t *testing.T, budget int) *fixture {
 		now:    time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC),
 		ctx:    context.Background(),
 	}
-	f.server = secretd.NewServer(f.store, []*age.X25519Identity{id}, budget, slog.New(slog.NewTextHandler(io.Discard, nil))).
+	f.server = secretd.NewServer(f.store, []*agekey.Identity{id}, budget, slog.New(slog.NewTextHandler(io.Discard, nil))).
 		WithPeerNode(func(context.Context) (string, error) { return f.caller, nil }).
 		WithClock(func() time.Time { return f.now })
 	f.seal = func(t *testing.T, account string, env secretbox.Envelope) []byte {
 		t.Helper()
-		blob, err := secretbox.SealBound([]*age.X25519Recipient{id.Recipient()}, secretbox.Binding{AccountID: account}, env)
+		blob, err := secretbox.SealBound([]*agekey.Recipient{id.Recipient()}, secretbox.Binding{AccountID: account}, env)
 		if err != nil {
 			t.Fatal(err)
 		}

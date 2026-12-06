@@ -9,14 +9,13 @@ import (
 	"errors"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/executionpayload"
 	"github.com/onebox-faas/faas/pkg/sched"
 )
 
 func TestNewAgeExecutionPayloadDecoderUsesAuthenticatedEnvelope(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +23,7 @@ func TestNewAgeExecutionPayloadDecoderUsesAuthenticatedEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	decode := sched.NewAgeExecutionPayloadDecoder([]*age.X25519Identity{identity})
+	decode := sched.NewAgeExecutionPayloadDecoder([]*agekey.Identity{identity})
 	if decode == nil {
 		t.Fatal("decoder is nil")
 	}

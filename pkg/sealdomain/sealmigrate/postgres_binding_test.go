@@ -9,8 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -107,7 +106,7 @@ func TestPostgresBindRuntime(t *testing.T) {
 			t.Fatalf("%s: owner = %q, want %s", d.Cursor(), d.AccountID, account.ID)
 		}
 		if _, err := state.TransformSecretRekeyDocument(d.SecretRekeyDocument, func(e state.SecretRekeyEnvelope) (state.SecretRekeyEnvelope, error) {
-			env, binding, err := secretbox.OpenMultiBound([]*age.X25519Identity{domain}, e.Ciphertext)
+			env, binding, err := secretbox.OpenMultiBound([]*agekey.Identity{domain}, e.Ciphertext)
 			if err != nil || env[e.Key] != "value-of-"+e.Key || binding.AccountID != account.ID || e.Kid != dk {
 				t.Fatalf("%s %s: open = %v, %+v, %v (kid %s); want bound to %s", d.Cursor(), e.Key, env, binding, err, e.Kid, account.ID)
 			}

@@ -77,7 +77,7 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/oci"
@@ -269,7 +269,7 @@ type Dispatcher struct {
 	// canonical "no identity available" mode (FAAS_HOST_AGE_IDENTITY_PATH
 	// unset); the dispatcher skips the row rather than dispatching with
 	// a half-built envelope.
-	IdentityLoader func() []*age.X25519Identity
+	IdentityLoader func() []*agekey.Identity
 
 	// Sleeper and Now are clock-injection seams for tests. Default
 	// values are time.Sleep and time.Now. Tests fast-forward 7.5h
@@ -863,7 +863,7 @@ func (d *Dispatcher) deliverOne(ctx context.Context, row state.AppWebhookDeliver
 // signature alone: the overlap helps receivers switch secrets and is never a
 // reason to hold a delivery. Datadog deliveries carry an API key, not a
 // signature, so they skip the lookup.
-func (d *Dispatcher) previousSigner(ctx context.Context, hook state.AppWebhook, idents []*age.X25519Identity, now time.Time) *webhookout.Signer {
+func (d *Dispatcher) previousSigner(ctx context.Context, hook state.AppWebhook, idents []*agekey.Identity, now time.Time) *webhookout.Signer {
 	store, ok := d.store.(state.AppWebhookPreviousSecretStore)
 	if !ok || hook.DeliveryFormat == state.AppWebhookDeliveryFormat(webhookout.DeliveryFormatDatadog) {
 		return nil

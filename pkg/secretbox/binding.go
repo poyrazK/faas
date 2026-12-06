@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"sync"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -100,7 +100,7 @@ func SetRuntimeSealHook(hook func(blob []byte) error) {
 // binding writes the unbound format, byte-compatible with SealTo, so writers
 // can thread a binding that is switched off. Either way the envelope is a
 // runtime secret, so the runtime seal hook sees it.
-func SealBound(recipients []*age.X25519Recipient, binding Binding, env Envelope) ([]byte, error) {
+func SealBound(recipients []*agekey.Recipient, binding Binding, env Envelope) ([]byte, error) {
 	blob, err := sealBound(recipients, binding, env)
 	if err != nil {
 		return nil, err
@@ -116,7 +116,7 @@ func SealBound(recipients []*age.X25519Recipient, binding Binding, env Envelope)
 	return blob, nil
 }
 
-func sealBound(recipients []*age.X25519Recipient, binding Binding, env Envelope) ([]byte, error) {
+func sealBound(recipients []*agekey.Recipient, binding Binding, env Envelope) ([]byte, error) {
 	if binding.IsZero() {
 		return SealTo(recipients, env)
 	}
@@ -137,20 +137,20 @@ func sealBound(recipients []*age.X25519Recipient, binding Binding, env Envelope)
 }
 
 // SealOneBound is SealOne for an envelope bound to binding's account.
-func SealOneBound(recipient *age.X25519Recipient, binding Binding, key, value string, maxValueBytes int) ([]byte, error) {
+func SealOneBound(recipient *agekey.Recipient, binding Binding, key, value string, maxValueBytes int) ([]byte, error) {
 	if recipient == nil {
 		return nil, errors.New("secretbox: nil recipient")
 	}
 	if maxValueBytes > 0 && len(value) > maxValueBytes {
 		return nil, api.ErrSecretValueTooLarge(api.Limits{SecretValueMaxBytes: maxValueBytes}, len(value))
 	}
-	return SealBound([]*age.X25519Recipient{recipient}, binding, Envelope{key: value})
+	return SealBound([]*agekey.Recipient{recipient}, binding, Envelope{key: value})
 }
 
 // OpenMultiBound is OpenMulti that also returns the envelope's binding, the
 // zero Binding for an unbound envelope. Callers that decrypt for a workload
 // must Check it; re-sealers must pass it back to SealBound.
-func OpenMultiBound(identities []*age.X25519Identity, blob []byte) (Envelope, Binding, error) {
+func OpenMultiBound(identities []*agekey.Identity, blob []byte) (Envelope, Binding, error) {
 	raw, err := openPlaintext(identities, blob)
 	if err != nil {
 		return nil, Binding{}, err

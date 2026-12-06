@@ -8,22 +8,22 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func checkpointPgAppSecretFixture(t *testing.T) (*age.X25519Identity, state.ProjectEnvironmentCloneCheckpointPgActivationBinding, state.ProjectEnvironmentCloneCheckpointPgConnectionValue, state.ProjectEnvironmentCloneCheckpointPostgresCredential) {
+func checkpointPgAppSecretFixture(t *testing.T) (*agekey.Identity, state.ProjectEnvironmentCloneCheckpointPgActivationBinding, state.ProjectEnvironmentCloneCheckpointPgConnectionValue, state.ProjectEnvironmentCloneCheckpointPostgresCredential) {
 	t.Helper()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldRecipient, oldIdentities, oldHMAC := setSecretRecipient, mfaIdentities, hostHMACKey
 	t.Cleanup(func() { setSecretRecipient, mfaIdentities, hostHMACKey = oldRecipient, oldIdentities, oldHMAC })
-	setSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	setSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	hostHMACKey = func() []byte { return []byte("checkpoint-test-hmac-key") }
 	p := state.ProjectEnvironmentCloneCheckpointPostgresCredentialPlan{SourceBindingID: "source-binding", TargetBindingID: "target-binding", ProviderIdentityID: "stage-target-binding", AppID: "app", Scope: "stage", EnvironmentKey: "DATABASE_URL", Access: "read_only", CredentialGeneration: 1}
 	p.Runtime.Verification.Isolation.AccountID = "account"
@@ -44,12 +44,12 @@ func checkpointPgAppSecretFixture(t *testing.T) (*age.X25519Identity, state.Proj
 
 func TestCheckpointPgAppSecretRoundTripAndRotation(t *testing.T) {
 	original, member, in, credential := checkpointPgAppSecretFixture(t)
-	current, err := age.GenerateX25519Identity()
+	current, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	setSecretRecipient = func() *age.X25519Recipient { return current.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{current, original} }
+	setSecretRecipient = func() *agekey.Recipient { return current.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{current, original} }
 	out, err := sealCheckpointPgAppSecret(member, in, credential)
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestCheckpointPgAppSecretRejectsForeignEnvelopes(t *testing.T) {
 			case "unsealed":
 				in.State = "planned"
 			case "missing-key":
-				mfaIdentities = func() []*age.X25519Identity { return nil }
+				mfaIdentities = func() []*agekey.Identity { return nil }
 			case "missing-hmac":
 				hostHMACKey = func() []byte { return nil }
 			default:

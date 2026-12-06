@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -119,7 +119,7 @@ func (s *routingServiceStore) SetIssueSlackRoutingPolicy(_ context.Context, _, _
 	return state.IssueSlackRoutingPolicy{Rules: in.Rules, Revision: in.Revision + 1}, nil
 }
 func TestSlackRoutingServiceVerifiesDistinctEnabledChannels(t *testing.T) {
-	id, e := age.GenerateX25519Identity()
+	id, e := agekey.GenerateClassicIdentity()
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -142,7 +142,7 @@ func TestSlackRoutingServiceVerifiesDistinctEnabledChannels(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})})
-	service := OAuthService{Store: st, Client: client, Identities: []*age.X25519Identity{id}}
+	service := OAuthService{Store: st, Client: client, Identities: []*agekey.Identity{id}}
 	in, _, e := RoutingForm(routingTestForm())
 	if e != nil {
 		t.Fatal(e)

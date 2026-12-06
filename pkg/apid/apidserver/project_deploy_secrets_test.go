@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/statetest"
@@ -104,13 +104,13 @@ func projectSecretsTestServer(t *testing.T, scopes []string) (*server, *projectS
 	if _, err := store.MemStore.CreateAPIKey(t.Context(), acct.ID, hash, "test", scopes); err != nil {
 		t.Fatal(err)
 	}
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	prevRecipient, prevIdent, prevHMAC := setSecretRecipient, mfaIdentities, hostHMACKey
-	setSecretRecipient = func() *age.X25519Recipient { return ident.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{ident} }
+	setSecretRecipient = func() *agekey.Recipient { return ident.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{ident} }
 	hostHMACKey = func() []byte { return bytes.Repeat([]byte{1}, 32) }
 	t.Cleanup(func() { setSecretRecipient, mfaIdentities, hostHMACKey = prevRecipient, prevIdent, prevHMAC })
 	s := newServer(statetest.NewMem(store), slog.New(slog.NewTextHandler(projectSecretTestLog{t}, nil)), "gregale.dev", noopNotifier{}).WithOpsMetrics(t.Context(), wire.NewOpsMetrics("project_secret_test"))
@@ -243,7 +243,7 @@ func TestProjectDeploySecretsRejectBeforeBuild(t *testing.T) {
 			builds := 0
 			store.onBuild = func(state.Deployment) { builds++ }
 			if tc.unavailable {
-				setSecretRecipient = func() *age.X25519Recipient { return nil }
+				setSecretRecipient = func() *agekey.Recipient { return nil }
 			}
 			rec := projectSecretsRequest(t, s, key, tc.path, tc.bundle, nil)
 			if rec.Code != tc.want {

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	mp "github.com/onebox-faas/faas/pkg/managedpostgres"
@@ -173,7 +173,7 @@ func durableFixture(t *testing.T) (mp.DurableLifecycleOptions, mp.DurableLifecyc
 		AccountID: account.ID, AppID: app.ID, DatabaseName: "durable-test", Scope: "default", EnvironmentKey: "DATABASE_URL", Access: mp.CredentialReadWrite,
 		Spec: mp.Spec{Region: "us-east-1", PostgresMajor: 16, Class: mp.ClassDevelopment, Availability: mp.AvailabilitySingleZone, ScaleToZero: true, StorageLimitBytes: 1 << 30}, Timeout: 30 * time.Second,
 	}}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func durableFixture(t *testing.T) (mp.DurableLifecycleOptions, mp.DurableLifecyc
 			return mp.DurableLifecycleSession{}, err
 		}
 		secretStore := state.NewPgStore(pool)
-		sink, err := credentialdelivery.New(secretStore, func() *age.X25519Recipient { return identity.Recipient() }, func() []byte { return hmac })
+		sink, err := credentialdelivery.New(secretStore, func() *agekey.Recipient { return identity.Recipient() }, func() []byte { return hmac })
 		if err != nil {
 			return mp.DurableLifecycleSession{}, err
 		}

@@ -115,6 +115,13 @@ WEIGHTS = {
     "cmd/gatewayd-internal": 8,
     "pkg/environmentsync/pgintegration": 8,
     "pkg/e2etest": 6,
+    # 778 s, 601 s and 537 s with -race on a light shard (PR #8399,
+    # 2026-12-05). Weighed at 1, all three landed beside pkg/apid/apidserver,
+    # and its related batch started 41 minutes in and ran out of the shard's
+    # 50. pkg/e2etest, at 6, took 515 s in the same run.
+    "pkg/mcpmanagement": 9,
+    "pkg/imaged": 7,
+    "pkg/daemonunitspec": 6,
     "pkg/gateway": 5,
     "cmd/gregalectl": 4,
     "pkg/operations/acceptance": 4,

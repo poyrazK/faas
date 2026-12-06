@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 // Unseal telemetry (ADR 20261024014500). Every decryption secretbox performs
@@ -80,14 +81,14 @@ func UnsealIdentityLabel(path string) string {
 }
 
 // labelIdentity records the label for a key loaded from path.
-func labelIdentity(path string, id *age.X25519Identity) {
+func labelIdentity(path string, id *agekey.Identity) {
 	label := UnsealIdentityLabel(path)
 	unsealMu.Lock()
 	identityLabels[id.Recipient().String()] = label
 	unsealMu.Unlock()
 }
 
-func unsealLabel(id *age.X25519Identity) string {
+func unsealLabel(id *agekey.Identity) string {
 	if id == nil {
 		return UnsealIdentityNone
 	}
@@ -102,30 +103,30 @@ func unsealLabel(id *age.X25519Identity) string {
 
 // observedIdentity notes which identity unwrapped the file key.
 type observedIdentity struct {
-	*age.X25519Identity
-	opened **age.X25519Identity
+	*agekey.Identity
+	opened **agekey.Identity
 }
 
 func (o observedIdentity) Unwrap(stanzas []*age.Stanza) ([]byte, error) {
-	key, err := o.X25519Identity.Unwrap(stanzas)
+	key, err := o.Identity.Unwrap(stanzas)
 	if err == nil {
-		*o.opened = o.X25519Identity
+		*o.opened = o.Identity
 	}
 	return key, err
 }
 
 // decryptAll decrypts blob under any of identities (none nil) and reports
 // the outcome to the unseal observer, if one is installed.
-func decryptAll(identities []*age.X25519Identity, blob []byte) ([]byte, error) {
+func decryptAll(identities []*agekey.Identity, blob []byte) ([]byte, error) {
 	observer := currentUnsealObserver()
-	var opened *age.X25519Identity
+	var opened *agekey.Identity
 	asInterface := make([]age.Identity, len(identities))
 	for i, id := range identities {
 		if observer == nil {
 			asInterface[i] = id
 			continue
 		}
-		asInterface[i] = observedIdentity{X25519Identity: id, opened: &opened}
+		asInterface[i] = observedIdentity{Identity: id, opened: &opened}
 	}
 	raw, err := readDecrypted(blob, asInterface)
 	if observer != nil {

@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
@@ -129,8 +129,8 @@ func TestPgClonePostgresDatabasePlanConcurrentOriginalOwnershipAndHandoff(t *tes
 	if firsts != 1 {
 		t.Fatal("database plan committed more than once")
 	}
-	other, _ := age.GenerateX25519Identity()
-	if _, err := copydatabases.Open([]*age.X25519Identity{other, f.key}, f.source, f.target, original.Sealed); err != nil {
+	other, _ := agekey.GenerateClassicIdentity()
+	if _, err := copydatabases.Open([]*agekey.Identity{other, f.key}, f.source, f.target, original.Sealed); err != nil {
 		t.Fatalf("original encrypted complete database plan recovery: %v", err)
 	}
 	old := f.l
@@ -185,7 +185,7 @@ func TestPgClonePostgresDatabasePlanRejectsReplacementAndEveryParentCipherChange
 			case "reencrypt":
 				changed, err = copydatabases.Seal(f.key.Recipient(), plan)
 			case "key":
-				other, _ := age.GenerateX25519Identity()
+				other, _ := agekey.GenerateClassicIdentity()
 				changed, err = copydatabases.Seal(other.Recipient(), plan)
 			}
 			if err != nil {

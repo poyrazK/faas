@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 )
 
 // apid loads host.age.pub through LoadCredential=cd_host_age_recipient. A
@@ -16,7 +16,7 @@ import (
 func TestWriteHostAgeRecipientPublishesTheRecipient(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "host.age.pub")
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

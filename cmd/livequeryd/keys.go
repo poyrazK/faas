@@ -12,9 +12,9 @@ import (
 	"os"
 	"strings"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	dbbounds "github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/livequery/liveserver"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -39,7 +39,7 @@ var (
 // hub watches its own database's (liveserver.WatchKeys).
 type keySource struct {
 	ring       liveserver.KeySource
-	identities []*age.X25519Identity
+	identities []*agekey.Identity
 	// verify checks apid's writer signatures; nil checks none.
 	verify *livekeys.Verifier
 	pool   *pgxpool.Pool
@@ -90,7 +90,7 @@ func openKeySource(ctx context.Context) (*keySource, error) {
 	if err != nil {
 		return nil, fmt.Errorf("livequeryd: control-plane pool: %w", err)
 	}
-	return &keySource{ring: livekeys.New(pool).Ring, identities: []*age.X25519Identity{identity}, verify: verify, pool: pool}, nil
+	return &keySource{ring: livekeys.New(pool).Ring, identities: []*agekey.Identity{identity}, verify: verify, pool: pool}, nil
 }
 
 // liveSignatureVerifier builds the writer-signature check from

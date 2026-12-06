@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
@@ -29,7 +29,7 @@ type PublicationFixture struct {
 	Candidate             state.Deployment
 	Request               api.ToolPublicationVerificationRequest
 	Native, Runtime       *httptest.Server
-	Identity              *age.X25519Identity
+	Identity              *agekey.Identity
 	Token                 string
 	Credential            atomic.Value
 	CatalogReflection     atomic.Value
@@ -54,7 +54,7 @@ func NewPublication(t *testing.T, store state.Store, configure ...func(*toolregi
 	f.RoleViews.Store(map[string][]mcphosting.Tool{})
 	f.OnFixture.Store(func() {})
 	f.OnReadiness.Store(func() {})
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func NewPublication(t *testing.T, store state.Store, configure ...func(*toolregi
 		}
 	}
 	opts := toolregistry.PrivateExecutionOptions{Enabled: true, PublicationEnabled: true,
-		Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{identity} },
+		Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{identity} },
 		Endpoint:   func(context.Context, state.App, state.Deployment) (string, error) { return f.Runtime.URL, nil },
 		VerifyPin:  func(context.Context, api.ToolInvocationTarget, string) error { return nil }, HTTP: f.Runtime.Client(),
 		PublicationProtocols: func(ctx context.Context, _ api.ToolInvocationTarget, endpoint, token string, contract mcphosting.Contract, legacy bool, wrap func(http.RoundTripper) http.RoundTripper) error {

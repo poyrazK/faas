@@ -11,8 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -40,7 +39,7 @@ type endpointRecorder interface {
 // non-secret ownership metadata.
 type Sink struct {
 	store     SecretStore
-	recipient func() *age.X25519Recipient
+	recipient func() *agekey.Recipient
 	hmacKey   func() []byte
 	bind      func(accountID string) secretbox.Binding
 }
@@ -50,7 +49,7 @@ type Sink struct {
 // it credentials are sealed unbound.
 func (s *Sink) BindAccounts(bind func(accountID string) secretbox.Binding) { s.bind = bind }
 
-func New(store SecretStore, recipient func() *age.X25519Recipient, hmacKey func() []byte) (*Sink, error) {
+func New(store SecretStore, recipient func() *agekey.Recipient, hmacKey func() []byte) (*Sink, error) {
 	if store == nil || recipient == nil || hmacKey == nil {
 		return nil, managedpostgres.ErrInvalid
 	}
@@ -115,13 +114,13 @@ func (s *Sink) SealCredential(ctx context.Context, binding managedpostgres.Bindi
 }
 
 // Seal seals an unbound credential envelope.
-func Seal(binding managedpostgres.Binding, material managedpostgres.CredentialMaterial, recipient *age.X25519Recipient, hmacKey []byte) (managedpostgres.SealedCredential, error) {
+func Seal(binding managedpostgres.Binding, material managedpostgres.CredentialMaterial, recipient *agekey.Recipient, hmacKey []byte) (managedpostgres.SealedCredential, error) {
 	return SealBound(binding, material, recipient, secretbox.Binding{}, hmacKey)
 }
 
 // SealBound seals the credential envelope bound to bound's account; a zero
 // bound seals it unbound.
-func SealBound(binding managedpostgres.Binding, material managedpostgres.CredentialMaterial, recipient *age.X25519Recipient, bound secretbox.Binding, hmacKey []byte) (managedpostgres.SealedCredential, error) {
+func SealBound(binding managedpostgres.Binding, material managedpostgres.CredentialMaterial, recipient *agekey.Recipient, bound secretbox.Binding, hmacKey []byte) (managedpostgres.SealedCredential, error) {
 	value, err := ConnectionURL(binding.Access, material)
 	if err != nil {
 		return managedpostgres.SealedCredential{}, err

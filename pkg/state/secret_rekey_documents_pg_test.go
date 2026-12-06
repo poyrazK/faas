@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -31,7 +31,7 @@ func TestSecretKeyRetirementSerializesWritersPG(t *testing.T) {
 			mustReleaseSecret(t, err)
 			project, err := store.CreateProject(ctx, Project{AccountID: account.ID, Slug: "retirement-race"})
 			mustReleaseSecret(t, err)
-			identity, _ := age.GenerateX25519Identity()
+			identity, _ := agekey.GenerateClassicIdentity()
 			kid := identity.Recipient().String()
 			values, _ := json.Marshal([]map[string]any{{"key": "TOKEN", "kid": kid, "ciphertext": []byte("sealed-fixture")}})
 			params := sqlc.InsertProjectReleaseSecretBundleParams{AccountID: mustPgUUID(account.ID), ProjectID: mustPgUUID(project.ID), RequestID: strings.Repeat("e", 32), RequestHash: strings.Repeat("f", 64), ValuesJson: values, ResponseJson: []byte(`{}`)}

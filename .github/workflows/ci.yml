@@ -569,6 +569,11 @@ jobs:
       - name: seal domain scope gate
         run: make seal-domain-scope-check
 
+      # Post-quantum readiness (ADR-20261203090749): age keys go through
+      # pkg/agekey and TLS keeps X25519MLKEM768.
+      - name: post-quantum crypto gate
+        run: make pq-crypto-check
+
       # +incompatible direct-dep gate (release blocker B1). Today this
       # flags github.com/stripe/stripe-go v70.15.0+incompatible (go.mod:25)
       # — v70 pre-dates the modern lookup_key primitive on PlanParams

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/mail"
 	"github.com/onebox-faas/faas/pkg/productemail"
 )
@@ -39,7 +39,7 @@ func TestProductEmailLocalCaptureAndSealedGrant(t *testing.T) {
 	if _, err = sink.Send(t.Context(), id, msg); err == nil {
 		t.Fatal("changed idempotent capture")
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,10 +51,10 @@ func TestProductEmailLocalCaptureAndSealedGrant(t *testing.T) {
 	if strings.Contains(string(sealed), token) {
 		t.Fatal("plaintext grant stored")
 	}
-	if value, e := productemail.Open([]*age.X25519Identity{identity}, id, sealed); e != nil || value != token {
+	if value, e := productemail.Open([]*agekey.Identity{identity}, id, sealed); e != nil || value != token {
 		t.Fatal(e)
 	}
-	if _, err = productemail.Open([]*age.X25519Identity{identity}, uuid.NewString(), sealed); err == nil {
+	if _, err = productemail.Open([]*agekey.Identity{identity}, uuid.NewString(), sealed); err == nil {
 		t.Fatal("cross-subscription grant")
 	}
 	data, _ := json.Marshal(struct{ Grant []byte }{sealed})

@@ -6,9 +6,9 @@ import (
 	"errors"
 	"reflect"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -20,7 +20,7 @@ func checkpointPgPublicationSecret(c ProjectEnvironmentCloneCheckpointPostgresCr
 	if validateClonePostgresPreparationSecret(want, in) != nil || in.ManagedPostgresAccess != c.Access || in.SecretClass != SecretClassPersistent || in.SecretVersion != 1 || len(in.Ciphertext) > api.PostgresCheckpointConnectionCiphertextMaxBytes || len(in.ValueHash) != 16 {
 		return AppSecret{}, ErrConflict
 	}
-	if _, err := age.ParseX25519Recipient(in.Kid); err != nil {
+	if _, err := agekey.ParseRecipient(in.Kid); err != nil {
 		return AppSecret{}, ErrConflict
 	}
 	prepared, _, err := normalizeClonePostgresPreparation(ProjectEnvironmentClonePostgresBindingPreparation{Secret: in})
