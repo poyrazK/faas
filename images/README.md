@@ -46,6 +46,27 @@ the Grype scan sidecar vmmd's boot gate reads, plus the platform agent layer
 (drive1 holding only `/etc/faas/agent.json`) at
 `base/agent-layer-v1-amd64.ext4`. Unset, it stages neither.
 
+### Sandbox image acceptance
+
+On an isolated Linux KVM test node, run the metal harness as root. Export
+`FAAS_TEST_AGENT_RUN_BASE` with the staged candidate agent rootfs and
+`FAAS_TEST_KERNEL` with its test kernel. Use the same Firecracker version and
+host settings for both memory sizes.
+
+```sh
+for ram_mib in 1024 2048; do
+  FAAS_TEST_SANDBOX_BENCH=1 FAAS_TEST_SANDBOX_BENCH_ONLY=preset \
+    FAAS_TEST_SANDBOX_BENCH_DEV=1 FAAS_TEST_SANDBOX_BENCH_RAM_MB="$ram_mib" \
+    FAAS_TEST_SANDBOX_BENCH_OUT="/tmp/sandbox-bench-$ram_mib.json" \
+    RUN_REGEX='^TestMetalSandboxStartBench$' \
+    make test-metal PKGS=./pkg/fcvm RUN_ARGS='-timeout 30m -v'
+done
+```
+
+The benchmark records cold and restored time to readiness and first command,
+then builds and loads a native npm addon with Chromium running. The JSON
+records peak bytes charged to Firecracker's host cgroup for each sample.
+
 The runtime/base images are published under `ghcr.io/poyrazk/<image>` by the
 `runtime-bases` matrix in `.github/workflows/images.yml`. `builder-base` keeps
 its separate multi-arch publication job. Runtime Dockerfiles are pinned to

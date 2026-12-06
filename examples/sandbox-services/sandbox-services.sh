@@ -1,0 +1,40 @@
+#!/bin/bash
+set -euo pipefail
+
+case ${1:-} in
+    ready)
+        pg_isready -h 127.0.0.1 -U app -d postgres &&
+            [[ $(valkey-cli -h 127.0.0.1 ping) == PONG ]]
+        exit
+        ;;
+    start) ;;
+    *)
+        echo "usage: sandbox-services start|ready" >&2
+        exit 2
+        ;;
+esac
+
+data_dir=$(mktemp -d "${TMPDIR:-/tmp}/sandbox-services.XXXXXX")
+pids=()
+# shellcheck disable=SC2329 # The EXIT trap calls this function.
+cleanup() {
+    if [[ ${#pids[@]} -gt 0 ]]; then
+        kill "${pids[@]}" 2>/dev/null || true
+        wait "${pids[@]}" 2>/dev/null || true
+    fi
+    rm -rf -- "$data_dir"
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM
+
+# Both servers belong to this sandbox and listen only on its loopback.
+initdb -D "$data_dir/postgres" --username=app --auth=trust --locale=C --encoding=UTF8
+postgres -D "$data_dir/postgres" -h 127.0.0.1 -p 5432 -k "$data_dir" &
+pids+=("$!")
+valkey-server --bind 127.0.0.1 --port 6379 --dir "$data_dir" --save '' --appendonly no &
+pids+=("$!")
+
+# A daemon exit ends the pair so the sandbox log shows the failure.
+wait -n "${pids[@]}"
+echo "a database service exited" >&2
+exit 1

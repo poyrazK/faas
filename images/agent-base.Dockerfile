@@ -48,6 +48,7 @@ COPY --chmod=0755 images/agent-base/gregale-browser.mjs /opt/gregale/browser/gre
 # ripgrep: Claude Code's search on musl (USE_BUILTIN_RIPGREP=0).
 # libstdc++, libgcc: the musl harness builds. bash: harness shell tools.
 # chromium and its fonts: the sandbox browser (fonts so pages render text).
+# build-base and python3-dev support native npm and Python package builds.
 # npm stays, unlike in the runner bases: agents install and test projects.
 # Both install scripts that run here (opencode-ai, claude-code) only link
 # their locked platform binary into place; finish-install.sh checks that.
@@ -56,7 +57,9 @@ COPY --chmod=0755 images/agent-base/gregale-browser.mjs /opt/gregale/browser/gre
 RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt \
     apk upgrade --no-cache && \
     apk add --no-cache bash git python3 ripgrep libstdc++ libgcc 'zlib>=1.4-r0' \
-      chromium nss freetype harfbuzz ttf-freefont font-noto-emoji sudo && \
+      chromium nss freetype harfbuzz ttf-freefont font-noto-emoji sudo \
+      curl build-base python3-dev py3-pip jq openssh-client openssl patch \
+      file zip unzip xz zstd sqlite bind-tools git-lfs && \
     chmod 0755 /opt/gregale /opt/gregale/agents /opt/gregale/browser /usr/share/faas && \
     cd /opt/gregale/agents && \
     NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt npm ci --omit=dev --no-audit --no-fund && \

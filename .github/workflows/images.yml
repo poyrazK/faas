@@ -100,8 +100,8 @@ permissions:
 jobs:
   # Keep this detector small and dependency-free. Builder-base and runtime
   # bases have different byte inputs, so deciding them separately prevents a
-  # daemon-only change from paying for unrelated image builds. Both outputs
-  # are consumed by the always-on gate below.
+  # daemon-only change from paying for unrelated image builds. The always-on
+  # gate below consumes these decisions.
   runtime-change:
     name: runtime change detection
     runs-on: ubuntu-latest
@@ -109,6 +109,7 @@ jobs:
       builder: ${{ steps.changed.outputs.builder }}
       bases: ${{ steps.changed.outputs.bases }}
       source: ${{ steps.changed.outputs.source }}
+      templates: ${{ steps.changed.outputs.templates }}
     steps:
       # A full-history clone took ~2.5 of this job's ~2.7 minutes on every
       # pull request. Depth 2 is enough: a pull request checks out its merge
@@ -128,7 +129,7 @@ jobs:
           set -euo pipefail
 
           request_all() {
-            printf 'builder=true\nbases=true\nsource=true\n' >> "$GITHUB_OUTPUT"
+            printf 'builder=true\nbases=true\nsource=true\ntemplates=true\n' >> "$GITHUB_OUTPUT"
             echo "$1: runtime matrix requested."
             exit 0
           }
@@ -192,8 +193,14 @@ jobs:
             source=false
           fi
 
-          printf 'builder=%s\nbases=%s\nsource=%s\n' "$builder" "$bases" "$source" >> "$GITHUB_OUTPUT"
-          echo "Image build decision: builder=$builder bases=$bases source=$source"
+          templates=false
+          if grep -Eq '^(examples/sandbox-(dev|services)/|\.github/workflows/images\.yml$)' <<<"$changed"; then
+            templates=true
+          fi
+
+          printf 'builder=%s\nbases=%s\nsource=%s\ntemplates=%s\n' \
+            "$builder" "$bases" "$source" "$templates" >> "$GITHUB_OUTPUT"
+          echo "Image build decision: builder=$builder bases=$bases source=$source templates=$templates"
 
       # imaged stages runner-node24 and runner-python312 as deltas over the
       # Debian parent (ADR-053). Every image builds and scans cleanly on its
@@ -760,6 +767,45 @@ jobs:
           sbom-path: ${{ runner.temp }}/sbom-amd64.spdx.json
           push-to-registry: true
 
+  sandbox-templates:
+    name: sandbox template builds
+    needs: runtime-change
+    if: needs.runtime-change.outputs.templates == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build sandbox templates
+        shell: bash
+        run: |
+          for template in sandbox-dev sandbox-services; do
+            context="examples/$template"
+            docker buildx build --platform linux/amd64 --load \
+              --tag "$template:ci" --file "$context/e2b.Dockerfile" "$context"
+          done
+
+      - name: Start template databases and run a query
+        run: |
+          docker run --rm -i --network none sandbox-services:ci /bin/bash -es <<'SMOKE'
+          sandbox-services start &
+          services=$!
+          trap 'kill "$services" 2>/dev/null || true; wait "$services" 2>/dev/null || true' EXIT
+          for ((attempt = 0; attempt < 60; attempt++)); do
+            if sandbox-services ready; then
+              test "$(psql -h 127.0.0.1 -U app -d postgres -Atqc 'select 1')" = 1
+              exit 0
+            fi
+            kill -0 "$services"
+            sleep 1
+          done
+          echo "sandbox template databases did not become ready" >&2
+          exit 1
+          SMOKE
+
   # Keep source-artifact tests parallel with the image matrix. This job runs
   # on every PR because it is small enough to be a useful always-on signal;
   # the final gate below still aggregates its result fail-closed.
@@ -807,7 +853,7 @@ jobs:
   runtime-contract-gate:
     name: runtime-contract-gate
     if: always()
-    needs: [runtime-change, runtime-source-contract, builder-base, runtime-bases]
+    needs: [runtime-change, runtime-source-contract, builder-base, runtime-bases, sandbox-templates]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -821,6 +867,8 @@ jobs:
           DETECTION_RESULT: ${{ needs.runtime-change.result }}
           SOURCE_RESULT: ${{ needs.runtime-source-contract.result }}
           SOURCE_RELEVANT: ${{ needs.runtime-change.outputs.source }}
+          TEMPLATES_RESULT: ${{ needs.sandbox-templates.result }}
+          TEMPLATES_RELEVANT: ${{ needs.runtime-change.outputs.templates }}
           BUILDER_RELEVANT: ${{ needs.runtime-change.outputs.builder }}
           BASES_RELEVANT: ${{ needs.runtime-change.outputs.bases }}
           BUILDER_RESULT: ${{ needs.builder-base.result }}
@@ -836,6 +884,10 @@ jobs:
             echo "::error::runtime source contract did not complete: $SOURCE_RESULT"
             exit 1
           fi
+          if [[ "$TEMPLATES_RELEVANT" == true && "$TEMPLATES_RESULT" != success ]]; then
+            echo "::error::sandbox template contract result: $TEMPLATES_RESULT"
+            exit 1
+          fi
           if [[ "$BUILDER_RELEVANT" == true && "$BUILDER_RESULT" != success ]]; then
             echo "::error::builder-base contract result: $BUILDER_RESULT"
             exit 1
@@ -844,8 +896,8 @@ jobs:
             echo "::error::runtime-base contract result: $BASES_RESULT"
             exit 1
           fi
-          if [[ "$BUILDER_RELEVANT" != true && "$BASES_RELEVANT" != true ]]; then
+          if [[ "$BUILDER_RELEVANT" != true && "$BASES_RELEVANT" != true && "$TEMPLATES_RELEVANT" != true ]]; then
             echo "No image-byte inputs changed; runtime image builds were not required."
             exit 0
           fi
-          echo "Runtime image and source-artifact contracts passed."
+          echo "Runtime image, source-artifact, and sandbox template contracts passed."

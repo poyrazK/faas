@@ -1,0 +1,19 @@
+# Postgres and Valkey sandbox
+
+This template starts Postgres and Valkey alongside a Node 22 environment.
+Gregale waits for both services before marking the session ready.
+
+From the repository root, publish the template and start a session.
+
+```sh
+gregale sandbox template publish ./examples/sandbox-services
+gregale sandbox session create --template sandbox-services
+```
+
+Connect from inside the sandbox with these development URLs.
+
+- Postgres uses `postgresql://app@127.0.0.1:5432/postgres` with no password.
+- Valkey uses `redis://127.0.0.1:6379`.
+
+Both servers listen on loopback. A fresh boot starts with empty databases.
+Keep data you need across fresh boots in a backup under `/workspace`.

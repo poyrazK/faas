@@ -229,9 +229,38 @@ if [[ "${runtime_image}" == agent-base ]]; then
     echo "::error::${image_ref} carries a different agent preset catalog than pkg/agentpresets/presets.json" >&2
     exit 1
   fi
+  # Check the shared sandbox tools in the same unprivileged container.
   docker run --rm --platform "${expected_platform}" --network none --read-only --tmpfs /tmp \
     --user 1000:1000 -e HOME=/tmp --entrypoint /usr/bin/python3 "${image_ref}" -I -c '
-import json, subprocess
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+import sysconfig
+import tempfile
+
+tools = (
+    "curl", "gcc", "g++", "make", "ld", "pip", "jq", "ssh", "scp", "openssl", "patch",
+    "file", "zip", "unzip", "xz", "zstd", "sqlite3", "dig", "git-lfs",
+)
+missing = [tool for tool in tools if shutil.which(tool) is None]
+assert not missing, ("missing sandbox tools", missing)
+subprocess.run(["git", "lfs", "version"], check=True, timeout=60)
+subprocess.run(["pip", "--version"], check=True, timeout=60)
+with tempfile.TemporaryDirectory() as tmp:
+    workspace = pathlib.Path(tmp)
+    venv = workspace / "venv"
+    subprocess.run([sys.executable, "-m", "venv", venv], check=True, timeout=60)
+    subprocess.run([venv / "bin/python", "-m", "pip", "--version"], check=True, timeout=60)
+    subprocess.run(
+        ["gcc", "-I", sysconfig.get_path("include"), "-x", "c", "-", "-o", workspace / "check"],
+        input="#include <Python.h>\nint main(void) { return 0; }\n",
+        text=True,
+        check=True,
+        timeout=60,
+    )
+
 catalog = json.load(open("/usr/share/faas/agent-presets.json"))
 for preset in catalog["presets"]:
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp", **preset.get("env", {})}
