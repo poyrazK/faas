@@ -83,6 +83,15 @@ personal routes act on the caller's own account, and
 (read needs project read). A policy is only a reminder, so it does not need a
 stricter gate than the shared secrets it reports on.
 
+An app key's policy is also set and cleared at
+`PUT|DELETE /v1/apps/{slug}/secrets/{key}/rotation?scope=`, behind the app's
+own organization check (`manage app secrets`; the app report takes `read
+app`). A company app's rows stay under its creator's account, so the owner
+routes found no such app for its other members; the CLI sends every app key
+without `--org` to the app route, which is what `env set --rotate-every`
+uses. Deleting an environment also removes the policies of its keys and of
+its project's app keys in that scope.
+
 CLI:
 
 ```
