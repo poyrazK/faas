@@ -42,7 +42,7 @@ func (r *AgentRunner) reattachSandbox(ctx context.Context, a SandboxAdmission, p
 	// The VM is resident whether or not the ledger has room for it: book it
 	// when it fits, run it either way (measured admission sees its memory).
 	req := Request{Instance: a.Reattach.Instance, Plan: a.Plan, RAMMB: a.RAMMB, VCPU: a.VCPU, CPUMillicores: a.CPUMillicores,
-		Kind: KindAgentRun, agentPool: r.pool, NodeID: nodeID, NodeCeilingMB: n.AdmissionCeilingMB}
+		Kind: KindAgentRun, Sandbox: true, agentPool: r.pool, NodeID: nodeID, NodeCeilingMB: n.AdmissionCeilingMB}
 	if err := r.engine.ledger.Admit(req); err == nil {
 		defer r.engine.ledger.Release(req.Instance)
 	} else if r.engine.log != nil {

@@ -371,6 +371,17 @@ service_tcp:
   listener: true
   dns: true
 
+# ADR-20261110210000 §3: secretd on bhs-1's private address (tcp://<fleet
+# address>:8098). apid verifies staged managed PostgreSQL credentials through
+# it; without it `gregale rollback --restore-databases` and cutovers refuse,
+# because runtime credentials are sealed to the runtime domain. Needs the
+# GitHub environment variable SEAL_DOMAIN_RUNTIME_ON_CONTROL_PLANE=true (set
+# 2026-12-05 21:15Z), which stages the runtime identity on the control
+# plane. Compute nodes keep opening runtime secrets themselves (runbook
+# slice 3c).
+secretd:
+  enabled: true
+
 dns:
   # ADR-20261026100000: apps (and PR and deployment previews) move to
   # gregale.app; the site, dashboard, API, emails and webhooks stay on

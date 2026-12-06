@@ -86,13 +86,17 @@ stays open.
 
 ## Public gRPC
 
-The Gregale gateways preserve gRPC trailers. The hosting front also needs to
-support them: Cloudflare's public Tunnel hostnames do not support gRPC.
-On Gregale's current Tunnel app front, successful calls can deliver messages
-without the final `grpc-status`, causing standard clients to fail. Enabling
-the zone gRPC toggle alone does not establish support. Ask the operator for a
-verified direct-origin route before relying on public gRPC through this front.
-gRPC-Web requests are not translated.
+An app serves gRPC on its public URL. Deploy it with `--app-protocol grpc`
+(`x-gregale-app-protocol: grpc` in Compose) and have the server listen on
+`$PORT` with HTTP/2 without TLS (h2c). Gregale ends TLS at its edge, so
+clients connect with TLS on port 443. Unary and streaming calls work, a
+call to a parked app wakes it, and streamed messages reach the client as the
+app sends them. gRPC needs the Hobby plan or above.
+
+A CDN or proxy you put in front of your own domain must support gRPC
+itself; one that drops trailers delivers messages without the final
+`grpc-status`, and standard clients then fail the call. gRPC-Web requests are
+not translated.
 
 When Gregale itself refuses a gRPC call, before it reaches your app, the
 client receives a gRPC status, not an HTTP error page. Examples are a missing
@@ -116,8 +120,7 @@ carries the reason and the stable problem code, for example
 | anything else | `UNKNOWN` |
 
 Your app's own gRPC responses, including their `grpc-status` trailers, pass
-through the Gregale gateways unchanged; the front limitation above still
-applies.
+through the Gregale gateways unchanged.
 
 ## Long-lived streams
 

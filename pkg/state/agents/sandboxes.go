@@ -106,6 +106,9 @@ type Sandbox struct {
 	// Locale is the session's locale, timezone and location
 	// (ADR-20261204171327 §1).
 	Locale SessionLocale
+	// Device is the device a browser session renders as
+	// (ADR-20261205144118 §1).
+	Device SessionDevice
 }
 
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
@@ -119,7 +122,10 @@ type SandboxAdmission struct {
 	MaxActions int
 	// Locale is a browser or desktop session's locale, timezone and
 	// location (ADR-20261204171327 §1), defaults already applied.
-	Locale         SessionLocale
+	Locale SessionLocale
+	// Device is a browser session's device, a preset already resolved
+	// (ADR-20261205144118 §1).
+	Device         SessionDevice
 	AccountID      string
 	TenantID       string
 	Kind           string
@@ -279,6 +285,8 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		EgressProxyID: optText(a.EgressProxyID), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
 		Timezone: optText(a.Locale.Timezone)}
 	params.GeoLatitude, params.GeoLongitude, params.GeoAccuracyM = a.Locale.geoParams()
+	params.Device, params.UserAgent = optText(a.Device.Device), optText(a.Device.UserAgent)
+	params.ViewportWidth, params.ViewportHeight, params.ViewportScale, params.ViewportMobile = a.Device.viewportParams()
 	if a.Task != nil {
 		params.TaskKind, params.TaskUrl, params.TaskMaxChars = optText(a.Task.Kind), optText(a.Task.URL), optInt(a.Task.MaxChars)
 	}
@@ -517,7 +525,8 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, VCPU: int(row.Vcpu), VolumeGB: int(row.VolumeGb),
 		PauseRequestedAt: optTime(row.PauseRequestedAt), ResumeRequestedAt: optTime(row.ResumeRequestedAt), PausedAt: optTime(row.PausedAt),
 		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, StoredBytes: row.StoredBytes,
-		Locale: localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM)}
+		Locale: localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
+		Device: deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent)}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {
 		return Sandbox{}, fmt.Errorf("decode sandbox labels: %w", err)
 	}

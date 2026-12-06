@@ -167,8 +167,16 @@ func (s *server) listAuditEvents(w http.ResponseWriter, r *http.Request, acct st
 	// Limit the audit-events list response to listAuditEventsLimitMax rows.
 	out := make([]api.AuditEventResponse, 0, listAuditEventsLimitMax)
 	appScopedOnly := auditAppScopedOnly(r)
+	// An agent credential reads only its own Data API MCP activity
+	// (ADR-20261205134954): other agents' targets, files and links stay
+	// hidden from it.
+	agentKey, agent := dataAPIMCPAgentKey(r)
+	agentConnection := agentKey.ID
 	for _, e := range rows {
 		if appScopedOnly && !appScopedAuditEvent(e.Kind, e.Data) {
+			continue
+		}
+		if agent && strings.HasPrefix(e.Kind, api.DataAPIMCPAgentAuditPrefix) && !eventDataHasConnection(e.Data, agentConnection) {
 			continue
 		}
 		if !since.IsZero() && e.At.Before(since) {
@@ -272,6 +280,15 @@ func eventDataHasAppID(data json.RawMessage, want string) bool {
 		return false
 	}
 	return payload.AppID == want
+}
+
+// eventDataHasConnection reports whether an audit row names this agent
+// connection.
+func eventDataHasConnection(data json.RawMessage, want string) bool {
+	var payload struct {
+		ConnectionID string `json:"connection_id"`
+	}
+	return want != "" && json.Unmarshal(data, &payload) == nil && payload.ConnectionID == want
 }
 
 // dataSeverity extracts the "severity" field from an audit row's

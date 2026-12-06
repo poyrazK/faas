@@ -82,6 +82,12 @@ type ServiceTCPProxyConfig struct {
 	// RedisStats records managed Redis cache usage samples; nil disables
 	// sampling (ADR-20261116192126 amendment 2).
 	RedisStats *RedisStatsRecorder
+	// CacheEnvironmentAllows reports whether the caller's deployment may
+	// reach a managed cache from its environment: a cache binding serves
+	// one environment (ADR-20261116192126 amendment 5), so a staging copy
+	// of a production app never reaches the production cache. Nil admits
+	// every environment, as before.
+	CacheEnvironmentAllows func(ctx context.Context, callerAppID, callerDeploymentID, cacheAppID string) (bool, error)
 }
 
 // serviceEndpointObserverKey carries a func(ServiceEndpoint) that forward
@@ -236,6 +242,9 @@ func (p *ServiceTCPProxy) serve(ctx context.Context, conn net.Conn, session *tcp
 	if denied != "" {
 		return "", denied, err
 	}
+	if denied, err := p.cacheEnvironmentDenied(ctx, callerAppID, callerDeploymentID, target); denied != "" {
+		return "", denied, err
+	}
 	// From here the session is an authorized caller -> target attempt, and it
 	// is recorded on that service-map edge (ADR-1131) however it ends.
 	woke := false
@@ -326,6 +335,24 @@ func (p *ServiceTCPProxy) authorize(ctx context.Context, callerAppID string, tar
 		return caller, "call_scope", nil
 	}
 	return caller, "", nil
+}
+
+// cacheEnvironmentDenied refuses a managed cache to a caller deployment from
+// an environment the cache is not bound for. A cache's own handoff traffic
+// is not a client and passes.
+func (p *ServiceTCPProxy) cacheEnvironmentDenied(ctx context.Context, callerAppID, callerDeploymentID string, target ServiceTCPTarget) (string, error) {
+	allows := p.cfg.CacheEnvironmentAllows
+	if !target.Redis || callerAppID == target.AppID || allows == nil {
+		return "", nil
+	}
+	ok, err := allows(ctx, callerAppID, callerDeploymentID, target.AppID)
+	switch {
+	case err != nil:
+		return "authorization_unavailable", err
+	case !ok:
+		return "environment_denied", ErrServiceProxyBindingDenied
+	}
+	return "", nil
 }
 
 // releaseDeployment keeps a caller inside its project release graph exactly

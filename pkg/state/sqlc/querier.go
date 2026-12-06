@@ -769,6 +769,7 @@ type Querier interface {
 	ClearCustomDomainCertificateAttempt(ctx context.Context, db DBTX, domain string) error
 	ClearCustomDomainProbeObservation(ctx context.Context, db DBTX, domain string) error
 	ClearDatabaseStandbySlotDrop(ctx context.Context, db DBTX, databaseID pgtype.UUID) (int64, error)
+	ClearDeploymentLayerUpload(ctx context.Context, db DBTX, arg ClearDeploymentLayerUploadParams) error
 	// schedd: a fork command's output comes from inside a copy of production
 	// memory, so it is emptied once the fork has been over for the retention
 	// window (api.AppForkExecOutputRetention). The command record stays.
@@ -1610,6 +1611,7 @@ type Querier interface {
 	// The environment an in-guest publish belongs to: the publishing
 	// deployment's stage, or '' for production and project-less apps.
 	DeploymentEventEnvironment(ctx context.Context, db DBTX, arg DeploymentEventEnvironmentParams) (string, error)
+	DeploymentLayerUploadByDeployment(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (DeploymentLayerUpload, error)
 	// Immutable probe configuration only; do not project customer credentials or
 	// unrelated manifest settings into the gateway's bounded readiness refresh.
 	DeploymentReadinessConfigs(ctx context.Context, db DBTX, deploymentIds []pgtype.UUID) ([]DeploymentReadinessConfigsRow, error)
@@ -4845,6 +4847,12 @@ type Querier interface {
 	ListManagedValkeyCacheGrantees(ctx context.Context, db DBTX, cacheAppID pgtype.UUID) ([]string, error)
 	// One cache's bindings to live apps.
 	ListManagedValkeyCacheGrants(ctx context.Context, db DBTX, cacheAppID pgtype.UUID) ([]ListManagedValkeyCacheGrantsRow, error)
+	// A cache's bindings held by soft-deleted apps. Deleting the cache drops
+	// them, so a restored app never comes back with a URL to a deleted cache.
+	ListManagedValkeyCacheGrantsOfDeletedApps(ctx context.Context, db DBTX, cacheAppID pgtype.UUID) ([]ListManagedValkeyCacheGrantsOfDeletedAppsRow, error)
+	// Every cache app the account has had, deleted and purged ones included, so
+	// billing keeps their label.
+	ListManagedValkeyCacheHistoryAppIDs(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]string, error)
 	// Candidate lookup for schedd fan-out. The final JSON filter matcher remains
 	// in pkg/events; these predicates only prune source/type patterns and page
 	// through the tenant's enabled subscriptions without an unbounded scan.
@@ -5937,6 +5945,9 @@ type Querier interface {
 	// always allowed.
 	MarkDatabaseStandbySynced(ctx context.Context, db DBTX, arg MarkDatabaseStandbySyncedParams) (int64, error)
 	MarkDatabaseUpgradeRehearsalRestoring(ctx context.Context, db DBTX, drillID pgtype.UUID) error
+	MarkDeploymentLayerLost(ctx context.Context, db DBTX, arg MarkDeploymentLayerLostParams) (int64, error)
+	// ADR-20261204195146: developer layers handed off before their upload.
+	MarkDeploymentLayerPending(ctx context.Context, db DBTX, arg MarkDeploymentLayerPendingParams) error
 	MarkDeploymentLive(ctx context.Context, db DBTX, id pgtype.UUID) error
 	MarkDeploymentSuperseded(ctx context.Context, db DBTX, id pgtype.UUID) error
 	MarkDomainVerified(ctx context.Context, db DBTX, domain interface{}) error
@@ -6762,6 +6773,7 @@ type Querier interface {
 	// The key's notifications still waiting whose requests are still pending and
 	// unexpired: what one email lists.
 	PendingAgentApprovalNotificationsForKey(ctx context.Context, db DBTX, keyID pgtype.UUID) ([]PendingAgentApprovalNotificationsForKeyRow, error)
+	PendingDeploymentLayerUploadsOnNode(ctx context.Context, db DBTX, nodeID pgtype.UUID) ([]DeploymentLayerUpload, error)
 	PendingEnvironmentGitOpsEffects(ctx context.Context, db DBTX, sourceID pgtype.UUID) ([]EnvironmentGitopsEffect, error)
 	PendingEnvironmentGitOpsRuntime(ctx context.Context, db DBTX, sourceID pgtype.UUID) ([]EnvironmentGitopsRuntimeEffect, error)
 	// ADR-20261019121546: settled managed S3 credentials of a graph's enforced
@@ -8345,8 +8357,12 @@ type Querier interface {
 	// Why a managed PostgreSQL database is awake (gregale postgres activity,
 	// ADR-20261125231222). apid is the only writer.
 	// Records one start of the database's compute with its likely cause: the
-	// first match of app_wake, cron, request, app_start, running_app over the
-	// apps bound to the database at the start, else external. A start already
+	// first match of app_wake, cron, request, platform, app_start, running_app
+	// over the apps bound to the database at the start, else external. platform
+	// is a boot the platform started for a bound app (a snapshot refresh after a
+	// node roll, ADR-20261125231222 amendment 1): its detail is the trigger
+	// after "platform.". The boot's instance records its start only once ready,
+	// after the app has connected, so the boot event is what dates it. A start already
 	// recorded is left alone; it reports whether it recorded this one.
 	RecordManagedPostgresComputeStart(ctx context.Context, db DBTX, arg RecordManagedPostgresComputeStartParams) (bool, error)
 	// Closes the database's latest start at or before the suspend, if it is

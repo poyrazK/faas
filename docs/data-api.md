@@ -1447,6 +1447,54 @@ because a write returns the rows it changed. A person approves every write
 before it runs, and updates and deletes need a filter. Queries default to 100
 rows and return at most 1000 rows and 1 MiB. Bodies are at most 256 KiB.
 
+### Agent scopes
+
+The settings above apply to every agent. To give one agent less, list it
+(ADR-20261205134954):
+
+```bash
+gregale mcp connection list                     # the agent's connection id
+gregale data-api agents add shop-data support-bot \
+  --connection 55555555-5555-5555-5555-555555555555 \
+  --tables orders,customers --functions refund_order \
+  --subject svc_support --read-only
+gregale data-api agents list shop-data
+gregale data-api agents mode shop-data only-listed   # refuse unlisted agents
+gregale data-api agents activity shop-data --agent support-bot
+gregale data-api agents remove shop-data support-bot
+```
+
+- `--connection` is the id `gregale mcp connection list` shows. It covers agent
+  keys, hosted OAuth connections and app agents alike: an OAuth sign-in keeps
+  its id, and a key from `gregale key rotate` keeps its predecessor's scope.
+- `--tables` and `--functions` take a bare name for the API's first exposed
+  schema (`api` unless `DATA_API_SCHEMAS` says otherwise), which matches
+  requests that name no schema, or `schema.name`, which matches requests
+  naming that schema. With neither the agent reaches every table and
+  function. Once either is given both are allowlists: `--tables` alone allows
+  no function calls, since a security-definer function could read past the
+  tables. Tables a query embeds (`select=*,customers(*)`) must be listed too.
+  The agent's `gregale_get_data_schema` shows only what it may use; index
+  advice is refused; a file link needs `storage_objects` in `--tables`.
+- `--subject` replaces `--mcp-subject` for this agent. `--read-only` refuses
+  its writes; the API-wide `--mcp-read-only` still applies to everyone.
+- Every request from a listed agent carries the `gregale_agent` JWT claim, so
+  row-level security can tell agents apart:
+  `using (current_setting('request.jwt.claims', true)::jsonb ->> 'gregale_agent' = 'support-bot')`. The runtime sets
+  the claim only from Gregale's server key, never from a user's token. It
+  needs a runtime deployed after this release (`gregale data-api deploy NAME
+  --runtime-only`).
+- `mode all` (the default) keeps the API-wide settings for unlisted agents;
+  `mode only-listed` refuses them with `data_api_mcp_agent_not_listed`. Your
+  own keys and sessions are never agents and keep working.
+- `activity` shows agent writes, deletes, file links and refusals with the
+  agent that made them, from the audit trail; reads are not recorded.
+  Agents read it with `gregale_get_data_agent_activity`, and see only their
+  own activity and scope.
+- Changing scopes needs `deploy:write` and MFA; an agent cannot change its own
+  or another agent's scope. A Data API holds at most 20 scopes of at most 50
+  tables and 50 functions each.
+
 ## Usage and monthly caps
 
 Each Data API reports its usage to Gregale: requests from signed-in users,

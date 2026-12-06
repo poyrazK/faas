@@ -11509,7 +11509,7 @@ paths:
     get:
       operationId: getManagedPostgresActivity
       summary: Show what kept a database awake
-      description: Lists a database's recorded compute starts in the period, newest first (at most 200), each with a likely cause, plus each cause's starts and awake time and hints that name the command acting on the largest causes. A cause is the first of app_wake (wake-with-app started it), cron (a cron of a bound app fired just before), request (a request woke a bound app), app_start (a bound app started without a request), running_app (a bound app was running) and external (none of these, so a client outside Gregale) that matches the start's timing; it is a best guess, never billing. Starts are recorded from the usage sweep, so the latest can lag by up to an hour, and kept 30 days. Reading never wakes the database.
+      description: Lists a database's recorded compute starts in the period, newest first (at most 200), each with a likely cause, plus each cause's starts and awake time and hints that name the command acting on the largest causes. A cause is the first of app_wake (wake-with-app started it), cron (a cron of a bound app fired just before), request (a request woke a bound app), platform (Gregale booted a bound app, for example a snapshot refresh after maintenance), app_start (a bound app started without a request), running_app (a bound app was running) and external (none of these, so a client outside Gregale) that matches the start's timing; it is a best guess, never billing. Starts are recorded from the usage sweep, so the latest can lag by up to an hour, and kept 30 days. Reading never wakes the database.
       tags: [managed_postgres]
       responses:
         '200':
@@ -12512,6 +12512,98 @@ paths:
               schema: { $ref: '#/components/schemas/DataAPIMCPResponse' }
         default:
           description: Validation, approval, read-only, disabled tools or unreachable Data API for a delete
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/data-api/mcp/agents:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: listAppDataAPIMCPAgents
+      summary: List per-agent MCP data scopes
+      description: The agent scopes on this Data API's MCP data tools and whether unlisted agents may use them. connection_live is false when no live connection has the scope's id.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: The agents mode and scopes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPAgentsResponse' }
+        default:
+          description: App lookup, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/data-api/mcp/agents/{name}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: name
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[a-z][a-z0-9-]{0,62}$' }
+        description: The agent's name on this Data API.
+    put:
+      operationId: putAppDataAPIMCPAgent
+      summary: Give an agent connection its own MCP data scope
+      description: |
+        Adds or replaces the scope named name for one agent connection (the id
+        `gregale mcp connection list` shows; hosted OAuth connections keep it).
+        With neither tables nor functions the agent reaches everything; once
+        either is given both are allowlists. The agent acts as subject and every
+        request carries X-Gregale-Agent, the runtime's gregale_agent claim.
+        Needs deploy:write and MFA; agent credentials are refused with
+        data_api_mcp_agent_credential. At most 20 scopes per Data API.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataAPIMCPAgentScopeRequest' }
+      responses:
+        '200':
+          description: The stored scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPAgentScope' }
+        default:
+          description: Validation, a taken name, the scope limit, an agent credential, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      operationId: deleteAppDataAPIMCPAgent
+      summary: Remove an agent's MCP data scope
+      description: The connection then gets the API-wide settings, or is refused when only listed agents may connect. Needs deploy:write and MFA.
+      tags: [managed_postgres]
+      responses:
+        '204':
+          description: The scope is gone
+        default:
+          description: Unknown agent, an agent credential, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/data-api/mcp/agents-mode:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    put:
+      operationId: setAppDataAPIMCPAgentsMode
+      summary: Let unlisted agents use MCP data tools, or refuse them
+      description: all keeps the API-wide settings for unlisted agents; only-listed refuses them with data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataAPIMCPAgentsModeRequest' }
+      responses:
+        '200':
+          description: The new agents mode and the scopes it applies to
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPAgentsResponse' }
+        default:
+          description: Validation, an agent credential, disabled tools or storage failure
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -106405,10 +106497,10 @@ components:
       type: object
       required: [cause, starts, awake_seconds, first_started_at]
       properties:
-        cause: { type: string, enum: [app_wake, cron, request, app_start, running_app, external] }
+        cause: { type: string, enum: [app_wake, cron, request, platform, app_start, running_app, external] }
         app_id: { type: string }
         app_slug: { type: string }
-        detail: { type: string, description: "The cron's path for a cron cause." }
+        detail: { type: string, description: "The cron's path for a cron cause; for a platform cause, why Gregale booted the app (snapshot_refresh)." }
         starts: { type: integer }
         awake_seconds: { type: integer, format: int64 }
         first_started_at: { type: string, format: date-time }
@@ -106419,7 +106511,7 @@ components:
       properties:
         started_at: { type: string, format: date-time }
         suspended_at: { type: string, format: date-time, description: "Omitted while the compute runs or its suspend has not been read yet." }
-        cause: { type: string, enum: [app_wake, cron, request, app_start, running_app, external] }
+        cause: { type: string, enum: [app_wake, cron, request, platform, app_start, running_app, external] }
         app_id: { type: string }
         app_slug: { type: string }
         detail: { type: string }
@@ -107981,6 +108073,44 @@ components:
         key: { type: string, pattern: '^gdsk_[A-Za-z0-9_-]{43}$', description: The Data API server key whose SHA-256 is in the app's slot m. }
         subject: { type: string, maxLength: 255 }
         read_only: { type: boolean }
+    DataAPIMCPAgentScopeRequest:
+      description: One agent connection's scope on a Data API's MCP data tools. A bare name is in the API's first exposed schema and matches requests naming no schema; schema.name matches requests naming that schema.
+      type: object
+      required: [connection_id]
+      properties:
+        connection_id: { type: string, format: uuid, description: The agent's connection id from gregale mcp connection list. }
+        tables: { type: array, maxItems: 50, items: { type: string }, description: Tables and views the agent may use. }
+        functions: { type: array, maxItems: 50, items: { type: string }, description: Functions the agent may call. }
+        subject: { type: string, maxLength: 255, description: JWT subject the agent acts as; absent for the API-wide one. }
+        read_only: { type: boolean }
+    DataAPIMCPAgentScope:
+      description: A stored agent scope.
+      type: object
+      required: [name, connection_id, connection_live, tables, functions, created_at, updated_at]
+      properties:
+        name: { type: string }
+        connection_id: { type: string, format: uuid }
+        connection_live: { type: boolean, description: Whether a live connection has this id. }
+        tables: { type: array, items: { type: string } }
+        functions: { type: array, items: { type: string } }
+        subject: { type: string }
+        read_only: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    DataAPIMCPAgentsResponse:
+      description: A Data API's agents mode and agent scopes.
+      type: object
+      required: [app, mode, agents]
+      properties:
+        app: { type: string }
+        mode: { type: string, enum: [all, only-listed] }
+        agents: { type: array, items: { $ref: '#/components/schemas/DataAPIMCPAgentScope' } }
+    DataAPIMCPAgentsModeRequest:
+      description: Whether unlisted agents may use the MCP data tools.
+      type: object
+      required: [mode]
+      properties:
+        mode: { type: string, enum: [all, only-listed] }
     DataAPIMCPRequest:
       description: One MCP data tool operation forwarded to the Data API.
       type: object
@@ -133825,6 +133955,10 @@ components:
         shared_resources:
           type: array
           items: { type: string, enum: [domains, policies, routes, managed_postgres_data, object_storage_bucket_data] }
+        cache_variables_removed:
+          type: array
+          items: { type: string }
+          description: Redis cache URLs the copy brought along and then removed, as "APP KEY". A cache binding serves one environment, so the new environment gets a cache only when one is bound to it.
 
     ProjectEnvironmentReleaseListResponse:
       description: Current non-secret release inventory for a project environment.
@@ -142126,6 +142260,7 @@ components:
           example: [apps:read, deploy:write]
         projects: { type: array, maxItems: 100, items: { type: string }, description: "Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only apps in these projects and cannot carry Postgres scopes. Omit for every project." }
         approval_categories: { type: array, items: { type: string, enum: [delete, production, credentials, billing] }, description: "Kinds of action an agent key must have a person approve before Gregale carries out the request. Omit for every kind; send an empty list for none. Only agent keys take this field." }
+        expires_in_s: { type: integer, format: int64, minimum: 60, example: 7200, description: "Shortens the key's lifetime to this many seconds, from 60 up to its default lifetime (a year, 90 days for an agent key). Omit for the default." }
 
     RotateKeyRequest:
       description: "Optional body of POST /v1/keys/{id}/rotate. `grace_window_days` overrides, for this rotation only, how many days the old key keeps working; `0` revokes it at once (use it for a leaked key). Omitted uses the account's grace window or the plan default (7 days)."
