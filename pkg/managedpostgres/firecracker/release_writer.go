@@ -1,0 +1,77 @@
+package firecracker
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
+)
+
+// RetireReleaseWriter permanently disables an already issued, platform-owned
+// runtime identity and removes its proxy verifier. It is an internal
+// step, not a promotion. The caller must durably retain the exact generation
+// and hold the replacement off until provider retirement and the runtime
+// admission barrier have both completed. Never use it on a shared binding.
+func (p *Provider) RetireReleaseWriter(ctx context.Context, req managedpostgres.CredentialRequest) (managedpostgres.SessionObservation, error) {
+	if req.ProviderResourceID == "" || req.IdentityKey == "" || req.BindingID == "" ||
+		req.Access != managedpostgres.CredentialReadWrite || len(req.CustomRoles.Names()) != 0 || req.CustomRoleDefault != "" {
+		return managedpostgres.SessionObservation{}, managedpostgres.ErrInvalid
+	}
+	role := credentialRoleName(req.ProviderResourceID, req.IdentityKey, req.Access)
+	batch, err := retireReleaseWriterSQL(p.cfg.Database, role, credentialScope(req.ProviderResourceID, p.cfg.Database))
+	if err != nil {
+		return managedpostgres.SessionObservation{}, err
+	}
+	// Require the exact live database and role; do not inherit the
+	// deletion path's "database not found means nothing to drain" rule.
+	if err := p.admin(ctx, req.ProviderResourceID, batch); err != nil {
+		return managedpostgres.SessionObservation{}, err
+	}
+	if err := p.verifiers.Delete(ctx, req.ProviderResourceID, role); err != nil {
+		return managedpostgres.SessionObservation{}, err
+	}
+	if err := p.terminateRoleSessions(ctx, req.ProviderResourceID, []string{role}); err != nil {
+		return managedpostgres.SessionObservation{}, err
+	}
+	sessions, prepared, err := p.roleSessionsRemain(ctx, req.ProviderResourceID, []string{role})
+	if err != nil {
+		return managedpostgres.SessionObservation{}, err
+	}
+	var obs managedpostgres.SessionObservation
+	if sessions {
+		obs.Sessions = 1
+	}
+	if prepared {
+		obs.PreparedTransactions = 1
+	}
+	return obs, nil
+}
+
+func retireReleaseWriterSQL(database, role, scope string) (string, error) {
+	if !identifierPattern.MatchString(database) || !rolePattern.MatchString(role) ||
+		!strings.HasPrefix(role, "gregale_rt_") || !scopePattern.MatchString(scope) {
+		return "", managedpostgres.ErrInvalid
+	}
+	return fmt.Sprintf(`BEGIN;
+SET LOCAL synchronous_commit = 'remote_apply';
+SELECT pg_advisory_xact_lock(hashtextextended('gregale-credentials', 0));
+DO $gregale$ BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_roles r WHERE r.rolname = '%[2]s'
+      AND shobj_description(r.oid, 'pg_authid') IN ('gregale:credential:v1:%[3]s:read_write', 'gregale:retired-release-writer:v1:%[3]s')
+      AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
+      AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid OR m.roleid = r.oid)
+  ) THEN
+    RAISE EXCEPTION 'gregale: expected isolated runtime writer was not found' USING ERRCODE = 'P0001';
+  END IF;
+  ALTER ROLE %[2]s NOLOGIN PASSWORD NULL;
+  REVOKE CONNECT ON DATABASE %[1]s FROM %[2]s;
+  IF has_database_privilege('%[2]s', '%[1]s', 'CONNECT') THEN
+    RAISE EXCEPTION 'gregale: runtime writer retains database access' USING ERRCODE = 'P0001';
+  END IF;
+  COMMENT ON ROLE %[2]s IS 'gregale:retired-release-writer:v1:%[3]s';
+END $gregale$;
+COMMIT;
+`, database, role, scope), nil
+}

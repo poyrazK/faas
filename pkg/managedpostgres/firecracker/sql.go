@@ -97,6 +97,10 @@ func credentialSQL(database, role, scope string, access managedpostgres.Credenti
 	fmt.Fprintf(&b, `BEGIN;
 SELECT pg_advisory_xact_lock(hashtextextended('gregale-credentials', 0));
 DO $gregale$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '%[1]s'
+      AND shobj_description(oid, 'pg_authid') LIKE 'gregale:retired-release-writer:v1:%%') THEN
+    RAISE EXCEPTION 'gregale: release writer identity is retired' USING ERRCODE = 'P0001';
+  END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '%[1]s') THEN
     ALTER ROLE %[1]s WITH LOGIN PASSWORD '%[2]s';
   ELSE
@@ -119,6 +123,13 @@ COMMENT ON ROLE %[1]s IS 'gregale:credential:v1:%[4]s:%[5]s';
 	fmt.Fprintf(&b, `COMMIT;
 \connect %[2]s
 BEGIN;
+SELECT pg_advisory_xact_lock(hashtextextended('gregale-credentials', 0));
+DO $gregale$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '%[1]s'
+      AND shobj_description(oid, 'pg_authid') LIKE 'gregale:retired-release-writer:v1:%%') THEN
+    RAISE EXCEPTION 'gregale: release writer identity is retired' USING ERRCODE = 'P0001';
+  END IF;
+END $gregale$;
 GRANT CONNECT ON DATABASE %[2]s TO %[1]s;
 `, role, database)
 	switch access.Privileges() {

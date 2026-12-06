@@ -1,0 +1,39 @@
+# Managed Postgres release-writer retirement
+
+This is an internal native-provider primitive, not a user-visible rollout feature.
+No current release or rollback automatically invokes it.
+
+A Firecracker managed Postgres writer can be retired by exact credential
+generation. The administrative operation checks the provider's database scope
+and a restricted runtime role, and rejects roles with incoming or outgoing
+memberships. PostgreSQL persists `NOLOGIN`, clears the password, removes the
+database's direct CONNECT grant, and records a retirement marker. A remaining
+effective CONNECT grant aborts retirement. The credential issuer checks the
+marker under the same database lock before enabling a role and before granting
+CONNECT after switching database sessions. A retry of the old generation
+cannot reactivate it. The native provider then removes the proxy verifier,
+signals remaining backends, and reports any observed sessions and prepared
+transactions. An absent database/role or failure is not retirement proof.
+
+## Before wiring this into release promotion
+
+- Restrict the opt-in lane to a single native managed Postgres binding and one
+  runtime release identity per generation. Do not call this for existing
+  shared bindings, migration/admin identities, alternate writers, or writable
+  canaries. Define the authentication/admission barrier for connections
+  already in flight and for the live pooler; a zero observation alone is not
+  that barrier.
+- Store exact source release, target release, binding, provider identity, and
+  monotonic attempt in a durable receipt. Persist identity ownership before
+  provisioning credentials. Keep the successor unable to write until retirement
+  and admission evidence is complete; preserve the fence on unknown outcomes.
+  Recovery and rollback must use a fresh generation, never reopen the old one.
+- Exercise the complete path on a disposable native deployment: hold open a
+  transaction, isolate the old runtime from the scheduler while leaving its SQL
+  path reachable, then prove the old pooled and direct sessions and fresh
+  connections cannot write while the new release can. Also verify prepared
+  transactions block admission, repeat after a control-plane restart, and prove
+  failure at each provider step does not admit the new writer. Test the
+  replicated provider's promotion/restore timeline separately.
+
+This does not provide shared filesystem or arbitrary-volume writer fencing.
