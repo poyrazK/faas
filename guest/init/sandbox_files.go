@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path"
 	"strings"
@@ -56,6 +57,22 @@ func (s *sandboxServer) openArea(req sandboxproto.Request) (*os.Root, string, er
 		return nil, "", unavailable
 	}
 	return root, rel, nil
+}
+
+// ensureBrowserAreas makes the browser areas at boot. gregale-browser runs as
+// the session's user and writes into them: a recording's segments
+// (ADR-20261201081510 §4), and a profile save's copy (ADR-20261128180713
+// §2), which a new profile with nothing loaded into it would otherwise have
+// no area for. Without one it records or saves nothing and says so.
+func (s *sandboxServer) ensureBrowserAreas(log *slog.Logger) {
+	for _, area := range []struct{ dir, what string }{
+		{s.recordingArea, "browser recording"},
+		{s.profileArea, "browser profile"},
+	} {
+		if err := s.ensureArea(area.dir); err != nil {
+			log.Warn("sandbox: "+area.what+" area unavailable", "err", err)
+		}
+	}
 }
 
 // ensureArea makes dir, a guest-init area under root-owned /run/faas, a
