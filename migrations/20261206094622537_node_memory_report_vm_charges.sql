@@ -11,12 +11,14 @@ SET LOCAL lock_timeout = '5s';
 -- Peers judge freshness by vm_charge_at alone: a previous scheduler, which
 -- upserts the row without these columns, leaves them aging out rather than
 -- looking fresh. Both NULL when the node does not publish them. Nullable
--- columns on a table of one row per node, so older schedulers keep working.
+-- columns, so older schedulers keep working. The CHECKs are added NOT VALID
+-- (new writes are checked at once) and validated by 20261206094622637.
 ALTER TABLE node_memory_reports
-    ADD COLUMN IF NOT EXISTS vm_charge_mb jsonb
-        CONSTRAINT node_memory_reports_vm_charge_mb_check CHECK (jsonb_typeof(vm_charge_mb) = 'object'),
-    ADD COLUMN IF NOT EXISTS vm_charge_at timestamptz,
-    ADD CONSTRAINT node_memory_reports_vm_charge_at_check CHECK ((vm_charge_at IS NULL) = (vm_charge_mb IS NULL));
+    ADD COLUMN IF NOT EXISTS vm_charge_mb jsonb,
+    ADD COLUMN IF NOT EXISTS vm_charge_at timestamptz;
+ALTER TABLE node_memory_reports
+    ADD CONSTRAINT node_memory_reports_vm_charge_mb_check CHECK (jsonb_typeof(vm_charge_mb) = 'object') NOT VALID,
+    ADD CONSTRAINT node_memory_reports_vm_charge_at_check CHECK ((vm_charge_at IS NULL) = (vm_charge_mb IS NULL)) NOT VALID;
 -- +goose StatementEnd
 
 -- +goose Down
