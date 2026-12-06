@@ -85,9 +85,15 @@ type upstreamIndexState struct {
 
 type upstreamIndexLoad struct {
 	done    chan struct{}
+	gen     uint64 // the refresh generation the read started in
 	entries []upstreamIndexEntry
 	err     error
 }
+
+// upstreamIndexLoadTimeout bounds the one shared storage read of the index.
+// It runs detached from the caller that started it, so a cancelled
+// deployment does not fail the others waiting for the same read.
+const upstreamIndexLoadTimeout = 30 * time.Second
 
 // WithUpstreamBasesRelease wires the upstream_shared_bases platform flag
 // (ADR-20261205152258). Unset, or false for an account, its registry images
@@ -253,8 +259,8 @@ func (h *Handler) indexUpstreamTag(ctx context.Context, resolver oci.ImageResolv
 // still points at a manifest already indexed (by any node, before or after a
 // restart), learned with one HEAD. Resolving costs two manifest GETs, and
 // Docker Hub counts each as an anonymous pull (about 10 an hour per IP,
-// shared with customers' pulls of public images on the node); 18 catalog
-// tags on every node every 6 hours would spend them. false means resolve:
+// shared with customers' pulls of public images on the node); every catalog
+// tag on every node every 6 hours would spend them. false means resolve:
 // the tag moved, an object written before source_digest existed, no HEAD
 // support, or any error.
 func touchUnmovedUpstreamTag(ctx context.Context, resolver oci.ImageResolver, be upstreamIndexStorage, known map[string]string,
@@ -332,8 +338,10 @@ func (h *Handler) upstreamIndexEntries(ctx context.Context, refresh bool) ([]ups
 		return entries, nil
 	}
 	// Every direct image deployment asks, so one caller reads storage
-	// (outside the lock) and the rest wait for its result.
-	if load := h.upstreamIndex.loading; load != nil {
+	// (outside the lock) and the rest wait for its result. A read that began
+	// before the latest refresh is not joined: it may miss what the refresh
+	// wrote.
+	if load := h.upstreamIndex.loading; load != nil && load.gen == h.upstreamIndex.gen {
 		h.upstreamIndex.mu.Unlock()
 		select {
 		case <-load.done:
@@ -342,21 +350,41 @@ func (h *Handler) upstreamIndexEntries(ctx context.Context, refresh bool) ([]ups
 			return nil, ctx.Err()
 		}
 	}
-	load := &upstreamIndexLoad{done: make(chan struct{})}
+	load := &upstreamIndexLoad{done: make(chan struct{}), gen: h.upstreamIndex.gen}
 	h.upstreamIndex.loading = load
-	gen := h.upstreamIndex.gen
 	h.upstreamIndex.mu.Unlock()
 
-	load.entries, load.err = h.loadUpstreamIndex(ctx, now)
-
-	h.upstreamIndex.mu.Lock()
-	h.upstreamIndex.loading = nil
-	if load.err == nil && h.upstreamIndex.gen == gen {
-		h.upstreamIndex.entries, h.upstreamIndex.loadedAt = load.entries, now
-	}
-	h.upstreamIndex.mu.Unlock()
-	close(load.done)
+	defer func() {
+		h.upstreamIndex.mu.Lock()
+		if h.upstreamIndex.loading == load {
+			h.upstreamIndex.loading = nil
+		}
+		if load.err == nil && h.upstreamIndex.gen == load.gen {
+			h.upstreamIndex.entries, h.upstreamIndex.loadedAt = load.entries, now
+		}
+		h.upstreamIndex.mu.Unlock()
+		close(load.done)
+	}()
+	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), upstreamIndexLoadTimeout)
+	defer cancel()
+	load.err = errors.New("imaged: upstream base index load did not finish")
+	load.entries, load.err = h.loadUpstreamIndex(loadCtx, now)
 	return load.entries, load.err
+}
+
+// cachedUpstreamIndexEntries is the cached index when it is fresh. A cold
+// cache starts a background load and reports false: an account the flag does
+// not release only feeds the demand log, which must not add a storage read
+// to its deployment.
+func (h *Handler) cachedUpstreamIndexEntries() ([]upstreamIndexEntry, bool) {
+	h.upstreamIndex.mu.Lock()
+	fresh := !h.upstreamIndex.loadedAt.IsZero() && time.Since(h.upstreamIndex.loadedAt) < upstreamIndexCacheTTL
+	entries, busy := h.upstreamIndex.entries, h.upstreamIndex.loading != nil
+	h.upstreamIndex.mu.Unlock()
+	if !fresh && !busy {
+		go func() { _, _ = h.upstreamIndexEntries(context.Background(), false) }()
+	}
+	return entries, fresh
 }
 
 func (h *Handler) loadUpstreamIndex(ctx context.Context, now time.Time) ([]upstreamIndexEntry, error) {
@@ -463,8 +491,8 @@ func matchUpstreamBase(entries []upstreamIndexEntry, diffIDs []string) (upstream
 //
 // It runs for a direct image that is not above the app's own base and has no
 // full-rootfs override (handler.go), the images an upstream base could take.
-// Those are also matched for accounts the flag does not release, from the
-// stored index without refreshing it, and logged ("upstream base match"):
+// Those are also matched for accounts the flag does not release, against the
+// cached index only (never a storage read on their deploy path), and logged ("upstream base match"):
 // the bottom DiffID of an unmatched image says which public base it was built
 // on, which is how the catalog follows real demand.
 func (h *Handler) upstreamBaseFor(ctx context.Context, app state.App, dep state.Deployment, acct state.Account, prepared preparedContainerWorkload) (upstreamMatch, bool) {
@@ -478,12 +506,15 @@ func (h *Handler) upstreamBaseFor(ctx context.Context, app state.App, dep state.
 		return upstreamMatch{}, false
 	}
 	released := h.upstreamBasesOn(app, acct)
-	entries, err := h.upstreamIndexEntries(ctx, released)
-	if err != nil {
-		if released {
+	var entries []upstreamIndexEntry
+	indexLoaded := true
+	if released {
+		if entries, err = h.upstreamIndexEntries(ctx, true); err != nil {
 			h.log.Warn("imaged: upstream base index unavailable", "app", app.Slug, "err", err)
+			return upstreamMatch{}, false
 		}
-		return upstreamMatch{}, false
+	} else {
+		entries, indexLoaded = h.cachedUpstreamIndexEntries()
 	}
 	matchable := make([]upstreamIndexEntry, 0, len(entries))
 	for _, e := range entries {
@@ -492,12 +523,13 @@ func (h *Handler) upstreamBaseFor(ctx context.Context, app state.App, dep state.
 		}
 	}
 	entry, ok := matchUpstreamBase(matchable, image.DiffIDs)
-	// index_entries 0 means the index is empty or aged out (no account has
-	// had the flag for 90 days), so matched=false says nothing about demand;
-	// matchable_entries leaves out digests only a moved alias pointed at.
+	// matched=false says nothing about demand when index_loaded is false (a
+	// cold cache, warming in the background) or index_entries is 0 (no
+	// account has had the flag for 90 days); matchable_entries leaves out
+	// digests only a moved alias pointed at.
 	h.log.Info("imaged: upstream base match", "app", app.Slug, "deployment", dep.ID,
 		"released", released, "matched", ok, "upstream_base", entry.Name,
-		"bottom_diff_id", image.DiffIDs[0], "layers", len(image.DiffIDs),
+		"bottom_diff_id", image.DiffIDs[0], "layers", len(image.DiffIDs), "index_loaded", indexLoaded,
 		"index_entries", len(entries), "matchable_entries", len(matchable))
 	if !ok || !released {
 		return upstreamMatch{}, false

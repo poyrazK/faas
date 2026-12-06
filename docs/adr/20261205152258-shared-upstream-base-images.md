@@ -177,10 +177,13 @@ change.
   DiffID when nothing matched, and how many index entries were loaded
   (`index_entries`; 0 means the index aged out, not missing demand) and
   matchable (`matchable_entries`). Accounts the flag does not release match
-  against the stored index without refreshing it. One caller per process
-  reads the index from storage, outside the cache lock, and concurrent
-  callers share its result; a load that a refresh overtook is not cached.
-- **Pull budget.** 18 tags on every node every 6 hours would be 36 manifest
+  only against an already cached index (`index_loaded` false: cache cold,
+  warming in the background), so the log adds no storage read to their
+  deployments. One caller per process reads the index from storage, outside
+  the cache lock and detached from its own cancellation, and concurrent
+  callers share its result; a read that began before a refresh is neither
+  joined by later callers nor cached.
+- **Pull budget.** 16 tags on every node every 6 hours would be 32 manifest
   GETs per node per poll, and Docker Hub counts each as an anonymous pull
   (about 10 an hour per IP; production imaged has no Docker Hub mirror, and
   customers' public pulls share the budget). imaged now asks each tag's

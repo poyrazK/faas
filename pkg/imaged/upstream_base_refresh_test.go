@@ -114,6 +114,43 @@ func TestUpstreamIndexLoadDoesNotCacheOverARefresh(t *testing.T) {
 	}
 }
 
+func TestUpstreamIndexLoadFromBeforeARefreshIsNotJoined(t *testing.T) {
+	ctx := context.Background()
+	local, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	var lists atomic.Int32
+	h := &Handler{log: silentLogger()}
+	h.storage = hookLister{StorageBackend: local, onList: func() {
+		if lists.Add(1) == 1 {
+			<-release // the early read stalls
+		}
+	}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = h.upstreamIndexEntries(ctx, false)
+	}()
+	for deadline := time.Now().Add(5 * time.Second); lists.Load() == 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	// A refresh lands; the next caller must read again, not wait for the
+	// stalled read that may miss what the refresh wrote.
+	h.upstreamIndex.mu.Lock()
+	h.upstreamIndex.gen++
+	h.upstreamIndex.mu.Unlock()
+	if _, err := h.upstreamIndexEntries(ctx, false); err != nil || lists.Load() != 2 {
+		t.Fatalf("lists=%d err=%v, want its own read", lists.Load(), err)
+	}
+	close(release)
+	<-done
+	if h.upstreamIndex.loading != nil {
+		t.Fatal("the stale read left a load marked in flight")
+	}
+}
+
 func TestUpstreamIndexLoadIsSharedByConcurrentCallers(t *testing.T) {
 	ctx := context.Background()
 	local, err := storage.NewLocalStorageBackend(t.TempDir())
