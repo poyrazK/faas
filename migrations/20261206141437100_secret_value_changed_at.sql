@@ -1,4 +1,4 @@
--- filename: 20261206091500100_secret_value_changed_at.sql
+-- filename: 20261206141437100_secret_value_changed_at.sql
 -- migration-compat: expand
 
 -- +goose Up

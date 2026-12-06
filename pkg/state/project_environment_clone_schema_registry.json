@@ -14011,7 +14011,9 @@
       "measured_mb",
       "node_id",
       "reported_at",
-      "used_mb"
+      "used_mb",
+      "vm_charge_at",
+      "vm_charge_mb"
     ],
     "kind": "operational"
   },

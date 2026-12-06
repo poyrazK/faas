@@ -276,6 +276,10 @@ func renderManifestAnsibleFiles(m *manifest.Manifest, outputDir string) ([]manif
 			}
 			body += agentVars
 		}
+		if host.Role == roleComputeOnly && m.Egress.SandboxNodeEgress {
+			// ADR-20261112121456 §3 amendment 1.
+			body += "faas_sandbox_web_node_egress: true\n"
+		}
 		hostVars = append(hostVars, manifestAnsibleFile{
 			Path: filepath.Join(outputDir, "inventory", "host_vars", host.Name+".yml"),
 			Body: []byte(body),
