@@ -19345,6 +19345,13 @@ const (
 	// AuthKeyChangeWait bounds how long `gregale auth keys` waits for the
 	// restarted Auth app to publish a key change.
 	AuthKeyChangeWait = 5 * time.Minute
+	// AuthVerifierMinRefetch is the least time between two JWKS fetches by
+	// Gregale's verifiers (the Data API, the auth SDKs) when a token names an
+	// unknown key. `gregale auth keys rotate` waits this long after the
+	// standby key is published before it signs, so a verifier that fetched
+	// just before can fetch again for the first token the key signs (prod
+	// Auth canary, 2026-12-06).
+	AuthVerifierMinRefetch = 30 * time.Second
 	// AuthPasswordMinLength bounds the configurable minimum password length:
 	// the floor is NIST SP 800-63B's eight characters (GoTrue's own default
 	// of six is below it) and is also an Auth app's default; bcrypt reads 72

@@ -2,9 +2,13 @@
 package apidserver
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -438,5 +442,40 @@ func TestProjectEnvironmentCloneRollsBackCopyAdoptedWhileRestoring(t *testing.T)
 	}
 	if live := liveManagedPostgresDatabases(t, service, acct.ID); live != 1 {
 		t.Fatalf("failed clone left its copy: %d live databases, want only the source", live)
+	}
+}
+
+// A failed clone must leave a log line naming what failed: on prod
+// 2026-12-06 a clone answered "Clone cleanup incomplete" and apid logged
+// nothing about it.
+func TestProjectEnvironmentCloneFailureIsLogged(t *testing.T) {
+	provider := &environmentClonePostgresProvider{}
+	srv, _, acct, _, _ := cloneWaitFixture(t, provider)
+	var logs bytes.Buffer
+	srv.log = slog.New(slog.NewJSONHandler(&logs, nil))
+	provider.issueErr = managedpostgres.Reasonf(managedpostgres.ErrUnavailable, "issue credentials step timed out")
+	req, rec := projectRequest(http.MethodPost, "/v1/projects/shop/environments", "shop", []byte(`{"slug":"staging","from_environment":"production"}`))
+	srv.createProjectEnvironment(rec, req, acct)
+	if rec.Code < 400 {
+		t.Fatalf("clone with a failing binding answered %d: %s", rec.Code, rec.Body.String())
+	}
+	var line map[string]any
+	for _, raw := range bytes.Split(bytes.TrimSpace(logs.Bytes()), []byte("\n")) {
+		var entry map[string]any
+		if json.Unmarshal(raw, &entry) == nil && entry["msg"] == "project environment create failed" {
+			line = entry
+		}
+	}
+	if line == nil {
+		t.Fatalf("no create-failure log line in:\n%s", logs.String())
+	}
+	if line["level"] != "ERROR" || line["environment"] != "staging" || line["from_environment"] != "production" {
+		t.Fatalf("log line = %v", line)
+	}
+	if reason, _ := line["reason"].(string); !strings.Contains(reason, "issue credentials step timed out") {
+		t.Fatalf("log reason = %q, want the provider's loggable reason", reason)
+	}
+	if msg, _ := line["err"].(string); msg == "" {
+		t.Fatalf("log line has no error chain: %v", line)
 	}
 }
