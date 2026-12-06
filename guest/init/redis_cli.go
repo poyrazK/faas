@@ -191,3 +191,19 @@ func redisCLIConnectionHint(target string, err error) string {
 		"(gregale redis bind %s --app APP) and that the cache exists (gregale redis get %s).\n",
 		target, err, cache, cache)
 }
+
+// redisCLIErrorMessageMax keeps the failure message inside schedd's bound.
+const redisCLIErrorMessageMax = 4096
+
+// redisCLIErrorMessage is the Redis error reply as the failure message:
+// without redis-cli's "(error) " prefix, bounded, never empty.
+func redisCLIErrorMessage(formatted string) string {
+	message := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(formatted), "(error)"))
+	if len(message) > redisCLIErrorMessageMax {
+		message = strings.ToValidUTF8(message[:redisCLIErrorMessageMax], "")
+	}
+	if message == "" {
+		return "the cache answered with an error"
+	}
+	return message
+}

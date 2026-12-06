@@ -53638,8 +53638,8 @@ CREATE TABLE public.managed_postgres_awake_notices (
     recorded_at timestamp with time zone DEFAULT now() NOT NULL,
     mailed_at timestamp with time zone,
     CONSTRAINT managed_postgres_awake_notices_awake_seconds_check CHECK ((awake_seconds >= 0)),
-    CONSTRAINT managed_postgres_awake_notices_cause_check CHECK ((cause = ANY (ARRAY['app_wake'::text, 'cron'::text, 'request'::text, 'app_start'::text, 'running_app'::text, 'external'::text]))),
     CONSTRAINT managed_postgres_awake_notices_cause_detail_check CHECK ((length(cause_detail) <= 512)),
+    CONSTRAINT managed_postgres_awake_notices_cause_v2_check CHECK ((cause = ANY (ARRAY['app_wake'::text, 'cron'::text, 'request'::text, 'platform'::text, 'app_start'::text, 'running_app'::text, 'external'::text]))),
     CONSTRAINT managed_postgres_awake_notices_check CHECK (((cause_starts >= 0) AND (cause_starts <= starts))),
     CONSTRAINT managed_postgres_awake_notices_mailed_at_check CHECK (((mailed_at IS NULL) OR isfinite(mailed_at))),
     CONSTRAINT managed_postgres_awake_notices_recorded_at_check CHECK (isfinite(recorded_at)),
@@ -53779,8 +53779,8 @@ CREATE TABLE public.managed_postgres_compute_starts (
     cause_app_id uuid,
     cause_detail text DEFAULT ''::text NOT NULL,
     recorded_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT managed_postgres_compute_starts_cause_check CHECK ((cause = ANY (ARRAY['app_wake'::text, 'cron'::text, 'request'::text, 'app_start'::text, 'running_app'::text, 'external'::text]))),
     CONSTRAINT managed_postgres_compute_starts_cause_detail_check CHECK ((length(cause_detail) <= 512)),
+    CONSTRAINT managed_postgres_compute_starts_cause_v2_check CHECK ((cause = ANY (ARRAY['app_wake'::text, 'cron'::text, 'request'::text, 'platform'::text, 'app_start'::text, 'running_app'::text, 'external'::text]))),
     CONSTRAINT managed_postgres_compute_starts_check CHECK (((suspended_at IS NULL) OR (isfinite(suspended_at) AND (suspended_at >= started_at)))),
     CONSTRAINT managed_postgres_compute_starts_check1 CHECK (((cause = ANY (ARRAY['app_wake'::text, 'external'::text])) OR (cause_app_id IS NOT NULL))),
     CONSTRAINT managed_postgres_compute_starts_provider_operation_id_check CHECK ((provider_operation_id ~ '^[A-Za-z0-9_-]{1,128}$'::text)),
@@ -56080,8 +56080,21 @@ CREATE TABLE public.managed_valkey_cache_grants (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     env_key text DEFAULT ''::text NOT NULL,
     source text DEFAULT 'cli'::text NOT NULL,
+    scope text DEFAULT 'default'::text NOT NULL,
     CONSTRAINT managed_valkey_cache_grants_check CHECK ((cache_app_id <> app_id)),
+    CONSTRAINT managed_valkey_cache_grants_scope_chk CHECK ((scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)),
     CONSTRAINT managed_valkey_cache_grants_source_chk CHECK ((source = ANY (ARRAY['cli'::text, 'compose'::text, 'manifest'::text])))
+);
+
+
+--
+-- Name: managed_valkey_cache_history; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_valkey_cache_history (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 
@@ -82107,6 +82120,14 @@ ALTER TABLE ONLY public.managed_valkey_cache_grants
 
 
 --
+-- Name: managed_valkey_cache_history managed_valkey_cache_history_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_valkey_cache_history
+    ADD CONSTRAINT managed_valkey_cache_history_pkey PRIMARY KEY (app_id);
+
+
+--
 -- Name: managed_valkey_cache_samples managed_valkey_cache_samples_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -97231,6 +97252,13 @@ CREATE INDEX managed_valkey_cache_grants_account_idx ON public.managed_valkey_ca
 --
 
 CREATE INDEX managed_valkey_cache_grants_app_idx ON public.managed_valkey_cache_grants USING btree (app_id);
+
+
+--
+-- Name: managed_valkey_cache_history_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_valkey_cache_history_account_idx ON public.managed_valkey_cache_history USING btree (account_id);
 
 
 --

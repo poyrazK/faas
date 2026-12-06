@@ -149,6 +149,10 @@ const (
 	// estimateEmergencyMs is an emergency check's estimate without a body:
 	// the full 50-rule set measured about 0.06 ms (ADR-20261202210153).
 	estimateEmergencyMs = 0.1
+	// estimateEmergencyRawMsPerKiB is the raw pass over a body past the
+	// parsed check's bound (amendment 7), per KiB scanned; settle charges
+	// the measured time.
+	estimateEmergencyRawMsPerKiB = 0.01
 )
 
 // estimateEmergency is what an emergency check is charged on admission: the

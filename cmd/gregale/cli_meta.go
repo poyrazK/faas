@@ -7338,8 +7338,9 @@ var cliCommands = []cliCommand{
 			{Name: "bind", Short: "Let an app call the cache and set its connection URL", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "app", Short: "app that receives the URL (defaults to the linked app)", Value: "APP"},
 				{Name: "env", Short: "environment variable (default REDIS_URL)", Value: "KEY"},
+				{Name: "environment", Short: "project environment the binding serves (default production); only its deployments may connect", Value: "ENV"},
 				{Name: "replace", Short: "replace a variable of that name the app already has"},
-			}, Examples: []string{"gregale redis bind sessions --app web"}},
+			}, Examples: []string{"gregale redis bind sessions --app web", "gregale redis bind sessions-staging --app web --environment staging"}},
 			{Name: "unbind", Short: "Stop an app from calling the cache", Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "app", Short: "app that loses access (defaults to the linked app)", Value: "APP"},
 			}, Notes: []string{"The app's connection variable stays set; unset it with `gregale env unset`."}, Examples: []string{"gregale redis unbind sessions --app web"}},

@@ -1,25 +1,30 @@
 # WAF emergency rule library
 
-`library.json` holds ready rules for widely exploited CVEs, in the
-`edge_waf_emergency_rules` format (ADR-20261202210153). None of them is
-pushed anywhere by default: an operator adds one with `gregalectl
-waf-emergency add` when its CVE matters to customers, in observe first
-(`docs/ops/waf-emergency-rules.md`). `pkg/edgewaf`'s `TestEmergencyLibrary`
-checks each rule compiles, matches its public exploit and leaves ordinary
-traffic alone; the WAF load test (`FAAS_E2E_WAF_LOAD_EMERGENCY`) loads them
-too.
-
-Take a rule out to a file and check it:
+`pkg/edgewaf/emergency_library.json` holds ready rules for widely exploited
+CVEs, in the `edge_waf_emergency_rules` format (ADR-20261202210153). It is
+embedded in `gregalectl`. None of them is pushed anywhere by default: an
+operator adds one by its id when its CVE matters to customers, in observe
+first (`docs/ops/waf-emergency-rules.md`). `pkg/edgewaf`'s
+`TestEmergencyLibrary` checks each rule compiles, matches its public exploit
+and leaves ordinary traffic alone; the WAF load test
+(`FAAS_E2E_WAF_LOAD_EMERGENCY`) loads them too.
 
 ```
-jq -r '.rules[] | select(.id == "GM-0004") | .rule' deploy/waf-emergency/library.json > gm-0004.conf
-gregalectl waf-emergency check --id GM-0004 --rule-file gm-0004.conf
+gregalectl waf-emergency library                  # ids, CVEs, titles
+gregalectl waf-emergency library --id GM-0004     # the SecRule
+gregalectl waf-emergency add --from-library GM-0004 --reason "CVE-2025-29927 virtual patch" --yes
 ```
+
+`add --from-library` writes the library's id, title, reference and rule
+text, in observe unless `--mode` says otherwise; `--replace` swaps an older
+copy already in the set for this binary's. The text is the one in the
+`gregalectl` binary you run, so build it from the commit whose library you
+mean to add.
 
 | Id | CVE | Matches | Watch for |
 |----|-----|---------|-----------|
 | GM-0001 | CVE-2021-44228 Log4Shell | `${jndi:`, or `$}{jndi:` (a default ending in `$`, `${x:-$}{jndi:`), or a `${` nested within 20 characters whose inner `${` is a Log4j lookup (`${lower:`, `${::-`, `${env:NAME`…) or a short default (`${x:-j}`) followed by another `${` or by `ndi:`-style letters and a colon, in the URI, headers, cookies, arguments or a body no JSON, form or multipart parser claims, such as XML (read as raw text, so malformed XML cannot hide a value), after URL, JavaScript (`\u007B`) and HTML-entity (`&lbrace;`) decoding | very deep obfuscation (nesting past 20 characters) is missed; a phase-2 body is seen only where `edge_waf_inline_body` is released |
-| GM-0002 | CVE-2022-22965 Spring4Shell | an argument named `class.module.classLoader.…` | none expected |
+| GM-0002 | CVE-2022-22965 Spring4Shell | an argument named `class.module.classLoader.…`, or that name after `&`, a quote or at the start of a body read raw | none expected |
 | GM-0003 | CVE-2022-42889 Text4Shell | `${script:`, `${dns:`, `$}{script:`-style defaults (as GM-0001) or `${url:<charset>:<scheme>:` (a scheme Java opens: http, https, file, ftp, jar, netdoc, mailto, gopher, jrt, ldap, rmi, dns) in the URI, headers (cookies included), arguments or raw body (XML and other unparsed types), decoded like GM-0001 | none expected: Spring `${url:default}` placeholders and Grafana `${url:raw}` variables do not match |
 | GM-0004 | CVE-2025-29927 Next.js middleware bypass | any `x-middleware-subrequest` header from a client | Next.js before 15.2.3 / 14.2.25 adds this header to every `fetch` its middleware makes (patched releases do not), so a Gregale app called from an unpatched Next.js app's middleware matches: check matches by app before blocking |
 | GM-0005 | CVE-2025-55182 React Server Components | a flight reference with `__proto__` or `constructor:constructor` at any path segment, or `constructor` as its first (`$1:__proto__`, `$1:a:constructor:constructor`, `$1:constructor`), in a form or body (text/plain server actions included), also after JavaScript (`\u0024`) decoding; React's escaped strings (`$$1:…`) do not match | a single `constructor` deeper in a path (`$0:0:a:constructor`, how React refers to an own key of that name) does not match, and reaches only a constructor, not `Function`; phase 2: it sees bodies only where `edge_waf_inline_body` is released |

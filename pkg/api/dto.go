@@ -4769,6 +4769,11 @@ type CreateKeyRequest struct {
 	// person approve; absent for every kind, empty for none
 	// (ADR-20261104140058).
 	ApprovalCategories *[]string `json:"approval_categories,omitempty"`
+	// ExpiresInS shortens the key's lifetime to this many seconds
+	// (MinAPIKeyRequestedLifetime up to the default lifetime); 0 keeps
+	// the default (prod hunt 2026-12-05: a throwaway test key lived a
+	// year). An older apid ignores it.
+	ExpiresInS int64 `json:"expires_in_s,omitempty"`
 }
 
 // CreateOrgAPIKeyRequest is the body of POST /v1/orgs/{slug}/keys

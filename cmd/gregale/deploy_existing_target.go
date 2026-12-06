@@ -88,6 +88,12 @@ func guardUnlinkedExistingApp(ctx context.Context, client *Client, slug, dir str
 	if jsonOutput {
 		return 0
 	}
+	// apid refuses a deploy to a Redis cache; warning that it "replaces its
+	// running release" (and asking to confirm) came before that refusal
+	// (prod hunt 2026-12-05).
+	if _, cacheErr := client.GetRedisCache(ctx, slug); cacheErr == nil {
+		return 0
+	}
 	_, _ = fmt.Fprintln(osStderr, "Note: "+unlinkedExistingAppNotice(slug))
 	if yes || nonInteractive || !stdinIsTTY() {
 		return 0

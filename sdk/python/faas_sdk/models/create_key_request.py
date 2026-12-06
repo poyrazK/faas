@@ -34,6 +34,9 @@ class CreateKeyRequest:
     approval_categories: list[CreateKeyRequestApprovalCategoriesItem] | Unset = UNSET
     """Kinds of action an agent key must have a person approve before Gregale carries out the request. Omit for
     every kind; send an empty list for none. Only agent keys take this field."""
+    expires_in_s: int | Unset = UNSET
+    """Shortens the key's lifetime to this many seconds, from 60 up to its default lifetime (a year, 90 days for an
+    agent key). Omit for the default."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -57,6 +60,8 @@ class CreateKeyRequest:
                 approval_categories_item: str = approval_categories_item_data
                 approval_categories.append(approval_categories_item)
 
+        expires_in_s = self.expires_in_s
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -68,6 +73,8 @@ class CreateKeyRequest:
             field_dict["projects"] = projects
         if approval_categories is not UNSET:
             field_dict["approval_categories"] = approval_categories
+        if expires_in_s is not UNSET:
+            field_dict["expires_in_s"] = expires_in_s
 
         return field_dict
 
@@ -98,11 +105,14 @@ class CreateKeyRequest:
 
                 approval_categories.append(approval_categories_item)
 
+        expires_in_s = d.pop("expires_in_s", UNSET)
+
         create_key_request = cls(
             label=label,
             scopes=scopes,
             projects=projects,
             approval_categories=approval_categories,
+            expires_in_s=expires_in_s,
         )
 
         create_key_request.additional_properties = d

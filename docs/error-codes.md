@@ -3440,6 +3440,10 @@ See [Authentication](auth.md), [Account and organization management](account.md)
 
 HTTP 409 Conflict · Variable already set
 
+### `redis_bound_other_environment`
+
+HTTP 409 Conflict · Cache bound to another environment
+
 ### `redis_cache_bound`
 
 HTTP 409 Conflict · Cache is still bound

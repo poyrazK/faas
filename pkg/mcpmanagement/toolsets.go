@@ -296,6 +296,7 @@ var toolsetOf = map[string]string{
 	"gregale_plan_domain":     ToolsetProvision,
 	"gregale_plan_bucket":     ToolsetProvision,
 	"gregale_plan_postgres":   ToolsetProvision,
+	"gregale_plan_redis":      ToolsetProvision,
 	"gregale_auth_setup":      ToolsetProvision,
 	"gregale_auth_status":     ToolsetProvision,
 	"gregale_get_auth_config": ToolsetProvision,
