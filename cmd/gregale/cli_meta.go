@@ -7395,7 +7395,7 @@ var cliCommands = []cliCommand{
 				"Runs valkey-cli or redis-cli against a local tunnel through a session VM of the bound app; without either it opens its own prompt. Arguments after -- go to the client, or are sent as one command by the prompt.",
 				"No password is involved: the cache admits the bound app's session VM. A read-only session is enforced by the cache proxy, so no client can write through it.",
 				"Needs interactive sessions; the session VM is billed as a task of the bound app.",
-			}, Examples: []string{"gregale redis connect sessions", "gregale redis connect sessions --read-only --environment staging", "gregale redis connect sessions --proxy --port 6380"}},
+			}, Examples: []string{"gregale redis connect sessions", "gregale redis connect sessions --read-only --env staging", "gregale redis connect sessions --proxy --port 6380"}},
 			{Name: "update", Short: "Move a cache to the current Valkey release; its data is kept", Positionals: []string{"<name>"}},
 			{Name: "restart", Short: "Restart a Redis-compatible cache; its data is kept", Positionals: []string{"<name>"}},
 			{Name: "delete", Short: "Delete a Redis-compatible cache and its data", Positionals: []string{"<name>"}, Flags: []cliFlag{
