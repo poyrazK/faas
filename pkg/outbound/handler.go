@@ -1322,9 +1322,10 @@ const (
 // retrying a 429: "false" stops their default retries (two, with backoff).
 const ShouldRetryHeader = "X-Should-Retry"
 
-// sdkRetryLongestWait is the longest Retry-After the OpenAI and Anthropic
-// SDKs wait out; past it they retry on their own short backoff instead.
-const sdkRetryLongestWait = 60
+// sdkRetryWaitLimit bounds the Retry-After the OpenAI and Anthropic SDKs
+// wait out: they honor 0 <= t < 60 s and retry on their own short backoff
+// (about 0.5-8 s) for anything longer, including exactly 60.
+const sdkRetryWaitLimit = 60
 
 // refusalWorthRetrying reports whether an SDK's default retry of a refusal
 // can succeed. A call whose own reservation does not fit, and a budget spent
@@ -1337,7 +1338,7 @@ func refusalWorthRetrying(code, retryAfter string) bool {
 		return false
 	case CodeOutboundBudgetExhausted:
 		seconds, err := strconv.Atoi(retryAfter)
-		return err == nil && seconds <= sdkRetryLongestWait
+		return err == nil && seconds < sdkRetryWaitLimit
 	}
 	return true
 }

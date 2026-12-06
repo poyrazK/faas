@@ -423,7 +423,7 @@ end user (`X-Gregale-AI-User`) has their own answers;
 | `403 outbound_ai_realtime_policy_unenforceable` | The integration's content policy checks requests or responses, which a realtime session's audio cannot be checked against. |
 | Realtime `error` event, then close code `1008` | A cap or limit refused the session's next response (the codes of the `429` rows above), the session reached its one-hour limit, or the provider sent a message the gateway could not read. |
 
-The OpenAI and Anthropic SDKs retry a 429 twice by default. A refusal that cannot clear until the cap resets (`outbound_ai_reservation_exceeds_budget`, and `outbound_budget_exhausted` with a `Retry-After` over 60 seconds) carries `X-Should-Retry: false`, which those SDKs honor, so the error reaches your code at once instead of after the retries.
+The OpenAI and Anthropic SDKs retry a 429 twice by default. A refusal that cannot clear until the cap resets carries `X-Should-Retry: false`: `outbound_ai_reservation_exceeds_budget`, `outbound_budget_exhausted` with a `Retry-After` of 60 seconds or more, and `outbound_budget_exhausted` with no `Retry-After` (the trace limits, which never reset). Those SDKs honor it, so the error reaches your code at once instead of after the retries.
 
 A model with no price in the integration's list or the built-in catalog
 costs nothing in usage reports; under a cost cap it is refused (above).

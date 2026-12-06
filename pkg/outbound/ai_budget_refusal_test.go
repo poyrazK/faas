@@ -61,6 +61,8 @@ func TestRefusalsTellSDKsWhetherToRetry(t *testing.T) {
 	}{
 		{"own reservation too large", ReasonDailyCostLimit + ReasonReservationSuffix, "", false},
 		{"budget spent until midnight", ReasonDailyCostLimit, "55015", false},
+		{"budget resets in a minute", ReasonDailyCostLimit, "60", false},
+		{"budget resets within the SDK wait", ReasonDailyCostLimit, "59", true},
 		{"budget spent, no Retry-After", ReasonDailyCostLimit, "", false},
 		{"budget held by calls in flight", ReasonDailyCostLimit, held, true},
 		{"rate limited", ReasonRequestsPerMinute, "12", true},

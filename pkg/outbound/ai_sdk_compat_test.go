@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -178,7 +179,9 @@ func TestOfficialSDKsThroughTheGateway(t *testing.T) {
 		// capped one can, and a 30,000-token ceiling never can.
 		{"openai-capped", api.OutboundAIProviderOpenAI, []string{"/v1"}, int64Ref(5_000)},
 		{"anthropic", api.OutboundAIProviderAnthropic, []string{"/v1"}, nil},
-		// The prefixes `gregale add ai` sets: @google/genai calls /v1.
+		// The prefixes `gregale add ai` sets. @google/genai 3.6.1 with a
+		// custom baseUrl calls /v1/models/... (seen here), so /v1beta alone
+		// refuses it with outbound_route_not_allowed.
 		{"gemini", api.OutboundAIProviderGemini, []string{"/v1beta", "/v1", "/upload"}, nil},
 	} {
 		i, err := NewIntegration(spec.id, upstream.URL, "unused", []string{"app-1"}, 100, 10, 10, 30*time.Second)
@@ -207,9 +210,8 @@ func TestOfficialSDKsThroughTheGateway(t *testing.T) {
 	// calls the SDK made, retries included.
 	var attempts sync.Map
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := r.URL.Path
-		n, _ := attempts.LoadOrStore(key, new(int64))
-		*n.(*int64)++
+		n, _ := attempts.LoadOrStore(r.URL.Path, new(atomic.Int64))
+		n.(*atomic.Int64).Add(1)
 		r = r.WithContext(withRelayIdentity(r.Context(), WorkloadIdentity{AccountID: "account-1", AppID: "app-1", InstanceID: "i-1"}))
 		handler.ServeHTTP(w, r)
 	}))
@@ -244,7 +246,7 @@ func TestOfficialSDKsThroughTheGateway(t *testing.T) {
 	t.Cleanup(func() {
 		if t.Failed() {
 			attempts.Range(func(path, n any) bool {
-				t.Logf("the gateway received %d request(s) for %s", *n.(*int64), path)
+				t.Logf("the gateway received %d request(s) for %s", n.(*atomic.Int64).Load(), path)
 				return true
 			})
 		}
@@ -347,8 +349,11 @@ func TestOfficialSDKsThroughTheGateway(t *testing.T) {
 		}
 		// The same call cannot fit until the cap resets, so an SDK retry
 		// only adds latency.
-		n, _ := attempts.Load("/i/openai-capped/v1/chat/completions")
-		total := *n.(*int64)
+		n, ok := attempts.Load("/i/openai-capped/v1/chat/completions")
+		if !ok {
+			t.Fatal("the gateway received no request for /i/openai-capped/v1/chat/completions")
+		}
+		total := n.(*atomic.Int64).Load()
 		if total != 2 { // the capped call and one refused call, no retries
 			t.Errorf("the SDK sent %d requests for the capped and the refused call (want 2: no retry of the refusal); it spent %d ms", total, r.ElapsedMS)
 		}
