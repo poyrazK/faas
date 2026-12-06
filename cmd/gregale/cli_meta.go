@@ -8551,7 +8551,7 @@ var cliCommands = []cliCommand{
 			{Name: "audit", Short: "Audit secret value age without exposing values", Notes: []string{
 				"Without --older-than, reports every key with a rotation policy (see `gregale secrets rotation`): app secrets, secret-group values and project environment secrets.",
 				"Age is when the value last changed in Gregale, not provider rotation time; platform-managed credentials are skipped.",
-			}, Examples: []string{"gregale secrets audit", "gregale secrets audit --fail-on-stale --json", "gregale env audit --older-than 90d", "gregale env audit --older-than 90d --fail-on-stale --json"}, Flags: []cliFlag{
+			}, Examples: []string{"gregale env audit", "gregale env audit --fail-on-stale --json", "gregale env audit --older-than 90d", "gregale env audit --older-than 90d --fail-on-stale --json"}, Flags: []cliFlag{
 				{Name: "older-than", Short: "report app secrets whose value has not changed within this age instead (for example 90d or 2160h)", Value: "DURATION"},
 				{Name: "fail-on-stale", Short: "exit non-zero when any key is overdue (or, with --older-than, older than the threshold)"},
 				{Name: "org", Value: "ORG", Short: "without --older-than: audit an organization's keys"},
