@@ -14,11 +14,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 // Sandbox session states (ADR-20261027090013 §1).
@@ -324,6 +326,22 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
 		EgressProxyID: optText(a.EgressProxyID), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
 		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, RequiresAppRead: requiresAppRead}
+	if requiresAppRead && a.ImageJobID != "" {
+		key, err := s.q.LockReadySandboxRegistryImage(ctx, tx, sqlc.LockReadySandboxRegistryImageParams{
+			JobID: a.ImageJobID, AccountID: a.AccountID, ImageRef: a.ImageRef,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrSandboxBootImageUnavailable
+		}
+		if err != nil {
+			return "", fmt.Errorf("pin sandbox registry image: %w", err)
+		}
+		jobID, valid := storagekey.JobLayerJobID(key)
+		if !valid || jobID != a.ImageJobID || key == storagekey.JobLayer(jobID) {
+			return "", ErrSandboxBootImageUnavailable
+		}
+		params.PinnedRegistryRootfsKey = optText(key)
+	}
 	if requiresAppRead && a.TemplateID != "" {
 		pin := a.TemplatePin
 		if pin == nil || pin.RootfsKey == "" {
@@ -342,6 +360,10 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	}
 	id, err := s.q.InsertSandboxSession(ctx, tx, params)
 	if err != nil {
+		var dbErr *pgconn.PgError
+		if errors.As(err, &dbErr) && dbErr.ConstraintName == "layer_artifact_retention_reference_fence" {
+			return "", ErrSandboxBootImageUnavailable
+		}
 		return "", fmt.Errorf("insert sandbox session: %w", err)
 	}
 	if a.CLIApp != "" {
@@ -357,7 +379,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		}
 	}
 	if a.BrowserProfile != nil {
-		if err := s.holdBrowserProfile(ctx, tx, a.AccountID, id, *a.BrowserProfile); err != nil {
+		if err := s.holdBrowserProfile(ctx, tx, a, id, requiresAppRead); err != nil {
 			return "", err
 		}
 	}

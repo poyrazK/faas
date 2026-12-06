@@ -156,20 +156,31 @@ SELECT (EXISTS (
        AND state NOT IN ('stopped', 'failed', 'evicting_account_deleting')
 ) OR EXISTS (
     SELECT 1 FROM sandbox_sessions
-     WHERE image_job_id = sqlc.arg(job_id)::uuid
+     WHERE sqlc.arg(allow_sandbox_read)::boolean
+       AND (image_job_id = sqlc.arg(job_id)::uuid OR
+            starts_with(pinned_registry_rootfs_key, 'jobs/' || sqlc.arg(job_id)::uuid::text || '__'))
        AND (node_id = sqlc.arg(node_id)::text OR placed_node_id = sqlc.arg(node_id)::text)
-       AND state IN ('starting', 'ready', 'frozen')
+       AND state IN ('starting', 'ready', 'frozen', 'resuming')
 ))::boolean AS runs;
 
 -- name: NodeRunsSandboxTemplateOf :one
--- A live sandbox session on the node whose template is built by the app:
--- the session boots that app's layer (reads only).
+-- Unprotected sessions follow the named template's current builds.
 SELECT EXISTS (
     SELECT 1 FROM sandbox_sessions s JOIN sandbox_templates t ON t.id = s.template_id
-     WHERE t.app_id = sqlc.arg(app_id)::uuid
+     WHERE t.app_id = sqlc.arg(app_id)::uuid AND NOT s.requires_app_read
        AND (s.node_id = sqlc.arg(node_id)::text OR s.placed_node_id = sqlc.arg(node_id)::text)
        AND s.state IN ('starting', 'ready', 'frozen', 'resuming')
 ) AS runs;
+
+-- name: SandboxTemplateBootOwner :one
+-- The pin grants only the exact rootfs, including after app and template purge.
+SELECT s.account_id::text AS account_id FROM sandbox_sessions s
+ WHERE s.pinned_template_rootfs_key = sqlc.arg(storage_key)::text AND s.requires_app_read
+   AND s.state NOT IN ('closed', 'failed', 'expired')
+   AND s.state IN ('starting', 'ready', 'frozen', 'resuming')
+   AND (s.node_id = sqlc.arg(node_id)::text OR s.placed_node_id = sqlc.arg(node_id)::text)
+   AND s.close_requested_at IS NULL AND s.lease_expires_at > now()
+ LIMIT 1;
 
 -- name: NodeBuildsDeployment :one
 -- A running build of the deployment the node claimed, started since since.

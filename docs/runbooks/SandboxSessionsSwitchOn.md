@@ -172,15 +172,16 @@ and leaves that access requirement on the session and its copies.
 
 The global hot runtime setting `sandbox_cli_app_grants_enabled` defaults to
 `false`. Leave it off during the rollout. Enable it only after every apid
-replica and the agentd, schedd, vmmd, and secretd instances serving sandboxes
-run the updated release. Drain sessions issued by earlier builds of this
+replica and the agentd, schedd, vmmd, imaged, and secretd instances serving
+sandboxes run the updated release. Drain sessions issued by earlier builds of this
 feature before enabling app grants. The CLI's sandbox identity works with
 this setting off.
 
 Before rolling back to a release without these access checks, turn the setting
 off and confirm it is applied. Keep the updated control plane serving sandbox
 requests until all protected sessions have ended and all protected workspace
-snapshots have been removed or expired and swept. Both counts below must be zero
+snapshots and named profiles have been removed or expired and swept. All counts
+below must be zero
 before serving sandbox traffic from the older release.
 
 ```sql
@@ -188,12 +189,24 @@ SELECT count(*) FROM sandbox_sessions
 WHERE requires_app_read AND state NOT IN ('closed', 'failed', 'expired');
 
 SELECT count(*) FROM sandbox_workspace_snapshots WHERE requires_app_read;
+
+SELECT count(*) FROM sandbox_browser_profiles WHERE requires_app_read;
 ```
 
 - `gregale status` shows the app and its live deployment in the default
   environment.
 - `gregale deployments --limit 10` shows recent deployments.
-- `gregale logs --limit 50` shows the newest deployment's saved logs.
+- `gregale logs --limit 50` shows the newest deployment's saved logs and
+  identifies the deployment and its environment.
+
+An app-linked session using a registry image starts when its immutable
+materialization is ready. If create returns `Sandbox boot image unavailable`,
+let the current pull finish and retry with the default pull policy. An
+older cached image may need one refresh with `pull=always`. The session keeps
+its pinned revision across pauses and resumes. A protected template
+session keeps its selected build even if the template is deleted. Named
+profiles saved from protected sessions require personal app-read access on
+restore.
 
 Use `gregale --json <command>` for machine-readable output. The grant uses
 the app's ID, so it survives a rename. Reads require a live session and an

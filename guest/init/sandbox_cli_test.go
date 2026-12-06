@@ -26,6 +26,7 @@ func TestGuestSandboxCLI(t *testing.T) {
 		}
 		done <- json.NewEncoder(host).Encode(sandboxproto.CLIReply{
 			SandboxID: "session", Logs: []sandboxproto.CLILog{{Line: "ready"}},
+			LogDeployment: &sandboxproto.CLIDeployment{ID: "deploy", Environment: "staging"},
 		})
 	}()
 	var stdout, stderr bytes.Buffer
@@ -39,6 +40,14 @@ func TestGuestSandboxCLI(t *testing.T) {
 	var reply sandboxproto.CLIReply
 	if err := json.Unmarshal(stdout.Bytes(), &reply); err != nil || reply.SandboxID != "session" || len(reply.Logs) != 1 || reply.Logs[0].Line != "ready" {
 		t.Fatalf("output = %q (%v)", stdout.String(), err)
+	}
+	if reply.LogDeployment == nil || reply.LogDeployment.ID != "deploy" || reply.LogDeployment.Environment != "staging" {
+		t.Fatalf("log deployment = %+v", reply.LogDeployment)
+	}
+	stdout.Reset()
+	printSandboxCLI(&stdout, sandboxproto.CLILogs, sandboxproto.CLIReply{LogDeployment: reply.LogDeployment})
+	if got, want := stdout.String(), "Deployment deploy  staging\nNo deployment logs\n"; got != want {
+		t.Fatalf("empty log output = %q, want %q", got, want)
 	}
 	for _, args := range [][]string{{"deploy"}, {"status", "other-app"}, {"logs", "--limit", "101"}} {
 		stderr.Reset()

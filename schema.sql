@@ -22337,6 +22337,21 @@ END $$;
 
 
 --
+-- Name: guard_sandbox_boot_artifacts(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_sandbox_boot_artifacts() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    PERFORM require_retained_layer_artifact(NEW.pinned_template_rootfs_key);
+    PERFORM require_retained_layer_artifact(NEW.pinned_registry_rootfs_key);
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: guard_scoped_alert_rule_state(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -69158,6 +69173,7 @@ CREATE TABLE public.sandbox_browser_profiles (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     last_used_at timestamp with time zone DEFAULT now() NOT NULL,
     kind text DEFAULT 'browser'::text NOT NULL,
+    requires_app_read boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_browser_profiles_bytes_check CHECK ((bytes >= 0)),
     CONSTRAINT sandbox_browser_profiles_generation_check CHECK ((generation >= 0)),
     CONSTRAINT sandbox_browser_profiles_kind_check CHECK ((kind = ANY (ARRAY['browser'::text, 'desktop'::text]))),
@@ -69534,6 +69550,7 @@ CREATE TABLE public.sandbox_sessions (
     pinned_template_start_cmd text,
     pinned_template_ready_cmd text,
     pinned_template_ready_timeout_s integer,
+    pinned_registry_rootfs_key text,
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
     CONSTRAINT sandbox_sessions_desktop_resolution_check CHECK (((desktop_resolution IS NULL) OR (desktop_resolution ~ '^[1-9][0-9]{2,3}x[1-9][0-9]{2,3}$'::text))),
@@ -101622,6 +101639,20 @@ CREATE INDEX sandbox_actions_undelivered_idx ON public.sandbox_actions USING btr
 
 
 --
+-- Name: sandbox_active_registry_rootfs_pin_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_active_registry_rootfs_pin_idx ON public.sandbox_sessions USING btree (pinned_registry_rootfs_key) WHERE ((pinned_registry_rootfs_key IS NOT NULL) AND (state <> ALL (ARRAY['closed'::text, 'failed'::text, 'expired'::text])));
+
+
+--
+-- Name: sandbox_active_template_rootfs_pin_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_active_template_rootfs_pin_idx ON public.sandbox_sessions USING btree (pinned_template_rootfs_key) WHERE ((pinned_template_rootfs_key IS NOT NULL) AND (state <> ALL (ARRAY['closed'::text, 'failed'::text, 'expired'::text])));
+
+
+--
 -- Name: sandbox_browser_challenge_channels_channel_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -110971,6 +111002,13 @@ CREATE TRIGGER runtime_upgrade_target_immutable BEFORE DELETE OR UPDATE ON publi
 --
 
 CREATE TRIGGER runtime_upgrade_verification_guard BEFORE INSERT OR UPDATE ON public.runtime_upgrade_verifications FOR EACH ROW EXECUTE FUNCTION public.guard_runtime_upgrade_verification();
+
+
+--
+-- Name: sandbox_sessions sandbox_boot_artifact_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_boot_artifact_guard BEFORE INSERT OR UPDATE OF pinned_template_rootfs_key, pinned_registry_rootfs_key ON public.sandbox_sessions FOR EACH ROW EXECUTE FUNCTION public.guard_sandbox_boot_artifacts();
 
 
 --

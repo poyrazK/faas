@@ -18352,7 +18352,8 @@ type SandboxBrowserProfile struct {
 	UpdatedAt         pgtype.Timestamptz
 	LastUsedAt        pgtype.Timestamptz
 	// ADR-20261124075005 amendment 10: browser (a browser session's Chromium profile) or desktop (a desktop session's home); apid sets it at insert.
-	Kind string
+	Kind            string
+	RequiresAppRead bool
 }
 
 // ADR-20261128180713 §2 browser profile saves agentd reserved (pending) or replaced (old); agentd inserts and deletes rows.
@@ -18523,6 +18524,7 @@ type SandboxSession struct {
 	PinnedTemplateStartCmd      pgtype.Text
 	PinnedTemplateReadyCmd      pgtype.Text
 	PinnedTemplateReadyTimeoutS pgtype.Int4
+	PinnedRegistryRootfsKey     pgtype.Text
 }
 
 type SandboxSessionCapture struct {

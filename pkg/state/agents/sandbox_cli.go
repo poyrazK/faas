@@ -19,6 +19,9 @@ var ErrSandboxCLIAppGrantsDisabled = errors.New("sandbox CLI app grants are disa
 // ErrSandboxAppReadRequired protects data imported from a linked session.
 var ErrSandboxAppReadRequired = errors.New("sandbox data requires personal app read access")
 
+// ErrSandboxBootImageUnavailable means the immutable boot image is not ready to pin.
+var ErrSandboxBootImageUnavailable = errors.New("immutable sandbox boot image unavailable")
+
 // SandboxCLIAppGrantsEnabled reads the shared activation setting.
 func (s *Store) SandboxCLIAppGrantsEnabled(ctx context.Context) (bool, error) {
 	return s.q.SandboxCLIAppGrantsEnabled(ctx, s.pool)

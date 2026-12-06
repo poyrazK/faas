@@ -264,6 +264,7 @@ type Job struct {
 	ID                         pgtype.UUID
 	AccountID                  pgtype.UUID
 	Status                     string
+	ImageRef                   pgtype.Text
 	ImageStorageKey            pgtype.Text
 	ImageMaterializationStatus string
 	ImageMaterializationError  pgtype.Text
@@ -362,6 +363,7 @@ type SandboxBrowserChallengeChannel struct {
 }
 
 type SandboxBrowserProfile struct {
+	RequiresAppRead   bool
 	ID                pgtype.UUID
 	AccountID         pgtype.UUID
 	Name              string
@@ -480,6 +482,7 @@ type SandboxSession struct {
 	PlacedInstanceID            pgtype.Text
 	RequiresAppRead             bool
 	PinnedTemplateRootfsKey     pgtype.Text
+	PinnedRegistryRootfsKey     pgtype.Text
 	PinnedTemplateStartCmd      pgtype.Text
 	PinnedTemplateReadyCmd      pgtype.Text
 	PinnedTemplateReadyTimeoutS pgtype.Int4

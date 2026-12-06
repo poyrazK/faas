@@ -113,6 +113,9 @@ func printSandboxCLI(out io.Writer, command string, reply sandboxproto.CLIReply)
 			fmt.Fprintf(out, "%s  %s  %s  %s\n", d.ID, d.Status, d.Environment, d.CreatedAt.UTC().Format(time.RFC3339))
 		}
 	case sandboxproto.CLILogs:
+		if d := reply.LogDeployment; d != nil {
+			fmt.Fprintf(out, "Deployment %s  %s\n", d.ID, d.Environment)
+		}
 		if len(reply.Logs) == 0 {
 			fmt.Fprintln(out, "No deployment logs")
 		}

@@ -59,12 +59,26 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY);
 		CREATE TABLE notification_channels (id uuid PRIMARY KEY, account_id uuid NOT NULL);
 		CREATE TABLE jobs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, status text NOT NULL DEFAULT 'active',
-			image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
+			image_ref text, image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
 		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL,
 			status text NOT NULL DEFAULT 'active', org_id uuid, sandbox_template boolean NOT NULL DEFAULT false);
+		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
 			error text, rootfs_key text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());`); err != nil {
 		t.Fatal(err)
+	}
+	// The sandbox pin trigger reuses the production layer retention fence.
+	retention, err := migrations.FS.ReadFile("20261004095153116_clone_layer_artifact_retention.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, fence, ok := strings.Cut(string(retention), "CREATE OR REPLACE FUNCTION require_retained_layer_artifact")
+	if !ok {
+		t.Fatal("layer retention migration lacks its reference fence")
+	}
+	fence, _, _ = strings.Cut(fence, "CREATE OR REPLACE FUNCTION guard_deployment_layer_artifacts")
+	if _, err := pool.Exec(ctx, "CREATE OR REPLACE FUNCTION require_retained_layer_artifact"+fence); err != nil {
+		t.Fatalf("apply layer reference fence: %v", err)
 	}
 	for _, name := range agentMigrations {
 		raw, err := migrations.FS.ReadFile(name)
@@ -104,7 +118,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261203092001501_sandbox_actions_desktop_tree.sql", "20261203092010122_sandbox_actions_desktop_tree_validate.sql",
 		"20261206084319100_sandbox_browser_capture.sql", "20261206084319200_sandbox_browser_capture_validate.sql",
 		"20261206173033100_sandbox_cli_apps.sql", "20261206173033200_sandbox_cli_authorization.sql",
-		"20261206175010100_sandbox_app_read_boundaries.sql", "20261206175010200_sandbox_app_read_backfill.sql"} {
+		"20261206175010100_sandbox_app_read_boundaries.sql", "20261206175010200_sandbox_app_read_backfill.sql",
+		"20261206184219773_sandbox_protected_storage.sql", "20261206184221953_sandbox_protected_storage_indexes.sql",
+		"20261206184223971_sandbox_profile_app_read_backfill.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

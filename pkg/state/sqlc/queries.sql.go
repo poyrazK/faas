@@ -45850,7 +45850,11 @@ SELECT EXISTS (
  ) OR EXISTS (
  SELECT 1 FROM environment_build_artifact_pins p JOIN source_build_rootfs f ON f.id=p.artifact_id
  WHERE f.input_snapshot->>'storage_key'=$2::text
- ) OR EXISTS (SELECT 1 FROM environment_recovery_retained_keys p WHERE p.storage_key=$2::text) AS referenced
+ ) OR EXISTS (SELECT 1 FROM environment_recovery_retained_keys p WHERE p.storage_key=$2::text)
+ OR EXISTS (
+    SELECT 1 FROM sandbox_sessions sb WHERE sb.state NOT IN ('closed', 'failed', 'expired')
+       AND (sb.pinned_template_rootfs_key = $2::text OR sb.pinned_registry_rootfs_key = $2::text)
+ ) AS referenced
 `
 
 type LayerArtifactHasReferencesParams struct {

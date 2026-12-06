@@ -270,6 +270,7 @@ CREATE TABLE sandbox_sessions (
  placed_instance_id text,
  requires_app_read boolean NOT NULL DEFAULT false,
  pinned_template_rootfs_key text,
+ pinned_registry_rootfs_key text,
  pinned_template_start_cmd text,
  pinned_template_ready_cmd text,
  pinned_template_ready_timeout_s integer,
@@ -456,6 +457,7 @@ CREATE TABLE sandbox_workspace_snapshots (
  requires_app_read boolean NOT NULL DEFAULT false
 );
 CREATE TABLE sandbox_browser_profiles (
+ requires_app_read boolean NOT NULL DEFAULT false,
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,
  name text NOT NULL,
@@ -561,6 +563,7 @@ CREATE TABLE jobs (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
  status text NOT NULL,
+ image_ref text,
  image_storage_key text,
  image_materialization_status text NOT NULL,
  image_materialization_error text

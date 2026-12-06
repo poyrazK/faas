@@ -9,7 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 func TestSandboxTemplates(t *testing.T) {
@@ -143,6 +146,7 @@ func TestSandboxCLIUsesPinnedTemplateRevision(t *testing.T) {
 	}
 	sb := admitSandbox(t, s, agents.SandboxAdmission{
 		CLIApp: "mine", Preset: "template", ImageRef: "template:tools", TemplateID: templateID,
+		Kind: agents.SandboxPersistent, PersistentMax: 2,
 		TemplatePin: &agents.SandboxTemplatePin{RootfsKey: revision.LiveRootfsKey, SandboxTemplateSpec: revision.SandboxTemplateSpec},
 	})
 	if err := s.UpdateSandboxTemplateSpec(ctx, account, "tools", agents.SandboxTemplateSpec{StartCmd: "later-start", ReadyCmd: "later-ready", ReadyTimeoutSec: 30}); err != nil {
@@ -156,5 +160,49 @@ func TestSandboxCLIUsesPinnedTemplateRevision(t *testing.T) {
 	if err != nil || !found || claim.ID != sb.ID || claim.ImageKey != approvedRoot || claim.ImageMissing ||
 		claim.StartCmd != "original-start" || claim.ReadyCmd != "" || claim.ReadyTimeout != 10*time.Second {
 		t.Fatalf("pinned claim = %+v, %v, %v", claim, found, err)
+	}
+
+	if _, err := s.DeleteSandboxTemplate(ctx, account, "tools"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='paused', paused_at=now(), resume_requested_at=now(),
+		lease_owner=NULL, lease_token=NULL, lease_expires_at=NULL WHERE id=$1`, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	claim, found, err = s.ClaimSandbox(ctx, "agentd", "resume", ttl, maxLive(5))
+	if err != nil || !found || !claim.Resuming || claim.Resume != nil || claim.ImageKey != approvedRoot ||
+		claim.ImageMissing || claim.StartCmd != "original-start" || claim.ReadyTimeout != 10*time.Second {
+		t.Fatalf("cold resume after template deletion = %+v, %v, %v", claim, found, err)
+	}
+}
+
+func TestSandboxCLIUsesPinnedRegistryImage(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := t.Context()
+	setSandboxCLIAppGrants(t, pool, true)
+	if _, err := pool.Exec(ctx, `INSERT INTO apps (account_id, slug) VALUES ($1, 'mine')`, account); err != nil {
+		t.Fatal(err)
+	}
+	const ref = "docker.io/library/alpine:3"
+	var jobID string
+	if err := pool.QueryRow(ctx, `INSERT INTO jobs (account_id, image_ref) VALUES ($1, $2) RETURNING id::text`, account, ref).Scan(&jobID); err != nil {
+		t.Fatal(err)
+	}
+	admission := sandboxAdmission(agents.SandboxAdmission{CLIApp: "mine", ImageRef: ref, ImageJobID: jobID})
+	if _, err := s.CreateSandbox(ctx, admission); !errors.Is(err, agents.ErrSandboxBootImageUnavailable) {
+		t.Fatalf("unmaterialized registry image = %v", err)
+	}
+	approved := storagekey.JobLayerAttempt(jobID, uuid.NewString())
+	if _, err := pool.Exec(ctx, `UPDATE jobs SET image_materialization_status='ready', image_storage_key=$2 WHERE id=$1`, jobID, approved); err != nil {
+		t.Fatal(err)
+	}
+	sb := admitSandbox(t, s, admission)
+	newer := storagekey.JobLayerAttempt(jobID, uuid.NewString())
+	if _, err := pool.Exec(ctx, `UPDATE jobs SET image_storage_key=$2 WHERE id=$1`, jobID, newer); err != nil {
+		t.Fatal(err)
+	}
+	claim, found, err := s.ClaimSandbox(ctx, "agentd", "tok", ttl, maxLive(5))
+	if err != nil || !found || claim.ID != sb.ID || claim.ImageMissing || claim.ImageKey != approved {
+		t.Fatalf("pinned registry claim = %+v, %v, %v", claim, found, err)
 	}
 }

@@ -144,7 +144,12 @@ func readSandboxCLIApp(ctx context.Context, store sandboxCLIDeployments, appID s
 		if err != nil || len(rows) == 0 {
 			return err
 		}
-		logs, _, err := store.ListDeploymentLogs(ctx, rows[0].ID, 0, req.Limit)
+		deployment := sandboxCLIDeployment(rows[0])
+		if deployment.Environment == "" {
+			deployment.Environment = api.DefaultEnvScope
+		}
+		reply.LogDeployment = &deployment
+		logs, _, err := store.ListDeploymentLogs(ctx, deployment.ID, 0, req.Limit)
 		if err != nil {
 			return err
 		}

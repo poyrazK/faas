@@ -465,6 +465,14 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		BrowserCaptureBodies: claim.Browser && claim.CaptureBodies,
 	}
 	profile, profileStart, err := s.sessionBrowserProfile(ctx, claim)
+	if errors.Is(err, agentstore.ErrSandboxAppReadRequired) {
+		if claim.Resuming {
+			s.returnResume(ctx, claim, false, status.Error(codes.PermissionDenied, err.Error()))
+		} else {
+			s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, "browser_profile_unavailable", err.Error()})
+		}
+		return
+	}
 	if err != nil {
 		s.log.Warn("agentd: sandbox start waits for its browser profile", "sandbox_id", claim.ID, "err", err)
 		s.requeue(ctx, claim, status.Error(codes.Unavailable, err.Error()))

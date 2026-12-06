@@ -67,11 +67,12 @@ func ReadCLIRequest(r io.Reader) (CLIRequest, error) {
 }
 
 type CLIReply struct {
-	Error     string          `json:"error,omitempty"`
-	SandboxID string          `json:"sandbox_id,omitempty"`
-	App       *CLIApp         `json:"app,omitempty"`
-	Recent    []CLIDeployment `json:"deployments,omitempty"`
-	Logs      []CLILog        `json:"logs,omitempty"`
+	Error         string          `json:"error,omitempty"`
+	SandboxID     string          `json:"sandbox_id,omitempty"`
+	App           *CLIApp         `json:"app,omitempty"`
+	Recent        []CLIDeployment `json:"deployments,omitempty"`
+	Logs          []CLILog        `json:"logs,omitempty"`
+	LogDeployment *CLIDeployment  `json:"log_deployment,omitempty"`
 }
 
 type CLIApp struct {

@@ -486,11 +486,19 @@ SELECT clock_timestamp()::timestamptz AS now;
 -- ADR-20261027090013 §7: queued sessions share AgentRunQueuedPerAccount with queued runs.
 SELECT count(*)::integer FROM sandbox_sessions WHERE account_id=sqlc.arg(account_id)::text::uuid AND state='queued';
 
+-- name: LockReadySandboxRegistryImage :one
+-- Keep the job revision stable until admission publishes its independent pin.
+SELECT image_storage_key::text AS storage_key FROM jobs
+ WHERE id=sqlc.arg(job_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+   AND status <> 'deleted' AND image_ref=sqlc.arg(image_ref)::text
+   AND image_materialization_status='ready' AND image_storage_key <> ''
+ FOR SHARE;
+
 -- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
   image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s)
+  browser_capture_bodies,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.arg(kind)::text,sqlc.arg(preset)::text,
   sqlc.arg(ram_mb)::integer,sqlc.arg(network_mode)::text,sqlc.arg(idle_timeout_sec)::integer,sqlc.arg(expires_at)::timestamptz,
   sqlc.arg(labels)::jsonb,sqlc.narg(workspace_snapshot_id)::text::uuid,sqlc.narg(image_ref)::text,sqlc.narg(image_job_id)::text::uuid,
@@ -502,7 +510,7 @@ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.a
   sqlc.narg(viewport_width)::integer,sqlc.narg(viewport_height)::integer,sqlc.narg(viewport_scale)::double precision,
   sqlc.narg(viewport_mobile)::boolean,sqlc.narg(user_agent)::text,sqlc.arg(browser_capture_bodies)::boolean,sqlc.arg(requires_app_read)::boolean,
   sqlc.narg(pinned_template_rootfs_key)::text,sqlc.narg(pinned_template_start_cmd)::text,
-  sqlc.narg(pinned_template_ready_cmd)::text,sqlc.narg(pinned_template_ready_timeout_s)::integer)
+  sqlc.narg(pinned_template_ready_cmd)::text,sqlc.narg(pinned_template_ready_timeout_s)::integer,sqlc.narg(pinned_registry_rootfs_key)::text)
 RETURNING id::text AS id;
 
 -- name: CountPersistentSandboxSessions :one
@@ -601,9 +609,9 @@ UPDATE sandbox_sessions SET resume_requested_at=coalesce(resume_requested_at, no
 -- the shared store to hold the capture (§3, same-node forks).
 SELECT sb.id::text AS id, sb.account_id::text AS account_id FROM sandbox_sessions sb
  WHERE (sb.state='queued' AND sb.expires_at > now()
- AND (sb.image_ref IS NULL OR (sb.pinned_template_rootfs_key IS NOT NULL AND sb.template_id IS NOT NULL)
+ AND (sb.image_ref IS NULL OR sb.pinned_template_rootfs_key IS NOT NULL OR sb.pinned_registry_rootfs_key IS NOT NULL
    OR EXISTS (SELECT 1 FROM jobs j WHERE j.id=sb.image_job_id AND j.account_id=sb.account_id
-   AND j.status <> 'deleted' AND j.image_materialization_status='ready' AND j.image_storage_key IS NOT NULL)
+   AND NOT sb.requires_app_read AND j.status <> 'deleted' AND j.image_materialization_status='ready' AND j.image_storage_key IS NOT NULL)
    OR EXISTS (SELECT 1 FROM sandbox_templates t JOIN deployments d ON d.app_id=t.app_id
    WHERE t.id=sb.template_id AND t.account_id=sb.account_id AND NOT sb.requires_app_read AND d.status='live' AND d.rootfs_key <> ''))
  AND (sb.forked_from IS NULL OR EXISTS (SELECT 1 FROM sandbox_session_captures c
@@ -630,8 +638,8 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   (sb.close_requested_at IS NOT NULL)::boolean AS close_requested,
   coalesce(ws.storage_key, '')::text AS workspace_key,
   (sb.workspace_snapshot_id IS NOT NULL AND (ws.id IS NULL OR ws.state <> 'ready' OR ws.delete_requested_at IS NOT NULL))::boolean AS workspace_missing,
-  coalesce(CASE WHEN sb.template_id IS NOT NULL THEN sb.pinned_template_rootfs_key END,
-    CASE WHEN j.status <> 'deleted' AND j.image_materialization_status='ready' THEN j.image_storage_key END,
+  coalesce(sb.pinned_template_rootfs_key, sb.pinned_registry_rootfs_key,
+    CASE WHEN NOT sb.requires_app_read AND j.status <> 'deleted' AND j.image_materialization_status='ready' THEN j.image_storage_key END,
     tpl.rootfs_key, '')::text AS image_key,
   (sb.image_ref IS NOT NULL)::boolean AS from_image,
   coalesce(sb.pinned_template_start_cmd, st.start_cmd, '')::text AS start_cmd,
@@ -1120,14 +1128,14 @@ SELECT state, (task_kind IS NOT NULL)::boolean AS is_task,
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s)
+  browser_capture_bodies,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key)
 SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF(sqlc.arg(fork_capture_id)::text, '')::uuid,
   src.egress_proxy_id, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
-  src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s
+  src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key
  FROM sandbox_sessions src WHERE src.id=sqlc.arg(source_id)::text::uuid AND src.account_id=sqlc.arg(account_id)::text::uuid
 RETURNING id::text AS id;
 
@@ -1239,9 +1247,9 @@ UPDATE sandbox_sessions sb SET state='failed', outcome_code='image_unavailable',
       coalesce(': ' || (SELECT j.image_materialization_error FROM jobs j WHERE j.id=sb.image_job_id), '') END, 2048),
   closed_at=now(), updated_at=now()
  WHERE sb.state='queued' AND sb.image_ref IS NOT NULL
- AND (sb.pinned_template_rootfs_key IS NULL OR sb.template_id IS NULL)
+ AND sb.pinned_template_rootfs_key IS NULL AND sb.pinned_registry_rootfs_key IS NULL
  AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id=sb.image_job_id AND j.account_id=sb.account_id AND j.status <> 'deleted'
-   AND j.image_materialization_status <> 'failed')
+   AND NOT sb.requires_app_read AND j.image_materialization_status <> 'failed')
  AND NOT EXISTS (SELECT 1 FROM sandbox_templates t JOIN deployments d ON d.app_id=t.app_id
    WHERE t.id=sb.template_id AND t.account_id=sb.account_id AND NOT sb.requires_app_read AND d.status='live' AND d.rootfs_key <> '');
 
@@ -1667,7 +1675,7 @@ SELECT count(*)::integer FROM sandbox_browser_profiles
 
 -- name: LockSandboxBrowserProfile :one
 -- A profile by name, held for the transaction.
-SELECT id::text AS id, (delete_requested_at IS NOT NULL)::boolean AS deleting, kind FROM sandbox_browser_profiles
+SELECT id::text AS id, (delete_requested_at IS NOT NULL)::boolean AS deleting, kind, requires_app_read FROM sandbox_browser_profiles
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text FOR UPDATE;
 
 -- name: InsertSandboxBrowserProfile :one
@@ -1688,7 +1696,8 @@ UPDATE sandbox_browser_profiles SET last_used_at=now(), updated_at=now(),
  WHERE id=sqlc.arg(profile_id)::text::uuid;
 
 -- name: SetSandboxSessionBrowserProfile :exec
-UPDATE sandbox_sessions SET browser_profile_id=sqlc.arg(profile_id)::text::uuid, browser_profile_mode=sqlc.arg(mode)::text
+UPDATE sandbox_sessions SET browser_profile_id=sqlc.arg(profile_id)::text::uuid, browser_profile_mode=sqlc.arg(mode)::text,
+  requires_app_read=requires_app_read OR sqlc.arg(profile_requires_app_read)::boolean
  WHERE id=sqlc.arg(session_id)::text::uuid;
 
 -- name: ListSandboxBrowserProfiles :many
@@ -1710,10 +1719,13 @@ UPDATE sandbox_browser_profiles SET delete_requested_at=coalesce(delete_requeste
 -- Its owner is the session's account or an organization, whose plan bounds
 -- its saves (ADR-20261203195815 §1).
 SELECT p.id::text AS profile_id, coalesce(sb.browser_profile_mode, '')::text AS mode, p.kind, p.generation,
-  coalesce(p.storage_key, '')::text AS storage_key, p.sealed_key, p.bytes, p.account_id::text AS owner_id,
+  coalesce(CASE WHEN NOT access.denied THEN p.storage_key END, '')::text AS storage_key,
+  (CASE WHEN NOT access.denied THEN p.sealed_key END)::bytea AS sealed_key, p.bytes, p.account_id::text AS owner_id,
   coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id), (SELECT o.plan FROM orgs o WHERE o.id=p.account_id),
-    'free')::text AS owner_plan
+    'free')::text AS owner_plan, access.denied::boolean AS restore_denied
  FROM sandbox_sessions sb JOIN sandbox_browser_profiles p ON p.id=sb.browser_profile_id
+ CROSS JOIN LATERAL (SELECT p.requires_app_read AND
+    (NOT sb.requires_app_read OR sb.account_id <> p.account_id OR sb.tenant_id IS NOT NULL) AS denied) access
  WHERE sb.id=sqlc.arg(session_id)::text::uuid;
 
 -- name: SandboxBrowserProfileBytesUsed :one
@@ -1728,8 +1740,11 @@ VALUES (sqlc.arg(save_id)::text::uuid, sqlc.arg(profile_id)::text::uuid, sqlc.ar
   sqlc.arg(sandbox_id)::text::uuid, sqlc.arg(storage_key)::text, sqlc.arg(reserved_bytes)::bigint);
 
 -- name: LockPendingSandboxBrowserProfileSave :one
-SELECT sv.profile_id::text AS profile_id, sv.storage_key, sv.reserved_bytes FROM sandbox_browser_profile_saves sv
- WHERE sv.id=sqlc.arg(save_id)::text::uuid AND sv.state='pending' FOR UPDATE;
+SELECT sv.profile_id::text AS profile_id, sv.storage_key, sv.reserved_bytes,
+  coalesce(sb.requires_app_read, true)::boolean AS requires_app_read
+ FROM sandbox_browser_profile_saves sv LEFT JOIN sandbox_sessions sb ON sb.id=sv.sandbox_id
+ WHERE sv.id=sqlc.arg(save_id)::text::uuid AND sv.sandbox_id=sqlc.arg(sandbox_id)::text::uuid
+   AND sv.state='pending' FOR UPDATE OF sv;
 
 -- name: RetireSandboxBrowserProfileGeneration :exec
 -- The generation a save replaces becomes an old save the sweep deletes.
@@ -1740,7 +1755,7 @@ SELECT gen_random_uuid(), p.id, p.account_id, sqlc.arg(sandbox_id)::text::uuid, 
 -- name: SetSandboxBrowserProfileGeneration :execrows
 UPDATE sandbox_browser_profiles SET generation=generation+1, storage_key=sqlc.arg(storage_key)::text,
   sealed_key=sqlc.arg(sealed_key)::bytea, bytes=sqlc.arg(bytes)::bigint, sha256=sqlc.arg(sha256)::text,
-  updated_at=now(), last_used_at=now()
+  requires_app_read=requires_app_read OR sqlc.arg(requires_app_read)::boolean, updated_at=now(), last_used_at=now()
  WHERE id=sqlc.arg(profile_id)::text::uuid AND delete_requested_at IS NULL;
 
 -- name: DeleteSandboxBrowserProfileSave :execrows
@@ -2010,7 +2025,7 @@ SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(a.slug, '')::text AS s
   LEFT JOIN apps a ON a.id=g.app_id AND a.account_id=sb.account_id AND a.status <> 'deleted'
    AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
    AND sb.tenant_id IS NULL AND sb.requires_app_read AND NOT a.sandbox_template
-   AND (sb.image_ref IS NULL OR sb.image_ref NOT LIKE 'template:%' OR sb.pinned_template_rootfs_key IS NOT NULL)
+   AND (sb.image_ref IS NULL OR sb.pinned_template_rootfs_key IS NOT NULL OR sb.pinned_registry_rootfs_key IS NOT NULL)
    AND EXISTS (
        SELECT 1 FROM runtime_config_entries
        WHERE config_key='sandbox_cli_app_grants_enabled' AND scope='global' AND scope_id='' AND effective_value='true'::jsonb

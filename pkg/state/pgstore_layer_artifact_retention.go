@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 func lockLayerArtifactTx(ctx context.Context, tx pgx.Tx, key string) (LayerArtifactDeletion, error) {
@@ -96,6 +97,21 @@ func (s *PgStore) ClaimLayerArtifactDeletion(ctx context.Context, key string) (L
 		}
 		if referenced.Bool {
 			return row, false, tx.Commit(ctx)
+		}
+		if jobID, ok := storagekey.JobLayerJobID(key); ok {
+			jobReferenced, err := q.JobArtifactReferenced(ctx, tx, sqlc.JobArtifactReferencedParams{
+				JobID: mustPgUUID(jobID), StorageKey: key,
+			})
+			if err != nil {
+				return row, false, mapErr(err)
+			}
+			operationReferenced, err := q.CustomerOperationJobSnapshotRetained(ctx, tx, key)
+			if err != nil {
+				return row, false, mapErr(err)
+			}
+			if jobReferenced || operationReferenced {
+				return row, false, tx.Commit(ctx)
+			}
 		}
 		var protected bool
 		if err := tx.QueryRow(ctx, `select project_rollback_protects_artifact($1)`, key).Scan(&protected); err != nil {

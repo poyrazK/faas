@@ -439,21 +439,24 @@ SELECT (EXISTS (
        AND state NOT IN ('stopped', 'failed', 'evicting_account_deleting')
 ) OR EXISTS (
     SELECT 1 FROM sandbox_sessions
-     WHERE image_job_id = $1::uuid
+     WHERE $3::boolean
+       AND (image_job_id = $1::uuid OR
+            starts_with(pinned_registry_rootfs_key, 'jobs/' || $1::uuid::text || '__'))
        AND (node_id = $2::text OR placed_node_id = $2::text)
-       AND state IN ('starting', 'ready', 'frozen')
+       AND state IN ('starting', 'ready', 'frozen', 'resuming')
 ))::boolean AS runs
 `
 
 type NodeRunsJobParams struct {
-	JobID  pgtype.UUID
-	NodeID pgtype.UUID
+	JobID            pgtype.UUID
+	NodeID           pgtype.UUID
+	AllowSandboxRead bool
 }
 
 // A task instance of the job on the node that is not over, or a live
 // sandbox session on the node that boots the job's image.
 func (q *Queries) NodeRunsJob(ctx context.Context, db DBTX, arg NodeRunsJobParams) (bool, error) {
-	row := db.QueryRow(ctx, nodeRunsJob, arg.JobID, arg.NodeID)
+	row := db.QueryRow(ctx, nodeRunsJob, arg.JobID, arg.NodeID, arg.AllowSandboxRead)
 	var runs bool
 	err := row.Scan(&runs)
 	return runs, err
@@ -484,7 +487,7 @@ func (q *Queries) NodeRunsSandboxOf(ctx context.Context, db DBTX, arg NodeRunsSa
 const nodeRunsSandboxTemplateOf = `-- name: NodeRunsSandboxTemplateOf :one
 SELECT EXISTS (
     SELECT 1 FROM sandbox_sessions s JOIN sandbox_templates t ON t.id = s.template_id
-     WHERE t.app_id = $1::uuid
+     WHERE t.app_id = $1::uuid AND NOT s.requires_app_read
        AND (s.node_id = $2::text OR s.placed_node_id = $2::text)
        AND s.state IN ('starting', 'ready', 'frozen', 'resuming')
 ) AS runs
@@ -495,8 +498,7 @@ type NodeRunsSandboxTemplateOfParams struct {
 	NodeID string
 }
 
-// A live sandbox session on the node whose template is built by the app:
-// the session boots that app's layer (reads only).
+// Unprotected sessions follow the named template's current builds.
 func (q *Queries) NodeRunsSandboxTemplateOf(ctx context.Context, db DBTX, arg NodeRunsSandboxTemplateOfParams) (bool, error) {
 	row := db.QueryRow(ctx, nodeRunsSandboxTemplateOf, arg.AppID, arg.NodeID)
 	var runs bool
@@ -639,6 +641,29 @@ func (q *Queries) RegistryCredentialSealed(ctx context.Context, db DBTX, arg Reg
 	var i RegistryCredentialSealedRow
 	err := row.Scan(&i.Username, &i.PasswordEncrypted)
 	return i, err
+}
+
+const sandboxTemplateBootOwner = `-- name: SandboxTemplateBootOwner :one
+SELECT s.account_id::text AS account_id FROM sandbox_sessions s
+ WHERE s.pinned_template_rootfs_key = $1::text AND s.requires_app_read
+   AND s.state NOT IN ('closed', 'failed', 'expired')
+   AND s.state IN ('starting', 'ready', 'frozen', 'resuming')
+   AND (s.node_id = $2::text OR s.placed_node_id = $2::text)
+   AND s.close_requested_at IS NULL AND s.lease_expires_at > now()
+ LIMIT 1
+`
+
+type SandboxTemplateBootOwnerParams struct {
+	StorageKey string
+	NodeID     string
+}
+
+// The pin grants only the exact rootfs, including after app and template purge.
+func (q *Queries) SandboxTemplateBootOwner(ctx context.Context, db DBTX, arg SandboxTemplateBootOwnerParams) (string, error) {
+	row := db.QueryRow(ctx, sandboxTemplateBootOwner, arg.StorageKey, arg.NodeID)
+	var account_id string
+	err := row.Scan(&account_id)
+	return account_id, err
 }
 
 const secretGrantValid = `-- name: SecretGrantValid :one

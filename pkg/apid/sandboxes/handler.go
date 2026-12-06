@@ -635,6 +635,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return sandboxCLIAppGrantsDisabled()
 	case errors.Is(err, agentstore.ErrSandboxAppReadRequired):
 		return linkedAppAccessDenied()
+	case errors.Is(err, agentstore.ErrSandboxBootImageUnavailable):
+		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Sandbox boot image unavailable",
+			"retry after the image is ready. Omit pull=always when retrying a registry image")
 	case errors.Is(err, agentstore.ErrEgressProxyGone):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeSandboxEgressProxyNotFound, "Egress proxy not found",
 			"the session's egress proxy was deleted while it was being created; list them with GET /v1/sandbox-egress-proxies")

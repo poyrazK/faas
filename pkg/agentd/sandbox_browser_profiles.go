@@ -79,6 +79,9 @@ func (s *Sandboxes) sessionBrowserProfile(ctx context.Context, claim agentstore.
 		out.Kind = agentstore.ProfileKindDesktop
 	}
 	if bootsNewBrowser(claim) {
+		if p.RestoreDenied {
+			return nil, nil, agentstore.ErrSandboxAppReadRequired
+		}
 		out.StorageKey, out.SealedKey = p.StorageKey, p.SealedKey
 	}
 	return &p, out, nil

@@ -21,6 +21,7 @@ import (
 type sandboxCLITestStore struct {
 	app     agentstore.SandboxCLIApp
 	revoked bool
+	noLogs  bool
 }
 
 func (s *sandboxCLITestStore) SandboxCLIBinding(_ context.Context, accountID, sandboxID, nodeID, instance string) (agentstore.SandboxCLIApp, error) {
@@ -41,12 +42,15 @@ func (s *sandboxCLITestStore) ListDeploymentsForApp(_ context.Context, id string
 	if id != s.app.ID || limit != 1 || offset != 0 {
 		return nil, errors.New("unexpected deployment lookup")
 	}
-	return []state.Deployment{{ID: "latest", Status: state.DeployLive}}, nil
+	return []state.Deployment{{ID: "latest", Status: state.DeployLive, Scope: "staging"}}, nil
 }
 
 func (s *sandboxCLITestStore) ListDeploymentLogs(_ context.Context, id string, before int64, limit int) ([]state.LogEntry, bool, error) {
 	if id != "latest" || before != 0 || limit != 1 {
 		return nil, false, errors.New("unexpected logs lookup")
+	}
+	if s.noLogs {
+		return nil, false, nil
 	}
 	return []state.LogEntry{{Stream: "stdout", Line: "specific to linked app"}}, false, nil
 }
@@ -100,8 +104,14 @@ func TestSandboxCLIReadsOnlyItsLiveBinding(t *testing.T) {
 	if got := call(lease, `{"command":"deployments","limit":1}`); len(got.Recent) != 1 || got.Recent[0].ID != "latest" {
 		t.Fatalf("deployments: %+v", got)
 	}
-	if got := call(lease, `{"command":"logs","limit":1}`); len(got.Logs) != 1 || got.Logs[0].Line != "specific to linked app" {
+	if got := call(lease, `{"command":"logs","limit":1}`); len(got.Logs) != 1 || got.Logs[0].Line != "specific to linked app" ||
+		got.LogDeployment == nil || got.LogDeployment.ID != "latest" || got.LogDeployment.Environment != "staging" {
 		t.Fatalf("logs: %+v", got)
+	}
+	store.noLogs = true
+	if got := call(lease, `{"command":"logs","limit":1}`); len(got.Logs) != 0 || got.LogDeployment == nil ||
+		got.LogDeployment.ID != "latest" || got.LogDeployment.Environment != "staging" {
+		t.Fatalf("empty logs: %+v", got)
 	}
 	for _, bad := range []string{
 		`{"command":"status","app_id":"other"}`,
