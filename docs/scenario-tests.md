@@ -21,7 +21,7 @@ authentication remains the application's responsibility.
 ### Before you start
 
 - Real-VM scenario tests are a preview. Join it once per account with
-  `gregale previews join scenario_tests`. `--validate`, `--engine local` and
+  `gregale feature join scenario_tests`. `--validate`, `--engine local` and
   `--engine simulated` need no opt-in.
 - Each workload in a run (the app plus every `services` entry) uses one
   developer app slot while the run is live: Free 1, Hobby 2, Pro 5, Scale 10.
