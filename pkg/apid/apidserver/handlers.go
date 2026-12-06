@@ -18,6 +18,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/trafficproblem"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/meter"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -1101,7 +1102,34 @@ func (s *server) loadAppAndPreflight(w http.ResponseWriter, r *http.Request, acc
 		s.notFound(w, "no such app")
 		return state.App{}, false, api.Limits{}
 	}
+	if p := s.authAppBindingProblem(r.Context(), acct, app); p != nil {
+		api.WriteProblem(w, p)
+		return state.App{}, false, api.Limits{}
+	}
 	return app, true, api.MustLimitsFor(acct.Plan)
+}
+
+// authAppBindingProblem keeps an app created for Gregale Auth, which runs
+// outside the plan's deployed apps, an Auth app: it deploys only while it
+// holds a ready access=auth database binding (ADR-20261206194000).
+func (s *server) authAppBindingProblem(ctx context.Context, acct state.Account, app state.App) *api.Problem {
+	if app.ManagedKind != state.AppManagedKindAuth {
+		return nil
+	}
+	if s.managedPostgresBindings != nil {
+		bindings, err := s.managedPostgresBindings.ListForApp(ctx, acct.ID, app.ID, "")
+		if err != nil {
+			s.log.Warn("auth app binding check failed", "app", app.ID, "err", err)
+			return api.ErrCapacity("could not check the Auth app's database binding; retry in a moment")
+		}
+		for _, binding := range bindings {
+			if binding.Access == string(managedpostgres.CredentialAuth) && binding.State == string(managedpostgres.BindingStateReady) {
+				return nil
+			}
+		}
+	}
+	return api.NewProblem(http.StatusConflict, api.CodeAuthAppBindingRequired, "Auth database binding required",
+		fmt.Sprintf("%s was created for Gregale Auth and deploys only with a ready auth binding to its database; run `gregale auth create %s --database DB --resume`", app.Slug, app.Slug))
 }
 
 // appResponse converts a state.App row into the wire DTO using a background
@@ -1188,9 +1216,10 @@ func (s *server) appResponseWithDomain(a state.App, plan api.Plan, domain string
 	return api.AppResponse{
 		ServiceBindingFingerprint: state.ServiceBindingFingerprint(a),
 		ID:                        a.ID, Slug: a.Slug, Type: string(a.Type), WorkloadClass: string(a.WorkloadClass), Runtime: a.Runtime,
-		ProjectID:  a.ProjectID,
-		Visibility: string(api.NormalizeAppVisibility(a.Visibility)),
-		RAMMB:      a.RAMMB, VCPU: api.SizeVCPUs(a.RAMMB), CPUMillicores: effectiveAppCPUMillicores(a, plan),
+		ManagedKind: a.ManagedKind,
+		ProjectID:   a.ProjectID,
+		Visibility:  string(api.NormalizeAppVisibility(a.Visibility)),
+		RAMMB:       a.RAMMB, VCPU: api.SizeVCPUs(a.RAMMB), CPUMillicores: effectiveAppCPUMillicores(a, plan),
 		ResourceProfile: api.ResourceProfileForResources(a.RAMMB, effectiveAppCPUMillicores(a, plan)),
 		MaxConcurrency:  a.MaxConcurrency, IdleTimeoutS: a.IdleTimeoutS,
 		RequestTimeoutS:     a.Manifest.RequestTimeoutS,

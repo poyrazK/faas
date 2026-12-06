@@ -573,7 +573,7 @@ type CreateAppRequest struct {
 	// plan's deployed apps, and one deploys only with a ready auth database
 	// binding (ADR-20261206194000). Requires the application_auth gate.
 	ManagedKind string `json:"managed_kind,omitempty"`
-	Slug      string `json:"slug"`
+	Slug        string `json:"slug"`
 	// Visibility controls public versus authenticated private ingress. Empty
 	// defaults to public; internal is available on every plan.
 	Visibility string `json:"visibility,omitempty"`
@@ -2164,7 +2164,10 @@ type AppResponse struct {
 	ServiceBindingFingerprint string `json:"service_binding_fingerprint,omitempty"`
 	ID                        string `json:"id"`
 	Slug                      string `json:"slug"`
-	Type                      string `json:"type"`
+	// ManagedKind is "auth" for the app a quota owner runs for Gregale Auth
+	// outside its plan's deployed apps (ADR-20261206194000).
+	ManagedKind string `json:"managed_kind,omitempty"`
+	Type        string `json:"type"`
 	// ProjectID is the parent project (ADR-050) as the canonical UUID text
 	// Postgres renders for apps.project_id. Omitted for standalone apps.
 	// Read-only: no app create/update request accepts it.

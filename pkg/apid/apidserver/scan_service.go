@@ -2134,7 +2134,8 @@ func (s *server) scanService(
 	if _, shared := projectaccess.From(r.Context()); shared {
 		observedApps = 0
 		for _, app := range acctApps {
-			if (app.Status == state.AppActive || app.Status == state.AppEvictedCold) && !state.IsDeveloperApp(app) && app.PreviewOfSlug == "" {
+			// The exempt Gregale Auth app is not a deployed app (ADR-20261206194000).
+			if (app.Status == state.AppActive || app.Status == state.AppEvictedCold) && !state.IsDeveloperApp(app) && app.PreviewOfSlug == "" && app.ManagedKind == "" {
 				observedApps++
 			}
 		}

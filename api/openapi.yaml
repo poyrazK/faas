@@ -114794,6 +114794,10 @@ components:
         id: { type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef" }
         slug: { type: string, pattern: '^[a-z0-9]([a-z0-9-]{1,38})[a-z0-9]$', example: "hello-world" }
         type: { type: string, enum: [app, function] , example: "app"}
+        managed_kind:
+          type: string
+          enum: [auth]
+          description: "auth for the app the account runs for Gregale Auth outside its plan's deployed apps (ADR-20261206194000). Omitted for every other app."
         project_id:
           type: string
           format: uuid
@@ -117539,6 +117543,10 @@ components:
           example: "hello-world"
           description: The tag- prefix is reserved for stable deployment-alias hostnames.
         type: { type: string, enum: [app, function] , example: "app"}
+        managed_kind:
+          type: string
+          enum: [auth]
+          description: "auth creates the app for Gregale Auth (gregale auth create). One such app per account runs outside the plan's deployed apps and deploys only with a ready auth database binding; a further one is created as a plain app. Requires Gregale Auth on the account (ADR-20261206194000)."
         visibility: { type: string, enum: [public, internal], default: public, description: "Ingress exposure for the new app. Choose internal to make it service-only; available on every plan." }
         allowed_service_callers:
           type: array

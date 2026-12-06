@@ -57,6 +57,10 @@ func testAuthCreateDeploysRuntime(t *testing.T, resume, workflows, noRedirects b
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.RequireAuthn == nil || *body.RequireAuthn {
 				t.Error("end-user sign-in would be blocked by the paid-plan owner-key default", err)
 			}
+			if body.ManagedKind != "auth" {
+				// ADR-20261206194000: the Auth app runs outside the deployed apps.
+				t.Errorf("managed_kind = %q, want auth", body.ManagedKind)
+			}
 			created++
 			main.WriteJSONTest(w, app)
 		case r.Method == "GET" && r.URL.Path == "/v1/apps/shop-auth":

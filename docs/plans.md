@@ -15,7 +15,7 @@ What each plan gets: how many apps you can deploy, how much RAM each instance ha
 
 ## What each limit means
 
-- **Deployed apps** is the maximum number of production app records on the plan. `gregale dev` environments have a separate developer-app allowance.
+- **Deployed apps** is the maximum number of production app records on the plan. `gregale dev` environments have a separate developer-app allowance. One [Gregale Auth](application-auth.md) app per account doesn't count, so Auth fits beside the one app Free deploys. Its running time still counts toward the included GB-RAM-hours.
 - **PR preview environments** is the separate limit for temporary pull-request previews: one per open pull request, however many workloads it runs. One environment runs at most as many workloads as the plan can deploy, and a closed pull request frees its environment at once. See [PR preview environments](preview-environments.md#quota).
 - **Concurrent instances** is the per-app wake/instance ceiling. On every plan one instance takes up to 80 requests at once before Gregale starts another, up to that ceiling; past it, requests wait in the queue set by your [scaling policy](scaling-policy.md).
 - **RAM / app** and **app layer** are hard build/runtime ceilings. Smaller resource profiles remain available where the plan permits them. On every plan an app or function takes at least 64 MB, the smallest guest that boots, as jobs do.
