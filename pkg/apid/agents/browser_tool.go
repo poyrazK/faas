@@ -186,7 +186,7 @@ func browserTool() rapTool {
 				"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": api.SandboxBrowserCaptureReadMax,
 					"description": fmt.Sprintf("network's and console's most entries; %d when omitted", api.SandboxBrowserCaptureReadDefault)},
 				"after": map[string]any{"type": "integer", "minimum": 0,
-					"description": "network and console list entries after this seq: the last read's next_after"},
+					"description": "network and console continue after the last read's next_after; network lists a request read while pending again once it ends"},
 				"url_contains": map[string]any{"type": "string", "maxLength": api.SandboxBrowserValueMaxChars,
 					"description": "network lists only requests whose URL contains this"},
 				"errors_only": map[string]any{"type": "boolean", "description": "network lists only failed requests and statuses of 400 or more"},
@@ -319,7 +319,13 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 		text, _ := json.Marshal(out)
 		return h.answerTool(ctx, grant, inv, string(text))
 	}
-	if limit := api.SandboxSessionActionsMax(caller.Account.Plan, th.MaxActions); th.Actions >= limit {
+	if api.IsSandboxBrowserCaptureKind(args.Action) {
+		// ADR-20261206083500 amendment 1: capture reads have their own cap.
+		if limit := api.SandboxBrowserCaptureReadsMax[caller.Account.Plan.PlanIndex()]; th.CaptureReads >= limit {
+			return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: the session ran its %d capture reads (SandboxBrowserCaptureReadsMax); open a new one",
+				toolBrowser, limit))
+		}
+	} else if limit := api.SandboxSessionActionsMax(caller.Account.Plan, th.MaxActions); th.Actions >= limit {
 		return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: the session ran its %d actions (max_actions or SandboxBrowserActionsMax); open a new one",
 			toolBrowser, limit))
 	}
@@ -493,7 +499,9 @@ func (h *Handler) browserEndPost(grant CallbackToken, inv rapInvocation, end age
 		}
 		switch {
 		case len(result.Capture) > 0:
-			result.Capture = shortenCapture(result.Capture)
+			if result.Capture = shortenCapture(result.Capture); result.Capture == nil {
+				result.Error = "the read's answer is too large for one message; read it whole at result_url, or ask for a smaller limit"
+			}
 		case result.Text != "":
 			result.Text, result.Truncated = shorten(result.Text), true
 		case len(result.Elements) > browserResultElements:
@@ -519,8 +527,8 @@ func (h *Handler) browserEndPost(grant CallbackToken, inv rapInvocation, end age
 
 // shortenCapture halves a capture read's answer so it fits the inbox: it
 // keeps the first half of its entries, so next_after continues from the
-// last one kept, or the first half of a body. An answer it cannot halve is dropped;
-// result_url still reads it whole.
+// last one kept, or the first half of a body. An answer it cannot halve is
+// dropped, and the result says so; result_url still reads it whole.
 func shortenCapture(raw json.RawMessage) json.RawMessage {
 	var page map[string]json.RawMessage
 	if json.Unmarshal(raw, &page) != nil {

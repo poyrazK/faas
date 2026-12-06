@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,16 +21,22 @@ import (
 )
 
 const (
-	sandboxBrowserNetworkUsage = "usage: gregale sandbox browser requests <sandbox-id> [--limit N] [--after SEQ] [--url-contains TEXT] [--errors] [--follow]"
-	sandboxBrowserConsoleUsage = "usage: gregale sandbox browser logs <sandbox-id> [--limit N] [--after SEQ] [--level all|warning|error] [--follow]"
+	sandboxBrowserNetworkUsage = "usage: gregale sandbox browser requests <sandbox-id> [--limit N] [--after CURSOR] [--url-contains TEXT] [--errors] [--follow]"
+	sandboxBrowserConsoleUsage = "usage: gregale sandbox browser logs <sandbox-id> [--limit N] [--after CURSOR] [--level all|warning|error] [--follow]"
 	sandboxBrowserBodyUsage    = "usage: gregale sandbox browser read <sandbox-id> --entry SEQ [--output FILE]"
 	sandboxBrowserHARUsage     = "usage: gregale sandbox browser export <sandbox-id> [--path /workspace/NAME.har]"
 	// sandboxCaptureActionPoll is each long poll for a read's end.
 	sandboxCaptureActionPoll = 20 * time.Second
 )
 
-// sandboxCaptureFollow is how often --follow reads again; tests shorten it.
-var sandboxCaptureFollow = 2 * time.Second
+// sandboxCaptureFollow is how soon --follow reads again after a read that
+// found something; each empty read doubles the wait up to
+// sandboxCaptureFollowMax, since every read counts against the session's
+// capture reads (ADR-20261206083500 amendment 1). Tests shorten them.
+var (
+	sandboxCaptureFollow    = 2 * time.Second
+	sandboxCaptureFollowMax = 30 * time.Second
+)
 
 // sandboxCaptureRead runs one capture read and returns its result JSON.
 func sandboxCaptureRead(ctx context.Context, client *api.Client, id, kind string, c api.SandboxBrowserCapture) (json.RawMessage, error) {
@@ -75,7 +82,7 @@ func cmdSandboxBrowserLog(args []string, kind string) int {
 	flags, positional := splitArgsForFlags(args, "errors", "follow")
 	fs := newFlagSet("sandbox browser "+kind, flag.ContinueOnError)
 	limit := fs.Int("limit", 0, fmt.Sprintf("most entries a read lists, 1-%d (default %d)", api.SandboxBrowserCaptureReadMax, api.SandboxBrowserCaptureReadDefault))
-	after := fs.Int64("after", 0, "list entries after this seq")
+	after := fs.Int64("after", 0, "continue from a previous read's next_after")
 	follow := fs.Bool("follow", false, "keep reading new entries until interrupted")
 	var urlContains, level *string
 	var errorsOnly *bool
@@ -109,6 +116,11 @@ func cmdSandboxBrowserLog(args []string, kind string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	var printed map[int64]bool
+	if *follow {
+		printed = map[int64]bool{}
+	}
+	wait := sandboxCaptureFollow
 	for first := true; ; first = false {
 		raw, err := sandboxCaptureRead(ctx, client, positional[0], kind, c)
 		if err != nil {
@@ -117,29 +129,45 @@ func cmdSandboxBrowserLog(args []string, kind string) int {
 			}
 			return printErr("Could not read the browser's "+kind, err)
 		}
-		next, err := printCapturePage(raw, kind, *follow)
+		next, err := printCapturePage(raw, kind, printed)
 		if err != nil {
 			return printErr("Could not read the browser's "+kind, err)
 		}
 		if !*follow {
 			return 0
 		}
+		if next != c.After {
+			wait = sandboxCaptureFollow
+		} else {
+			wait = min(2*wait, sandboxCaptureFollowMax)
+		}
 		c.After = next
 		select {
 		case <-ctx.Done():
 			return 0
-		case <-time.After(sandboxCaptureFollow):
+		case <-time.After(wait):
 		}
 	}
 }
 
 // printCapturePage prints one read and returns where the next continues.
-// JSON output is the page, or with follow one entry per line.
-func printCapturePage(raw json.RawMessage, kind string, follow bool) (int64, error) {
+// JSON output is the page, or with follow one entry per line. A follow
+// (printed not nil) prints a request once, when it has ended: a read lists
+// one again when it changes (ADR-20261206083500 amendment 1).
+func printCapturePage(raw json.RawMessage, kind string, printed map[int64]bool) (int64, error) {
+	follow := printed != nil
 	if kind == api.SandboxBrowserActionNetwork {
 		var page api.SandboxBrowserNetworkPage
 		if err := json.Unmarshal(raw, &page); err != nil {
 			return 0, fmt.Errorf("decode network page: %w", err)
+		}
+		if follow {
+			page.Entries = slices.DeleteFunc(page.Entries, func(e api.SandboxBrowserNetworkEntry) bool {
+				return e.State == "pending" || printed[e.Seq]
+			})
+			for _, e := range page.Entries {
+				printed[e.Seq] = true
+			}
 		}
 		switch {
 		case jsonOutput && follow:

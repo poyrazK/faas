@@ -42,7 +42,9 @@ It keeps in memory:
 
 Older entries roll off, and a read reports how many did (`dropped`). A
 request in flight is listed with state `pending`. Each entry has a seq
-that increases for the session's life, so a reader can page with `after`.
+that increases for the session's life and names it. Readers page with
+`after` and `next_after`: for console that is the seq, and for network a
+version that changes with the request (amendment 1).
 
 The buffer is served on a unix socket in the guest's private state
 directory (`/run/gregale-browser`, mode 0700). It is not a TCP port, so the
@@ -61,8 +63,8 @@ The values of `Cookie`, `Set-Cookie`, `Authorization`,
 header whose name contains `token`, `secret`, `password`, `session` or
 `api-key` are stored as `[redacted]`; only the name is kept.
 This happens before the entry is stored, so no read and no HAR file can
-return the value. Query strings are kept: they are part of the URL the
-page shows. A header value is cut at 1 KiB, a URL at 4 KiB, and a console
+return the value. Amendment 1 widens the names and redacts URL parameters
+too. A header value is cut at 1 KiB, a URL at 4 KiB, and a console
 text at 4 KiB, each with a `truncated` mark.
 
 ### 3. Response bodies only when the session asks
@@ -89,8 +91,9 @@ site holds that data in its own VM, the same data its pages hold.
 
 They are browser actions like `snapshot`
 (`POST /v1/sandboxes/{id}/actions`), so they reuse its credentials,
-ordering, idempotency, result long-poll, recording timeline and per-session
-action cap (`SandboxBrowserActionsMax`). They do not touch the page.
+ordering, idempotency, result long-poll and recording timeline. They count
+against their own per-session cap, not the action cap (amendment 1). They
+do not touch the page.
 
 | kind | fields | result |
 |---|---|---|
@@ -102,8 +105,8 @@ action cap (`SandboxBrowserActionsMax`). They do not touch the page.
 A result is at most `SandboxTaskOutputMaxBytes` (256 KiB). A page stops
 before the entry that would pass that size, and `next_after` continues
 from there. `network_body` returns at most
-`SandboxBrowserCaptureBodyReadMaxBytes` (192 KiB) of a body, marked
-truncated. `har` writes HAR 1.2 with every buffered request, with bodies
+`SandboxBrowserCaptureBodyReadMaxBytes` (128 KiB) of a body, marked
+truncated (amendment 1). `har` writes HAR 1.2 with every buffered request, with bodies
 when they were captured. It writes to a temporary file and renames it, and
 it is refused when the workspace would have less than 16 MiB free. The
 file is then read with the files API like any other workspace file.
@@ -153,9 +156,9 @@ kind, and an older vmmd or guest ignores `capture_bodies`.
 - Requests made by service workers and shared workers are not captured in
   this round. Requests made by a page and its iframes and dedicated
   workers are.
-- A read is an action and counts toward the session's action cap. An
-  agent that polls the log often uses up actions. `--follow` in the CLI
-  polls at most once every 2 seconds.
+- A read is an action, and it counts against the session's capture reads
+  (amendment 1). `--follow` in the CLI reads every 2 seconds while
+  something changes and backs off to 30 seconds while nothing does.
 
 ## Rollout
 
@@ -180,3 +183,57 @@ as `[redacted]`.
 - **A TCP port and a preview link for the log.** Rejected. It would add a
   new route into the guest and a token scheme, where the action path
   already carries credentials, ordering and the action cap.
+
+## Amendment 1 (2026-12-06): review fixes
+
+A review of the first implementation found these problems; each is decided
+here.
+
+1. **Capture reads have their own cap.** Counting reads against the
+   session's action cap let `--follow` (a read every 2 seconds) use up a
+   Pro session's 500 actions in about 17 minutes, and then every
+   navigate or click was refused. Capture reads now count only against
+   `SandboxBrowserCaptureReadsMax[plan]` (0 / 2000 / 5000 / 5000). Other
+   actions count only against the action cap and the session's own
+   `max_actions`. Both caps are checked in the statement that takes the
+   action's seq, so two racing actions cannot both pass either one. The
+   refusal names the cap that refused it (`SandboxBrowserCaptureReadsMax`
+   or `SandboxBrowserActionsMax`). `--follow` doubles its wait, up to 30
+   seconds, while reads come back empty.
+2. **Network reads page by change, not by seq.** With a seq cursor, a
+   request read while pending was never read again, and with
+   `errors_only` one that failed after the read was never read at all.
+   Each request now has a version, bumped when it starts, ends or gets its
+   body. A network read lists requests in version order after `after`,
+   and `next_after` is the last version it looked at. A request is
+   therefore listed again when it changes. Readers keep entries by `seq`;
+   the CLI's `--follow` prints a request once, when it has ended. Console
+   entries never change and keep paging by seq.
+3. **A body read fits the output cap.** The base64 of 192 KiB is exactly
+   256 KiB, so a binary body read overflowed vmmd's output cap and came
+   back unreadable. `SandboxBrowserCaptureBodyReadMaxBytes` is now 128
+   KiB, and a text body whose JSON escaping would still pass
+   `SandboxTaskOutputMaxBytes` is cut further.
+4. **Chromium's body buffers follow the budget.** Chromium was given a
+   64 MiB body buffer for every page, iframe and worker. A page now gets
+   the session's body budget, and an iframe or worker a quarter of it
+   (`SandboxBrowserCaptureChildBufferDivisor`), at least 1 MiB.
+5. **Wider redaction.** A header or URL parameter whose name contains
+   `token`, `secret`, `password`, `passwd`, `session`, `auth`, `key`,
+   `signature`, `credential`, `csrf` or `xsrf` is redacted. So are the
+   parameters `code`, `sig`, `jwt` and `otp`. URL parameters are redacted
+   in the query and the fragment of request URLs, console source URLs and
+   the URL headers (`Location`, `Content-Location`, `Referer`, `Refresh`),
+   so HAR `queryString` holds `[redacted]` too. Some ordinary names match
+   (`author`, `keyword`); their values are lost, and no secret is kept.
+6. **Smaller fixes.**
+   - The guest forgets a body's place in the budget when its request rolls
+     off; before, a session kept every old request in that list.
+   - A capture socket that cannot be served logs and leaves the browser
+     running.
+   - `gregale_browser` says when a capture read was too large to return,
+     instead of returning nothing.
+   - The guest's remaining bounds (header, URL and text cuts, the HAR free
+     space reserve, the buffer divisor) moved to `pkg/api/limits.go` and
+     are pinned by a test. The MCP tool descriptions take their numbers
+     from there.

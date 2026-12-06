@@ -4,12 +4,14 @@
 package sandboxes_test
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
 func TestCreateStoresCaptureBodies(t *testing.T) {
@@ -56,5 +58,18 @@ func TestCreateActionRecordsCaptureReads(t *testing.T) {
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), tc.detail) {
 			t.Errorf("%s = %d %s, want 400 naming %q", tc.name, w.Code, w.Body, tc.detail)
 		}
+	}
+}
+
+// adr: 20261206083500 amendment 1 — a capture read refused at its own cap
+// names SandboxBrowserCaptureReadsMax and the plan's number of them.
+func TestCreateActionPastCaptureReadsNamesThem(t *testing.T) {
+	f := actionsFixture(t)
+	limit := api.SandboxBrowserCaptureReadsMax[api.PlanPro.PlanIndex()]
+	f.store.actionErr = &agentstore.SandboxActionsFullError{Limit: limit, CaptureReads: true}
+	w, _ := f.act(t, "sbx-web", `{"kind":"network"}`, "")
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "SandboxBrowserCaptureReadsMax") ||
+		!strings.Contains(w.Body.String(), fmt.Sprintf(`"limit":%d`, limit)) {
+		t.Fatalf("a capture read past its cap = %d %s", w.Code, w.Body.String())
 	}
 }

@@ -653,14 +653,17 @@ class Sandbox:
 
     # A browser session's network and console capture (ADR-20261206083500), a
     # Gregale extension. Each read is a browser action, so it needs a session
-    # created with browser=True and counts against its action cap.
+    # created with browser=True; it counts against the session's capture
+    # reads, not its action cap.
 
     def browser_network(
         self, *, limit: Optional[int] = None, after: int = 0, url_contains: Optional[str] = None, errors_only: bool = False
     ) -> Dict[str, Any]:
-        """The browser's recent requests, oldest first: {entries, next_after,
-        dropped, pending}. Secret header values read [redacted]; page on with
-        after=next_after."""
+        """The browser's recent requests in the order they last changed:
+        {entries, next_after, dropped, pending}. Secret header and URL
+        parameter values read [redacted]; page on with after=next_after. A
+        request listed while pending is listed again once it ends, so keep
+        entries by seq."""
         return self._browser_capture(
             {"kind": "network", "limit": limit, "after": after or None, "url_contains": url_contains or None, "errors_only": errors_only or None}
         )
@@ -672,7 +675,7 @@ class Sandbox:
         return self._browser_capture({"kind": "console", "limit": limit, "after": after or None, "level": level})
 
     def browser_network_body(self, entry: int) -> Dict[str, Any]:
-        """One request's response body, at most 192 KiB: {entry, mime_type,
+        """One request's response body, at most 128 KiB: {entry, mime_type,
         encoding, body, truncated}; encoding base64 for binary bodies. Needs
         a session created with capture_bodies=True."""
         return self._browser_capture({"kind": "network_body", "entry": entry})

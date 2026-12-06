@@ -5462,15 +5462,15 @@ var cliCommands = []cliCommand{
 			{Name: "requests", Short: "List a browser session's recent requests: status, timing and redacted headers", Positionals: []string{"<sandbox-id>"},
 				Flags: []cliFlag{
 					{Name: "limit", Short: "most requests a read lists, 1-500 (default 100)", Value: "N"},
-					{Name: "after", Short: "list requests after this seq", Value: "SEQ"},
+					{Name: "after", Short: "continue from a previous read's next_after", Value: "CURSOR"},
 					{Name: "url-contains", Short: "only requests whose URL contains this", Value: "TEXT"},
 					{Name: "errors", Short: "only failed requests and statuses of 400 or more", Bool: true},
-					{Name: "follow", Short: "keep reading new requests until interrupted", Bool: true},
+					{Name: "follow", Short: "keep reading, printing each request once it ends, until interrupted", Bool: true},
 				}, Examples: []string{"gregale sandbox browser requests 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --errors"}},
 			{Name: "logs", Short: "List a browser session's console messages and uncaught errors", Positionals: []string{"<sandbox-id>"},
 				Flags: []cliFlag{
 					{Name: "limit", Short: "most entries a read lists, 1-500 (default 100)", Value: "N"},
-					{Name: "after", Short: "list entries after this seq", Value: "SEQ"},
+					{Name: "after", Short: "continue from a previous read's next_after", Value: "CURSOR"},
 					{Name: "level", Short: "least level: all (default), warning or error", Value: "LEVEL", ClosedSet: []string{"all", "warning", "error"}},
 					{Name: "follow", Short: "keep reading new entries until interrupted", Bool: true},
 				}, Examples: []string{"gregale sandbox browser logs 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --level error --follow"}},

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -85,11 +86,27 @@ func TestGuestCaptureBoundsMatchLimits(t *testing.T) {
 		fmt.Sprintf("export const CAPTURE_BODY_READ_MAX = %d << 10;", SandboxBrowserCaptureBodyReadMaxBytes>>10),
 		fmt.Sprintf("export const CAPTURE_OUTPUT_MAX = (%d << 10) - (8 << 10);", SandboxTaskOutputMaxBytes>>10),
 		fmt.Sprintf("const CAPTURE_BODIES_MAX_MB = %d;", SandboxBrowserCaptureBodiesMaxBytes[len(SandboxBrowserCaptureBodiesMaxBytes)-1]>>20),
+		fmt.Sprintf("const CAPTURE_BODIES_DEFAULT_MB = %d;", SandboxBrowserCaptureBodiesMaxBytes[PlanHobby.PlanIndex()]>>20),
+		fmt.Sprintf("const CAPTURE_HEADER_MAX = %d;", SandboxBrowserCaptureHeaderMaxChars),
+		fmt.Sprintf("const CAPTURE_URL_MAX = %d;", SandboxBrowserCaptureURLMaxChars),
+		fmt.Sprintf("const CAPTURE_TEXT_MAX = %d;", SandboxBrowserCaptureTextMaxChars),
+		fmt.Sprintf("const CAPTURE_CHILD_BUFFER_DIVISOR = %d;", SandboxBrowserCaptureChildBufferDivisor),
+		fmt.Sprintf("const HAR_FREE_RESERVE = %d << 20;", SandboxBrowserCaptureHARFreeReserveBytes>>20),
 		fmt.Sprintf("export const CAPTURE_KINDS = ['%s'];", strings.Join(SandboxBrowserCaptureKinds, "', '")),
 		fmt.Sprintf("const CAPTURE_LEVELS = ['%s'];", strings.Join(SandboxBrowserConsoleLevels, "', '")),
 	} {
 		if !strings.Contains(string(src), want) {
 			t.Errorf("gregale-browser.mjs does not hold %q", want)
 		}
+	}
+}
+
+// TestCaptureBodyReadFitsTheOutputCap keeps a network_body answer, base64
+// and act's fields included, under vmmd's output cap (ADR-20261206083500
+// amendment 1).
+func TestCaptureBodyReadFitsTheOutputCap(t *testing.T) {
+	if n := base64.StdEncoding.EncodedLen(SandboxBrowserCaptureBodyReadMaxBytes) + 16<<10; n > SandboxTaskOutputMaxBytes {
+		t.Fatalf("a %d-byte body read encodes to about %d bytes, over the %d-byte output cap", SandboxBrowserCaptureBodyReadMaxBytes, n,
+			SandboxTaskOutputMaxBytes)
 	}
 }

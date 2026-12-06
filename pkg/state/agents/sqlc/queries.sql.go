@@ -3046,10 +3046,15 @@ INSERT INTO sandbox_actions (session_id, account_id, seq, kind, args, idempotenc
 SELECT sb.id, sb.account_id, n.next_seq,
   $1::text, $2::jsonb, $3::text
  FROM sandbox_sessions sb
- CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq FROM sandbox_actions a WHERE a.session_id = sb.id) n
- WHERE sb.id = $4::text::uuid AND sb.account_id = $5::text::uuid
+ CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq,
+   count(*) FILTER (WHERE a.kind = ANY($4::text[])) AS capture_reads,
+   count(*) FILTER (WHERE a.kind <> ALL($4::text[])) AS actions
+   FROM sandbox_actions a WHERE a.session_id = sb.id) n
+ WHERE sb.id = $5::text::uuid AND sb.account_id = $6::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
- AND n.next_seq <= least($6::integer, coalesce(sb.max_actions, $6::integer))
+ AND CASE WHEN $1::text = ANY($4::text[])
+   THEN n.capture_reads < $7::integer
+   ELSE n.actions < least($7::integer, coalesce(sb.max_actions, $7::integer)) END
 ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 RETURNING id::text AS id, seq
 `
@@ -3058,6 +3063,7 @@ type InsertSandboxAPIActionParams struct {
 	Kind           string
 	Args           []byte
 	IdempotencyKey string
+	CaptureKinds   []string
 	SessionID      string
 	AccountID      string
 	MaxActions     int32
@@ -3070,15 +3076,19 @@ type InsertSandboxAPIActionRow struct {
 
 // ADR-20261128180713 §3: the HTTP API records an action as the session's
 // next, once per Idempotency-Key, while the session is live and has fewer
-// than max_actions. Seqs run 1..n, so the next seq past max_actions is
-// the cap, checked in the same statement that takes the seq: two actions
-// racing for the last one cannot both pass. A session that ended or is
-// full inserts nothing (no row, like a repeat).
+// than max_actions of its kind. A capture read counts only capture reads,
+// against max_actions alone; any other action counts the others, against
+// the session's own max_actions too (ADR-20261206083500 amendment 1). The
+// count is checked in the same statement that takes the seq: two actions
+// racing for the last one read the same max(seq), so one of them fails on
+// (session_id, seq) and retries against the new count. A session that
+// ended or is full inserts nothing (no row, like a repeat).
 func (q *Queries) InsertSandboxAPIAction(ctx context.Context, db DBTX, arg InsertSandboxAPIActionParams) (InsertSandboxAPIActionRow, error) {
 	row := db.QueryRow(ctx, insertSandboxAPIAction,
 		arg.Kind,
 		arg.Args,
 		arg.IdempotencyKey,
+		arg.CaptureKinds,
 		arg.SessionID,
 		arg.AccountID,
 		arg.MaxActions,
@@ -7081,38 +7091,44 @@ func (q *Queries) SandboxActionByIdempotencyKey(ctx context.Context, db DBTX, ar
 
 const sandboxActionThread = `-- name: SandboxActionThread :one
 SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
-  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id)::integer AS actions, sb.record,
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind <> ALL($1::text[]))::integer AS actions,
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = ANY($1::text[]))::integer AS capture_reads,
+  sb.record,
   (coalesce(sb.desktop_resolution, '') <> '')::boolean AS desktop, coalesce(sb.max_actions, 0)::integer AS max_actions
  FROM sandbox_sessions sb JOIN sandbox_actions a ON a.session_id = sb.id AND a.seq = 1
- WHERE sb.id = $1::text::uuid AND sb.account_id = $2::text::uuid
+ WHERE sb.id = $2::text::uuid AND sb.account_id = $3::text::uuid
 `
 
 type SandboxActionThreadParams struct {
-	SessionID string
-	AccountID string
+	CaptureKinds []string
+	SessionID    string
+	AccountID    string
 }
 
 type SandboxActionThreadRow struct {
-	State      string
-	EndpointID string
-	ThreadID   string
-	Actions    int32
-	Record     bool
-	Desktop    bool
-	MaxActions int32
+	State        string
+	EndpointID   string
+	ThreadID     string
+	Actions      int32
+	CaptureReads int32
+	Record       bool
+	Desktop      bool
+	MaxActions   int32
 }
 
 // ADR-20261117065818 §3: the thread a gregale_browser session answers (its
 // first action's), its state, and how many actions it has had. A session
 // the HTTP API drives answers no thread: its endpoint and thread are ”.
+// Capture reads are counted apart (ADR-20261206083500 amendment 1).
 func (q *Queries) SandboxActionThread(ctx context.Context, db DBTX, arg SandboxActionThreadParams) (SandboxActionThreadRow, error) {
-	row := db.QueryRow(ctx, sandboxActionThread, arg.SessionID, arg.AccountID)
+	row := db.QueryRow(ctx, sandboxActionThread, arg.CaptureKinds, arg.SessionID, arg.AccountID)
 	var i SandboxActionThreadRow
 	err := row.Scan(
 		&i.State,
 		&i.EndpointID,
 		&i.ThreadID,
 		&i.Actions,
+		&i.CaptureReads,
 		&i.Record,
 		&i.Desktop,
 		&i.MaxActions,

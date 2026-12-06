@@ -112,3 +112,24 @@ func TestSandboxBrowserCaptureReads(t *testing.T) {
 		t.Fatalf("a refused command sent a read: %+v", f.reqs[4:])
 	}
 }
+
+// adr: 20261206083500 amendment 1 — a network read lists a request again
+// when it changes; --follow prints each request once, when it has ended.
+func TestSandboxBrowserFollowPrintsARequestOnceItEnds(t *testing.T) {
+	main.ResetJSONOut(t)
+	printed := map[int64]bool{}
+	out, restore := main.CaptureStdout(t)
+	for _, page := range []string{
+		`{"entries":[{"seq":1,"state":"pending","method":"GET","url":"https://e.com/a"},{"seq":2,"state":"done","status":200,"method":"GET","url":"https://e.com/b"}],"next_after":2}`,
+		`{"entries":[{"seq":2,"state":"done","status":200,"method":"GET","url":"https://e.com/b"},{"seq":1,"state":"failed","error":"net::ERR_FAILED","method":"GET","url":"https://e.com/a"}],"next_after":4}`,
+	} {
+		if _, err := main.PrintCapturePage(json.RawMessage(page), "network", printed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restore()
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], "https://e.com/b") || !strings.Contains(lines[1], "net::ERR_FAILED") {
+		t.Fatalf("follow printed:\n%s", out)
+	}
+}

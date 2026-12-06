@@ -382,3 +382,45 @@ func TestBrowserCaptureReads(t *testing.T) {
 		t.Fatalf("a large body %v", results[2])
 	}
 }
+
+// adr: 20261206083500 amendment 1 — capture reads count apart from actions:
+// a session that ran its actions still reads its capture, and one that ran
+// its capture reads still acts.
+func TestBrowserCaptureReadsHaveTheirOwnCap(t *testing.T) {
+	f, _, sessions := newBrowserFixture(t)
+	limit := api.SandboxBrowserCaptureReadsMax[api.PlanPro.PlanIndex()]
+	sessions.threads["sbx-reads"] = agentstore.SandboxThread{State: "ready", EndpointID: "ep-1", ThreadID: "t-1", Actions: 1, CaptureReads: limit}
+	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: "ep-1", ThreadID: "t-1"})
+	caller := keyCaller(callbackAccount)
+	if code := f.invokeAs(t, browserInvocation(token, "t-1", "c1", map[string]any{"action": "console", "session_id": "sbx-full"}), &caller); code != http.StatusOK ||
+		len(sessions.actions) != 1 || len(f.inbox.messages) != 0 {
+		t.Fatalf("a read on a session that ran its actions = %d, actions %d, inbox %d", code, len(sessions.actions), len(f.inbox.messages))
+	}
+	f.invokeAs(t, browserInvocation(token, "t-1", "c2", map[string]any{"action": "network", "session_id": "sbx-reads"}), &caller)
+	want := fmt.Sprintf("gregale_browser: the session ran its %d capture reads", limit)
+	if len(f.inbox.messages) != 1 || !strings.HasPrefix(resultText(t, f.inbox.messages[0]), want) {
+		t.Fatalf("a read past its cap: inbox %d", len(f.inbox.messages))
+	}
+	if f.invokeAs(t, browserInvocation(token, "t-1", "c3", map[string]any{"action": "snapshot", "session_id": "sbx-reads"}), &caller); len(sessions.actions) != 2 {
+		t.Fatalf("an action on a session that ran its capture reads was refused: %+v", sessions.actions)
+	}
+}
+
+// adr: 20261206083500 amendment 1 — a capture read too large to return
+// even cut down says so, instead of answering nothing.
+func TestBrowserCaptureTooLargeSaysSo(t *testing.T) {
+	f, _, sessions := newBrowserFixture(t)
+	zero := 0
+	huge, _ := json.Marshal(map[string]any{"entries": []map[string]any{{"seq": 1, "url": "https://e.com/" + strings.Repeat("u", 300_000)}},
+		"next_after": 1})
+	end := actionEnd("a-9", "sbx-1", "call_9", "network", 9, &zero, string(huge))
+	end.Call.IssuedAt = f.now
+	sessions.ends = []agentstore.SandboxActionEnd{end}
+	if settled, err := f.h.DeliverSandboxActions(context.Background()); err != nil || settled != 1 || len(f.inbox.messages) != 1 {
+		t.Fatalf("deliver = %d, %v", settled, err)
+	}
+	r := runResult(t, f.inbox.messages[0])
+	if r["capture"] != nil || !strings.Contains(fmt.Sprint(r["error"]), "too large for one message") || r["result_url"] == nil {
+		t.Fatalf("a capture too large to return %v", r)
+	}
+}

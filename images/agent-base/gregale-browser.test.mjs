@@ -700,7 +700,9 @@ test('capture keeps a request through response, redirect, finish and failure', (
   const page = store.networkPage();
   assert.equal(page.entries.length, 4);
   assert.equal(page.pending, 1);
-  assert.equal(page.next_after, 4);
+  // Versions: a 1, a's redirect 2, the new a 3 and its finish 4, b 5 and
+  // its failure 6, c 7.
+  assert.equal(page.next_after, 7);
   const [old, now, failed, pending] = page.entries;
   assert.deepEqual([old.state, old.status, old.duration_ms], ['done', 301, 500]);
   assert.equal(old.request_headers.Authorization, '[redacted]');
@@ -714,9 +716,30 @@ test('capture keeps a request through response, redirect, finish and failure', (
 
   assert.deepEqual(store.networkPage({ errorsOnly: true }).entries.map((e) => e.seq), [3]);
   assert.deepEqual(store.networkPage({ urlContains: 'api.' }).entries.map((e) => e.seq), [3]);
-  assert.deepEqual(store.networkPage({ after: 2, limit: 1 }).entries.map((e) => e.seq), [3]);
-  assert.equal(store.networkPage({ after: 2, limit: 1 }).next_after, 3);
-  assert.deepEqual(store.networkPage({ after: 4 }), { entries: [], next_after: 4, dropped: 0, pending: 1 });
+  assert.deepEqual(store.networkPage({ after: 4, limit: 1 }).entries.map((e) => e.seq), [3]);
+  assert.equal(store.networkPage({ after: 4, limit: 1 }).next_after, 6);
+  assert.deepEqual(store.networkPage({ after: 7 }), { entries: [], next_after: 7, dropped: 0, pending: 1 });
+});
+
+test('a request read while pending is read again once it ends', () => {
+  const store = capture.captureStore();
+  sent(store, 'a', 'https://e.com/a');
+  sent(store, 'b', 'https://e.com/b');
+  const first = store.networkPage();
+  assert.deepEqual(first.entries.map((e) => [e.seq, e.state]), [[1, 'pending'], [2, 'pending']]);
+  const errors = store.networkPage({ errorsOnly: true });
+  assert.deepEqual(errors.entries, []);
+  assert.equal(errors.next_after, 2, 'a cursor past entries that do not match yet');
+
+  store.response('b', { response: { status: 500, headers: {} } });
+  store.finished('b', { encodedDataLength: 1, timestamp: 11 });
+  const next = store.networkPage({ after: first.next_after });
+  assert.deepEqual(next.entries.map((e) => [e.seq, e.state, e.status]), [[2, 'done', 500]]);
+  assert.deepEqual(store.networkPage({ errorsOnly: true, after: errors.next_after }).entries.map((e) => e.seq), [2],
+    'an error that ended after a read still reaches an --errors reader');
+  store.failed('a', { errorText: 'net::ERR_FAILED', timestamp: 12 });
+  assert.deepEqual(store.networkPage({ after: next.next_after }).entries.map((e) => [e.seq, e.state]), [[1, 'failed']]);
+  assert.deepEqual(store.networkPage().entries.map((e) => e.seq), [2, 1], 'a read lists requests in the order they last changed');
 });
 
 test('capture rolls the oldest requests and console entries off', () => {
@@ -767,7 +790,22 @@ test('headers and texts are cut, secret headers redacted', () => {
   assert.ok(capture.secretHeader('Cookie'));
   assert.ok(capture.secretHeader('x-github-token'));
   assert.ok(capture.secretHeader('X-Client-Secret'));
+  for (const name of ['apikey', 'X-Access-Key', 'X-Auth', 'X-Amz-Signature', 'X-Credential']) {
+    assert.ok(capture.secretHeader(name), name);
+  }
   assert.ok(!capture.secretHeader('Content-Type'));
+  assert.equal(capture.redactURL('https://e.com/cb?code=abc&state=1&access_token=t&X-Amz-Signature=s#id_token=j&x=1'),
+    'https://e.com/cb?code=[redacted]&state=1&access_token=[redacted]&X-Amz-Signature=[redacted]#id_token=[redacted]&x=1');
+  assert.equal(capture.redactURL('https://e.com/a?q=1'), 'https://e.com/a?q=1');
+  assert.equal(capture.redactURL('data:text/plain,a?token=1'), 'data:text/plain,a?token=1');
+  assert.equal(capture.redactHeaders({ Location: 'https://e.com/next?sig=x&p=1' }).Location, 'https://e.com/next?sig=[redacted]&p=1');
+  const redacted = capture.captureStore();
+  sent(redacted, 'u', 'https://api.e.com/v1?apikey=SECRET&q=1');
+  redacted.console('T1', { level: 'info', source: 'console', text: 'x', url: 'https://e.com/app.js?token=SECRET' });
+  assert.ok(!JSON.stringify([redacted.networkPage(), redacted.consolePage(), redacted.har()]).includes('SECRET'));
+  assert.equal(redacted.har().log.entries.length, 0);
+  redacted.finished('u', { encodedDataLength: 1, timestamp: 11 });
+  assert.deepEqual(redacted.har().log.entries[0].request.queryString, [{ name: 'apikey', value: '[redacted]' }, { name: 'q', value: '1' }]);
   const h = capture.redactHeaders({ 'Content-Type': 'text/html', 'Proxy-Authorization': 'Basic x', 'X-Long': 'y'.repeat(2000) });
   assert.deepEqual(Object.keys(h), ['Content-Type', 'Proxy-Authorization', 'X-Long']);
   assert.equal(h['Proxy-Authorization'], '[redacted]');
@@ -819,6 +857,28 @@ test('bodies are kept only when asked, within the budget, oldest dropped first',
   const read = big.body(1);
   assert.equal(read.truncated, true);
   assert.equal(read.body.length, capture.CAPTURE_BODY_READ_MAX);
+
+  // Any body's answer fits vmmd's output cap: base64, and text JSON escapes.
+  const bin = capture.captureStore({ bodies: true, bodiesMax: 4 << 20 });
+  for (const [k, data, base64] of [['b', Buffer.alloc(capture.CAPTURE_BODY_MAX, 7).toString('base64'), true],
+    ['t', '\u0001'.repeat(capture.CAPTURE_BODY_MAX), false]]) {
+    const e = sent(bin, k, `https://e.com/${k}`);
+    bin.finished(k, { encodedDataLength: 1, timestamp: 11 });
+    assert.equal(bin.setBody(e, data, base64), true);
+    const out = bin.body(e.seq);
+    assert.ok(Buffer.byteLength(JSON.stringify(out)) <= capture.CAPTURE_OUTPUT_MAX, k);
+    assert.equal(out.truncated, true);
+    assert.ok(out.body.length > 0);
+  }
+
+  // A body leaves the budget's list when its request rolls off.
+  const rolling = capture.captureStore({ bodies: true, bodiesMax: 1 << 20, requestsMax: 3 });
+  for (let i = 0; i < 50; i++) {
+    const e = sent(rolling, `r${i}`, `https://e.com/${i}`);
+    rolling.finished(`r${i}`, { encodedDataLength: 2, timestamp: 11 });
+    rolling.setBody(e, '{}', false);
+  }
+  assert.deepEqual(rolling.held(), { bodies: 3, bytes: 6 });
 
   const posted = capture.captureStore({ bodies: true });
   posted.request('p', 'T1', { requestId: 'p', timestamp: 1, wallTime: 1, request: { method: 'POST', url: 'https://e.com/p', postData: 'a=1',
@@ -872,6 +932,19 @@ test('capture settings and page commands', () => {
   assert.deepEqual(capture.capturePageCommands('page', false).map(([m]) => m), ['Network.enable', 'Runtime.enable', 'Log.enable', 'Target.setAutoAttach']);
   assert.deepEqual(capture.capturePageCommands('worker', true).map(([m]) => m), ['Network.enable', 'Runtime.enable']);
   assert.equal(capture.capturePageCommands('page', true)[0][1].maxResourceBufferSize, capture.CAPTURE_BODY_MAX);
+  // Chromium buffers bodies within the session's budget.
+  assert.deepEqual(capture.capturePageCommands('page', true, 16 << 20)[0][1], { maxTotalBufferSize: 16 << 20, maxResourceBufferSize: 1 << 20 });
+  assert.deepEqual(capture.capturePageCommands('iframe', true, 16 << 20)[0][1], { maxTotalBufferSize: 4 << 20, maxResourceBufferSize: 1 << 20 });
+  assert.deepEqual(capture.capturePageCommands('worker', true, 2 << 20)[0][1], { maxTotalBufferSize: 1 << 20, maxResourceBufferSize: 1 << 20 });
+  assert.deepEqual(capture.capturePageCommands('page', false, 16 << 20)[0][1], {});
+});
+
+test('a capture socket that cannot be served leaves start running', async () => {
+  const logged = [];
+  const server = capture.captureServer(capture.captureStore(), join(tmpdir(), 'gb-no-such-dir', 'x', 'capture.sock'), (m) => logged.push(m));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(server.listening, false);
+  assert.match(logged.join(''), /network capture reads are off/);
 });
 
 test('watchCapture feeds flattened page events, keyed by session, and fetches bodies', async () => {
@@ -893,7 +966,7 @@ test('watchCapture feeds flattened page events, keyed by session, and fetches bo
   listeners.get('Runtime.consoleAPICalled')({ type: 'warning', args: [{ type: 'string', value: 'w' }] }, 'S1');
   await new Promise((r) => setImmediate(r));
   const page = store.networkPage();
-  assert.deepEqual(page.entries.map((e) => [e.tab, e.state]), [['PAGE1', 'done'], ['', 'pending']]);
+  assert.deepEqual(page.entries.map((e) => [e.tab, e.state]), [['', 'pending'], ['PAGE1', 'done']]);
   assert.deepEqual(sends, [['Network.getResponseBody', { requestId: '1' }, 'S1']]);
   assert.equal(store.body(1).body, 'ok');
   assert.equal(store.consolePage().entries[0].tab, 'PAGE1');

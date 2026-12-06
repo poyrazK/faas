@@ -484,7 +484,7 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
             run();
             return;
           }
-          withinMs(apply(capturePageCommands(type, capture.bodies), sessionId), 5_000).finally(run);
+          withinMs(apply(capturePageCommands(type, capture.bodies, capture.bodiesMax), sessionId), 5_000).finally(run);
           return;
         }
         if (type !== 'page') {
@@ -500,7 +500,7 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
             .then((created) => (localeOwnsPage(targetInfo, created) ? commands : []));
         // The page runs once its overrides and capture are applied, or
         // after 5 s if one never answers, so no page stays paused for good.
-        withinMs(own.then((list) => apply([...capturePageCommands(type, capture.bodies), ...list], sessionId)), 5_000).finally(run);
+        withinMs(own.then((list) => apply([...capturePageCommands(type, capture.bodies, capture.bodiesMax), ...list], sessionId)), 5_000).finally(run);
       });
       cdp.on('Target.detachedFromTarget', ({ sessionId }) => tabOf.delete(sessionId));
       if (settings.geo) {
@@ -3073,13 +3073,17 @@ const CAPTURE_READ_MAX = 500;
 const CAPTURE_READ_DEFAULT = 100;
 export const CAPTURE_BODY_MAX = 1 << 20;
 const CAPTURE_REQUEST_BODY_MAX = 64 << 10;
-export const CAPTURE_BODY_READ_MAX = 192 << 10;
+export const CAPTURE_BODY_READ_MAX = 128 << 10;
 // A read's answer stays under vmmd's output cap (SandboxTaskOutputMaxBytes)
 // with room for act's own fields.
 export const CAPTURE_OUTPUT_MAX = (256 << 10) - (8 << 10);
 const CAPTURE_HEADER_MAX = 1024;
 const CAPTURE_URL_MAX = 4096;
 const CAPTURE_TEXT_MAX = 4096;
+// An iframe's or worker's Chromium body buffer is this fraction of the
+// session's budget; a page's is all of it.
+const CAPTURE_CHILD_BUFFER_DIVISOR = 4;
+// The smallest plan budget, for a start that was given none.
 const CAPTURE_BODIES_DEFAULT_MB = 16;
 const CAPTURE_BODIES_MAX_MB = 64;
 const CAPTURE_LEVELS = ['all', 'warning', 'error'];
@@ -3094,12 +3098,60 @@ export function captureSettings(env = process.env) {
 }
 
 const SECRET_HEADERS = new Set(['cookie', 'set-cookie', 'authorization', 'proxy-authorization', 'x-api-key', 'x-auth-token', 'x-csrf-token']);
-const SECRET_HEADER_WORDS = ['token', 'secret', 'password', 'session', 'api-key'];
+// A header or URL parameter whose name contains one of these is secret.
+// Some ordinary names match too (author, keyword); their values are lost,
+// never a secret kept.
+const SECRET_WORDS = ['token', 'secret', 'password', 'passwd', 'session', 'auth', 'key', 'signature', 'credential', 'csrf', 'xsrf'];
+// URL parameters named exactly these are secret too: OAuth codes and
+// signed URLs' signatures.
+const SECRET_PARAMS = new Set(['code', 'sig', 'jwt', 'otp']);
+// Headers that carry a URL, whose secret parameters are redacted.
+const URL_HEADERS = new Set(['location', 'content-location', 'referer', 'refresh']);
 
 // secretHeader reports whether a header's value is never kept (§2).
 export function secretHeader(name) {
   const n = String(name).toLowerCase();
-  return SECRET_HEADERS.has(n) || SECRET_HEADER_WORDS.some((w) => n.includes(w));
+  return SECRET_HEADERS.has(n) || SECRET_WORDS.some((w) => n.includes(w));
+}
+
+// secretParam reports whether a query or fragment parameter's value is
+// never kept (§2).
+export function secretParam(name) {
+  const n = String(name).toLowerCase();
+  return SECRET_PARAMS.has(n) || SECRET_WORDS.some((w) => n.includes(w));
+}
+
+function redactPairs(part) {
+  return part.split('&').map((pair) => {
+    const eq = pair.indexOf('=');
+    if (eq < 0) {
+      return pair;
+    }
+    let name = pair.slice(0, eq);
+    try {
+      name = decodeURIComponent(name.replace(/\+/g, ' '));
+    } catch {
+      // A malformed escape: match the name as written.
+    }
+    return secretParam(name) ? `${pair.slice(0, eq)}=[redacted]` : pair;
+  }).join('&');
+}
+
+// redactURL is url with its secret query and fragment parameters'
+// values [redacted]; the rest of it is kept as written.
+export function redactURL(url) {
+  const s = String(url ?? '');
+  if (s.startsWith('data:')) {
+    return s;
+  }
+  const hash = s.indexOf('#');
+  let base = hash >= 0 ? s.slice(0, hash) : s;
+  const fragment = hash >= 0 ? `#${redactPairs(s.slice(hash + 1))}` : '';
+  const q = base.indexOf('?');
+  if (q >= 0) {
+    base = `${base.slice(0, q)}?${redactPairs(base.slice(q + 1))}`;
+  }
+  return base + fragment;
 }
 
 // cut is s within max characters and whether it was cut.
@@ -3120,7 +3172,7 @@ export function redactHeaders(headers) {
       out[name] = '[redacted]';
       continue;
     }
-    const c = cut(value, CAPTURE_HEADER_MAX);
+    const c = cut(URL_HEADERS.has(name.toLowerCase()) ? redactURL(value) : value, CAPTURE_HEADER_MAX);
     out[name] = c.truncated ? `${c.text} [truncated]` : c.text;
   }
   return out;
@@ -3164,7 +3216,10 @@ function bodyBytes(data, base64) {
 }
 
 // captureStore is start's buffer: requests keyed by their CDP session and
-// request ID while they run, kept in seq order, oldest dropped first.
+// request ID while they run, kept in seq order, oldest dropped first. Each
+// request also has a version, bumped whenever it changes (it starts, ends
+// or gets its body); network reads page by version, so a request read while
+// pending is read again once it ends.
 export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = CAPTURE_CONSOLE_MAX, bodies = false,
   bodiesMax = CAPTURE_BODIES_DEFAULT_MB << 20 } = {}) {
   const requests = [];
@@ -3172,9 +3227,11 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
   const logs = [];
   let requestSeq = 0;
   let consoleSeq = 0;
+  let version = 0;
   let requestsDropped = 0;
   let consoleDropped = 0;
-  const withBody = [];
+  // The requests holding a body, oldest kept first.
+  const withBody = new Set();
   let heldBytes = 0;
 
   const dropBody = (e) => {
@@ -3182,8 +3239,10 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
       heldBytes -= e.body.held;
       e.body = undefined;
     }
+    withBody.delete(e);
   };
   const close = (e, timestamp) => {
+    e.version = ++version;
     live.delete(e.key);
     if (Number.isFinite(timestamp) && Number.isFinite(e.t0)) {
       e.durationMS = Math.max(0, Math.round((timestamp - e.t0) * 10_000) / 10);
@@ -3201,6 +3260,7 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
   };
   return {
     bodies,
+    bodiesMax,
     request(key, tab, p) {
       const prior = live.get(key);
       if (prior && p.redirectResponse) {
@@ -3209,8 +3269,8 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
         close(prior, p.timestamp);
       }
       const req = p.request || {};
-      const url = cut(`${req.url || ''}${req.urlFragment || ''}`, CAPTURE_URL_MAX);
-      const e = { key, seq: ++requestSeq, tab, state: 'pending', method: req.method || 'GET', url: url.text, urlTruncated: url.truncated,
+      const url = cut(redactURL(`${req.url || ''}${req.urlFragment || ''}`), CAPTURE_URL_MAX);
+      const e = { key, seq: ++requestSeq, version: ++version, tab, state: 'pending', method: req.method || 'GET', url: url.text, urlTruncated: url.truncated,
         type: p.type || '', initiator: p.initiator?.type || '', startedAt: new Date((p.wallTime || Date.now() / 1000) * 1000).toISOString(),
         t0: p.timestamp, requestHeaders: redactHeaders(req.headers), fromCache: false };
       if (typeof req.postData === 'string') {
@@ -3277,15 +3337,19 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
       const held = Buffer.byteLength(data);
       e.body = { data, base64: Boolean(base64), held };
       heldBytes += held;
-      withBody.push(e);
-      while (heldBytes > bodiesMax && withBody.length > 0) {
-        dropBody(withBody.shift());
+      withBody.add(e);
+      while (heldBytes > bodiesMax && withBody.size > 0) {
+        dropBody(withBody.values().next().value);
       }
-      return Boolean(e.body);
+      if (!e.body) {
+        return false;
+      }
+      e.version = ++version;
+      return true;
     },
     console(tab, entry) {
       const text = cut(entry.text, CAPTURE_TEXT_MAX);
-      const url = cut(entry.url, CAPTURE_URL_MAX);
+      const url = cut(redactURL(entry.url), CAPTURE_URL_MAX);
       const at = Number.isFinite(entry.time) ? new Date(entry.time) : new Date();
       logs.push({ seq: ++consoleSeq, tab, time: at.toISOString(), level: entry.level, source: entry.source, text: text.text,
         textTruncated: text.truncated, url: url.text, line: entry.line || 0 });
@@ -3294,14 +3358,17 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
         consoleDropped++;
       }
     },
+    // networkPage lists requests in the order they last changed, after
+    // the version a previous read's next_after named: a request read while
+    // pending comes again once it ends, so a reader keeps an entry by seq.
     networkPage({ limit = CAPTURE_READ_DEFAULT, after = 0, urlContains = '', errorsOnly = false } = {}, maxBytes = CAPTURE_OUTPUT_MAX) {
-      const match = (e) => e.seq > after && (!urlContains || e.url.includes(urlContains)) &&
-        (!errorsOnly || e.state === 'failed' || e.status >= 400);
-      return page(requests, match, networkView, limit, after, maxBytes, { dropped: requestsDropped, pending: live.size });
+      const match = (e) => (!urlContains || e.url.includes(urlContains)) && (!errorsOnly || e.state === 'failed' || e.status >= 400);
+      const changed = requests.filter((e) => e.version > after).sort((a, b) => a.version - b.version);
+      return page(changed, (e) => e.version, match, networkView, limit, after, maxBytes, { dropped: requestsDropped, pending: live.size });
     },
     consolePage({ limit = CAPTURE_READ_DEFAULT, after = 0, level = 'all' } = {}, maxBytes = CAPTURE_OUTPUT_MAX) {
-      const match = (e) => e.seq > after && (level === 'all' || e.level === 'error' || (level === 'warning' && e.level === 'warning'));
-      return page(logs, match, consoleView, limit, after, maxBytes, { dropped: consoleDropped });
+      const match = (e) => level === 'all' || e.level === 'error' || (level === 'warning' && e.level === 'warning');
+      return page(logs, (e) => e.seq, match, consoleView, limit, after, maxBytes, { dropped: consoleDropped });
     },
     body(seq) {
       if (!bodies) {
@@ -3315,27 +3382,42 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
         throw new Error(`request ${seq} has no kept body: it is pending, had none, was over ${CAPTURE_BODY_MAX >> 20} MiB or was dropped for newer ones`);
       }
       const raw = e.body.base64 ? Buffer.from(e.body.data, 'base64') : Buffer.from(e.body.data);
-      const truncated = raw.length > CAPTURE_BODY_READ_MAX;
-      const part = raw.subarray(0, CAPTURE_BODY_READ_MAX);
-      return { entry: seq, mime_type: e.mimeType || '', encoding: e.body.base64 ? 'base64' : 'text',
-        body: e.body.base64 ? part.toString('base64') : part.toString('utf8'), truncated };
+      // A text body JSON escapes heavily (control characters) is cut
+      // further, so the answer always fits vmmd's output cap.
+      for (let n = Math.min(raw.length, CAPTURE_BODY_READ_MAX); ; n = Math.floor(n * 3 / 4)) {
+        const part = raw.subarray(0, n);
+        const out = { entry: seq, mime_type: e.mimeType || '', encoding: e.body.base64 ? 'base64' : 'text',
+          body: e.body.base64 ? part.toString('base64') : part.toString('utf8'), truncated: n < raw.length };
+        if (n === 0 || Buffer.byteLength(JSON.stringify(out)) <= CAPTURE_OUTPUT_MAX) {
+          return out;
+        }
+      }
     },
     har() {
       return harLog(requests.filter((e) => e.state !== 'pending'));
     },
+    // held is the bodies kept and their bytes.
+    held() {
+      return { bodies: withBody.size, bytes: heldBytes };
+    },
   };
 }
 
-// page is up to limit entries matching, within maxBytes of JSON. next_after
-// continues after the last entry returned, or after everything kept when
-// nothing more matched.
-function page(list, match, view, limit, after, maxBytes, extra) {
+// page is up to limit entries of list (in cursor order) past after that
+// match, within maxBytes of JSON. next_after is the cursor of the last
+// entry it looked at: one returned, or one that did not match.
+function page(list, cursor, match, view, limit, after, maxBytes, extra) {
   const want = Math.min(Math.max(limit || CAPTURE_READ_DEFAULT, 1), CAPTURE_READ_MAX);
   const entries = [];
   let bytes = 256;
-  let nextAfter = list.length > 0 ? Math.max(after, list[list.length - 1].seq) : after;
+  let nextAfter = after;
   for (const e of list) {
+    const c = cursor(e);
+    if (c <= after) {
+      continue;
+    }
     if (!match(e)) {
+      nextAfter = c;
       continue;
     }
     const v = view(e);
@@ -3349,11 +3431,11 @@ function page(list, match, view, limit, after, maxBytes, extra) {
       size = Buffer.byteLength(JSON.stringify(v)) + 1;
     }
     if (entries.length >= want || bytes + size > maxBytes) {
-      nextAfter = entries.length > 0 ? entries[entries.length - 1].seq : after;
       break;
     }
     entries.push(v);
     bytes += size;
+    nextAfter = c;
   }
   return { entries, next_after: nextAfter, ...extra };
 }
@@ -3457,9 +3539,12 @@ export function harLog(entries) {
 
 // capturePageCommands enable capture on an attached target: a page or an
 // iframe also auto-attaches its own children (out-of-process iframes and
-// dedicated workers), paused, so their first requests are seen too.
-export function capturePageCommands(type, bodies) {
-  const network = ['Network.enable', bodies ? { maxTotalBufferSize: 64 << 20, maxResourceBufferSize: CAPTURE_BODY_MAX } : {}];
+// dedicated workers), paused, so their first requests are seen too. With
+// bodies, Chromium buffers at most the session's budget of them for a page
+// and a fraction of it for an iframe or worker.
+export function capturePageCommands(type, bodies, bodiesMax = CAPTURE_BODIES_DEFAULT_MB << 20) {
+  const total = type === 'page' ? bodiesMax : Math.max(CAPTURE_BODY_MAX, Math.floor(bodiesMax / CAPTURE_CHILD_BUFFER_DIVISOR));
+  const network = ['Network.enable', bodies ? { maxTotalBufferSize: total, maxResourceBufferSize: Math.min(CAPTURE_BODY_MAX, total) } : {}];
   if (type === 'worker') {
     return [network, ['Runtime.enable', {}]];
   }
@@ -3502,9 +3587,9 @@ export function captureQuery(params) {
     level: params.get('level') || 'all', entry: int('entry') };
 }
 
-// captureServer serves store on a unix socket only start's user reaches.
-export function captureServer(store, path = captureSocket()) {
-  rmSync(path, { force: true });
+// captureServer serves store on a unix socket only start's user reaches. A
+// socket it cannot serve leaves the browser running without capture reads.
+export function captureServer(store, path = captureSocket(), log = (m) => process.stderr.write(m)) {
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://capture');
     const q = captureQuery(u.searchParams);
@@ -3535,6 +3620,13 @@ export function captureServer(store, path = captureSocket()) {
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(out));
   });
+  server.on('error', (err) => log(`gregale-browser: network capture reads are off: ${err.message}\n`));
+  try {
+    rmSync(path, { force: true });
+  } catch (err) {
+    server.emit('error', err);
+    return server;
+  }
   server.listen(path);
   return server;
 }

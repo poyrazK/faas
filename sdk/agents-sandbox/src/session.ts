@@ -890,9 +890,11 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
   }
 
   /**
-   * Lists the browser's recent requests, oldest first (ADR-20261206083500):
-   * method, URL, status, timing, sizes and headers, secret values redacted.
-   * Page on with `after: page.nextAfter`. Each read counts as an action.
+   * Lists the browser's recent requests in the order they last changed
+   * (ADR-20261206083500): method, URL, status, timing, sizes and headers,
+   * secret values redacted. Page on with `after: page.nextAfter`; a request
+   * listed while pending is listed again once it ends, so keep entries by
+   * `seq`. Each read counts against the session's capture reads.
    */
   async browserNetwork(
     options: { limit?: number; after?: number; urlContains?: string; errorsOnly?: boolean } = {},
@@ -910,7 +912,7 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
     return { entries: r.entries, nextAfter: r.next_after, dropped: r.dropped };
   }
 
-  /** Reads one request's response body (at most 192 KiB); needs a session created with captureBodies. */
+  /** Reads one request's response body (at most 128 KiB); needs a session created with captureBodies. */
   async browserNetworkBody(entry: number): Promise<GregaleNetworkBody> {
     const r = await this.#captureRead<{ entry: number; mime_type?: string; encoding: 'text' | 'base64'; body: string; truncated?: boolean }>({
       kind: 'network_body',

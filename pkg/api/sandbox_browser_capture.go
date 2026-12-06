@@ -55,7 +55,7 @@ func ValidateSandboxBrowserCapture(kind string, c SandboxBrowserCapture) string 
 		return fmt.Sprintf("limit must be 1-%d", SandboxBrowserCaptureReadMax)
 	}
 	if c.After < 0 {
-		return "after must be an entry's seq, 0 or more"
+		return "after must be a previous read's next_after, 0 or more"
 	}
 	switch kind {
 	case SandboxBrowserActionNetwork:
@@ -107,7 +107,10 @@ type SandboxBrowserNetworkEntry struct {
 	HasBody         bool              `json:"has_body,omitempty"`
 }
 
-// SandboxBrowserNetworkPage is a network read's result.
+// SandboxBrowserNetworkPage is a network read's result. Its entries are in
+// the order they last changed and NextAfter continues after the last one, so
+// a request read while pending is read again once it ends: a reader keeps
+// entries by Seq (ADR-20261206083500 amendment 1).
 type SandboxBrowserNetworkPage struct {
 	Entries   []SandboxBrowserNetworkEntry `json:"entries"`
 	NextAfter int64                        `json:"next_after"`
