@@ -180,8 +180,8 @@ func TestSandboxSessionListJSON(t *testing.T) {
 func TestSandboxSessionCreate(t *testing.T) {
 	f := &fakeSessionAPI{state: "ready"}
 	srv := f.serve(t)
-	code, out := runSessionCLI(t, srv, "sandbox", "session", "create", "--label", "eval=run-7")
-	if code != 0 || f.created.Preset != "codex" || f.created.Labels["eval"] != "run-7" || !strings.Contains(out, sessionID) || strings.Contains(out, "sbx-new") {
+	code, out := runSessionCLI(t, srv, "sandbox", "session", "create", "--label", "eval=run-7", "--cli-app", "example")
+	if code != 0 || f.created.Preset != "codex" || f.created.CLIApp != "example" || f.created.Labels["eval"] != "run-7" || !strings.Contains(out, sessionID) || strings.Contains(out, "sbx-new") {
 		t.Fatalf("create = %d %q (request %+v)", code, out, f.created)
 	}
 	code, out = runSessionCLI(t, srv, "--json", "sandbox", "session", "create", "--count", "3", "--template", "evals", "--kind", "ephemeral")

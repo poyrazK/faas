@@ -253,3 +253,46 @@ func TestStorageMeterCountsSavedProfiles(t *testing.T) {
 		t.Fatalf("hours %+v, %v", hours, err)
 	}
 }
+
+func TestDesktopProfileRestoreInheritsAppRead(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO apps (account_id, slug) VALUES ($1, 'mine')`, account); err != nil {
+		t.Fatal(err)
+	}
+	setSandboxCLIAppGrants(t, pool, true)
+	claim := agents.BrowserProfileClaim{Name: "desktop", Mode: agents.BrowserProfileReadWrite, Kind: agents.ProfileKindDesktop, Max: 1}
+	admission := sandboxAdmission(agents.SandboxAdmission{Preset: "desktop", DesktopResolution: "1024x768", BrowserProfile: &claim})
+	linked := admission
+	linked.CLIApp, linked.AppReadAllowed = "mine", true
+	writer := admitSandbox(t, s, linked)
+	claim.Mode = agents.BrowserProfileReadOnly
+	reader := admitSandbox(t, s, admission)
+	profile, err := s.SessionBrowserProfile(ctx, writer.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save, err := s.ReserveBrowserProfileSave(ctx, agents.BrowserProfileSaveReservation{SaveID: uuid.NewString(), AccountID: account,
+		ProfileID: profile.ProfileID, SandboxID: writer.ID, MaxBytes: 100, QuotaBytes: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteBrowserProfileSave(ctx, save.ID, writer.ID, 50, digest, []byte("sealed")); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := s.SessionBrowserProfile(ctx, reader.ID); err != nil || !got.RestoreDenied || got.StorageKey != "" || len(got.SealedKey) != 0 {
+		t.Fatalf("already admitted session must be denied the protected generation: %+v, %v", got, err)
+	}
+	if _, err := s.CreateSandbox(ctx, admission); !errors.Is(err, agents.ErrSandboxAppReadRequired) {
+		t.Fatalf("restore without app read = %v", err)
+	}
+	admission.AppReadAllowed = true
+	restored := admitSandbox(t, s, admission)
+	if !restored.RequiresAppRead {
+		t.Fatal("restored session did not inherit protection")
+	}
+	if got, err := s.SessionBrowserProfile(ctx, restored.ID); err != nil || got.RestoreDenied || got.StorageKey != save.StorageKey {
+		t.Fatalf("authorized restore = %+v, %v", got, err)
+	}
+}
