@@ -3,8 +3,6 @@ package state
 import (
 	"context"
 	"errors"
-
-	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 var ErrManagedPostgresAdmissionFenced = errors.New("state: managed postgres cutover admission fenced")
@@ -21,7 +19,11 @@ var (
 )
 
 func (s *PgStore) ManagedPostgresAdmissionFenced(ctx context.Context, appID string) (bool, error) {
-	fenced, err := sqlc.New().ManagedPostgresAdmissionFenced(ctx, s.pool, appID)
+	var fenced bool
+	err := s.pool.QueryRow(ctx, `-- name: ManagedPostgresAdmissionFenced :one
+SELECT (a.managed_postgres_admission_cutover_id IS NOT NULL OR EXISTS
+ (SELECT 1 FROM single_writer_release_runtime r WHERE r.app_id=a.id AND r.phase<>'published'))
+FROM apps a WHERE a.id=$1::uuid`, appID).Scan(&fenced)
 	return fenced, mapErr(err)
 }
 

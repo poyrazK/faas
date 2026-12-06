@@ -265,6 +265,10 @@ var routeExclude = map[string]bool{
 	"PUT /v1/internal/hosting/sites/{site}/retention":                              true,
 	"PUT /v1/internal/hosting/sites/{site}/suspension":                             true,
 
+	// Single-writer qualification is restricted to an explicitly enrolled account.
+	// Keep it out of public discovery until release; mirror in cmd/sdk-coverage/main.go.
+	"POST /v1/apps/{slug}/single-writer-releases": true,
+
 	// ADR-1027 in-place major upgrades: a preview gated by
 	// FAAS_MANAGED_POSTGRES_UPGRADE_ACCOUNTS and answering like unregistered
 	// routes outside it, so it stays out of the public OpenAPI spec and
@@ -1534,6 +1538,24 @@ func TestInternalHostingRoutesRemainPrivate(t *testing.T) {
 		if p == "/v1/internal/hosting" || strings.HasPrefix(p, "/v1/internal/hosting/") {
 			t.Errorf("internal hosting route advertised in public OpenAPI: %s", p)
 		}
+	}
+}
+
+func TestSingleWriterPreviewRemainsPrivate(t *testing.T) {
+	const path = "/v1/apps/{slug}/single-writer-releases"
+	if !routeExclude["POST "+path] {
+		t.Fatal("single-writer qualification route must have an explicit private exclusion")
+	}
+	root, err := findRepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := loadSpec(filepath.Join(root, "api", "openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, listed := spec.Paths[path]; listed {
+		t.Fatal("single-writer qualification route must not be advertised in public OpenAPI")
 	}
 }
 

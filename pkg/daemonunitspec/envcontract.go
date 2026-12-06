@@ -1230,6 +1230,7 @@ var EnvContract = []EnvVar{
 	{Name: "FAAS_SIGND_TLS_KEY_PATH", Owners: []string{"imaged", "signd"}, Source: EnvSourceDefault, Note: "ADR-20261109170000: key of imaged's signd client leaf; required when FAAS_ARTIFACT_SIGNER=signd"},
 	{Name: "FAAS_SIGN_KEY", Owners: []string{"imaged", "signd"}, Source: EnvSourceDefault, Note: "the fleet signing key; signd_service hands it to signd as a credential (ADR-20261109170000)"},
 	{Name: "FAAS_SIGN_PUB", Owners: []string{"apid", "schedd"}, Source: EnvSourceUnit},
+	{Name: "FAAS_SINGLE_WRITER_PREVIEW_ACCOUNT", Owners: []string{"apid", "gatewayd-internal"}, Source: EnvSourceDefault, Default: "", Note: "optional disposable account UUID for the native Postgres single-writer preview; empty disables it. Set consistently on apid and every participating internal gateway; not for production accounts."},
 	{Name: "FAAS_SKIP_PG_TESTS", Owners: []string{"shared"}, Source: EnvSourceDevOnly, Note: "must never be set on a production host"},
 	{Name: "FAAS_SKIP_SOCKET_GROUP", Owners: []string{"shared"}, Source: EnvSourceDevOnly, Note: "must never be set on a production host"},
 	{Name: "FAAS_SNAPSHOT_FANOUT_INTERVAL", Owners: []string{"vmmd"}, Source: EnvSourceDefault, Note: "defaults to 100ms to keep snapshot prepositioning inside the M9 200ms queue-wait budget; increase only for intentionally relaxed environments"},

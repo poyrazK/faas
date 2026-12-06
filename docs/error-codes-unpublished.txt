@@ -84,6 +84,9 @@ postgres_changes_*
 app_fork*
 plan_app_forks_not_allowed
 
+# Native Postgres single-writer qualification (unreleased).
+single_writer_release_conflict
+
 # Executions and image runs (preview or internal; docs unpublished).
 execution_*
 executions_*

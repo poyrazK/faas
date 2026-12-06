@@ -1148,6 +1148,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_SIGND_TLS_KEY_PATH` | imaged, signd | `default` |  |  | `` | ADR-20261109170000: key of imaged's signd client leaf; required when FAAS_ARTIFACT_SIGNER=signd |
 | `FAAS_SIGN_KEY` | imaged, signd | `default` |  |  | `` | the fleet signing key; signd_service hands it to signd as a credential (ADR-20261109170000) |
 | `FAAS_SIGN_PUB` | apid, schedd | `unit` |  |  | `` |  |
+| `FAAS_SINGLE_WRITER_PREVIEW_ACCOUNT` | apid, gatewayd-internal | `default` |  |  | `` | optional disposable account UUID for the native Postgres single-writer preview; empty disables it. Set consistently on apid and every participating internal gateway; not for production accounts. |
 | `FAAS_SKIP_PG_TESTS` | shared | `dev-only` |  |  | `` | must never be set on a production host |
 | `FAAS_SKIP_SOCKET_GROUP` | shared | `dev-only` |  |  | `` | must never be set on a production host |
 | `FAAS_SNAPSHOT_FANOUT_INTERVAL` | vmmd | `default` |  |  | `` | defaults to 100ms to keep snapshot prepositioning inside the M9 200ms queue-wait budget; increase only for intentionally relaxed environments |

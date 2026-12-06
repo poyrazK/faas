@@ -99302,6 +99302,8 @@ WITH owner AS (
         AND legacy.created_at<=d.created_at
     WHERE a.account_id=$1::uuid AND a.id=$2::uuid
         AND d.id=$3::uuid AND a.status<>'deleted'
+        AND NOT EXISTS(SELECT 1 FROM single_writer_release_runtime guard WHERE guard.app_id=a.id
+            AND (guard.phase<>'published' OR guard.target_id<>d.id))
         AND (a.project_id IS NULL OR project.id IS NOT NULL)
         AND d.status IN ('pending','building','imaging','snapshotting','live','superseded')
         AND ((runtime_owner.deployment_id IS NOT NULL AND bound.id IS NOT NULL AND spec.environment_id=bound.id)

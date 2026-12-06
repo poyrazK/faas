@@ -66,6 +66,9 @@ func lockCustomRoleDatabase(ctx context.Context, tx pgx.Tx, account, database pg
 	if _, err := sqlc.New().LockManagedPostgresCustomerDatabase(ctx, tx, sqlc.LockManagedPostgresCustomerDatabaseParams{AccountID: account, ID: database}); err != nil {
 		return "", mapPostgresError(err)
 	}
+	if err := checkSingleWriterBindingPolicyEdit(ctx, tx, database); err != nil {
+		return "", err
+	}
 	var state string
 	if err := tx.QueryRow(ctx, `SELECT state FROM managed_postgres_databases WHERE id = $1`, database).Scan(&state); err != nil {
 		return "", mapPostgresError(err)

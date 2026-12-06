@@ -578,6 +578,13 @@ func (p *Provider) Delete(ctx context.Context, req managedpostgres.DeleteRequest
 // again returns the same login (the contract's idempotency); the password
 // is derived, never stored.
 func (p *Provider) IssueCredentials(ctx context.Context, req managedpostgres.CredentialRequest) (managedpostgres.CredentialMaterial, error) {
+	if strings.HasPrefix(req.IdentityKey, releaseWriterIdentityPrefix) {
+		return managedpostgres.CredentialMaterial{}, managedpostgres.ErrInvalid
+	}
+	return p.issueCredentials(ctx, req, "")
+}
+
+func (p *Provider) issueCredentials(ctx context.Context, req managedpostgres.CredentialRequest, guard string) (managedpostgres.CredentialMaterial, error) {
 	if req.ProviderResourceID == "" || req.IdentityKey == "" {
 		return managedpostgres.CredentialMaterial{}, managedpostgres.ErrInvalid
 	}
@@ -599,7 +606,7 @@ func (p *Provider) IssueCredentials(ctx context.Context, req managedpostgres.Cre
 		return managedpostgres.CredentialMaterial{}, err
 	}
 	scope := credentialScope(req.ProviderResourceID, p.cfg.Database)
-	batch, err := credentialSQL(p.cfg.Database, role, scope, req.Access, verifier.String())
+	batch, err := credentialSQLWithGuard(p.cfg.Database, role, scope, req.Access, verifier.String(), guard)
 	if err != nil {
 		return managedpostgres.CredentialMaterial{}, err
 	}
