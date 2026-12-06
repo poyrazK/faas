@@ -28,7 +28,9 @@ ready. The project needs an active production release set.
   tag points to when it plans the release, prints `pinned <service> to …`, and
   deploys exactly that digest even if the tag moves before the cutover. It
   reads private registries with your `docker login` credentials, or the Docker
-  config `--docker-config` names. A full `registry/repository@sha256:…`
+  config `--docker-config` names; `--docker-config` also saves those
+  credentials to the project so Gregale can pull the images
+  ([registry credentials](registry-credentials.md#compose-projects)). A full `registry/repository@sha256:…`
   reference needs no lookup. One release pins at most 64 tags, and each
   service needs a unique name. Deploy the files you planned: if the uploaded
   Compose file names a different image than the CLI pinned, the release is

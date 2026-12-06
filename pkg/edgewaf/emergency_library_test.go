@@ -13,12 +13,16 @@ import (
 )
 
 // emergencyLibraryPath is the starter set of WAF emergency rules operators
-// copy from (deploy/waf-emergency/README.md), relative to this package.
-const emergencyLibraryPath = "../../deploy/waf-emergency/library.json"
+// add by id (deploy/waf-emergency/README.md), embedded as EmergencyLibrary.
+const emergencyLibraryPath = "emergency_library.json"
 
 func loadEmergencyLibrary(t testing.TB) api.EdgeWAFEmergencyRuleSet {
 	t.Helper()
-	return loadEmergencyLibraryFrom(t, emergencyLibraryPath)
+	set, err := EmergencyLibrary()
+	if err != nil {
+		t.Fatalf("embedded library: %v", err)
+	}
+	return set
 }
 
 func loadEmergencyLibraryFrom(t testing.TB, path string) api.EdgeWAFEmergencyRuleSet {

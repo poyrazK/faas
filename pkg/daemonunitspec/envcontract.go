@@ -152,6 +152,8 @@ var EnvContract = []EnvVar{
 	{Name: "FAAS_APID_LOOPBACK", Owners: []string{"gatewayd-internal"}, Source: EnvSourceDefault},
 	{Name: "FAAS_APID_METRICS_ADDR", Owners: []string{"apid"}, Source: EnvSourceDefault},
 	{Name: "FAAS_APID_OTEL_SPANS_WRITER_SOCKET", Owners: []string{"apid", "gatewayd-internal", "gatewayd-public", "outboundd", "vmmd"}, Source: EnvSourceDefault},
+	{Name: "FAAS_APID_REGISTRY_CHECK_TLS_CERT_PATH", Owners: []string{"apid"}, Source: EnvSourceDropin, Note: "apid registry-check client certificate for secretd (project deploy image check, ADR-20261205140000)"},
+	{Name: "FAAS_APID_REGISTRY_CHECK_TLS_KEY_PATH", Owners: []string{"apid"}, Source: EnvSourceDropin, Note: "apid registry-check client key via systemd LoadCredential (ADR-20261205140000)"},
 	{Name: "FAAS_APID_REQUEST_IDLE_TIMEOUT", Owners: []string{"apid"}, Source: EnvSourceDefault},
 	{Name: "FAAS_APID_REQUEST_MAX_HEADER_BYTES", Owners: []string{"apid"}, Source: EnvSourceDefault},
 	{Name: "FAAS_APID_REQUEST_READ_TIMEOUT", Owners: []string{"apid"}, Source: EnvSourceDefault},
