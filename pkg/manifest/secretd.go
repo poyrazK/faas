@@ -38,7 +38,13 @@ const SecretdPort = 8098
 const RoleControlPlane = "control-plane"
 
 func (m *Manifest) validateSecretd() []Error {
-	if m.Secretd == nil || !m.Secretd.Enabled {
+	if m.Secretd == nil {
+		return nil
+	}
+	if !m.Secretd.Enabled {
+		if m.Secretd.PeerGrants {
+			return []Error{{"secretd.peer_grants", "requires secretd.enabled: peer grants go through the control plane's secretd"}}
+		}
 		return nil
 	}
 	for _, host := range m.Fleet.Hosts {

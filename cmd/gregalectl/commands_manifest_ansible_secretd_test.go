@@ -64,7 +64,6 @@ func TestRenderSecretdVars(t *testing.T) {
 		{name: "hostname", secretd: on, host: manifest.Host{Name: "fsn-1", Role: manifest.RoleControlPlane, Address: "fsn-1.gregale.dev:9091"}, want: `faas_secretd_listen: "tcp://fsn-1.gregale.dev:8098"`},
 		{name: "ipv6", secretd: on, host: manifest.Host{Name: "fsn-1", Role: manifest.RoleControlPlane, Address: "[fd00::1]:9091"}, want: `faas_secretd_listen: "tcp://[fd00::1]:8098"`},
 		{name: "compute host", secretd: on, host: compute, want: `faas_secretd_target: "tcp://fsn-1.gregale.dev:8098"`},
-		{name: "compute host without peer grants", secretd: on, host: compute, want: "faas_schedd_secretd_grants: false"},
 		{name: "compute host with peer grants", secretd: &manifest.Secretd{Enabled: true, PeerGrants: true}, host: compute, want: "faas_schedd_secretd_grants: true"},
 		{name: "compute host disabled", secretd: &manifest.Secretd{}, host: compute},
 		{name: "database host", secretd: on, host: manifest.Host{Name: "db-1", Role: "database", Address: "10.42.0.3:50051"}},
@@ -94,5 +93,19 @@ func TestRenderSecretdVarsComputeNeedsControlPlane(t *testing.T) {
 	compute := manifest.Host{Name: "fsn-2", Role: "compute-only", Address: "10.42.0.2:50051"}
 	if _, err := renderSecretdVars(&manifest.Secretd{Enabled: true}, []manifest.Host{compute}, compute); err == nil {
 		t.Fatal("rendered a compute host's secretd target without a control plane")
+	}
+}
+
+// Peer grants stay off unless the manifest asks: the variable is rendered
+// only when on, so the role's default (off) holds otherwise.
+func TestRenderSecretdVarsPeerGrantsOnlyWhenOn(t *testing.T) {
+	cp := manifest.Host{Name: "fsn-1", Role: manifest.RoleControlPlane, Address: "10.42.0.1:9091"}
+	compute := manifest.Host{Name: "fsn-2", Role: "compute-only", Address: "10.42.0.2:50051"}
+	got, err := renderSecretdVars(&manifest.Secretd{Enabled: true}, []manifest.Host{cp, compute}, compute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, "faas_schedd_secretd_grants") {
+		t.Fatalf("rendered peer grants without secretd.peer_grants:\n%s", got)
 	}
 }

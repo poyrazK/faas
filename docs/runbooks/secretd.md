@@ -76,9 +76,11 @@ the listing or the app's verification contract names. With
 `faas_secretd_target` set on a compute node, compute_only_service installs
 `faas-imaged.service.d/97-faas-imaged-secretd-client.conf` (the node's
 `secret-opener` leaf as a credential and `FAAS_SECRETD_TARGET`) and restarts
-imaged; the converge stops first if vmmd_service has not issued the leaf
-(the key, certificate or CA is missing). A renewed leaf restarts imaged with
-vmmd and schedd.
+imaged once. Until vmmd_service has issued the whole leaf (key, certificate
+and CA), the converge prints a warning and leaves imaged as it is, so the
+gate keeps failing closed on that node. A renewed leaf restarts imaged with
+vmmd and schedd. Registry pulls through secretd use this same drop-in's
+client.
 
 Without it, every production deploy of an MCP server published with
 `--probe-secret` (every `external-oauth` listing) fails closed:
@@ -99,9 +101,10 @@ grants go on everywhere before any vmmd asks secretd:
 
 1. **Grants (every compute node).** Set
    `faas_secretd_target: "tcp://<control plane private address>:8098"` for
-   all compute nodes and converge (a manifest-driven fleet sets
-   `secretd: {enabled: true, peer_grants: true}`; `faas_schedd_secretd_grants`
-   is what installs schedd's drop-in). vmmd_service issues each node's
+   all compute nodes with `faas_schedd_secretd_grants: true` (off by default)
+   and converge. A manifest-driven fleet sets
+   `secretd: {enabled: true, peer_grants: true}`. Delivery (3g), internal
+   tokens (3k) and `faas_vmmd_secretd_open` refuse to converge without it. vmmd_service issues each node's
    `secret-opener` client leaf on the control plane; compute_only_service
    gives schedd `FAAS_SCHEDD_SECRETD_TARGET`. Nothing opens differently yet.
    Check: each schedd's journal shows `schedd: peers granted app secrets
