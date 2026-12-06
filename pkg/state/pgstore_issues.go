@@ -377,8 +377,8 @@ func (s *PgStore) recordIssueTx(ctx context.Context, tx pgx.Tx, in RecordIssuePa
 			return api.IssueEventResponse{}, err
 		}
 	}
-	if n >= int64(in.Limits.EventsPerApp) {
-		return api.IssueEventResponse{}, &IssueLimitError{Resource: "events", Limit: int64(in.Limits.EventsPerApp), Observed: n + 1}
+	if err = issueMakeEventRoom(ctx, q, tx, owner.ID, n, in.Limits); err != nil {
+		return api.IssueEventResponse{}, err
 	}
 	n, err = q.IssueCountRecentEvents(ctx, tx, sqlc.IssueCountRecentEventsParams{AppID: owner.ID, Since: issueTime(in.Now.Add(-time.Minute))})
 	if err != nil {
@@ -390,12 +390,8 @@ func (s *PgStore) recordIssueTx(ctx context.Context, tx pgx.Tx, in RecordIssuePa
 	row, err := q.IssueFindGroup(ctx, tx, sqlc.IssueFindGroupParams{AppID: owner.ID, Environment: c.Environment, GroupingVersion: int32(in.GroupingVersion), Fingerprint: in.Fingerprint})
 	created := errors.Is(err, pgx.ErrNoRows)
 	if created {
-		n, err = q.IssueCount(ctx, tx, owner.ID)
-		if err != nil {
+		if err = issueMakeGroupRoom(ctx, q, tx, owner.ID, in.Limits); err != nil {
 			return api.IssueEventResponse{}, err
-		}
-		if n >= int64(in.Limits.IssuesPerApp) {
-			return api.IssueEventResponse{}, &IssueLimitError{Resource: "issues", Limit: int64(in.Limits.IssuesPerApp), Observed: n + 1}
 		}
 		row, err = q.IssueCreate(ctx, tx, sqlc.IssueCreateParams{AccountID: owner.AccountID, AppID: owner.ID, Environment: c.Environment, Fingerprint: in.Fingerprint, GroupingVersion: int32(in.GroupingVersion), Title: in.Title, OccurredAt: issueTime(issueEarliestEventTime(in))})
 	}
@@ -555,6 +551,56 @@ func (s *PgStore) recordIssueTx(ctx context.Context, tx pgx.Tx, in RecordIssuePa
 		return api.IssueEventResponse{}, err
 	}
 	return api.IssueEventResponse{IssueID: issueID(row.ID), EventID: in.Event.EventID, Regressed: regressed}, nil
+}
+
+// issueMakeEventRoom keeps an app recording at its retained-events cap by
+// evicting the oldest evidence (decided 2026-12-06 after the r138 hunt: a
+// full store used to refuse every event, new issues and regressions
+// included, until retention aged events out days later). retained is the
+// locked usage count.
+func issueMakeEventRoom(ctx context.Context, q *sqlc.Queries, tx sqlc.DBTX, app pgtype.UUID, retained int64, limits api.IssueLimits) error {
+	if retained < int64(limits.EventsPerApp) {
+		return nil
+	}
+	evict := min(retained-int64(limits.EventsPerApp)+1, api.IssueIngestPurgeBatch)
+	deleted, err := q.IssueEvictOldestEvents(ctx, tx, sqlc.IssueEvictOldestEventsParams{AppID: app, BatchLimit: int32(evict)})
+	if err != nil {
+		return err
+	}
+	if deleted == 0 {
+		// Every candidate is locked by a concurrent writer; refuse this
+		// one event rather than grow past the cap.
+		return &IssueLimitError{Resource: "events", Limit: int64(limits.EventsPerApp), Observed: retained + 1, Rate: true}
+	}
+	return nil
+}
+
+// issueMakeGroupRoom admits a new issue group. The plan cap counts open
+// issues and issues with retained events; closed groups without evidence
+// only count toward a storage ceiling, where the stalest one is pruned.
+func issueMakeGroupRoom(ctx context.Context, q *sqlc.Queries, tx sqlc.DBTX, app pgtype.UUID, limits api.IssueLimits) error {
+	active, err := q.IssueCountActive(ctx, tx, app)
+	if err != nil {
+		return err
+	}
+	if active >= int64(limits.IssuesPerApp) {
+		return &IssueLimitError{Resource: "issues", Limit: int64(limits.IssuesPerApp), Observed: active + 1}
+	}
+	total, err := q.IssueCount(ctx, tx, app)
+	if err != nil {
+		return err
+	}
+	if total < int64(limits.IssuesPerApp)*api.IssueGroupRowsCapMultiplier {
+		return nil
+	}
+	pruned, err := q.IssuePruneStaleGroup(ctx, tx, app)
+	if err != nil {
+		return err
+	}
+	if pruned == 0 {
+		return &IssueLimitError{Resource: "issues", Limit: int64(limits.IssuesPerApp), Observed: active + 1}
+	}
+	return nil
 }
 
 func issueAttribution(ctx context.Context, q *sqlc.Queries, db sqlc.DBTX, in RecordIssueParams) (pgtype.UUID, pgtype.UUID, error) {

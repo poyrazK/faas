@@ -42620,6 +42620,21 @@ func (q *Queries) IssueCount(ctx context.Context, db DBTX, appID pgtype.UUID) (i
 	return count, err
 }
 
+const issueCountActive = `-- name: IssueCountActive :one
+SELECT count(*) FROM app_issues i WHERE i.app_id = $1
+AND (i.state = 'open' OR EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id))
+`
+
+// Issues that count against the plan cap: open ones and any that still
+// hold retained evidence. Resolved or ignored groups whose events aged out
+// stay for regression matching but no longer use the cap.
+func (q *Queries) IssueCountActive(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, issueCountActive, appID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const issueCountEvents = `-- name: IssueCountEvents :one
 SELECT count(*) FROM issue_events WHERE app_id = $1
 `
@@ -42983,6 +42998,30 @@ func (q *Queries) IssueEnrichAttribution(ctx context.Context, db DBTX, arg Issue
 		arg.PreviousTenantID,
 		arg.PreviousCheckedAt,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const issueEvictOldestEvents = `-- name: IssueEvictOldestEvents :execrows
+WITH oldest AS (
+ SELECT e.app_id,e.deployment_id,e.event_id FROM issue_events e
+ WHERE e.app_id=$1
+ ORDER BY e.received_at LIMIT $2 FOR UPDATE OF e SKIP LOCKED
+)
+DELETE FROM issue_events e USING oldest x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id
+`
+
+type IssueEvictOldestEventsParams struct {
+	AppID      pgtype.UUID
+	BatchLimit int32
+}
+
+// At the retained-events cap the oldest evidence makes room for new events,
+// so a noisy issue can never stop the app from recording new failures.
+func (q *Queries) IssueEvictOldestEvents(ctx context.Context, db DBTX, arg IssueEvictOldestEventsParams) (int64, error) {
+	result, err := db.Exec(ctx, issueEvictOldestEvents, arg.AppID, arg.BatchLimit)
 	if err != nil {
 		return 0, err
 	}
@@ -44530,6 +44569,28 @@ func (q *Queries) IssuePolicyOrg(ctx context.Context, db DBTX, orgID pgtype.UUID
 	var i IssuePolicyOrgRow
 	err := row.Scan(&i.PersonalOrg, &i.PersonalOwnerAccountID)
 	return i, err
+}
+
+const issuePruneStaleGroup = `-- name: IssuePruneStaleGroup :execrows
+DELETE FROM app_issues d WHERE d.id = (
+ SELECT i.id FROM app_issues i
+ WHERE i.app_id = $1 AND i.state <> 'open'
+ AND NOT EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_group_links l WHERE l.issue_id = i.id OR l.canonical_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM app_issues s WHERE s.split_source_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM native_issue_ticket_receipts r WHERE r.issue_id = i.id)
+ ORDER BY i.last_seen_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+`
+
+// Bounds app_issues rows: drops the least recently seen closed group that
+// has no retained events, no grouping links, no split branches and no
+// tracker ticket receipts.
+func (q *Queries) IssuePruneStaleGroup(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	result, err := db.Exec(ctx, issuePruneStaleGroup, appID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const issuePurgeEvents = `-- name: IssuePurgeEvents :exec

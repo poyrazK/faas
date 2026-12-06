@@ -978,8 +978,11 @@ PostgreSQL allows 1 MiB for its expanded JSONB text representation.
 Accepted timestamps must fall inside retention and within five minutes of the
 server's clock. Future timestamps within that allowance are stored at receipt
 time, so alert windows can evaluate them immediately. Limits are enforced
-transactionally across API replicas. The retained-event cap and minute limits
-return 429 with `Retry-After: 60`;
+transactionally across API replicas. A full retained-event store never refuses
+new failures: the app's oldest retained events are evicted to make room, so a
+noisy issue cannot hide new issues or regressions. Issue counters keep
+growing; only the stored evidence is trimmed. The events-per-minute limit
+returns 429 with `Retry-After: 60`;
 other storage quotas return 409. The Node, Python and Go reporters retry 429
 responses and 503 responses, honoring any `Retry-After` delay up to one day. Queues remain bounded and
 in memory: a long period at capacity can still cause overflow or shutdown loss.
@@ -987,8 +990,10 @@ Limit problems include the bound, attempted count, and documentation URL. The
 first new write per app after the retained-event counter migration initializes
 the counter with a one-time scan; subsequent writes use database-maintained
 counts and perform bounded expired-event cleanup.
-Resolved, ignored, and linked original identities still count toward the issues-per-app limit because
-their identity and release history are retained. To reclaim capacity, an authorized app writer can call
+Open issues, and any issue that still has retained events, count toward the issues-per-app limit.
+Resolved and ignored issues whose events have aged out stop counting but stay, so a recurrence still
+regresses them. Stored groups are bounded at four times the plan limit; beyond that the least recently
+seen closed group without events, links, split branches or tickets is removed. To reclaim capacity, an authorized app writer can call
 `DELETE /v1/apps/{slug}/issues/{issue_id}`. Deletion permanently removes the
 selected standalone issue, retained occurrences, release history, activity,
 and attached issue metadata. Split linked groups and remove derived branches
