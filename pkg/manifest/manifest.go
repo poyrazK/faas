@@ -371,6 +371,15 @@ type Egress struct {
 	// through its own WireGuard tunnel and public addresses, apart from
 	// customer apps'. Absent keeps agent VMs on the tenant path.
 	AgentGateway *AgentEgressGateway `yaml:"agent_gateway,omitempty"`
+
+	// SandboxNodeEgress (ADR-20261112121456 §3 amendment 1) lets web-mode
+	// sandbox sessions leave from their compute node's own address while
+	// the fleet has no egress gateway (vmmd FAAS_SANDBOX_WEB_NODE_EGRESS).
+	// The session controls stay: DNS gating, connection rates, the flow
+	// log, the abuse hold and the domain budget. Moving sessions to a
+	// dedicated gateway later is a manifest change: declare AgentGateway
+	// and turn on its vmmd switch, which takes precedence, then drop this.
+	SandboxNodeEgress bool `yaml:"sandbox_node_egress,omitempty"`
 }
 
 // TenantEgressGateway describes the operator-provisioned egress gateway.

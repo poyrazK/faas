@@ -159,6 +159,14 @@ type ProjectEnvironment struct {
 	Protected bool
 }
 
+type ProjectRegistryCredential struct {
+	AccountID         pgtype.UUID
+	ProjectID         pgtype.UUID
+	Registry          string
+	Username          string
+	PasswordEncrypted []byte
+}
+
 type SandboxSession struct {
 	ID           pgtype.UUID
 	AccountID    pgtype.UUID
