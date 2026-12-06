@@ -544,6 +544,10 @@ of the shared `faas`. That is outside this ADR.
 - `vmmd_instance_bridge_activity_checks_total{result}` (P1d shadow comparison of
   a bridge's counters with vmmd's activity tracker)
 
+Metrics vmmd emits go on its ops registry and so carry the `vmmd_` prefix:
+an `instance_bridge_*` name above that vmmd emits is served as
+`vmmd_instance_bridge_*`. Dashboards and alerts use the served name.
+
 Alerts:
 
 - `FaasDataPlaneHandoffFailed`
