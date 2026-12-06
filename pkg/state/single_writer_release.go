@@ -144,6 +144,8 @@ func validateSingleWriterPin(ctx context.Context, db singleWriterQueryer, p Sing
  AND b.cutover_id IS NULL AND d.cutover_id IS NULL AND d.state='ready' AND d.availability='single_zone'
  AND d.backend_id=$6 AND d.backend_fingerprint=$7 AND COALESCE(d.data_resource_id,d.provider_resource_id)=$8
  AND d.desired_generation=$9 AND d.observed_generation=$9)
+ AND NOT EXISTS(SELECT 1 FROM managed_postgres_custom_roles WHERE database_id=$2::uuid)
+ AND NOT EXISTS(SELECT 1 FROM native_postgres_binding_timeouts WHERE binding_id=$1::uuid)
  AND (SELECT count(*) FROM managed_postgres_bindings WHERE database_id=$2::uuid AND state<>'deleted')=1
  AND (SELECT count(*) FROM managed_postgres_bindings WHERE app_id=$3::uuid AND state<>'deleted')=1`,
 		p.Binding, p.Database, p.App, p.Account, p.BindingGeneration, p.Provider, p.Fingerprint, p.Dataset, p.DatabaseGeneration).Scan(&valid)

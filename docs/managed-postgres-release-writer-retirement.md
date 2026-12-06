@@ -104,6 +104,11 @@ phase. A `202` means repeat the original request. A `200` means the exact
 new deployment now owns the lane. Do not launch another promotion to
 recover an uncertain response.
 
+Databases with any declared custom roles or bindings with an explicit
+timeout policy are out of scope. The provider also rehearses the actual
+writer retirement checks in a bounded transaction it rolls back before
+traffic changes, leaving existing logins and sessions alone.
+
 The catalog reserves and fences in one transaction. Before retiring the old
 writer, it runs normal promotion checks and records the exact 100% traffic
 change while keeping all public routes and starts fenced. A definitive

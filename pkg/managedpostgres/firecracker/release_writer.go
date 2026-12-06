@@ -48,20 +48,46 @@ func (p *Provider) RetireReleaseWriter(ctx context.Context, req managedpostgres.
 	return obs, nil
 }
 
+// CheckReleaseWriter simulates the exact retirement privilege checks in a
+// bounded, rolled-back transaction. It neither removes the proxy verifier nor
+// signals application sessions. Retirement repeats the checks before commit.
+func (p *Provider) CheckReleaseWriter(ctx context.Context, req managedpostgres.CredentialRequest) error {
+	if req.ProviderResourceID == "" || req.IdentityKey == "" || req.BindingID == "" ||
+		req.Access != managedpostgres.CredentialReadWrite || len(req.CustomRoles.Names()) != 0 || req.CustomRoleDefault != "" {
+		return managedpostgres.ErrInvalid
+	}
+	role := credentialRoleName(req.ProviderResourceID, req.IdentityKey, req.Access)
+	batch, err := releaseWriterRetirementSQL(p.cfg.Database, role, credentialScope(req.ProviderResourceID, p.cfg.Database), true)
+	if err != nil {
+		return err
+	}
+	return p.admin(ctx, req.ProviderResourceID, batch)
+}
+
 func retireReleaseWriterSQL(database, role, scope string) (string, error) {
+	return releaseWriterRetirementSQL(database, role, scope, false)
+}
+
+func releaseWriterRetirementSQL(database, role, scope string, preflight bool) (string, error) {
 	if !identifierPattern.MatchString(database) || !rolePattern.MatchString(role) ||
 		!strings.HasPrefix(role, "gregale_rt_") || !scopePattern.MatchString(scope) {
 		return "", managedpostgres.ErrInvalid
 	}
+	limits, end, dryRun := "", "COMMIT", "false"
+	if preflight {
+		limits, end, dryRun = "SET LOCAL lock_timeout = '2s';\nSET LOCAL statement_timeout = '5s';\n", "ROLLBACK", "true"
+	}
 	return fmt.Sprintf(`\connect %[1]s
 BEGIN;
-SET LOCAL synchronous_commit = 'remote_apply';
+%[5]sSET LOCAL synchronous_commit = 'remote_apply';
 SELECT pg_advisory_xact_lock(hashtextextended('gregale-credentials', 0));
 DO $gregale$ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_roles r WHERE r.rolname = '%[2]s'
       AND (shobj_description(r.oid, 'pg_authid') = 'gregale:credential:v1:%[3]s:read_write'
            OR shobj_description(r.oid, 'pg_authid') ~ '^gregale:retired-release-writer:v1:%[3]s(:gregale_rt_[0-9a-f]{40})?$')
+      AND (NOT %[6]s OR (r.rolcanlogin
+           AND shobj_description(r.oid, 'pg_authid') = 'gregale:credential:v1:%[3]s:read_write'))
       AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
       AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid OR m.roleid = r.oid)
   ) THEN
@@ -95,6 +121,6 @@ DO $gregale$ BEGIN
     COMMENT ON ROLE %[2]s IS 'gregale:retired-release-writer:v1:%[3]s';
   END IF;
 END $gregale$;
-COMMIT;
-`, database, role, scope, schemaOwner), nil
+%[7]s;
+`, database, role, scope, schemaOwner, limits, dryRun, end), nil
 }

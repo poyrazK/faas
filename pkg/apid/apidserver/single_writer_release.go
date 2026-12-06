@@ -110,6 +110,10 @@ func (s *server) singleWriterRelease(w http.ResponseWriter, r *http.Request, acc
 	rt := &singleWriterRuntime{server: s, store: store, request: r, account: acct, binding: b}
 	c := &releasewriter.Controller{Journal: journal, Runtime: rt, Writer: b.Provider}
 	if newIntent {
+		if err := rt.checkSourceWriter(ctx, i); err != nil {
+			writeSingleWriterError(w, err)
+			return
+		}
 		if _, err := store.ReserveAndFenceSingleWriterRelease(ctx, writerPin(i), func(tx state.SingleWriterCatalogQueryer) error {
 			_, err := (releasewriter.PostgresJournal{DB: tx}).Reserve(ctx, i)
 			return err
@@ -190,6 +194,20 @@ func (r *singleWriterRuntime) Deliver(ctx context.Context, i releasewriter.Inten
 	return i.TargetDeployment, nil
 }
 
+// Check the real database role, not just the catalog binding. The provider
+// must prove the retirement checks without persisting any credential change.
+func (r *singleWriterRuntime) checkSourceWriter(ctx context.Context, i releasewriter.Intent) error {
+	provider, ok := r.binding.Provider.(interface {
+		CheckReleaseWriter(context.Context, managedpostgres.CredentialRequest) error
+	})
+	if !ok {
+		return releasewriter.ErrConflict
+	}
+	return provider.CheckReleaseWriter(ctx, managedpostgres.CredentialRequest{
+		ProviderResourceID: i.ProviderResource, BindingID: i.Binding, IdentityKey: i.SourceIdentity, Access: managedpostgres.CredentialReadWrite,
+	})
+}
+
 // PrepareRetirement runs the real policy-checked promotion while the runtime
 // and ingress fences still hold. It never permits retirement on HTTP status
 // alone: the historical promotion receipt and current sole target must agree.
@@ -205,6 +223,12 @@ func (r *singleWriterRuntime) PrepareRetirement(ctx context.Context, i releasewr
 		return err
 	}
 	if accepted, err := r.preparedPromotion(ctx, i, attempt, hash); err != nil || accepted {
+		return err
+	}
+	if err := r.checkSourceWriter(ctx, i); err != nil {
+		if errors.Is(err, managedpostgres.ErrConflict) || errors.Is(err, managedpostgres.ErrInvalid) || errors.Is(err, releasewriter.ErrConflict) {
+			return r.rejectUnprepared(ctx, pin, api.NewProblem(http.StatusConflict, "single_writer_release_conflict", "Single-writer handoff blocked", "The existing writer role cannot be retired safely under the preview prerequisites. Traffic preparation was not applied."))
+		}
 		return err
 	}
 	policy, err := r.store.GetBindingReleasePolicy(ctx, i.Account, i.App, i.Scope)

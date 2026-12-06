@@ -53,6 +53,21 @@ func (s *PostgresStore) saveBindingTimeouts(ctx context.Context, binding Binding
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
+	// Use the database lock order shared by the writer lane. A timeout
+	// policy saved before fencing is seen by admission; later edits wait
+	// and fail rather than changing the retired role or losing a default.
+	database, err := postgresUUID(binding.DatabaseID)
+	if err != nil {
+		return BindingTimeoutStatus{}, err
+	}
+	var locked pgtype.UUID
+	if err := tx.QueryRow(ctx, `SELECT id FROM managed_postgres_databases WHERE id=$1 FOR SHARE`, database).Scan(&locked); err != nil {
+		return BindingTimeoutStatus{}, mapPostgresError(err)
+	}
+	if err := checkSingleWriterBindingPolicyEdit(ctx, tx, locked); err != nil {
+		return BindingTimeoutStatus{}, err
+	}
+
 	q := sqlc.New()
 	ready, err := q.LockManagedPostgresBindingTimeoutEdit(ctx, tx, sqlc.LockManagedPostgresBindingTimeoutEditParams{
 		BindingID: id, AccountID: account,
@@ -146,4 +161,16 @@ func (s *PostgresStore) applyBindingTimeouts(ctx context.Context, binding Bindin
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// Call with a lock on the database row that conflicts with writer admission.
+func checkSingleWriterBindingPolicyEdit(ctx context.Context, tx pgx.Tx, database pgtype.UUID) error {
+	var active bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM single_writer_release_runtime WHERE database_id=$1)`, database).Scan(&active); err != nil {
+		return mapPostgresError(err)
+	}
+	if active {
+		return ErrConflict
+	}
+	return nil
 }

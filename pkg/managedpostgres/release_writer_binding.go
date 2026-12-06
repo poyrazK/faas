@@ -39,6 +39,9 @@ func (s *BindingService) ResolveReleaseWriterBinding(ctx context.Context, accoun
 		d.EnvironmentCloneOperationID != "" {
 		return ReleaseWriterBinding{}, ErrConflict
 	}
+	if err := s.validateReleaseWriterBindingPolicies(ctx, b, d); err != nil {
+		return ReleaseWriterBinding{}, err
+	}
 	be, err := s.registry.Resolve(d.BackendID, d.BackendFingerprint)
 	if err != nil {
 		return ReleaseWriterBinding{}, err
@@ -49,4 +52,30 @@ func (s *BindingService) ResolveReleaseWriterBinding(ctx context.Context, accoun
 		return ReleaseWriterBinding{}, ErrUnsupported
 	}
 	return ReleaseWriterBinding{Binding: b, Database: d, InitialIdentity: bindingCredentialIdentity(b), Provider: p, Sealer: sealer}, nil
+}
+
+// A successor for this preview deliberately cannot inherit these policy
+// classes. Reject even a zero-valued timeout revision, which carries explicit
+// reset semantics, and custom roles still being reconciled.
+func (s *BindingService) validateReleaseWriterBindingPolicies(ctx context.Context, binding Binding, database Database) error {
+	roles, ok := s.databases.(CustomRoleStore)
+	timeouts, timeoutOK := s.bindings.(bindingTimeoutStore)
+	if !ok || !timeoutOK {
+		return ErrUnsupported
+	}
+	customRoles, err := roles.ListCustomRoles(ctx, database.AccountID, database.ID)
+	if err != nil {
+		return err
+	}
+	if len(customRoles) != 0 {
+		return ErrConflict
+	}
+	status, err := timeouts.bindingTimeouts(ctx, binding.ID)
+	if err != nil {
+		return err
+	}
+	if status.Revision != 0 || status.BindingTimeoutDefaults != (BindingTimeoutDefaults{}) {
+		return ErrConflict
+	}
+	return nil
 }

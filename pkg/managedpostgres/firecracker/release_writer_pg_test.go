@@ -91,11 +91,33 @@ func TestReleaseWriterRetirementOnPostgres(t *testing.T) {
 	if _, err := p.AdmitReleaseWriter(ctx, old, next); !errors.Is(err, managedpostgres.ErrConflict) {
 		t.Fatalf("a live source must prevent admission: %v", err)
 	}
+	if err := p.CheckReleaseWriter(ctx, old); err != nil {
+		t.Fatalf("eligible live writer should pass retirement dry run: %v", err)
+	}
+	if peer, err := as(oldMaterial); err != nil {
+		t.Fatalf("dry run changed old writer login: %v", err)
+	} else {
+		_ = peer.Close(context.WithoutCancel(ctx))
+	}
+	role := "gregale_test_member_" + uuid.NewString()[:8]
+	if _, err := admin.Exec(ctx, "CREATE ROLE "+role+"; GRANT "+role+" TO "+oldMaterial.Username); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = super.Exec(context.Background(), "DROP ROLE IF EXISTS "+role) })
+	if err := p.CheckReleaseWriter(ctx, old); !errors.Is(err, managedpostgres.ErrConflict) {
+		t.Fatalf("role membership must fail before traffic preparation: %v", err)
+	}
+	if _, err := admin.Exec(ctx, "REVOKE "+role+" FROM "+oldMaterial.Username); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := held.Exec(ctx, "INSERT INTO writer_test VALUES ('old-before')"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := admin.Exec(ctx, "GRANT CONNECT ON DATABASE "+name+" TO PUBLIC"); err != nil {
 		t.Fatal(err)
+	}
+	if err := p.CheckReleaseWriter(ctx, old); !errors.Is(err, managedpostgres.ErrConflict) {
+		t.Fatalf("effective public connect must fail preflight: %v", err)
 	}
 	if _, err := p.RetireReleaseWriter(ctx, old); !errors.Is(err, managedpostgres.ErrConflict) {
 		t.Fatalf("a remaining public connect grant must fail closed: %v", err)
