@@ -44605,7 +44605,10 @@ const issuePruneStaleGroup = `-- name: IssuePruneStaleGroup :execrows
 DELETE FROM app_issues d WHERE d.id = (
  SELECT i.id FROM app_issues i
  WHERE i.app_id = $1 AND i.state <> 'open'
+ AND NOT (i.state = 'ignored' AND (i.ignored_until IS NULL OR i.ignored_until > now()))
  AND NOT EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_tracker_links t WHERE t.issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_split_rules sr WHERE sr.source_issue_id = i.id OR sr.target_issue_id = i.id)
  AND NOT EXISTS (SELECT 1 FROM issue_group_links l WHERE l.issue_id = i.id OR l.canonical_issue_id = i.id)
  AND NOT EXISTS (SELECT 1 FROM app_issues s WHERE s.split_source_issue_id = i.id)
  AND NOT EXISTS (SELECT 1 FROM native_issue_ticket_receipts r WHERE r.issue_id = i.id)
@@ -44613,8 +44616,9 @@ DELETE FROM app_issues d WHERE d.id = (
 `
 
 // Bounds app_issues rows: drops the least recently seen closed group that
-// has no retained events, no grouping links, no split branches and no
-// tracker ticket receipts.
+// has no retained events, no grouping links, no split branches or rules, no
+// tracker links or ticket receipts, and is not still ignored (an active or
+// indefinite ignore is a decision the next occurrence must find).
 func (q *Queries) IssuePruneStaleGroup(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
 	result, err := db.Exec(ctx, issuePruneStaleGroup, appID)
 	if err != nil {
@@ -44850,6 +44854,7 @@ func (q *Queries) IssueRevokeToken(ctx context.Context, db DBTX, arg IssueRevoke
 const issueRolledBack = `-- name: IssueRolledBack :one
 SELECT EXISTS (SELECT 1 FROM deployments d JOIN deployments f ON f.app_id = d.app_id
  WHERE d.id = $1 AND f.id = $2
+ AND d.scope IS NOT DISTINCT FROM f.scope
  AND d.status = 'live' AND f.status <> 'live')::bool
 `
 
@@ -44860,6 +44865,8 @@ type IssueRolledBackParams struct {
 
 // A deployment older than an issue's fix that serves again while the fix no
 // longer does: the fix was rolled back, so the failure has regressed.
+// Only within the fix's own scope: a live deployment of another stage is
+// not a rollback of this one.
 func (q *Queries) IssueRolledBack(ctx context.Context, db DBTX, arg IssueRolledBackParams) (bool, error) {
 	row := db.QueryRow(ctx, issueRolledBack, arg.DeploymentID, arg.FixedDeploymentID)
 	var column_1 bool

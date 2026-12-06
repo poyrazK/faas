@@ -96,7 +96,8 @@ export function createIssueReporter(options: IssueReporterOptions) {
   if (!['https:', 'http:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) {
     throw new Error('Issue baseURL must be an HTTP(S) origin without credentials');
   }
-  const staticToken = options.token ?? (process.env.GREGALE_ISSUE_TOKEN || undefined);
+  // An empty token means "none", as in the Python and Go reporters.
+  const staticToken = options.token || process.env.GREGALE_ISSUE_TOKEN || undefined;
   if (staticToken !== undefined && !staticToken.startsWith('g_issue_')) throw new Error('A Gregale issue ingest token is required');
   const workloadTokens = staticToken === undefined
     ? new BindingTokenSource({ identityEndpoint: options.identityEndpoint, audience: ISSUES_AUDIENCE, fetch: options.fetch })

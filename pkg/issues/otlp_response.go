@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	logscollector "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	tracecollector "go.opentelemetry.io/proto/otlp/collector/trace/v1"
@@ -78,8 +79,14 @@ func (r *OTLPRejections) Message() string {
 		parts = append(parts, fmt.Sprintf("%s (%d)", reason.text, reason.n))
 	}
 	msg := fmt.Sprintf("%d exception records rejected: %s", r.count, strings.Join(parts, "; "))
+	// Cut on a rune boundary: proto3 strings must be valid UTF-8, or the
+	// binary response fails to encode after the events were stored.
 	if len(msg) > 1024 {
-		msg = msg[:1024]
+		cut := 1024
+		for cut > 0 && !utf8.RuneStart(msg[cut]) {
+			cut--
+		}
+		msg = msg[:cut]
 	}
 	return msg
 }

@@ -30,7 +30,7 @@ func (s *server) ingestIssueOTLP(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, api.IssueOTLPExportMaxBytes)
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
-		api.WriteProblem(w, api.ErrValidation("OTLP export exceeds the 4 MiB body limit; lower the exporter's batch size"))
+		api.WriteProblem(w, api.ErrValidation(fmt.Sprintf("OTLP export exceeds the %d MiB body limit; lower the exporter's batch size", api.IssueOTLPExportMaxBytes>>20)))
 		return
 	}
 	signal := r.PathValue("signal")

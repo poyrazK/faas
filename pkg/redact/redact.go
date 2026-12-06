@@ -289,11 +289,19 @@ func defaultPatterns() []Pattern {
 		// aws_secret_access_key: …. A value that an earlier rule
 		// already replaced ("[REDACTED:…]") is left alone.
 		{
-			Name:  "secret_value",
-			Regex: regexp.MustCompile(`(?i)((?:\b|")(?:[a-z0-9]+[_\-])*(?:password|passwd|secret|api[_\-]?key|apikey|access[_\-]?token|refresh[_\-]?token|auth[_\-]?token|private[_\-]?key|secret[_\-]?access[_\-]?key)"?\s*[:=]\s*"?)([^\s"&,;}\[][^\s"&,;}]*)`),
+			Name: "secret_value",
+			// A quoted value runs to its closing quote, so a passphrase
+			// with spaces is redacted whole.
+			Regex: regexp.MustCompile(`(?i)((?:\b|")(?:[a-z0-9]+[_\-])*(?:password|passwd|secret|api[_\-]?key|apikey|access[_\-]?token|refresh[_\-]?token|auth[_\-]?token|private[_\-]?key|secret[_\-]?access[_\-]?key)"?\s*[:=]\s*)(?:"((?:[^"\\]|\\.)*)"|([^\s"&,;}\[][^\s"&,;}]*))`),
 			Replacer: func(g []string) string {
-				if len(g) < 3 {
+				if len(g) < 4 {
 					return "[REDACTED:secret_value]"
+				}
+				if g[3] == "" {
+					if strings.HasPrefix(g[2], "[REDACTED:") || g[2] == "" {
+						return g[0]
+					}
+					return g[1] + `"[REDACTED:secret_value]"`
 				}
 				return g[1] + "[REDACTED:secret_value]"
 			},

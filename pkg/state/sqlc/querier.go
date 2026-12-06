@@ -3993,8 +3993,9 @@ type Querier interface {
 	IssuePolicyLockOrg(ctx context.Context, db DBTX, orgID pgtype.UUID) (IssuePolicyLockOrgRow, error)
 	IssuePolicyOrg(ctx context.Context, db DBTX, orgID pgtype.UUID) (IssuePolicyOrgRow, error)
 	// Bounds app_issues rows: drops the least recently seen closed group that
-	// has no retained events, no grouping links, no split branches and no
-	// tracker ticket receipts.
+	// has no retained events, no grouping links, no split branches or rules, no
+	// tracker links or ticket receipts, and is not still ignored (an active or
+	// indefinite ignore is a decision the next occurrence must find).
 	IssuePruneStaleGroup(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	IssuePublishSourceMaps(ctx context.Context, db DBTX, arg IssuePublishSourceMapsParams) (IssueSourceMapArtifact, error)
 	IssuePurgeEvents(ctx context.Context, db DBTX, arg IssuePurgeEventsParams) error
@@ -4015,6 +4016,8 @@ type Querier interface {
 	IssueRevokeToken(ctx context.Context, db DBTX, arg IssueRevokeTokenParams) (int64, error)
 	// A deployment older than an issue's fix that serves again while the fix no
 	// longer does: the fix was rolled back, so the failure has regressed.
+	// Only within the fix's own scope: a live deployment of another stage is
+	// not a rollback of this one.
 	IssueRolledBack(ctx context.Context, db DBTX, arg IssueRolledBackParams) (bool, error)
 	IssueSavedViewOwner(ctx context.Context, db DBTX, arg IssueSavedViewOwnerParams) (pgtype.UUID, error)
 	IssueSetNewIssueAssignee(ctx context.Context, db DBTX, arg IssueSetNewIssueAssigneeParams) (AppIssue, error)

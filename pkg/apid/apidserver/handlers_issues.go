@@ -256,15 +256,31 @@ func (s *server) authenticateIssueIngest(w http.ResponseWriter, r *http.Request,
 // one the instance runs, so a report can never be filed under a stale or
 // rolled-back release, and there is no stored credential to rotate or expire.
 func (s *server) authenticateIssueWorkload(w http.ResponseWriter, r *http.Request, fail func() (state.IssueCredential, state.Account, bool)) (state.IssueCredential, state.Account, bool) {
+	// A store failure is retryable: answering 401 would make the SDKs drop
+	// the exception after one token refresh.
+	unavailable := func() (state.IssueCredential, state.Account, bool) {
+		w.Header().Set("Retry-After", "5")
+		api.WriteProblem(w, api.ErrCapacity("issue credential lookup unavailable"))
+		return state.IssueCredential{}, state.Account{}, false
+	}
 	acct, app, instanceID, err := s.queueLeases.WorkloadScopeFor(r, workloadidentity.IssuesAudience, false)
+	if errors.Is(err, queueleases.ErrWorkloadStoreUnavailable) {
+		return unavailable()
+	}
 	if err != nil {
 		return fail()
 	}
 	instance, err := s.store.InstanceByID(r.Context(), instanceID)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return unavailable()
+	}
 	if err != nil {
 		return fail()
 	}
 	deployment, err := s.store.DeploymentByID(r.Context(), instance.DeploymentID)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return unavailable()
+	}
 	if err != nil || deployment.AppID != app.ID {
 		return fail()
 	}

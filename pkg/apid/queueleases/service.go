@@ -128,6 +128,17 @@ func PathNamesApp(r *http.Request, store state.Store, app state.App) bool {
 	return errors.Is(err, state.ErrNotFound) || err == nil && other.ID == app.ID
 }
 
+// ErrWorkloadStoreUnavailable marks a WorkloadScopeFor failure caused by the
+// store rather than the token, so a caller can answer 503 instead of 401.
+var ErrWorkloadStoreUnavailable = errors.New("workload scope: store unavailable")
+
+func workloadStoreErr(err error, rejection string) error {
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return fmt.Errorf("%w: %w", ErrWorkloadStoreUnavailable, err)
+	}
+	return errors.New(rejection)
+}
+
 // WorkloadScopeFor binds a token for audience to a live instance of the app
 // named in the path. productionOnly also refuses an instance that runs a
 // stage deployment, or a token that names one.
@@ -144,7 +155,7 @@ func (s Service) WorkloadScopeFor(r *http.Request, audience string, productionOn
 	store := s.Host.Store()
 	app, err := store.AppByID(r.Context(), c.AppID)
 	if err != nil || app.AccountID != c.AccountID || app.Status == state.AppDeleted || !workloadPathNamesApp(r, store, app) {
-		return state.Account{}, state.App{}, "", errors.New("token does not name this app")
+		return state.Account{}, state.App{}, "", workloadStoreErr(err, "token does not name this app")
 	}
 	acct, err := state.AppResourceAccount(r.Context(), store, app)
 	if err != nil || !acct.Active() {
@@ -158,7 +169,7 @@ func (s Service) WorkloadScopeFor(r *http.Request, audience string, productionOn
 	}
 	instance, err := store.InstanceByID(r.Context(), c.InstanceID)
 	if err != nil || instance.AppID != app.ID || !state.State(instance.State).CountsForConcurrency() {
-		return state.Account{}, state.App{}, "", errors.New("instance is not live")
+		return state.Account{}, state.App{}, "", workloadStoreErr(err, "instance is not live")
 	}
 	if !productionOnly {
 		return acct, app, instance.ID, nil

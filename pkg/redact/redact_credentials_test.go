@@ -16,6 +16,7 @@ func TestApply_Credentials(t *testing.T) {
 	}{
 		{"kv password", "login failed password=hunter2", "login failed password=[REDACTED:secret_value]", "hunter2", "secret_value"},
 		{"json password", `{"user":"a","password":"hunter2"}`, `{"user":"a","password":"[REDACTED:secret_value]"}`, "hunter2", "secret_value"},
+		{"json passphrase with spaces", `{"password": "correct horse battery staple"}`, `{"password": "[REDACTED:secret_value]"}`, "horse", "secret_value"},
 		{"colon client secret", "client_secret: abc123def", "client_secret: [REDACTED:secret_value]", "abc123def", "secret_value"},
 		{"aws secret", "aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "aws_secret_access_key=[REDACTED:secret_value]", "wJalrXUtnFEMI", "secret_value"},
 		{"pg dsn", "connect postgres://admin:Sup3rS3cret@db.internal:5432/app failed", "connect postgres://admin:[REDACTED:url_credentials]@db.internal:5432/app failed", "Sup3rS3cret", "url_credentials"},
