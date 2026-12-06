@@ -284,6 +284,7 @@ type Metrics struct {
 	wafRuleMatches        *prometheus.CounterVec
 	wafEmergencyChecks    *prometheus.CounterVec
 	wafEmergencySkips     *prometheus.CounterVec
+	wafEmergencySpare     *prometheus.CounterVec
 	wafEmergencyMatches   *prometheus.CounterVec
 	wafEmergencySeconds   prometheus.Histogram
 	wafInline             *prometheus.CounterVec
@@ -1558,6 +1559,10 @@ func NewMetrics() *Metrics {
 			Name: "gateway_waf_emergency_skips_total",
 			Help: "Skipped in-path WAF emergency rule checks (outcome=\"skipped\" or \"refused\" in gateway_waf_emergency_checks_total) by app and reason: budget (the app used its emergency check budget, as under a flood from many networks), network_budget (the client's /24 or IPv6 /48 used its share of it; refused with 429 while a block rule applies), busy (every emergency check slot on the node stayed busy through the slot wait, a capacity shortfall) or account_share (the app's account held its share of the slots while others waited).",
 		}, []string{"app", "reason"}),
+		wafEmergencySpare: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gateway_waf_emergency_spare_checks_total",
+			Help: "In-path WAF emergency rule checks that ran on the gateway's spare budget because the app had spent its own, by app (ADR-20261202210153 amendment 8). The spare is shared by every app on the gateway process: one app's flood spending it makes other apps' checks past their budget skip (budget).",
+		}, []string{"app"}),
 		wafEmergencyMatches: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_waf_emergency_matches_total",
 			Help: "Requests a WAF emergency rule matched, by app, rule (GM-NNNN) and action (observed|blocked); a rule the app excluded is not checked.",
@@ -2341,7 +2346,7 @@ func NewMetrics() *Metrics {
 	reg.MustRegister(m.retryBudgetBackendInfo)
 	reg.MustRegister(m.requestIDJournalWrites, m.requestIDJournalWriteTime)
 	reg.MustRegister(m.preAuthRateLimited, m.preAuthPolicyShadow, m.edgeRejections)
-	reg.MustRegister(m.wafInspections, m.wafDetections, m.wafRuleMatches, m.wafEmergencyChecks, m.wafEmergencySkips, m.wafEmergencyMatches, m.wafEmergencySeconds, m.wafInspectionSeconds, m.wafInline, m.wafInlineSkips, m.wafInlineSeconds, m.edgeChallenge, m.edgeChallengeRaised, m.edgeChallengeKeyInfo, m.edgePenalty, m.aiCrawlerRequests,
+	reg.MustRegister(m.wafInspections, m.wafDetections, m.wafRuleMatches, m.wafEmergencyChecks, m.wafEmergencySkips, m.wafEmergencySpare, m.wafEmergencyMatches, m.wafEmergencySeconds, m.wafInspectionSeconds, m.wafInline, m.wafInlineSkips, m.wafInlineSeconds, m.edgeChallenge, m.edgeChallengeRaised, m.edgeChallengeKeyInfo, m.edgePenalty, m.aiCrawlerRequests,
 		m.edgePenaltyShare, m.edgePenaltyShareDropped, m.edgePenaltyShareSeconds, m.edgeAttackMode)
 	reg.MustRegister(m.servicePreviewToProduction, m.servicePreviewToPreview)
 	reg.MustRegister(m.serviceDependencyEdges, m.serviceDependencyDuration, m.serviceDependencyEdgeWakes)
@@ -3152,6 +3157,15 @@ func (m *Metrics) ObserveWAFEmergencySkip(appID, reason string) {
 		reason = WAFInlineSkipBusy
 	}
 	m.wafEmergencySkips.WithLabelValues(appID, reason).Inc()
+}
+
+// ObserveWAFEmergencySpare counts a check that ran on the gateway's spare
+// emergency budget.
+func (m *Metrics) ObserveWAFEmergencySpare(appID string) {
+	if m == nil || m.wafEmergencySpare == nil {
+		return
+	}
+	m.wafEmergencySpare.WithLabelValues(appID).Inc()
 }
 
 // ObserveWAFEmergencyCheck counts one in-path emergency rule check;
