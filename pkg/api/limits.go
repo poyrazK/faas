@@ -2141,6 +2141,22 @@ const (
 	ConsumerSpendCapUsageLookback = time.Hour
 )
 
+// Per-consumer upstream credentials (ADR-20261206150000 §6). All plans.
+const (
+	// An app declares at most this many credential fields.
+	ConsumerCredentialFieldsMax = 8
+	// A stored value is at most this many bytes of a valid header value.
+	ConsumerCredentialValueMaxBytes = 4096
+	// A field's name is 1 to this many bytes of [a-z][a-z0-9_]*.
+	ConsumerCredentialNameMaxBytes    = 32
+	ConsumerCredentialLabelMaxBytes   = 80
+	ConsumerCredentialHelpURLMaxBytes = 512
+	// A field's optional RE2 pattern, checked on entry.
+	ConsumerCredentialPatternMaxBytes = 256
+	// The hosted credentials page's link token lives this long.
+	ConsumerCredentialLinkTTL = time.Hour
+)
+
 // Consumer self-service sign-up (ADR-20261021143000).
 const (
 	// An app takes this many sign-ups per UTC day unless its settings say

@@ -576,6 +576,10 @@ const (
 	// Redis caches (their apps) than api.RedisCachesMax (ADR-20261116192126
 	// amendment 4).
 	QuotaErrorKindRedisCaches QuotaErrorKind = "redis_caches"
+	// QuotaErrorKindConsumerCredentialFields trips when an app would declare
+	// more than api.ConsumerCredentialFieldsMax consumer credential fields
+	// (ADR-20261206150000).
+	QuotaErrorKindConsumerCredentialFields QuotaErrorKind = "consumer_credential_fields"
 )
 
 type QuotaError struct {
@@ -605,6 +609,8 @@ func (e *QuotaError) Error() string {
 			return fmt.Sprintf("state: cron runs too often for the plan (limit=%d/hour, observed=%d/hour)", e.Limit, e.Observed)
 		}
 		return fmt.Sprintf("state: cron quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
+	case QuotaErrorKindConsumerCredentialFields:
+		return fmt.Sprintf("state: consumer credential field quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
 	case QuotaErrorKindRedisCaches:
 		return fmt.Sprintf("state: Redis cache quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
 	case QuotaErrorKindOpenAPIImports:

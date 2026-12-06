@@ -671,6 +671,8 @@ type MemStore struct {
 	apiConsumerTrials                    map[string]APIConsumerTrial               // ADR-1314
 	apiConsumerSignupSettings            map[string]APIConsumerSignupSettings      // ADR-20261021143000, by app ID
 	apiConsumerIdentities                map[string]APIConsumerIdentity            // ADR-20261124094745, by identity ID
+	consumerCredentialFields             map[string]map[string]ConsumerCredentialField // ADR-20261206150000, by app ID then name
+	consumerCredentials                  map[string]map[string]ConsumerCredential      // ADR-20261206150000, by consumer ID then name
 	apiConsumerSignups                   map[string]APIConsumerSignup              // ADR-20261021143000
 	apiConsumerMeterUsage                map[string]APIConsumerMeterUsageBucket    // ADR-1318
 	platformTenantMeterUsage             map[string]PlatformTenantMeterUsageBucket // ADR-1319
