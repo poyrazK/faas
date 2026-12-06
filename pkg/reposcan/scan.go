@@ -143,6 +143,9 @@ type Workload struct {
 	// SecretFiles are the service's Compose secrets, written to /run/secrets
 	// (ADR-20261023090000). They name app secrets, never values.
 	SecretFiles []api.SecretFile
+	// ConfigFiles are the service's Compose configs with their content, baked
+	// into its app layer (ADR-20261206120000).
+	ConfigFiles []api.ConfigFile
 	// Resources are the service's Compose deploy.replicas and resource
 	// limits (ADR-20261023120000); nil declares none.
 	Resources *api.ComposeResources
