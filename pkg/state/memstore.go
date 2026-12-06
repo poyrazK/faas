@@ -188,6 +188,7 @@ type MemStore struct {
 	toolGrants                     map[string]api.ToolGrantRecord
 	toolOAuthConnections           map[string]ToolOAuthConnection
 	cacheSavedChecks               map[string][]memCacheSavedCheck
+	postgresDatabaseTasks          map[string]PostgresDatabaseTask
 	// ownerReleaseRequests are app_owner_release_requests by app id
 	// (ADR-20261110210000 §4); allocated on first use under mu.
 	ownerReleaseRequests map[string]AppOwnerReleaseRequest

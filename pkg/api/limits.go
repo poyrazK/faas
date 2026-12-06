@@ -22086,6 +22086,9 @@ const (
 	PostgresDatabaseTaskReadTimeoutSeconds = 30
 )
 
+// PostgresDatabaseTaskDocsURL documents database tasks and their limits.
+const PostgresDatabaseTaskDocsURL = "https://gregale.dev/docs/postgres"
+
 // Sandbox MCP tool limits are constants so the tools compare them with
 // any integer type.
 const (

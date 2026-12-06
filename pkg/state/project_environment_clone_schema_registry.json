@@ -24995,5 +24995,32 @@
       "storage_key"
     ],
     "kind": "operational"
+  },
+  {
+    "table": "postgres_database_tasks",
+    "columns": [
+      "account_id",
+      "attach_token_sha256",
+      "cancel_requested_at",
+      "created_at",
+      "database_id",
+      "exit_code",
+      "failure_code",
+      "failure_message",
+      "finished_at",
+      "id",
+      "lease_expires_at",
+      "lease_owner",
+      "lease_token",
+      "max_rows",
+      "mode",
+      "script_bytes",
+      "script_sha256",
+      "started_at",
+      "status",
+      "timeout_seconds",
+      "updated_at"
+    ],
+    "kind": "operational"
   }
 ]

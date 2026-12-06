@@ -95,6 +95,11 @@ var actions = map[string]authz.OrgAction{
 	// The Data API catalog preview reads the database's tables and columns:
 	// the same members as a query.
 	"POST /v1/postgres/databases/{id}/data-api-catalog-preview": authz.OrgActionBindPostgres,
+	// A database task reads and writes rows as a platform login: the members
+	// who may bind an app to the database and do the same through it
+	// (ADR-20261204214006). Its record holds no rows.
+	"POST /v1/postgres/databases/{id}/tasks":          authz.OrgActionBindPostgres,
+	"GET /v1/postgres/databases/{id}/tasks/{task_id}": authz.OrgActionReadPostgres,
 }
 
 func Action(pattern string) (authz.OrgAction, bool) {

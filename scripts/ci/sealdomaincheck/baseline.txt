@@ -162,6 +162,8 @@ plain password_reset_tokens.token_hash
 plain platform_mail_outbox_reconciliations.request_hash
 plain platform_mail_producer_outbox.verification_token_hash
 plain platform_tenant_access_tokens.token_hash
+plain postgres_database_tasks.attach_token_sha256
+plain postgres_database_tasks.script_sha256
 plain product_control_email_deliveries.unsubscribe_hash
 plain profile_capture_data.profile
 plain route_removal_approvals.baseline_sha256
