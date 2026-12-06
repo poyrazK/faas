@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/onebox-faas/faas/pkg/apid/queueleases"
+	"github.com/onebox-faas/faas/pkg/workloadidentity"
 	"io"
 	"net/http"
 	"regexp"
@@ -194,6 +196,9 @@ func (s *server) authenticateIssueIngest(w http.ResponseWriter, r *http.Request,
 		api.WriteProblem(w, api.NewProblem(401, "issue_ingest_unauthorized", "Unauthorized", "invalid or expired issue-ingest token"))
 		return state.IssueCredential{}, state.Account{}, false
 	}
+	if queueleases.WorkloadBearer(r) {
+		return s.authenticateIssueWorkload(w, r, fail)
+	}
 	auth := strings.Fields(r.Header.Get("Authorization"))
 	if len(auth) != 2 || !strings.EqualFold(auth[0], "Bearer") || !strings.HasPrefix(auth[1], "g_issue_") {
 		return fail()
@@ -215,6 +220,39 @@ func (s *server) authenticateIssueIngest(w http.ResponseWriter, r *http.Request,
 		return c, acct, false
 	}
 	return c, acct, true
+}
+
+// authenticateIssueWorkload accepts a gregale:issues workload-identity token
+// from a live instance of the app (ADR-20261206120000). The deployment is the
+// one the instance runs, so a report can never be filed under a stale or
+// rolled-back release, and there is no stored credential to rotate or expire.
+func (s *server) authenticateIssueWorkload(w http.ResponseWriter, r *http.Request, fail func() (state.IssueCredential, state.Account, bool)) (state.IssueCredential, state.Account, bool) {
+	acct, app, instanceID, err := s.queueLeases.WorkloadScopeFor(r, workloadidentity.IssuesAudience, false)
+	if err != nil {
+		return fail()
+	}
+	instance, err := s.store.InstanceByID(r.Context(), instanceID)
+	if err != nil {
+		return fail()
+	}
+	deployment, err := s.store.DeploymentByID(r.Context(), instance.DeploymentID)
+	if err != nil || deployment.AppID != app.ID {
+		return fail()
+	}
+	c := state.IssueCredential{AccountID: app.AccountID, AppID: app.ID, DeploymentID: deployment.ID, Environment: issueEnvironmentForScope(deployment.Scope)}
+	if _, ok := s.issueStore(w, acct); !ok {
+		return c, acct, false
+	}
+	return c, acct, true
+}
+
+// issueEnvironmentForScope files production deployments under the default
+// "application" environment and stage deployments under their scope.
+func issueEnvironmentForScope(scope string) string {
+	if state.ProductionDeploymentScope(scope) || !issueEnvironmentPattern.MatchString(scope) {
+		return "application"
+	}
+	return scope
 }
 
 func (s *server) createIssueIngestToken(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -652,11 +690,14 @@ func (s *server) lookupIssueCredential(r *http.Request, st state.IssueStore, has
 	if err != nil {
 		return c, state.Account{}, err
 	}
-	app, err := s.store.AppBySlug(r.Context(), r.PathValue("slug"))
+	// The token carries the app; the path slug only has to name it, by its
+	// current slug or one it had before a rename that no other app holds,
+	// so a rename does not silently break every running reporter (r142).
+	app, err := s.store.AppByID(r.Context(), c.AppID)
 	if err != nil {
 		return c, state.Account{}, err
 	}
-	if app.ID != c.AppID || app.AccountID != c.AccountID {
+	if app.AccountID != c.AccountID || app.Status == state.AppDeleted || !queueleases.PathNamesApp(r, s.store, app) {
 		return c, state.Account{}, state.ErrNotFound
 	}
 	acct, err := state.AppResourceAccount(r.Context(), s.store, app)

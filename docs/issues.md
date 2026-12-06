@@ -9,7 +9,16 @@ plan together with the company's status.
 
 ## Connect exception reporting
 
-Create an issue reporting token for the exact deployment that runs the code:
+Code running on Gregale needs no token. When the reporter is given no token and
+`GREGALE_ISSUE_TOKEN` is unset, it authenticates with the instance's
+`gregale:issues` workload-identity token from the VM's loopback identity
+endpoint. That token names the deployment the instance runs, so events are always
+filed under the right release, including after a redeploy or a rollback, and
+there is nothing to store, rotate or renew. A token for an instance that is no
+longer running is refused.
+
+Reporters outside Gregale (CI jobs, other hosts) use an issue reporting token for
+the exact deployment they belong to:
 
 ```sh
 gregale debug issue token create --app exports --release DEPLOYMENT_ID --name production --expires-in 24h
@@ -20,6 +29,8 @@ listing tokens returns metadata. Rotate tokens on deployment and revoke old ones
 with `gregale debug issue token revoke TOKEN_ID --app exports`. Tokens can expire at
 most 90 days after creation. The optional `--environment` must match a project
 release environment; `application` is the default namespace for standalone apps.
+A token keeps working after the app is renamed, through either slug, as long as no
+other app has taken the old one.
 
 Node:
 
@@ -29,7 +40,7 @@ import { createIssueReporter } from '@gregale/sdk-node/preview';
 const issues = createIssueReporter({
   baseURL: process.env.GREGALE_API_URL!,
   app: 'exports',
-  token: process.env.GREGALE_ISSUE_TOKEN!,
+  // Omit token on Gregale; set GREGALE_ISSUE_TOKEN (or pass token) elsewhere.
 });
 try {
   await generateExport();
@@ -46,7 +57,7 @@ Python:
 ```python
 from faas_sdk.preview import IssueReporter
 
-issues = IssueReporter(api_url, "exports", reporting_token)
+issues = IssueReporter(api_url, "exports")  # token optional on Gregale
 try:
     generate_export()
 except Exception as error:
@@ -62,7 +73,7 @@ Go:
 issues, err := preview.NewIssueReporter(preview.IssueReporterOptions{
 	BaseURL: os.Getenv("GREGALE_API_URL"),
 	App:     "exports",
-	Token:   os.Getenv("GREGALE_ISSUE_TOKEN"),
+	// Token is optional on Gregale; GREGALE_ISSUE_TOKEN is read when it is empty.
 })
 if err != nil {
 	return err
@@ -180,6 +191,10 @@ gregale debug issue ignore ISSUE_ID --app exports --until 2026-10-02T12:00:00Z
 gregale debug issue merge SOURCE_ISSUE_ID --app exports --target DESTINATION_ISSUE_ID
 gregale debug issue split CANONICAL_ISSUE_ID --app exports --member ORIGINAL_ISSUE_ID
 ```
+
+A resolved issue regresses when it recurs in a release newer than the fix, or in
+an older release that is serving again after the fix was rolled back. An older
+release still draining beside the live fix does not reopen it.
 
 Use `--assignee me`, `--assignee unassigned`, or an account UUID to narrow
 the CLI list. The dashboard provides Mine and Unassigned owner views and shows

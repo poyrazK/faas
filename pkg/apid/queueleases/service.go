@@ -114,6 +114,12 @@ func (s Service) WorkloadScope(r *http.Request) (state.Account, state.App, strin
 // until its code changed and it was redeployed (ADR-20261113180000, R8-1).
 // The token, not the slug, carries the authority.
 func workloadPathNamesApp(r *http.Request, store state.Store, app state.App) bool {
+	return PathNamesApp(r, store, app)
+}
+
+// PathNamesApp is workloadPathNamesApp for other credentials that carry the
+// app's identity themselves, such as Issues ingest tokens.
+func PathNamesApp(r *http.Request, store state.Store, app state.App) bool {
 	slug := r.PathValue("slug")
 	if slug == app.Slug {
 		return true
