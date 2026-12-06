@@ -94,7 +94,8 @@ func credentialSQL(database, role, scope string, access managedpostgres.Credenti
 		return "", fmt.Errorf("firecracker: invalid credential parameters")
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, `BEGIN;
+	fmt.Fprintf(&b, `\connect %[3]s
+BEGIN;
 SELECT pg_advisory_xact_lock(hashtextextended('gregale-credentials', 0));
 DO $gregale$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '%[1]s'
@@ -120,17 +121,7 @@ COMMENT ON ROLE %[1]s IS 'gregale:credential:v1:%[4]s:%[5]s';
 		fmt.Fprintf(&b, "ALTER ROLE %[1]s RESET ALL;\nALTER ROLE %[1]s SET statement_timeout = %[2]d;\nALTER ROLE %[1]s SET lock_timeout = %[3]d;\n",
 			role, api.DataAPIQueryTimeoutMS, api.DataAPILockTimeoutMS)
 	}
-	fmt.Fprintf(&b, `COMMIT;
-\connect %[2]s
-BEGIN;
-SELECT pg_advisory_xact_lock(hashtextextended('gregale-credentials', 0));
-DO $gregale$ BEGIN
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '%[1]s'
-      AND shobj_description(oid, 'pg_authid') LIKE 'gregale:retired-release-writer:v1:%%') THEN
-    RAISE EXCEPTION 'gregale: release writer identity is retired' USING ERRCODE = 'P0001';
-  END IF;
-END $gregale$;
-GRANT CONNECT ON DATABASE %[2]s TO %[1]s;
+	fmt.Fprintf(&b, `GRANT CONNECT ON DATABASE %[2]s TO %[1]s;
 `, role, database)
 	switch access.Privileges() {
 	case managedpostgres.CredentialMigration:

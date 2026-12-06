@@ -9,8 +9,8 @@ and a restricted runtime role, and rejects roles with incoming or outgoing
 memberships. PostgreSQL persists `NOLOGIN`, clears the password, removes the
 database's direct CONNECT grant, and records a retirement marker. A remaining
 effective CONNECT grant aborts retirement. The credential issuer checks the
-marker under the same database lock before enabling a role and before granting
-CONNECT after switching database sessions. A retry of the old generation
+marker under the same transaction lock in the target database. Enabling the
+role and granting CONNECT happen in that one transaction. A retry of the old generation
 cannot reactivate it. The native provider then removes the proxy verifier,
 signals remaining backends, and reports any observed sessions and prepared
 transactions. An absent database/role or failure is not retirement proof.

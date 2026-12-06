@@ -53,7 +53,8 @@ func retireReleaseWriterSQL(database, role, scope string) (string, error) {
 		!strings.HasPrefix(role, "gregale_rt_") || !scopePattern.MatchString(scope) {
 		return "", managedpostgres.ErrInvalid
 	}
-	return fmt.Sprintf(`BEGIN;
+	return fmt.Sprintf(`\connect %[1]s
+BEGIN;
 SET LOCAL synchronous_commit = 'remote_apply';
 SELECT pg_advisory_xact_lock(hashtextextended('gregale-credentials', 0));
 DO $gregale$ BEGIN
