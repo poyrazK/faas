@@ -14,8 +14,25 @@ case ${1:-} in
         ;;
 esac
 
-# The guest mounts /tmp on tmpfs. Keep Postgres data and WAL on disk.
-data_dir=$(mktemp -d "${HOME:?sandbox home is required}/.sandbox-services.XXXXXX")
+# A separate /workspace mount is the persistent volume. Ephemeral sessions
+# have a grown root filesystem, so their scratch can stay in the sandbox home.
+scratch_dir="${HOME:?sandbox home is required}/.sandbox-services"
+if awk '$5 == "/workspace" { mounted = 1 } END { exit !mounted }' /proc/self/mountinfo; then
+    scratch_dir=/workspace/.sandbox-services
+fi
+if [[ -L "$scratch_dir" ]]; then
+    echo "the sandbox services scratch directory must not be a symlink" >&2
+    exit 1
+fi
+umask 077
+mkdir -p -- "$scratch_dir"
+exec 9< "$scratch_dir"
+flock -n 9 || { echo "sandbox services already own $scratch_dir" >&2; exit 1; }
+
+# A cold boot discards its predecessor's scratch even after a forced stop.
+data_dir="$scratch_dir/data"
+rm -rf -- "$data_dir"
+mkdir -m 0700 -- "$data_dir"
 pids=()
 # shellcheck disable=SC2329 # The EXIT trap calls this function.
 cleanup() {

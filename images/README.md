@@ -46,6 +46,16 @@ the Grype scan sidecar vmmd's boot gate reads, plus the platform agent layer
 (drive1 holding only `/etc/faas/agent.json`) at
 `base/agent-layer-v1-amd64.ext4`. Unset, it stages neither.
 
+### Python dependencies in the shared sandbox
+
+Alpine manages the system Python. From your project directory, create a virtual
+environment and install your project's dependencies into it.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
 ### Sandbox image acceptance
 
 On an isolated Linux KVM test node, run the metal harness as root. Export

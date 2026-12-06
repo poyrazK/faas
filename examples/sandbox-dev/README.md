@@ -17,6 +17,15 @@ gregale sandbox session create --template sandbox-dev
 The default pnpm version is available offline. Corepack also honors a
 project's `packageManager` pin and can fetch it with registry access.
 
+## Install Python dependencies
+
+Alpine manages the system Python. Create a virtual environment for your project.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
 ## Reuse dependency downloads
 
 Run the command that matches your project to keep downloads in `/workspace`.

@@ -16,5 +16,7 @@ Connect from inside the sandbox with these development URLs.
 - Valkey uses `redis://127.0.0.1:6379`.
 
 Both servers listen on loopback. Postgres data and its write-ahead log use
-disk-backed scratch under `/home/app`. A fresh boot starts with empty databases.
-Keep data you need across fresh boots in a backup under `/workspace`.
+the workspace volume in persistent sessions and disk-backed scratch under
+`/home/app` in ephemeral sessions. The services own the `.sandbox-services` directory
+and clear their data on each fresh boot. Keep any database backups you need
+across fresh boots elsewhere under `/workspace`.

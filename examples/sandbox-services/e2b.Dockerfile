@@ -12,7 +12,7 @@ RUN cd /tmp && \
     rm -rf /root/.npm "/tmp/npm-${NPM_VERSION}.tgz"
 
 RUN apk upgrade --no-cache && \
-    apk add --no-cache bash postgresql18 postgresql18-client valkey valkey-cli && \
+    apk add --no-cache bash flock postgresql18 postgresql18-client valkey valkey-cli && \
     sed -i -e 's/^node:/app:/' -e '/^app:/s#/home/node:#/home/app:#' /etc/passwd && \
     sed -i 's/^node:/app:/' /etc/group && \
     mv /home/node /home/app && \

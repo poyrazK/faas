@@ -783,7 +783,9 @@ jobs:
         shell: bash
         run: |
           pin_pattern='^(FROM |ARG NPM_(VERSION|SHA256)=)'
+          lfs_pin_pattern='^ARG GIT_LFS_(VERSION|SHA256)='
           agent_pins=$(grep -E "$pin_pattern" images/agent-base.Dockerfile)
+          agent_lfs_pins=$(grep -E "$lfs_pin_pattern" images/agent-base.Dockerfile)
           locked_dockerfiles=$(jq -er '.pinned[].dockerfile' images/Dockerfile.lock)
           for template in sandbox-dev sandbox-services; do
             context="examples/$template"
@@ -794,6 +796,11 @@ jobs:
             fi
             if [[ "$(grep -E "$pin_pattern" "$dockerfile")" != "$agent_pins" ]]; then
               echo "::error file=$dockerfile::Update the base image digest and npm pins to match agent-base."
+              exit 1
+            fi
+            if [[ "$template" == sandbox-dev &&
+                  "$(grep -E "$lfs_pin_pattern" "$dockerfile")" != "$agent_lfs_pins" ]]; then
+              echo "::error file=$dockerfile::Update the Git LFS version and checksum to match agent-base."
               exit 1
             fi
             docker buildx build --platform linux/amd64 --load \
@@ -822,16 +829,31 @@ jobs:
           exit "$scan_status"
 
       - name: Start template databases and run a query
+        shell: bash
         run: |
-          docker run --rm -i --network none --tmpfs /tmp:mode=1777 sandbox-services:ci /bin/bash -es <<'SMOKE'
+          check_databases() {
+            local scratch_dir=$1
+            shift
+            docker run --rm -i --network none --tmpfs /tmp:mode=1777 \
+              -e "EXPECTED_SCRATCH=$scratch_dir" "$@" sandbox-services:ci /bin/bash -es <<'SMOKE'
+          mkdir -p "$EXPECTED_SCRATCH/data"
+          touch "$EXPECTED_SCRATCH/data/stale"
           sandbox-services start &
           services=$!
           trap 'kill "$services" 2>/dev/null || true; wait "$services" 2>/dev/null || true' EXIT
+          export PGHOST=127.0.0.1 PGUSER=app PGDATABASE=postgres
           for ((attempt = 0; attempt < 60; attempt++)); do
             if sandbox-services ready; then
-              test "$(psql -h 127.0.0.1 -U app -d postgres -Atqc 'select 1')" = 1
-              data_dir=$(psql -h 127.0.0.1 -U app -d postgres -Atqc 'show data_directory')
-              [[ "$data_dir" == /home/app/.sandbox-services.*/postgres && -d "$data_dir/pg_wal" ]]
+              data_dir=$(psql -Atqc 'show data_directory')
+              test "$data_dir" = "$EXPECTED_SCRATCH/data/postgres"
+              test -d "$data_dir/pg_wal"
+              test ! -e "$EXPECTED_SCRATCH/data/stale"
+              psql -v ON_ERROR_STOP=1 -c 'create table smoke as select 1 as value'
+              test "$(psql -Atqc 'select value from smoke')" = 1
+              kill "$services"
+              wait "$services"
+              trap - EXIT
+              test ! -e "$EXPECTED_SCRATCH/data"
               exit 0
             fi
             kill -0 "$services"
@@ -840,6 +862,12 @@ jobs:
           echo "sandbox template databases did not become ready" >&2
           exit 1
           SMOKE
+          }
+          check_databases /home/app/.sandbox-services
+          workspace=$(mktemp -d)
+          trap 'sudo rm -rf -- "$workspace"' EXIT
+          sudo chown 1000:1000 "$workspace"
+          check_databases /workspace/.sandbox-services --mount "type=bind,source=$workspace,target=/workspace"
 
   # Keep source-artifact tests parallel with the image matrix. This job runs
   # on every PR because it is small enough to be a useful always-on signal;

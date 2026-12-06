@@ -229,16 +229,22 @@ if [[ "${runtime_image}" == agent-base ]]; then
     echo "::error::${image_ref} carries a different agent preset catalog than pkg/agentpresets/presets.json" >&2
     exit 1
   fi
+  expected_git_lfs=$(sed -n 's/^ARG GIT_LFS_VERSION=//p' images/agent-base.Dockerfile)
   # Check the shared sandbox tools in the same unprivileged container.
   docker run --rm --platform "${expected_platform}" --network none --read-only --tmpfs /tmp \
-    --user 1000:1000 -e HOME=/tmp --entrypoint /usr/bin/python3 "${image_ref}" -I -c '
+    --user 1000:1000 -e HOME=/tmp -e "EXPECTED_GIT_LFS_VERSION=$expected_git_lfs" \
+    --entrypoint /usr/bin/python3 "${image_ref}" -I -c '
+import base64
+import hashlib
 import json
+import os
 import pathlib
 import shutil
 import subprocess
 import sys
 import sysconfig
 import tempfile
+import zipfile
 
 tools = (
     "curl", "gcc", "g++", "make", "ld", "pip", "jq", "ssh", "scp", "openssl", "patch",
@@ -246,13 +252,41 @@ tools = (
 )
 missing = [tool for tool in tools if shutil.which(tool) is None]
 assert not missing, ("missing sandbox tools", missing)
-subprocess.run(["git", "lfs", "version"], check=True, timeout=60)
+git_lfs_version = subprocess.check_output(["git", "lfs", "version"], text=True, timeout=60).split()[0]
+assert git_lfs_version == "git-lfs/" + os.environ["EXPECTED_GIT_LFS_VERSION"], git_lfs_version
+git_lfs_filter = subprocess.check_output(
+    ["git", "config", "--system", "--get", "filter.lfs.process"], text=True, timeout=60
+)
+assert git_lfs_filter.strip() == "git-lfs filter-process", git_lfs_filter
 subprocess.run(["pip", "--version"], check=True, timeout=60)
 with tempfile.TemporaryDirectory() as tmp:
     workspace = pathlib.Path(tmp)
     venv = workspace / "venv"
     subprocess.run([sys.executable, "-m", "venv", venv], check=True, timeout=60)
-    subprocess.run([venv / "bin/python", "-m", "pip", "--version"], check=True, timeout=60)
+
+    dist = "gregale_pip_smoke-0.1.dist-info"
+    wheel = workspace / "gregale_pip_smoke-0.1-py3-none-any.whl"
+    contents = {
+        "gregale_pip_smoke.py": b"VALUE = 42\n",
+        f"{dist}/METADATA": b"Metadata-Version: 2.1\nName: gregale-pip-smoke\nVersion: 0.1\n",
+        f"{dist}/WHEEL": b"Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+    }
+    records = []
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for name, data in contents.items():
+            archive.writestr(name, data)
+            digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+            records.append(f"{name},sha256={digest},{len(data)}\n")
+        archive.writestr(f"{dist}/RECORD", "".join(records) + f"{dist}/RECORD,,\n")
+    python = venv / "bin/python"
+    subprocess.run(
+        [python, "-m", "pip", "install", "--no-index", "--no-deps", wheel],
+        check=True, timeout=60,
+    )
+    subprocess.run(
+        [python, "-I", "-c", "import gregale_pip_smoke; assert gregale_pip_smoke.VALUE == 42"],
+        check=True, timeout=60,
+    )
     subprocess.run(
         ["gcc", "-I", sysconfig.get_path("include"), "-x", "c", "-", "-o", workspace / "check"],
         input="#include <Python.h>\nint main(void) { return 0; }\n",
