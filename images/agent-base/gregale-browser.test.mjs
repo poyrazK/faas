@@ -606,3 +606,72 @@ test('locale settings become flags and default-context overrides', async () => {
   assert.deepEqual(localeSettings({ GREGALE_BROWSER_LOCALE: 'de-DE;rm -rf', GREGALE_BROWSER_TIMEZONE: '../etc', GREGALE_BROWSER_GEO: '91,0,10' }), {});
   assert.deepEqual(localeSettings({ GREGALE_BROWSER_GEO: '1,2' }), {});
 });
+
+// A browser session's device becomes Chromium's window and each
+// default-context page's DevTools overrides; values out of bounds are left
+// out.
+test('device settings become the window and default-context overrides', async () => {
+  // adr: 20261205144118 §3 — viewport, touch for a mobile device, and the
+  // user agent with {chrome} replaced by Chromium's own version.
+  const { deviceSettings, deviceUserAgent, localePageCommands, localeSettings, sessionViewport, userAgentPlatform, windowSizeArg } =
+    await import('./gregale-browser.mjs');
+  const uaB64 = Buffer.from('Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/{chrome} Mobile').toString('base64');
+  const s = deviceSettings({ GREGALE_BROWSER_VIEWPORT: '412x915@2.625', GREGALE_BROWSER_MOBILE: '1', GREGALE_BROWSER_USER_AGENT_B64: uaB64 });
+  assert.deepEqual(s, { viewport: { width: 412, height: 915, scale: 2.625, mobile: true },
+    userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/{chrome} Mobile' });
+  assert.equal(windowSizeArg(s), '--window-size=412,915');
+  assert.equal(windowSizeArg({}), '--window-size=1280,800');
+  assert.deepEqual(sessionViewport(s), { width: 412, height: 915 });
+  assert.deepEqual(sessionViewport({}), { width: 1280, height: 800 });
+  const ua = deviceUserAgent(s.userAgent, 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+  assert.equal(ua, 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131.0.0.0 Mobile');
+  assert.deepEqual(localePageCommands({ ...s, userAgent: ua, locale: 'de-DE' }), [
+    ['Emulation.setLocaleOverride', { locale: 'de-DE' }],
+    ['Emulation.setDeviceMetricsOverride', { width: 412, height: 915, deviceScaleFactor: 2.625, mobile: true, screenWidth: 412, screenHeight: 915 }],
+    ['Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }],
+    ['Emulation.setUserAgentOverride', { userAgent: ua, platform: 'Linux armv8l', acceptLanguage: 'de-DE,de' }],
+  ]);
+  // A desktop viewport has no touch and keeps Chromium's user agent.
+  assert.deepEqual(localePageCommands(deviceSettings({ GREGALE_BROWSER_VIEWPORT: '1920x1080@1' })), [
+    ['Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false, screenWidth: 1920, screenHeight: 1080 }],
+  ]);
+  assert.equal(userAgentPlatform('Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X)'), 'iPhone');
+  assert.equal(userAgentPlatform('Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X)'), 'iPad');
+  assert.equal(userAgentPlatform('Custom/1.0'), '');
+  // localeSettings carries the device too.
+  assert.deepEqual(localeSettings({ GREGALE_BROWSER_VIEWPORT: '800x600@1' }), { viewport: { width: 800, height: 600, scale: 1, mobile: false } });
+  for (const bad of ['100x600@1', '800x6000@1', '800x600@5', '800x600@0.5', '800x600', '800x600@1;rm', '']) {
+    assert.deepEqual(deviceSettings({ GREGALE_BROWSER_VIEWPORT: bad }), {}, bad);
+  }
+  assert.deepEqual(deviceSettings({ GREGALE_BROWSER_USER_AGENT_B64: Buffer.from('a\nb').toString('base64') }), {});
+  assert.deepEqual(deviceSettings({ GREGALE_BROWSER_USER_AGENT_B64: Buffer.from('a'.repeat(513)).toString('base64') }), {});
+});
+
+// A device user agent comes with matching client hints, never with a hole
+// where the version goes; a high-density screenshot is one pixel per CSS
+// pixel.
+test('device user agents, client hints and screenshots', async () => {
+  const { deviceUserAgent, localePageCommands, screenshotParams, userAgentMetadata } = await import('./gregale-browser.mjs');
+  const desktop = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.85 Safari/537.36';
+  // An unknown version leaves the override out rather than send "Chrome/ ".
+  assert.equal(deviceUserAgent('Agent Chrome/{chrome} Mobile', ''), '');
+  assert.equal(deviceUserAgent('Plain/1.0', ''), 'Plain/1.0');
+  const android = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.85 Mobile Safari/537.36';
+  const meta = userAgentMetadata(android, desktop);
+  assert.deepEqual(meta, {
+    brands: [{ brand: 'Chromium', version: '131' }, { brand: 'Not_A Brand', version: '24' }],
+    fullVersionList: [{ brand: 'Chromium', version: '131.0.6778.85' }, { brand: 'Not_A Brand', version: '24.0.0.0' }],
+    platform: 'Android', platformVersion: '14', architecture: '', model: 'Pixel 8', mobile: true,
+  });
+  // Chrome on iOS sends no client hints, and neither does a custom agent.
+  assert.equal(userAgentMetadata('Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) CriOS/131.0.0.0 Mobile', desktop), null);
+  assert.equal(userAgentMetadata('Custom/1.0', desktop), null);
+  assert.equal(userAgentMetadata(android, ''), null);
+  assert.deepEqual(localePageCommands({ userAgent: android, userAgentMetadata: meta }), [
+    ['Emulation.setUserAgentOverride', { userAgent: android, platform: 'Linux armv8l', userAgentMetadata: meta }],
+  ]);
+  assert.deepEqual(screenshotParams({ x: 0, y: 120, width: 393, height: 852, dpr: 3 }),
+    { format: 'jpeg', quality: 70, clip: { x: 0, y: 120, width: 393, height: 852, scale: 1 / 3 } });
+  assert.deepEqual(screenshotParams({ x: 0, y: 0, width: 1280, height: 800, dpr: 1 }), { format: 'jpeg', quality: 70 });
+  assert.deepEqual(screenshotParams(null), { format: 'jpeg', quality: 70 });
+});

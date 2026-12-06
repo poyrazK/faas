@@ -488,6 +488,12 @@ type SandboxSession struct {
 	GeoLatitude         pgtype.Float8
 	GeoLongitude        pgtype.Float8
 	GeoAccuracyM        pgtype.Int4
+	Device              pgtype.Text
+	ViewportWidth       pgtype.Int4
+	ViewportHeight      pgtype.Int4
+	ViewportScale       pgtype.Float8
+	ViewportMobile      pgtype.Bool
+	UserAgent           pgtype.Text
 }
 
 type SandboxSessionCapture struct {
