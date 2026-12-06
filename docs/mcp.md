@@ -283,7 +283,7 @@ does without waiting. Approvals are opt-in: choose more kinds for every agent
 of your account, including ones already connected, or for one connection:
 
 ```sh
-gregale mcp server approval default set delete,production,credentials,billing
+gregale mcp approval set delete,production,credentials,billing
 gregale mcp connection approval set CONNECTION_ID all
 gregale mcp connection approval set CONNECTION_ID --reset   # follow the account default
 ```

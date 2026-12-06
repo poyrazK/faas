@@ -212,7 +212,7 @@ decided (2026-12-06) that agents act alone unless someone opts in.
   not in the default. It no longer always asks: it asks when the effective
   set has `undo` or `production` (undoing a production change is one).
 - **Opt-in.** An account default (`GET`/`PUT /v1/account/agent-approvals`,
-  `gregale mcp server approval default get|set`) applies to every connection of the
+  `gregale mcp approval get|set`) applies to every connection of the
   account without its own choice. A connection's own set can now be changed
   after it was minted (`PUT /v1/agent-connections/{id}/approvals`,
   `gregale mcp connection approval get|set ID [LIST|--reset]`); `--approvals` on key

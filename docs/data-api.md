@@ -1444,9 +1444,9 @@ and `gregale_insert_data`,
 `gregale_call_data_write_function` for writes. Reads need `data:read`. Writes
 need `data:read` and a write connection (an API key needs `deploy:write`),
 because a write returns the rows it changed. Writes run without waiting for
-a person unless you opt in to approvals (`gregale mcp server approval
-default set production,delete`, or per agent with `gregale mcp connection
-approval set`); updates and deletes need a filter. Queries default to 100
+a person unless you opt in to approvals, for every agent with
+`gregale mcp approval set production,delete` or for one with
+`gregale mcp connection approval set`; updates and deletes need a filter. Queries default to 100
 rows and return at most 1000 rows and 1 MiB. Bodies are at most 256 KiB.
 
 ### Agent scopes

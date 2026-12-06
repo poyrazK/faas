@@ -654,11 +654,11 @@ without waiting. Approvals are opt-in: choose more categories for every
 agent of your account, or for one agent.
 
 ```sh
-gregale mcp server approval default get                          # what applies now
-gregale mcp server approval default set delete,production,credentials,billing
+gregale mcp approval get                          # what applies now
+gregale mcp approval set delete,production,credentials,billing
 gregale mcp connection approval set CONNECTION_ID all       # one agent
 gregale mcp connection approval set CONNECTION_ID --reset         # back to the default
-gregale mcp server approval default set --reset                   # billing only again
+gregale mcp approval set --reset                   # billing only again
 ```
 
 The account default covers every agent that did not choose its own,

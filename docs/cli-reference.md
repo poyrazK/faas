@@ -10241,9 +10241,9 @@ gregale mcp server export --app my-mcp --name my-mcp
 
 #### mcp server approval
 
-channels · defaults
+Show or choose the channels that get agent approval requests
 
-`gregale mcp server approval <channels|defaults>`
+`gregale mcp server approval <channels>`
 
 ##### mcp server approval channels
 
@@ -10267,34 +10267,6 @@ gregale mcp server approval channels --clear
 These notification channels also get your agents&#39; approval requests. Without flags, shows them. Each request still emails the person who connected the agent.
 
 Changing them needs an admin credential; an agent key cannot.
-
-##### mcp server approval defaults
-
-Show or choose what your agents ask a person to approve
-
-`gregale mcp server approval defaults [--set <LIST>] [--reset]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--set <LIST>` | kinds of action to approve: delete, production, credentials, billing, undo, all or none |  |
-| `--reset` | return to the platform default (billing only) |  |
-
-Examples:
-
-```sh
-gregale mcp server approval defaults
-gregale mcp server approval defaults --set delete,production,billing
-gregale mcp server approval defaults --set all
-gregale mcp server approval defaults --reset
-```
-
-By default an agent asks a person only before billing changes; everything else it does without waiting. Choose more here for every agent of the account that did not choose its own, existing ones included.
-
-Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production is chosen.
-
-An organization&#39;s approval floor and an agent&#39;s monthly budget still apply whatever you choose.
-
-Changing it needs an admin credential; an agent key cannot.
 
 #### mcp server monitor
 
@@ -12474,6 +12446,66 @@ Save a reviewed environment policy with revision CAS
 | `--app <SLUG>` | owning app slug | required |
 | `--env <SCOPE>` | environment (default default) (also --scope) |  |
 | `--file <PATH>` | reviewed policy JSON | required |
+
+### mcp approval
+
+get · set
+
+#### mcp approval get
+
+Show or choose what your agents ask a person to approve
+
+`gregale mcp approval get [--set <LIST>] [--reset] [<list>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <LIST>` | kinds of action to approve: delete, production, credentials, billing, undo, all or none |  |
+| `--reset` | return to the platform default (billing only) |  |
+
+Examples:
+
+```sh
+gregale mcp approval get
+gregale mcp approval set delete,production,billing
+gregale mcp approval set all
+gregale mcp approval set --reset
+```
+
+By default an agent asks a person only before billing changes; everything else it does without waiting. Choose more here for every agent of the account that did not choose its own, existing ones included.
+
+Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production is chosen.
+
+An organization&#39;s approval floor and an agent&#39;s monthly budget still apply whatever you choose.
+
+Changing it needs an admin credential; an agent key cannot.
+
+#### mcp approval set
+
+Show or choose what your agents ask a person to approve
+
+`gregale mcp approval set [--set <LIST>] [--reset] [<list>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <LIST>` | kinds of action to approve: delete, production, credentials, billing, undo, all or none |  |
+| `--reset` | return to the platform default (billing only) |  |
+
+Examples:
+
+```sh
+gregale mcp approval get
+gregale mcp approval set delete,production,billing
+gregale mcp approval set all
+gregale mcp approval set --reset
+```
+
+By default an agent asks a person only before billing changes; everything else it does without waiting. Choose more here for every agent of the account that did not choose its own, existing ones included.
+
+Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production is chosen.
+
+An organization&#39;s approval floor and an agent&#39;s monthly budget still apply whatever you choose.
+
+Changing it needs an admin credential; an agent key cannot.
 
 ### mcp observer
 

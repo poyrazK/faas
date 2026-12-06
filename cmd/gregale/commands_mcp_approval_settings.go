@@ -15,7 +15,7 @@ import (
 // or narrow that for the account's agents or for one agent.
 
 const (
-	mcpApprovalDefaultsUsage   = "usage: gregale mcp server approval default get | set LIST | set --reset [--json]"
+	mcpApprovalDefaultsUsage   = "usage: gregale mcp approval get | set LIST | set --reset [--json]"
 	mcpConnectionApprovalUsage = "usage: gregale mcp connection approval get <id> | set <id> LIST | set <id> --reset [--json]"
 )
 

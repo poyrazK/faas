@@ -489,10 +489,13 @@ touch them. The tables below map each earlier name.
 | `gregale mcp approval-channels` | `gregale mcp server approval channels` |
 | `gregale mcp approval-channels` | `gregale mcp server approvals get` |
 | `gregale mcp approval-channels` | `gregale mcp server approvals set` |
-| `gregale mcp approval-defaults` | `gregale mcp server approval defaults` |
+| `gregale mcp approval-defaults` | `gregale mcp approval get` |
+| `gregale mcp approval-defaults` | `gregale mcp approval set` |
 | `gregale mcp call` | `gregale mcp client call` |
 | `gregale mcp complete` | `gregale mcp client complete` |
 | `gregale mcp config` | `gregale mcp server export` |
+| `gregale mcp connections approvals` | `gregale mcp connection approval get` |
+| `gregale mcp connections approvals` | `gregale mcp connection approval set` |
 | `gregale mcp connections` | `gregale mcp connection` |
 | `gregale mcp invocation-run` | `gregale mcp server invocation run` |
 | `gregale mcp monitor provider-check` | `gregale mcp server monitor check` |
