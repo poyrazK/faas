@@ -275,7 +275,7 @@ table inet faas {
 {% if (faas_agent_egress_node_gateway | default(false) | string | lower) in ["true", "yes", "on", "1"] -%}
 {{ '    ' }}ip saddr {{ faas_agent_egress_node_uplink_network | default('10.79.255.4/30') }} oifname "{{ public_iface }}" masquerade
 {% endif -%}
-    ip saddr {{ masquerade_cidr }} oifname "{{ tenant_egress_iface if (tenant_egress_iface is defined and tenant_egress_iface) else public_iface }}" masquerade
+{{ '    ' }}ip saddr {{ masquerade_cidr }} oifname "{{ tenant_egress_iface if (tenant_egress_iface is defined and tenant_egress_iface) else public_iface }}" masquerade
 {% if overlay_cidrs is defined and overlay_cidrs -%}
 {% for cidr in overlay_cidrs -%}
 {{ '    ' }}ip saddr {{ cidr }} oifname "{{ public_iface }}" masquerade
