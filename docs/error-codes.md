@@ -3874,6 +3874,12 @@ HTTP 403 Forbidden · Suppression limit reached
 
 See [Environment variables](env.md).
 
+### `secret_rotation_policy_limit`
+
+HTTP 403 Forbidden · Rotation policy limit reached
+
+See [Secrets](secrets.md#rotation).
+
 ### `secret_scan_strict`
 
 HTTP 422 Unprocessable Entity · Secret-shaped values found in uploaded source

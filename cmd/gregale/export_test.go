@@ -2063,6 +2063,10 @@ var SecretAckProgressWithRestart = secretAckProgressWithRestart
 var SecretCellSummary = secretCellSummary
 var SecretRuntimeReloadLabel = secretRuntimeReloadLabel
 var SecretUpdatedAtSuffix = secretUpdatedAtSuffix
+var SecretValueAge = secretValueAge
+
+// RenderOverdueSecrets is the post-deploy rotation warning (ADR-20261205144951 §4).
+var RenderOverdueSecrets = renderOverdueSecrets
 var SelectDevCronPath = selectDevCronPath
 var SelectProductOnboardingWorkspace = selectProductOnboardingWorkspace
 var SelectTestReplay = selectTestReplay
@@ -3604,4 +3608,18 @@ type fakeAtomicImageResolver func(ref string) (oci.ImageResolution, error)
 
 func (f fakeAtomicImageResolver) ResolveImage(_ context.Context, ref string, _ *oci.BasicAuth) (oci.ImageResolution, error) {
 	return f(ref)
+}
+
+// AuditStaleSecrets runs the account secret audit against client and returns
+// the stale keys (app/scope/key) and how many managed credentials it skipped.
+func AuditStaleSecrets(ctx context.Context, client *api.Client, age time.Duration, now time.Time) ([]string, int, error) {
+	report, err := collectSecretAudit(ctx, client, age, now)
+	if err != nil {
+		return nil, 0, err
+	}
+	keys := make([]string, 0, len(report.StaleSecrets))
+	for _, f := range report.StaleSecrets {
+		keys = append(keys, f.AppSlug+"/"+f.Scope+"/"+f.Key)
+	}
+	return keys, report.ManagedSkipped, nil
 }

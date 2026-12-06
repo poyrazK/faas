@@ -345,7 +345,7 @@ func (m *MemStore) StageObjectS3CredentialRotation(ctx context.Context, req Obje
 		row.DeliveryStatus = SecretDeliveryPending
 		row.LastDeliveryAttemptAt, row.LastDeliveryErrorCode = nil, ""
 		row.UpdatedAt = time.Now().UTC()
-		m.secrets[key] = row
+		m.secrets[key] = m.withValueChangedAt(key, row)
 	}
 	return cloneObjectS3Credential(c), nil
 }

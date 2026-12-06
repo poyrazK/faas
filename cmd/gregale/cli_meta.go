@@ -8415,12 +8415,14 @@ var cliCommands = []cliCommand{
 				{Name: "from-stdin", Bool: true, Short: "read KEY=VALUE pairs from stdin"},
 				{Name: "file", Value: "PATH", Short: "read KEY=VALUE pairs from a private file"},
 				{Name: "restart", Bool: true, Short: "restart linked apps still running an older value"},
+				{Name: "rotate-every", Value: "INTERVAL", Short: "also set a rotation policy for each key, such as 90d"},
 			}, secretGroupOrgFlags...), Examples: []string{"printf 'STRIPE_KEY=%s\\n' \"$KEY\" | gregale secret-group set stripe-live --from-stdin"}},
 			{Name: "rotate", Short: "Replace values of existing keys", Positionals: []string{"<name>", "[KEY=VALUE...]"}, Flags: append([]cliFlag{
 				{Name: "from-stdin", Bool: true, Short: "read KEY=VALUE pairs from stdin"},
 				{Name: "file", Value: "PATH", Short: "read KEY=VALUE pairs from a private file"},
 				{Name: "restart", Bool: true, Short: "restart linked apps still running an older value"},
 				{Name: "undo", Bool: true, Short: "restore each named key's previous value instead of setting a new one"},
+				{Name: "rotate-every", Value: "INTERVAL", Short: "also set a rotation policy for each key, such as 90d (not with --undo)"},
 			}, secretGroupOrgFlags...), Examples: []string{"printf 'STRIPE_KEY=%s\\n' \"$KEY\" | gregale secret-group rotate stripe-live --from-stdin --restart", "gregale secret-group rotate stripe-live --undo STRIPE_KEY --restart"}},
 			{Name: "history", Short: "List a key's retained earlier values (metadata only)", Positionals: []string{"<name>", "<KEY>"}, Flags: secretGroupOrgFlags,
 				Examples: []string{"gregale secret-group history stripe-live STRIPE_KEY"}},
@@ -8487,6 +8489,7 @@ var cliCommands = []cliCommand{
 				{Name: "restart", Short: "restart the app and apply updated secrets now"},
 				{Name: "no-guard", Short: "do not open a config guard for this change", Bool: true},
 				{Name: "plain", Short: "store KEY=VALUE as a readable, non-secret variable (shown by env list); refuses values that look like credentials", Bool: true},
+				{Name: "rotate-every", Short: "also set a rotation policy for each key, such as 90d", Value: "INTERVAL"},
 			}},
 			{Name: "unset", Short: "Remove named secrets or plain variables (alias: rm)", Examples: []string{"gregale env unset OLD_TOKEN UNUSED_KEY --dry-run", "gregale env unset --app my-api --plain LOG_LEVEL", "gregale env unset --app my-api --interactive", "gregale env unset --app my-api OLD_API_KEY", "gregale env unset --app my-api OLD_API_KEY --env staging", "gregale env unset --app my-api OLD_API_KEY --wait-for-ack", "gregale env unset --app my-api OLD_API_KEY --restart"}, Positionals: []string{"[<KEY>...]"}, Flags: []cliFlag{
 				{Name: "dry-run", Short: "validate local input and preview keys and runtime options without API requests or changes", Bool: true},
@@ -8507,9 +8510,13 @@ var cliCommands = []cliCommand{
 				{Name: "class", Short: "filter this page by snapshot-retention class", Value: "CLASS", ClosedSet: []string{api.SecretClassPersistent, api.SecretClassEphemeral}},
 				{Name: "older-than", Short: "filter this page to secrets not updated within a duration; unknown timestamps are excluded", Value: "DURATION"},
 			}},
-			{Name: "audit", Short: "Audit secret update age without exposing values", Notes: []string{"Reports unknown timestamps too."}, Examples: []string{"gregale env audit --older-than 90d", "gregale env audit --older-than 90d --fail-on-stale --json"}, Flags: []cliFlag{
-				{Name: "older-than", Short: "required threshold based on when Gregale last updated the value, not provider rotation time (for example 90d or 2160h)", Value: "DURATION", Req: true},
-				{Name: "fail-on-stale", Short: "exit non-zero when any secret exceeds the age threshold"},
+			{Name: "audit", Short: "Audit secret value age without exposing values", Notes: []string{
+				"Without --older-than, reports every key with a rotation policy (see `gregale secrets rotation`): app secrets, secret-group values and project environment secrets.",
+				"Age is when the value last changed in Gregale, not provider rotation time; platform-managed credentials are skipped.",
+			}, Examples: []string{"gregale secrets audit", "gregale secrets audit --fail-on-stale --json", "gregale env audit --older-than 90d", "gregale env audit --older-than 90d --fail-on-stale --json"}, Flags: []cliFlag{
+				{Name: "older-than", Short: "report app secrets whose value has not changed within this age instead (for example 90d or 2160h)", Value: "DURATION"},
+				{Name: "fail-on-stale", Short: "exit non-zero when any key is overdue (or, with --older-than, older than the threshold)"},
+				{Name: "org", Value: "ORG", Short: "without --older-than: audit an organization's keys"},
 			}},
 			{Name: subRotate, Short: "Rotate a secret and optionally wait for runtime application", Examples: []string{"printf '%s\\n' \"DATABASE_URL=$DATABASE_URL\" | gregale env rotate --app my-api --from-stdin --restart --wait-for-ack", "printf '%s\\n' \"DATABASE_URL=$DATABASE_URL\" | gregale env rotate --app my-api --from-stdin --env production --restart --wait-for-ack --timeout 5m", "gregale env rotate --undo STRIPE_SECRET_KEY --app my-api"}, Positionals: []string{"[<KEY=VALUE>|<KEY>]"}, Flags: []cliFlag{
 				{Name: "dry-run", Short: "validate local input and preview keys and runtime options without API requests or changes", Bool: true},
@@ -8520,6 +8527,15 @@ var cliCommands = []cliCommand{
 				{Name: "wait-for-ack", Short: "wait until every active authorized runtime confirms it applied the secret; needs com.gregale.secret-reload-signal, even with --restart"},
 				{Name: "timeout", Short: "maximum time to wait for application acknowledgements (requires --wait-for-ack)", Value: "DURATION"},
 				{Name: "undo", Short: "restore KEY's previous value from its retained history (kept 30 days) instead of setting a new one", Bool: true},
+			}},
+			{Name: "rotation", Short: "Set how often secret values should be rotated", Notes: []string{
+				"A policy only reports: overdue keys are flagged in listings, audits, deploy output and the weekly digest. Nothing is rotated or blocked.",
+				"A key's own policy wins over the owner default (--default).",
+			}, Subcommands: []cliSub{
+				{Name: "set", Short: "Rotate a key (or, with --default, every key) every interval", Positionals: []string{"[KEY]"}, Flags: secretRotationSetFlags,
+					Examples: []string{"gregale secrets rotation set STRIPE_KEY --app api --every 90d", "gregale secrets rotation set STRIPE_KEY --group stripe-live --every 30d", "gregale secrets rotation set DATABASE_PASSWORD --project shop --env production --every 12w", "gregale secrets rotation set --default --every 180d"}},
+				{Name: "clear", Short: "Remove a key's policy, or the owner default", Positionals: []string{"[KEY]"}, Flags: secretRotationTargetFlags},
+				{Name: "list", Short: "List rotation policies", Flags: secretGroupOrgFlags},
 			}},
 		},
 	},

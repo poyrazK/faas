@@ -3215,6 +3215,35 @@ queues it, so a notice is mailed at most once. Maild re-checks the account at
 submission and cancels the email if the account is no longer active or is being
 deleted.
 
+## Secret rotation digests
+
+`FAAS_INTERNAL_MAIL_SECRET_ROTATION_DUE_OUTBOX_ENABLED=0` independently gates
+the weekly secret rotation digest of
+[ADR-20261205144951](../adr/20261205144951-secret-rotation-hygiene.md) §5 in
+apid, maild and private reconciliation. Units and examples keep it off. Apply
+[`20261206141437400_secret_rotation_digest_notices.sql`](../../migrations/20261206141437400_secret_rotation_digest_notices.sql)
+and
+[`20261206141437500_platform_mail_secret_rotation_due.sql`](../../migrations/20261206141437500_platform_mail_secret_rotation_due.sql)
+before opting in. It has the same gate, transport and reader requirements as
+the compute cap notices above.
+
+The sweep itself runs only while the runtime flag
+`secret_rotation_digest_enabled` is on (default off; see
+[runtime configuration](runtime-configuration.md)). Each apid looks once an
+hour, from Monday 00:00 UTC, at every account with a rotation policy and
+builds a digest of its sealed keys that are overdue or due within
+`api.SecretRotationDueSoonDays` days, overdue first, naming at most
+`api.SecretRotationDigestItemsMax` (fewer if the snapshot would exceed
+`api.InternalMailSecretRotationDueMaxBytes`) and counting the rest. A personal
+account gets its own digest; an organization's goes to each of its current
+owners. apid encrypts the snapshot (key names, targets, due dates, never a
+value) and records the digest per owner, recipient and ISO week in
+`secret_rotation_digest_notices` in the transaction that queues it, so a
+second pass or a second apid never mails it twice. An owner with nothing due
+gets nothing. The email is useful for `api.InternalMailSecretRotationDueTTL`.
+Maild re-checks the recipient at submission and cancels the email if the
+account is no longer active or is being deleted.
+
 ## Durable overdue-account suspension notices
 
 `FAAS_INTERNAL_MAIL_ACCOUNT_SUSPENDED_OUTBOX_ENABLED=0` independently gates

@@ -7,6 +7,8 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="SecretGroupValue")
 
 
@@ -23,6 +25,7 @@ class SecretGroupValue:
     """Per-owner HMAC fingerprint of this group value."""
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    value_changed_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -38,6 +41,10 @@ class SecretGroupValue:
 
         updated_at = self.updated_at.isoformat()
 
+        value_changed_at: str | Unset = UNSET
+        if not isinstance(self.value_changed_at, Unset):
+            value_changed_at = self.value_changed_at.isoformat()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -50,6 +57,8 @@ class SecretGroupValue:
                 "updated_at": updated_at,
             }
         )
+        if value_changed_at is not UNSET:
+            field_dict["value_changed_at"] = value_changed_at
 
         return field_dict
 
@@ -68,6 +77,13 @@ class SecretGroupValue:
 
         updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
 
+        _value_changed_at = d.pop("value_changed_at", UNSET)
+        value_changed_at: datetime.datetime | Unset
+        if isinstance(_value_changed_at, Unset):
+            value_changed_at = UNSET
+        else:
+            value_changed_at = datetime.datetime.fromisoformat(_value_changed_at)
+
         secret_group_value = cls(
             key=key,
             version=version,
@@ -75,6 +91,7 @@ class SecretGroupValue:
             value_hash=value_hash,
             created_at=created_at,
             updated_at=updated_at,
+            value_changed_at=value_changed_at,
         )
 
         secret_group_value.additional_properties = d

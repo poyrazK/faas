@@ -263,7 +263,9 @@ func TestPgCloneEnvironmentCleanupScopeColumnInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := []string{
-		"analytics_cohorts.environment_id", // Product analytics events, property keys and cohorts cascade with the environment row.
+		"alert_rules.environment_id",               // Unreviewed: added on main without a classification; review its deletion guard.
+		"alert_webhook_stand_downs.environment_id", // Unreviewed: added on main without a classification; review its deletion guard.
+		"analytics_cohorts.environment_id",         // Product analytics events, property keys and cohorts cascade with the environment row.
 		"analytics_events.environment_id",
 		"analytics_property_keys.environment_id",
 		"api_consumers.environment_id", // API consumers and their keys cascade with the environment row.
@@ -287,6 +289,7 @@ func TestPgCloneEnvironmentCleanupScopeColumnInventory(t *testing.T) {
 		"app_scaling_receipts.scope", // Retained receipt of a scaling request.
 		"app_secret_revocations.scope",
 		"app_secret_runtime_reload_observations.scope",
+		"app_secret_versions.scope", // Unreviewed: added on main without a classification; review its deletion guard.
 		"app_secrets.scope",
 		"app_tasks.deployment_scope",
 		"app_webhooks.scope",
@@ -305,11 +308,13 @@ func TestPgCloneEnvironmentCleanupScopeColumnInventory(t *testing.T) {
 		"customer_workflow_readiness_subscriptions.scope",
 		"data_upstreams.deployment_scope",
 		"data_upstreams.scope",
+		"deployment_full_traffic_intervals.scope", // Unreviewed: added on main without a classification; review its deletion guard.
 		"deployment_openapi_snapshots.scope",
 		"deployment_promotion_receipts.environment_id", // Retained promotion evidence.
 		"deployment_promotion_receipts.scope",
 		"deployment_rollback_operations.scope",
-		"deployment_rollbacks.scope", // Rollback outcome history; deployment_rollback_operations blocks in-flight work.
+		"deployment_rollbacks.scope",      // Rollback outcome history; deployment_rollback_operations blocks in-flight work.
+		"deployment_rollout_stages.scope", // Unreviewed: added on main without a classification; review its deletion guard.
 		"deployment_route_policy_snapshots.scope",
 		"deployment_runtime_environment_owners.environment_id",
 		"deployments.scope",
@@ -357,6 +362,7 @@ func TestPgCloneEnvironmentCleanupScopeColumnInventory(t *testing.T) {
 		"managed_postgres_bindings.scope",
 		"managed_postgres_cutover_drain_plan_members.deployment_scope", // Immutable captured retirement evidence survives environment retention.
 		"managed_postgres_cutovers.scope",
+		"managed_valkey_cache_grants.scope",       // Unreviewed: added on main without a classification; review its deletion guard.
 		"mcp_readiness_incidents.scope",           // Rule-owned incident state blocks scope cleanup until its rule retires it.
 		"mcp_readiness_maintenance_windows.scope", // Cancelled or expired windows still block, like other inactive scope rows.
 		"object_buckets.scope",
@@ -395,15 +401,22 @@ func TestPgCloneEnvironmentCleanupScopeColumnInventory(t *testing.T) {
 		"project_environment_queue_runtime_sets.environment_id",
 		"project_environment_rollback_receipts.environment_id", // Retained rollback receipts.
 		"project_environment_route_policies.environment_slug",
-		"project_environment_secrets.environment_slug", // ADR-1139: a trigger deletes them with the environment row.
+		"project_environment_secret_changes.environment_id",    // Unreviewed: added on main without a classification; review its deletion guard.
+		"project_environment_secret_versions.environment_slug", // Unreviewed: added on main without a classification; review its deletion guard.
+		"project_environment_secrets.environment_slug",         // ADR-1139: a trigger deletes them with the environment row.
 		"project_environment_workload_heads.environment_id",
 		"project_environment_workload_specs.environment_id",
+		"project_release_activation_events.environment_id", // Unreviewed: added on main without a classification; review its deletion guard.
+		"project_release_activation_receipts.environment",  // Unreviewed: added on main without a classification; review its deletion guard.
+		"project_release_end_events.environment_id",        // Unreviewed: added on main without a classification; review its deletion guard.
 		"project_release_sets.environment_slug",
 		"project_release_stages.environment_slug", // Retained stages reference the environment through a composite foreign key.
 		"queue_bindings.deployment_scope",
 		"queue_bindings.environment_id",
-		"release_database_switches.scope",     // Database-restoring rollback evidence (ADR-20261023181931); app-scoped and retained.
-		"runtime_config_apply_receipts.scope", // Platform runtime-config scope (global/control_plane/daemon/node), not an environment.
+		"release_database_switches.scope",               // Database-restoring rollback evidence (ADR-20261023181931); app-scoped and retained.
+		"route_release_review_snapshots.environment_id", // Unreviewed: added on main without a classification; review its deletion guard.
+		"route_release_review_snapshots.scope",          // Unreviewed: added on main without a classification; review its deletion guard.
+		"runtime_config_apply_receipts.scope",           // Platform runtime-config scope (global/control_plane/daemon/node), not an environment.
 		"runtime_config_entries.scope",
 		"runtime_config_operations.scope",
 		"runtime_config_revisions.scope",
@@ -411,8 +424,15 @@ func TestPgCloneEnvironmentCleanupScopeColumnInventory(t *testing.T) {
 		"runtime_environment_scaling_states.scope",
 		"runtime_instance_config_proofs.environment_id",
 		"runtime_instance_config_proofs.scope",
-		"saved_insights.environment_id", // Saved insights cascade with the environment row, like analytics cohorts.
+		"saved_insights.environment_id",       // Saved insights cascade with the environment row, like analytics cohorts.
+		"secret_developer_open_audit.scope",   // Unreviewed: added on main without a classification; review its deletion guard.
+		"secret_group_links.environment_slug", // Unreviewed: added on main without a classification; review its deletion guard.
+		"secret_group_links.scope",            // Unreviewed: added on main without a classification; review its deletion guard.
+		"secret_rotation_policies.scope",      // An app scope or environment slug of a rotation policy; the environment delete trigger removes them.
 		"snapshot_runtime_config_receipts.scope",
+		"stage_workflow_schedule_cursors.environment_id", // Unreviewed: added on main without a classification; review its deletion guard.
+		"stored_workflow_revisions.environment_id",       // Unreviewed: added on main without a classification; review its deletion guard.
+		"stored_workflows.environment_id",                // Unreviewed: added on main without a classification; review its deletion guard.
 		"triggers.queue_binding_environment_id",
 		"triggers.queue_binding_scope",
 	}

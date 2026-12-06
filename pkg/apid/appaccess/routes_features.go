@@ -199,14 +199,19 @@ var featureRouteActions = map[string]authz.OrgAction{
 	// return customer rows as the owner's server key, so a viewer (who
 	// cannot query managed Postgres either) cannot read through it; writes
 	// change rows.
-	"GET /v1/apps/{slug}/data-api/mcp":              authz.OrgActionReadApp,
-	"PUT /v1/apps/{slug}/data-api/mcp":              authz.OrgActionManageAppSecurity,
-	"DELETE /v1/apps/{slug}/data-api/mcp":           authz.OrgActionManageAppSecurity,
-	"POST /v1/apps/{slug}/data-api/mcp/read":        authz.OrgActionConfigureApp,
-	"POST /v1/apps/{slug}/data-api/mcp/write":       authz.OrgActionDeployApp,
-	"POST /v1/apps/{slug}/data-api/mcp/delete":      authz.OrgActionDeployApp,
-	"POST /v1/apps/{slug}/data-api-inspections":     authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/data-api-inspections/{id}": authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/data-api/mcp":    authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/data-api/mcp":    authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/data-api/mcp": authz.OrgActionManageAppSecurity,
+	// Per-agent scopes narrow what the hosted MCP grants, like its config.
+	"GET /v1/apps/{slug}/data-api/mcp/agents":           authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/data-api/mcp/agents/{name}":    authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/data-api/mcp/agents/{name}": authz.OrgActionManageAppSecurity,
+	"PUT /v1/apps/{slug}/data-api/mcp/agents-mode":      authz.OrgActionManageAppSecurity,
+	"POST /v1/apps/{slug}/data-api/mcp/read":            authz.OrgActionConfigureApp,
+	"POST /v1/apps/{slug}/data-api/mcp/write":           authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/data-api/mcp/delete":          authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/data-api-inspections":         authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/data-api-inspections/{id}":     authz.OrgActionReadApp,
 	// Binding metadata contains no credentials or live database access.
 	"GET /v1/apps/{slug}/postgres-bindings": authz.OrgActionReadApp,
 	// Rehearsal metadata is read-only; starting an attempt provisions a database.
