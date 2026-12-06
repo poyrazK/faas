@@ -1036,12 +1036,16 @@ func (q *Queries) EndAgentDeliveryAttempt(ctx context.Context, db DBTX, arg EndA
 	return run_id, err
 }
 
-const endOpenSandboxActions = `-- name: EndOpenSandboxActions :execrows
-UPDATE sandbox_actions a SET state='done', finished_at=now(),
-  delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
- FROM sandbox_sessions sb
- WHERE a.session_id=$1::text::uuid AND a.state = ANY($2::text[]) AND sb.id=a.session_id
- AND sb.lease_token=$3::text
+const endOpenSandboxActions = `-- name: EndOpenSandboxActions :one
+WITH ended AS (
+  UPDATE sandbox_actions a SET state='done', finished_at=now(),
+    delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
+   FROM sandbox_sessions sb
+   WHERE a.session_id=$1::text::uuid AND a.state = ANY($2::text[]) AND sb.id=a.session_id
+   AND sb.lease_token=$3::text
+   RETURNING a.endpoint_id
+)
+SELECT count(*) FILTER (WHERE endpoint_id IS NOT NULL)::integer AS to_deliver FROM ended
 `
 
 type EndOpenSandboxActionsParams struct {
@@ -1051,13 +1055,14 @@ type EndOpenSandboxActionsParams struct {
 }
 
 // Ends a session's actions that will not run to their end: on a fresh
-// claim (a running action's VM is gone) and as the session ends.
-func (q *Queries) EndOpenSandboxActions(ctx context.Context, db DBTX, arg EndOpenSandboxActionsParams) (int64, error) {
-	result, err := db.Exec(ctx, endOpenSandboxActions, arg.SessionID, arg.States, arg.LeaseToken)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// claim (a running action's VM is gone) and as the session ends. It counts
+// the ended actions apid delivers into a thread (ADR-20261124075005
+// amendment 20): an HTTP API action is settled as it ends.
+func (q *Queries) EndOpenSandboxActions(ctx context.Context, db DBTX, arg EndOpenSandboxActionsParams) (int32, error) {
+	row := db.QueryRow(ctx, endOpenSandboxActions, arg.SessionID, arg.States, arg.LeaseToken)
+	var to_deliver int32
+	err := row.Scan(&to_deliver)
+	return to_deliver, err
 }
 
 const endPausedSandboxSessions = `-- name: EndPausedSandboxSessions :many
@@ -1459,7 +1464,7 @@ func (q *Queries) FinishEndedSandboxBrowserRecordings(ctx context.Context, db DB
 	return result.RowsAffected(), nil
 }
 
-const finishSandboxAction = `-- name: FinishSandboxAction :execrows
+const finishSandboxAction = `-- name: FinishSandboxAction :one
 UPDATE sandbox_actions a SET state='done', exit_code=$1::integer, output=$2::bytea, finished_at=now(),
   screenshot_key=$3::text, screenshot_bytes=$4::bigint,
   -- An HTTP API action (ADR-20261128180713 §3) answers no thread: its
@@ -1468,6 +1473,7 @@ UPDATE sandbox_actions a SET state='done', exit_code=$1::integer, output=$2::byt
  FROM sandbox_sessions sb
  WHERE a.id=$5::text::uuid AND a.state='running' AND sb.id=a.session_id
  AND sb.lease_token=$6::text
+ RETURNING a.session_id::text AS session_id, (a.endpoint_id IS NOT NULL)::boolean AS deliver
 `
 
 type FinishSandboxActionParams struct {
@@ -1479,10 +1485,15 @@ type FinishSandboxActionParams struct {
 	LeaseToken      string
 }
 
+type FinishSandboxActionRow struct {
+	SessionID string
+	Deliver   bool
+}
+
 // agentd records a running action's end under its session's lease. A nil
 // exit code is an action that never ran to its end.
-func (q *Queries) FinishSandboxAction(ctx context.Context, db DBTX, arg FinishSandboxActionParams) (int64, error) {
-	result, err := db.Exec(ctx, finishSandboxAction,
+func (q *Queries) FinishSandboxAction(ctx context.Context, db DBTX, arg FinishSandboxActionParams) (FinishSandboxActionRow, error) {
+	row := db.QueryRow(ctx, finishSandboxAction,
 		arg.ExitCode,
 		arg.Output,
 		arg.ScreenshotKey,
@@ -1490,10 +1501,9 @@ func (q *Queries) FinishSandboxAction(ctx context.Context, db DBTX, arg FinishSa
 		arg.ID,
 		arg.LeaseToken,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var i FinishSandboxActionRow
+	err := row.Scan(&i.SessionID, &i.Deliver)
+	return i, err
 }
 
 const finishSandboxBrowserChallenge = `-- name: FinishSandboxBrowserChallenge :execrows
@@ -6014,6 +6024,27 @@ func (q *Queries) NextSandboxActions(ctx context.Context, db DBTX, sessionIds []
 		return nil, err
 	}
 	return items, nil
+}
+
+const notifySandboxActionCreated = `-- name: NotifySandboxActionCreated :exec
+SELECT pg_notify('sandbox_action_created', $1::text)
+`
+
+// ADR-20261124075005 amendment 20: wakes the agentd replica holding the
+// session to send its new action now, instead of at its next poll.
+func (q *Queries) NotifySandboxActionCreated(ctx context.Context, db DBTX, sessionID string) error {
+	_, err := db.Exec(ctx, notifySandboxActionCreated, sessionID)
+	return err
+}
+
+const notifySandboxActionEnded = `-- name: NotifySandboxActionEnded :exec
+SELECT pg_notify('sandbox_action_ended', $1::text)
+`
+
+// Amendment 20: wakes apid to deliver an ended action's result now.
+func (q *Queries) NotifySandboxActionEnded(ctx context.Context, db DBTX, sessionID string) error {
+	_, err := db.Exec(ctx, notifySandboxActionEnded, sessionID)
+	return err
 }
 
 const notifySandboxSessionRequest = `-- name: NotifySandboxSessionRequest :exec

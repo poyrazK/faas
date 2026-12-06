@@ -59,7 +59,8 @@ WHERE group_id = sqlc.arg(group_id)::uuid AND account_id = sqlc.arg(account_id):
 
 -- name: ListSecretGroupValues :many
 -- Metadata only: listings never carry ciphertext.
-SELECT key, kid, value_hash, secret_version, created_at, updated_at
+SELECT key, kid, value_hash, secret_version, created_at, updated_at,
+    coalesce(value_changed_at, updated_at)::timestamptz AS value_changed_at
 FROM secret_group_values
 WHERE group_id = sqlc.arg(group_id)::uuid AND account_id = sqlc.arg(account_id)::uuid
 ORDER BY key;
