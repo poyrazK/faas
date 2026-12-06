@@ -5,12 +5,49 @@ every app before the app's own rules (ADR-20261202210153). Use them for a
 virtual patch while customers upgrade. They are not a place for tuning or
 for one customer's traffic.
 
+## Playbook: a new CVE
+
+Aim to have a rule in observe the day a widely exploited CVE is public, and
+in block once its matches are understood.
+
+1. **Decide it is ours.** It is remotely exploitable over HTTP in a
+   framework or library Gregale apps run, and the exploit has a request pattern a
+   regular expression can match without matching ordinary traffic. If the
+   pattern is "any request to this path", a rule would block real users:
+   tell the affected customers to upgrade instead.
+2. **Library first.** `gregalectl waf-emergency library` lists the CVEs
+   already covered. If it is there, go to step 6.
+3. **Write the rule** (below) from the public exploit and its known
+   variants: the advisory, the vendor's patch diff, public proof-of-concept
+   code and scanner templates. Take the next free GM number.
+4. **Test it in the library.** Add it to `pkg/edgewaf/emergency_library.json`
+   in observe, with exploit and benign samples in `TestEmergencyLibrary`
+   (each encoding the exploit allows: URL, JSON, form, multipart, headers),
+   then run the false-positive corpora
+   (`deploy/waf-emergency/README.md`). Zero benign matches, every exploit
+   sample matched.
+5. **Land it.** A small PR with the rule, its tests and its README row. An
+   urgent rule need not wait for the PR: `gregalectl waf-emergency add
+   --id ... --rule-file ...` with the tested text, then land the PR so the
+   library matches what runs.
+6. **Observe** (step 1 of "Roll it out"), with a `gregalectl` built from a
+   commit that has the rule: `add --from-library GM-00NN`.
+7. **Watch for 24 hours or more** (`stats`). Open the examples of every
+   `possible_false_positive` app. Narrow the rule (back to step 4,
+   `add --from-library ... --replace`) or exclude it for that app.
+8. **Block** once the only matches are attacks. Tell affected customers
+   which rule blocks what, and that they should still upgrade.
+9. **Retire** the rule (`remove`) once the CVE is patched in the runtimes
+   and images Gregale builds and customers have had time to upgrade: each
+   active rule adds latency to every request.
+
 ## Write the rule
 
-Start from `deploy/waf-emergency/library.json` when the CVE is already
-there (Log4Shell, Spring4Shell, Text4Shell, the Next.js middleware bypass,
-React Server Components); `deploy/waf-emergency/README.md` says what each
-matches and what to watch for.
+When the CVE is already in the library (Log4Shell, Spring4Shell,
+Text4Shell, the Next.js middleware bypass, React Server Components), skip to
+"Roll it out" and add it by id: `gregalectl waf-emergency library` lists the
+rules shipped in the binary, and `deploy/waf-emergency/README.md` says what
+each matches and what to watch for.
 
 One SecLang `SecRule` per rule (a chain counts as one):
 
@@ -53,8 +90,10 @@ first.
 
 ## Roll it out
 
-1. Add it in observe:
-   `gregalectl waf-emergency add --id GM-0001 --title "Log4Shell JNDI lookup" --reference CVE-2021-44228 --rule-file log4shell.conf --reason "..." --yes`
+1. Add it in observe. A library rule:
+   `gregalectl waf-emergency add --from-library GM-0001 --reason "..." --yes`.
+   A new one:
+   `gregalectl waf-emergency add --id GM-0006 --title "..." --reference CVE-... --rule-file new.conf --reason "..." --yes`
 2. Watch it: `gregalectl waf-emergency stats --id GM-0001 [--window 24h]`
    lists its matches by action, the apps it matched most and a hint for
    each from its sampled events: `likely_attack` (mostly clients that hit

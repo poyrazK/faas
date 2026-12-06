@@ -172,7 +172,7 @@ The latency gate in decision 5 (added p95 under 0.3 ms at 500 req/s with 50
 rules) was set from a microbenchmark of about 60 µs per check. Measured in
 the real gatewayd-internal on the 4-vCPU test box
 (`TestEdgeWAFInlineLoad_E2E` with `FAAS_E2E_WAF_LOAD_EMERGENCY=50`: the
-starter library in `deploy/waf-emergency/library.json` plus generated rules
+starter library, now `pkg/edgewaf/emergency_library.json`, plus generated rules
 over the URI, headers, cookies and arguments), the check cost 0.4 ms at the
 median, 0.7–2.0 ms at p95, and skipped 1–5% of checks at 500 req/s. A
 check's cost grows with the rule count, about 3–4 µs per rule, and a third
