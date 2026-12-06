@@ -18,7 +18,7 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER sandbox_boot_artifact_guard
+CREATE OR REPLACE TRIGGER sandbox_boot_artifact_guard
     BEFORE INSERT OR UPDATE OF pinned_template_rootfs_key, pinned_registry_rootfs_key ON sandbox_sessions
     FOR EACH ROW EXECUTE FUNCTION guard_sandbox_boot_artifacts();
 
