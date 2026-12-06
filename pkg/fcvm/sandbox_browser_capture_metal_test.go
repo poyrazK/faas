@@ -162,4 +162,3 @@ func TestMetalSandboxBrowserCapture(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-
