@@ -191,13 +191,17 @@ password to copy: the cache admits the bound app's session VM.
 
 The session uses the binding for production, or for the environment named
 with `--environment`, and the first app bound there unless `--app` names
-another. A cache with no binding there is refused with a `redis bind` hint.
+another. A deleted app's binding is skipped. A cache with no binding there
+is refused with a `redis bind` hint.
 
 With `--read-only`, and always for a key without `deploy:write` (an
 `apps:read` key, say), the session may send read commands only: `GET`,
-`SCAN`, `HGETALL`, `XRANGE`, `SUBSCRIBE`, `EVAL_RO` and the like. Every other
-command answers `NOPERM this session is read-only`. The cache proxy enforces
-this, so no client can write through a read-only session.
+`SCAN`, `HGETALL`, `XRANGE`, `SUBSCRIBE` and the like. Scripts are not
+allowed, not even `EVAL_RO`. Every other command answers `NOPERM this
+session is read-only`. The cache proxy enforces this, so no client can write
+through a read-only session. Read-only sessions are rolling out: where they
+are not on yet, `--read-only` answers `redis_read_only_unavailable` and a
+session needs a key with `deploy:write`.
 
 The session VM is a task of the bound app: `gregale app tasks` lists it, it
 counts toward the plan's app-task sessions and is billed like the app's other

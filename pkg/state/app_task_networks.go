@@ -149,16 +149,18 @@ func (s *PgStore) AppTaskRedisReadOnlyByHostIP(ctx context.Context, nodeName, ho
 	return readOnly, nil
 }
 
-// AppTaskRedisReadOnlyByHostIP is the MemStore half; nodeID is matched like
-// AppTaskCallersByHostIP matches it.
+// AppTaskRedisReadOnlyByHostIP is the MemStore half. It applies the same
+// fences as the MemStore AppTaskCallersByHostIP, and like it matches nodeID
+// against the node ID MemStore records (PgStore matches the node name).
 func (m *MemStore) AppTaskRedisReadOnlyByHostIP(ctx context.Context, nodeID, hostIP string) (bool, error) {
-	if err := ctx.Err(); err != nil {
+	callers, err := m.AppTaskCallersByHostIP(ctx, nodeID, hostIP)
+	if err != nil {
 		return false, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for id, n := range m.appTaskNetworks {
-		if n.active && n.hostIP == hostIP && (nodeID == "" || n.nodeID == nodeID) && m.appTaskAttach[id].RedisReadOnly {
+	for _, caller := range callers {
+		if m.appTaskAttach[caller.ID].RedisReadOnly {
 			return true, nil
 		}
 	}

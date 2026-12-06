@@ -65,7 +65,7 @@ func (h *AppTaskAttachHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	})
 	// A read scope reaches attach only for a read-only cache session
 	// (ADR-20261116192126 amendment 6); attach checks the task.
-	chain := h.Auth.RequireScope(api.ScopesReadSurface...)(h.Auth.RequireMFA(wrapControlPlaneAppAccess(h.Auth, inner)))
+	chain := h.Auth.RequireScope(api.ScopesDeploymentReadSurface...)(h.Auth.RequireMFA(wrapControlPlaneAppAccess(h.Auth, inner)))
 	h.Auth.RequireLimited(chain)(w, r)
 }
 

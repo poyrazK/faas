@@ -54,10 +54,12 @@ func (q *Queries) AppTaskCallersByHostIP(ctx context.Context, db DBTX, arg AppTa
 
 const appTaskRedisReadOnlyByHostIP = `-- name: AppTaskRedisReadOnlyByHostIP :one
 SELECT EXISTS (
- SELECT 1 FROM app_task_networks c JOIN compute_nodes n ON n.id=c.node_id
+ SELECT 1 FROM app_task_networks c JOIN app_tasks t ON t.id=c.task_id JOIN compute_nodes n ON n.id=c.node_id
+ JOIN apps a ON a.id=t.app_id
  JOIN app_task_attach_sessions s ON s.task_id=c.task_id
- WHERE c.active AND c.host_ip=$1::text::inet
-  AND ($2::text='' OR n.name=$2::text)
+ WHERE c.active AND c.host_ip=$1::text::inet AND ($2::text='' OR n.name=$2::text)
+  AND t.lease_token=c.lease_token AND t.lease_expires_at>clock_timestamp() AND t.cancel_requested_at IS NULL
+  AND t.status='running' AND a.status<>'deleted'
   AND s.redis_read_only
 )::boolean AS read_only
 `
@@ -68,9 +70,11 @@ type AppTaskRedisReadOnlyByHostIPParams struct {
 }
 
 // Whether an active app task VM network at host_ip belongs to a read-only
-// `gregale redis connect` session (ADR-20261116192126 amendment 6). Any
-// active row decides, without the lease fences of the caller lookup, so a
-// read-only session's address never reads as a full one.
+// `gregale redis connect` session (ADR-20261116192126 amendment 6). It
+// applies AppTaskCallersByHostIP's fences exactly: the service proxy names a
+// task VM as a caller only through a row those fences admit, so a read-only
+// caller always has the row this reads, and a retired or stale row of an
+// earlier task at a reused address never decides for the current one.
 func (q *Queries) AppTaskRedisReadOnlyByHostIP(ctx context.Context, db DBTX, arg AppTaskRedisReadOnlyByHostIPParams) (bool, error) {
 	row := db.QueryRow(ctx, appTaskRedisReadOnlyByHostIP, arg.HostIp, arg.NodeName)
 	var read_only bool

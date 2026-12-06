@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	main "github.com/onebox-faas/faas/cmd/gregale"
 	"github.com/onebox-faas/faas/pkg/rediscli"
@@ -74,6 +75,36 @@ func TestRedisPromptSendsCommandsAndPrintsReplies(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, [][]string{{"SET", "k", "hello"}, {"GET", "k"}, {"DEL", "k"}}) {
 		t.Fatalf("commands = %q", got)
+	}
+}
+
+// After HELLO 3 a SUBSCRIBE is confirmed by a RESP3 push; the prompt takes
+// it as the answer and enters subscriber mode instead of waiting for a
+// non-push reply that never comes.
+func TestRedisPromptSubscribeUnderRESP3(t *testing.T) {
+	client, server := net.Pipe()
+	defer func() { _ = client.Close() }()
+	go func() {
+		defer func() { _ = server.Close() }()
+		r := bufio.NewReader(server)
+		if _, err := readTestRESPArray(r); err != nil {
+			return
+		}
+		_, _ = server.Write([]byte(">3\r\n$9\r\nsubscribe\r\n$2\r\nch\r\n:1\r\n"))
+	}()
+	done := make(chan string, 1)
+	go func() {
+		var out bytes.Buffer
+		main.RunRedisPromptLines(client, []string{"SUBSCRIBE ch"}, &out)
+		done <- out.String()
+	}()
+	select {
+	case out := <-done:
+		if !strings.Contains(out, "subscribe") {
+			t.Fatalf("output = %q, want the subscribe confirmation", out)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("prompt hung waiting for a non-push answer to SUBSCRIBE")
 	}
 }
 

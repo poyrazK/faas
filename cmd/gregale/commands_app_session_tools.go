@@ -130,20 +130,23 @@ func openAppTaskStreamSessionRequest(ctx context.Context, client *api.Client, sl
 	if err != nil {
 		return nil, nil, err
 	}
-	return attachAppTaskStreamSession(ctx, client, slug, task, waitTimeout)
+	return attachAppTaskStreamSession(ctx, client, slug, task, waitTimeout, func() { cancelInteractiveTask(ctx, client, slug, task.ID) })
 }
 
 // attachAppTaskStreamSession attaches to an admitted non-tty interactive
-// task, cancelling it when the attach fails.
-func attachAppTaskStreamSession(ctx context.Context, client *api.Client, slug string, task api.AppTaskResponse, waitTimeout time.Duration) (*appTaskStreamSession, func(), error) {
+// task, calling cancelTask when the attach fails so the task VM does not
+// run on unattached. `redis connect` ends its task through the session
+// route, which a read-only session's key may use.
+func attachAppTaskStreamSession(ctx context.Context, client *api.Client, slug string, task api.AppTaskResponse, waitTimeout time.Duration, cancelTask func()) (*appTaskStreamSession, func(), error) {
 	if task.Attach == nil || task.Attach.Token == "" {
+		cancelTask()
 		return nil, nil, errors.New("the server did not return attach credentials")
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, waitTimeout)
 	defer cancel()
 	conn, err := dialAppTaskAttach(waitCtx, client, slug, task, false, nil)
 	if err != nil {
-		cancelInteractiveTask(ctx, client, slug, task.ID)
+		cancelTask()
 		return nil, nil, err
 	}
 	return newAppTaskStreamSession(conn, osStderr), func() { _ = conn.Close() }, nil

@@ -64,6 +64,15 @@ func (c *Client) CreateRedisSession(ctx context.Context, name string, request Cr
 	return out, err
 }
 
+// CancelRedisSession ends a `redis connect` session's task, carried by app.
+// A key that may open only read-only sessions may end those too.
+func (c *Client) CancelRedisSession(ctx context.Context, name, app, taskID string) (AppTaskResponse, error) {
+	var out AppTaskResponse
+	path := "/v1/redis/" + url.PathEscape(name) + "/sessions/" + url.PathEscape(taskID) + "?app=" + url.QueryEscape(app)
+	err := c.do(ctx, http.MethodDelete, path, nil, &out)
+	return out, err
+}
+
 // BindRedisCache writes the cache's connection URL into an app's env.
 func (c *Client) BindRedisCache(ctx context.Context, name string, request BindRedisCacheRequest) (RedisCacheBinding, error) {
 	var out RedisCacheBinding

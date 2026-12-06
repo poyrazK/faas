@@ -10,7 +10,8 @@ func TestManagedValkeyReadOnlyAllows(t *testing.T) {
 		{"GET", "", true},
 		{"get", "", true},
 		{"SCAN", "", true},
-		{"EVAL_RO", "", true},
+		{"EVAL_RO", "", false},     // a script can hold the cache busy, and SCRIPT KILL is a write
+		{"CLIENT", "REPLY", false}, // the session counts one reply per command
 		{"XREAD", "", true},
 		{"SUBSCRIBE", "", true},
 		{"SET", "", false},

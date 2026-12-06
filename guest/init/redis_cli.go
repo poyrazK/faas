@@ -10,6 +10,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/rediscli"
 )
 
@@ -28,6 +29,14 @@ func readRedisCLIReply(r io.Reader, maxBytes int) (redisCLIReply, error) {
 
 // formatRedisCLIReply prints a reply as redis-cli does on a terminal.
 func formatRedisCLIReply(reply redisCLIReply) string { return rediscli.Format(reply) }
+
+// redisCLIReplyTooLargeMessage names the reply cap, which the shared reader's
+// error does not.
+func redisCLIReplyTooLargeMessage() string {
+	return fmt.Sprintf("the reply is larger than the %d MiB the command can print; "+
+		"read it in parts (SCAN, HSCAN, GETRANGE, LRANGE with a range) or use gregale redis connect",
+		api.ManagedValkeyCLIMaxReplyBytes>>20)
+}
 
 // redisCLIConnectionHint explains a cache connection that failed before any
 // reply: the proxy closes connections it does not authorize.

@@ -88,7 +88,9 @@ func cmdRedisConnect(args []string) int {
 		return printErr("Could not open a Redis session", err)
 	}
 	PrintProgress(osStderr, "Connecting to %s through %s%s", created.Cache, created.App, redisSessionLabel(created))
-	session, closeSession, err := attachAppTaskStreamSession(ctx, client, created.App, created.Task, parsed.waitTimeout)
+	session, closeSession, err := attachAppTaskStreamSession(ctx, client, created.App, created.Task, parsed.waitTimeout, func() {
+		cancelRedisSession(ctx, client, created)
+	})
 	if err != nil {
 		return printErr("Could not start the tunnel", err)
 	}
@@ -138,6 +140,17 @@ func localRedisClient() string {
 		}
 	}
 	return ""
+}
+
+// cancelRedisSession ends a session whose attach failed, so its task VM does
+// not run on unattached. It uses the session route, which a key that may open
+// only read-only sessions may also call.
+func cancelRedisSession(ctx context.Context, client *api.Client, session api.RedisSessionResponse) {
+	cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if _, err := client.CancelRedisSession(cancelCtx, session.Cache, session.App, session.Task.ID); err != nil {
+		PrintWarn(osStderr, "could not end the session task %s: %v", session.Task.ID, err)
+	}
 }
 
 func redisSessionLabel(session api.RedisSessionResponse) string {

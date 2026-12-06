@@ -6,7 +6,8 @@ import "strings"
 // 6) may send only the commands below; the service proxy answers every
 // other command with -NOPERM before it reaches the cache. The set is
 // Valkey's @read commands plus connection, transaction and pub/sub receive
-// commands and the _RO script commands. Commands whose subcommands differ
+// commands. Scripts are not, even _RO ones: a script can keep the cache busy
+// for everyone and SCRIPT KILL is not read-only. Commands whose subcommands differ
 // (CLIENT KILL against CLIENT GETNAME) are listed with the subcommands a
 // read-only session may use.
 var managedValkeyReadOnlyCommands = func() map[string]bool {
@@ -27,7 +28,7 @@ var managedValkeyReadOnlyCommands = func() map[string]bool {
 		PFCOUNT
 		GEOPOS GEODIST GEOHASH GEOSEARCH GEORADIUS_RO GEORADIUSBYMEMBER_RO
 		XRANGE XREVRANGE XLEN XREAD XPENDING
-		EVAL_RO EVALSHA_RO FCALL_RO`) {
+		`) {
 		out[name] = true
 	}
 	return out
@@ -37,7 +38,7 @@ var managedValkeyReadOnlyCommands = func() map[string]bool {
 // send only with the listed subcommands. An empty list allows every
 // subcommand: those commands only report.
 var managedValkeyReadOnlySubcommands = map[string][]string{
-	"CLIENT":   {"ID", "GETNAME", "SETNAME", "INFO", "SETINFO", "LIST", "TRACKING", "TRACKINGINFO", "CACHING", "GETREDIR", "NO-TOUCH", "REPLY"},
+	"CLIENT":   {"ID", "GETNAME", "SETNAME", "INFO", "SETINFO", "LIST", "TRACKING", "TRACKINGINFO", "CACHING", "GETREDIR", "NO-TOUCH"},
 	"COMMAND":  nil,
 	"OBJECT":   nil,
 	"MEMORY":   {"USAGE", "STATS", "DOCTOR", "MALLOC-STATS", "HELP"},

@@ -3442,6 +3442,10 @@ HTTP 409 Conflict · Redis cache change in progress
 
 HTTP 409 Conflict · Cache not bound
 
+### `redis_read_only_unavailable`
+
+HTTP 409 Conflict · Read-only sessions not available
+
 ### `registry_credential_not_found`
 
 HTTP 400 Bad Request · Registry credential not set

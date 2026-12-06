@@ -128,7 +128,13 @@ func (p *redisPrompt) run(args []string) int {
 	}
 	code := 0
 	for range answers {
-		reply, err := p.read()
+		// Under RESP3 (after HELLO 3) a subscribe is confirmed by pushes,
+		// so for those commands a push is the answer, not an aside.
+		read := p.read
+		if redisSubscribeCommands[name] {
+			read = p.replies.Read
+		}
+		reply, err := read()
 		if err != nil {
 			return p.lost(err)
 		}

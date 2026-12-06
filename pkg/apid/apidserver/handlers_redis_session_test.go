@@ -18,7 +18,7 @@ func redisSessionFixture(t *testing.T, bind bool) apidserver.TestEnv {
 	t.Helper()
 	e := apidserver.SetupSecrets(t, api.PlanPro)
 	apidserver.EnableAppTaskAPIForTest(&e)
-	(*e.S()).WithInteractiveAppTasksEnabled(true)
+	(*e.S()).WithInteractiveAppTasksEnabled(true).WithRedisReadOnlySessionsEnabled(true)
 	apidserver.SeedAppTaskDeployment(t, e, "web")
 	if rec := e.Do(t, "POST", "/v1/redis", api.CreateRedisCacheRequest{Name: "sessions", MemoryMB: 32}, nil); rec.Code != http.StatusCreated {
 		t.Fatalf("create cache: %d %s", rec.Code, rec.Body.String())
@@ -107,6 +107,64 @@ func TestRedisSessionReadKeyIsReadOnly(t *testing.T) {
 	other := e.DoAs(t, "POST", "/v1/apps/web/tasks", api.CreateAppTaskRequest{Command: []string{"sh"}, Interactive: true}, nil, plain)
 	if other.Code != http.StatusForbidden {
 		t.Fatalf("read key starting an app task = %d, want 403", other.Code)
+	}
+}
+
+// The CLI ends a session whose attach failed through DELETE
+// /v1/redis/{name}/sessions/{id}: a read key may end its read-only session
+// but not a full one, and the route ends only session tasks of that cache.
+func TestRedisSessionCancel(t *testing.T) {
+	e := redisSessionFixture(t, true)
+	plain, hash, err := api.GenerateAPIKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (*e.Store()).CreateAPIKey(t.Context(), (*e.Acct()).ID, hash, "read", []string{api.ScopeAppsRead}); err != nil {
+		t.Fatal(err)
+	}
+	full := decodeRedisSession(t, e.Do(t, "POST", "/v1/redis/sessions/sessions", api.CreateRedisSessionRequest{}, nil).Body.Bytes())
+	if rec := e.DoAs(t, "DELETE", "/v1/redis/sessions/sessions/"+full.Task.ID+"?app=web", nil, nil, plain); rec.Code != http.StatusForbidden {
+		t.Fatalf("read key ending a full session: %d %s, want 403", rec.Code, rec.Body.String())
+	}
+	readOnly := decodeRedisSession(t, e.DoAs(t, "POST", "/v1/redis/sessions/sessions", api.CreateRedisSessionRequest{}, nil, plain).Body.Bytes())
+	if rec := e.DoAs(t, "DELETE", "/v1/redis/sessions/sessions/"+readOnly.Task.ID+"?app=web", nil, nil, plain); rec.Code != http.StatusAccepted {
+		t.Fatalf("read key ending its read-only session: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.Do(t, "DELETE", "/v1/redis/sessions/sessions/"+full.Task.ID+"?app=web", nil, nil); rec.Code != http.StatusAccepted {
+		t.Fatalf("deploy key ending a full session: %d %s", rec.Code, rec.Body.String())
+	}
+	other := e.Do(t, "POST", "/v1/apps/web/tasks", api.CreateAppTaskRequest{Command: []string{"sh", "-c", "true"}}, nil)
+	var task api.AppTaskResponse
+	if err := json.Unmarshal(other.Body.Bytes(), &task); err != nil || task.ID == "" {
+		t.Fatalf("start a batch task: %d %s", other.Code, other.Body.String())
+	}
+	if rec := e.Do(t, "DELETE", "/v1/redis/sessions/sessions/"+task.ID+"?app=web", nil, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("ending a task that is not a session: %d %s, want 404", rec.Code, rec.Body.String())
+	}
+}
+
+// Until FAAS_REDIS_READ_ONLY_SESSIONS is on (every node's service proxy
+// enforces read-only), --read-only is refused and a read key cannot open a
+// session at all: a node on the previous release would let it write.
+func TestRedisSessionReadOnlyGatedOff(t *testing.T) {
+	e := redisSessionFixture(t, true)
+	(*e.S()).WithRedisReadOnlySessionsEnabled(false)
+	rec := e.Do(t, "POST", "/v1/redis/sessions/sessions", api.CreateRedisSessionRequest{ReadOnly: true}, nil)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "redis_read_only_unavailable") {
+		t.Fatalf("--read-only while gated off: %d %s", rec.Code, rec.Body.String())
+	}
+	plain, hash, err := api.GenerateAPIKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (*e.Store()).CreateAPIKey(t.Context(), (*e.Acct()).ID, hash, "read", []string{api.ScopeAppsRead}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.DoAs(t, "POST", "/v1/redis/sessions/sessions", api.CreateRedisSessionRequest{}, nil, plain); rec.Code != http.StatusForbidden {
+		t.Fatalf("read key while gated off: %d %s, want 403", rec.Code, rec.Body.String())
+	}
+	if rec := e.Do(t, "POST", "/v1/redis/sessions/sessions", api.CreateRedisSessionRequest{}, nil); rec.Code != http.StatusAccepted {
+		t.Fatalf("full session while gated off: %d %s", rec.Code, rec.Body.String())
 	}
 }
 

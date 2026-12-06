@@ -8,11 +8,15 @@ package apidserver
 // cache commands the service proxy holds to reads.
 
 import (
+	"errors"
 	"net/http"
-	"sort"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apptaskattach"
+	"github.com/onebox-faas/faas/pkg/apid/rediscache"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -35,10 +39,18 @@ func (s *server) createRedisSession(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	app, ok := s.loadApp(w, r, acct, grant.AppSlug)
+	if ok && app.ID != grant.AppID {
+		s.notFound(w, "no such app")
+		return
+	}
 	if !ok {
 		return
 	}
-	readOnly := req.ReadOnly || !redisTaskReaderMaySeeData(r)
+	readOnly, problem := rediscache.SessionReadOnly(req.ReadOnly, redisTaskReaderMaySeeData(r), s.redisReadOnlySessionsEnabled)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	environment := api.RedisBindingEnvironment(grant.Scope)
 	resolved, problem := api.CreateAppTaskRequest{
 		Command:     []string{api.AppTaskPortForwardCommand, api.ManagedValkeyAddr(cacheApp.Slug)},
@@ -67,9 +79,65 @@ func (s *server) createRedisSession(w http.ResponseWriter, r *http.Request, acct
 	})
 }
 
+// cancelRedisSession ends a session's task (DELETE
+// /v1/redis/{name}/sessions/{id}?app=APP), which `gregale redis connect`
+// asks for when the attach fails. A key without deploy:write may open a
+// read-only session, so it may also end one; any other task stays behind the
+// app task route's deploy:write.
+func (s *server) cancelRedisSession(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if !s.requireAppTaskAPI(w) {
+		return
+	}
+	cacheApp, _, ok := s.loadRedisCache(w, r, acct)
+	if !ok {
+		return
+	}
+	app, ok := s.loadApp(w, r, acct, r.URL.Query().Get("app"))
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if _, err := uuid.Parse(id); err != nil {
+		s.notFound(w, "no such Redis session")
+		return
+	}
+	row, err := s.store.AppTaskByID(r.Context(), acct.ID, app.ID, id)
+	if errors.Is(err, state.ErrNotFound) || (err == nil && !rediscache.IsSessionTask(row.Command, cacheApp.Slug)) {
+		s.notFound(w, "no such Redis session")
+		return
+	}
+	if err != nil {
+		api.WriteProblem(w, api.ErrInternal("could not load the Redis session"))
+		return
+	}
+	if !redisTaskReaderMaySeeData(r) && !s.redisSessionReadOnly(r, id) {
+		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Insufficient scope",
+			"ending a full Redis session needs a key with deploy:write"))
+		return
+	}
+	row, err = s.store.RequestAppTaskCancellation(r.Context(), acct.ID, app.ID, id, time.Now().UTC())
+	if err != nil {
+		api.WriteProblem(w, api.ErrInternal("could not end the Redis session"))
+		return
+	}
+	writeJSON(w, http.StatusAccepted, appTaskResponse(row))
+}
+
+// redisSessionReadOnly reports whether the session task's attach record is
+// read-only; an unreadable record is not.
+func (s *server) redisSessionReadOnly(r *http.Request, taskID string) bool {
+	attach, ok := s.store.(state.AppTaskAttachStore)
+	if !ok {
+		return false
+	}
+	record, err := attach.AppTaskAttachByTask(r.Context(), taskID)
+	return err == nil && record.RedisReadOnly
+}
+
 // redisSessionCarrier picks the binding whose app carries the session: the
-// one for req.App, else the first bound app by name, among the bindings
-// serving req.Environment (production when empty).
+// one for req.App, else the first live bound app by name, among the bindings
+// serving req.Environment (production when empty). A deleted app's binding
+// is passed over so another bound app can carry the session.
 func (s *server) redisSessionCarrier(r *http.Request, cacheApp state.App, req api.CreateRedisSessionRequest) (state.ManagedValkeyCacheGrant, *api.Problem) {
 	grants, ok := s.store.(state.ManagedValkeyGrantStore)
 	if !ok {
@@ -80,34 +148,22 @@ func (s *server) redisSessionCarrier(r *http.Request, cacheApp state.App, req ap
 		s.log.WarnContext(r.Context(), "apid: list managed cache bindings", "cache_app_id", cacheApp.ID, "err", err)
 		return state.ManagedValkeyCacheGrant{}, api.ErrCapacity("could not load the cache's bindings")
 	}
-	environment := api.RedisBindingEnvironment(req.Environment)
-	var candidates []state.ManagedValkeyCacheGrant
-	for _, row := range rows {
-		if api.RedisBindingEnvironment(row.Scope) == environment && (req.App == "" || row.AppSlug == req.App) {
-			candidates = append(candidates, row)
+	carriers, problem := rediscache.SessionCarriers(rows, cacheApp.Slug, req.App, req.Environment)
+	if problem != nil {
+		return state.ManagedValkeyCacheGrant{}, problem
+	}
+	if req.App != "" {
+		return carriers[0], nil
+	}
+	for _, carrier := range carriers {
+		app, err := s.store.AppByID(r.Context(), carrier.AppID)
+		if err == nil && app.Status != state.AppDeleted {
+			return carrier, nil
+		}
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			s.log.WarnContext(r.Context(), "apid: load Redis session carrier", "app_id", carrier.AppID, "err", err)
+			return state.ManagedValkeyCacheGrant{}, api.ErrCapacity("could not load the cache's bound apps")
 		}
 	}
-	if len(candidates) == 0 {
-		return state.ManagedValkeyCacheGrant{}, errRedisSessionNotBound(cacheApp.Slug, req.App, environment)
-	}
-	sort.Slice(candidates, func(i, j int) bool { return candidates[i].AppSlug < candidates[j].AppSlug })
-	return candidates[0], nil
-}
-
-// errRedisSessionNotBound answers a session no binding can carry.
-func errRedisSessionNotBound(cache, app, environment string) *api.Problem {
-	where := "production"
-	if environment != "" {
-		where = "environment " + environment
-	}
-	detail := "no app is bound to Redis cache " + cache + " for " + where
-	hint := "Bind one first: gregale redis bind " + cache + " --app APP"
-	if app != "" {
-		detail = "app " + app + " is not bound to Redis cache " + cache + " for " + where
-		hint = "Bind it first: gregale redis bind " + cache + " --app " + app
-	}
-	if environment != "" {
-		hint += " --environment " + environment
-	}
-	return api.NewProblem(http.StatusConflict, "redis_not_bound", "Cache not bound", detail).WithHint(hint + ". The session runs inside a bound app's network.")
+	return state.ManagedValkeyCacheGrant{}, rediscache.ErrSessionNotBound(cacheApp.Slug, "", api.RedisBindingEnvironment(req.Environment))
 }

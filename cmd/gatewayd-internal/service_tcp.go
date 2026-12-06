@@ -301,8 +301,12 @@ func newServiceTCPCacheEnvironmentCheck(store state.Store) func(context.Context,
 // newServiceTCPCacheReadOnlyCheck answers whether a caller address is a
 // read-only `gregale redis connect` session (ADR-20261116192126 amendment
 // 6). It is not memoized: a session must be read-only from its first
-// command. A store without the lookup admits every session as full, which
-// only a store that cannot hold read-only sessions does.
+// command, and a cached "full" for a reused address could hand writes to a
+// read-only session. It adds no new way to fail: the caller identity it
+// follows already reads the same Postgres for every connection
+// (LiveServiceCallersByHostIP) and refuses when it cannot. A store without
+// the lookup admits every session as full, which only a store that cannot
+// hold read-only sessions does.
 func newServiceTCPCacheReadOnlyCheck(store state.Store, nodeName string) func(context.Context, string) (bool, error) {
 	lookup, ok := store.(interface {
 		AppTaskRedisReadOnlyByHostIP(ctx context.Context, nodeName, hostIP string) (bool, error)

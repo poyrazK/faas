@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -49,6 +50,15 @@ func executeRedisCLICommand(ctx context.Context, req apptaskproto.Request, stdou
 	reply, err := readRedisCLIReply(conn, api.ManagedValkeyCLIMaxReplyBytes)
 	if ctx.Err() != nil {
 		return apptaskproto.Result{}, ctx.Err()
+	}
+	if errors.Is(err, errRedisCLIReplyTooLarge) {
+		// The cache answered; only the reply is too big to print, so the
+		// binding hint would mislead.
+		message := redisCLIReplyTooLargeMessage()
+		_, _ = io.WriteString(stdout, message+"\n")
+		exit := 1
+		return apptaskproto.Result{Status: apptaskproto.StatusFailed, ExitCode: &exit,
+			FailureCode: "redis_reply_too_large", FailureMessage: message}, nil
 	}
 	if err != nil {
 		return failed(err)
