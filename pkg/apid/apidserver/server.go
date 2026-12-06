@@ -2602,9 +2602,11 @@ func (s *server) handler() http.Handler {
 		CountStatuses: []int{http.StatusUnauthorized},
 	}, s.auth(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.postAccountEmailChange)))))
 	mux.HandleFunc("POST /v1/auth/verify-email/resend", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.resendEmailVerification))))
-	// Charged to the same per-IP bucket as the browser link routes.
+	// Refusals (another account's or a dead token) charge the per-IP bucket
+	// the browser link routes use; a keyed success does not, so a CI fleet
+	// behind one NAT does not lock itself out of /login.
 	mux.Handle("POST /v1/auth/verify-email/confirm", s.dashboardCredentialLimit(middleware.AuthLimitConfig{
-		CountStatuses: []int{middleware.CountEveryAttempt, http.StatusGone},
+		CountStatuses: []int{http.StatusForbidden, http.StatusGone},
 	}, s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.confirmEmailVerification)))))
 	mux.HandleFunc("POST /v1/auth/logout", s.auth(s.requireMFA(s.logout)))
 	// The session inventory carries the owner's sign-in IPs and user

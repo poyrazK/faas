@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -201,14 +202,17 @@ func emailVerificationToken(arg, base string) (string, error) {
 		return "", errors.New("this is not a Gregale email verification link")
 	}
 	if !sameGregale(u.Hostname(), base) {
-		return "", fmt.Errorf("this link is from %s, but the CLI uses %s; sign in to that Gregale (or set GREGALE_API_URL) and run the command again", u.Hostname(), base)
+		return "", fmt.Errorf("this link is from %s, but the CLI uses %s; sign in to that Gregale (or set GREGALE_API_URL), or pass just the link's token if it is the same server", u.Hostname(), base)
 	}
 	return token, nil
 }
 
 // sameGregale reports whether linkHost belongs to the Gregale at base: its
-// API host, or the platform domain the mails link to (the API host without
-// its "api." label) and that domain's subdomains.
+// API host, the platform domain the mails link to (the API host without its
+// "api." label) or that domain's www host. Other subdomains are other
+// environments (api.staging.gregale.dev is not prod). A local apid links to
+// whichever loopback name the request used, so loopback names match each
+// other.
 func sameGregale(linkHost, base string) bool {
 	b, err := url.Parse(base)
 	if err != nil || b.Hostname() == "" {
@@ -216,8 +220,19 @@ func sameGregale(linkHost, base string) bool {
 	}
 	apiHost := strings.ToLower(b.Hostname())
 	linkHost = strings.ToLower(linkHost)
+	if isLoopbackHost(apiHost) && isLoopbackHost(linkHost) {
+		return true
+	}
 	domain := strings.TrimPrefix(apiHost, "api.")
-	return linkHost == apiHost || linkHost == domain || strings.HasSuffix(linkHost, "."+domain)
+	return linkHost == apiHost || linkHost == domain || linkHost == "www."+domain
+}
+
+func isLoopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // looksLikeVerificationToken matches the mailed token: unpadded base64url of

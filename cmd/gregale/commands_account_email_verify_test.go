@@ -73,8 +73,9 @@ func TestCmdAccountEmailVerifyConfirm(t *testing.T) {
 }
 
 // adr: 20261109120000 — mails link to the platform domain while the CLI
-// talks to its api. host; both are the same Gregale, other environments
-// and look-alike hosts are not.
+// talks to its api. host; both are the same Gregale, as are loopback names
+// of a local apid. Other environments (staging subdomains either way) and
+// look-alike hosts are not.
 func TestSameGregaleVerificationLinkHost(t *testing.T) {
 	for _, tc := range []struct {
 		link, base string
@@ -83,6 +84,11 @@ func TestSameGregaleVerificationLinkHost(t *testing.T) {
 		{"gregale.dev", "https://api.gregale.dev", true},
 		{"api.gregale.dev", "https://api.gregale.dev", true},
 		{"www.gregale.dev", "https://api.gregale.dev", true},
+		{"api.staging.gregale.dev", "https://api.gregale.dev", false},
+		{"staging.gregale.dev", "https://api.gregale.dev", false},
+		{"localhost", "http://127.0.0.1:8080", true},
+		{"::1", "http://localhost:8080", true},
+		{"10.0.0.5", "http://127.0.0.1:8080", false},
 		{"GREGALE.dev", "https://api.gregale.dev", true},
 		{"127.0.0.1", "http://127.0.0.1:8080", true},
 		{"gregale.dev", "https://api.staging.gregale.dev", false},
