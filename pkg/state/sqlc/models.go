@@ -18380,6 +18380,11 @@ type SandboxBrowserRecordingSegment struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+type SandboxCliApp struct {
+	SandboxID pgtype.UUID
+	AppID     pgtype.UUID
+}
+
 // ADR-20261117091026 account default web-mode domain policy, written by apid.
 type SandboxEgressPolicy struct {
 	AccountID  pgtype.UUID

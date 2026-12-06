@@ -9,6 +9,9 @@ CREATE TABLE accounts (
 );
 CREATE TABLE orgs (
  id uuid NOT NULL,
+ personal_org boolean NOT NULL,
+ personal_owner_account_id uuid,
+ deleted_pending boolean NOT NULL,
  plan text NOT NULL
 );
 CREATE TABLE notification_channels (
@@ -542,6 +545,7 @@ CREATE TABLE jobs (
 CREATE TABLE apps (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
+ org_id uuid,
  slug text NOT NULL,
  status text NOT NULL,
  sandbox_template boolean NOT NULL DEFAULT false
@@ -584,4 +588,9 @@ CREATE TABLE agent_run_approval_decisions (
  note text NOT NULL DEFAULT '',
  decided_by text NOT NULL DEFAULT '',
  decided_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE sandbox_cli_apps (
+ sandbox_id uuid PRIMARY KEY,
+ app_id uuid NOT NULL
 );

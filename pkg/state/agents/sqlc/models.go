@@ -210,6 +210,7 @@ type AgentVersion struct {
 type App struct {
 	ID              pgtype.UUID
 	AccountID       pgtype.UUID
+	OrgID           pgtype.UUID
 	Slug            string
 	Status          string
 	SandboxTemplate bool
@@ -270,8 +271,11 @@ type ObjectBucket struct {
 }
 
 type Org struct {
-	ID   pgtype.UUID
-	Plan string
+	ID                     pgtype.UUID
+	PersonalOrg            bool
+	PersonalOwnerAccountID pgtype.UUID
+	DeletedPending         bool
+	Plan                   string
 }
 
 type OutboundIntegration struct {
@@ -397,6 +401,11 @@ type SandboxBrowserRecordingSegment struct {
 	EndMs         int64
 	Frames        int32
 	CreatedAt     pgtype.Timestamptz
+}
+
+type SandboxCliApp struct {
+	SandboxID pgtype.UUID
+	AppID     pgtype.UUID
 }
 
 type SandboxEgressPolicy struct {

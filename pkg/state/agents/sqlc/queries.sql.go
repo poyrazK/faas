@@ -3219,6 +3219,29 @@ func (q *Queries) InsertSandboxBrowserRecordingSegment(ctx context.Context, db D
 	return err
 }
 
+const insertSandboxCLIApp = `-- name: InsertSandboxCLIApp :execrows
+INSERT INTO sandbox_cli_apps (sandbox_id, app_id)
+SELECT $1::text::uuid, a.id
+  FROM apps a LEFT JOIN orgs o ON o.id = a.org_id
+ WHERE a.slug=$2::text AND a.account_id=$3::text::uuid
+   AND a.status <> 'deleted' AND NOT a.sandbox_template
+   AND (a.org_id IS NULL OR (o.personal_org AND o.personal_owner_account_id=a.account_id AND NOT o.deleted_pending))
+`
+
+type InsertSandboxCLIAppParams struct {
+	SessionID string
+	Slug      string
+	AccountID string
+}
+
+func (q *Queries) InsertSandboxCLIApp(ctx context.Context, db DBTX, arg InsertSandboxCLIAppParams) (int64, error) {
+	result, err := db.Exec(ctx, insertSandboxCLIApp, arg.SessionID, arg.Slug, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertSandboxFork = `-- name: InsertSandboxFork :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,max_actions,
@@ -6916,6 +6939,50 @@ func (q *Queries) ResolveGitHubInstallation(ctx context.Context, db DBTX, arg Re
 	var installation_id int64
 	err := row.Scan(&installation_id)
 	return installation_id, err
+}
+
+const resolveSandboxCLI = `-- name: ResolveSandboxCLI :one
+SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(a.slug, '')::text AS slug,
+       coalesce(a.status, '')::text AS app_status
+  FROM sandbox_sessions sb
+  LEFT JOIN sandbox_cli_apps g ON g.sandbox_id=sb.id
+  LEFT JOIN apps a ON a.id=g.app_id AND a.account_id=sb.account_id AND a.status <> 'deleted'
+   AND sb.tenant_id IS NULL AND NOT a.sandbox_template
+   AND (a.org_id IS NULL OR EXISTS (
+       SELECT 1 FROM orgs o WHERE o.id=a.org_id AND o.personal_org
+         AND o.personal_owner_account_id=sb.account_id AND NOT o.deleted_pending
+   ))
+ WHERE sb.id=$1::text::uuid AND sb.account_id=$2::text::uuid
+   AND sb.node_id=$3::text AND sb.instance_id=$4::text
+   AND sb.state IN ('ready', 'frozen') AND sb.close_requested_at IS NULL
+   AND sb.pause_requested_at IS NULL AND sb.expires_at>now() AND sb.lease_expires_at>now()
+`
+
+type ResolveSandboxCLIParams struct {
+	SessionID  string
+	AccountID  string
+	NodeID     string
+	InstanceID string
+}
+
+type ResolveSandboxCLIRow struct {
+	AppID     string
+	Slug      string
+	AppStatus string
+}
+
+// Identity comes from a live, physically bound instance on the serving node.
+// App access follows the immutable grant only while that app is still personal.
+func (q *Queries) ResolveSandboxCLI(ctx context.Context, db DBTX, arg ResolveSandboxCLIParams) (ResolveSandboxCLIRow, error) {
+	row := db.QueryRow(ctx, resolveSandboxCLI,
+		arg.SessionID,
+		arg.AccountID,
+		arg.NodeID,
+		arg.InstanceID,
+	)
+	var i ResolveSandboxCLIRow
+	err := row.Scan(&i.AppID, &i.Slug, &i.AppStatus)
+	return i, err
 }
 
 const retireSandboxBrowserProfileGeneration = `-- name: RetireSandboxBrowserProfileGeneration :exec

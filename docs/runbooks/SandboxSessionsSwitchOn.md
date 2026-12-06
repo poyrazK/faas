@@ -147,3 +147,23 @@ to refuse new placements.
   gatewayd-internal's `sandboxPreviewDomain`. The preview answers' traffic
   security stamp shipped in #8468.
 - **Desktops:** after previews.
+
+## Sandbox CLI
+
+New sessions install `gregale` during boot. Run `gregale whoami` inside a
+ready session to see the authenticated sandbox ID. The CLI uses the
+Firecracker host channel and works with networking disabled.
+
+To grant a session access to a personal app, create it with
+`gregale sandbox session create --cli-app my-app`. The API takes the same slug
+in `cli_app`. The caller needs permission to create sandboxes and read apps.
+Every process allowed to run in the linked session can use these commands.
+
+- `gregale status` shows the app and its live deployment.
+- `gregale deployments --limit 10` shows recent deployments.
+- `gregale logs --limit 50` shows the newest deployment's saved logs.
+
+Use `gregale --json <command>` for machine-readable output. The grant uses
+the app's ID, so it survives a rename. Reads require a live session and an
+app that still belongs to the personal account. Forked sessions get their own identity and start
+without an app grant. The guest receives no account API key.

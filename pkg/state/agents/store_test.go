@@ -34,7 +34,8 @@ func open(t *testing.T) *pgxpool.Pool {
 	pool := pgtest.Open(t)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
-		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
+		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', personal_org boolean NOT NULL DEFAULT false,
+			personal_owner_account_id uuid, deleted_pending boolean NOT NULL DEFAULT false);
 		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
 			UNIQUE (account_id, id));
@@ -54,7 +55,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE notification_channels (id uuid PRIMARY KEY, account_id uuid NOT NULL);
 		CREATE TABLE jobs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, status text NOT NULL DEFAULT 'active',
 			image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
-		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'active');
+		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL,
+			status text NOT NULL DEFAULT 'active', org_id uuid, sandbox_template boolean NOT NULL DEFAULT false);
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
 			error text, rootfs_key text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());`); err != nil {
 		t.Fatal(err)
@@ -95,7 +97,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261124075005 amendment 9 (kind CHECK v4), then ADR-20261206083500:
 		// browser network capture (kind CHECK v5, browser_capture_bodies).
 		"20261203092001501_sandbox_actions_desktop_tree.sql", "20261203092010122_sandbox_actions_desktop_tree_validate.sql",
-		"20261206084319100_sandbox_browser_capture.sql", "20261206084319200_sandbox_browser_capture_validate.sql"} {
+		"20261206084319100_sandbox_browser_capture.sql", "20261206084319200_sandbox_browser_capture_validate.sql",
+		"20261206100000100_sandbox_cli_apps.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -107,7 +110,7 @@ func open(t *testing.T) *pgxpool.Pool {
 	if _, err := pool.Exec(ctx, `INSERT INTO accounts VALUES ($1), ($2)`, account, other); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO orgs VALUES ($1, 'scale')`, testOrg); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO orgs (id, plan) VALUES ($1, 'scale')`, testOrg); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO resource_namespaces VALUES ($1), ($2), ($3)`, testOrg, account, other); err != nil {

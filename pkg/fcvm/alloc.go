@@ -114,14 +114,16 @@ type Lease struct {
 	// processGeneration distinguishes a failed restore from the replacement
 	// cold boot using the same instance ID and allocator slot.
 	processGeneration uint64
-	Instance          string     // caller's instance id (e.g. a UUID); names the netns
-	Slot              int        // unique while live; the root of every other field
-	UID               int        // jailer --uid
-	GID               int        // jailer --gid (== UID)
-	HostIP            netip.Addr // routable veth host-side address, 10.100.x.y
-	Netns             string     // network namespace name, fc-<instance>
-	VethHost          string     // host-side veth (≤15 chars, derived from slot)
-	VethPeer          string     // netns-side veth (≤15 chars, derived from slot)
+	// sandboxCLI selects the sandbox-only guest-initiated channel.
+	sandboxCLI bool
+	Instance   string     // caller's instance id (e.g. a UUID); names the netns
+	Slot       int        // unique while live; the root of every other field
+	UID        int        // jailer --uid
+	GID        int        // jailer --gid (== UID)
+	HostIP     netip.Addr // routable veth host-side address, 10.100.x.y
+	Netns      string     // network namespace name, fc-<instance>
+	VethHost   string     // host-side veth (≤15 chars, derived from slot)
+	VethPeer   string     // netns-side veth (≤15 chars, derived from slot)
 	// Plan is the apps row's owning plan tier (issue #301, ADR-044).
 	// Stamped at alloc time so every downstream consumer (Boot,
 	// Restore, Destroy, Kill) reads the same plan without a separate
