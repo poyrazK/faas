@@ -675,3 +675,258 @@ test('device user agents, client hints and screenshots', async () => {
   assert.deepEqual(screenshotParams({ x: 0, y: 0, width: 1280, height: 800, dpr: 1 }), { format: 'jpeg', quality: 70 });
   assert.deepEqual(screenshotParams(null), { format: 'jpeg', quality: 70 });
 });
+
+// --- Network and console capture (ADR-20261206083500) ----------------------
+
+const capture = await import('./gregale-browser.mjs');
+
+const sent = (store, key, url, extra = {}) => store.request(key, 'T1', {
+  requestId: key, timestamp: 10, wallTime: 1_700_000_000, type: 'Fetch', initiator: { type: 'script' },
+  request: { method: 'GET', url, headers: { Accept: '*/*', Authorization: 'Bearer s3cret', 'X-Session-Id': 'abc' } }, ...extra,
+});
+
+test('capture keeps a request through response, redirect, finish and failure', () => {
+  const store = capture.captureStore();
+  sent(store, 'a', 'https://example.com/old');
+  store.request('a', 'T1', { requestId: 'a', timestamp: 10.5, wallTime: 1_700_000_000.5, type: 'Document',
+    redirectResponse: { status: 301, statusText: 'Moved', headers: { Location: 'https://example.com/new' } },
+    request: { method: 'GET', url: 'https://example.com/new', headers: {} } });
+  store.response('a', { type: 'Document', response: { status: 200, statusText: 'OK', mimeType: 'text/html', headers: { 'Set-Cookie': 'sid=1' } } });
+  store.finished('a', { encodedDataLength: 1234, timestamp: 11 });
+  sent(store, 'b', 'https://api.example.com/x?q=1');
+  store.failed('b', { errorText: 'net::ERR_NAME_NOT_RESOLVED', timestamp: 10.25, type: 'Fetch' });
+  sent(store, 'c', 'https://example.com/slow');
+
+  const page = store.networkPage();
+  assert.equal(page.entries.length, 4);
+  assert.equal(page.pending, 1);
+  assert.equal(page.next_after, 4);
+  const [old, now, failed, pending] = page.entries;
+  assert.deepEqual([old.state, old.status, old.duration_ms], ['done', 301, 500]);
+  assert.equal(old.request_headers.Authorization, '[redacted]');
+  assert.equal(old.request_headers['X-Session-Id'], '[redacted]');
+  assert.equal(old.request_headers.Accept, '*/*');
+  assert.deepEqual([now.state, now.status, now.mime_type, now.encoded_bytes, now.duration_ms], ['done', 200, 'text/html', 1234, 500]);
+  assert.equal(now.response_headers['Set-Cookie'], '[redacted]');
+  assert.deepEqual([failed.state, failed.error, failed.duration_ms], ['failed', 'net::ERR_NAME_NOT_RESOLVED', 250]);
+  assert.equal(pending.state, 'pending');
+  assert.ok(!JSON.stringify(page).includes('s3cret'));
+
+  assert.deepEqual(store.networkPage({ errorsOnly: true }).entries.map((e) => e.seq), [3]);
+  assert.deepEqual(store.networkPage({ urlContains: 'api.' }).entries.map((e) => e.seq), [3]);
+  assert.deepEqual(store.networkPage({ after: 2, limit: 1 }).entries.map((e) => e.seq), [3]);
+  assert.equal(store.networkPage({ after: 2, limit: 1 }).next_after, 3);
+  assert.deepEqual(store.networkPage({ after: 4 }), { entries: [], next_after: 4, dropped: 0, pending: 1 });
+});
+
+test('capture rolls the oldest requests and console entries off', () => {
+  const store = capture.captureStore({ requestsMax: 3, consoleMax: 2 });
+  for (const k of ['a', 'b', 'c', 'd', 'e']) {
+    sent(store, k, `https://example.com/${k}`);
+  }
+  const page = store.networkPage();
+  assert.deepEqual(page.entries.map((e) => e.seq), [3, 4, 5]);
+  assert.equal(page.dropped, 2);
+  assert.equal(page.pending, 3, 'a dropped request leaves the in-flight set');
+  store.finished('a', { encodedDataLength: 1, timestamp: 11 });
+  assert.equal(store.networkPage().entries.length, 3);
+
+  for (const level of ['info', 'warning', 'error']) {
+    store.console('T1', { time: 1_700_000_000_000, level, source: 'console', text: level });
+  }
+  const logs = store.consolePage();
+  assert.deepEqual(logs.entries.map((e) => e.level), ['warning', 'error']);
+  assert.equal(logs.dropped, 1);
+  assert.deepEqual(store.consolePage({ level: 'error' }).entries.map((e) => e.text), ['error']);
+  assert.deepEqual(store.consolePage({ level: 'warning' }).entries.map((e) => e.text), ['warning', 'error']);
+});
+
+test('a read stops at its byte budget and pages on with next_after', () => {
+  const store = capture.captureStore();
+  for (let i = 0; i < 50; i++) {
+    sent(store, `r${i}`, `https://example.com/${'x'.repeat(1000)}/${i}`);
+  }
+  const first = store.networkPage({ limit: 500 }, 10_000);
+  assert.ok(first.entries.length > 0 && first.entries.length < 50);
+  assert.ok(Buffer.byteLength(JSON.stringify(first)) <= 10_000);
+  assert.equal(first.next_after, first.entries.at(-1).seq);
+  const second = store.networkPage({ limit: 500, after: first.next_after }, 10_000);
+  assert.equal(second.entries[0].seq, first.next_after + 1);
+
+  // One request too big on its own still reads, without its headers.
+  const big = capture.captureStore();
+  const headers = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`X-H${i}`, 'v'.repeat(2000)]));
+  big.request('z', 'T1', { requestId: 'z', timestamp: 1, wallTime: 1, request: { method: 'GET', url: 'https://e.com/', headers } });
+  const one = big.networkPage({}, 8_000);
+  assert.equal(one.entries.length, 1);
+  assert.equal(one.entries[0].headers_omitted, true);
+  assert.equal(one.next_after, 1);
+});
+
+test('headers and texts are cut, secret headers redacted', () => {
+  assert.ok(capture.secretHeader('Cookie'));
+  assert.ok(capture.secretHeader('x-github-token'));
+  assert.ok(capture.secretHeader('X-Client-Secret'));
+  assert.ok(!capture.secretHeader('Content-Type'));
+  const h = capture.redactHeaders({ 'Content-Type': 'text/html', 'Proxy-Authorization': 'Basic x', 'X-Long': 'y'.repeat(2000) });
+  assert.deepEqual(Object.keys(h), ['Content-Type', 'Proxy-Authorization', 'X-Long']);
+  assert.equal(h['Proxy-Authorization'], '[redacted]');
+  assert.ok(h['X-Long'].endsWith(' [truncated]') && h['X-Long'].length === 1024 + ' [truncated]'.length);
+  const store = capture.captureStore();
+  store.console('T1', { level: 'info', source: 'console', text: '😀'.repeat(5000) });
+  const e = store.consolePage().entries[0];
+  assert.equal(Array.from(e.text).length, 4096);
+  assert.equal(e.text_truncated, true);
+});
+
+test('console, exception and log events become entries', () => {
+  assert.deepEqual(capture.consoleFromAPI({ type: 'error', timestamp: 5, args: [{ type: 'string', value: 'boom' }, { type: 'number', value: 2 },
+    { type: 'object', description: 'Object' }], stackTrace: { callFrames: [{ url: 'https://e.com/app.js', lineNumber: 9 }] } }),
+  { time: 5, level: 'error', source: 'console', text: 'boom 2 Object', url: 'https://e.com/app.js', line: 10 });
+  assert.equal(capture.consoleFromAPI({ type: 'log', args: [] }).level, 'info');
+  assert.deepEqual(capture.consoleFromException({ timestamp: 6, exceptionDetails: { text: 'Uncaught', exception: { description: 'TypeError: x is undefined' },
+    url: 'https://e.com/a.js', lineNumber: 0 } }), { time: 6, level: 'error', source: 'exception', text: 'TypeError: x is undefined', url: 'https://e.com/a.js', line: 1 });
+  assert.deepEqual(capture.consoleFromLog({ entry: { timestamp: 7, level: 'warning', text: 'Mixed content', url: 'https://e.com/' } }),
+    { time: 7, level: 'warning', source: 'log', text: 'Mixed content', url: 'https://e.com/', line: 0 });
+});
+
+test('bodies are kept only when asked, within the budget, oldest dropped first', () => {
+  const off = capture.captureStore();
+  const e0 = sent(off, 'a', 'https://e.com/a');
+  off.finished('a', { encodedDataLength: 2, timestamp: 11 });
+  assert.equal(off.setBody(e0, '{}', false), false);
+  assert.throws(() => off.body(1), /capture_bodies/);
+
+  const on = capture.captureStore({ bodies: true, bodiesMax: 10 });
+  const a = sent(on, 'a', 'https://e.com/a');
+  on.response('a', { response: { status: 200, mimeType: 'application/json', headers: {} } });
+  on.finished('a', { encodedDataLength: 6, timestamp: 11 });
+  assert.equal(on.setBody(a, '{"a":1}', false), true);
+  assert.deepEqual(on.body(1), { entry: 1, mime_type: 'application/json', encoding: 'text', body: '{"a":1}', truncated: false });
+  assert.equal(on.networkPage().entries[0].has_body, true);
+  const b = sent(on, 'b', 'https://e.com/b');
+  on.finished('b', { encodedDataLength: 4, timestamp: 11 });
+  assert.equal(on.setBody(b, Buffer.from('abcd').toString('base64'), true), true);
+  assert.throws(() => on.body(1), /no kept body/, 'the older body went for the newer');
+  assert.deepEqual(on.body(2), { entry: 2, mime_type: '', encoding: 'base64', body: Buffer.from('abcd').toString('base64'), truncated: false });
+  assert.throws(() => on.body(9), /not in the capture/);
+
+  const big = capture.captureStore({ bodies: true, bodiesMax: 4 << 20 });
+  const c = sent(big, 'c', 'https://e.com/c');
+  big.finished('c', { encodedDataLength: 1, timestamp: 11 });
+  assert.equal(big.setBody(c, 'z'.repeat(capture.CAPTURE_BODY_MAX + 1), false), false, 'a body over 1 MiB is not kept');
+  big.setBody(c, 'z'.repeat(capture.CAPTURE_BODY_MAX), false);
+  const read = big.body(1);
+  assert.equal(read.truncated, true);
+  assert.equal(read.body.length, capture.CAPTURE_BODY_READ_MAX);
+
+  const posted = capture.captureStore({ bodies: true });
+  posted.request('p', 'T1', { requestId: 'p', timestamp: 1, wallTime: 1, request: { method: 'POST', url: 'https://e.com/p', postData: 'a=1',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' } } });
+  posted.finished('p', { encodedDataLength: 0, timestamp: 2 });
+  const har = posted.har().log.entries[0];
+  assert.deepEqual(har.request.postData, { mimeType: 'application/x-www-form-urlencoded', text: 'a=1' });
+  assert.equal(har.request.bodySize, 3);
+});
+
+test('har is HAR 1.2 of finished and failed requests', () => {
+  const store = capture.captureStore({ bodies: true });
+  const a = sent(store, 'a', 'https://e.com/x?q=1&r=2');
+  store.response('a', { type: 'XHR', response: { status: 302, statusText: 'Found', mimeType: 'text/plain', headers: { location: '/y' } } });
+  store.finished('a', { encodedDataLength: 5, timestamp: 10.2 });
+  store.setBody(a, 'hello', false);
+  sent(store, 'b', 'https://e.com/b');
+  store.failed('b', { canceled: true, timestamp: 11 });
+  sent(store, 'c', 'https://e.com/c');
+  const har = store.har();
+  assert.equal(har.log.version, '1.2');
+  assert.equal(har.log.entries.length, 2, 'a pending request is left out');
+  const [x, b] = har.log.entries;
+  assert.deepEqual(x.request.queryString, [{ name: 'q', value: '1' }, { name: 'r', value: '2' }]);
+  assert.ok(x.request.headers.some((h) => h.name === 'Authorization' && h.value === '[redacted]'));
+  assert.deepEqual([x.response.status, x.response.redirectURL, x.response.content.text, x.response.content.size, x.time], [302, '/y', 'hello', 5, 200]);
+  assert.equal(x._resourceType, 'xhr');
+  assert.deepEqual([b.response.status, b._error], [0, 'canceled']);
+});
+
+test('capture reads parse their flags', () => {
+  assert.deepEqual(capture.captureArgs(['network', '--max-chars', '4000', '--timeout', '30', '--limit', '20', '--after', '0', '--errors', '--', 'api/']),
+    { kind: 'network', timeout: 30, after: 0, urlContains: 'api/', errorsOnly: true, level: 'all', limit: 20 });
+  assert.equal(capture.captureArgs(['console', '--level', 'error']).level, 'error');
+  assert.equal(capture.captureArgs(['network_body', '--entry', '7']).entry, 7);
+  assert.equal(capture.captureArgs(['har', '--path', '/workspace/out/a.har']).path, '/workspace/out/a.har');
+  assert.equal(capture.captureArgs(['network', '--limit', '9999']).limit, 500);
+  assert.throws(() => capture.captureArgs(['network_body']), /--entry/);
+  assert.throws(() => capture.captureArgs(['har', '--path', '/etc/a.har']), /--path/);
+  assert.throws(() => capture.captureArgs(['har', '--path', '/workspace/../a.har']), /--path/);
+  assert.throws(() => capture.captureArgs(['console', '--level', 'loud']), /--level/);
+  assert.throws(() => capture.captureArgs(['network', '--after', '-1']), /non-negative/);
+  assert.throws(() => capture.captureArgs(['snapshot']), /kind must be/);
+  assert.equal(capture.captureArgs(['network', '--action-id', '00000000-0000-4000-8000-000000000000']).actionId, '00000000-0000-4000-8000-000000000000');
+});
+
+test('capture settings and page commands', () => {
+  assert.deepEqual(capture.captureSettings({}), { bodies: false, bodiesMax: 16 << 20 });
+  assert.deepEqual(capture.captureSettings({ GREGALE_BROWSER_CAPTURE_BODIES: '1', GREGALE_BROWSER_CAPTURE_BODIES_MB: '32' }), { bodies: true, bodiesMax: 32 << 20 });
+  assert.equal(capture.captureSettings({ GREGALE_BROWSER_CAPTURE_BODIES_MB: '9999' }).bodiesMax, 64 << 20);
+  assert.deepEqual(capture.capturePageCommands('page', false).map(([m]) => m), ['Network.enable', 'Runtime.enable', 'Log.enable', 'Target.setAutoAttach']);
+  assert.deepEqual(capture.capturePageCommands('worker', true).map(([m]) => m), ['Network.enable', 'Runtime.enable']);
+  assert.equal(capture.capturePageCommands('page', true)[0][1].maxResourceBufferSize, capture.CAPTURE_BODY_MAX);
+});
+
+test('watchCapture feeds flattened page events, keyed by session, and fetches bodies', async () => {
+  const listeners = new Map();
+  const sends = [];
+  const cdp = {
+    on: (m, fn) => listeners.set(m, fn),
+    send: async (method, params, sessionId) => {
+      sends.push([method, params, sessionId]);
+      return { body: 'ok', base64Encoded: false };
+    },
+  };
+  const store = capture.captureStore({ bodies: true });
+  capture.watchCapture(cdp, new Map([['S1', 'PAGE1']]), store);
+  const req = { method: 'GET', url: 'https://e.com/', headers: {} };
+  listeners.get('Network.requestWillBeSent')({ requestId: '1', timestamp: 1, wallTime: 1, request: req }, 'S1');
+  listeners.get('Network.requestWillBeSent')({ requestId: '1', timestamp: 1, wallTime: 1, request: req }, 'S2');
+  listeners.get('Network.loadingFinished')({ requestId: '1', encodedDataLength: 2, timestamp: 2 }, 'S1');
+  listeners.get('Runtime.consoleAPICalled')({ type: 'warning', args: [{ type: 'string', value: 'w' }] }, 'S1');
+  await new Promise((r) => setImmediate(r));
+  const page = store.networkPage();
+  assert.deepEqual(page.entries.map((e) => [e.tab, e.state]), [['PAGE1', 'done'], ['', 'pending']]);
+  assert.deepEqual(sends, [['Network.getResponseBody', { requestId: '1' }, 'S1']]);
+  assert.equal(store.body(1).body, 'ok');
+  assert.equal(store.consolePage().entries[0].tab, 'PAGE1');
+});
+
+test('capture reads go over the unix socket, with tab numbers, and har writes a file', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-cap-'));
+  const socket = join(dir, 'capture.sock');
+  const store = capture.captureStore({ bodies: true });
+  const a = sent(store, 'a', 'https://e.com/a');
+  store.finished('a', { encodedDataLength: 2, timestamp: 11 });
+  store.setBody(a, 'hi', false);
+  store.request('b', 'POPUP', { requestId: 'b', timestamp: 1, wallTime: 1, request: { method: 'GET', url: 'https://e.com/b', headers: {} } });
+  store.console('T1', { level: 'error', source: 'exception', text: 'x' });
+  const server = capture.captureServer(store, socket);
+  await new Promise((r) => server.once('listening', r));
+  try {
+    const tabs = () => ({ order: ['T0', 'T1'], active: 'T1' });
+    const net = await capture.captureAct({ kind: 'network', after: 0, limit: 10 }, { socket, tabs });
+    assert.deepEqual(net.entries.map((e) => e.tab), [2, undefined]);
+    const con = await capture.captureAct({ kind: 'console', after: 0, level: 'error' }, { socket, tabs });
+    assert.equal(con.entries[0].tab, 2);
+    assert.equal((await capture.captureAct({ kind: 'network_body', entry: 1 }, { socket, tabs })).body, 'hi');
+    await assert.rejects(capture.captureAct({ kind: 'network_body', entry: 2 }, { socket, tabs }), /no kept body/);
+    const out = join(dir, 'ws', 'sub', 'x.har');
+    const har = await capture.captureAct({ kind: 'har', path: out }, { socket, tabs, free: () => 1 << 30 });
+    assert.deepEqual([har.path, har.entries], [out, 1]);
+    assert.equal(JSON.parse(readFileSync(out, 'utf8')).log.entries[0].response.content.text, 'hi');
+    assert.equal(har.bytes, readFileSync(out).length);
+    await assert.rejects(capture.captureAct({ kind: 'har', path: join(dir, 'y.har') }, { socket, tabs, free: () => 1 << 20 }), /16 MiB free/);
+    assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith('y.har')), [], 'a refused HAR leaves no file');
+  } finally {
+    server.close();
+  }
+  await assert.rejects(capture.captureRead('/network', join(dir, 'gone.sock')), /predates network capture/);
+});

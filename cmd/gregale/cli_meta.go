@@ -5383,6 +5383,7 @@ var cliCommands = []cliCommand{
 				{Name: "viewport", Short: "the browser's viewport, in place of --device", Value: "WxH[@SCALE]"},
 				{Name: "mobile", Short: "with --viewport: a mobile layout with touch", Bool: true},
 				{Name: "user-agent", Short: "the browser's user agent, over the device's; {chrome} is its version", Value: "UA"},
+				{Name: "capture-bodies", Short: "the browser also keeps response and request bodies in its network capture", Bool: true},
 			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
 				"gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405",
 				"gregale sandbox session create --network web --browser --device iphone-15",
@@ -5457,6 +5458,31 @@ var cliCommands = []cliCommand{
 						"gregale sandbox browser proxies add berlin --accept-aup --country DE < proxy-url.txt"}},
 				{Name: subRm, Short: "Delete an egress proxy; refused while a session that has not ended uses it", Positionals: []string{"<name>"}},
 			}},
+			// ADR-20261206083500 §5: the browser's network and console capture.
+			{Name: "requests", Short: "List a browser session's recent requests: status, timing and redacted headers", Positionals: []string{"<sandbox-id>"},
+				Flags: []cliFlag{
+					{Name: "limit", Short: "most requests a read lists, 1-500 (default 100)", Value: "N"},
+					{Name: "after", Short: "list requests after this seq", Value: "SEQ"},
+					{Name: "url-contains", Short: "only requests whose URL contains this", Value: "TEXT"},
+					{Name: "errors", Short: "only failed requests and statuses of 400 or more", Bool: true},
+					{Name: "follow", Short: "keep reading new requests until interrupted", Bool: true},
+				}, Examples: []string{"gregale sandbox browser requests 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --errors"}},
+			{Name: "logs", Short: "List a browser session's console messages and uncaught errors", Positionals: []string{"<sandbox-id>"},
+				Flags: []cliFlag{
+					{Name: "limit", Short: "most entries a read lists, 1-500 (default 100)", Value: "N"},
+					{Name: "after", Short: "list entries after this seq", Value: "SEQ"},
+					{Name: "level", Short: "least level: all (default), warning or error", Value: "LEVEL", ClosedSet: []string{"all", "warning", "error"}},
+					{Name: "follow", Short: "keep reading new entries until interrupted", Bool: true},
+				}, Examples: []string{"gregale sandbox browser logs 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --level error --follow"}},
+			{Name: "read", Short: "Print one captured request's response body", Positionals: []string{"<sandbox-id>"},
+				Notes: []string{"Bodies are kept only by sessions created with --capture-bodies."},
+				Flags: []cliFlag{
+					{Name: "entry", Short: "the request's seq, from requests (required)", Value: "SEQ"},
+					{Name: "output", Short: "write the body to this file instead of stdout", Value: "FILE"},
+				}, Examples: []string{"gregale sandbox browser read 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --entry 42"}},
+			{Name: "export", Short: "Write a browser session's captured requests as a HAR file in its workspace", Positionals: []string{"<sandbox-id>"},
+				Flags:    []cliFlag{{Name: "path", Short: "where to write it, under /workspace, ending .har", Value: "PATH"}},
+				Examples: []string{"gregale sandbox browser export 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --path /workspace/checkout.har"}},
 			// ADR-20261205144118 §2: device presets for --device.
 			{Name: "devices", Short: "The device presets a browser session can render as", Subcommands: []cliSub{
 				{Name: subList, Short: "List the device presets: size, scale and whether each is mobile",

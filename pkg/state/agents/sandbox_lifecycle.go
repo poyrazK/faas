@@ -64,6 +64,9 @@ type SandboxClaim struct {
 	// Device is the browser session's device (ADR-20261205144118 §1): its
 	// start command carries it.
 	Device SessionDevice
+	// CaptureBodies keeps bodies in the browser's network capture
+	// (ADR-20261206083500 §3); its start command carries it.
+	CaptureBodies bool
 	// Task is the session's sandbox task, if it is one
 	// (ADR-20261116182615 §3).
 	Task *SandboxTask
@@ -241,8 +244,9 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		ImageMissing: row.FromImage && row.ImageKey == "", StartCmd: row.StartCmd, ReadyCmd: row.ReadyCmd,
 		ReadyTimeout: time.Duration(row.ReadyTimeoutS) * time.Second, Browser: row.Browser, DesktopResolution: row.DesktopResolution, Record: row.Record, Task: task, EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, LeaseToken: token,
 		CreatedAt: row.CreatedAt.Time.UTC(), Preset: row.Preset,
-		Locale: localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
-		Device: deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
+		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
+		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
+		CaptureBodies: row.BrowserCaptureBodies,
 		SandboxLease: SandboxLease{CloseRequested: row.CloseRequested, IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second,
 			ExpiresAt: row.ExpiresAt.Time.UTC()}}, nil
 }

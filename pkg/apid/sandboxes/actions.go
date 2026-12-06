@@ -131,6 +131,9 @@ func apiActionArgs(body api.SandboxActionRequest, networkMode string, timeoutSec
 	if p := mcpActionArgs(body, &args); p != nil {
 		return args, p
 	}
+	if p := captureActionArgs(body, &args); p != nil {
+		return args, p
+	}
 	if refusal := agentstore.ValidateSandboxAction(body.Kind, args, networkMode, timeoutSec); refusal != "" {
 		return args, api.ErrValidation(refusal)
 	}

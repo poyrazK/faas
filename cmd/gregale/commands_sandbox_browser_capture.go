@@ -1,0 +1,298 @@
+package main
+
+// `gregale sandbox browser requests|logs|read|export` (ADR-20261206083500 §5):
+// read a browser session's network and console capture, one capture read
+// action each.
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"strings"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+const (
+	sandboxBrowserNetworkUsage = "usage: gregale sandbox browser requests <sandbox-id> [--limit N] [--after SEQ] [--url-contains TEXT] [--errors] [--follow]"
+	sandboxBrowserConsoleUsage = "usage: gregale sandbox browser logs <sandbox-id> [--limit N] [--after SEQ] [--level all|warning|error] [--follow]"
+	sandboxBrowserBodyUsage    = "usage: gregale sandbox browser read <sandbox-id> --entry SEQ [--output FILE]"
+	sandboxBrowserHARUsage     = "usage: gregale sandbox browser export <sandbox-id> [--path /workspace/NAME.har]"
+	// sandboxCaptureActionPoll is each long poll for a read's end.
+	sandboxCaptureActionPoll = 20 * time.Second
+)
+
+// sandboxCaptureFollow is how often --follow reads again; tests shorten it.
+var sandboxCaptureFollow = 2 * time.Second
+
+// sandboxCaptureRead runs one capture read and returns its result JSON.
+func sandboxCaptureRead(ctx context.Context, client *api.Client, id, kind string, c api.SandboxBrowserCapture) (json.RawMessage, error) {
+	accepted, err := client.CreateSandboxAction(ctx, id, api.SandboxActionRequest{Kind: kind, SandboxBrowserCapture: c})
+	if err != nil {
+		return nil, err
+	}
+	for {
+		res, err := client.GetSandboxAction(ctx, id, accepted.Seq, sandboxCaptureActionPoll)
+		if err != nil {
+			return nil, err
+		}
+		if res.State != "done" {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		switch {
+		case res.ExitCode == nil:
+			return nil, errors.New(nonEmptyText(strings.TrimSpace(res.Output), "the read did not run"))
+		case *res.ExitCode != 0:
+			return nil, errors.New(nonEmptyText(strings.TrimSpace(res.Output), fmt.Sprintf("the read exited %d", *res.ExitCode)))
+		}
+		return res.Result, nil
+	}
+}
+
+func nonEmptyText(s, fallback string) string {
+	if s == "" {
+		return fallback
+	}
+	return s
+}
+
+// cmdSandboxBrowserLog is network or console: one page, or with --follow
+// every new entry until interrupted.
+func cmdSandboxBrowserLog(args []string, kind string) int {
+	usage := sandboxBrowserNetworkUsage
+	if kind == api.SandboxBrowserActionConsole {
+		usage = sandboxBrowserConsoleUsage
+	}
+	flags, positional := splitArgsForFlags(args, "errors", "follow")
+	fs := newFlagSet("sandbox browser "+kind, flag.ContinueOnError)
+	limit := fs.Int("limit", 0, fmt.Sprintf("most entries a read lists, 1-%d (default %d)", api.SandboxBrowserCaptureReadMax, api.SandboxBrowserCaptureReadDefault))
+	after := fs.Int64("after", 0, "list entries after this seq")
+	follow := fs.Bool("follow", false, "keep reading new entries until interrupted")
+	var urlContains, level *string
+	var errorsOnly *bool
+	if kind == api.SandboxBrowserActionNetwork {
+		urlContains = fs.String("url-contains", "", "only requests whose URL contains this")
+		errorsOnly = fs.Bool("errors", false, "only failed requests and statuses of 400 or more")
+	} else {
+		level = fs.String("level", "", "least level: all (default), warning or error")
+	}
+	if err := fs.Parse(flags); err != nil {
+		return 1
+	}
+	if rejectUnexpectedFlagArgs(fs) || len(positional) != 1 {
+		PrintUsage(os.Stderr, usage, "sandbox-browser")
+		return 1
+	}
+	c := api.SandboxBrowserCapture{Limit: *limit, After: *after}
+	if urlContains != nil {
+		c.URLContains, c.ErrorsOnly = *urlContains, *errorsOnly
+	}
+	if level != nil {
+		c.Level = *level
+	}
+	if problem := api.ValidateSandboxBrowserCapture(kind, c); problem != "" {
+		printCommandValidation(os.Stderr, "%s\n", problem)
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	for first := true; ; first = false {
+		raw, err := sandboxCaptureRead(ctx, client, positional[0], kind, c)
+		if err != nil {
+			if !first && ctx.Err() != nil {
+				return 0
+			}
+			return printErr("Could not read the browser's "+kind, err)
+		}
+		next, err := printCapturePage(raw, kind, *follow)
+		if err != nil {
+			return printErr("Could not read the browser's "+kind, err)
+		}
+		if !*follow {
+			return 0
+		}
+		c.After = next
+		select {
+		case <-ctx.Done():
+			return 0
+		case <-time.After(sandboxCaptureFollow):
+		}
+	}
+}
+
+// printCapturePage prints one read and returns where the next continues.
+// JSON output is the page, or with follow one entry per line.
+func printCapturePage(raw json.RawMessage, kind string, follow bool) (int64, error) {
+	if kind == api.SandboxBrowserActionNetwork {
+		var page api.SandboxBrowserNetworkPage
+		if err := json.Unmarshal(raw, &page); err != nil {
+			return 0, fmt.Errorf("decode network page: %w", err)
+		}
+		switch {
+		case jsonOutput && follow:
+			_ = writeNDJSON(page.Entries)
+		case jsonOutput:
+			_ = writeJSON(page)
+		default:
+			for _, e := range page.Entries {
+				_, _ = fmt.Fprintln(osStdout, networkLine(e))
+			}
+			if page.Dropped > 0 && !follow {
+				_, _ = fmt.Fprintf(os.Stderr, "%d older requests rolled off; a session keeps its last %d.\n", page.Dropped, api.SandboxBrowserCaptureRequestsMax)
+			}
+		}
+		return page.NextAfter, nil
+	}
+	var page api.SandboxBrowserConsolePage
+	if err := json.Unmarshal(raw, &page); err != nil {
+		return 0, fmt.Errorf("decode console page: %w", err)
+	}
+	switch {
+	case jsonOutput && follow:
+		_ = writeNDJSON(page.Entries)
+	case jsonOutput:
+		_ = writeJSON(page)
+	default:
+		for _, e := range page.Entries {
+			_, _ = fmt.Fprintln(osStdout, consoleLine(e))
+		}
+	}
+	return page.NextAfter, nil
+}
+
+func networkLine(e api.SandboxBrowserNetworkEntry) string {
+	status := fmt.Sprint(e.Status)
+	switch e.State {
+	case "pending":
+		status = "..."
+	case "failed":
+		status = "ERR"
+	}
+	line := fmt.Sprintf("%6d  %-4s %-7s %-10s %8s  %s", e.Seq, status, e.Method, strings.ToLower(e.Type), durationText(e.DurationMS), e.URL)
+	if e.Error != "" {
+		line += "  (" + e.Error + ")"
+	}
+	return line
+}
+
+func durationText(ms float64) string {
+	if ms <= 0 {
+		return "-"
+	}
+	if ms < 1000 {
+		return fmt.Sprintf("%.0fms", ms)
+	}
+	return fmt.Sprintf("%.2fs", ms/1000)
+}
+
+func consoleLine(e api.SandboxBrowserConsoleEntry) string {
+	at := e.Time
+	if t, err := time.Parse(time.RFC3339Nano, e.Time); err == nil {
+		at = t.Local().Format("15:04:05.000")
+	}
+	line := fmt.Sprintf("%6d  %s  %-7s %-9s %s", e.Seq, at, e.Level, e.Source, e.Text)
+	if e.URL != "" {
+		line += fmt.Sprintf("  (%s:%d)", e.URL, e.Line)
+	}
+	return line
+}
+
+// cmdSandboxBrowserBody prints one request's kept body: as it is to stdout
+// or to --output, a base64 one decoded.
+func cmdSandboxBrowserBody(args []string) int {
+	flags, positional := splitArgsForFlags(args)
+	fs := newFlagSet("sandbox browser read", flag.ContinueOnError)
+	entry := fs.Int64("entry", 0, "the request's seq, from network")
+	out := fs.String("output", "", "write the body to this file instead of stdout")
+	if err := fs.Parse(flags); err != nil {
+		return 1
+	}
+	if rejectUnexpectedFlagArgs(fs) || len(positional) != 1 || *entry < 1 {
+		PrintUsage(os.Stderr, sandboxBrowserBodyUsage, "sandbox-browser")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	raw, err := sandboxCaptureRead(context.Background(), client, positional[0], api.SandboxBrowserActionNetworkBody,
+		api.SandboxBrowserCapture{Entry: *entry})
+	if err != nil {
+		return printErr("Could not read the body", err)
+	}
+	var body api.SandboxBrowserNetworkBody
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return printErr("Could not read the body", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(body))
+	}
+	data := []byte(body.Body)
+	if body.Encoding == "base64" {
+		if data, err = base64.StdEncoding.DecodeString(body.Body); err != nil {
+			return printErr("Could not decode the body", err)
+		}
+	}
+	if *out != "" {
+		if err := os.WriteFile(*out, data, 0o600); err != nil {
+			return printErr("Could not write the body", err)
+		}
+	} else {
+		_, _ = osStdout.Write(data)
+	}
+	if body.Truncated {
+		_, _ = fmt.Fprintf(os.Stderr, "Cut at %d bytes; a read returns at most that much of a body.\n", api.SandboxBrowserCaptureBodyReadMaxBytes)
+	}
+	return 0
+}
+
+// cmdSandboxBrowserHAR writes the session's captured requests as a HAR file
+// in its workspace.
+func cmdSandboxBrowserHAR(args []string) int {
+	flags, positional := splitArgsForFlags(args)
+	fs := newFlagSet("sandbox browser export", flag.ContinueOnError)
+	path := fs.String("path", "", "where to write it, under /workspace, ending .har (default /workspace/gregale-<ms>.har)")
+	if err := fs.Parse(flags); err != nil {
+		return 1
+	}
+	if rejectUnexpectedFlagArgs(fs) || len(positional) != 1 {
+		PrintUsage(os.Stderr, sandboxBrowserHARUsage, "sandbox-browser")
+		return 1
+	}
+	c := api.SandboxBrowserCapture{Path: *path}
+	if problem := api.ValidateSandboxBrowserCapture(api.SandboxBrowserActionHAR, c); problem != "" {
+		printCommandValidation(os.Stderr, "%s\n", problem)
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	raw, err := sandboxCaptureRead(context.Background(), client, positional[0], api.SandboxBrowserActionHAR, c)
+	if err != nil {
+		return printErr("Could not write the HAR file", err)
+	}
+	var har api.SandboxBrowserHAR
+	if err := json.Unmarshal(raw, &har); err != nil {
+		return printErr("Could not write the HAR file", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(har))
+	}
+	_, _ = fmt.Fprintf(osStdout, "%s\n", har.Path)
+	_, _ = fmt.Fprintf(os.Stderr, "Wrote %d requests (%d bytes); read the file with the sandbox files API or an SDK.\n", har.Entries, har.Bytes)
+	return 0
+}

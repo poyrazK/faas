@@ -1,0 +1,60 @@
+// adr: 20261206083500 §3, §4 — capture_bodies goes with a browser session on
+// a plan with a body budget and is shown on reads; the capture reads record
+// their own fields, and other kinds take none of them.
+package sandboxes_test
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+func TestCreateStoresCaptureBodies(t *testing.T) {
+	f := newFixture(t)
+	f.h.Browser = true
+	sb, code := f.create(t, pro(), `{"preset":"codex","browser":true,"capture_bodies":true}`)
+	if code != http.StatusCreated || !f.store.admitted.CaptureBodies || !sb.CaptureBodies {
+		t.Fatalf("create = %d admitted %v view %v", code, f.store.admitted.CaptureBodies, sb.CaptureBodies)
+	}
+	if _, code := f.create(t, pro(), `{"preset":"codex","browser":true}`); code != http.StatusCreated || f.store.admitted.CaptureBodies {
+		t.Fatalf("unset = %d admitted %v", code, f.store.admitted.CaptureBodies)
+	}
+	if _, code := f.create(t, pro(), `{"preset":"codex","capture_bodies":true}`); code != http.StatusBadRequest {
+		t.Fatalf("capture_bodies without a browser = %d", code)
+	}
+	free := state.Account{ID: account, Plan: api.PlanFree}
+	if _, code := f.create(t, free, `{"preset":"codex","browser":true,"capture_bodies":true}`); code == http.StatusCreated {
+		t.Fatalf("capture_bodies on a plan without a body budget = %d", code)
+	}
+}
+
+func TestCreateActionRecordsCaptureReads(t *testing.T) {
+	f := actionsFixture(t)
+	w, a := f.act(t, "sbx-web", `{"kind":"network","limit":20,"after":4,"url_contains":"api/","errors_only":true}`, "")
+	if w.Code != http.StatusAccepted || a.Kind != "network" {
+		t.Fatalf("network = %d %s", w.Code, w.Body)
+	}
+	got := f.store.apiActions[0].args.SandboxBrowserCapture
+	if got != (api.SandboxBrowserCapture{Limit: 20, After: 4, URLContains: "api/", ErrorsOnly: true}) {
+		t.Fatalf("recorded %+v", got)
+	}
+	if w, _ := f.act(t, "sbx-web", `{"kind":"har","path":"/workspace/a.har"}`, ""); w.Code != http.StatusAccepted ||
+		f.store.apiActions[1].args.Path != "/workspace/a.har" {
+		t.Fatalf("har = %d %s", w.Code, w.Body)
+	}
+	for _, tc := range []struct{ name, body, detail string }{
+		{"a capture field on another kind", `{"kind":"snapshot","limit":5}`, "network"},
+		{"a screenshot of a read", `{"kind":"console","screenshot":true}`, "takes no screenshot"},
+		{"a body without its entry", `{"kind":"network_body"}`, "needs the entry"},
+		{"a har outside the workspace", `{"kind":"har","path":"/tmp/a.har"}`, "path must be"},
+		{"a level not in the set", `{"kind":"console","level":"verbose"}`, "level must be"},
+	} {
+		w, _ := f.act(t, "sbx-web", tc.body, "")
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), tc.detail) {
+			t.Errorf("%s = %d %s, want 400 naming %q", tc.name, w.Code, w.Body, tc.detail)
+		}
+	}
+}

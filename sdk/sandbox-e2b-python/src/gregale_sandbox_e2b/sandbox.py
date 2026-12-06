@@ -41,6 +41,8 @@ DEFAULT_TEMPLATES = {"base", "default"}
 #: and the longest browser() waits for it to start.
 BROWSER_CMD = "gregale-browser"
 BROWSER_CDP_PORT = 9222
+# BROWSER_ACTION_POLL_S is each long poll for a browser action's end.
+BROWSER_ACTION_POLL_S = 20
 BROWSER_START_MAX_S = 120
 
 _SANDBOX_ID = re.compile(r"^[0-9a-f-]{36}$")
@@ -202,6 +204,7 @@ class Sandbox:
         viewport: Optional[Tuple[float, ...]] = None,
         mobile: bool = False,
         user_agent: Optional[str] = None,
+        capture_bodies: bool = False,
         ready_timeout: float = 120.0,
         transport: Optional[Transport] = None,
         _conn: Optional[Connection] = None,
@@ -234,6 +237,9 @@ class Sandbox:
             user_agent=user_agent,
         )
         body["browser"] = True if browser else None
+        if capture_bodies and not browser:
+            raise InvalidArgumentException("capture_bodies needs browser=True")
+        body["capture_bodies"] = True if capture_bodies else None
         if not browser_profile and (browser_profile_org or browser_profile_mode):
             raise InvalidArgumentException("browser_profile_org and browser_profile_mode need browser_profile")
         body["browser_profile"] = (
@@ -644,6 +650,49 @@ class Sandbox:
 
     def get_mcp_url(self) -> None:
         raise UnsupportedException("get_mcp_url", "sandbox MCP gateways are not available on Gregale")
+
+    # A browser session's network and console capture (ADR-20261206083500), a
+    # Gregale extension. Each read is a browser action, so it needs a session
+    # created with browser=True and counts against its action cap.
+
+    def browser_network(
+        self, *, limit: Optional[int] = None, after: int = 0, url_contains: Optional[str] = None, errors_only: bool = False
+    ) -> Dict[str, Any]:
+        """The browser's recent requests, oldest first: {entries, next_after,
+        dropped, pending}. Secret header values read [redacted]; page on with
+        after=next_after."""
+        return self._browser_capture(
+            {"kind": "network", "limit": limit, "after": after or None, "url_contains": url_contains or None, "errors_only": errors_only or None}
+        )
+
+    def browser_console(self, *, limit: Optional[int] = None, after: int = 0, level: Optional[str] = None) -> Dict[str, Any]:
+        """The browser's recent console messages, uncaught exceptions and log
+        entries, oldest first: {entries, next_after, dropped}. level is all,
+        warning or error."""
+        return self._browser_capture({"kind": "console", "limit": limit, "after": after or None, "level": level})
+
+    def browser_network_body(self, entry: int) -> Dict[str, Any]:
+        """One request's response body, at most 192 KiB: {entry, mime_type,
+        encoding, body, truncated}; encoding base64 for binary bodies. Needs
+        a session created with capture_bodies=True."""
+        return self._browser_capture({"kind": "network_body", "entry": entry})
+
+    def browser_har(self, path: Optional[str] = None) -> Dict[str, Any]:
+        """Writes the browser's captured requests as a HAR 1.2 file under
+        /workspace and returns {path, entries, bytes}; read it with
+        files.read."""
+        return self._browser_capture({"kind": "har", "path": path})
+
+    def _browser_capture(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        accepted = self._conn.control("POST", "/actions", json_body=body)
+        seq = accepted["seq"]
+        while True:
+            res = self._conn.control("GET", f"/actions/{seq}", query={"wait": BROWSER_ACTION_POLL_S})
+            if res.get("state") == "done":
+                break
+        if res.get("exit_code") != 0:
+            raise SandboxException((res.get("output") or "").strip() or f"browser {body['kind']} failed")
+        return dict(res.get("result") or {})
 
     def create_snapshot(self) -> "SnapshotInfo":
         res = self._conn.json("POST", "/workspace:persist", json_body={})

@@ -77,6 +77,8 @@ type SandboxActionArgs struct {
 	// Ref names (set_text's text in Text).
 	Scope         string `json:"scope,omitempty"`
 	ElementAction string `json:"element_action,omitempty"`
+	// ADR-20261206083500 §4: a capture read's fields.
+	api.SandboxBrowserCapture
 }
 
 // ValidateSandboxAction checks an action's fields for kind with the rules
@@ -168,6 +170,11 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 		}
 	case api.SandboxBrowserActionMCP:
 		return api.ValidateSandboxBrowserMCPCall(a.Tool, a.Arguments, network)
+	case api.SandboxBrowserActionNetwork, api.SandboxBrowserActionConsole, api.SandboxBrowserActionNetworkBody, api.SandboxBrowserActionHAR:
+		if a.Screenshot {
+			return kind + " reads the capture and takes no screenshot"
+		}
+		return api.ValidateSandboxBrowserCapture(kind, a.SandboxBrowserCapture)
 	default:
 		return "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
@@ -495,6 +502,9 @@ type BrowserOpen struct {
 	Device    string
 	Viewport  *api.SandboxViewport
 	UserAgent string
+	// CaptureBodies keeps bodies in the session's network capture
+	// (ADR-20261206083500 §3).
+	CaptureBodies bool
 }
 
 // BrowserSessionThread reads the account's gregale_browser session id. A
