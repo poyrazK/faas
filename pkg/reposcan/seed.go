@@ -128,6 +128,7 @@ type workloadSeed struct {
 	ingressSettings     []IngressSetting
 	imageProcess        *api.ComposeProcess
 	secretFiles         []api.SecretFile
+	configFiles         []api.ConfigFile
 	resources           *api.ComposeResources
 	imageSet            bool // explicit image strategy, including a Compose source build
 	command             []string

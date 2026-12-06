@@ -21425,6 +21425,17 @@ const (
 // there from it and the largest plan's SecretValueMaxBytes.
 const SecretFilesMax = 16
 
+// ConfigFilesMax caps the Compose configs one service bakes into its app
+// layer (ADR-20261206120000). ConfigFileMaxBytes caps one file and
+// ConfigFilesTotalMaxBytes all of a service's files together: they travel
+// in the app's manifest, so they are sized for configuration files
+// (nginx.conf, prometheus.yml), not data. Larger files belong in the image.
+const (
+	ConfigFilesMax           = 32
+	ConfigFileMaxBytes       = 64 << 10
+	ConfigFilesTotalMaxBytes = 256 << 10
+)
+
 // Public build configuration is intentionally limited to reviewed URL values.
 const (
 	PublicBuildURLsMaxPerApp       = 10
