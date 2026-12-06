@@ -926,7 +926,16 @@ var dtoExclude = map[string]bool{
 	"RunHistoryFilter":     true, // Go-only URL query options; selectors are declared on the route.
 	// ADR-20261117215858: a query result column, declared inline in the
 	// ManagedPostgresQueryResponse schema.
-	"ManagedPostgresQueryColumn":     true,
+	"ManagedPostgresQueryColumn": true,
+
+	// ADR-20261204214006: the JSON lines a database task prints on its
+	// attach stream, not an apid body, and two Go-only values with no JSON
+	// form: the built-in's parsed argv and apid's checked request.
+	"PostgresTaskSQLResult":               true,
+	"PostgresTaskSQLColumn":               true,
+	"PostgresTaskSQLCommandArgs":          true,
+	"ResolvedPostgresDatabaseTaskRequest": true,
+
 	"DataAPIInspectionIdentity":      true, // Nested inline in DataAPIInspectionResponse.
 	"NormalizedIssueTrackerLink":     true, // internal provider identity canonicalizer; never a wire DTO
 	"EventSubscriptionDeadlineQuery": true, // client-only query builder; wire parameters are declared on the route
@@ -2480,6 +2489,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "feature_flag_kill.go"),      // ADR-20261117215858: flag kill switch
 		filepath.Join(root, "pkg", "api", "managed_postgres_query.go"), // ADR-20261117215858: read-only queries
 		filepath.Join(root, "pkg", "api", "env_exec.go"),               // ADR-20261128195037: env exec
+		filepath.Join(root, "pkg", "api", "postgres_database_task.go"), // ADR-20261204214006: database tasks
 	}
 	dtos, err := scanDTOs(files)
 	if err != nil {
@@ -2696,6 +2706,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"ManagedRealtimePushDeviceResponse":   "ManagedRealtimePushDevice",
 		"ManagedRealtimePushDeviceRequest":    "ManagedRealtimePushRegistration",
 		"ManagedRealtimePushDeliveryResponse": "ManagedRealtimePushDelivery",
+		"PostgresDatabaseTaskResponse":        "PostgresDatabaseTask",
 	} {
 		dtos[schemaName] = dtos[goName]
 		delete(dtos, goName)
