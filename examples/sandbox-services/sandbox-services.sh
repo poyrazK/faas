@@ -14,7 +14,8 @@ case ${1:-} in
         ;;
 esac
 
-data_dir=$(mktemp -d "${TMPDIR:-/tmp}/sandbox-services.XXXXXX")
+# The guest mounts /tmp on tmpfs. Keep Postgres data and WAL on disk.
+data_dir=$(mktemp -d "${HOME:?sandbox home is required}/.sandbox-services.XXXXXX")
 pids=()
 # shellcheck disable=SC2329 # The EXIT trap calls this function.
 cleanup() {

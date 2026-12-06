@@ -15,5 +15,6 @@ Connect from inside the sandbox with these development URLs.
 - Postgres uses `postgresql://app@127.0.0.1:5432/postgres` with no password.
 - Valkey uses `redis://127.0.0.1:6379`.
 
-Both servers listen on loopback. A fresh boot starts with empty databases.
+Both servers listen on loopback. Postgres data and its write-ahead log use
+disk-backed scratch under `/home/app`. A fresh boot starts with empty databases.
 Keep data you need across fresh boots in a backup under `/workspace`.

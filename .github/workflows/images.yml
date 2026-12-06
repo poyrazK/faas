@@ -198,7 +198,7 @@ jobs:
           fi
 
           templates=false
-          if grep -Eq '^(examples/sandbox-(dev|services)/|images/agent-base\.Dockerfile$|scripts/ci/(fetch-release-asset|install-grype|update-grype-db|scan-oci-image)\.sh$|\.github/workflows/images\.yml$)' <<<"$changed"; then
+          if grep -Eq '^(examples/sandbox-(dev|services)/|images/(agent-base\.Dockerfile|Dockerfile\.lock)$|scripts/ci/(fetch-release-asset|install-grype|update-grype-db|scan-oci-image)\.sh$|\.github/workflows/images\.yml$)' <<<"$changed"; then
             templates=true
           fi
 
@@ -782,15 +782,22 @@ jobs:
       - name: Build sandbox templates
         shell: bash
         run: |
-          npm_pin=$(grep -E '^ARG NPM_(VERSION|SHA256)=' images/agent-base.Dockerfile)
+          pin_pattern='^(FROM |ARG NPM_(VERSION|SHA256)=)'
+          agent_pins=$(grep -E "$pin_pattern" images/agent-base.Dockerfile)
+          locked_dockerfiles=$(jq -er '.pinned[].dockerfile' images/Dockerfile.lock)
           for template in sandbox-dev sandbox-services; do
             context="examples/$template"
-            if [[ "$(grep -E '^ARG NPM_(VERSION|SHA256)=' "$context/e2b.Dockerfile")" != "$npm_pin" ]]; then
-              echo "::error file=$context/e2b.Dockerfile::Update the npm version and checksum to match agent-base."
+            dockerfile="$context/e2b.Dockerfile"
+            if ! grep -Fxq "$dockerfile" <<<"$locked_dockerfiles"; then
+              echo "::error file=images/Dockerfile.lock::Add $dockerfile to the digest refresh."
+              exit 1
+            fi
+            if [[ "$(grep -E "$pin_pattern" "$dockerfile")" != "$agent_pins" ]]; then
+              echo "::error file=$dockerfile::Update the base image digest and npm pins to match agent-base."
               exit 1
             fi
             docker buildx build --platform linux/amd64 --load \
-              --tag "$template:ci" --file "$context/e2b.Dockerfile" "$context"
+              --tag "$template:ci" --file "$dockerfile" "$context"
           done
 
       - name: Install pinned Grype
@@ -816,13 +823,15 @@ jobs:
 
       - name: Start template databases and run a query
         run: |
-          docker run --rm -i --network none sandbox-services:ci /bin/bash -es <<'SMOKE'
+          docker run --rm -i --network none --tmpfs /tmp:mode=1777 sandbox-services:ci /bin/bash -es <<'SMOKE'
           sandbox-services start &
           services=$!
           trap 'kill "$services" 2>/dev/null || true; wait "$services" 2>/dev/null || true' EXIT
           for ((attempt = 0; attempt < 60; attempt++)); do
             if sandbox-services ready; then
               test "$(psql -h 127.0.0.1 -U app -d postgres -Atqc 'select 1')" = 1
+              data_dir=$(psql -h 127.0.0.1 -U app -d postgres -Atqc 'show data_directory')
+              [[ "$data_dir" == /home/app/.sandbox-services.*/postgres && -d "$data_dir/pg_wal" ]]
               exit 0
             fi
             kill -0 "$services"

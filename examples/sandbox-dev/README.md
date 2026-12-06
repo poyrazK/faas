@@ -4,6 +4,9 @@ This template includes Node 22, Python, a native build toolchain, Git LFS,
 archive tools, `gh`, `uv`, `pnpm`, `psql`, `valkey-cli`, and `nano`.
 Use `ps`, `free`, and `ss -lntp` to inspect processes, memory, and listening ports.
 
+Publishing requires a Pro or Scale account. The native toolchain puts this
+template above the 256 MiB full-image limit on Free and Hobby.
+
 From the repository root, publish the template and start a session.
 
 ```sh
