@@ -139,6 +139,14 @@ type Handler struct {
 	// postgresPoolSizingReleased decides the postgres_pool_sizing flag for a
 	// deployment's account (ADR-20261104141122); nil releases it to none.
 	postgresPoolSizingReleased func(platformflags.Subject) bool
+	// upstreamBasesReleased decides the upstream_shared_bases flag for a
+	// deployment's account (ADR-20261205152258); nil releases it to none.
+	upstreamBasesReleased func(platformflags.Subject) bool
+	// upstreamIndex caches the shared index of upstream base digests.
+	upstreamIndex upstreamIndexState
+	// upstreamRegistry is the TestUpstreamBaseRegistryEnv override ("" in
+	// production).
+	upstreamRegistry string
 	// hostingSmoke is optional in single-box and offline deployments. When
 	// configured, it must pass before the deployment is promoted to live.
 	hostingSmoke func(context.Context, state.App, state.Deployment) (apihostingreceipt.SmokeResult, error)
@@ -181,6 +189,9 @@ type Handler struct {
 	// therefore handle only notifications addressed to their own node.
 	// Empty preserves the legacy single-box behaviour.
 	nodeName string
+	// devLayerUploads uploads developer layers handed off before their
+	// upload (ADR-20261204195146, dev_layer_upload_async_enabled).
+	devLayerUploads devLayerUploader
 	// jobMaterializationLeaseOverride lets tests exercise lease renewal on a
 	// short clock. Production uses the package's conservative default lease.
 	jobMaterializationLeaseOverride time.Duration
@@ -346,6 +357,10 @@ type Handler struct {
 	// guard they could concurrently rebuild the same ext4 and race the
 	// StorageBackend publication.
 	runtimeBaseMu sync.Mutex
+	// upstreamBaseMu serializes upstream base staging with upstream base GC
+	// (ADR-20261205152258), apart from runtimeBaseMu so a customer's base
+	// pull never delays platform runtime-base staging.
+	upstreamBaseMu sync.Mutex
 	// runtimeBaseStagingEnabled is true only for the production daemon. The
 	// in-memory handler constructors used by unit tests intentionally keep
 	// the build pipeline hermetic and do not need shared ext4 staging.
@@ -2846,7 +2861,48 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 				return err
 			}
 		} else {
-			above, diffs, err = h.aboveBaseLayersVerified(ctx, mp, ref, app.Runtime, manifest, appAuth, prepared)
+			above, diffs, err = h.aboveBaseLayersVerified(ctx, mp, ref, app.Runtime, "", manifest, appAuth, prepared)
+		}
+		// ADR-20261205152258: an image built FROM an indexed upstream base
+		// (node:22-alpine, python:3.12-slim, ...) keeps only its own layers,
+		// over that base as drive0, instead of a full rootfs. Any failure
+		// falls back to the full-rootfs path below, as before.
+		upstreamRuntime := ""
+		if errors.Is(err, oci.ErrLayersNotAboveBase) && dep.FullRootfsOverride == nil {
+			if match, ok := h.upstreamBaseFor(ctx, app, dep, acct, prepared); ok {
+				// Record the base first: schedd boots runtime_base as drive0,
+				// and upstream base GC keeps every base a deployment records,
+				// so a base reused from an earlier stage cannot be collected
+				// mid-conversion. A fallback clears it again.
+				upErr := h.stampUpstreamRuntimeBase(ctx, dep, match.Runtime)
+				if upErr == nil {
+					var upAbove aboveBaseStream
+					var upDiffs []string
+					upAbove, upDiffs, upErr = h.upstreamAboveBase(ctx, mp, ref, match, manifest, appAuth, prepared)
+					if upErr == nil {
+						above, diffs, err, upstreamRuntime = upAbove, upDiffs, nil, match.Runtime
+						// The reuse key splits over the app's own base; a layer
+						// over an upstream base must not be recorded under it.
+						reuseKey = ""
+					} else if clearErr := h.stampUpstreamRuntimeBase(ctx, dep, ""); clearErr != nil {
+						_ = h.markDeployFailed(ctx, dep.ID, clearErr, "clear upstream base")
+						return clearErr
+					}
+				}
+				if upErr != nil {
+					h.log.Warn("imaged: upstream base unavailable; using full rootfs",
+						"app", app.Slug, "deployment", dep.ID, "base", match.Runtime, "err", upErr)
+				}
+			}
+		}
+		// An earlier attempt that died between recording an upstream base and
+		// its fallback leaves runtime_base set; this attempt (reused layer,
+		// full rootfs, flag now off) must not boot over it.
+		if upstreamRuntime == "" && api.IsUpstreamBaseRuntime(dep.RuntimeBase) {
+			if clearErr := h.stampUpstreamRuntimeBase(ctx, dep, ""); clearErr != nil {
+				_ = h.markDeployFailed(ctx, dep.ID, clearErr, "clear stale upstream base")
+				return clearErr
+			}
 		}
 		if err != nil {
 			// ADR-141 §Decision 3 + §Decision 2: when the app image is
@@ -2937,7 +2993,7 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 			}
 			h.log.Info("imaged: build app layer (two-drive)",
 				"app", app.Slug, "digest", digest, "key", result.ImageKey,
-				"bytes", result.ContentBytes, "above_diff_ids", len(diffs))
+				"bytes", result.ContentBytes, "above_diff_ids", len(diffs), "upstream_base", upstreamRuntime)
 		}
 	} else {
 		// M5 fallback: stream all layers as-is. Used by fakes that only
@@ -5109,10 +5165,13 @@ type aboveBaseStream struct {
 // both paths dispatch via PullManifestWithAuth / PullBlobWithAuth;
 // offline DefaultPuller satisfies the interface too (auth
 // ignored).
+//
+// baseRef "" resolves runtime's configured base; an upstream base
+// (ADR-20261205152258) passes its runtime id and repository@digest.
 func (h *Handler) aboveBaseLayersVerified(ctx context.Context, mp oci.ManifestPuller,
-	appRef, runtime string, _ api.AppManifest, appAuth *oci.BasicAuth, prepared preparedContainerWorkload) (aboveBaseStream, []string, error) {
+	appRef, runtime, baseRef string, _ api.AppManifest, appAuth *oci.BasicAuth, prepared preparedContainerWorkload) (aboveBaseStream, []string, error) {
 	start := time.Now()
-	descriptors, above, baseCount, err := h.aboveBaseLayerSelection(ctx, mp, appRef, runtime, appAuth)
+	descriptors, above, baseCount, err := h.aboveBaseLayerSelection(ctx, mp, appRef, runtime, baseRef, appAuth)
 	if err != nil {
 		return aboveBaseStream{}, nil, err
 	}
@@ -5141,7 +5200,7 @@ func (h *Handler) aboveBaseLayersVerified(ctx context.Context, mp oci.ManifestPu
 	return aboveBaseStream{readers: layersAsReaders(verified), closers: closers, start: baseCount, baseProducer: baseProducer}, above, nil
 }
 
-func (h *Handler) aboveBaseLayerSelection(ctx context.Context, mp oci.ManifestPuller, appRef, runtime string, appAuth *oci.BasicAuth) ([]oci.Descriptor, []string, int, error) {
+func (h *Handler) aboveBaseLayerSelection(ctx context.Context, mp oci.ManifestPuller, appRef, runtime, baseRef string, appAuth *oci.BasicAuth) ([]oci.Descriptor, []string, int, error) {
 	appRepo := repoWithHost(appRef)
 	if appRepo == "" {
 		return nil, nil, 0, fmt.Errorf("imaged: cannot derive repo from %q", appRef)
@@ -5150,7 +5209,9 @@ func (h *Handler) aboveBaseLayerSelection(ctx context.Context, mp oci.ManifestPu
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	baseRef := h.deployBaseRefOverride
+	if baseRef == "" {
+		baseRef = h.deployBaseRefOverride
+	}
 	if baseRef == "" {
 		baseRef, err = resolveDeployBaseRef(runtime, os.Getenv)
 		if err != nil {

@@ -148,6 +148,11 @@ type Config struct {
 	// Off by default (built dark); FAAS_SANDBOX_DIFF_SNAPSHOTS=1 overrides
 	// TOML.
 	SandboxDiffSnapshots bool `toml:"sandbox_diff_snapshots"`
+	// SandboxFreezeReclaim squeezes an idle sandbox session's balloon before
+	// its freeze and compresses the paused guest into memory-only swap
+	// (ADR-20261205174347 §5). Off by default (built dark);
+	// FAAS_SANDBOX_FREEZE_RECLAIM=1 overrides TOML.
+	SandboxFreezeReclaim bool `toml:"sandbox_freeze_reclaim"`
 	// DisableReleaseConnectionsOnDestroy stops asking an app guest to reset
 	// its TCP connections before teardown destroys it (ADR-20261109130000).
 	// It is on by default; FAAS_RELEASE_CONNECTIONS_ON_DESTROY=0 overrides TOML.
@@ -1288,6 +1293,13 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_DIFF_SNAPSHOTS must be a boolean (got %q)", v)
 		}
 		c.SandboxDiffSnapshots = enabled
+	}
+	if v := os.Getenv("FAAS_SANDBOX_FREEZE_RECLAIM"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_FREEZE_RECLAIM must be a boolean (got %q)", v)
+		}
+		c.SandboxFreezeReclaim = enabled
 	}
 	if v := os.Getenv("FAAS_RELEASE_CONNECTIONS_ON_DESTROY"); v != "" {
 		enabled, perr := strconv.ParseBool(v)

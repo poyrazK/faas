@@ -281,7 +281,9 @@ func (s *server) listAppTasks(w http.ResponseWriter, r *http.Request, acct state
 	}
 	tasks := make([]api.AppTaskResponse, 0, len(rows))
 	for _, row := range rows {
-		tasks = append(tasks, appTaskResponse(row))
+		resp := appTaskResponse(row)
+		redactRedisTaskForReader(r, &resp)
+		tasks = append(tasks, resp)
 	}
 	nextOffset := -1
 	if len(tasks) == limit {
@@ -321,7 +323,9 @@ func (s *server) getAppTask(w http.ResponseWriter, r *http.Request, acct state.A
 		api.WriteProblem(w, api.ErrInternal("could not load app task"))
 		return
 	}
-	writeJSON(w, http.StatusOK, appTaskResponse(row))
+	resp := appTaskResponse(row)
+	redactRedisTaskForReader(r, &resp)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *server) cancelAppTask(w http.ResponseWriter, r *http.Request, acct state.Account) {

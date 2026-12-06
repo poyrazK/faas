@@ -6719,6 +6719,14 @@ func (m *Manager) baseScanVerdict(baseKey, scanKey string, scan baseScanSidecar,
 			"scan sidecar incomplete",
 			fmt.Sprintf("scan sidecar at %q has no fix-available CRITICAL total; refusing to boot (issue #299)", scanKey))
 	}
+	if n > 0 && strings.HasPrefix(baseKey, storagekey.UpstreamBaseKeyPrefix) {
+		// ADR-20261205152258: an upstream base is a public image the customer
+		// built on, not a Gregale base. Its findings (and a failed scan) are
+		// the customer's image's, which boot unrefused when the same bytes sit
+		// in a full rootfs; the per-deploy scan reports them. The sidecar must
+		// still exist and be complete, so an unscanned base never boots.
+		return "", nil
+	}
 	if n >= wire.BaseScanFailedCount {
 		// imaged's placeholder for a scan that failed, not findings (#5709:
 		// customers read "9999 fix-available CRITICAL vulnerabilities").

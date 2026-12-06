@@ -19,5 +19,9 @@ export type CreateKeyRequest = {
    * Kinds of action an agent key must have a person approve before Gregale carries out the request. Omit for every kind; send an empty list for none. Only agent keys take this field.
    */
   approval_categories?: Array<'delete' | 'production' | 'credentials' | 'billing'>;
+  /**
+   * Shortens the key's lifetime to this many seconds, from 60 up to its default lifetime (a year, 90 days for an agent key). Omit for the default.
+   */
+  expires_in_s?: number;
 };
 

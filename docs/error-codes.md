@@ -1812,6 +1812,10 @@ HTTP 401 Unauthorized · JWT signature invalid
 
 ## L
 
+### `layer_lost`
+
+HTTP 409 Conflict · App layer lost before upload
+
 ### `log_archive_degraded`
 
 HTTP 503 Service Unavailable · Archived logs unavailable
@@ -3423,6 +3427,10 @@ See [Authentication](auth.md), [Account and organization management](account.md)
 ### `redis_binding_env_exists`
 
 HTTP 409 Conflict · Variable already set
+
+### `redis_bound_other_environment`
+
+HTTP 409 Conflict · Cache bound to another environment
 
 ### `redis_cache_bound`
 

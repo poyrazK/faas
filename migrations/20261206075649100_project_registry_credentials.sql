@@ -1,4 +1,4 @@
--- filename: 20261205170906100_project_registry_credentials.sql
+-- filename: 20261206075649100_project_registry_credentials.sql
 
 -- ADR-20261205140000: a project holds private-registry credentials its apps
 -- pull with when they have none of their own for the host, so a Compose

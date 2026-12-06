@@ -62,6 +62,10 @@ const (
 	// healthy prime instead of capturing and parking it first
 	// (ADR-20261122200000).
 	KeyDevPrimeServes = "dev_prime_serves_enabled"
+	// KeyDevLayerUploadAsync lets imaged hand a `gregale dev` deployment
+	// off before its app layer reaches the shared store, uploading it in the
+	// background (ADR-20261204195146).
+	KeyDevLayerUploadAsync = "dev_layer_upload_async_enabled"
 	// KeySnapshotRefresh is schedd's snapshot refresh after a release:
 	// off, shadow or on (ADR-20261106214916). KeySnapshotRefreshWindowHours
 	// is how recently an app must have parked on a node to be refreshed
