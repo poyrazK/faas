@@ -3605,3 +3605,6 @@ type fakeAtomicImageResolver func(ref string) (oci.ImageResolution, error)
 func (f fakeAtomicImageResolver) ResolveImage(_ context.Context, ref string, _ *oci.BasicAuth) (oci.ImageResolution, error) {
 	return f(ref)
 }
+
+// SameGregale exposes the verification-link host rule to tests.
+var SameGregale = sameGregale

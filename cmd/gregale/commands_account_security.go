@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -121,7 +122,13 @@ func cmdAccountEmail(args []string) int {
 }
 
 func cmdAccountEmailVerify(args []string) int {
-	if len(args) > 1 || (len(args) == 1 && strings.HasPrefix(args[0], "-")) {
+	// Tokens are base64url, so one can start with "-": take it after "--",
+	// or alone when it has a token's shape (no flag looks like one).
+	afterDashes := len(args) == 2 && args[0] == "--"
+	if afterDashes {
+		args = args[1:]
+	}
+	if len(args) > 1 || (len(args) == 1 && !afterDashes && strings.HasPrefix(args[0], "-") && !looksLikeVerificationToken(args[0])) {
 		PrintUsage(os.Stderr, "usage: gregale account email verify [LINK|TOKEN]", "account")
 		return 1
 	}
@@ -151,7 +158,7 @@ func cmdAccountEmailVerify(args []string) int {
 // CLI's credentials, so an agent with only a mailbox finishes signup
 // without a browser.
 func confirmEmailVerification(client *api.Client, arg string) int {
-	token, err := emailVerificationToken(arg)
+	token, err := emailVerificationToken(arg, apiBase())
 	if err != nil {
 		return printErr("Invalid verification link", err)
 	}
@@ -172,13 +179,18 @@ func confirmEmailVerification(client *api.Client, arg string) int {
 
 // emailVerificationToken accepts the whole link from the mail or the bare
 // token, and returns the token.
-func emailVerificationToken(arg string) (string, error) {
+// A link must come from the Gregale the CLI talks to, so a token is never
+// sent to another environment's API.
+func emailVerificationToken(arg, base string) (string, error) {
 	arg = strings.TrimSpace(arg)
 	if !strings.Contains(arg, "://") {
-		if arg == "" || strings.ContainsAny(arg, "/?=& ") {
-			return "", errors.New("pass the link from the verification email, or its token")
+		if !strings.Contains(arg, "/verify-email") {
+			if arg == "" || strings.ContainsAny(arg, "/?=& ") {
+				return "", errors.New("pass the link from the verification email, or its token")
+			}
+			return arg, nil
 		}
-		return arg, nil
+		arg = "https://" + arg // a link shown without its scheme
 	}
 	u, err := url.Parse(arg)
 	if err != nil {
@@ -188,7 +200,34 @@ func emailVerificationToken(arg string) (string, error) {
 	if !strings.HasSuffix(u.Path, "/verify-email") || token == "" {
 		return "", errors.New("this is not a Gregale email verification link")
 	}
+	if !sameGregale(u.Hostname(), base) {
+		return "", fmt.Errorf("this link is from %s, but the CLI uses %s; sign in to that Gregale (or set GREGALE_API_URL) and run the command again", u.Hostname(), base)
+	}
 	return token, nil
+}
+
+// sameGregale reports whether linkHost belongs to the Gregale at base: its
+// API host, or the platform domain the mails link to (the API host without
+// its "api." label) and that domain's subdomains.
+func sameGregale(linkHost, base string) bool {
+	b, err := url.Parse(base)
+	if err != nil || b.Hostname() == "" {
+		return false
+	}
+	apiHost := strings.ToLower(b.Hostname())
+	linkHost = strings.ToLower(linkHost)
+	domain := strings.TrimPrefix(apiHost, "api.")
+	return linkHost == apiHost || linkHost == domain || strings.HasSuffix(linkHost, "."+domain)
+}
+
+// looksLikeVerificationToken matches the mailed token: unpadded base64url of
+// api.EmailVerificationTokenBytes bytes.
+func looksLikeVerificationToken(s string) bool {
+	if len(s) != base64.RawURLEncoding.EncodedLen(api.EmailVerificationTokenBytes) {
+		return false
+	}
+	_, err := base64.RawURLEncoding.DecodeString(s)
+	return err == nil
 }
 
 func cmdAccountPassword(args []string) int {
