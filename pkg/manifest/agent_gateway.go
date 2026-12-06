@@ -49,6 +49,12 @@ type AgentEgressGateway struct {
 	// agent egress client. Replacing it with those fields later moves the
 	// gateway to a dedicated host with no other change.
 	Node string `yaml:"node,omitempty"`
+	// PerNode places a gateway like Node on every compute host, each in its
+	// own namespace, serving its own slice and leaving from its own address
+	// (ADR-20261117185346 amendment 2026-12-06, N5): apps and sandbox
+	// sessions share compute nodes, so every node is a pool node. It and
+	// Node exclude each other.
+	PerNode bool `yaml:"per_node,omitempty"`
 }
 
 // AgentNodeGatewayNetwork holds a node-placed gateway's two local links
@@ -72,7 +78,24 @@ func AgentNodeGatewayLinks() (underlayHost, underlayGateway, uplinkHost, uplinkG
 }
 
 // NodePlaced reports whether the gateway runs on a compute host itself.
-func (g *AgentEgressGateway) NodePlaced() bool { return g != nil && g.Node != "" }
+func (g *AgentEgressGateway) NodePlaced() bool { return g != nil && (g.Node != "" || g.PerNode) }
+
+// PlacedOn reports whether a node-placed gateway runs on the compute host
+// known by any of names: every host with PerNode, the named one with Node.
+func (g *AgentEgressGateway) PlacedOn(names ...string) bool {
+	if !g.NodePlaced() {
+		return false
+	}
+	if g.PerNode {
+		return true
+	}
+	for _, n := range names {
+		if n == g.Node {
+			return true
+		}
+	}
+	return false
+}
 
 // ClientEndpoint is the WireGuard endpoint the compute hosts dial: the
 // manifest's for a gateway host, the namespace's underlay address for a
@@ -225,8 +248,15 @@ func (g *AgentEgressGateway) validateNode(overlayCIDR string, tenant *TenantEgre
 			add(f.name, "must be empty when node places the gateway on a compute host; its keys are minted there and its traffic leaves from the node's address")
 		}
 	}
-	if _, _, err := AgentNodeSlice(g.TunnelCIDR, g.Prefix(), g.Node); err != nil {
-		add("node", err.Error())
+	if g.Node != "" && g.PerNode {
+		add("per_node", "node and per_node exclude each other: name one host, or place a gateway on every compute host")
+	}
+	// With per_node every compute host's slice is checked as its vars are
+	// rendered.
+	if g.Node != "" {
+		if _, _, err := AgentNodeSlice(g.TunnelCIDR, g.Prefix(), g.Node); err != nil {
+			add("node", err.Error())
+		}
 	}
 	others := []string{g.TunnelCIDR, overlayCIDR, tenantBridgeCIDR.String()}
 	if tenant != nil {
