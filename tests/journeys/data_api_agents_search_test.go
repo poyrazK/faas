@@ -436,7 +436,7 @@ func (j *dataAPIAgentsSearchJourney) signedFileLink(t *testing.T) {
 		t.Fatalf("storage enable bound no bucket: %s", compact(enabled))
 	}
 	bucket := str(buckets[0], "name")
-	t.Cleanup(func() { j.removeStorage(t) })
+	t.Cleanup(func() { j.removeStorage(t, j.tg.slug("files")) })
 	key := str(object(t, j.tg.ok(t, 5*time.Minute, "data-api", "server-key", "create", j.app).stdout), "key")
 	if key == "" {
 		t.Fatal("server-key create showed no key")
@@ -479,8 +479,6 @@ func (j *dataAPIAgentsSearchJourney) signedFileLink(t *testing.T) {
 	}
 }
 
-// removeStorage deletes the bucket storage enable created: data-api delete
-// refuses an app that owns one.
 // agentScope lists the agent's connection with one table, its own subject
 // and reads only (ADR-20261205134954). It then sees only that table and only
 // the row its claim and subject pick, is refused elsewhere, and the refusal
@@ -523,10 +521,19 @@ func toolCallText(t *testing.T, s *mcpSession, name string, args map[string]any)
 	return string(raw)
 }
 
-func (j *dataAPIAgentsSearchJourney) removeStorage(t *testing.T) {
-	key := j.tg.scopedKey(t, "storage")
-	if id := j.tg.findBucket(key, j.app); id != "" {
-		j.tg.removeBucket(t, key, &journeyBucket{app: j.app, id: id})
+// removeStorage deletes the bucket storage enable created: data-api delete
+// refuses an app that owns one. It empties and deletes it with the owner's
+// CLI login; the scoped-key lookup it used found no bucket on prod (run on
+// rc.398, 2026-12-06), leaving the app undeletable.
+func (j *dataAPIAgentsSearchJourney) removeStorage(t *testing.T, bucket string) {
+	if j.tg.keep && t.Failed() {
+		t.Logf("keeping bucket %s of %s for debugging (GREGALE_E2E_KEEP=1)", bucket, j.app)
+		return
+	}
+	for _, args := range [][]string{{"bucket", "purge", j.app, bucket, "--yes"}, {"bucket", "delete", j.app, bucket, "--yes"}} {
+		if res := j.tg.run(t, 2*time.Minute, args...); res.exit != 0 && !strings.Contains(res.problem(), "not_found") {
+			t.Logf("warning: cleanup %s: %s", strings.Join(args[:2], " "), res.problem())
+		}
 	}
 }
 

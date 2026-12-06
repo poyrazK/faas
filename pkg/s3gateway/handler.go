@@ -710,8 +710,12 @@ func (h *Handler) routeObject(w http.ResponseWriter, r *http.Request, req reques
 		h.initiateMultipart(w, r, req)
 		return
 	}
-	if len(query) != 0 {
+	if len(query) != 0 && !dispositionOverrideQuery(r, query) {
 		h.unsupported(w, r, req.requestID)
+		return
+	}
+	if query.Has(responseDispositionQuery) && !validResponseDisposition(query.Get(responseDispositionQuery)) {
+		writeS3Error(w, http.StatusBadRequest, "InvalidArgument", "response-content-disposition must be attachment or inline with valid parameters.", r.URL.Path, req.requestID)
 		return
 	}
 	if r.Method == http.MethodPut && r.Header.Get("X-Amz-Copy-Source") != "" {
@@ -1374,6 +1378,7 @@ func IsLoopbackAddress(address string) bool {
 func (h *Handler) writeGatewayRead(w http.ResponseWriter, r *http.Request, req requestContext, key string, response *http.Response) {
 	if response.StatusCode == http.StatusNotModified || response.StatusCode == http.StatusPreconditionFailed {
 		copyObjectHeaders(w.Header(), response.Header)
+		applyResponseDisposition(w.Header(), r)
 		setURLDownloadHeaders(w.Header(), r, req)
 		sandboxObjectResponse(w.Header())
 		keepEdgeFromRewritingHTML(w.Header(), h.registry.Transfer.Profile)
@@ -1414,6 +1419,7 @@ func (h *Handler) writeGatewayRead(w http.ResponseWriter, r *http.Request, req r
 		}
 	}
 	copyObjectHeaders(w.Header(), response.Header)
+	applyResponseDisposition(w.Header(), r)
 	setURLDownloadHeaders(w.Header(), r, req)
 	sandboxObjectResponse(w.Header())
 	keepEdgeFromRewritingHTML(w.Header(), h.registry.Transfer.Profile)

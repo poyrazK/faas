@@ -18874,17 +18874,16 @@ const (
 
 	// A drain schedule (a cron the CLI creates) wakes a parked Data API so
 	// changes recorded by other writers publish: each run waits at most
-	// DataAPIChangeHooksDrainWait for the backlog and the cron allows
-	// DataAPIChangeHooksDrainCronTimeout. DataAPIChangeHooksDrainPath is the
-	// runtime route, answered only for platform cron requests.
-	DataAPIChangeHooksDrainWait        = 45 * time.Second
-	DataAPIChangeHooksDrainCronTimeout = 60 * time.Second
-	DataAPIChangeHooksDrainPath        = "/__gregale/hooks/drain"
+	// DataAPIChangeHooksDrainWait for the backlog (a path cron takes no
+	// timeout of its own). DataAPIChangeHooksDrainPath is the runtime route,
+	// answered only for platform cron requests.
+	DataAPIChangeHooksDrainWait = 45 * time.Second
+	DataAPIChangeHooksDrainPath = "/__gregale/hooks/drain"
 	// Scheduled jobs (ADR-20261130160000): each is one cron on the Data API
 	// app whose path starts with DataAPIJobsPathPrefix. A job name is at
 	// most DataAPIJobNameMaxLen of [a-z0-9_] and its arguments a JSON object
 	// of at most DataAPIJobArgsMaxBytes. A job runs within the request
-	// deadline; its cron allows DataAPIJobCronTimeout. A failure alert counts
+	// deadline (a path cron takes no timeout of its own). A failure alert counts
 	// failed runs over DataAPIJobAlertWindow.
 	DataAPIJobsPathPrefix  = "/__gregale/jobs/"
 	DataAPIJobNameMaxLen   = 32
@@ -18893,7 +18892,6 @@ const (
 	// its result the runtime logs (ADR-20261130160000).
 	DataAPIJobDefinitionMaxBytes = 8192
 	DataAPIJobResultMaxBytes     = 1024
-	DataAPIJobCronTimeout        = 30 * time.Second
 	DataAPIJobAlertWindow        = "24h"
 	// The change event table stops recording while this many changes wait to
 	// publish (ADR-20261022121642 amendment 2): a stage or an installation

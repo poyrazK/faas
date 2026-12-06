@@ -132,7 +132,8 @@ func setDataAPIDrainSchedule(ctx context.Context, client *api.Client, slug, appI
 		_, err = client.UpdateCron(ctx, existing.ID, api.UpdateCronRequest{Schedule: &schedule, Enabled: &enabled})
 		return err
 	}
-	_, err = client.CreateCron(ctx, slug, api.CreateCronRequest{AppID: appID, Schedule: schedule, Path: api.DataAPIChangeHooksDrainPath,
-		TimeoutSeconds: int(api.DataAPIChangeHooksDrainCronTimeout / time.Second)})
+	// A path cron takes no timeout_seconds (apid refuses it: command crons
+	// only); the drain answers within DataAPIChangeHooksDrainWait.
+	_, err = client.CreateCron(ctx, slug, api.CreateCronRequest{AppID: appID, Schedule: schedule, Path: api.DataAPIChangeHooksDrainPath})
 	return err
 }
