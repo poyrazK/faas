@@ -3452,6 +3452,8 @@ HTTP 409 Conflict · Cache not bound
 
 HTTP 409 Conflict · Read-only sessions not available
 
+Connect without --read-only using a key with deploy:write.
+
 ### `registry_credential_not_found`
 
 HTTP 400 Bad Request · Registry credential not set
