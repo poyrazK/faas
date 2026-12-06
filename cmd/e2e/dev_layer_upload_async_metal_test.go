@@ -139,17 +139,22 @@ func TestDevLayerUploadAsyncMetal(t *testing.T) {
 	})
 	t.Run("wake-after-park", func(t *testing.T) {
 		setAppIdleTimeout(t, h, key, slug, api.IdleTimeoutFloorSeconds)
+		// Parked means the idle park's capture finished: a snapshot exists and
+		// no instance is still live or capturing. Probing while it captures
+		// races a cold boot against the test's request timeout.
 		deadline := time.Now().Add(4 * time.Minute)
 		for {
-			var n int
-			if err := pool.QueryRow(ctx, `select count(*) from instances where deployment_id = $1 and state in ('running','waking','cold_booting')`, first.ID).Scan(&n); err != nil {
-				t.Fatalf("count live instances: %v", err)
+			var snaps, busy int
+			if err := pool.QueryRow(ctx, `select (select count(*) from snapshots where deployment_id = $1),
+				(select count(*) from instances where deployment_id = $1 and state in ('running','waking','cold_booting','snapshotting','draining'))`,
+				first.ID).Scan(&snaps, &busy); err != nil {
+				t.Fatalf("park state: %v", err)
 			}
-			if n == 0 {
+			if snaps > 0 && busy == 0 {
 				break
 			}
 			if time.Now().After(deadline) {
-				t.Fatal("app never parked 4 min after going idle")
+				t.Fatalf("app not parked 4 min after going idle (snapshots=%d, live or capturing=%d)", snaps, busy)
 			}
 			time.Sleep(2 * time.Second)
 		}
