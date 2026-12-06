@@ -1568,7 +1568,7 @@ const serviceFetch = createGregaleFetch();
 
 async function checkout(request: Request) {
   return withGregaleRequestContext(request.headers, async () => {
-    return serviceFetch('http://billing.svc.gregale:10080/checkout', { method: 'POST' });
+    return serviceFetch('http://billing.svc.gregale:10081/checkout', { method: 'POST' });
   });
 }
 ```

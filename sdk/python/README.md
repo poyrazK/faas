@@ -1099,7 +1099,7 @@ app = GregaleReleaseMiddleware(app)
 
 async def call_billing():
     async with httpx.AsyncClient(transport=AsyncGregaleReleaseTransport()) as client:
-        return await client.get("http://billing.svc.gregale:10080/health")
+        return await client.get("http://billing.svc.gregale:10081/health")
 ```
 
 The middleware scopes context to each HTTP or WebSocket request. The proxy
