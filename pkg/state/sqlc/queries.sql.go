@@ -44606,7 +44606,7 @@ DELETE FROM app_issues d WHERE d.id = (
  SELECT i.id FROM app_issues i
  WHERE i.app_id = $1 AND i.state <> 'open'
  AND NOT (i.state = 'ignored' AND (i.ignored_until IS NULL OR i.ignored_until > now()))
- AND NOT EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id OR e.original_issue_id = i.id)
  AND NOT EXISTS (SELECT 1 FROM issue_tracker_links t WHERE t.issue_id = i.id)
  AND NOT EXISTS (SELECT 1 FROM issue_split_rules sr WHERE sr.source_issue_id = i.id OR sr.target_issue_id = i.id)
  AND NOT EXISTS (SELECT 1 FROM issue_group_links l WHERE l.issue_id = i.id OR l.canonical_issue_id = i.id)
@@ -44855,7 +44855,9 @@ const issueRolledBack = `-- name: IssueRolledBack :one
 SELECT EXISTS (SELECT 1 FROM deployments d JOIN deployments f ON f.app_id = d.app_id
  WHERE d.id = $1 AND f.id = $2
  AND d.scope IS NOT DISTINCT FROM f.scope
- AND d.status = 'live' AND f.status <> 'live')::bool
+ -- superseded: the fix served and was replaced. A fix still building or
+ -- staged has not shipped, so an older live release is not a rollback.
+ AND d.status = 'live' AND f.status = 'superseded')::bool
 `
 
 type IssueRolledBackParams struct {

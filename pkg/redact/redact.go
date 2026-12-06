@@ -331,6 +331,11 @@ func defaultPatterns() []Pattern {
 					}
 					return g[1] + `"[REDACTED:secret_value]"`
 				}
+				// "invalid password: must be 8 chars" is prose, not a value:
+				// after a spaced colon, a plain lowercase word is left alone.
+				if strings.Contains(g[1], ":") && strings.HasSuffix(g[1], " ") && isLowerWord(g[3]) {
+					return g[0]
+				}
 				return g[1] + "[REDACTED:secret_value]"
 			},
 		},
@@ -461,3 +466,12 @@ func defaultPatterns() []Pattern {
 
 // internal helpers — keep allocation churn low.
 var _ = strings.HasPrefix // strings is reserved for future header-name normalisation
+
+func isLowerWord(s string) bool {
+	for _, r := range s {
+		if r < 'a' || r > 'z' {
+			return false
+		}
+	}
+	return s != ""
+}

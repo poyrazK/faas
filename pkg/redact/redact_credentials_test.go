@@ -80,3 +80,15 @@ func TestApply_SecretValueDoesNotNest(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// Prose about a secret is not a secret (code review on #8532).
+func TestApply_SecretProseKept(t *testing.T) {
+	t.Parallel()
+	in := "invalid password: must be 8 chars"
+	if out, _ := New(2048).Apply(in); out != in {
+		t.Fatalf("prose redacted: %q", out)
+	}
+	if out, _ := New(2048).Apply("password: hunter2"); strings.Contains(out, "hunter2") {
+		t.Fatalf("value kept: %q", out)
+	}
+}

@@ -259,7 +259,7 @@ func (s *server) authenticateIssueWorkload(w http.ResponseWriter, r *http.Reques
 	// A store failure is retryable: answering 401 would make the SDKs drop
 	// the exception after one token refresh.
 	unavailable := func() (state.IssueCredential, state.Account, bool) {
-		w.Header().Set("Retry-After", "5")
+		w.Header().Set("Retry-After", strconv.Itoa(int(api.IssueIngestUnavailableRetryAfter/time.Second)))
 		api.WriteProblem(w, api.ErrCapacity("issue credential lookup unavailable"))
 		return state.IssueCredential{}, state.Account{}, false
 	}
@@ -742,8 +742,19 @@ func (s *server) lookupIssueCredential(r *http.Request, st state.IssueStore, has
 	if err != nil {
 		return c, state.Account{}, err
 	}
-	if app.AccountID != c.AccountID || app.Status == state.AppDeleted || !queueleases.PathNamesApp(r, s.store, app) {
+	if app.AccountID != c.AccountID || app.Status == state.AppDeleted {
 		return c, state.Account{}, state.ErrNotFound
+	}
+	// Apps keep no slug history, so a slug no other app holds is accepted:
+	// the token already names the app. A store error stays retryable.
+	if slug := r.PathValue("slug"); slug != app.Slug {
+		other, err := s.store.AppBySlug(r.Context(), slug)
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			return c, state.Account{}, err
+		}
+		if err == nil && other.ID != app.ID {
+			return c, state.Account{}, state.ErrNotFound
+		}
 	}
 	acct, err := state.AppResourceAccount(r.Context(), s.store, app)
 	return c, acct, err

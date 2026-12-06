@@ -155,7 +155,7 @@ func normalize(in api.IssueEvent, now time.Time, limits api.IssueLimits, groupin
 		return value
 	}
 	if groupingStable {
-		in.ExceptionType = sanitize(in.ExceptionType, api.IssueMaxTypeBytes)
+		in.ExceptionType = sanitize(strings.TrimSpace(in.ExceptionType), api.IssueMaxTypeBytes)
 	} else {
 		in.ExceptionType = sanitize(singleLine(in.ExceptionType), api.IssueMaxTypeBytes)
 	}
@@ -339,7 +339,7 @@ func PayloadDigest(in api.IssueEvent) string {
 // RegressionClockSkew is how far a reporter's clock may run behind apid's
 // before an occurrence after the resolution reads as late delivery (r125: an
 // event 35 ms "before" resolved_at did not regress the issue).
-const RegressionClockSkew = time.Second
+const RegressionClockSkew = api.IssueRegressionClockSkew
 
 // Recurs excludes late delivery and occurrences from older, co-serving releases.
 func Recurs(issue api.Issue, deployment string, occurred time.Time, newerRelease ...bool) bool {

@@ -12511,7 +12511,9 @@ AND (sqlc.arg(environment)::text = 'application' OR d.scope = sqlc.arg(environme
 SELECT EXISTS (SELECT 1 FROM deployments d JOIN deployments f ON f.app_id = d.app_id
  WHERE d.id = sqlc.arg(deployment_id) AND f.id = sqlc.arg(fixed_deployment_id)
  AND d.scope IS NOT DISTINCT FROM f.scope
- AND d.status = 'live' AND f.status <> 'live')::bool;
+ -- superseded: the fix served and was replaced. A fix still building or
+ -- staged has not shipped, so an older live release is not a rollback.
+ AND d.status = 'live' AND f.status = 'superseded')::bool;
 -- name: IssueFindGroup :one
 SELECT * FROM app_issues WHERE app_id = sqlc.arg(app_id) AND environment = sqlc.arg(environment)
 AND grouping_version = sqlc.arg(grouping_version) AND fingerprint = sqlc.arg(fingerprint) FOR UPDATE;
@@ -12622,7 +12624,7 @@ DELETE FROM app_issues d WHERE d.id = (
  SELECT i.id FROM app_issues i
  WHERE i.app_id = sqlc.arg(app_id) AND i.state <> 'open'
  AND NOT (i.state = 'ignored' AND (i.ignored_until IS NULL OR i.ignored_until > now()))
- AND NOT EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id OR e.original_issue_id = i.id)
  AND NOT EXISTS (SELECT 1 FROM issue_tracker_links t WHERE t.issue_id = i.id)
  AND NOT EXISTS (SELECT 1 FROM issue_split_rules sr WHERE sr.source_issue_id = i.id OR sr.target_issue_id = i.id)
  AND NOT EXISTS (SELECT 1 FROM issue_group_links l WHERE l.issue_id = i.id OR l.canonical_issue_id = i.id)

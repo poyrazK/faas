@@ -28,7 +28,10 @@ func listIssuePages(ctx context.Context, c *api.Client, app string, opts api.Iss
 		out.NextCursor = page.NextCursor
 		if limit > 0 && len(out.Items) >= limit {
 			if len(out.Items) > limit {
+				// The page's cursor points past items cut here; resuming
+				// from it would skip them.
 				out.Items = out.Items[:limit]
+				out.NextCursor = ""
 			}
 			return out, nil
 		}
