@@ -837,9 +837,12 @@ gregale auth keys revoke shop-auth 0A1B2C3D   # the previous key, ten minutes la
 ```
 
 `rotate` adds a standby key and waits until the restarted app publishes it in
-its JWKS, so every verifier can learn it before it signs. Then it makes the
-key sign and waits again. The step-by-step commands are `keys create` (standby)
-and `keys activate KEY_ID`. The previous key keeps verifying the tokens it
+its JWKS. It then waits another 30 seconds, because verifiers refetch the JWKS
+for an unknown key at most every 30 seconds: one that fetched just before the
+key was published would refuse its tokens until then. Then it makes the key
+sign and waits again. The step-by-step commands are `keys create` (standby)
+and `keys activate KEY_ID`; leave 30 seconds between the key showing as
+verifying and `activate`. The previous key keeps verifying the tokens it
 signed, which expire within 600 seconds, so revoke it afterwards. Revoking a
 key that signs, or is being made the signer, is refused.
 
