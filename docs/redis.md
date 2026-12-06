@@ -176,7 +176,7 @@ there, not its arguments or reply.
 
 ```bash
 gregale redis connect sessions
-gregale redis connect sessions --read-only --environment staging
+gregale redis connect sessions --read-only --env staging
 gregale redis connect sessions --proxy --port 6380
 ```
 
