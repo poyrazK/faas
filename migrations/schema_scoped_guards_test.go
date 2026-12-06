@@ -52,6 +52,11 @@ func TestMigrations_GuardsAreSchemaScoped(t *testing.T) {
 		fmt.Sprintf(`CREATE TABLE %s.managed_postgres_databases (
 			x int CONSTRAINT managed_postgres_restore_source_database_fk CHECK (x > 0),
 			y int CONSTRAINT managed_postgres_restore_fields_ck CHECK (y > 0))`, decoy),
+		// 20261129203029300 and ...400 add these keys, then VALIDATE them.
+		fmt.Sprintf(`CREATE TABLE %s.stored_workflow_live_suites (x int CONSTRAINT stored_workflow_live_suites_workflow_fkey CHECK (x > 0))`, decoy),
+		fmt.Sprintf(`CREATE TABLE %s.stored_workflow_live_verifications (x int CONSTRAINT stored_workflow_live_verifications_workflow_fkey CHECK (x > 0))`, decoy),
+		fmt.Sprintf(`CREATE TABLE %s.stored_workflow_live_baseline_promotions (x int CONSTRAINT stored_workflow_live_baseline_promotions_workflow_fkey CHECK (x > 0))`, decoy),
+		fmt.Sprintf(`CREATE TABLE %s.stored_workflow_live_baseline_retirements (x int CONSTRAINT stored_workflow_live_baseline_retirements_workflow_fkey CHECK (x > 0))`, decoy),
 		// The route insight migration keeps this helper after Up; a sibling
 		// schema's copy must not stop the target from creating its own.
 		fmt.Sprintf(`CREATE FUNCTION %s.route_insight_alert_metric_base(kind text) RETURNS text
@@ -97,6 +102,10 @@ func TestMigrations_GuardsAreSchemaScoped(t *testing.T) {
 		{"instances", "instances_job_id_fk"},
 		{"compute_nodes", "compute_nodes_last_recovery_outcome_chk"},
 		{"managed_postgres_databases", "managed_postgres_restore_source_database_fk"},
+		{"stored_workflow_live_suites", "stored_workflow_live_suites_workflow_fkey"},
+		{"stored_workflow_live_verifications", "stored_workflow_live_verifications_workflow_fkey"},
+		{"stored_workflow_live_baseline_promotions", "stored_workflow_live_baseline_promotions_workflow_fkey"},
+		{"stored_workflow_live_baseline_retirements", "stored_workflow_live_baseline_retirements_workflow_fkey"},
 		// managed_postgres_restore_fields_ck is guarded on the way up, then
 		// 20261126223533213_admit_native_postgres_logical_branches drops it.
 	} {
