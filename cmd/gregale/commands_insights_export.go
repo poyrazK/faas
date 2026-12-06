@@ -40,7 +40,7 @@ func cmdInsightExport(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	var dst io.Writer = osStdout
+	dst := io.Writer(osStdout)
 	if *output != "" {
 		f, err := os.Create(*output)
 		if err != nil {

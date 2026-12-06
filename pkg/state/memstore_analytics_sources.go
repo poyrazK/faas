@@ -21,6 +21,13 @@ type memAnalyticsSources struct {
 	keys     map[string]*memIngestKey
 	settings map[string]AnalyticsSettings
 	exports  map[string]*AnalyticsExportDestination
+	// cursors is each environment's request fold cursor.
+	cursors map[string]memRequestCursor
+}
+
+type memRequestCursor struct {
+	at time.Time
+	id string
 }
 
 type memIngestKey struct {
@@ -35,7 +42,7 @@ func (m *MemStore) analyticsSourcesLocked() *memAnalyticsSources {
 	fe := m.flagEventsLocked()
 	if fe.sources == nil {
 		fe.sources = &memAnalyticsSources{keys: map[string]*memIngestKey{}, settings: map[string]AnalyticsSettings{},
-			exports: map[string]*AnalyticsExportDestination{}}
+			exports: map[string]*AnalyticsExportDestination{}, cursors: map[string]memRequestCursor{}}
 	}
 	return fe.sources
 }
@@ -148,7 +155,12 @@ func (m *MemStore) SetAnalyticsRequestEvents(_ context.Context, scope FeatureFla
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := AnalyticsSettings{EnvironmentID: scope.EnvironmentID, RequestEvents: on, UpdatedAt: now.UTC()}
-	m.analyticsSourcesLocked().settings[scope.EnvironmentID] = s
+	src := m.analyticsSourcesLocked()
+	if on && !src.settings[scope.EnvironmentID].RequestEvents {
+		// Turning request events on starts the fold now, as in Postgres.
+		src.cursors[scope.EnvironmentID] = memRequestCursor{at: now.UTC(), id: analyticsCursorZeroID}
+	}
+	src.settings[scope.EnvironmentID] = s
 	return s, nil
 }
 
@@ -164,18 +176,23 @@ func (m *MemStore) AnalyticsRequestFolds(context.Context) ([]AnalyticsRequestFol
 			continue
 		}
 		out = append(out, AnalyticsRequestFold{Scope: FeatureFlagScope{AccountID: env.AccountID, ProjectID: env.ProjectID, EnvironmentID: id},
-			EnvironmentSlug: env.Slug, CursorAt: s.UpdatedAt})
+			EnvironmentSlug: env.Slug, CursorAt: m.analyticsSourcesLocked().cursors[id].at, CursorID: m.analyticsSourcesLocked().cursors[id].id})
 	}
 	return out, nil
 }
 
 // RequestTelemetryForAnalytics implements AnalyticsSourceStore.
+// MemStore keeps no request telemetry, so it reports
+// errMemStoreRequestTelemetry; the query is tested against Postgres.
 func (m *MemStore) RequestTelemetryForAnalytics(context.Context, AnalyticsRequestFold, time.Time, int) ([]AnalyticsTelemetryRow, error) {
-	return nil, nil
+	return nil, errMemStoreRequestTelemetry
 }
 
 // AdvanceAnalyticsRequestCursor implements AnalyticsSourceStore.
-func (m *MemStore) AdvanceAnalyticsRequestCursor(context.Context, string, time.Time, string) error {
+func (m *MemStore) AdvanceAnalyticsRequestCursor(_ context.Context, environmentID string, at time.Time, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.analyticsSourcesLocked().cursors[environmentID] = memRequestCursor{at: at.UTC(), id: id}
 	return nil
 }
 

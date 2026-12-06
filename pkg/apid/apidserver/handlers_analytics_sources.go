@@ -164,7 +164,7 @@ func normalizeOrigin(raw string) (string, error) {
 	}
 	host := strings.ToLower(u.Host)
 	local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"
-	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
+	if u.Scheme != "https" && (u.Scheme != "http" || !local) {
 		return "", fmt.Errorf("%q: origins use https (http only for localhost)", raw)
 	}
 	return u.Scheme + "://" + host, nil

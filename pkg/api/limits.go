@@ -3692,10 +3692,10 @@ const (
 // Defaults `gregale flag rollout set --stages` gives a progression's
 // evidence gate when the command names no threshold.
 const (
-	FlagsDefaultProgressiveMinimumRequests int64 = 100
-	FlagsDefaultProgressiveHTTP5xxBP             = 100 // 1%
-	FlagsDefaultProgressiveP95LatencyMS          = 2000
-	FlagsDefaultProgressiveWindowSeconds         = 3600
+	FlagsDefaultProgressiveMinimumRequests = 100
+	FlagsDefaultProgressiveHTTP5xxBP       = 100 // 1%
+	FlagsDefaultProgressiveP95LatencyMS    = 2000
+	FlagsDefaultProgressiveWindowSeconds   = 3600
 )
 
 // Platform flag (ADR-1700) structural bounds. They keep every daemon's
