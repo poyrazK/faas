@@ -287,7 +287,13 @@ CREATE TABLE sandbox_sessions (
  timezone text,
  geo_latitude double precision,
  geo_longitude double precision,
- geo_accuracy_m integer
+ geo_accuracy_m integer,
+ device text,
+ viewport_width integer,
+ viewport_height integer,
+ viewport_scale double precision,
+ viewport_mobile boolean,
+ user_agent text
 );
 
 CREATE TABLE sandbox_session_captures (

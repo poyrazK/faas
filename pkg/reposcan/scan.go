@@ -367,6 +367,12 @@ type Managed struct {
 	EnvHint string // DATABASE_URL, REDIS_URL, …
 	Source  string // "compose.yaml: services.db"
 	Image   string // original image reference
+	// MemoryMB and EvictionPolicy size a redis service's managed cache:
+	// its --maxmemory, else its memory limit, and its --maxmemory-policy
+	// (prod hunt 2026-12-05: both were dropped, and every Compose cache got
+	// the default size). Zero and empty mean the service sets none.
+	MemoryMB       int
+	EvictionPolicy string
 }
 
 // Result is the deterministic scan output. Sorted by Name ascending

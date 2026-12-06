@@ -19,6 +19,40 @@
       faas_secretd_metrics_listen is a loopback host:port.
   when: faas_secretd_listen | length > 0
 
+# A manifest-driven fleet listens on the control plane's fleet hostname,
+# which the overlay role's /etc/hosts entry (earlier in this play) points at
+# the private card. Resolve it the way secretd will, and refuse a name that
+# reaches a public address: the wildcard check above cannot see that.
+- name: secretd_service — resolve the listener host
+  ansible.builtin.command:
+    argv:
+      - getent
+      - ahosts
+      - "{{ faas_secretd_listen | urlsplit('hostname') }}"
+  register: faas_secretd_listen_resolved
+  changed_when: false
+  check_mode: false
+  when: faas_secretd_listen | length > 0
+
+- name: secretd_service — require a private listener address
+  vars:
+    faas_secretd_listen_addresses: >-
+      {{ faas_secretd_listen_resolved.stdout_lines | map('split') | map('first')
+         | map('regex_replace', '^::ffff:', '') | unique | list }}
+  ansible.builtin.assert:
+    that:
+      - faas_secretd_listen_addresses | length > 0
+      - >-
+        faas_secretd_listen_addresses
+        | reject('match', '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.|::1$|f[cd][0-9a-f]{2}:)')
+        | list | length == 0
+    fail_msg: >-
+      faas_secretd_listen {{ faas_secretd_listen }} resolves to
+      {{ faas_secretd_listen_addresses | join(', ') }}: secretd listens only
+      on a private (RFC 1918 or ULA) or loopback address. Check this host's
+      /etc/hosts entry for its fleet name (the overlay role writes it).
+  when: faas_secretd_listen | length > 0
+
 - name: secretd_service — inspect the runtime domain identity
   ansible.builtin.stat:
     path: /etc/faas/secrets/domains/runtime.age

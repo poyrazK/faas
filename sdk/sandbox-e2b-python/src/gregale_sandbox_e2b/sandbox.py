@@ -198,6 +198,10 @@ class Sandbox:
         locale: Optional[str] = None,
         timezone: Optional[str] = None,
         geolocation: Optional[Tuple[float, ...]] = None,
+        device: Optional[str] = None,
+        viewport: Optional[Tuple[float, ...]] = None,
+        mobile: bool = False,
+        user_agent: Optional[str] = None,
         ready_timeout: float = 120.0,
         transport: Optional[Transport] = None,
         _conn: Optional[Connection] = None,
@@ -224,6 +228,10 @@ class Sandbox:
             locale=locale,
             timezone=timezone,
             geolocation=geolocation,
+            device=device,
+            viewport=viewport,
+            mobile=mobile,
+            user_agent=user_agent,
         )
         body["browser"] = True if browser else None
         if not browser_profile and (browser_profile_org or browser_profile_mode):
@@ -676,6 +684,10 @@ def _create_body(
     locale: Optional[str] = None,
     timezone: Optional[str] = None,
     geolocation: Optional[Tuple[float, ...]] = None,
+    device: Optional[str] = None,
+    viewport: Optional[Tuple[float, ...]] = None,
+    mobile: bool = False,
+    user_agent: Optional[str] = None,
 ) -> Dict[str, Any]:
     """The create request for these options, as POST /v1/sandboxes takes it."""
     name = template or "base"
@@ -706,7 +718,29 @@ def _create_body(
         "locale": locale or None,
         "timezone": timezone or None,
         "geolocation": _geolocation(geolocation),
+        "device": device or None,
+        "viewport": _viewport(viewport, mobile),
+        "user_agent": user_agent or None,
     }
+
+
+def _viewport(vp: Optional[Tuple[float, ...]], mobile: bool) -> Optional[Dict[str, Any]]:
+    """The create request's viewport for (width, height[, scale]) and mobile
+    (ADR-20261205144118 §1); apid checks the ranges."""
+    if vp is None:
+        if mobile:
+            raise InvalidArgumentException("mobile goes with viewport; a device knows whether it is mobile")
+        return None
+    if len(vp) not in (2, 3):
+        raise InvalidArgumentException("viewport is (width, height) or (width, height, scale)")
+    if any(float(v) != int(v) for v in vp[:2]):
+        raise InvalidArgumentException("viewport width and height are whole CSS pixels")
+    out: Dict[str, Any] = {"width": int(vp[0]), "height": int(vp[1])}
+    if len(vp) == 3:
+        out["scale"] = float(vp[2])
+    if mobile:
+        out["mobile"] = True
+    return out
 
 
 def _geolocation(geo: Optional[Tuple[float, ...]]) -> Optional[Dict[str, Any]]:

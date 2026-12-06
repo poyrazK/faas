@@ -24,8 +24,13 @@ operation with an argv, never shell text:
   act [--settle-ms N] [--screenshot PATH] [-- COMMAND...]
                                                  runs one input, launch, open,
                                                  windows, window or cursor
-                                                 command, waits, then writes
-                                                 the screen as a JPEG to PATH
+                                                 command, waits for the screen
+                                                 to settle (N ms at most), then
+                                                 writes it as a JPEG to PATH
+  act [--settle-ms N] --print-screenshot jpeg|png [--quality Q] [-- COMMAND...]
+                                                 the same, answering one JSON
+                                                 line: the command's "output"
+                                                 and the base64 "screenshot"
   record-on [--max-bytes N] [--fps N] [--segment-sec N] [--first-segment N] [--offset-ms N]
   recording-take [--final] / recording-ack N...  the session recording's
                                                  guest side, run by vmmd
@@ -50,22 +55,45 @@ Bad input exits 2 with a message on stderr; a failed X call exits 1.
 
 import argparse
 import base64
-import hashlib
+import importlib.util
 import json
 import os
 import re
-import shutil
 import signal
 import socket
 import stat
 import struct
 import subprocess
 import sys
-import tempfile
 import time
-import urllib.parse
-import warnings
+import urllib
 import zlib
+
+
+def lazy_module(name):
+    """name, imported when first used: every action starts a Python, and the
+    modules only start, view and record use cost it milliseconds
+    (ADR-20261124075005 amendment 16)."""
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.find_spec(name)
+    spec.loader = importlib.util.LazyLoader(spec.loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    parent, _, child = name.rpartition(".")
+    if parent:
+        # As an import does: `import urllib.parse` elsewhere finds it in
+        # sys.modules and then reads it from its package.
+        setattr(sys.modules[parent], child, module)
+    return module
+
+
+hashlib = lazy_module("hashlib")
+shutil = lazy_module("shutil")
+tempfile = lazy_module("tempfile")
+lazy_module("urllib.parse")
+warnings = lazy_module("warnings")
 
 DISPLAY = ":0"
 X_SOCKET = "/tmp/.X11-unix/X0"
@@ -76,7 +104,21 @@ HEIGHT_MIN, HEIGHT_MAX = 480, 1080
 TYPE_MAX_CHARS = 8192
 SCROLL_MAX = 50
 # act's settle wait and screenshot quality (ADR-20261124075005 amendment 4).
+# Since amendment 14 the settle wait is a bound: once the screen differs from
+# its frame before the command, act takes its screenshot when it has then not
+# changed for SETTLE_QUIET_S, sampled every SETTLE_POLL_S; a screen the command
+# has not changed waits the whole bound. The frame before the command may take
+# SETTLE_BEFORE_TIMEOUT_S at most; the local X server answers in about 2 ms.
 SETTLE_MAX_MS = 5000
+SETTLE_QUIET_S = 0.15
+SETTLE_POLL_S = 0.02
+SETTLE_BEFORE_TIMEOUT_S = 0.2
+# Since amendment 16 a pointer command that has not changed the screen within
+# its SETTLE_POINTER_IDLE_S takes its screenshot then (a click on empty space, a
+# scroll at a page's end): the probe saw pointer redraws start within 220 ms,
+# and every action but a launch draw within 450 ms. A click or drag can start
+# something slower (a menu, a dialog, a page), so it gets the longer wait.
+SETTLE_POINTER_IDLE_S = {"click": 0.45, "drag": 0.45, "move": 0.25, "down": 0.25, "up": 0.25, "scroll": 0.25}
 ACT_JPEG_QUALITY = 70
 ACT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key",
                 "launch", "open", "windows", "window", "cursor", "tree", "element"}
@@ -261,25 +303,39 @@ class XScreen:
         self.xrgb = byte_order == 0 and bpp.get(depth) == 32 and masks == (0xFF0000, 0xFF00, 0xFF)
 
 
-def x_screen():
+def x_screen(timeout=10):
     """Connects to the desktop's X server without a client process. Xvfb is
-    started without -auth and listens only on its unix socket."""
+    started without -auth and listens only on its unix socket. The connect
+    and the setup reply share timeout seconds."""
+    deadline = time.monotonic() + timeout
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.settimeout(10)
-    sock.connect(X_SOCKET)
-    sock.sendall(struct.pack("<BxHHHHxx", ord("l"), 11, 0, 0, 0))
-    head = recv_exact(sock, 8)
-    body = recv_exact(sock, struct.unpack_from("<H", head, 6)[0] * 4)
-    if head[0] != 1:
+    try:
+        sock.settimeout(timeout)
+        sock.connect(X_SOCKET)
+        sock.sendall(struct.pack("<BxHHHHxx", ord("l"), 11, 0, 0, 0))
+        head = recv_exact(sock, 8, deadline)
+        body = recv_exact(sock, struct.unpack_from("<H", head, 6)[0] * 4, deadline)
+        if head[0] != 1:
+            raise RuntimeError("the X server refused the connection")
+        scr = XScreen(sock, body)
+        sock.settimeout(timeout)
+        return scr
+    except BaseException:
         sock.close()
-        raise RuntimeError("the X server refused the connection")
-    return XScreen(sock, body)
+        raise
 
 
-def recv_exact(sock, n):
+def recv_exact(sock, n, deadline=None):
+    """n bytes from sock; with deadline (time.monotonic), all of them by
+    then, however slowly they come."""
     buf = bytearray(n)
     view, got = memoryview(buf), 0
     while got < n:
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("the X server did not answer in time")
+            sock.settimeout(left)
         k = sock.recv_into(view[got:])
         if k == 0:
             raise RuntimeError("the X server closed the connection")
@@ -287,14 +343,14 @@ def recv_exact(sock, n):
     return buf
 
 
-def x_capture_raw(scr):
+def x_capture_raw(scr, deadline=None):
     """The root window's pixels as the X server holds them, by one GetImage
-    request in ZPixmap format."""
+    request in ZPixmap format; with deadline (time.monotonic), by then."""
     scr.sock.sendall(struct.pack("<BBHIhhHHI", 73, 2, 5, scr.root, 0, 0, scr.width, scr.height, 0xFFFFFFFF))
-    head = recv_exact(scr.sock, 32)
+    head = recv_exact(scr.sock, 32, deadline)
     if head[0] != 1:
         raise RuntimeError(f"GetImage failed with X error {head[1]}")
-    return recv_exact(scr.sock, struct.unpack_from("<I", head, 4)[0] * 4)
+    return recv_exact(scr.sock, struct.unpack_from("<I", head, 4)[0] * 4, deadline)
 
 
 def x_capture(scr):
@@ -1975,6 +2031,8 @@ def parser():
     s = sub.add_parser("act")
     s.add_argument("--settle-ms", type=int, default=500)
     s.add_argument("--screenshot")
+    s.add_argument("--print-screenshot", choices=["jpeg", "png"])
+    s.add_argument("--quality", type=int)
     s.add_argument("--action-id")
     s.add_argument("command", nargs=argparse.REMAINDER)
     s = sub.add_parser("record-on")
@@ -2004,14 +2062,20 @@ def parser():
 
 
 def cmd_act(args):
-    """Runs one command, waits settle-ms, then writes the screen as a JPEG
-    to --screenshot. vmmd runs a gregale_desktop action this way, so the
+    """Runs one command, waits for the screen to settle (settle-ms at most,
+    see settle), then writes the screen as a JPEG to --screenshot. vmmd runs a gregale_desktop action this way, so the
     action and its screenshot are one guest command; the command's stdout
-    is the action's output."""
+    is the action's output. With --print-screenshot it answers instead one
+    JSON line with the command's output and the screen in base64, as the
+    management server's act tool takes it (amendment 15)."""
     if not 0 <= args.settle_ms <= SETTLE_MAX_MS:
         raise UsageError(f"settle-ms must be 0-{SETTLE_MAX_MS}; got {args.settle_ms}")
     if args.screenshot and not os.path.isabs(args.screenshot):
         raise UsageError("screenshot must be an absolute path")
+    if args.screenshot and args.print_screenshot:
+        raise UsageError("screenshot and print-screenshot do not go together")
+    if args.quality is not None and (args.print_screenshot != "jpeg" or not 1 <= args.quality <= 100):
+        raise UsageError("quality must be 1-100, with print-screenshot jpeg")
     if args.action_id is not None and not UUID_RE.match(args.action_id):
         raise UsageError("action-id must be a UUID")
     inner = args.command[1:] if args.command and args.command[0] == "--" else args.command
@@ -2033,14 +2097,172 @@ def cmd_act(args):
             record_event("action_end", {"action_id": args.action_id, "exit_code": code})
 
 
+def screen_crc(timeout):
+    """The CRC32 of the screen, or None when it cannot be read in timeout."""
+    scr = None
+    try:
+        scr = x_screen(timeout=timeout)
+        return zlib.crc32(x_capture_raw(scr, deadline=time.monotonic() + timeout))
+    except Exception:  # noqa: BLE001 - no frame before; settle then waits for a change it sees
+        return None
+    finally:
+        if scr is not None:
+            scr.sock.close()
+
+
+def settle(bound, before=None, capture=None, now=None, sleep=None, idle=None, opened=None):
+    """Waits for the screen to settle after an action, bound seconds at most,
+    and returns the last frame it read (x_capture_raw's bytes), or None when
+    it read none. before is the screen's CRC32 from before the action, when
+    known. Once the screen has changed (from before, or between two samples)
+    it returns when it has then not changed for SETTLE_QUIET_S: most actions
+    draw within a few frames, well under a fixed wait, and have often drawn
+    by the first sample. Until the screen changes it waits the whole bound,
+    as the fixed wait did, so a program slow to start drawing (a command
+    that prints late, a dialog that opens after a moment) is still in the
+    screenshot; with idle (amendment 16) it waits idle seconds at most for
+    that first change. A screen that keeps changing gets the whole bound.
+    opened(scr) is called once the screen is open, before the first read.
+    When the screen cannot be read, for any reason, it waits out the bound; a
+    stuck X server costs no more than the bound."""
+    if bound <= 0:
+        return None
+    now = now or time.monotonic
+    sleep = sleep or time.sleep
+    start = now()
+    deadline = start + bound
+    scr = None
+    try:
+        if capture is None:
+            scr = x_screen(timeout=bound)
+            wall_deadline = time.monotonic() + bound
+            capture = lambda: x_capture_raw(scr, deadline=wall_deadline)  # noqa: E731 - one screen's capture
+            if opened is not None:
+                opened(scr)
+        raw = capture()
+        last, changed = zlib.crc32(raw), None
+        if before is not None and last != before:
+            changed = now()
+        while True:
+            t = now()
+            if t >= deadline or (changed is not None and t - changed >= SETTLE_QUIET_S):
+                return raw
+            if changed is None and idle is not None and t - start >= idle:
+                return raw
+            sleep(min(SETTLE_POLL_S, deadline - t))
+            raw = capture()
+            frame = zlib.crc32(raw)
+            if frame != last:
+                last, changed = frame, now()
+    except Exception:  # noqa: BLE001 - any read failure falls back to the fixed wait
+        rest = deadline - now()
+        if rest > 0:
+            sleep(rest)
+        return None
+    finally:
+        if scr is not None:
+            scr.sock.close()
+
+
+class SettledImage:
+    """The screenshot after a settle wait, made from the frame the wait read
+    last (amendment 16): a JPEG from ImageMagick's convert, started as soon as
+    the screen is open so its start overlaps the wait, or a PNG from the frame
+    itself. Without a frame, or when the screen's pixels are in another
+    layout, it reads the screen afresh as before."""
+
+    def __init__(self, quality):
+        self.quality, self.scr, self.encoder = quality, None, None
+
+    def opened(self, scr):
+        self.scr = (scr.width, scr.height, scr.xrgb)
+        if self.quality is not None and scr.xrgb:
+            try:
+                self.encoder = subprocess.Popen(
+                    ["convert", "-size", f"{scr.width}x{scr.height}", "-depth", "8", "bgra:-", "-alpha", "off",
+                     "-quality", str(self.quality), "jpeg:-"],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            except OSError:
+                self.encoder = None
+
+    def image(self, frame):
+        encoder, self.encoder = self.encoder, None
+        if frame is not None and self.scr is not None and self.scr[2]:
+            width, height, _ = self.scr
+            if len(frame) >= width * height * 4:
+                if self.quality is None:
+                    return png_bytes(width, height, xrgb_to_rgb(frame, width * height))
+                if encoder is not None:
+                    try:
+                        out, _ = encoder.communicate(bytes(frame[:width * height * 4]), timeout=10)
+                        if encoder.returncode == 0 and out[:2] == b"\xff\xd8":
+                            return out
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+        self.close(encoder)
+        if self.quality is None:
+            return screenshot_png()
+        return run(["import", "-silent", "-window", "root", "-quality", str(self.quality), "jpeg:-"], capture=True)
+
+    def close(self, encoder=None):
+        encoder = encoder or self.encoder
+        self.encoder = None
+        if encoder is not None and encoder.poll() is None:
+            encoder.kill()
+            encoder.wait()
+
+
+def stdout_of(fn):
+    """Runs fn with file descriptor 1 on a temporary file, so its programs'
+    output is caught along with its own, and returns what it wrote."""
+    sys.stdout.flush()
+    saved = os.dup(1)
+    # An anonymous memory file on Linux; tempfile elsewhere (the tests' hosts).
+    memfd = getattr(os, "memfd_create", None)
+    with (os.fdopen(memfd("act-output"), "w+b") if memfd else tempfile.TemporaryFile()) as f:
+        try:
+            os.dup2(f.fileno(), 1)
+            fn()
+        finally:
+            sys.stdout.flush()
+            os.dup2(saved, 1)
+            os.close(saved)
+        f.seek(0)
+        return f.read()
+
+
 def act_run(args, inner):
     """act's command, settle wait and screenshot."""
+    bound = args.settle_ms / 1000
+    shoot = bool(args.screenshot or args.print_screenshot)
+    before = None
+    output = b""
     if inner:
-        dispatch(parse(inner))
+        command = parse(inner)
+        if shoot and bound > 0:
+            before = screen_crc(min(bound, SETTLE_BEFORE_TIMEOUT_S))
+        if args.print_screenshot:
+            output = stdout_of(lambda: dispatch(command))
+        else:
+            dispatch(command)
+            sys.stdout.flush()
+    if not shoot:
+        return
+    quality = None if args.print_screenshot == "png" else (ACT_JPEG_QUALITY if args.quality is None else args.quality)
+    idle = SETTLE_POINTER_IDLE_S.get(inner[0]) if inner else None
+    shot = SettledImage(quality)
+    try:
+        image = shot.image(settle(bound, before=before, idle=idle, opened=shot.opened))
+    finally:
+        shot.close()
+    if args.print_screenshot:
+        # One JSON line, so the management server's act tool needs one guest
+        # command for the action and its screen (amendment 15).
+        answer = {"output": output.decode("utf-8", "replace"), "screenshot": base64.b64encode(image).decode()}
+        sys.stdout.write(json.dumps(answer) + "\n")
         sys.stdout.flush()
+        return
     if args.screenshot:
-        time.sleep(args.settle_ms / 1000)
-        image = run(["import", "-silent", "-window", "root", "-quality", str(ACT_JPEG_QUALITY), "jpeg:-"], capture=True)
         tmp = args.screenshot + ".tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as f:

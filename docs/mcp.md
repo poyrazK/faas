@@ -55,6 +55,7 @@ still follows connection consent, including separate per-app diagnostic access:
 | Usage and costs | App-attributed cost reads (`usage:read`), including on a read-only connection |
 | Ask me for secrets | `gregale_request_secret`, `gregale_get_secret_request` |
 | Buckets | `gregale_plan_bucket` |
+| Redis-compatible caches | `gregale_plan_redis` |
 | PostgreSQL | `gregale_plan_postgres`, `gregale_auth_setup` (with write access), plus `gregale_diagnose_postgres` and `gregale_list_postgres_restore_drills` with `postgres:read` |
 | Read my app data | `gregale_get_postgres_schema`, `gregale_query_postgres`, `gregale_get_data_schema`, `gregale_get_data_insights`, `gregale_query_data`, `gregale_call_data_function`, `gregale_create_data_file_link`, `gregale_read_object`, message and workflow payloads in queue and workflow tools, and client IPs and user agents in edge events (`data:read`), including on a read-only connection; on a write connection it also lists the Data API write tools (`gregale_insert_data`, `gregale_update_data`, `gregale_delete_data`, `gregale_call_data_write_function`, `gregale_restore_data_history`), each waiting for your approval |
 
@@ -681,12 +682,17 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
 `resolution` such as `1280x800` (default `1024x768`). Then:
 
 - `gregale_screenshot_sandbox_desktop` answers with the screen as an image
-  (JPEG by default, or PNG), its size in pixels and the focused window's
-  accessibility tree: one numbered `[ref]` line per button, field, menu and
-  text, which `element` actions use instead of pixels (`tree_scope: all` reads
-  every window, `tree: false` leaves it out); `windows: true` also lists
-  the open windows and the focused one. Read-only connections get it too;
-  like every session call, it keeps the session from closing idle.
+  (JPEG by default, or PNG) and its size in pixels; `tree: true` adds the
+  focused window's accessibility tree: one numbered `[ref]` line per button,
+  field, menu and text, which `element` actions use instead of pixels
+  (`tree_scope: all` reads every window). The tree is worth it for forms and
+  dense windows. `windows: true` also lists the open windows and the focused
+  one. Read-only connections get it too; like every session call, it keeps
+  the session from closing idle. A screen larger than 1280x800 is answered
+  scaled down to fit it (the answer gives `screen_width` and
+  `screen_height` too), with the tree's positions to match, so the image
+  costs fewer tokens and the model's points stay accurate; `scale: false`
+  answers the full screen.
 - `gregale_act_sandbox_desktop` uses the mouse and keyboard: `click`,
   `double_click`, `triple_click` (selects a line or field), `right_click`,
   `middle_click`, `move` and `drag` at pixel
@@ -695,9 +701,14 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
   (keys or chords such as `ctrl+l`), `launch` (a program such as `firefox`)
   and `open` (a file or URL), or acts on a tree element by its `ref`
   (`element`: `click`, `focus`, `set_text` or one of its actions). It waits
-  `settle_ms` (500 by default) and answers with the screen after the action
-  and the focused window's new tree, so each step of the loop is one call;
-  pass `tree: false` to skip the tree, or `screenshot: false` to skip both.
+  for the screen to stop changing, `settle_ms` at most (500 by default), and
+  answers with the screen after the action,
+  so each step of the loop is one call; `tree: true` adds the focused
+  window's new tree, and `screenshot: false` skips the screen. Its points
+  are in the screenshot's pixels and are mapped back to the screen; with
+  `scale: false` they are screen pixels, and left out, `scale` follows the
+  desktop's last screenshot. A pointer action that changes nothing on the
+  screen stops waiting after 250 ms, or 450 ms for a click or drag.
 
 The screen shows web pages and files the agent opened, so treat its text as
 untrusted data. You can watch or take over the same desktop in a browser from
@@ -4544,6 +4555,7 @@ earlier attempt created instead of creating it twice.
 | `gregale_plan_domain` (`app`, `domain`) | `gregale domain create DOMAIN --app APP` | `deploy:write` |
 | `gregale_plan_bucket` (`app`, `name`, `permission`) | `gregale add bucket --app APP --env default --permission P NAME` | `storage:manage` |
 | `gregale_plan_postgres` (`app`, optional `region`, `access`) | `gregale add postgres --app APP --env default [--region R] --access A` | `postgres:manage`, `postgres:read` |
+| `gregale_plan_redis` (`app`, optional `cache`, `memory_mb`, `env_key`) | `gregale redis create CACHE` when it is missing, then `gregale redis bind CACHE --app APP --env KEY` | `deploy:write`, `secrets:write` |
 | `gregale_plan_cron` (`app`, `schedule`, `path`, `timezone`) | `gregale cron create --app APP --schedule S --path P` | `deploy:write` |
 
 Every plan also takes a `reason`. Apply each with `gregale_apply_provision`
@@ -8861,6 +8873,12 @@ and advises missing indexes from the live ones. Shapes name columns and
 operators, never values. Index advice needs the owner's MCP data tools on;
 the agent writes an advised index with
 `gregale data-api insights APP --write-migration SHAPE`.
+
+The owner can hold one agent connection to some tables and functions, its own
+subject or reads only with [agent scopes](data-api.md#agent-scopes)
+(`gregale data-api agents add`); its requests carry the `gregale_agent` claim.
+`gregale_get_data_agent_activity` (toolset `diagnose`, `data:read`) shows
+recent agent writes, deletes, file links and refusals with the agent named.
 
 ## Queues, workflows and monitoring
 

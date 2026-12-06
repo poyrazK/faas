@@ -33,11 +33,17 @@ func (f *fakeEvalDesktop) exec(_ context.Context, id string, cmd []string, env m
 		return DesktopExecResult{ExitCode: 2, Stderr: "bad call"}, nil
 	}
 	f.runs = append(f.runs, cmd[1:])
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, image.NewGray(image.Rect(0, 0, 4, 3)))
 	switch cmd[1] {
 	case "screenshot":
-		var buf bytes.Buffer
-		_ = png.Encode(&buf, image.NewGray(image.Rect(0, 0, 4, 3)))
 		return DesktopExecResult{Stdout: base64.StdEncoding.EncodeToString(buf.Bytes())}, nil
+	case "size":
+		return DesktopExecResult{Stdout: "4x3\n"}, nil
+	case "act":
+		// act --print-screenshot (amendment 15): the command, then the screen.
+		line, _ := json.Marshal(map[string]string{"output": "", "screenshot": base64.StdEncoding.EncodeToString(buf.Bytes())})
+		return DesktopExecResult{Stdout: string(line) + "\n"}, nil
 	case "tree":
 		return DesktopExecResult{Stdout: "[1] push button \"Save\" @10,10 actions=press\n"}, nil
 	}
@@ -141,9 +147,29 @@ func TestDesktopEvalServerRunsTheToolsThroughExec(t *testing.T) {
 	}
 }
 
+// TestDesktopEvalTreeVariants: the product answers with the tree only on
+// request; tree-always (amendment 11) answers every screenshot with it.
 func TestDesktopEvalTreeVariants(t *testing.T) {
-	for _, optIn := range []bool{false, true} {
-		cs := connectDesktopEvalOpts(t, DesktopEvalOptions{Exec: (&fakeEvalDesktop{}).exec, TreeOptIn: optIn})
+	for _, always := range []bool{false, true} {
+		cs := connectDesktopEvalOpts(t, DesktopEvalOptions{Exec: (&fakeEvalDesktop{}).exec, TreeAlways: always})
+		// The tree field tells the agent the variant's default.
+		list, err := cs.ListTools(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[bool]string{false: "default false", true: "default true"}[always]
+		for _, tool := range list.Tools {
+			raw, _ := json.Marshal(tool.InputSchema)
+			var schema struct {
+				Properties map[string]struct {
+					Description string `json:"description"`
+				} `json:"properties"`
+			}
+			_ = json.Unmarshal(raw, &schema)
+			if got := schema.Properties["tree"].Description; !strings.Contains(got, want) {
+				t.Errorf("always %v: %s tree description %q, want %q in it", always, tool.Name, got, want)
+			}
+		}
 		for _, call := range []struct {
 			name string
 			args map[string]any
@@ -152,17 +178,21 @@ func TestDesktopEvalTreeVariants(t *testing.T) {
 			{"gregale_act_sandbox_desktop", map[string]any{"sandbox_id": "gde-1", "action": "click", "x": 1, "y": 2, "settle_ms": 0}},
 		} {
 			res, text := evalCall(t, cs, call.name, call.args)
-			if res.IsError || strings.Contains(text, "push button") == optIn {
-				t.Fatalf("opt-in %v: %s: error=%v %s", optIn, call.name, res.IsError, text)
+			if res.IsError || strings.Contains(text, "push button") != always {
+				t.Fatalf("always %v: %s: error=%v %s", always, call.name, res.IsError, text)
 			}
 		}
 		res, text := evalCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "gde-1", "tree": true})
 		if res.IsError || !strings.Contains(text, "push button") {
-			t.Fatalf("opt-in %v: tree true: %s", optIn, text)
+			t.Fatalf("always %v: tree true: %s", always, text)
+		}
+		res, text = evalCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "gde-1", "tree": false})
+		if res.IsError || strings.Contains(text, "push button") {
+			t.Fatalf("always %v: tree false: %s", always, text)
 		}
 	}
-	if _, err := NewDesktopEvalServer(DesktopEvalOptions{Exec: (&fakeEvalDesktop{}).exec, TreeOptIn: true, PixelsOnly: true}); err == nil {
-		t.Fatal("PixelsOnly with TreeOptIn was accepted")
+	if _, err := NewDesktopEvalServer(DesktopEvalOptions{Exec: (&fakeEvalDesktop{}).exec, TreeAlways: true, PixelsOnly: true}); err == nil {
+		t.Fatal("PixelsOnly with TreeAlways was accepted")
 	}
 }
 

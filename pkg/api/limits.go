@@ -10781,6 +10781,14 @@ const (
 	// app's kind=waf rule needs (ADR-20261202210153 decision 5). The full
 	// 50-rule set costs about 0.06 ms a request without a body, so 250 ms/s
 	// checks a few thousand requests a second per app.
+	// EdgeWAFEmergencyMaxBodyBytes is how much of a request body the
+	// emergency check reads in-path. Its parsed check scores the bounded
+	// prefix kind=waf rules score (EdgeWAFMaxInlineBodyBytes,
+	// EdgeWAFMaxInlineBodyFields); a body past that bound is also scanned
+	// raw up to this size by the phase-2 rules, one value per rule, so
+	// padding or a payload in a later field does not hide it
+	// (ADR-20261202210153 amendment 7).
+	EdgeWAFEmergencyMaxBodyBytes      = 64 << 10
 	EdgeWAFEmergencyMsPerAppPerSecond = 250
 	EdgeWAFEmergencyMsPerAppBurst     = 500
 	// EdgeWAFEmergencyMsPerNetworkPerSecond and
@@ -10801,6 +10809,30 @@ const (
 	// 429 (ADR-20261202210153 amendment 5). A free slot still goes to any
 	// check.
 	EdgeWAFEmergencyNetworkSlotSharePercent = 25
+	// While an app's emergency budget is below
+	// EdgeWAFEmergencyFairSharePressurePercent of its burst, each client
+	// network's share shrinks to the app's rate divided by the networks
+	// that asked for at least EdgeWAFEmergencyActiveNetworkMinChecks checks
+	// within one EdgeWAFEmergencyActiveNetworkWindow in the last one to two
+	// of them (at most the share above, with a burst of
+	// EdgeWAFEmergencyFairShareBurstSeconds of it), so a flood spread over
+	// many networks is refused network by network instead of spending the
+	// checks of the app's lighter clients. The counted networks share the
+	// app's rate less what the networks below the minimum spend and less
+	// EdgeWAFEmergencyFairShareReservePercent, left for the budget to
+	// recover. A network below the minimum is not counted and keeps the
+	// share above, so a sprinkle of one request each from many networks
+	// cannot shrink a real user's share (ADR-20261202210153 amendment 6).
+	// EdgeWAFEmergencyActiveNetworksPerApp bounds the networks one app may
+	// track over both windows; past it the app's new networks count as
+	// active untracked, so fresh networks cannot slip under its fair share,
+	// and a gateway whose tracking is full forgets its largest app first.
+	EdgeWAFEmergencyFairSharePressurePercent = 50
+	EdgeWAFEmergencyActiveNetworkWindow      = 10 * time.Second
+	EdgeWAFEmergencyActiveNetworkMinChecks   = 20
+	EdgeWAFEmergencyFairShareBurstSeconds    = 2
+	EdgeWAFEmergencyFairShareReservePercent  = 10
+	EdgeWAFEmergencyActiveNetworksPerApp     = 2000
 	// EdgeWAFEmergencyEventsPerRuleApp is how many matches of one emergency
 	// rule on one app a gateway keeps as events per minute, and
 	// EdgeWAFEmergencyEventsMax how many emergency events it keeps per
@@ -12678,7 +12710,8 @@ var (
 	// A gregale_desktop action (ADR-20261124075005 amendment 4) types at
 	// most SandboxDesktopActionTypeMaxChars, which gregale-desktop's 8 ms a
 	// key enters well within SandboxBrowserActionTimeoutSec; waits at most
-	// SandboxDesktopSettleMaxMS after its input before the screenshot; and
+	// SandboxDesktopSettleMaxMS after its input before the screenshot (since
+	// amendment 14 the settle wait ends early once the screen is quiet); and
 	// presses at most SandboxDesktopActionKeysMax keys or chords. Every
 	// desktop action, from gregale_desktop or the MCP act tool (amendment 3),
 	// scrolls at most SandboxDesktopScrollMax wheel clicks, launches a program
@@ -12991,6 +13024,25 @@ const (
 	AgentSizeHistoryMinRuns           = 20
 	AgentSizeHistoryWindowRuns        = 100
 	AgentSizeHistoryMaxGapPercent     = 20
+	// Measured charge of sandbox sessions (ADR-20261205174347 §4, schedd
+	// sandbox_measured_charge, needs measured admission). A session is
+	// charged its guest memory (vmmd charge_bytes: anon + shmem + zswap
+	// pool, no host page cache), at least SandboxChargeFloorMB, plus 8 MB,
+	// capped at ram_mb + 8; one the latest sample has not seen is charged
+	// SandboxStartChargeMB + 8. It books min(ram_mb,
+	// SandboxReservationFloorMB) + 8 against the overcommit bound. A new
+	// session is admitted only while the node's measured figure plus its
+	// charge stays SandboxThawHeadroomPercent below the ceiling, the room
+	// frozen and squeezed sessions grow back into.
+	// SandboxStartChargeGraceSec bounds the start charge: a session the
+	// latest sample still does not list this long after its admission (a
+	// stalled stream, a node whose samples this scheduler never receives) is
+	// charged ram_mb + 8, as is every session while the samples are stale.
+	SandboxChargeFloorMB       = 64
+	SandboxStartChargeMB       = 256
+	SandboxStartChargeGraceSec = 30
+	SandboxReservationFloorMB  = 256
+	SandboxThawHeadroomPercent = 10
 	// AgentModelIntegrationsMax bounds a version's model integrations: one
 	// per model provider a harness may point at the relay.
 	AgentModelIntegrationsMax = 2
@@ -13054,6 +13106,24 @@ const (
 	// FrozenTTLSeconds and bounds a session's idle timeout.
 	SandboxIdleFreezeSec = 30
 	SandboxIdleExpirySec = 600
+	// SandboxRunningSqueezeSec is how often vmmd squeezes the balloon of a
+	// sandbox session that keeps running, when FAAS_SANDBOX_FREEZE_RECLAIM
+	// is on (ADR-20261205174347 §5.1). A session with a call in flight never
+	// reaches its idle freeze; the squeeze hands its page cache back while
+	// it runs. On bhs-3 a squeeze right after a build took a session from
+	// 547 to 163 MB, and the next build ran 787 ms against ~630 ms.
+	SandboxRunningSqueezeSec = 120
+
+	// AgentdSandboxConcurrencyDefault is the sessions one agentd replica
+	// holds at once unless FAAS_AGENTD_SANDBOX_CONCURRENCY sets it, up to
+	// AgentdSandboxConcurrencyMax (ADR-20261205174347 §3). A deployment
+	// sizes it to its sandbox nodes' memory, not to a fixed count. The max
+	// is what agentd's Postgres pool carries: it has no DaemonMaxConnections
+	// entry (4 connections), and every held session renews its lease each
+	// LeaseTTL/3, so 1,000 sessions are ~100 short UPDATEs a second. A higher
+	// max needs a pool budget for agentd first.
+	AgentdSandboxConcurrencyDefault = 64
+	AgentdSandboxConcurrencyMax     = 1000
 	// SandboxTokenTTLSec is a session token's life. Reading the session
 	// mints a fresh one (ADR-20261027090013 §3).
 	SandboxTokenTTLSec = 900
@@ -18956,6 +19026,15 @@ const (
 	DataAPIMCPDefaultRows   = 100
 	DataAPIMCPMaxRows       = 1000
 	DataAPIMCPEnvelopeBytes = 4 << 10
+	// Per-agent scopes (ADR-20261205134954): scopes per Data API, tables or
+	// functions per scope (the migration's CHECKs mirror these), and the
+	// longest agent name, which also becomes the gregale_agent claim; then
+	// the most and default audit lines `data-api agents activity` shows.
+	DataAPIMCPAgentScopesMax     = 20
+	DataAPIMCPAgentScopeEntries  = 50
+	DataAPIMCPAgentNameMaxBytes  = 63
+	DataAPIMCPAgentActivityMax   = 100
+	DataAPIMCPAgentActivityLimit = 20
 	// Query insights (ADR-20261130200000): shapes shown by default and at
 	// most (the MCP tool returns fewer than the CLI), the p95 below which a
 	// shape gets no index advice, and the lookback window. The runtime lists
@@ -22196,6 +22275,12 @@ const (
 	SandboxDesktopMCPQualityMax         = 95
 	SandboxDesktopMCPScreenshotMaxBytes = 3 << 20
 	SandboxDesktopMCPWindowsMax         = 100
+	// Since amendment 16 they scale a screen larger than
+	// SandboxDesktopMCPScaleWidth x SandboxDesktopMCPScaleHeight down to fit
+	// it (the size computer-use models are trained on), and map act
+	// coordinates back to the screen.
+	SandboxDesktopMCPScaleWidth  = 1280
+	SandboxDesktopMCPScaleHeight = 800
 )
 
 // SandboxSessionActionsMax is the actions a session may run: the plan's
@@ -22219,4 +22304,17 @@ func SessionActionsCap(limit, sessionMax int) int {
 var (
 	SandboxGeoAccuracyMaxM     = 100000
 	SandboxGeoAccuracyDefaultM = 100
+)
+
+// Sandbox browser viewports (ADR-20261205144118 §1): a session's viewport
+// is SandboxViewportMinPx to SandboxViewportMaxWidthPx wide and to
+// SandboxViewportMaxHeightPx high, in CSS pixels, at a device scale of 1 to
+// SandboxViewportMaxScale; its user agent is at most SandboxUserAgentMaxLen
+// characters.
+const (
+	SandboxViewportMinPx       = 240
+	SandboxViewportMaxWidthPx  = 3840
+	SandboxViewportMaxHeightPx = 2160
+	SandboxViewportMaxScale    = 4.0
+	SandboxUserAgentMaxLen     = 512
 )

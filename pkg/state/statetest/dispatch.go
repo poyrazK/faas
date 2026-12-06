@@ -37,6 +37,7 @@ var memDispatched = map[string]bool{
 	"AdmitExecution":                         true,
 	"CompleteSnapshotPrimeHandoff":           true,
 	"GetEdgeRuleByID":                        true,
+	"GetCurrentBaseImageProducer":            true,
 	"LookupEventSchemaForPublish":            true,
 	"LookupPublishedEventAcceptance":         true,
 	"ListEdgeRulesForApp":                    true,
@@ -398,6 +399,15 @@ func (s *Mem) GetEdgeRuleByID(ctx context.Context, id string) (state.EdgeRule, e
 		return over.GetEdgeRuleByID(ctx, id)
 	}
 	return s.MemStore.GetEdgeRuleByID(ctx, id)
+}
+
+func (s *Mem) GetCurrentBaseImageProducer(ctx context.Context, storageKey string) (state.BaseImageProducer, error) {
+	if over, ok := s.over.(interface {
+		GetCurrentBaseImageProducer(context.Context, string) (state.BaseImageProducer, error)
+	}); ok {
+		return over.GetCurrentBaseImageProducer(ctx, storageKey)
+	}
+	return s.MemStore.GetCurrentBaseImageProducer(ctx, storageKey)
 }
 
 func (s *Mem) ListEdgeRulesForApp(ctx context.Context, app string) ([]state.EdgeRule, error) {

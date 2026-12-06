@@ -23,14 +23,17 @@ import (
 func TestAuthCreateDeploysRuntimeAfterConfiguration(t *testing.T) {
 	t.Setenv("FAAS_APPLICATION_AUTH_ENABLED", "1")
 	for _, tc := range []struct {
-		name              string
-		resume, workflows bool
-	}{{name: "create"}, {name: "resume-keeps-keys", resume: true}, {name: "workflows", workflows: true}, {name: "resume-keeps-events-key", resume: true, workflows: true}} {
-		t.Run(tc.name, func(t *testing.T) { testAuthCreateDeploysRuntime(t, tc.resume, tc.workflows) })
+		name                           string
+		resume, workflows, noRedirects bool
+	}{
+		{name: "create"}, {name: "resume-keeps-keys", resume: true}, {name: "workflows", workflows: true}, {name: "resume-keeps-events-key", resume: true, workflows: true},
+		{name: "no-redirect-urls", noRedirects: true}, {name: "resume-clears-redirect-urls", resume: true, noRedirects: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testAuthCreateDeploysRuntime(t, tc.resume, tc.workflows, tc.noRedirects) })
 	}
 }
 
-func testAuthCreateDeploysRuntime(t *testing.T, resume, workflows bool) {
+func testAuthCreateDeploysRuntime(t *testing.T, resume, workflows, noRedirects bool) {
 	main.ResetJSONOut(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -41,6 +44,7 @@ func testAuthCreateDeploysRuntime(t *testing.T, resume, workflows bool) {
 	base := main.ZeroConfigDeployServer(t, "shop-auth", &dockerfile, &source, nil)
 	defer base.Close()
 	secrets := map[string]string{}
+	var unset []string
 	created, patched, minted := 0, 0, 0
 	var bindingAccess string
 	app := map[string]any{"id": "a1", "slug": "shop-auth", "type": "app", "url": "https://shop-auth.gregale.app", "require_authn": true, "public_auth": map[string]string{"mode": "bearer"}}
@@ -60,7 +64,7 @@ func testAuthCreateDeploysRuntime(t *testing.T, resume, workflows bool) {
 		case r.Method == "GET" && r.URL.Path == "/v1/apps/shop-auth/secrets":
 			list := api.AppSecretListResponse{}
 			if resume {
-				list.Secrets = []api.AppSecretResponse{{Key: main.AuthSigningKeyPrefix + "0A1B2C3D"}, {Key: main.AuthSignerPrefix + "0A1B2C3D"}, {Key: main.AuthJWTSecretName}, {Key: main.AuthEventsKeyName}}
+				list.Secrets = []api.AppSecretResponse{{Key: main.AuthSigningKeyPrefix + "0A1B2C3D"}, {Key: main.AuthSignerPrefix + "0A1B2C3D"}, {Key: main.AuthJWTSecretName}, {Key: main.AuthEventsKeyName}, {Key: "AUTH_REDIRECT_URLS"}}
 			}
 			main.WriteJSONTest(w, list)
 		case r.Method == "POST" && r.URL.Path == "/v1/keys":
@@ -86,8 +90,18 @@ func testAuthCreateDeploysRuntime(t *testing.T, resume, workflows bool) {
 		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/v1/apps/shop-auth/secrets/"):
 			var body api.PutAppSecretRequest
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Value == "" {
+				// As production does (pkg/api/secrets.go).
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"title":"Validation failed","status":422,"code":"validation_failed","detail":"secret value must not be empty"}`))
+				return
+			}
 			secrets[strings.TrimPrefix(r.URL.Path, "/v1/apps/shop-auth/secrets/")] = body.Value
 			main.WriteJSONTest(w, map[string]any{})
+		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/v1/apps/shop-auth/secrets/"):
+			unset = append(unset, strings.TrimPrefix(r.URL.Path, "/v1/apps/shop-auth/secrets/"))
+			w.WriteHeader(http.StatusNoContent)
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/deployments"):
 			if patched != 1 || secrets["AUTH_SITE_URL"] == "" {
 				t.Errorf("deployment preceded configuration: patched=%d secrets=%d", patched, len(secrets))
@@ -99,7 +113,10 @@ func testAuthCreateDeploysRuntime(t *testing.T, resume, workflows bool) {
 	}))
 	defer server.Close()
 	t.Setenv("FAAS_API", server.URL)
-	args := []string{"create", "shop-auth", "--database", database, "--site-url", "https://shop.example.com", "--redirect-urls", "https://shop.example.com/cb, http://localhost:3000/cb"}
+	args := []string{"create", "shop-auth", "--database", database, "--site-url", "https://shop.example.com"}
+	if !noRedirects {
+		args = append(args, "--redirect-urls", "https://shop.example.com/cb, http://localhost:3000/cb")
+	}
 	if resume {
 		args = append(args, "--resume")
 	}
@@ -119,8 +136,17 @@ func testAuthCreateDeploysRuntime(t *testing.T, resume, workflows bool) {
 	if created != wantCreated || atomic.LoadInt32(&dockerfile) != 1 || atomic.LoadInt32(&source) != 1 {
 		t.Fatalf("incomplete create: created=%d dockerfile=%d source=%d", created, dockerfile, source)
 	}
-	if secrets["AUTH_EXTERNAL_URL"] != "https://shop-auth.gregale.app" || secrets["AUTH_REDIRECT_URLS"] != "https://shop.example.com/cb,http://localhost:3000/cb" || secrets["AUTH_AUTOCONFIRM"] != "0" || secrets["AUTH_DISABLE_SIGNUP"] != "0" {
+	wantRedirects := "https://shop.example.com/cb,http://localhost:3000/cb"
+	if noRedirects {
+		wantRedirects = ""
+	}
+	if secrets["AUTH_EXTERNAL_URL"] != "https://shop-auth.gregale.app" || secrets["AUTH_REDIRECT_URLS"] != wantRedirects || secrets["AUTH_AUTOCONFIRM"] != "0" || secrets["AUTH_DISABLE_SIGNUP"] != "0" {
 		t.Fatalf("unexpected settings: %v", secrets)
+	}
+	// Without --redirect-urls nothing empty is written; a resumed app that
+	// had redirect URLs has them removed.
+	if wantUnset := noRedirects && resume; (len(unset) == 1 && unset[0] == "AUTH_REDIRECT_URLS") != wantUnset || len(unset) > 1 {
+		t.Fatalf("unset %v, want AUTH_REDIRECT_URLS only when resuming without --redirect-urls", unset)
 	}
 	if secrets["AUTH_APP_SLUG"] != "shop-auth" || secrets["AUTH_GREGALE_API_URL"] != strings.TrimRight(os.Getenv("FAAS_API"), "/") {
 		t.Fatalf("app identity not sealed: %q %q", secrets["AUTH_APP_SLUG"], secrets["AUTH_GREGALE_API_URL"])

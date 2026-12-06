@@ -47,6 +47,7 @@ var toolsetOf = map[string]string{
 	// query tools, approval-gated writes with the other operations.
 	"gregale_get_data_schema":          ToolsetDiagnose,
 	"gregale_get_data_insights":        ToolsetDiagnose,
+	"gregale_get_data_agent_activity":  ToolsetDiagnose,
 	"gregale_query_data":               ToolsetDiagnose,
 	"gregale_call_data_function":       ToolsetDiagnose,
 	"gregale_create_data_file_link":    ToolsetDiagnose,
@@ -295,6 +296,7 @@ var toolsetOf = map[string]string{
 	"gregale_plan_domain":     ToolsetProvision,
 	"gregale_plan_bucket":     ToolsetProvision,
 	"gregale_plan_postgres":   ToolsetProvision,
+	"gregale_plan_redis":      ToolsetProvision,
 	"gregale_auth_setup":      ToolsetProvision,
 	"gregale_auth_status":     ToolsetProvision,
 	"gregale_get_auth_config": ToolsetProvision,

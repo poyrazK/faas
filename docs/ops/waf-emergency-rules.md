@@ -5,17 +5,57 @@ every app before the app's own rules (ADR-20261202210153). Use them for a
 virtual patch while customers upgrade. They are not a place for tuning or
 for one customer's traffic.
 
+## Playbook: a new CVE
+
+Aim to have a rule in observe the day a widely exploited CVE is public, and
+in block once its matches are understood.
+
+1. **Decide it is ours.** It is remotely exploitable over HTTP in a
+   framework or library Gregale apps run, and the exploit has a request pattern a
+   regular expression can match without matching ordinary traffic. If the
+   pattern is "any request to this path", a rule would block real users:
+   tell the affected customers to upgrade instead.
+2. **Library first.** `gregalectl waf-emergency library` lists the CVEs
+   already covered. If it is there, go to step 6.
+3. **Write the rule** (below) from the public exploit and its known
+   variants: the advisory, the vendor's patch diff, public proof-of-concept
+   code and scanner templates. Take the next free GM number.
+4. **Test it in the library.** Add it to `pkg/edgewaf/emergency_library.json`
+   in observe, with exploit and benign samples in `TestEmergencyLibrary`
+   (each encoding the exploit allows: URL, JSON, form, multipart, headers),
+   then run the false-positive corpora
+   (`deploy/waf-emergency/README.md`). Zero benign matches, every exploit
+   sample matched.
+5. **Land it.** A small PR with the rule, its tests and its README row. An
+   urgent rule need not wait for the PR: `gregalectl waf-emergency add
+   --id ... --rule-file ...` with the tested text, then land the PR so the
+   library matches what runs.
+6. **Observe** (step 1 of "Roll it out"), with a `gregalectl` built from a
+   commit that has the rule: `add --from-library GM-00NN`.
+7. **Watch for 24 hours or more** (`stats`). Open the examples of every
+   `possible_false_positive` app. Narrow the rule (back to step 4,
+   `add --from-library ... --replace`) or exclude it for that app.
+8. **Block** once the only matches are attacks. Tell affected customers
+   which rule blocks what, and that they should still upgrade.
+9. **Retire** the rule (`remove`) once the CVE is patched in the runtimes
+   and images Gregale builds and customers have had time to upgrade: each
+   active rule adds latency to every request.
+
 ## Write the rule
 
-Start from `deploy/waf-emergency/library.json` when the CVE is already
-there (Log4Shell, Spring4Shell, Text4Shell, the Next.js middleware bypass,
-React Server Components); `deploy/waf-emergency/README.md` says what each
-matches and what to watch for.
+When the CVE is already in the library (Log4Shell, Spring4Shell,
+Text4Shell, the Next.js middleware bypass, React Server Components), skip to
+"Roll it out" and add it by id: `gregalectl waf-emergency library` lists the
+rules shipped in the binary, and `deploy/waf-emergency/README.md` says what
+each matches and what to watch for.
 
 One SecLang `SecRule` per rule (a chain counts as one):
 
 - its `id` is 10000 plus the GM number (`GM-0042` → `id:10042`);
-- `phase:1` (headers, URI) or `phase:2` (also the first 2 KiB of the body);
+- `phase:1` (headers, URI) or `phase:2` (also the body: parsed, its first 12
+  JSON values or form fields within 2 KiB; past that, the whole body up to
+  64 KiB as one raw `REQUEST_BODY` value, so target `REQUEST_BODY` as well
+  as `ARGS` and write the regex to match the raw form);
 - metadata, transforms and `chain` only. No `deny`, `block`, `ctl`,
   `setvar`, `nolog` or file operators: the rule's mode decides what a match
   does;
@@ -50,8 +90,10 @@ first.
 
 ## Roll it out
 
-1. Add it in observe:
-   `gregalectl waf-emergency add --id GM-0001 --title "Log4Shell JNDI lookup" --reference CVE-2021-44228 --rule-file log4shell.conf --reason "..." --yes`
+1. Add it in observe. A library rule:
+   `gregalectl waf-emergency add --from-library GM-0001 --reason "..." --yes`.
+   A new one:
+   `gregalectl waf-emergency add --id GM-0006 --title "..." --reference CVE-... --rule-file new.conf --reason "..." --yes`
 2. Watch it: `gregalectl waf-emergency stats --id GM-0001 [--window 24h]`
    lists its matches by action, the apps it matched most and a hint for
    each from its sampled events: `likely_attack` (mostly clients that hit
@@ -96,8 +138,14 @@ its share gets 429
 unchecked (`outcome="refused"`); with only observe rules it passes. A
 customer whose own backend sends thousands of requests a second from one
 /24 sees those 429s during a block rollout: exclude the rule for that app or
-switch it back to observe. A flood spread over many networks can still spend
-the app's whole budget, and those requests pass unchecked (`budget`).
+switch it back to observe. Once an app has spent half its budget, each
+network that sent at least 20 checks in a 10 s window gets an equal part of
+90% of the app's rate, less what the networks sending less asked for
+(amendment 6), so a flood spread over many networks is refused network by
+network and the app's lighter clients stay checked; a network sending less
+keeps its fifth. Only a flood made entirely of networks sending under that
+(about 1,100 of them at 2 req/s) can still spend the app's whole budget;
+those requests pass unchecked (`budget`).
 `gatewayd_waf_emergency_exclusion_read_failures_total` counts failed reads of
 an app's exclusions; the gateway then serves the app as last read, within the
 stale window.

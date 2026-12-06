@@ -172,7 +172,7 @@ The latency gate in decision 5 (added p95 under 0.3 ms at 500 req/s with 50
 rules) was set from a microbenchmark of about 60 µs per check. Measured in
 the real gatewayd-internal on the 4-vCPU test box
 (`TestEdgeWAFInlineLoad_E2E` with `FAAS_E2E_WAF_LOAD_EMERGENCY=50`: the
-starter library in `deploy/waf-emergency/library.json` plus generated rules
+starter library, now `pkg/edgewaf/emergency_library.json`, plus generated rules
 over the URI, headers, cookies and arguments), the check cost 0.4 ms at the
 median, 0.7–2.0 ms at p95, and skipped 1–5% of checks at 500 req/s. A
 check's cost grows with the rule count, about 3–4 µs per rule, and a third
@@ -316,3 +316,118 @@ Rejected: charging slot waiting to the network's time budget (the flood's
 checks still queue and slip through until its budget runs out), and
 refusing every `busy` skip while a block rule applies (real users of a busy
 gateway would get 429s).
+
+## Amendment 6 (2026-12-05): fair share under pressure
+
+Amendment 4 left one way past a block rule: a flood spread over more than
+five networks, each under its fifth of the app's budget, spends the whole
+budget, and then every check of the app is skipped and passes unchecked
+(`budget`), the flood's exploit and the app's other clients alike. The
+fair-share choice was the user's (2026-12-05), over failing closed for the
+whole app, borrowing a node-wide spare and passing, or only alerting.
+
+1. Each app counts its active networks: those that asked for at least
+   `EdgeWAFEmergencyActiveNetworkMinChecks` (20) emergency checks within
+   the current `EdgeWAFEmergencyActiveNetworkWindow` (10 s) or the one
+   before it. Windows sit on whole multiples of 10 s from the app's first
+   check, so a network stops counting 10 to 20 s after it goes quiet.
+2. While the app's budget is below
+   `EdgeWAFEmergencyFairSharePressurePercent` (50%) of its burst, an active
+   network's share is the app's rate, less what the networks below the
+   minimum (point 3) asked for over the same windows and less
+   `EdgeWAFEmergencyFairShareReservePercent` (10%) for the budget to
+   recover, divided by the active networks; never more than amendment 4's
+   fifth, with a burst of `EdgeWAFEmergencyFairShareBurstSeconds` (2)
+   seconds of it. When the networks below the minimum alone ask for the
+   rest, the active networks get nothing until the pressure ends. A network
+   over its share is a `network_budget` skip as in amendment 4: refused
+   with 429 while a block rule applies, passed unchecked with only observe
+   rules. Refusals cost no check time, so the app's budget recovers and its
+   light networks keep being checked.
+3. A network below the minimum is neither counted nor held to the fair
+   share: it keeps the fifth. Without the minimum, one request every 20 s
+   from each of thousands of networks (cheap from an IPv6 /32, which holds
+   65,536 /48s) would shrink every network's share, a real user's included,
+   to one check every few seconds.
+4. Outside pressure nothing changes: an app with many quiet visitors and
+   one busy network keeps the fifth per network.
+5. Counting is bounded per app (`EdgeWAFEmergencyActiveNetworksPerApp`,
+   2,000 networks over both windows). Past it the app is saturated: a
+   network it does not track counts as one more active network, so a flood
+   cannot slip fresh networks under the fair share by filling the table.
+   Apps idle for two windows are dropped once a window. Past 100,000
+   networks or 10,000 apps in all, the app tracking the most networks is
+   forgotten (its count restarts) rather than new networks going uncounted,
+   so floods on a few apps cannot stop another app's networks from being
+   counted.
+
+In a simulation (`TestAdmitEmergencyFairShare`: ten networks at 40 ms/s
+each and forty at 1 ms/s against the 250 ms/s budget) the light networks'
+checks went from all skipped to all checked, and the app still checks close
+to its whole rate.
+
+Consequences: under a flood from many networks, the networks sending most
+get 429s while a block rule applies, and the app's other clients stay
+checked and served. One flood still spends the app's budget, and then
+requests pass unchecked (`budget`) as before: one made only of networks
+each sending under the minimum, about 1,100 networks at 2 req/s each to
+ask for the shared 225 ms/s, which is traffic that looks like that many
+real users. A botnet whose counted networks are so many that the share
+drops below one check every few seconds, or one that saturates an app,
+also gives 429s to the real users of that app who send enough to count
+(or, saturated, who arrive from networks the app does not track);
+excluding the rule for the app, or switching it to observe, are the
+remedies, as in amendment 4.
+
+Emergency checks also read as raw text (`REQUEST_BODY`) every body they
+do not parse as JSON, a form or multipart: an XML body, rather than
+through Coraza's XML parser, which drops every value of a body with a
+single syntax error, and a body under a Content-Type no parser claims
+(`text/plain`, `application/octet-stream`, none). GM-0001 and GM-0003
+target it. Customers' `kind=waf` rules keep CRS's parsing.
+
+Rejected: failing closed for the whole app (a distributed flood becomes an
+outage for every user), borrowing from a node-wide spare and then passing
+(raises the bar but still passes once the spare is gone), and alerting only.
+
+## Amendment 7 (2026-12-05): the whole body, up to 64 KiB
+
+A phase-2 rule saw only the body prefix `kind=waf` rules score in-path
+(ADR-831 amendment 22): the first `EdgeWAFMaxInlineBodyFields` (12) JSON
+values or form fields within `EdgeWAFMaxInlineBodyBytes` (2 KiB). That bound
+was set by CRS's cost, which grows with every rule times every field. An
+exploit put after 2 KiB of padding, or in the 13th field, passed every
+emergency rule.
+
+1. Where a phase-2 emergency rule applies, the gateway reads up to
+   `EdgeWAFEmergencyMaxBodyBytes` (64 KiB) of the body, under the same
+   conditions and deadlines as the in-path body read of amendment 22, once
+   per request; `kind=waf` rules still get their 2 KiB from the same bytes.
+   The app receives the body unchanged.
+2. The parsed check is unchanged: it scores the bounded prefix. When the
+   body goes past that bound, the phase-2 rules also run over the body read,
+   as one raw `REQUEST_BODY` value whatever its Content-Type (a second
+   compiled set that forces the RAW processor). Only the body is given to
+   that pass, so header and URI parts cannot match twice. Its cost is one
+   value per rule however many fields the body has: on an M3 under load,
+   about 0.04 ms for 4 KiB and 0.35 ms for 64 KiB with 5 or 50 rules
+   (`BenchmarkCheckEmergencyRawPass`), charged to the app's emergency budget
+   by measured time (the admission estimate is 0.01 ms per KiB).
+3. Rules that read a body must target `REQUEST_BODY` and match its raw form
+   (the transforms undo URL, JavaScript and HTML encoding). GM-0001, GM-0003
+   and GM-0005 already did; GM-0002 now also looks for
+   `class.module.classLoader.` after `&`, a quote or at the start of the
+   raw body.
+
+`TestCheckEmergencyRawPass` covers payloads in the 20th JSON field, after
+10 KiB of padding, JSON-escaped deep in a body, in a late form field, a
+Spring4Shell name after 40 fields or deep in JSON, and React2Shell after
+padding: all seven passed before and are matched now. The false-positive
+corpus is unchanged (0 of 37,188 benign requests).
+
+Consequences: a body past 64 KiB is checked in its first 64 KiB only; an
+exploit after that passes. The gateway holds up to 64 KiB of a request's
+body before the app wakes where a phase-2 rule applies (admission reads the
+body to the end anyway). Raising the parsed bound for emergency rules alone
+was rejected: its cost grows with rules times fields, so a 64 KiB form of
+short fields would cost tens of milliseconds a check.

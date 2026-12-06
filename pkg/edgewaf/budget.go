@@ -101,6 +101,34 @@ func (bs *budgets) settle(appID string, now time.Time, estimateMs float64, elaps
 	}
 }
 
+// admitAt is admit for a budget whose rate changes with load: key's budget
+// refills at rate from now on (a new one starts with rate's burst), and a
+// balance above rate's burst is cut to it.
+func (bs *budgets) admitAt(key string, now time.Time, estimateMs float64, rate budgetRate) bool {
+	b, ok := bs.m[key]
+	if !ok {
+		if len(bs.m) >= bs.max {
+			bs.m = map[string]*workerBudget{}
+		}
+		b = newWorkerBudget(rate, now)
+		bs.m[key] = b
+	}
+	b.refill(now)
+	b.rate = rate
+	b.balance = min(b.balance, rate.burst)
+	return b.admit(now, estimateMs)
+}
+
+// balance is key's refilled balance; a key not tracked has a full burst.
+func (bs *budgets) balance(key string, now time.Time) float64 {
+	b, ok := bs.m[key]
+	if !ok {
+		return bs.rate.burst
+	}
+	b.refill(now)
+	return b.balance
+}
+
 // Inspection cost model from ADR-831 amendment 2 (one 2.8 GHz Xeon core):
 // about 2 ms per request at paranoia level 1 plus about 25 µs per inspected
 // body byte for many-field JSON, the expensive common case; level 2 costs
@@ -121,6 +149,10 @@ const (
 	// estimateEmergencyMs is an emergency check's estimate without a body:
 	// the full 50-rule set measured about 0.06 ms (ADR-20261202210153).
 	estimateEmergencyMs = 0.1
+	// estimateEmergencyRawMsPerKiB is the raw pass over a body past the
+	// parsed check's bound (amendment 7), per KiB scanned; settle charges
+	// the measured time.
+	estimateEmergencyRawMsPerKiB = 0.01
 )
 
 // estimateEmergency is what an emergency check is charged on admission: the
