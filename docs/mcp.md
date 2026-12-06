@@ -692,7 +692,10 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
   scaled down to fit it (the answer gives `screen_width` and
   `screen_height` too), with the tree's positions to match, so the image
   costs fewer tokens and the model's points stay accurate; `scale: false`
-  answers the full screen.
+  answers the full screen. `zoom: {x, y, width, height}`, a region in the
+  last screenshot's pixels, answers only that region at the screen's own
+  pixels (scaled down only to fit 1280x800), for reading small text; the
+  answer's `zoom` is the region in screen pixels.
 - `gregale_act_sandbox_desktop` uses the mouse and keyboard: `click`,
   `double_click`, `triple_click` (selects a line or field), `right_click`,
   `middle_click`, `move` and `drag` at pixel
