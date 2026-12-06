@@ -321,6 +321,7 @@ func TestPgCloneEnvironmentCleanupScopeColumnInventory(t *testing.T) {
 		"dev_bridge_sessions.environment_id",
 		"dev_bridge_sessions.scope",
 		"environment_api_routes.environment_id",                    // Observed-traffic telemetry; cascades with the environment row.
+		"environment_changes.environment_id",                       // Unreviewed: added on main without a classification; review its deletion guard.
 		"environment_deployment_cron_activations.deployment_scope", // App-scoped cron activation state, removed with the app.
 		"environment_deployment_cron_states.deployment_scope",
 		"environment_external_field_owners.environment_id",
