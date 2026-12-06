@@ -104,15 +104,22 @@ phase. A `202` means repeat the original request. A `200` means the exact
 new deployment now owns the lane. Do not launch another promotion to
 recover an uncertain response.
 
+The catalog reserves and fences in one transaction. Before retiring the old
+writer, it runs normal promotion checks and records the exact 100% traffic
+change while keeping all public routes and starts fenced. A definitive
+policy rejection may clear an unprepared reservation only if the original
+release is still the sole traffic owner. An ambiguous result leaves the
+fence in place for exact retry. The dark preview excludes cron, trigger and
+event subscription routes.
+
 The catalog fences instance admission and refuses unrelated traffic updates,
 binding rotation, or dataset replacement. The gateway checks the same
 lane before serving cached or pinned routes. The old role is sealed, its
 native access and public-schema write grants are removed, then sessions
 and prepared transactions are checked. The new ciphertext is pinned to
 the exact target deployment's runtime snapshot, not written to the shared
-app secret. Normal guarded traffic publication still checks the expected
-serving release. The fence remains until the target is the sole serving
-deployment. A later rollback must be a new handoff with a fresh staged
+app secret. The fence remains until the target is the sole traffic
+owner and its scoped credential is durably delivered. A later rollback must be a new handoff with a fresh staged
 deployment, not revival of an earlier writer credential.
 
 This can interrupt requests during the fence; it is not a zero-downtime

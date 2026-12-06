@@ -36,9 +36,20 @@ func (s *server) singleWriterRelease(w http.ResponseWriter, r *http.Request, acc
 	if !ok {
 		return
 	}
-	if app.OrgID != "" || app.ProjectID != "" {
+	if app.ProjectID != "" {
 		api.WriteProblem(w, api.ErrValidation("single-writer preview requires a standalone app on the enrolled account"))
 		return
+	}
+	if app.OrgID != "" {
+		org, err := store.OrgByID(r.Context(), app.OrgID)
+		if err != nil {
+			writeSingleWriterError(w, err)
+			return
+		}
+		if !org.Personal || org.PersonalOwnerAccountID == nil || *org.PersonalOwnerAccountID != acct.ID {
+			api.WriteProblem(w, api.ErrValidation("single-writer preview requires the enrolled account’s personal workspace"))
+			return
+		}
 	}
 	if p, ok := principalFrom(r); !ok || !principalHasScope(p, api.ScopesManagedPostgresManageSurface) {
 		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Insufficient scope", "Single-writer releases need postgres:manage as well as deploy access."))
@@ -64,23 +75,6 @@ func (s *server) singleWriterRelease(w http.ResponseWriter, r *http.Request, acc
 		s.notFound(w, "staged deployment not found")
 		return
 	}
-	if !acct.Plan.TrafficSplitAllowed() {
-		api.WriteProblem(w, api.ErrPlanTrafficSplitNotAllowed(acct.Plan))
-		return
-	}
-	policy, err := store.GetBindingReleasePolicy(ctx, acct.ID, app.ID, "default")
-	if err != nil {
-		writeSingleWriterError(w, err)
-		return
-	}
-	if policy.Mode == "enforce" {
-		api.WriteProblem(w, api.ErrValidation("this preview cannot stage a binding-acknowledged candidate before the writer handoff"))
-		return
-	}
-	if problem := s.releaseApprovalTrafficProblem(r, app, dep); problem != nil {
-		api.WriteProblem(w, problem)
-		return
-	}
 
 	// Reuse a deterministic receipt for this exact pair. A client can repeat
 	// the request to advance one step or inspect a completed publication.
@@ -91,10 +85,11 @@ func (s *server) singleWriterRelease(w http.ResponseWriter, r *http.Request, acc
 		BackendGeneration: b.Database.DesiredGeneration, BindingGeneration: b.CredentialGeneration,
 		SourceDeployment: req.Source, TargetDeployment: req.Target, SourceIdentity: b.InitialIdentity, TargetIdentity: "release-writer/" + req.Target}
 	already, err := journal.Read(ctx, opID)
+	newIntent := errors.Is(err, pgx.ErrNoRows)
 	if err == nil {
 		// The source identity is part of the immutable durable receipt.
 		i.SourceIdentity = already.SourceIdentity
-	} else if errors.Is(err, pgx.ErrNoRows) {
+	} else if newIntent {
 		last, err := store.LastSingleWriterDeployment(ctx, app.ID)
 		if err != nil {
 			writeSingleWriterError(w, err)
@@ -114,7 +109,19 @@ func (s *server) singleWriterRelease(w http.ResponseWriter, r *http.Request, acc
 
 	rt := &singleWriterRuntime{server: s, store: store, request: r, account: acct, binding: b}
 	c := &releasewriter.Controller{Journal: journal, Runtime: rt, Writer: b.Provider}
-	record, err := c.Begin(ctx, i)
+	if newIntent {
+		if _, err := store.ReserveAndFenceSingleWriterRelease(ctx, writerPin(i), func(tx state.SingleWriterCatalogQueryer) error {
+			_, err := (releasewriter.PostgresJournal{DB: tx}).Reserve(ctx, i)
+			return err
+		}); err != nil {
+			writeSingleWriterError(w, err)
+			return
+		}
+	}
+	record, err := journal.Read(ctx, i.ID)
+	if err == nil && record.Intent != i {
+		err = releasewriter.ErrConflict
+	}
 	if err == nil && record.Phase != releasewriter.Published {
 		record, err = c.Step(ctx, i.ID)
 	}
@@ -131,6 +138,11 @@ func (s *server) singleWriterRelease(w http.ResponseWriter, r *http.Request, acc
 }
 
 func writeSingleWriterError(w http.ResponseWriter, err error) {
+	var problem *api.Problem
+	if errors.As(err, &problem) {
+		api.WriteProblem(w, problem)
+		return
+	}
 	if errors.Is(err, releasewriter.ErrConflict) || errors.Is(err, state.ErrConflict) || errors.Is(err, managedpostgres.ErrConflict) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "single_writer_release_conflict", "Single-writer handoff blocked", "An exact deployment, credential, or fence prerequisite is missing. Do not bypass the retained handoff with a normal promotion."))
 		return
@@ -177,43 +189,121 @@ func (r *singleWriterRuntime) Deliver(ctx context.Context, i releasewriter.Inten
 	}
 	return i.TargetDeployment, nil
 }
+
+// PrepareRetirement runs the real policy-checked promotion while the runtime
+// and ingress fences still hold. It never permits retirement on HTTP status
+// alone: the historical promotion receipt and current sole target must agree.
+func (r *singleWriterRuntime) PrepareRetirement(ctx context.Context, i releasewriter.Intent, fence string) error {
+	if err := r.ValidateFence(ctx, i, fence); err != nil {
+		return err
+	}
+	pin := writerPin(i)
+	req := api.UpdateDeploymentTrafficRequest{TrafficPercent: 100, ExpectedServingDeploymentID: &i.SourceDeployment}
+	attempt := strings.ReplaceAll(i.ID, "-", "")
+	hash, err := api.DeploymentPromotionRequestHash(i.TargetDeployment, req)
+	if err != nil {
+		return err
+	}
+	if accepted, err := r.preparedPromotion(ctx, i, attempt, hash); err != nil || accepted {
+		return err
+	}
+	policy, err := r.store.GetBindingReleasePolicy(ctx, i.Account, i.App, i.Scope)
+	if err != nil {
+		return err
+	}
+	if policy.Mode == "enforce" {
+		return r.rejectUnprepared(ctx, pin, api.ErrValidation("this preview cannot stage a binding-acknowledged candidate before the writer handoff"))
+	}
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	ctx = state.WithSingleWriterTrafficPreparation(ctx, pin)
+	review := httptest.NewRequestWithContext(ctx, http.MethodPatch, "/v1/deployments/"+i.TargetDeployment+"/traffic", bytes.NewReader(payload))
+	review.Header = r.request.Header.Clone()
+	review.Header.Set(api.DeploymentPromotionAttemptHeader, attempt)
+	review.SetPathValue("id", i.TargetDeployment)
+	recorder := httptest.NewRecorder()
+	r.server.updateDeploymentTraffic(recorder, review, r.account)
+
+	// A response can be lost or a second request may have won the race.
+	// Read the authoritative acceptance even when the handler returned an error.
+	if accepted, err := r.preparedPromotion(ctx, i, attempt, hash); err != nil || accepted {
+		return err
+	}
+	switch recorder.Code {
+	case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound,
+		http.StatusConflict, http.StatusUnprocessableEntity:
+		var problem api.Problem
+		if err := json.Unmarshal(recorder.Body.Bytes(), &problem); err == nil && problem.Status == recorder.Code {
+			return r.rejectUnprepared(ctx, pin, &problem)
+		}
+		// An unrecognized response is not classified as a durable rejection.
+	}
+	return releasewriter.ErrPending
+}
+
+func (r *singleWriterRuntime) preparedPromotion(ctx context.Context, i releasewriter.Intent, attempt, hash string) (bool, error) {
+	receipt, err := r.store.DeploymentPromotionReceipt(ctx, i.App, attempt)
+	if errors.Is(err, state.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !matchesSingleWriterPromotion(receipt, i, attempt, hash) {
+		return false, releasewriter.ErrConflict
+	}
+	rows, err := r.store.LiveDeployments(ctx, i.App)
+	if err != nil {
+		return false, err
+	}
+	if !soleWriterTraffic(rows, i) {
+		return false, releasewriter.ErrConflict
+	}
+	return true, nil
+}
+
+func matchesSingleWriterPromotion(receipt api.DeploymentPromotionReceipt, i releasewriter.Intent, attempt, hash string) bool {
+	return receipt.AttemptID == attempt && receipt.RequestHash == hash && receipt.AppID == i.App &&
+		receipt.DeploymentID == i.TargetDeployment && receipt.ExpectedServingDeploymentID == i.SourceDeployment &&
+		receipt.Scope == i.Scope && receipt.ProjectID == "" && receipt.EnvironmentID == "" && !receipt.AcceptedAt.IsZero()
+}
+
+func soleWriterTraffic(rows []state.Deployment, i releasewriter.Intent) bool {
+	seen := false
+	for _, d := range rows {
+		if d.TrafficPercent <= 0 {
+			continue
+		}
+		if seen || d.ID != i.TargetDeployment || d.Scope != i.Scope || d.TrafficPercent != 100 {
+			return false
+		}
+		seen = true
+	}
+	return seen
+}
+
+func (r *singleWriterRuntime) rejectUnprepared(ctx context.Context, pin state.SingleWriterReleasePin, problem *api.Problem) error {
+	// The catalog cancels only if no promotion was accepted, the old release
+	// is still the sole selected deployment, and retirement never started.
+	// Failure to prove any of those preserves the fence.
+	if err := r.store.CancelUnpreparedSingleWriterRelease(ctx, pin); err != nil {
+		return err
+	}
+	return problem
+}
+
 func (r *singleWriterRuntime) Publish(ctx context.Context, i releasewriter.Intent, f, delivery string) (string, error) {
 	if f != i.ID || delivery != i.TargetDeployment {
 		return "", releasewriter.ErrConflict
 	}
+	if err := r.ValidateFence(ctx, i, f); err != nil {
+		return "", err
+	}
 	pin := writerPin(i)
-	phase, err := r.store.ValidateSingleWriterRelease(ctx, pin)
-	if err != nil {
-		return "", err
-	}
-	if phase == "published" {
-		return i.ID, nil
-	}
-	if phase != "delivered" {
-		return "", releasewriter.ErrConflict
-	}
-	// On a lost response, always check the real serving state before retry.
-	if err := r.store.FinishSingleWriterRelease(ctx, pin); err == nil {
-		return i.ID, nil
-	} else if !errors.Is(err, state.ErrConflict) {
-		return "", err
-	}
-	payload, err := json.Marshal(map[string]any{"traffic_percent": 100, "expected_serving_deployment_id": i.SourceDeployment})
-	if err != nil {
-		return "", err
-	}
-	review := httptest.NewRequestWithContext(ctx, http.MethodPatch, "/v1/deployments/"+i.TargetDeployment+"/traffic", bytes.NewReader(payload))
-	review.Header = r.request.Header.Clone()
-	review.Header.Set(api.DeploymentPromotionAttemptHeader, strings.ReplaceAll(i.ID, "-", ""))
-	review.SetPathValue("id", i.TargetDeployment)
-	recorder := httptest.NewRecorder()
-	r.server.updateDeploymentTraffic(recorder, review, r.account)
-	if recorder.Code < 200 || recorder.Code >= 300 {
-		if recorder.Code >= 500 {
-			return "", releasewriter.ErrPending
-		}
-		return "", releasewriter.ErrConflict
-	}
+	// Traffic was selected, checked and recorded before irreversible
+	// retirement. Finalizing opens only the prepared target's runtime lane.
 	if err := r.store.FinishSingleWriterRelease(ctx, pin); err != nil {
 		return "", err
 	}

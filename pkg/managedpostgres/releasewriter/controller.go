@@ -83,6 +83,12 @@ type Runtime interface {
 	Publish(context.Context, Intent, string, string) (string, error)
 }
 
+// RetirementPreparer is required by the native runtime adapter to retain
+// policy-checked traffic while routes and process starts are still fenced.
+type RetirementPreparer interface {
+	PrepareRetirement(context.Context, Intent, string) error
+}
+
 type Controller struct {
 	Journal Journal
 	Runtime Runtime
@@ -108,7 +114,7 @@ func (c *Controller) Step(ctx context.Context, id string) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	if !r.Intent.Valid() || r.ID != id {
+	if !r.Valid() || r.ID != id {
 		return r, ErrConflict
 	}
 	if r.Phase == Published {
@@ -132,6 +138,11 @@ func (c *Controller) Step(ctx context.Context, id string) (Record, error) {
 		}
 		next.Phase = Fenced
 	case Fenced:
+		if prepare, ok := c.Runtime.(RetirementPreparer); ok {
+			if err = prepare.PrepareRetirement(ctx, r.Intent, r.FenceReceipt); err != nil {
+				return r, fmt.Errorf("single-writer traffic preparation: %w", err)
+			}
+		}
 		var obs managedpostgres.SessionObservation
 		obs, err = c.Writer.RetireReleaseWriter(ctx, source)
 		if err == nil && obs != (managedpostgres.SessionObservation{}) {

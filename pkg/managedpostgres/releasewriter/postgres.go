@@ -52,7 +52,7 @@ func (j PostgresJournal) Read(ctx context.Context, id string) (Record, error) {
 }
 
 func (j PostgresJournal) Advance(ctx context.Context, before, after Record) (Record, error) {
-	if j.DB == nil || !before.Intent.Valid() || before.Intent != after.Intent || !validTransition(before, after) {
+	if j.DB == nil || !before.Valid() || before.Intent != after.Intent || !validTransition(before, after) {
 		return Record{}, ErrConflict
 	}
 	a, err := json.Marshal(before)
@@ -99,7 +99,7 @@ func scanRecord(row pgx.Row) (Record, error) {
 	if err := json.Unmarshal(data, &r); err != nil {
 		return Record{}, err
 	}
-	if !r.Intent.Valid() {
+	if !r.Valid() {
 		return Record{}, ErrConflict
 	}
 	return r, nil

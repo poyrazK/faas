@@ -35,10 +35,39 @@ func TestSingleWriterReleaseStoreAndTrafficGuardPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec("INSERT INTO deployments(id,app_id,status,kind,image_digest,rootfs_key,traffic_percent) VALUES($1,$2,'live','image','sha256:writer-fixture','writer-root',0)", p.Target, app)
-	exec("INSERT INTO single_writer_release_intents(id,app_id,database_id,phase,receipt) VALUES($1,$2,$3,'reserved','{}')", p.Operation, app, p.Database)
-	if token, err := store.FenceSingleWriterRelease(ctx, p); err != nil || token != p.Operation {
+	personal, err := store.AppByID(ctx, app)
+	if err != nil || personal.OrgID == "" {
+		t.Fatalf("expected normal personal app, got organization %q: %v", personal.OrgID, err)
+	}
+	reserve := func(pin state.SingleWriterReleasePin) func(state.SingleWriterCatalogQueryer) error {
+		return func(tx state.SingleWriterCatalogQueryer) error {
+			var id string
+			return tx.QueryRow(ctx, `INSERT INTO single_writer_release_intents(id,app_id,database_id,phase,receipt)
+ VALUES($1,$2,$3,'reserved','{}') RETURNING id::text`, pin.Operation, pin.App, pin.Database).Scan(&id)
+		}
+	}
+	bad := p
+	bad.Operation, bad.Source = uuid.NewString(), uuid.NewString()
+	if _, err := store.ReserveAndFenceSingleWriterRelease(ctx, bad, reserve(bad)); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("invalid source reserved the lane: %v", err)
+	}
+	cancelled := p
+	cancelled.Operation = uuid.NewString()
+	if _, err := store.ReserveAndFenceSingleWriterRelease(ctx, cancelled, reserve(cancelled)); err != nil {
+		t.Fatalf("reserve before cancellation: %v", err)
+	}
+	exec("UPDATE single_writer_release_intents SET phase='fenced' WHERE id=$1", cancelled.Operation)
+	if err := store.CancelUnpreparedSingleWriterRelease(ctx, cancelled); err != nil {
+		t.Fatalf("cancel rejected unprepared operation: %v", err)
+	}
+	stale := state.WithSingleWriterTrafficPreparation(ctx, cancelled)
+	if _, err := store.UpdateDeploymentTraffic(stale, p.Target, 100, source); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("cancelled operation later changed traffic: %v", err)
+	}
+	if token, err := store.ReserveAndFenceSingleWriterRelease(ctx, p, reserve(p)); err != nil || token != p.Operation {
 		t.Fatalf("fence: %s %v", token, err)
 	}
+	exec("UPDATE single_writer_release_intents SET phase='fenced' WHERE id=$1", p.Operation)
 	if err := store.CheckSingleWriterPublicRoute(ctx, app, source); !errors.Is(err, state.ErrManagedPostgresAdmissionFenced) {
 		t.Fatalf("gateway fence: %v", err)
 	}
@@ -52,15 +81,26 @@ func TestSingleWriterReleaseStoreAndTrafficGuardPG(t *testing.T) {
 		t.Fatal("normal rotation bypassed gate")
 	}
 	now := time.Now().UTC()
-	if err := store.DeliverSingleWriterRelease(ctx, p, state.AppSecret{AccountID: account, AppID: app, Scope: "default", Key: "DATABASE_URL", Ciphertext: []byte("candidate-sealed"),
-		Kid: "fixture", ValueHash: "new-hash", SecretClass: "persistent", SecretVersion: 1, DeliveryVersion: 1, CreatedAt: now, UpdatedAt: now}); err != nil {
-		t.Fatal(err)
+	secret := state.AppSecret{AccountID: account, AppID: app, Scope: "default", Key: "DATABASE_URL", Ciphertext: []byte("candidate-sealed"),
+		Kid: "fixture", ValueHash: "new-hash", SecretClass: "persistent", SecretVersion: 1, DeliveryVersion: 1, CreatedAt: now, UpdatedAt: now}
+	if err := store.DeliverSingleWriterRelease(ctx, p, secret); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("delivered before guarded traffic change: %v", err)
+	}
+	prepared := state.WithSingleWriterTrafficPreparation(ctx, p)
+	if _, err := store.UpdateDeploymentTraffic(prepared, p.Target, 100, source); err != nil {
+		t.Fatalf("guarded traffic CAS: %v", err)
+	}
+	if err := store.CancelUnpreparedSingleWriterRelease(ctx, p); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("cancelled a prepared operation: %v", err)
+	}
+	if err := store.CheckSingleWriterPublicRoute(ctx, app, p.Target); !errors.Is(err, state.ErrManagedPostgresAdmissionFenced) {
+		t.Fatalf("prepared target became public before retirement: %v", err)
 	}
 	if err := store.FinishSingleWriterRelease(ctx, p); !errors.Is(err, state.ErrConflict) {
-		t.Fatalf("finish before real traffic mutation: %v", err)
+		t.Fatalf("finished without sealed credential: %v", err)
 	}
-	if _, err := store.UpdateDeploymentTraffic(ctx, p.Target, 100, source); err != nil {
-		t.Fatalf("guarded traffic CAS: %v", err)
+	if err := store.DeliverSingleWriterRelease(ctx, p, secret); err != nil {
+		t.Fatal(err)
 	}
 	if err := store.FinishSingleWriterRelease(ctx, p); err != nil {
 		t.Fatal(err)

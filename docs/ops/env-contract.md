@@ -1146,6 +1146,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_SIGND_TLS_KEY_PATH` | imaged, signd | `default` |  |  | `` | ADR-20261109170000: key of imaged's signd client leaf; required when FAAS_ARTIFACT_SIGNER=signd |
 | `FAAS_SIGN_KEY` | imaged, signd | `default` |  |  | `` | the fleet signing key; signd_service hands it to signd as a credential (ADR-20261109170000) |
 | `FAAS_SIGN_PUB` | apid, schedd | `unit` |  |  | `` |  |
+| `FAAS_SINGLE_WRITER_PREVIEW_ACCOUNT` | apid, gatewayd-internal | `default` |  |  | `` | optional disposable account UUID for the native Postgres single-writer preview; empty disables it. Set consistently on apid and every participating internal gateway; not for production accounts. |
 | `FAAS_SKIP_PG_TESTS` | shared | `dev-only` |  |  | `` | must never be set on a production host |
 | `FAAS_SKIP_SOCKET_GROUP` | shared | `dev-only` |  |  | `` | must never be set on a production host |
 | `FAAS_SNAPSHOT_FANOUT_INTERVAL` | vmmd | `default` |  |  | `` | defaults to 100ms to keep snapshot prepositioning inside the M9 200ms queue-wait budget; increase only for intentionally relaxed environments |
@@ -1220,7 +1221,6 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_TRACE_OBSERVER_TOKEN` | shared | `default` |  |  | `` |  |
 | `FAAS_TRACE_RING_CAP` | shared | `default` |  |  | `` |  |
 | `FAAS_TRACING_ENABLED` | guest, shared | `guest` |  |  | `` | stamped by guest-init when the local OTLP bridge is the trace exporter; gates the runtime bootstraps (ADR-958) |
-| `FAAS_SINGLE_WRITER_PREVIEW_ACCOUNT` | apid, gatewayd-internal | `default` |  |  | `` | optional disposable account UUID for the native Postgres single-writer preview; empty disables it. Set consistently on apid and every participating internal gateway; not for production accounts. |
 | `FAAS_TRAFFIC_AUTHORITATIVE_HOST_POLICY` | gatewayd-internal | `default` |  |  | `` | ADR-570; off by default; true reads host ownership and the compiled edge policy in a Postgres snapshot on every public request instead of the route and edge-rule caches |
 | `FAAS_TRAFFIC_SCOPED_BINDING_GUARD` | apid | `default` |  | false | `` | ADR-20261027163626; off by default; true makes apid binding writes lock and analyse only the hostnames they declare instead of the whole fleet; keep off until traffic_binding_scope_misses_total reads zero |
 | `FAAS_TRIGGER_BATCH_DELIVERY_PREVIEW_ENABLED` | apid, shared | `default` |  | 0 | `` | admit `delivery: batch` on triggers (ADR-1321); off, apid refuses it with 422; boot fallback for the trigger_batch_delivery platform flag (ADR-1700), ignored once an operator writes platform_flag.trigger_batch_delivery |

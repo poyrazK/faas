@@ -22515,6 +22515,7 @@ CREATE FUNCTION public.guard_single_writer_release_traffic() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 DECLARE g single_writer_release_runtime%ROWTYPE;
+        prepared boolean;
 BEGIN
  IF TG_OP='UPDATE' THEN
   IF ROW(NEW.app_id,NEW.id,NEW.status,NEW.traffic_percent,NEW.deleted_at,NEW.rootfs_key,NEW.image_digest) IS NOT DISTINCT FROM
@@ -22528,9 +22529,16 @@ BEGIN
       IS DISTINCT FROM ROW(OLD.rootfs_key,OLD.image_digest,OLD.app_id))) THEN
   RAISE EXCEPTION 'single-writer target is pinned' USING ERRCODE='23514', CONSTRAINT='single_writer_release_traffic_guard';
  END IF;
+ prepared:=COALESCE(current_setting('faas.single_writer_prepare_intent',true)=g.intent_id::text,false);
+ IF TG_OP='UPDATE' AND g.phase IN ('fenced','delivered') AND NEW.id IN (g.source_id,g.target_id)
+    AND ROW(NEW.status,NEW.traffic_percent,NEW.deleted_at) IS DISTINCT FROM ROW(OLD.status,OLD.traffic_percent,OLD.deleted_at)
+    AND NOT prepared THEN
+  RAISE EXCEPTION 'single-writer release traffic is fenced' USING ERRCODE='23514', CONSTRAINT='single_writer_release_traffic_guard';
+ END IF;
  IF NEW.status<>'live' OR NEW.traffic_percent=0 OR NEW.deleted_at IS NOT NULL THEN RETURN NEW; END IF;
  IF NEW.traffic_percent<>100 OR NOT (
   (g.phase='fenced' AND NEW.id=g.source_id) OR
+  (g.phase='fenced' AND NEW.id=g.target_id AND prepared) OR
   (g.phase IN ('delivered','published') AND NEW.id=g.target_id)
  ) THEN
   RAISE EXCEPTION 'single-writer release traffic is fenced' USING ERRCODE='23514', CONSTRAINT='single_writer_release_traffic_guard';

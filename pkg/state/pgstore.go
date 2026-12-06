@@ -9358,6 +9358,9 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 	if _, err := sqlc.New().LockDeploymentTrafficApp(ctx, tx, mustPgUUID(id)); err != nil {
 		return Deployment{}, fmt.Errorf("state: lock traffic app: %w", mapErr(err))
 	}
+	if err := authorizeSingleWriterTrafficPreparation(ctx, tx, trafficTarget.AppID, id, newPercent, expectedServingID); err != nil {
+		return Deployment{}, err
+	}
 	promotionReceipt, err := promotionReceiptFor(ctx, Deployment{ID: id, AppID: trafficTarget.AppID, Scope: trafficScope}, newPercent, expectedServingID, reviews)
 	if err != nil {
 		return Deployment{}, err
