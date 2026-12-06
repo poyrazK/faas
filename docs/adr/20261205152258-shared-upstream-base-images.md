@@ -26,8 +26,11 @@ deploy-time gains are the reason to do this.
 ### 1. A curated catalog
 
 `api.UpstreamBaseCatalog` lists the bases: `node:22-alpine`,
-`node:24-alpine` (also `node:lts-alpine`), `python:3.12-slim` and
-`python:3.13-slim`, linux/amd64 only. Adding an image is a code change. A
+`node:24-alpine`, `node:26-alpine` (also `node:lts-alpine`), `node:24-slim`,
+`node:26-slim` (also `node:lts-slim`), `python:3.12-slim`, `python:3.13-slim`,
+`python:3.14-slim`, `oven/bun:1-alpine`, `eclipse-temurin:21-jre`,
+`eclipse-temurin:25-jre`, `debian:bookworm-slim`, `debian:trixie-slim` and
+`mcr.microsoft.com/dotnet/aspnet:10.0`, linux/amd64 only (Amendment 1). Adding an image is a code change. A
 base never comes from customer input.
 
 ### 2. A rolling digest index
@@ -135,3 +138,58 @@ CRITICAL findings, with no full-rootfs fallback at boot.
 - arm64.
 - Sidecar images on upstream bases still take the full-rootfs sidecar path.
 - Layer reuse for images on upstream bases.
+
+## Amendment 1 (2026-12-06): a wider catalog, moved aliases, demand log
+
+Measured on production (owner account, 2026-12-06): an app's drive1 is
+32–45 MB on a shared base against 151–209 MB as a full rootfs, warm deploys
+take 19–29 s against 34–44 s, and snapshot size and restore time do not
+change.
+
+- **Catalog.** The owner added `node26-alpine`, `node24-slim`, `node26-slim`,
+  `python314-slim` and `bun1-alpine`. The Debian slim images save the most
+  per app; Bun is a supported runtime on Free. Java (`temurin21-jre`,
+  `temurin25-jre`): the full JRE is what pushes a JVM image past a plan's
+  app-layer cap today (the Spring Boot guide works around it with `jlink`);
+  over a shared JRE only the jar is the app's layer. `debian12-slim` and
+  `debian13-slim` are the usual final stage of jlink, Go and Rust builds.
+  .NET (`dotnet10-aspnet`, the only supported LTS) is the first base from a
+  registry other than Docker Hub (MCR); it carries no Docker Hub mirror.
+  Plain `alpine`, distroless and `golang` stay out: the first two are too
+  small to matter and Go's final stage does not keep its builder image.
+  The Spring Boot guide keeps its `jlink` image until the flag is released to
+  every plan; with the flag off the full JRE still does not fit.
+- **Moving aliases.** `lts-alpine` pointed at Node 26 while it was listed
+  under `node24-alpine`, so Node 26 bytes were stored under a node24 name. An
+  alias now belongs to the entry named for the version it points at. An index
+  object records every catalog tag seen pointing at its digest (`tags`), and
+  matching uses a digest only while one of those tags is still polled by its
+  entry. A moved alias's old digests stop matching at once instead of winning
+  the name tie for 90 days, while a digest a version tag also pointed at
+  stays matchable. Such entries stay valid for restaging: a deployment that
+  recorded the base boots from the base producer, and when that row is lost
+  the index fallback still finds the reference.
+- **Demand log.** Production does not record which public base an image was
+  built on, so the catalog was chosen by guess. imaged now logs
+  `upstream base match` for every direct image that could take an upstream
+  base (not above the app's own base, no full-rootfs override), whether or
+  not the flag releases its account: the matched entry, or the image's bottom
+  DiffID when nothing matched, and how many index entries were loaded
+  (`index_entries`; 0 means the index aged out, not missing demand) and
+  matchable (`matchable_entries`). Accounts the flag does not release match
+  only against an already cached index (`index_loaded` false: cache cold,
+  warming in the background), so the log adds no storage read to their
+  deployments. One caller per process reads the index from storage, outside
+  the cache lock and detached from its own cancellation, and concurrent
+  callers share its result; a read that began before a refresh is neither
+  joined by later callers nor cached.
+- **Pull budget.** 16 tags on every node every 6 hours would be 32 manifest
+  GETs per node per poll, and Docker Hub counts each as an anonymous pull
+  (about 10 an hour per IP; production imaged has no Docker Hub mirror, and
+  customers' public pulls share the budget). imaged now asks each tag's
+  digest with one manifest HEAD (`oci.TagDigestResolver`), which Docker Hub
+  does not count. Index objects record the tag manifest they came from
+  (`source_digest`), so a tag that still points at an indexed manifest,
+  whichever node wrote it and across restarts, only moves that object's
+  `last_seen`; only a moved tag is resolved. Objects written before this
+  field are resolved once more.
