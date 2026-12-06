@@ -130,6 +130,12 @@ func openAppTaskStreamSessionRequest(ctx context.Context, client *api.Client, sl
 	if err != nil {
 		return nil, nil, err
 	}
+	return attachAppTaskStreamSession(ctx, client, slug, task, waitTimeout)
+}
+
+// attachAppTaskStreamSession attaches to an admitted non-tty interactive
+// task, cancelling it when the attach fails.
+func attachAppTaskStreamSession(ctx context.Context, client *api.Client, slug string, task api.AppTaskResponse, waitTimeout time.Duration) (*appTaskStreamSession, func(), error) {
 	if task.Attach == nil || task.Attach.Token == "" {
 		return nil, nil, errors.New("the server did not return attach credentials")
 	}

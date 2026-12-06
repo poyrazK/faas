@@ -2450,6 +2450,7 @@ type AppTaskAttachSession struct {
 	NodeID            pgtype.Text
 	NodeRecordedAt    pgtype.Timestamptz
 	CreatedAt         pgtype.Timestamptz
+	RedisReadOnly     bool
 }
 
 // ADR-20261118070000 service-mesh caller identity of a running app task VM, written by schedd.

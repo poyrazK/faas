@@ -52,6 +52,32 @@ func (q *Queries) AppTaskCallersByHostIP(ctx context.Context, db DBTX, arg AppTa
 	return items, nil
 }
 
+const appTaskRedisReadOnlyByHostIP = `-- name: AppTaskRedisReadOnlyByHostIP :one
+SELECT EXISTS (
+ SELECT 1 FROM app_task_networks c JOIN compute_nodes n ON n.id=c.node_id
+ JOIN app_task_attach_sessions s ON s.task_id=c.task_id
+ WHERE c.active AND c.host_ip=$1::text::inet
+  AND ($2::text='' OR n.name=$2::text)
+  AND s.redis_read_only
+)::boolean AS read_only
+`
+
+type AppTaskRedisReadOnlyByHostIPParams struct {
+	HostIp   string
+	NodeName string
+}
+
+// Whether an active app task VM network at host_ip belongs to a read-only
+// `gregale redis connect` session (ADR-20261116192126 amendment 6). Any
+// active row decides, without the lease fences of the caller lookup, so a
+// read-only session's address never reads as a full one.
+func (q *Queries) AppTaskRedisReadOnlyByHostIP(ctx context.Context, db DBTX, arg AppTaskRedisReadOnlyByHostIPParams) (bool, error) {
+	row := db.QueryRow(ctx, appTaskRedisReadOnlyByHostIP, arg.HostIp, arg.NodeName)
+	var read_only bool
+	err := row.Scan(&read_only)
+	return read_only, err
+}
+
 const appTaskServiceAddressCallersByHostIP = `-- name: AppTaskServiceAddressCallersByHostIP :many
 SELECT t.app_id::text AS app_id,a.account_id::text AS account_id,t.deployment_id::text AS deployment_id,
  t.created_at,n.service_address_ready_at

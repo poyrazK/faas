@@ -599,6 +599,39 @@ closed by a later slice:
     `--maxmemory`, memory limit and `--maxmemory-policy` (and `valkey`
     images), `project export` writes cache services, and MCP gains
     `gregale_plan_redis`.
+- **Amendment 6 (2026-12-06): `gregale redis connect`.** Interactive app
+  task sessions (ADR-1037) are on in production, so the interactive client
+  planned after `redis exec` is built the way `postgres connect` is. Owner
+  decisions:
+  - **The session rides a bound app.** `POST /v1/redis/{name}/sessions`
+    (`{app, environment, read_only}`) admits one interactive, non-tty task
+    of an app bound to the cache for that environment (default production;
+    `--app` picks among several), running the ADR-1037 port-forward
+    built-in to `<cache>.svc.gregale:6379`. A cache with no binding for the
+    environment is refused (`redis_not_bound`) with a `redis bind` hint.
+    The task is the bound app's: same VM size, billing, per-plan session
+    cap and audit row as any session. No new VM kind.
+  - **Full or read-only.** A `deploy:write` caller gets full access, the
+    same as `redis exec` with arguments. `--read-only`, and every caller
+    holding only a read scope (`apps:read`), gets a read-only session: the
+    task row carries `redis_read_only` (expand-only migration), the service
+    proxy's caller lookup returns it, and the proxy's Redis session answers
+    every command outside `api.ManagedValkeyReadOnlyCommands` (Valkey's
+    `@read` commands plus connection, pub/sub receive, `MULTI`/`WATCH`
+    and the `_RO` script commands) with `-NOPERM`. The check is in the
+    proxy, so no client can lift it. The gateway's attach endpoint accepts
+    a read scope only for a task marked `redis_read_only`; every other
+    attach still needs `deploy:write`.
+  - **Client.** The CLI runs a local `valkey-cli` or `redis-cli` against
+    the tunnel (arguments after `--` go to it). Without either it opens a
+    built-in prompt: redis-cli quoting, line editing and history, replies
+    printed as `redis exec` prints them. `--proxy` keeps only the tunnel
+    open for another client. No password exists to print: the proxy
+    authorizes the task VM.
+  - Opening the tunnel never wakes the cache; the first command sent through
+    it does, and an idle session detaches like any client.
+  - The reply reader and formatter `redis exec` used in guest-init move to
+    `pkg/rediscli`, shared by guest-init and the CLI prompt.
 
 ## Rejected alternatives
 

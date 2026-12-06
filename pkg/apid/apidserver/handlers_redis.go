@@ -33,6 +33,8 @@ func (s *server) registerRedisRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/redis/{name}/upgrade", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.upgradeRedisCache))))))
 	mux.HandleFunc("POST /v1/redis/{name}/restart", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.restartRedisCache)))))
 	mux.HandleFunc("POST /v1/redis/{name}/bindings", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.requireVerifiedEmail(s.bindRedisCache)))))
+	// A read key may open a session: the proxy holds it to reads.
+	mux.HandleFunc("POST /v1/redis/{name}/sessions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.createRedisSession))))
 	mux.HandleFunc("DELETE /v1/redis/{name}/bindings/{app}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(s.unbindRedisCache))))
 }
 

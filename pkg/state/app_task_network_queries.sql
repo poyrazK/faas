@@ -23,6 +23,20 @@ WHERE c.active AND c.host_ip=sqlc.arg(host_ip)::text::inet AND (sqlc.arg(node_na
 LIMIT 2;
 
 
+-- name: AppTaskRedisReadOnlyByHostIP :one
+-- Whether an active app task VM network at host_ip belongs to a read-only
+-- `gregale redis connect` session (ADR-20261116192126 amendment 6). Any
+-- active row decides, without the lease fences of the caller lookup, so a
+-- read-only session's address never reads as a full one.
+SELECT EXISTS (
+ SELECT 1 FROM app_task_networks c JOIN compute_nodes n ON n.id=c.node_id
+ JOIN app_task_attach_sessions s ON s.task_id=c.task_id
+ WHERE c.active AND c.host_ip=sqlc.arg(host_ip)::text::inet
+  AND (sqlc.arg(node_name)::text='' OR n.name=sqlc.arg(node_name)::text)
+  AND s.redis_read_only
+)::boolean AS read_only;
+
+
 -- name: AppTaskServiceAddressCallersByHostIP :many
 -- Service DNS's caller lookup for app task VMs (ADR-576): the same identity
 -- AppTaskCallersByHostIP gives the service proxy, with the account and the

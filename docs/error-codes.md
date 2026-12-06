@@ -3438,6 +3438,10 @@ HTTP 409 Conflict · Redis cache is larger than the plan allows
 
 HTTP 409 Conflict · Redis cache change in progress
 
+### `redis_not_bound`
+
+HTTP 409 Conflict · Cache not bound
+
 ### `registry_credential_not_found`
 
 HTTP 400 Bad Request · Registry credential not set

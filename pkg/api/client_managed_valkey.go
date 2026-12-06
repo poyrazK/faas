@@ -55,6 +55,15 @@ func (c *Client) RestartRedisCache(ctx context.Context, name string) (AppRestart
 	return out, err
 }
 
+// CreateRedisSession opens a `gregale redis connect` session: an
+// interactive task of a bound app relaying to the cache (ADR-20261116192126
+// amendment 6). The response carries the one-time attach credential.
+func (c *Client) CreateRedisSession(ctx context.Context, name string, request CreateRedisSessionRequest) (RedisSessionResponse, error) {
+	var out RedisSessionResponse
+	err := c.do(ctx, http.MethodPost, "/v1/redis/"+url.PathEscape(name)+"/sessions", request, &out)
+	return out, err
+}
+
 // BindRedisCache writes the cache's connection URL into an app's env.
 func (c *Client) BindRedisCache(ctx context.Context, name string, request BindRedisCacheRequest) (RedisCacheBinding, error) {
 	var out RedisCacheBinding

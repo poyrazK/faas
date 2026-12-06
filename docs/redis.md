@@ -172,6 +172,39 @@ Each command runs as an app task, so `gregale app tasks` lists it. A key
 without `deploy:write` (an `apps:read` key, say) sees only the command's name
 there, not its arguments or reply.
 
+### Open an interactive client
+
+```bash
+gregale redis connect sessions
+gregale redis connect sessions --read-only --environment staging
+gregale redis connect sessions --proxy --port 6380
+```
+
+`gregale redis connect` opens a session VM of an app bound to the cache, relays
+a local port to the cache through it, and runs `valkey-cli` or `redis-cli`
+against that port. Without either installed it opens its own prompt, with
+redis-cli's quoting, line editing and history, and replies printed the same
+way; `quit` or Ctrl-D leaves. Arguments after `--` go to the client (the prompt
+sends them as one command and exits). `--proxy` only keeps the tunnel open, for
+a GUI or another client: connect to the printed host and port. There is no
+password to copy: the cache admits the bound app's session VM.
+
+The session uses the binding for production, or for the environment named
+with `--environment`, and the first app bound there unless `--app` names
+another. A cache with no binding there is refused with a `redis bind` hint.
+
+With `--read-only`, and always for a key without `deploy:write` (an
+`apps:read` key, say), the session may send read commands only: `GET`,
+`SCAN`, `HGETALL`, `XRANGE`, `SUBSCRIBE`, `EVAL_RO` and the like. Every other
+command answers `NOPERM this session is read-only`. The cache proxy enforces
+this, so no client can write through a read-only session.
+
+The session VM is a task of the bound app: `gregale app tasks` lists it, it
+counts toward the plan's app-task sessions and is billed like the app's other
+tasks, and it needs interactive sessions (as `gregale app exec -it` does).
+Opening the tunnel does not wake a parked cache; the first command sent to it
+does, and an idle session lets the cache park like any idle client.
+
 Agents connected over MCP can ask for a cache with `gregale_plan_redis`:
 the review names the cache it creates or reuses and the variable it sets,
 and `gregale_apply_provision` creates and binds it.

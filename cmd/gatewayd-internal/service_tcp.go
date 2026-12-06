@@ -202,7 +202,7 @@ func validateServiceTCPListen(addr, serviceProxyAddr string) error {
 // startServiceTCPProxy returns drain, which a hand-off's old generation
 // calls to stop accepting and wait, within its ctx, for open sessions
 // (ADR-1736). Cancelling the run ctx still closes them at once.
-func startServiceTCPProxy(ctx context.Context, deps runDeps, addr string, services *gateway.ServiceProxy, store state.Store, errc chan<- error, log *slog.Logger) (drain func(context.Context) error, err error) {
+func startServiceTCPProxy(ctx context.Context, deps runDeps, addr string, services *gateway.ServiceProxy, store state.Store, nodeName string, errc chan<- error, log *slog.Logger) (drain func(context.Context) error, err error) {
 	if deps.nodeCache == nil || deps.metrics == nil {
 		return nil, errors.New("gatewayd: service_tcp_listen needs the vmmd node cache and metrics")
 	}
@@ -232,6 +232,7 @@ func startServiceTCPProxy(ctx context.Context, deps runDeps, addr string, servic
 		Log:                    log,
 		RedisStats:             redisStats,
 		CacheEnvironmentAllows: newServiceTCPCacheEnvironmentCheck(store),
+		CacheReadOnly:          newServiceTCPCacheReadOnlyCheck(store, nodeName),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("gatewayd: service TCP proxy: %w", err)
@@ -294,6 +295,27 @@ func newServiceTCPCacheEnvironmentCheck(store state.Store) func(context.Context,
 		}
 		memo.put(key, cacheEnvironmentAnswer{allowed: allowed, at: now})
 		return allowed, nil
+	}
+}
+
+// newServiceTCPCacheReadOnlyCheck answers whether a caller address is a
+// read-only `gregale redis connect` session (ADR-20261116192126 amendment
+// 6). It is not memoized: a session must be read-only from its first
+// command. A store without the lookup admits every session as full, which
+// only a store that cannot hold read-only sessions does.
+func newServiceTCPCacheReadOnlyCheck(store state.Store, nodeName string) func(context.Context, string) (bool, error) {
+	lookup, ok := store.(interface {
+		AppTaskRedisReadOnlyByHostIP(ctx context.Context, nodeName, hostIP string) (bool, error)
+	})
+	if !ok {
+		return nil
+	}
+	return func(ctx context.Context, remoteAddr string) (bool, error) {
+		host, _, err := net.SplitHostPort(remoteAddr)
+		if err != nil {
+			host = remoteAddr
+		}
+		return lookup.AppTaskRedisReadOnlyByHostIP(ctx, nodeName, host)
 	}
 }
 

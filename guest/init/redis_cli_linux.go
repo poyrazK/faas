@@ -58,7 +58,7 @@ func executeRedisCLICommand(ctx context.Context, req apptaskproto.Request, stdou
 		return apptaskproto.Result{}, fmt.Errorf("write redis reply: %w", err)
 	}
 	exit := 0
-	if reply.kind == '-' || reply.kind == '!' {
+	if reply.IsError() {
 		// A failed result needs a failure code and message, or schedd
 		// replaces it with guest_protocol_error and the reply is lost
 		// (prod hunt 2026-12-05).
