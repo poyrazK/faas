@@ -106,10 +106,10 @@ func (a storeAuthAdapter) APIKeyProjectLimit(ctx context.Context, keyID string) 
 // An agent key's risky requests wait for a person's approval
 // (ADR-20261104140058).
 var (
-	_ middleware.AgentApprovalGate       = storeAuthAdapter{}
-	_ middleware.AgentApprovalWindowGate = storeAuthAdapter{}
-	_ middleware.OrgAgentPolicyReader    = storeAuthAdapter{}
-	_ middleware.AgentConnectGrantReader = storeAuthAdapter{}
+	_ middleware.AgentApprovalGate            = storeAuthAdapter{}
+	_ middleware.AgentApprovalWindowGate      = storeAuthAdapter{}
+	_ middleware.OrgAgentPolicyReader         = storeAuthAdapter{}
+	_ middleware.AgentConnectGrantReader      = storeAuthAdapter{}
 	_ middleware.AccountApprovalDefaultReader = storeAuthAdapter{}
 )
 
