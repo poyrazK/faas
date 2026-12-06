@@ -515,6 +515,7 @@ export type { EnvDiffResponse } from './EnvDiffResponse.js';
 export type { EnvDiffRow } from './EnvDiffRow.js';
 export type { EnvExecResponse } from './EnvExecResponse.js';
 export type { EnvScope } from './EnvScope.js';
+export type { EnvironmentChange } from './EnvironmentChange.js';
 export type { EnvironmentGitOpsChange } from './EnvironmentGitOpsChange.js';
 export type { EnvironmentGitOpsChangedWebhookPayload } from './EnvironmentGitOpsChangedWebhookPayload.js';
 export type { EnvironmentGitOpsDiagnostic } from './EnvironmentGitOpsDiagnostic.js';

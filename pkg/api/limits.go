@@ -2598,6 +2598,16 @@ const ReleaseApprovalTimeoutMax = 7 * 24 * time.Hour
 const ReleaseApprovalTimeoutDefault = 24 * time.Hour
 const ReleaseApprovalCommentMax = 200
 
+// A change held in a protected project environment expires after
+// ProtectedChangeTTLDefault unless decided. A decision's comment holds at
+// most ProtectedChangeCommentMax bytes; one listing returns at most
+// ProtectedChangeListMax changes. Who requested or decided a change is
+// recorded in at most ProtectedChangePrincipalMax bytes.
+const ProtectedChangeTTLDefault = 72 * time.Hour
+const ProtectedChangeCommentMax = 1000
+const ProtectedChangeListMax = 200
+const ProtectedChangePrincipalMax = 200
+
 // A policy notifies at most ReleaseApprovalNotifyChannelsMax channels; meterd
 // tries an approval event at most ReleaseApprovalNotifyAttemptsMax times,
 // waiting ReleaseApprovalNotifyRetryBase doubled per attempt between tries.
