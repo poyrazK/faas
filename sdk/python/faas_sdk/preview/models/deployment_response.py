@@ -67,6 +67,7 @@ if TYPE_CHECKING:
     from ..models.deployment_worker_drain_status import DeploymentWorkerDrainStatus
     from ..models.dev_patch_preview import DevPatchPreview
     from ..models.durable_entity_validator_deployment_info import DurableEntityValidatorDeploymentInfo
+    from ..models.environment_change import EnvironmentChange
     from ..models.event_loss_promotion_report import EventLossPromotionReport
     from ..models.log_excerpt import LogExcerpt
     from ..models.rollback_operation import RollbackOperation
@@ -119,6 +120,8 @@ class DeploymentResponse:
     """Compatibility hold and durable recovery progress for a deployment awaiting promotion."""
     scheduled_release: ScheduledRelease | Unset = UNSET
     """A release built ahead of time that starts its rollout at release_at."""
+    held_change: EnvironmentChange | Unset = UNSET
+    """A change held in a protected project environment until an owner or admin of the organization decides it."""
     database_switch: DatabaseSwitch | Unset = UNSET
     """A rollback that restores the app's managed PostgreSQL database with the code. The database is restored to
     restore_point as a new database, and the app moves to it and to the target release while it is fenced."""
@@ -377,6 +380,10 @@ class DeploymentResponse:
         scheduled_release: dict[str, Any] | Unset = UNSET
         if not isinstance(self.scheduled_release, Unset):
             scheduled_release = self.scheduled_release.to_dict()
+
+        held_change: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.held_change, Unset):
+            held_change = self.held_change.to_dict()
 
         database_switch: dict[str, Any] | Unset = UNSET
         if not isinstance(self.database_switch, Unset):
@@ -740,6 +747,8 @@ class DeploymentResponse:
             field_dict["promotion_hold"] = promotion_hold
         if scheduled_release is not UNSET:
             field_dict["scheduled_release"] = scheduled_release
+        if held_change is not UNSET:
+            field_dict["held_change"] = held_change
         if database_switch is not UNSET:
             field_dict["database_switch"] = database_switch
         if durable_entity_validator is not UNSET:
@@ -894,6 +903,7 @@ class DeploymentResponse:
         from ..models.deployment_worker_drain_status import DeploymentWorkerDrainStatus
         from ..models.dev_patch_preview import DevPatchPreview
         from ..models.durable_entity_validator_deployment_info import DurableEntityValidatorDeploymentInfo
+        from ..models.environment_change import EnvironmentChange
         from ..models.event_loss_promotion_report import EventLossPromotionReport
         from ..models.log_excerpt import LogExcerpt
         from ..models.rollback_operation import RollbackOperation
@@ -981,6 +991,13 @@ class DeploymentResponse:
             scheduled_release = UNSET
         else:
             scheduled_release = ScheduledRelease.from_dict(_scheduled_release)
+
+        _held_change = d.pop("held_change", UNSET)
+        held_change: EnvironmentChange | Unset
+        if isinstance(_held_change, Unset):
+            held_change = UNSET
+        else:
+            held_change = EnvironmentChange.from_dict(_held_change)
 
         _database_switch = d.pop("database_switch", UNSET)
         database_switch: DatabaseSwitch | Unset
@@ -1600,6 +1617,7 @@ class DeploymentResponse:
             worker_drain=worker_drain,
             promotion_hold=promotion_hold,
             scheduled_release=scheduled_release,
+            held_change=held_change,
             database_switch=database_switch,
             durable_entity_validator=durable_entity_validator,
             stage_state=stage_state,

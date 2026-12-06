@@ -5927,6 +5927,26 @@ type EnvironmentBuildArtifactPin struct {
 	ArtifactID  pgtype.UUID
 }
 
+type EnvironmentChange struct {
+	ID                   pgtype.UUID
+	AccountID            pgtype.UUID
+	ProjectID            pgtype.UUID
+	EnvironmentID        pgtype.UUID
+	Kind                 string
+	AppID                pgtype.UUID
+	DeploymentID         pgtype.UUID
+	Summary              []byte
+	RequestedByAccountID pgtype.UUID
+	RequestedByPrincipal string
+	State                string
+	DecidedByAccountID   pgtype.UUID
+	DecidedByPrincipal   string
+	DecisionComment      string
+	ExpiresAt            pgtype.Timestamptz
+	CreatedAt            pgtype.Timestamptz
+	DecidedAt            pgtype.Timestamptz
+}
+
 type EnvironmentDeploymentCronActivation struct {
 	AppID           pgtype.UUID
 	DeploymentScope string

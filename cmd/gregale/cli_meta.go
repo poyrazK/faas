@@ -8193,6 +8193,19 @@ var cliCommands = []cliCommand{
 				}},
 				{Name: "protect", Short: "Protect an environment"},
 				{Name: "unprotect", Short: "Remove environment protection"},
+				{Name: "change", Aliases: []string{"changes"}, Short: "List and decide changes held in a protected environment", Notes: []string{
+					"A protected environment holds a developer's or API key's deploy, staged with no traffic, until an owner or admin approves it.",
+				}, Subcommands: []cliSub{
+					{Name: "list", Aliases: []string{"ls"}, Short: "List held changes, newest first", Positionals: []string{"<project-slug>", "<environment-slug>"}},
+					{Name: "get", Aliases: []string{"show"}, Short: "Show a held change", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}},
+					{Name: "approve", Short: "Approve a held change and start its release", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}, Flags: []cliFlag{
+						{Name: "comment", Value: "TEXT", Short: "why you approve"},
+						{Name: "no-start", Bool: true, Short: "approve without starting the held release"},
+					}},
+					{Name: "reject", Short: "Reject a held change", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}, Flags: []cliFlag{
+						{Name: "comment", Value: "TEXT", Req: true, Short: "why you reject"},
+					}},
+				}},
 				{Name: "inspect", Short: "Inspect the active graph and environment deployments"},
 				{Name: "release-sets", Short: "List release graphs and qualify changes with binding checks", Notes: []string{"Covers activation, rollback and deactivation."}, Subcommands: []cliSub{
 					{Name: "diff", Short: "Compare project release activations across workloads", Positionals: []string{"<project>", "<environment>"}, Examples: []string{"gregale environment release-sets diff shop production --json", "gregale environment release-sets diff shop production --activation TARGET_UUID --against-activation BASELINE_UUID --impact --json", "gregale environment release-sets diff shop production --activation TARGET_UUID --against-activation BASELINE_UUID --impact-timeline --json"}, Flags: []cliFlag{{Name: "activation", Value: "UUID|list", Short: "activation to compare, or list the recorded switches"}, {Name: "against-activation", Value: "UUID", Short: "earlier activation to use as the baseline"}, {Name: "impact", Bool: true, Short: "review recorded workload impact"}, {Name: "impact-timeline", Bool: true, Short: "review each activation in the selected interval"}, {Name: "flag-before", Value: "VERSION", Short: "page older flag publications with --impact-timeline"}, {Name: "gateway-before", Value: "CURSOR", Short: "page older gateway edits with --impact-timeline"}, {Name: "config-before", Value: "VERSION", Short: "page older environment configuration publications with --impact-timeline"}, {Name: "sealed-before", Value: "CURSOR", Short: "page older sealed variable changes with --impact-timeline"}, {Name: "change-timeline", Short: "review all recorded changes in time order"}, {Name: "since-activation", Bool: true, Short: "review recorded changes since the active activation"}, {Name: "change-through", Value: "TIMESTAMP", Short: "reuse the cutoff of a changes-since-activation window"}, {Name: "change-kind", Value: "KIND", Short: "filter the change timeline by kind"}, {Name: "change-before", Value: "CURSOR", Short: "page older recorded changes"}, {Name: "org", Value: "SLUG", Short: "organization that owns the project"}, {Name: "before", Value: "CURSOR", Short: "cursor for older history or intervening activations"}, {Name: "limit", Value: "N", Short: "history page size"}}},

@@ -1000,6 +1000,10 @@ from .env_diff_row import EnvDiffRow
 from .env_diff_row_cells import EnvDiffRowCells
 from .env_exec_response import EnvExecResponse
 from .env_exec_response_variables import EnvExecResponseVariables
+from .environment_change import EnvironmentChange
+from .environment_change_kind import EnvironmentChangeKind
+from .environment_change_state import EnvironmentChangeState
+from .environment_change_summary import EnvironmentChangeSummary
 from .environment_git_ops_change import EnvironmentGitOpsChange
 from .environment_git_ops_changed_webhook_payload import EnvironmentGitOpsChangedWebhookPayload
 from .environment_git_ops_changed_webhook_payload_axis import EnvironmentGitOpsChangedWebhookPayloadAxis
@@ -4726,6 +4730,10 @@ __all__ = (
     "EnvDiffRowCells",
     "EnvExecResponse",
     "EnvExecResponseVariables",
+    "EnvironmentChange",
+    "EnvironmentChangeKind",
+    "EnvironmentChangeState",
+    "EnvironmentChangeSummary",
     "EnvironmentGitOpsChange",
     "EnvironmentGitOpsChangedWebhookPayload",
     "EnvironmentGitOpsChangedWebhookPayloadAxis",

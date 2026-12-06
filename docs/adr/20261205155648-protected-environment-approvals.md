@@ -1,0 +1,160 @@
+# ADR-20261205155648 · Protected environments hold developers' changes for approval
+
+- **Status:** accepted (decisions by the owner, 2026-12-05); built in slices behind the `protected_environment_approvals` flag
+- **Date:** 2026-12-05
+- **Scope:** `pkg/state` (held changes), `pkg/apid/envapproval` (hold, approve, apply), `pkg/apid/apidserver` (routes, deploy and config guards, approval page), `meterd` (notifications), `cmd/gregale` (`environment change …`), `pkg/api/limits.go`, `docs/`
+- **Amends:** ADR-20261019071733 amendments 9–12 (a protected non-production environment refused every direct release, release-set change, configuration write and feature-flag change)
+- **Uses:** ADR-061 (organization roles), ADR-20261020085706 (release approvals, its notification events and approval page), ADR-20261021152201 (staged releases that start later), ADR-1446 (the default rollout), ADR-20261129100000 (organization-owned API keys)
+
+## Context
+
+A team with change-control duties wants a developer's change to production to
+wait until an owner or admin approves it. Gregale has pieces of this, but not
+the whole:
+
+- **Release approvals** (ADR-20261020085706) are set per app, cover only the
+  production lane, and wait inside the canary, after the first users already
+  reached the release. They do not cover configuration, secrets, rollbacks,
+  scaling or routing.
+- **The `protected` flag** on a project environment (ADR-20261019071733
+  amendments 9–12) applies only outside production, and it refuses every
+  direct release and configuration write, the owners' too: changes reach the
+  environment only through an approved project plan or promotion. Any member
+  who could update the project could switch it off.
+
+## Decision
+
+The owner decided these on 2026-12-05.
+
+1. **One meaning of `protected`.** A protected project environment holds a
+   developer's change until an owner or admin approves it. Owners and admins
+   act directly. Developers are held instead of refused, and owners and
+   admins may deploy and configure the environment directly. Approved
+   project plans and environment promotions stay valid ways
+   in: their approval is an owner's or admin's decision already. With the flag
+   on, this replaces amendments 9–12.
+2. **Production too.** Any project environment can be protected, production
+   included. A held production release that is approved then follows the app's
+   release-approval policy (ADR-20261020085706) in its canary as before.
+3. **Who waits.** A signed-in developer's change waits. An owner's or admin's
+   change applies at once. In a personal account the one person is the owner,
+   so nothing waits there.
+4. **Keys wait like a developer.** A change made with an API key or a CI deploy
+   bearer waits, unless the key belongs to an organization, its creator is an
+   owner or admin when the change is made, and it carries the new
+   `protected_environments:direct` scope. Only owners and admins may create a
+   key with that scope (only they may create organization keys at all). A
+   personal account's keys act as the owner. A key that acts as its holder
+   (an account key, or one bound to the holder's personal organization, as
+   `gregale login` mints) is the person, not a key: it carries its holder's
+   role here, so an owner deploying from the CLI acts directly.
+5. **What is held.** In a protected environment these wait:
+   - deploys of every kind (source, image, Git ref, tarball, upload session,
+     project apply, GitHub push), giving a staged release traffic, release-set
+     publish, activation and rollback, and promotions into the environment;
+   - rollbacks a person or key asks for;
+   - setting, unsetting and rotating environment variables and secrets,
+     linking or unlinking secret groups, replacing the project environment
+     configuration, and changing, rolling back or promoting feature flags;
+   - scaling, traffic splits, domain and route changes.
+
+   Never held, so incident response stays fast: lowering traffic, aborting a
+   rollout, automatic rollbacks (the canary breaker, health and release gates),
+   pausing or parking an app, and anything an owner or admin does.
+6. **A held deploy builds now and waits before any traffic.** The build and
+   the release command run as usual; the release is staged with no traffic
+   (like `--no-traffic`). Approval unlocks the staged release, and the
+   approver's CLI or approval page starts it at once through the ordinary
+   promote (`POST /v1/deployments/{id}/promote`), so a held release meets
+   exactly the checks any staged release meets when it starts: the
+   break-glass pause, freezes, the app's release approvals and its bindings.
+   If that start is refused (a freeze, say), the release stays approved and
+   staged, and anyone who may deploy can start it later. Until it is
+   approved, a developer cannot give it traffic by hand. A newer held deploy
+   of the same app and environment supersedes an older pending one, which
+   cannot be approved any more.
+7. **A held configuration change applies on approval.** The request records
+   the change; secret values are sealed in it as they are at rest and never
+   shown to the approver, who sees the keys and whether each value changes.
+   If a key it changes was changed by someone else after the request, the
+   approval refuses and the developer asks again.
+8. **Deciding.** An owner or admin of the organization approves or rejects a
+   held change, with an optional comment (a rejection needs a reason). The
+   decision needs a person: organization API keys cannot approve; the
+   holder's own login key can. The requester cannot approve their own change.
+   A GitHub push records the pushing GitHub login, which is not linked to a
+   Gregale account, so this check cannot see a pusher who is also an owner
+   or admin. A pending change expires after
+   `api.ProtectedChangeTTLDefault` (72 h; the environment can set 1 h to 14
+   days). The deployment, or the configuration history, keeps the requester as
+   its author; the audit log and the change record the approver.
+9. **Seeing and being told.** `GET /v1/projects/{project}/environments/{env}/changes`
+   lists held changes; each has a page at `/dashboard/changes/{id}` where an
+   owner or admin decides under their own session. The environment can name
+   up to `api.ReleaseApprovalNotifyChannelsMax` Slack or email channels; meterd
+   delivers `requested`, `approved`, `rejected` and `expired` events through the
+   release-approval event path. The requester also gets the outcome by mail.
+10. **Protecting needs `manage_project_security`.** Protecting or unprotecting
+    an environment, and changing its expiry or channels, needs an owner or
+    admin. Unprotecting does not apply pending changes; they stay pending until
+    decided or expired.
+11. **CLI.** `gregale environment protect|unprotect <env> [--project P]`,
+    `gregale environment change list|get|approve|reject`. A held command
+    prints the change's id, its page and the approve command, and exits 0
+    with `held: true` in `--json` output; `--wait` waits for the decision.
+
+### Slices
+
+1. Protection rules (decisions 1–4, 10), held deploys and promotions
+   (5–6), deciding (8), listing and the page (9), CLI (11). Flag
+   `protected_environment_approvals`; with it off, today's behaviour is
+   unchanged. Built: every deploy path (source, image, Git ref, tarball,
+   upload session, GitHub push) holds; giving a staged release traffic
+   (traffic, promote, rollback to it, release-set activation) waits for its
+   approval; release-set publish and activation are refused to developers
+   until they can be held. The held change's routes live under the project
+   environment (`…/environments/{env}/changes[/{id}[/approve|/reject]]`,
+   personal and organization paths); `--json` output carries
+   `held_change`. Turning the flag off approves nothing: a release with an
+   unapproved held change still waits for a developer. A held GitHub push
+   keeps the default rollout's first-wake 5xx rollback for when it starts.
+   Known limit until slices 3–4: the settings a held deploy's `gregale.yaml`
+   declares (scaling, lifecycle, retry policy, function settings, routes,
+   triggers, bindings, work policies) apply to the app when the deploy is
+   made, not on approval, because they are the configuration and routing
+   changes those slices hold. The flag stays off for customers until a held
+   deploy that changes them is held or refused. Left for slice 1b: the per-environment expiry and
+   notification channels, meterd's `requested`/`approved`/`rejected`/
+   `expired` events and the requester's mail, and the CLI's `--wait`.
+2. Rollbacks.
+3. Configuration, secret and feature-flag changes (7).
+4. Scaling and routing.
+
+## Rejected alternatives
+
+- **A second setting next to `protected`.** Two overlapping ideas ("protected"
+  refuses, "requires approval" holds) for customers to tell apart. The owner
+  chose one meaning.
+- **Holding inside the canary, as release approvals do.** Users would reach an
+  unapproved release. The approver sees a built release, its commit and its
+  checks instead.
+- **Holding before the build.** The approver would approve a commit that may
+  not build, and the developer would wait twice.
+- **Keys following their creator's role.** A CI key an owner created years ago
+  would skip every gate. A key acts directly only when an owner or admin gave
+  it that power explicitly, and only while its creator still holds the role.
+- **Holding owners' and admins' changes too (four eyes).** Slower for small
+  teams; the owner chose developers only. A later policy can add it.
+
+## Consequences
+
+- Teams that protected a staging environment see a behaviour change once the
+  flag is on: owners and admins can deploy there directly, and developers are
+  held instead of refused. The release notes say so. A production that was
+  already marked protected, which had no effect on direct releases until
+  now, starts holding developers' deploys too.
+- Every path that releases or configures an environment must ask one guard
+  (`envapproval.Decide`) whether to apply, hold or refuse; slices add their
+  paths to its table, and a test fails when a write route skips it.
+- Held deploys keep a staged release, and its build artifacts, until they are
+  decided or expire.
