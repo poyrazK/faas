@@ -7071,7 +7071,8 @@ func (q *Queries) SandboxActionByIdempotencyKey(ctx context.Context, db DBTX, ar
 const sandboxActionThread = `-- name: SandboxActionThread :one
 SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
   (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id)::integer AS actions, sb.record,
-  (coalesce(sb.desktop_resolution, '') <> '')::boolean AS desktop, coalesce(sb.max_actions, 0)::integer AS max_actions
+  (coalesce(sb.desktop_resolution, '') <> '')::boolean AS desktop, coalesce(sb.max_actions, 0)::integer AS max_actions,
+  coalesce(sb.desktop_resolution, '')::text AS desktop_resolution
  FROM sandbox_sessions sb JOIN sandbox_actions a ON a.session_id = sb.id AND a.seq = 1
  WHERE sb.id = $1::text::uuid AND sb.account_id = $2::text::uuid
 `
@@ -7082,13 +7083,14 @@ type SandboxActionThreadParams struct {
 }
 
 type SandboxActionThreadRow struct {
-	State      string
-	EndpointID string
-	ThreadID   string
-	Actions    int32
-	Record     bool
-	Desktop    bool
-	MaxActions int32
+	State             string
+	EndpointID        string
+	ThreadID          string
+	Actions           int32
+	Record            bool
+	Desktop           bool
+	MaxActions        int32
+	DesktopResolution string
 }
 
 // ADR-20261117065818 §3: the thread a gregale_browser session answers (its
@@ -7105,6 +7107,7 @@ func (q *Queries) SandboxActionThread(ctx context.Context, db DBTX, arg SandboxA
 		&i.Record,
 		&i.Desktop,
 		&i.MaxActions,
+		&i.DesktopResolution,
 	)
 	return i, err
 }

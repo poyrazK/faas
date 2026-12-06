@@ -77,6 +77,11 @@ type SandboxActionArgs struct {
 	// Ref names (set_text's text in Text).
 	Scope         string `json:"scope,omitempty"`
 	ElementAction string `json:"element_action,omitempty"`
+	// ADR-20261124075005 amendment 17: the screen, WIDTHxHEIGHT, a
+	// gregale_desktop call's points were scaled from and its screenshot and
+	// tree are answered scaled for; empty when the call is not scaled. The
+	// points above are already the screen's.
+	ScaleFrom string `json:"scale_from,omitempty"`
 }
 
 // ValidateSandboxAction checks an action's fields for kind with the rules
@@ -471,6 +476,10 @@ type SandboxThread struct {
 	// MaxActions is the session's own action cap, 0 for the plan's
 	// (ADR-20261203195815 §4).
 	MaxActions int
+	// DesktopResolution is a desktop session's screen, WIDTHxHEIGHT, which
+	// gregale_desktop scales its screenshots and points from
+	// (ADR-20261124075005 amendment 17).
+	DesktopResolution string
 }
 
 // BrowserOpen is what a gregale_browser open asks for (ADR-20261117065818
@@ -511,7 +520,7 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 		return SandboxThread{}, fmt.Errorf("read browser session: %w", err)
 	}
 	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions), Record: row.Record, Desktop: row.Desktop,
-		MaxActions: int(row.MaxActions)}, nil
+		MaxActions: int(row.MaxActions), DesktopResolution: row.DesktopResolution}, nil
 }
 
 // SandboxActionEnd is an ended action whose result apid has not yet

@@ -187,3 +187,81 @@ func TestDesktopActionEndsCarryTheirScreenshot(t *testing.T) {
 		t.Fatalf("failed click %v", r)
 	}
 }
+
+// TestDesktopScalesALargeScreen: on a 1920x1080 desktop a call's points are
+// on the 1280x720 screenshot and are mapped to the screen's, and its result
+// serves the screenshot and tree scaled (ADR-20261124075005 amendment 17);
+// scale false and a screen that fits keep screen pixels.
+func TestDesktopScalesALargeScreen(t *testing.T) {
+	f, _, sessions := newBrowserFixture(t)
+	desktopSessions(sessions)
+	setResolution := func(res string) {
+		th := sessions.threads["sbx-1"]
+		th.DesktopResolution = res
+		sessions.threads["sbx-1"] = th
+	}
+	setResolution("1920x1080")
+	desk := &fakeDesktop{}
+	f.h.DesktopOpen = desk.admit
+	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: "ep-1", ThreadID: "t-1"})
+	caller := keyCaller(callbackAccount)
+	if code := f.invokeAs(t, desktopInvocation(token, "t-1", "open", map[string]any{"action": "open", "resolution": "1920x1080"}), &caller); code != http.StatusOK {
+		t.Fatalf("open = %d", code)
+	}
+	if desk.first.ScaleFrom != "1920x1080" {
+		t.Fatalf("open's screenshot is not scaled: %+v", desk.first)
+	}
+	for i, tc := range []struct {
+		args map[string]any
+		want agentstore.SandboxActionArgs
+	}{
+		{map[string]any{"action": "click", "x": 640, "y": 360}, agentstore.SandboxActionArgs{X: intp(960), Y: intp(540), Screenshot: true, ScaleFrom: "1920x1080"}},
+		{map[string]any{"action": "drag", "x": 0, "y": 0, "to_x": 1279, "to_y": 719},
+			agentstore.SandboxActionArgs{X: intp(0), Y: intp(0), ToX: intp(1919), ToY: intp(1079), Screenshot: true, ScaleFrom: "1920x1080"}},
+		{map[string]any{"action": "tree", "screenshot": false}, agentstore.SandboxActionArgs{ScaleFrom: "1920x1080"}},
+		{map[string]any{"action": "click", "x": 1700, "y": 10, "scale": false}, agentstore.SandboxActionArgs{X: intp(1700), Y: intp(10), Screenshot: true}},
+	} {
+		tc.args["session_id"] = "sbx-1"
+		if code := f.invokeAs(t, desktopInvocation(token, "t-1", fmt.Sprintf("s%d", i), tc.args), &caller); code != http.StatusOK {
+			t.Fatalf("%v = %d", tc.args, code)
+		}
+		if got := sessions.actions[len(sessions.actions)-1].Args; !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("%v recorded %+v", tc.args, got)
+		}
+	}
+	n := len(sessions.actions)
+	f.invokeAs(t, desktopInvocation(token, "t-1", "off", map[string]any{"action": "click", "session_id": "sbx-1", "x": 1300, "y": 5}), &caller)
+	if got := resultText(t, f.inbox.messages[len(f.inbox.messages)-1]); !strings.HasPrefix(got, "gregale_desktop: x and y must be pixels on the 1280x720 screenshot") ||
+		len(sessions.actions) != n {
+		t.Fatalf("a point off the scaled screenshot: %q", got)
+	}
+	// A screen that fits is not scaled.
+	setResolution("1024x768")
+	f.invokeAs(t, desktopInvocation(token, "t-1", "fits", map[string]any{"action": "click", "session_id": "sbx-1", "x": 1000, "y": 700}), &caller)
+	if got := sessions.actions[len(sessions.actions)-1].Args; *got.X != 1000 || got.ScaleFrom != "" {
+		t.Fatalf("a fitting screen's click = %+v", got)
+	}
+
+	zero := 0
+	shot := actionEnd("d-1", "sbx-1", "call_1", "desktop_click", 2, &zero, "")
+	shot.Args.Screenshot, shot.Args.ScaleFrom, shot.ScreenshotBytes = true, "1920x1080", 40_000
+	tree := actionEnd("d-2", "sbx-1", "call_2", "desktop_tree", 3, &zero, "screen 1920x1080, 1 elements\n[1] button \"Go\" @960,540 90x30\n")
+	tree.Args.ScaleFrom = "1920x1080"
+	sessions.ends = []agentstore.SandboxActionEnd{shot, tree}
+	for i := range sessions.ends {
+		sessions.ends[i].Call.IssuedAt = f.now
+	}
+	before := len(f.inbox.messages)
+	if settled, err := f.h.DeliverSandboxActions(context.Background()); err != nil || settled != 2 {
+		t.Fatalf("deliver = %d, %v", settled, err)
+	}
+	r := runResult(t, f.inbox.messages[before])
+	if r["screenshot_url"] != "https://api.example.test/v1/sandboxes/sbx-1/actions/2/screenshot?fit=1280x720" ||
+		r["screen_width"] != float64(1920) || r["screen_height"] != float64(1080) {
+		t.Fatalf("scaled click %v", r)
+	}
+	r = runResult(t, f.inbox.messages[before+1])
+	if r["output"] != "screen 1280x720, 1 elements\n[1] button \"Go\" @640,360 60x20" {
+		t.Fatalf("scaled tree %v", r)
+	}
+}

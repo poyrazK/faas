@@ -1,9 +1,11 @@
 package sandboxes
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"strconv"
@@ -13,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentpresets"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/desktopscale"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -220,9 +223,19 @@ func ActionResultView(id string, seq int, res agentstore.SandboxActionResult) ap
 
 // ActionScreenshot handles GET /v1/sandboxes/{id}/actions/{seq}/screenshot:
 // the JPEG an action kept (ADR-20261117065818 §5), until its retention ends.
+// ?fit=WIDTHxHEIGHT scales a larger one down to fit that box
+// (ADR-20261124075005 amendment 17).
 func (h *Handler) ActionScreenshot(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if !h.configured(w) {
 		return
+	}
+	fitW, fitH, fit := 0, 0, r.URL.Query().Get("fit")
+	if fit != "" {
+		var ok bool
+		if fitW, fitH, ok = desktopscale.ParseSize(fit); !ok {
+			api.WriteProblem(w, api.ErrValidation("fit must be WIDTHxHEIGHT, such as 1280x800"))
+			return
+		}
 	}
 	store, ok := h.Store.(BrowserStore)
 	if !ok {
@@ -258,9 +271,49 @@ func (h *Handler) ActionScreenshot(w http.ResponseWriter, r *http.Request, acct 
 		return
 	}
 	defer func() { _ = body.Close() }()
+	var src io.Reader = io.LimitReader(body, shot.Bytes)
+	size := shot.Bytes
+	if fit != "" {
+		scaled, err := fitScreenshot(src, fitW, fitH)
+		if err != nil {
+			if h.Log != nil {
+				h.Log.Warn("sandboxes: scale screenshot", "sandbox_id", r.PathValue("id"), "err", err)
+			}
+			api.WriteProblem(w, api.ErrCapacity("the screenshot could not be scaled"))
+			return
+		}
+		src, size = bytes.NewReader(scaled), int64(len(scaled))
+	}
 	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("Content-Length", strconv.FormatInt(shot.Bytes, 10))
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
-	_, _ = io.Copy(w, io.LimitReader(body, shot.Bytes))
+	_, _ = io.Copy(w, src)
+}
+
+// fitScreenshotQuality is the JPEG quality a scaled screenshot is
+// re-encoded at, the MCP desktop tools' default.
+const fitScreenshotQuality = 75
+
+// fitScreenshot is the JPEG in src scaled down to fit a w x h box, or as it
+// came when it fits.
+func fitScreenshot(src io.Reader, w, h int) ([]byte, error) {
+	raw, err := io.ReadAll(src)
+	if err != nil {
+		return nil, fmt.Errorf("read screenshot: %w", err)
+	}
+	img, err := jpeg.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("decode screenshot: %w", err)
+	}
+	b := img.Bounds()
+	iw, ih, f := desktopscale.FitWithin(b.Dx(), b.Dy(), w, h)
+	if f == 1 {
+		return raw, nil
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, desktopscale.Downscale(img, iw, ih), &jpeg.Options{Quality: fitScreenshotQuality}); err != nil {
+		return nil, fmt.Errorf("encode screenshot: %w", err)
+	}
+	return buf.Bytes(), nil
 }
