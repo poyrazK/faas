@@ -60,3 +60,23 @@ func TestUpstreamIndexRetiresOnlyMovedAliasDigests(t *testing.T) {
 		t.Fatalf("fallback reference = %q %v, want %q", ref, err, moved.Reference)
 	}
 }
+
+func TestUpstreamIndexEntryValidOnANonDockerHubRegistry(t *testing.T) {
+	now := time.Now()
+	hex := strings.Repeat("ef", 32)
+	e := upstreamIndexEntry{Name: "dotnet10-aspnet", Reference: "mcr.microsoft.com/dotnet/aspnet@sha256:" + hex,
+		SelectedDigest: "sha256:" + hex, Tag: "10.0", DiffIDs: diffs("debian", "aspnet"), LastSeen: now}
+	key := storagekey.UpstreamBaseIndexEntry(e.Name, hex)
+	if !(&Handler{}).upstreamIndexEntryUsable(e, key, now) {
+		t.Fatal("MCR entry rejected")
+	}
+	e.Reference = "docker.io/dotnet/aspnet@sha256:" + hex
+	if (&Handler{}).upstreamIndexEntryUsable(e, key, now) {
+		t.Fatal("same repository path on another registry accepted")
+	}
+	// The test override re-homes it like a Docker Hub entry.
+	e.Reference = "127.0.0.1:5000/dotnet/aspnet@sha256:" + hex
+	if !(&Handler{}).WithUpstreamBaseRegistry("127.0.0.1:5000").upstreamIndexEntryUsable(e, key, now) {
+		t.Fatal("override host entry rejected")
+	}
+}

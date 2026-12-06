@@ -28,7 +28,9 @@ deploy-time gains are the reason to do this.
 `api.UpstreamBaseCatalog` lists the bases: `node:22-alpine`,
 `node:24-alpine`, `node:26-alpine` (also `node:lts-alpine`), `node:24-slim`,
 `node:26-slim` (also `node:lts-slim`), `python:3.12-slim`, `python:3.13-slim`,
-`python:3.14-slim` and `oven/bun:1-alpine`, linux/amd64 only (Amendment 1). Adding an image is a code change. A
+`python:3.14-slim`, `oven/bun:1-alpine`, `eclipse-temurin:21-jre`,
+`eclipse-temurin:25-jre`, `debian:bookworm-slim`, `debian:trixie-slim` and
+`mcr.microsoft.com/dotnet/aspnet:10.0`, linux/amd64 only (Amendment 1). Adding an image is a code change. A
 base never comes from customer input.
 
 ### 2. A rolling digest index
@@ -146,9 +148,17 @@ change.
 
 - **Catalog.** The owner added `node26-alpine`, `node24-slim`, `node26-slim`,
   `python314-slim` and `bun1-alpine`. The Debian slim images save the most
-  per app; Bun is a supported runtime on Free. Plain `alpine`, distroless and
-  `golang` stay out: the first two are too small to matter and Go's final
-  stage does not keep its builder image.
+  per app; Bun is a supported runtime on Free. Java (`temurin21-jre`,
+  `temurin25-jre`): the full JRE is what pushes a JVM image past a plan's
+  app-layer cap today (the Spring Boot guide works around it with `jlink`);
+  over a shared JRE only the jar is the app's layer. `debian12-slim` and
+  `debian13-slim` are the usual final stage of jlink, Go and Rust builds.
+  .NET (`dotnet10-aspnet`, the only supported LTS) is the first base from a
+  registry other than Docker Hub (MCR); it carries no Docker Hub mirror.
+  Plain `alpine`, distroless and `golang` stay out: the first two are too
+  small to matter and Go's final stage does not keep its builder image.
+  The Spring Boot guide keeps its `jlink` image until the flag is released to
+  every plan; with the flag off the full JRE still does not fit.
 - **Moving aliases.** `lts-alpine` pointed at Node 26 while it was listed
   under `node24-alpine`, so Node 26 bytes were stored under a node24 name. An
   alias now belongs to the entry named for the version it points at. An index
