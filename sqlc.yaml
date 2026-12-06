@@ -489,6 +489,7 @@ sql:
       - "pkg/state/secret_group_queries.sql"
       - "pkg/state/waf_emergency_exclusion_queries.sql"
       - "pkg/state/project_compose_datastore_queries.sql"
+      - "pkg/state/project_registry_credential_queries.sql"
       - "pkg/state/edge_rule_event_queries.sql"
       - "pkg/state/profile_investigation_queries.sql"
       - "pkg/state/release_performance_snapshot_queries.sql"

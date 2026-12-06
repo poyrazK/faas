@@ -194,6 +194,31 @@ func TestReferenceLookupsOnPostgres(t *testing.T) {
 			t.Errorf("%s = %v", name, err)
 		}
 	}
+	// ADR-20261205140000: an app without a credential for the host pulls
+	// with its project's; its own still wins.
+	project, err := st.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "registry-" + uuid.NewString()[:8]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := st.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "member-" + uuid.NewString()[:8], RAMMB: 128, MaxConcurrency: 1, ProjectID: project.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertProjectRegistryCredential(ctx, account.ID, project.ID, "ghcr.io", "shared", []byte("sealed-shared")); err != nil {
+		t.Fatal(err)
+	}
+	if user, sealed, err := store.RegistryCredential(ctx, member.ID, "ghcr.io"); err != nil || user != "shared" || string(sealed) != "sealed-shared" {
+		t.Fatalf("project registry credential = %q %q %v", user, sealed, err)
+	}
+	if err := st.UpsertAppRegistryCredential(ctx, account.ID, member.ID, "ghcr.io", "own", []byte("sealed-own")); err != nil {
+		t.Fatal(err)
+	}
+	if user, _, err := store.RegistryCredential(ctx, member.ID, "ghcr.io"); err != nil || user != "own" {
+		t.Fatalf("app credential should win = %q %v", user, err)
+	}
+	if _, _, err := store.RegistryCredential(ctx, appA.ID, "ghcr.io"); err != nil {
+		t.Fatalf("an app outside the project keeps its own = %v", err)
+	}
 
 	// Image preparations (slice 3j-2): an unfinished preparation of one of
 	// the app's deployments, held by the named node, within the window.

@@ -150,7 +150,7 @@ func TestUpstreamIndexEntryUsableRejectsMislabeledEntries(t *testing.T) {
 	now := time.Now()
 	digest := "sha256:" + strings.Repeat("ab", 32)
 	good := upstreamIndexEntry{Name: "node22-alpine", Reference: "docker.io/library/node@" + digest, SelectedDigest: digest,
-		DiffIDs: diffs("os"), LastSeen: now}
+		Tag: "22-alpine", DiffIDs: diffs("os"), LastSeen: now}
 	key := storagekey.UpstreamBaseIndexEntry(good.Name, strings.Repeat("ab", 32))
 	h := &Handler{}
 	if !h.upstreamIndexEntryUsable(good, key, now) {
@@ -163,6 +163,9 @@ func TestUpstreamIndexEntryUsableRejectsMislabeledEntries(t *testing.T) {
 		"no chain":         func(e *upstreamIndexEntry) { e.DiffIDs = nil },
 		"expired":          func(e *upstreamIndexEntry) { e.LastSeen = now.Add(-api.UpstreamBaseIndexRetention - time.Hour) },
 		"other name's key": func(e *upstreamIndexEntry) { e.Name = "node24-alpine" },
+		// lts-alpine moved to node26-alpine: digests it indexed as node24-alpine retire.
+		"tag left the entry": func(e *upstreamIndexEntry) { e.Tag = "lts-alpine" },
+		"no tag":             func(e *upstreamIndexEntry) { e.Tag = "" },
 	} {
 		e := good
 		mutate(&e)
