@@ -10815,6 +10815,14 @@ const (
 	// app's kind=waf rule needs (ADR-20261202210153 decision 5). The full
 	// 50-rule set costs about 0.06 ms a request without a body, so 250 ms/s
 	// checks a few thousand requests a second per app.
+	// EdgeWAFEmergencyMaxBodyBytes is how much of a request body the
+	// emergency check reads in-path. Its parsed check scores the bounded
+	// prefix kind=waf rules score (EdgeWAFMaxInlineBodyBytes,
+	// EdgeWAFMaxInlineBodyFields); a body past that bound is also scanned
+	// raw up to this size by the phase-2 rules, one value per rule, so
+	// padding or a payload in a later field does not hide it
+	// (ADR-20261202210153 amendment 7).
+	EdgeWAFEmergencyMaxBodyBytes      = 64 << 10
 	EdgeWAFEmergencyMsPerAppPerSecond = 250
 	EdgeWAFEmergencyMsPerAppBurst     = 500
 	// EdgeWAFEmergencyMsPerNetworkPerSecond and

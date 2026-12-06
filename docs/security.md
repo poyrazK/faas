@@ -480,7 +480,9 @@ for it, on every plan and whether or not the app has a `waf` rule. A rule in
 observe records its matches; a rule in block answers 403 naming the rule.
 Gregale usually starts a rule in observe and blocks once it has checked the
 rule does not catch normal traffic. The rules run before your app's own edge
-rules.
+rules. Rules that read the body check its first 64 KiB, however many fields
+it has (unlike `kind=waf`'s 12 fields within 2 KiB above); content past
+64 KiB is not checked.
 
 Each client network (/24, IPv6 /48) gets a share of the checking time your
 app has for these rules. While a rule in block applies to your app, a
