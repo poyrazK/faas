@@ -81,6 +81,9 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 		var key string
 		if key, p = actionIdempotencyKey(r); p == nil {
 			limit := api.SandboxBrowserActionsMax[acct.Plan.PlanIndex()]
+			if api.IsSandboxBrowserCaptureKind(body.Kind) {
+				limit = api.SandboxBrowserCaptureReadsMax[acct.Plan.PlanIndex()]
+			}
 			action, existing, err := store.CreateSandboxAPIAction(r.Context(), acct.ID, id, body.Kind, args, key, limit)
 			if err == nil {
 				httpkit.WriteJSON(w, http.StatusAccepted, api.SandboxActionAccepted{SandboxID: id, Seq: action.Seq, Kind: body.Kind,
@@ -129,6 +132,9 @@ func apiActionArgs(body api.SandboxActionRequest, networkMode string, timeoutSec
 		return args, api.ErrValidation("type needs a ref from the last snapshot and the text to enter")
 	}
 	if p := mcpActionArgs(body, &args); p != nil {
+		return args, p
+	}
+	if p := captureActionArgs(body, &args); p != nil {
 		return args, p
 	}
 	if refusal := agentstore.ValidateSandboxAction(body.Kind, args, networkMode, timeoutSec); refusal != "" {
@@ -193,7 +199,11 @@ func (h *Handler) createActionProblem(acct state.Account, limit int, err error) 
 // refused it.
 func actionsFullProblem(plan api.Plan, planLimit int, err error) *api.Problem {
 	full := (*agentstore.SandboxActionsFullError)(nil)
-	if !errors.As(err, &full) || full.Limit >= planLimit {
+	if errors.As(err, &full) && full.CaptureReads {
+		// ADR-20261206083500 amendment 1: capture reads have their own cap.
+		return api.ErrAgentLimit(plan, "SandboxBrowserCaptureReadsMax", planLimit, planLimit+1)
+	}
+	if full == nil || full.Limit >= planLimit {
 		return api.ErrAgentLimit(plan, "SandboxBrowserActionsMax", planLimit, planLimit+1)
 	}
 	return api.NewProblem(http.StatusForbidden, api.CodeAgentLimit, "Agent limit reached",

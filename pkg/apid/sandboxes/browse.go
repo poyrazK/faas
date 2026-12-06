@@ -154,7 +154,8 @@ func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, o
 	a, prob := h.admission(ctx, acct, createBody{CreateSandboxRequest: api.CreateSandboxRequest{Preset: agentpresets.Names()[0],
 		Browser: true, Record: open.Record, Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb, EgressProxy: open.EgressProxy},
 		IdleTimeoutS: idle, LifetimeS: lifetime, MaxActions: open.MaxActions, Locale: open.Locale, Timezone: open.Timezone,
-		Geolocation: open.Geolocation, Device: open.Device, Viewport: open.Viewport, UserAgent: open.UserAgent}})
+		Geolocation: open.Geolocation, Device: open.Device, Viewport: open.Viewport, UserAgent: open.UserAgent,
+		CaptureBodies: open.CaptureBodies}})
 	if prob != nil {
 		return sb, false, prob
 	}

@@ -63,6 +63,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		Persistent: start.GetPersistent(), Base: start.GetBase(),
 		EgressProxyID: start.GetEgressProxyId(), EgressProxySealed: start.GetEgressProxySealed(),
 		Locale: sandboxLocaleFromProto(start.GetLocale()), Device: sandboxDeviceFromProto(start.GetDevice()),
+		CaptureBodies: start.GetBrowserCaptureBodies(),
 		Volume: sched.SandboxVolume{GB: int(start.GetVolumeGb()), BackupID: start.GetVolumeBackupId(),
 			BackupEvery: time.Duration(start.GetVolumeBackupIntervalMs()) * time.Millisecond,
 			NodeID:      start.GetVolumeNodeId(), StoredBackupID: start.GetVolumeStoredBackupId(),
@@ -260,7 +261,18 @@ func sandboxActionFromProto(a *scheddpb.SandboxRunAction) *sched.SandboxAction {
 		Submit: a.GetSubmit(), Key: a.GetKey(), Direction: a.GetDirection(), MaxChars: int(a.GetMaxChars()),
 		Timeout: time.Duration(a.GetTimeoutMs()) * time.Millisecond, MaxOutputBytes: a.GetMaxOutputBytes(), Screenshot: a.GetScreenshot(),
 		Values: a.GetValues(), WaitFor: a.GetWaitFor(), WaitMS: a.GetWaitMs(), Paths: a.GetPaths(), Tab: int(a.GetTab()),
-		Desktop: desktopActionFromProto(a.GetDesktop()), MCPTool: a.GetMcpTool(), MCPArguments: a.GetMcpArguments()}
+		Desktop: desktopActionFromProto(a.GetDesktop()), MCPTool: a.GetMcpTool(), MCPArguments: a.GetMcpArguments(),
+		Capture: sandboxCaptureFromProto(a.GetCapture())}
+}
+
+// sandboxCaptureFromProto is a capture read's fields (ADR-20261206083500
+// §4), nil when the action is not one.
+func sandboxCaptureFromProto(c *scheddpb.SandboxRunCaptureRead) *api.SandboxBrowserCapture {
+	if c == nil {
+		return nil
+	}
+	return &api.SandboxBrowserCapture{Limit: int(c.GetLimit()), After: c.GetAfter(), URLContains: c.GetUrlContains(),
+		ErrorsOnly: c.GetErrorsOnly(), Level: c.GetLevel(), Entry: c.GetEntry(), Path: c.GetPath()}
 }
 
 // desktopActionFromProto is a desktop action's fields (ADR-20261124075005

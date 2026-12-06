@@ -59,13 +59,22 @@
 //                                            browser downloaded since the
 //                                            last report (ADR-20261201180101)
 //
+//   gregale-browser act network|console|network_body|har [--limit N]
+//                       [--after SEQ] [--errors] [--level L] [--entry SEQ]
+//                       [--path P] [-- url-filter]
+//                                            read the session's network and
+//                                            console capture, or write it as
+//                                            HAR (ADR-20261206083500 §4)
+//
 // start saves downloads into /workspace/downloads, each at most
 // GREGALE_BROWSER_DOWNLOAD_MAX_MB (vmmd sets the plan's; 0 denies them).
 // GREGALE_BROWSER_LOCALE, GREGALE_BROWSER_TIMEZONE and GREGALE_BROWSER_GEO
 // (lat,long,accuracy) set what pages see (ADR-20261204171327 §3);
 // GREGALE_BROWSER_VIEWPORT (WxH@scale), GREGALE_BROWSER_MOBILE and
 // GREGALE_BROWSER_USER_AGENT_B64 set the device they render as
-// (ADR-20261205144118 §3).
+// (ADR-20261205144118 §3). GREGALE_BROWSER_CAPTURE_BODIES=1 keeps bodies in
+// the network capture, GREGALE_BROWSER_CAPTURE_BODIES_MB of them
+// (ADR-20261206083500 §3).
 //
 // Only Node built-ins: it runs from the read-only agent-base drive0.
 import { execFileSync, spawn } from 'node:child_process';
@@ -444,14 +453,13 @@ const localeWatch = {
 // reconnecting after Chromium restarts (a profile load). It attaches to
 // each page as it is created, paused, sets the override and lets it run;
 // a page whose override failed still runs. The location permission is
-// granted to every origin: the page still asks for it.
-async function watchLocale(port = CDP_PORT, settings = localeSettings()) {
+// granted to every origin: the page still asks for it. It also feeds every
+// page's network and console events, in every context, into capture
+// (ADR-20261206083500 §1), with a page's iframes and dedicated workers.
+async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture = captureStore()) {
   const desktopUA = settings.userAgent ? chromiumUserAgent(chromiumPath()) : '';
   const ua = settings.userAgent ? deviceUserAgent(settings.userAgent, desktopUA) : '';
   const commands = localePageCommands({ ...settings, userAgent: ua, userAgentMetadata: ua ? userAgentMetadata(ua, desktopUA) : null });
-  if (commands.length === 0) {
-    return;
-  }
   localeWatch.set(false);
   for (;;) {
     try {
@@ -459,26 +467,42 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings()) {
       const ws = await connect(version);
       const closed = new Promise((r) => ws.addEventListener('close', r, { once: true }));
       const cdp = cdpSession(ws);
-      cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo, waitingForDebugger }) => {
+      const tabOf = new Map();
+      watchCapture(cdp, tabOf, capture);
+      const apply = (list, sessionId) => Promise.all(list.map(([m, p]) => cdp.send(m, p, sessionId).catch(() => {})));
+      cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo, waitingForDebugger }, parent) => {
         const run = () => {
           if (waitingForDebugger) {
             cdp.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
           }
         };
-        if (targetInfo?.type !== 'page') {
+        const type = targetInfo?.type;
+        if (parent) {
+          // A page's own child: an out-of-process iframe or a worker.
+          tabOf.set(sessionId, tabOf.get(parent) || '');
+          if (type !== 'iframe' && type !== 'worker') {
+            run();
+            return;
+          }
+          withinMs(apply(capturePageCommands(type, capture.bodies, capture.bodiesMax), sessionId), 5_000).finally(run);
+          return;
+        }
+        if (type !== 'page') {
           run();
           return;
         }
-        // Target.getBrowserContexts lists the contexts clients created, not
-        // the default one.
-        cdp.send('Target.getBrowserContexts')
-          .then((r) => r.browserContextIds || [], () => [])
-          .then((created) => localeOwnsPage(targetInfo, created)
-            // The page runs once its overrides are applied, or after 5 s
-            // if one never answers, so no page stays paused for good.
-            && withinMs(Promise.all(commands.map(([m, p]) => cdp.send(m, p, sessionId).catch(() => {}))), 5_000))
-          .finally(run);
+        tabOf.set(sessionId, targetInfo.targetId);
+        const own = commands.length === 0 ? Promise.resolve([])
+          // Target.getBrowserContexts lists the contexts clients created,
+          // not the default one.
+          : cdp.send('Target.getBrowserContexts')
+            .then((r) => r.browserContextIds || [], () => [])
+            .then((created) => (localeOwnsPage(targetInfo, created) ? commands : []));
+        // The page runs once its overrides and capture are applied, or
+        // after 5 s if one never answers, so no page stays paused for good.
+        withinMs(own.then((list) => apply([...capturePageCommands(type, capture.bodies, capture.bodiesMax), ...list], sessionId)), 5_000).finally(run);
       });
+      cdp.on('Target.detachedFromTarget', ({ sessionId }) => tabOf.delete(sessionId));
       if (settings.geo) {
         await cdp.send('Browser.grantPermissions', { permissions: ['geolocation'] });
       }
@@ -563,7 +587,9 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
       done({ ok: false, error: `the profile was not loaded: ${err.message}` });
     });
   });
-  watchLocale().catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
+  const capture = captureStore(captureSettings());
+  captureServer(capture);
+  watchLocale(CDP_PORT, localeSettings(), capture).catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
   // The relay is what the ready check polls: a session is ready once its
   // pages get its location.
   await withinMs(localeWatch.attached(), 10_000);
@@ -577,7 +603,7 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
 }
 
 // cdpSession speaks CDP over one WebSocket: send resolves with a command's
-// result, and on(method) hears its events.
+// result, and on(method) hears its events with the session they came from.
 export function cdpSession(ws) {
   let next = 0;
   const pending = new Map();
@@ -594,8 +620,9 @@ export function cdpSession(ws) {
       }
       return;
     }
+    // A flattened page's events carry its session; listeners get it too.
     for (const fn of listeners.get(msg.method) || []) {
-      fn(msg.params || {});
+      fn(msg.params || {}, msg.sessionId);
     }
   });
   ws.addEventListener('close', () => {
@@ -3028,7 +3055,775 @@ export async function actionDownloads(deadline, dir = stateDir(), now = Date.now
   return out;
 }
 
+// --- Network and console capture (ADR-20261206083500) -----------------------
+//
+// start keeps the last CAPTURE_REQUESTS_MAX requests and CAPTURE_CONSOLE_MAX
+// console entries of every page in memory (§1) and serves them on a unix
+// socket in the private state directory; act's network, console,
+// network_body and har read it there. Secret header values are redacted
+// before they are kept (§2); bodies are kept only with
+// GREGALE_BROWSER_CAPTURE_BODIES=1 (§3).
+
+// CAPTURE_KINDS are act's capture reads, as api.SandboxBrowserCaptureKinds.
+export const CAPTURE_KINDS = ['network', 'console', 'network_body', 'har'];
+// The bounds as pkg/api/limits.go has them.
+export const CAPTURE_REQUESTS_MAX = 1000;
+export const CAPTURE_CONSOLE_MAX = 1000;
+const CAPTURE_READ_MAX = 500;
+const CAPTURE_READ_DEFAULT = 100;
+export const CAPTURE_BODY_MAX = 1 << 20;
+const CAPTURE_REQUEST_BODY_MAX = 64 << 10;
+export const CAPTURE_BODY_READ_MAX = 128 << 10;
+// A read's answer stays under vmmd's output cap (SandboxTaskOutputMaxBytes)
+// with room for act's own fields.
+export const CAPTURE_OUTPUT_MAX = (256 << 10) - (8 << 10);
+const CAPTURE_HEADER_MAX = 1024;
+const CAPTURE_URL_MAX = 4096;
+const CAPTURE_TEXT_MAX = 4096;
+// An iframe's or worker's Chromium body buffer is this fraction of the
+// session's budget; a page's is all of it.
+const CAPTURE_CHILD_BUFFER_DIVISOR = 4;
+// The smallest plan budget, for a start that was given none.
+const CAPTURE_BODIES_DEFAULT_MB = 16;
+const CAPTURE_BODIES_MAX_MB = 64;
+const CAPTURE_LEVELS = ['all', 'warning', 'error'];
+const HAR_FREE_RESERVE = 16 << 20;
+
+// captureSettings reads whether the session keeps bodies and how many bytes
+// of them (vmmd sets the plan's GREGALE_BROWSER_CAPTURE_BODIES_MB).
+export function captureSettings(env = process.env) {
+  const mb = Number(env.GREGALE_BROWSER_CAPTURE_BODIES_MB);
+  const budget = Number.isInteger(mb) && mb > 0 ? Math.min(mb, CAPTURE_BODIES_MAX_MB) : CAPTURE_BODIES_DEFAULT_MB;
+  return { bodies: env.GREGALE_BROWSER_CAPTURE_BODIES === '1', bodiesMax: budget << 20 };
+}
+
+const SECRET_HEADERS = new Set(['cookie', 'set-cookie', 'authorization', 'proxy-authorization', 'x-api-key', 'x-auth-token', 'x-csrf-token']);
+// A header or URL parameter whose name contains one of these is secret.
+// Some ordinary names match too (author, keyword); their values are lost,
+// never a secret kept.
+const SECRET_WORDS = ['token', 'secret', 'password', 'passwd', 'session', 'auth', 'key', 'signature', 'credential', 'csrf', 'xsrf'];
+// URL parameters named exactly these are secret too: OAuth codes and
+// signed URLs' signatures.
+const SECRET_PARAMS = new Set(['code', 'sig', 'jwt', 'otp']);
+// Headers that carry a URL, whose secret parameters are redacted.
+const URL_HEADERS = new Set(['location', 'content-location', 'referer', 'refresh']);
+
+// secretHeader reports whether a header's value is never kept (§2).
+export function secretHeader(name) {
+  const n = String(name).toLowerCase();
+  return SECRET_HEADERS.has(n) || SECRET_WORDS.some((w) => n.includes(w));
+}
+
+// secretParam reports whether a query or fragment parameter's value is
+// never kept (§2).
+export function secretParam(name) {
+  const n = String(name).toLowerCase();
+  return SECRET_PARAMS.has(n) || SECRET_WORDS.some((w) => n.includes(w));
+}
+
+function redactPairs(part) {
+  return part.split('&').map((pair) => {
+    const eq = pair.indexOf('=');
+    if (eq < 0) {
+      return pair;
+    }
+    let name = pair.slice(0, eq);
+    try {
+      name = decodeURIComponent(name.replace(/\+/g, ' '));
+    } catch {
+      // A malformed escape: match the name as written.
+    }
+    return secretParam(name) ? `${pair.slice(0, eq)}=[redacted]` : pair;
+  }).join('&');
+}
+
+// redactURL is url with its secret query and fragment parameters'
+// values [redacted]; the rest of it is kept as written.
+export function redactURL(url) {
+  const s = String(url ?? '');
+  if (s.startsWith('data:')) {
+    return s;
+  }
+  const hash = s.indexOf('#');
+  let base = hash >= 0 ? s.slice(0, hash) : s;
+  const fragment = hash >= 0 ? `#${redactPairs(s.slice(hash + 1))}` : '';
+  const q = base.indexOf('?');
+  if (q >= 0) {
+    base = `${base.slice(0, q)}?${redactPairs(base.slice(q + 1))}`;
+  }
+  return base + fragment;
+}
+
+// cut is s within max characters and whether it was cut.
+export function cut(s, max) {
+  const text = String(s ?? '');
+  if (text.length <= max) {
+    return { text, truncated: false };
+  }
+  return { text: Array.from(text).slice(0, max).join(''), truncated: true };
+}
+
+// redactHeaders is headers as kept: a secret header's value is [redacted],
+// any other value is cut at CAPTURE_HEADER_MAX characters.
+export function redactHeaders(headers) {
+  const out = {};
+  for (const [name, value] of Object.entries(headers || {})) {
+    if (secretHeader(name)) {
+      out[name] = '[redacted]';
+      continue;
+    }
+    const c = cut(URL_HEADERS.has(name.toLowerCase()) ? redactURL(value) : value, CAPTURE_HEADER_MAX);
+    out[name] = c.truncated ? `${c.text} [truncated]` : c.text;
+  }
+  return out;
+}
+
+const CONSOLE_LEVELS = { error: 'error', assert: 'error', warning: 'warning', debug: 'debug', verbose: 'debug' };
+
+function remoteText(o) {
+  if (!o) {
+    return '';
+  }
+  if (o.value !== undefined) {
+    return typeof o.value === 'string' ? o.value : JSON.stringify(o.value);
+  }
+  return o.unserializableValue ?? o.description ?? o.type ?? '';
+}
+
+// consoleFromAPI is a Runtime.consoleAPICalled event as a console entry.
+export function consoleFromAPI(p) {
+  const frame = p.stackTrace?.callFrames?.[0];
+  return { time: p.timestamp, level: CONSOLE_LEVELS[p.type] || 'info', source: 'console', text: (p.args || []).map(remoteText).join(' '),
+    url: frame?.url || '', line: frame ? frame.lineNumber + 1 : 0 };
+}
+
+// consoleFromException is a Runtime.exceptionThrown event as one.
+export function consoleFromException(p) {
+  const d = p.exceptionDetails || {};
+  return { time: p.timestamp, level: 'error', source: 'exception', text: d.exception?.description || d.text || 'Uncaught exception',
+    url: d.url || '', line: d.lineNumber !== undefined ? d.lineNumber + 1 : 0 };
+}
+
+// consoleFromLog is a Log.entryAdded event (the browser's own) as one.
+export function consoleFromLog(p) {
+  const e = p.entry || {};
+  return { time: e.timestamp, level: CONSOLE_LEVELS[e.level] || 'info', source: 'log', text: e.text || '', url: e.url || '',
+    line: e.lineNumber !== undefined ? e.lineNumber + 1 : 0 };
+}
+
+function bodyBytes(data, base64) {
+  return base64 ? Buffer.byteLength(data, 'base64') : Buffer.byteLength(data);
+}
+
+// captureStore is start's buffer: requests keyed by their CDP session and
+// request ID while they run, kept in seq order, oldest dropped first. Each
+// request also has a version, bumped whenever it changes (it starts, ends
+// or gets its body); network reads page by version, so a request read while
+// pending is read again once it ends.
+export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = CAPTURE_CONSOLE_MAX, bodies = false,
+  bodiesMax = CAPTURE_BODIES_DEFAULT_MB << 20 } = {}) {
+  const requests = [];
+  const live = new Map();
+  const logs = [];
+  let requestSeq = 0;
+  let consoleSeq = 0;
+  let version = 0;
+  let requestsDropped = 0;
+  let consoleDropped = 0;
+  // The requests holding a body, oldest kept first.
+  const withBody = new Set();
+  let heldBytes = 0;
+
+  const dropBody = (e) => {
+    if (e.body) {
+      heldBytes -= e.body.held;
+      e.body = undefined;
+    }
+    withBody.delete(e);
+  };
+  const close = (e, timestamp) => {
+    e.version = ++version;
+    live.delete(e.key);
+    if (Number.isFinite(timestamp) && Number.isFinite(e.t0)) {
+      e.durationMS = Math.max(0, Math.round((timestamp - e.t0) * 10_000) / 10);
+    }
+  };
+  const respond = (e, r, type) => {
+    e.status = r.status;
+    e.statusText = r.statusText || '';
+    e.mimeType = r.mimeType || '';
+    e.responseHeaders = redactHeaders(r.headers);
+    e.fromCache = e.fromCache || Boolean(r.fromDiskCache || r.fromPrefetchCache || r.fromServiceWorker);
+    if (type) {
+      e.type = type;
+    }
+  };
+  return {
+    bodies,
+    bodiesMax,
+    request(key, tab, p) {
+      const prior = live.get(key);
+      if (prior && p.redirectResponse) {
+        respond(prior, p.redirectResponse);
+        prior.state = 'done';
+        close(prior, p.timestamp);
+      }
+      const req = p.request || {};
+      const url = cut(redactURL(`${req.url || ''}${req.urlFragment || ''}`), CAPTURE_URL_MAX);
+      const e = { key, seq: ++requestSeq, version: ++version, tab, state: 'pending', method: req.method || 'GET', url: url.text, urlTruncated: url.truncated,
+        type: p.type || '', initiator: p.initiator?.type || '', startedAt: new Date((p.wallTime || Date.now() / 1000) * 1000).toISOString(),
+        t0: p.timestamp, requestHeaders: redactHeaders(req.headers), fromCache: false };
+      if (typeof req.postData === 'string') {
+        e.requestBodyBytes = Buffer.byteLength(req.postData);
+        if (bodies) {
+          e.requestBody = Buffer.from(req.postData).subarray(0, CAPTURE_REQUEST_BODY_MAX).toString('utf8');
+        }
+      } else if (req.hasPostData) {
+        e.requestBodyBytes = -1;
+      }
+      requests.push(e);
+      live.set(key, e);
+      while (requests.length > requestsMax) {
+        const old = requests.shift();
+        requestsDropped++;
+        dropBody(old);
+        if (live.get(old.key) === old) {
+          live.delete(old.key);
+        }
+      }
+      return e;
+    },
+    response(key, p) {
+      const e = live.get(key);
+      if (e && p.response) {
+        respond(e, p.response, p.type);
+      }
+    },
+    servedFromCache(key) {
+      const e = live.get(key);
+      if (e) {
+        e.fromCache = true;
+      }
+    },
+    finished(key, p) {
+      const e = live.get(key);
+      if (!e) {
+        return undefined;
+      }
+      e.state = 'done';
+      e.encodedBytes = p.encodedDataLength;
+      close(e, p.timestamp);
+      return e;
+    },
+    failed(key, p) {
+      const e = live.get(key);
+      if (!e) {
+        return;
+      }
+      e.state = 'failed';
+      e.error = p.blockedReason ? `blocked: ${p.blockedReason}` : p.canceled ? 'canceled' : p.errorText || 'failed';
+      if (p.type) {
+        e.type = p.type;
+      }
+      close(e, p.timestamp);
+    },
+    // setBody keeps a finished response's body, dropping the oldest bodies
+    // past the session's budget.
+    setBody(e, data, base64) {
+      if (!bodies || typeof data !== 'string' || !requests.includes(e) || bodyBytes(data, base64) > CAPTURE_BODY_MAX) {
+        return false;
+      }
+      dropBody(e);
+      const held = Buffer.byteLength(data);
+      e.body = { data, base64: Boolean(base64), held };
+      heldBytes += held;
+      withBody.add(e);
+      while (heldBytes > bodiesMax && withBody.size > 0) {
+        dropBody(withBody.values().next().value);
+      }
+      if (!e.body) {
+        return false;
+      }
+      e.version = ++version;
+      return true;
+    },
+    console(tab, entry) {
+      const text = cut(entry.text, CAPTURE_TEXT_MAX);
+      const url = cut(redactURL(entry.url), CAPTURE_URL_MAX);
+      const at = Number.isFinite(entry.time) ? new Date(entry.time) : new Date();
+      logs.push({ seq: ++consoleSeq, tab, time: at.toISOString(), level: entry.level, source: entry.source, text: text.text,
+        textTruncated: text.truncated, url: url.text, line: entry.line || 0 });
+      while (logs.length > consoleMax) {
+        logs.shift();
+        consoleDropped++;
+      }
+    },
+    // networkPage lists requests in the order they last changed, after
+    // the version a previous read's next_after named: a request read while
+    // pending comes again once it ends, so a reader keeps an entry by seq.
+    networkPage({ limit = CAPTURE_READ_DEFAULT, after = 0, urlContains = '', errorsOnly = false } = {}, maxBytes = CAPTURE_OUTPUT_MAX) {
+      const match = (e) => (!urlContains || e.url.includes(urlContains)) && (!errorsOnly || e.state === 'failed' || e.status >= 400);
+      const changed = requests.filter((e) => e.version > after).sort((a, b) => a.version - b.version);
+      return page(changed, (e) => e.version, match, networkView, limit, after, maxBytes, { dropped: requestsDropped, pending: live.size });
+    },
+    consolePage({ limit = CAPTURE_READ_DEFAULT, after = 0, level = 'all' } = {}, maxBytes = CAPTURE_OUTPUT_MAX) {
+      const match = (e) => level === 'all' || e.level === 'error' || (level === 'warning' && e.level === 'warning');
+      return page(logs, (e) => e.seq, match, consoleView, limit, after, maxBytes, { dropped: consoleDropped });
+    },
+    body(seq) {
+      if (!bodies) {
+        throw new Error('this session does not keep bodies; create it with capture_bodies');
+      }
+      const e = requests.find((r) => r.seq === seq);
+      if (!e) {
+        throw new Error(`request ${seq} is not in the capture: it rolled off or never existed`);
+      }
+      if (!e.body) {
+        throw new Error(`request ${seq} has no kept body: it is pending, had none, was over ${CAPTURE_BODY_MAX >> 20} MiB or was dropped for newer ones`);
+      }
+      const raw = e.body.base64 ? Buffer.from(e.body.data, 'base64') : Buffer.from(e.body.data);
+      // A text body JSON escapes heavily (control characters) is cut
+      // further, so the answer always fits vmmd's output cap.
+      for (let n = Math.min(raw.length, CAPTURE_BODY_READ_MAX); ; n = Math.floor(n * 3 / 4)) {
+        const part = raw.subarray(0, n);
+        const out = { entry: seq, mime_type: e.mimeType || '', encoding: e.body.base64 ? 'base64' : 'text',
+          body: e.body.base64 ? part.toString('base64') : part.toString('utf8'), truncated: n < raw.length };
+        if (n === 0 || Buffer.byteLength(JSON.stringify(out)) <= CAPTURE_OUTPUT_MAX) {
+          return out;
+        }
+      }
+    },
+    har() {
+      return harLog(requests.filter((e) => e.state !== 'pending'));
+    },
+    // held is the bodies kept and their bytes.
+    held() {
+      return { bodies: withBody.size, bytes: heldBytes };
+    },
+  };
+}
+
+// page is up to limit entries of list (in cursor order) past after that
+// match, within maxBytes of JSON. next_after is the cursor of the last
+// entry it looked at: one returned, or one that did not match.
+function page(list, cursor, match, view, limit, after, maxBytes, extra) {
+  const want = Math.min(Math.max(limit || CAPTURE_READ_DEFAULT, 1), CAPTURE_READ_MAX);
+  const entries = [];
+  let bytes = 256;
+  let nextAfter = after;
+  for (const e of list) {
+    const c = cursor(e);
+    if (c <= after) {
+      continue;
+    }
+    if (!match(e)) {
+      nextAfter = c;
+      continue;
+    }
+    const v = view(e);
+    let size = Buffer.byteLength(JSON.stringify(v)) + 1;
+    if (entries.length === 0 && bytes + size > maxBytes && v.request_headers) {
+      // One request whose headers alone pass the answer's size still reads,
+      // without them, so a reader paging with after never sticks on it.
+      delete v.request_headers;
+      delete v.response_headers;
+      v.headers_omitted = true;
+      size = Buffer.byteLength(JSON.stringify(v)) + 1;
+    }
+    if (entries.length >= want || bytes + size > maxBytes) {
+      break;
+    }
+    entries.push(v);
+    bytes += size;
+    nextAfter = c;
+  }
+  return { entries, next_after: nextAfter, ...extra };
+}
+
+function networkView(e) {
+  const v = { seq: e.seq, tab: e.tab, state: e.state, method: e.method, url: e.url, type: e.type, started_at: e.startedAt };
+  if (e.urlTruncated) {
+    v.url_truncated = true;
+  }
+  if (e.status) {
+    v.status = e.status;
+    v.status_text = e.statusText;
+  }
+  for (const [k, f] of [['mime_type', 'mimeType'], ['error', 'error'], ['initiator', 'initiator'], ['duration_ms', 'durationMS'],
+    ['encoded_bytes', 'encodedBytes'], ['request_body_bytes', 'requestBodyBytes']]) {
+    if (e[f] !== undefined && e[f] !== '') {
+      v[k] = e[f];
+    }
+  }
+  if (e.fromCache) {
+    v.from_cache = true;
+  }
+  v.request_headers = e.requestHeaders;
+  if (e.responseHeaders) {
+    v.response_headers = e.responseHeaders;
+  }
+  if (e.body) {
+    v.has_body = true;
+  }
+  return v;
+}
+
+function consoleView(e) {
+  const v = { seq: e.seq, tab: e.tab, time: e.time, level: e.level, source: e.source, text: e.text };
+  if (e.textTruncated) {
+    v.text_truncated = true;
+  }
+  if (e.url) {
+    v.url = e.url;
+    v.line = e.line;
+  }
+  return v;
+}
+
+function headerList(h) {
+  return Object.entries(h || {}).map(([name, value]) => ({ name, value }));
+}
+
+function headerValue(h, name) {
+  const k = Object.keys(h || {}).find((n) => n.toLowerCase() === name);
+  return k ? h[k] : '';
+}
+
+// harLog is HAR 1.2 of the finished and failed requests, with their bodies
+// when the session kept them.
+export function harLog(entries) {
+  return {
+    log: {
+      version: '1.2',
+      creator: { name: 'gregale-browser', version: '1' },
+      pages: [],
+      entries: entries.map((e) => {
+        let query = [];
+        try {
+          query = [...new URL(e.url).searchParams].map(([name, value]) => ({ name, value }));
+        } catch {
+          // Not a URL a parser takes (data:, blob:, a truncated one).
+        }
+        const request = { method: e.method, url: e.url, httpVersion: '', headers: headerList(e.requestHeaders), queryString: query, cookies: [],
+          headersSize: -1, bodySize: e.requestBodyBytes ?? 0 };
+        if (e.requestBody !== undefined) {
+          request.postData = { mimeType: headerValue(e.requestHeaders, 'content-type'), text: e.requestBody };
+        }
+        const content = { size: e.body ? bodyBytes(e.body.data, e.body.base64) : e.encodedBytes ?? 0, mimeType: e.mimeType || '' };
+        if (e.body) {
+          content.text = e.body.data;
+          if (e.body.base64) {
+            content.encoding = 'base64';
+          }
+        }
+        const out = {
+          startedDateTime: e.startedAt,
+          time: e.durationMS ?? 0,
+          request,
+          response: { status: e.status || 0, statusText: e.statusText || '', httpVersion: '', headers: headerList(e.responseHeaders), cookies: [],
+            content, redirectURL: headerValue(e.responseHeaders, 'location'), headersSize: -1, bodySize: e.encodedBytes ?? -1 },
+          cache: {},
+          timings: { send: 0, wait: e.durationMS ?? 0, receive: 0 },
+        };
+        if (e.error) {
+          out._error = e.error;
+        }
+        if (e.type) {
+          out._resourceType = e.type.toLowerCase();
+        }
+        return out;
+      }),
+    },
+  };
+}
+
+// capturePageCommands enable capture on an attached target: a page or an
+// iframe also auto-attaches its own children (out-of-process iframes and
+// dedicated workers), paused, so their first requests are seen too. With
+// bodies, Chromium buffers at most the session's budget of them for a page
+// and a fraction of it for an iframe or worker.
+export function capturePageCommands(type, bodies, bodiesMax = CAPTURE_BODIES_DEFAULT_MB << 20) {
+  const total = type === 'page' ? bodiesMax : Math.max(CAPTURE_BODY_MAX, Math.floor(bodiesMax / CAPTURE_CHILD_BUFFER_DIVISOR));
+  const network = ['Network.enable', bodies ? { maxTotalBufferSize: total, maxResourceBufferSize: Math.min(CAPTURE_BODY_MAX, total) } : {}];
+  if (type === 'worker') {
+    return [network, ['Runtime.enable', {}]];
+  }
+  return [network, ['Runtime.enable', {}], ['Log.enable', {}],
+    ['Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }]];
+}
+
+// watchCapture feeds a browser connection's page events into store. tabOf
+// maps a CDP session to the page target it belongs to.
+export function watchCapture(cdp, tabOf, store) {
+  const key = (s, id) => `${s || ''}:${id}`;
+  const tab = (s) => tabOf.get(s) || '';
+  cdp.on('Network.requestWillBeSent', (p, s) => store.request(key(s, p.requestId), tab(s), p));
+  cdp.on('Network.responseReceived', (p, s) => store.response(key(s, p.requestId), p));
+  cdp.on('Network.requestServedFromCache', (p, s) => store.servedFromCache(key(s, p.requestId)));
+  cdp.on('Network.loadingFinished', (p, s) => {
+    const e = store.finished(key(s, p.requestId), p);
+    if (e && store.bodies && e.method !== 'OPTIONS' && (p.encodedDataLength ?? 0) <= CAPTURE_BODY_MAX) {
+      cdp.send('Network.getResponseBody', { requestId: p.requestId }, s).then((r) => store.setBody(e, r.body, r.base64Encoded), () => {});
+    }
+  });
+  cdp.on('Network.loadingFailed', (p, s) => store.failed(key(s, p.requestId), p));
+  cdp.on('Runtime.consoleAPICalled', (p, s) => store.console(tab(s), consoleFromAPI(p)));
+  cdp.on('Runtime.exceptionThrown', (p, s) => store.console(tab(s), consoleFromException(p)));
+  cdp.on('Log.entryAdded', (p, s) => store.console(tab(s), consoleFromLog(p)));
+}
+
+// captureSocket is where start serves the capture.
+export function captureSocket(dir = stateDir()) {
+  return join(dir, 'capture.sock');
+}
+
+// captureQuery reads a capture read's query string.
+export function captureQuery(params) {
+  const int = (name) => {
+    const v = params.get(name);
+    return v === null ? undefined : Number(v);
+  };
+  return { limit: int('limit'), after: int('after') ?? 0, urlContains: params.get('url_contains') || '', errorsOnly: params.get('errors_only') === '1',
+    level: params.get('level') || 'all', entry: int('entry') };
+}
+
+// captureServer serves store on a unix socket only start's user reaches. A
+// socket it cannot serve leaves the browser running without capture reads.
+export function captureServer(store, path = captureSocket(), log = (m) => process.stderr.write(m)) {
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://capture');
+    const q = captureQuery(u.searchParams);
+    let status = 200;
+    let out;
+    try {
+      switch (u.pathname) {
+        case '/network':
+          out = store.networkPage(q);
+          break;
+        case '/console':
+          out = store.consolePage(q);
+          break;
+        case '/body':
+          out = store.body(q.entry);
+          break;
+        case '/har':
+          out = store.har();
+          break;
+        default:
+          status = 404;
+          out = { error: 'no such capture read' };
+      }
+    } catch (err) {
+      status = 409;
+      out = { error: err.message };
+    }
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(out));
+  });
+  server.on('error', (err) => log(`gregale-browser: network capture reads are off: ${err.message}\n`));
+  try {
+    rmSync(path, { force: true });
+  } catch (err) {
+    server.emit('error', err);
+    return server;
+  }
+  server.listen(path);
+  return server;
+}
+
+// captureArgs reads a capture read's flags; network's URL filter comes
+// after --, so it is never a flag.
+export function captureArgs(argv) {
+  const kind = argv[0];
+  if (!CAPTURE_KINDS.includes(kind)) {
+    throw new Error(`gregale-browser act: kind must be one of ${CAPTURE_KINDS.join(', ')}`);
+  }
+  const rest = argv.slice(1);
+  const dash = rest.indexOf('--');
+  const flags = dash >= 0 ? rest.slice(0, dash) : rest;
+  const out = { kind, timeout: 30, after: 0, urlContains: dash >= 0 ? rest[dash + 1] || '' : '', errorsOnly: false, level: 'all' };
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i];
+    if (flag === '--errors') {
+      out.errorsOnly = true;
+      continue;
+    }
+    const raw = flags[++i];
+    switch (flag) {
+      case '--level':
+        if (!CAPTURE_LEVELS.includes(raw)) {
+          throw new Error(`gregale-browser act: --level must be one of ${CAPTURE_LEVELS.join(', ')}`);
+        }
+        out.level = raw;
+        continue;
+      case '--path':
+        if (!uploadPath(raw) || !raw.endsWith('.har')) {
+          throw new Error('gregale-browser act: --path must be a clean path under /workspace ending .har');
+        }
+        out.path = raw;
+        continue;
+      case '--action-id':
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw)) {
+          throw new Error('gregale-browser act: --action-id must be a UUID');
+        }
+        out.actionId = raw;
+        continue;
+      default:
+    }
+    const value = Number(raw);
+    const zeroOK = flag === '--after';
+    if (!Number.isInteger(value) || value < (zeroOK ? 0 : 1)) {
+      throw new Error(`gregale-browser act: ${flag} needs a ${zeroOK ? 'non-negative' : 'positive'} integer`);
+    }
+    switch (flag) {
+      case '--limit':
+        out.limit = Math.min(value, CAPTURE_READ_MAX);
+        break;
+      case '--after':
+        out.after = value;
+        break;
+      case '--entry':
+        out.entry = value;
+        break;
+      case '--timeout':
+        out.timeout = value;
+        break;
+      case '--max-chars':
+        break;
+      default:
+        throw new Error(`gregale-browser act: unknown flag ${flag}`);
+    }
+  }
+  if (kind === 'network_body' && !out.entry) {
+    throw new Error('gregale-browser act network_body: missing --entry');
+  }
+  return out;
+}
+
+// captureRead asks start's capture for path.
+export function captureRead(path, socket = captureSocket()) {
+  return new Promise((resolve, reject) => {
+    const req = http.get({ socketPath: socket, path }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        let body;
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        } catch {
+          reject(new Error('the capture answered with something that is not JSON'));
+          return;
+        }
+        if (res.statusCode !== 200) {
+          reject(new Error(body.error || `the capture answered ${res.statusCode}`));
+          return;
+        }
+        resolve(body);
+      });
+    });
+    req.on('error', (err) => {
+      reject(new Error(err.code === 'ENOENT' || err.code === 'ECONNREFUSED'
+        ? "this session's browser keeps no capture (its agent-base predates network capture)" : `the capture did not answer: ${err.message}`));
+    });
+  });
+}
+
+// withTabNumbers puts the snapshot's tab numbers on entries in place of
+// target IDs; an entry of a page that is not one of the session's tabs (a
+// context a client created, a tab since closed) has none.
+export function withTabNumbers(result, tabs = readTabs()) {
+  for (const e of result.entries || []) {
+    const n = tabs.order.indexOf(e.tab) + 1;
+    if (n > 0) {
+      e.tab = n;
+    } else {
+      delete e.tab;
+    }
+  }
+  return result;
+}
+
+// captureAct runs one capture read and returns act's answer.
+export async function captureAct(args, { socket = captureSocket(), tabs = readTabs, free = freeBytes, now = Date.now } = {}) {
+  const q = new URLSearchParams();
+  switch (args.kind) {
+    case 'network':
+      q.set('after', String(args.after));
+      if (args.limit) {
+        q.set('limit', String(args.limit));
+      }
+      if (args.urlContains) {
+        q.set('url_contains', args.urlContains);
+      }
+      if (args.errorsOnly) {
+        q.set('errors_only', '1');
+      }
+      return withTabNumbers(await captureRead(`/network?${q}`, socket), tabs());
+    case 'console':
+      q.set('after', String(args.after));
+      q.set('level', args.level);
+      if (args.limit) {
+        q.set('limit', String(args.limit));
+      }
+      return withTabNumbers(await captureRead(`/console?${q}`, socket), tabs());
+    case 'network_body':
+      return captureRead(`/body?entry=${args.entry}`, socket);
+    default: {
+      const har = await captureRead('/har', socket);
+      const path = args.path || `/workspace/gregale-${now()}.har`;
+      const text = JSON.stringify(har);
+      const bytes = Buffer.byteLength(text);
+      const dir = path.slice(0, path.lastIndexOf('/'));
+      mkdirSync(dir, { recursive: true });
+      if (free(dir) - bytes < HAR_FREE_RESERVE) {
+        throw new Error(`the HAR file (${bytes} bytes) would leave the workspace under ${HAR_FREE_RESERVE >> 20} MiB free`);
+      }
+      const tmp = `${path}.tmp-${process.pid}`;
+      try {
+        writeFileSync(tmp, text, { mode: 0o644 });
+        renameSync(tmp, path);
+      } catch (err) {
+        rmSync(tmp, { force: true });
+        throw new Error(`the HAR file was not written: ${err.message}`);
+      }
+      return { path, entries: har.log.entries.length, bytes };
+    }
+  }
+}
+
+// captureActMain is act for a capture read: it reads, never touches a page,
+// and runs while a person holds control.
+async function captureActMain(argv) {
+  let code = 0;
+  let began = false;
+  let args;
+  let timer;
+  try {
+    args = captureArgs(argv);
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`gregale-browser act ${args.kind}: no answer within ${args.timeout} s`)), args.timeout * 1000);
+    });
+    recordEvent('action', { action_id: args.actionId, kind: args.kind });
+    began = true;
+    const out = await Promise.race([captureAct(args), late]);
+    process.stdout.write(JSON.stringify(out) + '\n');
+  } catch (err) {
+    console.log(err.message);
+    code = 1;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (began) {
+    recordEvent('action_end', { action_id: args.actionId, exit_code: code });
+  }
+  process.exit(code);
+}
+
 async function main(argv) {
+  if (argv[0] === 'act' && CAPTURE_KINDS.includes(argv[1])) {
+    await captureActMain(argv.slice(1));
+    return;
+  }
   if (argv[0] === 'act') {
     await actMain(argv.slice(1));
     return;

@@ -109,6 +109,9 @@ type Sandbox struct {
 	// Device is the device a browser session renders as
 	// (ADR-20261205144118 §1).
 	Device SessionDevice
+	// CaptureBodies says the browser session keeps bodies in its network
+	// capture (ADR-20261206083500 §3).
+	CaptureBodies bool
 }
 
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
@@ -125,7 +128,10 @@ type SandboxAdmission struct {
 	Locale SessionLocale
 	// Device is a browser session's device, a preset already resolved
 	// (ADR-20261205144118 §1).
-	Device         SessionDevice
+	Device SessionDevice
+	// CaptureBodies keeps bodies in a browser session's network capture
+	// (ADR-20261206083500 §3).
+	CaptureBodies  bool
 	AccountID      string
 	TenantID       string
 	Kind           string
@@ -283,7 +289,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		ImageRef: optText(a.ImageRef), ImageJobID: optText(a.ImageJobID), TemplateID: optText(a.TemplateID), Browser: a.Browser,
 		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
 		EgressProxyID: optText(a.EgressProxyID), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
-		Timezone: optText(a.Locale.Timezone)}
+		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies}
 	params.GeoLatitude, params.GeoLongitude, params.GeoAccuracyM = a.Locale.geoParams()
 	params.Device, params.UserAgent = optText(a.Device.Device), optText(a.Device.UserAgent)
 	params.ViewportWidth, params.ViewportHeight, params.ViewportScale, params.ViewportMobile = a.Device.viewportParams()
@@ -525,8 +531,9 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, VCPU: int(row.Vcpu), VolumeGB: int(row.VolumeGb),
 		PauseRequestedAt: optTime(row.PauseRequestedAt), ResumeRequestedAt: optTime(row.ResumeRequestedAt), PausedAt: optTime(row.PausedAt),
 		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, StoredBytes: row.StoredBytes,
-		Locale: localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
-		Device: deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent)}
+		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
+		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
+		CaptureBodies: row.BrowserCaptureBodies}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {
 		return Sandbox{}, fmt.Errorf("decode sandbox labels: %w", err)
 	}

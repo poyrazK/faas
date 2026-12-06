@@ -76,6 +76,9 @@ class FakeGregale:
         self.session_env: Optional[Dict[str, str]] = None
         self.code: List[Dict[str, Any]] = []
         self.browser_running = False
+        self.actions: List[Dict[str, Any]] = []
+        self.action_results: Dict[int, Dict[str, Any]] = {}
+        self.action_polls: List[str] = []
 
     def view(self) -> Dict[str, Any]:
         v: Dict[str, Any] = {
@@ -120,6 +123,15 @@ class FakeGregale:
                     return js(201, {"forks": [{**self.view(), "id": FORK, "state": "queued", "kind": "ephemeral"}]})
                 self.state = "pausing" if op == "/pause" else "resuming"
                 return js(202, self.view())
+            if method == "POST" and path == f"{base}/actions":
+                self.actions.append(json.loads(text))
+                return js(202, {"sandbox_id": ID, "seq": len(self.actions), "state": "pending"})
+            if method == "GET" and path.startswith(f"{base}/actions/"):
+                seq = int(path.rsplit("/", 1)[1])
+                self.action_polls.append(query.get("wait", ""))
+                if len(self.action_polls) == 1:
+                    return js(200, {"sandbox_id": ID, "seq": seq, "state": "running"})
+                return js(200, {"sandbox_id": ID, "seq": seq, "state": "done", **self.action_results[seq]})
             if method == "GET" and path == "/v1/sandboxes":
                 return js(200, {"items": [self.view()], "next_before": ""})
             if path == f"/v1/sandboxes/{MISSING}":
@@ -346,6 +358,36 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(self.fake.ports[-1], {"port": 9222, "visibility": "private"})
         sbx.browser()
         self.assertEqual(len(self.fake.execs), 4, "a running browser is not started again")
+
+    def test_browser_capture_reads(self) -> None:
+        # adr: 20261206083500 §3, §5
+        sbx = Sandbox.create("base", network="web", browser=True, capture_bodies=True, **self.opts)
+        self.assertEqual(self.fake.created["capture_bodies"], True)
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", capture_bodies=True, **self.opts)
+        page = {"entries": [{"seq": 4, "state": "done", "method": "GET", "url": "https://a.test/"}], "next_after": 4, "dropped": 0, "pending": 0}
+        self.fake.action_results = {
+            1: {"exit_code": 0, "result": page},
+            2: {"exit_code": 0, "result": {"entries": [], "next_after": 0, "dropped": 0}},
+            3: {"exit_code": 0, "result": {"entry": 4, "encoding": "text", "body": "{}"}},
+            4: {"exit_code": 0, "result": {"path": "/workspace/x.har", "entries": 1, "bytes": 10}},
+            5: {"exit_code": 1, "output": "request 9 is not in the capture"},
+        }
+        self.assertEqual(sbx.browser_network(errors_only=True, url_contains="a.test", after=2), page)
+        self.assertEqual(self.fake.action_polls[:2], ["20", "20"], "a read is polled until it ends")
+        self.assertEqual(sbx.browser_console(level="error")["next_after"], 0)
+        self.assertEqual(sbx.browser_network_body(4)["body"], "{}")
+        self.assertEqual(sbx.browser_har("/workspace/x.har")["entries"], 1)
+        with self.assertRaises(SandboxException) as gone:
+            sbx.browser_network_body(9)
+        self.assertIn("not in the capture", str(gone.exception))
+        self.assertEqual(self.fake.actions, [
+            {"kind": "network", "after": 2, "url_contains": "a.test", "errors_only": True},
+            {"kind": "console", "level": "error"},
+            {"kind": "network_body", "entry": 4},
+            {"kind": "har", "path": "/workspace/x.har"},
+            {"kind": "network_body", "entry": 9},
+        ])
 
     def test_foreground_commands_answer_stream_and_raise(self) -> None:
         sbx = Sandbox.create(**self.opts)
