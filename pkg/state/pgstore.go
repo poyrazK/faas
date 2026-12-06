@@ -29591,6 +29591,10 @@ func (s *PgStore) DeleteAccount(ctx context.Context, id string) error {
 		{"request_analytics_minutes", `delete from request_analytics_minutes where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
 		{"request_analytics_hours", `delete from request_analytics_hours where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
 		{"request_analytics_rollup_gaps", `delete from request_analytics_rollup_gaps where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
+		// Rollups of the account's apps purged before the purge removed
+		// rollups: the app row is gone, but the rows still name the account.
+		{"request_analytics_minutes", `delete from request_analytics_minutes m where m.account_id = $1 and not exists (select 1 from apps a where a.id = m.app_id)`},
+		{"request_analytics_hours", `delete from request_analytics_hours h where h.account_id = $1 and not exists (select 1 from apps a where a.id = h.app_id)`},
 		// No FK either: the app purge deletes it, account erasure did not.
 		{"debug_regression_observations", `delete from debug_regression_observations where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
 	} {

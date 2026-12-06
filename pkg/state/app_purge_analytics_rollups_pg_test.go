@@ -7,7 +7,42 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/state"
 )
+
+// A flush apid still held when the app was purged writes nothing for it, so
+// its rollups do not come back; live apps in the same flush still land.
+func TestPgRequestAnalyticsFlushSkipsPurgedApp(t *testing.T) {
+	st, pool, ctx := pgStoreWithPool(t)
+	acct, app, dep := seedLiveDeploy(t, st, ctx)
+	at := time.Now().UTC().Truncate(time.Minute).Add(-5 * time.Minute)
+	live, purged := uuid.MustParse(app), uuid.New()
+	rows := make([]state.RequestAnalyticsRollup, 0, 2)
+	for _, id := range []uuid.UUID{live, purged} {
+		row := state.RequestAnalyticsRollup{AppID: id, AccountID: uuid.MustParse(acct), DeploymentID: uuid.MustParse(dep),
+			BucketStart: at, DimensionKind: "route", Dimension: "/", Method: "GET", Status: 200, Requests: 1}
+		row.LatencyHist[0] = 1
+		rows = append(rows, row)
+	}
+	if err := st.AddRequestAnalyticsRollups(ctx, rows, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordRequestAnalyticsRollupGaps(ctx, []state.RequestAnalyticsGap{{AppID: live, Minute: at}, {AppID: purged, Minute: at}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"request_analytics_minutes", "request_analytics_hours", "request_analytics_rollup_gaps"} {
+		for id, want := range map[uuid.UUID]int{live: 1, purged: 0} {
+			var n int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE app_id = $1`, id).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n != want {
+				t.Errorf("%s rows for app %s = %d, want %d", table, id, n, want)
+			}
+		}
+	}
+}
 
 // The analytics rollups of a purged app's requests go with its raw
 // telemetry. None of these tables has an FK to apps, so on production

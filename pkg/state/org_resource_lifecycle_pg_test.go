@@ -459,6 +459,16 @@ VALUES ($1, date_trunc('hour', now()), 'route', '/', 'GET', 200, $2, $3, 1, 0, 0
 			t.Fatalf("seed rollup gap: %v", err)
 		}
 	}
+	// Rollups of an app the account purged before the purge removed them:
+	// its app row is gone, but the rows still name the account.
+	purgedEarlier := uuid.NewString()
+	for _, table := range []string{"request_analytics_minutes", "request_analytics_hours"} {
+		if _, err := pool.Exec(ctx, `INSERT INTO `+table+` (app_id, bucket_start, dimension_kind, dimension, method, status, deployment_id, account_id,
+  requests, error_requests, cold_boots, request_time_ms, latency_max_ms, latency_hist)
+VALUES ($1, date_trunc('hour', now()), 'route', '/', 'GET', 200, $2, $3, 1, 0, 0, 5, 5, array_fill(0::bigint, ARRAY[45]))`, purgedEarlier, uuid.NewString(), f.actor.ID); err != nil {
+			t.Fatalf("seed %s of an earlier purged app: %v", table, err)
+		}
+	}
 	if err := store.RemoveOrgMember(ctx, f.org.ID, f.actor.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -482,6 +492,11 @@ VALUES ($1, date_trunc('hour', now()), 'route', '/', 'GET', 200, $2, $3, 1, 0, 0
 		}
 		if got := count(table, f.app.ID); got != 1 {
 			t.Errorf("%s rows of the company app after its creator's erasure = %d, want 1", table, got)
+		}
+	}
+	for _, table := range []string{"request_analytics_minutes", "request_analytics_hours"} {
+		if got := count(table, purgedEarlier); got != 0 {
+			t.Errorf("%s rows of an app purged before the erasure = %d, want 0", table, got)
 		}
 	}
 }
