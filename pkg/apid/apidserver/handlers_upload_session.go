@@ -985,7 +985,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, api.ErrCapacity("could not read deployment"))
 		return
 	}
-	s.auditDeploymentSchedule(r, acct, app, d, scheduleResult)
+	s.auditDeploymentSchedule(r, acct, app, d, sched, scheduleResult)
 	writeJSON(w, http.StatusCreated, s.deploymentResponse(r.Context(), d, app))
 }
 
