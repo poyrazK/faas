@@ -2838,10 +2838,12 @@ func (h *Harness) MeterdLogs() string {
 
 // DaemonLogs returns the captured stdout/stderr of the named daemon
 // subprocess (its binary's base name, such as "imaged"), or "" when it was
-// not started. Like MeterdLogs, the buffer keeps growing: poll it.
+// not started. A daemon launched through a wrapper (imaged runs under
+// setpriv) is found by its binary among the arguments, as stop() does. Like
+// MeterdLogs, the buffer keeps growing: poll it.
 func (h *Harness) DaemonLogs(name string) string {
 	for _, p := range h.procs {
-		if filepath.Base(p.Path) != name {
+		if !procRuns(p, name) {
 			continue
 		}
 		if buf, ok := p.Stdout.(*safeBuffer); ok {
@@ -2849,6 +2851,18 @@ func (h *Harness) DaemonLogs(name string) string {
 		}
 	}
 	return ""
+}
+
+func procRuns(p *exec.Cmd, name string) bool {
+	if filepath.Base(p.Path) == name {
+		return true
+	}
+	for _, arg := range p.Args {
+		if filepath.Base(arg) == name {
+			return true
+		}
+	}
+	return false
 }
 
 // VmmdLogs returns the captured stdout/stderr of the vmmd subprocess.
