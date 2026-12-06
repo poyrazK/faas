@@ -111,7 +111,7 @@ The charge is capped at `ram_mb` + 8 MB.
 - Host page cache (`file`) is excluded: it's reclaimable, and finding 4 shows it overstates a session by up to 450 MB.
 - vmmd reports the figure as `InstanceStats.charge_bytes` from each VM's `memory.stat`, forwarded on the capacity stream (#8488). schedd keeps it per VM for every VM, VMs without an instances row included (`Reader.VMCharge`), and uses `memory.current` for a VM whose vmmd predates the field.
 - The start charge covers a session only while its VM may still be booting: admitted after the latest sample, or within `SandboxStartChargeGraceSec` (30 s) before it. A session the samples still miss after that, and every session while the samples are stale, is charged `ram_mb` + 8 MB, because the node measurement never includes it.
-- vmmd streams to its own schedd only, so samples reach the schedd local to the session's node. A schedd admitting for another node therefore charges that node's sessions `ram_mb` + 8 MB, as today: the switch goes on the pool node's local schedd.
+- vmmd streams to its own schedd only, so samples reach the schedd local to the session's node. Production admits sessions on the control-plane schedd, which places them on the pool node, so the pool node's schedd publishes each VM's charge in its node memory report (ADR 20261101091815) and the admitting schedd reads them (amendment 1). Without fresh published charges the admitting schedd has none of the node's VMs, and charges them `ram_mb` + 8 MB once their start grace ends.
 - The placement chooser uses the same terms (start charge, ceiling less the headroom), so it never picks a node Admit then refuses.
 - Without a fresh node measurement, the node falls back to reservations and every session counts at `ram_mb` + 8 MB again.
 
@@ -267,3 +267,18 @@ Each step is a PR behind its own switch, off by default. A step goes on in produ
 - Should a sandbox node keep a small app reserve, or none? This ADR assumes none.
 - Is a fixed thaw headroom enough, or should admission also count how many sessions sit reclaimed, since those are what can grow back at once (§4)?
 - Does pause-on-pressure need a per-account fairness rule, so one account's idle sessions are paused before another's?
+
+## Amendment 1 (2026-12-06): per-VM charges reach the admitting scheduler
+
+**Finding.** On production (rc.398) the control-plane schedd admits every sandbox session and places it on bhs-3 (`FAAS_SCHEDD_AGENT_RUN_NODES`), but vmmd on bhs-3 streams its per-VM stats only to bhs-3's schedd. With the switch on the control plane, every session would go unsampled and be charged `ram_mb` + 8 MB after `SandboxStartChargeGraceSec`. With it on bhs-3, nothing changes, because bhs-3's schedd doesn't admit sessions. Measured on 2026-12-06, a session that did work fell from 1030 MB to 78 MB once frozen and compressed. The control plane couldn't see it.
+
+**Decision.** With `FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE=1`, a schedd that owns a node publishes each VM's charge with its node memory report, every `NodeMemoryReportSeconds`:
+- `node_memory_reports.vm_charge_mb` maps instance id to MB;
+- `vm_charge_at` is when vmmd's stats were read.
+
+A schedd charging sessions on a peer node uses the published charges, if `vm_charge_at` is at most `NodeMemoryPeerMaxAgeSeconds` old. Otherwise it uses its own reading, as before. Charges, grace and fallbacks are unchanged. The switch goes on both the pool node's schedd, which publishes, and the admitting schedd.
+- Freshness is judged by `vm_charge_at`, not `measured_at`. A previous schedd still upserts the row without the new columns, so it leaves the old charges in place. Those age out instead of looking fresh.
+- A node with no VMs publishes an empty set, so its new sessions keep the start charge within the grace.
+- The control plane's sandbox charges are at most ~6 s staler than local samples (2 s vmmd tick, 2 s report, 2 s read). That gap is well inside the 30 s grace and the 10% thaw headroom.
+
+**Rejected.** Moving sandbox admission to the pool node's schedd. That would change which schedd admits and owns agent runs, and it would need separate routing for each pool node. The report path already carries node memory between schedulers.

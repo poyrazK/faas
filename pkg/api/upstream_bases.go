@@ -23,13 +23,41 @@ type UpstreamBase struct {
 	Tags []string
 }
 
-// UpstreamBaseCatalog is the curated list (owner decision 2026-12-05): the
-// Node and Python images customers build on most. Only linux/amd64 is indexed.
+// UpstreamBaseCatalog is the curated list (owner decisions 2026-12-05 and
+// 2026-12-06): the Node, Python, Bun, Java, Debian and .NET images customers
+// build on most. Only
+// linux/amd64 is indexed. A moving alias (lts-*) belongs to the entry named
+// for the version it points at today; move it when the upstream moves it, so
+// a base's name always says what is inside.
 var UpstreamBaseCatalog = []UpstreamBase{
 	{Name: "node22-alpine", Repository: "docker.io/library/node", Tags: []string{"22-alpine"}},
-	{Name: "node24-alpine", Repository: "docker.io/library/node", Tags: []string{"24-alpine", "lts-alpine"}},
+	{Name: "node24-alpine", Repository: "docker.io/library/node", Tags: []string{"24-alpine"}},
+	{Name: "node26-alpine", Repository: "docker.io/library/node", Tags: []string{"26-alpine", "lts-alpine"}},
+	{Name: "node24-slim", Repository: "docker.io/library/node", Tags: []string{"24-slim"}},
+	{Name: "node26-slim", Repository: "docker.io/library/node", Tags: []string{"26-slim", "lts-slim"}},
 	{Name: "python312-slim", Repository: "docker.io/library/python", Tags: []string{"3.12-slim"}},
 	{Name: "python313-slim", Repository: "docker.io/library/python", Tags: []string{"3.13-slim"}},
+	{Name: "python314-slim", Repository: "docker.io/library/python", Tags: []string{"3.14-slim"}},
+	{Name: "bun1-alpine", Repository: "docker.io/oven/bun", Tags: []string{"1-alpine"}},
+	// Java: the full JRE is what makes a JVM image too large for a plan's
+	// app layer (docs/deploy-spring-boot.md); shared, only the jar remains.
+	{Name: "temurin21-jre", Repository: "docker.io/library/eclipse-temurin", Tags: []string{"21-jre"}},
+	{Name: "temurin25-jre", Repository: "docker.io/library/eclipse-temurin", Tags: []string{"25-jre"}},
+	// The usual final stage of jlink, Go and Rust multi-stage builds.
+	{Name: "debian12-slim", Repository: "docker.io/library/debian", Tags: []string{"bookworm-slim"}},
+	{Name: "debian13-slim", Repository: "docker.io/library/debian", Tags: []string{"trixie-slim"}},
+	// .NET 10 (LTS; .NET 8 left support 2026-11). The first non-Docker Hub base.
+	{Name: "dotnet10-aspnet", Repository: "mcr.microsoft.com/dotnet/aspnet", Tags: []string{"10.0"}},
+}
+
+// HasTag reports whether tag is one of the tags b polls.
+func (b UpstreamBase) HasTag(tag string) bool {
+	for _, t := range b.Tags {
+		if t == tag {
+			return true
+		}
+	}
+	return false
 }
 
 const (
