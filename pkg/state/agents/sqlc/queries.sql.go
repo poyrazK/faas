@@ -2175,7 +2175,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
-  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies,
+  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs,
   requires_app_read,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
@@ -2238,6 +2238,7 @@ type GetSandboxSessionRow struct {
 	ViewportMobile       pgtype.Bool
 	UserAgent            string
 	BrowserCaptureBodies bool
+	BrowserDialogs       string
 	RequiresAppRead      bool
 	StoredBytes          int64
 }
@@ -2292,6 +2293,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.ViewportMobile,
 		&i.UserAgent,
 		&i.BrowserCaptureBodies,
+		&i.BrowserDialogs,
 		&i.RequiresAppRead,
 		&i.StoredBytes,
 	)
@@ -2331,7 +2333,8 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(ep.sealed_url, ''::bytea)::bytea AS egress_proxy_sealed,
   coalesce(sb.locale, '')::text AS locale, coalesce(sb.timezone, '')::text AS timezone, sb.geo_latitude, sb.geo_longitude, sb.geo_accuracy_m,
   coalesce(sb.device, '')::text AS device, sb.viewport_width, sb.viewport_height, sb.viewport_scale, sb.viewport_mobile,
-  coalesce(sb.user_agent, '')::text AS user_agent, sb.browser_capture_bodies
+  coalesce(sb.user_agent, '')::text AS user_agent, sb.browser_capture_bodies,
+  coalesce(sb.browser_dialogs, '')::text AS browser_dialogs
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
  LEFT JOIN sandbox_egress_proxies ep ON ep.id=sb.egress_proxy_id AND ep.account_id=sb.account_id
  LEFT JOIN sandbox_session_captures cap ON (sb.fork_capture_id IS NOT NULL AND cap.id=sb.fork_capture_id)
@@ -2404,6 +2407,7 @@ type GetSandboxSessionClaimRow struct {
 	ViewportMobile           pgtype.Bool
 	UserAgent                string
 	BrowserCaptureBodies     bool
+	BrowserDialogs           string
 }
 
 // A session that starts from a persisted workspace carries its archive's
@@ -2469,6 +2473,7 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.ViewportMobile,
 		&i.UserAgent,
 		&i.BrowserCaptureBodies,
+		&i.BrowserDialogs,
 	)
 	return i, err
 }
@@ -3278,13 +3283,13 @@ const insertSandboxFork = `-- name: InsertSandboxFork :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key)
+  browser_capture_bodies,browser_dialogs,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
   src.egress_proxy_id, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
-  src.browser_capture_bodies,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
+  src.browser_capture_bodies,src.browser_dialogs,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key
  FROM sandbox_sessions src WHERE src.id=$5::text::uuid AND src.account_id=$6::text::uuid
 RETURNING id::text AS id
@@ -3302,8 +3307,8 @@ type InsertSandboxForkParams struct {
 // A fork is a new session with its source's machine, network, image and
 // volume size, action cap (ADR-20261203195815 §4), locale, timezone and
 // location (ADR-20261204171327 §1), device (ADR-20261205144118 §1) and
-// body capture (ADR-20261206083500 §3), queued until its capture is
-// uploaded.
+// body capture (ADR-20261206083500 §3) and dialog policy
+// (ADR-20261206152828 §2), queued until its capture is uploaded.
 func (q *Queries) InsertSandboxFork(ctx context.Context, db DBTX, arg InsertSandboxForkParams) (string, error) {
 	row := db.QueryRow(ctx, insertSandboxFork,
 		arg.Kind,
@@ -3322,7 +3327,7 @@ const insertSandboxSession = `-- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
   image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key)
+  browser_capture_bodies,browser_dialogs,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
@@ -3332,9 +3337,9 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $24::integer,$25::text,$26::text,$27::double precision,
   $28::double precision,$29::integer,$30::text,
   $31::integer,$32::integer,$33::double precision,
-  $34::boolean,$35::text,$36::boolean,$37::boolean,
-  $38::text,$39::text,
-  $40::text,$41::integer,$42::text)
+  $34::boolean,$35::text,$36::boolean,$37::text,$38::boolean,
+  $39::text,$40::text,
+  $41::text,$42::integer,$43::text)
 RETURNING id::text AS id
 `
 
@@ -3375,6 +3380,7 @@ type InsertSandboxSessionParams struct {
 	ViewportMobile              pgtype.Bool
 	UserAgent                   pgtype.Text
 	BrowserCaptureBodies        bool
+	BrowserDialogs              pgtype.Text
 	RequiresAppRead             bool
 	PinnedTemplateRootfsKey     pgtype.Text
 	PinnedTemplateStartCmd      pgtype.Text
@@ -3421,6 +3427,7 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.ViewportMobile,
 		arg.UserAgent,
 		arg.BrowserCaptureBodies,
+		arg.BrowserDialogs,
 		arg.RequiresAppRead,
 		arg.PinnedTemplateRootfsKey,
 		arg.PinnedTemplateStartCmd,
@@ -4562,7 +4569,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
-  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies,
+  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs,
   requires_app_read,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
@@ -4632,6 +4639,7 @@ type ListSandboxSessionsRow struct {
 	ViewportMobile       pgtype.Bool
 	UserAgent            string
 	BrowserCaptureBodies bool
+	BrowserDialogs       string
 	RequiresAppRead      bool
 	StoredBytes          int64
 }
@@ -4699,6 +4707,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.ViewportMobile,
 			&i.UserAgent,
 			&i.BrowserCaptureBodies,
+			&i.BrowserDialogs,
 			&i.RequiresAppRead,
 			&i.StoredBytes,
 		); err != nil {
@@ -7318,7 +7327,15 @@ SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesc
   -- kept a screenshot asked for one, and the screen it was scaled from.
   EXISTS (SELECT 1 FROM sandbox_actions s WHERE s.session_id = sb.id AND s.args @> '{"screenshot": true}')::boolean AS last_shot,
   coalesce((SELECT s.args->>'scale_from' FROM sandbox_actions s WHERE s.session_id = sb.id AND s.args @> '{"screenshot": true}'
-    ORDER BY s.seq DESC LIMIT 1), '')::text AS last_shot_scale_from
+    ORDER BY s.seq DESC LIMIT 1), '')::text AS last_shot_scale_from,
+  -- Amendment 19: the session's last action that kept a screenshot, which a
+  -- zoom crops, and the screen its points were scaled from.
+  coalesce((SELECT k.seq FROM sandbox_actions k WHERE k.session_id = sb.id AND k.screenshot_key IS NOT NULL
+    AND k.screenshot_bytes > 0 ORDER BY k.seq DESC LIMIT 1), 0)::integer AS kept_shot_seq,
+  coalesce((SELECT k.args->>'scale_from' FROM sandbox_actions k WHERE k.session_id = sb.id AND k.screenshot_key IS NOT NULL
+    AND k.screenshot_bytes > 0 ORDER BY k.seq DESC LIMIT 1), '')::text AS kept_shot_scale_from,
+  coalesce((SELECT s.seq FROM sandbox_actions s WHERE s.session_id = sb.id AND s.args @> '{"screenshot": true}'
+    ORDER BY s.seq DESC LIMIT 1), 0)::integer AS last_shot_seq
  FROM sandbox_sessions sb JOIN sandbox_actions a ON a.session_id = sb.id AND a.seq = 1
  WHERE sb.id = $2::text::uuid AND sb.account_id = $3::text::uuid
 `
@@ -7341,6 +7358,9 @@ type SandboxActionThreadRow struct {
 	DesktopResolution string
 	LastShot          bool
 	LastShotScaleFrom string
+	KeptShotSeq       int32
+	KeptShotScaleFrom string
+	LastShotSeq       int32
 }
 
 // ADR-20261117065818 §3: the thread a gregale_browser session answers (its
@@ -7362,6 +7382,9 @@ func (q *Queries) SandboxActionThread(ctx context.Context, db DBTX, arg SandboxA
 		&i.DesktopResolution,
 		&i.LastShot,
 		&i.LastShotScaleFrom,
+		&i.KeptShotSeq,
+		&i.KeptShotScaleFrom,
+		&i.LastShotSeq,
 	)
 	return i, err
 }

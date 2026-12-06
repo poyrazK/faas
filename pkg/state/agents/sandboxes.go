@@ -115,6 +115,9 @@ type Sandbox struct {
 	// CaptureBodies says the browser session keeps bodies in its network
 	// capture (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// Dialogs is the browser session's dialog policy (ADR-20261206152828
+	// §2); "" is auto.
+	Dialogs string
 }
 
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
@@ -143,7 +146,10 @@ type SandboxAdmission struct {
 	Device SessionDevice
 	// CaptureBodies keeps bodies in a browser session's network capture
 	// (ADR-20261206083500 §3).
-	CaptureBodies  bool
+	CaptureBodies bool
+	// Dialogs is a browser session's dialog policy (ADR-20261206152828
+	// §2); "" is auto.
+	Dialogs        string
 	AccountID      string
 	TenantID       string
 	Kind           string
@@ -325,7 +331,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		ImageRef: optText(a.ImageRef), ImageJobID: optText(a.ImageJobID), TemplateID: optText(a.TemplateID), Browser: a.Browser,
 		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
 		EgressProxyID: optText(a.EgressProxyID), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
-		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, RequiresAppRead: requiresAppRead}
+		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs)}
 	if requiresAppRead && a.ImageJobID != "" {
 		key, err := s.q.LockReadySandboxRegistryImage(ctx, tx, sqlc.LockReadySandboxRegistryImageParams{
 			JobID: a.ImageJobID, AccountID: a.AccountID, ImageRef: a.ImageRef,
@@ -611,7 +617,7 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, StoredBytes: row.StoredBytes,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
-		CaptureBodies: row.BrowserCaptureBodies}
+		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {
 		return Sandbox{}, fmt.Errorf("decode sandbox labels: %w", err)
 	}

@@ -398,6 +398,10 @@ type CreateSandboxRequest struct {
 	// CaptureBodies keeps response and request bodies in the browser
 	// session's network capture (ADR-20261206083500 §3).
 	CaptureBodies bool `json:"capture_bodies,omitempty"`
+	// Dialogs is how the browser session answers its pages' JavaScript
+	// dialogs (ADR-20261206152828 §2): one of SandboxBrowserDialogPolicies,
+	// "" for auto.
+	Dialogs string `json:"dialogs,omitempty"`
 	// Pull and RegistryAuth go with Image, as on image runs: "always"
 	// re-pulls a cached image so a moved tag resolves again, and
 	// RegistryAuth is stored sealed on the image's runner job for its
@@ -821,6 +825,9 @@ type Sandbox struct {
 	// CaptureBodies says the browser session keeps bodies in its network
 	// capture (ADR-20261206083500 §3).
 	CaptureBodies bool `json:"capture_bodies,omitempty"`
+	// Dialogs is the browser session's dialog policy (ADR-20261206152828
+	// §2); "" is auto.
+	Dialogs string `json:"dialogs,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a
@@ -1146,6 +1153,9 @@ type SandboxActionRequest struct {
 	// limit, after, url_contains and errors_only, console's limit, after
 	// and level, network_body's entry, and har's path.
 	SandboxBrowserCapture
+	// Dialog answers the tab's open JavaScript dialog, or the first one the
+	// action opens (ADR-20261206152828 §3).
+	Dialog *SandboxBrowserDialogAnswer `json:"dialog,omitempty"`
 }
 
 // SandboxBrowserProfileRef names a browser profile and how a session holds

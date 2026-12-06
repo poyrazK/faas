@@ -67,6 +67,9 @@ type SandboxClaim struct {
 	// CaptureBodies keeps bodies in the browser's network capture
 	// (ADR-20261206083500 §3); its start command carries it.
 	CaptureBodies bool
+	// Dialogs is how the browser answers its pages' JavaScript dialogs
+	// (ADR-20261206152828 §2), "" for auto; its start command carries it.
+	Dialogs string
 	// Task is the session's sandbox task, if it is one
 	// (ADR-20261116182615 §3).
 	Task *SandboxTask
@@ -246,7 +249,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		CreatedAt: row.CreatedAt.Time.UTC(), Preset: row.Preset,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
-		CaptureBodies: row.BrowserCaptureBodies,
+		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs,
 		SandboxLease: SandboxLease{CloseRequested: row.CloseRequested, IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second,
 			ExpiresAt: row.ExpiresAt.Time.UTC()}}, nil
 }

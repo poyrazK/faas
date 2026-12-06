@@ -89,3 +89,38 @@ func TestAgentNodeSlice(t *testing.T) {
 		t.Errorf("AgentGatewayAddress = %v, %v", gw, err)
 	}
 }
+
+// adr: 20261117185346 amendment 2026-12-06 — a gateway placed on a compute
+// host names that host and none of a gateway host's fields.
+func TestAgentEgressGatewayValidateNode(t *testing.T) {
+	ok := AgentEgressGateway{TunnelCIDR: "10.78.0.0/16", Proxy: true, Node: "fsn-2"}
+	if errs := ok.validate("203.0.113.0/24", nil); len(errs) != 0 {
+		t.Fatalf("valid node-placed gateway rejected: %v", errs)
+	}
+	if got := ok.ClientEndpoint(); got != "10.79.255.2:51821" {
+		t.Errorf("ClientEndpoint = %q", got)
+	}
+	for _, tc := range []struct {
+		name, field string
+		mutate      func(*AgentEgressGateway)
+		overlay     string
+	}{
+		{"endpoint", "endpoint", func(g *AgentEgressGateway) { g.Endpoint = "gw.example.net:51821" }, ""},
+		{"public key", "public_key", func(g *AgentEgressGateway) { g.PublicKey = testAgentGatewayKey }, ""},
+		{"ssh host", "ssh_host", func(g *AgentEgressGateway) { g.SSHHost = "gw.example.net" }, ""},
+		{"addresses", "addresses", func(g *AgentEgressGateway) { g.Addresses = []string{"198.51.100.7"} }, ""},
+		{"no slice", "node", func(g *AgentEgressGateway) { g.Node = "gateway" }, ""},
+		{"links overlap the tunnel", "node", func(g *AgentEgressGateway) { g.TunnelCIDR = "10.79.0.0/16" }, ""},
+		{"links overlap the overlay", "node", func(*AgentEgressGateway) {}, "10.79.255.0/24"},
+		{"tunnel still checked", "tunnel_cidr", func(g *AgentEgressGateway) { g.TunnelCIDR = "10.100.0.0/16" }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := ok
+			tc.mutate(&g)
+			errs := g.validate(tc.overlay, nil)
+			if len(errs) == 0 || !strings.Contains(errs.Error(), "egress.agent_gateway."+tc.field) {
+				t.Fatalf("errs = %v, want a %s error", errs, tc.field)
+			}
+		})
+	}
+}

@@ -18518,6 +18518,7 @@ type SandboxSession struct {
 	ViewportMobile              pgtype.Bool
 	UserAgent                   pgtype.Text
 	BrowserCaptureBodies        bool
+	BrowserDialogs              pgtype.Text
 	PlacedInstanceID            pgtype.Text
 	RequiresAppRead             bool
 	PinnedTemplateRootfsKey     pgtype.Text
