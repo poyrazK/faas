@@ -45976,7 +45976,11 @@ SELECT EXISTS (
  ) OR EXISTS (
  SELECT 1 FROM environment_build_artifact_pins p JOIN source_build_rootfs f ON f.id=p.artifact_id
  WHERE f.input_snapshot->>'storage_key'=$2::text
- ) OR EXISTS (SELECT 1 FROM environment_recovery_retained_keys p WHERE p.storage_key=$2::text) AS referenced
+ ) OR EXISTS (SELECT 1 FROM environment_recovery_retained_keys p WHERE p.storage_key=$2::text)
+ OR EXISTS (
+    SELECT 1 FROM sandbox_sessions sb WHERE sb.state NOT IN ('closed', 'failed', 'expired')
+       AND (sb.pinned_template_rootfs_key = $2::text OR sb.pinned_registry_rootfs_key = $2::text)
+ ) AS referenced
 `
 
 type LayerArtifactHasReferencesParams struct {
@@ -83499,8 +83503,11 @@ func (q *Queries) PendingEnvironmentQualificationPostgresChecks(ctx context.Cont
 }
 
 const pendingLayerArtifactDeletions = `-- name: PendingLayerArtifactDeletions :many
-SELECT storage_key, state, coalesce(deletion_id::text, '')::text AS deletion_id FROM layer_artifact_retention
-WHERE state = 'deleting' OR (state = 'retained' AND delete_requested_at IS NOT NULL) ORDER BY storage_key
+SELECT r.storage_key, r.state, coalesce(r.deletion_id::text, '')::text AS deletion_id FROM layer_artifact_retention r
+WHERE r.state = 'deleting' OR (r.state = 'retained' AND r.delete_requested_at IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM sandbox_sessions sb WHERE sb.state NOT IN ('closed', 'failed', 'expired')
+      AND (sb.pinned_template_rootfs_key = r.storage_key OR sb.pinned_registry_rootfs_key = r.storage_key)
+)) ORDER BY r.storage_key
 `
 
 type PendingLayerArtifactDeletionsRow struct {
@@ -109086,7 +109093,7 @@ const requestTelemetryCircuitBreakerSummary = `-- name: RequestTelemetryCircuitB
 WITH weighted AS (
     SELECT latency_ms,
            SUM(count::bigint) AS requests,
-           SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600) AS server_errors,
+           SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600 AND NOT (status = 501 AND method NOT IN ('GET', 'POST'))) AS server_errors,
            SUM(count::bigint) FILTER (WHERE cold_boot) AS cold_boot_requests,
            COALESCE(SUM(count::bigint) FILTER (WHERE NOT long_lived), 0) AS latency_requests,
            COALESCE(SUM(count::bigint) FILTER (WHERE cold_boot AND NOT long_lived), 0) AS cold_boot_latency_requests
@@ -109170,7 +109177,13 @@ type RequestTelemetryCircuitBreakerSummaryRow struct {
 // overall p95, and cold-boot-only p95 in SQL so each progression tick transfers
 // only one row. A long-lived session's duration (WebSocket, event or gRPC
 // stream) is not a request latency: it counts as a request and a 5xx but stays
-// out of both percentiles (ADR-20261028110044 amendment 7).
+// out of both percentiles (ADR-20261028110044 amendment 7). A 501 to any
+// method but GET or POST is the app declining a method it never implemented
+// (HEAD, OPTIONS, PUT probes), not a failure: prod hunt r113 rolled back a
+// fresh release on six of them. A 501 to GET or POST still counts, so a
+// release whose router refuses everything is still caught.
+// RequestTelemetryKnownServerErrors filters the same way, so the known-error
+// subtraction never removes errors this summary did not count.
 func (q *Queries) RequestTelemetryCircuitBreakerSummary(ctx context.Context, db DBTX, arg RequestTelemetryCircuitBreakerSummaryParams) (RequestTelemetryCircuitBreakerSummaryRow, error) {
 	row := db.QueryRow(ctx, requestTelemetryCircuitBreakerSummary,
 		arg.AppID,
@@ -109508,7 +109521,7 @@ WITH known AS (
        AND deployment_id = $5::uuid
        AND received_at >= $6::timestamptz
        AND received_at < $7::timestamptz
-       AND status >= 500 AND status < 600
+       AND status >= 500 AND status < 600 AND NOT (status = 501 AND method NOT IN ('GET', 'POST'))
 )
 SELECT COALESCE(SUM(r.count::bigint), 0)::bigint AS known_server_errors
   FROM request_telemetry AS r
@@ -109517,7 +109530,7 @@ SELECT COALESCE(SUM(r.count::bigint), 0)::bigint AS known_server_errors
    AND r.deployment_id = $2::uuid
    AND r.received_at >= $3::timestamptz
    AND r.received_at < $4::timestamptz
-   AND r.status >= 500 AND r.status < 600
+   AND r.status >= 500 AND r.status < 600 AND NOT (r.status = 501 AND r.method NOT IN ('GET', 'POST'))
 `
 
 type RequestTelemetryKnownServerErrorsParams struct {

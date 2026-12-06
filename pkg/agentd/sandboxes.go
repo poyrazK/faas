@@ -43,7 +43,7 @@ import (
 type SandboxStore interface {
 	ClaimSandbox(ctx context.Context, owner, token string, ttl time.Duration, maxLive func(plan string) int) (agentstore.SandboxClaim, bool, error)
 	ClaimDetachedSandbox(ctx context.Context, owner, token string, ttl, grace time.Duration) (agentstore.SandboxClaim, bool, error)
-	MarkSandboxPlaced(ctx context.Context, id, token, nodeID string) error
+	MarkSandboxPlaced(ctx context.Context, id, token, nodeID, instanceID string) error
 	MarkSandboxReady(ctx context.Context, id, token, nodeID, instanceID string) error
 	RenewSandbox(ctx context.Context, id, token string, ttl time.Duration, lastActivity time.Time) (agentstore.SandboxLease, error)
 	SetSandboxFrozen(ctx context.Context, id, token string, frozen bool) error
@@ -466,6 +466,10 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		BrowserDialogs:       sandboxDialogs(claim),
 	}
 	profile, profileStart, err := s.sessionBrowserProfile(ctx, claim)
+	if errors.Is(err, agentstore.ErrSandboxAppReadRequired) {
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, "browser_profile_unavailable", err.Error()})
+		return
+	}
 	if err != nil {
 		s.log.Warn("agentd: sandbox start waits for its browser profile", "sandbox_id", claim.ID, "err", err)
 		s.requeue(ctx, claim, status.Error(codes.Unavailable, err.Error()))
@@ -639,7 +643,7 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			// snapshot through secretd grants before it boots the VM. A
 			// reattach boots nothing.
 			if ss.claim.Reattach == nil {
-				if err := s.store.MarkSandboxPlaced(ctx, ss.claim.ID, ss.claim.LeaseToken, placed.GetNodeId()); err != nil {
+				if err := s.store.MarkSandboxPlaced(ctx, ss.claim.ID, ss.claim.LeaseToken, placed.GetNodeId(), placed.GetInstance()); err != nil {
 					return err
 				}
 			}

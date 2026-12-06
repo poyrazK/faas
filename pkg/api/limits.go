@@ -85,6 +85,13 @@ const (
 	SecretVersionsPerKey       = 10
 )
 
+// Command cron defaults: what a command cron gets when --timeout-seconds or
+// --max-output-bytes is omitted (the crons table's column defaults).
+const (
+	CronCommandDefaultTimeoutSeconds = 600
+	CronCommandDefaultMaxOutputBytes = 1 << 20
+)
+
 // Pipeline limits bound durable orchestration independently of Run concurrency.
 const (
 	ExecutionPipelineReuseRetention     = 24 * time.Hour
@@ -12592,6 +12599,14 @@ const (
 	// SandboxPreviewConnsPerSession bounds a session's open preview
 	// connections, each of which holds one of guest-init's 64 operations.
 	SandboxPreviewConnsPerSession = 32
+)
+
+// Sandbox CLI requests are limited per sandbox, with a separate database
+// concurrency budget to leave connections available for control-plane work.
+const (
+	SandboxCLIRequestsPerSecond = 4
+	SandboxCLIRequestBurst      = 8
+	SandboxCLIDBConcurrency     = 2
 )
 
 var (

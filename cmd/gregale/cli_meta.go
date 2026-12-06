@@ -1933,10 +1933,11 @@ var cliCommands = []cliCommand{
 			}},
 			{Name: subChanges, Short: "List recorded changes and health transitions, newest first", Examples: []string{
 				"gregale app changes my-api",
+				"gregale app changes my-api --since 2h",
 				"gregale app changes my-api --since 2026-10-08T12:00:00Z --json",
 			}, Flags: []cliFlag{
-				{Name: "since", Short: "window start, RFC3339 (default: 24h before until)", Value: "RFC3339"},
-				{Name: "until", Short: "window end, RFC3339 (default: now)", Value: "RFC3339"},
+				{Name: "since", Short: "window start, RFC3339 or a duration back from now such as 2h (default: 24h before until)", Value: "RFC3339"},
+				{Name: "until", Short: "window end, RFC3339 or a duration back from now (default: now)", Value: "RFC3339"},
 			}},
 			{Name: "scale", Common: true, Short: "Preview or change resources and settings", Examples: []string{
 				"gregale app scale my-api --interactive",
@@ -5245,7 +5246,11 @@ var cliCommands = []cliCommand{
 		Name:    "run",
 		DocSlug: "run",
 		Short:   "Run code, or one command from an image, in a disposable sandbox",
+		// Prod hunt r107: code runs come first; image runs are off on some
+		// installations.
 		Examples: []string{
+			"gregale run --runtime python313 --source 'print(42)'",
+			"gregale run --runtime node22 --file ./script.js",
 			"gregale run --image alpine echo hello",
 			"gregale run --image python:3.12-slim -e MODE=batch python -c 'print(42)'",
 			"gregale run -it --image alpine sh",
@@ -5383,6 +5388,7 @@ var cliCommands = []cliCommand{
 				{Name: "viewport", Short: "the browser's viewport, in place of --device", Value: "WxH[@SCALE]"},
 				{Name: "mobile", Short: "with --viewport: a mobile layout with touch", Bool: true},
 				{Name: "user-agent", Short: "the browser's user agent, over the device's; {chrome} is its version", Value: "UA"},
+				{Name: "cli-app", Short: "grant the guest CLI read-only access to this personal app"},
 				{Name: "capture-bodies", Short: "the browser also keeps response and request bodies in its network capture", Bool: true},
 				{Name: "dialogs", Short: "how the browser answers pages' JavaScript dialogs (default: OK alerts, cancel questions)", Value: "POLICY",
 					ClosedSet: []string{"accept", "dismiss", "leave"}},
@@ -9014,7 +9020,7 @@ var cliCommands = []cliCommand{
 			}},
 			accountWebhookCLISubcommand(),
 			{Name: "inbound", Short: "List, re-key or delete a function's inbound webhook endpoints",
-				Notes: []string{"update reads the provider's new signing secret from stdin or a variable, never an argument.", "A redeploy also applies a changed signing_secret_env value."},
+				Notes: []string{"update reads the provider's new signing secret from stdin or a variable, never an argument.", "A redeploy replaces an existing endpoint's signing secret with its signing_secret_env value only when GREGALE_APPLY_WEBHOOK_SECRETS=1 is set; otherwise use update."},
 				Subcommands: []cliSub{
 					{Name: "list", Short: "List the app's inbound webhook endpoints", Flags: []cliFlag{{Name: "app", Short: "app slug (defaults to the linked one)", Value: "slug"}}},
 					{Name: "update", Short: "Replace an endpoint's signing secret", Positionals: []string{"<endpoint-id-or-name>"}, Flags: []cliFlag{

@@ -8851,7 +8851,13 @@ type Querier interface {
 	// overall p95, and cold-boot-only p95 in SQL so each progression tick transfers
 	// only one row. A long-lived session's duration (WebSocket, event or gRPC
 	// stream) is not a request latency: it counts as a request and a 5xx but stays
-	// out of both percentiles (ADR-20261028110044 amendment 7).
+	// out of both percentiles (ADR-20261028110044 amendment 7). A 501 to any
+	// method but GET or POST is the app declining a method it never implemented
+	// (HEAD, OPTIONS, PUT probes), not a failure: prod hunt r113 rolled back a
+	// fresh release on six of them. A 501 to GET or POST still counts, so a
+	// release whose router refuses everything is still caught.
+	// RequestTelemetryKnownServerErrors filters the same way, so the known-error
+	// subtraction never removes errors this summary did not count.
 	RequestTelemetryCircuitBreakerSummary(ctx context.Context, db DBTX, arg RequestTelemetryCircuitBreakerSummaryParams) (RequestTelemetryCircuitBreakerSummaryRow, error)
 	// Signal coverage for the customer debugger. Counts are weighted by the
 	// publisher's collapsed-row `count`, while the row totals make the amount
@@ -9500,7 +9506,9 @@ type Querier interface {
 	// value set, a key unset (its retained 'delete' version), or the link that
 	// reaches the scope. They keep the older set until they boot again. The
 	// group's updated_at advances on every value write, so an unset still counts
-	// after its retained version is purged.
+	// after its retained version is purged. overridden_keys are the group's keys
+	// the app scope sets itself: its own value wins, so a rotation never reaches
+	// it there (prod hunt r106). default and production are one environment.
 	SecretGroupReach(ctx context.Context, db DBTX, arg SecretGroupReachParams) ([]SecretGroupReachRow, error)
 	SecretRotationPolicyExists(ctx context.Context, db DBTX, arg SecretRotationPolicyExistsParams) (bool, error)
 	SelectBaseImageProducer(ctx context.Context, db DBTX, arg SelectBaseImageProducerParams) error
