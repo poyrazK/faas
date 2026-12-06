@@ -118,13 +118,16 @@ retained for the occurrence retention period, rather than indefinitely.
 
 Export exception telemetry to
 `POST /v1/apps/{slug}/issue-events/otlp/traces` or `/otlp/logs`, using the same
-deployment-bound bearer token and `Content-Type: application/json`.
-These endpoints accept OTLP JSON, not binary protobuf. Trace exports extract
+deployment-bound bearer token. Both OTLP/HTTP encodings are accepted:
+binary protobuf (`Content-Type: application/x-protobuf`, the SDK exporters'
+default) and JSON (`application/json`); the response uses the request's
+encoding. Trace exports extract
 `exception` and `http.server.request.exception` span events. Log exports extract
 records with `exception.type` or `exception.message`. Standard exception type,
 message, and stacktrace attributes are supported. Optional `gregale.request_id`,
 `gregale.invocation_id`, and `gregale.issue.event_id` attributes supply correlation
-or an explicit UUID. Unrelated logs/spans/resource tags are ignored.
+or an explicit UUID; a malformed optional `gregale.invocation_id` is dropped rather
+than rejecting the record. Unrelated logs/spans/resource tags are ignored.
 For HTTP fallback grouping, trace exports use `http.route` and integer
 `http.response.status_code` (or the older `http.status_code`) on the span;
 exception event attributes override span attributes. Log exports can provide
@@ -145,7 +148,7 @@ stable, unique UUID for each occurrence; without it the receiver cannot distingu
 an independently sent identical record from a retry. Batch order and composition
 must remain unchanged across retries when relying on generated IDs. Permanently
 invalid records are reported in OTLP `partialSuccess` while valid records are
-stored; all exception events within a span are accepted or rejected together.
+stored; its `errorMessage` lists the distinct rejection reasons with counts; all exception events within a span are accepted or rejected together.
 Transient failures return a retryable response. Earlier accepted records may
 already be stored, and an unchanged export retry safely deduplicates them.
 Partial rejections increment the issue-ingestion outcome counters; `invalid`
@@ -158,7 +161,10 @@ retryable response immediately. Retry the unchanged batch as capacity or artifac
 become available.
 Exception events within a single span remain atomic and must fit together within
 the available quota.
-Each export is capped at 64 KiB and 32 exception events. Configure an exception log exporter
+Each export is capped at 4 MiB and 512 exception records, the OpenTelemetry
+batch processors' default batch size. apid commits them in atomic chunks of 32;
+records beyond 512 are reported as rejected in `partialSuccess` instead of failing
+the export, so lower the exporter's batch size if you see that reason. Configure an exception log exporter
 or independent reporting helper when trace sampling would omit failures: a
 server cannot recover an exception that instrumentation never exported.
 
@@ -1301,9 +1307,13 @@ reporter.captureException(error, context.snapshot());
 ```
 
 Capture freezes the evidence for retries. The collector keeps the latest 16 entries, with messages bounded to 256 UTF-8 bytes. The server sanitizes messages and discards entries older than one hour relative to the exception. The dashboard displays reported breadcrumbs, tags, and dropped counts. These are reported observations, not a complete request history.
-The reporters discard invalid breadcrumbs, including timestamps more than five
-minutes after the exception, and include them in the dropped count, so malformed
-optional context does not discard the exception.
+The reporters and the server discard invalid breadcrumbs, including timestamps
+more than five minutes after the exception, and include them in the dropped count,
+so malformed optional context never discards the exception. The server keeps the
+latest 16 breadcrumbs of a larger list, maps common level names (`warn`, `fatal`,
+`trace`) onto `debug`/`info`/`warning`/`error` and unknown categories onto `custom`,
+keeps the deepest cause when more than 8 are reported (marking the chain incomplete),
+and drops tags beyond 16.
 
 Allowed operational tag keys are `component`, `operation`, `feature_flag`, `feature_variant`, `dependency`, `region`, `job_type`, `workflow`, `state`, `error_class`, `release_channel`, and `runtime`. Values are sanitized to 128 UTF-8 bytes; unknown keys are discarded. Tags never establish verified customer identity and do not change grouping.
 
