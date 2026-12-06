@@ -82,8 +82,12 @@ function world({ breakIsolation = false } = {}) {
     }
     const build = /^\/v1\/builds\/(.+)\/provenance$/.exec(path)
     if (build) return { build_id: build[1], builder_node_id: 'native-builder', source_sha256: sha }
-    const instances = /^\/v1\/apps\/([^/]+)\/instances$/.exec(path)
-    if (instances) return [{ id: 'i-1', deployment_id: 'dep-auth', wake_id: 'w-1', state: woke ? 'RUNNING' : (parkedSeen = true, 'PARKED'), ram_mb: 128 }]
+    // As production lists them: a parked app has no live instance, and the
+    // parked row shows only in the history, in lowercase.
+    const instances = /^\/v1\/apps\/([^/]+)\/instances(\?history=true)?$/.exec(path)
+    if (instances && woke) return [{ id: 'i-1', deployment_id: 'dep-auth', wake_id: 'w-2', state: 'running', ram_mb: 128 }]
+    if (instances && !instances[2]) return []
+    if (instances) return (parkedSeen = true, [{ id: 'i-1', deployment_id: 'dep-auth', wake_id: 'w-1', state: 'parked', ram_mb: 128 }])
     if (path.startsWith('/v1/usage/storage')) return { items: [{ app_id: [...apps.values()][0].id, snapshot_bytes: 90e6, layer_bytes: 40e6 }] }
     const app = /^\/v1\/apps\/([^/?]+)$/.exec(path)
     if (app && method === 'DELETE') { deleted.push(app[1]); return null }

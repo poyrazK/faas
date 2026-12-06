@@ -51,3 +51,25 @@ func waitForDevPostgres(ctx context.Context, session api.DevSessionResponse, tim
 		session.Postgres = latest.Postgres
 	}
 }
+
+// waitForTestWorkloadPostgres holds a `gregale test` workload's deploy until
+// its `postgres: true` database bindings are ready, as `gregale dev` does
+// before its first sync. Without it the release command raced the migration
+// binding and failed with no MIGRATION_DATABASE_URL (production, rc.398).
+// Unlike `gregale dev`, a test does not go ahead while the bindings are still
+// provisioning: that deploy would fail for a reason unrelated to the app.
+func waitForTestWorkloadPostgres(ctx context.Context, client *Client, project, runID string, session api.DevSessionResponse, timeout, poll time.Duration) (api.DevSessionResponse, error) {
+	if session.Postgres == nil {
+		return session, nil
+	}
+	ready, err := waitForDevPostgres(ctx, session, timeout, poll, func(ctx context.Context) (api.DevSessionResponse, error) {
+		return client.GetDevSession(ctx, project, runID)
+	}, nil)
+	if err != nil {
+		return ready, err
+	}
+	if ready.Postgres != nil && ready.Postgres.BindingState != "ready" {
+		return ready, fmt.Errorf("database %s is still %s after %s; rerun once it is ready", ready.Postgres.Name, ready.Postgres.BindingState, timeout)
+	}
+	return ready, nil
+}

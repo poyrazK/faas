@@ -218,6 +218,34 @@ func TestActionScreenshotFit(t *testing.T) {
 		t.Errorf("an unreadable fit = %d", w.Code)
 	}
 
+	// adr: 20261124075005 amendment 19 — ?crop=X,Y,W,H serves that region in
+	// the screenshot's own pixels, capped at 1280x800 or ?fit, never
+	// enlarged; a region off the screenshot is refused.
+	for q, want := range map[string]image.Point{
+		"crop=100,50,400,300": {400, 300}, "crop=0,0,1920,1080": {1280, 720},
+		"crop=1800,1000,120,80&fit=60x60": {60, 40},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/sbx/actions/2/screenshot?"+q, nil)
+		r.SetPathValue("id", "sbx")
+		r.SetPathValue("seq", "2")
+		w := httptest.NewRecorder()
+		f.h.ActionScreenshot(w, r, pro())
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(w.Body.Bytes()))
+		if w.Code != http.StatusOK || err != nil || cfg.Width != want.X || cfg.Height != want.Y {
+			t.Errorf("%s = %d %v %dx%d", q, w.Code, err, cfg.Width, cfg.Height)
+		}
+	}
+	for _, q := range []string{"crop=1900,0,40,10", "crop=1,2,3", "crop=0,0,0,5", "crop=9223372036854775807,0,1,1"} {
+		r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/sbx/actions/2/screenshot?"+q, nil)
+		r.SetPathValue("id", "sbx")
+		r.SetPathValue("seq", "2")
+		w := httptest.NewRecorder()
+		f.h.ActionScreenshot(w, r, pro())
+		if w.Code != http.StatusUnprocessableEntity && w.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d %s", q, w.Code, w.Body.String())
+		}
+	}
+
 	// A screenshot whose header claims more pixels than ?fit decodes is
 	// refused before it is decoded; without fit it is served as kept.
 	var huge bytes.Buffer

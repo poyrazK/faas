@@ -41,9 +41,10 @@ async function fixture(t, failure = '') {
       return { wake_id: failure === 'reused-wake' ? 'same-wake' : `wake-${wakes}`, status: failure === 'queued-restart' ? 'queued' : 'completed', ready: failure !== 'not-ready' }
     },
     contract: async (_url, _jwt, hash, signal) => { signal.throwIfAborted(); assert.equal(hash, fingerprint) },
-    request: async (_path, { signal }) => {
+    request: async (path, { signal }) => {
       signal.throwIfAborted()
-      return [{ id: 'instance-id', deployment_id: 'deployment', state: parent.parkObserved ? 'RUNNING' : 'PARKED' }]
+      if (parent.parkObserved) return [{ id: 'instance-id', deployment_id: 'deployment', state: 'running' }]
+      return path.endsWith('?history=true') ? [{ id: 'instance-id', deployment_id: 'deployment', state: 'parked' }] : []
     },
     wait: async (read, ready, _timeout, signal) => {
       signal.throwIfAborted(); const value = await read()

@@ -3113,6 +3113,11 @@ var (
 	RenderRouteSplit = renderRouteSplit
 )
 
+// WaitForTestWorkloadPostgres exposes waitForTestWorkloadPostgres.
+func WaitForTestWorkloadPostgres(ctx context.Context, client *api.Client, project, runID string, session api.DevSessionResponse, timeout, poll time.Duration) (api.DevSessionResponse, error) {
+	return waitForTestWorkloadPostgres(ctx, client, project, runID, session, timeout, poll)
+}
+
 // WaitForDevPostgres exposes waitForDevPostgres.
 func WaitForDevPostgres(ctx context.Context, session api.DevSessionResponse, timeout, poll time.Duration, get func(context.Context) (api.DevSessionResponse, error), waiting func(string)) (api.DevSessionResponse, error) {
 	return waitForDevPostgres(ctx, session, timeout, poll, get, waiting)
