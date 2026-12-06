@@ -190,7 +190,7 @@ export class RegistryService {
    * `--docker-config` stores its credentials the same way. An app's own
    * credential for the same host wins over the project's.
    *
-   * @returns AppRegistryCredentialResponse The stored credential envelope.
+   * @returns AppRegistryCredentialResponse The project's stored credential envelope (no password).
    * @throws ApiError
    */
   public static setProjectRegistryCredential({
@@ -202,7 +202,7 @@ export class RegistryService {
      */
     slug: string,
     /**
-     * Registry host + username + plaintext password. Sealed at rest.
+     * The project credential: registry host, username and plaintext password, sealed on arrival.
      */
     requestBody: PutAppRegistryCredentialRequest,
   }): CancelablePromise<AppRegistryCredentialResponse> {
@@ -251,7 +251,7 @@ export class RegistryService {
      */
     slug: string,
     /**
-     * Registry host to delete (URL-encoded; matches the host stored on the row).
+     * Registry host whose project credential to delete (URL-encoded).
      */
     registry: string,
   }): CancelablePromise<void> {

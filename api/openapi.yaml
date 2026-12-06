@@ -39020,7 +39020,7 @@ paths:
         credential for the same host wins over the project's.
       requestBody:
         required: true
-        description: "Registry host + username + plaintext password. Sealed at rest."
+        description: "The project credential: registry host, username and plaintext password, sealed on arrival."
         content:
           application/json:
             schema:
@@ -39028,7 +39028,7 @@ paths:
               example: {"registry":"https://ghcr.io","username":"alice","password":"s3cret-basic-auth-pw"}
       responses:
         '200':
-          description: The stored credential envelope.
+          description: The project's stored credential envelope (no password).
           content:
             application/json:
               schema:
@@ -39052,10 +39052,10 @@ paths:
         - name: registry
           in: query
           required: true
-          description: "Registry host to delete (URL-encoded; matches the host stored on the row)."
+          description: "Registry host whose project credential to delete (URL-encoded)."
           schema: { type: string, maxLength: 253 }
       responses:
-        '204': { description: No body. The credential row was removed. }
+        '204': { description: No body. The project's credential for the host was removed. }
         '400': { $ref: '#/components/responses/RegistryCredentialNotFound' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
