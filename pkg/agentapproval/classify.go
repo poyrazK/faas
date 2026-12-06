@@ -421,30 +421,45 @@ func classify(pattern string) (Rule, bool) {
 	return Rule{Category: api.AgentApprovalProduction, Target: defaultTarget(path)}, true
 }
 
-// Effective is the set of categories a key must have approved: its own set
-// (every category when it chose none) plus its organization's floor.
-func Effective(own []string, chosen bool, floor []string) map[string]bool {
-	out := map[string]bool{}
-	if !chosen {
-		for _, category := range api.AgentApprovalCategories {
-			out[category] = true
-		}
+// Settings are the inputs of a key's effective approval categories: its own
+// set and whether it chose one, its account's default and whether the
+// account set one, and its organization's floor.
+type Settings struct {
+	Own, AccountDefault, Floor []string
+	Chosen, AccountChosen      bool
+}
+
+// Effective is the set of categories a key must have approved: its own set,
+// or when it chose none its account's default, or when the account set none
+// api.DefaultAgentApprovalCategories; plus its organization's floor, which
+// nothing loosens (ADR-20261104140058 amendment 2026-12-06).
+func Effective(s Settings) map[string]bool {
+	base := s.Own
+	switch {
+	case s.Chosen:
+	case s.AccountChosen:
+		base = s.AccountDefault
+	default:
+		base = api.DefaultAgentApprovalCategories
 	}
-	for _, category := range own {
+	out := map[string]bool{}
+	for _, category := range base {
 		out[category] = true
 	}
-	for _, category := range floor {
+	for _, category := range s.Floor {
 		out[category] = true
 	}
 	return out
 }
 
 // Asks reports whether a request of rule's category needs a person's
-// approval under the effective categories. An agent's own undo always asks
-// (ADR-20261112080601 §4): it is not a category a key or organization
-// chooses.
+// approval under the effective categories. An agent's own undo asks under
+// undo or under production: undoing a production change is one.
 func Asks(categories map[string]bool, rule Rule) bool {
-	return rule.Category == api.AgentApprovalUndo || categories[rule.Category]
+	if rule.Category == api.AgentApprovalUndo {
+		return categories[api.AgentApprovalUndo] || categories[api.AgentApprovalProduction]
+	}
+	return categories[rule.Category]
 }
 
 // undoRoutes apply an agent's undo of its own changes.

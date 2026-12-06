@@ -581,6 +581,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp readiness reminder", "mcp readiness reminder-defaults"},
 	{"mcp server export", "mcp config"},
 	{"mcp server approval channels", "mcp approval-channels"},
+	{"mcp server approval defaults", "mcp approval-defaults"},
 	{"mcp server monitor check", "mcp monitor provider-check"},
 	{"mcp server retirements ack", "mcp retirements acknowledge-manual"},
 	{"mcp server tasks deploy", "mcp tasks release"},

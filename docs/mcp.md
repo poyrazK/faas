@@ -266,7 +266,7 @@ connect again. `gregale mcp connection list` and `GET /v1/account`
 
 ### Approve an agent's risky actions
 
-An agent connection asks a person before it does something hard to undo
+An agent connection can ask a person before it does something hard to undo
 or that reaches production traffic. Gregale checks this for every client
 of the agent's key: the hosted MCP server, the CLI and direct API calls.
 
@@ -276,8 +276,20 @@ of the agent's key: the hosted MCP server, the CLI and direct API calls.
 | `production` | Deploying, rolling back, restarting or moving traffic of a production app, and running a command in it (previews and `gregale dev` environments are free); publishing, rolling back or promoting feature flags in any project environment (killing a flag never asks) |
 | `credentials` | Minting or rotating API keys, deploy tokens, secrets and signing secrets |
 | `billing` | Plan, subscription, payment and budget changes |
+| `undo` | Undoing an agent's changes (also asks when `production` is chosen) |
 
-By default an agent needs approval for all four. When it asks, Gregale
+By default an agent asks only before `billing` changes; everything else it
+does without waiting. Approvals are opt-in: choose more kinds for every agent
+of your account, including ones already connected, or for one connection:
+
+```sh
+gregale mcp server approval defaults --set delete,production,credentials,billing
+gregale mcp connection approvals CONNECTION_ID --set all
+gregale mcp connection approvals CONNECTION_ID --reset   # follow the account default
+```
+
+Only a person signed in with MFA can change these; an agent cannot change
+its own. When it asks, Gregale
 answers `428 approval_required` with a review link. Open the link while
 signed in. Approve or deny the request there; then the agent repeats the
 same request, and the approval lets it through once. A request expires
@@ -304,20 +316,20 @@ Approving that sign-in is your approval of those requests
 
 Each one is recorded in your audit log as `agent_approval.connect_grant`,
 with the connection's key, the request, and who granted it and when; the
-agent's activity log records the write as before. Everything else still asks:
-deleting apps, databases, buckets, secrets or variables, credentials,
+agent's activity log records the write as before. Everything else still asks
+when its kind is among the connection's approvals: deleting apps, databases, buckets, secrets or variables, credentials,
 billing, secret values, commands, feature flags, dead-letter replays, workflow
 recovery, edge rules, and project or environment releases. Your
 organization's required approvals (`gregale org agent policy set
 --approvals`) still apply, and with `production` among them undo asks too.
 Plan limits, spend caps, agent budgets and protected environments are
 unchanged. To keep a connection read-only, choose **Inspect only**; revoking
-the connection ends the grant. Connections made before this change keep
-asking until they reconnect. Agent keys (`gregale key create --scopes agent`)
-never carry the grant.
+the connection ends the grant. The grant applies only while the connection
+has no approvals of its own (`gregale mcp connection approvals`). Agent keys
+(`gregale key create --scopes agent`) never carry the grant.
 
-Choose the kinds when you create an agent key, or `none` to let it act
-alone:
+You can also choose the kinds when you create an agent key, or `none` to
+let it act alone:
 
 ```sh
 gregale key create ci-agent --scopes agent,deploy:write --approvals delete,billing
@@ -325,7 +337,8 @@ gregale key create sandbox-agent --scopes agent,deploy:write --approvals none
 ```
 
 An organization can require approvals for every agent acting in it,
-whatever each connection chose:
+whatever the account or connection chose. An agent past its monthly budget
+also asks before each change that adds always-on capacity:
 
 ```sh
 gregale org agent policy set --org acme --agents allow --approvals delete,production
@@ -8710,8 +8723,8 @@ environment.
   `revive` change.
 
 Flag publishes, rollbacks and rollout promotions by an agent connection ask a
-person first ([approvals](#approve-an-agents-risky-actions)); the kill switch
-does not.
+person first when its [approvals](#approve-an-agents-risky-actions) include
+`production`; the kill switch never does.
 
 ## Run a command in the app
 

@@ -23,12 +23,18 @@ const (
 const AgentApprovalBudget = "budget"
 
 // AgentApprovalUndo is an agent applying an undo of its own changes
-// (ADR-20261112080601 §4). It always asks; a connection cannot opt out.
+// (ADR-20261112080601 §4). Since ADR-20261104140058 amendment 2026-12-06 it
+// is a category a connection may choose; it also asks wherever production
+// does.
 const AgentApprovalUndo = "undo"
 
-// AgentApprovalCategories lists every category, in display order. An agent
-// connection that chose none gets all of them.
-var AgentApprovalCategories = []string{AgentApprovalDelete, AgentApprovalProduction, AgentApprovalCredentials, AgentApprovalBilling}
+// AgentApprovalCategories lists every category, in display order.
+var AgentApprovalCategories = []string{AgentApprovalDelete, AgentApprovalProduction, AgentApprovalCredentials, AgentApprovalBilling, AgentApprovalUndo}
+
+// DefaultAgentApprovalCategories is what a connection that chose no
+// categories asks for when its account set no default: agents act alone
+// except where money moves (ADR-20261104140058 amendment 2026-12-06).
+var DefaultAgentApprovalCategories = []string{AgentApprovalBilling}
 
 // Agent approval request states.
 const (

@@ -120,17 +120,45 @@ func TestClassify(t *testing.T) {
 }
 
 func TestEffective(t *testing.T) {
-	all := Effective(nil, false, nil)
-	if len(all) != len(api.AgentApprovalCategories) {
-		t.Fatalf("a key that chose nothing = %v; want every category", all)
+	billing := api.AgentApprovalBilling
+	for _, tc := range []struct {
+		name     string
+		settings Settings
+		want     []string
+	}{
+		{"nothing chosen asks only billing", Settings{}, []string{billing}},
+		{"the account's default", Settings{AccountDefault: []string{api.AgentApprovalDelete}, AccountChosen: true}, []string{api.AgentApprovalDelete}},
+		{"the account chose none", Settings{AccountDefault: []string{}, AccountChosen: true}, nil},
+		{"the key's own choice wins", Settings{Own: []string{api.AgentApprovalProduction}, Chosen: true, AccountDefault: []string{api.AgentApprovalDelete}, AccountChosen: true}, []string{api.AgentApprovalProduction}},
+		{"the key chose none", Settings{Own: []string{}, Chosen: true}, nil},
+		{"the organization's floor still applies", Settings{Own: []string{}, Chosen: true, Floor: []string{api.AgentApprovalCredentials}}, []string{api.AgentApprovalCredentials}},
+	} {
+		got := Effective(tc.settings)
+		if len(got) != len(tc.want) {
+			t.Errorf("%s: Effective = %v; want %v", tc.name, got, tc.want)
+			continue
+		}
+		for _, category := range tc.want {
+			if !got[category] {
+				t.Errorf("%s: Effective = %v; want %v", tc.name, got, tc.want)
+			}
+		}
 	}
-	none := Effective([]string{}, true, nil)
-	if len(none) != 0 {
-		t.Fatalf("a key that chose none = %v", none)
-	}
-	floor := Effective([]string{}, true, []string{api.AgentApprovalBilling})
-	if !floor[api.AgentApprovalBilling] || len(floor) != 1 {
-		t.Fatalf("the organization's floor = %v", floor)
+}
+
+func TestUndoAsksUnderUndoOrProduction(t *testing.T) {
+	undo := Rule{Category: api.AgentApprovalUndo}
+	for _, tc := range []struct {
+		set  map[string]bool
+		want bool
+	}{
+		{map[string]bool{api.AgentApprovalBilling: true}, false},
+		{map[string]bool{api.AgentApprovalUndo: true}, true},
+		{map[string]bool{api.AgentApprovalProduction: true}, true},
+	} {
+		if got := Asks(tc.set, undo); got != tc.want {
+			t.Errorf("Asks(%v, undo) = %v; want %v", tc.set, got, tc.want)
+		}
 	}
 }
 
