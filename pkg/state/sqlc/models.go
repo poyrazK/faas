@@ -19053,6 +19053,24 @@ type Session struct {
 	BindingHash pgtype.Text
 }
 
+type SingleWriterReleaseIntent struct {
+	ID         pgtype.UUID
+	AppID      pgtype.UUID
+	DatabaseID pgtype.UUID
+	Phase      string
+	Receipt    []byte
+}
+
+type SingleWriterReleaseRuntime struct {
+	AppID      pgtype.UUID
+	IntentID   pgtype.UUID
+	DatabaseID pgtype.UUID
+	BindingID  pgtype.UUID
+	SourceID   pgtype.UUID
+	TargetID   pgtype.UUID
+	Phase      string
+}
+
 type Snapshot struct {
 	ID           pgtype.UUID
 	DeploymentID pgtype.UUID

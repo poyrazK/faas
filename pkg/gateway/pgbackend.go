@@ -1204,7 +1204,30 @@ func (b *PGBackend) LookupHostPolicy(ctx context.Context, host string) (App, boo
 			}
 		}
 	}
+	if err == nil && found {
+		target, guardErr := b.singleWriterRouteTarget(ctx, app, app.PinnedDeploymentID)
+		if guardErr != nil {
+			return App{}, false, guardErr
+		}
+		if target != "" {
+			app.PinnedDeploymentID = target
+		}
+	}
 	return app, found, err
+}
+
+func (b *PGBackend) singleWriterRouteTarget(ctx context.Context, app App, deployment string) (string, error) {
+	if guard, ok := b.router.(interface {
+		SingleWriterRouteTarget(context.Context, App, string) (string, error)
+	}); ok {
+		return guard.SingleWriterRouteTarget(ctx, app, deployment)
+	}
+	return "", nil
+}
+
+func (b *PGBackend) CheckSingleWriterRoute(ctx context.Context, app App, deployment string) error {
+	_, err := b.singleWriterRouteTarget(ctx, app, deployment)
+	return err
 }
 
 func (b *PGBackend) requiresFreshHostPolicy() bool {

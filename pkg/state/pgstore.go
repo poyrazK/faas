@@ -28518,6 +28518,8 @@ func mapErr(err error) error {
 	var admission *pgconn.PgError
 	if errors.As(err, &admission) {
 		switch admission.ConstraintName {
+		case "single_writer_release_traffic_guard":
+			return ErrConflict
 		case "release_event_handler_check_required":
 			return ErrReleaseEventHandlerCheckRequired
 		case "release_event_handler_check_stage":

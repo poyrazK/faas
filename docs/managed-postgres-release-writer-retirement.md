@@ -75,3 +75,46 @@ jobs, cron wakeups and existing pool leases from acquiring the next identity,
 seal delivery to the intended deployment (not an app-wide mutable secret),
 and use the release store's compare-and-swap for traffic. Keep the draft
 unmerged until that wiring and a disposable two-host partition run pass.
+
+## Dark standalone release path
+
+The native adapter is intentionally disabled by default. For qualification,
+only set `FAAS_SINGLE_WRITER_PREVIEW_ACCOUNT` to the same dedicated, disposable
+account on apid and every participating gateway. The migration must be
+installed before starting those binaries. Do not enroll an existing
+production app, enable this for a shared database, or remove the flag while
+a lane is active. Preview decommission is not implemented.
+
+A verified caller on that account with deploy and `postgres:manage` access
+can repeat this exact request:
+
+```http
+POST /v1/apps/:slug/single-writer-releases
+Content-Type: application/json
+
+{"binding_id":"BINDING_UUID","source_deployment_id":"SERVING_UUID","target_deployment_id":"STAGED_UUID"}
+```
+
+The serving deployment must have exactly 100% of traffic. The target must be
+a built, zero-traffic standalone release that has not booted. Use one
+single-zone native database and one ready runtime binding named
+`DATABASE_URL`, with no other app secrets, custom role memberships, sidecars
+or automatic 5xx rollback. The API returns the retained operation ID and
+phase. A `202` means repeat the original request. A `200` means the exact
+new deployment now owns the lane. Do not launch another promotion to
+recover an uncertain response.
+
+The catalog fences instance admission and refuses unrelated traffic updates,
+binding rotation, or dataset replacement. The gateway checks the same
+lane before serving cached or pinned routes. The old role is sealed, its
+native access and public-schema write grants are removed, then sessions
+and prepared transactions are checked. The new ciphertext is pinned to
+the exact target deployment's runtime snapshot, not written to the shared
+app secret. Normal guarded traffic publication still checks the expected
+serving release. The fence remains until the target is the sole serving
+deployment. A later rollback must be a new handoff with a fresh staged
+deployment, not revival of an earlier writer credential.
+
+This can interrupt requests during the fence; it is not a zero-downtime
+canary. Do not treat successful local PostgreSQL tests as evidence of
+the two-host native scheduler/gateway and pooled-connection partition drill.

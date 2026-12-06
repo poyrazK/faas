@@ -22466,6 +22466,103 @@ $$;
 
 
 --
+-- Name: guard_single_writer_binding(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_single_writer_binding() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE db uuid;
+BEGIN
+ IF TG_OP='DELETE' THEN db:=OLD.database_id; ELSE db:=NEW.database_id; END IF;
+ PERFORM 1 FROM managed_postgres_databases WHERE id=db FOR SHARE;
+ IF EXISTS (SELECT 1 FROM single_writer_release_runtime WHERE database_id=db
+  OR (TG_OP='UPDATE' AND database_id=OLD.database_id)) THEN
+  RAISE EXCEPTION 'single-writer binding is pinned' USING ERRCODE='23514', CONSTRAINT='managed_postgres_cutover_conflict';
+ END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
+END $$;
+
+
+--
+-- Name: guard_single_writer_database(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_single_writer_database() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+ IF EXISTS(SELECT 1 FROM single_writer_release_runtime WHERE database_id=OLD.id) THEN
+  IF TG_OP='DELETE' THEN
+   RAISE EXCEPTION 'single-writer dataset is pinned' USING ERRCODE='23514', CONSTRAINT='managed_postgres_cutover_conflict';
+  END IF;
+  IF ROW(NEW.state,NEW.account_id,NEW.backend_id,NEW.backend_fingerprint,NEW.data_resource_id,NEW.provider_resource_id,
+     NEW.desired_generation,NEW.availability,NEW.cutover_id) IS DISTINCT FROM
+     ROW(OLD.state,OLD.account_id,OLD.backend_id,OLD.backend_fingerprint,OLD.data_resource_id,OLD.provider_resource_id,
+     OLD.desired_generation,OLD.availability,OLD.cutover_id) THEN
+   RAISE EXCEPTION 'single-writer dataset is pinned' USING ERRCODE='23514', CONSTRAINT='managed_postgres_cutover_conflict';
+  END IF;
+ END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
+END $$;
+
+
+--
+-- Name: guard_single_writer_release_traffic(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_single_writer_release_traffic() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE g single_writer_release_runtime%ROWTYPE;
+BEGIN
+ IF TG_OP='UPDATE' THEN
+  IF ROW(NEW.app_id,NEW.id,NEW.status,NEW.traffic_percent,NEW.deleted_at,NEW.rootfs_key,NEW.image_digest) IS NOT DISTINCT FROM
+     ROW(OLD.app_id,OLD.id,OLD.status,OLD.traffic_percent,OLD.deleted_at,OLD.rootfs_key,OLD.image_digest) THEN RETURN NEW; END IF;
+ END IF;
+ PERFORM 1 FROM apps WHERE id=NEW.app_id FOR SHARE;
+ SELECT * INTO g FROM single_writer_release_runtime WHERE app_id=NEW.app_id;
+ IF NOT FOUND THEN RETURN NEW; END IF;
+ IF NEW.id=g.target_id AND (NEW.status<>'live' OR NEW.deleted_at IS NOT NULL OR
+    (TG_OP='UPDATE' AND ROW(NEW.rootfs_key,NEW.image_digest,NEW.app_id)
+      IS DISTINCT FROM ROW(OLD.rootfs_key,OLD.image_digest,OLD.app_id))) THEN
+  RAISE EXCEPTION 'single-writer target is pinned' USING ERRCODE='23514', CONSTRAINT='single_writer_release_traffic_guard';
+ END IF;
+ IF NEW.status<>'live' OR NEW.traffic_percent=0 OR NEW.deleted_at IS NOT NULL THEN RETURN NEW; END IF;
+ IF NEW.traffic_percent<>100 OR NOT (
+  (g.phase='fenced' AND NEW.id=g.source_id) OR
+  (g.phase IN ('delivered','published') AND NEW.id=g.target_id)
+ ) THEN
+  RAISE EXCEPTION 'single-writer release traffic is fenced' USING ERRCODE='23514', CONSTRAINT='single_writer_release_traffic_guard';
+ END IF;
+ RETURN NEW;
+END $$;
+
+
+--
+-- Name: guard_single_writer_runtime_instance(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_single_writer_runtime_instance() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE g single_writer_release_runtime%ROWTYPE;
+BEGIN
+ IF TG_OP='UPDATE' THEN
+  IF ROW(NEW.app_id,NEW.deployment_id,NEW.wake_id,NEW.node_id,NEW.state) IS NOT DISTINCT FROM
+     ROW(OLD.app_id,OLD.deployment_id,OLD.wake_id,OLD.node_id,OLD.state) THEN RETURN NEW; END IF;
+  IF NEW.state IN ('stopped','failed','stopping','evicted') THEN RETURN NEW; END IF;
+ END IF;
+ PERFORM 1 FROM apps WHERE id=NEW.app_id FOR SHARE;
+ SELECT * INTO g FROM single_writer_release_runtime WHERE app_id=NEW.app_id;
+ IF FOUND AND (g.phase<>'published' OR NEW.deployment_id IS DISTINCT FROM g.target_id) THEN
+  RAISE EXCEPTION 'single-writer runtime is fenced' USING ERRCODE='23514', CONSTRAINT='managed_postgres_cutover_admission_fenced';
+ END IF;
+ RETURN NEW;
+END $$;
+
+
+--
 -- Name: guard_snapshot_layer_artifacts(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -70458,6 +70555,38 @@ CREATE TABLE public.sessions (
 
 
 --
+-- Name: single_writer_release_intents; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.single_writer_release_intents (
+    id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    database_id uuid NOT NULL,
+    phase text NOT NULL,
+    receipt jsonb NOT NULL,
+    CONSTRAINT single_writer_release_intents_phase_check CHECK ((phase = ANY (ARRAY['reserved'::text, 'fenced'::text, 'retired'::text, 'delivered'::text, 'published'::text]))),
+    CONSTRAINT single_writer_release_intents_receipt_check CHECK ((jsonb_typeof(receipt) = 'object'::text))
+);
+
+
+--
+-- Name: single_writer_release_runtime; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.single_writer_release_runtime (
+    app_id uuid NOT NULL,
+    intent_id uuid NOT NULL,
+    database_id uuid NOT NULL,
+    binding_id uuid NOT NULL,
+    source_id uuid NOT NULL,
+    target_id uuid NOT NULL,
+    phase text NOT NULL,
+    CONSTRAINT single_writer_release_runtime_check CHECK ((source_id <> target_id)),
+    CONSTRAINT single_writer_release_runtime_phase_check CHECK ((phase = ANY (ARRAY['fenced'::text, 'delivered'::text, 'published'::text])))
+);
+
+
+--
 -- Name: snapshot_fanout_events; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -88416,6 +88545,30 @@ ALTER TABLE ONLY public.sessions
 
 
 --
+-- Name: single_writer_release_intents single_writer_release_intents_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.single_writer_release_intents
+    ADD CONSTRAINT single_writer_release_intents_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: single_writer_release_runtime single_writer_release_runtime_database_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.single_writer_release_runtime
+    ADD CONSTRAINT single_writer_release_runtime_database_id_key UNIQUE (database_id);
+
+
+--
+-- Name: single_writer_release_runtime single_writer_release_runtime_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.single_writer_release_runtime
+    ADD CONSTRAINT single_writer_release_runtime_pkey PRIMARY KEY (app_id);
+
+
+--
 -- Name: snapshot_fanout_events snapshot_fanout_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -102010,6 +102163,20 @@ CREATE INDEX sessions_active_account_idx ON public.sessions USING btree (account
 
 
 --
+-- Name: single_writer_release_active_app; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX single_writer_release_active_app ON public.single_writer_release_intents USING btree (app_id) WHERE (phase <> 'published'::text);
+
+
+--
+-- Name: single_writer_release_active_database; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX single_writer_release_active_database ON public.single_writer_release_intents USING btree (database_id) WHERE (phase <> 'published'::text);
+
+
+--
 -- Name: snapshot_fanout_events_snapshot_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -111296,6 +111463,34 @@ CREATE TRIGGER service_capacity_plan_before BEFORE UPDATE OF plan ON public.acco
 --
 
 CREATE TRIGGER sidecar_layer_artifact_guard BEFORE INSERT OR UPDATE OF storage_key ON public.deployment_sidecar_layers FOR EACH ROW EXECUTE FUNCTION public.guard_sidecar_layer_artifact();
+
+
+--
+-- Name: managed_postgres_bindings single_writer_binding_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER single_writer_binding_guard BEFORE INSERT OR DELETE OR UPDATE ON public.managed_postgres_bindings FOR EACH ROW EXECUTE FUNCTION public.guard_single_writer_binding();
+
+
+--
+-- Name: managed_postgres_databases single_writer_database_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER single_writer_database_guard BEFORE DELETE OR UPDATE ON public.managed_postgres_databases FOR EACH ROW EXECUTE FUNCTION public.guard_single_writer_database();
+
+
+--
+-- Name: deployments single_writer_release_traffic_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER single_writer_release_traffic_guard BEFORE INSERT OR UPDATE OF status, traffic_percent, deleted_at, app_id, rootfs_key, image_digest ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.guard_single_writer_release_traffic();
+
+
+--
+-- Name: instances single_writer_runtime_instance_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER single_writer_runtime_instance_guard BEFORE INSERT OR UPDATE OF state, wake_id, node_id, app_id, deployment_id ON public.instances FOR EACH ROW EXECUTE FUNCTION public.guard_single_writer_runtime_instance();
 
 
 --
@@ -130040,6 +130235,54 @@ ALTER TABLE ONLY public.service_recovery
 
 ALTER TABLE ONLY public.sessions
     ADD CONSTRAINT sessions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: single_writer_release_runtime single_writer_release_runtime_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.single_writer_release_runtime
+    ADD CONSTRAINT single_writer_release_runtime_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: single_writer_release_runtime single_writer_release_runtime_binding_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.single_writer_release_runtime
+    ADD CONSTRAINT single_writer_release_runtime_binding_id_fkey FOREIGN KEY (binding_id) REFERENCES public.managed_postgres_bindings(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: single_writer_release_runtime single_writer_release_runtime_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.single_writer_release_runtime
+    ADD CONSTRAINT single_writer_release_runtime_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: single_writer_release_runtime single_writer_release_runtime_intent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.single_writer_release_runtime
+    ADD CONSTRAINT single_writer_release_runtime_intent_id_fkey FOREIGN KEY (intent_id) REFERENCES public.single_writer_release_intents(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: single_writer_release_runtime single_writer_release_runtime_source_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.single_writer_release_runtime
+    ADD CONSTRAINT single_writer_release_runtime_source_id_fkey FOREIGN KEY (source_id) REFERENCES public.deployments(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: single_writer_release_runtime single_writer_release_runtime_target_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.single_writer_release_runtime
+    ADD CONSTRAINT single_writer_release_runtime_target_id_fkey FOREIGN KEY (target_id) REFERENCES public.deployments(id) ON DELETE RESTRICT;
 
 
 --

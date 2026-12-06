@@ -103,6 +103,9 @@ func TestReleaseWriterRetirementOnPostgres(t *testing.T) {
 	if _, err := admin.Exec(ctx, "REVOKE CONNECT ON DATABASE "+name+" FROM PUBLIC"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := held.Exec(ctx, "BEGIN; INSERT INTO writer_test VALUES ('prepared'); PREPARE TRANSACTION 'pre_"+name+"'"); err != nil {
+		t.Fatal(err)
+	}
 	seal, err := retireReleaseWriterSQL(name, oldMaterial.Username, credentialScope(id, name))
 	if err != nil {
 		t.Fatal(err)
@@ -113,13 +116,13 @@ func TestReleaseWriterRetirementOnPostgres(t *testing.T) {
 	if _, err := held.Exec(ctx, "SELECT 1"); err != nil {
 		t.Fatalf("positive control: old backend must still be open after the login seal: %v", err)
 	}
+	if _, err := held.Exec(ctx, "INSERT INTO writer_test VALUES ('late-auth')"); err == nil {
+		t.Fatal("an existing backend retained app storage privileges after the seal")
+	}
 	if _, err := p.AdmitReleaseWriter(ctx, old, next); !errors.Is(err, managedpostgres.ErrConflict) {
 		t.Fatalf("sealing login is not proof that the old session drained: %v", err)
 	}
 
-	if _, err := held.Exec(ctx, "BEGIN; INSERT INTO writer_test VALUES ('prepared'); PREPARE TRANSACTION 'pre_"+name+"'"); err != nil {
-		t.Fatal(err)
-	}
 	t.Cleanup(func() {
 		c, err := pgx.ConnectConfig(context.Background(), adminCfg)
 		if err == nil {

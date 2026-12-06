@@ -7799,6 +7799,14 @@ haveApp:
 	if !deploymentSmoke && !routeProbe {
 		recordTrafficSelectedDeployment(r.Context(), exactDeploymentID)
 	}
+	if guard, ok := h.backend.(interface {
+		CheckSingleWriterRoute(context.Context, App, string) error
+	}); ok {
+		if err := guard.CheckSingleWriterRoute(r.Context(), app, exactDeploymentID); err != nil {
+			api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeCapacity, "Release temporarily unavailable", "Single-writer storage handoff is in progress or this deployment no longer owns the writer."))
+			return
+		}
+	}
 	exactDeployment := exactDeploymentID != ""
 	var pick PickResult
 	if exactDeployment {

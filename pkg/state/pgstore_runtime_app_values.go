@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -23,6 +26,11 @@ func runtimeAppValuesDB(ctx context.Context, db sqlc.DBTX, accountID, appID, dep
 		AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), DeploymentID: mustPgUUID(deploymentID),
 	})
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			if fenceErr := checkSingleWriterRuntimeValues(ctx, db, appID, deploymentID); fenceErr != nil {
+				return RuntimeAppValuesSnapshot{}, fenceErr
+			}
+		}
 		return RuntimeAppValuesSnapshot{}, mapErr(err)
 	}
 	owner, err := decodeRuntimeAppEnvSnapshot(accountID, appID, deploymentID, row.Scope, row.EnvironmentID, row.Values)

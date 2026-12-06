@@ -69,7 +69,25 @@ DO $gregale$ BEGIN
   END IF;
   ALTER ROLE %[2]s NOLOGIN PASSWORD NULL;
   REVOKE CONNECT ON DATABASE %[1]s FROM %[2]s;
-  IF has_database_privilege('%[2]s', '%[1]s', 'CONNECT') THEN
+  -- A delayed authentication that already passed the LOGIN/CONNECT check
+  -- must still have no write authority when it reaches SQL execution.
+  REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM %[2]s;
+  REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM %[2]s;
+  REVOKE ALL PRIVILEGES ON ALL ROUTINES IN SCHEMA public FROM %[2]s;
+  ALTER DEFAULT PRIVILEGES FOR ROLE %[4]s IN SCHEMA public REVOKE ALL ON TABLES FROM %[2]s;
+  ALTER DEFAULT PRIVILEGES FOR ROLE %[4]s IN SCHEMA public REVOKE ALL ON SEQUENCES FROM %[2]s;
+  ALTER DEFAULT PRIVILEGES FOR ROLE %[4]s IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM %[2]s;
+  IF has_database_privilege('%[2]s', '%[1]s', 'CONNECT')
+     OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname NOT LIKE 'pg\_%%' AND n.nspname<>'information_schema'
+      AND CASE WHEN c.relkind='S' THEN has_sequence_privilege('%[2]s',c.oid,'USAGE,UPDATE')
+               WHEN c.relkind IN ('r','p','v','f','m') THEN
+                has_table_privilege('%[2]s',c.oid,'INSERT,UPDATE,DELETE,TRUNCATE')
+                OR has_any_column_privilege('%[2]s',c.oid,'INSERT,UPDATE')
+               ELSE false END)
+     OR EXISTS (SELECT 1 FROM pg_proc f JOIN pg_namespace n ON n.oid=f.pronamespace
+      WHERE n.nspname NOT LIKE 'pg\_%%' AND n.nspname<>'information_schema'
+        AND f.prosecdef AND has_function_privilege('%[2]s',f.oid,'EXECUTE')) THEN
     RAISE EXCEPTION 'gregale: runtime writer retains database access' USING ERRCODE = 'P0001';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '%[2]s'
@@ -78,5 +96,5 @@ DO $gregale$ BEGIN
   END IF;
 END $gregale$;
 COMMIT;
-`, database, role, scope), nil
+`, database, role, scope, schemaOwner), nil
 }
