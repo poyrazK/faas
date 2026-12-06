@@ -42,7 +42,7 @@ func newSandboxCLIIdentity(sessionID string) *sandboxCLIIdentity {
 
 // RegisterSandboxCLIReceiver ties requests to the Firecracker process that
 // opened the stream. The guest has no API credentials or target selectors.
-func (m *Manager) RegisterSandboxCLIReceiver(v *JailerVMM, nodeID string, bindings sandboxCLIBindings, deployments sandboxCLIDeployments) error {
+func (m *Manager) RegisterSandboxCLIReceiver(ctx context.Context, v *JailerVMM, nodeID string, bindings sandboxCLIBindings, deployments sandboxCLIDeployments) error {
 	dbSlots := make(chan struct{}, api.SandboxCLIDBConcurrency)
 	return v.registerGuestVsockLeaseHandler(sandboxproto.CLIHostPort, sandboxCLIWorkerConnections, func(lease Lease, conn net.Conn) (string, error) {
 		deadline := time.Now().Add(sandboxproto.CLITimeout)
@@ -57,9 +57,9 @@ func (m *Manager) RegisterSandboxCLIReceiver(v *JailerVMM, nodeID string, bindin
 			}
 			return "protocol", err
 		}
-		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		requestCtx, cancel := context.WithDeadline(ctx, deadline)
 		defer cancel()
-		reply := m.readSandboxCLI(ctx, lease, nodeID, bindings, deployments, dbSlots, req)
+		reply := m.readSandboxCLI(requestCtx, lease, nodeID, bindings, deployments, dbSlots, req)
 		if err := json.NewEncoder(conn).Encode(reply); err != nil {
 			return "write", err
 		}

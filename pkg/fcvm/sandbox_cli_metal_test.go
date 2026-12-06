@@ -39,7 +39,7 @@ func TestMetalSandboxCLI(t *testing.T) {
 			vmm := newMetalVMM(t, 120*time.Second)
 			m := NewManager(wire.ExecRunner{}, vmm, Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)
 			store := &sandboxCLITestStore{app: tc.app}
-			if err := m.RegisterSandboxCLIReceiver(vmm, "node", store, store); err != nil {
+			if err := m.RegisterSandboxCLIReceiver(t.Context(), vmm, "node", store, store); err != nil {
 				t.Fatal(err)
 			}
 			const instance, session = "instance", "sandbox"

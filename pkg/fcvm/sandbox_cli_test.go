@@ -62,7 +62,7 @@ func TestSandboxCLIReadsOnlyItsLiveBinding(t *testing.T) {
 	lease := m.beginProcessAttempt(Lease{Instance: "instance", AccountID: "account", Slot: 1, sandboxCLI: newSandboxCLIIdentity("sandbox")})
 	v := &JailerVMM{}
 	store := &sandboxCLITestStore{}
-	if err := m.RegisterSandboxCLIReceiver(v, "node", store, store); err != nil {
+	if err := m.RegisterSandboxCLIReceiver(t.Context(), v, "node", store, store); err != nil {
 		t.Fatal(err)
 	}
 	handler := v.guestVsockLeaseHandlers[sandboxproto.CLIHostPort].handle

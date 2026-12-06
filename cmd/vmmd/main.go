@@ -1849,7 +1849,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	defer closeTraceReceiver()
 	guestReceiverHealth := newGuestVsockReceiverHealth(ops.Registry())
 	if pool != nil && nodeID != "" {
-		if err := mgr.RegisterSandboxCLIReceiver(jailer, nodeID, agentstore.New(pool), store); err != nil {
+		if err := mgr.RegisterSandboxCLIReceiver(ctx, jailer, nodeID, agentstore.New(pool), store); err != nil {
 			return fmt.Errorf("register sandbox CLI receiver: %w", err)
 		}
 	}

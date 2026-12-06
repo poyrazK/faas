@@ -168,7 +168,10 @@ func TestSandboxCLIPersistentPauseRetry(t *testing.T) {
 	}
 	for _, kind := range []string{agents.SandboxEphemeral, agents.SandboxPersistent} {
 		t.Run(kind, func(t *testing.T) {
-			sb := admitSandbox(t, s, agents.SandboxAdmission{Kind: kind, CLIApp: "mine", PersistentMax: 2})
+			sb, err := s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{Kind: kind, CLIApp: "mine", PersistentMax: 2}))
+			if err != nil {
+				t.Fatal(err)
+			}
 			if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='ready', node_id='node', instance_id='instance',
 				lease_token='test', lease_expires_at=now()+interval '1 minute', expires_at=now()-interval '1 second',
 				pause_requested_at=CASE WHEN kind='persistent' THEN now() END WHERE id=$1`, sb.ID); err != nil {

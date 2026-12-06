@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -25,19 +26,19 @@ func runSandboxCLI(args []string, stdout, stderr io.Writer, dial func() (sandbox
 		args = args[1:]
 	}
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
-		fmt.Fprintln(stdout, usage)
+		_, _ = fmt.Fprintln(stdout, usage)
 		return 0
 	}
 	req := sandboxproto.CLIRequest{Command: args[0]}
 	fs := flag.NewFlagSet("gregale "+req.Command, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.Usage = func() { fmt.Fprintln(stderr, usage) }
+	fs.Usage = func() { _, _ = fmt.Fprintln(stderr, usage) }
 	jsonOutput := fs.Bool("json", globalJSON, "write JSON")
 	if req.Command == sandboxproto.CLIDeployments || req.Command == sandboxproto.CLILogs {
 		fs.IntVar(&req.Limit, "limit", 20, "maximum rows to return")
 	}
 	if err := fs.Parse(args[1:]); err != nil {
-		if err == flag.ErrHelp {
+		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
@@ -47,21 +48,21 @@ func runSandboxCLI(args []string, stdout, stderr io.Writer, dial func() (sandbox
 		return 2
 	}
 	if err := req.Validate(); err != nil {
-		fmt.Fprintln(stderr, err)
+		_, _ = fmt.Fprintln(stderr, err)
 		return 2
 	}
 	reply, err := requestSandboxCLI(req, dial)
 	if err != nil {
-		fmt.Fprintf(stderr, "gregale: sandbox CLI unavailable: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "gregale: sandbox CLI unavailable: %v\n", err)
 		return 1
 	}
 	if reply.Error != "" {
-		fmt.Fprintf(stderr, "gregale: %s\n", reply.Error)
+		_, _ = fmt.Fprintf(stderr, "gregale: %s\n", reply.Error)
 		return 1
 	}
 	if *jsonOutput {
 		if err := json.NewEncoder(stdout).Encode(reply); err != nil {
-			fmt.Fprintln(stderr, err)
+			_, _ = fmt.Fprintln(stderr, err)
 			return 1
 		}
 		return 0
@@ -76,7 +77,7 @@ func requestSandboxCLI(req sandboxproto.CLIRequest, dial func() (sandboxCLIConn,
 	if err != nil {
 		return reply, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if err := conn.SetDeadline(time.Now().Add(sandboxproto.CLITimeout)); err != nil {
 		return reply, err
 	}
@@ -90,35 +91,35 @@ func requestSandboxCLI(req sandboxproto.CLIRequest, dial func() (sandboxCLIConn,
 func printSandboxCLI(out io.Writer, command string, reply sandboxproto.CLIReply) {
 	switch command {
 	case sandboxproto.CLIWhoami:
-		fmt.Fprintf(out, "Sandbox %s\n", reply.SandboxID)
+		_, _ = fmt.Fprintf(out, "Sandbox %s\n", reply.SandboxID)
 		if reply.App != nil {
-			fmt.Fprintf(out, "App %s (read-only)\n", reply.App.Slug)
+			_, _ = fmt.Fprintf(out, "App %s (read-only)\n", reply.App.Slug)
 		}
 	case sandboxproto.CLIStatus:
-		fmt.Fprintf(out, "%s  %s", reply.App.Slug, reply.App.Status)
+		_, _ = fmt.Fprintf(out, "%s  %s", reply.App.Slug, reply.App.Status)
 		if reply.App.Environment != "" {
-			fmt.Fprintf(out, "  %s", reply.App.Environment)
+			_, _ = fmt.Fprintf(out, "  %s", reply.App.Environment)
 		}
-		fmt.Fprintln(out)
+		_, _ = fmt.Fprintln(out)
 		if reply.App.LiveDeployment != nil {
 			d := reply.App.LiveDeployment
-			fmt.Fprintf(out, "Live deployment %s\n", d.ID)
+			_, _ = fmt.Fprintf(out, "Live deployment %s\n", d.ID)
 		} else {
-			fmt.Fprintln(out, "No live deployment")
+			_, _ = fmt.Fprintln(out, "No live deployment")
 		}
 	case sandboxproto.CLIDeployments:
 		if len(reply.Recent) == 0 {
-			fmt.Fprintln(out, "No deployments")
+			_, _ = fmt.Fprintln(out, "No deployments")
 		}
 		for _, d := range reply.Recent {
-			fmt.Fprintf(out, "%s  %s  %s  %s\n", d.ID, d.Status, d.Environment, d.CreatedAt.UTC().Format(time.RFC3339))
+			_, _ = fmt.Fprintf(out, "%s  %s  %s  %s\n", d.ID, d.Status, d.Environment, d.CreatedAt.UTC().Format(time.RFC3339))
 		}
 	case sandboxproto.CLILogs:
 		if d := reply.LogDeployment; d != nil {
-			fmt.Fprintf(out, "Deployment %s  %s\n", d.ID, d.Environment)
+			_, _ = fmt.Fprintf(out, "Deployment %s  %s\n", d.ID, d.Environment)
 		}
 		if len(reply.Logs) == 0 {
-			fmt.Fprintln(out, "No deployment logs")
+			_, _ = fmt.Fprintln(out, "No deployment logs")
 		}
 		for _, line := range reply.Logs {
 			prefix := fmt.Sprintf("%s  %s  ", line.WrittenAt.UTC().Format(time.RFC3339), safetext.Terminal(line.Stream))
