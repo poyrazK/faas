@@ -1,4 +1,4 @@
--- filename: 20261206141437400_secret_rotation_digest_notices.sql
+-- filename: 20261206193658400_secret_rotation_digest_notices.sql
 -- migration-compat: expand
 
 -- +goose Up

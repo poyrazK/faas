@@ -1,4 +1,4 @@
--- filename: 20261206141437600_secret_version_value_changed_at.sql
+-- filename: 20261206193658600_secret_version_value_changed_at.sql
 -- migration-compat: expand
 
 -- +goose Up

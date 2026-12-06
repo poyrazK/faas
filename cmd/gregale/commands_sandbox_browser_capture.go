@@ -40,7 +40,13 @@ var (
 
 // sandboxCaptureRead runs one capture read and returns its result JSON.
 func sandboxCaptureRead(ctx context.Context, client *api.Client, id, kind string, c api.SandboxBrowserCapture) (json.RawMessage, error) {
-	accepted, err := client.CreateSandboxAction(ctx, id, api.SandboxActionRequest{Kind: kind, SandboxBrowserCapture: c})
+	return sandboxActionResult(ctx, client, id, api.SandboxActionRequest{Kind: kind, SandboxBrowserCapture: c})
+}
+
+// sandboxActionResult runs one browser action, waits for it and returns its
+// result JSON, or what it printed as the error.
+func sandboxActionResult(ctx context.Context, client *api.Client, id string, req api.SandboxActionRequest) (json.RawMessage, error) {
+	accepted, err := client.CreateSandboxAction(ctx, id, req)
 	if err != nil {
 		return nil, err
 	}

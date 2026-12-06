@@ -1,4 +1,4 @@
--- filename: 20261206141437300_secret_rotation_policies_project_trigger.sql
+-- filename: 20261206193658300_secret_rotation_policies_project_trigger.sql
 -- migration-compat: expand
 
 -- +goose Up
