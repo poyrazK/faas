@@ -1,0 +1,79 @@
+name: Sandbox CLI Firecracker smoke
+
+on:
+  push:
+    branches: [codex/sandbox-cli-fixes-firecracker-check]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check KVM and source
+        run: |
+          set -euo pipefail
+          uname -a
+          test -c /dev/kvm
+          sudo test -r /dev/kvm
+          sudo test -w /dev/kvm
+          git rev-parse HEAD^
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/sandbox-cli-firecracker-smoke.yml'
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go.mod
+      - name: Install Firecracker and stage the guest
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends busybox-static e2fsprogs nftables iptables iproute2
+          fixture="$RUNNER_TEMP/fc-cli"
+          mkdir -p "$fixture/bin" "$fixture"/root/{bin,sbin,etc,dev,overlay,proc,run,sys,tmp}
+          curl --retry 3 --fail --silent --show-error --location \
+            https://github.com/firecracker-microvm/firecracker/releases/download/v1.17.0/firecracker-v1.17.0-x86_64.tgz \
+            --output "$fixture/firecracker.tgz"
+          echo "06094a1108ae9e82aa4c23a775aa92758f53f1175d422270d9d6162cb9ade558  $fixture/firecracker.tgz" | sha256sum -c
+          tar -xzf "$fixture/firecracker.tgz" -C "$fixture"
+          install "$fixture/release-v1.17.0-x86_64/firecracker-v1.17.0-x86_64" "$fixture/bin/firecracker"
+          install "$fixture/release-v1.17.0-x86_64/jailer-v1.17.0-x86_64" "$fixture/bin/jailer"
+          curl --retry 3 --fail --silent --show-error \
+            https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/20261202-5d68cf7f7993-0/x86_64/vmlinux-6.18.62 \
+            --output "$fixture/vmlinux"
+          sha256sum "$fixture/vmlinux"
+          "$fixture/bin/firecracker" --version
+          "$fixture/bin/jailer" --version
+          export CGO_ENABLED=0
+          go test -p 3 -vet=off ./guest/init -run '^TestSandboxCLI(LinkRespectsImageExecutable|PathIsAFallback)$' -count=1 -v
+          go build -p 3 -o "$fixture/root/sbin/init" ./guest/init
+          go build -p 3 -o "$fixture/bin/" ./cmd/vmmd ./cmd/vmmd-jail-helper ./cmd/vmmd-guestdisk
+          go test -c -p 3 -vet=off -tags metal -o "$fixture/fcvm.test" ./pkg/fcvm
+          install -m 0755 "$(command -v busybox)" "$fixture/root/bin/busybox"
+          for applet in ash cat id sh true; do
+            ln -s busybox "$fixture/root/bin/$applet"
+          done
+          truncate -s 128M "$fixture/agent-base.ext4"
+          mkfs.ext4 -q -F -O '^has_journal' -d "$fixture/root" "$fixture/agent-base.ext4"
+          sudo mkdir -p /srv/fc/jail
+          sudo ip link add br-tenants type bridge
+          sudo ip link set br-tenants up
+      - name: Boot two networkless Firecracker sandboxes and exercise the CLI
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/fc-cli"
+          sudo make leakcheck
+          sudo env PATH="$fixture/bin:$PATH" \
+            FAAS_TEST_KERNEL="$fixture/vmlinux" FAAS_TEST_BASE_ROOTFS="$fixture/agent-base.ext4" \
+            FAAS_TEST_VMMD_BINARY="$fixture/bin/vmmd" FAAS_TEST_FC_VERSION=1.17.0 \
+            "$fixture/fcvm.test" -test.run '^Test(MetalSandboxCLI|SandboxCLI.*)$' -test.v -test.timeout=8m \
+            | tee "$fixture/test.log"
+          grep -F -- '--- PASS: TestMetalSandboxCLI/unlinked' "$fixture/test.log"
+          grep -F -- '--- PASS: TestMetalSandboxCLI/linked' "$fixture/test.log"
+      - name: Check for leaked VM resources
+        if: always()
+        run: sudo make leakcheck
