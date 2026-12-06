@@ -13026,6 +13026,25 @@ const (
 	AgentSizeHistoryMinRuns           = 20
 	AgentSizeHistoryWindowRuns        = 100
 	AgentSizeHistoryMaxGapPercent     = 20
+	// Measured charge of sandbox sessions (ADR-20261205174347 §4, schedd
+	// sandbox_measured_charge, needs measured admission). A session is
+	// charged its guest memory (vmmd charge_bytes: anon + shmem + zswap
+	// pool, no host page cache), at least SandboxChargeFloorMB, plus 8 MB,
+	// capped at ram_mb + 8; one the latest sample has not seen is charged
+	// SandboxStartChargeMB + 8. It books min(ram_mb,
+	// SandboxReservationFloorMB) + 8 against the overcommit bound. A new
+	// session is admitted only while the node's measured figure plus its
+	// charge stays SandboxThawHeadroomPercent below the ceiling, the room
+	// frozen and squeezed sessions grow back into.
+	// SandboxStartChargeGraceSec bounds the start charge: a session the
+	// latest sample still does not list this long after its admission (a
+	// stalled stream, a node whose samples this scheduler never receives) is
+	// charged ram_mb + 8, as is every session while the samples are stale.
+	SandboxChargeFloorMB       = 64
+	SandboxStartChargeMB       = 256
+	SandboxStartChargeGraceSec = 30
+	SandboxReservationFloorMB  = 256
+	SandboxThawHeadroomPercent = 10
 	// AgentModelIntegrationsMax bounds a version's model integrations: one
 	// per model provider a harness may point at the relay.
 	AgentModelIntegrationsMax = 2
@@ -13089,6 +13108,24 @@ const (
 	// FrozenTTLSeconds and bounds a session's idle timeout.
 	SandboxIdleFreezeSec = 30
 	SandboxIdleExpirySec = 600
+	// SandboxRunningSqueezeSec is how often vmmd squeezes the balloon of a
+	// sandbox session that keeps running, when FAAS_SANDBOX_FREEZE_RECLAIM
+	// is on (ADR-20261205174347 §5.1). A session with a call in flight never
+	// reaches its idle freeze; the squeeze hands its page cache back while
+	// it runs. On bhs-3 a squeeze right after a build took a session from
+	// 547 to 163 MB, and the next build ran 787 ms against ~630 ms.
+	SandboxRunningSqueezeSec = 120
+
+	// AgentdSandboxConcurrencyDefault is the sessions one agentd replica
+	// holds at once unless FAAS_AGENTD_SANDBOX_CONCURRENCY sets it, up to
+	// AgentdSandboxConcurrencyMax (ADR-20261205174347 §3). A deployment
+	// sizes it to its sandbox nodes' memory, not to a fixed count. The max
+	// is what agentd's Postgres pool carries: it has no DaemonMaxConnections
+	// entry (4 connections), and every held session renews its lease each
+	// LeaseTTL/3, so 1,000 sessions are ~100 short UPDATEs a second. A higher
+	// max needs a pool budget for agentd first.
+	AgentdSandboxConcurrencyDefault = 64
+	AgentdSandboxConcurrencyMax     = 1000
 	// SandboxTokenTTLSec is a session token's life. Reading the session
 	// mints a fresh one (ADR-20261027090013 §3).
 	SandboxTokenTTLSec = 900
@@ -18991,6 +19028,15 @@ const (
 	DataAPIMCPDefaultRows   = 100
 	DataAPIMCPMaxRows       = 1000
 	DataAPIMCPEnvelopeBytes = 4 << 10
+	// Per-agent scopes (ADR-20261205134954): scopes per Data API, tables or
+	// functions per scope (the migration's CHECKs mirror these), and the
+	// longest agent name, which also becomes the gregale_agent claim; then
+	// the most and default audit lines `data-api agents activity` shows.
+	DataAPIMCPAgentScopesMax     = 20
+	DataAPIMCPAgentScopeEntries  = 50
+	DataAPIMCPAgentNameMaxBytes  = 63
+	DataAPIMCPAgentActivityMax   = 100
+	DataAPIMCPAgentActivityLimit = 20
 	// Query insights (ADR-20261130200000): shapes shown by default and at
 	// most (the MCP tool returns fewer than the CLI), the p95 below which a
 	// shape gets no index advice, and the lookback window. The runtime lists
@@ -22254,4 +22300,17 @@ func SessionActionsCap(limit, sessionMax int) int {
 var (
 	SandboxGeoAccuracyMaxM     = 100000
 	SandboxGeoAccuracyDefaultM = 100
+)
+
+// Sandbox browser viewports (ADR-20261205144118 §1): a session's viewport
+// is SandboxViewportMinPx to SandboxViewportMaxWidthPx wide and to
+// SandboxViewportMaxHeightPx high, in CSS pixels, at a device scale of 1 to
+// SandboxViewportMaxScale; its user agent is at most SandboxUserAgentMaxLen
+// characters.
+const (
+	SandboxViewportMinPx       = 240
+	SandboxViewportMaxWidthPx  = 3840
+	SandboxViewportMaxHeightPx = 2160
+	SandboxViewportMaxScale    = 4.0
+	SandboxUserAgentMaxLen     = 512
 )

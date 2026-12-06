@@ -93,6 +93,9 @@ type JailerVMM struct {
 	// freePageReporting attaches a free-page-reporting balloon to every cold
 	// boot (ADR-907).
 	freePageReporting bool
+	// sandboxBalloonSqueeze boots sandbox session balloons with statistics
+	// so an idle freeze can squeeze them (ADR-20261205174347 §5).
+	sandboxBalloonSqueeze bool
 	// cpuTemplate is the Firecracker CPU template every boot uses
 	// (ADR-20261024225612). Empty boots with the host's CPUID.
 	cpuTemplate string
@@ -1493,6 +1496,7 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 	_ = v.registerLeaseRing(ctx, l)
 
 	cfg = v.withBalloon(cfg)
+	cfg = v.withSandboxBalloonStats(l, cfg)
 	cfg = v.withCPUTemplate(cfg)
 	cfg = v.withPmemBase(l, cfg)
 	cfg = v.withRestoreReseedMode(l, cfg)

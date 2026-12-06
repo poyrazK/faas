@@ -1106,6 +1106,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithRestoreConcurrency(cfg.RestoreConcurrency).
 		WithRestorePrefetch(!cfg.DisableRestorePrefetch).
 		WithFreePageReporting(freePageReporting).
+		// The squeeze inflates the free-page-reporting balloon.
+		WithSandboxBalloonSqueeze(cfg.SandboxFreezeReclaim && freePageReporting).
 		WithRestoreClockRealtime(restoreClockRealtime).
 		WithSandboxDiffSnapshots(cfg.SandboxDiffSnapshots, fcVersion).
 		WithCPUTemplate(cfg.CPUTemplate).
@@ -2222,6 +2224,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithStreamBridgeGoRuntime(cfg.StreamBridgeGOMAXPROCS, cfg.StreamBridgeGOGC).
 		// ADR-20261027090010 §1: agent runs stay off unless this node opts in.
 		WithAgentRuns(strings.TrimSpace(os.Getenv("FAAS_VMMD_AGENT_RUNS")) == "1").
+		// ADR-20261205174347 §5: squeeze and compress idle sandbox sessions.
+		WithSandboxFreezeReclaim(cfg.SandboxFreezeReclaim).
 		// ADR-20261027090013 step 7: sandbox workspaces persist to, and
 		// sessions start from, this node's artifact store.
 		WithExecutionFileStorage(storageBackend).

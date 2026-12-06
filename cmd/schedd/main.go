@@ -2000,6 +2000,16 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			log.Info("agent measured charge enabled (ADR-20261027090015)",
 				"charge_floor_mb", api.AgentChargeFloorMB, "reservation_floor_mb", api.AgentReservationFloorMB)
 		}
+		// ADR-20261205174347 §4: sandbox sessions are charged their guest
+		// memory, without the host page cache memory.current counts.
+		if strings.TrimSpace(os.Getenv("FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE")) == "1" {
+			engine.Ledger().EnableSandboxMeasuredCharge(func(nodeID string) (map[string]float64, time.Time, bool) {
+				return reader.VMCharge(nodeID, time.Now())
+			})
+			log.Info("sandbox measured charge enabled (ADR-20261205174347)",
+				"charge_floor_mb", api.SandboxChargeFloorMB, "start_charge_mb", api.SandboxStartChargeMB,
+				"reservation_floor_mb", api.SandboxReservationFloorMB, "thaw_headroom_pct", api.SandboxThawHeadroomPercent)
+		}
 	}
 	if cfg.QuietPauseLedger {
 		ledger := instancestats.NewPauseLedger(store,

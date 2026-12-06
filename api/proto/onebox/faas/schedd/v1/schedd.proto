@@ -1263,6 +1263,10 @@ message InstanceTelemetry {
   // vmmd's InstanceStats.open_conns_unavailable: conntrack could not be read,
   // so open_conns is not a real zero.
   bool open_conns_unavailable = 28;
+  // vmmd's InstanceStats.charge_bytes: the VM's guest memory (anon + shmem +
+  // zswap pool), without the host page cache resident_bytes counts
+  // (ADR-20261205174347 §4). Absent on older nodes. Additive.
+  google.protobuf.Int64Value charge_bytes = 29;
 }
 
 // ReportCapacityAck is the typed "I consumed all your messages"
@@ -1423,6 +1427,18 @@ message SandboxLocale {
   int32 accuracy_m = 6;
 }
 
+// SandboxDevice is the device a browser session's pages render as
+// (ADR-20261205144118 §3): has_viewport false and an empty user_agent are
+// unset.
+message SandboxDevice {
+  bool has_viewport = 1;
+  int32 width = 2;
+  int32 height = 3;
+  double scale = 4;
+  bool mobile = 5;
+  string user_agent = 6;
+}
+
 // SandboxRunStart is the session's machine, already checked against the
 // account's plan.
 message SandboxRunStart {
@@ -1505,6 +1521,8 @@ message SandboxRunStart {
   bytes egress_proxy_sealed = 31;
   // ADR-20261204171327 §3: the browser's locale, timezone and location.
   SandboxLocale locale = 32;
+  // ADR-20261205144118 §3: the browser's viewport and user agent.
+  SandboxDevice device = 33;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.

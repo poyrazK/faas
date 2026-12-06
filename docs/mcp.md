@@ -696,7 +696,8 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
   (keys or chords such as `ctrl+l`), `launch` (a program such as `firefox`)
   and `open` (a file or URL), or acts on a tree element by its `ref`
   (`element`: `click`, `focus`, `set_text` or one of its actions). It waits
-  `settle_ms` (500 by default) and answers with the screen after the action,
+  for the screen to stop changing, `settle_ms` at most (500 by default), and
+  answers with the screen after the action,
   so each step of the loop is one call; `tree: true` adds the focused
   window's new tree, and `screenshot: false` skips the screen.
 
@@ -8862,6 +8863,12 @@ and advises missing indexes from the live ones. Shapes name columns and
 operators, never values. Index advice needs the owner's MCP data tools on;
 the agent writes an advised index with
 `gregale data-api insights APP --write-migration SHAPE`.
+
+The owner can hold one agent connection to some tables and functions, its own
+subject or reads only with [agent scopes](data-api.md#agent-scopes)
+(`gregale data-api agents add`); its requests carry the `gregale_agent` claim.
+`gregale_get_data_agent_activity` (toolset `diagnose`, `data:read`) shows
+recent agent writes, deletes, file links and refusals with the agent named.
 
 ## Queues, workflows and monitoring
 

@@ -2068,6 +2068,13 @@ message InstanceStats {
   // then 0 but not a real zero, and open_inbound_conns is unset. False on
   // older nodes, whose open_conns keeps its old meaning.
   bool open_conns_unavailable = 33;
+  // ADR-20261205174347 §4: the VM cgroup's guest memory, anon + shmem +
+  // zswap pool bytes from memory.stat. Unlike resident_bytes
+  // (memory.current) it leaves out host page cache of the VM's drives,
+  // which is reclaimable and can double a sandbox session's figure, and it
+  // keeps a compressed guest's pool. Absent on older nodes and when
+  // memory.stat cannot be read. Additive.
+  google.protobuf.Int64Value charge_bytes = 34;
 }
 
 message HTTPAdmissionEnforcement {
@@ -3627,6 +3634,18 @@ message RunSandboxLocale {
   int32 accuracy_m = 6;
 }
 
+// RunSandboxDevice is the device a browser session's pages render as
+// (ADR-20261205144118 §3): has_viewport false and an empty user_agent are
+// unset.
+message RunSandboxDevice {
+  bool has_viewport = 1;
+  int32 width = 2;
+  int32 height = 3;
+  double scale = 4;
+  bool mobile = 5;
+  string user_agent = 6;
+}
+
 message RunSandboxStart {
   string instance = 1;
   string sandbox_id = 2;
@@ -3737,6 +3756,9 @@ message RunSandboxStart {
   // ADR-20261204171327 §3: the browser's locale, timezone and location,
   // which vmmd puts in gregale-browser's start command.
   RunSandboxLocale locale = 35;
+  // ADR-20261205144118 §3: the browser's viewport and user agent, which
+  // vmmd puts in gregale-browser's start command.
+  RunSandboxDevice device = 36;
 }
 
 // RunSandboxAction is one browser action on a live session

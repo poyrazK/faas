@@ -5379,8 +5379,14 @@ var cliCommands = []cliCommand{
 				{Name: "locale", Short: "the browser's or desktop's language, such as de-DE", Value: "TAG"},
 				{Name: "timezone", Short: "the browser's or desktop's IANA timezone, such as Europe/Berlin", Value: "ZONE"},
 				{Name: "geolocation", Short: "the browser's location: LAT,LONG[,ACCURACY_METRES]", Value: "LAT,LONG"},
+				{Name: "device", Short: "the browser renders as this device (see sandbox browser devices list)", Value: "NAME"},
+				{Name: "viewport", Short: "the browser's viewport, in place of --device", Value: "WxH[@SCALE]"},
+				{Name: "mobile", Short: "with --viewport: a mobile layout with touch", Bool: true},
+				{Name: "user-agent", Short: "the browser's user agent, over the device's; {chrome} is its version", Value: "UA"},
 			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
 				"gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405",
+				"gregale sandbox session create --network web --browser --device iphone-15",
+				"gregale sandbox session create --network web --browser --viewport 768x1024@2 --mobile",
 				"gregale sandbox session create --network web --egress-proxy office",
 				"gregale sandbox session create --network web --browser --profile crm --profile-org acme --max-actions 50 --lifetime 30m"}},
 			{Name: subList, Short: "List sandbox sessions, newest first", Flags: []cliFlag{
@@ -5450,6 +5456,11 @@ var cliCommands = []cliCommand{
 					Examples: []string{"gregale sandbox browser proxies add office --accept-aup < proxy-url.txt",
 						"gregale sandbox browser proxies add berlin --accept-aup --country DE < proxy-url.txt"}},
 				{Name: subRm, Short: "Delete an egress proxy; refused while a session that has not ended uses it", Positionals: []string{"<name>"}},
+			}},
+			// ADR-20261205144118 §2: device presets for --device.
+			{Name: "devices", Short: "The device presets a browser session can render as", Subcommands: []cliSub{
+				{Name: subList, Short: "List the device presets: size, scale and whether each is mobile",
+					Examples: []string{"gregale sandbox browser devices list"}},
 			}},
 			// ADR-20261202083459 §3: CAPTCHA alerts also go to channels.
 			{Name: "captcha-channels", Short: "Choose the notification channels that get CAPTCHA alerts, beside the email", Subcommands: []cliSub{
@@ -6970,6 +6981,25 @@ var cliCommands = []cliCommand{
 					{Name: "limit", Value: "N", Short: "runs to show, 1 to 100 (default 20)"},
 				}, Examples: []string{"gregale data-api cron runs shop-data cleanup"}},
 				{Name: "remove", Short: "Remove a job: its cron, alert and definition", Positionals: []string{"<name>", "<job>"}, Examples: []string{"gregale data-api cron remove shop-data cleanup"}},
+			}},
+			{Name: "agents", Short: "Per-agent scopes for MCP data tools: tables, functions, subject, read-only", Subcommands: []cliSub{
+				{Name: "add", Short: "Give an agent connection its own scope, or change it", Positionals: []string{"<name>", "<agent>"}, Notes: []string{
+					"--connection is the id `gregale mcp connection list` shows; it covers agent keys and hosted OAuth connections alike.",
+					"With neither list the agent reaches every table and function; once either is given both are allowlists, so --tables alone allows no function calls.",
+					"Requests carry the gregale_agent claim for row-level security once the API runs a runtime deployed after this release."}, Flags: []cliFlag{
+					{Name: "connection", Value: "ID", Short: "the agent's connection id", Req: true},
+					{Name: "tables", Value: "TABLE[,...]", Short: "tables and views the agent may use (bare: the default schema; schema.name otherwise)"},
+					{Name: "functions", Value: "FUNCTION[,...]", Short: "functions the agent may call (bare: the default schema; schema.name otherwise)"},
+					{Name: "subject", Value: "SUBJECT", Short: "JWT subject the agent acts as under RLS (default: the API's --mcp-subject)"},
+					{Name: "read-only", Bool: true, Short: "the agent may only read"},
+				}, Examples: []string{"gregale data-api agents add shop-data support-bot --connection 55555555-5555-5555-5555-555555555555 --tables orders,customers --functions refund_order --subject svc_support --read-only"}},
+				{Name: "list", Short: "List agent scopes and whether unlisted agents may connect", Positionals: []string{"<name>"}, Examples: []string{"gregale data-api agents list shop-data"}},
+				{Name: "remove", Short: "Remove an agent's scope", Positionals: []string{"<name>", "<agent>"}, Examples: []string{"gregale data-api agents remove shop-data support-bot"}},
+				{Name: "mode", Short: "Let unlisted agents in (all) or refuse them (only-listed)", Positionals: []string{"<name>", "<all|only-listed>"}, Notes: []string{"Your own keys and sessions are never agents and keep working."}, Examples: []string{"gregale data-api agents mode shop-data only-listed"}},
+				{Name: "activity", Short: "Recent agent writes, deletes, file links and refusals", Positionals: []string{"<name>"}, Notes: []string{"Reads are not recorded."}, Flags: []cliFlag{
+					{Name: "agent", Value: "AGENT", Short: "only this agent's activity"},
+					{Name: "limit", Value: "N", Short: "events to show, 1 to 100 (default 20)"},
+				}, Examples: []string{"gregale data-api agents activity shop-data --agent support-bot"}},
 			}},
 			{Name: "deploy", Short: "Deploy the current Data API runtime and run migrations on release", Notes: []string{"Deploys the runtime the control plane serves.", "A single-app API deployed from a directory holding migrations/ runs them without --migrations; --runtime-only upgrades the runtime alone."}, Positionals: []string{"<name>"}, Flags: []cliFlag{
 				{Name: "migrations", Value: "DIR", Short: "migration directory run with MIGRATION_DATABASE_URL (default ./migrations on a single-app API)"},

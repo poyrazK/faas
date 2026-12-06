@@ -2476,6 +2476,10 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/data-api/mcp/read":                                              "DataAPIMCP", // route picks read/write/delete
 	"POST /v1/apps/{slug}/data-api/mcp/write":                                             "DataAPIMCP",
 	"POST /v1/apps/{slug}/data-api/mcp/delete":                                            "DataAPIMCP",
+	"GET /v1/apps/{slug}/data-api/mcp/agents":                                             "DataAPIMCPAgents", // ADR-20261205134954 agent scopes
+	"PUT /v1/apps/{slug}/data-api/mcp/agents/{name}":                                      "PutDataAPIMCPAgent",
+	"DELETE /v1/apps/{slug}/data-api/mcp/agents/{name}":                                   "DeleteDataAPIMCPAgent",
+	"PUT /v1/apps/{slug}/data-api/mcp/agents-mode":                                        "SetDataAPIMCPAgentsMode",
 	"POST /v1/apps/{slug}/webhooks/{id}/rotate-secret":                                    "RotateAppWebhookSecret",
 	"GET /v1/apps/{slug}/webhooks/{id}/deliveries":                                        "ListAppWebhookDeliveries",
 	"POST /v1/apps/{slug}/webhooks/{id}/deliveries/{did}/retry":                           "RetryAppWebhookDelivery",
