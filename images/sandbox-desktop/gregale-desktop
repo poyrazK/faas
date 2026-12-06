@@ -45,6 +45,9 @@ operation with an argv, never shell text:
   clipboard get / clipboard set -- TEXT          the desktop's clipboard
   view --listen PORT --vnc PORT [--view-only]    one live view port's server
                                                  (amendment 8), run by start
+  serve                                          the action server the
+                                                 launcher sends commands to
+                                                 (amendment 18), run by start
   profile-save / profile-save-clear / profile-load / profile-handback
                                                  the desktop profile's guest
                                                  side, run by vmmd
@@ -59,6 +62,7 @@ import importlib.util
 import json
 import os
 import re
+import select
 import signal
 import socket
 import stat
@@ -600,6 +604,9 @@ def desktop_processes():
                                    "--view-only"]),
         # Idle until record-on turns the session's recording on.
         ("recorder", [sys.executable, "-I", os.path.realpath(__file__), "record-loop"]),
+        # Runs the launcher's commands without a Python start each
+        # (amendment 18).
+        ("server", [sys.executable, "-I", os.path.realpath(__file__), "serve"]),
     ]
 
 
@@ -1982,6 +1989,222 @@ class Parser(argparse.ArgumentParser):
         raise UsageError(message)
 
 
+# The action server (ADR-20261124075005 amendment 18). start runs `serve`
+# beside the desktop; it listens on SERVER_SOCKET in the session user's
+# runtime directory, and the launcher at /usr/local/bin/gregale-desktop sends
+# it a SERVED_COMMANDS command instead of running it: its argv, working
+# directory and environment, with its stdin, stdout and stderr as descriptors.
+# The server forks a child that takes those descriptors, runs the command as
+# a launcher would and exits with its code, which the server sends back. The
+# launcher then needs only Python's start and the socket module, not this
+# module's imports. A launcher that dies (an exec's timeout) closes its
+# connection and the server kills the command. Without the server (an older
+# start, a server being restarted, another user) the launcher runs the
+# command itself, as before.
+SERVER_SOCKET = "gregale-desktop.sock"
+SERVED_COMMANDS = {"act", "screenshot", "click", "move", "down", "up", "drag", "scroll", "type", "key", "cursor",
+                   "size", "launch", "open", "windows", "window", "tree", "element", "clipboard"}
+SERVER_REQUEST_MAX = 1 << 20
+SERVER_REQUEST_TIMEOUT_S = 2.0
+
+
+def server_socket_path(env=None):
+    env = os.environ if env is None else env
+    return os.path.join(env.get("XDG_RUNTIME_DIR") or f"/tmp/runtime-{os.getuid()}", SERVER_SOCKET)
+
+
+def decode_request(data):
+    """A launcher's request: "1", cwd, the environment's count, its K=V
+    entries, then argv, NUL-separated. ValueError when it is not one."""
+    parts = data.split(b"\0")
+    if len(parts) < 4 or parts[0] != b"1":
+        raise ValueError("not an action request")
+    n = int(parts[2])
+    if n < 0 or len(parts) < 4 + n:
+        raise ValueError("not an action request")
+    env = {}
+    for entry in parts[3:3 + n]:
+        key, sep, value = entry.partition(b"=")
+        if sep and key:
+            env[os.fsdecode(key)] = os.fsdecode(value)
+    return os.fsdecode(parts[1]), env, [os.fsdecode(a) for a in parts[3 + n:]]
+
+
+def read_request(conn):
+    """The request and its three descriptors from a launcher's connection."""
+    conn.settimeout(SERVER_REQUEST_TIMEOUT_S)
+    data, fds, _flags, _addr = socket.recv_fds(conn, 65536, 3)
+    try:
+        if len(fds) != 3 or len(data) < 4:
+            raise ValueError("not an action request")
+        size = int.from_bytes(data[:4], "big")
+        if size > SERVER_REQUEST_MAX:
+            raise ValueError("the request is too large")
+        body = bytearray(data[4:])
+        while len(body) < size:
+            more = conn.recv(min(65536, size - len(body)))
+            if not more:
+                raise ValueError("the request ended early")
+            body += more
+        cwd, env, argv = decode_request(bytes(body))
+        if not argv or argv[0] not in SERVED_COMMANDS:
+            raise ValueError("not a served command")
+    except (ValueError, OSError):
+        for fd in fds:
+            os.close(fd)
+        raise
+    conn.settimeout(None)
+    return fds, cwd, env, argv
+
+
+def exit_code(run):
+    """run()'s exit code as the launcher's process would have it."""
+    try:
+        code = run()
+    except SystemExit as e:
+        code = e.code
+        if code is None:
+            code = 0
+        elif not isinstance(code, int):
+            print(code, file=sys.stderr)
+            code = 1
+    except Exception:  # noqa: BLE001 - reported as an uncaught one would be
+        sys.excepthook(*sys.exc_info())
+        code = 1
+    for f in (sys.stdout, sys.stderr):
+        try:
+            f.flush()
+        except (OSError, ValueError):
+            pass
+    return (code or 0) & 0xFF
+
+
+def serve_child(fds, cwd, env, argv, close, run=None):
+    """In the forked child: become the launcher's process and run argv."""
+    os.setpgid(0, 0)
+    signal.set_wakeup_fd(-1)
+    for sig in (signal.SIGCHLD, signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, signal.SIG_DFL)
+    for fd in close:
+        os.close(fd)
+    for target, fd in enumerate(fds):
+        os.dup2(fd, target)
+    for fd in fds:
+        if fd > 2:
+            os.close(fd)
+    try:
+        os.chdir(cwd)
+    except OSError:
+        pass
+    os.environ.clear()
+    os.environ.update(env)
+    os._exit(exit_code(lambda: (run or main)(argv)))
+
+
+def peer_uid(conn):
+    size = struct.calcsize("3i")
+    _pid, uid, _gid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, size))
+    return uid
+
+
+def cmd_serve(_args, path=None, run=None, ready=None):
+    """The action server: forks a child per launcher's request."""
+    path = path or server_socket_path()
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    old_umask = os.umask(0o177)
+    try:
+        listener.bind(path)
+    finally:
+        os.umask(old_umask)
+    listener.listen(64)
+    wake_r, wake_w = os.pipe()
+    os.set_blocking(wake_r, False)
+    os.set_blocking(wake_w, False)
+    signal.set_wakeup_fd(wake_w)
+    signal.signal(signal.SIGCHLD, lambda *_: None)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    running = {}  # child pid -> its launcher's connection, None once gone
+    watching = {}  # connection -> child pid
+    if ready:
+        ready()
+    while True:
+        readable, _, _ = select.select([listener, wake_r, *watching], [], [])
+        if wake_r in readable:
+            try:
+                while os.read(wake_r, 512):
+                    pass
+            except BlockingIOError:
+                pass
+        reap_children(running, watching)
+        for conn in [c for c in readable if c in watching]:
+            # A launcher sends nothing after its request: readable is its
+            # end, so its command is stopped.
+            try:
+                gone = conn.recv(1) == b""
+            except OSError:
+                gone = True
+            if gone:
+                pid = watching.pop(conn)
+                running[pid] = None
+                conn.close()
+                try:
+                    os.killpg(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+        if listener in readable:
+            serve_one(listener, running, watching, (listener.fileno(), wake_r, wake_w), run)
+
+
+def reap_children(running, watching):
+    """Sends each ended child's exit code to its launcher."""
+    while running:
+        try:
+            pid, status = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if pid == 0:
+            return
+        conn = running.pop(pid, None)
+        if conn is None:
+            continue
+        watching.pop(conn, None)
+        code = os.waitstatus_to_exitcode(status)
+        try:
+            conn.sendall(bytes([code if code >= 0 else min(128 - code, 255)]))
+        except OSError:
+            pass
+        conn.close()
+
+
+def serve_one(listener, running, watching, close, run):
+    """Accepts one launcher's connection and forks its command."""
+    try:
+        conn, _ = listener.accept()
+    except OSError:
+        return
+    try:
+        if peer_uid(conn) != os.getuid():
+            raise ValueError("another user's launcher")
+        fds, cwd, env, argv = read_request(conn)
+    except (ValueError, OSError):
+        conn.close()
+        return
+    for f in (sys.stdout, sys.stderr):
+        f.flush()
+    pid = os.fork()
+    if pid == 0:
+        serve_child(fds, cwd, env, argv, [*close, conn.fileno()], run)
+    for fd in fds:
+        os.close(fd)
+    running[pid] = conn
+    watching[conn] = pid
+
+
 def parser():
     p = Parser(prog="gregale-desktop", description="Drive the sandbox desktop.")
     sub = p.add_subparsers(dest="cmd", required=True, parser_class=Parser)
@@ -2042,6 +2265,7 @@ def parser():
     s = sub.add_parser("recording-ack")
     s.add_argument("segments", nargs="+")
     sub.add_parser("record-loop")
+    sub.add_parser("serve")
     s = sub.add_parser("tree")
     s.add_argument("--scope", default="window")
     s.add_argument("--app")
@@ -2278,7 +2502,7 @@ COMMANDS = {
     "recording-ack": cmd_recording_ack, "record-loop": cmd_record_loop, "clipboard": cmd_clipboard,
     "view": cmd_view, "tree": cmd_tree, "element": cmd_element,
     "profile-save": cmd_profile_save, "profile-save-clear": cmd_profile_save_clear,
-    "profile-load": cmd_profile_load, "profile-handback": cmd_profile_handback,
+    "profile-load": cmd_profile_load, "profile-handback": cmd_profile_handback, "serve": cmd_serve,
 }
 
 

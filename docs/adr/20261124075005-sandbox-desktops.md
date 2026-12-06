@@ -420,3 +420,24 @@ Owner decision, 2026-12-06: the hosted tool scales per call, as the MCP tools do
 | cost per task | $0.40 | $0.44 |
 
    Scaling cost no accuracy: every task passed both ways, and pixel clicks on the scaled screenshot landed (up to 16 pixel actions in a task). It cut the new tokens of a turn by about a fifth and the cost per turn by 15%. The saving is less than the images' token counts suggest (about 1,230 against 2,760) because the model API already shrinks a 1920x1080 image to fit 1568 pixels on its long side. The turn counts differ within the runs' noise (the file-manager task alone took 21 to 38 turns).
+
+## Amendment 18 (2026-12-06): an action server in the guest
+
+Owner decision, 2026-12-06: a long-running Python server with a small client, measured before it is kept. After amendment 16 an action's fixed cost was Python's start and gregale-desktop's imports, about 34 ms of every action.
+
+1. **The server.** `gregale-desktop start` runs one more supervised process, `gregale-desktop serve`, as the session's user. It listens on a Unix socket, `gregale-desktop.sock` in the user's runtime directory (`/tmp/runtime-1000`, mode 0700; the socket 0600), and serves a connection only from its own uid (SO_PEERCRED). For each request it forks a child that takes the launcher's stdin, stdout and stderr (passed as descriptors with SCM_RIGHTS), working directory and environment, runs the command as the launcher would, and exits; the server sends the child's exit code back. The server itself never runs a command, so each child starts from the same state, with gregale-desktop already imported.
+2. **The launcher.** `/usr/local/bin/gregale-desktop` imports only os, socket and sys. It sends the action commands (act, screenshot, the input commands, cursor, size, launch, open, windows, window, tree, element, clipboard) to the server and exits with the code it answers. Any other command (start, wait, prewarm, view, the recording and profile commands), a socket that is missing or another user's, or a connection that fails before the request is sent runs in the launcher's own process, as before; nothing runs twice. If the server ends while a command runs, the launcher fails with a message and exit 1.
+3. **Timeouts.** An exec's timeout kills the launcher; its connection closes, and the server kills the command's process group. A killed command leaves no process behind (checked in the container).
+4. **Pause, snapshot and fork.** The server is an ordinary process with a listening socket: a paused or snapshotted desktop resumes with it, and a fork's copy serves its own VM. It keeps no state between requests and no connection outside the guest. If it exits, start starts it again within 2 s, and the launcher runs commands itself meanwhile.
+5. **Measured** in the desktop container (1024x768, 2 CPUs), medians, the amendment 16 image against this one, and this image with the server bypassed:
+
+| | am. 16 | served | this image, in-process |
+|---|---|---|---|
+| `size` | 34 ms | 23 ms | 33 ms |
+| act with nothing to do | 33 ms | 23 ms | 34 ms |
+| a screenshot with no wait | 61 ms | 51 ms | 63 ms |
+| an action that draws, with its screenshot | 249 ms | 230 ms | 241 ms |
+| a pointer action that changes nothing, with its screenshot | 303 ms | 295 ms | 302 ms |
+
+   About 11 ms of every action is saved; what is left is Python's own start (about 20 ms). Starting Python without `site` would save about 2 more, not worth a launcher that must add it back for the fallback.
+6. **Rollout.** The desktop base image alone. An older image has no server and its launcher runs every command itself.

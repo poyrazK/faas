@@ -1,10 +1,66 @@
 #!/usr/bin/python3 -I
-"""/usr/local/bin/gregale-desktop in the desktop image: runs gregale-desktop
-from its module, compiled when the image was built, so an action does not
-compile the whole script first (ADR-20261124075005 amendment 16)."""
+"""/usr/local/bin/gregale-desktop in the desktop image.
+
+A command the desktop's action server runs (ADR-20261124075005 amendment
+18) is sent to it: its argv, working directory and environment, with this
+process's stdin, stdout and stderr, and this process exits with the code the
+server sends back. This file imports only os, socket and sys, so a served
+action costs Python's start and not gregale-desktop's imports. Any other
+command, or any command when the server is not there, runs gregale-desktop
+from its module, compiled when the image was built (amendment 16).
+"""
+import os
+import socket
 import sys
 
-sys.path.insert(0, "/usr/local/lib/gregale-desktop")
-import gregale_desktop  # noqa: E402 - after its path
+# gregale_desktop.SERVED_COMMANDS; a test keeps the two the same.
+SERVED_COMMANDS = {"act", "screenshot", "click", "move", "down", "up", "drag", "scroll", "type", "key", "cursor",
+                   "size", "launch", "open", "windows", "window", "tree", "element", "clipboard"}
+SERVER_SOCKET = "gregale-desktop.sock"
 
-sys.exit(gregale_desktop.main(sys.argv[1:]))
+
+def served(argv):
+    """argv's exit code from the action server, or None to run it here."""
+    if not argv or argv[0] not in SERVED_COMMANDS:
+        return None
+    path = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/runtime-{os.getuid()}", SERVER_SOCKET)
+    try:
+        if os.stat(path).st_uid != os.getuid():
+            return None
+        try:
+            cwd = os.getcwd()
+        except OSError:
+            cwd = "/"
+        env = [k + b"=" + v for k, v in os.environb.items()]
+        body = b"\0".join([b"1", os.fsencode(cwd), str(len(env)).encode(), *env, *map(os.fsencode, argv)])
+        request = len(body).to_bytes(4, "big") + body
+        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        conn.connect(path)
+        sent = socket.send_fds(conn, [request], [0, 1, 2])
+        if sent < len(request):
+            conn.sendall(request[sent:])
+    except OSError:
+        # Nothing ran: no server, or it could not take the request.
+        return None
+    try:
+        code = conn.recv(1)
+    except OSError:
+        code = b""
+    if not code:
+        print("gregale-desktop: the desktop's action server stopped before the command ended", file=sys.stderr)
+        return 1
+    return code[0]
+
+
+def main():
+    code = served(sys.argv[1:])
+    if code is not None:
+        return code
+    sys.path.insert(0, "/usr/local/lib/gregale-desktop")
+    import gregale_desktop  # noqa: PLC0415 - only when the server did not run it
+
+    return gregale_desktop.main(sys.argv[1:])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

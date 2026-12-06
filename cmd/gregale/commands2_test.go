@@ -2268,8 +2268,9 @@ func TestTerminalExitForBuild_Failed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pipe: %v", err)
 	}
-	os.Stderr = w
-	defer func() { os.Stderr = origStderr }()
+	previousOsStderr := osStderr
+	os.Stderr, osStderr = w, w
+	defer func() { os.Stderr, osStderr = origStderr, previousOsStderr }()
 
 	code := terminalExitForBuild(api.BuildResponse{
 		ID: "b", DeploymentID: "d", Status: "failed", FailureClass: "timeout",

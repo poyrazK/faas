@@ -2820,6 +2820,12 @@ HTTP 402 Payment Required · Plan does not unlock private network attachments
 
 See [Networking](networking.md).
 
+### `plan_project_registry_credential_quota`
+
+HTTP 413 Request Entity Too Large · Per-project registry credential quota reached
+
+See [Registry credentials](registry-credentials.md).
+
 ### `plan_public_auth_basic_not_allowed`
 
 HTTP 402 Payment Required · Basic public-URL auth is not available on this plan
@@ -3441,6 +3447,12 @@ HTTP 409 Conflict · Redis cache change in progress
 ### `registry_credential_not_found`
 
 HTTP 400 Bad Request · Registry credential not set
+
+See [Registry credentials](registry-credentials.md).
+
+### `registry_image_unavailable`
+
+HTTP 422 Unprocessable Entity · An image cannot be pulled
 
 See [Registry credentials](registry-credentials.md).
 
