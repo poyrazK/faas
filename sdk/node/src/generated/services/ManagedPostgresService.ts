@@ -15,6 +15,10 @@ import type { DataAPIChangeEventBatchResponse } from '../models/DataAPIChangeEve
 import type { DataAPIChangeHookReport } from '../models/DataAPIChangeHookReport.js';
 import type { DataAPIConnectionBudgets } from '../models/DataAPIConnectionBudgets.js';
 import type { DataAPIEmbeddingReport } from '../models/DataAPIEmbeddingReport.js';
+import type { DataAPIMCPAgentScope } from '../models/DataAPIMCPAgentScope.js';
+import type { DataAPIMCPAgentScopeRequest } from '../models/DataAPIMCPAgentScopeRequest.js';
+import type { DataAPIMCPAgentsModeRequest } from '../models/DataAPIMCPAgentsModeRequest.js';
+import type { DataAPIMCPAgentsResponse } from '../models/DataAPIMCPAgentsResponse.js';
 import type { DataAPIMCPRequest } from '../models/DataAPIMCPRequest.js';
 import type { DataAPIMCPResponse } from '../models/DataAPIMCPResponse.js';
 import type { DataAPIMCPSettingsRequest } from '../models/DataAPIMCPSettingsRequest.js';
@@ -2425,6 +2429,124 @@ export class ManagedPostgresService {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/data-api/mcp/delete',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * List per-agent MCP data scopes
+   * The agent scopes on this Data API's MCP data tools and whether unlisted agents may use them. connection_live is false when no live connection has the scope's id.
+   * @returns DataAPIMCPAgentsResponse The agents mode and scopes
+   * @returns Problem App lookup, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static listAppDataApimcpAgents({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/data-api/mcp/agents',
+      path: {
+        'slug': slug,
+      },
+    });
+  }
+  /**
+   * Give an agent connection its own MCP data scope
+   * Adds or replaces the scope named name for one agent connection (the id
+   * `gregale mcp connection list` shows; hosted OAuth connections keep it).
+   * With neither tables nor functions the agent reaches everything; once
+   * either is given both are allowlists. The agent acts as subject and every
+   * request carries X-Gregale-Agent, the runtime's gregale_agent claim.
+   * Needs deploy:write and MFA; agent credentials are refused with
+   * data_api_mcp_agent_credential. At most 20 scopes per Data API.
+   *
+   * @returns DataAPIMCPAgentScope The stored scope
+   * @returns Problem Validation, a taken name, the scope limit, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static putAppDataApimcpAgent({
+    slug,
+    name,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The agent's name on this Data API.
+     */
+    name: string,
+    requestBody: DataAPIMCPAgentScopeRequest,
+  }): CancelablePromise<DataAPIMCPAgentScope | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/data-api/mcp/agents/{name}',
+      path: {
+        'slug': slug,
+        'name': name,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Remove an agent's MCP data scope
+   * The connection then gets the API-wide settings, or is refused when only listed agents may connect. Needs deploy:write and MFA.
+   * @returns Problem Unknown agent, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static deleteAppDataApimcpAgent({
+    slug,
+    name,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The agent's name on this Data API.
+     */
+    name: string,
+  }): CancelablePromise<Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/data-api/mcp/agents/{name}',
+      path: {
+        'slug': slug,
+        'name': name,
+      },
+    });
+  }
+  /**
+   * Let unlisted agents use MCP data tools, or refuse them
+   * all keeps the API-wide settings for unlisted agents; only-listed refuses them with data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
+   * @returns DataAPIMCPAgentsResponse The new agents mode and the scopes it applies to
+   * @returns Problem Validation, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static setAppDataApimcpAgentsMode({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: DataAPIMCPAgentsModeRequest,
+  }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/data-api/mcp/agents-mode',
       path: {
         'slug': slug,
       },

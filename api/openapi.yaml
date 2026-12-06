@@ -133587,6 +133587,10 @@ components:
         shared_resources:
           type: array
           items: { type: string, enum: [domains, policies, routes, managed_postgres_data, object_storage_bucket_data] }
+        cache_variables_removed:
+          type: array
+          items: { type: string }
+          description: Redis cache URLs the copy brought along and then removed, as "APP KEY". A cache binding serves one environment, so the new environment gets a cache only when one is bound to it.
 
     ProjectEnvironmentReleaseListResponse:
       description: Current non-secret release inventory for a project environment.
@@ -141888,6 +141892,7 @@ components:
           example: [apps:read, deploy:write]
         projects: { type: array, maxItems: 100, items: { type: string }, description: "Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only apps in these projects and cannot carry Postgres scopes. Omit for every project." }
         approval_categories: { type: array, items: { type: string, enum: [delete, production, credentials, billing] }, description: "Kinds of action an agent key must have a person approve before Gregale carries out the request. Omit for every kind; send an empty list for none. Only agent keys take this field." }
+        expires_in_s: { type: integer, format: int64, minimum: 60, example: 7200, description: "Shortens the key's lifetime to this many seconds, from 60 up to its default lifetime (a year, 90 days for an agent key). Omit for the default." }
 
     RotateKeyRequest:
       description: "Optional body of POST /v1/keys/{id}/rotate. `grace_window_days` overrides, for this rotation only, how many days the old key keeps working; `0` revokes it at once (use it for a leaked key). Omitted uses the account's grace window or the plan default (7 days)."

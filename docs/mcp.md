@@ -55,6 +55,7 @@ still follows connection consent, including separate per-app diagnostic access:
 | Usage and costs | App-attributed cost reads (`usage:read`), including on a read-only connection |
 | Ask me for secrets | `gregale_request_secret`, `gregale_get_secret_request` |
 | Buckets | `gregale_plan_bucket` |
+| Redis-compatible caches | `gregale_plan_redis` |
 | PostgreSQL | `gregale_plan_postgres`, `gregale_auth_setup` (with write access), plus `gregale_diagnose_postgres` and `gregale_list_postgres_restore_drills` with `postgres:read` |
 | Read my app data | `gregale_get_postgres_schema`, `gregale_query_postgres`, `gregale_get_data_schema`, `gregale_get_data_insights`, `gregale_query_data`, `gregale_call_data_function`, `gregale_create_data_file_link`, `gregale_read_object`, message and workflow payloads in queue and workflow tools, and client IPs and user agents in edge events (`data:read`), including on a read-only connection; on a write connection it also lists the Data API write tools (`gregale_insert_data`, `gregale_update_data`, `gregale_delete_data`, `gregale_call_data_write_function`, `gregale_restore_data_history`), each waiting for your approval |
 
@@ -4546,6 +4547,7 @@ earlier attempt created instead of creating it twice.
 | `gregale_plan_domain` (`app`, `domain`) | `gregale domain create DOMAIN --app APP` | `deploy:write` |
 | `gregale_plan_bucket` (`app`, `name`, `permission`) | `gregale add bucket --app APP --env default --permission P NAME` | `storage:manage` |
 | `gregale_plan_postgres` (`app`, optional `region`, `access`) | `gregale add postgres --app APP --env default [--region R] --access A` | `postgres:manage`, `postgres:read` |
+| `gregale_plan_redis` (`app`, optional `cache`, `memory_mb`, `env_key`) | `gregale redis create CACHE` when it is missing, then `gregale redis bind CACHE --app APP --env KEY` | `deploy:write`, `secrets:write` |
 | `gregale_plan_cron` (`app`, `schedule`, `path`, `timezone`) | `gregale cron create --app APP --schedule S --path P` | `deploy:write` |
 
 Every plan also takes a `reason`. Apply each with `gregale_apply_provision`
