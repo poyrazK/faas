@@ -2990,6 +2990,7 @@ export type { PreflightLevel } from './PreflightLevel.js';
 export type { PreflightPlanBudget } from './PreflightPlanBudget.js';
 export type { PreflightProfile } from './PreflightProfile.js';
 export type { PreflightReport } from './PreflightReport.js';
+export type { PreflightService } from './PreflightService.js';
 export type { PreflightSource } from './PreflightSource.js';
 export type { PreflightVerdict } from './PreflightVerdict.js';
 export type { PrepareManagedPostgresCutoverRequest } from './PrepareManagedPostgresCutoverRequest.js';

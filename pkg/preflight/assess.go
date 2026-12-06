@@ -9,11 +9,22 @@ import (
 
 // Assess runs the full static check over a source tree: framework inference
 // first, then the contract disqualifiers. The worst finding sets the headline
-// level, so a single red outranks any number of ambers.
+// level, so a single red outranks any number of ambers. A repository of
+// several services, or of one below the root, is answered per service.
 func Assess(fsys fs.FS) (Verdict, error) {
 	profile, err := frameworkprofile.Analyze(fsys)
 	if err != nil {
 		return Verdict{}, fmt.Errorf("preflight analyze source: %w", err)
+	}
+	if services := assessServices(fsys); services != nil {
+		// The root is not the answer here; each service is. Repository-wide
+		// observations stay at the top.
+		verdict := Verdict{Level: LevelGreen, Profile: wireProfile(profile), Services: services}
+		for _, service := range services {
+			verdict.Level = worst(verdict.Level, service.Level)
+		}
+		verdict.Findings = InspectSupabase(fsys)
+		return verdict, nil
 	}
 	verdict := Evaluate(profile)
 	for _, finding := range ScanContract(fsys) {
