@@ -307,16 +307,16 @@ func (j *dataAPIAgentsSearchJourney) mcpSearches(t *testing.T) {
 // reset returns it to the default. Nothing is inserted, so later checks see
 // the seeded rows only.
 func (j *dataAPIAgentsSearchJourney) mcpWriteWaits(t *testing.T) {
-	before := object(t, j.tg.ok(t, time.Minute, "mcp", "connection", "approvals", j.mcpConnection).stdout)
+	before := object(t, j.tg.ok(t, time.Minute, "mcp", "connection", "approval", "get", j.mcpConnection).stdout)
 	if str(before, "source") != "default" || compact(before["approval_categories"]) != `["billing"]` {
 		t.Fatalf("a new connection's approvals: %s", compact(before))
 	}
-	on := object(t, j.tg.ok(t, time.Minute, "mcp", "connection", "approvals", j.mcpConnection, "--set", "production").stdout)
+	on := object(t, j.tg.ok(t, time.Minute, "mcp", "connection", "approval", "set", j.mcpConnection, "production").stdout)
 	if str(on, "source") != "connection" {
 		t.Fatalf("approvals --set production: %s", compact(on))
 	}
 	defer func() {
-		off := object(t, j.tg.ok(t, time.Minute, "mcp", "connection", "approvals", j.mcpConnection, "--reset").stdout)
+		off := object(t, j.tg.ok(t, time.Minute, "mcp", "connection", "approval", "set", j.mcpConnection, "--reset").stdout)
 		if str(off, "source") != "default" {
 			t.Errorf("approvals --reset: %s", compact(off))
 		}

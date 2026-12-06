@@ -283,9 +283,9 @@ does without waiting. Approvals are opt-in: choose more kinds for every agent
 of your account, including ones already connected, or for one connection:
 
 ```sh
-gregale mcp server approval defaults --set delete,production,credentials,billing
-gregale mcp connection approvals CONNECTION_ID --set all
-gregale mcp connection approvals CONNECTION_ID --reset   # follow the account default
+gregale mcp server approval default set delete,production,credentials,billing
+gregale mcp connection approval set CONNECTION_ID all
+gregale mcp connection approval set CONNECTION_ID --reset   # follow the account default
 ```
 
 Only a person signed in with MFA can change these; an agent cannot change
@@ -325,7 +325,7 @@ organization's required approvals (`gregale org agent policy set
 Plan limits, spend caps, agent budgets and protected environments are
 unchanged. To keep a connection read-only, choose **Inspect only**; revoking
 the connection ends the grant. The grant applies only while the connection
-has no approvals of its own (`gregale mcp connection approvals`). Agent keys
+has no approvals of its own (`gregale mcp connection approval get`). Agent keys
 (`gregale key create --scopes agent`) never carry the grant.
 
 You can also choose the kinds when you create an agent key, or `none` to

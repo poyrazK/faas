@@ -15,8 +15,8 @@ import (
 // or narrow that for the account's agents or for one agent.
 
 const (
-	mcpApprovalDefaultsUsage   = "usage: gregale mcp server approval defaults [--set LIST | --reset] [--json]"
-	mcpConnectionApprovalUsage = "usage: gregale mcp connection approvals <id> [--set LIST | --reset] [--json]"
+	mcpApprovalDefaultsUsage   = "usage: gregale mcp server approval default get | set LIST | set --reset [--json]"
+	mcpConnectionApprovalUsage = "usage: gregale mcp connection approval get <id> | set <id> LIST | set <id> --reset [--json]"
 )
 
 // cmdMCPApprovalDefaults shows or changes what the account's agents that
@@ -25,13 +25,14 @@ func cmdMCPApprovalDefaults(args []string) int {
 	fs := newFlagSet("mcp approval-defaults", flag.ContinueOnError)
 	set := fs.String("set", "", "kinds of action to approve: "+approvalCategoryChoices())
 	reset := fs.Bool("reset", false, "return to the platform default (billing only)")
-	if err := fs.Parse(args); err != nil {
+	flags, positional := splitArgsForFlags(args, "reset")
+	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
-	if rejectUnexpectedFlagArgs(fs) {
+	if len(positional) > 1 {
 		return printErr("Agent approvals", errors.New(mcpApprovalDefaultsUsage))
 	}
-	categories, change, err := approvalSettingsChange(fs, *set, *reset)
+	categories, change, err := approvalSettingsChange(fs, *set, *reset, positional)
 	if err != nil {
 		return printErr("Agent approvals", err)
 	}
@@ -69,10 +70,10 @@ func cmdMCPConnectionApprovals(args []string) int {
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
-	if len(positional) != 1 {
+	if len(positional) < 1 || len(positional) > 2 {
 		return printErr("Agent approvals", errors.New("name one connection id; "+mcpConnectionApprovalUsage))
 	}
-	categories, change, err := approvalSettingsChange(fs, *set, *reset)
+	categories, change, err := approvalSettingsChange(fs, *set, *reset, positional[1:])
 	if err != nil {
 		return printErr("Agent approvals", err)
 	}
@@ -100,13 +101,19 @@ func cmdMCPConnectionApprovals(args []string) int {
 	return 0
 }
 
-// approvalSettingsChange reads --set or --reset; change is false when
-// neither was given.
-func approvalSettingsChange(fs *flag.FlagSet, set string, reset bool) ([]string, bool, error) {
+// approvalSettingsChange reads the categories (a positional LIST or --set)
+// or --reset; change is false when none was given.
+func approvalSettingsChange(fs *flag.FlagSet, set string, reset bool, list []string) ([]string, bool, error) {
 	setGiven := flagWasSet(fs, "set")
+	if len(list) == 1 {
+		if setGiven {
+			return nil, false, errors.New("give the categories once")
+		}
+		set, setGiven = list[0], true
+	}
 	switch {
 	case setGiven && reset:
-		return nil, false, errors.New("use --set or --reset, not both")
+		return nil, false, errors.New("give categories or --reset, not both")
 	case reset:
 		return nil, true, nil
 	case !setGiven:
@@ -115,7 +122,7 @@ func approvalSettingsChange(fs *flag.FlagSet, set string, reset bool) ([]string,
 	categories, err := api.NormalizeAgentApprovalCategories(splitList(set))
 	if err != nil || len(splitList(set)) == 0 {
 		if err == nil {
-			err = errors.New("--set needs categories, all or none")
+			err = errors.New("name categories, all or none")
 		}
 		return nil, false, err
 	}
