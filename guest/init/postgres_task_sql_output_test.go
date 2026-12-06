@@ -56,40 +56,101 @@ func TestTaskSQLOutputLines(t *testing.T) {
 	}
 }
 
-// TestTaskSQLOutputByteBudget: once a row does not fit the byte budget, no
-// later row is kept, in that result or any after it, but every command tag
-// still prints and the output stays within the budget plus line headers.
+// TestTaskSQLOutputByteBudget: once a row would eat into the header share of
+// the limit, no later row is kept, in that result or any after it, but every
+// command tag still prints and the output stays within the limit.
 func TestTaskSQLOutputByteBudget(t *testing.T) {
 	var buf bytes.Buffer
-	const budget = 200
-	out := newTaskSQLOutput(&buf, 1000, budget)
+	const limit = taskSQLMarkerReserve + 2*taskSQLMinHeaderReserve
+	out := newTaskSQLOutput(&buf, 1000, limit)
 	field := []pgconn.FieldDescription{{Name: "v", DataTypeOID: 25}}
 	out.begin(field)
-	for range 10 {
+	for range 200 {
 		out.row([][]byte{[]byte(strings.Repeat("x", 40))})
 	}
-	out.end("SELECT 10")
+	out.end("SELECT 200")
 	out.begin(field)
 	out.row([][]byte{[]byte("y")})
 	out.end("SELECT 1")
 
 	results := decodeTaskSQLLines(t, buf.Bytes())
-	if len(results) != 2 || results[0].Command != "SELECT 10" || results[1].Command != "SELECT 1" {
+	if len(results) != 2 || results[0].Command != "SELECT 200" || results[1].Command != "SELECT 1" {
 		t.Fatalf("results = %+v", results)
 	}
-	if !results[0].Truncated || len(results[0].Rows) == 0 || len(results[0].Rows) >= 10 {
+	if !results[0].Truncated || len(results[0].Rows) == 0 || len(results[0].Rows) >= 200 {
 		t.Fatalf("first result kept %d rows, truncated %v", len(results[0].Rows), results[0].Truncated)
 	}
 	if !results[1].Truncated || len(results[1].Rows) != 0 {
-		t.Fatalf("a result after the budget ran out kept rows: %+v", results[1])
+		t.Fatalf("a result after rows ran out kept rows: %+v", results[1])
 	}
-	rowBytes := 0
-	for _, row := range results[0].Rows {
-		encoded, _ := json.Marshal(row)
-		rowBytes += len(encoded) + 1
+	if buf.Len() > limit {
+		t.Fatalf("printed %d bytes, over the %d limit", buf.Len(), limit)
 	}
-	if rowBytes > budget {
-		t.Fatalf("kept %d row bytes, over the %d budget", rowBytes, budget)
+}
+
+// TestTaskSQLOutputHardLimit: results without rows still stop at the limit,
+// with one last marker line and nothing after it.
+func TestTaskSQLOutputHardLimit(t *testing.T) {
+	var buf bytes.Buffer
+	const limit = taskSQLMarkerReserve + taskSQLMinHeaderReserve + 100
+	out := newTaskSQLOutput(&buf, 10, limit)
+	wide := []pgconn.FieldDescription{{Name: strings.Repeat("c", 500), DataTypeOID: 25}}
+	for range 50 {
+		out.begin(wide)
+		out.end("SELECT 0")
+	}
+	if buf.Len() > limit {
+		t.Fatalf("printed %d bytes, over the %d limit", buf.Len(), limit)
+	}
+	results := decodeTaskSQLLines(t, buf.Bytes())
+	if len(results) < 2 || len(results) >= 50 {
+		t.Fatalf("printed %d lines, want some results then the marker", len(results))
+	}
+	for _, result := range results[:len(results)-1] {
+		if result.Command != "SELECT 0" {
+			t.Fatalf("result before the marker = %+v", result)
+		}
+	}
+	marker := results[len(results)-1]
+	if marker.Command != "" || len(marker.Columns) != 0 || len(marker.Rows) != 0 || !marker.Truncated {
+		t.Fatalf("last line = %+v, want the truncation marker", marker)
+	}
+}
+
+func TestTaskSQLOutputNonUTF8(t *testing.T) {
+	var buf bytes.Buffer
+	out := newTaskSQLOutput(&buf, 10, 1<<20)
+	out.begin([]pgconn.FieldDescription{{Name: "v", DataTypeOID: 25}})
+	out.row([][]byte{[]byte("café")})
+	out.end("SELECT 1")
+	out.begin([]pgconn.FieldDescription{{Name: "v", DataTypeOID: 25}})
+	out.row([][]byte{{0xff, 'a'}})
+	out.end("SELECT 1")
+
+	results := decodeTaskSQLLines(t, buf.Bytes())
+	if len(results) != 2 || results[0].NonUTF8 || *results[0].Rows[0][0] != "café" {
+		t.Fatalf("valid UTF-8 result = %+v", results[0])
+	}
+	if !results[1].NonUTF8 || *results[1].Rows[0][0] != `\xff61` {
+		t.Fatalf("invalid UTF-8 result = %+v, want hex and non_utf8", results[1])
+	}
+	if strings.Count(buf.String(), "non_utf8") != 1 {
+		t.Fatalf("non_utf8 must print only when set:\n%s", buf.String())
+	}
+}
+
+func TestTaskSQLNoticesLimit(t *testing.T) {
+	var buf bytes.Buffer
+	notices := newTaskSQLNotices(&buf, 40)
+	for range 10 {
+		notices.notice("NOTICE", "row 1 done")
+	}
+	got := buf.String()
+	if strings.Count(got, "NOTICE: row 1 done\n") != 2 || strings.Count(got, "further notices dropped") != 1 {
+		t.Fatalf("notices = %q, want two notices then one dropped line", got)
+	}
+	if !strings.HasSuffix(got, "40-byte limit\n") {
+		t.Fatalf("notices = %q, want the dropped line last", got)
 	}
 }
 

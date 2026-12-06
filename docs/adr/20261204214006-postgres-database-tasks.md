@@ -82,8 +82,11 @@ exist before any service started, hit the same wall.
 
    For each result it prints one JSON line on stdout: the command tag, the
    columns with their type OIDs, the rows in PostgreSQL text form, and
-   `truncated`. Errors go to stderr with their SQLSTATE. It never prints the
-   DSN. `__gregale_sql_v1__` is unchanged. apid and the state layer refuse
+   `truncated`. A value that is not valid UTF-8 prints as `\x` and hex, and
+   the line sets `non_utf8`. Once a read result is cut at a cap, the built-in
+   cancels the statement and prints the line without a command tag. Errors go
+   to stderr with their SQLSTATE; a statement timeout (57014) is reported as
+   `sql_timeout`. It never prints the DSN. `__gregale_sql_v1__` is unchanged. apid and the state layer refuse
    `__gregale_sql_v2__` in every app task: it runs only as a database task.
 
 4. **Platform logins, issued per task.** A new optional provider capability,
@@ -132,7 +135,10 @@ exist before any service started, hit the same wall.
      (1 MiB). The timeout defaults to 30 s in read mode and 10 min in write
      mode, with a 30-minute maximum.
    - **Output:** at most 10,000 rows per result and
-     `PostgresDatabaseTaskMaxOutputBytes` (16 MiB) of output.
+     `PostgresDatabaseTaskMaxOutputBytes` (16 MiB) of output. Past that limit
+     a last marker line (empty command, `truncated`) prints and nothing
+     follows. Server notices on stderr stop after
+     `PostgresDatabaseTaskMaxNoticeBytes` (64 KiB).
    - **Concurrency:** one database task per database at a time; a second
      request gets 409.
    - All new limits go in `pkg/api/limits.go`.
