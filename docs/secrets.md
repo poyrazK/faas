@@ -229,6 +229,41 @@ yet. A linked group cannot be deleted; unlink it first, or pass `--unlink` to
 (`SecretGroupCountMax`: Free 2, Hobby 10, Pro 50, Scale 200) and the keys per
 group (the plan's `ProjectSecretCountMax`); a group has at most 100 links.
 
+## Rotation
+
+Every sealed key records when its value last changed. Listings show that age,
+and restoring an earlier value (an undo, a rollback or setting the old value
+again) keeps the age that value first had, so it never counts as a rotation.
+
+A rotation policy says how often a key should get a new value. Set one per key,
+or an owner default for every key without its own:
+
+```
+gregale secrets rotation set STRIPE_KEY --every 90d --app api [--scope staging]
+gregale secrets rotation set WEBHOOK_SECRET --every 30d --group stripe-live
+gregale secrets rotation set DB_PASSWORD --every 12w --project shop --env production
+gregale secrets rotation set --default --every 1y
+gregale secrets rotation list
+gregale secrets rotation clear STRIPE_KEY --app api
+```
+
+`env set` and `secret-group set` take `--rotate-every 90d` to set the written
+keys' policy in the same command. Add `--org ORG` for an organization's groups,
+projects and default; an app key needs no `--org`.
+
+Policies only report. A key is due soon in the last 7 days before its interval
+ends and overdue after. Overdue keys are marked in `env list` and
+`secret-group list`; `gregale deploy` prints one line naming the overdue keys
+the app reads; and owners can get a weekly digest email. Nothing is rotated or
+blocked. For a CI gate, run:
+
+```
+gregale env audit --fail-on-stale
+```
+
+It exits non-zero when any key is overdue. Intervals are 1 day to 10 years, and
+an owner keeps at most 5,000 policies (`SecretRotationPolicyCountMax`).
+
 ## Reload secrets without a restart
 
 This section is for apps that swap credentials inside a running process, such

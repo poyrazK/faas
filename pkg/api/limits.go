@@ -60,6 +60,22 @@ const (
 	ProjectImagePinsMaxBytes = 32 << 10
 )
 
+// Secret rotation hygiene (ADR-20261205144951). A rotation policy is whole
+// days in [SecretRotationEveryMinDays, SecretRotationEveryMaxDays]; one owner
+// keeps at most SecretRotationPolicyCountMax policies. A key is due soon
+// within SecretRotationDueSoonDays of its due date. The weekly digest names at
+// most SecretRotationDigestItemsMax keys. A report reads at most
+// SecretRotationReportAppSecretsMax app secrets of one owner and says when it
+// stopped there.
+const (
+	SecretRotationEveryMinDays        = 1
+	SecretRotationEveryMaxDays        = 3650
+	SecretRotationPolicyCountMax      = 5000
+	SecretRotationDueSoonDays         = 7
+	SecretRotationDigestItemsMax      = 20
+	SecretRotationReportAppSecretsMax = 20000
+)
+
 // Sealed value history (ADR-20261128195037 §2), on every plan: a replaced or
 // removed value is kept at most SecretVersionRetentionDays, and at most
 // SecretVersionsPerKey per key. The app_secrets version trigger and the
@@ -5854,6 +5870,10 @@ const (
 // 2026-11-02); s3-gatewayd keeps the rest. The two are separate processes, so
 // each paces to its own part and together they stay within the share.
 const ObjectGatewayPublicReadSharePercent = 33
+
+// SandboxBrowserDocsURL documents browser sessions and their limits; a
+// browser limit error links it (ADR-20261206152828 §7).
+const SandboxBrowserDocsURL = "https://github.com/poyrazK/faas/blob/main/docs/sandbox-migration.md#drive-the-sandbox-browser"
 
 // ObjectStorageLimitsDocsURL documents the object-storage limits an error
 // names.
@@ -12684,6 +12704,15 @@ var (
 	SandboxBrowserCaptureTextMaxChars        = 4096
 	SandboxBrowserCaptureHARFreeReserveBytes = 16 << 20
 	SandboxBrowserCaptureReadsMax            = [4]int{0, 2000, 5000, 5000}
+	// ADR-20261206152828: a browser session answers its pages' JavaScript
+	// dialogs. An action's prompt answer is at most
+	// SandboxBrowserDialogTextMaxChars characters; in a context a CDP
+	// client created, the client has SandboxBrowserDialogClientGraceMs to
+	// answer a dialog before the session's policy does; the guest keeps the
+	// last SandboxBrowserDialogLogMax dialogs for actions' reports.
+	SandboxBrowserDialogTextMaxChars  = 1000
+	SandboxBrowserDialogClientGraceMs = 10_000
+	SandboxBrowserDialogLogMax        = 100
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.

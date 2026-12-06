@@ -2294,6 +2294,8 @@ type AppSecret struct {
 	LastRuntimeReloadInstanceID      pgtype.Text
 	SecretVersion                    pgtype.Int8
 	SecretClass                      string
+	// ADR-20261205144951: when the sealed value last changed (not a reseal); NULL for values last written before it, read as updated_at.
+	ValueChangedAt pgtype.Timestamptz
 }
 
 type AppSecretRevocation struct {
@@ -2345,17 +2347,18 @@ type AppSecretRuntimeReloadObservation struct {
 }
 
 type AppSecretVersion struct {
-	ID          int64
-	AccountID   pgtype.UUID
-	AppID       pgtype.UUID
-	Scope       string
-	Key         string
-	Ciphertext  []byte
-	Kid         pgtype.Text
-	ValueHash   pgtype.Text
-	SecretClass string
-	ReplacedBy  string
-	ReplacedAt  pgtype.Timestamptz
+	ID             int64
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	Scope          string
+	Key            string
+	Ciphertext     []byte
+	Kid            pgtype.Text
+	ValueHash      pgtype.Text
+	SecretClass    string
+	ReplacedBy     string
+	ReplacedAt     pgtype.Timestamptz
+	ValueChangedAt pgtype.Timestamptz
 }
 
 type AppServiceAddressCursor struct {
@@ -15920,6 +15923,8 @@ type ProjectEnvironmentSecret struct {
 	SecretVersion   int64
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	// ADR-20261205144951: when the sealed value last changed (not a reseal); NULL for values last written before it, read as updated_at.
+	ValueChangedAt pgtype.Timestamptz
 }
 
 type ProjectEnvironmentSecretChange struct {
@@ -15948,6 +15953,7 @@ type ProjectEnvironmentSecretVersion struct {
 	ValueHash       string
 	ReplacedBy      string
 	ReplacedAt      pgtype.Timestamptz
+	ValueChangedAt  pgtype.Timestamptz
 }
 
 type ProjectEnvironmentWorkloadDeploymentSpec struct {
@@ -18510,6 +18516,7 @@ type SandboxSession struct {
 	ViewportMobile       pgtype.Bool
 	UserAgent            pgtype.Text
 	BrowserCaptureBodies bool
+	BrowserDialogs       pgtype.Text
 }
 
 type SandboxSessionCapture struct {
@@ -18997,19 +19004,22 @@ type SecretGroupValue struct {
 	SecretVersion int64
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+	// ADR-20261205144951: when the sealed value last changed (not a reseal); NULL for values last written before it, read as updated_at.
+	ValueChangedAt pgtype.Timestamptz
 }
 
 type SecretGroupValueVersion struct {
-	ID            int64
-	GroupID       pgtype.UUID
-	AccountID     pgtype.UUID
-	Key           string
-	Ciphertext    []byte
-	Kid           string
-	ValueHash     string
-	SecretVersion int64
-	ReplacedBy    string
-	ReplacedAt    pgtype.Timestamptz
+	ID             int64
+	GroupID        pgtype.UUID
+	AccountID      pgtype.UUID
+	Key            string
+	Ciphertext     []byte
+	Kid            string
+	ValueHash      string
+	SecretVersion  int64
+	ReplacedBy     string
+	ReplacedAt     pgtype.Timestamptz
+	ValueChangedAt pgtype.Timestamptz
 }
 
 type SecretOpenAudit struct {
@@ -19020,6 +19030,27 @@ type SecretOpenAudit struct {
 	Entries  int32
 	OpenedAt pgtype.Timestamptz
 	JobID    pgtype.UUID
+}
+
+// Weekly secret rotation digests mailed, one per owner, recipient and ISO week; written only by apid.
+type SecretRotationDigestNotice struct {
+	OwnerAccountID     pgtype.UUID
+	RecipientAccountID pgtype.UUID
+	WeekStart          pgtype.Date
+	MailedAt           pgtype.Timestamptz
+}
+
+// ADR-20261205144951: rotate-every policies for sealed keys; apid is the only writer.
+type SecretRotationPolicy struct {
+	AccountID  pgtype.UUID
+	TargetKind string
+	TargetID   pgtype.UUID
+	Scope      string
+	Key        string
+	EveryDays  int32
+	CreatedBy  pgtype.UUID
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type SecretVerificationAudit struct {

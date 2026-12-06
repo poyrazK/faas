@@ -59,6 +59,15 @@
 //                                            browser downloaded since the
 //                                            last report (ADR-20261201180101)
 //
+//   gregale-browser act <kind> ... [--dialog accept|dismiss]
+//                       [--dialog-text-b64 B64]
+//                                            answer the tab's open dialog,
+//                                            or the first the action opens;
+//                                            the snapshot's dialogs lists
+//                                            the dialogs the action saw and
+//                                            dialog_open a dialog left open
+//                                            (ADR-20261206152828)
+//
 //   gregale-browser act network|console|network_body|har [--limit N]
 //                       [--after SEQ] [--errors] [--level L] [--entry SEQ]
 //                       [--path P] [-- url-filter]
@@ -74,7 +83,9 @@
 // GREGALE_BROWSER_USER_AGENT_B64 set the device they render as
 // (ADR-20261205144118 §3). GREGALE_BROWSER_CAPTURE_BODIES=1 keeps bodies in
 // the network capture, GREGALE_BROWSER_CAPTURE_BODIES_MB of them
-// (ADR-20261206083500 §3).
+// (ADR-20261206083500 §3). GREGALE_BROWSER_DIALOGS (accept, dismiss or
+// leave; auto when unset) is how start answers the pages' JavaScript
+// dialogs (ADR-20261206152828 §2).
 //
 // Only Node built-ins: it runs from the read-only agent-base drive0.
 import { execFileSync, spawn } from 'node:child_process';
@@ -456,7 +467,7 @@ const localeWatch = {
 // granted to every origin: the page still asks for it. It also feeds every
 // page's network and console events, in every context, into capture
 // (ADR-20261206083500 §1), with a page's iframes and dedicated workers.
-async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture = captureStore()) {
+async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture = captureStore(), dialogs = dialogStore()) {
   const desktopUA = settings.userAgent ? chromiumUserAgent(chromiumPath()) : '';
   const ua = settings.userAgent ? deviceUserAgent(settings.userAgent, desktopUA) : '';
   const commands = localePageCommands({ ...settings, userAgent: ua, userAgentMetadata: ua ? userAgentMetadata(ua, desktopUA) : null });
@@ -468,7 +479,13 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
       const closed = new Promise((r) => ws.addEventListener('close', r, { once: true }));
       const cdp = cdpSession(ws);
       const tabOf = new Map();
+      // clientPage: the session's page is in a context a CDP client created
+      // (ADR-20261206152828 §1); roots are the page sessions themselves.
+      const clientPage = new Map();
+      const roots = new Set();
+      dialogs.reset();
       watchCapture(cdp, tabOf, capture);
+      watchDialogs(cdp, tabOf, dialogs, (s) => clientPage.get(s) || false);
       const apply = (list, sessionId) => Promise.all(list.map(([m, p]) => cdp.send(m, p, sessionId).catch(() => {})));
       cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo, waitingForDebugger }, parent) => {
         const run = () => {
@@ -480,11 +497,13 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
         if (parent) {
           // A page's own child: an out-of-process iframe or a worker.
           tabOf.set(sessionId, tabOf.get(parent) || '');
+          clientPage.set(sessionId, clientPage.get(parent) || false);
           if (type !== 'iframe' && type !== 'worker') {
             run();
             return;
           }
-          withinMs(apply(capturePageCommands(type, capture.bodies, capture.bodiesMax), sessionId), 5_000).finally(run);
+          const child = capturePageCommands(type, capture.bodies, capture.bodiesMax);
+          withinMs(apply(type === 'iframe' ? [...child, DIALOG_PAGE_COMMAND] : child, sessionId), 5_000).finally(run);
           return;
         }
         if (type !== 'page') {
@@ -492,17 +511,29 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
           return;
         }
         tabOf.set(sessionId, targetInfo.targetId);
-        const own = commands.length === 0 ? Promise.resolve([])
-          // Target.getBrowserContexts lists the contexts clients created,
-          // not the default one.
-          : cdp.send('Target.getBrowserContexts')
-            .then((r) => r.browserContextIds || [], () => [])
-            .then((created) => (localeOwnsPage(targetInfo, created) ? commands : []));
-        // The page runs once its overrides and capture are applied, or
-        // after 5 s if one never answers, so no page stays paused for good.
-        withinMs(own.then((list) => apply([...capturePageCommands(type, capture.bodies, capture.bodiesMax), ...list], sessionId)), 5_000).finally(run);
+        roots.add(sessionId);
+        // Target.getBrowserContexts lists the contexts clients created, not
+        // the default one.
+        const own = cdp.send('Target.getBrowserContexts')
+          .then((r) => r.browserContextIds || [], () => [])
+          .then((created) => {
+            const owns = localeOwnsPage(targetInfo, created);
+            clientPage.set(sessionId, !owns);
+            return owns ? commands : [];
+          });
+        // The page runs once its overrides, capture and dialog watch are
+        // applied, or after 5 s if one never answers, so no page stays
+        // paused for good.
+        withinMs(own.then((list) => apply([...capturePageCommands(type, capture.bodies, capture.bodiesMax), DIALOG_PAGE_COMMAND, ...list],
+          sessionId)), 5_000).finally(run);
       });
-      cdp.on('Target.detachedFromTarget', ({ sessionId }) => tabOf.delete(sessionId));
+      cdp.on('Target.detachedFromTarget', ({ sessionId }) => {
+        if (roots.delete(sessionId)) {
+          dialogs.gone(tabOf.get(sessionId));
+        }
+        tabOf.delete(sessionId);
+        clientPage.delete(sessionId);
+      });
       if (settings.geo) {
         await cdp.send('Browser.grantPermissions', { permissions: ['geolocation'] });
       }
@@ -588,15 +619,20 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
     });
   });
   const capture = captureStore(captureSettings());
-  captureServer(capture);
-  watchLocale(CDP_PORT, localeSettings(), capture).catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
+  const dialogs = dialogStore({ ...dialogSettings(), humanControl: () => heldControl(),
+    log: (e) => {
+      capture.console(e.tab, { time: Date.now(), level: 'info', source: 'dialog', text: dialogText(e), url: e.url, line: 0 });
+      recordEvent('dialog', { type: e.type, answer: e.answer, by: e.by });
+    } });
+  captureServer(capture, captureSocket(), undefined, dialogs);
+  watchLocale(CDP_PORT, localeSettings(), capture, dialogs).catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
   // The relay is what the ready check polls: a session is ready once its
   // pages get its location.
   await withinMs(localeWatch.attached(), 10_000);
   relay();
   watchDownloads().catch((err) => console.error(`gregale-browser: downloads: ${err.message}`));
   if (live.viewers > 0) {
-    liveServer(LIVE_PORT, live);
+    liveServer(LIVE_PORT, { ...live, dialogs });
   }
   recordLoop();
   console.log(`gregale-browser: CDP at http://127.0.0.1:${RELAY_PORT}`);
@@ -939,6 +975,25 @@ export function actArgs(argv) {
       out.tool = raw;
       continue;
     }
+    if (flag === '--dialog') {
+      // ADR-20261206152828 §3: answer the tab's open dialog, or the first
+      // one the action opens.
+      if (raw !== 'accept' && raw !== 'dismiss') {
+        throw new Error('gregale-browser act: --dialog must be accept or dismiss');
+      }
+      out.dialog = { accept: raw === 'accept' };
+      continue;
+    }
+    if (flag === '--dialog-text-b64') {
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(raw || '')) {
+        throw new Error('gregale-browser act: --dialog-text-b64 must be base64');
+      }
+      out.dialogText = Buffer.from(raw, 'base64').toString('utf8');
+      if ([...out.dialogText].length > DIALOG_TEXT_MAX) {
+        throw new Error(`gregale-browser act: a dialog answer's text is at most ${DIALOG_TEXT_MAX} characters`);
+      }
+      continue;
+    }
     if (flag === '--action-id') {
       // The action's ID, for the session recording's timeline only.
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw)) {
@@ -1007,6 +1062,16 @@ export function actArgs(argv) {
       return out.arguments !== null && typeof out.arguments === 'object' && !Array.isArray(out.arguments);
     },
   };
+  if (out.dialogText !== undefined) {
+    if (!out.dialog || !out.dialog.accept) {
+      throw new Error('gregale-browser act: --dialog-text-b64 goes with --dialog accept');
+    }
+    out.dialog.text = out.dialogText;
+  }
+  delete out.dialogText;
+  if (out.dialog && kind === 'mcp') {
+    throw new Error("gregale-browser act mcp: takes no --dialog; the session's dialog policy answers its dialogs");
+  }
   if (!need[kind]()) {
     throw new Error(`gregale-browser act ${kind}: missing its argument (navigate, tab_open: -- <url>; click, hover: --ref; ` +
       'type: --ref and -- <text>; select: --ref and -- <values>; upload: --ref and -- <paths under /workspace>; press: --key; ' +
@@ -1246,7 +1311,7 @@ const URL_HAS_FN = `function (t) { return this.location.href.includes(t); }`;
 // actOn takes one action on the session's active tab and returns its
 // snapshot. Refs belong to the last snapshot, so an unknown ref fails
 // rather than acting elsewhere.
-export async function actOn(port, args) {
+export async function actOn(port, args, dialogs = null) {
   const deadline = Date.now() + args.timeout * 1000;
   let { state, pages } = await syncTabs(port);
   let blocked = 0;
@@ -1287,6 +1352,10 @@ export async function actOn(port, args) {
       break;
   }
   let target = pages.find((p) => p.id === state.active);
+  // watchTab is the tab the action is on: the one it started on, then a
+  // page it opened.
+  let watchTab = target.id;
+  let polling = true;
   await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
   let ws = await connect(target);
   let cdp = cdpSession(ws);
@@ -1315,7 +1384,35 @@ export async function actOn(port, args) {
       await c.send('Network.enable');
     };
     listen(cdp);
-    await enable(cdp);
+    // ADR-20261206152828 §3-4: the action answers the tab's open dialog, or
+    // arms an answer for the first one it opens; without one, a tab whose
+    // dialog stays open is reported instead of hanging the action. The
+    // tab is polled rather than watched for Page.javascriptDialogOpening:
+    // a dialog that opened before this session enabled Page sends none.
+    let onBlocked;
+    const dialogBlock = new Promise((r) => (onBlocked = r));
+    if (dialogs) {
+      if (args.dialog) {
+        await dialogs.arm(watchTab, args.dialog.accept, args.dialog.text);
+      } else {
+        const open = await dialogs.open(watchTab);
+        if (open) {
+          return await dialogBlocked(port, target, open);
+        }
+      }
+      (async () => {
+        for (let n = 0; polling;) {
+          await new Promise((r) => setTimeout(r, DIALOG_BLOCKED_CHECK_MS));
+          const tab = watchTab;
+          const d = polling ? await dialogs.open(tab).catch(() => null) : null;
+          n = d && tab === watchTab ? n + 1 : 0;
+          if (n >= 3) {
+            onBlocked(d);
+            return;
+          }
+        }
+      })().catch(() => {});
+    }
     const left = () => Math.max(0, deadline - Date.now() - 2000);
     // settle waits for a load the action started, or briefly for one to
     // start, leaving time to read the page.
@@ -1359,172 +1456,228 @@ export async function actOn(port, args) {
       await cdp.send('Input.dispatchKeyEvent', { type: k.text ? 'keyDown' : 'rawKeyDown', ...k });
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.windowsVirtualKeyCode });
     };
-    let waitMet;
-    switch (args.kind) {
-      case 'navigate':
-      case 'tab_open': {
-        const nav = await cdp.send('Page.navigate', { url: args.value });
-        if (nav.errorText === 'net::ERR_ABORTED') {
-          // The URL answered with a download (or no content): the page stays
-          // where it was and the result's downloads report the file
-          // (ADR-20261201180101 §2).
+    const work = (async () => {
+      // Enabling Page on a tab whose dialog is open waits for the dialog,
+      // so it runs in the race with the blocked-tab check.
+      await enable(cdp);
+      let waitMet;
+      switch (args.kind) {
+        case 'navigate':
+        case 'tab_open': {
+          const nav = await cdp.send('Page.navigate', { url: args.value });
+          if (nav.errorText === 'net::ERR_ABORTED') {
+            // The URL answered with a download (or no content): the page stays
+            // where it was and the result's downloads report the file
+            // (ADR-20261201180101 §2).
+            await settle(500);
+            break;
+          }
+          if (nav.errorText) {
+            throw new Error(`could not load ${args.value}: ${nav.errorText}`);
+          }
+          loading = true;
+          await settle(0);
+          break;
+        }
+        case 'click': {
+          const at = await point();
+          for (const type of ['mousePressed', 'mouseReleased']) {
+            await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+          }
           await settle(500);
           break;
         }
-        if (nav.errorText) {
-          throw new Error(`could not load ${args.value}: ${nav.errorText}`);
+        case 'hover': {
+          const at = await point();
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
+          await settle(300);
+          break;
         }
-        loading = true;
-        await settle(0);
-        break;
-      }
-      case 'click': {
-        const at = await point();
-        for (const type of ['mousePressed', 'mouseReleased']) {
-          await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
-        }
-        await settle(500);
-        break;
-      }
-      case 'hover': {
-        const at = await point();
-        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
-        await settle(300);
-        break;
-      }
-      case 'type': {
-        await point();
-        if (!(await evaluate(clearScript(args.ref)))) {
-          throw refError();
-        }
-        await cdp.send('Input.insertText', { text: args.value });
-        if (args.submit) {
-          await key('Enter');
-          await settle(500);
-        }
-        break;
-      }
-      case 'select': {
-        await point();
-        const r = await callOn(refObject, SELECT_FN, [args.values]);
-        if (!r) {
-          throw refError();
-        }
-        if (r.value) {
-          throw new Error(`select: ${r.value}`);
-        }
-        await settle(300);
-        break;
-      }
-      case 'upload': {
-        await point();
-        const r = await callOn(refObject, FILE_INPUT_FN);
-        if (!r) {
-          throw refError();
-        }
-        if (!r.value) {
-          throw new Error(`ref ${args.ref} is not a file input`);
-        }
-        if (r.value === 'single' && args.values.length > 1) {
-          throw new Error(`ref ${args.ref} takes one file`);
-        }
-        for (const p of args.values) {
-          if (!existsSync(p)) {
-            throw new Error(`upload: ${p} does not exist; write it into the session's workspace first`);
+        case 'type': {
+          await point();
+          if (!(await evaluate(clearScript(args.ref)))) {
+            throw refError();
           }
-        }
-        await cdp.send('DOM.setFileInputFiles', { files: args.values, objectId: r.objectId });
-        await settle(300);
-        break;
-      }
-      case 'wait': {
-        const until = Date.now() + (args.waitFor === 'ms' ? Math.min(args.ms, left()) : left());
-        const met = async () => {
-          switch (args.waitFor) {
-            case 'text':
-              return !!(await callOn('document', HAS_TEXT_FN, [args.value]))?.value;
-            case 'url_contains':
-              return !!(await callOn('window', URL_HAS_FN, [args.value]))?.value;
-            case 'ref_gone':
-              return !(await evaluate(`!!${refObject}`));
-            case 'load':
-              return !loading && (await evaluate('document.readyState')) === 'complete';
-            default:
-              return false;
+          await cdp.send('Input.insertText', { text: args.value });
+          if (args.submit) {
+            await key('Enter');
+            await settle(500);
           }
-        };
-        waitMet = args.waitFor === 'ms';
-        while (Date.now() < until) {
-          if (args.waitFor !== 'ms' && (await met().catch(() => false))) {
-            waitMet = true;
-            break;
+          break;
+        }
+        case 'select': {
+          await point();
+          const r = await callOn(refObject, SELECT_FN, [args.values]);
+          if (!r) {
+            throw refError();
           }
-          await new Promise((r) => setTimeout(r, Math.min(250, Math.max(0, until - Date.now()))));
+          if (r.value) {
+            throw new Error(`select: ${r.value}`);
+          }
+          await settle(300);
+          break;
         }
-        break;
-      }
-      case 'press':
-        await key(args.key);
-        await settle(300);
-        break;
-      case 'scroll':
-        await evaluate(`window.scrollBy(0, ${args.direction === 'up' ? -1 : 1} * Math.round(window.innerHeight * 0.9))`);
-        break;
-      case 'back': {
-        const history = await cdp.send('Page.getNavigationHistory');
-        if (history.currentIndex < 1) {
-          throw new Error('there is no page to go back to');
+        case 'upload': {
+          await point();
+          const r = await callOn(refObject, FILE_INPUT_FN);
+          if (!r) {
+            throw refError();
+          }
+          if (!r.value) {
+            throw new Error(`ref ${args.ref} is not a file input`);
+          }
+          if (r.value === 'single' && args.values.length > 1) {
+            throw new Error(`ref ${args.ref} takes one file`);
+          }
+          for (const p of args.values) {
+            if (!existsSync(p)) {
+              throw new Error(`upload: ${p} does not exist; write it into the session's workspace first`);
+            }
+          }
+          await cdp.send('DOM.setFileInputFiles', { files: args.values, objectId: r.objectId });
+          await settle(300);
+          break;
         }
-        await cdp.send('Page.navigateToHistoryEntry', { entryId: history.entries[history.currentIndex - 1].id });
-        loading = true;
-        await settle(0);
-        break;
+        case 'wait': {
+          const until = Date.now() + (args.waitFor === 'ms' ? Math.min(args.ms, left()) : left());
+          const met = async () => {
+            switch (args.waitFor) {
+              case 'text':
+                return !!(await callOn('document', HAS_TEXT_FN, [args.value]))?.value;
+              case 'url_contains':
+                return !!(await callOn('window', URL_HAS_FN, [args.value]))?.value;
+              case 'ref_gone':
+                return !(await evaluate(`!!${refObject}`));
+              case 'load':
+                return !loading && (await evaluate('document.readyState')) === 'complete';
+              default:
+                return false;
+            }
+          };
+          waitMet = args.waitFor === 'ms';
+          while (Date.now() < until) {
+            if (args.waitFor !== 'ms' && (await met().catch(() => false))) {
+              waitMet = true;
+              break;
+            }
+            await new Promise((r) => setTimeout(r, Math.min(250, Math.max(0, until - Date.now()))));
+          }
+          break;
+        }
+        case 'press':
+          await key(args.key);
+          await settle(300);
+          break;
+        case 'scroll':
+          await evaluate(`window.scrollBy(0, ${args.direction === 'up' ? -1 : 1} * Math.round(window.innerHeight * 0.9))`);
+          break;
+        case 'back': {
+          const history = await cdp.send('Page.getNavigationHistory');
+          if (history.currentIndex < 1) {
+            throw new Error('there is no page to go back to');
+          }
+          await cdp.send('Page.navigateToHistoryEntry', { entryId: history.entries[history.currentIndex - 1].id });
+          loading = true;
+          await settle(0);
+          break;
+        }
+        default:
+          break;
       }
-      default:
-        break;
-    }
-    // A page the action opened (a link with target=_blank, window.open)
-    // becomes the active tab, and the snapshot reads it.
-    const after = await syncTabs(port);
-    blocked += after.blocked;
-    if (after.state.active !== target.id) {
-      ws.close();
-      target = after.pages.find((p) => p.id === after.state.active);
-      await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
-      ws = await connect(target);
-      cdp = cdpSession(ws);
-      status = 0;
-      listen(cdp);
-      await enable(cdp);
-      if ((await evaluate('document.readyState')) !== 'complete') {
-        loading = true;
-        await settle(0);
+      // A page the action opened (a link with target=_blank, window.open)
+      // becomes the active tab, and the snapshot reads it.
+      const after = await syncTabs(port);
+      blocked += after.blocked;
+      if (after.state.active !== target.id) {
+        ws.close();
+        target = after.pages.find((p) => p.id === after.state.active);
+        // The opened page's dialogs are the action's now: an answer its
+        // first tab did not use moves with it, and the blocked check
+        // watches it (ADR-20261206152828 §3).
+        const from = watchTab;
+        watchTab = target.id;
+        if (dialogs && args.dialog && (await dialogs.disarm(from))) {
+          await dialogs.arm(watchTab, args.dialog.accept, args.dialog.text);
+        }
+        await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
+        ws = await connect(target);
+        cdp = cdpSession(ws);
+        status = 0;
+        listen(cdp);
+        await enable(cdp);
+        if ((await evaluate('document.readyState')) !== 'complete') {
+          loading = true;
+          await settle(0);
+        }
       }
+      const snap = await evaluate(snapshotScript(args.maxChars));
+      const page = { url: snap.url, title: snap.title, status, elements: snap.elements, more_elements: snap.more_elements,
+        text: snap.text, truncated: snap.truncated, tabs: tabsView(after.state, after.pages) };
+      if (blocked > 0) {
+        page.popups_blocked = blocked;
+      }
+      if (waitMet !== undefined) {
+        page.wait_met = waitMet;
+      }
+      const challenge = await detectChallenge(() => evaluate(CHALLENGE_SIGNALS));
+      if (challenge) {
+        page.challenge = challenge;
+      }
+      if (args.screenshot) {
+        const view = await evaluate('({x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, dpr: devicePixelRatio})').catch(() => null);
+        const shot = await cdp.send('Page.captureScreenshot', screenshotParams(view));
+        const image = Buffer.from(shot.data, 'base64');
+        writeFileSync(args.screenshot, image, { mode: 0o600 });
+        page.screenshot_bytes = image.length;
+      }
+      return page;
+    })();
+    work.catch(() => {});
+    const out = await Promise.race([work, dialogBlock.then((d) => ({ [DIALOG_BLOCKED]: d }))]);
+    if (out && out[DIALOG_BLOCKED]) {
+      return await dialogBlocked(port, target, out[DIALOG_BLOCKED]);
     }
-    const snap = await evaluate(snapshotScript(args.maxChars));
-    const page = { url: snap.url, title: snap.title, status, elements: snap.elements, more_elements: snap.more_elements,
-      text: snap.text, truncated: snap.truncated, tabs: tabsView(after.state, after.pages) };
-    if (blocked > 0) {
-      page.popups_blocked = blocked;
-    }
-    if (waitMet !== undefined) {
-      page.wait_met = waitMet;
-    }
-    const challenge = await detectChallenge(() => evaluate(CHALLENGE_SIGNALS));
-    if (challenge) {
-      page.challenge = challenge;
-    }
-    if (args.screenshot) {
-      const view = await evaluate('({x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, dpr: devicePixelRatio})').catch(() => null);
-      const shot = await cdp.send('Page.captureScreenshot', screenshotParams(view));
-      const image = Buffer.from(shot.data, 'base64');
-      writeFileSync(args.screenshot, image, { mode: 0o600 });
-      page.screenshot_bytes = image.length;
-    }
-    return page;
+    return out;
   } finally {
+    polling = false;
     ws.close();
+    if (dialogs && args.dialog) {
+      await dialogs.disarm(watchTab);
+    }
   }
+}
+
+const DIALOG_BLOCKED = Symbol('dialog blocked');
+// DIALOG_BLOCKED_CHECK_MS spaces act's checks that a dialog its tab opened
+// is still open: three in a row and the tab is blocked.
+const DIALOG_BLOCKED_CHECK_MS = 250;
+
+// dialogBlocked is act's answer when its tab has a dialog open: the page
+// runs no script until the dialog is answered, so there is no snapshot,
+// only the tab and the dialog (ADR-20261206152828 §4).
+async function dialogBlocked(port, target, d) {
+  const { state, pages } = await syncTabs(port);
+  const p = pages.find((x) => x.id === target.id) || target;
+  return { url: p.url || '', title: p.title || '', status: 0, elements: [], text: '', truncated: false,
+    tabs: tabsView(state, pages), dialog_open: dialogOnTab(d, state) };
+}
+
+// reportedDialogs are the dialogs an action saw, less the one that stopped
+// it: that one is reported once, as dialog_open.
+export function reportedDialogs(seen, open) {
+  return seen.filter((d) => !(open && d.answer === 'open' && d.tab === open.tab && d.type === open.type && d.message === open.message));
+}
+
+// dialogOnTab is a dialog with its tab's number in place of its target ID.
+export function dialogOnTab(d, state) {
+  const v = { ...d };
+  const n = state.order.indexOf(d.tab) + 1;
+  if (n > 0) {
+    v.tab = n;
+  } else {
+    delete v.tab;
+  }
+  return v;
 }
 
 // ---- Playwright MCP (ADR-20261202083459 §4) --------------------------------
@@ -2010,7 +2163,7 @@ export function liveInput(msg, viewport = sessionViewport()) {
 }
 
 // liveServer serves the live view on LIVE_PORT until the process ends.
-export function liveServer(port, { viewers: maxViewers, fps }) {
+export function liveServer(port, { viewers: maxViewers, fps, dialogs = null }) {
   const viewers = new Map();
   let nextID = 0;
   let control = null; // { holder, since, until? }
@@ -2024,10 +2177,25 @@ export function liveServer(port, { viewers: maxViewers, fps }) {
       v.socket.write(wsFrame(0x1, JSON.stringify(obj)));
     }
   };
+  // showDialog tells every viewer about the active tab's open dialog
+  // (ADR-20261206152828 §5); only the person in control may answer it.
+  const showDialog = () => {
+    if (!dialogs) {
+      return;
+    }
+    const d = dialogs.openOn(readTabs().active);
+    for (const v of viewers.values()) {
+      send(v, { type: 'dialog', dialog: d ? dialogView(d) : null });
+    }
+  };
+  if (dialogs) {
+    dialogs.subscribe(showDialog);
+  }
   const announce = () => {
     for (const v of viewers.values()) {
       send(v, { type: 'control', mode: v.mode, holder: control ? (control.holder === v.id ? 'you' : 'someone') : null });
     }
+    showDialog();
   };
   const setControl = (c) => {
     clearTimeout(releaseTimer);
@@ -2042,6 +2210,10 @@ export function liveServer(port, { viewers: maxViewers, fps }) {
         writeFileSync(join(stateDir(), 'handback'), String(Date.now()), { mode: 0o600 });
       } catch {
         // The marker is a hint.
+      }
+      // Dialogs left open for the person get the session's policy now.
+      if (dialogs) {
+        dialogs.released();
       }
     }
     announce();
@@ -2077,6 +2249,7 @@ export function liveServer(port, { viewers: maxViewers, fps }) {
     if (!active || (cast && cast.target === active.id)) {
       return;
     }
+    showDialog();
     stopCast();
     const ws = await connect(active).catch(() => null);
     if (!ws) {
@@ -2136,7 +2309,17 @@ export function liveServer(port, { viewers: maxViewers, fps }) {
           writeTabs({ order: s.order, active: id });
           cdpJSON(CDP_PORT, 'GET', `/json/activate/${id}`).catch(() => {});
           follow().catch(() => {});
+          showDialog();
         }
+        return;
+      }
+      case 'dialog': {
+        if (!dialogs || !control || control.holder !== v.id) {
+          return;
+        }
+        const accept = msg.accept === true;
+        const text = accept && typeof msg.text === 'string' ? [...msg.text].slice(0, DIALOG_TEXT_MAX).join('') : undefined;
+        dialogs.answer(readTabs().active, accept, text, 'person');
         return;
       }
       default: {
@@ -2239,7 +2422,7 @@ export function liveServer(port, { viewers: maxViewers, fps }) {
   return server;
 }
 
-const LIVE_PAGE = `<!doctype html>
+export const LIVE_PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Live browser</title>
 <style>
@@ -2254,27 +2437,40 @@ button[hidden]{display:none}#tabs{display:flex;gap:6px;padding:6px 16px;overflow
 #tabs button{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}#tabs button.active{border-color:var(--accent)}
 main{padding:16px;display:flex;justify-content:center}#screen{max-width:100%;height:auto;border:1px solid var(--line);background:#fff;outline:none}
 #screen.control{cursor:default;box-shadow:0 0 0 2px var(--accent)}#note{padding:0 16px;color:var(--muted)}
+#dialog{margin:8px 16px;padding:12px;border:1px solid var(--warn);border-radius:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#dialog[hidden]{display:none}#dmsg{flex:1 1 100%;margin:0;white-space:pre-wrap}#dtext{font:inherit;padding:6px;flex:1;min-width:160px}
 </style></head><body>
 <header><span id="status">Connecting…</span><span id="url"></span>
 <button id="take" hidden>Take control</button><button id="release" hidden>Hand back</button></header>
 <nav id="tabs"></nav><p id="note"></p>
+<div id="dialog" role="alertdialog" aria-labelledby="dmsg" hidden><p id="dmsg"></p><input id="dtext" aria-label="Answer" hidden>
+<button id="dok" hidden>OK</button><button id="dcancel" hidden>Cancel</button></div>
 <main><img id="screen" alt="The session's browser" tabindex="0" width="1280" height="800"></main>
 <script>
-const $=(id)=>document.getElementById(id);const screen=$('screen');let ws,mode='view',holder=null,size={width:1280,height:800};
+const $=(id)=>document.getElementById(id);const screen=$('screen');let ws,mode='view',holder=null,size={width:1280,height:800},dialog=null;
+const showDialog=()=>{const d=dialog,box=$('dialog');box.hidden=!d;if(!d)return;const you=holder==='you';
+const kind={alert:'an alert',confirm:'a question',prompt:'a question with an answer box',beforeunload:'a "Leave site?" question'}[d.type]||'a dialog';
+$('dmsg').textContent='The page is showing '+kind+': '+d.message+(you?'':'\\nThe person in control answers it.');
+$('dok').hidden=!you;$('dcancel').hidden=!you||d.type==='alert';$('dok').textContent=d.type==='beforeunload'?'Leave':'OK';
+$('dcancel').textContent=d.type==='beforeunload'?'Stay':'Cancel';const t=$('dtext');const ask=you&&d.type==='prompt';
+if(ask&&t.hidden){t.value=d.default_prompt||'';}t.hidden=!ask;};
 const status=()=>{const you=holder==='you';$('status').textContent=you?'You have control':holder==='someone'?'Someone else has control':'Watching';
 $('status').className=holder||'';$('take').hidden=mode!=='control'||you;$('release').hidden=!you;screen.className=you?'control':'';
-$('note').textContent=you?'Your clicks and keys go to the page. The agent's actions are refused until you hand back.':mode==='control'?'Take control to log in or fix something; the agent's actions are refused while you hold it.':'This link only watches.';};
+$('note').textContent=you?'Your clicks and keys go to the page. The agent\\'s actions are refused until you hand back.':mode==='control'?'Take control to log in or fix something; the agent\\'s actions are refused while you hold it.':'This link only watches.';};
 const sendj=(m)=>ws&&ws.readyState===1&&ws.send(JSON.stringify(m));
 const at=(e)=>{const r=screen.getBoundingClientRect();return{x:(e.clientX-r.left)*size.width/r.width,y:(e.clientY-r.top)*size.height/r.height};};
 const mods=(e)=>(e.altKey?1:0)|(e.ctrlKey?2:0)|(e.metaKey?4:0)|(e.shiftKey?8:0);
 const btn=(e)=>['left','middle','right'][e.button]||'left';
 function open(){ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
 ws.onmessage=(ev)=>{const m=JSON.parse(ev.data);if(m.type==='hello'){mode=m.mode;}else if(m.type==='control'){mode=m.mode;holder=m.holder;}
+else if(m.type==='dialog'){dialog=m.dialog;}
 else if(m.type==='frame'){screen.src='data:image/jpeg;base64,'+m.data;if(m.width!==size.width||m.height!==size.height){screen.width=m.width;screen.height=m.height;}size={width:m.width,height:m.height};}
 else if(m.type==='tabs'){const n=$('tabs');n.replaceChildren(...m.tabs.map((t)=>{const b=document.createElement('button');b.textContent=t.title||t.url||('Tab '+t.tab);
-b.title=t.url;if(t.active){b.className='active';$('url').textContent=t.url;}b.onclick=()=>sendj({type:'tab',tab:t.tab});return b;}));}status();};
+b.title=t.url;if(t.active){b.className='active';$('url').textContent=t.url;}b.onclick=()=>sendj({type:'tab',tab:t.tab});return b;}));}status();showDialog();};
 ws.onclose=()=>{$('status').textContent='Disconnected; reconnecting…';setTimeout(open,2000);};}
 $('take').onclick=()=>sendj({type:'take'});$('release').onclick=()=>sendj({type:'release'});
+$('dok').onclick=()=>sendj({type:'dialog',accept:true,text:dialog&&dialog.type==='prompt'?$('dtext').value:undefined});
+$('dcancel').onclick=()=>sendj({type:'dialog',accept:false});
 screen.addEventListener('mousedown',(e)=>{e.preventDefault();screen.focus();sendj({type:'mouse',event:'down',...at(e),button:btn(e),clicks:e.detail||1,modifiers:mods(e)});});
 screen.addEventListener('mouseup',(e)=>sendj({type:'mouse',event:'up',...at(e),button:btn(e),clicks:e.detail||1,modifiers:mods(e)}));
 let lastMove=0;screen.addEventListener('mousemove',(e)=>{const n=Date.now();if(n-lastMove>50){lastMove=n;sendj({type:'mouse',event:'move',...at(e),modifiers:mods(e)});}});
@@ -2310,9 +2506,23 @@ async function actMain(argv) {
     const late = new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error(`gregale-browser act ${args.kind}: no answer within ${args.timeout} s`)), args.timeout * 1000);
     });
+    // The dialogs the action saw are those logged after this
+    // (ADR-20261206152828 §4); a guest started before dialogs has none.
+    const dialogs = dialogClient();
+    const since = await dialogs.last().catch(() => null);
+    if (since === null && args.dialog) {
+      throw new Error("this session's browser predates dialog answers; create a new session");
+    }
     recordEvent('action', { action_id: args.actionId, kind: args.kind });
     began = true;
-    const page = await Promise.race([args.kind === 'mcp' ? mcpAct(CDP_PORT, args, deadline) : actOn(CDP_PORT, args), late]);
+    const page = await Promise.race([args.kind === 'mcp' ? mcpAct(CDP_PORT, args, deadline)
+      : actOn(CDP_PORT, args, since === null ? null : dialogs), late]);
+    if (since !== null) {
+      const seen = reportedDialogs(withTabNumbers({ entries: await dialogs.since(since).catch(() => []) }).entries, page.dialog_open);
+      if (seen.length > 0) {
+        page.dialogs = seen;
+      }
+    }
     if (page.challenge) {
       recordEvent('challenge', { action_id: args.actionId, url: page.url, ...page.challenge });
     }
@@ -3572,6 +3782,262 @@ export function watchCapture(cdp, tabOf, store) {
   cdp.on('Log.entryAdded', (p, s) => store.console(tab(s), consoleFromLog(p)));
 }
 
+// ---- JavaScript dialogs (ADR-20261206152828) --------------------------------
+//
+// start answers every dialog a page opens (alert, confirm, prompt,
+// beforeunload) by the session's policy, GREGALE_BROWSER_DIALOGS: auto
+// (the default) accepts alerts and beforeunload and dismisses confirm and
+// prompt; accept and dismiss answer everything one way; leave answers
+// nothing. An action may arm one answer for its tab over the capture
+// socket; a person holding control in the live view answers there instead.
+// Every dialog is logged for act's report and the console capture.
+
+export const DIALOG_POLICIES = ['auto', 'accept', 'dismiss', 'leave'];
+export const DIALOG_LOG_MAX = 100;
+export const DIALOG_TEXT_MAX = 1000;
+export const DIALOG_CLIENT_GRACE_MS = 10_000;
+// DIALOG_PAGE_COMMAND turns on a page's or iframe's dialog events.
+export const DIALOG_PAGE_COMMAND = ['Page.enable', {}];
+
+// dialogSettings reads the session's dialog policy.
+export function dialogSettings(env = process.env) {
+  const p = env.GREGALE_BROWSER_DIALOGS;
+  return { policy: DIALOG_POLICIES.includes(p) ? p : 'auto' };
+}
+
+// dialogAnswer is how policy answers a dialog of type: {accept,
+// promptText}, or null when the policy leaves it open.
+export function dialogAnswer(policy, type, defaultPrompt = '') {
+  switch (policy) {
+    case 'leave':
+      return null;
+    case 'accept':
+      return type === 'prompt' ? { accept: true, promptText: defaultPrompt } : { accept: true };
+    case 'dismiss':
+      return { accept: false };
+    default:
+      return { accept: type === 'alert' || type === 'beforeunload' };
+  }
+}
+
+// dialogText is a dialog as one console line.
+export function dialogText(e) {
+  return `${e.type} ${JSON.stringify(e.message)} → ${e.answer}${e.by ? ` (${e.by})` : ''}`;
+}
+
+// dialogView is a logged dialog as act and the live view report it.
+export function dialogView(e) {
+  const v = { type: e.type, message: e.message, url: e.url, answer: e.answer, by: e.by, tab: e.tab };
+  if (e.type === 'prompt') {
+    v.default_prompt = e.default_prompt;
+  }
+  return v;
+}
+
+// dialogStore holds the dialogs a session's pages opened: the last max of
+// them, those open on each tab (a page and its out-of-process iframes may
+// each have one) with how to answer them, and the answers actions armed. humanControl, the clock and timers are injected so tests
+// drive it; log hears each dialog as it opens and as it is answered.
+export function dialogStore({ policy = 'auto', max = DIALOG_LOG_MAX, humanControl = () => false, grace = DIALOG_CLIENT_GRACE_MS,
+  now = Date.now, log = () => {}, timers = { set: setTimeout, clear: clearTimeout } } = {}) {
+  const entries = [];
+  let seq = 0;
+  const open = new Map(); // tab → [{ entry, send, timer, key }], oldest first
+  const first = (tab) => (open.get(tab) || [])[0];
+  const drop = (o) => {
+    const list = (open.get(o.entry.tab) || []).filter((x) => x !== o);
+    if (list.length) {
+      open.set(o.entry.tab, list);
+    } else {
+      open.delete(o.entry.tab);
+    }
+    timers.clear(o.timer);
+  };
+  const armed = new Map(); // tab → { accept, text }
+  const listeners = new Set();
+  const changed = () => listeners.forEach((f) => f());
+  const settle = (o, accept, text, by) => {
+    drop(o);
+    o.entry.answer = accept ? 'accepted' : 'dismissed';
+    o.entry.by = by;
+    o.entry.rev = ++seq;
+    log(o.entry);
+    Promise.resolve().then(() => o.send(accept, text)).catch(() => {});
+    changed();
+    return { ...o.entry };
+  };
+  const byPolicy = (o) => {
+    const a = dialogAnswer(policy, o.entry.type, o.entry.default_prompt);
+    return a ? settle(o, a.accept, a.promptText, 'policy') : null;
+  };
+  return {
+    policy,
+    // opened records a dialog on tab and answers it if it may; send(accept,
+    // text) answers it in the browser. client: the page is in a context a
+    // CDP client created, which may answer its own dialogs first. key names
+    // the CDP session that showed it: a session has one dialog at a time.
+    opened(tab, p, send, { client = false, key = '' } = {}) {
+      const entry = { seq: ++seq, rev: seq, tab, type: p.type || 'alert', message: cut(p.message || '', CAPTURE_TEXT_MAX).text,
+        url: cut(redactURL(p.url || ''), CAPTURE_URL_MAX).text, answer: 'open', by: '', time: now() };
+      if (entry.type === 'prompt') {
+        entry.default_prompt = cut(p.defaultPrompt || '', CAPTURE_TEXT_MAX).text;
+      }
+      entries.push(entry);
+      if (entries.length > max) {
+        entries.shift();
+      }
+      for (const prev of (open.get(tab) || []).filter((x) => x.key === key)) {
+        drop(prev); // its close went unheard
+      }
+      const o = { entry, send, key };
+      open.set(tab, [...(open.get(tab) || []), o]);
+      const arm = armed.get(tab);
+      if (arm) {
+        armed.delete(tab);
+        return settle(o, arm.accept, arm.text, 'action');
+      }
+      if (!humanControl()) {
+        if (client) {
+          o.timer = timers.set(() => {
+            if ((open.get(tab) || []).includes(o) && !humanControl()) {
+              byPolicy(o);
+            }
+          }, grace);
+        } else {
+          const answered = byPolicy(o);
+          if (answered) {
+            return answered;
+          }
+        }
+      }
+      log(entry);
+      changed();
+      return { ...entry };
+    },
+    // closed hears that tab's dialog closed: one start did not answer was
+    // answered by a CDP client (or went with its page).
+    closed(tab, p = {}, key = '') {
+      const o = (open.get(tab) || []).find((x) => x.key === key);
+      if (!o) {
+        return;
+      }
+      drop(o);
+      o.entry.answer = p.result ? 'accepted' : 'dismissed';
+      o.entry.by = 'client';
+      o.entry.rev = ++seq;
+      log(o.entry);
+      changed();
+    },
+    // gone forgets a tab that closed.
+    gone(tab) {
+      const list = open.get(tab) || [];
+      list.forEach(drop);
+      if (list.length) {
+        changed();
+      }
+      armed.delete(tab);
+    },
+    // reset forgets every open dialog: the browser restarted.
+    reset() {
+      for (const list of open.values()) {
+        list.forEach((o) => timers.clear(o.timer));
+      }
+      open.clear();
+      armed.clear();
+      changed();
+    },
+    // arm answers tab's open dialog now, or the next one it opens.
+    arm(tab, accept, text) {
+      const o = first(tab);
+      if (o) {
+        return { answered: dialogView(settle(o, accept, text, 'action')) };
+      }
+      armed.set(tab, { accept, text });
+      return { answered: null };
+    },
+    disarm(tab) {
+      return armed.delete(tab);
+    },
+    // answer answers tab's open dialog for by (a person in the live view).
+    answer(tab, accept, text, by = 'person') {
+      const o = first(tab);
+      return o ? settle(o, accept, text, by) : null;
+    },
+    openOn(tab) {
+      const o = first(tab);
+      return o ? { ...o.entry } : null;
+    },
+    // released applies the policy to dialogs left open while a person held
+    // control.
+    released() {
+      for (const o of [...open.values()].flat()) {
+        byPolicy(o);
+      }
+    },
+    // list lists the dialogs that opened or were answered after the
+    // counter was at after: an action that answers a dialog opened before
+    // it reports that dialog.
+    list(after = 0) {
+      return { entries: entries.filter((e) => e.rev > after).map(dialogView), last: seq };
+    },
+    subscribe(f) {
+      listeners.add(f);
+      return () => listeners.delete(f);
+    },
+  };
+}
+
+// watchDialogs feeds a browser connection's dialog events into dialogs.
+// tabOf maps a CDP session to its page target; client(session) reports
+// whether the page is in a context a CDP client created.
+export function watchDialogs(cdp, tabOf, dialogs, client = () => false) {
+  const tab = (s) => tabOf.get(s) || '';
+  cdp.on('Page.javascriptDialogOpening', (p, s) => {
+    const send = (accept, text) => cdp.send('Page.handleJavaScriptDialog',
+      text === undefined ? { accept } : { accept, promptText: text }, s);
+    dialogs.opened(tab(s), p, send, { client: client(s), key: s || '' });
+  });
+  cdp.on('Page.javascriptDialogClosed', (p, s) => dialogs.closed(tab(s), p, s || ''));
+}
+
+// dialogRoute answers the capture socket's dialog requests: dialogs
+// (after), dialog/open, dialog/arm and dialog/disarm (tab, accept, text).
+export function dialogRoute(dialogs, path, params) {
+  const tab = params.get('tab') || '';
+  switch (path) {
+    case '/dialogs':
+      return dialogs.list(Number(params.get('after')) || 0);
+    case '/dialog/open': {
+      const e = dialogs.openOn(tab);
+      return { dialog: e ? dialogView(e) : null };
+    }
+    case '/dialog/arm': {
+      const text = params.get('text');
+      if (text !== null && [...text].length > DIALOG_TEXT_MAX) {
+        throw new Error(`a dialog answer's text is at most ${DIALOG_TEXT_MAX} characters`);
+      }
+      return dialogs.arm(tab, params.get('accept') === '1', text === null ? undefined : text);
+    }
+    case '/dialog/disarm':
+      return { armed: dialogs.disarm(tab) };
+    default:
+      return undefined;
+  }
+}
+
+// dialogClient is act's side of the dialog routes.
+export function dialogClient(socket = captureSocket()) {
+  const q = (path, params = {}) => captureRead(`${path}?${new URLSearchParams(params)}`, socket);
+  return {
+    last: async () => (await q('/dialogs', { after: Number.MAX_SAFE_INTEGER })).last,
+    since: async (after) => (await q('/dialogs', { after })).entries,
+    open: async (tab) => (await q('/dialog/open', { tab })).dialog,
+    arm: async (tab, accept, text) => (await q('/dialog/arm', { tab, accept: accept ? '1' : '0', ...(text === undefined ? {} : { text }) })).answered,
+    // disarm says whether an answer was still armed for tab.
+    disarm: async (tab) => (await q('/dialog/disarm', { tab }).catch(() => ({}))).armed === true,
+  };
+}
+
 // captureSocket is where start serves the capture.
 export function captureSocket(dir = stateDir()) {
   return join(dir, 'capture.sock');
@@ -3587,16 +4053,20 @@ export function captureQuery(params) {
     level: params.get('level') || 'all', entry: int('entry') };
 }
 
-// captureServer serves store on a unix socket only start's user reaches. A
-// socket it cannot serve leaves the browser running without capture reads.
-export function captureServer(store, path = captureSocket(), log = (m) => process.stderr.write(m)) {
+// captureServer serves store, and dialogs' routes (ADR-20261206152828 §3),
+// on a unix socket only start's user reaches. A socket it cannot serve
+// leaves the browser running without capture reads.
+export function captureServer(store, path = captureSocket(), log = (m) => process.stderr.write(m), dialogs = null) {
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://capture');
     const q = captureQuery(u.searchParams);
     let status = 200;
     let out;
     try {
-      switch (u.pathname) {
+      out = dialogs && u.pathname.startsWith('/dialog') ? dialogRoute(dialogs, u.pathname, u.searchParams) : undefined;
+      switch (out === undefined ? u.pathname : '') {
+        case '':
+          break;
         case '/network':
           out = store.networkPage(q);
           break;

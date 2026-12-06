@@ -21,6 +21,8 @@ type SecretGroupValueVersion struct {
 	// removed).
 	ReplacedBy string
 	ReplacedAt time.Time
+	// ValueChangedAt is when this value was first set (ADR-20261205144951).
+	ValueChangedAt time.Time
 }
 
 // SecretGroupVersionStore reads and purges retained group value versions.
@@ -71,7 +73,8 @@ func (m *MemStore) recordSecretGroupVersionLocked(old SecretGroupValue, replaced
 	m.secretVersionSeq++
 	k := secretGroupValueKey(old.GroupID, old.Key)
 	v := SecretGroupValueVersion{ID: m.secretVersionSeq, Key: old.Key, Ciphertext: append([]byte(nil), old.Ciphertext...),
-		Kid: old.Kid, ValueHash: old.ValueHash, SecretVersion: old.SecretVersion, ReplacedBy: replacedBy, ReplacedAt: time.Now().UTC()}
+		Kid: old.Kid, ValueHash: old.ValueHash, SecretVersion: old.SecretVersion, ReplacedBy: replacedBy, ReplacedAt: time.Now().UTC(),
+		ValueChangedAt: valueChangedAtOr(old.ValueChangedAt, old.UpdatedAt)}
 	list := append([]SecretGroupValueVersion{v}, m.secretGroupVersions[k]...)
 	if len(list) > SecretVersionsPerKey {
 		list = list[:SecretVersionsPerKey]
