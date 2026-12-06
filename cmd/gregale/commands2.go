@@ -2322,7 +2322,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	localImages := fs.Bool("local-images", false, "deploy a Compose project from local Docker: build its build: services locally and upload them, with image: tags that exist only on this machine")
 	bootLocalImage := fs.Bool("boot", false, "with --local-image (or --local-images: the whole Compose project), first run it with local Docker and stop the deploy if it crashes, listens on the wrong address, runs out of memory or fails its HTTP or gRPC health check")
 	bootEnvFile := fs.String("boot-env-file", "", "with --boot, KEY=VALUE lines for the local boot only, docker env-file format; nothing in it is uploaded")
-	dockerConfigPath := fs.String("docker-config", "", "with --image, save the credential `docker login` stored for the image's registry to the app; with --project --atomic, read Compose image tags with it (default ~/.docker)")
+	dockerConfigPath := fs.String("docker-config", "", "with --image, save the credential `docker login` stored for the image's registry to the app; in a Compose project, send its image services' registry credentials and save them to the project (an atomic release also pins tags with it, default ~/.docker)")
 	imageArchivePath := fs.String("image-archive", "", "deploy a linux/amd64 image from a `docker save` archive without a registry")
 	tarball := fs.String("tarball", "", "path to source archive (tar.gz)")
 	sourcePath := fs.String("path", "", "deploy this source directory (relative to the current directory)")
@@ -2631,10 +2631,12 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	}
 	// Read the registry credential before any network call, so a missing
 	// `docker login` fails before the deploy changes anything.
-	// An atomic project release reads --docker-config only to pin its
-	// Compose image tags (ADR-20261019120004 amendment 1).
+	// A project deploy reads --docker-config for its Compose image
+	// services instead: to pin an atomic release's tags (ADR-20261019120004
+	// amendment 1) and to send their registries' credentials
+	// (ADR-20261205140000).
 	singleImageConfig := *dockerConfigPath
-	if *safeProjectDeploy && *image == "" {
+	if *image == "" && (*safeProjectDeploy || *projectDeploy || explicit["project-slug"] || *localImages || *deployOnly != "" || *deployExclude != "") {
 		singleImageConfig = ""
 	}
 	registryCredential, credentialErr := resolveDeployDockerConfig(ctx, singleImageConfig, *image, runDockerCredentialHelper)
@@ -4404,6 +4406,14 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 					return printErr("Could not pin image tags", err)
 				}
 			}
+			if explicit["docker-config"] {
+				// The preview checks the images with them; only an
+				// apply stores them.
+				var err error
+				if ctx, err = projectRegistryCredentialsContext(ctx, sourceDir, previewImages, *dockerConfigPath); err != nil {
+					return printErr("Could not read registry credentials", err)
+				}
+			}
 			return runProjectDeployPreviewWithMode(ctx, client, *tarball, *projectSlug,
 				*bindingRepo, *productionBranch, *deployOnly, *deployExclude, *installID,
 				*deployShowAffected, *diffJSON,
@@ -4525,6 +4535,11 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			// (ADR-20261019120004 amendment 1).
 			if ctx, err = atomicImagePinsContext(ctx, sourceDir, composeImages, *dockerConfigPath); err != nil {
 				return printErr("Could not pin image tags", err)
+			}
+		}
+		if explicit["docker-config"] {
+			if ctx, err = projectRegistryCredentialsContext(ctx, sourceDir, composeImages, *dockerConfigPath); err != nil {
+				return printErr("Could not read registry credentials", err)
 			}
 		}
 		plan, err := client.ScanProjectWithBindingEnvironment(ctx, openTarball, filepath.Base(*tarball),

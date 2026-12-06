@@ -561,6 +561,32 @@ func (q *Queries) PostgresCutoverVerification(ctx context.Context, db DBTX, arg 
 	return i, err
 }
 
+const projectRegistryCredentialSealed = `-- name: ProjectRegistryCredentialSealed :one
+SELECT username, password_encrypted FROM project_registry_credentials
+ WHERE account_id = $1::uuid AND project_id = $2::uuid
+   AND registry = $3::text
+`
+
+type ProjectRegistryCredentialSealedParams struct {
+	AccountID pgtype.UUID
+	ProjectID pgtype.UUID
+	Registry  string
+}
+
+type ProjectRegistryCredentialSealedRow struct {
+	Username          string
+	PasswordEncrypted []byte
+}
+
+// A project's credential for one registry host, for a deploy's image check
+// before the project's apps exist (ADR-20261205140000).
+func (q *Queries) ProjectRegistryCredentialSealed(ctx context.Context, db DBTX, arg ProjectRegistryCredentialSealedParams) (ProjectRegistryCredentialSealedRow, error) {
+	row := db.QueryRow(ctx, projectRegistryCredentialSealed, arg.AccountID, arg.ProjectID, arg.Registry)
+	var i ProjectRegistryCredentialSealedRow
+	err := row.Scan(&i.Username, &i.PasswordEncrypted)
+	return i, err
+}
+
 const recordPostgresVerification = `-- name: RecordPostgresVerification :exec
 INSERT INTO secret_verification_audit(account_id,app_id,cutover_id,credential_id)
 VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid)
@@ -584,8 +610,16 @@ func (q *Queries) RecordPostgresVerification(ctx context.Context, db DBTX, arg R
 }
 
 const registryCredentialSealed = `-- name: RegistryCredentialSealed :one
-SELECT username, password_encrypted FROM app_registry_credentials
- WHERE app_id = $1::uuid AND registry = $2::text
+SELECT c.username, c.password_encrypted FROM (
+    SELECT 0 AS rank, a.username, a.password_encrypted FROM app_registry_credentials a
+     WHERE a.app_id = $1::uuid AND a.registry = $2::text
+    UNION ALL
+    SELECT 1 AS rank, p.username, p.password_encrypted FROM project_registry_credentials p
+      JOIN apps ap ON ap.project_id = p.project_id
+     WHERE ap.id = $1::uuid AND p.registry = $2::text
+) c
+ORDER BY c.rank
+LIMIT 1
 `
 
 type RegistryCredentialSealedParams struct {
@@ -598,7 +632,8 @@ type RegistryCredentialSealedRow struct {
 	PasswordEncrypted []byte
 }
 
-// The app's own credential for one registry host (ADR-20261110210000 slice 3j).
+// The app's own credential for one registry host (ADR-20261110210000 slice
+// 3j), else its project's (ADR-20261205140000).
 func (q *Queries) RegistryCredentialSealed(ctx context.Context, db DBTX, arg RegistryCredentialSealedParams) (RegistryCredentialSealedRow, error) {
 	row := db.QueryRow(ctx, registryCredentialSealed, arg.AppID, arg.Registry)
 	var i RegistryCredentialSealedRow
