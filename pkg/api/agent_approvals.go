@@ -187,3 +187,30 @@ func (c *Client) SetAgentApprovalChannels(ctx context.Context, channels []string
 	err := c.do(ctx, "PUT", "/v1/agent-approvals/channels", AgentApprovalChannelsRequest{Channels: channels}, &out)
 	return out, err
 }
+
+// AgentApprovalSettingsRequest chooses the kinds of action a person must
+// approve (ADR-20261104140058 amendment 2026-12-06): category names, or
+// "all" or "none" alone.
+type AgentApprovalSettingsRequest struct {
+	ApprovalCategories []string `json:"approval_categories"`
+}
+
+// AgentApprovalSettingsResponse is the approval setting that applies to the
+// account's connections or to one connection.
+type AgentApprovalSettingsResponse struct {
+	// ConnectionID names the connection; empty for the account default.
+	ConnectionID string `json:"connection_id,omitempty"`
+	// ApprovalCategories is what applies, the organization's floor included.
+	ApprovalCategories []string `json:"approval_categories"`
+	// Source says where it comes from: connection, account or default.
+	Source string `json:"source"`
+	// Floor is the organization's minimum, when it set one.
+	Floor []string `json:"floor,omitempty"`
+}
+
+// Sources of an approval setting.
+const (
+	AgentApprovalSourceConnection = "connection"
+	AgentApprovalSourceAccount    = "account"
+	AgentApprovalSourceDefault    = "default"
+)
