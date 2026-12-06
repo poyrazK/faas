@@ -7424,6 +7424,19 @@ var cliCommands = []cliCommand{
 				"The command runs in a short task VM of the bound app and reaches the cache over its private address, so it obeys the same binding and command rules as the app.",
 				"One command per call; commands that stream (SUBSCRIBE, MONITOR) are refused. Put `--` before a command whose first word starts with a dash.",
 			}, Examples: []string{"gregale redis exec sessions PING", "gregale redis exec sessions --app web LRANGE queue 0 -1"}},
+			{Name: "connect", Short: "Open an interactive Redis client on a cache through a bound app", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "app", Short: "bound app that carries the session (default: the first bound for the environment)", Value: "APP"},
+				{Name: "environment", Short: "environment whose binding to use (default production)", Value: "ENV"},
+				{Name: "read-only", Short: "allow read commands only; keys without deploy:write always get this"},
+				{Name: "port", Short: "local port (default: a free port)", Value: "N"},
+				{Name: "address", Short: "local address to listen on (default 127.0.0.1)", Value: "A"},
+				{Name: "proxy", Short: "keep the tunnel open for another client instead of starting one"},
+				{Name: "wait-timeout", Short: "maximum time to wait for the session VM to start", Value: "D"},
+			}, Notes: []string{
+				"Runs valkey-cli or redis-cli against a local tunnel through a session VM of the bound app; without either it opens its own prompt. Arguments after -- go to the client, or are sent as one command by the prompt.",
+				"No password is involved: the cache admits the bound app's session VM. A read-only session is enforced by the cache proxy, so no client can write through it.",
+				"Needs interactive sessions; the session VM is billed as a task of the bound app.",
+			}, Examples: []string{"gregale redis connect sessions", "gregale redis connect sessions --read-only --env staging", "gregale redis connect sessions --proxy --port 6380"}},
 			{Name: "update", Short: "Move a cache to the current Valkey release; its data is kept", Positionals: []string{"<name>"}},
 			{Name: "restart", Short: "Restart a Redis-compatible cache; its data is kept", Positionals: []string{"<name>"}},
 			{Name: "delete", Short: "Delete a Redis-compatible cache and its data", Positionals: []string{"<name>"}, Flags: []cliFlag{

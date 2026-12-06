@@ -252,6 +252,13 @@ type Querier interface {
 	AppRuntimeGeneration(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	AppSLOForReleaseGate(ctx context.Context, db DBTX, arg AppSLOForReleaseGateParams) (AppSLOForReleaseGateRow, error)
 	AppTaskCallersByHostIP(ctx context.Context, db DBTX, arg AppTaskCallersByHostIPParams) ([]AppTaskCallersByHostIPRow, error)
+	// Whether an active app task VM network at host_ip belongs to a read-only
+	// `gregale redis connect` session (ADR-20261116192126 amendment 6). It
+	// applies AppTaskCallersByHostIP's fences exactly: the service proxy names a
+	// task VM as a caller only through a row those fences admit, so a read-only
+	// caller always has the row this reads, and a retired or stale row of an
+	// earlier task at a reused address never decides for the current one.
+	AppTaskRedisReadOnlyByHostIP(ctx context.Context, db DBTX, arg AppTaskRedisReadOnlyByHostIPParams) (bool, error)
 	// Service DNS's caller lookup for app task VMs (ADR-576): the same identity
 	// AppTaskCallersByHostIP gives the service proxy, with the account and the
 	// task's created_at for the node readiness gate. created_at precedes the task

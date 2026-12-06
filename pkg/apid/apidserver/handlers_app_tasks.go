@@ -141,9 +141,19 @@ func (s *server) admitAppTask(r *http.Request, acct state.Account, app state.App
 // admitAppTaskWithAttach admits an interactive session when attachToken is
 // set; only the token's SHA-256 digest is persisted.
 func (s *server) admitAppTaskWithAttach(r *http.Request, acct state.Account, app state.App, resolved api.ResolvedCreateAppTaskRequest, attachToken string) (state.AppTask, *api.Problem) {
+	return s.admitAppTaskSession(r, acct, app, resolved, attachToken, false)
+}
+
+// admitAppTaskSession is admitAppTaskWithAttach for a session whose cache
+// connections the service proxy holds to reads (`gregale redis connect
+// --read-only`, ADR-20261116192126 amendment 6).
+func (s *server) admitAppTaskSession(r *http.Request, acct state.Account, app state.App, resolved api.ResolvedCreateAppTaskRequest, attachToken string, redisReadOnly bool) (state.AppTask, *api.Problem) {
 	interactive, err := apptaskattach.Session(resolved.Interactive, resolved.TTY, attachToken)
-	if err != nil {
+	if err != nil || redisReadOnly && interactive == nil {
 		return state.AppTask{}, api.ErrInternal("interactive admission requires an attach token")
+	}
+	if interactive != nil {
+		interactive.RedisReadOnly = redisReadOnly
 	}
 	if api.IsServiceBindingSmokeCommand(resolved.Command, resolved.CommandShell) && !declaresSmokeService(app, resolved.Command[1]) {
 		return state.AppTask{}, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Service binding unavailable", "The selected service is not declared for this app.")

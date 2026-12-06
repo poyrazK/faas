@@ -815,6 +815,10 @@ type server struct {
 	// interactiveAppTasksEnabled additionally admits ADR-1037 interactive
 	// sessions (`gregale app exec -it`). It requires appTaskAPIEnabled.
 	interactiveAppTasksEnabled bool
+	// redisReadOnlySessionsEnabled admits read-only `gregale redis connect`
+	// sessions (ADR-20261116192126 amendment 6, FAAS_REDIS_READ_ONLY_SESSIONS)
+	// once every gatewayd-internal enforces them.
+	redisReadOnlySessionsEnabled bool
 	// imageRunsEnabled is the operator gate for POST /v1/image-runs
 	// (ADR-1161, FAAS_IMAGE_RUNS).
 	imageRunsEnabled bool
@@ -1366,6 +1370,12 @@ func (s *server) WithRealtimeAccessPreviewEnabled(enabled bool) *server {
 // interactive app-task admission.
 func (s *server) WithInteractiveAppTasksEnabled(enabled bool) *server {
 	s.interactiveAppTasksEnabled = enabled
+	return s
+}
+
+// WithRedisReadOnlySessionsEnabled attaches the read-only Redis session gate.
+func (s *server) WithRedisReadOnlySessionsEnabled(enabled bool) *server {
+	s.redisReadOnlySessionsEnabled = enabled
 	return s
 }
 
