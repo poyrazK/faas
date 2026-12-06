@@ -382,6 +382,14 @@ type CreateSandboxRequest struct {
 	Locale      string              `json:"locale,omitempty"`
 	Timezone    string              `json:"timezone,omitempty"`
 	Geolocation *SandboxGeolocation `json:"geolocation,omitempty"`
+	// Device (a SandboxDevicePresets name such as iphone-15) or Viewport
+	// (an explicit size) and UserAgent set the device a browser session's
+	// pages render as (ADR-20261205144118 §1). Device and Viewport are
+	// exclusive; UserAgent overrides the preset's, and {chrome} in it is the
+	// session's Chromium version. Browser sessions only.
+	Device    string           `json:"device,omitempty"`
+	Viewport  *SandboxViewport `json:"viewport,omitempty"`
+	UserAgent string           `json:"user_agent,omitempty"`
 	// Pull and RegistryAuth go with Image, as on image runs: "always"
 	// re-pulls a cached image so a moved tag resolves again, and
 	// RegistryAuth is stored sealed on the image's runner job for its
@@ -764,6 +772,11 @@ type Sandbox struct {
 	Locale      string              `json:"locale,omitempty"`
 	Timezone    string              `json:"timezone,omitempty"`
 	Geolocation *SandboxGeolocation `json:"geolocation,omitempty"`
+	// Device, Viewport and UserAgent are the device the browser session
+	// renders as, a preset already resolved (ADR-20261205144118 §1).
+	Device    string           `json:"device,omitempty"`
+	Viewport  *SandboxViewport `json:"viewport,omitempty"`
+	UserAgent string           `json:"user_agent,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a

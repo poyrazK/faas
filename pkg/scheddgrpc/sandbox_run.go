@@ -62,7 +62,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		EgressAllow: start.GetEgressAllow(), EgressDeny: start.GetEgressDeny(), WebDomainLog: start.GetWebDomainLog(),
 		Persistent: start.GetPersistent(), Base: start.GetBase(),
 		EgressProxyID: start.GetEgressProxyId(), EgressProxySealed: start.GetEgressProxySealed(),
-		Locale: sandboxLocaleFromProto(start.GetLocale()),
+		Locale: sandboxLocaleFromProto(start.GetLocale()), Device: sandboxDeviceFromProto(start.GetDevice()),
 		Volume: sched.SandboxVolume{GB: int(start.GetVolumeGb()), BackupID: start.GetVolumeBackupId(),
 			BackupEvery: time.Duration(start.GetVolumeBackupIntervalMs()) * time.Millisecond,
 			NodeID:      start.GetVolumeNodeId(), StoredBackupID: start.GetVolumeStoredBackupId(),
@@ -315,6 +315,19 @@ func sandboxLocaleFromProto(l *scheddpb.SandboxLocale) api.SandboxLocaleSettings
 	out := api.SandboxLocaleSettings{Locale: l.GetLocale(), Timezone: l.GetTimezone()}
 	if l.GetHasGeo() {
 		out.Geo = &api.SandboxGeolocation{Latitude: l.GetLatitude(), Longitude: l.GetLongitude(), Accuracy: int(l.GetAccuracyM())}
+	}
+	return out
+}
+
+// sandboxDeviceFromProto is a browser session's device
+// (ADR-20261205144118 §3).
+func sandboxDeviceFromProto(d *scheddpb.SandboxDevice) api.SandboxDeviceSettings {
+	if d == nil {
+		return api.SandboxDeviceSettings{}
+	}
+	out := api.SandboxDeviceSettings{UserAgent: d.GetUserAgent()}
+	if d.GetHasViewport() {
+		out.Viewport = &api.SandboxViewport{Width: int(d.GetWidth()), Height: int(d.GetHeight()), Scale: d.GetScale(), Mobile: d.GetMobile()}
 	}
 	return out
 }

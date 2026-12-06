@@ -490,6 +490,11 @@ type BrowserOpen struct {
 	Locale      string
 	Timezone    string
 	Geolocation *api.SandboxGeolocation
+	// Device, Viewport and UserAgent are the session's device
+	// (ADR-20261205144118 §1); apid checks them.
+	Device    string
+	Viewport  *api.SandboxViewport
+	UserAgent string
 }
 
 // BrowserSessionThread reads the account's gregale_browser session id. A
