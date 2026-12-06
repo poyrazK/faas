@@ -115,7 +115,7 @@ type Lease struct {
 	// cold boot using the same instance ID and allocator slot.
 	processGeneration uint64
 	// sandboxCLI selects the sandbox-only guest-initiated channel.
-	sandboxCLI bool
+	sandboxCLI *sandboxCLIIdentity
 	Instance   string     // caller's instance id (e.g. a UUID); names the netns
 	Slot       int        // unique while live; the root of every other field
 	UID        int        // jailer --uid

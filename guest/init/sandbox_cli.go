@@ -94,7 +94,11 @@ func printSandboxCLI(out io.Writer, command string, reply sandboxproto.CLIReply)
 			fmt.Fprintf(out, "App %s (read-only)\n", reply.App.Slug)
 		}
 	case sandboxproto.CLIStatus:
-		fmt.Fprintf(out, "%s  %s\n", reply.App.Slug, reply.App.Status)
+		fmt.Fprintf(out, "%s  %s", reply.App.Slug, reply.App.Status)
+		if reply.App.Environment != "" {
+			fmt.Fprintf(out, "  %s", reply.App.Environment)
+		}
+		fmt.Fprintln(out)
 		if reply.App.LiveDeployment != nil {
 			d := reply.App.LiveDeployment
 			fmt.Fprintf(out, "Live deployment %s\n", d.ID)
@@ -106,7 +110,7 @@ func printSandboxCLI(out io.Writer, command string, reply sandboxproto.CLIReply)
 			fmt.Fprintln(out, "No deployments")
 		}
 		for _, d := range reply.Recent {
-			fmt.Fprintf(out, "%s  %s  %s\n", d.ID, d.Status, d.CreatedAt.UTC().Format(time.RFC3339))
+			fmt.Fprintf(out, "%s  %s  %s  %s\n", d.ID, d.Status, d.Environment, d.CreatedAt.UTC().Format(time.RFC3339))
 		}
 	case sandboxproto.CLILogs:
 		if len(reply.Logs) == 0 {

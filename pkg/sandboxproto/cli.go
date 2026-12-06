@@ -77,13 +77,15 @@ type CLIReply struct {
 type CLIApp struct {
 	Slug           string         `json:"slug"`
 	Status         string         `json:"status"`
+	Environment    string         `json:"environment,omitempty"`
 	LiveDeployment *CLIDeployment `json:"live_deployment,omitempty"`
 }
 
 type CLIDeployment struct {
-	ID        string    `json:"id"`
-	Status    string    `json:"status"`
-	CreatedAt time.Time `json:"created_at"`
+	ID          string    `json:"id"`
+	Status      string    `json:"status"`
+	Environment string    `json:"environment,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type CLILog struct {

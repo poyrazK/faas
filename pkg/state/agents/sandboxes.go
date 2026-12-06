@@ -52,6 +52,7 @@ func SandboxTerminal(state string) bool {
 // Sandbox is one session.
 type Sandbox struct {
 	ID               string
+	CLIAppLinked     bool
 	AccountID        string
 	TenantID         string
 	Kind             string
@@ -119,6 +120,9 @@ type Sandbox struct {
 type SandboxAdmission struct {
 	// CLIApp is a personal app slug resolved to an immutable ID at admission.
 	CLIApp string
+	// CLIAppIssuerKeyID is the stored API key that delegated app reads.
+	// An empty ID denotes an authenticated account session.
+	CLIAppIssuerKeyID string
 	// EgressProxyID is the customer egress proxy a web session leaves
 	// through (ADR-20261202083459 §1).
 	EgressProxyID string
@@ -303,10 +307,13 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		return "", fmt.Errorf("insert sandbox session: %w", err)
 	}
 	if a.CLIApp != "" {
-		if a.TenantID != "" {
+		if a.TenantID != "" || a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID) {
 			return "", ErrSandboxCLIApp
 		}
-		n, err := s.q.InsertSandboxCLIApp(ctx, tx, sqlc.InsertSandboxCLIAppParams{SessionID: id, AccountID: a.AccountID, Slug: a.CLIApp})
+		n, err := s.q.InsertSandboxCLIApp(ctx, tx, sqlc.InsertSandboxCLIAppParams{
+			SessionID: id, AccountID: a.AccountID, Slug: a.CLIApp, IssuerKeyID: a.CLIAppIssuerKeyID,
+			IssuedByAccountSession: a.CLIAppIssuerKeyID == "",
+		})
 		if err != nil {
 			return "", fmt.Errorf("link sandbox CLI app: %w", err)
 		}
@@ -536,7 +543,7 @@ func (s *Store) SandboxSessionRequests(ctx context.Context, log *slog.Logger) (<
 }
 
 func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
-	sb := Sandbox{ID: row.ID, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
+	sb := Sandbox{ID: row.ID, CLIAppLinked: row.CliAppLinked, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
 		RAMMB: int(row.RamMb), NetworkMode: row.NetworkMode, State: row.State, IdleTimeoutSec: int(row.IdleTimeoutSec),
 		ExpiresAt: row.ExpiresAt.Time.UTC(), OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String,
 		CloseRequestedAt: optTime(row.CloseRequestedAt), LastActivityAt: row.LastActivityAt.Time.UTC(),

@@ -30,11 +30,11 @@ func (s *sandboxCLITestStore) SandboxCLIBinding(_ context.Context, accountID, sa
 	return s.app, nil
 }
 
-func (s *sandboxCLITestStore) LiveDeployment(_ context.Context, id string) (state.Deployment, error) {
-	if id != s.app.ID {
-		return state.Deployment{}, errors.New("unexpected app")
+func (s *sandboxCLITestStore) LiveDeploymentForScope(_ context.Context, id, scope string) (state.Deployment, error) {
+	if id != s.app.ID || scope != api.DefaultEnvScope {
+		return state.Deployment{}, errors.New("unexpected app or environment")
 	}
-	return state.Deployment{ID: "live", Status: state.DeployLive}, nil
+	return state.Deployment{ID: "live", Status: state.DeployLive, Scope: scope}, nil
 }
 
 func (s *sandboxCLITestStore) ListDeploymentsForApp(_ context.Context, id string, limit, offset int) ([]state.Deployment, error) {
@@ -52,8 +52,8 @@ func (s *sandboxCLITestStore) ListDeploymentLogs(_ context.Context, id string, b
 }
 
 func TestSandboxCLIReadsOnlyItsLiveBinding(t *testing.T) {
-	lease := Lease{Instance: "instance", AccountID: "account", Slot: 1, processGeneration: 7}
-	m := &Manager{live: map[string]*Instance{lease.Instance: {Lease: lease, SandboxID: "sandbox"}}}
+	m := &Manager{live: make(map[string]*Instance)}
+	lease := m.beginProcessAttempt(Lease{Instance: "instance", AccountID: "account", Slot: 1, sandboxCLI: newSandboxCLIIdentity("sandbox")})
 	v := &JailerVMM{}
 	store := &sandboxCLITestStore{}
 	if err := m.RegisterSandboxCLIReceiver(v, "node", store, store); err != nil {
@@ -88,11 +88,13 @@ func TestSandboxCLIReadsOnlyItsLiveBinding(t *testing.T) {
 	if got := call(lease, `{"command":"whoami"}`); got.SandboxID != "sandbox" || got.App != nil || got.Error != "" {
 		t.Fatalf("unlinked identity: %+v", got)
 	}
+	m.live[lease.Instance] = &Instance{Lease: lease, SandboxID: "sandbox"}
 	if got := call(lease, `{"command":"status"}`); got.Error == "" {
 		t.Fatalf("unlinked session read status: %+v", got)
 	}
 	store.app = agentstore.SandboxCLIApp{ID: "app-id", Slug: "app", Status: "active"}
-	if got := call(lease, `{"command":"status"}`); got.App == nil || got.App.LiveDeployment == nil || got.App.LiveDeployment.ID != "live" {
+	if got := call(lease, `{"command":"status"}`); got.App == nil || got.App.Environment != api.DefaultEnvScope ||
+		got.App.LiveDeployment == nil || got.App.LiveDeployment.ID != "live" || got.App.LiveDeployment.Environment != api.DefaultEnvScope {
 		t.Fatalf("status: %+v", got)
 	}
 	if got := call(lease, `{"command":"deployments","limit":1}`); len(got.Recent) != 1 || got.Recent[0].ID != "latest" {
@@ -129,12 +131,11 @@ func (f sandboxCLIBindingFunc) SandboxCLIBinding(ctx context.Context, _, _, _, _
 }
 
 func TestSandboxCLIRateLimitFollowsTheSandbox(t *testing.T) {
-	first := Lease{Instance: "first", AccountID: "account", Slot: 1}
-	second := Lease{Instance: "second", AccountID: first.AccountID, Slot: 2}
-	m := &Manager{live: map[string]*Instance{
-		first.Instance:  {Lease: first, SandboxID: "sandbox-first", sandboxCLIRate: rate.NewLimiter(0, 1)},
-		second.Instance: {Lease: second, SandboxID: "sandbox-second"},
-	}}
+	m := &Manager{live: make(map[string]*Instance)}
+	first := m.beginProcessAttempt(Lease{Instance: "first", AccountID: "account", Slot: 1,
+		sandboxCLI: &sandboxCLIIdentity{sessionID: "sandbox-first", requests: rate.NewLimiter(0, 1)}})
+	second := m.beginProcessAttempt(Lease{Instance: "second", AccountID: first.AccountID, Slot: 2,
+		sandboxCLI: newSandboxCLIIdentity("sandbox-second")})
 	calls := 0
 	binding := sandboxCLIBindingFunc(func(context.Context) (agentstore.SandboxCLIApp, error) {
 		calls++
@@ -148,6 +149,7 @@ func TestSandboxCLIRateLimitFollowsTheSandbox(t *testing.T) {
 	if got := call(first); got.SandboxID != "sandbox-first" {
 		t.Fatalf("initial request: %+v", got)
 	}
+	m.live[first.Instance] = &Instance{Lease: first, SandboxID: "sandbox-first"}
 	if got := call(first); got.Error != "sandbox CLI rate limit reached. Try again shortly." || calls != 1 {
 		t.Fatalf("limited request: %+v, binding calls = %d", got, calls)
 	}
@@ -177,7 +179,7 @@ func TestSandboxCLIDBConcurrencyIsShared(t *testing.T) {
 	leases := make([]Lease, limit+1)
 	for i := range leases {
 		id := fmt.Sprintf("sandbox-%d", i)
-		leases[i] = Lease{AccountID: "account", Instance: id, Slot: i + 1}
+		leases[i] = m.beginProcessAttempt(Lease{AccountID: "account", Instance: id, Slot: i + 1, sandboxCLI: newSandboxCLIIdentity(id)})
 		m.live[id] = &Instance{Lease: leases[i], SandboxID: id}
 	}
 	call := func(lease Lease) sandboxproto.CLIReply {

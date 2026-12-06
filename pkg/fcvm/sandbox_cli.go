@@ -22,9 +22,19 @@ type sandboxCLIBindings interface {
 }
 
 type sandboxCLIDeployments interface {
-	LiveDeployment(ctx context.Context, appID string) (state.Deployment, error)
+	LiveDeploymentForScope(ctx context.Context, appID, scope string) (state.Deployment, error)
 	ListDeploymentsForApp(ctx context.Context, appID string, limit, offset int) ([]state.Deployment, error)
 	ListDeploymentLogs(ctx context.Context, deploymentID string, beforeSeq int64, limit int) ([]state.LogEntry, bool, error)
+}
+
+// The host stamps this on its lease before the guest can run template commands.
+type sandboxCLIIdentity struct {
+	sessionID string
+	requests  *rate.Limiter
+}
+
+func newSandboxCLIIdentity(sessionID string) *sandboxCLIIdentity {
+	return &sandboxCLIIdentity{sessionID: sessionID, requests: rate.NewLimiter(api.SandboxCLIRequestsPerSecond, api.SandboxCLIRequestBurst)}
 }
 
 // RegisterSandboxCLIReceiver ties requests to the Firecracker process that
@@ -50,30 +60,30 @@ func (m *Manager) RegisterSandboxCLIReceiver(v *JailerVMM, nodeID string, bindin
 	})
 }
 
-func (m *Manager) sandboxCLIInstance(lease Lease) *Instance {
+func (m *Manager) ownsSandboxCLILease(lease Lease) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	inst := m.live[lease.Instance]
 	_, quarantined := m.restartQuarantine[lease.Instance]
-	if inst == nil || inst.SandboxID == "" || m.instanceStops[lease.Instance] != nil || m.pendingCleanup[lease.Instance] != nil ||
-		quarantined || inst.Lease.Slot != lease.Slot ||
-		inst.Lease.processGeneration != lease.processGeneration || inst.Lease.AccountID != lease.AccountID {
-		return nil
+	if lease.sandboxCLI == nil || lease.processGeneration == 0 || m.processGenerations[lease.Instance] != lease.processGeneration ||
+		quarantined || m.instanceStops[lease.Instance] != nil || m.pendingCleanup[lease.Instance] != nil {
+		return false
 	}
-	if inst.sandboxCLIRate == nil {
-		inst.sandboxCLIRate = rate.NewLimiter(api.SandboxCLIRequestsPerSecond, api.SandboxCLIRequestBurst)
+	if inst := m.live[lease.Instance]; inst != nil {
+		return inst.SandboxID == lease.sandboxCLI.sessionID && inst.Lease.Slot == lease.Slot &&
+			inst.Lease.AccountID == lease.AccountID && inst.Lease.sandboxCLI == lease.sandboxCLI
 	}
-	return inst
+	// A cold guest may be running its template before Manager publishes the
+	// live instance. The database still requires its exact scheduled placement.
+	return true
 }
 
 func (m *Manager) readSandboxCLI(ctx context.Context, lease Lease, nodeID string, bindings sandboxCLIBindings,
 	store sandboxCLIDeployments, dbSlots chan struct{}, req sandboxproto.CLIRequest) sandboxproto.CLIReply {
 	refused := sandboxproto.CLIReply{Error: "the sandbox session is unavailable"}
-	inst := m.sandboxCLIInstance(lease)
-	if inst == nil || lease.AccountID == "" || nodeID == "" {
+	if lease.AccountID == "" || nodeID == "" || !m.ownsSandboxCLILease(lease) {
 		return refused
 	}
-	if !inst.sandboxCLIRate.Allow() {
+	if !lease.sandboxCLI.requests.Allow() {
 		return sandboxproto.CLIReply{Error: "sandbox CLI rate limit reached. Try again shortly."}
 	}
 	select {
@@ -82,9 +92,9 @@ func (m *Manager) readSandboxCLI(ctx context.Context, lease Lease, nodeID string
 	default:
 		return sandboxproto.CLIReply{Error: "sandbox CLI is busy. Try again shortly."}
 	}
-	id := inst.SandboxID
+	id := lease.sandboxCLI.sessionID
 	app, err := bindings.SandboxCLIBinding(ctx, lease.AccountID, id, nodeID, lease.Instance)
-	if err != nil {
+	if err != nil || !m.ownsSandboxCLILease(lease) {
 		return refused
 	}
 	reply := sandboxproto.CLIReply{SandboxID: id}
@@ -102,7 +112,7 @@ func (m *Manager) readSandboxCLI(ctx context.Context, lease Lease, nodeID string
 	}
 	// Recheck lifecycle and app eligibility after reading their data.
 	bound, err := bindings.SandboxCLIBinding(ctx, lease.AccountID, id, nodeID, lease.Instance)
-	if err != nil || bound.ID != app.ID || m.sandboxCLIInstance(lease) != inst {
+	if err != nil || bound.ID != app.ID || !m.ownsSandboxCLILease(lease) {
 		return refused
 	}
 	return reply
@@ -111,7 +121,8 @@ func (m *Manager) readSandboxCLI(ctx context.Context, lease Lease, nodeID string
 func readSandboxCLIApp(ctx context.Context, store sandboxCLIDeployments, appID string, req sandboxproto.CLIRequest, reply *sandboxproto.CLIReply) error {
 	switch req.Command {
 	case sandboxproto.CLIStatus:
-		d, err := store.LiveDeployment(ctx, appID)
+		reply.App.Environment = api.DefaultEnvScope
+		d, err := store.LiveDeploymentForScope(ctx, appID, reply.App.Environment)
 		if errors.Is(err, state.ErrNotFound) {
 			return nil
 		}
@@ -152,5 +163,5 @@ func readSandboxCLIApp(ctx context.Context, store sandboxCLIDeployments, appID s
 }
 
 func sandboxCLIDeployment(d state.Deployment) sandboxproto.CLIDeployment {
-	return sandboxproto.CLIDeployment{ID: d.ID, Status: string(d.Status), CreatedAt: d.CreatedAt}
+	return sandboxproto.CLIDeployment{ID: d.ID, Status: string(d.Status), Environment: d.Scope, CreatedAt: d.CreatedAt}
 }

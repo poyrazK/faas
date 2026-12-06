@@ -2835,7 +2835,7 @@ func (v *JailerVMM) prepareRegisteredGuestVsockListeners(l Lease, origins ...Gue
 		handlers[port] = handler
 	}
 	for port, handler := range v.guestVsockLeaseHandlers {
-		if port == sandboxproto.CLIHostPort && !l.sandboxCLI {
+		if port == sandboxproto.CLIHostPort && l.sandboxCLI == nil {
 			continue
 		}
 		handlers[port] = func(_ string, conn net.Conn) (string, error) { return handler(l, conn) }

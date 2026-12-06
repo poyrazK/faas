@@ -16,6 +16,14 @@ CREATE TABLE orgs (
  deleted_pending boolean NOT NULL,
  plan text NOT NULL
 );
+CREATE TABLE api_keys (
+ id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ org_id uuid NOT NULL,
+ scopes text[] NOT NULL,
+ status text NOT NULL,
+ expires_at timestamptz
+);
 CREATE TABLE notification_channels (
  id uuid NOT NULL,
  account_id uuid NOT NULL
@@ -253,6 +261,7 @@ CREATE TABLE sandbox_sessions (
  lease_expires_at timestamptz,
  node_id text,
  placed_node_id text CHECK (placed_node_id IS NULL OR (char_length(placed_node_id) >= 1 AND char_length(placed_node_id) <= 128)),
+ placed_instance_id text,
  instance_id text,
  close_requested_at timestamptz,
  last_activity_at timestamptz NOT NULL DEFAULT now(),
@@ -594,5 +603,7 @@ CREATE TABLE agent_run_approval_decisions (
 
 CREATE TABLE sandbox_cli_apps (
  sandbox_id uuid PRIMARY KEY,
- app_id uuid NOT NULL
+ app_id uuid NOT NULL,
+ issuer_key_id uuid,
+ issued_by_account_session boolean NOT NULL DEFAULT false
 );

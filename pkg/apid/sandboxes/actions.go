@@ -67,9 +67,8 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	id := r.PathValue("id")
-	sb, err := h.Store.Sandbox(r.Context(), acct.ID, id)
-	if err != nil {
-		api.WriteProblem(w, h.problem(acct, "sandbox.action.session", err))
+	sb, ok := h.executionSandbox(w, r, acct, "sandbox.action.session")
+	if !ok {
 		return
 	}
 	if p := h.apiActionSessionRefusal(r.Context(), store, acct, sb); p != nil {

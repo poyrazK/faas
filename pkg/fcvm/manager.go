@@ -23,7 +23,6 @@ import (
 
 	"filippo.io/age"
 	"github.com/google/uuid"
-	"golang.org/x/time/rate"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/events"
@@ -471,8 +470,6 @@ type Instance struct {
 	// it serves sandbox calls, and only for that session. WakeSandbox sets
 	// it.
 	SandboxID string
-	// sandboxCLIRate is set once under Manager.mu and follows this VM's lifetime.
-	sandboxCLIRate *rate.Limiter
 	// agentEgressIP is the VM's address in this node's agent tunnel slice
 	// (ADR-20261117185346 §2); invalid for a VM on the tenant path.
 	agentEgressIP netip.Addr
@@ -5313,7 +5310,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	// lifetime.
 	lease.Plan = req.Plan
 	lease.AccountID = req.AccountID
-	lease.sandboxCLI = req.sandboxID != ""
+	if req.sandboxID != "" {
+		lease.sandboxCLI = newSandboxCLIIdentity(req.sandboxID)
+	}
 	lease.Networkless = req.networkless()
 	lease.AgentSized = req.sandboxNetwork != ""
 	lease.SandboxManifest = req.sandboxManifest

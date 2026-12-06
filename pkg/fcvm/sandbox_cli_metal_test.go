@@ -43,10 +43,16 @@ func TestMetalSandboxCLI(t *testing.T) {
 				t.Fatal(err)
 			}
 			const instance, session = "instance", "sandbox"
+			ready := "gregale whoami >/dev/null"
+			if tc.app.ID != "" {
+				ready = "gregale status >/dev/null"
+			}
+			manifest := `{"kind":"sandbox","version":2,"ready_cmd":"` + ready + `","ready_timeout_ms":15000}`
 			req := SandboxWakeRequest{
 				Instance: instance, SandboxID: session, AccountID: "account", Plan: api.PlanPro,
-				BaseKey: base, LayerKey: sandboxRootLayer(t), VcpuCount: 1, MemSizeMiB: 512,
+				BaseKey: base, LayerKey: sandboxLayerWithManifest(t, manifest), VcpuCount: 1, MemSizeMiB: 512,
 				CPUMillicores: 1000, Network: api.SandboxNetworkNone,
+				ReadyTimeout: 15 * time.Second,
 			}
 			inst, err := m.WakeSandbox(context.Background(), req)
 			if err != nil {
@@ -84,7 +90,8 @@ func TestMetalSandboxCLI(t *testing.T) {
 			if reply.App == nil || reply.App.Slug != tc.app.Slug {
 				t.Fatalf("linked identity returned the wrong app: %+v", reply.App)
 			}
-			if got := read("gregale --json status"); got.App == nil || got.App.LiveDeployment == nil || got.App.LiveDeployment.ID != "live" {
+			if got := read("gregale --json status"); got.App == nil || got.App.Environment != api.DefaultEnvScope ||
+				got.App.LiveDeployment == nil || got.App.LiveDeployment.ID != "live" {
 				t.Fatalf("status returned %+v", got)
 			}
 			if got := read("gregale --json deployments --limit 1"); len(got.Recent) != 1 || got.Recent[0].ID != "latest" {

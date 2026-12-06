@@ -18381,8 +18381,10 @@ type SandboxBrowserRecordingSegment struct {
 }
 
 type SandboxCliApp struct {
-	SandboxID pgtype.UUID
-	AppID     pgtype.UUID
+	SandboxID              pgtype.UUID
+	AppID                  pgtype.UUID
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
 }
 
 // ADR-20261117091026 account default web-mode domain policy, written by apid.
@@ -18494,6 +18496,7 @@ type SandboxSession struct {
 	ViewportMobile       pgtype.Bool
 	UserAgent            pgtype.Text
 	BrowserCaptureBodies bool
+	PlacedInstanceID     pgtype.Text
 }
 
 type SandboxSessionCapture struct {

@@ -150,8 +150,9 @@ to refuse new placements.
 
 ## Sandbox CLI
 
-New sessions install `gregale` during boot. Run `gregale whoami` inside a
-ready session to see the authenticated sandbox ID. The CLI uses the
+New sessions install `gregale` during boot. Run `gregale whoami` inside the
+session to see the authenticated sandbox ID. Template start and readiness
+commands can also use the CLI after the scheduler records their VM placement. The CLI uses the
 Firecracker host channel and works with networking disabled. If the image
 already ships its own `gregale`, run `/run/faas/cli-bin/gregale` to use the
 sandbox-authenticated command.
@@ -160,8 +161,12 @@ To grant a session access to a personal app, create it with
 `gregale sandbox session create --cli-app my-app`. The API takes the same slug
 in `cli_app`. The caller needs permission to create sandboxes and read apps.
 Every process allowed to run in the linked session can use these commands.
+Control-plane credentials need personal app-read access to enter a linked
+session or share its data-plane access. A grant made with an API key stops
+serving app reads when that key expires or is revoked.
 
-- `gregale status` shows the app and its live deployment.
+- `gregale status` shows the app and its live deployment in the default
+  environment.
 - `gregale deployments --limit 10` shows recent deployments.
 - `gregale logs --limit 50` shows the newest deployment's saved logs.
 

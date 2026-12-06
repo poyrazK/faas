@@ -253,8 +253,8 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 
 // MarkSandboxPlaced records the node schedd placed the session on, before
 // it boots (ADR-20261117190000).
-func (s *Store) MarkSandboxPlaced(ctx context.Context, id, token, nodeID string) error {
-	n, err := s.q.MarkSandboxSessionPlaced(ctx, s.pool, sqlc.MarkSandboxSessionPlacedParams{NodeID: nodeID, SessionID: id, LeaseToken: token})
+func (s *Store) MarkSandboxPlaced(ctx context.Context, id, token, nodeID, instanceID string) error {
+	n, err := s.q.MarkSandboxSessionPlaced(ctx, s.pool, sqlc.MarkSandboxSessionPlacedParams{NodeID: nodeID, InstanceID: instanceID, SessionID: id, LeaseToken: token})
 	return fenced(n, err, "mark session placed")
 }
 

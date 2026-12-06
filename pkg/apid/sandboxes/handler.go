@@ -224,14 +224,13 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 	}
 	admission, prob := h.admission(ctx, acct, *body)
 	if prob == nil && body.CLIApp != "" {
-		actor, key, ok := middleware.AccountFromContext(r)
-		if !ok || actor.ID != acct.ID || admission.TenantID != "" ||
-			key != nil && (key.PlatformTenantID != "" || key.AppID != "" || key.ProjectLimited || key.OrgRole != "") ||
-			!middleware.HasScope(r, api.ScopesReadSurface...) {
-			return agentstore.SandboxAdmission{}, api.NewProblem(http.StatusForbidden, api.CodeForbidden,
-				"Sandbox CLI app access denied", "linking an app requires personal account access and app read scope")
+		if admission.TenantID != "" || !CanAccessLinkedApp(r, acct) {
+			return agentstore.SandboxAdmission{}, linkedAppAccessDenied()
 		}
 		admission.CLIApp = body.CLIApp
+		if _, key, _ := middleware.AccountFromContext(r); key != nil {
+			admission.CLIAppIssuerKeyID = key.ID
+		}
 	}
 	if prob == nil && body.Image != "" {
 		prob = h.image(ctx, acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
@@ -346,12 +345,40 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request, acct state.Account
 	if !h.configured(w) {
 		return
 	}
-	sb, err := h.Store.Sandbox(r.Context(), acct.ID, r.PathValue("id"))
-	if err != nil {
-		api.WriteProblem(w, h.problem(acct, "sandbox.get", err))
+	sb, ok := h.executionSandbox(w, r, acct, "sandbox.get")
+	if !ok {
 		return
 	}
 	httpkit.WriteJSON(w, http.StatusOK, h.view(acct, sb, true))
+}
+
+// CanAccessLinkedApp reports whether the caller can read a personal app
+// through a sandbox. It also partitions idempotent creation responses.
+func CanAccessLinkedApp(r *http.Request, acct state.Account) bool {
+	actor, key, ok := middleware.AccountFromContext(r)
+	return ok && actor.ID == acct.ID && middleware.HasScope(r, api.ScopesReadSurface...) &&
+		(key == nil || key.ID != "" && key.HostingSiteID == "" && key.PlatformTenantID == "" &&
+			key.AppID == "" && !key.ProjectLimited && key.OrgRole == "")
+}
+
+func linkedAppAccessDenied() *api.Problem {
+	return api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Sandbox CLI app access denied",
+		"access to a sandbox linked to an app requires personal account access and app read scope")
+}
+
+// executionSandbox protects routes that grant entry to, or expose data
+// from, a sandbox whose guest processes can use the linked app.
+func (h *Handler) executionSandbox(w http.ResponseWriter, r *http.Request, acct state.Account, operation string) (agentstore.Sandbox, bool) {
+	sb, err := h.Store.Sandbox(r.Context(), acct.ID, r.PathValue("id"))
+	if err != nil {
+		api.WriteProblem(w, h.problem(acct, operation, err))
+		return agentstore.Sandbox{}, false
+	}
+	if sb.CLIAppLinked && !CanAccessLinkedApp(r, acct) {
+		api.WriteProblem(w, linkedAppAccessDenied())
+		return agentstore.Sandbox{}, false
+	}
+	return sb, true
 }
 
 // Update handles PATCH /v1/sandboxes/{id}: a live session's idle timeout

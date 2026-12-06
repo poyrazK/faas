@@ -9,7 +9,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
+
+const sandboxCLIAccountKeyID = "12345678-1111-1111-1111-111111111111"
 
 func TestSandboxCLIAppRequiresPersonalReadAccess(t *testing.T) {
 	for _, tc := range []struct {
@@ -19,7 +22,7 @@ func TestSandboxCLIAppRequiresPersonalReadAccess(t *testing.T) {
 	}{
 		{"account session", nil, http.StatusCreated},
 		{"deploy-only key", &state.APIKey{Scopes: []string{api.ScopeDeployWrite}}, http.StatusForbidden},
-		{"account key with read access", &state.APIKey{Scopes: []string{api.ScopeAppsRead, api.ScopeDeployWrite}}, http.StatusCreated},
+		{"account key with read access", &state.APIKey{ID: sandboxCLIAccountKeyID, Scopes: []string{api.ScopeAppsRead, api.ScopeDeployWrite}}, http.StatusCreated},
 		{"tenant key", &state.APIKey{PlatformTenantID: "tenant", Scopes: []string{api.ScopeAdmin}}, http.StatusForbidden},
 		{"project key", &state.APIKey{ProjectLimited: true, Scopes: []string{api.ScopeAdmin}}, http.StatusForbidden},
 		{"organization key", &state.APIKey{OrgRole: state.OrgRoleOwner, Scopes: []string{api.ScopeAdmin}}, http.StatusForbidden},
@@ -35,6 +38,40 @@ func TestSandboxCLIAppRequiresPersonalReadAccess(t *testing.T) {
 			}
 			if tc.want == http.StatusCreated && f.store.admitted.CLIApp != "my-app" {
 				t.Fatalf("app selection was not admitted: %+v", f.store.admitted)
+			}
+			if tc.want == http.StatusCreated && tc.key != nil && f.store.admitted.CLIAppIssuerKeyID != tc.key.ID {
+				t.Fatalf("issuer key was not recorded: %+v", f.store.admitted)
+			}
+		})
+	}
+}
+
+func TestSandboxCLIAppExecutionAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		linked bool
+		scopes []string
+		want   int
+	}{
+		{"unlinked deploy key", false, []string{api.ScopeDeployWrite}, http.StatusOK},
+		{"linked deploy key", true, []string{api.ScopeDeployWrite}, http.StatusForbidden},
+		{"linked app read key", true, []string{api.ScopeDeployWrite, api.ScopeAppsRead}, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			sb, code := f.create(t, pro(), `{"preset":"codex"}`)
+			if code != http.StatusCreated {
+				t.Fatalf("create sandbox: %d", code)
+			}
+			f.store.sessions[0].State = agentstore.SandboxReady
+			f.store.sessions[0].CLIAppLinked = tc.linked
+			r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/"+sb.ID, nil)
+			r.SetPathValue("id", sb.ID)
+			r = r.WithContext(middleware.WithPrincipal(r.Context(), pro(), &state.APIKey{ID: sandboxCLIAccountKeyID, Scopes: tc.scopes}, nil))
+			w := httptest.NewRecorder()
+			f.h.Get(w, r, pro())
+			if w.Code != tc.want || strings.Contains(w.Body.String(), `"token"`) != (tc.want == http.StatusOK) {
+				t.Fatalf("execution response = %d %s", w.Code, w.Body.String())
 			}
 		})
 	}

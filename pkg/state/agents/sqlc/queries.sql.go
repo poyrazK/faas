@@ -2160,6 +2160,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies,
+  EXISTS (SELECT 1 FROM sandbox_cli_apps g WHERE g.sandbox_id=sandbox_sessions.id) AS cli_app_linked,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -2221,6 +2222,7 @@ type GetSandboxSessionRow struct {
 	ViewportMobile       pgtype.Bool
 	UserAgent            string
 	BrowserCaptureBodies bool
+	CliAppLinked         bool
 	StoredBytes          int64
 }
 
@@ -2274,6 +2276,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.ViewportMobile,
 		&i.UserAgent,
 		&i.BrowserCaptureBodies,
+		&i.CliAppLinked,
 		&i.StoredBytes,
 	)
 	return i, err
@@ -3220,22 +3223,31 @@ func (q *Queries) InsertSandboxBrowserRecordingSegment(ctx context.Context, db D
 }
 
 const insertSandboxCLIApp = `-- name: InsertSandboxCLIApp :execrows
-INSERT INTO sandbox_cli_apps (sandbox_id, app_id)
-SELECT $1::text::uuid, a.id
+INSERT INTO sandbox_cli_apps (sandbox_id, app_id, issuer_key_id, issued_by_account_session)
+SELECT $1::text::uuid, a.id, nullif($2::text, '')::uuid,
+       $3::boolean
   FROM apps a LEFT JOIN orgs o ON o.id = a.org_id
- WHERE a.slug=$2::text AND a.account_id=$3::text::uuid
+ WHERE a.slug=$4::text AND a.account_id=$5::text::uuid
    AND a.status <> 'deleted' AND NOT a.sandbox_template
    AND (a.org_id IS NULL OR (o.personal_org AND o.personal_owner_account_id=a.account_id AND NOT o.deleted_pending))
 `
 
 type InsertSandboxCLIAppParams struct {
-	SessionID string
-	Slug      string
-	AccountID string
+	SessionID              string
+	IssuerKeyID            string
+	IssuedByAccountSession bool
+	Slug                   string
+	AccountID              string
 }
 
 func (q *Queries) InsertSandboxCLIApp(ctx context.Context, db DBTX, arg InsertSandboxCLIAppParams) (int64, error) {
-	result, err := db.Exec(ctx, insertSandboxCLIApp, arg.SessionID, arg.Slug, arg.AccountID)
+	result, err := db.Exec(ctx, insertSandboxCLIApp,
+		arg.SessionID,
+		arg.IssuerKeyID,
+		arg.IssuedByAccountSession,
+		arg.Slug,
+		arg.AccountID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -4501,6 +4513,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies,
+  EXISTS (SELECT 1 FROM sandbox_cli_apps g WHERE g.sandbox_id=sandbox_sessions.id) AS cli_app_linked,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -4569,6 +4582,7 @@ type ListSandboxSessionsRow struct {
 	ViewportMobile       pgtype.Bool
 	UserAgent            string
 	BrowserCaptureBodies bool
+	CliAppLinked         bool
 	StoredBytes          int64
 }
 
@@ -4635,6 +4649,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.ViewportMobile,
 			&i.UserAgent,
 			&i.BrowserCaptureBodies,
+			&i.CliAppLinked,
 			&i.StoredBytes,
 		); err != nil {
 			return nil, err
@@ -5829,12 +5844,14 @@ func (q *Queries) MarkSandboxSessionPaused(ctx context.Context, db DBTX, arg Mar
 }
 
 const markSandboxSessionPlaced = `-- name: MarkSandboxSessionPlaced :execrows
-UPDATE sandbox_sessions SET placed_node_id=$1::text, updated_at=now()
- WHERE id=$2::text::uuid AND lease_token=$3::text AND state IN ('starting','resuming')
+UPDATE sandbox_sessions SET placed_node_id=$1::text,
+  placed_instance_id=$2::text, updated_at=now()
+ WHERE id=$3::text::uuid AND lease_token=$4::text AND state IN ('starting','resuming')
 `
 
 type MarkSandboxSessionPlacedParams struct {
 	NodeID     string
+	InstanceID string
 	SessionID  string
 	LeaseToken string
 }
@@ -5843,7 +5860,12 @@ type MarkSandboxSessionPlacedParams struct {
 // boots the VM, so secretd grants that node the session's image and
 // snapshot. node_id stays unset until the VM is up.
 func (q *Queries) MarkSandboxSessionPlaced(ctx context.Context, db DBTX, arg MarkSandboxSessionPlacedParams) (int64, error) {
-	result, err := db.Exec(ctx, markSandboxSessionPlaced, arg.NodeID, arg.SessionID, arg.LeaseToken)
+	result, err := db.Exec(ctx, markSandboxSessionPlaced,
+		arg.NodeID,
+		arg.InstanceID,
+		arg.SessionID,
+		arg.LeaseToken,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -6950,13 +6972,25 @@ SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(a.slug, '')::text AS s
   LEFT JOIN apps a ON a.id=g.app_id AND a.account_id=sb.account_id AND a.status <> 'deleted'
    AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
    AND sb.tenant_id IS NULL AND NOT a.sandbox_template
+   AND (g.issued_by_account_session OR EXISTS (
+       SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
+        WHERE k.id=g.issuer_key_id AND k.account_id=sb.account_id
+          AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
+          AND k.scopes && ARRAY['admin', 'apps:read']::text[]
+          AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending
+   ))
    AND (a.org_id IS NULL OR EXISTS (
        SELECT 1 FROM orgs o WHERE o.id=a.org_id AND o.personal_org
          AND o.personal_owner_account_id=sb.account_id AND NOT o.deleted_pending
    ))
  WHERE sb.id=$1::text::uuid AND sb.account_id=$2::text::uuid
-   AND sb.node_id=$3::text AND sb.instance_id=$4::text
-   AND sb.state IN ('ready', 'frozen') AND sb.close_requested_at IS NULL
+   AND (
+       (sb.state IN ('ready', 'frozen') AND sb.node_id=$3::text
+          AND sb.instance_id=$4::text)
+       OR (sb.state IN ('starting', 'resuming') AND sb.placed_node_id=$3::text
+          AND sb.placed_instance_id=$4::text)
+   )
+   AND sb.close_requested_at IS NULL
    -- For persistent sessions expires_at schedules a pause attempt. A VM
    -- that remains ready after a refused pause is still serving the session.
    AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now()
@@ -7661,6 +7695,7 @@ func (q *Queries) StartSandboxAction(ctx context.Context, db DBTX, arg StartSand
 const startSandboxSession = `-- name: StartSandboxSession :execrows
 UPDATE sandbox_sessions SET state=CASE WHEN state='paused' THEN 'resuming' ELSE 'starting' END,
   resume_requested_at=CASE WHEN state='paused' THEN NULL ELSE resume_requested_at END, resume_not_before=NULL,
+  placed_node_id=NULL, placed_instance_id=NULL,
   lease_token=$1::text, lease_owner=$2::text,
   lease_expires_at=now()+make_interval(secs=>$3::double precision), updated_at=now()
  WHERE id=$4::text::uuid

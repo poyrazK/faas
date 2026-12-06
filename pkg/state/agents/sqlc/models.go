@@ -209,6 +209,15 @@ type AgentVersion struct {
 	CapabilityPolicy      []byte
 }
 
+type ApiKey struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	OrgID     pgtype.UUID
+	Scopes    []string
+	Status    string
+	ExpiresAt pgtype.Timestamptz
+}
+
 type App struct {
 	ID              pgtype.UUID
 	AccountID       pgtype.UUID
@@ -406,8 +415,10 @@ type SandboxBrowserRecordingSegment struct {
 }
 
 type SandboxCliApp struct {
-	SandboxID pgtype.UUID
-	AppID     pgtype.UUID
+	SandboxID              pgtype.UUID
+	AppID                  pgtype.UUID
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
 }
 
 type SandboxEgressPolicy struct {
@@ -459,6 +470,7 @@ type SandboxSession struct {
 	LeaseExpiresAt       pgtype.Timestamptz
 	NodeID               pgtype.Text
 	PlacedNodeID         pgtype.Text
+	PlacedInstanceID     pgtype.Text
 	InstanceID           pgtype.Text
 	CloseRequestedAt     pgtype.Timestamptz
 	LastActivityAt       pgtype.Timestamptz
