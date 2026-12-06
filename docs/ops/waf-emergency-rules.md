@@ -15,7 +15,10 @@ matches and what to watch for.
 One SecLang `SecRule` per rule (a chain counts as one):
 
 - its `id` is 10000 plus the GM number (`GM-0042` → `id:10042`);
-- `phase:1` (headers, URI) or `phase:2` (also the first 2 KiB of the body);
+- `phase:1` (headers, URI) or `phase:2` (also the body: parsed, its first 12
+  JSON values or form fields within 2 KiB; past that, the whole body up to
+  64 KiB as one raw `REQUEST_BODY` value, so target `REQUEST_BODY` as well
+  as `ARGS` and write the regex to match the raw form);
 - metadata, transforms and `chain` only. No `deny`, `block`, `ctl`,
   `setvar`, `nolog` or file operators: the rule's mode decides what a match
   does;
