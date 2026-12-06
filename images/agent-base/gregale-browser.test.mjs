@@ -1059,9 +1059,9 @@ test('auto answers at once, logs, and lists what it answered', async () => {
   assert.deepEqual(h.logged, ['confirm "Delete?" → dismissed (policy)']);
   assert.equal(h.store.openOn('T1'), null);
   const list = h.store.list(0);
-  assert.equal(list.last, 1);
+  assert.equal(list.last, 2, 'opening and answering each move the counter');
   assert.deepEqual(list.entries, [{ type: 'confirm', message: 'Delete?', url: 'https://e.com/?token=[redacted]', answer: 'dismissed', by: 'policy', tab: 'T1' }]);
-  assert.deepEqual(h.store.list(1).entries, []);
+  assert.deepEqual(h.store.list(2).entries, []);
 });
 
 test('leave keeps a dialog open until an action answers it', async () => {
@@ -1156,6 +1156,18 @@ test('watchDialogs answers through the dialog\'s own CDP session', async () => {
   listeners.get('Page.javascriptDialogClosed')({ result: false }, 'S2');
   assert.equal(store.openOn('C1'), null);
   store.reset();
+});
+
+test('a dialog answered after it opened is listed again', () => {
+  const store = capture.dialogStore({ policy: 'leave' });
+  store.opened('T1', { type: 'prompt', message: 'Name?' }, () => {});
+  const since = store.list().last;
+  assert.deepEqual(store.list(since).entries, []);
+  store.arm('T1', true, 'Ada');
+  const seen = store.list(since).entries;
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].answer, 'accepted');
+  assert.equal(seen[0].by, 'action');
 });
 
 test('dialog routes go over the capture socket', async () => {

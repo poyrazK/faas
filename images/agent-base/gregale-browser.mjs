@@ -3836,6 +3836,7 @@ export function dialogStore({ policy = 'auto', max = DIALOG_LOG_MAX, humanContro
     timers.clear(o.timer);
     o.entry.answer = accept ? 'accepted' : 'dismissed';
     o.entry.by = by;
+    o.entry.rev = ++seq;
     log(o.entry);
     Promise.resolve().then(() => o.send(accept, text)).catch(() => {});
     changed();
@@ -3851,7 +3852,7 @@ export function dialogStore({ policy = 'auto', max = DIALOG_LOG_MAX, humanContro
     // text) answers it in the browser. client: the page is in a context a
     // CDP client created, which may answer its own dialogs first.
     opened(tab, p, send, { client = false } = {}) {
-      const entry = { seq: ++seq, tab, type: p.type || 'alert', message: cut(p.message || '', CAPTURE_TEXT_MAX).text,
+      const entry = { seq: ++seq, rev: seq, tab, type: p.type || 'alert', message: cut(p.message || '', CAPTURE_TEXT_MAX).text,
         url: cut(redactURL(p.url || ''), CAPTURE_URL_MAX).text, answer: 'open', by: '', time: now() };
       if (entry.type === 'prompt') {
         entry.default_prompt = cut(p.defaultPrompt || '', CAPTURE_TEXT_MAX).text;
@@ -3900,6 +3901,7 @@ export function dialogStore({ policy = 'auto', max = DIALOG_LOG_MAX, humanContro
       timers.clear(o.timer);
       o.entry.answer = p.result ? 'accepted' : 'dismissed';
       o.entry.by = 'client';
+      o.entry.rev = ++seq;
       log(o.entry);
       changed();
     },
@@ -3950,8 +3952,11 @@ export function dialogStore({ policy = 'auto', max = DIALOG_LOG_MAX, humanContro
         byPolicy(o);
       }
     },
+    // list lists the dialogs that opened or were answered after the
+    // counter was at after: an action that answers a dialog opened before
+    // it reports that dialog.
     list(after = 0) {
-      return { entries: entries.filter((e) => e.seq > after).map(dialogView), last: seq };
+      return { entries: entries.filter((e) => e.rev > after).map(dialogView), last: seq };
     },
     subscribe(f) {
       listeners.add(f);
