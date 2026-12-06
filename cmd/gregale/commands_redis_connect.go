@@ -24,7 +24,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const redisConnectUsage = "usage: gregale redis connect NAME [--app APP] [--environment ENV] [--read-only] [--port N] [--address A] [--proxy] [--wait-timeout D] [-- client-args...]"
+const redisConnectUsage = "usage: gregale redis connect NAME [--app APP] [--env ENV] [--read-only] [--port N] [--address A] [--proxy] [--wait-timeout D] [-- client-args...]"
 
 // redisConnectClients are the local clients tried in order.
 var redisConnectClients = []string{"valkey-cli", "redis-cli"}
