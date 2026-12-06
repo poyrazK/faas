@@ -141,15 +141,29 @@ func cmdWAFEmergencyAdd(args []string) int {
 	next, err := wafEmergencyAddRule(*fromLibrary, *id, *title, *reference, *ruleFile)
 	if err != nil {
 		_, _ = fmt.Fprintf(osStderr, "gregalectl waf-emergency add: %v\n", err)
+		if errors.Is(err, errWAFEmergencyLibraryBroken) {
+			return 1
+		}
 		return 2
 	}
 	next.Mode = *mode
+	modeSet := false
+	fs.Visit(func(f *flag.Flag) { modeSet = modeSet || f.Name == "mode" })
 	return runWAFEmergencyMutation("add", mutation, func(set *api.EdgeWAFEmergencyRuleSet) error {
 		i := slices.IndexFunc(set.Rules, func(r api.EdgeWAFEmergencyRule) bool { return r.ID == next.ID })
 		switch {
 		case i >= 0 && !*replace:
 			return fmt.Errorf("%s already exists; pass --replace to change it", next.ID)
 		case i >= 0:
+			// Replacing narrows or updates a rule; it must not quietly
+			// take a rule in block back to observe.
+			if !modeSet {
+				next.Mode = set.Rules[i].Mode
+			}
+			if set.Rules[i].Rule != next.Rule {
+				_, _ = fmt.Fprintf(osStderr, "gregalectl waf-emergency add: replacing %s's rule (mode %s)\n  was: %s\n  now: %s\n",
+					next.ID, next.Mode, set.Rules[i].Rule, next.Rule)
+			}
 			set.Rules[i] = next
 		default:
 			set.Rules = append(set.Rules, next)

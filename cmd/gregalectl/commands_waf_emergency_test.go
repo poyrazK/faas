@@ -82,6 +82,8 @@ func TestWAFEmergencyCommands(t *testing.T) {
 	lib4Block, lib4Old := lib4, lib4
 	lib4Block.Mode = api.EdgeWAFEmergencyModeBlock
 	lib4Old.Title, lib4Old.Rule = "older copy", `SecRule REQUEST_HEADERS:x-middleware-subrequest "@rx ." "id:10004,phase:1,t:none"`
+	lib4OldBlock := lib4Old
+	lib4OldBlock.Mode = api.EdgeWAFEmergencyModeBlock
 
 	for _, tc := range []struct {
 		name      string
@@ -107,6 +109,10 @@ func TestWAFEmergencyCommands(t *testing.T) {
 		{name: "add from library in block", args: append([]string{"add", "--from-library", "GM-0004", "--id", "GM-0004", "--mode", "block"}, confirm...),
 			wantRules: []api.EdgeWAFEmergencyRule{lib4Block}},
 		{name: "add from library replaces an older copy", existing: []api.EdgeWAFEmergencyRule{lib4Old}, args: append([]string{"add", "--from-library", "GM-0004", "--replace"}, confirm...),
+			wantRules: []api.EdgeWAFEmergencyRule{lib4}, wantErr: "was: " + lib4Old.Rule},
+		{name: "replace keeps a blocking rule in block", existing: []api.EdgeWAFEmergencyRule{lib4OldBlock}, args: append([]string{"add", "--from-library", "GM-0004", "--replace"}, confirm...),
+			wantRules: []api.EdgeWAFEmergencyRule{lib4Block}, wantErr: "replacing GM-0004's rule (mode block)"},
+		{name: "replace with an explicit mode sets it", existing: []api.EdgeWAFEmergencyRule{lib4OldBlock}, args: append([]string{"add", "--from-library", "GM-0004", "--replace", "--mode", "observe"}, confirm...),
 			wantRules: []api.EdgeWAFEmergencyRule{lib4}},
 		{name: "add from library refuses an existing id", existing: []api.EdgeWAFEmergencyRule{lib4Old}, args: append([]string{"add", "--from-library", "GM-0004"}, confirm...), wantCode: 2, wantErr: "--replace"},
 		{name: "add from library refuses a rule file", args: append([]string{"add", "--from-library", "GM-0004", "--rule-file", good}, confirm...), wantCode: 2, wantErr: "drop --title, --reference and --rule-file"},

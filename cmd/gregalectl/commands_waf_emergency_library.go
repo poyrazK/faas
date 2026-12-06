@@ -15,6 +15,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/edgewaf"
 )
 
+// errWAFEmergencyLibraryBroken marks a library embedded in this binary that
+// does not parse: a broken build, not an operator's mistake.
+var errWAFEmergencyLibraryBroken = errors.New("embedded rule library")
+
 // cmdWAFEmergencyLibrary lists the library, or prints one rule. It reads
 // nothing from apid.
 func cmdWAFEmergencyLibrary(args []string) int {
@@ -80,7 +84,7 @@ func wafEmergencyAddRule(fromLibrary, id, title, reference, ruleFile string) (ap
 	}
 	r, found, err := edgewaf.EmergencyLibraryRule(fromLibrary)
 	if err != nil {
-		return api.EdgeWAFEmergencyRule{}, err
+		return api.EdgeWAFEmergencyRule{}, fmt.Errorf("%w: %w", errWAFEmergencyLibraryBroken, err)
 	}
 	if !found {
 		return api.EdgeWAFEmergencyRule{}, fmt.Errorf("no library rule %q; gregalectl waf-emergency library lists them", fromLibrary)

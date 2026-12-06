@@ -59,4 +59,13 @@ func TestWAFEmergencyLibrary(t *testing.T) {
 	if err != nil || len(got.Rules) != len(set.Rules) {
 		t.Fatalf("library --json = %q (%v)", out, err)
 	}
+
+	out.Reset()
+	if code := cmdWAFEmergencyDispatch([]string{"library", "--id", "GM-0004"}); code != 0 {
+		t.Fatalf("library --id --json exit = %d, stderr=%s", code, stderr)
+	}
+	var one api.EdgeWAFEmergencyRule
+	if err := json.Unmarshal(out.Bytes(), &one); err != nil || one != gm4 {
+		t.Fatalf("library --id --json = %q (%v), want %+v", out, err, gm4)
+	}
 }
