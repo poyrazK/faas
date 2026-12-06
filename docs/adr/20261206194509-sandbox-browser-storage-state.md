@@ -107,19 +107,27 @@ and import it with `remove: true`.
   {path, remove}`; files API and file links carry the file.
 - CLI: `gregale sandbox session create --storage-state FILE`; `gregale
   sandbox browser load-state <id> FILE` and `gregale sandbox browser
-  save-state <id> [-o FILE]` (stdout by default), over file links.
+  save-state <id> [-o FILE]` (stdout by default), over the files API.
 - SDKs: TS `storageState` on create, `session.loadStorageState(state)`,
   `session.storageState()`; Python `storage_state=` on create,
   `browser_load_storage_state(state)`, `browser_storage_state()`.
-- `gregale_browser` agent tool: `storage_state_import` and
-  `storage_state_export` actions with a `/workspace` path. Export answers
-  the path and counts, so cookie values never enter the model's context.
 - Hosted MCP: `gregale_sandbox_browser_storage_state_import` and
-  `_export`, path-based the same way.
+  `_export` with a `/workspace` path; the file moves with
+  `gregale_write_sandbox_file` / `gregale_read_sandbox_file`. Export
+  answers the path and counts, so cookie values never enter the model's
+  context unless it reads the file.
+- Not the `gregale_browser` agent tool (decided while building, against
+  the surfaces first chosen): an agent thread's browser session has no
+  workspace the agent can write or read, the reason `upload` and `har`
+  are not its actions either (ADR-20261128180713 §3). A path-based
+  import or export there could only round-trip within one session, and
+  carrying logins between sessions would need Gregale to keep them,
+  which §5 rules out. A browser profile is the agent's way to keep
+  logins.
 
 ### 7. Limits
 
-In `pkg/api/limits.go`: `SandboxBrowserStorageStateMaxBytes` (5 MiB, the
+In `pkg/api/limits.go`: `SandboxBrowserStorageStateMaxBytes` (4 MiB, the
 file either way), `SandboxBrowserStorageStateCookiesMax` (3000, Chromium's
 own cap per profile), `SandboxBrowserStorageStateOriginsMax` (200). A
 larger file is refused before anything is loaded. No billing beyond the

@@ -88,6 +88,7 @@ func cmdSandboxSessionCreate(args []string) int {
 	userAgent := fs.String("user-agent", "", "the browser's user agent, over the device's; {chrome} is its version")
 	captureBodies := fs.Bool("capture-bodies", false, "the browser also keeps response and request bodies in its network capture")
 	dialogs := fs.String("dialogs", "", "how the browser answers pages' JavaScript dialogs: accept, dismiss or leave (default: OK alerts, cancel questions)")
+	storageState := fs.String("storage-state", "", "load these logins (a Playwright storageState file) into the browser once it runs")
 	var labelArgs multiFlag
 	fs.Var(&labelArgs, "label", "label K=V (repeatable)")
 	if err := fs.Parse(flags); err != nil {
@@ -112,6 +113,17 @@ func cmdSandboxSessionCreate(args []string) int {
 	if err != nil {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
+	}
+	var state []byte
+	if *storageState != "" {
+		if !*browser {
+			printCommandValidation(os.Stderr, "--storage-state needs --browser\n")
+			return 1
+		}
+		if state, err = readStorageStateFile(*storageState); err != nil {
+			printCommandValidation(os.Stderr, "%v\n", err)
+			return 1
+		}
 	}
 	geo, err := sandboxGeolocationFlag(*geolocation)
 	if err != nil {
@@ -153,6 +165,19 @@ func cmdSandboxSessionCreate(args []string) int {
 			return printErr("Could not create the sandbox sessions", err)
 		}
 		created = out.Sandboxes
+	}
+	// ADR-20261206194509 §5: the logins go in once each session runs.
+	for _, s := range created {
+		if state == nil {
+			break
+		}
+		out, err := loadSandboxStorageState(context.Background(), client, s.ID, state)
+		if err != nil {
+			return printErr("Created "+s.ID+" but could not load its storage state", err)
+		}
+		if !jsonOutput {
+			printStorageStateLoaded(s.ID, out)
+		}
 	}
 	for i := range created {
 		created[i].Token, created[i].TokenExpiresAt = "", nil

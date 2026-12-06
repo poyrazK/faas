@@ -1289,7 +1289,7 @@ test('a storageState file reads into CDP cookies and localStorage per origin', (
   assert.throws(() => capture.parseStorageState('[]'), /storageState object/);
   assert.throws(() => capture.parseStorageState(JSON.stringify({ origins: [{ origin: 'file:///x', localStorage: [] }] })), /http\(s\) origin/);
   assert.throws(() => capture.parseStorageState(JSON.stringify({ cookies: new Array(capture.STORAGE_STATE_COOKIES_MAX + 1).fill({}) })), /at most 3000/);
-  assert.throws(() => capture.parseStorageState('x'.repeat(capture.STORAGE_STATE_MAX_BYTES + 1)), /over 5 MiB/);
+  assert.throws(() => capture.parseStorageState('x'.repeat(capture.STORAGE_STATE_MAX_BYTES + 1)), /over 4 MiB/);
 });
 
 test('an export writes cookies as Playwright does and reads the origins it saw', () => {

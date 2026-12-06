@@ -4338,7 +4338,7 @@ async function captureActMain(argv) {
 // api.SandboxBrowserStorageStateKinds.
 export const STORAGE_STATE_KINDS = ['storage_state_import', 'storage_state_export'];
 // The limits, as api.SandboxBrowserStorageState*Max.
-export const STORAGE_STATE_MAX_BYTES = 5 << 20;
+export const STORAGE_STATE_MAX_BYTES = 4 << 20;
 export const STORAGE_STATE_COOKIES_MAX = 3000;
 export const STORAGE_STATE_ORIGINS_MAX = 200;
 export const STORAGE_STATE_DEFAULT_PATH = '/workspace/storage-state.json';

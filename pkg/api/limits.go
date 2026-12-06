@@ -12701,7 +12701,7 @@ var (
 	// at most SandboxBrowserStorageStateMaxBytes, with at most
 	// SandboxBrowserStorageStateCookiesMax cookies (Chromium's own cap per
 	// profile) and SandboxBrowserStorageStateOriginsMax origins.
-	SandboxBrowserStorageStateMaxBytes   = 5 << 20
+	SandboxBrowserStorageStateMaxBytes   = 4 << 20
 	SandboxBrowserStorageStateCookiesMax = 3000
 	SandboxBrowserStorageStateOriginsMax = 200
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
