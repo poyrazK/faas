@@ -55,7 +55,9 @@ func cmdSandboxBrowserRespond(args []string) int {
 // printDialogReport prints each dialog an action saw and one still open.
 func printDialogReport(r api.SandboxBrowserDialogReport) {
 	if len(r.Dialogs) == 0 && r.DialogOpen == nil {
-		_, _ = fmt.Fprintln(osStdout, "No dialog was open on the active tab.")
+		// A node from before dialog answers runs the snapshot without one
+		// (release N-1 drops the field), so say both.
+		_, _ = fmt.Fprintln(osStdout, "No dialog was answered: none was open on the active tab, or the session's node does not take dialog answers yet.")
 		return
 	}
 	for _, d := range r.Dialogs {

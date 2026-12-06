@@ -5855,6 +5855,10 @@ const (
 // each paces to its own part and together they stay within the share.
 const ObjectGatewayPublicReadSharePercent = 33
 
+// SandboxBrowserDocsURL documents browser sessions and their limits; a
+// browser limit error links it (ADR-20261206152828 §7).
+const SandboxBrowserDocsURL = "https://github.com/poyrazK/faas/blob/main/docs/sandbox-migration.md#drive-the-sandbox-browser"
+
 // ObjectStorageLimitsDocsURL documents the object-storage limits an error
 // names.
 const ObjectStorageLimitsDocsURL = "https://github.com/poyrazK/faas/blob/main/docs/object-storage.md#limits"

@@ -77,6 +77,9 @@ Every page action kind (all but the capture reads) takes an optional
   action runs. Later dialogs in the same action get the session policy.
 - `text` goes with `accept` and answers a `prompt`, at most
   `SandboxBrowserDialogTextMaxChars` (1000) characters.
+- When the action opens a page (a `target=_blank` link, `window.open`) and
+  moves to it, the opened tab is the action's tab from then on: an answer
+  not yet used moves with it, and the blocked-tab check below watches it.
 
 The action tells `start` over the capture socket, which arms the answer
 for that tab until the action ends. So the one place that answers dialogs
@@ -84,8 +87,8 @@ is `start`, and an action and the policy never race.
 
 ### 4. Every dialog is reported
 
-- **Action result:** `dialogs` lists the dialogs that opened during the
-  action, on any tab: `type`, `message` (cut to
+- **Action result:** `dialogs` lists the dialogs that opened or were
+  answered during the action, on any tab: `type`, `message` (cut to
   `SandboxBrowserCaptureTextMaxChars`), `url`, `default_prompt` for a
   prompt, `answer` (`accepted`, `dismissed` or `open`) and `by` (`policy`,
   `action`, `person`, `client`). A prompt's answer text is not echoed.
@@ -94,7 +97,11 @@ is `start`, and an action and the policy never race.
   action returns `dialog_open` (the dialog) with the tab's URL and title,
   instead of a snapshot. Under `leave`, a later action on the tab without
   `dialog` returns the same thing at once, instead of hanging. A
-  `snapshot` with `dialog` answers it.
+  `snapshot` with `dialog` answers it. The dialog in `dialog_open` is not
+  listed again in `dialogs`.
+- **Several at once:** a page and its out-of-process iframes may each have
+  a dialog open on one tab. `start` keeps each until it is answered or
+  closes, and answers or reports the oldest first.
 - **Console capture:** each dialog is a console entry, `source: "dialog"`,
   level `info`, for example `confirm "Delete this item?" → dismissed
   (policy)`.

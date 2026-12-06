@@ -1170,6 +1170,36 @@ test('a dialog answered after it opened is listed again', () => {
   assert.equal(seen[0].by, 'action');
 });
 
+test('a tab keeps each of its open dialogs until each is answered', () => {
+  const sent = [];
+  const store = capture.dialogStore({ policy: 'leave' });
+  store.opened('T1', { type: 'alert', message: 'page' }, (a) => sent.push(['page', a]), { key: 'S1' });
+  store.opened('T1', { type: 'confirm', message: 'frame' }, (a) => sent.push(['frame', a]), { key: 'S2' });
+  assert.equal(store.openOn('T1').message, 'page', 'the oldest is answered first');
+  store.closed('T1', { result: true }, 'S2');
+  assert.equal(store.openOn('T1').message, 'page', "the frame's close leaves the page's dialog open");
+  store.arm('T1', true);
+  assert.equal(store.openOn('T1'), null);
+  store.opened('T2', { type: 'alert', message: 'a' }, () => {}, { key: 'S3' });
+  store.opened('T2', { type: 'alert', message: 'b' }, () => {}, { key: 'S3' });
+  assert.equal(store.openOn('T2').message, 'b', "a session's new dialog replaces one whose close went unheard");
+  store.released();
+});
+
+test('disarm says whether an answer was still armed', () => {
+  const store = capture.dialogStore({ policy: 'leave' });
+  store.arm('T1', true);
+  assert.equal(store.disarm('T1'), true);
+  assert.equal(store.disarm('T1'), false);
+});
+
+test('the dialog that stopped an action is reported once', () => {
+  const open = { type: 'prompt', message: 'Name?', answer: 'open', tab: 1 };
+  const seen = [{ type: 'alert', message: 'hi', answer: 'accepted', by: 'policy', tab: 1 }, { ...open }];
+  assert.deepEqual(capture.reportedDialogs(seen, open), [seen[0]]);
+  assert.deepEqual(capture.reportedDialogs(seen, undefined), seen);
+});
+
 test('dialog routes go over the capture socket', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gb-dlg-'));
   const socket = join(dir, 'capture.sock');

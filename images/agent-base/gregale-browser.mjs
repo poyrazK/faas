@@ -1352,7 +1352,9 @@ export async function actOn(port, args, dialogs = null) {
       break;
   }
   let target = pages.find((p) => p.id === state.active);
-  const armedTab = target.id;
+  // watchTab is the tab the action is on: the one it started on, then a
+  // page it opened.
+  let watchTab = target.id;
   let polling = true;
   await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
   let ws = await connect(target);
@@ -1391,9 +1393,9 @@ export async function actOn(port, args, dialogs = null) {
     const dialogBlock = new Promise((r) => (onBlocked = r));
     if (dialogs) {
       if (args.dialog) {
-        await dialogs.arm(armedTab, args.dialog.accept, args.dialog.text);
+        await dialogs.arm(watchTab, args.dialog.accept, args.dialog.text);
       } else {
-        const open = await dialogs.open(armedTab);
+        const open = await dialogs.open(watchTab);
         if (open) {
           return await dialogBlocked(port, target, open);
         }
@@ -1401,8 +1403,9 @@ export async function actOn(port, args, dialogs = null) {
       (async () => {
         for (let n = 0; polling;) {
           await new Promise((r) => setTimeout(r, DIALOG_BLOCKED_CHECK_MS));
-          const d = polling ? await dialogs.open(armedTab).catch(() => null) : null;
-          n = d ? n + 1 : 0;
+          const tab = watchTab;
+          const d = polling ? await dialogs.open(tab).catch(() => null) : null;
+          n = d && tab === watchTab ? n + 1 : 0;
           if (n >= 3) {
             onBlocked(d);
             return;
@@ -1588,6 +1591,14 @@ export async function actOn(port, args, dialogs = null) {
       if (after.state.active !== target.id) {
         ws.close();
         target = after.pages.find((p) => p.id === after.state.active);
+        // The opened page's dialogs are the action's now: an answer its
+        // first tab did not use moves with it, and the blocked check
+        // watches it (ADR-20261206152828 §3).
+        const from = watchTab;
+        watchTab = target.id;
+        if (dialogs && args.dialog && (await dialogs.disarm(from))) {
+          await dialogs.arm(watchTab, args.dialog.accept, args.dialog.text);
+        }
         await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
         ws = await connect(target);
         cdp = cdpSession(ws);
@@ -1631,7 +1642,7 @@ export async function actOn(port, args, dialogs = null) {
     polling = false;
     ws.close();
     if (dialogs && args.dialog) {
-      await dialogs.disarm(armedTab);
+      await dialogs.disarm(watchTab);
     }
   }
 }
@@ -1649,6 +1660,12 @@ async function dialogBlocked(port, target, d) {
   const p = pages.find((x) => x.id === target.id) || target;
   return { url: p.url || '', title: p.title || '', status: 0, elements: [], text: '', truncated: false,
     tabs: tabsView(state, pages), dialog_open: dialogOnTab(d, state) };
+}
+
+// reportedDialogs are the dialogs an action saw, less the one that stopped
+// it: that one is reported once, as dialog_open.
+export function reportedDialogs(seen, open) {
+  return seen.filter((d) => !(open && d.answer === 'open' && d.tab === open.tab && d.type === open.type && d.message === open.message));
 }
 
 // dialogOnTab is a dialog with its tab's number in place of its target ID.
@@ -2501,9 +2518,9 @@ async function actMain(argv) {
     const page = await Promise.race([args.kind === 'mcp' ? mcpAct(CDP_PORT, args, deadline)
       : actOn(CDP_PORT, args, since === null ? null : dialogs), late]);
     if (since !== null) {
-      const seen = await dialogs.since(since).catch(() => []);
+      const seen = reportedDialogs(withTabNumbers({ entries: await dialogs.since(since).catch(() => []) }).entries, page.dialog_open);
       if (seen.length > 0) {
-        page.dialogs = withTabNumbers({ entries: seen }).entries;
+        page.dialogs = seen;
       }
     }
     if (page.challenge) {
@@ -3818,22 +3835,29 @@ export function dialogView(e) {
 }
 
 // dialogStore holds the dialogs a session's pages opened: the last max of
-// them, the one open on each tab with how to answer it, and the answers
-// actions armed. humanControl, the clock and timers are injected so tests
+// them, those open on each tab (a page and its out-of-process iframes may
+// each have one) with how to answer them, and the answers actions armed. humanControl, the clock and timers are injected so tests
 // drive it; log hears each dialog as it opens and as it is answered.
 export function dialogStore({ policy = 'auto', max = DIALOG_LOG_MAX, humanControl = () => false, grace = DIALOG_CLIENT_GRACE_MS,
   now = Date.now, log = () => {}, timers = { set: setTimeout, clear: clearTimeout } } = {}) {
   const entries = [];
   let seq = 0;
-  const open = new Map(); // tab → { entry, send, timer }
+  const open = new Map(); // tab → [{ entry, send, timer, key }], oldest first
+  const first = (tab) => (open.get(tab) || [])[0];
+  const drop = (o) => {
+    const list = (open.get(o.entry.tab) || []).filter((x) => x !== o);
+    if (list.length) {
+      open.set(o.entry.tab, list);
+    } else {
+      open.delete(o.entry.tab);
+    }
+    timers.clear(o.timer);
+  };
   const armed = new Map(); // tab → { accept, text }
   const listeners = new Set();
   const changed = () => listeners.forEach((f) => f());
   const settle = (o, accept, text, by) => {
-    if (open.get(o.entry.tab) === o) {
-      open.delete(o.entry.tab);
-    }
-    timers.clear(o.timer);
+    drop(o);
     o.entry.answer = accept ? 'accepted' : 'dismissed';
     o.entry.by = by;
     o.entry.rev = ++seq;
@@ -3850,8 +3874,9 @@ export function dialogStore({ policy = 'auto', max = DIALOG_LOG_MAX, humanContro
     policy,
     // opened records a dialog on tab and answers it if it may; send(accept,
     // text) answers it in the browser. client: the page is in a context a
-    // CDP client created, which may answer its own dialogs first.
-    opened(tab, p, send, { client = false } = {}) {
+    // CDP client created, which may answer its own dialogs first. key names
+    // the CDP session that showed it: a session has one dialog at a time.
+    opened(tab, p, send, { client = false, key = '' } = {}) {
       const entry = { seq: ++seq, rev: seq, tab, type: p.type || 'alert', message: cut(p.message || '', CAPTURE_TEXT_MAX).text,
         url: cut(redactURL(p.url || ''), CAPTURE_URL_MAX).text, answer: 'open', by: '', time: now() };
       if (entry.type === 'prompt') {
@@ -3861,12 +3886,11 @@ export function dialogStore({ policy = 'auto', max = DIALOG_LOG_MAX, humanContro
       if (entries.length > max) {
         entries.shift();
       }
-      const prev = open.get(tab);
-      if (prev) {
-        timers.clear(prev.timer);
+      for (const prev of (open.get(tab) || []).filter((x) => x.key === key)) {
+        drop(prev); // its close went unheard
       }
-      const o = { entry, send };
-      open.set(tab, o);
+      const o = { entry, send, key };
+      open.set(tab, [...(open.get(tab) || []), o]);
       const arm = armed.get(tab);
       if (arm) {
         armed.delete(tab);
@@ -3875,7 +3899,7 @@ export function dialogStore({ policy = 'auto', max = DIALOG_LOG_MAX, humanContro
       if (!humanControl()) {
         if (client) {
           o.timer = timers.set(() => {
-            if (open.get(tab) === o && !humanControl()) {
+            if ((open.get(tab) || []).includes(o) && !humanControl()) {
               byPolicy(o);
             }
           }, grace);
@@ -3892,13 +3916,12 @@ export function dialogStore({ policy = 'auto', max = DIALOG_LOG_MAX, humanContro
     },
     // closed hears that tab's dialog closed: one start did not answer was
     // answered by a CDP client (or went with its page).
-    closed(tab, p = {}) {
-      const o = open.get(tab);
+    closed(tab, p = {}, key = '') {
+      const o = (open.get(tab) || []).find((x) => x.key === key);
       if (!o) {
         return;
       }
-      open.delete(tab);
-      timers.clear(o.timer);
+      drop(o);
       o.entry.answer = p.result ? 'accepted' : 'dismissed';
       o.entry.by = 'client';
       o.entry.rev = ++seq;
@@ -3907,18 +3930,17 @@ export function dialogStore({ policy = 'auto', max = DIALOG_LOG_MAX, humanContro
     },
     // gone forgets a tab that closed.
     gone(tab) {
-      const o = open.get(tab);
-      if (o) {
-        timers.clear(o.timer);
-        open.delete(tab);
+      const list = open.get(tab) || [];
+      list.forEach(drop);
+      if (list.length) {
         changed();
       }
       armed.delete(tab);
     },
     // reset forgets every open dialog: the browser restarted.
     reset() {
-      for (const o of open.values()) {
-        timers.clear(o.timer);
+      for (const list of open.values()) {
+        list.forEach((o) => timers.clear(o.timer));
       }
       open.clear();
       armed.clear();
@@ -3926,7 +3948,7 @@ export function dialogStore({ policy = 'auto', max = DIALOG_LOG_MAX, humanContro
     },
     // arm answers tab's open dialog now, or the next one it opens.
     arm(tab, accept, text) {
-      const o = open.get(tab);
+      const o = first(tab);
       if (o) {
         return { answered: dialogView(settle(o, accept, text, 'action')) };
       }
@@ -3934,21 +3956,21 @@ export function dialogStore({ policy = 'auto', max = DIALOG_LOG_MAX, humanContro
       return { answered: null };
     },
     disarm(tab) {
-      armed.delete(tab);
+      return armed.delete(tab);
     },
     // answer answers tab's open dialog for by (a person in the live view).
     answer(tab, accept, text, by = 'person') {
-      const o = open.get(tab);
+      const o = first(tab);
       return o ? settle(o, accept, text, by) : null;
     },
     openOn(tab) {
-      const o = open.get(tab);
+      const o = first(tab);
       return o ? { ...o.entry } : null;
     },
     // released applies the policy to dialogs left open while a person held
     // control.
     released() {
-      for (const o of [...open.values()]) {
+      for (const o of [...open.values()].flat()) {
         byPolicy(o);
       }
     },
@@ -3973,9 +3995,9 @@ export function watchDialogs(cdp, tabOf, dialogs, client = () => false) {
   cdp.on('Page.javascriptDialogOpening', (p, s) => {
     const send = (accept, text) => cdp.send('Page.handleJavaScriptDialog',
       text === undefined ? { accept } : { accept, promptText: text }, s);
-    dialogs.opened(tab(s), p, send, { client: client(s) });
+    dialogs.opened(tab(s), p, send, { client: client(s), key: s || '' });
   });
-  cdp.on('Page.javascriptDialogClosed', (p, s) => dialogs.closed(tab(s), p));
+  cdp.on('Page.javascriptDialogClosed', (p, s) => dialogs.closed(tab(s), p, s || ''));
 }
 
 // dialogRoute answers the capture socket's dialog requests: dialogs
@@ -3997,8 +4019,7 @@ export function dialogRoute(dialogs, path, params) {
       return dialogs.arm(tab, params.get('accept') === '1', text === null ? undefined : text);
     }
     case '/dialog/disarm':
-      dialogs.disarm(tab);
-      return {};
+      return { armed: dialogs.disarm(tab) };
     default:
       return undefined;
   }
@@ -4012,7 +4033,8 @@ export function dialogClient(socket = captureSocket()) {
     since: async (after) => (await q('/dialogs', { after })).entries,
     open: async (tab) => (await q('/dialog/open', { tab })).dialog,
     arm: async (tab, accept, text) => (await q('/dialog/arm', { tab, accept: accept ? '1' : '0', ...(text === undefined ? {} : { text }) })).answered,
-    disarm: (tab) => q('/dialog/disarm', { tab }).catch(() => {}),
+    // disarm says whether an answer was still armed for tab.
+    disarm: async (tab) => (await q('/dialog/disarm', { tab }).catch(() => ({}))).armed === true,
   };
 }
 

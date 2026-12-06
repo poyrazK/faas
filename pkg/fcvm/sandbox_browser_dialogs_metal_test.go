@@ -17,12 +17,15 @@ import (
 
 // sandboxDialogServer serves, on 127.0.0.1:8767 in the guest, /confirm,
 // which alerts and then asks a confirm while it loads and titles itself
-// with the answer, /ask, which only asks the confirm, and /prompt, which asks a prompt shortly after it loads.
+// with the answer, /ask, which only asks the confirm, /opener, whose link
+// opens /alerting in a new tab, which alerts as it loads, and /prompt, which asks a prompt shortly after it loads.
 const sandboxDialogServer = `cat > /tmp/dlg-server.py <<'PY'
 import http.server
 PAGES = {
     "/confirm": b"<html><title>loading</title><script>alert('dialog-hello'); document.title = 'c:' + confirm('Delete?');</script><p>confirm</p></html>",
     "/ask": b"<html><title>loading</title><script>document.title = 'c:' + confirm('Delete?');</script><p>ask</p></html>",
+    "/opener": b"<html><title>opener</title><a href='/alerting' target='_blank'>open</a></html>",
+    "/alerting": b"<html><title>alerting</title><script>alert('popup-hello');</script></html>",
     "/prompt": b"<html><title>waiting</title><script>setTimeout(() => { document.title = 'p:' + prompt('Name?', 'x'); }, 300);</script><p>prompt</p></html>",
 }
 class H(http.server.BaseHTTPRequestHandler):
@@ -49,7 +52,11 @@ type metalDialog struct {
 }
 
 type metalDialogResult struct {
-	Title      string        `json:"title"`
+	Title    string `json:"title"`
+	Elements []struct {
+		Ref  int    `json:"ref"`
+		Name string `json:"name"`
+	} `json:"elements"`
 	Dialogs    []metalDialog `json:"dialogs"`
 	DialogOpen *metalDialog  `json:"dialog_open"`
 }
@@ -133,6 +140,24 @@ func TestMetalSandboxBrowserDialogs(t *testing.T) {
 		}
 		if r.Title != "p:Ada" {
 			t.Fatalf("prompt title %q", r.Title)
+		}
+	})
+
+	// A dialog on a page the action opened is the action's too: the tab it
+	// opened is watched, not only the tab it started on.
+	t.Run("leave on an opened tab", func(t *testing.T) {
+		act := metalDialogSession(t, "sbx-web-dialogs-popup", "leave")
+		r := act("navigate", "--timeout", "30", "--", "http://127.0.0.1:8767/opener")
+		if len(r.Elements) != 1 || r.Elements[0].Name != "open" {
+			t.Fatalf("opener elements %+v", r.Elements)
+		}
+		r = act("click", "--ref", "1", "--timeout", "30")
+		if r.DialogOpen == nil || r.DialogOpen.Message != "popup-hello" {
+			t.Fatalf("the opened tab's dialog: %+v", r)
+		}
+		r = act("snapshot", "--dialog", "accept")
+		if len(r.Dialogs) != 1 || r.Dialogs[0] != (metalDialog{"alert", "popup-hello", "accepted", "action"}) || r.Title != "alerting" {
+			t.Fatalf("answered %+v title %q", r.Dialogs, r.Title)
 		}
 	})
 }

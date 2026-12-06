@@ -23,7 +23,7 @@ func TestValidateSandboxBrowserDialogAnswer(t *testing.T) {
 		{"capture read", SandboxBrowserActionNetwork, &SandboxBrowserDialogAnswer{}, "network takes no dialog answer"},
 		{"desktop", "desktop_click", &SandboxBrowserDialogAnswer{}, "desktop_click takes no dialog answer"},
 		{"text without accept", "click", &SandboxBrowserDialogAnswer{Text: "x"}, "goes with dialog.accept"},
-		{"too long", "click", &SandboxBrowserDialogAnswer{Accept: true, Text: long + "x"}, fmt.Sprintf("at most %d", SandboxBrowserDialogTextMaxChars)},
+		{"too long", "click", &SandboxBrowserDialogAnswer{Accept: true, Text: long + "x"}, fmt.Sprintf("at most %d characters, got %d; see %s", SandboxBrowserDialogTextMaxChars, SandboxBrowserDialogTextMaxChars+1, SandboxBrowserDocsURL)},
 		{"NUL", "click", &SandboxBrowserDialogAnswer{Accept: true, Text: "a\x00"}, "not text"},
 		{"invalid UTF-8", "click", &SandboxBrowserDialogAnswer{Accept: true, Text: "\xff"}, "not text"},
 	} {

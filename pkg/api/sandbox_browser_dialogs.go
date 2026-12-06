@@ -73,7 +73,8 @@ func ValidateSandboxBrowserDialogAnswer(kind string, d *SandboxBrowserDialogAnsw
 	case !utf8.ValidString(d.Text) || strings.ContainsRune(d.Text, 0):
 		return "dialog.text is not text"
 	case utf8.RuneCountInString(d.Text) > SandboxBrowserDialogTextMaxChars:
-		return fmt.Sprintf("dialog.text is at most %d characters", SandboxBrowserDialogTextMaxChars)
+		return fmt.Sprintf("dialog.text is at most %d characters, got %d; see %s",
+			SandboxBrowserDialogTextMaxChars, utf8.RuneCountInString(d.Text), SandboxBrowserDocsURL)
 	}
 	return ""
 }

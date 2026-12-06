@@ -67,6 +67,10 @@ func (m *management) browserHandleDialog(ctx context.Context, a browserHandleDia
 	if report.Dialogs == nil {
 		out["dialogs"] = []api.SandboxBrowserDialog{}
 	}
+	if len(report.Dialogs) == 0 && report.DialogOpen == nil {
+		// A node from before dialog answers runs the snapshot without one.
+		out["note"] = "no dialog was answered: none was open on the active tab, or the session's node does not take dialog answers yet"
+	}
 	if report.DialogOpen != nil {
 		out["dialog_open"] = report.DialogOpen
 	}
