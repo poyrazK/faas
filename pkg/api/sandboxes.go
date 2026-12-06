@@ -446,7 +446,25 @@ const SandboxPresetDesktop = "desktop"
 const (
 	SandboxDesktopViewPort     = 6080
 	SandboxDesktopViewOnlyPort = 6081
+	sandboxDesktopVNCPort      = 5900
+	sandboxDesktopVNCViewPort  = 5901
 )
+
+// SandboxDesktopControlPorts returns the guest ports serving or backing the
+// desktop's interactive and view-only displays.
+func SandboxDesktopControlPorts() []int32 {
+	return []int32{SandboxDesktopViewPort, SandboxDesktopViewOnlyPort, sandboxDesktopVNCPort, sandboxDesktopVNCViewPort}
+}
+
+// IsSandboxDesktopControlPort reports whether port is a built-in desktop display port.
+func IsSandboxDesktopControlPort(port int) bool {
+	switch port {
+	case SandboxDesktopViewPort, SandboxDesktopViewOnlyPort, sandboxDesktopVNCPort, sandboxDesktopVNCViewPort:
+		return true
+	default:
+		return false
+	}
+}
 
 // SandboxTemplateRefPrefix starts the image reference a template session
 // records: template:<name>.

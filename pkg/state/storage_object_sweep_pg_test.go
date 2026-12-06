@@ -4,6 +4,7 @@
 package state_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -128,9 +129,19 @@ func TestStorageObjectReferenced_PinnedSandboxBootImages(t *testing.T) {
 		if _, eligible, err := store.ClaimLayerArtifactDeletion(ctx, tc.key); err != nil || eligible {
 			t.Fatalf("deletion eligibility for pinned %q = %v, %v", tc.key, eligible, err)
 		}
+		checkRetry := func(want bool) {
+			t.Helper()
+			pending, err := store.PendingLayerArtifactDeletions(ctx)
+			candidate := slices.ContainsFunc(pending, func(row state.LayerArtifactDeletion) bool { return row.StorageKey == tc.key })
+			if err != nil || candidate != want {
+				t.Fatalf("deletion retry for %q = %v, %v; want %v", tc.key, candidate, err, want)
+			}
+		}
+		checkRetry(false)
 		if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='closed', closed_at=now() WHERE id=$1`, id); err != nil {
 			t.Fatal(err)
 		}
+		checkRetry(true)
 		if _, eligible, err := store.ClaimLayerArtifactDeletion(ctx, tc.key); err != nil || !eligible {
 			t.Fatalf("deletion eligibility after close for %q = %v, %v", tc.key, eligible, err)
 		}

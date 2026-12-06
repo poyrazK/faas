@@ -112,3 +112,27 @@ func TestCreateSandboxExposesPorts(t *testing.T) {
 		t.Fatalf("sessions = %d, %v", len(list), err)
 	}
 }
+
+func TestDesktopPreviewRoutesIgnoreLegacyPublicControls(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := t.Context()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{Preset: api.SandboxPresetDesktop, DesktopResolution: "1024x768"})
+	if _, err := pool.Exec(ctx, `INSERT INTO sandbox_ports (sandbox_id, account_id, port, visibility, tcp_public_port)
+		VALUES ($1, $2, $3, 'public', 50000), ($1, $2, 8080, 'public', 50001)`, sb.ID, account, api.SandboxDesktopViewPort); err != nil {
+		t.Fatal(err)
+	}
+	route, err := s.PreviewRoute(ctx, sb.ID)
+	if err != nil || route.Ports[api.SandboxDesktopViewPort] != agents.SandboxPortPrivate ||
+		route.TCPPorts[api.SandboxDesktopViewPort] != 0 || route.Ports[8080] != agents.SandboxPortPublic || route.TCPPorts[8080] != 50001 {
+		t.Fatalf("preview route = %+v, %v", route, err)
+	}
+	listeners, err := s.SandboxTCPListeners(ctx)
+	if err != nil || len(listeners) != 1 || listeners[0].PublicPort != 50001 {
+		t.Fatalf("public listeners = %+v, %v", listeners, err)
+	}
+	ports, err := s.SandboxPorts(ctx, account, sb.ID)
+	if err != nil || len(ports) != 2 || ports[0].Port != api.SandboxDesktopViewPort ||
+		ports[0].Visibility != agents.SandboxPortPrivate || ports[0].TCPPublicPort != 0 {
+		t.Fatalf("exposed ports = %+v, %v", ports, err)
+	}
+}

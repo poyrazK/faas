@@ -49,6 +49,7 @@ type SandboxSnapshot struct {
 	DeleteRequestedAt *time.Time
 	CreatedAt         time.Time
 	ReadyAt           *time.Time
+	RequiresAppRead   bool
 }
 
 // SnapshotReservation asks for room for one archive. MaxBytes is the most
@@ -218,5 +219,5 @@ func (s *Store) usableSnapshot(ctx context.Context, tx pgx.Tx, accountID, id str
 func snapshotFrom(row sqlc.ListSandboxSnapshotsRow) SandboxSnapshot {
 	return SandboxSnapshot{ID: row.ID, AccountID: row.AccountID, SandboxID: row.SandboxID, State: row.State, StorageKey: row.StorageKey,
 		ReservedBytes: row.ReservedBytes, Bytes: row.Bytes, SHA256: row.Sha256, ExpiresAt: row.ExpiresAt.Time.UTC(),
-		DeleteRequestedAt: optTime(row.DeleteRequestedAt), CreatedAt: row.CreatedAt.Time.UTC(), ReadyAt: optTime(row.ReadyAt)}
+		DeleteRequestedAt: optTime(row.DeleteRequestedAt), CreatedAt: row.CreatedAt.Time.UTC(), ReadyAt: optTime(row.ReadyAt), RequiresAppRead: row.RequiresAppRead}
 }

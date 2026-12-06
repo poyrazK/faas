@@ -256,12 +256,36 @@ func (h *Handler) image(ctx context.Context, acct state.Account, src api.Sandbox
 	if h.EnsureImage == nil {
 		return api.ErrSandboxUnsupported("image", "seller images need image runs, which are off on this control-plane host; name a preset")
 	}
+	if src.Pull == api.ImageRunPullAlways {
+		if a.CLIApp != "" {
+			return protectedSandboxPullAlways()
+		}
+		if a.WorkspaceSnapshotID != "" {
+			snapshot, err := h.Store.SandboxSnapshot(ctx, acct.ID, a.WorkspaceSnapshotID)
+			if errors.Is(err, agentstore.ErrNotFound) {
+				err = agentstore.ErrSnapshotUnavailable
+			}
+			if err != nil {
+				return h.problem(acct, "sandbox.snapshot.restore", err)
+			}
+			if snapshot.RequiresAppRead {
+				if !a.AppReadAllowed || a.TenantID != "" {
+					return linkedAppAccessDenied()
+				}
+				return protectedSandboxPullAlways()
+			}
+		}
+	}
 	jobID, ref, prob := h.EnsureImage(ctx, acct, src)
 	if prob != nil {
 		return prob
 	}
 	a.ImageRef, a.ImageJobID = ref, jobID
 	return nil
+}
+
+func protectedSandboxPullAlways() *api.Problem {
+	return api.ErrSandboxUnsupported("pull", "refresh the registry image separately, then create the protected sandbox with the default pull policy")
 }
 
 // template points the session at a template with a finished build.
@@ -637,7 +661,7 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return linkedAppAccessDenied()
 	case errors.Is(err, agentstore.ErrSandboxBootImageUnavailable):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Sandbox boot image unavailable",
-			"retry after the image is ready. Omit pull=always when retrying a registry image")
+			"retry after an immutable build is ready")
 	case errors.Is(err, agentstore.ErrEgressProxyGone):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeSandboxEgressProxyNotFound, "Egress proxy not found",
 			"the session's egress proxy was deleted while it was being created; list them with GET /v1/sandbox-egress-proxies")

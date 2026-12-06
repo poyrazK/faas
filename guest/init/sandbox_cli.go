@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/safetext"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
@@ -120,7 +121,8 @@ func printSandboxCLI(out io.Writer, command string, reply sandboxproto.CLIReply)
 			fmt.Fprintln(out, "No deployment logs")
 		}
 		for _, line := range reply.Logs {
-			fmt.Fprintf(out, "%s  %s  %s\n", line.WrittenAt.UTC().Format(time.RFC3339), line.Stream, line.Line)
+			prefix := fmt.Sprintf("%s  %s  ", line.WrittenAt.UTC().Format(time.RFC3339), safetext.Terminal(line.Stream))
+			_ = safetext.WriteTerminalLines(out, prefix, line.Line)
 		}
 	}
 }

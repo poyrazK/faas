@@ -48,6 +48,14 @@ func (h *Handler) ExposePort(w http.ResponseWriter, r *http.Request, acct state.
 	if !ok {
 		return
 	}
+	if sb.DesktopResolution != "" && api.IsSandboxDesktopControlPort(body.Port) {
+		if body.Visibility == api.SandboxPortPublic || body.WantsTCP() {
+			api.WriteProblem(w, privateDesktopPortProblem())
+			return
+		}
+		// A private re-exposure also releases any legacy public TCP mapping.
+		body.TCP = new(bool)
+	}
 	port, err := h.expose(r, acct, body)
 	if err != nil {
 		api.WriteProblem(w, h.exposeProblem(acct, err))
@@ -94,6 +102,10 @@ func (h *Handler) exposeProblem(acct state.Account, err error) *api.Problem {
 		return api.ErrCapacity("every public sandbox TCP port is taken; retry later")
 	}
 	return h.problem(acct, "sandbox.port.expose", err)
+}
+
+func privateDesktopPortProblem() *api.Problem {
+	return api.ErrValidation("desktop display ports require a private preview")
 }
 
 func portRequestProblem(acct state.Account, body api.ExposeSandboxPortRequest) *api.Problem {

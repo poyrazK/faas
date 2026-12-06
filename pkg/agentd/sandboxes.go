@@ -466,11 +466,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	}
 	profile, profileStart, err := s.sessionBrowserProfile(ctx, claim)
 	if errors.Is(err, agentstore.ErrSandboxAppReadRequired) {
-		if claim.Resuming {
-			s.returnResume(ctx, claim, false, status.Error(codes.PermissionDenied, err.Error()))
-		} else {
-			s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, "browser_profile_unavailable", err.Error()})
-		}
+		s.finish(ctx, claim, &sessionEnd{agentstore.SandboxFailed, "browser_profile_unavailable", err.Error()})
 		return
 	}
 	if err != nil {

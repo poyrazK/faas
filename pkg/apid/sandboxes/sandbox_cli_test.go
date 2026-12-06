@@ -1,10 +1,12 @@
 package sandboxes_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
@@ -86,5 +88,37 @@ func TestSandboxCLIAppAdmissionWaitsForActivation(t *testing.T) {
 	f.h.Create(w, r, pro())
 	if w.Code != http.StatusUnprocessableEntity || len(f.store.sessions) != 0 {
 		t.Fatalf("unactivated create = %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestProtectedRegistryCreateRefusesPullAlwaysBeforeCaching(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		extra             string
+		protectedSnapshot bool
+		want              int
+	}{
+		{"linked app", `,"cli_app":"my-app"`, false, http.StatusUnprocessableEntity},
+		{"protected workspace", `,"snapshot_id":"` + readySnapshot + `"`, true, http.StatusUnprocessableEntity},
+		{"ordinary workspace", `,"snapshot_id":"` + readySnapshot + `"`, false, http.StatusCreated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.store.snapshots = []agentstore.SandboxSnapshot{{ID: readySnapshot, AccountID: pro().ID, State: agentstore.SandboxSnapshotReady,
+				ExpiresAt: f.now.Add(time.Hour), RequiresAppRead: tc.protectedSnapshot}}
+			pulls := 0
+			f.h.EnsureImage = func(_ context.Context, _ state.Account, source api.SandboxImageSource) (string, string, *api.Problem) {
+				pulls++
+				return sandboxCLIAccountKeyID, source.Image, nil
+			}
+			body := `{"image":"registry.example/box:latest","pull":"always"` + tc.extra + "}"
+			r := httptest.NewRequest(http.MethodPost, "/v1/sandboxes", strings.NewReader(body))
+			r = r.WithContext(middleware.WithPrincipal(r.Context(), pro(), nil, nil))
+			w := httptest.NewRecorder()
+			f.h.Create(w, r, pro())
+			if w.Code != tc.want || (pulls != 0) != (tc.want == http.StatusCreated) {
+				t.Fatalf("create = %d with %d cache calls: %s", w.Code, pulls, w.Body)
+			}
+		})
 	}
 }

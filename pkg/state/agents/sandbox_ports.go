@@ -166,7 +166,7 @@ type SandboxTCPListener struct {
 // SandboxTCPListeners lists the public TCP ports of sessions that have not
 // ended, by public port.
 func (s *Store) SandboxTCPListeners(ctx context.Context) ([]SandboxTCPListener, error) {
-	rows, err := s.q.ListSandboxTCPListeners(ctx, s.pool)
+	rows, err := s.q.ListSandboxTCPListeners(ctx, s.pool, api.SandboxDesktopControlPorts())
 	if err != nil {
 		return nil, fmt.Errorf("list sandbox TCP listeners: %w", err)
 	}
@@ -198,7 +198,7 @@ func (s *Store) SandboxPorts(ctx context.Context, accountID, sandboxID string) (
 	if !isUUID(sandboxID) {
 		return nil, nil
 	}
-	rows, err := s.q.ListSandboxPorts(ctx, s.pool, sqlc.ListSandboxPortsParams{SandboxID: sandboxID, AccountID: accountID})
+	rows, err := s.q.ListSandboxPorts(ctx, s.pool, sqlc.ListSandboxPortsParams{SandboxID: sandboxID, AccountID: accountID, DesktopPorts: api.SandboxDesktopControlPorts()})
 	if err != nil {
 		return nil, fmt.Errorf("list sandbox ports: %w", err)
 	}
@@ -243,7 +243,7 @@ func (s *Store) PreviewRoute(ctx context.Context, sandboxID string) (SandboxPrev
 	if !isUUID(sandboxID) {
 		return SandboxPreviewRoute{}, ErrNotFound
 	}
-	row, err := s.q.GetSandboxPreviewRoute(ctx, s.pool, sandboxID)
+	row, err := s.q.GetSandboxPreviewRoute(ctx, s.pool, sqlc.GetSandboxPreviewRouteParams{SessionID: sandboxID, DesktopPorts: api.SandboxDesktopControlPorts()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SandboxPreviewRoute{}, ErrNotFound
 	}

@@ -199,14 +199,16 @@ SELECT count(*) FROM sandbox_browser_profiles WHERE requires_app_read;
 - `gregale logs --limit 50` shows the newest deployment's saved logs and
   identifies the deployment and its environment.
 
-An app-linked session using a registry image starts when its immutable
-materialization is ready. If create returns `Sandbox boot image unavailable`,
-let the current pull finish and retry with the default pull policy. An
-older cached image may need one refresh with `pull=always`. The session keeps
-its pinned revision across pauses and resumes. A protected template
-session keeps its selected build even if the template is deleted. Named
-profiles saved from protected sessions require personal app-read access on
-restore.
+An app-linked session or a session created from a protected workspace uses
+an immutable registry build. Create it with the default pull policy and
+retry after the pull finishes if you get `Sandbox boot image unavailable`.
+To force a refresh, pull the image separately before creating the protected
+session. The session keeps its pinned revision across pauses and resumes.
+A protected template session keeps its selected build even if the template
+is deleted. Named profiles saved from protected sessions require personal
+app-read access on restore. If a profile becomes protected after a session
+was admitted, that session can resume using its own capture or workspace
+without loading or saving the updated profile.
 
 Use `gregale --json <command>` for machine-readable output. The grant uses
 the app's ID, so it survives a rename. Reads require a live session and an

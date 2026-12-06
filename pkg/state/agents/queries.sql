@@ -1327,7 +1327,10 @@ ON CONFLICT (sandbox_id, port) DO UPDATE SET visibility=EXCLUDED.visibility,
 RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS tcp_public_port;
 
 -- name: ListSandboxPorts :many
-SELECT p.port, p.visibility, p.created_at, coalesce(p.tcp_public_port, 0)::integer AS tcp_public_port FROM sandbox_ports p
+SELECT p.port, CASE WHEN desktop.control_port THEN 'private' ELSE p.visibility END::text AS visibility,
+ p.created_at, coalesce(CASE WHEN NOT desktop.control_port THEN p.tcp_public_port END, 0)::integer AS tcp_public_port
+ FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
+ CROSS JOIN LATERAL (SELECT sb.desktop_resolution IS NOT NULL AND p.port=ANY(sqlc.arg(desktop_ports)::integer[]) AS control_port) desktop
  WHERE p.sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND p.account_id=sqlc.arg(account_id)::text::uuid ORDER BY p.port;
 
 -- name: LockSandboxTCPPublicPorts :exec
@@ -1364,6 +1367,7 @@ RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS
 SELECT p.sandbox_id::text AS sandbox_id, p.account_id::text AS account_id, p.port, p.tcp_public_port::integer AS tcp_public_port
  FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
  WHERE p.tcp_public_port IS NOT NULL AND sb.state NOT IN ('closed','expired','failed')
+   AND NOT (sb.desktop_resolution IS NOT NULL AND p.port=ANY(sqlc.arg(desktop_ports)::integer[]))
  ORDER BY p.tcp_public_port;
 
 -- name: DeleteSandboxPort :execrows
@@ -1377,9 +1381,12 @@ DELETE FROM sandbox_ports WHERE sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND 
 -- gatewayd-public admits a connection only while the port still owns it.
 SELECT sb.account_id::text AS account_id, a.plan, sb.state, coalesce(sb.node_id, '')::text AS node_id,
   coalesce(sb.instance_id, '')::text AS instance_id,
-  coalesce((SELECT string_agg(p.port::text || ':' || p.visibility, ',' ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id), '')::text AS ports,
+  coalesce((SELECT string_agg(p.port::text || ':' ||
+    CASE WHEN sb.desktop_resolution IS NOT NULL AND p.port=ANY(sqlc.arg(desktop_ports)::integer[]) THEN 'private' ELSE p.visibility END,
+    ',' ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id), '')::text AS ports,
   coalesce((SELECT string_agg(p.port::text || ':' || p.tcp_public_port::text, ',' ORDER BY p.port) FROM sandbox_ports p
-    WHERE p.sandbox_id=sb.id AND p.tcp_public_port IS NOT NULL), '')::text AS tcp_ports
+    WHERE p.sandbox_id=sb.id AND p.tcp_public_port IS NOT NULL
+      AND NOT (sb.desktop_resolution IS NOT NULL AND p.port=ANY(sqlc.arg(desktop_ports)::integer[]))), '')::text AS tcp_ports
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id WHERE sb.id=sqlc.arg(session_id)::text::uuid;
 
 -- name: InsertSandboxTemplate :one

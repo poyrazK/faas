@@ -59,3 +59,15 @@ func TestGuestSandboxCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestSandboxCLILogTextEscapesControlCharacters(t *testing.T) {
+	var out bytes.Buffer
+	printSandboxCLI(&out, sandboxproto.CLILogs, sandboxproto.CLIReply{
+		Logs: []sandboxproto.CLILog{{Stream: "stdout", Line: "one\x07\r\ntwo\u202e"}},
+	})
+	got := out.String()
+	if strings.ContainsAny(got, "\x07\u202e") || !strings.Contains(got, `stdout  one\x07`+"\n") ||
+		!strings.Contains(got, `stdout  two\u202e`) {
+		t.Fatalf("text log = %q", got)
+	}
+}
