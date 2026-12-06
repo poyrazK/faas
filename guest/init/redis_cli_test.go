@@ -91,3 +91,11 @@ func TestRedisCLIErrorMessage(t *testing.T) {
 		}
 	}
 }
+
+// Moving the reader to pkg/rediscli dropped the cap from its error; the
+// guest names it again, and without the binding hint (code review 2026-12-06).
+func TestRedisCLIReplyTooLargeNamesTheCap(t *testing.T) {
+	if got := redisCLIReplyTooLargeMessage(); !strings.Contains(got, "1 MiB") || strings.Contains(got, "redis bind") {
+		t.Fatalf("message = %q, want the 1 MiB cap and no binding hint", got)
+	}
+}
