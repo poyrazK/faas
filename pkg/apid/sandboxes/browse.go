@@ -272,7 +272,7 @@ func (h *Handler) ActionScreenshot(w http.ResponseWriter, r *http.Request, acct 
 		return
 	}
 	defer func() { _ = body.Close() }()
-	var src io.Reader = io.LimitReader(body, shot.Bytes)
+	src := io.LimitReader(body, shot.Bytes)
 	size := shot.Bytes
 	if fit != "" {
 		scaled, err := fitScreenshot(src, fitW, fitH)
