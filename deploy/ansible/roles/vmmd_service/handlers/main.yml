@@ -26,6 +26,17 @@
   listen: restart faas-schedd for secretd
   when: not (faas_join_defer_service_handlers | default(false) | bool)
 
+# ADR-20261127191645: imaged loads the leaf at start too (verification
+# secrets, registry pulls, storage grants all use it), so it restarts with a
+# renewed one. try-restart leaves a stopped imaged alone.
+- name: vmmd_service — try-restart faas-imaged for a renewed secretd leaf
+  ansible.builtin.command: systemctl try-restart faas-imaged.service  # noqa: command-instead-of-module (systemd module has no try-restart)
+  changed_when: true
+  listen: restart faas-schedd for secretd
+  when:
+    - not (faas_join_defer_service_handlers | default(false) | bool)
+    - (faas_box_role | default('single-box')) == 'compute-only'
+
 # Slice 3f: so does gatewayd-internal once it opens log drain headers
 # through secretd.
 - name: vmmd_service — try-restart faas-gatewayd-internal for a renewed secretd leaf

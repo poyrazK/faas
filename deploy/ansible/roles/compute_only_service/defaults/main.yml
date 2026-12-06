@@ -7,6 +7,15 @@ faas_imaged_signd_target: ""
 # client leaf.
 faas_imaged_signd_tls_issuer_host: "{{ groups['control_plane'] | default([]) | first | default('') }}"
 
+# ADR-20261110210000 §3 slice 3c-2, per compute node with faas_secretd_target:
+# true installs schedd's secretd drop-in, so schedd grants a peer an app's
+# secrets through secretd before placing an instance there (a failed grant
+# is logged; each waits up to 3 s). Off leaves schedd alone while imaged
+# and vmmd still use the node's client leaf. Delivery (3g) and internal
+# tokens (3k) need the same drop-in, so either of them turns grants on too.
+# gregalectl manifest ansible renders it from secretd.peer_grants.
+faas_schedd_secretd_grants: true
+
 # ADR-20261110210000 slice 3g, per compute node after faas_secretd_target:
 # true makes schedd open broker trigger credentials through secretd (owner
 # or grant only) and leave webhook delivery to the control plane's schedd.

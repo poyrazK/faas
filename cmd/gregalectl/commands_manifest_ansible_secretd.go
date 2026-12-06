@@ -18,8 +18,10 @@ import (
 // Each compute node gets faas_secretd_target, the same address: vmmd_service
 // issues the node's secretd client leaf with it, and imaged opens
 // verification secrets (an MCP listing's probe secret, ADR-20261127191645)
-// through secretd. Opening apps' runtime secrets, registry pulls and the
-// other secretd paths keep their own per-node switches.
+// through secretd. schedd's peer grants follow secretd.peer_grants
+// (faas_schedd_secretd_grants, which the role otherwise defaults on);
+// opening apps' runtime secrets, registry pulls and the other secretd paths
+// keep their own per-node switches.
 func renderSecretdVars(s *manifest.Secretd, hosts []manifest.Host, host manifest.Host) (string, error) {
 	if s == nil || !s.Enabled {
 		return "", nil
@@ -42,7 +44,8 @@ func renderSecretdVars(s *manifest.Secretd, hosts []manifest.Host, host manifest
 				return "", err
 			}
 			return "# ADR-20261110210000 §3: this node's secretd client leaf, for imaged's verification secrets.\n" +
-				fmt.Sprintf("faas_secretd_target: %q\n", target), nil
+				fmt.Sprintf("faas_secretd_target: %q\n", target) +
+				fmt.Sprintf("faas_schedd_secretd_grants: %t\n", s.PeerGrants), nil
 		}
 		return "", fmt.Errorf("secretd needs a control-plane host for compute host %s", host.Name)
 	}

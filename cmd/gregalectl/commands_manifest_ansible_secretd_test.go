@@ -64,6 +64,8 @@ func TestRenderSecretdVars(t *testing.T) {
 		{name: "hostname", secretd: on, host: manifest.Host{Name: "fsn-1", Role: manifest.RoleControlPlane, Address: "fsn-1.gregale.dev:9091"}, want: `faas_secretd_listen: "tcp://fsn-1.gregale.dev:8098"`},
 		{name: "ipv6", secretd: on, host: manifest.Host{Name: "fsn-1", Role: manifest.RoleControlPlane, Address: "[fd00::1]:9091"}, want: `faas_secretd_listen: "tcp://[fd00::1]:8098"`},
 		{name: "compute host", secretd: on, host: compute, want: `faas_secretd_target: "tcp://fsn-1.gregale.dev:8098"`},
+		{name: "compute host without peer grants", secretd: on, host: compute, want: "faas_schedd_secretd_grants: false"},
+		{name: "compute host with peer grants", secretd: &manifest.Secretd{Enabled: true, PeerGrants: true}, host: compute, want: "faas_schedd_secretd_grants: true"},
 		{name: "compute host disabled", secretd: &manifest.Secretd{}, host: compute},
 		{name: "database host", secretd: on, host: manifest.Host{Name: "db-1", Role: "database", Address: "10.42.0.3:50051"}},
 		{name: "disabled", secretd: &manifest.Secretd{}, host: manifest.Host{Name: "fsn-1", Role: manifest.RoleControlPlane, Address: "10.42.0.1:7100"}},

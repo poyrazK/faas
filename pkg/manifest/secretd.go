@@ -8,10 +8,11 @@ package manifest
 // rollback (`gregale rollback --restore-databases`) and a cutover need once
 // runtime credentials are sealed to the runtime domain
 // (docs/runbooks/secretd.md). Each compute node gets secretd's address
-// (faas_secretd_target): vmmd_service issues the node's secretd client leaf,
-// schedd grants peers through it, and imaged opens verification secrets
-// (an MCP listing's probe secret) through it. Compute nodes keep opening
-// apps' runtime secrets themselves until each is switched over on its own.
+// (faas_secretd_target): vmmd_service issues the node's secretd client leaf
+// and imaged opens verification secrets (an MCP listing's probe secret)
+// through it. schedd's peer grants follow PeerGrants. Compute nodes keep
+// opening apps' runtime secrets themselves until each is switched over on
+// its own.
 //
 // secretd also needs the runtime seal domain's identity on the control
 // plane: set the GitHub environment variable
@@ -22,6 +23,11 @@ package manifest
 // is how it stays on.
 type Secretd struct {
 	Enabled bool `yaml:"enabled,omitempty"`
+	// PeerGrants makes each compute node's schedd grant peers an app's
+	// secrets through secretd before placing an instance there (slice
+	// 3c-2, step 1 of the runbook's compute switch-over). Off, compute
+	// nodes still get secretd's address for imaged's verification secrets.
+	PeerGrants bool `yaml:"peer_grants,omitempty"`
 }
 
 // SecretdPort is secretd's mutual-TLS listener port on the control plane;

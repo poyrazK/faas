@@ -190,13 +190,18 @@
   when:
     - (faas_box_role | default('single-box')) == 'compute-only'
     - faas_secretd_target | default('') | length > 0
+    - (faas_schedd_secretd_grants | default(true) | bool) or (faas_schedd_secretd_delivery | default(false) | bool) or (faas_schedd_secretd_internal_svc | default(false) | bool)
 
-- name: compute_only_service — remove schedd's secretd drop-in while secretd is off (ADR-20261110210000)
+- name: compute_only_service — remove schedd's secretd drop-in while schedd does not use secretd (ADR-20261110210000)
   notify: restart faas-schedd
   ansible.builtin.file:
     path: /etc/systemd/system/faas-schedd.service.d/99-faas-schedd-secretd.conf
     state: absent
-  when: faas_secretd_target | default('') | length == 0
+  when: >-
+    faas_secretd_target | default('') | length == 0 or not (
+    (faas_schedd_secretd_grants | default(true) | bool) or
+    (faas_schedd_secretd_delivery | default(false) | bool) or
+    (faas_schedd_secretd_internal_svc | default(false) | bool))
 
 # ADR-20261127191645: imaged opens verification secrets (an MCP listing's
 # probe secret) through secretd with the node's secretd client leaf, which
@@ -205,24 +210,33 @@
 # every production deploy of that server fails closed.
 - name: compute_only_service — look for the node's secretd client leaf (ADR-20261127191645)
   ansible.builtin.stat:
-    path: /etc/faas/tls/secretd-client/vmmd.key
-  register: faas_imaged_secretd_client_key
+    path: "{{ item }}"
+  register: faas_imaged_secretd_client_files
+  loop:
+    - /etc/faas/tls/secretd-client/vmmd.key
+    - /etc/faas/tls/secretd-client/vmmd.crt
+    - /etc/faas/tls/ca/ca.crt
   when:
     - (faas_box_role | default('single-box')) == 'compute-only'
     - faas_secretd_target | default('') | length > 0
+    - not ansible_check_mode
 
-# LoadCredential of a missing key stops imaged from starting.
+# imaged stops at start on a missing credential (LoadCredential) or TLS
+# file. A check-mode run skips this: vmmd_service's leaf copy does not run
+# there, so the files would read as missing on a node's first converge.
 - name: compute_only_service — require the secretd client leaf before imaged uses it (ADR-20261127191645)
   ansible.builtin.assert:
     that:
-      - faas_imaged_secretd_client_key.stat.exists
+      - faas_imaged_secretd_client_files.results | rejectattr('stat.exists') | list | length == 0
     fail_msg: >-
-      faas_secretd_target is set but /etc/faas/tls/secretd-client/vmmd.key is
-      missing: converge vmmd_service first, which issues the node's secretd
-      client leaf.
+      faas_secretd_target is set but
+      {{ faas_imaged_secretd_client_files.results | rejectattr('stat.exists') | map(attribute='item') | join(', ') }}
+      is missing: converge vmmd_service first, which issues the node's
+      secretd client leaf.
   when:
     - (faas_box_role | default('single-box')) == 'compute-only'
     - faas_secretd_target | default('') | length > 0
+    - not ansible_check_mode
 
 - name: compute_only_service — create the imaged drop-in directory for secretd (ADR-20261127191645)
   ansible.builtin.file:

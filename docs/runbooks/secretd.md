@@ -17,8 +17,9 @@ compute nodes can stop holding the runtime seal domain's identity.
    fleet sets `secretd: {enabled: true}` in its manifest instead; `gregalectl
    manifest ansible` then renders the variable on the control-plane host,
    listening on its fleet address, and `faas_secretd_target` on every compute
-   host (step 1 of "Turn it on for a compute node", plus imaged's
-   verification secrets below). The role creates the
+   host for imaged's verification secrets (below). schedd's peer grants
+   (step 1 of "Turn it on for a compute node") stay off until the manifest
+   also sets `secretd: {peer_grants: true}`. The role creates the
    `faas-secretd` user, issues the `secretd.faas` leaf and installs the unit
    and its drop-in. The release activation starts it. The role stops the
    converge if `runtime.age` is not staged (step 1) or if the listener's host
@@ -75,7 +76,9 @@ the listing or the app's verification contract names. With
 `faas_secretd_target` set on a compute node, compute_only_service installs
 `faas-imaged.service.d/97-faas-imaged-secretd-client.conf` (the node's
 `secret-opener` leaf as a credential and `FAAS_SECRETD_TARGET`) and restarts
-imaged; the converge stops first if vmmd_service has not issued the leaf.
+imaged; the converge stops first if vmmd_service has not issued the leaf
+(the key, certificate or CA is missing). A renewed leaf restarts imaged with
+vmmd and schedd.
 
 Without it, every production deploy of an MCP server published with
 `--probe-secret` (every `external-oauth` listing) fails closed:
@@ -96,7 +99,9 @@ grants go on everywhere before any vmmd asks secretd:
 
 1. **Grants (every compute node).** Set
    `faas_secretd_target: "tcp://<control plane private address>:8098"` for
-   all compute nodes and converge. vmmd_service issues each node's
+   all compute nodes and converge (a manifest-driven fleet sets
+   `secretd: {enabled: true, peer_grants: true}`; `faas_schedd_secretd_grants`
+   is what installs schedd's drop-in). vmmd_service issues each node's
    `secret-opener` client leaf on the control plane; compute_only_service
    gives schedd `FAAS_SCHEDD_SECRETD_TARGET`. Nothing opens differently yet.
    Check: each schedd's journal shows `schedd: peers granted app secrets
