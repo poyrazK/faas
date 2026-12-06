@@ -29,6 +29,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/chaos"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/oci"
+	"github.com/onebox-faas/faas/pkg/rediscli"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 )
 
@@ -539,6 +540,7 @@ var AuthAdminKeyID = &authAdminKeyID
 var AuthAdminKeyName = &authAdminKeyName
 var AuthEmailTypes = &authEmailTypes
 var AuthKeyChangePoll = &authKeyChangePoll
+var AuthKeyLearnWait = &authKeyLearnWait
 var AuthRestartRetryPause = &authRestartRetryPause
 var AuthRestartRetryWindow = &authRestartRetryWindow
 var AuthSigningKeyName = &authSigningKeyName
@@ -725,6 +727,8 @@ var CapturePreviewRun = capturePreviewRun
 var CaptureStderr = captureStderr
 var CaptureStderrSwap = captureStderrSwap
 var CaptureStdout = captureStdout
+
+var PrintCapturePage = printCapturePage
 var CaptureStdoutSwap = captureStdoutSwap
 var CaptureSuiteTestOutput = captureSuiteTestOutput
 var CheckCapacityForCreate = checkCapacityForCreate
@@ -2060,6 +2064,10 @@ var SecretAckProgressWithRestart = secretAckProgressWithRestart
 var SecretCellSummary = secretCellSummary
 var SecretRuntimeReloadLabel = secretRuntimeReloadLabel
 var SecretUpdatedAtSuffix = secretUpdatedAtSuffix
+var SecretValueAge = secretValueAge
+
+// RenderOverdueSecrets is the post-deploy rotation warning (ADR-20261205144951 §4).
+var RenderOverdueSecrets = renderOverdueSecrets
 var SelectDevCronPath = selectDevCronPath
 var SelectProductOnboardingWorkspace = selectProductOnboardingWorkspace
 var SelectTestReplay = selectTestReplay
@@ -3105,6 +3113,11 @@ var (
 	RenderRouteSplit = renderRouteSplit
 )
 
+// WaitForTestWorkloadPostgres exposes waitForTestWorkloadPostgres.
+func WaitForTestWorkloadPostgres(ctx context.Context, client *api.Client, project, runID string, session api.DevSessionResponse, timeout, poll time.Duration) (api.DevSessionResponse, error) {
+	return waitForTestWorkloadPostgres(ctx, client, project, runID, session, timeout, poll)
+}
+
 // WaitForDevPostgres exposes waitForDevPostgres.
 func WaitForDevPostgres(ctx context.Context, session api.DevSessionResponse, timeout, poll time.Duration, get func(context.Context) (api.DevSessionResponse, error), waiting func(string)) (api.DevSessionResponse, error) {
 	return waitForDevPostgres(ctx, session, timeout, poll, get, waiting)
@@ -3601,4 +3614,35 @@ type fakeAtomicImageResolver func(ref string) (oci.ImageResolution, error)
 
 func (f fakeAtomicImageResolver) ResolveImage(_ context.Context, ref string, _ *oci.BasicAuth) (oci.ImageResolution, error) {
 	return f(ref)
+}
+
+// AuditStaleSecrets runs the account secret audit against client and returns
+// the stale keys (app/scope/key) and how many managed credentials it skipped.
+func AuditStaleSecrets(ctx context.Context, client *api.Client, age time.Duration, now time.Time) ([]string, int, error) {
+	report, err := collectSecretAudit(ctx, client, age, now)
+	if err != nil {
+		return nil, 0, err
+	}
+	keys := make([]string, 0, len(report.StaleSecrets))
+	for _, f := range report.StaleSecrets {
+		keys = append(keys, f.AppSlug+"/"+f.Scope+"/"+f.Key)
+	}
+	return keys, report.ManagedSkipped, nil
+}
+
+// SplitRedisArgs is the `redis connect` prompt's line splitter.
+var SplitRedisArgs = splitRedisArgs
+
+// RunRedisPromptLines drives the `redis connect` prompt over conn with
+// lines as input, writing what a user would see to out.
+func RunRedisPromptLines(conn net.Conn, lines []string, out io.Writer) int {
+	p := &redisPrompt{conn: conn, replies: rediscli.NewReader(conn, redisPromptMaxReply), out: out}
+	return p.loop(bufioLines(strings.NewReader(strings.Join(lines, "\n"))))
+}
+
+// ParseRedisConnectArgs parses `redis connect` arguments into
+// (cache, app, environment, readOnly, proxy, clientArgs).
+func ParseRedisConnectArgs(args []string) (string, string, string, bool, bool, []string, error) {
+	p, err := parseRedisConnectArgs(args)
+	return p.cache, p.app, p.environment, p.readOnly, p.proxy, p.clientArgs, err
 }

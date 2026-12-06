@@ -1,6 +1,7 @@
 package outbound
 
 import (
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -47,5 +48,36 @@ func TestBudgetRefusalKinds(t *testing.T) {
 		if code, _ := admissionRefusalProblem(reason); code != want {
 			t.Errorf("%s = %s, want %s", reason, code, want)
 		}
+	}
+}
+
+// The official SDKs retry a 429 twice unless told not to; a refusal that
+// cannot clear before the budget resets says so (SDK compatibility test).
+func TestRefusalsTellSDKsWhetherToRetry(t *testing.T) {
+	held := retryAfterSeconds(aiBudgetHeldRetry)
+	for _, tc := range []struct {
+		name, reason, retryAfter string
+		retry                    bool
+	}{
+		{"own reservation too large", ReasonDailyCostLimit + ReasonReservationSuffix, "", false},
+		{"budget spent until midnight", ReasonDailyCostLimit, "55015", false},
+		{"budget resets in a minute", ReasonDailyCostLimit, "60", false},
+		{"budget resets within the SDK wait", ReasonDailyCostLimit, "59", true},
+		{"budget spent, no Retry-After", ReasonDailyCostLimit, "", false},
+		{"budget held by calls in flight", ReasonDailyCostLimit, held, true},
+		{"rate limited", ReasonRequestsPerMinute, "12", true},
+		{"provider cooling down", ReasonProviderCooldown, "30", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			writeAdmissionRefusal(recorder, tc.reason, tc.retryAfter)
+			got := recorder.Header().Get(ShouldRetryHeader)
+			if tc.retry && got != "" {
+				t.Errorf("%s = %q on a refusal a retry can clear", ShouldRetryHeader, got)
+			}
+			if !tc.retry && got != "false" {
+				t.Errorf("%s = %q, want false", ShouldRetryHeader, got)
+			}
+		})
 	}
 }

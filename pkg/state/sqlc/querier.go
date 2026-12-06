@@ -248,6 +248,13 @@ type Querier interface {
 	AppRuntimeGeneration(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
 	AppSLOForReleaseGate(ctx context.Context, db DBTX, arg AppSLOForReleaseGateParams) (AppSLOForReleaseGateRow, error)
 	AppTaskCallersByHostIP(ctx context.Context, db DBTX, arg AppTaskCallersByHostIPParams) ([]AppTaskCallersByHostIPRow, error)
+	// Whether an active app task VM network at host_ip belongs to a read-only
+	// `gregale redis connect` session (ADR-20261116192126 amendment 6). It
+	// applies AppTaskCallersByHostIP's fences exactly: the service proxy names a
+	// task VM as a caller only through a row those fences admit, so a read-only
+	// caller always has the row this reads, and a retired or stale row of an
+	// earlier task at a reused address never decides for the current one.
+	AppTaskRedisReadOnlyByHostIP(ctx context.Context, db DBTX, arg AppTaskRedisReadOnlyByHostIPParams) (bool, error)
 	// Service DNS's caller lookup for app task VMs (ADR-576): the same identity
 	// AppTaskCallersByHostIP gives the service proxy, with the account and the
 	// task's created_at for the node readiness gate. created_at precedes the task
@@ -1143,6 +1150,7 @@ type Querier interface {
 	// The group's key count and whether the written key is already one of them.
 	CountSecretGroupValues(ctx context.Context, db DBTX, arg CountSecretGroupValuesParams) (CountSecretGroupValuesRow, error)
 	CountSecretGroups(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
+	CountSecretRotationPolicies(ctx context.Context, db DBTX, accountID pgtype.UUID) (int32, error)
 	CountStoredWorkflowLiveBaselineNames(ctx context.Context, db DBTX, arg CountStoredWorkflowLiveBaselineNamesParams) (int64, error)
 	CountStoredWorkflowLiveBaselines(ctx context.Context, db DBTX, arg CountStoredWorkflowLiveBaselinesParams) (int64, error)
 	CountStoredWorkflowRevisions(ctx context.Context, db DBTX, arg CountStoredWorkflowRevisionsParams) (int64, error)
@@ -1561,6 +1569,7 @@ type Querier interface {
 	DeleteSecretGroup(ctx context.Context, db DBTX, arg DeleteSecretGroupParams) (int64, error)
 	DeleteSecretGroupLink(ctx context.Context, db DBTX, arg DeleteSecretGroupLinkParams) (int64, error)
 	DeleteSecretGroupValue(ctx context.Context, db DBTX, arg DeleteSecretGroupValueParams) (int64, error)
+	DeleteSecretRotationPolicy(ctx context.Context, db DBTX, arg DeleteSecretRotationPolicyParams) (int64, error)
 	// One stage's cursor: a stage may reuse another environment's workflow name
 	// (ADR-20261104120000 amendment 2026-11-29).
 	DeleteStageWorkflowScheduleCursor(ctx context.Context, db DBTX, arg DeleteStageWorkflowScheduleCursorParams) error
@@ -3585,6 +3594,8 @@ type Querier interface {
 	InsertProjectEnvironmentCloneCapturedRoutePolicy(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneCapturedRoutePolicyParams) error
 	// Managed ownership columns are deliberately absent: provider credentials
 	// must be recreated against isolated target bindings by their owner.
+	// The copy keeps the age of the source value it was captured from: the same
+	// sealed envelope in another scope of the app (ADR-20261205144951).
 	InsertProjectEnvironmentCloneCapturedSecret(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneCapturedSecretParams) error
 	InsertProjectEnvironmentCloneCapturedVariable(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneCapturedVariableParams) error
 	InsertProjectEnvironmentCloneConfigurationCapture(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneConfigurationCaptureParams) error
@@ -3636,6 +3647,8 @@ type Querier interface {
 	InsertProjectEnvironmentCloneSecretGroupLink(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSecretGroupLinkParams) (int64, error)
 	InsertProjectEnvironmentCloneSecretRef(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSecretRefParams) (int64, error)
 	InsertProjectEnvironmentCloneSecretSuppression(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSecretSuppressionParams) (int64, error)
+	// The copy keeps the age of the source value it was captured from: the same
+	// sealed envelope in another environment of the project (ADR-20261205144951).
 	InsertProjectEnvironmentCloneSharedSecret(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSharedSecretParams) error
 	InsertProjectEnvironmentCloneSidecarLayer(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSidecarLayerParams) error
 	InsertProjectEnvironmentCloneSidecarSignal(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSidecarSignalParams) error
@@ -5089,6 +5102,9 @@ type Querier interface {
 	ListSecretGroupValues(ctx context.Context, db DBTX, arg ListSecretGroupValuesParams) ([]ListSecretGroupValuesRow, error)
 	ListSecretGroups(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListSecretGroupsRow, error)
 	ListSecretRekeyDocuments(ctx context.Context, db DBTX, arg ListSecretRekeyDocumentsParams) ([]ListSecretRekeyDocumentsRow, error)
+	ListSecretRotationPolicies(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListSecretRotationPoliciesRow, error)
+	// The weekly digest's owners (ADR-20261205144951 §5), paged by account ID.
+	ListSecretRotationPolicyOwners(ctx context.Context, db DBTX, arg ListSecretRotationPolicyOwnersParams) ([]pgtype.UUID, error)
 	// Durable lifecycle history is independent of request-telemetry retention.
 	// Payloads and arbitrary headers are not fetched; the canonical trace header
 	// is used only as an indexed predicate.
@@ -5741,6 +5757,8 @@ type Querier interface {
 	// Serializes group creation in one namespace so the group count limit holds.
 	LockSecretGroupOwner(ctx context.Context, db DBTX, accountID pgtype.UUID) error
 	LockSecretRekeyApp(ctx context.Context, db DBTX, arg LockSecretRekeyAppParams) error
+	// Serializes one owner's policy writes so the count limit holds.
+	LockSecretRotationPolicies(ctx context.Context, db DBTX, accountID pgtype.UUID) error
 	LockServiceAbortApp(ctx context.Context, db DBTX, appID string) (string, error)
 	LockServiceRolloutReadyReplicas(ctx context.Context, db DBTX, deploymentID pgtype.UUID) ([]LockServiceRolloutReadyReplicasRow, error)
 	LockServiceRolloutRetiringStates(ctx context.Context, db DBTX, instanceIds []string) ([]LockServiceRolloutRetiringStatesRow, error)
@@ -9463,6 +9481,7 @@ type Querier interface {
 	// group's updated_at advances on every value write, so an unset still counts
 	// after its retained version is purged.
 	SecretGroupReach(ctx context.Context, db DBTX, arg SecretGroupReachParams) ([]SecretGroupReachRow, error)
+	SecretRotationPolicyExists(ctx context.Context, db DBTX, arg SecretRotationPolicyExistsParams) (bool, error)
 	SelectBaseImageProducer(ctx context.Context, db DBTX, arg SelectBaseImageProducerParams) error
 	SelectBaseImageScan(ctx context.Context, db DBTX, arg SelectBaseImageScanParams) error
 	SelectDeploymentArtifactScan(ctx context.Context, db DBTX, arg SelectDeploymentArtifactScanParams) error
@@ -10184,6 +10203,8 @@ type Querier interface {
 	UpsertRouteInsight(ctx context.Context, db DBTX, arg UpsertRouteInsightParams) error
 	UpsertSLOHour(ctx context.Context, db DBTX, arg UpsertSLOHourParams) error
 	UpsertSecretGroupValue(ctx context.Context, db DBTX, arg UpsertSecretGroupValueParams) (UpsertSecretGroupValueRow, error)
+	// ADR-20261205144951 §2: rotate-every policies for sealed keys.
+	UpsertSecretRotationPolicy(ctx context.Context, db DBTX, arg UpsertSecretRotationPolicyParams) (UpsertSecretRotationPolicyRow, error)
 	UpsertStageWorkflowScheduleCursor(ctx context.Context, db DBTX, arg UpsertStageWorkflowScheduleCursorParams) error
 	UpsertStoredWorkflowFailurePolicy(ctx context.Context, db DBTX, arg UpsertStoredWorkflowFailurePolicyParams) error
 	UpsertStoredWorkflowPublishPolicy(ctx context.Context, db DBTX, arg UpsertStoredWorkflowPublishPolicyParams) error

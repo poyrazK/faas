@@ -1523,6 +1523,12 @@ message SandboxRunStart {
   SandboxLocale locale = 32;
   // ADR-20261205144118 §3: the browser's viewport and user agent.
   SandboxDevice device = 33;
+  // ADR-20261206083500 §3: the browser keeps bodies in its network
+  // capture.
+  bool browser_capture_bodies = 34;
+  // ADR-20261206152828 §2: how the browser answers its pages' JavaScript
+  // dialogs: accept, dismiss or leave; empty is auto.
+  string browser_dialogs = 35;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.
@@ -1579,6 +1585,33 @@ message SandboxRunAction {
   // text. vmmd validates them.
   string mcp_tool = 19;
   string mcp_arguments = 20;
+  // capture is a capture read's fields (ADR-20261206083500 §4).
+  SandboxRunCaptureRead capture = 21;
+  // dialog answers the tab's open JavaScript dialog, or the first one the
+  // action opens (ADR-20261206152828 §3).
+  SandboxRunDialogAnswer dialog = 22;
+}
+
+// SandboxRunDialogAnswer is an action's answer to a JavaScript dialog
+// (ADR-20261206152828 §3): OK (accept) or Cancel, and a prompt's text with
+// OK. vmmd validates it with api.ValidateSandboxBrowserDialogAnswer.
+message SandboxRunDialogAnswer {
+  bool accept = 1;
+  string text = 2;
+}
+
+// SandboxRunCaptureRead is a capture read's fields (ADR-20261206083500 §4): network's
+// limit, after, url_contains and errors_only; console's limit, after and
+// level; network_body's entry; har's path. vmmd validates them with
+// api.ValidateSandboxBrowserCapture.
+message SandboxRunCaptureRead {
+  int32 limit = 1;
+  int64 after = 2;
+  string url_contains = 3;
+  bool errors_only = 4;
+  string level = 5;
+  int64 entry = 6;
+  string path = 7;
 }
 
 // SandboxRunDesktopAction is a desktop action's fields, as vmmd's

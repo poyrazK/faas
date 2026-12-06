@@ -774,6 +774,7 @@ var routeExclude = map[string]bool{
 	"GET /dashboard/apps/{slug}/changes":                            true, // ADR-751 HTML view of GET /v1/apps/{slug}/changes
 	"GET /dashboard/apps/{slug}/release-safety":                     true, // ADR-20261019071733 amd 1 HTML view of the freeze, gate, approval and schedule /v1 reads
 	"GET /dashboard/releases/{id}/approval":                         true, // ADR-20261020085706 HTML page over GET/POST /v1/deployments/{id}/approvals
+	"GET /dashboard/changes/{id}":                                   true, // ADR-20261205155648 HTML page over the held-change routes of a project environment
 	"GET /dashboard/apps/{slug}/log-search":                         true, // ADR-20261018083536 HTML view of GET /v1/apps/{slug}/log-events
 	"GET /dashboard/dashboards":                                     true, // ADR-20261022173833 HTML view of GET /v1/dashboards
 	"GET /dashboard/dashboards/{id}":                                true, // ADR-20261022173833 HTML view of GET /v1/dashboards/{id}/data
@@ -1707,7 +1708,8 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "org_postgres_routes.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "org_object_routes.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "org_queue_routes.go"),
-		filepath.Join(root, "pkg/apid/apidserver", "secretgroups_host.go"), // ADR-20261130214124
+		filepath.Join(root, "pkg/apid/apidserver", "secretgroups_host.go"),   // ADR-20261130214124
+		filepath.Join(root, "pkg/apid/apidserver", "secretrotation_host.go"), // ADR-20261205144951
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "support_notifications.go"),
@@ -2183,6 +2185,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "conditions.go"),                      // resource conditions (ADR-20261030151810)
 		filepath.Join(root, "pkg", "api", "postgres_changes.go"),                // Postgres change workers (ADR-20261112140000)
 		filepath.Join(root, "pkg", "api", "app_egress_blocked.go"),              // an app's blocked outbound connections
+		filepath.Join(root, "pkg", "api", "environment_changes.go"),             // changes held in protected environments (ADR-20261205155648)
 		filepath.Join(root, "pkg", "api", cliauthFile),
 		filepath.Join(root, "pkg", "api", "browser_approvals.go"),
 		filepath.Join(root, "pkg", "api", "source_review.go"),
@@ -2302,6 +2305,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "project_environment_queues.go"),
 		filepath.Join(root, "pkg", "api", "project_environment_secrets.go"), // ADR-1139
 		filepath.Join(root, "pkg", "api", "secret_groups.go"),               // ADR-20261130214124
+		filepath.Join(root, "pkg", "api", "secret_rotation.go"),             // ADR-20261205144951
 		filepath.Join(root, "pkg", "api", "secret_group_links.go"),          // ADR-20261130214124
 		filepath.Join(root, "pkg", "api", "secret_group_versions.go"),       // ADR-20261130214124
 		filepath.Join(root, "pkg", "api", "project_release_bindings.go"),

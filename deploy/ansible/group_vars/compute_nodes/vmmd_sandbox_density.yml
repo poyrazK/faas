@@ -1,0 +1,17 @@
+# Sandbox session density (ADR-20261205174347 §5), per cell. node_join.yml
+# renders it into zz-faas-sandbox-density.conf on every run. Off in vmmd's
+# code.
+#
+# vmmd_sandbox_freeze_reclaim: when a sandbox session goes idle, vmmd
+# inflates and deflates its balloon before the freeze and then compresses
+# the paused guest into memory-only swap (zswap); a session that keeps
+# running is squeezed every SandboxRunningSqueezeSec. Sessions boot with
+# balloon statistics, so only sessions created after the switch change.
+# Apps are untouched. bhs-3 ran it by hand from 2026-12-06: an idle session
+# froze to 23-36 MB, a Vite build to ~115 MB, a browser session to ~153 MB,
+# and 20 simultaneous wakes took 0.43-0.51 s. Compute and sandbox sessions
+# share nodes, so it is on for every compute node; without zswap on a node
+# the squeeze still runs and the compression has nowhere to go.
+#
+# false renders 0, so turning it off takes effect at the next vmmd start.
+vmmd_sandbox_freeze_reclaim: true

@@ -390,6 +390,13 @@ type CreateSandboxRequest struct {
 	Device    string           `json:"device,omitempty"`
 	Viewport  *SandboxViewport `json:"viewport,omitempty"`
 	UserAgent string           `json:"user_agent,omitempty"`
+	// CaptureBodies keeps response and request bodies in the browser
+	// session's network capture (ADR-20261206083500 §3).
+	CaptureBodies bool `json:"capture_bodies,omitempty"`
+	// Dialogs is how the browser session answers its pages' JavaScript
+	// dialogs (ADR-20261206152828 §2): one of SandboxBrowserDialogPolicies,
+	// "" for auto.
+	Dialogs string `json:"dialogs,omitempty"`
 	// Pull and RegistryAuth go with Image, as on image runs: "always"
 	// re-pulls a cached image so a moved tag resolves again, and
 	// RegistryAuth is stored sealed on the image's runner job for its
@@ -457,9 +464,11 @@ const SandboxBrowserCDPPort = 9222
 const SandboxBrowserLivePort = 9223
 
 // Browser action kinds (ADR-20261117065818 §1, ADR-20261128180713 §3,
-// ADR-20261202083459 §4), as gregale-browser act takes them.
+// ADR-20261202083459 §4, ADR-20261206083500 §4), as gregale-browser act takes
+// them.
 var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "scroll", "back", "snapshot",
-	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close", SandboxBrowserActionMCP}
+	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close", SandboxBrowserActionMCP,
+	SandboxBrowserActionNetwork, SandboxBrowserActionConsole, SandboxBrowserActionNetworkBody, SandboxBrowserActionHAR}
 
 // SandboxDesktopActionKinds are a desktop session's action kinds
 // (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
@@ -777,6 +786,12 @@ type Sandbox struct {
 	Device    string           `json:"device,omitempty"`
 	Viewport  *SandboxViewport `json:"viewport,omitempty"`
 	UserAgent string           `json:"user_agent,omitempty"`
+	// CaptureBodies says the browser session keeps bodies in its network
+	// capture (ADR-20261206083500 §3).
+	CaptureBodies bool `json:"capture_bodies,omitempty"`
+	// Dialogs is the browser session's dialog policy (ADR-20261206152828
+	// §2); "" is auto.
+	Dialogs string `json:"dialogs,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a
@@ -1098,6 +1113,13 @@ type SandboxActionRequest struct {
 	// object of arguments.
 	Tool      string          `json:"tool,omitempty"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
+	// The capture read kinds' fields (ADR-20261206083500 §4): network's
+	// limit, after, url_contains and errors_only, console's limit, after
+	// and level, network_body's entry, and har's path.
+	SandboxBrowserCapture
+	// Dialog answers the tab's open JavaScript dialog, or the first one the
+	// action opens (ADR-20261206152828 §3).
+	Dialog *SandboxBrowserDialogAnswer `json:"dialog,omitempty"`
 }
 
 // SandboxBrowserProfileRef names a browser profile and how a session holds

@@ -95,6 +95,12 @@ Environment="FAAS_TENANT_EGRESS_IFACE={{ faas_tenant_egress_iface }}"
 # switch takes precedence.
 Environment="FAAS_SANDBOX_WEB_NODE_EGRESS=1"
 {% endif %}
+{% if (faas_agent_egress_node_gateway | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
+# ADR-20261117185346 amendment 2026-12-06: this node runs the agent gateway in
+# a namespace; keep its uplink to the public NIC across runtime rebuilds.
+Environment="FAAS_AGENT_GATEWAY_UPLINK_IFACE={{ faas_agent_egress_node_uplink_iface | default('agwup-h') }}"
+Environment="FAAS_AGENT_GATEWAY_UPLINK_CIDR={{ faas_agent_egress_node_uplink_host }}"
+{% endif %}
 {% if faas_agent_egress_iface | default('') %}
 # ADR-20261117185346: the agent tunnel and this node's slice of it. Sessions
 # use it only with FAAS_AGENT_EGRESS_GATEWAY=1.

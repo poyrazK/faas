@@ -88,6 +88,12 @@ type ServiceTCPProxyConfig struct {
 	// of a production app never reaches the production cache. Nil admits
 	// every environment, as before.
 	CacheEnvironmentAllows func(ctx context.Context, callerAppID, callerDeploymentID, cacheAppID string) (bool, error)
+	// CacheReadOnly reports whether the guest at remoteAddr is a read-only
+	// `gregale redis connect` session, whose cache commands the Redis
+	// session holds to reads (ADR-20261116192126 amendment 6). An error
+	// refuses the session rather than admitting writes. Nil makes every
+	// session full, as before.
+	CacheReadOnly func(ctx context.Context, remoteAddr string) (bool, error)
 }
 
 // serviceEndpointObserverKey carries a func(ServiceEndpoint) that forward
@@ -297,7 +303,13 @@ func (p *ServiceTCPProxy) serve(ctx context.Context, conn net.Conn, session *tcp
 	// A cache calling its own service address is the resize/upgrade
 	// handoff: replication bytes are not commands, so they pass raw.
 	if target.Redis && callerAppID != target.AppID {
-		outcome, reason, woke, err = p.serveRedis(ctx, conn, caller, target, deploymentID, int(dst.Port()))
+		readOnly := false
+		if check := p.cfg.CacheReadOnly; check != nil {
+			if readOnly, err = check(ctx, conn.RemoteAddr().String()); err != nil {
+				return "", "authorization_unavailable", err
+			}
+		}
+		outcome, reason, woke, err = p.serveRedis(ctx, conn, caller, target, deploymentID, int(dst.Port()), readOnly)
 		return outcome, reason, err
 	}
 	outcome, reason, woke, err = p.forward(ctx, conn, caller, target, deploymentID, int(dst.Port()))

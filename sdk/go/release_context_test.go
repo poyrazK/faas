@@ -31,7 +31,7 @@ func TestGregaleReleaseMiddlewarePropagatesOnlyToManagedServiceCalls(t *testing.
 		if got, ok := GregaleReleaseFromContext(r.Context()); !ok || got != release {
 			t.Errorf("request release = %q, %v; want %q, true", got, ok, release)
 		}
-		outbound, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "http://billing.svc.gregale:10080/health", nil)
+		outbound, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "http://billing.svc.gregale:10081/health", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

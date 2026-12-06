@@ -84,6 +84,7 @@ type Service struct {
 	ManagedPostgresRestoreSlotOutboxEnabled func() bool
 	ManagedPostgresPlanExcessOutboxEnabled  func() bool
 	ManagedPostgresAwakeOutboxEnabled       func() bool
+	SecretRotationDueOutboxEnabled          func() bool
 }
 
 func (s *Service) enabled() bool { return s != nil && s.Enabled != nil && s.Enabled() }
@@ -623,6 +624,13 @@ func (s *Service) prepareAndSubmit(ctx context.Context, r Recipient) (string, st
 		}
 		return "deferred", "submission_not_started"
 	}
+	submissionCtx, err = s.secretRotationDueSubmissionContext(submissionCtx, m.Message)
+	if err != nil {
+		if errors.Is(err, ErrDisabled) {
+			return "queued", "producer_unavailable"
+		}
+		return "deferred", "submission_not_started"
+	}
 	submissionCtx, err = s.accountRestoredSubmissionContext(submissionCtx, m.Message)
 	if err != nil {
 		if errors.Is(err, ErrDisabled) {
@@ -656,6 +664,9 @@ func (s *Service) prepareAndSubmit(ctx context.Context, r Recipient) (string, st
 			return "cancelled", "account_changed"
 		}
 		if errors.Is(err, errManagedPostgresAwakeObsolete) {
+			return "cancelled", "account_changed"
+		}
+		if errors.Is(err, errSecretRotationDueObsolete) {
 			return "cancelled", "account_changed"
 		}
 		if errors.Is(err, errAccountRestorationObsolete) {

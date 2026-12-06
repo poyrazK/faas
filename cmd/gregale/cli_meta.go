@@ -5383,6 +5383,9 @@ var cliCommands = []cliCommand{
 				{Name: "viewport", Short: "the browser's viewport, in place of --device", Value: "WxH[@SCALE]"},
 				{Name: "mobile", Short: "with --viewport: a mobile layout with touch", Bool: true},
 				{Name: "user-agent", Short: "the browser's user agent, over the device's; {chrome} is its version", Value: "UA"},
+				{Name: "capture-bodies", Short: "the browser also keeps response and request bodies in its network capture", Bool: true},
+				{Name: "dialogs", Short: "how the browser answers pages' JavaScript dialogs (default: OK alerts, cancel questions)", Value: "POLICY",
+					ClosedSet: []string{"accept", "dismiss", "leave"}},
 			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
 				"gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405",
 				"gregale sandbox session create --network web --browser --device iphone-15",
@@ -5457,6 +5460,36 @@ var cliCommands = []cliCommand{
 						"gregale sandbox browser proxies add berlin --accept-aup --country DE < proxy-url.txt"}},
 				{Name: subRm, Short: "Delete an egress proxy; refused while a session that has not ended uses it", Positionals: []string{"<name>"}},
 			}},
+			// ADR-20261206083500 §5: the browser's network and console capture.
+			{Name: "requests", Short: "List a browser session's recent requests: status, timing and redacted headers", Positionals: []string{"<sandbox-id>"},
+				Flags: []cliFlag{
+					{Name: "limit", Short: "most requests a read lists, 1-500 (default 100)", Value: "N"},
+					{Name: "after", Short: "continue from a previous read's next_after", Value: "CURSOR"},
+					{Name: "url-contains", Short: "only requests whose URL contains this", Value: "TEXT"},
+					{Name: "errors", Short: "only failed requests and statuses of 400 or more", Bool: true},
+					{Name: "follow", Short: "keep reading, printing each request once it ends, until interrupted", Bool: true},
+				}, Examples: []string{"gregale sandbox browser requests 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --errors"}},
+			{Name: "logs", Short: "List a browser session's console messages and uncaught errors", Positionals: []string{"<sandbox-id>"},
+				Flags: []cliFlag{
+					{Name: "limit", Short: "most entries a read lists, 1-500 (default 100)", Value: "N"},
+					{Name: "after", Short: "continue from a previous read's next_after", Value: "CURSOR"},
+					{Name: "level", Short: "least level: all (default), warning or error", Value: "LEVEL", ClosedSet: []string{"all", "warning", "error"}},
+					{Name: "follow", Short: "keep reading new entries until interrupted", Bool: true},
+				}, Examples: []string{"gregale sandbox browser logs 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --level error --follow"}},
+			{Name: "read", Short: "Print one captured request's response body", Positionals: []string{"<sandbox-id>"},
+				Notes: []string{"Bodies are kept only by sessions created with --capture-bodies."},
+				Flags: []cliFlag{
+					{Name: "entry", Short: "the request's seq, from requests (required)", Value: "SEQ"},
+					{Name: "output", Short: "write the body to this file instead of stdout", Value: "FILE"},
+				}, Examples: []string{"gregale sandbox browser read 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --entry 42"}},
+			{Name: "export", Short: "Write a browser session's captured requests as a HAR file in its workspace", Positionals: []string{"<sandbox-id>"},
+				Flags:    []cliFlag{{Name: "path", Short: "where to write it, under /workspace, ending .har", Value: "PATH"}},
+				Examples: []string{"gregale sandbox browser export 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --path /workspace/checkout.har"}},
+			// ADR-20261206152828 §3: answer a JavaScript dialog left open.
+			{Name: "respond", Short: "Answer the JavaScript dialog open on a browser session's active tab", Positionals: []string{"<sandbox-id>", "<accept|dismiss>"},
+				Notes:    []string{"A session answers dialogs itself unless it was created with --dialogs leave or a person holds control in its live view."},
+				Flags:    []cliFlag{{Name: "text", Short: "with accept: the answer to a prompt", Value: "TEXT"}},
+				Examples: []string{"gregale sandbox browser respond 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 accept --text 'Ada Lovelace'"}},
 			// ADR-20261205144118 §2: device presets for --device.
 			{Name: "devices", Short: "The device presets a browser session can render as", Subcommands: []cliSub{
 				{Name: subList, Short: "List the device presets: size, scale and whether each is mobile",
@@ -7357,6 +7390,19 @@ var cliCommands = []cliCommand{
 				"The command runs in a short task VM of the bound app and reaches the cache over its private address, so it obeys the same binding and command rules as the app.",
 				"One command per call; commands that stream (SUBSCRIBE, MONITOR) are refused. Put `--` before a command whose first word starts with a dash.",
 			}, Examples: []string{"gregale redis exec sessions PING", "gregale redis exec sessions --app web LRANGE queue 0 -1"}},
+			{Name: "connect", Short: "Open an interactive Redis client on a cache through a bound app", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "app", Short: "bound app that carries the session (default: the first bound for the environment)", Value: "APP"},
+				{Name: "environment", Short: "environment whose binding to use (default production)", Value: "ENV"},
+				{Name: "read-only", Short: "allow read commands only; keys without deploy:write always get this"},
+				{Name: "port", Short: "local port (default: a free port)", Value: "N"},
+				{Name: "address", Short: "local address to listen on (default 127.0.0.1)", Value: "A"},
+				{Name: "proxy", Short: "keep the tunnel open for another client instead of starting one"},
+				{Name: "wait-timeout", Short: "maximum time to wait for the session VM to start", Value: "D"},
+			}, Notes: []string{
+				"Runs valkey-cli or redis-cli against a local tunnel through a session VM of the bound app; without either it opens its own prompt. Arguments after -- go to the client, or are sent as one command by the prompt.",
+				"No password is involved: the cache admits the bound app's session VM. A read-only session is enforced by the cache proxy, so no client can write through it.",
+				"Needs interactive sessions; the session VM is billed as a task of the bound app.",
+			}, Examples: []string{"gregale redis connect sessions", "gregale redis connect sessions --read-only --environment staging", "gregale redis connect sessions --proxy --port 6380"}},
 			{Name: "update", Short: "Move a cache to the current Valkey release; its data is kept", Positionals: []string{"<name>"}},
 			{Name: "restart", Short: "Restart a Redis-compatible cache; its data is kept", Positionals: []string{"<name>"}},
 			{Name: "delete", Short: "Delete a Redis-compatible cache and its data", Positionals: []string{"<name>"}, Flags: []cliFlag{
@@ -8154,6 +8200,19 @@ var cliCommands = []cliCommand{
 				}},
 				{Name: "protect", Short: "Protect an environment"},
 				{Name: "unprotect", Short: "Remove environment protection"},
+				{Name: "change", Aliases: []string{"changes"}, Short: "List and decide changes held in a protected environment", Notes: []string{
+					"A protected environment holds a developer's or API key's deploy, staged with no traffic, until an owner or admin approves it.",
+				}, Subcommands: []cliSub{
+					{Name: "list", Aliases: []string{"ls"}, Short: "List held changes, newest first", Positionals: []string{"<project-slug>", "<environment-slug>"}},
+					{Name: "get", Aliases: []string{"show"}, Short: "Show a held change", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}},
+					{Name: "approve", Short: "Approve a held change and start its release", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}, Flags: []cliFlag{
+						{Name: "comment", Value: "TEXT", Short: "why you approve"},
+						{Name: "no-start", Bool: true, Short: "approve without starting the held release"},
+					}},
+					{Name: "reject", Short: "Reject a held change", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}, Flags: []cliFlag{
+						{Name: "comment", Value: "TEXT", Req: true, Short: "why you reject"},
+					}},
+				}},
 				{Name: "inspect", Short: "Inspect the active graph and environment deployments"},
 				{Name: "release-sets", Short: "List release graphs and qualify changes with binding checks", Notes: []string{"Covers activation, rollback and deactivation."}, Subcommands: []cliSub{
 					{Name: "diff", Short: "Compare project release activations across workloads", Positionals: []string{"<project>", "<environment>"}, Examples: []string{"gregale environment release-sets diff shop production --json", "gregale environment release-sets diff shop production --activation TARGET_UUID --against-activation BASELINE_UUID --impact --json", "gregale environment release-sets diff shop production --activation TARGET_UUID --against-activation BASELINE_UUID --impact-timeline --json"}, Flags: []cliFlag{{Name: "activation", Value: "UUID|list", Short: "activation to compare, or list the recorded switches"}, {Name: "against-activation", Value: "UUID", Short: "earlier activation to use as the baseline"}, {Name: "impact", Bool: true, Short: "review recorded workload impact"}, {Name: "impact-timeline", Bool: true, Short: "review each activation in the selected interval"}, {Name: "flag-before", Value: "VERSION", Short: "page older flag publications with --impact-timeline"}, {Name: "gateway-before", Value: "CURSOR", Short: "page older gateway edits with --impact-timeline"}, {Name: "config-before", Value: "VERSION", Short: "page older environment configuration publications with --impact-timeline"}, {Name: "sealed-before", Value: "CURSOR", Short: "page older sealed variable changes with --impact-timeline"}, {Name: "change-timeline", Short: "review all recorded changes in time order"}, {Name: "since-activation", Bool: true, Short: "review recorded changes since the active activation"}, {Name: "change-through", Value: "TIMESTAMP", Short: "reuse the cutoff of a changes-since-activation window"}, {Name: "change-kind", Value: "KIND", Short: "filter the change timeline by kind"}, {Name: "change-before", Value: "CURSOR", Short: "page older recorded changes"}, {Name: "org", Value: "SLUG", Short: "organization that owns the project"}, {Name: "before", Value: "CURSOR", Short: "cursor for older history or intervening activations"}, {Name: "limit", Value: "N", Short: "history page size"}}},
@@ -8389,12 +8448,14 @@ var cliCommands = []cliCommand{
 				{Name: "from-stdin", Bool: true, Short: "read KEY=VALUE pairs from stdin"},
 				{Name: "file", Value: "PATH", Short: "read KEY=VALUE pairs from a private file"},
 				{Name: "restart", Bool: true, Short: "restart linked apps still running an older value"},
+				{Name: "rotate-every", Value: "INTERVAL", Short: "also set a rotation policy for each key, such as 90d"},
 			}, secretGroupOrgFlags...), Examples: []string{"printf 'STRIPE_KEY=%s\\n' \"$KEY\" | gregale secret-group set stripe-live --from-stdin"}},
 			{Name: "rotate", Short: "Replace values of existing keys", Positionals: []string{"<name>", "[KEY=VALUE...]"}, Flags: append([]cliFlag{
 				{Name: "from-stdin", Bool: true, Short: "read KEY=VALUE pairs from stdin"},
 				{Name: "file", Value: "PATH", Short: "read KEY=VALUE pairs from a private file"},
 				{Name: "restart", Bool: true, Short: "restart linked apps still running an older value"},
 				{Name: "undo", Bool: true, Short: "restore each named key's previous value instead of setting a new one"},
+				{Name: "rotate-every", Value: "INTERVAL", Short: "also set a rotation policy for each key, such as 90d (not with --undo)"},
 			}, secretGroupOrgFlags...), Examples: []string{"printf 'STRIPE_KEY=%s\\n' \"$KEY\" | gregale secret-group rotate stripe-live --from-stdin --restart", "gregale secret-group rotate stripe-live --undo STRIPE_KEY --restart"}},
 			{Name: "history", Short: "List a key's retained earlier values (metadata only)", Positionals: []string{"<name>", "<KEY>"}, Flags: secretGroupOrgFlags,
 				Examples: []string{"gregale secret-group history stripe-live STRIPE_KEY"}},
@@ -8461,6 +8522,7 @@ var cliCommands = []cliCommand{
 				{Name: "restart", Short: "restart the app and apply updated secrets now"},
 				{Name: "no-guard", Short: "do not open a config guard for this change", Bool: true},
 				{Name: "plain", Short: "store KEY=VALUE as a readable, non-secret variable (shown by env list); refuses values that look like credentials", Bool: true},
+				{Name: "rotate-every", Short: "also set a rotation policy for each key, such as 90d", Value: "INTERVAL"},
 			}},
 			{Name: "unset", Short: "Remove named secrets or plain variables (alias: rm)", Examples: []string{"gregale env unset OLD_TOKEN UNUSED_KEY --dry-run", "gregale env unset --app my-api --plain LOG_LEVEL", "gregale env unset --app my-api --interactive", "gregale env unset --app my-api OLD_API_KEY", "gregale env unset --app my-api OLD_API_KEY --env staging", "gregale env unset --app my-api OLD_API_KEY --wait-for-ack", "gregale env unset --app my-api OLD_API_KEY --restart"}, Positionals: []string{"[<KEY>...]"}, Flags: []cliFlag{
 				{Name: "dry-run", Short: "validate local input and preview keys and runtime options without API requests or changes", Bool: true},
@@ -8481,9 +8543,13 @@ var cliCommands = []cliCommand{
 				{Name: "class", Short: "filter this page by snapshot-retention class", Value: "CLASS", ClosedSet: []string{api.SecretClassPersistent, api.SecretClassEphemeral}},
 				{Name: "older-than", Short: "filter this page to secrets not updated within a duration; unknown timestamps are excluded", Value: "DURATION"},
 			}},
-			{Name: "audit", Short: "Audit secret update age without exposing values", Notes: []string{"Reports unknown timestamps too."}, Examples: []string{"gregale env audit --older-than 90d", "gregale env audit --older-than 90d --fail-on-stale --json"}, Flags: []cliFlag{
-				{Name: "older-than", Short: "required threshold based on when Gregale last updated the value, not provider rotation time (for example 90d or 2160h)", Value: "DURATION", Req: true},
-				{Name: "fail-on-stale", Short: "exit non-zero when any secret exceeds the age threshold"},
+			{Name: "audit", Short: "Audit secret value age without exposing values", Notes: []string{
+				"Without --older-than, reports every key with a rotation policy (see `gregale secrets rotation`): app secrets, secret-group values and project environment secrets.",
+				"Age is when the value last changed in Gregale, not provider rotation time; platform-managed credentials are skipped.",
+			}, Examples: []string{"gregale secrets audit", "gregale secrets audit --fail-on-stale --json", "gregale env audit --older-than 90d", "gregale env audit --older-than 90d --fail-on-stale --json"}, Flags: []cliFlag{
+				{Name: "older-than", Short: "report app secrets whose value has not changed within this age instead (for example 90d or 2160h)", Value: "DURATION"},
+				{Name: "fail-on-stale", Short: "exit non-zero when any key is overdue (or, with --older-than, older than the threshold)"},
+				{Name: "org", Value: "ORG", Short: "without --older-than: audit an organization's keys"},
 			}},
 			{Name: subRotate, Short: "Rotate a secret and optionally wait for runtime application", Examples: []string{"printf '%s\\n' \"DATABASE_URL=$DATABASE_URL\" | gregale env rotate --app my-api --from-stdin --restart --wait-for-ack", "printf '%s\\n' \"DATABASE_URL=$DATABASE_URL\" | gregale env rotate --app my-api --from-stdin --env production --restart --wait-for-ack --timeout 5m", "gregale env rotate --undo STRIPE_SECRET_KEY --app my-api"}, Positionals: []string{"[<KEY=VALUE>|<KEY>]"}, Flags: []cliFlag{
 				{Name: "dry-run", Short: "validate local input and preview keys and runtime options without API requests or changes", Bool: true},
@@ -8494,6 +8560,15 @@ var cliCommands = []cliCommand{
 				{Name: "wait-for-ack", Short: "wait until every active authorized runtime confirms it applied the secret; needs com.gregale.secret-reload-signal, even with --restart"},
 				{Name: "timeout", Short: "maximum time to wait for application acknowledgements (requires --wait-for-ack)", Value: "DURATION"},
 				{Name: "undo", Short: "restore KEY's previous value from its retained history (kept 30 days) instead of setting a new one", Bool: true},
+			}},
+			{Name: "rotation", Short: "Set how often secret values should be rotated", Notes: []string{
+				"A policy only reports: overdue keys are flagged in listings, audits, deploy output and the weekly digest. Nothing is rotated or blocked.",
+				"A key's own policy wins over the owner default (--default).",
+			}, Subcommands: []cliSub{
+				{Name: "set", Short: "Rotate a key (or, with --default, every key) every interval", Positionals: []string{"[KEY]"}, Flags: secretRotationSetFlags,
+					Examples: []string{"gregale secrets rotation set STRIPE_KEY --app api --every 90d", "gregale secrets rotation set STRIPE_KEY --group stripe-live --every 30d", "gregale secrets rotation set DATABASE_PASSWORD --project shop --env production --every 12w", "gregale secrets rotation set --default --every 180d"}},
+				{Name: "clear", Short: "Remove a key's policy, or the owner default", Positionals: []string{"[KEY]"}, Flags: secretRotationTargetFlags},
+				{Name: "list", Short: "List rotation policies", Flags: secretGroupOrgFlags},
 			}},
 		},
 	},

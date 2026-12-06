@@ -527,6 +527,8 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 		PausedAt: sb.PausedAt, Durability: sb.Durability, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, StoredBytes: sb.StoredBytes}
 	out.Locale, out.Timezone, out.Geolocation = localeView(sb.Locale)
 	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)
+	out.CaptureBodies = sb.CaptureBodies
+	out.Dialogs = sb.Dialogs
 	if name, ok := strings.CutPrefix(sb.ImageRef, api.SandboxTemplateRefPrefix); ok {
 		out.Template = name
 	} else {
