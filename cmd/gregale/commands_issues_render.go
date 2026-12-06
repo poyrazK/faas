@@ -33,6 +33,17 @@ func renderIssueDetail(w io.Writer, d api.IssueDetail) {
 				_, _ = fmt.Fprintf(w, "    %s\n", terminalSafe(line))
 			}
 		}
+		// r144: the cause chain was only visible with --json.
+		for _, cause := range e.Causes {
+			_, _ = fmt.Fprintf(w, "  Caused by %s: %s\n", terminalSafe(cause.ExceptionType), terminalSafe(cause.Message))
+			if len(cause.Frames) > 0 {
+				f := cause.Frames[0]
+				_, _ = fmt.Fprintf(w, "    at %s (%s:%d)\n", terminalSafe(f.Function), terminalSafe(f.File), f.Line)
+			}
+		}
+		if e.CausesIncomplete {
+			_, _ = fmt.Fprintln(w, "  (cause chain truncated)")
+		}
 	}
 	if len(d.Releases) > 0 {
 		_, _ = fmt.Fprintln(w, "\nReleases:")
