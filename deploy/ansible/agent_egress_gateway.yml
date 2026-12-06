@@ -26,4 +26,7 @@
   become: true
   gather_facts: true
   roles:
+    # A gateway placed on a compute host (egress.agent_gateway.node) comes up
+    # here, before that host's client; the play above then has no hosts.
+    - role: agent_egress_node_gateway
     - role: agent_egress_client
