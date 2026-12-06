@@ -978,6 +978,7 @@ from .condition import Condition
 from .condition_status import ConditionStatus
 from .condition_type import ConditionType
 from .config_change_receipt import ConfigChangeReceipt
+from .config_file import ConfigFile
 from .config_guard import ConfigGuard
 from .config_guard_decision import ConfigGuardDecision
 from .config_guard_status import ConfigGuardStatus
@@ -9231,6 +9232,7 @@ __all__ = (
     "ConditionStatus",
     "ConditionType",
     "ConfigChangeReceipt",
+    "ConfigFile",
     "ConfigGuard",
     "ConfigGuardDecision",
     "ConfigGuardStatus",
