@@ -2598,6 +2598,16 @@ const ReleaseApprovalTimeoutMax = 7 * 24 * time.Hour
 const ReleaseApprovalTimeoutDefault = 24 * time.Hour
 const ReleaseApprovalCommentMax = 200
 
+// A change held in a protected project environment expires after
+// ProtectedChangeTTLDefault unless decided. A decision's comment holds at
+// most ProtectedChangeCommentMax bytes; one listing returns at most
+// ProtectedChangeListMax changes. Who requested or decided a change is
+// recorded in at most ProtectedChangePrincipalMax bytes.
+const ProtectedChangeTTLDefault = 72 * time.Hour
+const ProtectedChangeCommentMax = 1000
+const ProtectedChangeListMax = 200
+const ProtectedChangePrincipalMax = 200
+
 // A policy notifies at most ReleaseApprovalNotifyChannelsMax channels; meterd
 // tries an approval event at most ReleaseApprovalNotifyAttemptsMax times,
 // waiting ReleaseApprovalNotifyRetryBase doubled per attempt between tries.
@@ -19320,6 +19330,13 @@ const (
 	// AuthKeyChangeWait bounds how long `gregale auth keys` waits for the
 	// restarted Auth app to publish a key change.
 	AuthKeyChangeWait = 5 * time.Minute
+	// AuthVerifierMinRefetch is the least time between two JWKS fetches by
+	// Gregale's verifiers (the Data API, the auth SDKs) when a token names an
+	// unknown key. `gregale auth keys rotate` waits this long after the
+	// standby key is published before it signs, so a verifier that fetched
+	// just before can fetch again for the first token the key signs (prod
+	// Auth canary, 2026-12-06).
+	AuthVerifierMinRefetch = 30 * time.Second
 	// AuthPasswordMinLength bounds the configurable minimum password length:
 	// the floor is NIST SP 800-63B's eight characters (GoTrue's own default
 	// of six is below it) and is also an Auth app's default; bcrypt reads 72
@@ -22334,12 +22351,13 @@ const (
 	SandboxDesktopMCPQualityMax         = 95
 	SandboxDesktopMCPScreenshotMaxBytes = 3 << 20
 	SandboxDesktopMCPWindowsMax         = 100
-	// Since amendment 16 they scale a screen larger than
-	// SandboxDesktopMCPScaleWidth x SandboxDesktopMCPScaleHeight down to fit
-	// it (the size computer-use models are trained on), and map act
+	// Since amendment 16 they, and since amendment 17 the hosted
+	// gregale_desktop tool, scale a screen larger than
+	// SandboxDesktopScaleWidth x SandboxDesktopScaleHeight down to fit it
+	// (the size computer-use models are trained on), and map act
 	// coordinates back to the screen.
-	SandboxDesktopMCPScaleWidth  = 1280
-	SandboxDesktopMCPScaleHeight = 800
+	SandboxDesktopScaleWidth  = 1280
+	SandboxDesktopScaleHeight = 800
 )
 
 // SandboxSessionActionsMax is the actions a session may run: the plan's

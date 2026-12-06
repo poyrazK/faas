@@ -19,6 +19,7 @@ import type { DeploymentStageState } from './DeploymentStageState.js';
 import type { DeploymentWorkerDrainStatus } from './DeploymentWorkerDrainStatus.js';
 import type { DevPatchPreview } from './DevPatchPreview.js';
 import type { DurableEntityValidatorDeploymentInfo } from './DurableEntityValidatorDeploymentInfo.js';
+import type { EnvironmentChange } from './EnvironmentChange.js';
 import type { EventLossPromotionReport } from './EventLossPromotionReport.js';
 import type { LogExcerpt } from './LogExcerpt.js';
 import type { RollbackOperation } from './RollbackOperation.js';
@@ -61,6 +62,10 @@ export type DeploymentResponse = {
    * The schedule of a release that waits live without traffic for its scheduled start, or how its latest schedule ended.
    */
   scheduled_release?: ScheduledRelease;
+  /**
+   * Set on a release held in a protected environment; it waits with no traffic until an owner or admin approves the change.
+   */
+  held_change?: EnvironmentChange;
   /**
    * The switch a rollback with restore_databases started.
    */

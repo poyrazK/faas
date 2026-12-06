@@ -42,7 +42,19 @@ func (s *sandboxServer) openArea(req sandboxproto.Request) (*os.Root, string, er
 	case sandboxproto.AreaBrowserRecording:
 		dir, name = s.recordingArea, "browser recording"
 	default:
-		return s.openWorkspace("path", req.Path)
+		root, rel, err := s.openWorkspace("path", req.Path)
+		if err != nil || s.workspaceArchiveExclude == "" {
+			return root, rel, err
+		}
+		if archiveExcludes(s.workspaceArchiveExclude, rel) {
+			_ = root.Close()
+			return nil, "", sandboxError(sandboxproto.CodeOutsideWorkspace, "path %q is reserved for template state", req.Path)
+		}
+		if err := refuseArchiveSymlinks(root, rel); err != nil {
+			_ = root.Close()
+			return nil, "", err
+		}
+		return root, rel, nil
 	}
 	rel, ok := sandboxproto.WorkspacePath(dir, req.Path)
 	if !ok {
