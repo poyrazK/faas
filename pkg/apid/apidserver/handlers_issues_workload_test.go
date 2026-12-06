@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -29,19 +28,20 @@ func TestIssueIngestAcceptsWorkloadToken(t *testing.T) {
 	instance := func(scope, st string) (state.Deployment, state.Instance) {
 		t.Helper()
 		dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Scope: scope, Kind: state.DeploymentKindImage,
-			ImageDigest: "sha256:" + strings.Repeat(strings.ReplaceAll(uuid.NewString(), "-", ""), 2), Status: state.DeployLive, CreatedAt: time.Now().UTC()})
+			ImageDigest: "sha256:" + uuid.NewString(), Status: state.DeployLive, CreatedAt: time.Now().UTC()})
 		if err != nil {
 			t.Fatalf("deployment: %v", err)
 		}
-		in, err := store.CreateInstance(ctx, app.ID, dep.ID, st, 256, state.DefaultLocalNodeName, uuid.NewString())
+		in, err := store.CreateInstanceWithMode(ctx, app.ID, dep.ID, st, 256, "default-local", "", string(state.InstanceModeWorker))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return dep, in
 	}
-	liveDep, live := instance("", string(state.StateRunning))
-	// One live deployment per scope, so the parked instance runs a stage.
-	_, parked := instance("staging", string(state.StateParked))
+	// As in the event-ack workload test: a stage instance runs, the
+	// production one is parked.
+	liveDep, live := instance("staging", string(state.StateRunning))
+	_, parked := instance("", string(state.StateParked))
 
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
