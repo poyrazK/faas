@@ -40,7 +40,8 @@ func TestIssueIngestAcceptsWorkloadToken(t *testing.T) {
 		return dep, in
 	}
 	liveDep, live := instance("", string(state.StateRunning))
-	_, parked := instance("", string(state.StateParked))
+	// One live deployment per scope, so the parked instance runs a stage.
+	_, parked := instance("staging", string(state.StateParked))
 
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
