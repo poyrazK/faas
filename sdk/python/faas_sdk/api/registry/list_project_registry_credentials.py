@@ -72,8 +72,8 @@ def sync_detailed(
 ) -> Response[AppRegistryCredentialListResponse | Problem]:
     """List sealed private-registry credentials on a project.
 
-     Returns every (registry, username, timestamps) triple on the project
-    (ADR-20261205140000). The project's apps pull with these for the
+     Returns every (registry, username, timestamps) triple on the
+    project. The project's apps pull with these for the
     registry hosts they hold no credential of their own for. Plaintext
     passwords are never returned.
 
@@ -106,8 +106,8 @@ def sync(
 ) -> AppRegistryCredentialListResponse | Problem | None:
     """List sealed private-registry credentials on a project.
 
-     Returns every (registry, username, timestamps) triple on the project
-    (ADR-20261205140000). The project's apps pull with these for the
+     Returns every (registry, username, timestamps) triple on the
+    project. The project's apps pull with these for the
     registry hosts they hold no credential of their own for. Plaintext
     passwords are never returned.
 
@@ -135,8 +135,8 @@ async def asyncio_detailed(
 ) -> Response[AppRegistryCredentialListResponse | Problem]:
     """List sealed private-registry credentials on a project.
 
-     Returns every (registry, username, timestamps) triple on the project
-    (ADR-20261205140000). The project's apps pull with these for the
+     Returns every (registry, username, timestamps) triple on the
+    project. The project's apps pull with these for the
     registry hosts they hold no credential of their own for. Plaintext
     passwords are never returned.
 
@@ -167,8 +167,8 @@ async def asyncio(
 ) -> AppRegistryCredentialListResponse | Problem | None:
     """List sealed private-registry credentials on a project.
 
-     Returns every (registry, username, timestamps) triple on the project
-    (ADR-20261205140000). The project's apps pull with these for the
+     Returns every (registry, username, timestamps) triple on the
+    project. The project's apps pull with these for the
     registry hosts they hold no credential of their own for. Plaintext
     passwords are never returned.
 
