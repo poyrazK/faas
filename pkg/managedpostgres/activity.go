@@ -31,6 +31,7 @@ const (
 	CauseAppWake    = "app_wake"
 	CauseCron       = "cron"
 	CauseRequest    = "request"
+	CausePlatform   = "platform" // Gregale booted a bound app (ADR-20261125231222 am. 1)
 	CauseAppStart   = "app_start"
 	CauseRunningApp = "running_app"
 	CauseExternal   = "external"

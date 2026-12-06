@@ -12,7 +12,7 @@
       "title": "Spring4Shell class loader parameter",
       "reference": "CVE-2022-22965",
       "mode": "observe",
-      "rule": "SecRule ARGS_NAMES \"@rx ^class\\.module\\.classloader\\.\" \"id:10002,phase:2,t:none,t:urlDecodeUni,t:lowercase,msg:'Spring4Shell class loader parameter'\""
+      "rule": "SecRule ARGS_NAMES|REQUEST_BODY \"@rx (?:^|[&\\x22])class\\.module\\.classloader\\.\" \"id:10002,phase:2,t:none,t:urlDecodeUni,t:lowercase,msg:'Spring4Shell class loader parameter'\""
     },
     {
       "id": "GM-0003",
