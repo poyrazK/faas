@@ -22,17 +22,19 @@ import (
 // fakeRunner returns canned conntrack output (or an error) and records how
 // many times it was invoked. Used by the Reader tests below.
 type fakeRunner struct {
-	out   []byte
-	err   error
-	calls atomic.Int32
+	out      []byte
+	err      error
+	calls    atomic.Int32
+	lastArgs atomic.Pointer[[]string]
 }
 
-func (f *fakeRunner) Output(_ context.Context, _ []string) ([]byte, error) {
+func (f *fakeRunner) Output(_ context.Context, args []string) ([]byte, error) {
 	f.calls.Add(1)
+	f.lastArgs.Store(&args)
 	return f.out, f.err
 }
 
-// cannedConntrack is a realistic conntrack -L -p tcp -n snippet with one
+// cannedConntrack is a realistic conntrack -L -p tcp snippet with one
 // flow per (src,dst) combination the tests need.
 const cannedConntrack = `tcp      6 431999 ESTABLISHED src=10.100.0.5 dst=93.184.216.34 sport=42301 dport=443 [ASSURED] src=93.184.216.34 dst=10.100.0.5 sport=443 dport=42301
 tcp      6 120 TIME_WAIT src=10.100.0.5 dst=93.184.216.34 sport=42302 dport=80 [ASSURED] src=93.184.216.34 dst=10.100.0.5 sport=80 dport=42302
@@ -61,11 +63,11 @@ func TestParseConntrack_CountsBidirectionalFlows(t *testing.T) {
 	//
 	//   Line 1: ESTABLISHED, 10.100.0.5 <-> 93.184.216.34 — inst-A matches
 	//           twice (src= + dst=) = +2
-	//   Line 2: TIME_WAIT, same pair — inst-A +2
+	//   Line 2: TIME_WAIT, same pair — fully closed, skipped
 	//   Line 3: ESTABLISHED, 10.100.0.7 <-> 8.8.8.8 — inst-B +2
 	//   Line 4: ESTABLISHED, 10.100.0.5 <-> 10.100.0.6 — inst-A +2, inst-C +2
 	//
-	// Expected: inst-A=6, inst-B=2, inst-C=2.
+	// Expected: inst-A=4, inst-B=2, inst-C=2.
 	idx := map[string]string{
 		"10.100.0.5": "inst-A",
 		"10.100.0.7": "inst-B",
@@ -73,7 +75,7 @@ func TestParseConntrack_CountsBidirectionalFlows(t *testing.T) {
 	}
 	counts := parseConntrack([]byte(cannedConntrack), idx)
 	want := map[string]int64{
-		"inst-A": 6,
+		"inst-A": 4,
 		"inst-B": 2,
 		"inst-C": 2,
 	}
@@ -127,8 +129,8 @@ func TestReader_OpenInboundSplitsDirection(t *testing.T) {
 	if err := r.Warm(context.Background(), insts); err != nil {
 		t.Fatalf("Warm: %v", err)
 	}
-	if got, _ := r.Open(context.Background(), "inst-A"); got != 6 {
-		t.Fatalf("inst-A total = %d, want 6", got)
+	if got, _ := r.Open(context.Background(), "inst-A"); got != 4 {
+		t.Fatalf("inst-A total = %d, want 4", got)
 	}
 	if got, err := r.OpenInbound(context.Background(), "inst-A"); err != nil || got != 0 {
 		t.Fatalf("inst-A inbound = %d, %v; want 0 (outbound only)", got, err)
@@ -271,8 +273,8 @@ func TestReader_OpenReturnsCountAfterWarm(t *testing.T) {
 	if err := r.Warm(context.Background(), insts); err != nil {
 		t.Fatalf("Warm: %v", err)
 	}
-	if got, _ := r.Open(context.Background(), "inst-A"); got != 6 {
-		t.Errorf("inst-A count = %d, want 6", got)
+	if got, _ := r.Open(context.Background(), "inst-A"); got != 4 {
+		t.Errorf("inst-A count = %d, want 4", got)
 	}
 	if got, _ := r.Open(context.Background(), "inst-B"); got != 2 {
 		t.Errorf("inst-B count = %d, want 2", got)
@@ -446,8 +448,8 @@ func TestReader_FailedWarmLatchesUntilSuccess(t *testing.T) {
 	if err != nil {
 		t.Errorf("Open after recovered Warm should not error, got %v", err)
 	}
-	if got != 6 {
-		t.Errorf("Open after recovered Warm = %d, want 6", got)
+	if got != 4 {
+		t.Errorf("Open after recovered Warm = %d, want 4", got)
 	}
 }
 
@@ -482,8 +484,8 @@ func TestReader_WarmRebuildsHostIndex(t *testing.T) {
 	if err := r.Warm(context.Background(), first); err != nil {
 		t.Fatalf("Warm #1: %v", err)
 	}
-	if got, _ := r.Open(context.Background(), "inst-A"); got != 6 {
-		t.Errorf("Warm #1 inst-A = %d, want 6", got)
+	if got, _ := r.Open(context.Background(), "inst-A"); got != 4 {
+		t.Errorf("Warm #1 inst-A = %d, want 4", got)
 	}
 
 	second := makeInstances([2]string{"10.100.0.7", "inst-B"})
@@ -548,8 +550,8 @@ func TestReader_WarmIdempotent(t *testing.T) {
 	if err := r.Warm(context.Background(), insts); err != nil {
 		t.Fatalf("Warm #2: %v", err)
 	}
-	if got, _ := r.Open(context.Background(), "inst-A"); got != 6 {
-		t.Errorf("inst-A = %d, want 6", got)
+	if got, _ := r.Open(context.Background(), "inst-A"); got != 4 {
+		t.Errorf("inst-A = %d, want 4", got)
 	}
 	if got, _ := r.Open(context.Background(), "inst-B"); got != 2 {
 		t.Errorf("inst-B = %d, want 2", got)
@@ -570,5 +572,51 @@ func TestBuildHostIndex_SkipsEmptyHostIP(t *testing.T) {
 	}
 	if idx["10.100.0.2"] != "a" || idx["10.100.0.3"] != "c" {
 		t.Errorf("unexpected index: %v", idx)
+	}
+}
+
+// In conntrack(8) -n is --src-nat, a filter that keeps only SNATed flows.
+// With it G7 saw only guest → internet flows and never an inbound or a
+// platform-service flow, so the reader must list the whole table.
+func TestReaderListsWholeTable(t *testing.T) {
+	runner := &fakeRunner{out: []byte(cannedConntrack)}
+	r := NewReader(runner)
+	if err := r.Warm(context.Background(), makeInstances([2]string{"10.100.0.5", "inst-A"})); err != nil {
+		t.Fatalf("Warm: %v", err)
+	}
+	args := runner.lastArgs.Load()
+	if args == nil {
+		t.Fatal("conntrack was not run")
+	}
+	for _, arg := range *args {
+		switch arg {
+		case "-n", "--src-nat", "-g", "--dst-nat":
+			t.Fatalf("conntrack args %v filter the table by NAT", *args)
+		}
+	}
+}
+
+// A request through the bridge (10.100.0.1 → guest) leaves a TIME_WAIT
+// entry for up to two minutes after it ends. Closed flows must not keep the
+// instance awake; open ones in any other state still do.
+func TestClosedFlowsDoNotCount(t *testing.T) {
+	idx := map[string]string{"10.100.0.12": "inst-A"}
+	closed := `tcp      6 118 TIME_WAIT src=10.100.0.1 dst=10.100.0.12 sport=51000 dport=8080 src=10.100.0.12 dst=10.100.0.1 sport=8080 dport=51000 [ASSURED] mark=0 use=1
+tcp      6 8 CLOSE src=10.100.0.1 dst=10.100.0.12 sport=51001 dport=8080 src=10.100.0.12 dst=10.100.0.1 sport=8080 dport=51001 [ASSURED] mark=0 use=1
+tcp      6 110 TIME_WAIT src=198.51.100.9 dst=203.0.113.5 sport=50000 dport=8080 src=10.100.0.12 dst=198.51.100.9 sport=8080 dport=50000 [ASSURED] mark=0 use=1
+`
+	if got := parseConntrack([]byte(closed), idx); got["inst-A"] != 0 {
+		t.Fatalf("closed flows counted as open: %v", got)
+	}
+	if got := parseInboundFlows([]byte(closed), idx); got["inst-A"] != 0 || len(got) != 1 {
+		t.Fatalf("closed flows counted as inbound: %v", got)
+	}
+	halfClosed := closed + `tcp      6 60 CLOSE_WAIT src=10.100.0.1 dst=10.100.0.12 sport=51002 dport=8080 src=10.100.0.12 dst=10.100.0.1 sport=8080 dport=51002 [ASSURED] mark=0 use=1
+`
+	if got := parseInboundFlows([]byte(halfClosed), idx); got["inst-A"] != 1 {
+		t.Fatalf("half-closed inbound flow = %v, want inst-A=1", got)
+	}
+	if got := parseConntrack([]byte(halfClosed), idx); got["inst-A"] != 2 {
+		t.Fatalf("half-closed open count = %v, want inst-A=2", got)
 	}
 }

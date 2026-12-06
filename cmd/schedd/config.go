@@ -249,7 +249,7 @@ type Config struct {
 	// toward an instance, so connections the guest holds open itself no
 	// longer count as activity anywhere G7 is read (idle parking, early
 	// freeze, scale-in, pressure park, eviction order, running reason). Nodes that do not report the split keep
-	// counting every flow. Off by default; FAAS_IDLE_INBOUND_FLOWS_ONLY
+	// counting every flow. On by default (amendment 11); FAAS_IDLE_INBOUND_FLOWS_ONLY
 	// overrides it and runtime config idle_inbound_flows_only_enabled
 	// overrides both while schedd runs.
 	IdleInboundFlowsOnly bool `toml:"idle_inbound_flows_only"`
@@ -608,6 +608,8 @@ func LoadConfig(path string) (*Config, error) {
 		// to the spec defaults.
 		DeadNodeReconcilerIntervalSeconds:  0,
 		DeadNodeReconcilerStalenessSeconds: 0,
+		// ADR-20261107122928 amendment 11: on by default.
+		IdleInboundFlowsOnly: true,
 	}
 	applyRoutingEnv := func() {
 		// These overlays are the deployment-safe path for split-box
