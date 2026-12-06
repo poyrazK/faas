@@ -24,6 +24,9 @@ var (
 	// emergencyNetworkRate is one client network's share of it
 	// (amendment 4).
 	emergencyNetworkRate = budgetRate{perSecond: api.EdgeWAFEmergencyMsPerNetworkPerSecond, burst: api.EdgeWAFEmergencyMsPerNetworkBurst}
+	// emergencySpareRate is the node's spare budget for apps past their
+	// own (amendment 8).
+	emergencySpareRate = budgetRate{perSecond: api.EdgeWAFEmergencySpareMsPerSecond, burst: api.EdgeWAFEmergencySpareMsBurst}
 )
 
 // workerBudget is one app's share of WAF worker time, in milliseconds. A

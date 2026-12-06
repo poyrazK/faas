@@ -78,6 +78,9 @@ type Inspector struct {
 	// emergencyActive counts each app's recently active networks, for the
 	// fair share while the app is under pressure (amendment 6).
 	emergencyActive *activeNetworks
+	// emergencySpare is the node's spare emergency budget, for checks of
+	// apps that have spent their own (amendment 8).
+	emergencySpare *workerBudget
 }
 
 // job is a queued sample with the worker time charged for it on admission.
@@ -112,6 +115,7 @@ func New(obs Observer, log *slog.Logger) *Inspector {
 		emergencyBudgets:        newBudgets(emergencyRate),
 		emergencyNetworkBudgets: newBudgetsUpTo(emergencyNetworkRate, maxTrackedNetworks),
 		emergencyActive:         newEmergencyActiveNetworks(),
+		emergencySpare:          newWorkerBudget(emergencySpareRate, time.Time{}),
 	}
 }
 

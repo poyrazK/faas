@@ -431,3 +431,53 @@ body before the app wakes where a phase-2 rule applies (admission reads the
 body to the end anyway). Raising the parsed bound for emergency rules alone
 was rejected: its cost grows with rules times fields, so a 64 KiB form of
 short fields would cost tens of milliseconds a check.
+
+## Amendment 8 (2026-12-06): IPv6 /32 cap and a node spare budget
+
+Two floods amendment 6 left open:
+
+- One IPv6 /32 holds 65,536 /48s, and free tunnel brokers hand /48s out
+  from one /32, so a flood can use thousands of networks from one
+  allocation.
+- A flood made only of networks sending under the counting minimum
+  (about 1,100 of them at 2 req/s) still spends the app's whole budget,
+  and then every request passes unchecked.
+
+1. While an app is under pressure (amendment 6), an IPv6 client's /32
+   (`EdgeWAFEmergencyIPv6AggregatePrefixBits`) is also charged, at
+   `EdgeWAFEmergencyIPv6AggregateNetworks` (4) networks' worth of the fair
+   split: four fifths of the app's rate until the /32 is counted, then four
+   times the app's rate over its counted networks. The /48 stays the
+   network key, so outside pressure nothing changes. What uncounted networks
+   spend is not taken off the /32's share, as the fair share does for
+   networks: the /32's own /48s are those networks, and a /32 of light real
+   users would otherwise be left nothing. A /32 over its share gets the 429
+   of amendment 4. The /32 is tracked as an active network from its first
+   check, so it is counted by the time pressure starts.
+2. A check the app's own budget refuses runs on the gateway's spare
+   budget (`EdgeWAFEmergencySpareMsPerSecond`, twice one app's rate),
+   shared by every app on the node and settled by measured time. A
+   sub-threshold flood then costs the gateway checking time instead of
+   passing unchecked, up to the spare. The emergency slots still bound the
+   CPU emergency checks take on a node. Amendment 6 rejected a spare as
+   the remedy on its own; here it sits behind the fair share, which
+   refuses counted networks first.
+
+`TestAdmitEmergencyIPv6Aggregate` floods an app from 1,500 /48s of one /32,
+each under the counting minimum, at about 425 ms/s. The /32 is refused
+network by network, the app's budget never runs out, the spare is untouched
+and another client is always checked. Without the cap the flood spends the
+app's budget and the spare. `TestAdmitEmergencySparePool` floods from 1,500
+IPv4 networks each under the minimum, also at about 425 ms/s. Nothing skips
+for budget and a light real client is always checked. Three apps flooded
+at once do run the spare out.
+
+Consequences:
+
+- Real users in the flood's /32 can get 429s while a block rule applies
+  to the app under pressure. A /32 is one registry allocation, often one
+  ISP's or mobile carrier's.
+- Sub-threshold floods on several apps of one gateway share one spare.
+  Past it, their checks skip as before (`budget`).
+- Keying IPv6 by /32 at all times was rejected. Every customer of one
+  ISP's /32 would share one network's fifth even with no flood.

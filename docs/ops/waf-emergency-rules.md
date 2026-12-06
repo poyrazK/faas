@@ -143,9 +143,13 @@ network that sent at least 20 checks in a 10 s window gets an equal part of
 90% of the app's rate, less what the networks sending less asked for
 (amendment 6), so a flood spread over many networks is refused network by
 network and the app's lighter clients stay checked; a network sending less
-keeps its fifth. Only a flood made entirely of networks sending under that
-(about 1,100 of them at 2 req/s) can still spend the app's whole budget;
-those requests pass unchecked (`budget`).
+keeps its fifth. While the app is under pressure, an IPv6 client's /32 is
+also held to four networks' share, so a flood spread over one /32's /48s
+is refused like one from four networks (amendment 8). A flood made entirely
+of networks sending under that (about 1,100 of them at 2 req/s) can still
+spend the app's whole budget; its checks then run on the gateway's spare
+budget (500 ms a second, shared by every app on the gateway), and only past
+that do requests pass unchecked (`budget`).
 `gatewayd_waf_emergency_exclusion_read_failures_total` counts failed reads of
 an app's exclusions; the gateway then serves the app as last read, within the
 stale window.
