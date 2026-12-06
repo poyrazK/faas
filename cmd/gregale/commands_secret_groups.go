@@ -345,7 +345,7 @@ func printSecretGroupReach(reach []api.SecretGroupReachApp, restarted []string) 
 		if len(app.OverriddenKeys) > 0 {
 			// Prod hunt r106: the app's own value wins over the group's, so
 			// "up to date" alone claimed a rotation reached it.
-			_, _ = fmt.Fprintf(osStdout, "    keeps its own value for %s; the group's value does not reach it (gregale env unset %s KEY --scope %s to use the group's)\n",
+			_, _ = fmt.Fprintf(osStdout, "    keeps its own value for %s; the group's value does not reach it (gregale env unset %s KEY --env %s to use the group's)\n",
 				strings.Join(app.OverriddenKeys, ", "), app.App, app.Scope)
 		}
 	}
