@@ -62,7 +62,10 @@
 // start saves downloads into /workspace/downloads, each at most
 // GREGALE_BROWSER_DOWNLOAD_MAX_MB (vmmd sets the plan's; 0 denies them).
 // GREGALE_BROWSER_LOCALE, GREGALE_BROWSER_TIMEZONE and GREGALE_BROWSER_GEO
-// (lat,long,accuracy) set what pages see (ADR-20261204171327 §3).
+// (lat,long,accuracy) set what pages see (ADR-20261204171327 §3);
+// GREGALE_BROWSER_VIEWPORT (WxH@scale), GREGALE_BROWSER_MOBILE and
+// GREGALE_BROWSER_USER_AGENT_B64 set the device they render as
+// (ADR-20261205144118 §3).
 //
 // Only Node built-ins: it runs from the read-only agent-base drive0.
 import { execFileSync, spawn } from 'node:child_process';
@@ -226,7 +229,7 @@ function launch(profile, extra, settings = localeSettings()) {
   // namespaces for Chromium's own. The background flags keep Chromium from
   // calling home (updates, sync, metrics) through the session's egress.
   const args = ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run',
-    '--no-default-browser-check', '--window-size=1280,800', '--disable-background-networking', '--disable-component-update', '--disable-sync',
+    '--no-default-browser-check', windowSizeArg(settings), '--disable-background-networking', '--disable-component-update', '--disable-sync',
     '--disable-domain-reliability', '--metrics-recording-only', '--no-pings', '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${CDP_PORT}`,
     '--remote-allow-origins=*', `--user-data-dir=${profile}`, ...browserIdentityArgs(chromiumUserAgent(chromiumPath())),
     ...localeArgs(settings), ...extra, 'about:blank'];
@@ -251,7 +254,105 @@ export function localeSettings(env = process.env) {
   if (geo.length === 3 && geo.every(Number.isFinite) && Math.abs(geo[0]) <= 90 && Math.abs(geo[1]) <= 180 && geo[2] >= 1 && geo[2] <= 100000) {
     out.geo = { latitude: geo[0], longitude: geo[1], accuracy: geo[2] };
   }
+  return { ...out, ...deviceSettings(env) };
+}
+
+// deviceSettings reads the session's device from the start command's
+// environment (ADR-20261205144118 §3): its viewport and whether it is
+// mobile, and its user agent ({chrome} is Chromium's version). vmmd checked
+// them; a value out of bounds here is left out.
+export function deviceSettings(env = process.env) {
+  const out = {};
+  const m = /^(\d{3,4})x(\d{3,4})@(\d+(?:\.\d+)?)$/.exec(env.GREGALE_BROWSER_VIEWPORT || '');
+  if (m) {
+    const [width, height, scale] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    if (width >= 240 && width <= 3840 && height >= 240 && height <= 2160 && scale >= 1 && scale <= 4) {
+      out.viewport = { width, height, scale, mobile: env.GREGALE_BROWSER_MOBILE === '1' };
+    }
+  }
+  if (env.GREGALE_BROWSER_USER_AGENT_B64) {
+    const ua = Buffer.from(env.GREGALE_BROWSER_USER_AGENT_B64, 'base64').toString('latin1');
+    if (ua.length >= 1 && ua.length <= 512 && /^[\x20-\x7e]+$/.test(ua)) {
+      out.userAgent = ua;
+    }
+  }
   return out;
+}
+
+// windowSizeArg is Chromium's window for settings: the session's viewport,
+// else 1280×800.
+export function windowSizeArg(settings) {
+  const v = settings.viewport;
+  return v ? `--window-size=${v.width},${v.height}` : '--window-size=1280,800';
+}
+
+// sessionViewport is the size pages start at: the session's viewport, else
+// 1280×800. The live view starts there and then follows the frames.
+export function sessionViewport(settings = deviceSettings()) {
+  const v = settings.viewport;
+  return v ? { width: v.width, height: v.height } : { width: 1280, height: 800 };
+}
+
+// deviceUserAgent is template with {chrome} replaced by the Chromium
+// version desktopUA names (desktopUserAgent's), for a device user agent
+// that keeps the session's real version.
+//
+// Without a version it answers '' when template needs one: no override
+// beats a user agent with a hole in it.
+export function deviceUserAgent(template, desktopUA) {
+  const version = chromiumVersion(desktopUA);
+  if (!version && template.includes('{chrome}')) {
+    return '';
+  }
+  return template.replaceAll('{chrome}', version);
+}
+
+// chromiumVersion is the full version desktopUA (desktopUserAgent's) names,
+// or ''.
+function chromiumVersion(desktopUA) {
+  return /Chrome\/(\d+\.\d+\.\d+\.\d+)/.exec(desktopUA || '')?.[1] || '';
+}
+
+// userAgentMetadata is the client-hints identity (Sec-CH-UA-*,
+// navigator.userAgentData) for an Android device user agent, so the hints
+// say what the user agent says. Any other user agent gets none: Chromium then
+// sends no client hints, as Chrome on iOS (WebKit) does not either.
+export function userAgentMetadata(ua, desktopUA) {
+  const android = /\(Linux; Android ([\d.]+); ([^)]+)\)/.exec(ua);
+  const version = chromiumVersion(desktopUA);
+  if (!android || !version) {
+    return null;
+  }
+  const major = version.split('.')[0];
+  return {
+    brands: [{ brand: 'Chromium', version: major }, { brand: 'Not_A Brand', version: '24' }],
+    fullVersionList: [{ brand: 'Chromium', version }, { brand: 'Not_A Brand', version: '24.0.0.0' }],
+    platform: 'Android', platformVersion: android[1], architecture: '', model: android[2], mobile: /\bMobile\b/.test(ua),
+  };
+}
+
+// screenshotParams are Page.captureScreenshot's for a page whose viewport
+// is view: a high-density device is captured at one image pixel per CSS
+// pixel, so a phone's screenshot stays the size of its viewport rather than
+// three times it, and within the action's size cap.
+export function screenshotParams(view) {
+  const params = { format: 'jpeg', quality: 70 };
+  if (view && view.dpr > 1 && view.width > 0 && view.height > 0) {
+    params.clip = { x: view.x, y: view.y, width: view.width, height: view.height, scale: 1 / view.dpr };
+  }
+  return params;
+}
+
+// userAgentPlatform is navigator.platform for a user agent's device, or ''
+// to keep Chromium's.
+export function userAgentPlatform(ua) {
+  if (/\biPhone\b/.test(ua)) {
+    return 'iPhone';
+  }
+  if (/\biPad\b/.test(ua)) {
+    return 'iPad';
+  }
+  return /\bAndroid\b/.test(ua) ? 'Linux armv8l' : '';
 }
 
 // localeEnv is Chromium's environment for settings: TZ, every page's zone.
@@ -275,6 +376,10 @@ export function localeArgs(settings) {
 // browser's default context the session's settings before it runs: the
 // locale (headless Chromium formats Intl in en-US whatever --lang says) and
 // the location. The zone needs none: TZ sets it for every page.
+//
+// They also emulate the session's device (ADR-20261205144118 §3): its
+// viewport, touch for a mobile one, and its user agent, which settings
+// carries with {chrome} already replaced.
 export function localePageCommands(settings) {
   const out = [];
   if (settings.locale) {
@@ -282,6 +387,29 @@ export function localePageCommands(settings) {
   }
   if (settings.geo) {
     out.push(['Emulation.setGeolocationOverride', settings.geo]);
+  }
+  const v = settings.viewport;
+  if (v) {
+    out.push(['Emulation.setDeviceMetricsOverride', { width: v.width, height: v.height, deviceScaleFactor: v.scale, mobile: v.mobile,
+      screenWidth: v.width, screenHeight: v.height }]);
+    if (v.mobile) {
+      out.push(['Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }]);
+    }
+  }
+  if (settings.userAgent) {
+    const ua = { userAgent: settings.userAgent };
+    const platform = userAgentPlatform(settings.userAgent);
+    if (platform) {
+      ua.platform = platform;
+    }
+    if (settings.locale) {
+      // The override replaces Accept-Language too: keep the session's.
+      ua.acceptLanguage = localeArgs(settings)[1].slice('--accept-lang='.length);
+    }
+    if (settings.userAgentMetadata) {
+      ua.userAgentMetadata = settings.userAgentMetadata;
+    }
+    out.push(['Emulation.setUserAgentOverride', ua]);
   }
   return out;
 }
@@ -318,7 +446,9 @@ const localeWatch = {
 // a page whose override failed still runs. The location permission is
 // granted to every origin: the page still asks for it.
 async function watchLocale(port = CDP_PORT, settings = localeSettings()) {
-  const commands = localePageCommands(settings);
+  const desktopUA = settings.userAgent ? chromiumUserAgent(chromiumPath()) : '';
+  const ua = settings.userAgent ? deviceUserAgent(settings.userAgent, desktopUA) : '';
+  const commands = localePageCommands({ ...settings, userAgent: ua, userAgentMetadata: ua ? userAgentMetadata(ua, desktopUA) : null });
   if (commands.length === 0) {
     return;
   }
@@ -330,19 +460,24 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings()) {
       const closed = new Promise((r) => ws.addEventListener('close', r, { once: true }));
       const cdp = cdpSession(ws);
       cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo, waitingForDebugger }) => {
-        // Target.getBrowserContexts lists the contexts clients created, not
-        // the default one.
-        const apply = targetInfo?.type !== 'page'
-          ? Promise.resolve()
-          : cdp.send('Target.getBrowserContexts')
-            .then((r) => r.browserContextIds || [], () => [])
-            .then((created) => localeOwnsPage(targetInfo, created)
-              && Promise.all(commands.map(([m, p]) => cdp.send(m, p, sessionId).catch(() => {}))));
-        apply.finally(() => {
+        const run = () => {
           if (waitingForDebugger) {
             cdp.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
           }
-        });
+        };
+        if (targetInfo?.type !== 'page') {
+          run();
+          return;
+        }
+        // Target.getBrowserContexts lists the contexts clients created, not
+        // the default one.
+        cdp.send('Target.getBrowserContexts')
+          .then((r) => r.browserContextIds || [], () => [])
+          .then((created) => localeOwnsPage(targetInfo, created)
+            // The page runs once its overrides are applied, or after 5 s
+            // if one never answers, so no page stays paused for good.
+            && withinMs(Promise.all(commands.map(([m, p]) => cdp.send(m, p, sessionId).catch(() => {}))), 5_000))
+          .finally(run);
       });
       if (settings.geo) {
         await cdp.send('Browser.grantPermissions', { permissions: ['geolocation'] });
@@ -1353,7 +1488,8 @@ export async function actOn(port, args) {
       page.challenge = challenge;
     }
     if (args.screenshot) {
-      const shot = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 70 });
+      const view = await evaluate('({x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, dpr: devicePixelRatio})').catch(() => null);
+      const shot = await cdp.send('Page.captureScreenshot', screenshotParams(view));
       const image = Buffer.from(shot.data, 'base64');
       writeFileSync(args.screenshot, image, { mode: 0o600 });
       page.screenshot_bytes = image.length;
@@ -1802,7 +1938,7 @@ const LIVE_KEYS = {
 // liveInput turns one viewer message into the CDP commands that act it out
 // on the page, or null for a message that is not input. Only these shapes
 // pass; numbers are clamped to the viewport.
-export function liveInput(msg, viewport = { width: 1280, height: 800 }) {
+export function liveInput(msg, viewport = sessionViewport()) {
   const num = (v, lo, hi) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo);
   const x = num(msg.x, 0, viewport.width);
   const y = num(msg.y, 0, viewport.height);
@@ -1920,14 +2056,14 @@ export function liveServer(port, { viewers: maxViewers, fps }) {
       return;
     }
     const cdp = cdpSession(ws);
-    cast = { target: active.id, ws, cdp, viewport: { width: 1280, height: 800 } };
+    cast = { target: active.id, ws, cdp, viewport: sessionViewport() };
     const mine = cast;
     cdp.on('Page.screencastFrame', (p) => {
       if (cast !== mine) {
         return;
       }
       const m = p.metadata || {};
-      mine.viewport = { width: m.deviceWidth || 1280, height: m.deviceHeight || 800 };
+      mine.viewport = { width: m.deviceWidth || mine.viewport.width, height: m.deviceHeight || mine.viewport.height };
       const now = Date.now();
       const wait = Math.max(0, lastFrame + 1000 / fps - now);
       // Acknowledging late is how the screencast is throttled to fps.
@@ -2089,7 +2225,7 @@ header{display:flex;gap:12px;align-items:center;padding:8px 16px;border-bottom:1
 button{font:inherit;padding:6px 12px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--fg);cursor:pointer}
 button[hidden]{display:none}#tabs{display:flex;gap:6px;padding:6px 16px;overflow-x:auto;border-bottom:1px solid var(--line)}
 #tabs button{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}#tabs button.active{border-color:var(--accent)}
-main{padding:16px;display:flex;justify-content:center}#screen{max-width:100%;border:1px solid var(--line);background:#fff;outline:none}
+main{padding:16px;display:flex;justify-content:center}#screen{max-width:100%;height:auto;border:1px solid var(--line);background:#fff;outline:none}
 #screen.control{cursor:default;box-shadow:0 0 0 2px var(--accent)}#note{padding:0 16px;color:var(--muted)}
 </style></head><body>
 <header><span id="status">Connecting…</span><span id="url"></span>
@@ -2107,7 +2243,7 @@ const mods=(e)=>(e.altKey?1:0)|(e.ctrlKey?2:0)|(e.metaKey?4:0)|(e.shiftKey?8:0);
 const btn=(e)=>['left','middle','right'][e.button]||'left';
 function open(){ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
 ws.onmessage=(ev)=>{const m=JSON.parse(ev.data);if(m.type==='hello'){mode=m.mode;}else if(m.type==='control'){mode=m.mode;holder=m.holder;}
-else if(m.type==='frame'){screen.src='data:image/jpeg;base64,'+m.data;size={width:m.width,height:m.height};}
+else if(m.type==='frame'){screen.src='data:image/jpeg;base64,'+m.data;if(m.width!==size.width||m.height!==size.height){screen.width=m.width;screen.height=m.height;}size={width:m.width,height:m.height};}
 else if(m.type==='tabs'){const n=$('tabs');n.replaceChildren(...m.tabs.map((t)=>{const b=document.createElement('button');b.textContent=t.title||t.url||('Tab '+t.tab);
 b.title=t.url;if(t.active){b.className='active';$('url').textContent=t.url;}b.onclick=()=>sendj({type:'tab',tab:t.tab});return b;}));}status();};
 ws.onclose=()=>{$('status').textContent='Disconnected; reconnecting…';setTimeout(open,2000);};}
