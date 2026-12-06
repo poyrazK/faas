@@ -4080,7 +4080,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			}
 			defer func() { _ = os.Remove(path) }()
 			renderSecretScanWarnings(scanFindings, osStderr)
-			PrintProgress(os.Stderr, "packing %d file(s) from committed HEAD", n)
+			PrintProgress(osStderr, "packing %d file(s) from committed HEAD", n)
 			*tarball = path
 		}
 		// Run the source-directory auto-detect + auto-pack switch when
@@ -4160,7 +4160,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 				}
 				defer func() { _ = os.Remove(path) }()
 				renderSecretScanWarnings(scanFindings, osStderr)
-				PrintProgress(os.Stderr, "packing %d file(s) from %s", n, filepath.Base(sourceDir))
+				PrintProgress(osStderr, "packing %d file(s) from %s", n, filepath.Base(sourceDir))
 				*tarball = path
 				resolvedShape = shapeFunction
 			case shapeApp:
@@ -4186,7 +4186,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 				if fw == fwDocker {
 					*dockerfile = true
 				}
-				PrintProgress(os.Stderr, "packing %d file(s) from %s", n, filepath.Base(sourceDir))
+				PrintProgress(osStderr, "packing %d file(s) from %s", n, filepath.Base(sourceDir))
 				*tarball = path
 				resolvedShape = shapeApp
 			}
@@ -8777,7 +8777,7 @@ streamLoop:
 					if opts.prefixBuildLogs {
 						prefix = "build | "
 					}
-					_ = printTerminalSafeLines(os.Stdout, prefix, entry.Line)
+					_ = printTerminalSafeLines(osStdout, prefix, entry.Line)
 				}
 			case "stage":
 				// ADR-117 §3: server-side stage diff — drive the

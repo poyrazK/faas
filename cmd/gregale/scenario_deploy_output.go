@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -19,24 +20,47 @@ var testVerboseDeploy bool
 // deploy shows; the full log stays available with --verbose.
 const testDeployFailureTailLines = 40
 
+// lockedBuffer collects stdout and stderr together; the build log stream and
+// the stage ticker can write from different goroutines.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 type testDeployCapture struct {
-	out      io.Writer
-	previous io.Writer
-	buffer   *bytes.Buffer
-	name     string
-	started  time.Time
+	out            io.Writer
+	previousStdout io.Writer
+	previousStderr io.Writer
+	buffer         *lockedBuffer
+	name           string
+	started        time.Time
 }
 
 // beginTestDeployCapture redirects deploy output for one workload. out is
-// where the run's own progress lines go. With --verbose or --json (whose
-// deploy output already goes to stderr) nothing is captured.
+// where the run's own progress lines go. Both streams are captured: the build
+// log goes to stdout, while packing, upload and recovery hints go to stderr,
+// and a failed deploy's tail should show its error lines as well. With
+// --verbose or --json (whose deploy output already goes to stderr) nothing
+// is captured.
 func beginTestDeployCapture(out io.Writer, name string) *testDeployCapture {
 	c := &testDeployCapture{out: out, name: name, started: time.Now()}
 	if testVerboseDeploy || jsonOutput {
 		return c
 	}
-	c.previous, c.buffer = osStdout, &bytes.Buffer{}
-	osStdout = c.buffer
+	c.previousStdout, c.previousStderr, c.buffer = osStdout, osStderr, &lockedBuffer{}
+	osStdout, osStderr = c.buffer, c.buffer
 	_, _ = fmt.Fprintf(out, "  deploying %s…\n", name)
 	return c
 }
@@ -45,7 +69,7 @@ func (c *testDeployCapture) finish(ok bool) {
 	if c.buffer == nil {
 		return
 	}
-	osStdout = c.previous
+	osStdout, osStderr = c.previousStdout, c.previousStderr
 	if ok {
 		_, _ = fmt.Fprintf(c.out, "  deployed %s (%s)\n", c.name, time.Since(c.started).Round(100*time.Millisecond))
 		return
