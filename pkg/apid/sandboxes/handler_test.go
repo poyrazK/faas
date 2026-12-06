@@ -33,10 +33,11 @@ const (
 // sessions count against QueuedMax, only live sessions change, a queued one
 // closes and a claimed one gets a close request.
 type fakeStore struct {
-	mu       sync.Mutex
-	now      func() time.Time
-	sessions []agentstore.Sandbox
-	admitted agentstore.SandboxAdmission
+	cliAppGrants bool
+	mu           sync.Mutex
+	now          func() time.Time
+	sessions     []agentstore.Sandbox
+	admitted     agentstore.SandboxAdmission
 	// egress is the account's default egress policy.
 	egress agentstore.SandboxEgressPolicy
 	queued int // queued agent runs, which share the cap
@@ -90,6 +91,10 @@ type fakeStore struct {
 	challengeChannels map[string][]string
 	// orgProfiles are each organization namespace's browser profiles.
 	orgProfiles map[string][]agentstore.BrowserProfile
+}
+
+func (f *fakeStore) SandboxCLIAppGrantsEnabled(context.Context) (bool, error) {
+	return f.cliAppGrants, nil
 }
 
 func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmission) (agentstore.Sandbox, error) {
@@ -348,7 +353,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f := &fixture{signer: sandboxtoken.NewVerifier(issuer.PublicKey()), now: time.Unix(1_800_000_000, 0).UTC()}
 	clock := func() time.Time { return f.now }
-	f.store = &fakeStore{now: clock}
+	f.store = &fakeStore{now: clock, cliAppGrants: true}
 	f.h = &sandboxes.Handler{Store: f.store, Tokens: issuer, Now: clock, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Audit: func(_ context.Context, action, _ string, _ map[string]any) { f.audits = append(f.audits, action) }}
 	return f

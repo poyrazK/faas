@@ -24,6 +24,12 @@ CREATE TABLE api_keys (
  status text NOT NULL,
  expires_at timestamptz
 );
+CREATE TABLE runtime_config_entries (
+ config_key text NOT NULL,
+ scope text NOT NULL,
+ scope_id text NOT NULL,
+ effective_value jsonb
+);
 CREATE TABLE notification_channels (
  id uuid NOT NULL,
  account_id uuid NOT NULL
@@ -262,6 +268,11 @@ CREATE TABLE sandbox_sessions (
  node_id text,
  placed_node_id text CHECK (placed_node_id IS NULL OR (char_length(placed_node_id) >= 1 AND char_length(placed_node_id) <= 128)),
  placed_instance_id text,
+ requires_app_read boolean NOT NULL DEFAULT false,
+ pinned_template_rootfs_key text,
+ pinned_template_start_cmd text,
+ pinned_template_ready_cmd text,
+ pinned_template_ready_timeout_s integer,
  instance_id text,
  close_requested_at timestamptz,
  last_activity_at timestamptz NOT NULL DEFAULT now(),
@@ -441,7 +452,8 @@ CREATE TABLE sandbox_workspace_snapshots (
  expires_at timestamptz NOT NULL,
  delete_requested_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
- ready_at timestamptz
+ ready_at timestamptz,
+ requires_app_read boolean NOT NULL DEFAULT false
 );
 CREATE TABLE sandbox_browser_profiles (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

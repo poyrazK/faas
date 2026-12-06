@@ -165,6 +165,31 @@ Control-plane credentials need personal app-read access to enter a linked
 session or share its data-plane access. A grant made with an API key stops
 serving app reads when that key expires or is revoked.
 
+Sessions that use a linked app or a protected workspace snapshot boot the
+template build and commands selected at creation. Forks and restored
+workspaces carry the app-read requirement. Purging a linked app ends its grant
+and leaves that access requirement on the session and its copies.
+
+The global hot runtime setting `sandbox_cli_app_grants_enabled` defaults to
+`false`. Leave it off during the rollout. Enable it only after every apid
+replica and the agentd, schedd, vmmd, and secretd instances serving sandboxes
+run the updated release. Drain sessions issued by earlier builds of this
+feature before enabling app grants. The CLI's sandbox identity works with
+this setting off.
+
+Before rolling back to a release without these access checks, turn the setting
+off and confirm it is applied. Keep the updated control plane serving sandbox
+requests until all protected sessions have ended and all protected workspace
+snapshots have been removed or expired and swept. Both counts below must be zero
+before serving sandbox traffic from the older release.
+
+```sql
+SELECT count(*) FROM sandbox_sessions
+WHERE requires_app_read AND state NOT IN ('closed', 'failed', 'expired');
+
+SELECT count(*) FROM sandbox_workspace_snapshots WHERE requires_app_read;
+```
+
 - `gregale status` shows the app and its live deployment in the default
   environment.
 - `gregale deployments --limit 10` shows recent deployments.

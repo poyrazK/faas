@@ -64,7 +64,7 @@ func TestSandboxCLIAppExecutionAccess(t *testing.T) {
 				t.Fatalf("create sandbox: %d", code)
 			}
 			f.store.sessions[0].State = agentstore.SandboxReady
-			f.store.sessions[0].CLIAppLinked = tc.linked
+			f.store.sessions[0].RequiresAppRead = tc.linked
 			r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/"+sb.ID, nil)
 			r.SetPathValue("id", sb.ID)
 			r = r.WithContext(middleware.WithPrincipal(r.Context(), pro(), &state.APIKey{ID: sandboxCLIAccountKeyID, Scopes: tc.scopes}, nil))
@@ -74,5 +74,17 @@ func TestSandboxCLIAppExecutionAccess(t *testing.T) {
 				t.Fatalf("execution response = %d %s", w.Code, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestSandboxCLIAppAdmissionWaitsForActivation(t *testing.T) {
+	f := newFixture(t)
+	f.store.cliAppGrants = false
+	r := httptest.NewRequest(http.MethodPost, "/v1/sandboxes", strings.NewReader(`{"preset":"codex","cli_app":"my-app"}`))
+	r = r.WithContext(middleware.WithPrincipal(r.Context(), pro(), nil, nil))
+	w := httptest.NewRecorder()
+	f.h.Create(w, r, pro())
+	if w.Code != http.StatusNotImplemented || len(f.store.sessions) != 0 {
+		t.Fatalf("unactivated create = %d %s", w.Code, w.Body.String())
 	}
 }

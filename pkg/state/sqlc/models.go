@@ -18502,21 +18502,26 @@ type SandboxSession struct {
 	// ADR-20261124075005: a desktop session's screen as WIDTHxHEIGHT; agentd starts gregale-desktop at it. NULL: not a desktop.
 	DesktopResolution pgtype.Text
 	// ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.
-	EgressProxyID        pgtype.UUID
-	MaxActions           pgtype.Int4
-	Locale               pgtype.Text
-	Timezone             pgtype.Text
-	GeoLatitude          pgtype.Float8
-	GeoLongitude         pgtype.Float8
-	GeoAccuracyM         pgtype.Int4
-	Device               pgtype.Text
-	ViewportWidth        pgtype.Int4
-	ViewportHeight       pgtype.Int4
-	ViewportScale        pgtype.Float8
-	ViewportMobile       pgtype.Bool
-	UserAgent            pgtype.Text
-	BrowserCaptureBodies bool
-	PlacedInstanceID     pgtype.Text
+	EgressProxyID               pgtype.UUID
+	MaxActions                  pgtype.Int4
+	Locale                      pgtype.Text
+	Timezone                    pgtype.Text
+	GeoLatitude                 pgtype.Float8
+	GeoLongitude                pgtype.Float8
+	GeoAccuracyM                pgtype.Int4
+	Device                      pgtype.Text
+	ViewportWidth               pgtype.Int4
+	ViewportHeight              pgtype.Int4
+	ViewportScale               pgtype.Float8
+	ViewportMobile              pgtype.Bool
+	UserAgent                   pgtype.Text
+	BrowserCaptureBodies        bool
+	PlacedInstanceID            pgtype.Text
+	RequiresAppRead             bool
+	PinnedTemplateRootfsKey     pgtype.Text
+	PinnedTemplateStartCmd      pgtype.Text
+	PinnedTemplateReadyCmd      pgtype.Text
+	PinnedTemplateReadyTimeoutS pgtype.Int4
 }
 
 type SandboxSessionCapture struct {
@@ -18638,6 +18643,7 @@ type SandboxWorkspaceSnapshot struct {
 	DeleteRequestedAt pgtype.Timestamptz
 	CreatedAt         pgtype.Timestamptz
 	ReadyAt           pgtype.Timestamptz
+	RequiresAppRead   bool
 }
 
 // Named analytics queries per environment; digests and threshold alerts run by meterd (ADR-20261122190000).

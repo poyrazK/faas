@@ -52,7 +52,7 @@ func SandboxTerminal(state string) bool {
 // Sandbox is one session.
 type Sandbox struct {
 	ID               string
-	CLIAppLinked     bool
+	RequiresAppRead  bool
 	AccountID        string
 	TenantID         string
 	Kind             string
@@ -123,6 +123,10 @@ type SandboxAdmission struct {
 	// CLIAppIssuerKeyID is the stored API key that delegated app reads.
 	// An empty ID denotes an authenticated account session.
 	CLIAppIssuerKeyID string
+	// AppReadAllowed is the control plane's authorization for protected workspace data.
+	AppReadAllowed bool
+	// TemplatePin is the template revision read by the admitting control plane.
+	TemplatePin *SandboxTemplatePin
 	// EgressProxyID is the customer egress proxy a web session leaves
 	// through (ADR-20261202083459 §1).
 	EgressProxyID string
@@ -183,6 +187,12 @@ type SandboxAdmission struct {
 	BrowserProfile *BrowserProfileClaim
 	// Record records the session's browser (ADR-20261201081510 §2).
 	Record bool
+}
+
+// SandboxTemplatePin identifies the build and commands approved at admission.
+type SandboxTemplatePin struct {
+	RootfsKey string
+	SandboxTemplateSpec
 }
 
 // SandboxFilter narrows a session listing. Before pages backwards from a
@@ -254,10 +264,28 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if err := s.checkTenant(ctx, tx, a.AccountID, a.TenantID); err != nil {
 		return "", err
 	}
+	requiresAppRead := a.CLIApp != ""
+	if requiresAppRead {
+		if a.TenantID != "" || a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID) {
+			return "", ErrSandboxCLIApp
+		}
+		active, err := s.q.SandboxCLIAppGrantsEnabled(ctx, tx)
+		if err != nil {
+			return "", fmt.Errorf("read sandbox CLI grant activation: %w", err)
+		}
+		if !active {
+			return "", ErrSandboxCLIAppGrantsDisabled
+		}
+	}
 	if a.WorkspaceSnapshotID != "" {
-		if err := s.usableSnapshot(ctx, tx, a.AccountID, a.WorkspaceSnapshotID); err != nil {
+		protected, err := s.usableSnapshot(ctx, tx, a.AccountID, a.WorkspaceSnapshotID)
+		if err != nil {
 			return "", err
 		}
+		requiresAppRead = requiresAppRead || protected
+	}
+	if requiresAppRead && (!a.AppReadAllowed || a.TenantID != "") {
+		return "", ErrSandboxAppReadRequired
 	}
 	if a.EgressProxyID != "" {
 		// Delete holds the same lock (ADR-20261202083459 §3).
@@ -295,7 +323,17 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		ImageRef: optText(a.ImageRef), ImageJobID: optText(a.ImageJobID), TemplateID: optText(a.TemplateID), Browser: a.Browser,
 		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
 		EgressProxyID: optText(a.EgressProxyID), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
-		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies}
+		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, RequiresAppRead: requiresAppRead}
+	if requiresAppRead && a.TemplateID != "" {
+		pin := a.TemplatePin
+		if pin == nil || pin.RootfsKey == "" {
+			return "", ErrSandboxCLIApp
+		}
+		params.PinnedTemplateRootfsKey = optText(pin.RootfsKey)
+		params.PinnedTemplateStartCmd = optText(pin.StartCmd)
+		params.PinnedTemplateReadyCmd = optText(pin.ReadyCmd)
+		params.PinnedTemplateReadyTimeoutS = optInt(pin.ReadyTimeoutSec)
+	}
 	params.GeoLatitude, params.GeoLongitude, params.GeoAccuracyM = a.Locale.geoParams()
 	params.Device, params.UserAgent = optText(a.Device.Device), optText(a.Device.UserAgent)
 	params.ViewportWidth, params.ViewportHeight, params.ViewportScale, params.ViewportMobile = a.Device.viewportParams()
@@ -307,9 +345,6 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		return "", fmt.Errorf("insert sandbox session: %w", err)
 	}
 	if a.CLIApp != "" {
-		if a.TenantID != "" || a.CLIAppIssuerKeyID != "" && !isUUID(a.CLIAppIssuerKeyID) {
-			return "", ErrSandboxCLIApp
-		}
 		n, err := s.q.InsertSandboxCLIApp(ctx, tx, sqlc.InsertSandboxCLIAppParams{
 			SessionID: id, AccountID: a.AccountID, Slug: a.CLIApp, IssuerKeyID: a.CLIAppIssuerKeyID,
 			IssuedByAccountSession: a.CLIAppIssuerKeyID == "",
@@ -543,7 +578,7 @@ func (s *Store) SandboxSessionRequests(ctx context.Context, log *slog.Logger) (<
 }
 
 func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
-	sb := Sandbox{ID: row.ID, CLIAppLinked: row.CliAppLinked, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
+	sb := Sandbox{ID: row.ID, RequiresAppRead: row.RequiresAppRead, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
 		RAMMB: int(row.RamMb), NetworkMode: row.NetworkMode, State: row.State, IdleTimeoutSec: int(row.IdleTimeoutSec),
 		ExpiresAt: row.ExpiresAt.Time.UTC(), OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String,
 		CloseRequestedAt: optTime(row.CloseRequestedAt), LastActivityAt: row.LastActivityAt.Time.UTC(),

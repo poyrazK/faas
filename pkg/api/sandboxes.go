@@ -18,6 +18,9 @@ import (
 	"time"
 )
 
+// SandboxCLIAppGrantsKey controls admission and use of sandbox app grants.
+const SandboxCLIAppGrantsKey = "sandbox_cli_app_grants_enabled"
+
 // Sandbox session kinds and network modes (ADR-20261027090013 §1, §6).
 const (
 	SandboxKindEphemeral     = "ephemeral"

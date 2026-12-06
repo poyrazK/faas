@@ -116,3 +116,45 @@ func TestSandboxFromATemplate(t *testing.T) {
 		t.Fatalf("claim = %+v, %v, %v", claim, found, err)
 	}
 }
+
+func TestSandboxCLIUsesPinnedTemplateRevision(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := t.Context()
+	setSandboxCLIAppGrants(t, pool, true)
+	var templateAppID string
+	if err := pool.QueryRow(ctx, `INSERT INTO apps (account_id, slug) VALUES ($1, 'sbt-0123456789ab') RETURNING id::text`, account).Scan(&templateAppID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO apps (account_id, slug) VALUES ($1, 'mine')`, account); err != nil {
+		t.Fatal(err)
+	}
+	const approvedRoot = "apps/sbt-0123456789ab/approved.ext4"
+	if _, err := pool.Exec(ctx, `INSERT INTO deployments (app_id, status, rootfs_key) VALUES ($1, 'live', $2)`, templateAppID, approvedRoot); err != nil {
+		t.Fatal(err)
+	}
+	templateID, err := s.CreateSandboxTemplate(ctx, account, "tools", templateAppID,
+		agents.SandboxTemplateSpec{StartCmd: "original-start", ReadyTimeoutSec: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, err := s.SandboxTemplate(ctx, account, "tools")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := admitSandbox(t, s, agents.SandboxAdmission{
+		CLIApp: "mine", Preset: "template", ImageRef: "template:tools", TemplateID: templateID,
+		TemplatePin: &agents.SandboxTemplatePin{RootfsKey: revision.LiveRootfsKey, SandboxTemplateSpec: revision.SandboxTemplateSpec},
+	})
+	if err := s.UpdateSandboxTemplateSpec(ctx, account, "tools", agents.SandboxTemplateSpec{StartCmd: "later-start", ReadyCmd: "later-ready", ReadyTimeoutSec: 30}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO deployments (app_id, status, rootfs_key, created_at)
+		VALUES ($1, 'live', 'apps/sbt-0123456789ab/later.ext4', now()+interval '1 minute')`, templateAppID); err != nil {
+		t.Fatal(err)
+	}
+	claim, found, err := s.ClaimSandbox(ctx, "agentd", "tok", ttl, maxLive(5))
+	if err != nil || !found || claim.ID != sb.ID || claim.ImageKey != approvedRoot || claim.ImageMissing ||
+		claim.StartCmd != "original-start" || claim.ReadyCmd != "" || claim.ReadyTimeout != 10*time.Second {
+		t.Fatalf("pinned claim = %+v, %v, %v", claim, found, err)
+	}
+}

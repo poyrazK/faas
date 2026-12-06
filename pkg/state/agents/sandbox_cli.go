@@ -13,6 +13,17 @@ import (
 // ErrSandboxCLIApp means a linked app was unavailable for delegation.
 var ErrSandboxCLIApp = errors.New("sandbox CLI app unavailable")
 
+// ErrSandboxCLIAppGrantsDisabled means the deployment has not activated app grants.
+var ErrSandboxCLIAppGrantsDisabled = errors.New("sandbox CLI app grants are disabled")
+
+// ErrSandboxAppReadRequired protects data imported from a linked session.
+var ErrSandboxAppReadRequired = errors.New("sandbox data requires personal app read access")
+
+// SandboxCLIAppGrantsEnabled reads the shared activation setting.
+func (s *Store) SandboxCLIAppGrantsEnabled(ctx context.Context) (bool, error) {
+	return s.q.SandboxCLIAppGrantsEnabled(ctx, s.pool)
+}
+
 // SandboxCLIApp is the personal app the live sandbox can read, if any.
 type SandboxCLIApp struct {
 	ID     string

@@ -168,7 +168,7 @@ SELECT EXISTS (
     SELECT 1 FROM sandbox_sessions s JOIN sandbox_templates t ON t.id = s.template_id
      WHERE t.app_id = sqlc.arg(app_id)::uuid
        AND (s.node_id = sqlc.arg(node_id)::text OR s.placed_node_id = sqlc.arg(node_id)::text)
-       AND s.state IN ('starting', 'ready', 'frozen')
+       AND s.state IN ('starting', 'ready', 'frozen', 'resuming')
 ) AS runs;
 
 -- name: NodeBuildsDeployment :one

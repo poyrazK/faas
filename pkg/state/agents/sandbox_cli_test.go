@@ -4,12 +4,27 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state/agents"
 )
 
+func setSandboxCLIAppGrants(t *testing.T, pool *pgxpool.Pool, enabled bool) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO runtime_config_entries (config_key, scope, scope_id, effective_value)
+		VALUES ('sandbox_cli_app_grants_enabled', 'global', '', to_jsonb($1::boolean))
+		ON CONFLICT (config_key, scope, scope_id) DO UPDATE SET effective_value=excluded.effective_value`, enabled); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSandboxCLIAppBinding(t *testing.T) {
 	pool := open(t)
+	setSandboxCLIAppGrants(t, pool, true)
 	ctx := context.Background()
 	s := agents.New(pool)
 	const appID = "12345678-1111-1111-1111-111111111111"
@@ -94,6 +109,7 @@ func TestSandboxCLIAppBinding(t *testing.T) {
 
 func TestSandboxCLIKeyBoundGrant(t *testing.T) {
 	pool := open(t)
+	setSandboxCLIAppGrants(t, pool, true)
 	ctx := t.Context()
 	s := agents.New(pool)
 	const appID = "12345678-1111-1111-1111-111111111111"
@@ -109,7 +125,7 @@ func TestSandboxCLIKeyBoundGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	sb := admitSandbox(t, s, agents.SandboxAdmission{CLIApp: "mine", CLIAppIssuerKeyID: keyID})
-	if !sb.CLIAppLinked {
+	if !sb.RequiresAppRead {
 		t.Fatal("the sandbox did not expose its link to the control plane")
 	}
 	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='ready', node_id='node', instance_id='instance',
@@ -143,6 +159,7 @@ func TestSandboxCLIKeyBoundGrant(t *testing.T) {
 
 func TestSandboxCLIPersistentPauseRetry(t *testing.T) {
 	pool := open(t)
+	setSandboxCLIAppGrants(t, pool, true)
 	ctx := context.Background()
 	s := agents.New(pool)
 	const appID = "12345678-1111-1111-1111-111111111111"
@@ -187,5 +204,101 @@ func TestSandboxCLIPersistentPauseRetry(t *testing.T) {
 				t.Fatalf("expired lease retained CLI access: %v", err)
 			}
 		})
+	}
+}
+
+func TestSandboxCLIAccessSurvivesPurgeAndCopies(t *testing.T) {
+	pool := open(t)
+	ctx := t.Context()
+	s := agents.New(pool)
+	const appID = "12345678-1111-1111-1111-111111111111"
+	if _, err := pool.Exec(ctx, `INSERT INTO apps (id, account_id, slug) VALUES ($1, $2, 'mine')`, appID, account); err != nil {
+		t.Fatal(err)
+	}
+	admission := sandboxAdmission(agents.SandboxAdmission{CLIApp: "mine"})
+	if _, err := s.CreateSandbox(ctx, admission); !errors.Is(err, agents.ErrSandboxCLIAppGrantsDisabled) {
+		t.Fatalf("create before activation = %v", err)
+	}
+	setSandboxCLIAppGrants(t, pool, true)
+	sb := admitSandbox(t, s, admission)
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='ready', node_id='node', instance_id='instance',
+		lease_token='test', lease_expires_at=now()+interval '1 minute' WHERE id=$1`, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	setSandboxCLIAppGrants(t, pool, false)
+	if app, err := s.SandboxCLIBinding(ctx, account, sb.ID, "node", "instance"); err != nil || app.ID != "" {
+		t.Fatalf("binding while disabled = %+v, %v", app, err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM apps WHERE id=$1`, appID); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := s.Sandbox(ctx, account, sb.ID)
+	if err != nil || !parent.RequiresAppRead {
+		t.Fatalf("sandbox after app purge = %+v, %v", parent, err)
+	}
+	forks, err := s.ForkSandbox(ctx, agents.SandboxForkAdmission{AccountID: account, SourceID: sb.ID, Count: 1,
+		Kind: sb.Kind, QueuedMax: 10, ExpiresAt: time.Now().Add(time.Hour)})
+	if err != nil || len(forks) != 1 || !forks[0].RequiresAppRead {
+		t.Fatalf("fork protection = %+v, %v", forks, err)
+	}
+	snapshot, err := reserve(t, s, sb.ID, 1024, 2048, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteSandboxSnapshot(ctx, snapshot.ID, 1, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"); err != nil {
+		t.Fatal(err)
+	}
+	restore := sandboxAdmission(agents.SandboxAdmission{WorkspaceSnapshotID: snapshot.ID})
+	if _, err := s.CreateSandbox(ctx, restore); !errors.Is(err, agents.ErrSandboxAppReadRequired) {
+		t.Fatalf("restore without app read scope = %v", err)
+	}
+	restore.AppReadAllowed = true
+	child := admitSandbox(t, s, restore)
+	if !child.RequiresAppRead {
+		t.Fatalf("restored sandbox lost protection: %+v", child)
+	}
+}
+
+func TestSandboxCLIBackfillsPriorCopies(t *testing.T) {
+	pool := open(t)
+	ctx := t.Context()
+	s := agents.New(pool)
+	parent := admitSandbox(t, s, agents.SandboxAdmission{})
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='ready' WHERE id=$1`, parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	forks, err := s.ForkSandbox(ctx, agents.SandboxForkAdmission{AccountID: account, SourceID: parent.ID, Count: 1,
+		Kind: parent.Kind, QueuedMax: 10, ExpiresAt: time.Now().Add(time.Hour)})
+	if err != nil || len(forks) != 1 {
+		t.Fatalf("fork setup = %+v, %v", forks, err)
+	}
+	snapshot, err := reserve(t, s, forks[0].ID, 1024, 2048, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteSandboxSnapshot(ctx, snapshot.ID, 1, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"); err != nil {
+		t.Fatal(err)
+	}
+	restored := admitSandbox(t, s, agents.SandboxAdmission{WorkspaceSnapshotID: snapshot.ID})
+	if _, err := pool.Exec(ctx, `WITH app AS (INSERT INTO apps (account_id, slug) VALUES ($2, 'prior') RETURNING id)
+		INSERT INTO sandbox_cli_apps (sandbox_id, app_id) SELECT $1, id FROM app`, parent.ID, account); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := migrations.FS.ReadFile("20261206175010200_sandbox_app_read_backfill.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pgtest.ExecMigration(ctx, t, pool, string(raw), true); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{parent.ID, forks[0].ID, restored.ID} {
+		sb, err := s.Sandbox(ctx, account, id)
+		if err != nil || !sb.RequiresAppRead {
+			t.Fatalf("backfilled sandbox %s = %+v, %v", id, sb, err)
+		}
+	}
+	_, err = s.CreateSandbox(ctx, sandboxAdmission(agents.SandboxAdmission{WorkspaceSnapshotID: snapshot.ID}))
+	if !errors.Is(err, agents.ErrSandboxAppReadRequired) {
+		t.Fatalf("restore from backfilled snapshot = %v", err)
 	}
 }

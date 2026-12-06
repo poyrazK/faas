@@ -486,7 +486,7 @@ SELECT EXISTS (
     SELECT 1 FROM sandbox_sessions s JOIN sandbox_templates t ON t.id = s.template_id
      WHERE t.app_id = $1::uuid
        AND (s.node_id = $2::text OR s.placed_node_id = $2::text)
-       AND s.state IN ('starting', 'ready', 'frozen')
+       AND s.state IN ('starting', 'ready', 'frozen', 'resuming')
 ) AS runs
 `
 

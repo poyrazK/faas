@@ -39,6 +39,8 @@ func open(t *testing.T) *pgxpool.Pool {
 			personal_owner_account_id uuid, deleted_pending boolean NOT NULL DEFAULT false);
 		CREATE TABLE api_keys (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL,
 			scopes text[] NOT NULL, status text NOT NULL DEFAULT 'active', expires_at timestamptz);
+		CREATE TABLE runtime_config_entries (config_key text NOT NULL, scope text NOT NULL, scope_id text NOT NULL,
+			effective_value jsonb, PRIMARY KEY (config_key,scope,scope_id));
 		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
 		CREATE TABLE platform_tenants (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts(id), status text NOT NULL,
 			UNIQUE (account_id, id));
@@ -101,7 +103,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		// browser network capture (kind CHECK v5, browser_capture_bodies).
 		"20261203092001501_sandbox_actions_desktop_tree.sql", "20261203092010122_sandbox_actions_desktop_tree_validate.sql",
 		"20261206084319100_sandbox_browser_capture.sql", "20261206084319200_sandbox_browser_capture_validate.sql",
-		"20261206173033100_sandbox_cli_apps.sql", "20261206173033200_sandbox_cli_authorization.sql"} {
+		"20261206173033100_sandbox_cli_apps.sql", "20261206173033200_sandbox_cli_authorization.sql",
+		"20261206175010100_sandbox_app_read_boundaries.sql", "20261206175010200_sandbox_app_read_backfill.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

@@ -309,6 +309,13 @@ type PlatformTenant struct {
 	Status    string
 }
 
+type RuntimeConfigEntry struct {
+	ConfigKey      string
+	Scope          string
+	ScopeID        string
+	EffectiveValue []byte
+}
+
 type SandboxAction struct {
 	ID              pgtype.UUID
 	SessionID       pgtype.UUID
@@ -452,72 +459,77 @@ type SandboxPort struct {
 }
 
 type SandboxSession struct {
-	ID                   pgtype.UUID
-	AccountID            pgtype.UUID
-	TenantID             pgtype.UUID
-	Kind                 string
-	Preset               string
-	RamMb                int32
-	NetworkMode          string
-	State                string
-	IdleTimeoutSec       int32
-	ExpiresAt            pgtype.Timestamptz
-	Labels               []byte
-	OutcomeCode          pgtype.Text
-	OutcomeMessage       pgtype.Text
-	LeaseOwner           pgtype.Text
-	LeaseToken           pgtype.Text
-	LeaseExpiresAt       pgtype.Timestamptz
-	NodeID               pgtype.Text
-	PlacedNodeID         pgtype.Text
-	PlacedInstanceID     pgtype.Text
-	InstanceID           pgtype.Text
-	CloseRequestedAt     pgtype.Timestamptz
-	LastActivityAt       pgtype.Timestamptz
-	CreatedAt            pgtype.Timestamptz
-	UpdatedAt            pgtype.Timestamptz
-	ClosedAt             pgtype.Timestamptz
-	WorkspaceSnapshotID  pgtype.UUID
-	TemplateID           pgtype.UUID
-	BrowserProfileID     pgtype.UUID
-	BrowserProfileMode   pgtype.Text
-	ImageRef             pgtype.Text
-	ImageJobID           pgtype.UUID
-	EgressAllow          []string
-	EgressDeny           []string
-	Browser              bool
-	Record               bool
-	TaskKind             pgtype.Text
-	TaskUrl              pgtype.Text
-	TaskMaxChars         pgtype.Int4
-	TaskExitCode         pgtype.Int4
-	TaskOutput           []byte
-	Vcpu                 pgtype.Int2
-	VolumeGb             pgtype.Int4
-	ForkCaptureID        pgtype.UUID
-	ForkRequestedAt      pgtype.Timestamptz
-	ForkLocalRefusedAt   pgtype.Timestamptz
-	PauseRequestedAt     pgtype.Timestamptz
-	ResumeRequestedAt    pgtype.Timestamptz
-	PausedAt             pgtype.Timestamptz
-	Durability           pgtype.Text
-	ResumedCold          bool
-	ForkedFrom           pgtype.UUID
-	ResumeNotBefore      pgtype.Timestamptz
-	EgressProxyID        pgtype.UUID
-	MaxActions           pgtype.Int4
-	Locale               pgtype.Text
-	Timezone             pgtype.Text
-	GeoLatitude          pgtype.Float8
-	GeoLongitude         pgtype.Float8
-	GeoAccuracyM         pgtype.Int4
-	Device               pgtype.Text
-	ViewportWidth        pgtype.Int4
-	ViewportHeight       pgtype.Int4
-	ViewportScale        pgtype.Float8
-	ViewportMobile       pgtype.Bool
-	UserAgent            pgtype.Text
-	BrowserCaptureBodies bool
+	ID                          pgtype.UUID
+	AccountID                   pgtype.UUID
+	TenantID                    pgtype.UUID
+	Kind                        string
+	Preset                      string
+	RamMb                       int32
+	NetworkMode                 string
+	State                       string
+	IdleTimeoutSec              int32
+	ExpiresAt                   pgtype.Timestamptz
+	Labels                      []byte
+	OutcomeCode                 pgtype.Text
+	OutcomeMessage              pgtype.Text
+	LeaseOwner                  pgtype.Text
+	LeaseToken                  pgtype.Text
+	LeaseExpiresAt              pgtype.Timestamptz
+	NodeID                      pgtype.Text
+	PlacedNodeID                pgtype.Text
+	PlacedInstanceID            pgtype.Text
+	RequiresAppRead             bool
+	PinnedTemplateRootfsKey     pgtype.Text
+	PinnedTemplateStartCmd      pgtype.Text
+	PinnedTemplateReadyCmd      pgtype.Text
+	PinnedTemplateReadyTimeoutS pgtype.Int4
+	InstanceID                  pgtype.Text
+	CloseRequestedAt            pgtype.Timestamptz
+	LastActivityAt              pgtype.Timestamptz
+	CreatedAt                   pgtype.Timestamptz
+	UpdatedAt                   pgtype.Timestamptz
+	ClosedAt                    pgtype.Timestamptz
+	WorkspaceSnapshotID         pgtype.UUID
+	TemplateID                  pgtype.UUID
+	BrowserProfileID            pgtype.UUID
+	BrowserProfileMode          pgtype.Text
+	ImageRef                    pgtype.Text
+	ImageJobID                  pgtype.UUID
+	EgressAllow                 []string
+	EgressDeny                  []string
+	Browser                     bool
+	Record                      bool
+	TaskKind                    pgtype.Text
+	TaskUrl                     pgtype.Text
+	TaskMaxChars                pgtype.Int4
+	TaskExitCode                pgtype.Int4
+	TaskOutput                  []byte
+	Vcpu                        pgtype.Int2
+	VolumeGb                    pgtype.Int4
+	ForkCaptureID               pgtype.UUID
+	ForkRequestedAt             pgtype.Timestamptz
+	ForkLocalRefusedAt          pgtype.Timestamptz
+	PauseRequestedAt            pgtype.Timestamptz
+	ResumeRequestedAt           pgtype.Timestamptz
+	PausedAt                    pgtype.Timestamptz
+	Durability                  pgtype.Text
+	ResumedCold                 bool
+	ForkedFrom                  pgtype.UUID
+	ResumeNotBefore             pgtype.Timestamptz
+	EgressProxyID               pgtype.UUID
+	MaxActions                  pgtype.Int4
+	Locale                      pgtype.Text
+	Timezone                    pgtype.Text
+	GeoLatitude                 pgtype.Float8
+	GeoLongitude                pgtype.Float8
+	GeoAccuracyM                pgtype.Int4
+	Device                      pgtype.Text
+	ViewportWidth               pgtype.Int4
+	ViewportHeight              pgtype.Int4
+	ViewportScale               pgtype.Float8
+	ViewportMobile              pgtype.Bool
+	UserAgent                   pgtype.Text
+	BrowserCaptureBodies        bool
 }
 
 type SandboxSessionCapture struct {
@@ -635,6 +647,7 @@ type SandboxWorkspaceSnapshot struct {
 	DeleteRequestedAt pgtype.Timestamptz
 	CreatedAt         pgtype.Timestamptz
 	ReadyAt           pgtype.Timestamptz
+	RequiresAppRead   bool
 }
 
 type WorkflowEvent struct {

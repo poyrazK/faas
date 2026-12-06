@@ -32,6 +32,7 @@ import (
 // Store is the state the handlers need; *agentstore.Store implements it.
 type Store interface {
 	CreateSandbox(ctx context.Context, a agentstore.SandboxAdmission) (agentstore.Sandbox, error)
+	SandboxCLIAppGrantsEnabled(ctx context.Context) (bool, error)
 	Sandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	Sandboxes(ctx context.Context, accountID string, f agentstore.SandboxFilter) ([]agentstore.Sandbox, error)
 	UpdateSandboxTimeouts(ctx context.Context, accountID, id string, idleTimeoutSec int, expiresAt time.Time) (agentstore.Sandbox, error)
@@ -223,9 +224,17 @@ func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *cre
 		return agentstore.SandboxAdmission{}, prob
 	}
 	admission, prob := h.admission(ctx, acct, *body)
+	admission.AppReadAllowed = CanAccessLinkedApp(r, acct)
 	if prob == nil && body.CLIApp != "" {
-		if admission.TenantID != "" || !CanAccessLinkedApp(r, acct) {
+		if admission.TenantID != "" || !admission.AppReadAllowed {
 			return agentstore.SandboxAdmission{}, linkedAppAccessDenied()
+		}
+		active, err := h.Store.SandboxCLIAppGrantsEnabled(ctx)
+		if err != nil {
+			return agentstore.SandboxAdmission{}, h.problem(acct, "sandbox.cli.activation", err)
+		}
+		if !active {
+			return agentstore.SandboxAdmission{}, sandboxCLIAppGrantsDisabled()
 		}
 		admission.CLIApp = body.CLIApp
 		if _, key, _ := middleware.AccountFromContext(r); key != nil {
@@ -272,6 +281,7 @@ func (h *Handler) template(ctx context.Context, acct state.Account, name string,
 		return api.ErrSandboxTemplateNotReady(name)
 	}
 	a.ImageRef, a.TemplateID = api.SandboxTemplateRefPrefix+name, t.ID
+	a.TemplatePin = &agentstore.SandboxTemplatePin{RootfsKey: t.LiveRootfsKey, SandboxTemplateSpec: t.SandboxTemplateSpec}
 	return nil
 }
 
@@ -374,7 +384,7 @@ func (h *Handler) executionSandbox(w http.ResponseWriter, r *http.Request, acct 
 		api.WriteProblem(w, h.problem(acct, operation, err))
 		return agentstore.Sandbox{}, false
 	}
-	if sb.CLIAppLinked && !CanAccessLinkedApp(r, acct) {
+	if sb.RequiresAppRead && !CanAccessLinkedApp(r, acct) {
 		api.WriteProblem(w, linkedAppAccessDenied())
 		return agentstore.Sandbox{}, false
 	}
@@ -621,6 +631,10 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentTenantNotFound, "Tenant not found", "the account has no such platform tenant")
 	case errors.Is(err, agentstore.ErrSandboxCLIApp):
 		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Sandbox CLI app unavailable", "cli_app must name an app in your personal account")
+	case errors.Is(err, agentstore.ErrSandboxCLIAppGrantsDisabled):
+		return sandboxCLIAppGrantsDisabled()
+	case errors.Is(err, agentstore.ErrSandboxAppReadRequired):
+		return linkedAppAccessDenied()
 	case errors.Is(err, agentstore.ErrEgressProxyGone):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeSandboxEgressProxyNotFound, "Egress proxy not found",
 			"the session's egress proxy was deleted while it was being created; list them with GET /v1/sandbox-egress-proxies")
@@ -646,6 +660,10 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return api.ErrAgentLimit(acct.Plan, "SandboxPersistentMax", api.SandboxPersistentMax[acct.Plan.PlanIndex()], 1)
 	}
 	return httpkit.CustomerInternalProblem(h.Log, operation, "the sandbox request could not be completed", "retry the request", err)
+}
+
+func sandboxCLIAppGrantsDisabled() *api.Problem {
+	return api.ErrSandboxUnsupported("cli_app", "sandbox CLI app grants are turned off")
 }
 
 func (h *Handler) audit(ctx context.Context, action string, sb agentstore.Sandbox) {
