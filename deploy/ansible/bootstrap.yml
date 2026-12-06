@@ -347,7 +347,7 @@
     # egress.agent_gateway.node names, before the client that dials it; it
     # removes an earlier one everywhere else.
     - role: agent_egress_node_gateway
-      when: faas_join_converge_roles | default(none) is none or 'agent_egress_client' in faas_join_converge_roles or 'agent_egress_node_gateway' in faas_join_converge_roles
+      when: faas_join_converge_roles | default(none) is none or 'agent_egress_node_gateway' in faas_join_converge_roles
     # ADR-20261117185346: the agent tunnel beside the tenant one; a no-op
     # without egress.agent_gateway.
     - role: agent_egress_client
