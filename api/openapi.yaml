@@ -11151,44 +11151,21 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/CreatePostgresDatabaseTaskRequest' }
       responses:
-        '201':
-          description: The admitted task with its one-time attach credential.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/PostgresDatabaseTask' }
-        '409':
-          description: An app is bound to the database (postgres_database_bound), or another task of it is in progress (postgres_database_task_active).
-          content:
-            application/problem+json:
-              schema: { $ref: '#/components/schemas/Problem' }
-        default:
-          description: Missing sign-in, scope or MFA, a database this account does not own, an invalid request, database tasks not enabled, or the rate limit.
-          content:
-            application/problem+json:
-              schema: { $ref: '#/components/schemas/Problem' }
+        '201': { $ref: '#/components/responses/CreatePostgresDatabaseTaskSuccess' }
+        '409': { $ref: '#/components/responses/CreatePostgresDatabaseTaskConflict' }
+        default: { $ref: '#/components/responses/CreatePostgresDatabaseTaskProblem' }
   /v1/postgres/databases/{id}/tasks/{task_id}:
     parameters:
       - $ref: '#/components/parameters/ManagedPostgresID'
-      - name: task_id
-        in: path
-        required: true
-        schema: { type: string, format: uuid }
+      - $ref: '#/components/parameters/PostgresDatabaseTaskID'
     get:
       tags: [managed_postgres]
       operationId: getPostgresDatabaseTask
       summary: Read one database task.
       description: Requires the postgres:read scope (or admin) and MFA. Returns the task's status and outcome, never its script, rows or attach credential.
       responses:
-        '200':
-          description: The task.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/PostgresDatabaseTask' }
-        default:
-          description: Missing sign-in, scope or MFA, no such task, database tasks not enabled, or the rate limit.
-          content:
-            application/problem+json:
-              schema: { $ref: '#/components/schemas/Problem' }
+        '200': { $ref: '#/components/responses/GetPostgresDatabaseTaskSuccess' }
+        default: { $ref: '#/components/responses/GetPostgresDatabaseTaskProblem' }
   /v1/postgres/databases/{id}/data-api-catalog-preview:
     parameters:
       - $ref: '#/components/parameters/ManagedPostgresID'
@@ -81349,7 +81326,7 @@ paths:
     post:
       tags: [managed_postgres]
       operationId: createOrgPostgresDatabaseTask
-      summary: Run SQL on a database no app is bound to, as a database task.
+      summary: Run SQL on an organization database no app is bound to, as a database task.
       description: |
         Requires the data:read scope (or admin) and MFA; write mode also
         requires postgres:manage. On the organization's database. Admits a database task: the script runs
@@ -81369,45 +81346,22 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/CreatePostgresDatabaseTaskRequest' }
       responses:
-        '201':
-          description: The admitted task with its one-time attach credential.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/PostgresDatabaseTask' }
-        '409':
-          description: An app is bound to the database (postgres_database_bound), or another task of it is in progress (postgres_database_task_active).
-          content:
-            application/problem+json:
-              schema: { $ref: '#/components/schemas/Problem' }
-        default:
-          description: Missing sign-in, scope or MFA, a database this account does not own, an invalid request, database tasks not enabled, or the rate limit.
-          content:
-            application/problem+json:
-              schema: { $ref: '#/components/schemas/Problem' }
+        '201': { $ref: '#/components/responses/CreatePostgresDatabaseTaskSuccess' }
+        '409': { $ref: '#/components/responses/CreatePostgresDatabaseTaskConflict' }
+        default: { $ref: '#/components/responses/CreatePostgresDatabaseTaskProblem' }
   /v1/orgs/{organization}/postgres/databases/{id}/tasks/{task_id}:
     parameters:
       - $ref: '#/components/parameters/ManagedPostgresOrganization'
       - $ref: '#/components/parameters/ManagedPostgresID'
-      - name: task_id
-        in: path
-        required: true
-        schema: { type: string, format: uuid }
+      - $ref: '#/components/parameters/PostgresDatabaseTaskID'
     get:
       tags: [managed_postgres]
       operationId: getOrgPostgresDatabaseTask
-      summary: Read one database task.
+      summary: Read one database task of an organization database.
       description: Requires the postgres:read scope (or admin) and MFA. On the organization's database. Returns the task's status and outcome, never its script, rows or attach credential.
       responses:
-        '200':
-          description: The task.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/PostgresDatabaseTask' }
-        default:
-          description: Missing sign-in, scope or MFA, no such task, database tasks not enabled, or the rate limit.
-          content:
-            application/problem+json:
-              schema: { $ref: '#/components/schemas/Problem' }
+        '200': { $ref: '#/components/responses/GetPostgresDatabaseTaskSuccess' }
+        default: { $ref: '#/components/responses/GetPostgresDatabaseTaskProblem' }
 
   /v1/orgs/{organization}/postgres/databases/{id}/cancel-query:
     parameters:
@@ -85588,6 +85542,12 @@ components:
       required: true
       schema: { type: string, minLength: 1, maxLength: 128 }
       description: Opaque Gregale managed PostgreSQL resource identifier.
+    PostgresDatabaseTaskID:
+      name: task_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+      description: The database task's identifier, from the response that admitted it.
     ManagedPostgresCutoverID:
       name: id
       in: path
@@ -166788,6 +166748,36 @@ components:
             $ref: '#/components/schemas/ManagedPostgresSessions'
     ListPostgresSessionsProblem:
       description: Access denied, database not found, or unsupported backend.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    CreatePostgresDatabaseTaskSuccess:
+      description: The admitted database task with its one-time attach credential.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PostgresDatabaseTask'
+    CreatePostgresDatabaseTaskConflict:
+      description: An app is bound to the database (postgres_database_bound), the database is not ready (postgres_database_not_ready), or another task of it is in progress (postgres_database_task_active).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    CreatePostgresDatabaseTaskProblem:
+      description: Missing sign-in, scope or MFA, a database the caller cannot reach, an invalid request, database tasks not enabled, or the rate limit.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    GetPostgresDatabaseTaskSuccess:
+      description: The database task's status and outcome.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PostgresDatabaseTask'
+    GetPostgresDatabaseTaskProblem:
+      description: Missing sign-in, scope or MFA, no such database task, database tasks not enabled, or the rate limit.
       content:
         application/problem+json:
           schema:
