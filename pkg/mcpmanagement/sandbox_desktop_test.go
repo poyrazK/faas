@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"net/http"
@@ -26,8 +27,14 @@ import (
 // success.
 func desktopFake(t *testing.T) *sandboxAPI {
 	t.Helper()
+	return desktopFakeScreen(t, 64, 48)
+}
+
+// desktopFakeScreen is desktopFake with a w x h screen.
+func desktopFakeScreen(t *testing.T, w, h int) *sandboxAPI {
+	t.Helper()
 	var shot bytes.Buffer
-	if err := jpeg.Encode(&shot, image.NewRGBA(image.Rect(0, 0, 64, 48)), nil); err != nil {
+	if err := jpeg.Encode(&shot, image.NewRGBA(image.Rect(0, 0, w, h)), nil); err != nil {
 		t.Fatal(err)
 	}
 	f := newSandboxAPI()
@@ -44,6 +51,8 @@ func desktopFake(t *testing.T) *sandboxAPI {
 			return map[string]any{"stdout": string(line) + "\n", "exit_code": 0}
 		case "screenshot":
 			return map[string]any{"stdout": base64.StdEncoding.EncodeToString(shot.Bytes()) + "\n", "exit_code": 0}
+		case "size":
+			return map[string]any{"stdout": fmt.Sprintf("%dx%d\n", w, h), "exit_code": 0}
 		case "windows":
 			return map[string]any{"stdout": "41943043\tmousepad.Mousepad\tUntitled 1\n41943050\tfirefox.Firefox\tGregale\n", "exit_code": 0}
 		case "window":
@@ -188,7 +197,7 @@ func TestActOnAnOlderImageRunsTheSteps(t *testing.T) {
 	if res.IsError || resultImage(res) == nil {
 		t.Fatalf("scroll = %v content=%+v", out, res.Content)
 	}
-	want := [][]any{{"act", "--settle-ms", "0", "--print-screenshot", "jpeg", "--quality", "75", "--", "scroll", "down", "3", "--at", "100", "200"},
+	want := [][]any{{"size"}, {"act", "--settle-ms", "0", "--print-screenshot", "jpeg", "--quality", "75", "--", "scroll", "down", "3", "--at", "100", "200"},
 		{"move", "100", "200"}, {"scroll", "down", "3"}, {"screenshot", "--format", "jpeg", "--quality", "75", "--base64"}}
 	if got := execArgvs(f); !reflect.DeepEqual(got, want) {
 		t.Fatalf("argvs = %v", got)
@@ -212,7 +221,7 @@ func TestActRunsTheActionThenAnswersWithTheScreen(t *testing.T) {
 	if res.IsError || resultImage(res) == nil || stringField(t, out, "action") != "scroll" || !strings.Contains(stringField(t, out, "tree"), `[2] button "Go"`) {
 		t.Fatalf("scroll = %v content=%+v", out, res.Content)
 	}
-	want := [][]any{{"act", "--settle-ms", "0", "--print-screenshot", "jpeg", "--quality", "75", "--", "scroll", "down", "3", "--at", "100", "200"},
+	want := [][]any{{"size"}, {"act", "--settle-ms", "0", "--print-screenshot", "jpeg", "--quality", "75", "--", "scroll", "down", "3", "--at", "100", "200"},
 		{"tree", "--scope", "window"}}
 	if got := execArgvs(f); !reflect.DeepEqual(got, want) {
 		t.Fatalf("argvs = %v", got)
