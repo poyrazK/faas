@@ -52,7 +52,7 @@ wins.
 ```bash
 gregale registry list --project shop
 printf '%s\n' "$REGISTRY_TOKEN" | gregale registry set --project shop --registry https://ghcr.io --user USER --password-stdin
-gregale registry rm --project shop --registry https://ghcr.io
+gregale registry delete --project shop --registry https://ghcr.io
 ```
 
 A project deploy with `--docker-config ~/.docker` reads the credential for each
