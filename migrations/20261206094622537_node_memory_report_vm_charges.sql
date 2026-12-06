@@ -13,12 +13,24 @@ SET LOCAL lock_timeout = '5s';
 -- looking fresh. Both NULL when the node does not publish them. Nullable
 -- columns, so older schedulers keep working. The CHECKs are added NOT VALID
 -- (new writes are checked at once) and validated by 20261206094622637.
+-- Every step is re-runnable.
 ALTER TABLE node_memory_reports
     ADD COLUMN IF NOT EXISTS vm_charge_mb jsonb,
     ADD COLUMN IF NOT EXISTS vm_charge_at timestamptz;
-ALTER TABLE node_memory_reports
-    ADD CONSTRAINT node_memory_reports_vm_charge_mb_check CHECK (jsonb_typeof(vm_charge_mb) = 'object') NOT VALID,
-    ADD CONSTRAINT node_memory_reports_vm_charge_at_check CHECK ((vm_charge_at IS NULL) = (vm_charge_mb IS NULL)) NOT VALID;
+DO $vm_charges$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'node_memory_reports'::regclass
+                 AND conname = 'node_memory_reports_vm_charge_mb_check') THEN
+    ALTER TABLE node_memory_reports ADD CONSTRAINT node_memory_reports_vm_charge_mb_check
+      CHECK (jsonb_typeof(vm_charge_mb) = 'object') NOT VALID;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'node_memory_reports'::regclass
+                 AND conname = 'node_memory_reports_vm_charge_at_check') THEN
+    ALTER TABLE node_memory_reports ADD CONSTRAINT node_memory_reports_vm_charge_at_check
+      CHECK ((vm_charge_at IS NULL) = (vm_charge_mb IS NULL)) NOT VALID;
+  END IF;
+END
+$vm_charges$;
 -- +goose StatementEnd
 
 -- +goose Down
