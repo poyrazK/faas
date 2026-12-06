@@ -84,7 +84,7 @@ func TestSandboxCLIAppAdmissionWaitsForActivation(t *testing.T) {
 	r = r.WithContext(middleware.WithPrincipal(r.Context(), pro(), nil, nil))
 	w := httptest.NewRecorder()
 	f.h.Create(w, r, pro())
-	if w.Code != http.StatusNotImplemented || len(f.store.sessions) != 0 {
+	if w.Code != http.StatusUnprocessableEntity || len(f.store.sessions) != 0 {
 		t.Fatalf("unactivated create = %d %s", w.Code, w.Body.String())
 	}
 }

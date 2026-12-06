@@ -207,7 +207,7 @@ func TestSandboxCLIPersistentPauseRetry(t *testing.T) {
 	}
 }
 
-func TestSandboxCLIAccessSurvivesPurgeAndCopies(t *testing.T) {
+func TestSandboxCLIProtectionSurvivesPurgeAndCopies(t *testing.T) {
 	pool := open(t)
 	ctx := t.Context()
 	s := agents.New(pool)

@@ -133,6 +133,12 @@ func TestStorageGrantStoreOnPostgres(t *testing.T) {
 	if ok, err := store.NodeRunsSandboxTemplateOf(ctx, app.ID, node.ID); err != nil || !ok {
 		t.Errorf("session's template = %v, %v", ok, err)
 	}
+	if _, err := pool.Exec(ctx, `update sandbox_sessions set state = 'resuming', kind = 'persistent' where id = $1`, session); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.NodeRunsSandboxTemplateOf(ctx, app.ID, node.ID); err != nil || !ok {
+		t.Errorf("resuming session's template = %v, %v", ok, err)
+	}
 	if ok, err := store.NodeRunsSandboxTemplateOf(ctx, app.ID, other.ID); err != nil || ok {
 		t.Errorf("another node's session template = %v, %v", ok, err)
 	}
