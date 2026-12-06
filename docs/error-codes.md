@@ -1066,7 +1066,9 @@ See [Environment variables](env.md).
 
 ### `environment_change_held`
 
-HTTP 409 Conflict · Release waits for approval
+HTTP 409 Conflict · Release waits for approval; Release was not approved
+
+Deploy it again to ask for approval, or ask an owner or admin to give it traffic.
 
 ### `environment_change_not_pending`
 
