@@ -68,6 +68,20 @@ type ConsumerCredentialStore interface {
 	// ListConsumerCredentials lists a consumer's stored values by name,
 	// without the sealed values.
 	ListConsumerCredentials(ctx context.Context, accountID, appID, consumerID string) ([]ConsumerCredential, error)
+	// ConsumerCredentialSealed returns one stored envelope, still sealed:
+	// only the consumer domain's identity (secretd) opens it. ErrNotFound
+	// when the consumer set no value.
+	ConsumerCredentialSealed(ctx context.Context, accountID, appID, consumerID, name string) ([]byte, error)
+}
+
+func (m *MemStore) ConsumerCredentialSealed(_ context.Context, accountID, appID, consumerID, name string) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.consumerCredentials[consumerID][name]
+	if !ok || c.AccountID != accountID || c.AppID != appID {
+		return nil, ErrNotFound
+	}
+	return slices.Clone(c.SealedValue), nil
 }
 
 var (

@@ -87,6 +87,10 @@ func cmdMCP(args []string) int {
 			return cmdMCPContract(args[1:])
 		}
 		return cmdMCPListing(args[1:])
+	case "credentials":
+		// Consumers run the set/unset/status verbs with a consumer key and
+		// no Gregale login; the seller verbs check the release themselves.
+		return cmdMCPCredentials(args[1:])
 	case "auth", "replay", "insights", "keys":
 		// MCP gateway surfaces: shown to the accounts mcp_gateway_auth
 		// releases them to.

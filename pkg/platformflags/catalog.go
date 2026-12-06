@@ -133,6 +133,9 @@ const (
 	// MCPToolInsights releases per-tool cost and argument-mismatch reads for
 	// hosted MCP servers (ADR-20261122194324).
 	MCPToolInsights = "mcp_tool_insights"
+	// MCPConsumerCredentials lets sellers declare per-consumer upstream
+	// credentials (ADR-20261206150000).
+	MCPConsumerCredentials = "mcp_consumer_credentials"
 	// PublicSourceDeploys lets source-ref deploys and scans read a public
 	// GitHub repository no installation of the account sees
 	// (ADR-20261126164847).
@@ -732,6 +735,16 @@ var catalog = []Spec{
 		Description: "Serve each hosted MCP tool's estimated compute cost and argument mismatches beside its calls, errors and latency. " +
 			"Off, the reads leave those fields out.",
 		ADR:        "ADR-20261122194324",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   MCPConsumerCredentials,
+		Label: "MCP consumer credentials",
+		Description: "Let a seller declare the upstream credentials each API consumer supplies (their own GitHub or provider key), " +
+			"sealed per consumer and delivered per call. Off, apid refuses new declarations; gateways keep enforcing stored ones.",
+		ADR:        "ADR-20261206150000",
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",

@@ -277,7 +277,42 @@ func mcpCLICommand() cliCommand {
 				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
 			}},
 		}},
-		{Name: "listing", Short: "Publish a sold server's public page with plans and install links", Subcommands: []cliSub{
+		{Name: "credentials", Short: "Ask each consumer for their own upstream API key, sealed and sent per call", Notes: []string{
+			"A declared credential reaches the app as the Gregale-Credential-<name> request header (or a fetch ticket with --delivery fetch). Neither you nor the gateway can read a value.",
+			"A call missing a required credential is refused before the app wakes, unbilled, with a link where the consumer sets it.",
+			"Consumers run set, unset and status with their consumer key in GREGALE_CONSUMER_KEY; set reads the value from stdin or a prompt.",
+		}, Subcommands: []cliSub{
+			{Name: "declare", Short: "Declare or change a credential consumers supply", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "label", Short: "what consumers see", Value: "LABEL", Req: true},
+				{Name: "help-url", Short: "https page where consumers create it", Value: "URL"},
+				{Name: "pattern", Short: "regular expression a value must match", Value: "REGEX"},
+				{Name: "optional", Short: "let calls through without it"},
+				{Name: "delivery", Short: "header (default) or fetch", Value: "MODE"},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}, Examples: []string{"gregale mcp server credentials declare --app my-mcp github_token --label \"GitHub token\" --help-url https://github.com/settings/tokens --pattern '^gh[ps]_'"}},
+			{Name: "list", Short: "List declared credentials and how many consumers set each", Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}},
+			{Name: "remove", Short: "Remove a credential and every consumer's value", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}},
+			{Name: "set", Short: "Store your own value (consumer key in GREGALE_CONSUMER_KEY)", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}, Examples: []string{"printf %s \"$GITHUB_TOKEN\" | gregale mcp server credentials set --app my-mcp github_token"}},
+			{Name: "unset", Short: "Remove your value", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}},
+			{Name: "status", Short: "Show which credentials you set, and the page link", Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}},
+		}},
+		{Name: "listing",Short: "Publish a sold server's public page with plans and install links", Subcommands: []cliSub{
 			{Name: "publish", Short: "List the live server's tools and publish or refresh the page", Notes: []string{
 				"Republish after changing tools: the page shows the tools as of the last publish. A republish keeps the title, summary, registry name and usage setting unless you pass them; --summary \"\" clears the summary and --show-usage=false hides the count.",
 				"The app needs sign-up set up (gregale api consumer signup set) and API monetization on the account.",

@@ -36,9 +36,17 @@ const (
 	CredentialTicketHeader = "Gregale-Credential-Ticket"
 )
 
-// ConsumerCredentialSealNamespace is the secretbox namespace of a sealed
-// consumer credential value.
+// ConsumerCredentialSealNamespace prefixes the secretbox namespace of a
+// sealed consumer credential value.
 const ConsumerCredentialSealNamespace = "consumer-credential"
+
+// ConsumerCredentialNamespace is the authenticated namespace a value is
+// sealed under: it names the account, consumer and field, so secretd opens a
+// value only for the row it was written to, and a value copied into another
+// consumer's row or field fails.
+func ConsumerCredentialNamespace(accountID, consumerID, name string) string {
+	return ConsumerCredentialSealNamespace + "/" + strings.ToLower(accountID) + "/" + strings.ToLower(consumerID) + "/" + name
+}
 
 // MCP URL-mode elicitation (MCP 2025-11-25): a request that needs the user
 // to visit a URL first fails with this JSON-RPC code.
@@ -49,6 +57,8 @@ const (
 	CodeConsumerCredentialRequired    = "consumer_credential_required"
 	CodeConsumerCredentialsUnavailable = "consumer_credentials_unavailable"
 	CodeConsumerCredentialInvalid     = "consumer_credential_invalid"
+	CodeConsumerCredentialsRateLimited = "consumer_credentials_rate_limited"
+	CodeConsumerCredentialFieldLimit   = "consumer_credential_field_limit_exceeded"
 )
 
 // ConsumerCredentialField is one credential a seller asks consumers for.

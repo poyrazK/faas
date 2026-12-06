@@ -1222,6 +1222,41 @@ func (c *Client) RevokeAPIConsumer(ctx context.Context, slug, consumerID string)
 	return out, c.do(ctx, "DELETE", "/v1/apps/"+slug+"/consumers/"+consumerID, nil, &out)
 }
 
+// ListConsumerCredentialFields lists the upstream credentials an app asks
+// its consumers for (ADR-20261206150000).
+func (c *Client) ListConsumerCredentialFields(ctx context.Context, slug string) (ConsumerCredentialFieldsResponse, error) {
+	var out ConsumerCredentialFieldsResponse
+	return out, c.do(ctx, "GET", "/v1/apps/"+url.PathEscape(slug)+"/consumer-credential-fields", nil, &out)
+}
+
+// PutConsumerCredentialField declares or replaces one field.
+func (c *Client) PutConsumerCredentialField(ctx context.Context, slug, name string, req PutConsumerCredentialFieldRequest) (ConsumerCredentialField, error) {
+	var out ConsumerCredentialField
+	return out, c.do(ctx, "PUT", "/v1/apps/"+url.PathEscape(slug)+"/consumer-credential-fields/"+url.PathEscape(name), req, &out)
+}
+
+// DeleteConsumerCredentialField removes a field and every consumer's value.
+func (c *Client) DeleteConsumerCredentialField(ctx context.Context, slug, name string) error {
+	return c.do(ctx, "DELETE", "/v1/apps/"+url.PathEscape(slug)+"/consumer-credential-fields/"+url.PathEscape(name), nil, nil)
+}
+
+// ConsumerCredentials is a consumer's view of its credentials; the client's
+// token is the consumer key.
+func (c *Client) ConsumerCredentials(ctx context.Context, slug string) (ConsumerCredentialsResponse, error) {
+	var out ConsumerCredentialsResponse
+	return out, c.do(ctx, "GET", "/v1/consumer-credentials/"+url.PathEscape(slug), nil, &out)
+}
+
+// PutConsumerCredential stores the consumer's value for one field.
+func (c *Client) PutConsumerCredential(ctx context.Context, slug, name, value string) error {
+	return c.do(ctx, "PUT", "/v1/consumer-credentials/"+url.PathEscape(slug)+"/"+url.PathEscape(name), PutConsumerCredentialRequest{Value: value}, nil)
+}
+
+// DeleteConsumerCredential removes the consumer's value for one field.
+func (c *Client) DeleteConsumerCredential(ctx context.Context, slug, name string) error {
+	return c.do(ctx, "DELETE", "/v1/consumer-credentials/"+url.PathEscape(slug)+"/"+url.PathEscape(name), nil, nil)
+}
+
 // ListConsumerKeys returns the credential metadata for an end-customer identity.
 func (c *Client) ListConsumerKeys(ctx context.Context, slug, consumerID string) (ConsumerKeyListResponse, error) {
 	var out ConsumerKeyListResponse

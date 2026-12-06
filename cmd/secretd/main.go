@@ -55,7 +55,10 @@ type config struct {
 	// buildIdentityPath is optional (slice 3j): set, secretd also pulls
 	// from apps' private registries with the build seal domain.
 	buildIdentityPath string
-	postgresHMACPath  string
+	// consumerIdentityPath is optional (ADR-20261206150000): set, secretd
+	// also opens API consumers' upstream credentials.
+	consumerIdentityPath string
+	postgresHMACPath     string
 	appsPerNodeHour   int
 	requireReferences bool
 	// buildRegistryScope (slice 3j-4): how builds' pulls are held to their
@@ -79,6 +82,8 @@ func configFromEnv(getenv func(string) string) (config, error) {
 		// The edge identity is optional: without it OpenLogDrainHeader
 		// refuses and gatewayd-internal keeps opening drains locally.
 		edgeIdentityPath: getenv("FAAS_SECRETD_EDGE_IDENTITY"),
+		// Optional: without it OpenConsumerCredential refuses.
+		consumerIdentityPath: getenv("FAAS_SECRETD_CONSUMER_IDENTITY"),
 		// Optional too: without it OpenTriggerConfig refuses.
 		deliveryIdentityPath: getenv("FAAS_SECRETD_DELIVERY_IDENTITY"),
 		// Optional too: without it RegistryFetch refuses.
@@ -172,6 +177,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 			return fmt.Errorf("secretd: build identity: %w", err)
 		}
 	}
+	var consumerIdentities []*age.X25519Identity
+	if cfg.consumerIdentityPath != "" {
+		if consumerIdentities, err = sealdomain.LoadReaderIdentities(cfg.consumerIdentityPath); err != nil {
+			return fmt.Errorf("secretd: consumer identity: %w", err)
+		}
+	}
 	var controlIdentities []*age.X25519Identity
 	if cfg.controlIdentityPath != "" {
 		if controlIdentities, err = sealdomain.LoadReaderIdentities(cfg.controlIdentityPath); err != nil {
@@ -230,7 +241,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	secretdpb.RegisterSecretdServer(srv, secretd.NewServer(store, identities, cfg.appsPerNodeHour, log).
 		WithStorageGrants(storageGrantStore(store, signer), signer).
 		RequireReferences(cfg.requireReferences).WithMetrics(metrics).WithEdgeIdentities(edgeIdentities).
-		WithDeliveryIdentities(deliveryIdentities).WithBuildIdentities(buildIdentities).
+		WithDeliveryIdentities(deliveryIdentities).WithBuildIdentities(buildIdentities).WithConsumerIdentities(consumerIdentities).
 		WithBuildRegistryScope(cfg.buildRegistryScope).
 		WithInternalServiceKey(clusterKeyLoader(pgState, controlIdentities)).
 		WithPostgresVerification(postgresHMAC, managedpostgres.VerifyCredentialSQL))

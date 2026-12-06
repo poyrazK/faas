@@ -98,6 +98,34 @@ func (q *Queries) BuildRunner(ctx context.Context, db DBTX, id pgtype.UUID) (Bui
 	return i, err
 }
 
+const consumerCredentialSealed = `-- name: ConsumerCredentialSealed :one
+SELECT c.account_id::text AS account_id, c.sealed_value FROM consumer_credentials c
+  JOIN api_consumers k ON k.id = c.consumer_id
+ WHERE c.consumer_id = $1::uuid AND c.name = $2::text
+   AND c.app_id = $3::uuid AND k.app_id = c.app_id
+   AND k.status = 'active' AND k.revoked_at IS NULL
+`
+
+type ConsumerCredentialSealedParams struct {
+	ConsumerID pgtype.UUID
+	Name       string
+	AppID      pgtype.UUID
+}
+
+type ConsumerCredentialSealedRow struct {
+	AccountID   string
+	SealedValue []byte
+}
+
+// An active consumer's value for one field of the named app
+// (ADR-20261206150000 §3), with the account it was sealed for.
+func (q *Queries) ConsumerCredentialSealed(ctx context.Context, db DBTX, arg ConsumerCredentialSealedParams) (ConsumerCredentialSealedRow, error) {
+	row := db.QueryRow(ctx, consumerCredentialSealed, arg.ConsumerID, arg.Name, arg.AppID)
+	var i ConsumerCredentialSealedRow
+	err := row.Scan(&i.AccountID, &i.SealedValue)
+	return i, err
+}
+
 const countDeveloperOpensSince = `-- name: CountDeveloperOpensSince :one
 SELECT count(*)::integer AS opens FROM secret_developer_open_audit
  WHERE user_id = $1::uuid AND opened_at >= $2::timestamptz

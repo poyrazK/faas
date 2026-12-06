@@ -57,6 +57,15 @@ func (s *Server) openEdgeSecretHeaders(ctx context.Context, instance string, ops
 	}
 	out := make([]edgeSecretHeader, 0, len(ops))
 	for _, op := range ops {
+		if op.GetConsumerId() != "" {
+			h, err := s.openConsumerCredentialHeader(ctx, instance, op)
+			if err != nil {
+				clearEdgeSecretHeaders(out)
+				return nil, err
+			}
+			out = append(out, h)
+			continue
+		}
 		name, action := op.GetName(), op.GetAction()
 		if !httpguts.ValidHeaderFieldName(name) || api.EdgeRuleHeaderNameForbidden(name) ||
 			(action != "set" && action != "add") || op.GetSecretAppId() == "" || op.GetSecretId() == "" {

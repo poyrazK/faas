@@ -192,3 +192,20 @@ func (s *PgStore) ListConsumerCredentials(ctx context.Context, accountID, appID,
 	}
 	return out, rows.Err()
 }
+
+func (s *PgStore) ConsumerCredentialSealed(ctx context.Context, accountID, appID, consumerID, name string) ([]byte, error) {
+	if err := validateConsumerCredentialIDs(accountID, appID, consumerID); err != nil {
+		return nil, err
+	}
+	var sealed []byte
+	err := s.pool.QueryRow(ctx, `select sealed_value from consumer_credentials
+		where consumer_id = $1::uuid and name = $2 and app_id = $3::uuid and account_id = $4::uuid`,
+		consumerID, name, appID, accountID).Scan(&sealed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get consumer credential: %w", err)
+	}
+	return sealed, nil
+}
