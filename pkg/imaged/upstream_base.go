@@ -35,11 +35,14 @@ type upstreamIndexEntry struct {
 	SelectedDigest string `json:"selected_digest"`
 	// Tag is the tag that last pointed at the digest; Tags is every catalog
 	// tag seen pointing at it (an alias and a version tag often share one).
-	Tag       string    `json:"tag"`
-	Tags      []string  `json:"tags,omitempty"`
-	DiffIDs   []string  `json:"diff_ids"`
-	FirstSeen time.Time `json:"first_seen"`
-	LastSeen  time.Time `json:"last_seen"`
+	Tag  string   `json:"tag"`
+	Tags []string `json:"tags,omitempty"`
+	// SourceDigest is the manifest the tag pointed at (the multi-platform
+	// index): a refresh compares it with one HEAD to skip an unmoved tag.
+	SourceDigest string    `json:"source_digest,omitempty"`
+	DiffIDs      []string  `json:"diff_ids"`
+	FirstSeen    time.Time `json:"first_seen"`
+	LastSeen     time.Time `json:"last_seen"`
 }
 
 // seenTags is every tag recorded for the digest, Tag included.
@@ -73,6 +76,17 @@ type upstreamIndexState struct {
 	entries   []upstreamIndexEntry
 	loadedAt  time.Time
 	refreshed time.Time
+	// gen moves on every refresh; a load that started before it does not
+	// replace the cache, or it would hide the digests the refresh wrote.
+	gen uint64
+	// loading is the one storage read in flight; other callers wait for it.
+	loading *upstreamIndexLoad
+}
+
+type upstreamIndexLoad struct {
+	done    chan struct{}
+	entries []upstreamIndexEntry
+	err     error
 }
 
 // WithUpstreamBasesRelease wires the upstream_shared_bases platform flag
@@ -127,11 +141,21 @@ func (h *Handler) RefreshUpstreamBaseIndex(ctx context.Context) error {
 		return err
 	}
 	now := time.Now().UTC()
+	// The index objects this or any node wrote, by catalog name and the
+	// tag manifest they came from: an unmoved tag only moves last_seen.
+	known := map[string]string{}
+	if stored, err := h.upstreamIndexEntries(ctx, false); err == nil {
+		for _, e := range stored {
+			if e.SourceDigest != "" {
+				known[e.Name+"\x00"+e.SourceDigest] = storagekey.UpstreamBaseIndexEntry(e.Name, strings.TrimPrefix(e.SelectedDigest, "sha256:"))
+			}
+		}
+	}
 	var firstErr error
 	indexed := 0
 	for _, base := range api.UpstreamBaseCatalog {
 		for _, tag := range base.Tags {
-			if err := h.indexUpstreamTag(ctx, resolver, be, base, tag, now); err != nil {
+			if err := h.indexUpstreamTag(ctx, resolver, be, known, base, tag, now); err != nil {
 				h.log.Warn("imaged: upstream base index refresh", "base", base.Name, "tag", tag, "err", err)
 				if firstErr == nil {
 					firstErr = err
@@ -142,6 +166,7 @@ func (h *Handler) RefreshUpstreamBaseIndex(ctx context.Context) error {
 		}
 	}
 	h.upstreamIndex.mu.Lock()
+	h.upstreamIndex.gen++
 	h.upstreamIndex.refreshed = now
 	if indexed == 0 {
 		// Nothing resolved (registry down, rate limited): retry soon rather
@@ -184,8 +209,12 @@ type upstreamIndexStorage interface {
 	Put(context.Context, string, io.Reader) error
 }
 
-func (h *Handler) indexUpstreamTag(ctx context.Context, resolver oci.ImageResolver, be upstreamIndexStorage, base api.UpstreamBase, tag string, now time.Time) error {
-	resolved, err := resolver.ResolveImage(ctx, h.upstreamRepository(base)+":"+tag, nil)
+func (h *Handler) indexUpstreamTag(ctx context.Context, resolver oci.ImageResolver, be upstreamIndexStorage, known map[string]string, base api.UpstreamBase, tag string, now time.Time) error {
+	ref := h.upstreamRepository(base) + ":" + tag
+	if touchUnmovedUpstreamTag(ctx, resolver, be, known, base, tag, ref, now) {
+		return nil
+	}
+	resolved, err := resolver.ResolveImage(ctx, ref, nil)
 	if err != nil {
 		return err
 	}
@@ -198,7 +227,7 @@ func (h *Handler) indexUpstreamTag(ctx context.Context, resolver oci.ImageResolv
 	}
 	key := storagekey.UpstreamBaseIndexEntry(base.Name, strings.TrimPrefix(resolved.Digest, "sha256:"))
 	entry := upstreamIndexEntry{Name: base.Name, Reference: resolved.Reference, SelectedDigest: resolved.Digest,
-		Tag: tag, Tags: []string{tag}, DiffIDs: image.DiffIDs, FirstSeen: now, LastSeen: now}
+		Tag: tag, Tags: []string{tag}, SourceDigest: resolved.SourceDigest, DiffIDs: image.DiffIDs, FirstSeen: now, LastSeen: now}
 	if prior, err := readUpstreamIndexEntry(ctx, be, key); err == nil && prior.SelectedDigest == entry.SelectedDigest {
 		if !prior.FirstSeen.IsZero() {
 			entry.FirstSeen = prior.FirstSeen
@@ -213,7 +242,49 @@ func (h *Handler) indexUpstreamTag(ctx context.Context, resolver oci.ImageResolv
 	if err != nil {
 		return err
 	}
-	return be.Put(ctx, key, bytes.NewReader(body))
+	if err := be.Put(ctx, key, bytes.NewReader(body)); err != nil {
+		return err
+	}
+	known[base.Name+"\x00"+resolved.SourceDigest] = key
+	return nil
+}
+
+// touchUnmovedUpstreamTag moves last_seen on the index object of a tag that
+// still points at a manifest already indexed (by any node, before or after a
+// restart), learned with one HEAD. Resolving costs two manifest GETs, and
+// Docker Hub counts each as an anonymous pull (about 10 an hour per IP,
+// shared with customers' pulls of public images on the node); 18 catalog
+// tags on every node every 6 hours would spend them. false means resolve:
+// the tag moved, an object written before source_digest existed, no HEAD
+// support, or any error.
+func touchUnmovedUpstreamTag(ctx context.Context, resolver oci.ImageResolver, be upstreamIndexStorage, known map[string]string,
+	base api.UpstreamBase, tag, ref string, now time.Time) bool {
+	heads, ok := resolver.(oci.TagDigestResolver)
+	if !ok || len(known) == 0 {
+		return false
+	}
+	digest, err := heads.ResolveTagDigest(ctx, ref)
+	if err != nil {
+		return false
+	}
+	key, ok := known[base.Name+"\x00"+digest]
+	if !ok {
+		return false
+	}
+	entry, err := readUpstreamIndexEntry(ctx, be, key)
+	if err != nil || entry.Name != base.Name || entry.SourceDigest != digest {
+		return false
+	}
+	entry.LastSeen = now
+	entry.Tag = tag
+	entry.Tags = append(entry.seenTags(), tag)
+	slices.Sort(entry.Tags)
+	entry.Tags = slices.Compact(entry.Tags)
+	body, err := json.Marshal(entry)
+	if err != nil {
+		return false
+	}
+	return be.Put(ctx, key, bytes.NewReader(body)) == nil
 }
 
 func readUpstreamIndexEntry(ctx context.Context, be upstreamIndexStorage, key string) (upstreamIndexEntry, error) {
@@ -232,8 +303,9 @@ func readUpstreamIndexEntry(ctx context.Context, be upstreamIndexStorage, key st
 // upstreamIndexEntries is the valid index: catalog entries only, seen within
 // api.UpstreamBaseIndexRetention, including digests only a tag their entry no
 // longer polls pointed at (matching filters those with
-// upstreamIndexEntryPolled; the assigned-base fallback still needs them). A refresh runs first when this
-// process has not refreshed within api.UpstreamBaseIndexRefresh, so the first
+// upstreamIndexEntryPolled; the assigned-base fallback still needs them). A
+// refresh runs first when this process has not refreshed within
+// api.UpstreamBaseIndexRefresh, so the first
 // deployment after a quiet period still sees a digest pushed since. One
 // caller claims the refresh; concurrent callers read the stored index.
 // refresh=false only reads (assigned-base reconcile runs with the flag off).
@@ -259,19 +331,32 @@ func (h *Handler) upstreamIndexEntries(ctx context.Context, refresh bool) ([]ups
 		h.upstreamIndex.mu.Unlock()
 		return entries, nil
 	}
-	h.upstreamIndex.mu.Unlock()
-	// Read storage outside the lock: every direct image deployment asks, and
-	// a slow store must not queue them all behind one reader.
-	entries, err := h.loadUpstreamIndex(ctx, now)
-	if err != nil {
-		return nil, err
+	// Every direct image deployment asks, so one caller reads storage
+	// (outside the lock) and the rest wait for its result.
+	if load := h.upstreamIndex.loading; load != nil {
+		h.upstreamIndex.mu.Unlock()
+		select {
+		case <-load.done:
+			return load.entries, load.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
+	load := &upstreamIndexLoad{done: make(chan struct{})}
+	h.upstreamIndex.loading = load
+	gen := h.upstreamIndex.gen
+	h.upstreamIndex.mu.Unlock()
+
+	load.entries, load.err = h.loadUpstreamIndex(ctx, now)
+
 	h.upstreamIndex.mu.Lock()
-	if !h.upstreamIndex.loadedAt.After(now) {
-		h.upstreamIndex.entries, h.upstreamIndex.loadedAt = entries, now
+	h.upstreamIndex.loading = nil
+	if load.err == nil && h.upstreamIndex.gen == gen {
+		h.upstreamIndex.entries, h.upstreamIndex.loadedAt = load.entries, now
 	}
 	h.upstreamIndex.mu.Unlock()
-	return entries, nil
+	close(load.done)
+	return load.entries, load.err
 }
 
 func (h *Handler) loadUpstreamIndex(ctx context.Context, now time.Time) ([]upstreamIndexEntry, error) {
@@ -408,10 +493,12 @@ func (h *Handler) upstreamBaseFor(ctx context.Context, app state.App, dep state.
 	}
 	entry, ok := matchUpstreamBase(matchable, image.DiffIDs)
 	// index_entries 0 means the index is empty or aged out (no account has
-	// had the flag for 90 days), so matched=false says nothing about demand.
+	// had the flag for 90 days), so matched=false says nothing about demand;
+	// matchable_entries leaves out digests only a moved alias pointed at.
 	h.log.Info("imaged: upstream base match", "app", app.Slug, "deployment", dep.ID,
 		"released", released, "matched", ok, "upstream_base", entry.Name,
-		"bottom_diff_id", image.DiffIDs[0], "layers", len(image.DiffIDs), "index_entries", len(matchable))
+		"bottom_diff_id", image.DiffIDs[0], "layers", len(image.DiffIDs),
+		"index_entries", len(entries), "matchable_entries", len(matchable))
 	if !ok || !released {
 		return upstreamMatch{}, false
 	}

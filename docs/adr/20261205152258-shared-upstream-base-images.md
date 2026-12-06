@@ -174,8 +174,19 @@ change.
   `upstream base match` for every direct image that could take an upstream
   base (not above the app's own base, no full-rootfs override), whether or
   not the flag releases its account: the matched entry, or the image's bottom
-  DiffID when nothing matched, and how many index entries it matched against
-  (0 means the index aged out, not missing demand). Accounts the flag does
-  not release match against the stored index without refreshing it; the
-  index is read outside the cache lock so a slow store does not queue
-  deployments.
+  DiffID when nothing matched, and how many index entries were loaded
+  (`index_entries`; 0 means the index aged out, not missing demand) and
+  matchable (`matchable_entries`). Accounts the flag does not release match
+  against the stored index without refreshing it. One caller per process
+  reads the index from storage, outside the cache lock, and concurrent
+  callers share its result; a load that a refresh overtook is not cached.
+- **Pull budget.** 18 tags on every node every 6 hours would be 36 manifest
+  GETs per node per poll, and Docker Hub counts each as an anonymous pull
+  (about 10 an hour per IP; production imaged has no Docker Hub mirror, and
+  customers' public pulls share the budget). imaged now asks each tag's
+  digest with one manifest HEAD (`oci.TagDigestResolver`), which Docker Hub
+  does not count. Index objects record the tag manifest they came from
+  (`source_digest`), so a tag that still points at an indexed manifest,
+  whichever node wrote it and across restarts, only moves that object's
+  `last_seen`; only a moved tag is resolved. Objects written before this
+  field are resolved once more.
