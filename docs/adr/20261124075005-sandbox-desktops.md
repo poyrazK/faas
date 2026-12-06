@@ -409,3 +409,14 @@ Owner decision, 2026-12-06: the hosted tool scales per call, as the MCP tools do
 3. **The screenshot endpoint.** `GET /v1/sandboxes/{id}/actions/{seq}/screenshot?fit=WIDTHxHEIGHT` serves a kept screenshot larger than that box scaled down to fit it (a box average, JPEG quality 75), and one that fits as it was kept. Without `fit` it is unchanged, so browser actions, SDKs and dashboards see what they saw. The stored screenshot stays full size: the session's recording and anyone fetching it without `fit` keep the screen's detail.
 4. **Shared code.** The fit, the point mapping, the downscale and the tree rewrite move to `pkg/desktopscale`, used by apid and the management server, so a point means the same pixel through either. The limits are renamed `SandboxDesktopScaleWidth` and `SandboxDesktopScaleHeight`.
 5. **Rollout.** apid alone. An older agentd or vmmd ignores `scale_from` (the points it carries are already the screen's). While apid instances are mixed, an older one that delivers a newer action's result serves its screenshot full size, and the agent's next point is still read as a scaled one; the window is one apid release.
+6. **Measured** with the desktop agent eval (scripts/agent-eval/desktop_eval.py, the MCP tools, Claude) on a 1920x1080 desktop: the seven tasks twice each, scaled screenshots (the default) against full-size ones (`--variants tree,full-size`, the `full-size` variant added here).
+
+| | scaled | full size |
+|---|---|---|
+| tasks done | 14/14 | 14/14 |
+| mean turns | 13.4 | 12.7 |
+| new input tokens per turn (cache writes, mostly screenshots) | 2,612 | 3,298 |
+| cost per turn | $0.030 | $0.035 |
+| cost per task | $0.40 | $0.44 |
+
+   Scaling cost no accuracy: every task passed both ways, and pixel clicks on the scaled screenshot landed (up to 16 pixel actions in a task). It cut the new tokens of a turn by about a fifth and the cost per turn by 15%. The saving is less than the images' token counts suggest (about 1,230 against 2,760) because the model API already shrinks a 1920x1080 image to fit 1568 pixels on its long side. The turn counts differ within the runs' noise (the file-manager task alone took 21 to 38 turns).
