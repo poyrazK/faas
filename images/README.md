@@ -54,13 +54,25 @@ On an isolated Linux KVM test node, run the metal harness as root. Export
 host settings for both memory sizes.
 
 ```sh
-for ram_mib in 1024 2048; do
-  FAAS_TEST_SANDBOX_BENCH=1 FAAS_TEST_SANDBOX_BENCH_ONLY=preset \
-    FAAS_TEST_SANDBOX_BENCH_DEV=1 FAAS_TEST_SANDBOX_BENCH_RAM_MB="$ram_mib" \
-    FAAS_TEST_SANDBOX_BENCH_OUT="/tmp/sandbox-bench-$ram_mib.json" \
-    RUN_REGEX='^TestMetalSandboxStartBench$' \
-    make test-metal PKGS=./pkg/fcvm RUN_ARGS='-timeout 30m -v'
-done
+(
+  report_dir=$(mktemp -d "${TMPDIR:-/tmp}/gregale-sandbox-bench.XXXXXX") || exit 1
+  failed=0
+  for ram_mib in 1024 2048; do
+    report="$report_dir/sandbox-bench-$ram_mib.json"
+    if ! FAAS_TEST_SANDBOX_BENCH=1 FAAS_TEST_SANDBOX_BENCH_ONLY=preset \
+      FAAS_TEST_SANDBOX_BENCH_DEV=1 FAAS_TEST_SANDBOX_BENCH_RAM_MB="$ram_mib" \
+      FAAS_TEST_SANDBOX_BENCH_OUT="$report" \
+      RUN_REGEX='^TestMetalSandboxStartBench$' \
+      make test-metal PKGS=./pkg/fcvm RUN_ARGS='-timeout 30m -v'; then
+      failed=1
+    elif [ ! -s "$report" ]; then
+      printf 'The %s MiB benchmark did not produce a report.\n' "$ram_mib" >&2
+      failed=1
+    fi
+  done
+  printf 'Benchmark reports are in %s\n' "$report_dir"
+  exit "$failed"
+)
 ```
 
 The benchmark records cold and restored time to readiness and first command,
