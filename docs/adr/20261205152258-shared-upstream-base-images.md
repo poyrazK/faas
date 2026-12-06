@@ -151,15 +151,21 @@ change.
   stage does not keep its builder image.
 - **Moving aliases.** `lts-alpine` pointed at Node 26 while it was listed
   under `node24-alpine`, so Node 26 bytes were stored under a node24 name. An
-  alias now belongs to the entry named for the version it points at, and an
-  index entry is usable only while its entry still polls the tag it was
-  indexed from, so a moved alias's old digests retire at once instead of
-  winning the name tie for 90 days. Staged bases and the deployments that
-  record them are unaffected: they boot from the base producer, not the
-  index.
+  alias now belongs to the entry named for the version it points at. An index
+  object records every catalog tag seen pointing at its digest (`tags`), and
+  matching uses a digest only while one of those tags is still polled by its
+  entry. A moved alias's old digests stop matching at once instead of winning
+  the name tie for 90 days, while a digest a version tag also pointed at
+  stays matchable. Such entries stay valid for restaging: a deployment that
+  recorded the base boots from the base producer, and when that row is lost
+  the index fallback still finds the reference.
 - **Demand log.** Production does not record which public base an image was
   built on, so the catalog was chosen by guess. imaged now logs
-  `upstream base match` for every direct image deployment, whether or not the
-  flag releases its account: the matched entry, or the image's bottom DiffID
-  when nothing matched. Accounts the flag does not release match against the
-  stored index without refreshing it.
+  `upstream base match` for every direct image that could take an upstream
+  base (not above the app's own base, no full-rootfs override), whether or
+  not the flag releases its account: the matched entry, or the image's bottom
+  DiffID when nothing matched, and how many index entries it matched against
+  (0 means the index aged out, not missing demand). Accounts the flag does
+  not release match against the stored index without refreshing it; the
+  index is read outside the cache lock so a slow store does not queue
+  deployments.
