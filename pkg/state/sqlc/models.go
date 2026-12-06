@@ -11941,6 +11941,8 @@ type NodeMemoryReport struct {
 	FrozenInstances int32
 	MeasuredAt      pgtype.Timestamptz
 	ReportedAt      pgtype.Timestamptz
+	VmChargeMb      []byte
+	VmChargeAt      pgtype.Timestamptz
 }
 
 type NotificationChannel struct {
@@ -16091,6 +16093,18 @@ type ProjectPromotionWorkerTarget struct {
 	AccountID    pgtype.UUID
 	AppID        pgtype.UUID
 	DeploymentID pgtype.UUID
+}
+
+type ProjectRegistryCredential struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	ProjectID         pgtype.UUID
+	Registry          string
+	Username          string
+	PasswordEncrypted []byte
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	LastUsedAt        pgtype.Timestamptz
 }
 
 type ProjectReleaseActivationEvent struct {

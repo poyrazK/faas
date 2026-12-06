@@ -14009,7 +14009,9 @@
       "measured_mb",
       "node_id",
       "reported_at",
-      "used_mb"
+      "used_mb",
+      "vm_charge_at",
+      "vm_charge_mb"
     ],
     "kind": "operational"
   },
@@ -19195,6 +19197,25 @@
       "version"
     ],
     "kind": "operational"
+  },
+  {
+    "table": "project_registry_credentials",
+    "columns": [
+      "account_id",
+      "created_at",
+      "id",
+      "last_used_at",
+      "password_encrypted",
+      "project_id",
+      "registry",
+      "updated_at",
+      "username"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "project"
+    }
   },
   {
     "table": "project_release_activation_receipts",

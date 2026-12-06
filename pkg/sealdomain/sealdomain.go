@@ -160,6 +160,9 @@ var registry = []Spec{
 	{Domain: Build, Readers: []string{"imaged", "vmmd", "secretd"}, Roles: bothRoles, Wired: true, Columns: join(
 		cols("app_registry_credentials", "password_encrypted"),
 		cols("job_registry_credentials", "password_encrypted"),
+		// ADR-20261205140000: a Compose project's credentials, opened by the
+		// same pullers when an app holds none of its own for the host.
+		cols("project_registry_credentials", "password_encrypted"),
 	)},
 	{Domain: Source, Readers: []string{"githubd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("github_installations", "sealed_install_token"),
