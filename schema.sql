@@ -57371,9 +57371,13 @@ CREATE TABLE public.node_memory_reports (
     frozen_instances integer NOT NULL,
     measured_at timestamp with time zone NOT NULL,
     reported_at timestamp with time zone DEFAULT now() NOT NULL,
+    vm_charge_mb jsonb,
+    vm_charge_at timestamp with time zone,
     CONSTRAINT node_memory_reports_frozen_instances_check CHECK ((frozen_instances >= 0)),
     CONSTRAINT node_memory_reports_measured_mb_check CHECK ((measured_mb >= 0)),
-    CONSTRAINT node_memory_reports_used_mb_check CHECK ((used_mb >= 0))
+    CONSTRAINT node_memory_reports_used_mb_check CHECK ((used_mb >= 0)),
+    CONSTRAINT node_memory_reports_vm_charge_at_check CHECK (((vm_charge_at IS NULL) = (vm_charge_mb IS NULL))),
+    CONSTRAINT node_memory_reports_vm_charge_mb_check CHECK ((jsonb_typeof(vm_charge_mb) = 'object'::text))
 );
 
 
