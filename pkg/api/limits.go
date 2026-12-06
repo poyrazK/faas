@@ -17558,6 +17558,18 @@ const IssueAttributionReviewBudget = 5 * time.Second
 const IssueAttributionRetryWindow = time.Hour
 const IssueMaxBatchEvents = 32
 
+// IssueOTLPExportMaxEvents bounds exception records in one OTLP export. It
+// matches the OpenTelemetry batch processors' default batch size (512);
+// apid commits them in IssueMaxBatchEvents-sized atomic chunks, and records
+// beyond it are reported as rejected rather than failing the export.
+const IssueOTLPExportMaxEvents = 512
+
+// IssueOTLPExportMaxBytes bounds one OTLP/HTTP export body. Exporters send
+// every log record of a batch, not only exceptions, so a single event's
+// IssueEventMaxBytes is far too small; 4 MiB matches the collector's default
+// receive limit.
+const IssueOTLPExportMaxBytes = 4 << 20
+
 // DeploymentTrafficPercentTotal is the complete serving traffic weight.
 const DeploymentTrafficPercentTotal = 100
 

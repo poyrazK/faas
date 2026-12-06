@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -92,7 +93,7 @@ func decodeIssueBody(w http.ResponseWriter, r *http.Request, out any) bool {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
-		api.WriteProblem(w, api.ErrValidation("invalid or oversized issue JSON body"))
+		api.WriteProblem(w, api.ErrValidation(issueBodyProblem(err)))
 		return false
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
@@ -101,6 +102,29 @@ func decodeIssueBody(w http.ResponseWriter, r *http.Request, out any) bool {
 	}
 	return true
 }
+
+// issueBodyProblem says what is wrong with a rejected issue body instead of
+// a generic "invalid or oversized" (Issues hunt r117).
+func issueBodyProblem(err error) string {
+	var tooLarge *http.MaxBytesError
+	var syntax *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &tooLarge):
+		return fmt.Sprintf("issue body exceeds the %d KiB limit", api.IssueEventMaxBytes>>10)
+	case errors.As(err, &syntax):
+		return fmt.Sprintf("issue body is not valid JSON (at byte %d)", syntax.Offset)
+	case errors.As(err, &typeErr):
+		return fmt.Sprintf("issue field %q has the wrong type (got %s)", typeErr.Field, typeErr.Value)
+	case strings.HasPrefix(err.Error(), "json: unknown field "):
+		return "unknown issue field " + strings.TrimPrefix(err.Error(), "json: unknown field ") + "; see https://gregale.dev/docs/issues#connect-exception-reporting"
+	case errors.Is(err, io.EOF):
+		return "issue body is empty"
+	default:
+		return "invalid issue JSON body: " + err.Error()
+	}
+}
+
 func writeIssueError(w http.ResponseWriter, err error) {
 	var limit *state.IssueLimitError
 	if errors.As(err, &limit) {
