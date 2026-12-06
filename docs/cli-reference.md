@@ -153,7 +153,7 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--release-secrets-request-id <ID>` | replay the printed encrypted staging request |  |
 | `--config-file <PATH>` | activate non-secret workload variables with an atomic verified release |  |
 | `--image <REF>` | deploy a digest-pinned container image |  |
-| `--docker-config <PATH>` | with --image, save the credential `docker login` stored for the image&#39;s registry (config.json or its directory, credential helpers included) to the app before deploying |  |
+| `--docker-config <PATH>` | with --image, save the credential `docker login` stored for the image&#39;s registry (config.json or its directory, credential helpers included) to the app before deploying; in a Compose project, save the credentials for its image: services&#39; registries to the project |  |
 | `--local-image <NAME>` | deploy a linux/amd64 image from this machine&#39;s Docker without a registry (uploads `docker save` output) |  |
 | `--boot` | with --local-image, first run the image with local Docker (as `doctor --boot` does) and stop before saving or uploading it if it crashes, listens on the wrong address, runs out of memory or fails --healthcheck-path, --healthcheck-grpc or its HEALTHCHECK; with --local-images, boot the whole Compose project that way first |  |
 | `--boot-env-file <FILE>` | with --boot, KEY=VALUE lines for the local boot only (docker env-file format); nothing in it is uploaded |  |
@@ -2577,35 +2577,40 @@ Deploy an image after CI publishes its immutable digest
 
 List registry credentials
 
-`gregale registry list --app <slug>`
+`gregale registry list [--app <slug>] [--project <slug>]`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--app <slug>` | app slug | required |
+| `--app <slug>` | app slug (or --project) |  |
+| `--project <slug>` | project slug: credentials every app of the project pulls with when it holds none for the host |  |
 
 ### registry set
 
-Set a registry credential
+Set a registry credential on an app or a project
 
-`gregale registry set --app <slug> --registry <host> [--user <user>] [--password-stdin] [--docker-config <PATH>]`
+`gregale registry set [--app <slug>] [--project <slug>] --registry <host> [--user <user>] [--password-stdin] [--docker-config <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--app <slug>` | app slug | required |
+| `--app <slug>` | app slug (or --project) |  |
+| `--project <slug>` | project slug: credentials every app of the project pulls with when it holds none for the host |  |
 | `--registry <host>` | registry host | required |
 | `--user <user>` | registry username (required unless --docker-config) |  |
 | `--password-stdin` | read the registry password/token from stdin |  |
 | `--docker-config <PATH>` | copy the credential `docker login` stored for --registry from this config.json or its directory, including credential helpers |  |
 
+A project credential serves every app of the project, including the apps its next deploy creates, for the hosts an app holds no credential of its own for.
+
 ### registry delete
 
 Remove a registry credential
 
-`gregale registry delete --app <slug> --registry <host>`
+`gregale registry delete [--app <slug>] [--project <slug>] --registry <host>`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--app <slug>` | app slug | required |
+| `--app <slug>` | app slug (or --project) |  |
+| `--project <slug>` | project slug |  |
 | `--registry <host>` | registry host | required |
 
 

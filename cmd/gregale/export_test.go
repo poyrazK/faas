@@ -583,6 +583,13 @@ var WaitForProjectApplyTimeouts = waitForProjectApplyTimeouts
 var CrashExcerptLines = crashExcerptLines
 var OsStdin = &osStdin
 var OsStdout = &osStdout
+
+// BeginTestDeployCapture starts a test workload's deploy capture and returns
+// its finish function.
+func BeginTestDeployCapture(out io.Writer, name string) func(ok bool) {
+	return beginTestDeployCapture(out, name).finish
+}
+
 var ProfileOverride = &profileOverride
 var ProjectEnvironmentClonePollInterval = &projectEnvironmentClonePollInterval
 var ProjectEnvironmentPromotionPollInterval = &projectEnvironmentPromotionPollInterval
@@ -2724,6 +2731,12 @@ type DockerCredentialHelper = dockerCredentialHelper
 
 func DockerConfigRegistryAuth(ctx context.Context, configPath, image string, helper DockerCredentialHelper) (*api.ImageRunRegistryAuth, error) {
 	return dockerConfigRegistryAuth(ctx, configPath, image, helper)
+}
+
+// ADR-20261205140000: a Compose project's registry credentials from a
+// Docker config.
+func ProjectRegistryCredentials(ctx context.Context, sourceDir, configPath string) ([]api.PutAppRegistryCredentialRequest, error) {
+	return projectRegistryCredentials(ctx, sourceDir, nil, configPath, nil)
 }
 
 var RenderRouteMonitorReport = renderRouteMonitorReport
