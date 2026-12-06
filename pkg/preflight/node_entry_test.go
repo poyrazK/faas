@@ -30,6 +30,14 @@ func TestAssess_NodeEntryThatOnlyExports(t *testing.T) {
 			files: map[string]string{"package.json": `{"name":"api"}`, "index.js": "const app = require('express')();\napp.listen(process.env.PORT);\nmodule.exports = app;\n"},
 		},
 		{
+			name:  "entry re-exports a module that listens",
+			files: map[string]string{"package.json": `{"name":"api"}`, "index.js": "module.exports = require('./server');\n", "server.js": "const app = require('express')();\napp.listen(process.env.PORT);\nmodule.exports = app;\n"},
+		},
+		{
+			name:  "esm entry re-exports a module that serves",
+			files: map[string]string{"package.json": `{"name":"api","type":"module"}`, "index.js": "export { default } from './src/app.mjs';\n", "src/app.mjs": "export default Bun.serve({ fetch() { return new Response('ok') } });\n"},
+		},
+		{
 			name:  "entry only requires the server file",
 			files: map[string]string{"package.json": `{"name":"api"}`, "index.js": "require('./src/server');\n"},
 		},

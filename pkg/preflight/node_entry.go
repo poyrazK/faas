@@ -3,6 +3,7 @@ package preflight
 import (
 	"encoding/json"
 	"io/fs"
+	"path"
 	"regexp"
 	"strings"
 
@@ -15,12 +16,16 @@ import (
 // `module.exports = require('./lib/express')`, and `node index.js` exits at
 // once without listening. The check reads only the entry file, so it flags an
 // entry that exports a module and starts nothing itself; an entry that only
-// requires a server file (and exports nothing) is left alone.
+// requires a server file (and exports nothing) is left alone, and so is one
+// that re-exports a relative module which serves (`module.exports =
+// require('./app')` where app.js listens). That second read is one hop only.
 var (
 	nodeEntryExports = regexp.MustCompile(`(?m)\bmodule\.exports\b|^\s*exports\.[A-Za-z_$]|^\s*export\s+(?:default\b|\{|\*|const\b|let\b|var\b|function\b|async\b|class\b)`)
 	// Generous on purpose: any of these may start a server, and a false
 	// amber on a real app costs more trust than it buys.
 	nodeEntryServes = regexp.MustCompile(`\.listen\s*\(|createServer\s*\(|\bserve\s*\(|Bun\.serve|Deno\.serve|\.start\s*\(`)
+	// A relative module the entry hands its exports to.
+	nodeEntryReexport = regexp.MustCompile(`\bmodule\.exports\s*=\s*require\(\s*['"](\.{1,2}/[^'"]+)['"]\s*\)|(?m)^\s*export\s+(?:\*|\{[^}]*\})\s+from\s+['"](\.{1,2}/[^'"]+)['"]`)
 )
 
 // nodeEntryFinding reports a Node source whose inferred start command runs an
@@ -33,7 +38,7 @@ func nodeEntryFinding(fsys fs.FS, profile frameworkprofile.Profile) (Finding, bo
 		return Finding{}, false
 	}
 	body := readCapped(fsys, entry)
-	if body == "" || !nodeEntryExports.MatchString(body) || nodeEntryServes.MatchString(body) {
+	if body == "" || !nodeEntryExports.MatchString(body) || nodeEntryServes.MatchString(body) || reexportServes(fsys, entry, body) {
 		return Finding{}, false
 	}
 	return Finding{
@@ -45,6 +50,22 @@ func nodeEntryFinding(fsys fs.FS, profile frameworkprofile.Profile) (Finding, bo
 		Remedy:  "If this is an app, add a `start` script that runs your server, or set `start:` in gregale.yaml.",
 		Sources: []string{entry, "package.json"},
 	}, true
+}
+
+// reexportServes reports an entry that re-exports a relative module which
+// starts a server when it is loaded. It reads one hop, with Node's usual
+// extension and index resolution.
+func reexportServes(fsys fs.FS, entry, body string) bool {
+	for _, match := range nodeEntryReexport.FindAllStringSubmatch(body, -1) {
+		target := match[1] + match[2]
+		base := path.Join(path.Dir(entry), target)
+		for _, candidate := range []string{base, base + ".js", base + ".cjs", base + ".mjs", path.Join(base, "index.js")} {
+			if nodeEntryServes.MatchString(readCapped(fsys, candidate)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // nodeStartDeclared reports a start command the source states rather than one
