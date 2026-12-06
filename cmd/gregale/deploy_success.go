@@ -157,6 +157,9 @@ func deploymentPromotionCommand(ctx context.Context, c *Client, appSlug string, 
 }
 
 func renderQueuedDeployment(dep api.DeploymentResponse, appURL string, darkDeploy bool) {
+	if renderHeldChange(dep) {
+		return
+	}
 	if !darkDeploy {
 		PrintOK(osStdout, "Deployment %s queued. %s", dep.ID, appURL)
 		return
@@ -178,7 +181,12 @@ func renderSuccessfulDeployment(ctx context.Context, c *Client, dep api.Deployme
 }
 
 func renderSuccessfulDeploymentWithOptions(ctx context.Context, c *Client, dep api.DeploymentResponse, appSlug string, darkDeploy bool) int {
+	// A failed re-read returns dep itself, held change included; a re-read
+	// without one means the change was decided or the release started.
 	final := deploymentWithReceipt(ctx, c, dep)
+	if final.RolloutState != rolloutStateAborted && renderHeldChange(final) {
+		return 0
+	}
 	app, appOK := deploymentApp(ctx, c, appSlug)
 	appURL := deployedAppURL(appSlug)
 	if appOK {

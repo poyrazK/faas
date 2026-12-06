@@ -25528,5 +25528,28 @@
       "created_at"
     ],
     "kind": "operational"
+  },
+  {
+    "table": "environment_changes",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "decided_at",
+      "decided_by_account_id",
+      "decided_by_principal",
+      "decision_comment",
+      "deployment_id",
+      "environment_id",
+      "expires_at",
+      "id",
+      "kind",
+      "project_id",
+      "requested_by_account_id",
+      "requested_by_principal",
+      "state",
+      "summary"
+    ],
+    "kind": "operational"
   }
 ]
