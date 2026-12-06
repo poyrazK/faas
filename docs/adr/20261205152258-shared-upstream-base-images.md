@@ -26,8 +26,9 @@ deploy-time gains are the reason to do this.
 ### 1. A curated catalog
 
 `api.UpstreamBaseCatalog` lists the bases: `node:22-alpine`,
-`node:24-alpine` (also `node:lts-alpine`), `python:3.12-slim` and
-`python:3.13-slim`, linux/amd64 only. Adding an image is a code change. A
+`node:24-alpine`, `node:26-alpine` (also `node:lts-alpine`), `node:24-slim`,
+`node:26-slim` (also `node:lts-slim`), `python:3.12-slim`, `python:3.13-slim`,
+`python:3.14-slim` and `oven/bun:1-alpine`, linux/amd64 only (Amendment 1). Adding an image is a code change. A
 base never comes from customer input.
 
 ### 2. A rolling digest index
@@ -135,3 +136,30 @@ CRITICAL findings, with no full-rootfs fallback at boot.
 - arm64.
 - Sidecar images on upstream bases still take the full-rootfs sidecar path.
 - Layer reuse for images on upstream bases.
+
+## Amendment 1 (2026-12-06): a wider catalog, moved aliases, demand log
+
+Measured on production (owner account, 2026-12-06): an app's drive1 is
+32–45 MB on a shared base against 151–209 MB as a full rootfs, warm deploys
+take 19–29 s against 34–44 s, and snapshot size and restore time do not
+change.
+
+- **Catalog.** The owner added `node26-alpine`, `node24-slim`, `node26-slim`,
+  `python314-slim` and `bun1-alpine`. The Debian slim images save the most
+  per app; Bun is a supported runtime on Free. Plain `alpine`, distroless and
+  `golang` stay out: the first two are too small to matter and Go's final
+  stage does not keep its builder image.
+- **Moving aliases.** `lts-alpine` pointed at Node 26 while it was listed
+  under `node24-alpine`, so Node 26 bytes were stored under a node24 name. An
+  alias now belongs to the entry named for the version it points at, and an
+  index entry is usable only while its entry still polls the tag it was
+  indexed from, so a moved alias's old digests retire at once instead of
+  winning the name tie for 90 days. Staged bases and the deployments that
+  record them are unaffected: they boot from the base producer, not the
+  index.
+- **Demand log.** Production does not record which public base an image was
+  built on, so the catalog was chosen by guess. imaged now logs
+  `upstream base match` for every direct image deployment, whether or not the
+  flag releases its account: the matched entry, or the image's bottom DiffID
+  when nothing matched. Accounts the flag does not release match against the
+  stored index without refreshing it.

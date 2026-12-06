@@ -267,9 +267,13 @@ func (h *Handler) loadUpstreamIndex(ctx context.Context, now time.Time) ([]upstr
 	return out, nil
 }
 
-// upstreamIndexEntryUsable rejects an entry that left the catalog, aged out,
-// or does not belong at its key (the index is a hint, but a mislabeled entry
-// must not stage one catalog name's bytes under another's).
+// upstreamIndexEntryUsable rejects an entry that left the catalog, came from
+// a tag its entry no longer polls, aged out, or does not belong at its key
+// (the index is a hint, but a mislabeled entry must not stage one catalog
+// name's bytes under another's). The tag check retires a moved alias at once:
+// when lts-alpine moved from node24-alpine to node26-alpine, its old digests
+// stopped matching as node24-alpine instead of winning the name tie for 90
+// days.
 func (h *Handler) upstreamIndexEntryUsable(entry upstreamIndexEntry, key string, now time.Time) bool {
 	if api.UpstreamBaseRuntime(entry.Name, entry.SelectedDigest) == "" || len(entry.DiffIDs) == 0 ||
 		now.Sub(entry.LastSeen) > api.UpstreamBaseIndexRetention ||
@@ -278,15 +282,16 @@ func (h *Handler) upstreamIndexEntryUsable(entry upstreamIndexEntry, key string,
 	}
 	base := api.UpstreamBaseByName(entry.Name)
 	ref, err := oci.ParseReference(entry.Reference)
-	if err != nil || base == nil || ref.Digest != entry.SelectedDigest {
+	if err != nil || base == nil || ref.Digest != entry.SelectedDigest || !base.HasTag(entry.Tag) {
 		return false
 	}
 	return h.upstreamRepositoryMatches(*base, ref)
 }
 
 // matchUpstreamBase returns the entry with the longest chain that is a prefix
-// of diffIDs. A tie between catalog names on the same chain (node:lts-alpine
-// is node:24-alpine) resolves to the lower name, so every node picks the same.
+// of diffIDs. A tie between catalog names on the same chain (two entries'
+// tags on one digest) resolves to the lower name, so every node picks the
+// same.
 func matchUpstreamBase(entries []upstreamIndexEntry, diffIDs []string) (upstreamIndexEntry, bool) {
 	sorted := append([]upstreamIndexEntry(nil), entries...)
 	sort.SliceStable(sorted, func(i, j int) bool {
@@ -319,23 +324,34 @@ func matchUpstreamBase(entries []upstreamIndexEntry, diffIDs []string) (upstream
 // upstreamBaseFor finds the upstream base the selected image starts with, for
 // an account the flag releases. Only a resolved (evidence-backed) image is
 // eligible: the base producer check needs its chain.
+//
+// Every direct image is also matched for accounts the flag does not release,
+// from the stored index without refreshing it, and logged ("upstream base
+// match"): the bottom DiffID of an unmatched image says which public base it
+// was built on, which is how the catalog follows real demand.
 func (h *Handler) upstreamBaseFor(ctx context.Context, app state.App, dep state.Deployment, acct state.Account, prepared preparedContainerWorkload) (upstreamMatch, bool) {
 	// Only a direct container image may record a runtime_base: schedd refuses
 	// one on a function or an app with a runtime (sched.deploymentBaseKey).
-	if !isDirectOCIImage(app, dep) || !h.upstreamBasesOn(app, acct) || prepared.Evidence == nil {
+	if !isDirectOCIImage(app, dep) || prepared.Evidence == nil {
 		return upstreamMatch{}, false
 	}
 	image, err := imagechain.Validate(prepared.Evidence, prepared.SourceDigest, prepared.Digest)
-	if err != nil {
+	if err != nil || len(image.DiffIDs) == 0 {
 		return upstreamMatch{}, false
 	}
-	entries, err := h.upstreamIndexEntries(ctx, true)
+	released := h.upstreamBasesOn(app, acct)
+	entries, err := h.upstreamIndexEntries(ctx, released)
 	if err != nil {
-		h.log.Warn("imaged: upstream base index unavailable", "app", app.Slug, "err", err)
+		if released {
+			h.log.Warn("imaged: upstream base index unavailable", "app", app.Slug, "err", err)
+		}
 		return upstreamMatch{}, false
 	}
 	entry, ok := matchUpstreamBase(entries, image.DiffIDs)
-	if !ok {
+	h.log.Info("imaged: upstream base match", "app", app.Slug, "deployment", dep.ID,
+		"released", released, "matched", ok, "upstream_base", entry.Name,
+		"bottom_diff_id", image.DiffIDs[0], "layers", len(image.DiffIDs))
+	if !ok || !released {
 		return upstreamMatch{}, false
 	}
 	return upstreamMatch{Entry: entry, Runtime: api.UpstreamBaseRuntime(entry.Name, entry.SelectedDigest)}, true
