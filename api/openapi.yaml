@@ -134817,6 +134817,7 @@ components:
         scope: { type: string }
         instances: { type: integer, description: Booted instances that hold their environment. }
         stale_instances: { type: integer, description: Instances that booted before the latest value change. }
+        overridden_keys: { type: array, items: { type: string }, description: "The group's keys this app scope sets itself. Its own value wins, so the group's value does not reach it." }
 
     SecretGroupReachResponse:
       description: The app scopes one secret group reaches.
@@ -143926,6 +143927,7 @@ components:
       required: [app_id, mb_seconds, requests, included_gb_hours]
       properties:
         app_id: { type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef" }
+        app_slug: { type: string, description: "The app's slug, kept for an app deleted since; absent when the app row is gone." }
         mb_seconds: { type: integer, format: int64 }
         requests: { type: integer, format: int64 }
         included_gb_hours: { type: integer, format: int64 }
@@ -152999,6 +153001,7 @@ components:
         app_id: { type: string, description: App that owns this live deployment. }
         deployment_id: { type: string, description: Deployment that entered the live state. }
         status: { type: string, enum: [live] }
+        environment: { type: string, description: "Environment the deployment serves; production for the default scope. Absent on deliveries enqueued before it was added." }
       additionalProperties: true
 
     DeploymentFailedWebhookPayload:
@@ -153009,6 +153012,7 @@ components:
         app_id: { type: string, description: App that owns this failed deployment. }
         deployment_id: { type: string, description: Deployment that entered the failed state. }
         status: { type: string, enum: [failed] }
+        environment: { type: string, description: "Environment the deployment serves; production for the default scope. Absent on deliveries enqueued before it was added." }
         error_code: { type: string }
         error_hint: { type: string }
         error_why: { type: string }
