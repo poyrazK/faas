@@ -1033,7 +1033,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_SANDBOX_UBUNTU_BASE_REF` | imaged, shared | `default` |  |  | `` | ADR-20261128180407 amendment 2: digest-pinned linux/amd64 sandbox-ubuntu image; an agent-pool imaged (FAAS_AGENT_BASE_REF set) stages it beside the agent base at base/runner-sandbox-ubuntu-amd64.ext4 with its scan sidecar; unset stages nothing |
 | `FAAS_SANDBOX_UBUNTU_IMAGE` | apid | `default` |  |  | `` | ADR-20261128180407: the Ubuntu sandbox computer's OCI image, pinned by digest (images/sandbox-ubuntu.Dockerfile); preset ubuntu boots it as an image session. Unset refuses the preset with sandbox_unsupported |
 | `FAAS_SANDBOX_WEB_NETWORK` | apid | `default` |  |  | `` | ADR-20261112121456 §6: 1 admits sandbox network.mode web; set only on a fleet whose manifest declares egress.tenant_gateway, after the owner's production test |
-| `FAAS_SANDBOX_WEB_NODE_EGRESS` | vmmd | `dev-only` |  |  | `` | ADR-20261112121456 §3: 1 lets web-mode sandbox sessions leave from the node's own address when the host has no tenant egress gateway; must never be set on a production host |
+| `FAAS_SANDBOX_WEB_NODE_EGRESS` | vmmd | `dropin` |  |  | `` | ADR-20261112121456 §3 amendment 1: vmmd egress drop-in; 1 lets web-mode sandbox sessions leave from the node's own address while the fleet has no egress gateway; set only when the manifest declares egress.sandbox_node_egress. FAAS_AGENT_EGRESS_GATEWAY takes precedence |
 | `FAAS_SBOM_ROOT` | apid | `default` |  |  | `` |  |
 | `FAAS_SCAN_SPOOL_ROOT` | apid | `default` |  |  | `` |  |
 | `FAAS_SCHEDD_ADDR` | meterd | `default` |  |  | `` |  |
