@@ -258,7 +258,7 @@ the app reads; and owners can get a weekly digest email. Nothing is rotated or
 blocked. For a CI gate, run:
 
 ```
-gregale secrets audit --fail-on-stale
+gregale env audit --fail-on-stale
 ```
 
 It exits non-zero when any key is overdue. Intervals are 1 day to 10 years, and
