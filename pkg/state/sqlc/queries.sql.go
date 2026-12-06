@@ -109038,7 +109038,13 @@ type RequestTelemetryCircuitBreakerSummaryRow struct {
 // overall p95, and cold-boot-only p95 in SQL so each progression tick transfers
 // only one row. A long-lived session's duration (WebSocket, event or gRPC
 // stream) is not a request latency: it counts as a request and a 5xx but stays
-// out of both percentiles (ADR-20261028110044 amendment 7).
+// out of both percentiles (ADR-20261028110044 amendment 7). A 501 to any
+// method but GET or POST is the app declining a method it never implemented
+// (HEAD, OPTIONS, PUT probes), not a failure: prod hunt r113 rolled back a
+// fresh release on six of them. A 501 to GET or POST still counts, so a
+// release whose router refuses everything is still caught.
+// RequestTelemetryKnownServerErrors filters the same way, so the known-error
+// subtraction never removes errors this summary did not count.
 func (q *Queries) RequestTelemetryCircuitBreakerSummary(ctx context.Context, db DBTX, arg RequestTelemetryCircuitBreakerSummaryParams) (RequestTelemetryCircuitBreakerSummaryRow, error) {
 	row := db.QueryRow(ctx, requestTelemetryCircuitBreakerSummary,
 		arg.AppID,

@@ -929,7 +929,9 @@ type SecretGroupReachRow struct {
 // value set, a key unset (its retained 'delete' version), or the link that
 // reaches the scope. They keep the older set until they boot again. The
 // group's updated_at advances on every value write, so an unset still counts
-// after its retained version is purged.
+// after its retained version is purged. overridden_keys are the group's keys
+// the app scope sets itself: its own value wins, so a rotation never reaches
+// it there (prod hunt r106). default and production are one environment.
 func (q *Queries) SecretGroupReach(ctx context.Context, db DBTX, arg SecretGroupReachParams) ([]SecretGroupReachRow, error) {
 	rows, err := db.Query(ctx, secretGroupReach, arg.AccountID, arg.Name)
 	if err != nil {
