@@ -2945,6 +2945,7 @@
       "created_at",
       "node_id",
       "node_recorded_at",
+      "redis_read_only",
       "task_id",
       "tty"
     ],
