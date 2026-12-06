@@ -18510,6 +18510,7 @@ type SandboxSession struct {
 	ViewportMobile       pgtype.Bool
 	UserAgent            pgtype.Text
 	BrowserCaptureBodies bool
+	BrowserDialogs       pgtype.Text
 }
 
 type SandboxSessionCapture struct {

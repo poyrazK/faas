@@ -9,6 +9,7 @@ package vmmdgrpc
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -929,6 +930,14 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		}
 		wake.CaptureBodies = true
 	}
+	if d := start.GetBrowserDialogs(); d != "" {
+		// ADR-20261206152828 §2: the policy reaches a shell, so it is checked
+		// again here.
+		if !wake.Browser || !api.ValidSandboxBrowserDialogs(d) {
+			return fcvm.SandboxWakeRequest{}, invalid("browser_dialogs goes with a browser session and is accept, dismiss or leave")
+		}
+		wake.Dialogs = d
+	}
 	if len(wake.EgressProxySealed) > 0 && wake.Network != api.SandboxNetworkWeb {
 		return fcvm.SandboxWakeRequest{}, invalid("egress_proxy needs network_mode web")
 	}
@@ -1138,6 +1147,14 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		}
 		argv = append(argv, "--screenshot", path)
 	}
+	if d := a.GetDialog(); d != nil {
+		// ADR-20261206152828 §3: flags, before any "--" value.
+		answer := api.SandboxBrowserDialogAnswer{Accept: d.GetAccept(), Text: d.GetText()}
+		if problem := api.ValidateSandboxBrowserDialogAnswer(a.GetKind(), &answer); problem != "" {
+			return nil, 0, 0, problem
+		}
+		argv = append(argv, sandboxDialogFlags(answer)...)
+	}
 	ref := func() bool {
 		if a.GetRef() < 1 || a.GetRef() > 10_000 {
 			return false
@@ -1273,6 +1290,20 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		return nil, 0, 0, "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
 	return argv, timeout, a.GetMaxOutputBytes(), ""
+}
+
+// sandboxDialogFlags are a validated dialog answer's flags for
+// gregale-browser act (ADR-20261206152828 §3). The prompt text goes as
+// base64, so no text reads as a flag or as "--".
+func sandboxDialogFlags(d api.SandboxBrowserDialogAnswer) []string {
+	if !d.Accept {
+		return []string{"--dialog", "dismiss"}
+	}
+	out := []string{"--dialog", "accept"}
+	if d.Text != "" {
+		out = append(out, "--dialog-text-b64", base64.StdEncoding.EncodeToString([]byte(d.Text)))
+	}
+	return out
 }
 
 // sandboxCaptureFlags are a validated capture read's flags for

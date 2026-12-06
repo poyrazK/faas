@@ -5384,6 +5384,8 @@ var cliCommands = []cliCommand{
 				{Name: "mobile", Short: "with --viewport: a mobile layout with touch", Bool: true},
 				{Name: "user-agent", Short: "the browser's user agent, over the device's; {chrome} is its version", Value: "UA"},
 				{Name: "capture-bodies", Short: "the browser also keeps response and request bodies in its network capture", Bool: true},
+				{Name: "dialogs", Short: "how the browser answers pages' JavaScript dialogs (default: OK alerts, cancel questions)", Value: "POLICY",
+					ClosedSet: []string{"accept", "dismiss", "leave"}},
 			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
 				"gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405",
 				"gregale sandbox session create --network web --browser --device iphone-15",
@@ -5483,6 +5485,11 @@ var cliCommands = []cliCommand{
 			{Name: "export", Short: "Write a browser session's captured requests as a HAR file in its workspace", Positionals: []string{"<sandbox-id>"},
 				Flags:    []cliFlag{{Name: "path", Short: "where to write it, under /workspace, ending .har", Value: "PATH"}},
 				Examples: []string{"gregale sandbox browser export 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --path /workspace/checkout.har"}},
+			// ADR-20261206152828 §3: answer a JavaScript dialog left open.
+			{Name: "respond", Short: "Answer the JavaScript dialog open on a browser session's active tab", Positionals: []string{"<sandbox-id>", "<accept|dismiss>"},
+				Notes:    []string{"A session answers dialogs itself unless it was created with --dialogs leave or a person holds control in its live view."},
+				Flags:    []cliFlag{{Name: "text", Short: "with accept: the answer to a prompt", Value: "TEXT"}},
+				Examples: []string{"gregale sandbox browser respond 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 accept --text 'Ada Lovelace'"}},
 			// ADR-20261205144118 §2: device presets for --device.
 			{Name: "devices", Short: "The device presets a browser session can render as", Subcommands: []cliSub{
 				{Name: subList, Short: "List the device presets: size, scale and whether each is mobile",

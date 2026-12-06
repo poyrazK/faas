@@ -152,6 +152,9 @@ type SandboxWakeRequest struct {
 	// CaptureBodies keeps bodies in the browser's network capture
 	// (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// Dialogs is how the browser answers its pages' JavaScript dialogs
+	// (ADR-20261206152828 §2): accept, dismiss or leave; "" is auto.
+	Dialogs string
 }
 
 // WakeSandbox cold-boots one sandbox session VM on the execution-only path
@@ -317,7 +320,8 @@ const (
 // which guest-init's /bin/sh -c reads: a guest from before downloads
 // ignores it, where it would refuse an unknown flag.
 func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
-	req.StartCmd = sandboxCaptureEnv(req.Plan, req.CaptureBodies) + sandboxBrowserStartCommand(req.Plan, req.Locale, req.Device)
+	req.StartCmd = sandboxCaptureEnv(req.Plan, req.CaptureBodies) + sandboxDialogsEnv(req.Dialogs) +
+		sandboxBrowserStartCommand(req.Plan, req.Locale, req.Device)
 	req.ReadyCmd, req.ReadyTimeout = sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
 	return req
 }
@@ -331,6 +335,16 @@ func sandboxCaptureEnv(plan api.Plan, bodies bool) string {
 		return ""
 	}
 	return fmt.Sprintf("GREGALE_BROWSER_CAPTURE_BODIES=1 GREGALE_BROWSER_CAPTURE_BODIES_MB=%d ", budget)
+}
+
+// sandboxDialogsEnv is the environment that sets how the browser answers
+// its pages' JavaScript dialogs (ADR-20261206152828 §2), or "" for auto or
+// a policy that is not one. A guest from before dialogs ignores it.
+func sandboxDialogsEnv(policy string) string {
+	if policy == "" || !api.ValidSandboxBrowserDialogs(policy) {
+		return ""
+	}
+	return "GREGALE_BROWSER_DIALOGS=" + policy + " "
 }
 
 // sandboxBrowserStartCommand is the browser's start command on plan, with

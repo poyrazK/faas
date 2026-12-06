@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import { run } from '@openai/agents-core';
 import { Manifest, SandboxAgent, SandboxError, SandboxUnsupportedFeatureError, shell } from '@openai/agents-core/sandbox';
 import { ScriptedModel, assistantMessage, functionCall } from '@openai/agents-core/testing';
-import { GregaleSandboxClient } from '../src/index.js';
+import { GregaleSandboxClient, type GregaleBrowserDialog } from '../src/index.js';
 import { splitTcpAddress } from '../src/session.js';
 import { triagePullRequest } from '../examples/pr-triage.js';
 
@@ -763,4 +763,17 @@ test('the PR triage example checks out the PR and reports', async () => {
   assert.ok(clone?.cmd[2]?.includes("origin 'refs/pull/42/head'"));
   assert.ok(fake.commands.some((c) => c.cmd[2] === 'git -C /workspace/repo log -1 --stat'));
   assert.equal(fake.deleted, 1);
+});
+
+test('browser dialogs: session policy and an action answer', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true, dialogs: 'leave' } });
+  assert.equal(fake.created?.dialogs, 'leave');
+  const open = { type: 'confirm', message: 'Delete?', answer: 'open', tab: 1 };
+  fake.actionResults.set(1, { exit_code: 0, result: { url: 'https://e.test/', elements: [], dialog_open: open } });
+  const res = await session.browserAction({ kind: 'snapshot', dialog: { accept: true, text: 'Ada' } });
+  assert.deepEqual(fake.actions, [{ kind: 'snapshot', dialog: { accept: true, text: 'Ada' } }]);
+  assert.deepEqual((res.result as { dialog_open: GregaleBrowserDialog }).dialog_open, open);
+  await client.create({ options: { browser: true } });
+  assert.equal(fake.created?.dialogs, undefined);
 });

@@ -106,6 +106,12 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * capture, for `browserNetworkBody` and HAR files (ADR-20261206083500).
    */
   captureBodies?: boolean;
+  /**
+   * How the browser answers pages' JavaScript dialogs (ADR-20261206152828
+   * §2): `accept`, `dismiss` or `leave` (answer each with an action's
+   * `dialog`). Unset: OK on alerts, Cancel on questions.
+   */
+  dialogs?: 'accept' | 'dismiss' | 'leave';
   /** Visibility of ports resolveExposedPort exposes; private by default. */
   portVisibility?: 'private' | 'public';
   /** How long create and resume wait for the VM; 120 s by default. */
@@ -400,6 +406,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     viewport: options.viewport,
     user_agent: options.userAgent || undefined,
     capture_bodies: options.captureBodies || undefined,
+    dialogs: options.dialogs || undefined,
   };
 }
 

@@ -3763,6 +3763,10 @@ message RunSandboxStart {
   // up to the plan's budget; vmmd puts both in gregale-browser's start
   // command.
   bool browser_capture_bodies = 37;
+  // ADR-20261206152828 §2: how the browser answers its pages' JavaScript
+  // dialogs: accept, dismiss or leave; empty is auto. vmmd puts it in
+  // gregale-browser's start command.
+  string browser_dialogs = 38;
 }
 
 // RunSandboxAction is one browser action on a live session
@@ -3816,6 +3820,17 @@ message RunSandboxAction {
   string mcp_arguments = 20;
   // capture is a capture read's fields (ADR-20261206083500 §4).
   RunSandboxCaptureRead capture = 21;
+  // dialog answers the tab's open JavaScript dialog, or the first one the
+  // action opens (ADR-20261206152828 §3).
+  RunSandboxDialogAnswer dialog = 22;
+}
+
+// RunSandboxDialogAnswer is an action's answer to a JavaScript dialog
+// (ADR-20261206152828 §3): OK (accept) or Cancel, and a prompt's text with
+// OK. vmmd validates it with api.ValidateSandboxBrowserDialogAnswer.
+message RunSandboxDialogAnswer {
+  bool accept = 1;
+  string text = 2;
 }
 
 // RunSandboxCaptureRead is a capture read's fields (ADR-20261206083500 §4): network's
