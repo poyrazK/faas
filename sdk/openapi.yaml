@@ -62636,7 +62636,7 @@ components:
         app_id: {type: string, description: App that owns this failed deployment.}
         deployment_id: {type: string, description: Deployment that entered the failed state.}
         status: {type: string, enum: [failed]}
-        environment: {type: string, description: "Environment the deployment serves; production for the default scope. Absent on deliveries enqueued before it was added."}
+        environment: {type: string, description: "Environment the failed deployment was for; production for the default scope. Absent on deliveries enqueued before it was added."}
         error_code: {type: string}
         error_hint: {type: string}
         error_why: {type: string}
