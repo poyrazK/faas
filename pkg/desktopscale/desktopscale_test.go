@@ -36,6 +36,53 @@ func TestScreenPoint(t *testing.T) {
 	}
 }
 
+func TestScreenRegion(t *testing.T) {
+	// On a 1920x1080 screen's 1280x720 screenshot, a region covers 1.5x
+	// its pixels, rounded outward.
+	if r, ok := ScreenRegion(100, 50, 101, 21, 1920, 1080, true); !ok || r != (Region{150, 75, 152, 32}) {
+		t.Fatalf("scaled = %+v %v", r, ok)
+	}
+	if r, ok := ScreenRegion(1000, 700, 280, 20, 1920, 1080, true); !ok || r != (Region{1500, 1050, 420, 30}) {
+		t.Fatalf("bottom right = %+v %v", r, ok)
+	}
+	if r, ok := ScreenRegion(1800, 1000, 120, 80, 1920, 1080, false); !ok || r != (Region{1800, 1000, 120, 80}) {
+		t.Fatalf("unscaled = %+v %v", r, ok)
+	}
+	for _, c := range [][4]int{{1200, 0, 100, 10}, {0, 0, 0, 10}, {-1, 0, 5, 5}, {0, 700, 10, 30}} {
+		if _, ok := ScreenRegion(c[0], c[1], c[2], c[3], 1920, 1080, true); ok {
+			t.Errorf("region %v accepted", c)
+		}
+	}
+}
+
+func TestParseRegionAndCrop(t *testing.T) {
+	r, ok := ParseRegion("10,20,30,40")
+	if !ok || r != (Region{10, 20, 30, 40}) || r.String() != "10,20,30,40" {
+		t.Fatalf("ParseRegion = %+v %v", r, ok)
+	}
+	for _, s := range []string{"", "1,2,3", "1,2,0,4", "-1,2,3,4", "a,b,c,d"} {
+		if _, ok := ParseRegion(s); ok {
+			t.Errorf("ParseRegion(%q) ok", s)
+		}
+	}
+	src := image.NewRGBA(image.Rect(0, 0, 100, 50))
+	src.Set(10, 20, color.RGBA{255, 0, 0, 255})
+	img, ok := Crop(src, Region{10, 20, 30, 10}, 1280, 800)
+	if !ok || img.Bounds().Dx() != 30 || img.Bounds().Dy() != 10 {
+		t.Fatalf("crop = %v %v", img.Bounds(), ok)
+	}
+	if got := color.RGBAModel.Convert(img.At(0, 0)); got != (color.RGBA{255, 0, 0, 255}) {
+		t.Fatalf("crop's top left = %v", got)
+	}
+	// Larger than the cap: scaled down to fit it, never enlarged.
+	if img, ok := Crop(src, Region{0, 0, 100, 50}, 50, 50); !ok || img.Bounds().Dx() != 50 || img.Bounds().Dy() != 25 {
+		t.Fatalf("capped crop = %v %v", img.Bounds(), ok)
+	}
+	if _, ok := Crop(src, Region{90, 0, 20, 10}, 1280, 800); ok {
+		t.Fatal("a region off the image was cropped")
+	}
+}
+
 func TestParseSize(t *testing.T) {
 	if w, h, ok := ParseSize(" 1920x1080\n"); !ok || w != 1920 || h != 1080 {
 		t.Fatalf("ParseSize = %d %d %v", w, h, ok)

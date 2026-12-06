@@ -1506,7 +1506,13 @@ SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesc
   -- kept a screenshot asked for one, and the screen it was scaled from.
   EXISTS (SELECT 1 FROM sandbox_actions s WHERE s.session_id = sb.id AND s.args @> '{"screenshot": true}')::boolean AS last_shot,
   coalesce((SELECT s.args->>'scale_from' FROM sandbox_actions s WHERE s.session_id = sb.id AND s.args @> '{"screenshot": true}'
-    ORDER BY s.seq DESC LIMIT 1), '')::text AS last_shot_scale_from
+    ORDER BY s.seq DESC LIMIT 1), '')::text AS last_shot_scale_from,
+  -- Amendment 19: the session's last action that kept a screenshot, which a
+  -- zoom crops, and the screen its points were scaled from.
+  coalesce((SELECT k.seq FROM sandbox_actions k WHERE k.session_id = sb.id AND k.screenshot_key IS NOT NULL
+    AND k.screenshot_bytes > 0 ORDER BY k.seq DESC LIMIT 1), 0)::integer AS kept_shot_seq,
+  coalesce((SELECT k.args->>'scale_from' FROM sandbox_actions k WHERE k.session_id = sb.id AND k.screenshot_key IS NOT NULL
+    AND k.screenshot_bytes > 0 ORDER BY k.seq DESC LIMIT 1), '')::text AS kept_shot_scale_from
  FROM sandbox_sessions sb JOIN sandbox_actions a ON a.session_id = sb.id AND a.seq = 1
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid;
 

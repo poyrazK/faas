@@ -507,6 +507,11 @@ type SandboxThread struct {
 	// was answered full size (amendment 17).
 	LastShot          bool
 	LastShotScaleFrom string
+	// KeptShotSeq is the session's last action that kept a screenshot, 0
+	// for none, and KeptShotScaleFrom that action's ScaleFrom: a zoom crops
+	// that screenshot, its region in the pixels the agent saw (amendment 19).
+	KeptShotSeq       int
+	KeptShotScaleFrom string
 }
 
 // BrowserOpen is what a gregale_browser open asks for (ADR-20261117065818
@@ -552,7 +557,8 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 	}
 	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions),
 		CaptureReads: int(row.CaptureReads), Record: row.Record, Desktop: row.Desktop, MaxActions: int(row.MaxActions),
-		DesktopResolution: row.DesktopResolution, LastShot: row.LastShot, LastShotScaleFrom: row.LastShotScaleFrom}, nil
+		DesktopResolution: row.DesktopResolution, LastShot: row.LastShot, LastShotScaleFrom: row.LastShotScaleFrom,
+		KeptShotSeq: int(row.KeptShotSeq), KeptShotScaleFrom: row.KeptShotScaleFrom}, nil
 }
 
 // SandboxActionEnd is an ended action whose result apid has not yet

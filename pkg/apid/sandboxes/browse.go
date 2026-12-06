@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"image/jpeg"
 	"io"
 	"net/http"
@@ -226,7 +227,10 @@ func ActionResultView(id string, seq int, res agentstore.SandboxActionResult) ap
 // ActionScreenshot handles GET /v1/sandboxes/{id}/actions/{seq}/screenshot:
 // the JPEG an action kept (ADR-20261117065818 §5), until its retention ends.
 // ?fit=WIDTHxHEIGHT scales a larger one down to fit that box
-// (ADR-20261124075005 amendment 17).
+// (ADR-20261124075005 amendment 17). ?crop=X,Y,WIDTH,HEIGHT serves that
+// region of it in its own pixels, scaled down to fit ?fit or, without it,
+// api.SandboxDesktopScaleWidth x api.SandboxDesktopScaleHeight: a desktop
+// agent's zoom (amendment 19).
 func (h *Handler) ActionScreenshot(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if !h.configured(w) {
 		return
@@ -237,6 +241,18 @@ func (h *Handler) ActionScreenshot(w http.ResponseWriter, r *http.Request, acct 
 		if fitW, fitH, ok = desktopscale.ParseSize(fit); !ok {
 			api.WriteProblem(w, api.ErrValidation("fit must be WIDTHxHEIGHT, such as 1280x800"))
 			return
+		}
+	}
+	var region *desktopscale.Region
+	if c := r.URL.Query().Get("crop"); c != "" {
+		reg, ok := desktopscale.ParseRegion(c)
+		if !ok {
+			api.WriteProblem(w, api.ErrValidation("crop must be X,Y,WIDTH,HEIGHT in the screenshot's pixels, such as 100,50,400,300"))
+			return
+		}
+		region = &reg
+		if fit == "" {
+			fitW, fitH = api.SandboxDesktopScaleWidth, api.SandboxDesktopScaleHeight
 		}
 	}
 	store, ok := h.Store.(BrowserStore)
@@ -275,10 +291,14 @@ func (h *Handler) ActionScreenshot(w http.ResponseWriter, r *http.Request, acct 
 	defer func() { _ = body.Close() }()
 	src := io.LimitReader(body, shot.Bytes)
 	size := shot.Bytes
-	if fit != "" {
-		scaled, err := fitScreenshot(src, fitW, fitH)
+	if fit != "" || region != nil {
+		scaled, err := fitScreenshot(src, region, fitW, fitH)
 		if errors.Is(err, errScreenshotTooLarge) {
-			api.WriteProblem(w, api.ErrValidation("the screenshot is too large to scale; fetch it without fit"))
+			api.WriteProblem(w, api.ErrValidation("the screenshot is too large to scale or crop; fetch it without fit or crop"))
+			return
+		}
+		if errors.Is(err, errCropOffScreenshot) {
+			api.WriteProblem(w, api.ErrValidation(err.Error()))
 			return
 		}
 		if err != nil {
@@ -298,8 +318,12 @@ func (h *Handler) ActionScreenshot(w http.ResponseWriter, r *http.Request, acct 
 }
 
 // fitScreenshotQuality is the JPEG quality a scaled screenshot is
-// re-encoded at, the MCP desktop tools' default.
-const fitScreenshotQuality = 75
+// re-encoded at, the MCP desktop tools' default; cropScreenshotQuality a
+// zoom's, higher so small text stays legible.
+const (
+	fitScreenshotQuality  = 75
+	cropScreenshotQuality = 90
+)
 
 // fitScreenshotMaxPixels bounds the screenshots ?fit decodes: four of the
 // largest desktop's screens, room for a tall browser page. Decoding one
@@ -310,9 +334,12 @@ var fitScreenshotMaxPixels = 4 * int64(api.SandboxDesktopWidthMax) * int64(api.S
 // scaled.
 var errScreenshotTooLarge = errors.New("the screenshot is too large to scale")
 
-// fitScreenshot is the JPEG in src scaled down to fit a w x h box, or as it
-// came when it fits.
-func fitScreenshot(src io.Reader, w, h int) ([]byte, error) {
+// errCropOffScreenshot: a crop region not wholly on the screenshot.
+var errCropOffScreenshot = errors.New("crop must be wholly on the screenshot")
+
+// fitScreenshot is the JPEG in src, or its region when region is set,
+// scaled down to fit a w x h box, or as it came when it fits uncropped.
+func fitScreenshot(src io.Reader, region *desktopscale.Region, w, h int) ([]byte, error) {
 	raw, err := io.ReadAll(src)
 	if err != nil {
 		return nil, fmt.Errorf("read screenshot: %w", err)
@@ -323,8 +350,11 @@ func fitScreenshot(src io.Reader, w, h int) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read screenshot size: %w", err)
 	}
+	if region != nil && (region.X+region.Width > cfg.Width || region.Y+region.Height > cfg.Height) {
+		return nil, fmt.Errorf("%w, %dx%d", errCropOffScreenshot, cfg.Width, cfg.Height)
+	}
 	iw, ih, f := desktopscale.FitWithin(cfg.Width, cfg.Height, w, h)
-	if f == 1 {
+	if f == 1 && region == nil {
 		return raw, nil
 	}
 	if int64(cfg.Width)*int64(cfg.Height) > fitScreenshotMaxPixels {
@@ -337,8 +367,18 @@ func fitScreenshot(src io.Reader, w, h int) ([]byte, error) {
 	if b := img.Bounds(); b.Dx() != cfg.Width || b.Dy() != cfg.Height {
 		return nil, errors.New("decode screenshot: its size differs from its header's")
 	}
+	out, quality := image.Image(nil), fitScreenshotQuality
+	if region != nil {
+		var ok bool
+		if out, ok = desktopscale.Crop(img, *region, w, h); !ok {
+			return nil, errCropOffScreenshot
+		}
+		quality = cropScreenshotQuality
+	} else {
+		out = desktopscale.Downscale(img, iw, ih)
+	}
 	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, desktopscale.Downscale(img, iw, ih), &jpeg.Options{Quality: fitScreenshotQuality}); err != nil {
+	if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: quality}); err != nil {
 		return nil, fmt.Errorf("encode screenshot: %w", err)
 	}
 	return buf.Bytes(), nil
