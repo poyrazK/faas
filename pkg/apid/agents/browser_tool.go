@@ -54,9 +54,12 @@ var errBrowserNeedsCaller = api.NewProblem(http.StatusUnauthorized, api.CodeUnau
 // browserActions are gregale_browser's actions besides open and close, as
 // agentd runs them.
 // upload is not one: an agent thread has no workspace to put files in
-// (ADR-20261128180713 §3).
+// (ADR-20261128180713 §3); har is not either, for the file it writes there.
+// network, console and network_body read the session's capture
+// (ADR-20261206083500 §5).
 var browserActions = map[string]bool{"navigate": true, "click": true, "type": true, "press": true, "scroll": true, "back": true, "snapshot": true,
-	"select": true, "hover": true, "wait": true, "tab_open": true, "tab_switch": true, "tab_close": true}
+	"select": true, "hover": true, "wait": true, "tab_open": true, "tab_switch": true, "tab_close": true,
+	api.SandboxBrowserActionNetwork: true, api.SandboxBrowserActionConsole: true, api.SandboxBrowserActionNetworkBody: true}
 
 // browserKeys are the keys press takes, as gregale-browser's ACT_KEYS.
 var browserKeys = api.SandboxBrowserKeys
@@ -98,6 +101,16 @@ type browserArguments struct {
 	Device    string               `json:"device"`
 	Viewport  *api.SandboxViewport `json:"viewport"`
 	UserAgent string               `json:"user_agent"`
+	// CaptureBodies keeps bodies in an opened session's network capture;
+	// Limit, After, URLContains, ErrorsOnly, Level and Entry are the
+	// capture reads' fields (ADR-20261206083500).
+	CaptureBodies bool   `json:"capture_bodies"`
+	Limit         int    `json:"limit"`
+	After         int64  `json:"after"`
+	URLContains   string `json:"url_contains"`
+	ErrorsOnly    bool   `json:"errors_only"`
+	Level         string `json:"level"`
+	Entry         int64  `json:"entry"`
 }
 
 func browserTool() rapTool {
@@ -108,13 +121,16 @@ func browserTool() rapTool {
 			"returns its session_id; navigate, click (ref), hover (ref), type (ref, text, optional submit), select (ref, values), " +
 			"press (key), scroll (direction), wait (wait_for: text or url_contains with text, ref_gone with ref, load, or ms with " +
 			"wait_ms), back, snapshot, tab_open (url), tab_switch (tab) and tab_close (tab) act on that session; close ends it. " +
+			"network (requests: status, timing, redacted headers; limit, after, url_contains, errors_only), console (console " +
+			"messages and uncaught errors; limit, after, level) and network_body (entry, a request's seq; needs open's " +
+			"capture_bodies) read what the session's pages did, without touching them. " +
 			"A page that opens a new tab makes it the active one. A ref is valid until the next action. Results are shortened; " +
 			"result_url reads one in full. The session closes by itself when idle. The invocation needs the app's credential.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"action": map[string]any{"type": "string", "enum": []string{"open", "navigate", "click", "hover", "type", "select", "press",
-					"scroll", "wait", "back", "snapshot", "tab_open", "tab_switch", "tab_close", "close"}},
+					"scroll", "wait", "back", "snapshot", "tab_open", "tab_switch", "tab_close", "network", "console", "network_body", "close"}},
 				"session_id": map[string]any{"type": "string", "description": "The session open returned; every action but open needs it"},
 				"url":        map[string]any{"type": "string", "format": "uri", "description": "open's, navigate's and tab_open's http or https URL"},
 				"ref": map[string]any{"type": "integer", "minimum": 1,
@@ -165,6 +181,18 @@ func browserTool() rapTool {
 					"required": []string{"width", "height"}, "additionalProperties": false},
 				"user_agent": map[string]any{"type": "string", "maxLength": api.SandboxUserAgentMaxLen,
 					"description": "open's session's user agent, over the device's; {chrome} is the browser's version"},
+				"capture_bodies": map[string]any{"type": "boolean",
+					"description": "open's session also keeps response and request bodies, for network_body"},
+				"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": api.SandboxBrowserCaptureReadMax,
+					"description": fmt.Sprintf("network's and console's most entries; %d when omitted", api.SandboxBrowserCaptureReadDefault)},
+				"after": map[string]any{"type": "integer", "minimum": 0,
+					"description": "network and console continue after the last read's next_after; network lists a request read while pending again once it ends"},
+				"url_contains": map[string]any{"type": "string", "maxLength": api.SandboxBrowserValueMaxChars,
+					"description": "network lists only requests whose URL contains this"},
+				"errors_only": map[string]any{"type": "boolean", "description": "network lists only failed requests and statuses of 400 or more"},
+				"level": map[string]any{"type": "string", "enum": api.SandboxBrowserConsoleLevels,
+					"description": "console's least level; all when omitted"},
+				"entry": map[string]any{"type": "integer", "minimum": 1, "description": "network_body's request, by its seq from network"},
 				"max_chars": map[string]any{"type": "integer", "minimum": 1, "maximum": api.SandboxBrowseMaxChars,
 					"description": fmt.Sprintf("The most page text the snapshot keeps; %d when omitted", api.SandboxBrowserSnapshotDefaultChars)},
 			},
@@ -186,6 +214,13 @@ func browserArgs(raw json.RawMessage) (browserArguments, agentstore.SandboxActio
 	}
 	act := agentstore.SandboxActionArgs{URL: args.URL, Ref: args.Ref, Submit: args.Submit, Key: args.Key, Direction: args.Direction,
 		MaxChars: args.MaxChars, Screenshot: args.Screenshot, Values: args.Values, WaitFor: args.WaitFor, WaitMS: args.WaitMS, Tab: args.Tab}
+	capture := api.SandboxBrowserCapture{Limit: args.Limit, After: args.After, URLContains: args.URLContains, ErrorsOnly: args.ErrorsOnly,
+		Level: args.Level, Entry: args.Entry}
+	if api.IsSandboxBrowserCaptureKind(args.Action) {
+		act.SandboxBrowserCapture = capture
+	} else if capture != (api.SandboxBrowserCapture{}) {
+		return args, act, "limit, after, url_contains, errors_only, level and entry go with network, console and network_body"
+	}
 	if args.Text != nil {
 		act.Text = *args.Text
 	}
@@ -197,12 +232,12 @@ func browserArgs(raw json.RawMessage) (browserArguments, agentstore.SandboxActio
 	}
 	if args.Action != "open" && args.Action != "close" && !browserActions[args.Action] {
 		return args, act, "action must be open, navigate, click, hover, type, select, press, scroll, wait, back, snapshot, tab_open, " +
-			"tab_switch, tab_close or close"
+			"tab_switch, tab_close, network, console, network_body or close"
 	}
 	if (args.EgressProxy != "" || args.LifetimeS != 0 || args.MaxActions != 0 || args.Locale != "" || args.Timezone != "" ||
-		args.Geolocation != nil || args.Device != "" || args.Viewport != nil || args.UserAgent != "") && args.Action != "open" {
-		return args, act, "egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport and user_agent are open's; " +
-			"a session keeps what it opened with"
+		args.Geolocation != nil || args.Device != "" || args.Viewport != nil || args.UserAgent != "" || args.CaptureBodies) && args.Action != "open" {
+		return args, act, "egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent and " +
+			"capture_bodies are open's; a session keeps what it opened with"
 	}
 	if args.Action != "open" && args.SessionID == "" {
 		return args, act, args.Action + " needs the session_id open returned"
@@ -246,7 +281,7 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 		sb, existing, problem := h.BrowserOpen(ctx, caller.Account, agentstore.BrowserOpen{URL: args.URL, MaxChars: act.MaxChars,
 			Record: args.Record, EgressProxy: args.EgressProxy, LifetimeS: args.LifetimeS, MaxActions: args.MaxActions,
 			Locale: args.Locale, Timezone: args.Timezone, Geolocation: args.Geolocation, Device: args.Device, Viewport: args.Viewport,
-			UserAgent: args.UserAgent}, call)
+			UserAgent: args.UserAgent, CaptureBodies: args.CaptureBodies}, call)
 		if problem != nil {
 			if problem.Status < http.StatusInternalServerError {
 				return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: %s: %s", toolBrowser, problem.Title, problem.Detail))
@@ -284,7 +319,13 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 		text, _ := json.Marshal(out)
 		return h.answerTool(ctx, grant, inv, string(text))
 	}
-	if limit := api.SandboxSessionActionsMax(caller.Account.Plan, th.MaxActions); th.Actions >= limit {
+	if api.IsSandboxBrowserCaptureKind(args.Action) {
+		// ADR-20261206083500 amendment 1: capture reads have their own cap.
+		if limit := api.SandboxBrowserCaptureReadsMax[caller.Account.Plan.PlanIndex()]; th.CaptureReads >= limit {
+			return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: the session ran its %d capture reads (SandboxBrowserCaptureReadsMax); open a new one",
+				toolBrowser, limit))
+		}
+	} else if limit := api.SandboxSessionActionsMax(caller.Account.Plan, th.MaxActions); th.Actions >= limit {
 		return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: the session ran its %d actions (max_actions or SandboxBrowserActionsMax); open a new one",
 			toolBrowser, limit))
 	}
@@ -379,7 +420,9 @@ type browserToolResult struct {
 	// why an asked-for one was not kept.
 	ScreenshotURL   string `json:"screenshot_url,omitempty"`
 	ScreenshotError string `json:"screenshot_error,omitempty"`
-	Error           string `json:"error,omitempty"`
+	// Capture is a capture read's answer (ADR-20261206083500 §4).
+	Capture json.RawMessage `json:"capture,omitempty"`
+	Error   string          `json:"error,omitempty"`
 }
 
 // browserSnapshot is gregale-browser act's output.
@@ -413,6 +456,8 @@ func browserEndResult(end agentstore.SandboxActionEnd) browserToolResult {
 	result := browserToolResult{SessionID: end.SessionID, Action: action, Seq: end.Seq}
 	var snap browserSnapshot
 	switch {
+	case end.ExitCode != nil && *end.ExitCode == 0 && api.IsSandboxBrowserCaptureKind(end.Kind) && json.Valid(end.Output):
+		result.Capture = json.RawMessage(bytes.TrimSpace(end.Output))
 	case end.ExitCode != nil && *end.ExitCode == 0 && json.Unmarshal(end.Output, &snap) == nil:
 		result.URL, result.Title, result.Status, result.Elements = snap.URL, snap.Title, snap.Status, snap.Elements
 		result.MoreElements, result.Text, result.Truncated = snap.MoreElements, snap.Text, snap.Truncated
@@ -453,6 +498,10 @@ func (h *Handler) browserEndPost(grant CallbackToken, inv rapInvocation, end age
 			return post
 		}
 		switch {
+		case len(result.Capture) > 0:
+			if result.Capture = shortenCapture(result.Capture); result.Capture == nil {
+				result.Error = "the read's answer is too large for one message; read it whole at result_url, or ask for a smaller limit"
+			}
 		case result.Text != "":
 			result.Text, result.Truncated = shorten(result.Text), true
 		case len(result.Elements) > browserResultElements:
@@ -474,4 +523,40 @@ func (h *Handler) browserEndPost(grant CallbackToken, inv rapInvocation, end age
 			return post
 		}
 	}
+}
+
+// shortenCapture halves a capture read's answer so it fits the inbox: it
+// keeps the first half of its entries, so next_after continues from the
+// last one kept, or the first half of a body. An answer it cannot halve is
+// dropped, and the result says so; result_url still reads it whole.
+func shortenCapture(raw json.RawMessage) json.RawMessage {
+	var page map[string]json.RawMessage
+	if json.Unmarshal(raw, &page) != nil {
+		return nil
+	}
+	var entries []json.RawMessage
+	if json.Unmarshal(page["entries"], &entries) == nil && len(entries) > 1 {
+		kept := entries[:len(entries)/2]
+		var last struct {
+			Seq int64 `json:"seq"`
+		}
+		_ = json.Unmarshal(kept[len(kept)-1], &last)
+		page["entries"], _ = json.Marshal(kept)
+		page["next_after"], _ = json.Marshal(last.Seq)
+		page["shortened"] = json.RawMessage("true")
+		out, _ := json.Marshal(page)
+		return out
+	}
+	var body string
+	if json.Unmarshal(page["body"], &body) == nil && len(body) > 64 {
+		n := len(body) / 2
+		if string(page["encoding"]) == `"base64"` {
+			n -= n % 4
+		}
+		page["body"], _ = json.Marshal(shortenTo(body, n))
+		page["truncated"] = json.RawMessage("true")
+		out, _ := json.Marshal(page)
+		return out
+	}
+	return nil
 }

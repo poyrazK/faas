@@ -726,6 +726,8 @@ var CapturePreviewRun = capturePreviewRun
 var CaptureStderr = captureStderr
 var CaptureStderrSwap = captureStderrSwap
 var CaptureStdout = captureStdout
+
+var PrintCapturePage = printCapturePage
 var CaptureStdoutSwap = captureStdoutSwap
 var CaptureSuiteTestOutput = captureSuiteTestOutput
 var CheckCapacityForCreate = checkCapacityForCreate

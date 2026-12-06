@@ -77,6 +77,8 @@ type SandboxActionArgs struct {
 	// Ref names (set_text's text in Text).
 	Scope         string `json:"scope,omitempty"`
 	ElementAction string `json:"element_action,omitempty"`
+	// ADR-20261206083500 §4: a capture read's fields.
+	api.SandboxBrowserCapture
 }
 
 // ValidateSandboxAction checks an action's fields for kind with the rules
@@ -168,6 +170,11 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 		}
 	case api.SandboxBrowserActionMCP:
 		return api.ValidateSandboxBrowserMCPCall(a.Tool, a.Arguments, network)
+	case api.SandboxBrowserActionNetwork, api.SandboxBrowserActionConsole, api.SandboxBrowserActionNetworkBody, api.SandboxBrowserActionHAR:
+		if a.Screenshot {
+			return kind + " reads the capture and takes no screenshot"
+		}
+		return api.ValidateSandboxBrowserCapture(kind, a.SandboxBrowserCapture)
 	default:
 		return "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
@@ -186,7 +193,12 @@ var ErrSandboxActionsFull = errors.New("agents: sandbox session has its most act
 // SandboxActionsFullError is ErrSandboxActionsFull with the cap that
 // refused the action: the smaller of the plan's and the session's own
 // (ADR-20261203195815 §4).
-type SandboxActionsFullError struct{ Limit int }
+type SandboxActionsFullError struct {
+	Limit int
+	// CaptureReads: the session ran its capture reads, which count apart
+	// from its actions (ADR-20261206083500 amendment 1).
+	CaptureReads bool
+}
 
 func (e *SandboxActionsFullError) Error() string { return ErrSandboxActionsFull.Error() }
 
@@ -202,7 +214,10 @@ var ErrSandboxActionBusy = errors.New("agents: sandbox session is taking other a
 const apiActionInsertAttempts = 5
 
 // CreateSandboxAPIAction records an HTTP API action as the session's next
-// (ADR-20261128180713 §3), while it has fewer than maxActions. A key
+// (ADR-20261128180713 §3), while it has fewer than maxActions of its kind:
+// capture reads count only capture reads, and the session's own
+// max_actions caps only its other actions (ADR-20261206083500 amendment
+// 1). A key
 // already used on the session for the same action returns that action with
 // existing set, and for another action ErrIdempotencyKeyReused. A session
 // that is not live is ErrSandboxNotLive, a full one ErrSandboxActionsFull,
@@ -220,7 +235,7 @@ func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID
 		return SandboxAction{}, false, fmt.Errorf("encode sandbox action: %w", err)
 	}
 	params := sqlc.InsertSandboxAPIActionParams{Kind: kind, Args: raw, IdempotencyKey: idempotencyKey, SessionID: sessionID,
-		AccountID: accountID, MaxActions: int32(maxActions)}
+		AccountID: accountID, MaxActions: int32(maxActions), CaptureKinds: api.SandboxBrowserCaptureKinds}
 	row, err := s.q.InsertSandboxAPIAction(ctx, s.pool, params)
 	// Two actions posted at once read the same max(seq); the one that loses
 	// the (session_id, seq) race takes the next seq. An Idempotency-Key
@@ -242,7 +257,7 @@ func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID
 		}
 		return found, ok, err
 	}
-	return SandboxAction{}, false, s.apiActionRefusal(ctx, accountID, sessionID, maxActions)
+	return SandboxAction{}, false, s.apiActionRefusal(ctx, accountID, sessionID, kind, maxActions)
 }
 
 // apiActionByKey reads the session's action recorded under key, if any.
@@ -271,14 +286,18 @@ func sameActionArgs(a, b SandboxActionArgs) bool {
 }
 
 // apiActionRefusal says why an action inserted nothing and had no key: the
-// session is not the account's, it ended, or it has maxActions.
-func (s *Store) apiActionRefusal(ctx context.Context, accountID, sessionID string, maxActions int) error {
+// session is not the account's, it ended, or it has maxActions of kind's.
+func (s *Store) apiActionRefusal(ctx context.Context, accountID, sessionID, kind string, maxActions int) error {
 	if _, err := s.Sandbox(ctx, accountID, sessionID); err != nil {
 		return err
 	}
 	th, err := s.BrowserSessionThread(ctx, accountID, sessionID)
-	if limit := api.SessionActionsCap(maxActions, th.MaxActions); err == nil && th.Actions >= limit &&
-		!slices.Contains([]string{"closed", "expired", "failed"}, th.State) {
+	live := !slices.Contains([]string{"closed", "expired", "failed"}, th.State)
+	if api.IsSandboxBrowserCaptureKind(kind) {
+		if err == nil && th.CaptureReads >= maxActions && live {
+			return &SandboxActionsFullError{Limit: maxActions, CaptureReads: true}
+		}
+	} else if limit := api.SessionActionsCap(maxActions, th.MaxActions); err == nil && th.Actions >= limit && live {
 		return &SandboxActionsFullError{Limit: limit}
 	}
 	if err != nil && !errors.Is(err, ErrNotFound) {
@@ -462,7 +481,10 @@ type SandboxThread struct {
 	State      string
 	EndpointID string
 	ThreadID   string
-	Actions    int
+	// Actions counts the session's actions but its capture reads, which
+	// CaptureReads counts (ADR-20261206083500 amendment 1).
+	Actions      int
+	CaptureReads int
 	// Record: the session records its browser (ADR-20261201081510 §2).
 	Record bool
 	// Desktop: the session is a gregale_desktop session, not a browser
@@ -495,6 +517,9 @@ type BrowserOpen struct {
 	Device    string
 	Viewport  *api.SandboxViewport
 	UserAgent string
+	// CaptureBodies keeps bodies in the session's network capture
+	// (ADR-20261206083500 §3).
+	CaptureBodies bool
 }
 
 // BrowserSessionThread reads the account's gregale_browser session id. A
@@ -503,15 +528,16 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 	if !isUUID(id) {
 		return SandboxThread{}, ErrNotFound
 	}
-	row, err := s.q.SandboxActionThread(ctx, s.pool, sqlc.SandboxActionThreadParams{SessionID: id, AccountID: accountID})
+	row, err := s.q.SandboxActionThread(ctx, s.pool, sqlc.SandboxActionThreadParams{SessionID: id, AccountID: accountID,
+		CaptureKinds: api.SandboxBrowserCaptureKinds})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SandboxThread{}, ErrNotFound
 	}
 	if err != nil {
 		return SandboxThread{}, fmt.Errorf("read browser session: %w", err)
 	}
-	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions), Record: row.Record, Desktop: row.Desktop,
-		MaxActions: int(row.MaxActions)}, nil
+	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions),
+		CaptureReads: int(row.CaptureReads), Record: row.Record, Desktop: row.Desktop, MaxActions: int(row.MaxActions)}, nil
 }
 
 // SandboxActionEnd is an ended action whose result apid has not yet
