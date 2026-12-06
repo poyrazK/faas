@@ -164,7 +164,7 @@ What survives:
 | Resize, Valkey or guest upgrade, node drain | kept (live handoff, below) | kept |
 | Crash inside the VM (guest panic, OOM kill) | **lost**; cold boot | reset |
 | Node loss while running | **lost**; re-placed empty in < 60 s | reset |
-| Node loss while parked | kept if the park snapshot is stored off-node like app snapshots, else lost | reset |
+| Node loss while parked | kept: the park snapshot is stored off-node like app snapshots (amendment 7) | reset |
 | Snapshot evicted or expired | **lost**; next wake is a cold boot | kept |
 
 - **Snapshot lifetime.** A parked cache's snapshot is kept for 7 days without
@@ -649,6 +649,31 @@ closed by a later slice:
     it does, and an idle session detaches like any client.
   - The reply reader and formatter `redis exec` used in guest-init move to
     `pkg/rediscli`, shared by guest-init and the CLI prompt.
+- **Amendment 7 (2026-12-06): a crash comes back empty, never older.** The
+  durability table promised that a crash or node loss while running loses
+  the data. In code it rolled back instead: nothing retired a cache's
+  capture after a wake, so the next wake after a crash restored the last
+  park, bringing back keys deleted since. Live rows are also kept per CPU
+  platform (ADR-20261024225612 amendment 1), so a wake on another CPU type
+  could restore an even older capture. Owner decision: come back empty.
+  - Once a VM restored from a capture is RUNNING, schedd retires that
+    capture and every other live capture of the deployment, both tiers and
+    all platforms. A crash or node loss while running then cold-boots the
+    cache empty. A clean park captures again, so park and wake still keep
+    the data. A restore from a lineage parent's capture
+    (ADR-20261031193635 slice 5b) is left alone: that capture is no
+    snapshots row of the cache's own.
+  - When imaged publishes a cache's park capture it retires the
+    deployment's other live captures, so only the newest capture can ever
+    be restored.
+  - A cache parked on a node that is then lost keeps its data: park
+    captures are written to object storage before their row is published
+    (`node_join` forbids node-local `snap/`). That the capture restores on
+    a node of another CPU model is checked by a two-node metal test, not
+    assumed.
+  - A handoff deployment (live handoff above) restored and then crashed
+    cold-boots its handoff command; after its deadline that starts an empty
+    server, as any cache crash does.
 
 ## Rejected alternatives
 
@@ -684,5 +709,5 @@ closed by a later slice:
 - Product name: decided in amendment 4 (`redis` noun, "Redis-compatible
   cache (Valkey)" title); legal still confirms before GA.
 - The 7-day parked snapshot lifetime is provisional.
-- Whether park snapshots of caches are stored off-node (survive node loss)
-  depends on the snapshot store in use when this ships.
+- Park snapshots of caches are stored off-node (amendment 7); a two-node
+  metal test still has to show one restoring on another node.

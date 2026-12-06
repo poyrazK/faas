@@ -251,8 +251,10 @@ for the idle timeout.
 
 The cache is a cache: it has no disk persistence or replica.
 
-- Kept: data across parking and waking.
-- Lost: data when the cache's machine fails or the cache crashes.
+- Kept: data across parking and waking, also when the machine of a parked
+  cache fails.
+- Lost: data when the cache crashes or its machine fails while it runs. The
+  cache then starts empty; it never comes back with older data.
 
 Keep data you cannot lose in [managed PostgreSQL](postgres.md) or object
 storage.
