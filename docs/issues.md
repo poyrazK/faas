@@ -189,11 +189,18 @@ gregale debug issue list --app exports --assignee me
 gregale debug issue list --app exports --assignee unassigned
 gregale debug issue list --app exports --sort impact
 gregale debug issue list --app exports --sort impact --min-customers 3
+gregale debug issue list --app exports --all
 gregale debug issue get ISSUE_ID --app exports
+gregale debug issue get ISSUE_ID --app exports --since 7d
 gregale debug issue assign ISSUE_ID --app exports --assignee ACCOUNT_ID
+gregale debug issue assign ISSUE_ID --app exports --assignee me
 gregale debug issue resolve ISSUE_ID --app exports --release FIXED_DEPLOYMENT_ID
 gregale debug issue reopen ISSUE_ID --app exports
 gregale debug issue ignore ISSUE_ID --app exports --until 2026-10-02T12:00:00Z
+gregale debug issue ignore ISSUE_ID --app exports --until 7d
+gregale debug issue delete ISSUE_ID --app exports --yes
+gregale debug issue frequency get --app exports
+gregale debug issue frequency set --app exports --rules-file frequency.json
 gregale debug issue merge SOURCE_ISSUE_ID --app exports --target DESTINATION_ISSUE_ID
 gregale debug issue split CANONICAL_ISSUE_ID --app exports --member ORIGINAL_ISSUE_ID
 ```
@@ -201,6 +208,11 @@ gregale debug issue split CANONICAL_ISSUE_ID --app exports --member ORIGINAL_ISS
 A resolved issue regresses when it recurs in a release newer than the fix, or in
 an older release that is serving again after the fix was rolled back. An older
 release still draining beside the live fix does not reopen it.
+
+`get` shows the last 24 hours of evidence; `--since` takes an RFC3339 time or a
+duration such as `7d`. `list` returns one page unless you pass `--all` or
+`--limit N`. Ignoring takes `--until` as a time or a duration, at most 90 days
+ahead. `delete` removes the issue and its retained events and needs `--yes`.
 
 Use `--assignee me`, `--assignee unassigned`, or an account UUID to narrow
 the CLI list. The dashboard provides Mine and Unassigned owner views and shows

@@ -80,10 +80,14 @@ func cmdIssues(args []string) int {
 	app := fs.String("app", "", "application slug")
 	stateFilter := fs.String("state", "", "open, resolved, or ignored")
 	environment := fs.String("environment", "", "environment filter or token environment")
+	fs.StringVar(environment, "env", "", "alias for --environment")
+	limit := fs.Int("limit", 0, "list: stop after this many issues, following pages as needed")
+	all := fs.Bool("all", false, "list: follow every page")
+	yes := fs.Bool("yes", false, "delete: confirm deleting the issue and its events")
 	cursor := fs.String("cursor", "", "issue-list or occurrence pagination cursor")
 	releaseCursor := fs.String("release-cursor", "", "release history cursor")
 	activityCursor := fs.String("activity-cursor", "", "activity history cursor")
-	since := fs.String("since", "", "impact window start (RFC3339)")
+	since := fs.String("since", "", "evidence window start: RFC3339 time or a duration such as 7d or 36h (default: last 24h)")
 	deployment := fs.String("deployment", "", "fixed or token-bound deployment UUID")
 	targetIssue := fs.String("target", "", "merge destination issue UUID")
 	memberIssue := fs.String("member", "", "original group UUID to split out")
@@ -92,11 +96,11 @@ func cmdIssues(args []string) int {
 	sortBy := fs.String("sort", "", "list order: recent (default) or impact by verified customers in 24h")
 	tag := fs.String("tag", "", "list filter: allowed operational key=value")
 	minCustomers := fs.Int64("min-customers", 0, "list filter: minimum verified customers affected in 24h")
-	until := fs.String("until", "", "ignore until (RFC3339)")
+	until := fs.String("until", "", "ignore until: RFC3339 time or a duration such as 7d (at most 90 days)")
 	name := fs.String("name", "issues", "ingest token name")
 	expires := fs.Duration("expires-in", 24*time.Hour, "ingest token lifetime (max 90 days)")
-	rulesFile := fs.String("rules-file", "", "JSON policy file for ownership-rules; omit to read the current policy")
-	flags, positionals := normalizeDebugFlagArgs(args[1:], map[string]bool{"app": true, "state": true, "environment": true, "cursor": true, "release-cursor": true, "activity-cursor": true, "since": true, "deployment": true, "target": true, "member": true, "team": true, "assignee": true, "sort": true, "min-customers": true, "tag": true, "until": true, "name": true, "expires-in": true, "rules-file": true})
+	rulesFile := fs.String("rules-file", "", "JSON policy file for ownership-rules or frequency-alerts; omit to read the current policy")
+	flags, positionals := normalizeDebugFlagArgs(args[1:], map[string]bool{"app": true, "state": true, "environment": true, "cursor": true, "release-cursor": true, "activity-cursor": true, "since": true, "deployment": true, "target": true, "member": true, "team": true, "assignee": true, "sort": true, "min-customers": true, "tag": true, "until": true, "name": true, "expires-in": true, "rules-file": true, "env": true, "limit": true})
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
@@ -126,10 +130,13 @@ func cmdIssues(args []string) int {
 		if *minCustomers < 0 {
 			return printErr("Invalid customer threshold", fmt.Errorf("min-customers must be non-negative"))
 		}
-		out, err := c.ListIssuesWithOptions(ctx, *app, api.IssueListOptions{
+		if *limit < 0 {
+			return printErr("Invalid issue limit", fmt.Errorf("limit must be non-negative"))
+		}
+		out, err := listIssuePages(ctx, c, *app, api.IssueListOptions{
 			State: *stateFilter, Environment: *environment, Assignee: *assignee, Team: *team,
 			Sort: *sortBy, MinCustomers: *minCustomers, Tag: *tag, Cursor: *cursor,
-		})
+		}, *limit, *all)
 		if err != nil {
 			return printErr("Could not list issues", err)
 		}
@@ -162,7 +169,7 @@ func cmdIssues(args []string) int {
 			return printErr("Could not write issues", err)
 		}
 		if out.NextCursor != "" {
-			if _, err := fmt.Fprintf(osStdout, "Next cursor: %s\n", out.NextCursor); err != nil {
+			if _, err := fmt.Fprintf(osStdout, "Next cursor: %s (or --all for every page)\n", out.NextCursor); err != nil {
 				return printErr("Could not write issue cursor", err)
 			}
 		}
@@ -171,7 +178,11 @@ func cmdIssues(args []string) int {
 		if len(positionals) != 1 {
 			return issueCLIUsage()
 		}
-		out, err := c.GetIssuePage(ctx, *app, positionals[0], *since, *cursor, *releaseCursor, *activityCursor)
+		window, err := issueTimeArg(*since, -1)
+		if err != nil {
+			return printErr("Invalid --since", err)
+		}
+		out, err := c.GetIssuePage(ctx, *app, positionals[0], window, *cursor, *releaseCursor, *activityCursor)
 		if err != nil {
 			return printErr("Could not read issue", err)
 		}
@@ -179,6 +190,11 @@ func cmdIssues(args []string) int {
 			return jsonOut(writeJSON(out))
 		}
 		renderIssueDetail(osStdout, out)
+		if *since == "" && len(out.Events) == 0 && out.Issue.EventCount > 0 {
+			// r120: an issue with hundreds of events showed no evidence because
+			// the default window is the last 24 hours.
+			_, _ = fmt.Fprintf(osStdout, "\nNo events in the last 24 hours. Older evidence: --since 7d (or an RFC3339 time).\n")
+		}
 		return 0
 	case "impact-alert":
 		if len(positionals) != 0 {
@@ -276,12 +292,24 @@ func cmdIssues(args []string) int {
 		if action == "merge" && strings.TrimSpace(*targetIssue) == "" || action == "split" && strings.TrimSpace(*memberIssue) == "" {
 			return printErr("Invalid issue regrouping", errors.New("merge requires --target <uuid>; split requires --member <uuid>"))
 		}
+		if action == "ignore" && strings.TrimSpace(*until) == "" {
+			return printErr("Invalid issue ignore", errors.New("--until is required: an RFC3339 time or a duration such as 7d, at most 90 days ahead"))
+		}
+		if action == "assign" && *assignee == "me" {
+			// r122: list and views accept `me`; assignment needs the account UUID.
+			me, err := c.Whoami(ctx)
+			if err != nil {
+				return printErr("Could not resolve --assignee me", err)
+			}
+			*assignee = me.ID
+		}
 		in := api.IssueActionRequest{Action: action, AssigneeAccountID: *assignee, AssigneeTeamID: *team, FixedDeploymentID: *deployment, TargetIssueID: *targetIssue, MemberIssueID: *memberIssue}
 		if *until != "" {
-			v, err := time.Parse(time.RFC3339, *until)
+			raw, err := issueTimeArg(*until, 1)
 			if err != nil {
 				return printErr("Invalid ignore time", err)
 			}
+			v, _ := time.Parse(time.RFC3339, raw)
 			in.IgnoredUntil = &v
 		}
 		out, err := c.ActOnIssue(ctx, *app, positionals[0], in)
@@ -298,10 +326,20 @@ func cmdIssues(args []string) int {
 		}
 		return 0
 	case "create-token":
-		if len(positionals) != 0 || *deployment == "" || *expires <= 0 || *expires > api.IssueMaxTokenLifetime {
+		if len(positionals) != 0 {
 			return issueCLIUsage()
 		}
-		out, err := c.CreateIssueIngestToken(ctx, *app, api.CreateIssueIngestTokenRequest{Name: *name, DeploymentID: *deployment, Environment: *environment, ExpiresAt: time.Now().UTC().Add(*expires)})
+		if strings.TrimSpace(*deployment) == "" {
+			return printErr("Invalid ingest token", errors.New("--release <uuid|vN> is required: name the deployment that reports with this token"))
+		}
+		if *expires <= 0 || *expires > api.IssueMaxTokenLifetime {
+			return printErr("Invalid ingest token", fmt.Errorf("--expires-in must be between 1s and %s", api.IssueMaxTokenLifetime))
+		}
+		resolved, err := resolveDeploymentReadArg(ctx, c, *app, strings.TrimSpace(*deployment))
+		if err != nil {
+			return printErr("Could not resolve the token's deployment", err)
+		}
+		out, err := c.CreateIssueIngestToken(ctx, *app, api.CreateIssueIngestTokenRequest{Name: *name, DeploymentID: resolved, Environment: *environment, ExpiresAt: time.Now().UTC().Add(*expires)})
 		if err != nil {
 			return printErr("Could not create ingest token", err)
 		}
@@ -315,6 +353,23 @@ func cmdIssues(args []string) int {
 			return printErr("Could not list ingest tokens", err)
 		}
 		return jsonOut(writeJSON(out))
+	case "delete":
+		if len(positionals) != 1 {
+			return issueCLIUsage()
+		}
+		if !*yes {
+			return printErr("Not deleted", fmt.Errorf("deleting issue %s removes it and its retained events; pass --yes to confirm", positionals[0]))
+		}
+		if err := c.DeleteIssue(ctx, *app, positionals[0]); err != nil {
+			return printErr("Could not delete issue", err)
+		}
+		PrintOK(osStdout, "Issue %s deleted.", positionals[0])
+		return 0
+	case "frequency-alerts":
+		if len(positionals) != 0 {
+			return issueCLIUsage()
+		}
+		return issueFrequencyAlerts(ctx, c, *app, *rulesFile)
 	case "revoke-token":
 		if len(positionals) != 1 {
 			return issueCLIUsage()
@@ -335,7 +390,7 @@ func issueCLIUsage() int { PrintUsage(os.Stderr, issuesCmdUsage, "issues"); retu
 var issueActions = map[string]bool{
 	"list": true, "get": true, "impact-alert": true, "ownership-rules": true,
 	"assign": true, "resolve": true, "reopen": true, "ignore": true, "merge": true, "split": true,
-	"create-token": true, "tokens": true, "revoke-token": true,
+	"create-token": true, "tokens": true, "revoke-token": true, "delete": true, "frequency-alerts": true,
 }
 
 func issueRuleTargetLabel(rule api.IssueOwnershipRule) string {
