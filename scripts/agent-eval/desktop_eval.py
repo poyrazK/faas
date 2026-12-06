@@ -17,6 +17,10 @@ turns, tool use, tokens, cost and time. The variants:
   tree-always  every screenshot and act answer carries the tree unless the
           call says tree false (amendment 11, before amendment 13 made it
           opt-in again)
+  full-size  the tree variant's tools answering every screenshot at the
+          screen's size and taking screen pixels, as before amendment 16
+          scaled a screen larger than 1280x800 (compare with tree at
+          --resolution 1920x1080)
   hosted  gregale_desktop, the stateless agents' tool, through the real
           platform: TestMetalAgentDesktopTool's bridge (--bridge) runs each
           call through apid, agentd, schedd and vmmd in a desktop VM
@@ -51,7 +55,7 @@ import agent_eval  # noqa: E402  (shares the Claude command parsing and runner)
 
 TASKS = HERE / "desktop_tasks.json"
 REPO = HERE.parent.parent
-VARIANTS = ("tree", "pixels", "tree-always", "hosted")
+VARIANTS = ("tree", "pixels", "tree-always", "full-size", "hosted")
 SERVER = "desktop"
 TOOLS = (f"mcp__{SERVER}__gregale_screenshot_sandbox_desktop", f"mcp__{SERVER}__gregale_act_sandbox_desktop")
 HOSTED_TOOLS = (f"mcp__{SERVER}__gregale_desktop",)
@@ -147,9 +151,9 @@ class Bridge:
         except OSError as e:
             raise EvalError(f"bridge {path}: {e}") from e
 
-    def open(self) -> tuple[str, float]:
+    def open(self, resolution: str = RESOLUTION) -> tuple[str, float]:
         started = time.monotonic()
-        out = self._post("/call", {"action": "open", "resolution": RESOLUTION}, 480)
+        out = self._post("/call", {"action": "open", "resolution": resolution}, 480)
         result = json.loads(out.get("text") or "{}")
         if not result.get("session_id") or result.get("error"):
             raise EvalError(f"open: {out.get('text')}")
@@ -179,10 +183,10 @@ class Bridge:
         self.exec(name, cmd, background=True)
 
 
-def start_desktop(docker: Docker, image: str, name: str) -> None:
+def start_desktop(docker: Docker, image: str, name: str, resolution: str = RESOLUTION) -> None:
     """A fresh desktop as the session's uid with no network, like the image smoke test."""
     docker.run(["run", "-d", "--name", name, "--network", "none", "--user", DESKTOP_USER, "-e", "HOME=/home/app",
-                "--shm-size", "512m", "--entrypoint", "/usr/local/bin/gregale-desktop", image, "start", "--resolution", RESOLUTION])
+                "--shm-size", "512m", "--entrypoint", "/usr/local/bin/gregale-desktop", image, "start", "--resolution", resolution])
     docker.exec(name, ["/usr/local/bin/gregale-desktop", "wait", "--timeout", "90"], timeout=120)
 
 
@@ -327,6 +331,8 @@ def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, 
         args.append("-pixels")
     elif variant == "tree-always":
         args.append("-tree-always")
+    elif variant == "full-size":
+        args.append("-full-size")
     if docker.ssh:
         args += ["-ssh", docker.ssh] + (["-ssh-key", docker.ssh_key] if docker.ssh_key else [])
     if docker.sudo:
@@ -346,15 +352,16 @@ def run_one(task: dict, variant: str, docker: Docker, options) -> dict:
     hosted = variant == "hosted"
     sandbox = f"gde-{task['id']}-{variant}-{uuid.uuid4().hex[:6]}"
     run_dir = Path(tempfile.mkdtemp(prefix=f"desktop-eval-{task['id']}-{variant}-"))
-    record = {"task": task["id"], "kind": task["kind"], "variant": variant, "agent": "claude", "sandbox": sandbox}
+    record = {"task": task["id"], "kind": task["kind"], "variant": variant, "agent": "claude", "sandbox": sandbox,
+              "resolution": getattr(options, "resolution", RESOLUTION)}
     started = time.monotonic()
     backend = Bridge(options.bridge) if hosted else docker
     try:
         if hosted:
-            sandbox, record["open_s"] = backend.open()
+            sandbox, record["open_s"] = backend.open(getattr(options, "resolution", RESOLUTION))
             record["sandbox"] = sandbox
         else:
-            start_desktop(docker, options.image, sandbox)
+            start_desktop(docker, options.image, sandbox, getattr(options, "resolution", RESOLUTION))
         apply_setup(backend, sandbox, task["setup"])
         prompt = (HOSTED_PROMPT if hosted else PROMPT).format(sandbox=sandbox, task=task["prompt"])
         command = claude_command(prompt, run_dir, options.bridge if hosted else options.mcp_binary, docker, sandbox, variant,
@@ -425,6 +432,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--variants", default=",".join(VARIANTS))
     run.add_argument("--repeat", type=int, default=1)
     run.add_argument("--image", default="gregale/sandbox-desktop:eval")
+    run.add_argument("--resolution", default=RESOLUTION, help="the desktop's screen, WIDTHxHEIGHT")
     run.add_argument("--ssh", default="", help="run docker on this ssh destination")
     run.add_argument("--ssh-key", default="")
     run.add_argument("--sudo", action="store_true", help="run docker with sudo")

@@ -22332,12 +22332,13 @@ const (
 	SandboxDesktopMCPQualityMax         = 95
 	SandboxDesktopMCPScreenshotMaxBytes = 3 << 20
 	SandboxDesktopMCPWindowsMax         = 100
-	// Since amendment 16 they scale a screen larger than
-	// SandboxDesktopMCPScaleWidth x SandboxDesktopMCPScaleHeight down to fit
-	// it (the size computer-use models are trained on), and map act
+	// Since amendment 16 they, and since amendment 17 the hosted
+	// gregale_desktop tool, scale a screen larger than
+	// SandboxDesktopScaleWidth x SandboxDesktopScaleHeight down to fit it
+	// (the size computer-use models are trained on), and map act
 	// coordinates back to the screen.
-	SandboxDesktopMCPScaleWidth  = 1280
-	SandboxDesktopMCPScaleHeight = 800
+	SandboxDesktopScaleWidth  = 1280
+	SandboxDesktopScaleHeight = 800
 )
 
 // SandboxSessionActionsMax is the actions a session may run: the plan's

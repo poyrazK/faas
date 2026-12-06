@@ -58,7 +58,7 @@ func desktopFakeScreen(t *testing.T, w, h int) *sandboxAPI {
 		case "window":
 			return map[string]any{"stdout": "41943050\t\tGregale\n", "exit_code": 0}
 		case "tree":
-			return map[string]any{"stdout": "screen 64x48, 2 elements\n[1] frame \"Page\" @0,0 64x48\n  [2] button \"Go\" @1,2 30x20 actions=press\n", "exit_code": 0}
+			return map[string]any{"stdout": fmt.Sprintf("screen %dx%d, 2 elements\n", w, h) + "[1] frame \"Page\" @0,0 64x48\n  [2] button \"Go\" @1,2 30x20 actions=press\n", "exit_code": 0}
 		case "element":
 			if argv[1] == "9" {
 				return map[string]any{"stderr": "gregale-desktop: ref 9 is not in the last tree; take a new tree\n", "exit_code": 1}
