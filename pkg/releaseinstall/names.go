@@ -35,6 +35,9 @@ var supportBinaryNames = []string{
 	// owner, started by the agentd_service role from the active release. Make
 	// built it, but no release carried it, so the role's unit had no binary.
 	"agentd",
+	// ADR-20261117185346 amendment 2026-12-06: a compute host that places
+	// the agent gateway on itself runs agentproxyd from the active release.
+	"agentproxyd",
 	"schedd-brokerq-apply",
 	"s3-gatewayd",
 	"vmmd-jail-helper",

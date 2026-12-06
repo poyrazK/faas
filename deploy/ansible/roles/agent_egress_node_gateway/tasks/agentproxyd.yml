@@ -1,0 +1,91 @@
+---
+# ADR-20261117185346 §4: agentproxyd inside the node gateway's namespace,
+# from the compute host's own release (it carries agentproxyd as a support
+# binary). The namespace firewall already redirects agent TCP 80 and 443 to
+# it, so until it runs those connections are refused: agents fail closed.
+
+- name: agentproxyd — create the service group
+  ansible.builtin.group:
+    name: faas-agentproxyd
+    system: true
+
+- name: agentproxyd — create the service user
+  ansible.builtin.user:
+    name: faas-agentproxyd
+    group: faas-agentproxyd
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: agentproxyd — create the config directory
+  ansible.builtin.file:
+    path: /etc/faas/agentproxyd
+    state: directory
+    owner: root
+    group: faas-agentproxyd
+    mode: "0750"
+
+- name: agentproxyd — install the blocklist
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../agent_egress_gateway/files/blocklist.txt"
+    dest: /etc/faas/agentproxyd/blocklist.txt
+    owner: root
+    group: faas-agentproxyd
+    mode: "0640"
+  notify: reload the node agentproxyd blocklist
+
+- name: agentproxyd — bound the connection log's journal namespace
+  ansible.builtin.template:
+    src: "{{ role_path }}/../agent_egress_gateway/templates/journald-agentproxyd.conf.j2"
+    dest: /etc/systemd/journald@agentproxyd.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - restart the node agentproxyd journal
+    - restart the node agentproxyd
+
+- name: agentproxyd — install the unit
+  ansible.builtin.template:
+    src: faas-agentproxyd.service.j2
+    dest: /etc/systemd/system/faas-agentproxyd.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart the node agentproxyd
+
+- name: agentproxyd — check for the released binary
+  ansible.builtin.stat:
+    path: /opt/faas/current/bin/agentproxyd
+  register: faas_agentproxyd_binary
+
+- name: agentproxyd — refuse a proxy without a release that carries it
+  ansible.builtin.fail:
+    msg: >-
+      egress.agent_gateway.proxy is on but /opt/faas/current/bin/agentproxyd
+      is missing, so agent TCP 80 and 443 are refused. Roll this node to a
+      release that carries agentproxyd, then re-run.
+  when: not faas_agentproxyd_binary.stat.exists
+
+- name: agentproxyd — enable and start
+  ansible.builtin.systemd_service:
+    name: faas-agentproxyd.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: agentproxyd — wait for the registration listener
+  ansible.builtin.command:
+    argv:
+      - ip
+      - netns
+      - exec
+      - "{{ faas_agent_egress_node_netns }}"
+      - bash
+      - -c
+      - "exec 3<>/dev/tcp/{{ faas_agent_egress_node_gateway_tunnel_address | regex_replace('/.*$', '') }}/{{ faas_agentproxyd_registration_port }}"
+  register: faas_agentproxyd_listening
+  until: faas_agentproxyd_listening.rc == 0
+  retries: 30
+  delay: 2
+  changed_when: false

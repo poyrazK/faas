@@ -632,6 +632,72 @@ func testRenderAgentEgressGateway(t *testing.T, proxy bool) {
 	}
 }
 
+// adr: 20261117185346 amendment 2026-12-06 — egress.agent_gateway.node puts
+// the gateway on that compute host: it alone is a client, dialing the local
+// underlay, it gets the gateway's namespace vars, and there is no gateway
+// host in the inventory. A node that is not a compute host is refused.
+func TestRenderManifestAnsibleFiles_AgentNodeGateway(t *testing.T) {
+	base := strings.Replace(validManifestYAML,
+		"    - name: fsn-1\n      role: control-plane\n",
+		"    - name: fsn-1\n      role: control-plane\n      address: fsn-1.gregale.dev:7100\n"+
+			"    - name: fsn-2\n      role: compute-only\n      address: fsn-2.gregale.dev:50051\n"+
+			"    - name: fsn-3\n      role: compute-only\n      address: fsn-3.gregale.dev:50051\n", 1)
+	render := func(node string) ([]manifestAnsibleFile, error) {
+		m, err := manifest.Parse([]byte(base + "egress:\n  agent_gateway:\n    tunnel_cidr: 10.78.0.0/16\n    proxy: true\n    node: " + node + "\n"))
+		if err != nil {
+			t.Fatalf("manifest.Parse: %v", err)
+		}
+		if errs := m.Validate(); errs != nil {
+			t.Fatalf("manifest.Validate: %v", errs)
+		}
+		return renderManifestAnsibleFiles(m, t.TempDir())
+	}
+	files, err := render("fsn-2")
+	if err != nil {
+		t.Fatalf("renderManifestAnsibleFiles: %v", err)
+	}
+	var placed, other, inventory string
+	for _, file := range files {
+		switch {
+		case strings.HasSuffix(file.Path, "hosts.ini"):
+			inventory = string(file.Body)
+		case strings.HasSuffix(file.Path, "fsn-2.yml"):
+			placed = string(file.Body)
+		case strings.HasSuffix(file.Path, "fsn-3.yml"):
+			other = string(file.Body)
+		case strings.HasSuffix(file.Path, "agent-egress-gateway.yml"):
+			t.Errorf("node-placed gateway rendered gateway host vars:\n%s", file.Body)
+		}
+	}
+	for _, want := range []string{
+		`faas_agent_egress_iface: "wg-agent"`,
+		`faas_agent_egress_gateway_endpoint: "10.79.255.2:51821"`,
+		`faas_agent_egress_node_slice: "10.78.8.0/22"`,
+		`faas_agent_egress_proxy_url: "http://10.78.0.1:15081"`,
+		"faas_agent_egress_node_gateway: true\n",
+		`faas_agent_egress_node_underlay_host: "10.79.255.1/30"`,
+		`faas_agent_egress_node_underlay_gateway: "10.79.255.2/30"`,
+		`faas_agent_egress_node_uplink_host: "10.79.255.5/30"`,
+		`faas_agent_egress_node_uplink_gateway: "10.79.255.6/30"`,
+		`faas_agent_egress_node_uplink_network: "10.79.255.4/30"`,
+		`faas_agent_egress_node_gateway_tunnel_address: "10.78.0.1/16"`,
+		"faas_agentproxyd_enabled: true\n",
+	} {
+		if !strings.Contains(placed, want) {
+			t.Errorf("placing host vars missing %s:\n%s", want, placed)
+		}
+	}
+	if strings.Contains(other, "faas_agent_egress_") {
+		t.Errorf("another compute host became a client of a node-placed gateway:\n%s", other)
+	}
+	if strings.Contains(inventory, "agent_egress_gateway") {
+		t.Errorf("inventory has a gateway host for a node-placed gateway:\n%s", inventory)
+	}
+	if _, err := render("fsn-1"); err == nil || !strings.Contains(err.Error(), "egress.agent_gateway.node") {
+		t.Errorf("a control-plane node was accepted: %v", err)
+	}
+}
+
 // ADR-520: public_edge.custom_domains turns on the control plane's
 // on-demand customer certificates. Only the control plane runs the public
 // edge, so compute hosts must not receive the switches.
