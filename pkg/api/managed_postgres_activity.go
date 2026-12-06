@@ -4,7 +4,7 @@ import "time"
 
 // ManagedPostgresActivity is why a database was awake in a period
 // (ADR-20261125231222): GET /v1/postgres/databases/{id}/activity. Causes
-// are heuristic: the first of app_wake, cron, request, app_start,
+// are heuristic: the first of app_wake, cron, request, platform, app_start,
 // running_app, external that matches the start. Since is the period's start
 // after clamping to the 30-day retention.
 type ManagedPostgresActivity struct {

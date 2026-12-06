@@ -3,8 +3,12 @@
 
 -- name: RecordManagedPostgresComputeStart :one
 -- Records one start of the database's compute with its likely cause: the
--- first match of app_wake, cron, request, app_start, running_app over the
--- apps bound to the database at the start, else external. A start already
+-- first match of app_wake, cron, request, platform, app_start, running_app
+-- over the apps bound to the database at the start, else external. platform
+-- is a boot the platform started for a bound app (a snapshot refresh after a
+-- node roll, ADR-20261125231222 amendment 1): its detail is the trigger
+-- after "platform.". The boot's instance records its start only once ready,
+-- after the app has connected, so the boot event is what dates it. A start already
 -- recorded is left alone; it reports whether it recorded this one.
 WITH db AS (
     SELECT d.id, d.account_id FROM managed_postgres_databases d WHERE d.id = sqlc.arg(database_id)::uuid
@@ -27,7 +31,16 @@ WITH db AS (
       AND e.at BETWEEN sqlc.arg(started_at)::timestamptz - interval '2 minutes'
                    AND sqlc.arg(started_at)::timestamptz + interval '5 seconds'
     UNION ALL
-    SELECT CASE WHEN coalesce(e.data->>'request_id', '') <> '' THEN 3 ELSE 4 END,
+    SELECT 4, 'platform', (e.data->>'app_id')::uuid, left(substr(e.data->>'trigger', length('platform.') + 1), 512), e.at
+    FROM events e
+    WHERE e.data ? 'app_id' AND (e.data->>'app_id') IN (SELECT app_id::text FROM bound)
+      AND e.kind = 'wake.boot_started' AND e.data->>'trigger' LIKE 'platform.%'
+      -- A booting app connects within seconds (prod: 0-3 s); a wider window
+      -- would let a refresh that never connected hide an outside client.
+      AND e.at BETWEEN sqlc.arg(started_at)::timestamptz - interval '30 seconds'
+                   AND sqlc.arg(started_at)::timestamptz + interval '5 seconds'
+    UNION ALL
+    SELECT CASE WHEN coalesce(e.data->>'request_id', '') <> '' THEN 3 ELSE 5 END,
            CASE WHEN coalesce(e.data->>'request_id', '') <> '' THEN 'request' ELSE 'app_start' END,
            (e.data->>'app_id')::uuid, '', e.at
     FROM events e
@@ -36,14 +49,14 @@ WITH db AS (
       AND e.at BETWEEN sqlc.arg(started_at)::timestamptz - interval '1 minute'
                    AND sqlc.arg(started_at)::timestamptz + interval '5 seconds'
     UNION ALL
-    SELECT 5, 'running_app', i.app_id, '', i.started_at
+    SELECT 6, 'running_app', i.app_id, '', i.started_at
     FROM instances i
     WHERE i.app_id IN (SELECT app_id FROM bound) AND i.kind = 'wake'
       AND i.started_at <= sqlc.arg(started_at)::timestamptz
       AND (i.terminal_at IS NULL OR i.terminal_at >= sqlc.arg(started_at)::timestamptz)
       AND NOT (i.state IN ('pending', 'parked', 'frozen') AND coalesce(i.parked_at, i.started_at) <= sqlc.arg(started_at)::timestamptz)
     UNION ALL
-    SELECT 6, 'external', NULL::uuid, '', NULL::timestamptz
+    SELECT 7, 'external', NULL::uuid, '', NULL::timestamptz
 ), best AS (
     SELECT cause, app_id, detail FROM matches ORDER BY rank, at DESC NULLS LAST LIMIT 1
 )
@@ -166,8 +179,12 @@ WITH week AS (
     SELECT database_id, min(account_id::text)::uuid AS account_id, count(*)::int AS starts, sum(greatest(awake, 0))::bigint AS awake_seconds
     FROM starts GROUP BY database_id
 ), causes AS (
+    -- Requests are the app's real traffic, and platform boots are Gregale's:
+    -- the account has nothing to change, so neither can be the noticed cause
+    -- (dropped before the pick, so a tie cannot hide a cause it can change).
     SELECT DISTINCT ON (database_id) database_id, cause, cause_app_id, cause_detail, count(*)::int AS cause_starts
-    FROM starts GROUP BY database_id, cause, cause_app_id, cause_detail
+    FROM starts WHERE cause NOT IN ('request', 'platform')
+    GROUP BY database_id, cause, cause_app_id, cause_detail
     ORDER BY database_id, count(*) DESC, cause
 )
 INSERT INTO managed_postgres_awake_notices
@@ -178,8 +195,6 @@ JOIN managed_postgres_databases d ON d.id = t.database_id
 WHERE d.state = 'ready' AND d.scale_to_zero AND d.deleted_at IS NULL
   AND t.awake_seconds >= sqlc.arg(min_awake_seconds)::bigint
   AND c.cause_starts * 100 >= t.starts * sqlc.arg(min_cause_percent)::int
-  -- Requests are the app's real traffic: there is nothing to change.
-  AND c.cause <> 'request'
 ON CONFLICT (database_id, week_start) DO NOTHING;
 
 -- name: ListUnmailedManagedPostgresAwakeNotices :many
