@@ -144,12 +144,15 @@ func TestDesktopZoom(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("zoom = %v", out)
 	}
-	var region, shot map[string]any
+	var region map[string]any
 	_ = json.Unmarshal(out["zoom"], &region)
-	_ = json.Unmarshal(out["screenshot"], &shot)
 	if region["x"] != float64(150) || region["y"] != float64(75) || region["width"] != float64(152) || region["height"] != float64(32) ||
-		shot["width"] != float64(152) || shot["height"] != float64(32) || shot["screen_width"] != float64(1920) {
-		t.Fatalf("zoom = %s %s", out["zoom"], out["screenshot"])
+		region["image_width"] != float64(152) || region["image_height"] != float64(32) || region["screen_width"] != float64(1920) {
+		t.Fatalf("zoom = %s", out["zoom"])
+	}
+	// The crop is not answered as a screenshot: act points stay on the last one.
+	if _, ok := out["screenshot"]; ok {
+		t.Fatalf("zoom answered a screenshot: %s", out["screenshot"])
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(resultImage(res).Data))
 	if err != nil || cfg.Width != 152 || cfg.Height != 32 {
@@ -162,6 +165,9 @@ func TestDesktopZoom(t *testing.T) {
 	}
 	if _, out = zoom(map[string]any{"x": 1200, "y": 0, "width": 100, "height": 10}, nil); toolErrorCode(t, out) != "invalid_argument" {
 		t.Fatalf("a zoom off the scaled screenshot = %v", out)
+	}
+	if _, out = zoom(map[string]any{"x": int64(1) << 62, "y": 0, "width": 1, "height": 1}, nil); toolErrorCode(t, out) != "invalid_argument" {
+		t.Fatalf("a zoom at a huge x = %v", out)
 	}
 	if _, out = zoom(map[string]any{"x": 0, "y": 0, "width": 10, "height": 10}, map[string]any{"tree": true}); toolErrorCode(t, out) != "invalid_argument" {
 		t.Fatalf("zoom with a tree = %v", out)

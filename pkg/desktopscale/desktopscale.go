@@ -74,6 +74,13 @@ func (r Region) String() string {
 	return fmt.Sprintf("%d,%d,%d,%d", r.X, r.Y, r.Width, r.Height)
 }
 
+// Within says r is non-empty and wholly on a w x h image. It compares
+// without adding to r's fields, so huge ones cannot wrap past the check.
+func (r Region) Within(w, h int) bool {
+	return r.X >= 0 && r.Y >= 0 && r.Width >= 1 && r.Height >= 1 && r.Width <= w && r.Height <= h &&
+		r.X <= w-r.Width && r.Y <= h-r.Height
+}
+
 // ScreenRegion maps a zoom's region, x, y, w and h in the pixels of a
 // screenshot of the sw x sh screen (scaled when scaled says so), to the
 // screen's pixels it covers. ok is false for a region that is empty or not
@@ -83,7 +90,7 @@ func ScreenRegion(x, y, w, h, sw, sh int, scaled bool) (Region, bool) {
 	if !scaled {
 		iw, ih, f = sw, sh, 1
 	}
-	if x < 0 || y < 0 || w < 1 || h < 1 || x+w > iw || y+h > ih {
+	if !(Region{X: x, Y: y, Width: w, Height: h}).Within(iw, ih) {
 		return Region{}, false
 	}
 	x0, y0 := int(math.Floor(float64(x)*f)), int(math.Floor(float64(y)*f))
@@ -117,10 +124,10 @@ func ParseRegion(s string) (Region, bool) {
 // not wholly on src.
 func Crop(src image.Image, r Region, maxW, maxH int) (image.Image, bool) {
 	b := src.Bounds()
-	rect := image.Rect(b.Min.X+r.X, b.Min.Y+r.Y, b.Min.X+r.X+r.Width, b.Min.Y+r.Y+r.Height)
-	if !rect.In(b) {
+	if !r.Within(b.Dx(), b.Dy()) {
 		return nil, false
 	}
+	rect := image.Rect(b.Min.X+r.X, b.Min.Y+r.Y, b.Min.X+r.X+r.Width, b.Min.Y+r.Y+r.Height)
 	sub := image.NewRGBA(image.Rect(0, 0, r.Width, r.Height))
 	draw.Draw(sub, sub.Bounds(), src, rect.Min, draw.Src)
 	iw, ih, f := FitWithin(r.Width, r.Height, maxW, maxH)

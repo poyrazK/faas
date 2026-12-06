@@ -89,10 +89,13 @@ func (m *management) zoomSandboxDesktop(ctx context.Context, a screenshotSandbox
 		return nil, fmt.Errorf("encode the desktop zoom: %w", err)
 	}
 	return &toolImage{
+		// The crop is answered under zoom, not screenshot: the act tool's
+		// points stay on the last screenshot, which a zoom does not replace.
 		value: map[string]any{"sandbox_id": a.SandboxID,
-			"screenshot": map[string]any{"width": img.Bounds().Dx(), "height": img.Bounds().Dy(), "mime_type": mime, "bytes": buf.Len(),
-				"screen_width": sw, "screen_height": sh},
-			"zoom": map[string]any{"x": region.X, "y": region.Y, "width": region.Width, "height": region.Height}},
+			"zoom": map[string]any{"x": region.X, "y": region.Y, "width": region.Width, "height": region.Height,
+				"image_width": img.Bounds().Dx(), "image_height": img.Bounds().Dy(), "mime_type": mime, "bytes": buf.Len(),
+				"screen_width": sw, "screen_height": sh,
+				"note": "x, y, width and height are screen pixels; act tool points stay on the last screenshot, not on this image"}},
 		image: &mcp.ImageContent{Data: buf.Bytes(), MIMEType: mime},
 	}, nil
 }

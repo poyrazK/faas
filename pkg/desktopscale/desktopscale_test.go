@@ -4,6 +4,7 @@ package desktopscale
 import (
 	"image"
 	"image/color"
+	"math"
 	"testing"
 )
 
@@ -48,7 +49,7 @@ func TestScreenRegion(t *testing.T) {
 	if r, ok := ScreenRegion(1800, 1000, 120, 80, 1920, 1080, false); !ok || r != (Region{1800, 1000, 120, 80}) {
 		t.Fatalf("unscaled = %+v %v", r, ok)
 	}
-	for _, c := range [][4]int{{1200, 0, 100, 10}, {0, 0, 0, 10}, {-1, 0, 5, 5}, {0, 700, 10, 30}} {
+	for _, c := range [][4]int{{1200, 0, 100, 10}, {0, 0, 0, 10}, {-1, 0, 5, 5}, {0, 700, 10, 30}, {math.MaxInt, 0, 1, 1}, {0, 0, math.MaxInt, 1}} {
 		if _, ok := ScreenRegion(c[0], c[1], c[2], c[3], 1920, 1080, true); ok {
 			t.Errorf("region %v accepted", c)
 		}
@@ -77,6 +78,9 @@ func TestParseRegionAndCrop(t *testing.T) {
 	// Larger than the cap: scaled down to fit it, never enlarged.
 	if img, ok := Crop(src, Region{0, 0, 100, 50}, 50, 50); !ok || img.Bounds().Dx() != 50 || img.Bounds().Dy() != 25 {
 		t.Fatalf("capped crop = %v %v", img.Bounds(), ok)
+	}
+	if _, ok := Crop(src, Region{math.MaxInt, 0, 1, 1}, 1280, 800); ok {
+		t.Fatal("a huge region was cropped")
 	}
 	if _, ok := Crop(src, Region{90, 0, 20, 10}, 1280, 800); ok {
 		t.Fatal("a region off the image was cropped")

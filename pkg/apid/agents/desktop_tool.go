@@ -287,15 +287,24 @@ func desktopScaleCall(act *agentstore.SandboxActionArgs, scale *bool, resolution
 // desktopZoom answers a zoom: the URL of its region of the session's last
 // kept screenshot, cropped at the screen's own pixels by the screenshot
 // endpoint (ADR-20261124075005 amendment 19). The region is in that
-// screenshot's pixels, scaled when it was. It records no action and needs
-// no guest.
+// screenshot's pixels: scaled when it was, unless the call's scale says
+// otherwise. A screenshot asked for since and not kept is refused, not
+// silently replaced by the older one. It records no action and needs no
+// guest.
 func (h *Handler) desktopZoom(args desktopArguments, th agentstore.SandboxThread) string {
-	if th.KeptShotSeq == 0 {
+	switch {
+	case th.KeptShotSeq == 0:
 		return toolDesktop + ": zoom crops the session's last screenshot, and it has none yet; take one first"
+	case th.LastShotSeq > th.KeptShotSeq:
+		return toolDesktop + ": the session's last screenshot was not kept, or is not taken yet; take a screenshot, then zoom"
 	}
-	screen, scaled := th.KeptShotScaleFrom, th.KeptShotScaleFrom != ""
-	if !scaled {
-		screen = th.DesktopResolution
+	scaled := th.KeptShotScaleFrom != ""
+	if args.Scale != nil {
+		scaled = *args.Scale
+	}
+	screen := th.DesktopResolution
+	if screen == "" {
+		screen = th.KeptShotScaleFrom
 	}
 	sw, sh, ok := desktopscale.ParseSize(screen)
 	if !ok {

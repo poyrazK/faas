@@ -235,7 +235,7 @@ func TestActionScreenshotFit(t *testing.T) {
 			t.Errorf("%s = %d %v %dx%d", q, w.Code, err, cfg.Width, cfg.Height)
 		}
 	}
-	for _, q := range []string{"crop=1900,0,40,10", "crop=1,2,3", "crop=0,0,0,5"} {
+	for _, q := range []string{"crop=1900,0,40,10", "crop=1,2,3", "crop=0,0,0,5", "crop=9223372036854775807,0,1,1"} {
 		r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/sbx/actions/2/screenshot?"+q, nil)
 		r.SetPathValue("id", "sbx")
 		r.SetPathValue("seq", "2")

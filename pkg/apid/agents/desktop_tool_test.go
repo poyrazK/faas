@@ -310,12 +310,15 @@ func TestDesktopZoom(t *testing.T) {
 	caller := keyCaller(callbackAccount)
 	setKept := func(seq int, scaleFrom string) {
 		th := sessions.threads["sbx-1"]
-		th.DesktopResolution, th.KeptShotSeq, th.KeptShotScaleFrom = "1920x1080", seq, scaleFrom
+		th.DesktopResolution, th.KeptShotSeq, th.KeptShotScaleFrom, th.LastShotSeq = "1920x1080", seq, scaleFrom, seq
 		sessions.threads["sbx-1"] = th
 	}
-	zoom := func(id string, x, y, w, h int) string {
+	zoom := func(id string, x, y, w, h int, extra ...any) string {
 		t.Helper()
 		args := map[string]any{"action": "zoom", "session_id": "sbx-1", "x": x, "y": y, "width": w, "height": h}
+		for i := 0; i+1 < len(extra); i += 2 {
+			args[extra[i].(string)] = extra[i+1]
+		}
 		if code := f.invokeAs(t, desktopInvocation(token, "t-1", id, args), &caller); code != http.StatusOK {
 			t.Fatalf("zoom = %d", code)
 		}
@@ -332,6 +335,21 @@ func TestDesktopZoom(t *testing.T) {
 	}
 	if got := zoom("z2", 1200, 0, 100, 10); !strings.Contains(got, "wholly on the last screenshot, 1280x720") {
 		t.Fatalf("zoom off the scaled screenshot = %q", got)
+	}
+	// scale false takes screen pixels even after a scaled screenshot.
+	if got := zoom("z2s", 1500, 900, 200, 100, "scale", false); !strings.Contains(got, "/actions/4/screenshot?crop=1500,900,200,100") {
+		t.Fatalf("zoom with scale false = %q", got)
+	}
+	// Huge values do not wrap past the bounds check.
+	if got := zoom("z2o", 1<<62, 0, 1, 1); !strings.Contains(got, "wholly on the last screenshot") {
+		t.Fatalf("zoom at a huge x = %q", got)
+	}
+	// A later screenshot that was not kept is not replaced by this one.
+	th := sessions.threads["sbx-1"]
+	th.LastShotSeq = 6
+	sessions.threads["sbx-1"] = th
+	if got := zoom("z2k", 0, 0, 10, 10); !strings.Contains(got, "last screenshot was not kept") {
+		t.Fatalf("zoom after an unkept screenshot = %q", got)
 	}
 	setKept(5, "")
 	if got := zoom("z3", 1800, 1000, 120, 80); !strings.Contains(got, "/actions/5/screenshot?crop=1800,1000,120,80") {
