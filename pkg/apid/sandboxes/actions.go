@@ -121,7 +121,7 @@ func (h *Handler) apiActionSessionRefusal(ctx context.Context, store ActionStore
 func apiActionArgs(body api.SandboxActionRequest, networkMode string, timeoutSec int) (agentstore.SandboxActionArgs, *api.Problem) {
 	args := agentstore.SandboxActionArgs{URL: body.URL, Ref: body.Ref, Submit: body.Submit, Key: body.Key, Direction: body.Direction,
 		MaxChars: body.MaxChars, Screenshot: body.Screenshot, Values: body.Values, WaitFor: body.WaitFor, WaitMS: body.WaitMS,
-		Paths: body.Paths, Tab: body.Tab, Dialog: body.Dialog}
+		Paths: body.Paths, Tab: body.Tab, Dialog: body.Dialog, StorageState: body.StorageState}
 	if body.Text != nil {
 		args.Text = *body.Text
 	}

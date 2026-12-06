@@ -264,6 +264,9 @@ type SandboxAction struct {
 	// Dialog answers the tab's open JavaScript dialog, or the first one the
 	// action opens (ADR-20261206152828 §3).
 	Dialog *api.SandboxBrowserDialogAnswer
+	// StorageState is a storage state action's workspace file
+	// (ADR-20261206194509 §2).
+	StorageState *api.SandboxBrowserStorageState
 }
 
 // SandboxDesktopAction is a desktop action's fields, relayed as agentd
@@ -1093,7 +1096,8 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 				Direction: a.Direction, MaxChars: int32(a.MaxChars), TimeoutMs: a.Timeout.Milliseconds(), MaxOutputBytes: a.MaxOutputBytes,
 				Screenshot: a.Screenshot, Values: a.Values, WaitFor: a.WaitFor, WaitMs: a.WaitMS, Paths: a.Paths, Tab: int32(a.Tab),
 				Desktop: desktopActionToVMMD(a.Desktop), McpTool: a.MCPTool, McpArguments: a.MCPArguments,
-				Capture: sandboxCaptureToVMMProto(a.Capture), Dialog: sandboxDialogToVMMProto(a.Dialog)}}}
+				Capture: sandboxCaptureToVMMProto(a.Capture), Dialog: sandboxDialogToVMMProto(a.Dialog),
+				StorageState: sandboxStorageStateToVMMProto(a.StorageState)}}}
 		}
 	}
 	return nil
@@ -1197,6 +1201,15 @@ func sandboxDeviceToVMMProto(d api.SandboxDeviceSettings) *vmmdpb.RunSandboxDevi
 
 // sandboxDialogToVMMProto is an action's answer to a JavaScript dialog on
 // vmmd's action (ADR-20261206152828 §3), nil when it carries none.
+// sandboxStorageStateToVMMProto is a storage state action's workspace file
+// for vmmd (ADR-20261206194509 §2), nil for other kinds.
+func sandboxStorageStateToVMMProto(s *api.SandboxBrowserStorageState) *vmmdpb.RunSandboxStorageState {
+	if s == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxStorageState{Path: s.Path, Remove: s.Remove}
+}
+
 func sandboxDialogToVMMProto(d *api.SandboxBrowserDialogAnswer) *vmmdpb.RunSandboxDialogAnswer {
 	if d == nil {
 		return nil
