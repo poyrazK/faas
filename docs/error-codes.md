@@ -3464,6 +3464,16 @@ HTTP 409 Conflict · Redis cache is larger than the plan allows
 
 HTTP 409 Conflict · Redis cache change in progress
 
+### `redis_not_bound`
+
+HTTP 409 Conflict · Cache not bound
+
+### `redis_read_only_unavailable`
+
+HTTP 409 Conflict · Read-only sessions not available
+
+Connect without --read-only using a key with deploy:write.
+
 ### `registry_credential_not_found`
 
 HTTP 400 Bad Request · Registry credential not set

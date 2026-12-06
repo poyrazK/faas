@@ -76,3 +76,39 @@ func TestServiceTCPProxyCacheEnvironmentSkipsOtherTargets(t *testing.T) {
 		t.Fatalf("reason = %q, want release", reason)
 	}
 }
+
+// A read-only `gregale redis connect` session (amendment 6) is decided per
+// connection from the caller's address; a failed lookup refuses the session
+// rather than admitting writes, and the cache's own handoff is not asked.
+func TestServiceTCPProxyCacheReadOnlyLookup(t *testing.T) {
+	cacheAddr := netip.MustParseAddr("198.19.0.11")
+	for _, tt := range []struct {
+		name, caller, release, want string
+		wantAsked                   bool
+	}{
+		{name: "lookup failure refuses", caller: "api", want: "authorization_unavailable", wantAsked: true},
+		{name: "cache's own handoff is not asked", caller: "cache", release: "gone", want: "release"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newTCPTestHarness(t)
+			h.caller = tt.caller
+			h.release = tt.release
+			h.targets[cacheAddr] = ServiceTCPTarget{AppID: "cache", AccountID: "acct", Plan: api.PlanPro,
+				TCPPorts: []int{6379}, IdleTimeout: 5 * time.Minute, Redis: true}
+			asked := ""
+			h.proxy.cfg.CacheReadOnly = func(_ context.Context, remoteAddr string) (bool, error) {
+				asked = remoteAddr
+				return false, errors.New("db down")
+			}
+			if _, reason := h.serve(t, "caller", "198.19.0.11:6379"); reason != tt.want {
+				t.Fatalf("reason = %q, want %q", reason, tt.want)
+			}
+			if (asked != "") != tt.wantAsked {
+				t.Fatalf("read-only lookup asked with %q, want asked=%v", asked, tt.wantAsked)
+			}
+			if len(h.hops) != 0 {
+				t.Fatalf("refused session reached the cache: %+v", h.hops)
+			}
+		})
+	}
+}
