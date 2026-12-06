@@ -689,7 +689,7 @@ class Act(unittest.TestCase):
             self.assertEqual(gd.main(["act", "--screenshot", os.path.join(d, "s.jpg")]), 0)
         self.assertEqual([argv[0] for argv in self.ran], ["sleep", "import"])
 
-    def settle_with(self, frames, bound, before=None):
+    def settle_with(self, frames, bound, before=None, idle=None):
         """Runs settle over frames (one per capture, the last repeating) on
         a fake clock; returns the seconds it waited."""
         clock, seen = [0.0], [0]
@@ -701,8 +701,48 @@ class Act(unittest.TestCase):
         def sleep(d):
             clock[0] += d
 
-        gd.settle(bound, before=before, capture=capture, now=lambda: clock[0], sleep=sleep)
+        gd.settle(bound, before=before, capture=capture, now=lambda: clock[0], sleep=sleep, idle=idle)
         return clock[0]
+
+    def test_settle_ends_an_unchanged_pointer_action_at_its_idle_bound(self):
+        # Amendment 16: a click that changed nothing ends at idle, not the bound.
+        for cmd, idle in (("scroll", 0.25), ("click", 0.45)):
+            self.assertEqual(gd.SETTLE_POINTER_IDLE_S[cmd], idle)
+            waited = self.settle_with([b"a"], 0.5, before=gd.zlib.crc32(b"a"), idle=idle)
+            self.assertGreaterEqual(waited, idle)
+            self.assertLess(waited, idle + 2 * gd.SETTLE_POLL_S)
+        self.assertNotIn("key", gd.SETTLE_POINTER_IDLE_S)
+
+    def test_settle_idle_does_not_cut_a_change_short(self):
+        # The click draws at 200 ms: the quiet time after it still counts.
+        frames = [b"a"] * 11 + [b"b"]
+        waited = self.settle_with(frames, 2.0, before=gd.zlib.crc32(b"a"), idle=gd.SETTLE_POINTER_IDLE_S["move"])
+        self.assertGreaterEqual(waited, 0.2 + gd.SETTLE_QUIET_S)
+
+    def test_settle_answers_its_last_frame(self):
+        clock, frames = [0.0], [b"a", b"b", b"c"]
+
+        def capture():
+            return frames.pop(0) if len(frames) > 1 else frames[0]
+
+        def sleep(d):
+            clock[0] += d
+        self.assertEqual(gd.settle(0.5, capture=capture, now=lambda: clock[0], sleep=sleep), b"c")
+        self.assertIsNone(gd.settle(0, capture=capture))
+
+    def test_settled_image_makes_a_png_from_the_frame(self):
+        shot = gd.SettledImage(None)
+        shot.scr = (2, 1, True)
+        png = shot.image(bytes([3, 2, 1, 0, 6, 5, 4, 0]))
+        self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+        raw = gd.zlib.decompress(png[png.index(b"IDAT") + 4:png.index(b"IEND") - 8])
+        self.assertEqual(raw, bytes([0, 1, 2, 3, 4, 5, 6]))
+        self.assertEqual(self.ran, [])
+
+    def test_settled_image_without_a_frame_reads_the_screen(self):
+        shot = gd.SettledImage(60)
+        self.assertEqual(shot.image(None), b"\xff\xd8jpeg")
+        self.assertEqual(self.ran[-1][:6], ["import", "-silent", "-window", "root", "-quality", "60"])
 
     def test_settle_counts_a_draw_done_before_its_first_sample(self):
         # The command drew before settle began: the screen differs from the
@@ -810,6 +850,31 @@ class Act(unittest.TestCase):
             sys.stdout.flush()
             subprocess.run(["echo", "from a program"], check=True)
         self.assertEqual(gd.stdout_of(fn), b"from python\nfrom a program\n")
+
+
+class LazyModules(unittest.TestCase):
+    """Amendment 16 imports some modules when first used. In a fresh Python
+    (this test's has them all already), the view server's http.server and
+    the script's own code must still reach them as an import would."""
+
+    def test_a_fresh_python_reaches_the_lazy_modules(self):
+        import subprocess
+        import sys
+        code = (
+            "import importlib.machinery, importlib.util, sys\n"
+            f"loader = importlib.machinery.SourceFileLoader('gd', {os.path.join(HERE, 'gregale-desktop')!r})\n"
+            "spec = importlib.util.spec_from_loader('gd', loader)\n"
+            "gd = importlib.util.module_from_spec(spec)\n"
+            "loader.exec_module(gd)\n"
+            "assert 'http.server' not in sys.modules\n"
+            "import http.server, urllib.parse\n"
+            "assert urllib.parse.urlsplit('http://h/p?q=1').path == '/p'\n"
+            "assert gd.urllib.parse.quote('a b') == 'a%20b'\n"
+            "assert gd.shutil.which('sh')\n"
+            "assert len(gd.hashlib.blake2b(b'x', digest_size=16).digest()) == 16\n"
+            "print('ok')\n")
+        out = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip(), "ok", out.stderr)
 
 
 class Recording(unittest.TestCase):

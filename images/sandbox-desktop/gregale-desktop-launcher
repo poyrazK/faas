@@ -1,0 +1,10 @@
+#!/usr/bin/python3 -I
+"""/usr/local/bin/gregale-desktop in the desktop image: runs gregale-desktop
+from its module, compiled when the image was built, so an action does not
+compile the whole script first (ADR-20261124075005 amendment 16)."""
+import sys
+
+sys.path.insert(0, "/usr/local/lib/gregale-desktop")
+import gregale_desktop  # noqa: E402 - after its path
+
+sys.exit(gregale_desktop.main(sys.argv[1:]))
