@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/url"
 	"slices"
 	"sync"
@@ -19,7 +18,6 @@ import (
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/db"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagekey"
@@ -94,33 +92,6 @@ func (a *sandboxActions) holds(id string) bool {
 	defer a.mu.Unlock()
 	_, ok := a.sessions[id]
 	return ok
-}
-
-// actionNudgeSource is the store's action notifications
-// (ADR-20261124075005 amendment 20); a store without it leaves the pump on
-// its ticks.
-type actionNudgeSource interface {
-	SandboxActionNudges(ctx context.Context, channel string, log *slog.Logger) (<-chan string, error)
-}
-
-// ListenActions wakes the pump as apid records an action on a session this
-// replica holds, until ctx ends, so the action goes out at once rather than
-// on the next ActionTick. The tick stays the fallback for a lost nudge.
-func (s *Sandboxes) ListenActions(ctx context.Context) {
-	src, ok := s.store.(actionNudgeSource)
-	if !ok {
-		return
-	}
-	ids, err := src.SandboxActionNudges(ctx, db.NotifySandboxActionCreated, s.log)
-	if err != nil {
-		s.log.Warn("agentd: sandbox actions go out on the action tick only", "err", err)
-		return
-	}
-	for id := range ids {
-		if s.actions.holds(id) {
-			s.actions.actionEnded(s.now())
-		}
-	}
 }
 
 // actionEnded wakes the pump; a wake already waiting covers this one.

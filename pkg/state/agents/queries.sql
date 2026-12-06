@@ -1490,16 +1490,22 @@ UPDATE sandbox_actions a SET state='done', exit_code=sqlc.narg(exit_code)::integ
  FROM sandbox_sessions sb
  WHERE a.id=sqlc.arg(id)::text::uuid AND a.state='running' AND sb.id=a.session_id
  AND sb.lease_token=sqlc.arg(lease_token)::text
- RETURNING a.session_id::text AS session_id;
+ RETURNING a.session_id::text AS session_id, (a.endpoint_id IS NOT NULL)::boolean AS deliver;
 
--- name: EndOpenSandboxActions :execrows
+-- name: EndOpenSandboxActions :one
 -- Ends a session's actions that will not run to their end: on a fresh
--- claim (a running action's VM is gone) and as the session ends.
-UPDATE sandbox_actions a SET state='done', finished_at=now(),
-  delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
- FROM sandbox_sessions sb
- WHERE a.session_id=sqlc.arg(session_id)::text::uuid AND a.state = ANY(sqlc.arg(states)::text[]) AND sb.id=a.session_id
- AND sb.lease_token=sqlc.arg(lease_token)::text;
+-- claim (a running action's VM is gone) and as the session ends. It counts
+-- the ended actions apid delivers into a thread (ADR-20261124075005
+-- amendment 20): an HTTP API action is settled as it ends.
+WITH ended AS (
+  UPDATE sandbox_actions a SET state='done', finished_at=now(),
+    delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
+   FROM sandbox_sessions sb
+   WHERE a.session_id=sqlc.arg(session_id)::text::uuid AND a.state = ANY(sqlc.arg(states)::text[]) AND sb.id=a.session_id
+   AND sb.lease_token=sqlc.arg(lease_token)::text
+   RETURNING a.endpoint_id
+)
+SELECT count(*) FILTER (WHERE endpoint_id IS NOT NULL)::integer AS to_deliver FROM ended;
 
 -- name: SandboxActionThread :one
 -- ADR-20261117065818 §3: the thread a gregale_browser session answers (its

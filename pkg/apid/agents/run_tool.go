@@ -59,8 +59,8 @@ const (
 // the 5 s run cadence would add up to 5 s to every click. The undelivered
 // query reads a partial index of ended, undelivered actions. Since
 // amendment 20 agentd's end notification delivers at once and this is the
-// fallback. A var so a test can stretch it.
-var sandboxActionInterval = 250 * time.Millisecond
+// fallback; Handler.SandboxActionInterval overrides it.
+const sandboxActionInterval = 250 * time.Millisecond
 
 // errRunNeedsCaller refuses a gregale_run invocation that carries only the
 // callback URL.
@@ -216,6 +216,21 @@ func (h *Handler) sandboxActionEnds(ctx context.Context) <-chan string {
 	return ends
 }
 
+// drainNudges empties ends without blocking and returns it, or nil once it
+// is closed.
+func drainNudges(ends <-chan string) <-chan string {
+	for {
+		select {
+		case _, ok := <-ends:
+			if !ok {
+				return nil
+			}
+		default:
+			return ends
+		}
+	}
+}
+
 // runSandboxActionCallbacks publishes ended browser and desktop actions
 // into their threads every sandboxActionInterval, and at once as agentd
 // records an end (amendment 20), until ctx ends. Every apid
@@ -225,7 +240,11 @@ func (h *Handler) sandboxActionEnds(ctx context.Context) <-chan string {
 // twice is harmless. A delivery that keeps failing is retried on every
 // pass, so its warning is logged at most once per sandboxActionLogEvery.
 func (h *Handler) runSandboxActionCallbacks(ctx context.Context) {
-	ticker := time.NewTicker(sandboxActionInterval)
+	interval := h.SandboxActionInterval
+	if interval <= 0 {
+		interval = sandboxActionInterval
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	ends := h.sandboxActionEnds(ctx)
 	var lastLog time.Time
@@ -240,6 +259,10 @@ func (h *Handler) runSandboxActionCallbacks(ctx context.Context) {
 				ends = nil
 				continue
 			}
+			// One pass delivers every end so far: the notifications already
+			// queued behind this one are drained, so a burst of ends costs
+			// one query, not one each.
+			ends = drainNudges(ends)
 		}
 		_, err := h.DeliverSandboxActions(ctx)
 		if err == nil || ctx.Err() != nil || h.Log == nil {

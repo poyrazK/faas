@@ -231,7 +231,6 @@ func (s *Sandboxes) Run(ctx context.Context) error {
 	go s.sweep(ctx)
 	go s.pumpActions(ctx)
 	go s.ListenRequests(ctx)
-	go s.ListenActions(ctx)
 	slots := make(chan struct{}, s.scfg.Concurrency)
 	var wg sync.WaitGroup
 	defer wg.Wait()

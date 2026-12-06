@@ -457,14 +457,17 @@ func (s *Store) FinishSandboxAction(ctx context.Context, id, token string, exitC
 	}
 	// No row: the action is not running or the lease is gone, as before
 	// the session id was returned; nothing ended, so nothing is nudged.
-	sessionID, err := s.q.FinishSandboxAction(ctx, s.pool, params)
+	row, err := s.q.FinishSandboxAction(ctx, s.pool, params)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("finish sandbox action: %w", err)
 	}
-	s.nudgeSandboxAction(ctx, db.NotifySandboxActionEnded, sessionID)
+	// An HTTP API action is settled as it ends: apid has nothing to post.
+	if row.Deliver {
+		s.nudgeSandboxAction(ctx, db.NotifySandboxActionEnded, row.SessionID)
+	}
 	return nil
 }
 
@@ -472,12 +475,12 @@ func (s *Store) FinishSandboxAction(ctx context.Context, id, token string, exitC
 // running ones on a fresh claim, whose VM is gone, and every open one as
 // the session ends.
 func (s *Store) EndOpenSandboxActions(ctx context.Context, sessionID, token string, states ...string) error {
-	n, err := s.q.EndOpenSandboxActions(ctx, s.pool, sqlc.EndOpenSandboxActionsParams{SessionID: sessionID, States: states,
+	toDeliver, err := s.q.EndOpenSandboxActions(ctx, s.pool, sqlc.EndOpenSandboxActionsParams{SessionID: sessionID, States: states,
 		LeaseToken: token})
 	if err != nil {
 		return fmt.Errorf("end sandbox actions: %w", err)
 	}
-	if n > 0 {
+	if toDeliver > 0 {
 		s.nudgeSandboxAction(ctx, db.NotifySandboxActionEnded, sessionID)
 	}
 	return nil
@@ -493,6 +496,41 @@ func (s *Store) nudgeSandboxAction(ctx context.Context, channel, id string) {
 		return
 	}
 	_ = s.q.NotifySandboxActionEnded(ctx, s.pool, id)
+}
+
+// SandboxNudge is one of agentd's notifications: a request on a session
+// (db.NotifySandboxSessionRequest) or a new action on it
+// (db.NotifySandboxActionCreated).
+type SandboxNudge struct {
+	Channel   string
+	SessionID string
+}
+
+// SandboxSessionNudges streams agentd's session requests and new actions
+// through one subscription, so agentd parks one LISTEN connection for both
+// even with the notify hub off (FAAS_DB_NOTIFY_HUB=0), where each
+// subscription parks its own. A full buffer drops a nudge: the lease
+// renewal and the action tick catch up.
+func (s *Store) SandboxSessionNudges(ctx context.Context, log *slog.Logger) (<-chan SandboxNudge, error) {
+	channels := []string{db.NotifySandboxSessionRequest, db.NotifySandboxActionCreated}
+	notes, err := db.SubscribeWithReconnect(ctx, s.pool, channels, log)
+	if err != nil {
+		return nil, fmt.Errorf("listen for sandbox session nudges: %w", err)
+	}
+	out := make(chan SandboxNudge, 64)
+	go func() {
+		defer close(out)
+		for n := range notes {
+			if !slices.Contains(channels, n.Channel) || !isUUID(n.Payload) {
+				continue
+			}
+			select {
+			case out <- SandboxNudge{Channel: n.Channel, SessionID: n.Payload}:
+			default:
+			}
+		}
+	}()
+	return out, nil
 }
 
 // SandboxActionNudges streams the session ids sent on channel,

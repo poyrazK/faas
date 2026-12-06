@@ -31,9 +31,12 @@ func (n *nudgingSessions) SandboxActionNudges(_ context.Context, _ string, _ *sl
 }
 
 func TestSandboxActionEndDeliversAtOnce(t *testing.T) {
-	defer agents.SetSandboxActionInterval(time.Hour)()
-	sessions := &nudgingSessions{fakeBrowserSessions: &fakeBrowserSessions{}, nudges: make(chan string, 1)}
-	h := &agents.Handler{BrowserSessions: sessions}
+	sessions := &nudgingSessions{fakeBrowserSessions: &fakeBrowserSessions{}, nudges: make(chan string, 8)}
+	h := &agents.Handler{BrowserSessions: sessions, SandboxActionInterval: time.Hour}
+	// A burst of ends queued before the loop reads them costs one pass.
+	for range 5 {
+		sessions.nudges <- "11111111-1111-1111-1111-111111111111"
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -44,7 +47,6 @@ func TestSandboxActionEndDeliversAtOnce(t *testing.T) {
 		cancel()
 		<-done
 	}()
-	sessions.nudges <- "11111111-1111-1111-1111-111111111111"
 	deadline := time.Now().Add(5 * time.Second)
 	for sessions.passes.Load() == 0 {
 		if time.Now().After(deadline) {
