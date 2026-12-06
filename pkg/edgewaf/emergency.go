@@ -360,7 +360,9 @@ func (i *Inspector) CheckEmergency(s gateway.WAFSample, exclude []string) gatewa
 		err = errors.Join(err, rawErr)
 	}
 	i.settleEmergency(s.AppID, adm, estimate, time.Since(checkStart))
-	return emergencyResult(matches, err, time.Since(start).Seconds())
+	res := emergencyResult(matches, err, time.Since(start).Seconds())
+	res.Spare = adm.spare
+	return res
 }
 
 // emergencyResult is a check's outcome. Matches win over an error: an error
@@ -404,8 +406,12 @@ func (i *Inspector) admitEmergency(appID, network string, estimateMs float64) st
 
 // admitEmergencyKeys charges the check to the client network's share (when
 // the client address is known), while the app is under pressure to its
-// IPv6 /32's, and then to the app's budget or, once that is spent, to the
-// node's spare budget. A network or /32 over its share is stopped before it
+// IPv6 /32's (a fixed EdgeWAFEmergencyIPv6AggregateNetworks networks' worth
+// of the usual share, not the fair split: a /32 of real users stays well
+// clear of it whatever floods the app, and it keeps the /32 out of the
+// fair share's network count), and then to the app's budget or, once that
+// is spent, to the gateway's spare budget. A network or /32 over its share
+// is stopped before it
 // spends the app's budget; a check refused later gives back what it was
 // charged.
 func (i *Inspector) admitEmergencyKeys(appID string, k emergencyKeys, estimateMs float64) emergencyAdmission {
@@ -419,17 +425,12 @@ func (i *Inspector) admitEmergencyKeys(appID string, k emergencyKeys, estimateMs
 		}
 		adm.network = k.network
 	}
-	if k.aggregate != "" {
-		// Tracked always, so the /32 is a counted network by the time
-		// the app comes under pressure; charged only then.
-		act := i.emergencyActive.seen(appID, k.aggregate, now)
-		if emergencyUnderPressure(i.emergencyBudgets.balance(appID, now)) {
-			if !i.emergencyNetworkBudgets.admitAt(k.aggregate, now, estimateMs, aggregateNetworkRate(act)) {
-				i.refundEmergency(adm, now, estimateMs)
-				return emergencyAdmission{reason: gateway.WAFInlineSkipNetworkBudget}
-			}
-			adm.aggregate = k.aggregate
+	if k.aggregate != "" && emergencyUnderPressure(i.emergencyBudgets.balance(appID, now)) {
+		if !i.emergencyAggregateBudgets.admit(k.aggregate, now, estimateMs) {
+			i.refundEmergency(adm, now, estimateMs)
+			return emergencyAdmission{reason: gateway.WAFInlineSkipNetworkBudget}
 		}
+		adm.aggregate = k.aggregate
 	}
 	if !i.emergencyBudgets.admit(appID, now, estimateMs) {
 		if !i.emergencySpare.admit(now, estimateMs) {
@@ -444,27 +445,18 @@ func (i *Inspector) admitEmergencyKeys(appID string, k emergencyKeys, estimateMs
 // refundEmergency gives a refused check's network charges back. Called with
 // emergencyMu held.
 func (i *Inspector) refundEmergency(adm emergencyAdmission, now time.Time, estimateMs float64) {
-	for _, key := range []string{adm.network, adm.aggregate} {
-		if key != "" {
-			i.emergencyNetworkBudgets.settle(key, now, estimateMs, 0)
-		}
-	}
+	i.settleNetworks(adm, now, estimateMs, 0)
 }
 
-// aggregateNetworkRate is an IPv6 /32's share while its app is under
-// pressure: EdgeWAFEmergencyIPv6AggregateNetworks networks' worth of the
-// fair split (the usual fifth until the /32 is counted), so a flood spread
-// over the /32's 65,536 /48s gets a few networks' share, not one each
-// (amendment 8). What the uncounted networks spend is not taken off it, as
-// the fair share does: the /32's own /48s are those networks, and taking
-// their checks off would leave a /32 of light real users nothing.
-func aggregateNetworkRate(act networkActivity) budgetRate {
-	const n = api.EdgeWAFEmergencyIPv6AggregateNetworks
-	share := emergencyNetworkRate
-	if act.counted {
-		share = fairNetworkRate(act.active, 0)
+// settleNetworks trues up a check's network and /32 charges. Called with
+// emergencyMu held.
+func (i *Inspector) settleNetworks(adm emergencyAdmission, now time.Time, estimateMs float64, took time.Duration) {
+	if adm.network != "" {
+		i.emergencyNetworkBudgets.settle(adm.network, now, estimateMs, took)
 	}
-	return budgetRate{perSecond: share.perSecond * n, burst: share.burst * n}
+	if adm.aggregate != "" {
+		i.emergencyAggregateBudgets.settle(adm.aggregate, now, estimateMs, took)
+	}
 }
 
 // emergencyNetworkShare is network's share of appID's emergency budget: the
@@ -493,11 +485,7 @@ func (i *Inspector) settleEmergency(appID string, adm emergencyAdmission, estima
 	} else {
 		i.emergencyBudgets.settle(appID, now, estimateMs, took)
 	}
-	for _, key := range []string{adm.network, adm.aggregate} {
-		if key != "" {
-			i.emergencyNetworkBudgets.settle(key, now, estimateMs, took)
-		}
-	}
+	i.settleNetworks(adm, now, estimateMs, took)
 }
 
 // emergencyAggregateKey is the budget key of an IPv6 client's /32 on the

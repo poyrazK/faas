@@ -34,8 +34,9 @@ func (f lightFlood) tick(i *Inspector, app string, tick int, got map[string]int)
 
 // adr: 20261202210153 amendment 8 — a flood spread over 950 /48s of one
 // IPv6 /32, each too light to be counted, is held to a few networks' share
-// once the app is under pressure: the app's budget never runs out, the
-// spare budget is not touched, and another client stays checked.
+// once the app is under pressure, to four networks' worth: the app's budget
+// never runs out, the spare budget is not touched, and another client stays
+// checked.
 func TestAdmitEmergencyIPv6Aggregate(t *testing.T) {
 	i, clock := newClockedInspector(&recordingObserver{})
 	const app = "app-1"
@@ -186,5 +187,45 @@ func TestSettleEmergencySpare(t *testing.T) {
 	}
 	if got := i.emergencyBudgets.balance(app, clock.now()); got != appBefore {
 		t.Errorf("app balance %.2f, want unchanged %.2f", got, appBefore)
+	}
+}
+
+// adr: 20261202210153 amendment 8 — an IPv4 flood puts the app under
+// pressure; a /32 of real IPv6 users, 300 /48s each sending a check a
+// second, is never refused for it, and the /32 does not join the fair
+// share's network count.
+func TestAdmitEmergencyIPv6AggregateSparesRealUsers(t *testing.T) {
+	i, clock := newClockedInspector(&recordingObserver{})
+	const app = "app-1"
+	userGot := map[string]int{}
+	for tick := 0; tick < 2000; tick++ { // 20 s
+		clock.advance(10 * time.Millisecond)
+		for k := range 8 { // 320 ms/s from eight counted IPv4 networks
+			for range 4 {
+				_ = i.admitEmergency(app, emergencyNetworkKey(app, fmt.Sprintf("198.51.%d.1", k)), estimateEmergency())
+			}
+		}
+		for k := range 300 {
+			if (tick+k)%100 != 0 {
+				continue
+			}
+			ip := fmt.Sprintf("2607:fb90:%x::1", k)
+			r := i.admitEmergencyKeys(app, emergencyKeys{network: emergencyNetworkKey(app, ip), aggregate: emergencyAggregateKey(app, ip)}, estimateEmergency()).reason
+			if tick >= 1000 {
+				userGot[r]++
+			}
+		}
+	}
+	if !emergencyUnderPressure(i.emergencyBudgets.balance(app, clock.now())) {
+		t.Fatal("the IPv4 flood did not put the app under pressure")
+	}
+	if n := userGot[gateway.WAFInlineSkipNetworkBudget]; n > 0 {
+		t.Errorf("real IPv6 users refused %d times for another flood: %v", n, userGot)
+	}
+	an := i.emergencyActive.apps[app]
+	for key := range an.cur {
+		if key == emergencyAggregateKey(app, "2607:fb90::1") {
+			t.Errorf("the /32 %s is in the fair share's network table", key)
+		}
 	}
 }

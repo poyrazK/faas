@@ -24,7 +24,13 @@ var (
 	// emergencyNetworkRate is one client network's share of it
 	// (amendment 4).
 	emergencyNetworkRate = budgetRate{perSecond: api.EdgeWAFEmergencyMsPerNetworkPerSecond, burst: api.EdgeWAFEmergencyMsPerNetworkBurst}
-	// emergencySpareRate is the node's spare budget for apps past their
+	// emergencyAggregateRate is an IPv6 /32's share while its app is
+	// under pressure: a few networks' worth (amendment 8).
+	emergencyAggregateRate = budgetRate{
+		perSecond: api.EdgeWAFEmergencyIPv6AggregateNetworks * api.EdgeWAFEmergencyMsPerNetworkPerSecond,
+		burst:     api.EdgeWAFEmergencyIPv6AggregateNetworks * api.EdgeWAFEmergencyMsPerNetworkBurst,
+	}
+	// emergencySpareRate is a gateway's spare budget for apps past their
 	// own (amendment 8).
 	emergencySpareRate = budgetRate{perSecond: api.EdgeWAFEmergencySpareMsPerSecond, burst: api.EdgeWAFEmergencySpareMsBurst}
 )

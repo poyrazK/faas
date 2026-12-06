@@ -10836,11 +10836,14 @@ const (
 	// While an app is under pressure (above), an IPv6 client's
 	// EdgeWAFEmergencyIPv6AggregatePrefixBits prefix (/32, 65,536 /48s,
 	// one regional registry allocation or one free tunnel broker's pool)
-	// shares EdgeWAFEmergencyIPv6AggregateNetworks networks' share, so a
-	// flood spread over cheap /48s is refused like one from a few networks.
+	// shares a fixed EdgeWAFEmergencyIPv6AggregateNetworks networks' worth
+	// of the share above (not the fair split, so another flood on the app
+	// does not shrink it), so a flood spread over cheap /48s is refused like
+	// one from a few networks.
 	// A check an app's own budget refuses may run on the gateway's spare
 	// budget, EdgeWAFEmergencySpareMsPerSecond (burst
-	// EdgeWAFEmergencySpareMsBurst) shared by every app on the node, so a
+	// EdgeWAFEmergencySpareMsBurst) shared by every app on that gateway
+	// process (one per gatewayd-internal), so a
 	// flood from networks each too light to be counted costs the gateway
 	// time instead of passing unchecked; the emergency slots still bound
 	// the CPU checks take (ADR-20261202210153 amendment 8).
