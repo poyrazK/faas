@@ -46,6 +46,24 @@ func TestSandboxCLIAppBinding(t *testing.T) {
 	check(account, "other-node", "instance", "", agents.ErrNotFound)
 	check(other, "node", "instance", "", agents.ErrNotFound)
 
+	for _, tc := range []struct {
+		status string
+		held   bool
+		appID  string
+	}{
+		{status: "active", held: true},
+		{status: "suspended"},
+		{status: "deleted_pending"},
+		{status: "past_due", appID: appID},
+		{status: "active", appID: appID},
+	} {
+		if _, err := pool.Exec(ctx, `UPDATE accounts SET status=$2,
+			abuse_hold_at=CASE WHEN $3::boolean THEN now() END WHERE id=$1`, account, tc.status, tc.held); err != nil {
+			t.Fatal(err)
+		}
+		check(account, "node", "instance", tc.appID, nil)
+	}
+
 	// The grant follows the app identity on rename, then loses it on transfer.
 	if _, err := pool.Exec(ctx, `UPDATE apps SET slug='renamed' WHERE id=$1`, appID); err != nil {
 		t.Fatal(err)
@@ -62,4 +80,53 @@ func TestSandboxCLIAppBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(account, "node", "instance", "", agents.ErrNotFound)
+}
+
+func TestSandboxCLIPersistentPauseRetry(t *testing.T) {
+	pool := open(t)
+	ctx := context.Background()
+	s := agents.New(pool)
+	const appID = "12345678-1111-1111-1111-111111111111"
+	if _, err := pool.Exec(ctx, `INSERT INTO apps (id, account_id, slug) VALUES ($1, $2, 'mine')`, appID, account); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{agents.SandboxEphemeral, agents.SandboxPersistent} {
+		t.Run(kind, func(t *testing.T) {
+			sb := admitSandbox(t, s, agents.SandboxAdmission{Kind: kind, CLIApp: "mine", PersistentMax: 2})
+			if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='ready', node_id='node', instance_id='instance',
+				lease_token='test', lease_expires_at=now()+interval '1 minute', expires_at=now()-interval '1 second',
+				pause_requested_at=CASE WHEN kind='persistent' THEN now() END WHERE id=$1`, sb.ID); err != nil {
+				t.Fatal(err)
+			}
+			app, err := s.SandboxCLIBinding(ctx, account, sb.ID, "node", "instance")
+			if kind == agents.SandboxEphemeral {
+				if !errors.Is(err, agents.ErrNotFound) {
+					t.Fatalf("expired ephemeral binding = %+v, %v", app, err)
+				}
+				return
+			}
+			if err != nil || app.ID != appID {
+				t.Fatalf("persistent binding while waiting to pause = %+v, %v", app, err)
+			}
+			if err := s.BeginSandboxPause(ctx, sb.ID, "test"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.SandboxCLIBinding(ctx, account, sb.ID, "node", "instance"); !errors.Is(err, agents.ErrNotFound) {
+				t.Fatalf("pausing sandbox retained CLI access: %v", err)
+			}
+			if err := s.CancelSandboxPause(ctx, sb.ID, "test", false); err != nil {
+				t.Fatal(err)
+			}
+			app, err = s.SandboxCLIBinding(ctx, account, sb.ID, "node", "instance")
+			if err != nil || app.ID != appID {
+				t.Fatalf("binding after a refused pause = %+v, %v", app, err)
+			}
+			if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET lease_expires_at=now()-interval '1 second' WHERE id=$1`, sb.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.SandboxCLIBinding(ctx, account, sb.ID, "node", "instance"); !errors.Is(err, agents.ErrNotFound) {
+				t.Fatalf("expired lease retained CLI access: %v", err)
+			}
+		})
+	}
 }

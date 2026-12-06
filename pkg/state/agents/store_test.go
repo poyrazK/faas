@@ -33,7 +33,8 @@ func open(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := pgtest.Open(t)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
+	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro',
+			status text NOT NULL DEFAULT 'active', abuse_hold_at timestamptz);
 		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', personal_org boolean NOT NULL DEFAULT false,
 			personal_owner_account_id uuid, deleted_pending boolean NOT NULL DEFAULT false);
 		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);

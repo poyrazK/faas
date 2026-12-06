@@ -152,7 +152,9 @@ to refuse new placements.
 
 New sessions install `gregale` during boot. Run `gregale whoami` inside a
 ready session to see the authenticated sandbox ID. The CLI uses the
-Firecracker host channel and works with networking disabled.
+Firecracker host channel and works with networking disabled. If the image
+already ships its own `gregale`, run `/run/faas/cli-bin/gregale` to use the
+sandbox-authenticated command.
 
 To grant a session access to a personal app, create it with
 `gregale sandbox session create --cli-app my-app`. The API takes the same slug
@@ -165,5 +167,6 @@ Every process allowed to run in the linked session can use these commands.
 
 Use `gregale --json <command>` for machine-readable output. The grant uses
 the app's ID, so it survives a rename. Reads require a live session and an
-app that still belongs to the personal account. Forked sessions get their own identity and start
-without an app grant. The guest receives no account API key.
+app that still belongs to an active personal account. Forked sessions get
+their own identity and start without an app grant. The guest receives no
+account API key.

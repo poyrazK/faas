@@ -1979,12 +1979,15 @@ SELECT sqlc.arg(session_id)::text::uuid, a.id
 
 -- name: ResolveSandboxCLI :one
 -- Identity comes from a live, physically bound instance on the serving node.
--- App access follows the immutable grant only while that app is still personal.
+-- An inactive owner retains the sandbox identity but loses delegated app reads.
+-- Keep the account predicate in sync with state.Account.Active.
 SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(a.slug, '')::text AS slug,
        coalesce(a.status, '')::text AS app_status
   FROM sandbox_sessions sb
+  JOIN accounts owner ON owner.id=sb.account_id
   LEFT JOIN sandbox_cli_apps g ON g.sandbox_id=sb.id
   LEFT JOIN apps a ON a.id=g.app_id AND a.account_id=sb.account_id AND a.status <> 'deleted'
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
    AND sb.tenant_id IS NULL AND NOT a.sandbox_template
    AND (a.org_id IS NULL OR EXISTS (
        SELECT 1 FROM orgs o WHERE o.id=a.org_id AND o.personal_org
@@ -1993,4 +1996,6 @@ SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(a.slug, '')::text AS s
  WHERE sb.id=sqlc.arg(session_id)::text::uuid AND sb.account_id=sqlc.arg(account_id)::text::uuid
    AND sb.node_id=sqlc.arg(node_id)::text AND sb.instance_id=sqlc.arg(instance_id)::text
    AND sb.state IN ('ready', 'frozen') AND sb.close_requested_at IS NULL
-   AND sb.pause_requested_at IS NULL AND sb.expires_at>now() AND sb.lease_expires_at>now();
+   -- For persistent sessions expires_at schedules a pause attempt. A VM
+   -- that remains ready after a refused pause is still serving the session.
+   AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now();

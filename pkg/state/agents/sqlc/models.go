@@ -9,8 +9,10 @@ import (
 )
 
 type Account struct {
-	ID   pgtype.UUID
-	Plan string
+	ID          pgtype.UUID
+	Plan        string
+	Status      string
+	AbuseHoldAt pgtype.Timestamptz
 }
 
 type Agent struct {

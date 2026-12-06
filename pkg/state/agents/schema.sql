@@ -5,7 +5,9 @@
 -- ADR-076 webhook ledger, earlier migrations). This file never executes against a database.
 CREATE TABLE accounts (
  id uuid NOT NULL,
- plan text NOT NULL
+ plan text NOT NULL,
+ status text NOT NULL,
+ abuse_hold_at timestamptz
 );
 CREATE TABLE orgs (
  id uuid NOT NULL,

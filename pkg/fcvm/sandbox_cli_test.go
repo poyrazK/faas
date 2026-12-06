@@ -4,10 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"testing"
+	"time"
 
+	"golang.org/x/time/rate"
+
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -114,5 +119,97 @@ func TestSandboxCLIReadsOnlyItsLiveBinding(t *testing.T) {
 	store.revoked = true
 	if got := call(lease, `{"command":"status"}`); got.Error == "" {
 		t.Fatalf("accepted revoked binding: %+v", got)
+	}
+}
+
+type sandboxCLIBindingFunc func(context.Context) (agentstore.SandboxCLIApp, error)
+
+func (f sandboxCLIBindingFunc) SandboxCLIBinding(ctx context.Context, _, _, _, _ string) (agentstore.SandboxCLIApp, error) {
+	return f(ctx)
+}
+
+func TestSandboxCLIRateLimitFollowsTheSandbox(t *testing.T) {
+	first := Lease{Instance: "first", AccountID: "account", Slot: 1}
+	second := Lease{Instance: "second", AccountID: first.AccountID, Slot: 2}
+	m := &Manager{live: map[string]*Instance{
+		first.Instance:  {Lease: first, SandboxID: "sandbox-first", sandboxCLIRate: rate.NewLimiter(0, 1)},
+		second.Instance: {Lease: second, SandboxID: "sandbox-second"},
+	}}
+	calls := 0
+	binding := sandboxCLIBindingFunc(func(context.Context) (agentstore.SandboxCLIApp, error) {
+		calls++
+		return agentstore.SandboxCLIApp{}, nil
+	})
+	slots := make(chan struct{}, api.SandboxCLIDBConcurrency)
+	call := func(lease Lease) sandboxproto.CLIReply {
+		return m.readSandboxCLI(t.Context(), lease, "node", binding, nil, slots, sandboxproto.CLIRequest{Command: sandboxproto.CLIWhoami})
+	}
+
+	if got := call(first); got.SandboxID != "sandbox-first" {
+		t.Fatalf("initial request: %+v", got)
+	}
+	if got := call(first); got.Error != "sandbox CLI rate limit reached. Try again shortly." || calls != 1 {
+		t.Fatalf("limited request: %+v, binding calls = %d", got, calls)
+	}
+	if got := call(second); got.SandboxID != "sandbox-second" || calls != 2 {
+		t.Fatalf("another sandbox on the same account: %+v, binding calls = %d", got, calls)
+	}
+}
+
+func TestSandboxCLIDBConcurrencyIsShared(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	const limit = api.SandboxCLIDBConcurrency
+	slots := make(chan struct{}, limit)
+	started := make(chan struct{}, limit+1)
+	release := make(chan struct{})
+	binding := sandboxCLIBindingFunc(func(ctx context.Context) (agentstore.SandboxCLIApp, error) {
+		started <- struct{}{}
+		select {
+		case <-release:
+			return agentstore.SandboxCLIApp{}, nil
+		case <-ctx.Done():
+			return agentstore.SandboxCLIApp{}, ctx.Err()
+		}
+	})
+	m := &Manager{live: make(map[string]*Instance)}
+	leases := make([]Lease, limit+1)
+	for i := range leases {
+		id := fmt.Sprintf("sandbox-%d", i)
+		leases[i] = Lease{AccountID: "account", Instance: id, Slot: i + 1}
+		m.live[id] = &Instance{Lease: leases[i], SandboxID: id}
+	}
+	call := func(lease Lease) sandboxproto.CLIReply {
+		return m.readSandboxCLI(ctx, lease, "node", binding, nil, slots, sandboxproto.CLIRequest{Command: sandboxproto.CLIWhoami})
+	}
+	results := make(chan sandboxproto.CLIReply, limit)
+	for _, lease := range leases[:limit] {
+		go func() { results <- call(lease) }()
+	}
+	for range limit {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal("the database budget did not admit its expected concurrency")
+		}
+	}
+
+	if got := call(leases[limit]); got.Error != "sandbox CLI is busy. Try again shortly." {
+		t.Fatalf("request at capacity: %+v", got)
+	}
+	select {
+	case <-started:
+		t.Fatal("the rejected request reached the binding store")
+	default:
+	}
+	close(release)
+	for range limit {
+		if got := <-results; got.SandboxID == "" {
+			t.Fatalf("admitted request: %+v", got)
+		}
+	}
+	if got := call(leases[limit]); got.SandboxID != leases[limit].Instance {
+		t.Fatalf("request after earlier work finished: %+v", got)
 	}
 }

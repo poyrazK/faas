@@ -9,6 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/time/rate"
+
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -27,6 +30,7 @@ type sandboxCLIDeployments interface {
 // RegisterSandboxCLIReceiver ties requests to the Firecracker process that
 // opened the stream. The guest has no API credentials or target selectors.
 func (m *Manager) RegisterSandboxCLIReceiver(v *JailerVMM, nodeID string, bindings sandboxCLIBindings, deployments sandboxCLIDeployments) error {
+	dbSlots := make(chan struct{}, api.SandboxCLIDBConcurrency)
 	return v.registerGuestVsockLeaseHandler(sandboxproto.CLIHostPort, func(lease Lease, conn net.Conn) (string, error) {
 		deadline := time.Now().Add(sandboxproto.CLITimeout)
 		if err := conn.SetDeadline(deadline); err != nil {
@@ -38,7 +42,7 @@ func (m *Manager) RegisterSandboxCLIReceiver(v *JailerVMM, nodeID string, bindin
 		}
 		ctx, cancel := context.WithDeadline(context.Background(), deadline)
 		defer cancel()
-		reply := m.readSandboxCLI(ctx, lease, nodeID, bindings, deployments, req)
+		reply := m.readSandboxCLI(ctx, lease, nodeID, bindings, deployments, dbSlots, req)
 		if err := json.NewEncoder(conn).Encode(reply); err != nil {
 			return "write", err
 		}
@@ -46,26 +50,39 @@ func (m *Manager) RegisterSandboxCLIReceiver(v *JailerVMM, nodeID string, bindin
 	})
 }
 
-func (m *Manager) sandboxCLISession(lease Lease) string {
+func (m *Manager) sandboxCLIInstance(lease Lease) *Instance {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	inst := m.live[lease.Instance]
 	_, quarantined := m.restartQuarantine[lease.Instance]
-	if inst == nil || m.instanceStops[lease.Instance] != nil || m.pendingCleanup[lease.Instance] != nil ||
+	if inst == nil || inst.SandboxID == "" || m.instanceStops[lease.Instance] != nil || m.pendingCleanup[lease.Instance] != nil ||
 		quarantined || inst.Lease.Slot != lease.Slot ||
 		inst.Lease.processGeneration != lease.processGeneration || inst.Lease.AccountID != lease.AccountID {
-		return ""
+		return nil
 	}
-	return inst.SandboxID
+	if inst.sandboxCLIRate == nil {
+		inst.sandboxCLIRate = rate.NewLimiter(api.SandboxCLIRequestsPerSecond, api.SandboxCLIRequestBurst)
+	}
+	return inst
 }
 
 func (m *Manager) readSandboxCLI(ctx context.Context, lease Lease, nodeID string, bindings sandboxCLIBindings,
-	store sandboxCLIDeployments, req sandboxproto.CLIRequest) sandboxproto.CLIReply {
+	store sandboxCLIDeployments, dbSlots chan struct{}, req sandboxproto.CLIRequest) sandboxproto.CLIReply {
 	refused := sandboxproto.CLIReply{Error: "the sandbox session is unavailable"}
-	id := m.sandboxCLISession(lease)
-	if id == "" || lease.AccountID == "" || nodeID == "" {
+	inst := m.sandboxCLIInstance(lease)
+	if inst == nil || lease.AccountID == "" || nodeID == "" {
 		return refused
 	}
+	if !inst.sandboxCLIRate.Allow() {
+		return sandboxproto.CLIReply{Error: "sandbox CLI rate limit reached. Try again shortly."}
+	}
+	select {
+	case dbSlots <- struct{}{}:
+		defer func() { <-dbSlots }()
+	default:
+		return sandboxproto.CLIReply{Error: "sandbox CLI is busy. Try again shortly."}
+	}
+	id := inst.SandboxID
 	app, err := bindings.SandboxCLIBinding(ctx, lease.AccountID, id, nodeID, lease.Instance)
 	if err != nil {
 		return refused
@@ -83,9 +100,9 @@ func (m *Manager) readSandboxCLI(ctx context.Context, lease Lease, nodeID string
 	if err := readSandboxCLIApp(ctx, store, app.ID, req, &reply); err != nil {
 		return sandboxproto.CLIReply{Error: "could not read the linked app"}
 	}
-	// A close or ownership change during a database read revokes its reply.
+	// Recheck lifecycle and app eligibility after reading their data.
 	bound, err := bindings.SandboxCLIBinding(ctx, lease.AccountID, id, nodeID, lease.Instance)
-	if err != nil || bound.ID != app.ID || m.sandboxCLISession(lease) != id {
+	if err != nil || bound.ID != app.ID || m.sandboxCLIInstance(lease) != inst {
 		return refused
 	}
 	return reply

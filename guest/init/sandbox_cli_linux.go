@@ -33,9 +33,15 @@ func installSandboxCLI() error {
 	if err := syscall.Mount("/oldroot/proc/self/exe", target, "", syscall.MS_BIND, ""); err != nil {
 		return err
 	}
-	// A login shell may reset PATH. Expose the command there too, while
-	// preserving any executable already supplied by a custom image.
-	const bin = "/usr/local/bin"
+	return linkSandboxCLI(target, sandboxDefaultPATH, "/usr/local/bin")
+}
+
+// A login shell may reset PATH. Add its compatibility link only when the
+// image's standard PATH has no gregale executable.
+func linkSandboxCLI(target, path, bin string) error {
+	if lookCommand("gregale", []string{"PATH=" + path}) != "gregale" {
+		return nil
+	}
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		return err
 	}

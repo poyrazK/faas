@@ -209,11 +209,13 @@ func lookCommand(name string, env []string) string {
 	return name
 }
 
+const sandboxDefaultPATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
 // sandboxEnv is a command's environment: a fixed base for its user, then the
 // request's variables, then the platform's relay URL.
 func sandboxEnv(home, user string, tty bool, requested map[string]string) []string {
 	env := map[string]string{
-		"PATH":   "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"PATH":   sandboxDefaultPATH,
 		"HOME":   home,
 		"USER":   user,
 		"LANG":   "C.UTF-8",
@@ -225,7 +227,11 @@ func sandboxEnv(home, user string, tty bool, requested map[string]string) []stri
 	for k, v := range requested {
 		env[k] = v
 	}
-	env["PATH"] = sandboxCLIBinDir + ":" + env["PATH"]
+	if path := env["PATH"]; path != "" {
+		env["PATH"] = path + ":" + sandboxCLIBinDir
+	} else {
+		env["PATH"] = sandboxCLIBinDir
+	}
 	env["GREGALE_OUTBOUND_URL"] = OutboundRelayEndpoint
 	out := make([]string, 0, len(env))
 	for k, v := range env {
