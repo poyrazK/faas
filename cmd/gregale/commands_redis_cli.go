@@ -199,7 +199,7 @@ func renderRedisCLITask(task api.AppTaskResponse, app string) int {
 		case "command_not_found":
 			// guest-init in the app's deployment predates the built-in.
 			PrintFail(osStderr, "%s runs a runtime from before `gregale redis exec`; redeploy it (gregale deploy --name %s) and retry.", app, app)
-		case "redis_unreachable", "redis_error":
+		case "redis_unreachable", "redis_error", "redis_reply_too_large":
 			// guest-init already printed what to check, or the error reply.
 		default:
 			PrintFail(osStderr, "%s: %s", task.Failure.Code, task.Failure.Message)

@@ -29,6 +29,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/chaos"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/oci"
+	"github.com/onebox-faas/faas/pkg/rediscli"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 )
 
@@ -3604,4 +3605,21 @@ type fakeAtomicImageResolver func(ref string) (oci.ImageResolution, error)
 
 func (f fakeAtomicImageResolver) ResolveImage(_ context.Context, ref string, _ *oci.BasicAuth) (oci.ImageResolution, error) {
 	return f(ref)
+}
+
+// SplitRedisArgs is the `redis connect` prompt's line splitter.
+var SplitRedisArgs = splitRedisArgs
+
+// RunRedisPromptLines drives the `redis connect` prompt over conn with
+// lines as input, writing what a user would see to out.
+func RunRedisPromptLines(conn net.Conn, lines []string, out io.Writer) int {
+	p := &redisPrompt{conn: conn, replies: rediscli.NewReader(conn, redisPromptMaxReply), out: out}
+	return p.loop(bufioLines(strings.NewReader(strings.Join(lines, "\n"))))
+}
+
+// ParseRedisConnectArgs parses `redis connect` arguments into
+// (cache, app, environment, readOnly, proxy, clientArgs).
+func ParseRedisConnectArgs(args []string) (string, string, string, bool, bool, []string, error) {
+	p, err := parseRedisConnectArgs(args)
+	return p.cache, p.app, p.environment, p.readOnly, p.proxy, p.clientArgs, err
 }
