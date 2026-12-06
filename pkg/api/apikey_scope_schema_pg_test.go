@@ -70,7 +70,7 @@ func TestAPIKeyScopeSchemaParityAndQueueConsumeUpgrade(t *testing.T) {
 	}
 	// v7 (protected environment approvals) adds protected_environments:direct.
 	constraintFailure(insert(ScopeProtectedEnvironmentDirect))
-	upV7, downV7 := read("20261206113018632_api_key_protected_environments_scope.sql")
+	upV7, downV7 := read("20261206125541200_api_key_protected_environments_scope.sql")
 	for range 2 {
 		if _, err := pool.Exec(ctx, upV7); err != nil {
 			t.Fatal(err)

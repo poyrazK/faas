@@ -1,4 +1,4 @@
--- filename: 20261206113018632_api_key_protected_environments_scope.sql
+-- filename: 20261206125541200_api_key_protected_environments_scope.sql
 -- migration-compat: expand
 -- protected_environments:direct lets an organization key whose role is owner
 -- or admin deploy into a protected environment without waiting for approval

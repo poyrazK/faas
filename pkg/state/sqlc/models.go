@@ -16068,6 +16068,18 @@ type ProjectPromotionWorkerTarget struct {
 	DeploymentID pgtype.UUID
 }
 
+type ProjectRegistryCredential struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	ProjectID         pgtype.UUID
+	Registry          string
+	Username          string
+	PasswordEncrypted []byte
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	LastUsedAt        pgtype.Timestamptz
+}
+
 type ProjectReleaseActivationEvent struct {
 	ActivationID            pgtype.UUID
 	EnvironmentID           pgtype.UUID

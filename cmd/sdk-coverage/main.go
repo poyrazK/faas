@@ -3356,6 +3356,10 @@ var methodRouteMap = map[string]string{
 	"GET /v1/jobs/{name}/registry-credentials":    "ListJobRegistryCredentials",
 	"PUT /v1/jobs/{name}/registry-credentials":    "SetJobRegistryCredential",
 	"DELETE /v1/jobs/{name}/registry-credentials": "DeleteJobRegistryCredential",
+	// Per-project credentials for Compose image services (ADR-20261205140000).
+	"GET /v1/projects/{slug}/registry-credentials":    "ListProjectRegistryCredentials",
+	"PUT /v1/projects/{slug}/registry-credentials":    "SetProjectRegistryCredential",
+	"DELETE /v1/projects/{slug}/registry-credentials": "DeleteProjectRegistryCredential",
 
 	// Issue #190 / IAM-6 / ADR-061 PR 5 — /v1/orgs/{slug}/... customer
 	// surface. The auto-derivation would produce names with the

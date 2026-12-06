@@ -11239,6 +11239,80 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/projects/{slug}/registry-credentials:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [registry]
+      operationId: listProjectRegistryCredentials
+      summary: List sealed private-registry credentials on a project.
+      description: |
+        Returns every (registry, username, timestamps) triple on the
+        project. The project's apps pull with these for the
+        registry hosts they hold no credential of their own for. Plaintext
+        passwords are never returned.
+      responses:
+        '200':
+          description: List of credential envelopes on the project (plaintext never returned).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppRegistryCredentialListResponse'
+                example: {"credentials": [{"registry": "ghcr.io", "username": "alice", "created_at": "2026-12-05T11:25:00Z", "updated_at": "2026-12-05T11:25:00Z"}], "quota_max": 5, "count": 1}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    put:
+      tags: [registry]
+      operationId: setProjectRegistryCredential
+      summary: Set or replace a project's sealed private-registry credential.
+      description: |
+        Seals the plaintext password (namespace `"registry_creds"`) and
+        upserts the `(project_id, registry)` row. A Compose deploy sent with
+        `--docker-config` stores its credentials the same way. An app's own
+        credential for the same host wins over the project's.
+      requestBody:
+        required: true
+        description: "The project credential: registry host, username and plaintext password, sealed on arrival."
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PutAppRegistryCredentialRequest'
+              example: {"registry": "https://ghcr.io", "username": "alice", "password": "s3cret-basic-auth-pw"}
+      responses:
+        '200':
+          description: The project's stored credential envelope (no password).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppRegistryCredentialResponse'
+                example: {"registry": "ghcr.io", "username": "alice", "created_at": "2026-12-05T11:25:00Z", "updated_at": "2026-12-05T11:25:00Z"}
+        '400': {$ref: '#/components/responses/InvalidRegistryHost'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/PlanRegistryCredentialsNotAllowed'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413': {$ref: '#/components/responses/PlanProjectRegistryCredentialQuota'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    delete:
+      tags: [registry]
+      operationId: deleteProjectRegistryCredential
+      summary: Delete a project's sealed private-registry credential.
+      description: |
+        Removes the `(project_id, registry)` row; the registry host is the
+        `?registry=` query param (URL-encoded).
+      parameters:
+        - name: registry
+          in: query
+          required: true
+          description: "Registry host whose project credential to delete (URL-encoded)."
+          schema: {type: string, maxLength: 253}
+      responses:
+        '204': {description: No body. The project's credential for the host was removed.}
+        '400': {$ref: '#/components/responses/RegistryCredentialNotFound'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/apps/{slug}/egress/blocked:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -72260,6 +72334,11 @@ components:
           schema: {$ref: '#/components/schemas/Problem'}
     PlanRegistryCredentialQuota:
       description: 'code: plan_registry_credential_quota — per-app host cap reached (Hobby 2 / Pro 5 / Scale 20).'
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    PlanProjectRegistryCredentialQuota:
+      description: 'code: plan_project_registry_credential_quota — per-project host cap reached (same caps as an app).'
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}

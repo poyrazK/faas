@@ -56,9 +56,25 @@ SELECT s.ciphertext FROM edge_rule_header_secrets s
       WHERE r.app_id = s.app_id AND r.kind = 'headers' AND op->>'secret_id' = s.id::text);
 
 -- name: RegistryCredentialSealed :one
--- The app's own credential for one registry host (ADR-20261110210000 slice 3j).
-SELECT username, password_encrypted FROM app_registry_credentials
- WHERE app_id = sqlc.arg(app_id)::uuid AND registry = sqlc.arg(registry)::text;
+-- The app's own credential for one registry host (ADR-20261110210000 slice
+-- 3j), else its project's (ADR-20261205140000).
+SELECT c.username, c.password_encrypted FROM (
+    SELECT 0 AS rank, a.username, a.password_encrypted FROM app_registry_credentials a
+     WHERE a.app_id = sqlc.arg(app_id)::uuid AND a.registry = sqlc.arg(registry)::text
+    UNION ALL
+    SELECT 1 AS rank, p.username, p.password_encrypted FROM project_registry_credentials p
+      JOIN apps ap ON ap.project_id = p.project_id
+     WHERE ap.id = sqlc.arg(app_id)::uuid AND p.registry = sqlc.arg(registry)::text
+) c
+ORDER BY c.rank
+LIMIT 1;
+
+-- name: ProjectRegistryCredentialSealed :one
+-- A project's credential for one registry host, for a deploy's image check
+-- before the project's apps exist (ADR-20261205140000).
+SELECT username, password_encrypted FROM project_registry_credentials
+ WHERE account_id = sqlc.arg(account_id)::uuid AND project_id = sqlc.arg(project_id)::uuid
+   AND registry = sqlc.arg(registry)::text;
 
 -- name: NodePreparesAppImage :one
 -- An unfinished image preparation of one of the app's deployments held by
