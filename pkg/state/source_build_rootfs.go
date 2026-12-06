@@ -140,6 +140,14 @@ var sharedSourceAppRuntimes = map[string]bool{"node22": true, "node24": true, "p
 // source-built container app may claim.
 func SharedSourceAppRuntime(runtime string) bool { return sharedSourceAppRuntimes[runtime] }
 
+// DeploymentRuntimeBaseAllowed reports whether runtime may be stamped as a
+// deployment's runtime_base: a shared runner base (ADR-1500) or an upstream
+// base a registry image's layers sit on (ADR-20261205152258). Migration
+// 20261205182316100 widens deployments_runtime_base_check to match.
+func DeploymentRuntimeBaseAllowed(runtime string) bool {
+	return SharedSourceAppRuntime(runtime) || api.IsUpstreamBaseRuntime(runtime)
+}
+
 // SourceRuntimeClaimAllowed reports whether a signed build export may claim
 // runtime for app: the app's own runtime, or a shared runner base for a
 // container app that declares none.
@@ -197,10 +205,12 @@ func sourceBuildRootfsRuntimeBase(in SourceBuildRootfsInput) string {
 	return ""
 }
 
-// SetDeploymentRuntimeBase records the shared runner base for an in-flight
-// deployment whose source build has no signed export (H10-140).
+// SetDeploymentRuntimeBase records the shared base for an in-flight
+// deployment: a runner base for a source build with no signed export
+// (H10-140), or the upstream base a registry image was split over
+// (ADR-20261205152258).
 func (s *PgStore) SetDeploymentRuntimeBase(ctx context.Context, id, runtime string) error {
-	if runtime != "" && !SharedSourceAppRuntime(runtime) {
+	if runtime != "" && !DeploymentRuntimeBaseAllowed(runtime) {
 		return ErrInvalidArgument
 	}
 	return mapErr(sqlc.New().StampDeploymentRuntimeBase(ctx, s.pool, sqlc.StampDeploymentRuntimeBaseParams{DeploymentID: mustPgUUID(id), RuntimeBase: runtime}))
@@ -208,7 +218,7 @@ func (s *PgStore) SetDeploymentRuntimeBase(ctx context.Context, id, runtime stri
 
 // SetDeploymentRuntimeBase is the MemStore twin of the PgStore method.
 func (m *MemStore) SetDeploymentRuntimeBase(_ context.Context, id, runtime string) error {
-	if runtime != "" && !SharedSourceAppRuntime(runtime) {
+	if runtime != "" && !DeploymentRuntimeBaseAllowed(runtime) {
 		return ErrInvalidArgument
 	}
 	m.mu.Lock()

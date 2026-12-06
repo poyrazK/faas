@@ -356,10 +356,13 @@ type StatsSnapshot struct {
 // zero / absent shape and the poller falls back to durable state for
 // the timestamp.
 type VMInstanceStat struct {
-	InstanceID        string
-	LeaseUID          int32
-	HostIP            string
-	ResidentBytes     *int64
+	InstanceID    string
+	LeaseUID      int32
+	HostIP        string
+	ResidentBytes *int64
+	// ChargeBytes is the VM's guest memory without host page cache
+	// (ADR-20261205174347 §4); nil from an older vmmd.
+	ChargeBytes       *int64
 	DiskUsedBytes     *int64
 	DiskCapacityBytes *int64
 	// EgressNewDestinationsPerMin / EgressNewDestinationsLimitPerMin are the
@@ -1950,6 +1953,10 @@ func vmInstanceStatFromProto(in *vmmdpb.InstanceStats) VMInstanceStat {
 	if v := in.GetResidentBytes(); v != nil {
 		b := v.GetValue()
 		row.ResidentBytes = &b
+	}
+	if v := in.GetChargeBytes(); v != nil {
+		b := v.GetValue()
+		row.ChargeBytes = &b
 	}
 	if v := in.GetDiskUsedBytes(); v != nil {
 		b := v.GetValue()

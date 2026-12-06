@@ -133,7 +133,7 @@ type SandboxConfig struct {
 
 func (c SandboxConfig) withDefaults() SandboxConfig {
 	if c.Concurrency <= 0 {
-		c.Concurrency = 64
+		c.Concurrency = api.AgentdSandboxConcurrencyDefault
 	}
 	if c.Tick <= 0 {
 		c.Tick = time.Second
@@ -461,7 +461,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		EgressAllow: claim.EgressAllow, EgressDeny: claim.EgressDeny, WebDomainLog: claim.Network == api.SandboxNetworkWeb,
 		Persistent: persistent, Base: sandboxBase(claim),
 		EgressProxyId: claim.EgressProxyID, EgressProxySealed: claim.EgressProxySealed,
-		Locale: sandboxLocaleToProto(claim),
+		Locale: sandboxLocaleToProto(claim), Device: sandboxDeviceToProto(claim),
 	}
 	profile, profileStart, err := s.sessionBrowserProfile(ctx, claim)
 	if err != nil {

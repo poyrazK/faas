@@ -108,6 +108,10 @@ type ProjectEnvironmentCloneResponse struct {
 	RoutesCopied           int      `json:"routes_copied"`
 	PoliciesCopied         int      `json:"policies_copied"`
 	SharedResources        []string `json:"shared_resources"`
+	// CacheVariablesRemoved names ("app KEY") the Redis cache URLs not
+	// copied: a cache binding serves one environment, so bind a cache to
+	// the new environment with gregale redis bind --environment.
+	CacheVariablesRemoved []string `json:"cache_variables_removed,omitempty"`
 }
 
 // ProjectEnvironmentReleaseListResponse is the current non-secret release

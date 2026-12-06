@@ -2471,7 +2471,7 @@ paths:
     get:
       operationId: getManagedPostgresActivity
       summary: Show what kept a database awake
-      description: Lists a database's recorded compute starts in the period, newest first (at most 200), each with a likely cause, plus each cause's starts and awake time and hints that name the command acting on the largest causes. A cause is the first of app_wake (wake-with-app started it), cron (a cron of a bound app fired just before), request (a request woke a bound app), app_start (a bound app started without a request), running_app (a bound app was running) and external (none of these, so a client outside Gregale) that matches the start's timing; it is a best guess, never billing. Starts are recorded from the usage sweep, so the latest can lag by up to an hour, and kept 30 days. Reading never wakes the database.
+      description: Lists a database's recorded compute starts in the period, newest first (at most 200), each with a likely cause, plus each cause's starts and awake time and hints that name the command acting on the largest causes. A cause is the first of app_wake (wake-with-app started it), cron (a cron of a bound app fired just before), request (a request woke a bound app), platform (Gregale booted a bound app, for example a snapshot refresh after maintenance), app_start (a bound app started without a request), running_app (a bound app was running) and external (none of these, so a client outside Gregale) that matches the start's timing; it is a best guess, never billing. Starts are recorded from the usage sweep, so the latest can lag by up to an hour, and kept 30 days. Reading never wakes the database.
       tags: [managed_postgres]
       responses:
         '200':
@@ -37727,10 +37727,10 @@ components:
       type: object
       required: [cause, starts, awake_seconds, first_started_at]
       properties:
-        cause: {type: string, enum: [app_wake, cron, request, app_start, running_app, external]}
+        cause: {type: string, enum: [app_wake, cron, request, platform, app_start, running_app, external]}
         app_id: {type: string}
         app_slug: {type: string}
-        detail: {type: string, description: "The cron's path for a cron cause."}
+        detail: {type: string, description: "The cron's path for a cron cause; for a platform cause, why Gregale booted the app (snapshot_refresh)."}
         starts: {type: integer}
         awake_seconds: {type: integer, format: int64}
         first_started_at: {type: string, format: date-time}
@@ -37741,7 +37741,7 @@ components:
       properties:
         started_at: {type: string, format: date-time}
         suspended_at: {type: string, format: date-time, description: "Omitted while the compute runs or its suspend has not been read yet."}
-        cause: {type: string, enum: [app_wake, cron, request, app_start, running_app, external]}
+        cause: {type: string, enum: [app_wake, cron, request, platform, app_start, running_app, external]}
         app_id: {type: string}
         app_slug: {type: string}
         detail: {type: string}
@@ -57049,6 +57049,7 @@ components:
           example: ['apps:read', 'deploy:write']
         projects: {type: array, maxItems: 100, items: {type: string}, description: "Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only apps in these projects and cannot carry Postgres scopes. Omit for every project."}
         approval_categories: {type: array, items: {type: string, enum: [delete, production, credentials, billing]}, description: "Kinds of action an agent key must have a person approve before Gregale carries out the request. Omit for every kind; send an empty list for none. Only agent keys take this field."}
+        expires_in_s: {type: integer, format: int64, minimum: 60, example: 7200, description: "Shortens the key's lifetime to this many seconds, from 60 up to its default lifetime (a year, 90 days for an agent key). Omit for the default."}
     RotateKeyRequest:
       description: "Optional body of POST /v1/keys/{id}/rotate. `grace_window_days` overrides, for this rotation only, how many days the old key keeps working; `0` revokes it at once (use it for a leaked key). Omitted uses the account's grace window or the plan default (7 days)."
       type: object

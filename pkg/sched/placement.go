@@ -159,6 +159,9 @@ func chooseAmongNodes(nodes []state.ComputeNode, usedMB map[string]int64, usedVC
 		return Placement{}, api.ErrCapacity(fmt.Sprintf("placement: request RAM must be positive (got %d)", r.RAMMB))
 	}
 	billable := int64(api.BillableRAMMBWithSidecars(r.RAMMB, r.SidecarMBs))
+	if r.placementChargeMB > 0 {
+		billable = int64(r.placementChargeMB)
+	}
 
 	// First pass: filter to candidates that fit, capture the warm
 	// hint if it fits. We keep this single-pass because N is small
@@ -266,6 +269,9 @@ func chooseAmongNodes(nodes []state.ComputeNode, usedMB map[string]int64, usedVC
 		ramCeiling := n.AdmissionCeilingMB
 		if r.Kind == KindJob && r.Flexible {
 			ramCeiling -= flexibleAppReserveRAMMB
+		}
+		if r.placementHeadroomPercent > 0 {
+			ramCeiling = ramCeiling * (100 - r.placementHeadroomPercent) / 100
 		}
 		if used+billable > int64(ramCeiling) {
 			refusedRAM = true

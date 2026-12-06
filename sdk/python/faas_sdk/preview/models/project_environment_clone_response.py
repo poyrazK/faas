@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -36,6 +36,9 @@ class ProjectEnvironmentCloneResponse:
     project_secrets_copied: int | Unset = UNSET
     """Secrets the source environment shares with every service, copied to the new environment. Values are never
     returned."""
+    cache_variables_removed: list[str] | Unset = UNSET
+    """Redis cache URLs the copy brought along and then removed, as "APP KEY". A cache binding serves one
+    environment, so the new environment gets a cache only when one is bound to it."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -62,6 +65,10 @@ class ProjectEnvironmentCloneResponse:
 
         project_secrets_copied = self.project_secrets_copied
 
+        cache_variables_removed: list[str] | Unset = UNSET
+        if not isinstance(self.cache_variables_removed, Unset):
+            cache_variables_removed = self.cache_variables_removed
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -80,6 +87,8 @@ class ProjectEnvironmentCloneResponse:
             field_dict["secret_references_copied"] = secret_references_copied
         if project_secrets_copied is not UNSET:
             field_dict["project_secrets_copied"] = project_secrets_copied
+        if cache_variables_removed is not UNSET:
+            field_dict["cache_variables_removed"] = cache_variables_removed
 
         return field_dict
 
@@ -113,6 +122,8 @@ class ProjectEnvironmentCloneResponse:
 
         project_secrets_copied = d.pop("project_secrets_copied", UNSET)
 
+        cache_variables_removed = cast(list[str], d.pop("cache_variables_removed", UNSET))
+
         project_environment_clone_response = cls(
             configuration_copied=configuration_copied,
             variables_copied=variables_copied,
@@ -124,6 +135,7 @@ class ProjectEnvironmentCloneResponse:
             shared_resources=shared_resources,
             secret_references_copied=secret_references_copied,
             project_secrets_copied=project_secrets_copied,
+            cache_variables_removed=cache_variables_removed,
         )
 
         project_environment_clone_response.additional_properties = d

@@ -178,6 +178,13 @@ func TestProjectInfoShowsParkedServices(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(livenessParkedApp("retail-ui", "a1", "d1"))
 		case "/v1/apps/retail-cart":
 			_ = json.NewEncoder(w).Encode(api.AppResponse{ID: "a2", Slug: "retail-cart", Status: appStatusParked})
+		case "/v1/redis":
+			// project get names the caches bound to the project's apps
+			// (prod hunt 2026-12-05).
+			_ = json.NewEncoder(w).Encode(api.ListRedisCachesResponse{Caches: []api.RedisCache{
+				{Name: "retail-sessions", Bindings: []api.RedisCacheBindingInfo{{App: "retail-ui", EnvKey: "REDIS_URL"}, {App: "retail-cart", EnvKey: "REDIS_URL", Environment: "stg"}}},
+				{Name: "elsewhere", Bindings: []api.RedisCacheBindingInfo{{App: "other", EnvKey: "REDIS_URL"}}},
+			}})
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -196,6 +203,7 @@ func TestProjectInfoShowsParkedServices(t *testing.T) {
 		"retail-cart    live (parked)",
 		"retail-orders  live                            -\n",
 		"! retail-ui is parked",
+		"Redis caches:\n    retail-sessions (retail-sessions.svc.gregale:6379), bound to retail-cart (stg), retail-ui\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("project info missing %q:\n%s", want, got)

@@ -310,6 +310,8 @@ test('create waits for the VM and materializes the manifest', async () => {
       network: 'web', browser: true, browserProfile: { name: 'crm', org: 'acme' }, maxActions: 40,
       // adr: 20261204171327 §1 — the session's locale, timezone and location.
       locale: 'de-DE', timezone: 'Europe/Berlin', geolocation: { latitude: 52.52, longitude: 13.405, accuracy: 50 },
+      // adr: 20261205144118 §1 — the device the browser renders as.
+      device: 'iphone-15', userAgent: 'UA/{chrome}',
     },
   });
   assert.deepEqual(fake.created, {
@@ -321,6 +323,8 @@ test('create waits for the VM and materializes the manifest', async () => {
     locale: 'de-DE',
     timezone: 'Europe/Berlin',
     geolocation: { latitude: 52.52, longitude: 13.405, accuracy: 50 },
+    device: 'iphone-15',
+    user_agent: 'UA/{chrome}',
   });
   assert.equal(fake.hydrated.length, 1);
   const archive = new TextDecoder('latin1').decode(gunzipSync(fake.hydrated[0]!));

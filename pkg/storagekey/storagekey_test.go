@@ -16,6 +16,9 @@ func TestLayout(t *testing.T) {
 		name, got, want string
 	}{
 		{"app layer", storagekey.AppLayer("shop", dep), "apps/shop/" + dep + ".ext4"},
+		{"upstream base", storagekey.BaseForArch("upstream-node22-alpine-0123456789abcdef01234567", "amd64"), "base/upstream-node22-alpine-0123456789abcdef01234567-amd64.ext4"},
+		{"upstream base digest", storagekey.BaseDigestForArch("upstream-node22-alpine-0123456789abcdef01234567", "amd64"), "base/upstream-node22-alpine-0123456789abcdef01234567-amd64.ext4.digest"},
+		{"upstream index entry", storagekey.UpstreamBaseIndexEntry("node22-alpine", "ab12"), "base/index/upstream/node22-alpine/ab12.json"},
 		{"sidecar layer", storagekey.AppSidecarLayer("shop", dep, "redis"), "apps/shop/" + dep + "-redis.ext4"},
 		{"legacy layer", storagekey.Layer(dep), "layers/" + dep + ".ext4"},
 		{"job layer", storagekey.JobLayer("j1"), "jobs/j1.ext4"},
