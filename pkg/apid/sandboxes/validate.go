@@ -191,9 +191,12 @@ func (h *Handler) validBrowser(acct state.Account, a *agentstore.SandboxAdmissio
 		return nil
 	}
 	for _, p := range a.Ports {
-		if p.Port == api.SandboxBrowserCDPPort {
-			return nil
+		if api.IsSandboxBrowserControlPort(p.Port) && p.Visibility == api.SandboxPortPublic {
+			return privateControlPortProblem()
 		}
+	}
+	if hasPort(a.Ports, api.SandboxBrowserCDPPort) {
+		return nil
 	}
 	if max := api.SandboxExposedPortsMax[acct.Plan.PlanIndex()]; len(a.Ports) >= max {
 		return api.ErrAgentLimit(acct.Plan, "SandboxExposedPortsMax", max, len(a.Ports)+1)

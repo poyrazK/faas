@@ -53,8 +53,8 @@ func (s *Store) ExposeSandboxPort(ctx context.Context, accountID, sandboxID stri
 // public TCP port from 50000-59999 unless it has one (ADR-20261027090013
 // item 17); the TCP port is open to anyone whatever the preview's
 // visibility. tcpMax is the plan's SandboxTCPPublicPortsMax: an account at
-// it is a *LimitError, as is a range with no free port. Ports held by ended
-// sessions are reclaimed first. ExposeSandboxPort with releaseTCP on the
+// it is a *LimitError, as is a range with no free port. Allocations from ended
+// sessions and private control ports are reclaimed first. ExposeSandboxPort with releaseTCP on the
 // port gives its TCP port up.
 func (s *Store) ExposeSandboxTCPPort(ctx context.Context, accountID, sandboxID string, port int, visibility string, max, tcpMax int) (SandboxPort, error) {
 	return s.exposePort(ctx, accountID, sandboxID, port, visibility, max, tcpMax, tcpAllocate)
@@ -121,6 +121,11 @@ func (s *Store) allocateTCPPort(ctx context.Context, tx pgx.Tx, accountID, sandb
 	if err := s.q.LockSandboxTCPPublicPorts(ctx, tx); err != nil {
 		return 0, fmt.Errorf("lock sandbox TCP ports: %w", err)
 	}
+	if _, err := s.q.ReclaimSandboxTCPPublicPorts(ctx, tx, sqlc.ReclaimSandboxTCPPublicPortsParams{
+		DesktopPorts: api.SandboxDesktopControlPorts(), BrowserPorts: api.SandboxBrowserControlPorts(),
+	}); err != nil {
+		return 0, fmt.Errorf("reclaim sandbox TCP ports: %w", err)
+	}
 	held, err := s.q.CountAccountSandboxTCPPublicPorts(ctx, tx, sqlc.CountAccountSandboxTCPPublicPortsParams{AccountID: accountID,
 		SandboxID: sandboxID, Port: int32(port)})
 	if err != nil {
@@ -128,9 +133,6 @@ func (s *Store) allocateTCPPort(ctx context.Context, tx pgx.Tx, accountID, sandb
 	}
 	if int(held) >= tcpMax {
 		return 0, &LimitError{Limit: "SandboxTCPPublicPortsMax", Max: tcpMax, Observed: int(held)}
-	}
-	if _, err := s.q.ReclaimSandboxTCPPublicPorts(ctx, tx); err != nil {
-		return 0, fmt.Errorf("reclaim sandbox TCP ports: %w", err)
 	}
 	public, err := s.q.PickSandboxTCPPublicPort(ctx, tx)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -166,7 +168,9 @@ type SandboxTCPListener struct {
 // SandboxTCPListeners lists the public TCP ports of sessions that have not
 // ended, by public port.
 func (s *Store) SandboxTCPListeners(ctx context.Context) ([]SandboxTCPListener, error) {
-	rows, err := s.q.ListSandboxTCPListeners(ctx, s.pool, api.SandboxDesktopControlPorts())
+	rows, err := s.q.ListSandboxTCPListeners(ctx, s.pool, sqlc.ListSandboxTCPListenersParams{
+		DesktopPorts: api.SandboxDesktopControlPorts(), BrowserPorts: api.SandboxBrowserControlPorts(),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list sandbox TCP listeners: %w", err)
 	}
@@ -198,7 +202,8 @@ func (s *Store) SandboxPorts(ctx context.Context, accountID, sandboxID string) (
 	if !isUUID(sandboxID) {
 		return nil, nil
 	}
-	rows, err := s.q.ListSandboxPorts(ctx, s.pool, sqlc.ListSandboxPortsParams{SandboxID: sandboxID, AccountID: accountID, DesktopPorts: api.SandboxDesktopControlPorts()})
+	rows, err := s.q.ListSandboxPorts(ctx, s.pool, sqlc.ListSandboxPortsParams{SandboxID: sandboxID, AccountID: accountID,
+		DesktopPorts: api.SandboxDesktopControlPorts(), BrowserPorts: api.SandboxBrowserControlPorts()})
 	if err != nil {
 		return nil, fmt.Errorf("list sandbox ports: %w", err)
 	}
@@ -243,7 +248,8 @@ func (s *Store) PreviewRoute(ctx context.Context, sandboxID string) (SandboxPrev
 	if !isUUID(sandboxID) {
 		return SandboxPreviewRoute{}, ErrNotFound
 	}
-	row, err := s.q.GetSandboxPreviewRoute(ctx, s.pool, sqlc.GetSandboxPreviewRouteParams{SessionID: sandboxID, DesktopPorts: api.SandboxDesktopControlPorts()})
+	row, err := s.q.GetSandboxPreviewRoute(ctx, s.pool, sqlc.GetSandboxPreviewRouteParams{SessionID: sandboxID,
+		DesktopPorts: api.SandboxDesktopControlPorts(), BrowserPorts: api.SandboxBrowserControlPorts()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SandboxPreviewRoute{}, ErrNotFound
 	}

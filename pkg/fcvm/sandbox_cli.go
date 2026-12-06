@@ -17,6 +17,9 @@ import (
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
+// A single VM's streams are also capped by its listener.
+const sandboxCLIWorkerConnections = 128
+
 type sandboxCLIBindings interface {
 	SandboxCLIBinding(ctx context.Context, accountID, sandboxID, nodeID, instance string) (agentstore.SandboxCLIApp, error)
 }
@@ -41,13 +44,17 @@ func newSandboxCLIIdentity(sessionID string) *sandboxCLIIdentity {
 // opened the stream. The guest has no API credentials or target selectors.
 func (m *Manager) RegisterSandboxCLIReceiver(v *JailerVMM, nodeID string, bindings sandboxCLIBindings, deployments sandboxCLIDeployments) error {
 	dbSlots := make(chan struct{}, api.SandboxCLIDBConcurrency)
-	return v.registerGuestVsockLeaseHandler(sandboxproto.CLIHostPort, func(lease Lease, conn net.Conn) (string, error) {
+	return v.registerGuestVsockLeaseHandler(sandboxproto.CLIHostPort, sandboxCLIWorkerConnections, func(lease Lease, conn net.Conn) (string, error) {
 		deadline := time.Now().Add(sandboxproto.CLITimeout)
 		if err := conn.SetDeadline(deadline); err != nil {
 			return "read", err
 		}
 		req, err := sandboxproto.ReadCLIRequest(conn)
 		if err != nil {
+			var transportErr net.Error
+			if errors.As(err, &transportErr) {
+				return "read", err
+			}
 			return "protocol", err
 		}
 		ctx, cancel := context.WithDeadline(context.Background(), deadline)

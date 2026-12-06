@@ -113,26 +113,49 @@ func TestCreateSandboxExposesPorts(t *testing.T) {
 	}
 }
 
-func TestDesktopPreviewRoutesIgnoreLegacyPublicControls(t *testing.T) {
-	pool, s := agentdFixture(t)
-	ctx := t.Context()
-	sb := admitSandbox(t, s, agents.SandboxAdmission{Preset: api.SandboxPresetDesktop, DesktopResolution: "1024x768"})
-	if _, err := pool.Exec(ctx, `INSERT INTO sandbox_ports (sandbox_id, account_id, port, visibility, tcp_public_port)
-		VALUES ($1, $2, $3, 'public', 50000), ($1, $2, 8080, 'public', 50001)`, sb.ID, account, api.SandboxDesktopViewPort); err != nil {
-		t.Fatal(err)
-	}
-	route, err := s.PreviewRoute(ctx, sb.ID)
-	if err != nil || route.Ports[api.SandboxDesktopViewPort] != agents.SandboxPortPrivate ||
-		route.TCPPorts[api.SandboxDesktopViewPort] != 0 || route.Ports[8080] != agents.SandboxPortPublic || route.TCPPorts[8080] != 50001 {
-		t.Fatalf("preview route = %+v, %v", route, err)
-	}
-	listeners, err := s.SandboxTCPListeners(ctx)
-	if err != nil || len(listeners) != 1 || listeners[0].PublicPort != 50001 {
-		t.Fatalf("public listeners = %+v, %v", listeners, err)
-	}
-	ports, err := s.SandboxPorts(ctx, account, sb.ID)
-	if err != nil || len(ports) != 2 || ports[0].Port != api.SandboxDesktopViewPort ||
-		ports[0].Visibility != agents.SandboxPortPrivate || ports[0].TCPPublicPort != 0 {
-		t.Fatalf("exposed ports = %+v, %v", ports, err)
+func TestSandboxRoutesAndQuotaIgnoreLegacyPublicControls(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		admission agents.SandboxAdmission
+		control   int
+	}{
+		{"desktop", agents.SandboxAdmission{Preset: api.SandboxPresetDesktop, DesktopResolution: "1024x768"}, api.SandboxDesktopViewPort},
+		{"browser", agents.SandboxAdmission{Browser: true}, api.SandboxBrowserCDPPort},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool, s := agentdFixture(t)
+			ctx := t.Context()
+			sb := admitSandbox(t, s, tc.admission)
+			if _, err := pool.Exec(ctx, `INSERT INTO sandbox_ports (sandbox_id, account_id, port, visibility, tcp_public_port)
+				VALUES ($1, $2, $3, 'public', 50000), ($1, $2, 8080, 'public', 50001)`, sb.ID, account, tc.control); err != nil {
+				t.Fatal(err)
+			}
+			route, err := s.PreviewRoute(ctx, sb.ID)
+			if err != nil || route.Ports[tc.control] != agents.SandboxPortPrivate ||
+				route.TCPPorts[tc.control] != 0 || route.Ports[8080] != agents.SandboxPortPublic || route.TCPPorts[8080] != 50001 {
+				t.Fatalf("preview route = %+v, %v", route, err)
+			}
+			listeners, err := s.SandboxTCPListeners(ctx)
+			if err != nil || len(listeners) != 1 || listeners[0].PublicPort != 50001 {
+				t.Fatalf("public listeners = %+v, %v", listeners, err)
+			}
+			ports, err := s.SandboxPorts(ctx, account, sb.ID)
+			if err != nil || len(ports) != 2 {
+				t.Fatalf("exposed ports = %+v, %v", ports, err)
+			}
+			for _, port := range ports {
+				if port.Port == tc.control && (port.Visibility != agents.SandboxPortPrivate || port.TCPPublicPort != 0) {
+					t.Fatalf("control port = %+v", port)
+				}
+			}
+			// A running session at its apparent TCP quota can still allocate the reclaimed slot.
+			if port, err := s.ExposeSandboxTCPPort(ctx, account, sb.ID, 3000, agents.SandboxPortPublic, 4, 2); err != nil || port.TCPPublicPort == 0 {
+				t.Fatalf("allocate after reclaim = %+v, %v", port, err)
+			}
+			var reclaimed bool
+			if err := pool.QueryRow(ctx, `SELECT tcp_public_port IS NULL FROM sandbox_ports WHERE sandbox_id=$1 AND port=$2`, sb.ID, tc.control).Scan(&reclaimed); err != nil || !reclaimed {
+				t.Fatalf("control port allocation reclaimed = %t, %v", reclaimed, err)
+			}
+		})
 	}
 }

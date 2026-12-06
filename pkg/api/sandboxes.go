@@ -153,7 +153,7 @@ func ValidSandboxLoopbackURL(raw string) bool {
 		return false
 	}
 	switch port {
-	case SandboxBrowserCDPPort, SandboxBrowserCDPPort - 1, SandboxBrowserLivePort:
+	case SandboxBrowserCDPPort, sandboxBrowserChromiumCDPPort, SandboxBrowserLivePort:
 		return false
 	}
 	return !slices.Contains(SandboxReservedPorts, port)
@@ -476,7 +476,20 @@ const SandboxPresetImage = "image"
 
 // SandboxBrowserCDPPort is the guest port gregale-browser serves the
 // browser's DevTools protocol on (ADR-20261112133503).
-const SandboxBrowserCDPPort = 9222
+const (
+	SandboxBrowserCDPPort         = 9222
+	sandboxBrowserChromiumCDPPort = SandboxBrowserCDPPort - 1
+)
+
+// SandboxBrowserControlPorts returns the relay and Chromium's backing DevTools port.
+func SandboxBrowserControlPorts() []int32 {
+	return []int32{SandboxBrowserCDPPort, sandboxBrowserChromiumCDPPort}
+}
+
+// IsSandboxBrowserControlPort reports whether port belongs to the built-in DevTools service.
+func IsSandboxBrowserControlPort(port int) bool {
+	return port == SandboxBrowserCDPPort || port == sandboxBrowserChromiumCDPPort
+}
 
 // SandboxBrowserLivePort is the guest port gregale-browser serves the live
 // view on (ADR-20261128180713 §1).

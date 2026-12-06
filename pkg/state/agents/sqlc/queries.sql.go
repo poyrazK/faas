@@ -2114,17 +2114,24 @@ func (q *Queries) GetSandboxForkSource(ctx context.Context, db DBTX, arg GetSand
 const getSandboxPreviewRoute = `-- name: GetSandboxPreviewRoute :one
 SELECT sb.account_id::text AS account_id, a.plan, sb.state, coalesce(sb.node_id, '')::text AS node_id,
   coalesce(sb.instance_id, '')::text AS instance_id,
-  coalesce((SELECT string_agg(p.port::text || ':' ||
-    CASE WHEN sb.desktop_resolution IS NOT NULL AND p.port=ANY($1::integer[]) THEN 'private' ELSE p.visibility END,
-    ',' ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id), '')::text AS ports,
-  coalesce((SELECT string_agg(p.port::text || ':' || p.tcp_public_port::text, ',' ORDER BY p.port) FROM sandbox_ports p
-    WHERE p.sandbox_id=sb.id AND p.tcp_public_port IS NOT NULL
-      AND NOT (sb.desktop_resolution IS NOT NULL AND p.port=ANY($1::integer[]))), '')::text AS tcp_ports
- FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id WHERE sb.id=$2::text::uuid
+  coalesce(route.ports, '')::text AS ports, coalesce(route.tcp_ports, '')::text AS tcp_ports
+ FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
+ CROSS JOIN LATERAL (
+   SELECT string_agg(p.port::text || ':' || CASE WHEN controls.private THEN 'private' ELSE p.visibility END,
+     ',' ORDER BY p.port) AS ports,
+     string_agg(p.port::text || ':' || p.tcp_public_port::text, ',' ORDER BY p.port)
+       FILTER (WHERE NOT controls.private) AS tcp_ports
+   FROM sandbox_ports p
+   CROSS JOIN LATERAL (SELECT ((sb.desktop_resolution IS NOT NULL AND p.port=ANY($1::integer[]))
+      OR (sb.browser AND p.port=ANY($2::integer[]))) AS private) controls
+   WHERE p.sandbox_id=sb.id
+ ) route
+ WHERE sb.id=$3::text::uuid
 `
 
 type GetSandboxPreviewRouteParams struct {
 	DesktopPorts []int32
+	BrowserPorts []int32
 	SessionID    string
 }
 
@@ -2143,7 +2150,7 @@ type GetSandboxPreviewRouteRow struct {
 // tcp_ports pairs each port that holds a public TCP port with it, so
 // gatewayd-public admits a connection only while the port still owns it.
 func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, arg GetSandboxPreviewRouteParams) (GetSandboxPreviewRouteRow, error) {
-	row := db.QueryRow(ctx, getSandboxPreviewRoute, arg.DesktopPorts, arg.SessionID)
+	row := db.QueryRow(ctx, getSandboxPreviewRoute, arg.DesktopPorts, arg.BrowserPorts, arg.SessionID)
 	var i GetSandboxPreviewRouteRow
 	err := row.Scan(
 		&i.AccountID,
@@ -4453,15 +4460,17 @@ func (q *Queries) ListSandboxEgressProxies(ctx context.Context, db DBTX, account
 }
 
 const listSandboxPorts = `-- name: ListSandboxPorts :many
-SELECT p.port, CASE WHEN desktop.control_port THEN 'private' ELSE p.visibility END::text AS visibility,
- p.created_at, coalesce(CASE WHEN NOT desktop.control_port THEN p.tcp_public_port END, 0)::integer AS tcp_public_port
+SELECT p.port, CASE WHEN controls.private THEN 'private' ELSE p.visibility END::text AS visibility,
+ p.created_at, coalesce(CASE WHEN NOT controls.private THEN p.tcp_public_port END, 0)::integer AS tcp_public_port
  FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
- CROSS JOIN LATERAL (SELECT sb.desktop_resolution IS NOT NULL AND p.port=ANY($1::integer[]) AS control_port) desktop
- WHERE p.sandbox_id=$2::text::uuid AND p.account_id=$3::text::uuid ORDER BY p.port
+ CROSS JOIN LATERAL (SELECT ((sb.desktop_resolution IS NOT NULL AND p.port=ANY($1::integer[]))
+      OR (sb.browser AND p.port=ANY($2::integer[]))) AS private) controls
+ WHERE p.sandbox_id=$3::text::uuid AND p.account_id=$4::text::uuid ORDER BY p.port
 `
 
 type ListSandboxPortsParams struct {
 	DesktopPorts []int32
+	BrowserPorts []int32
 	SandboxID    string
 	AccountID    string
 }
@@ -4474,7 +4483,12 @@ type ListSandboxPortsRow struct {
 }
 
 func (q *Queries) ListSandboxPorts(ctx context.Context, db DBTX, arg ListSandboxPortsParams) ([]ListSandboxPortsRow, error) {
-	rows, err := db.Query(ctx, listSandboxPorts, arg.DesktopPorts, arg.SandboxID, arg.AccountID)
+	rows, err := db.Query(ctx, listSandboxPorts,
+		arg.DesktopPorts,
+		arg.BrowserPorts,
+		arg.SandboxID,
+		arg.AccountID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -4825,9 +4839,15 @@ const listSandboxTCPListeners = `-- name: ListSandboxTCPListeners :many
 SELECT p.sandbox_id::text AS sandbox_id, p.account_id::text AS account_id, p.port, p.tcp_public_port::integer AS tcp_public_port
  FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
  WHERE p.tcp_public_port IS NOT NULL AND sb.state NOT IN ('closed','expired','failed')
-   AND NOT (sb.desktop_resolution IS NOT NULL AND p.port=ANY($1::integer[]))
+   AND NOT ((sb.desktop_resolution IS NOT NULL AND p.port=ANY($1::integer[]))
+      OR (sb.browser AND p.port=ANY($2::integer[])))
  ORDER BY p.tcp_public_port
 `
+
+type ListSandboxTCPListenersParams struct {
+	DesktopPorts []int32
+	BrowserPorts []int32
+}
 
 type ListSandboxTCPListenersRow struct {
 	SandboxID     string
@@ -4836,10 +4856,9 @@ type ListSandboxTCPListenersRow struct {
 	TcpPublicPort int32
 }
 
-// What gatewayd-public's sandbox tcpd binds: every public TCP port of a
-// session that has not ended.
-func (q *Queries) ListSandboxTCPListeners(ctx context.Context, db DBTX, desktopPorts []int32) ([]ListSandboxTCPListenersRow, error) {
-	rows, err := db.Query(ctx, listSandboxTCPListeners, desktopPorts)
+// What gatewayd-public's sandbox tcpd binds: public TCP ports of active sessions.
+func (q *Queries) ListSandboxTCPListeners(ctx context.Context, db DBTX, arg ListSandboxTCPListenersParams) ([]ListSandboxTCPListenersRow, error) {
+	rows, err := db.Query(ctx, listSandboxTCPListeners, arg.DesktopPorts, arg.BrowserPorts)
 	if err != nil {
 		return nil, err
 	}
@@ -6247,12 +6266,19 @@ func (q *Queries) PutSandboxEgressPolicy(ctx context.Context, db DBTX, arg PutSa
 
 const reclaimSandboxTCPPublicPorts = `-- name: ReclaimSandboxTCPPublicPorts :execrows
 UPDATE sandbox_ports p SET tcp_public_port=NULL FROM sandbox_sessions sb
- WHERE p.sandbox_id=sb.id AND p.tcp_public_port IS NOT NULL AND sb.state IN ('closed','expired','failed')
+ WHERE p.sandbox_id=sb.id AND p.tcp_public_port IS NOT NULL
+   AND (sb.state IN ('closed','expired','failed') OR ((sb.desktop_resolution IS NOT NULL AND p.port=ANY($1::integer[]))
+      OR (sb.browser AND p.port=ANY($2::integer[]))))
 `
 
-// Ended sessions give up their public TCP ports.
-func (q *Queries) ReclaimSandboxTCPPublicPorts(ctx context.Context, db DBTX) (int64, error) {
-	result, err := db.Exec(ctx, reclaimSandboxTCPPublicPorts)
+type ReclaimSandboxTCPPublicPortsParams struct {
+	DesktopPorts []int32
+	BrowserPorts []int32
+}
+
+// Ended sessions and private control ports give up their public TCP allocations.
+func (q *Queries) ReclaimSandboxTCPPublicPorts(ctx context.Context, db DBTX, arg ReclaimSandboxTCPPublicPortsParams) (int64, error) {
+	result, err := db.Exec(ctx, reclaimSandboxTCPPublicPorts, arg.DesktopPorts, arg.BrowserPorts)
 	if err != nil {
 		return 0, err
 	}

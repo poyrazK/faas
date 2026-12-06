@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -63,7 +65,7 @@ func TestSandboxCLIReadsOnlyItsLiveBinding(t *testing.T) {
 	if err := m.RegisterSandboxCLIReceiver(v, "node", store, store); err != nil {
 		t.Fatal(err)
 	}
-	handler := v.guestVsockLeaseHandlers[sandboxproto.CLIHostPort]
+	handler := v.guestVsockLeaseHandlers[sandboxproto.CLIHostPort].handle
 	call := func(leased Lease, input string) sandboxproto.CLIReply {
 		t.Helper()
 		guest, host := net.Pipe()
@@ -224,4 +226,86 @@ func TestSandboxCLIDBConcurrencyIsShared(t *testing.T) {
 	if got := call(leases[limit]); got.SandboxID != leases[limit].Instance {
 		t.Fatalf("request after earlier work finished: %+v", got)
 	}
+}
+
+func TestSandboxCLIWorkerLimitAcrossListeners(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "fc-cli-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	v := &JailerVMM{}
+	started := make(chan string, 2)
+	finish := make(chan struct{})
+	receiver := guestVsockStreamReceiver{
+		workerSlots: make(chan struct{}, 1),
+		handle: func(instance string, _ net.Conn) (string, error) {
+			started <- instance
+			select {
+			case <-finish:
+				return "", nil
+			case <-ctx.Done():
+				return "read", ctx.Err()
+			}
+		},
+	}
+	listen := func(instance string) *net.UnixListener {
+		t.Helper()
+		addr := &net.UnixAddr{Name: filepath.Join(dir, instance), Net: "unix"}
+		ln, err := net.ListenUnix("unix", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go v.serveGuestVsockStreams(instance, sandboxproto.CLIHostPort, ln, receiver)
+		return ln
+	}
+	dial := func(ln *net.UnixListener) net.Conn {
+		t.Helper()
+		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		if deadline, ok := ctx.Deadline(); ok {
+			if err := conn.SetDeadline(deadline); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return conn
+	}
+	expectStarted := func(want string) {
+		t.Helper()
+		select {
+		case got := <-started:
+			if got != want {
+				t.Fatalf("handler entered for %s, want %s", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("handler for %s did not start", want)
+		}
+	}
+
+	first, second := listen("first"), listen("second")
+	_ = dial(first)
+	expectStarted("first")
+	var buf [1]byte
+	if _, err := dial(second).Read(buf[:]); !errors.Is(err, io.EOF) {
+		t.Fatalf("second listener admitted a connection while the shared limit was full: %v", err)
+	}
+	close(finish)
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for len(receiver.workerSlots) > 0 {
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			t.Fatal("connection did not release its worker slot")
+		}
+	}
+	_ = dial(second)
+	expectStarted("second")
 }
