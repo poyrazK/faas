@@ -62,6 +62,7 @@ class FakeGregale {
   browserUp = false;
   actions: Record<string, unknown>[] = [];
   actionReads = 0;
+  actionResults = new Map<number, Record<string, unknown>>();
   lives: Record<string, unknown>[] = [];
   profileSaves = 0;
   profilesDeleted: string[] = [];
@@ -134,6 +135,10 @@ class FakeGregale {
     if (control && method === 'POST' && path === `${base}/actions`) {
       this.actions.push(JSON.parse(text));
       return json(202, { sandbox_id: ID, seq: this.actions.length, kind: 'click', state: 'pending', result_url: `${base}/actions/1` });
+    }
+    const actionSeq = Number(path.startsWith(`${base}/actions/`) ? path.slice(`${base}/actions/`.length) : NaN);
+    if (control && method === 'GET' && this.actionResults.has(actionSeq)) {
+      return json(200, { sandbox_id: ID, seq: actionSeq, state: 'done', kind: 'network', ...this.actionResults.get(actionSeq) });
     }
     if (control && method === 'GET' && path === `${base}/actions/1`) {
       // The first read's wait runs out with the action still running.
@@ -604,6 +609,33 @@ test('browser actions, the live view and profiles', async () => {
   assert.deepEqual(profiles, [{ name: 'shop', bytes: 2048, generation: 3, createdAt: 'c', updatedAt: 'u', lastUsedAt: 'l', inUseBy: ID }]);
   await client.deleteBrowserProfile('shop/x');
   assert.deepEqual(fake.profilesDeleted, ['shop/x']);
+});
+
+test('browser network and console capture', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true, captureBodies: true } });
+  assert.equal(fake.created?.capture_bodies, true);
+  const entry = { seq: 7, state: 'failed', method: 'GET', url: 'https://api.test/x', error: 'net::ERR_FAILED', started_at: 't' };
+  fake.actionResults.set(1, { exit_code: 0, result: { entries: [entry], next_after: 7, dropped: 2, pending: 1 } });
+  fake.actionResults.set(2, { exit_code: 0, result: { entries: [], next_after: 0, dropped: 0 } });
+  fake.actionResults.set(3, { exit_code: 0, result: { entry: 7, encoding: 'text', body: '{}' } });
+  fake.actionResults.set(4, { exit_code: 0, result: { path: '/workspace/a.har', entries: 3, bytes: 99 } });
+  fake.actionResults.set(5, { exit_code: 1, output: 'this session does not keep bodies' });
+
+  assert.deepEqual(await session.browserNetwork({ errorsOnly: true, after: 3, urlContains: 'api' }), {
+    entries: [entry], nextAfter: 7, dropped: 2, pending: 1,
+  });
+  assert.deepEqual(await session.browserConsole({ level: 'error' }), { entries: [], nextAfter: 0, dropped: 0 });
+  assert.deepEqual(await session.browserNetworkBody(7), { entry: 7, mimeType: '', encoding: 'text', body: '{}', truncated: false });
+  assert.deepEqual(await session.browserHar('/workspace/a.har'), { path: '/workspace/a.har', entries: 3, bytes: 99 });
+  await assert.rejects(session.browserNetworkBody(8), /does not keep bodies/);
+  assert.deepEqual(fake.actions, [
+    { kind: 'network', errors_only: true, after: 3, url_contains: 'api' },
+    { kind: 'console', level: 'error' },
+    { kind: 'network_body', entry: 7 },
+    { kind: 'har', path: '/workspace/a.har' },
+    { kind: 'network_body', entry: 8 },
+  ]);
 });
 
 test('desktop profiles', async () => {

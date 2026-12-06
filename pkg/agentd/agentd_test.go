@@ -100,7 +100,11 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261203195815: organization profiles and session caps.
 		"20261204101334100_sandbox_browser_org_profiles_caps.sql", "20261205121410100_sandbox_session_locale.sql",
 		// ADR-20261205144118: browser viewport and device.
-		"20261205203354100_sandbox_session_device.sql"} {
+		"20261205203354100_sandbox_session_device.sql",
+		// ADR-20261124075005 amendment 9 (kind CHECK v4), then ADR-20261206083500:
+		// browser network capture (kind CHECK v5, browser_capture_bodies).
+		"20261203092001501_sandbox_actions_desktop_tree.sql", "20261203092010122_sandbox_actions_desktop_tree_validate.sql",
+		"20261206084319100_sandbox_browser_capture.sql", "20261206084319200_sandbox_browser_capture_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
