@@ -1,20 +1,25 @@
 # WAF emergency rule library
 
-`library.json` holds ready rules for widely exploited CVEs, in the
-`edge_waf_emergency_rules` format (ADR-20261202210153). None of them is
-pushed anywhere by default: an operator adds one with `gregalectl
-waf-emergency add` when its CVE matters to customers, in observe first
-(`docs/ops/waf-emergency-rules.md`). `pkg/edgewaf`'s `TestEmergencyLibrary`
-checks each rule compiles, matches its public exploit and leaves ordinary
-traffic alone; the WAF load test (`FAAS_E2E_WAF_LOAD_EMERGENCY`) loads them
-too.
-
-Take a rule out to a file and check it:
+`pkg/edgewaf/emergency_library.json` holds ready rules for widely exploited
+CVEs, in the `edge_waf_emergency_rules` format (ADR-20261202210153). It is
+embedded in `gregalectl`. None of them is pushed anywhere by default: an
+operator adds one by its id when its CVE matters to customers, in observe
+first (`docs/ops/waf-emergency-rules.md`). `pkg/edgewaf`'s
+`TestEmergencyLibrary` checks each rule compiles, matches its public exploit
+and leaves ordinary traffic alone; the WAF load test
+(`FAAS_E2E_WAF_LOAD_EMERGENCY`) loads them too.
 
 ```
-jq -r '.rules[] | select(.id == "GM-0004") | .rule' deploy/waf-emergency/library.json > gm-0004.conf
-gregalectl waf-emergency check --id GM-0004 --rule-file gm-0004.conf
+gregalectl waf-emergency library                  # ids, CVEs, titles
+gregalectl waf-emergency library --id GM-0004     # the SecRule
+gregalectl waf-emergency add --from-library GM-0004 --reason "CVE-2025-29927 virtual patch" --yes
 ```
+
+`add --from-library` writes the library's id, title, reference and rule
+text, in observe unless `--mode` says otherwise; `--replace` swaps an older
+copy already in the set for this binary's. The text is the one in the
+`gregalectl` binary you run, so build it from the commit whose library you
+mean to add.
 
 | Id | CVE | Matches | Watch for |
 |----|-----|---------|-----------|

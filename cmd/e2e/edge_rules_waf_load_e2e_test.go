@@ -28,7 +28,7 @@ package e2e_test
 // edge_waf_inline_body, so the in-path check also scores each body's first
 // 2 KiB (ADR-831 amendment 22).
 // FAAS_E2E_WAF_LOAD_EMERGENCY=N also writes N WAF emergency rules in observe
-// (wafEmergencyLoadRules: deploy/waf-emergency/library.json, then generated
+// (wafEmergencyLoadRules: pkg/edgewaf/emergency_library.json, then generated
 // rules of the same shapes) and adds requests that match them; the report
 // then gives gateway_waf_emergency_check_seconds, and with the gate on each
 // rate up to 500 req/s fails unless its p95 is at most 0.5 ms (1 ms above

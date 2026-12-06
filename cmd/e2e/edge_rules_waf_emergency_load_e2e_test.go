@@ -45,7 +45,7 @@ func wafEmergencyLoadRules(t *testing.T, n int) api.EdgeWAFEmergencyRuleSet {
 	if n > api.EdgeWAFEmergencyRulesMax {
 		t.Fatalf("FAAS_E2E_WAF_LOAD_EMERGENCY=%d: at most %d rules", n, api.EdgeWAFEmergencyRulesMax)
 	}
-	raw, err := os.ReadFile("../../deploy/waf-emergency/library.json")
+	raw, err := os.ReadFile("../../pkg/edgewaf/emergency_library.json")
 	if err != nil {
 		t.Fatal(err)
 	}

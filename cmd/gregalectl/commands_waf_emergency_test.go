@@ -78,6 +78,10 @@ func TestWAFEmergencyCommands(t *testing.T) {
 	addArgs := func(file string, extra ...string) []string {
 		return append(append([]string{"add", "--id", "GM-0001", "--title", "Log4Shell lookup", "--reference", "CVE-2021-44228", "--rule-file", file}, extra...), confirm...)
 	}
+	lib4 := libraryRule(t, "GM-0004")
+	lib4Block, lib4Old := lib4, lib4
+	lib4Block.Mode = api.EdgeWAFEmergencyModeBlock
+	lib4Old.Title, lib4Old.Rule = "older copy", `SecRule REQUEST_HEADERS:x-middleware-subrequest "@rx ." "id:10004,phase:1,t:none"`
 
 	for _, tc := range []struct {
 		name      string
@@ -98,6 +102,16 @@ func TestWAFEmergencyCommands(t *testing.T) {
 		{name: "mode refuses an unknown mode", existing: []api.EdgeWAFEmergencyRule{existing}, args: append([]string{"mode", "--id", "GM-0001", "--mode", "warn"}, confirm...), wantCode: 2, wantErr: "mode must be"},
 		{name: "remove", existing: []api.EdgeWAFEmergencyRule{existing}, args: append([]string{"remove", "--id", "GM-0001"}, confirm...), wantRules: []api.EdgeWAFEmergencyRule{}},
 		{name: "remove an unknown rule", args: append([]string{"remove", "--id", "GM-0002"}, confirm...), wantCode: 2, wantErr: `no rule "GM-0002"`},
+		{name: "add from library", existing: []api.EdgeWAFEmergencyRule{existing}, args: append([]string{"add", "--from-library", "GM-0004"}, confirm...),
+			wantRules: []api.EdgeWAFEmergencyRule{existing, lib4}},
+		{name: "add from library in block", args: append([]string{"add", "--from-library", "GM-0004", "--id", "GM-0004", "--mode", "block"}, confirm...),
+			wantRules: []api.EdgeWAFEmergencyRule{lib4Block}},
+		{name: "add from library replaces an older copy", existing: []api.EdgeWAFEmergencyRule{lib4Old}, args: append([]string{"add", "--from-library", "GM-0004", "--replace"}, confirm...),
+			wantRules: []api.EdgeWAFEmergencyRule{lib4}},
+		{name: "add from library refuses an existing id", existing: []api.EdgeWAFEmergencyRule{lib4Old}, args: append([]string{"add", "--from-library", "GM-0004"}, confirm...), wantCode: 2, wantErr: "--replace"},
+		{name: "add from library refuses a rule file", args: append([]string{"add", "--from-library", "GM-0004", "--rule-file", good}, confirm...), wantCode: 2, wantErr: "drop --title, --reference and --rule-file"},
+		{name: "add from library refuses another id", args: append([]string{"add", "--from-library", "GM-0004", "--id", "GM-0001"}, confirm...), wantCode: 2, wantErr: "does not match"},
+		{name: "add from library refuses an unknown id", args: append([]string{"add", "--from-library", "GM-0999"}, confirm...), wantCode: 2, wantErr: `no library rule "GM-0999"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var captured operatorConfigPatchRequest
