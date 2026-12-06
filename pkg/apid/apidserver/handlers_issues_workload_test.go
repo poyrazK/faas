@@ -25,6 +25,11 @@ func TestIssueIngestAcceptsWorkloadToken(t *testing.T) {
 	e := apidserver.SetupPGHandler(t, api.PlanHobby)
 	store, acct, ctx := *e.Store(), *e.Acct(), t.Context()
 	app := apidserver.SeedPGApp(t, e, "issues-workload")
+	// Postgres admission takes a node id, not the default node's name.
+	node, err := store.ComputeNodeByName(ctx, state.DefaultLocalNodeName)
+	if err != nil {
+		t.Fatal(err)
+	}
 	instance := func(scope, st string) (state.Deployment, state.Instance) {
 		t.Helper()
 		dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Scope: scope, Kind: state.DeploymentKindImage,
@@ -32,7 +37,7 @@ func TestIssueIngestAcceptsWorkloadToken(t *testing.T) {
 		if err != nil {
 			t.Fatalf("deployment: %v", err)
 		}
-		in, err := store.CreateInstanceWithMode(ctx, app.ID, dep.ID, st, 256, "default-local", "", string(state.InstanceModeWorker))
+		in, err := store.CreateInstance(ctx, app.ID, dep.ID, st, app.RAMMB, node.ID, "")
 		if err != nil {
 			t.Fatal(err)
 		}
