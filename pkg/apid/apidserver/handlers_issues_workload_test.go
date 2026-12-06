@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,11 +29,11 @@ func TestIssueIngestAcceptsWorkloadToken(t *testing.T) {
 	instance := func(scope, st string) (state.Deployment, state.Instance) {
 		t.Helper()
 		dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Scope: scope, Kind: state.DeploymentKindImage,
-			ImageDigest: "sha256:" + uuid.NewString(), Status: state.DeployLive, CreatedAt: time.Now().UTC()})
+			ImageDigest: "sha256:" + strings.Repeat(strings.ReplaceAll(uuid.NewString(), "-", ""), 2), Status: state.DeployLive, CreatedAt: time.Now().UTC()})
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("deployment: %v", err)
 		}
-		in, err := store.CreateInstanceWithMode(ctx, app.ID, dep.ID, st, 256, "default-local", "", string(state.InstanceModeWorker))
+		in, err := store.CreateInstance(ctx, app.ID, dep.ID, st, 256, state.DefaultLocalNodeName, uuid.NewString())
 		if err != nil {
 			t.Fatal(err)
 		}
