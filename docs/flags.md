@@ -127,7 +127,7 @@ rollout promotions from an approved project plan or promotion, like its other
 configuration; a direct change answers `409`. Production keeps direct edits.
 
 ```bash
-gregale flags get --project exports --environment production
+gregale flag get --project exports --env production
 ```
 
 Save an update using the version returned by that read:
@@ -157,8 +157,8 @@ Save an update using the version returned by that read:
 ```
 
 ```bash
-gregale flags apply --project exports --file flags.json
-gregale flags inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111
+gregale flag apply --project exports --file flags.json
+gregale flag inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111
 ```
 
 The update replaces the full configuration atomically. Omitted flags are removed.
@@ -286,7 +286,7 @@ From the CLI, `--attr country=DE,FR` means `in`, `--attr 'plan!=free'` means
 
 ```bash
 gregale flag rule create new-export --id eu-pro --attr country=DE,FR --attr plan=pro --project exports
-gregale flags inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111 --attr country=DE --attr plan=pro
+gregale flag inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111 --attr country=DE --attr plan=pro
 ```
 
 ## Check behavior in a Node application
@@ -603,17 +603,17 @@ identity unless the producer explicitly creates a new customer-bound invocation.
 ## Inspect decisions and request outcomes
 
 ```bash
-gregale flags requests --project exports --key new-export --value true --used true --since 24h
-gregale flags requests --project exports --key export-pipeline --variant new --used true --since 24h
-gregale flags requests --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111
-gregale flags outcomes --project exports --key export-pipeline --since 24h
-gregale flags outcomes --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111
-gregale flags outcomes --project exports --key new-export --rule-id selected-customers --config-version 4 --since 6h
-gregale flags history --project exports
-gregale flags inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111 --version 1
-gregale flags inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111 --subject-id user-17
-gregale flags inspect --project exports --key future-export --fallback-variant legacy
-gregale flags rollback --project exports --expected-version 2 --version 1
+gregale flag requests --project exports --key new-export --value true --used true --since 24h
+gregale flag requests --project exports --key export-pipeline --variant new --used true --since 24h
+gregale flag requests --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111
+gregale flag outcomes --project exports --key export-pipeline --since 24h
+gregale flag outcomes --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111
+gregale flag outcomes --project exports --key new-export --rule-id selected-customers --config-version 4 --since 6h
+gregale flag history --project exports
+gregale flag inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111 --version 1
+gregale flag inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111 --subject-id user-17
+gregale flag inspect --project exports --key future-export --fallback-variant legacy
+gregale flag rollback --project exports --expected-version 2 --version 1
 ```
 
 An explanation contains value, matched rule ID, configuration version, source,
@@ -904,7 +904,7 @@ need cleaning up, on the notification channels you already use for alerts
 Set the channels per environment (ADR-20261125085913):
 
 ```sh
-gregale flag notify set --channel CHANNEL_ID --project shop --environment production
+gregale flag notify set --channel CHANNEL_ID --project shop --env production
 gregale flag notify get --project shop
 gregale flag notify clear --project shop
 ```
@@ -1272,7 +1272,7 @@ customers in the same cohort as the percentage grows.
 After publishing the plan and observing its first stage, request one promotion:
 
 ```bash
-gregale flags promote --project exports --key new-export \
+gregale flag promote --project exports --key new-export \
   --rule-id selected-customers --expected-version 4
 ```
 

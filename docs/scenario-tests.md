@@ -811,6 +811,20 @@ scenarios:
       - [node, test/fixtures/cleanup.mjs]
 ```
 
+`postgres: true` gives the workload a fresh development PostgreSQL database
+for the run, bound like `gregale dev --postgres`: the serving app gets a
+`read_write` login as `DATABASE_URL`, which cannot create tables, and only the
+app's release command gets `MIGRATION_DATABASE_URL`. Create the schema in a
+release command, for example `release: node migrate.js` in a Procfile. The
+runner deploys after both bindings are ready and fails the run if they are
+still provisioning after five minutes. Local `setup`, `command` and `cleanup`
+steps run on your machine and do not receive the database URL; reach the data
+through the app.
+
+Private services answer on port 10081 (`http://worker.svc.gregale:10081`).
+Do not use the legacy port 10080 with `fetch()`: Node, Deno, Bun and browsers
+refuse it as a Fetch "bad port" before connecting.
+
 ## Named suites
 
 Declare suites alongside `scenarios` to run a smoke or regression selection in
