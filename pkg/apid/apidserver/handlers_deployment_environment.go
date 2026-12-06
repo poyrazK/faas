@@ -53,5 +53,13 @@ func (s *server) protectedDeploymentScopeProblem(ctx context.Context, app state.
 	if stagedWithoutTraffic(req) {
 		return nil
 	}
+	// With protected environment approvals on, the deploy is held for
+	// approval instead (releaseFreezeOrSchedule), or applies for an owner or
+	// admin (ADR-20261205155648).
+	if s.environmentApprovalsOn(app) {
+		if _, ok := s.environmentChanges(); ok {
+			return nil
+		}
+	}
 	return protectedEnvironmentReleaseProblem(ctx, s.store, app, strings.TrimSpace(req.Scope))
 }
