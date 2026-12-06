@@ -4107,7 +4107,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			}
 			defer func() { _ = os.Remove(path) }()
 			renderSecretScanWarnings(scanFindings, osStderr)
-			PrintProgress(os.Stderr, "packing %d project file(s) from %s", n, filepath.Base(sourceDir))
+			PrintProgress(osStderr, "packing %d project file(s) from %s", n, filepath.Base(sourceDir))
 			*tarball = path
 		}
 		if *tarball == "" {
@@ -8613,7 +8613,7 @@ func streamDeployLogsContextWithOptions(ctx context.Context, c *Client, dep api.
 	warnWaitStopped := func(format string, args ...any) {
 		finishWaiting()
 		if !jsonOutput {
-			PrintWarn(os.Stderr, format, args...)
+			PrintWarn(osStderr, format, args...)
 		}
 	}
 	if !opts.quiet {
@@ -8835,7 +8835,7 @@ streamLoop:
 					Reason string `json:"reason"`
 				}
 				if !opts.quiet && json.Unmarshal([]byte(e.Data), &end) == nil && end.Reason != "" {
-					PrintWarn(os.Stderr, "build log stream ended (%s); checking deployment status…", end.Reason)
+					PrintWarn(osStderr, "build log stream ended (%s); checking deployment status…", end.Reason)
 				}
 				break streamLoop
 			case streamEventError:
@@ -9071,10 +9071,10 @@ func terminalExitForDeploymentWithFailureContext(ctx context.Context, c *Client,
 	// build-cancelled exit code (H10-48).
 	switch d.Status {
 	case deploymentStatusCancelled:
-		PrintWarn(os.Stderr, "deployment %s was cancelled before it went live; the live release is unchanged", d.ID)
+		PrintWarn(osStderr, "deployment %s was cancelled before it went live; the live release is unchanged", d.ID)
 		return 2
 	case deploymentStatusSuperseded:
-		PrintWarn(os.Stderr, "deployment %s was superseded by a newer deployment before it went live", d.ID)
+		PrintWarn(osStderr, "deployment %s was superseded by a newer deployment before it went live", d.ID)
 		return 2
 	}
 	// The SSE terminal frame can carry only the lifecycle status; a failed
@@ -9087,11 +9087,11 @@ func terminalExitForDeploymentWithFailureContext(ctx context.Context, c *Client,
 		onFailure(d, "", d.Error)
 	}
 	code := renderDeployFailure(d)
-	printDeployFailureEvidence(os.Stderr, appSlug, d)
-	printBuildFailureExcerpt(ctx, c, os.Stderr, d)
+	printDeployFailureEvidence(osStderr, appSlug, d)
+	printBuildFailureExcerpt(ctx, c, osStderr, d)
 	if c != nil {
-		printPostgresReleaseDiagnosis(ctx, c, os.Stderr, appSlug, d)
-		printReleaseTaskOutput(ctx, c, os.Stderr, appSlug, d)
+		printPostgresReleaseDiagnosis(ctx, c, osStderr, appSlug, d)
+		printReleaseTaskOutput(ctx, c, osStderr, appSlug, d)
 	}
 	return code
 }
@@ -9102,13 +9102,13 @@ func terminalExitForBuildWithFailureContext(ctx context.Context, c *Client, b ap
 		return renderSuccessfulDeployment(ctx, c, dep, appSlug)
 	}
 	if b.Status == buildStatusCancelled {
-		PrintWarn(os.Stderr, "build %s was cancelled; deployment %s did not complete", b.ID, b.DeploymentID)
+		PrintWarn(osStderr, "build %s was cancelled; deployment %s did not complete", b.ID, b.DeploymentID)
 		return 2
 	}
 	// Failed build — surface the lifecycle info. End users hitting
 	// this path are CI scripts that lost their SSE; the canonical
 	// log path includes the required app slug positional argument.
-	PrintWarn(os.Stderr, "build %s failed (failure_class=%s); inspect logs with: gregale logs %s --deployment %s --follow",
+	PrintWarn(osStderr, "build %s failed (failure_class=%s); inspect logs with: gregale logs %s --deployment %s --follow",
 		b.ID, b.FailureClass, appSlug, b.DeploymentID)
 	if onFailure != nil {
 		onFailure(api.DeploymentResponse{
@@ -9189,10 +9189,10 @@ func printDeployNoHTTPSentence(executionMode, appSlug string) {
 func renderDeployFailure(d api.DeploymentResponse) int {
 	if strings.TrimSpace(d.Error) == "" {
 		if cause := firstInspectFailureText(d.ErrorWhy); cause != "" {
-			PrintFail(os.Stderr, "%s", cause)
+			PrintFail(osStderr, "%s", cause)
 			return 1
 		}
-		PrintFail(os.Stderr, "Deployment %s failed without a server reason. Inspect details with: gregale release get %s", d.ID, d.ID)
+		PrintFail(osStderr, "Deployment %s failed without a server reason. Inspect details with: gregale release get %s", d.ID, d.ID)
 		return 1
 	}
 	if d.ErrorCode != "" {
@@ -9206,24 +9206,24 @@ func renderDeployFailure(d api.DeploymentResponse) int {
 			Fix:    d.ErrorFix,
 		}
 		if lifted := mapFailureProblem(problem); lifted != "" {
-			PrintFail(os.Stderr, "%s", lifted)
+			PrintFail(osStderr, "%s", lifted)
 			// A process that exited 0 did not crash: it finished. Say so,
 			// since the catalog copy above reads as a crash.
 			if d.ErrorCode == api.CodeAppStartupCrash && strings.Contains(d.Error, api.StartupCleanExitMarker) {
-				_, _ = fmt.Fprintln(os.Stderr, "  your start command exited with status 0: it ran to completion instead of serving.\n  Start a long-running server in the foreground that listens on $PORT (a Dockerfile needs a CMD or ENTRYPOINT that does).")
+				_, _ = fmt.Fprintln(osStderr, "  your start command exited with status 0: it ran to completion instead of serving.\n  Start a long-running server in the foreground that listens on $PORT (a Dockerfile needs a CMD or ENTRYPOINT that does).")
 			}
 			// The catalog copy says the crash output "is in the error
 			// detail" but never showed it; on prod the real cause
 			// ("Error: X is not set", nginx's [emerg] line) was only
 			// reachable through a second command (H10-21).
 			if excerpt := startupCrashExcerpt(d.Error); len(excerpt) > 0 {
-				_, _ = fmt.Fprintln(os.Stderr, "  last output from your app:")
+				_, _ = fmt.Fprintln(osStderr, "  last output from your app:")
 				for _, line := range excerpt {
-					_, _ = fmt.Fprintf(os.Stderr, "    %s\n", line)
+					_, _ = fmt.Fprintf(osStderr, "    %s\n", line)
 				}
 			}
 			if hint := startupCrashCauseHint(d.ErrorCode, d.Error); hint != "" {
-				_, _ = fmt.Fprintf(os.Stderr, "  %s\n", hint)
+				_, _ = fmt.Fprintf(osStderr, "  %s\n", hint)
 			}
 			if d.Error == "infra" {
 				return 3
@@ -9231,7 +9231,7 @@ func renderDeployFailure(d api.DeploymentResponse) int {
 			return 1
 		}
 	}
-	PrintFail(os.Stderr, "%s", mapFailureMessage(d.Error))
+	PrintFail(osStderr, "%s", mapFailureMessage(d.Error))
 	if d.Error == "infra" {
 		return 3
 	}
@@ -9628,10 +9628,10 @@ func warnDeployStreamInterrupted(quiet bool, err error) {
 	if errors.Is(err, errDeployStreamIdle) {
 		// The idle watchdog closed it: say so, so a silent connection is
 		// not mistaken for a server error.
-		PrintWarn(os.Stderr, "build log stream interrupted (%v); following deployment status…", err)
+		PrintWarn(osStderr, "build log stream interrupted (%v); following deployment status…", err)
 		return
 	}
-	PrintWarn(os.Stderr, "build log stream interrupted; following deployment status…")
+	PrintWarn(osStderr, "build log stream interrupted; following deployment status…")
 }
 
 // cmdDomainsList lists the account's custom domains, or one app's with --app.

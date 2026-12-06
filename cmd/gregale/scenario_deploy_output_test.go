@@ -19,7 +19,7 @@ func TestTestDeployCaptureHidesBothStreams(t *testing.T) {
 		wantErr   []string
 		absentAll []string
 	}{
-		{"success", true, []string{"deploying api…", "deployed api"}, nil, []string{"build step", "packing 2 file(s)"}},
+		{"success", true, []string{"deploying api…", "deployed api"}, []string{"Secret detected in .env:1"}, []string{"build step", "packing 2 file(s)", "Recovery: gregale release resume"}},
 		{"failure", false, []string{"deploying api…"}, []string{"deploy of api failed", "build step: npm install", "packing 2 file(s)", "build failed: exit 1"}, nil},
 	}
 	for _, tc := range cases {
@@ -31,6 +31,8 @@ func TestTestDeployCaptureHidesBothStreams(t *testing.T) {
 
 			finish := main.BeginTestDeployCapture(&out, "api")
 			_, _ = fmt.Fprintln(*main.OsStderr, "packing 2 file(s) from app")
+			_, _ = fmt.Fprintln(*main.OsStderr, "Recovery: gregale release resume abc")
+			_, _ = fmt.Fprintln(*main.OsStderr, "Secret detected in .env:1 (API_KEY → stripe, high)")
 			_, _ = fmt.Fprintln(*main.OsStdout, "build step: npm install")
 			if !tc.ok {
 				_, _ = fmt.Fprintln(*main.OsStderr, "build failed: exit 1")
