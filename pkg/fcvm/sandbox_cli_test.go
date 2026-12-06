@@ -194,12 +194,12 @@ func TestSandboxCLIDBConcurrencyIsShared(t *testing.T) {
 		leases[i] = m.beginProcessAttempt(Lease{AccountID: "account", Instance: id, Slot: i + 1, sandboxCLI: newSandboxCLIIdentity(id)})
 		m.live[id] = &Instance{Lease: leases[i], SandboxID: id}
 	}
-	call := func(lease Lease) sandboxproto.CLIReply {
+	call := func(ctx context.Context, lease Lease) sandboxproto.CLIReply {
 		return m.readSandboxCLI(ctx, lease, "node", binding, nil, slots, sandboxproto.CLIRequest{Command: sandboxproto.CLIWhoami})
 	}
 	results := make(chan sandboxproto.CLIReply, limit)
 	for _, lease := range leases[:limit] {
-		go func() { results <- call(lease) }()
+		go func() { results <- call(ctx, lease) }()
 	}
 	for range limit {
 		select {
@@ -209,13 +209,19 @@ func TestSandboxCLIDBConcurrencyIsShared(t *testing.T) {
 		}
 	}
 
-	if got := call(leases[limit]); got.Error != "sandbox CLI is busy. Try again shortly." {
-		t.Fatalf("request at capacity: %+v", got)
+	expired, stop := context.WithCancel(ctx)
+	stop()
+	if got := call(expired, leases[limit]); got.Error != "sandbox CLI is busy. Try again shortly." {
+		t.Fatalf("canceled request at capacity: %+v", got)
 	}
+	queued := make(chan sandboxproto.CLIReply, 1)
+	go func() { queued <- call(ctx, leases[limit]) }()
 	select {
+	case got := <-queued:
+		t.Fatalf("request finished before a database slot opened: %+v", got)
 	case <-started:
-		t.Fatal("the rejected request reached the binding store")
-	default:
+		t.Fatal("the queued request reached the binding store at capacity")
+	case <-time.After(25 * time.Millisecond):
 	}
 	close(release)
 	for range limit {
@@ -223,8 +229,13 @@ func TestSandboxCLIDBConcurrencyIsShared(t *testing.T) {
 			t.Fatalf("admitted request: %+v", got)
 		}
 	}
-	if got := call(leases[limit]); got.SandboxID != leases[limit].Instance {
-		t.Fatalf("request after earlier work finished: %+v", got)
+	select {
+	case got := <-queued:
+		if got.SandboxID != leases[limit].Instance {
+			t.Fatalf("queued request after earlier work finished: %+v", got)
+		}
+	case <-ctx.Done():
+		t.Fatal("queued request did not use a released database slot")
 	}
 }
 

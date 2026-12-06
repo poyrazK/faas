@@ -2,6 +2,7 @@ package sandboxes_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -86,8 +87,27 @@ func TestSandboxCLIAppAdmissionWaitsForActivation(t *testing.T) {
 	r = r.WithContext(middleware.WithPrincipal(r.Context(), pro(), nil, nil))
 	w := httptest.NewRecorder()
 	f.h.Create(w, r, pro())
-	if w.Code != http.StatusUnprocessableEntity || len(f.store.sessions) != 0 {
-		t.Fatalf("unactivated create = %d %s", w.Code, w.Body.String())
+	var problem api.Problem
+	if err := json.Unmarshal(w.Body.Bytes(), &problem); err != nil || w.Code != http.StatusUnprocessableEntity ||
+		problem.Code != api.CodeSandboxCLIAppGrantsDisabled || len(f.store.sessions) != 0 {
+		t.Fatalf("unactivated create = %d %s, parse error %v", w.Code, w.Body.String(), err)
+	}
+}
+
+func TestSandboxCLIReportsUnavailableBootImage(t *testing.T) {
+	f := newFixture(t)
+	f.store.err = agentstore.ErrSandboxBootImageUnavailable
+	f.h.EnsureImage = func(_ context.Context, _ state.Account, source api.SandboxImageSource) (string, string, *api.Problem) {
+		return sandboxCLIAccountKeyID, source.Image, nil
+	}
+	r := httptest.NewRequest(http.MethodPost, "/v1/sandboxes", strings.NewReader(`{"image":"registry.example/box:latest","cli_app":"my-app"}`))
+	r = r.WithContext(middleware.WithPrincipal(r.Context(), pro(), nil, nil))
+	w := httptest.NewRecorder()
+	f.h.Create(w, r, pro())
+	var problem api.Problem
+	if err := json.Unmarshal(w.Body.Bytes(), &problem); err != nil || w.Code != http.StatusConflict ||
+		problem.Code != api.CodeSandboxBootImageUnavailable || len(f.store.sessions) != 0 {
+		t.Fatalf("boot image unavailable = %d %s, parse error %v", w.Code, w.Body.String(), err)
 	}
 }
 

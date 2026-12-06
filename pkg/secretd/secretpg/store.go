@@ -410,13 +410,13 @@ func (s *Store) NodeRunsApp(ctx context.Context, appID, nodeID string) (bool, er
 }
 
 // NodeRunsJob implements secretd.StorageGrantStore.
-func (s *Store) NodeRunsJob(ctx context.Context, jobID, nodeID string, allowSandboxRead bool) (bool, error) {
+func (s *Store) NodeRunsJob(ctx context.Context, jobID, nodeID, sandboxBootKey string) (bool, error) {
 	job, jerr := pgUUID(jobID)
 	node, nerr := pgUUID(nodeID)
 	if jerr != nil || nerr != nil {
 		return false, nil //nolint:nilerr // a malformed id runs nothing
 	}
-	ok, err := s.q.NodeRunsJob(ctx, s.db, sqlc.NodeRunsJobParams{JobID: job, NodeID: node, AllowSandboxRead: allowSandboxRead})
+	ok, err := s.q.NodeRunsJob(ctx, s.db, sqlc.NodeRunsJobParams{JobID: job, NodeID: node, SandboxBootKey: sandboxBootKey})
 	if err != nil {
 		return false, fmt.Errorf("secretpg: node runs job: %w", err)
 	}

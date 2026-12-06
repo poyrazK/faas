@@ -193,6 +193,9 @@ const (
 	// CodeSandboxUnsupported: the request asks for something sessions do
 	// not offer yet; the detail names it.
 	CodeSandboxUnsupported = "sandbox_unsupported"
+	// These create refusals clear when the grant switch or immutable image becomes ready.
+	CodeSandboxCLIAppGrantsDisabled = "sandbox_cli_app_grants_disabled"
+	CodeSandboxBootImageUnavailable = "sandbox_boot_image_unavailable"
 	// CodeSandboxNotReady: the session's VM is not booted yet, or the token
 	// was read before it was; read the session again and retry.
 	CodeSandboxNotReady = "sandbox_not_ready"

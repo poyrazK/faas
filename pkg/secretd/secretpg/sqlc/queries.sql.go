@@ -439,24 +439,32 @@ SELECT (EXISTS (
        AND state NOT IN ('stopped', 'failed', 'evicting_account_deleting')
 ) OR EXISTS (
     SELECT 1 FROM sandbox_sessions
-     WHERE $3::boolean
-       AND (image_job_id = $1::uuid OR
-            starts_with(pinned_registry_rootfs_key, 'jobs/' || $1::uuid::text || '__'))
+     WHERE $3::text <> ''
+       AND image_job_id = $1::uuid AND NOT requires_app_read
+       AND pinned_registry_rootfs_key IS NULL
        AND (node_id = $2::text OR placed_node_id = $2::text)
        AND state IN ('starting', 'ready', 'frozen', 'resuming')
+) OR EXISTS (
+    SELECT 1 FROM sandbox_sessions
+     WHERE pinned_registry_rootfs_key = nullif($3::text, '')
+       AND requires_app_read
+       AND state NOT IN ('closed', 'failed', 'expired')
+       AND close_requested_at IS NULL AND lease_expires_at > now()
+       AND ((state IN ('ready', 'frozen') AND node_id = $2::text)
+         OR (state IN ('starting', 'resuming') AND placed_node_id = $2::text))
 ))::boolean AS runs
 `
 
 type NodeRunsJobParams struct {
-	JobID            pgtype.UUID
-	NodeID           pgtype.UUID
-	AllowSandboxRead bool
+	JobID          pgtype.UUID
+	NodeID         pgtype.UUID
+	SandboxBootKey string
 }
 
-// A task instance of the job on the node that is not over, or a live
-// sandbox session on the node that boots the job's image.
+// Task placement grants access to the job. A sandbox grants read placement
+// for its unpinned image job or the exact artifact of a live registry pin.
 func (q *Queries) NodeRunsJob(ctx context.Context, db DBTX, arg NodeRunsJobParams) (bool, error) {
-	row := db.QueryRow(ctx, nodeRunsJob, arg.JobID, arg.NodeID, arg.AllowSandboxRead)
+	row := db.QueryRow(ctx, nodeRunsJob, arg.JobID, arg.NodeID, arg.SandboxBootKey)
 	var runs bool
 	err := row.Scan(&runs)
 	return runs, err

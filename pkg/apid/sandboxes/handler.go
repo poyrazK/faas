@@ -661,7 +661,7 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrSandboxAppReadRequired):
 		return linkedAppAccessDenied()
 	case errors.Is(err, agentstore.ErrSandboxBootImageUnavailable):
-		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Sandbox boot image unavailable",
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxBootImageUnavailable, "Sandbox boot image unavailable",
 			"retry after an immutable build is ready")
 	case errors.Is(err, agentstore.ErrEgressProxyGone):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeSandboxEgressProxyNotFound, "Egress proxy not found",
@@ -691,7 +691,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 }
 
 func sandboxCLIAppGrantsDisabled() *api.Problem {
-	return api.ErrSandboxUnsupported("cli_app", "sandbox CLI app grants are turned off")
+	return api.NewProblem(http.StatusUnprocessableEntity, api.CodeSandboxCLIAppGrantsDisabled,
+		"Sandbox CLI app grants are disabled", "retry after the operator enables sandbox CLI app grants")
 }
 
 func (h *Handler) audit(ctx context.Context, action string, sb agentstore.Sandbox) {

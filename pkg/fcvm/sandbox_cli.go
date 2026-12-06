@@ -93,10 +93,12 @@ func (m *Manager) readSandboxCLI(ctx context.Context, lease Lease, nodeID string
 	if !lease.sandboxCLI.requests.Allow() {
 		return sandboxproto.CLIReply{Error: "sandbox CLI rate limit reached. Try again shortly."}
 	}
+	// The connection limit bounds waiters. Let short database contention clear
+	// within the request deadline so a one-shot template command can proceed.
 	select {
 	case dbSlots <- struct{}{}:
 		defer func() { <-dbSlots }()
-	default:
+	case <-ctx.Done():
 		return sandboxproto.CLIReply{Error: "sandbox CLI is busy. Try again shortly."}
 	}
 	id := lease.sandboxCLI.sessionID

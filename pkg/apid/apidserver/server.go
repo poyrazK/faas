@@ -7258,7 +7258,8 @@ func (s *server) idempotentWithInEnvironment(environmentID string, next accountH
 		// Partition receipts by the actual caller and credential so another
 		// member cannot replay an earlier member's response under that account.
 		key = postgresaccess.IdempotencyKey(r, projectaccess.IdempotencyKey(r, appaccess.IdempotencyKey(r, key)))
-		if r.Method == http.MethodPost && r.URL.Path == "/v1/sandboxes" && !sandboxes.CanAccessLinkedApp(r, acct) {
+		sandboxCreate := r.Method == http.MethodPost && (r.URL.Path == "/v1/sandboxes" || r.URL.Path == "/v1/sandboxes:batch_create")
+		if sandboxCreate && !sandboxes.CanAccessLinkedApp(r, acct) {
 			key = "sandbox without app reads\n" + key
 		}
 		if strings.HasPrefix(r.URL.Path, "/v1/executions") || strings.HasPrefix(r.URL.Path, "/v1/execution-workflows") || strings.HasPrefix(r.URL.Path, "/v1/execution-pipelines") || strings.HasPrefix(r.URL.Path, "/v2/execution-pipelines") || strings.HasPrefix(r.URL.Path, "/v1/run-tasks") || strings.HasPrefix(r.URL.Path, "/v1/execution-artifact-grants/") {
@@ -7337,15 +7338,13 @@ func idempotencyResponseReplayable(status int, body []byte) bool {
 		return true
 	}
 	if status == http.StatusUnprocessableEntity {
-		// Release commands being off is an operator gate, like a 501: it
-		// clears when the operator enables them. The CLI derives deploy keys
-		// from the source, so a cached refusal kept answering the same deploy
-		// for 24 h after release commands were turned on.
-		return problem.Code != api.CodeReleasePhaseUnavailable
+		// These operator gates clear when the feature is enabled.
+		return problem.Code != api.CodeReleasePhaseUnavailable && problem.Code != api.CodeSandboxCLIAppGrantsDisabled
 	}
 	switch problem.Code {
 	case "data_connection_check_required", "data_connection_check_busy", api.CodeImageRunCacheFull, "bindings_check_failed", "bindings_check_changed", api.CodeBindingReleaseRequired, api.CodeBindingReleasePolicyChanged, api.CodeRouteRemovalRequired, api.CodeRouteRemovalPolicyChanged,
-		api.CodeFullEnvironmentCloneUnavailable, api.CodeCanaryCachePreparing, api.CodeCanaryCacheHeld, api.CodeCanaryCacheHoldChanged:
+		api.CodeFullEnvironmentCloneUnavailable, api.CodeCanaryCachePreparing, api.CodeCanaryCacheHeld, api.CodeCanaryCacheHoldChanged,
+		api.CodeSandboxBootImageUnavailable:
 		return false
 	default:
 		return true

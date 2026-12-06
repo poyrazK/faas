@@ -148,19 +148,27 @@ SELECT EXISTS (
 ) AS runs;
 
 -- name: NodeRunsJob :one
--- A task instance of the job on the node that is not over, or a live
--- sandbox session on the node that boots the job's image.
+-- Task placement grants access to the job. A sandbox grants read placement
+-- for its unpinned image job or the exact artifact of a live registry pin.
 SELECT (EXISTS (
     SELECT 1 FROM instances
      WHERE job_id = sqlc.arg(job_id)::uuid AND node_id = sqlc.arg(node_id)::uuid
        AND state NOT IN ('stopped', 'failed', 'evicting_account_deleting')
 ) OR EXISTS (
     SELECT 1 FROM sandbox_sessions
-     WHERE sqlc.arg(allow_sandbox_read)::boolean
-       AND (image_job_id = sqlc.arg(job_id)::uuid OR
-            starts_with(pinned_registry_rootfs_key, 'jobs/' || sqlc.arg(job_id)::uuid::text || '__'))
+     WHERE sqlc.arg(sandbox_boot_key)::text <> ''
+       AND image_job_id = sqlc.arg(job_id)::uuid AND NOT requires_app_read
+       AND pinned_registry_rootfs_key IS NULL
        AND (node_id = sqlc.arg(node_id)::text OR placed_node_id = sqlc.arg(node_id)::text)
        AND state IN ('starting', 'ready', 'frozen', 'resuming')
+) OR EXISTS (
+    SELECT 1 FROM sandbox_sessions
+     WHERE pinned_registry_rootfs_key = nullif(sqlc.arg(sandbox_boot_key)::text, '')
+       AND requires_app_read
+       AND state NOT IN ('closed', 'failed', 'expired')
+       AND close_requested_at IS NULL AND lease_expires_at > now()
+       AND ((state IN ('ready', 'frozen') AND node_id = sqlc.arg(node_id)::text)
+         OR (state IN ('starting', 'resuming') AND placed_node_id = sqlc.arg(node_id)::text))
 ))::boolean AS runs;
 
 -- name: NodeRunsSandboxTemplateOf :one
