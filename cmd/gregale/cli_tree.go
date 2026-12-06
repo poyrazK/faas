@@ -612,6 +612,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"data-api advanced fixture export", "data-api advanced fixture build"},
 	{"data-api storage export", "data-api storage sql"},
 	{"data-api hooks export", "data-api hooks sql"},
+	{"data-api agents mode set", "data-api agents mode"},
 	{"data-api advanced release verify", "data-api advanced verify release"},
 
 	// Proposed 2026-10-29 for review (round 9: one-off verbs).
