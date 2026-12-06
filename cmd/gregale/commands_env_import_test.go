@@ -1,0 +1,189 @@
+package main_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	main "github.com/onebox-faas/faas/cmd/gregale"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/secretimport"
+)
+
+type fakeImportRunner struct {
+	out  string
+	name string
+}
+
+func (f *fakeImportRunner) Run(_ context.Context, name string, _ []string) ([]byte, error) {
+	f.name = name
+	return []byte(f.out), nil
+}
+
+func useImportRunner(t *testing.T, out string) *fakeImportRunner {
+	t.Helper()
+	r := &fakeImportRunner{out: out}
+	prev := *main.SecretImportRunner
+	*main.SecretImportRunner = r
+	t.Cleanup(func() { *main.SecretImportRunner = prev })
+	return r
+}
+
+// importServer serves an app with sealed key B and plain key P, and records
+// the keys written by PUT, across app secrets and group values.
+func importServer(t *testing.T, quota, count int) func() []string {
+	t.Helper()
+	var mu sync.Mutex
+	var puts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		path := r.URL.Path
+		switch {
+		case r.Method == http.MethodPut:
+			parts := strings.Split(path, "/")
+			mu.Lock()
+			puts = append(puts, parts[len(parts)-1])
+			mu.Unlock()
+			if strings.Contains(path, "/secret-groups/") {
+				_ = json.NewEncoder(w).Encode(api.SecretGroupValueResponse{Group: "stripe", Value: api.SecretGroupValue{Key: parts[len(parts)-1], Version: 1}})
+				return
+			}
+			_, _ = w.Write([]byte(`{}`))
+		case strings.HasSuffix(path, "/secrets"):
+			_ = json.NewEncoder(w).Encode(api.AppSecretListResponse{Quota: quota, Count: count,
+				Secrets: []api.AppSecretResponse{{Key: "B", Scope: "default"}}})
+		case strings.HasSuffix(path, "/env"):
+			_ = json.NewEncoder(w).Encode(api.AppEnvListResponse{Env: []api.AppEnvResponse{{Key: "P"}}})
+		case strings.HasSuffix(path, "/reach"):
+			_ = json.NewEncoder(w).Encode(api.SecretGroupReachResponse{})
+		case strings.HasSuffix(path, "/secret-groups/stripe"):
+			_ = json.NewEncoder(w).Encode(api.SecretGroupResponse{Group: api.SecretGroup{Name: "stripe"},
+				Values: []api.SecretGroupValue{{Key: "B"}}, KeyLimit: quota})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_test_x")
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		out := append([]string(nil), puts...)
+		puts = nil
+		return out
+	}
+}
+
+const dopplerOut = `{"DOPPLER_PROJECT":"shop","DOPPLER_CONFIG":"prd","DOPPLER_ENVIRONMENT":"prd","A":"1","B":"2","P":"3","E":""}`
+
+func TestEnvImportApp(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		quota    int
+		out      string
+		wantCode int
+		wantPuts string
+	}{
+		{name: "skips existing sealed and plain keys", args: nil, quota: 25, out: dopplerOut, wantPuts: "A"},
+		{name: "overwrite replaces them", args: []string{"--overwrite"}, quota: 25, out: dopplerOut, wantPuts: "A,B,P"},
+		{name: "only", args: []string{"--only", "B", "--overwrite"}, quota: 25, out: dopplerOut, wantPuts: "B"},
+		{name: "prefix", args: []string{"--prefix", "SHOP_"}, quota: 25, out: dopplerOut, wantPuts: "SHOP_A,SHOP_B,SHOP_P"},
+		{name: "dry run writes nothing", args: []string{"--dry-run"}, quota: 25, out: dopplerOut, wantPuts: ""},
+		{name: "plan limit checked first", args: nil, quota: 1, out: dopplerOut, wantCode: 1, wantPuts: ""},
+		{name: "invalid key stops", args: nil, quota: 25, out: `{"A":"1","bad-key":"2"}`, wantCode: 1, wantPuts: ""},
+		{name: "skip invalid", args: []string{"--skip-invalid"}, quota: 25, out: `{"A":"1","bad-key":"2"}`, wantPuts: "A"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			puts := importServer(t, tt.quota, 1)
+			runner := useImportRunner(t, tt.out)
+			_, _, restore := main.SwapIO(t)
+			defer restore()
+			args := append([]string{"env", "import", "doppler:shop/prd", "--app", "hello"}, tt.args...)
+			if code := main.Run(args); code != tt.wantCode {
+				t.Fatalf("exit = %d, want %d", code, tt.wantCode)
+			}
+			if got := strings.Join(puts(), ","); got != tt.wantPuts {
+				t.Fatalf("PUT keys = %q, want %q", got, tt.wantPuts)
+			}
+			if runner.name != "doppler" {
+				t.Fatalf("ran %q, want doppler", runner.name)
+			}
+		})
+	}
+}
+
+func TestEnvImportDryRunJSONNamesNoValues(t *testing.T) {
+	importServer(t, 25, 1)
+	useImportRunner(t, dopplerOut)
+	stdout, _, restore := main.SwapIO(t)
+	defer restore()
+	if code := main.Run([]string{"--json", "env", "import", "doppler:shop/prd", "--app", "hello", "--dry-run"}); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	out := stdout.String()
+	var receipt struct {
+		Result          string   `json:"result"`
+		Created         []string `json:"created"`
+		SkippedExisting []string `json:"skipped_existing"`
+		SkippedEmpty    []string `json:"skipped_empty"`
+	}
+	if err := json.Unmarshal([]byte(out), &receipt); err != nil {
+		t.Fatalf("receipt %q: %v", out, err)
+	}
+	if receipt.Result != "dry_run" || strings.Join(receipt.Created, ",") != "A" ||
+		strings.Join(receipt.SkippedExisting, ",") != "B,P" || strings.Join(receipt.SkippedEmpty, ",") != "E" {
+		t.Fatalf("receipt = %+v", receipt)
+	}
+	if strings.Contains(out, `"1"`) || strings.Contains(out, `"2"`) {
+		t.Fatalf("receipt carries a value: %s", out)
+	}
+}
+
+func TestEnvImportSecretGroup(t *testing.T) {
+	puts := importServer(t, 25, 1)
+	useImportRunner(t, `{"SecretString":"{\"A\":\"1\",\"B\":\"2\"}"}`)
+	_, _, restore := main.SwapIO(t)
+	defer restore()
+	if code := main.Run([]string{"env", "import", "aws-sm:prod/stripe", "--secret-group", "stripe"}); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	if got := strings.Join(puts(), ","); got != "A" {
+		t.Fatalf("PUT keys = %q, want A", got)
+	}
+}
+
+func TestEnvImportRefusesBadInput(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "two targets", args: []string{"env", "import", "doppler:shop/prd", "--app", "hello", "--secret-group", "stripe"}},
+		{name: "flag-like source", args: []string{"env", "import", "vault:-address=x"}},
+		{name: "key off aws", args: []string{"env", "import", "doppler:shop/prd", "--app", "hello", "--key", "X"}},
+		{name: "restart project env", args: []string{"env", "import", "doppler:shop/prd", "--project-env", "shop/prod", "--restart"}},
+		{name: "no source", args: []string{"env", "import", "--app", "hello"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			puts := importServer(t, 25, 1)
+			runner := useImportRunner(t, dopplerOut)
+			_, _, restore := main.SwapIO(t)
+			defer restore()
+			if code := main.Run(tt.args); code == 0 {
+				t.Fatal("accepted")
+			}
+			if runner.name != "" || len(puts()) != 0 {
+				t.Fatalf("ran %q or wrote before refusing", runner.name)
+			}
+		})
+	}
+}
+
+var _ secretimport.Runner = (*fakeImportRunner)(nil)
