@@ -25,6 +25,7 @@ const ProducerOutboxManagedPostgresCapTemplate = "managed_postgres_cap"
 const ProducerOutboxManagedPostgresRestoreSlotTemplate = "managed_postgres_restore_slot"
 const ProducerOutboxManagedPostgresPlanExcessTemplate = "managed_postgres_plan_excess"
 const ProducerOutboxManagedPostgresAwakeTemplate = "managed_postgres_awake"
+const ProducerOutboxSecretRotationDueTemplate = "secret_rotation_due"
 const ProducerOutboxAccountRestoredTemplate = "account_restored"
 const ProducerOutboxPaymentFailedTemplate = "payment_failed"
 const ProducerOutboxMFAEnabledAlertTemplate = "mfa_enabled"
@@ -68,6 +69,9 @@ func (s *Service) managedPostgresPlanExcessOutboxEnabled() bool {
 }
 func (s *Service) managedPostgresAwakeOutboxEnabled() bool {
 	return s.producerOutboxEnabled() && s.ManagedPostgresAwakeOutboxEnabled != nil && s.ManagedPostgresAwakeOutboxEnabled()
+}
+func (s *Service) secretRotationDueOutboxEnabled() bool {
+	return s.producerOutboxEnabled() && s.SecretRotationDueOutboxEnabled != nil && s.SecretRotationDueOutboxEnabled()
 }
 
 func (s *Service) accountRestoredOutboxEnabled() bool {
@@ -137,6 +141,8 @@ func (s *Service) producerOutboxContext(ctx context.Context, header http.Header)
 			gate = s.managedPostgresPlanExcessOutboxEnabled
 		case ProducerOutboxManagedPostgresAwakeTemplate:
 			gate = s.managedPostgresAwakeOutboxEnabled
+		case ProducerOutboxSecretRotationDueTemplate:
+			gate = s.secretRotationDueOutboxEnabled
 		case ProducerOutboxAccountRestoredTemplate:
 			gate = s.accountRestoredOutboxEnabled
 		case ProducerOutboxPaymentFailedTemplate:
@@ -150,7 +156,7 @@ func (s *Service) producerOutboxContext(ctx context.Context, header http.Header)
 		case ProducerOutboxMFARecoveryAlertTemplate:
 			gate = s.mfaRecoveryAlertOutboxEnabled
 		default:
-			if !s.verificationOutboxEnabled() && !s.passwordResetOutboxEnabled() && !s.magicLinkOutboxEnabled() && !s.mfaRecoveryAlertOutboxEnabled() && !s.mfaDisableOutboxEnabled() && !s.mfaDisabledAlertOutboxEnabled() && !s.passwordChangedAlertOutboxEnabled() && !s.mfaEnabledAlertOutboxEnabled() && !s.paymentFailedOutboxEnabled() && !s.accountRestoredOutboxEnabled() && !s.accountSuspendedOutboxEnabled() && !s.nonpaymentDeletionOutboxEnabled() && !s.quotaWarningOutboxEnabled() && !s.subscriptionEndedOutboxEnabled() && !s.deploymentFailedOutboxEnabled() && !s.managedPostgresCapOutboxEnabled() && !s.managedPostgresRestoreSlotOutboxEnabled() && !s.managedPostgresPlanExcessOutboxEnabled() && !s.managedPostgresAwakeOutboxEnabled() && !s.agentRunDeliveredOutboxEnabled() {
+			if !s.verificationOutboxEnabled() && !s.passwordResetOutboxEnabled() && !s.magicLinkOutboxEnabled() && !s.mfaRecoveryAlertOutboxEnabled() && !s.mfaDisableOutboxEnabled() && !s.mfaDisabledAlertOutboxEnabled() && !s.passwordChangedAlertOutboxEnabled() && !s.mfaEnabledAlertOutboxEnabled() && !s.paymentFailedOutboxEnabled() && !s.accountRestoredOutboxEnabled() && !s.accountSuspendedOutboxEnabled() && !s.nonpaymentDeletionOutboxEnabled() && !s.quotaWarningOutboxEnabled() && !s.subscriptionEndedOutboxEnabled() && !s.deploymentFailedOutboxEnabled() && !s.managedPostgresCapOutboxEnabled() && !s.managedPostgresRestoreSlotOutboxEnabled() && !s.managedPostgresPlanExcessOutboxEnabled() && !s.managedPostgresAwakeOutboxEnabled() && !s.secretRotationDueOutboxEnabled() && !s.agentRunDeliveredOutboxEnabled() {
 				return ctx, ErrDisabled
 			}
 			return ctx, ErrInvalid
