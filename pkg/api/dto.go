@@ -568,6 +568,11 @@ type ServiceReliabilityPolicy struct {
 type CreateAppRequest struct {
 	// ProjectID places a new app in an existing project in the same workspace.
 	ProjectID string `json:"project_id,omitempty"`
+	// ManagedKind "auth" creates the app for Gregale Auth (`gregale auth
+	// create`): up to ExemptAuthAppsPerAccount such apps run outside the
+	// plan's deployed apps, and one deploys only with a ready auth database
+	// binding (ADR-20261206194000). Requires the application_auth gate.
+	ManagedKind string `json:"managed_kind,omitempty"`
 	Slug      string `json:"slug"`
 	// Visibility controls public versus authenticated private ingress. Empty
 	// defaults to public; internal is available on every plan.

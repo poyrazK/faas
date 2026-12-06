@@ -1524,6 +1524,7 @@ type App struct {
 	SandboxTemplate                   bool
 	OwnerHomeNodeID                   pgtype.UUID
 	RouteOfAppID                      pgtype.UUID
+	ManagedKind                       pgtype.Text
 }
 
 type AppApiRoute struct {

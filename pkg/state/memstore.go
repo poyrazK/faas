@@ -5805,6 +5805,17 @@ func (m *MemStore) prepareAppIfUnderQuotaLocked(app App, limits api.Limits, apps
 	if m.slugHeldLocked(app.Slug, app.AccountID) {
 		return App{}, ErrConflict
 	}
+	// An Auth app past the exempt allowance is created as a plain app
+	// (ADR-20261206194000), as PgStore does.
+	if app.ManagedKind == AppManagedKindAuth {
+		_, personal, err := m.resolveAppQuotaLocked(&app, limits)
+		if err != nil {
+			return App{}, err
+		}
+		if countAppQuotaIn(app, personal, QuotaErrorKindAuthApps, apps) >= api.ExemptAuthAppsPerAccount {
+			app.ManagedKind = ""
+		}
+	}
 	// 2. Authoritative count under the same lock.
 	if err := m.checkAppQuotaDeltaInLocked(app, limits, 1, apps); err != nil {
 		return App{}, err

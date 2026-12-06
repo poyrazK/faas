@@ -1,0 +1,51 @@
+# ADR-20261206194000 · Gregale Auth fits the Free plan
+
+- **Status:** accepted (owner 2026-12-06: "make it fit Free"; one exempt Auth app; builder injects the runner base)
+- **Date:** 2026-12-06
+- **Scope:** `pkg/state` app quota counts, apid app creation and deploy admission, `pkg/api` (`CreateAppRequest`, limits), `cmd/gregale` (`auth create`, `auth init`), builderd Dockerfile builds, `cmd/gregale/templates/auth`
+- **Related:** ADR-1190 (Gregale Auth), ADR-1500 (shared runtime bases for source-built container apps), ADR-147 (full-rootfs images), ADR-20261205152258 (shared upstream bases), spec §4.2 (deploy-time quotas), §4.6 (two-drive rootfs)
+
+## Context
+
+A customer on Free cannot run Gregale Auth today. Measured on production on 2026-12-06:
+
+1. **App count.** Free allows one deployed app (`Limits.DeployedApps`), and an Auth app is an ordinary app. On Free it takes the only slot, so the customer's own app can't deploy beside it. apid checks the quota when the app is created (`createAppIfUnderQuotaTx`), before the Auth app has its database binding.
+2. **App layer.** The Auth app's layer is 314 MB (storage rollup, prod canary run 8), and Free's cap is 256 MB (`AppLayerMaxMB`). The template's Dockerfile builds on `node:22-bookworm-slim`, and Dockerfile images are not matched against a Gregale runner base. imaged compares a container app (`runtime: ""`) only with `base-minimal`, falls back to a full rootfs (ADR-147), and the whole Node base lands in the layer.
+3. **RAM.** An Auth app scaled to 256 MB (Free's RAM) served 40/40 sign-ups and sign-ins, 8 concurrent bcrypt sign-ins and a key rotation, with no OOM. RAM needs no change.
+
+## Decision
+
+### 1. One Auth app per account doesn't count against the deployed-app limit
+
+- `apps.managed_kind` is a new nullable column, `CHECK (managed_kind IN ('auth'))`, set only at creation.
+- `POST /v1/apps` takes `managed_kind: "auth"` (`omitempty`). `gregale auth create` and `auth init` send it. No other client needs to.
+- Every deployed-app count skips **at most one** active or evicted-cold app with `managed_kind = 'auth'` per quota owner (personal account or organization). That covers the authoritative count in `checkResolvedAppQuotaTx`, `CountDeployedApps` and the project-plan counts. A second Auth app counts like any other app.
+- Abuse ceiling: an auth-kind app may deploy only while it holds a `ready` managed-Postgres binding with `access = 'auth'`. Deploy admission refuses otherwise with `auth_app_binding_required`. In the worst case a customer gets one extra app on its plan, which must hold an Auth database credential. Its running time still counts toward the plan's GB-h quota, and it is billed like any app (§4.7: plan RAM + 8 MB per running second).
+- The limit stays in `pkg/api/limits.go` as `ExemptAuthAppsPerAccount = 1`, so it is never inlined.
+
+### 2. Dockerfile builds can build on a Gregale runner base by name
+
+- A Dockerfile can declare `ARG GREGALE_RUNNER_<RUNTIME>` (for example `GREGALE_RUNNER_NODE22`) and use it in a `FROM`.
+- builderd fills the argument with the runner base reference imaged resolves for that runtime: `imaged.ResolveDeployBaseRef`, the operator's `FAAS_DEPLOY_BASE_REF_<RUNTIME>` pin.
+- builderd records the runtime as the build's shared runtime, as ADR-1500 does for source builds. The deployment's `RuntimeBase` then reaches imaged, which builds the layer above that base, and schedd boots that base as drive0.
+- A customer can't set a `GREGALE_RUNNER_*` argument with `--build-arg`; it is refused as reserved.
+- A Dockerfile that doesn't declare the argument builds exactly as before.
+- The Auth template builds `FROM ${GREGALE_RUNNER_NODE22}`. Only GoTrue, the front's code and dependencies, and guest-init stay in its layer, about 100 MB instead of 314 MB. A base release changes nothing for the template, because the argument always names the base the node will boot.
+
+### 3. RAM stays as it is
+
+An Auth app keeps the plan's RAM. On Free it runs at 256 MB, verified as above.
+
+## Consequences
+
+- A Free account can run its own app and one Auth app.
+- A Free account may now run two VMs. The Auth app parks when idle like any app (zero resident RAM, invariant 4), and its running time counts toward the same 20 GB-h. What's new is disk: one more app layer (about 100 MB after §2) and its snapshot.
+- **The financial model's Free row says one deployed app.** The owner updates `ex44_faas_financial_model.xlsx` to "1 app + 1 Auth app" with the added disk before the gate opens for Free accounts. Until then `FAAS_APPLICATION_AUTH_ACCOUNTS` keeps Auth dark.
+- Any customer Dockerfile can opt into a runner base with §2, which also helps their layer fit their plan.
+- `managed_kind` is a customer-intent column, so apid is its only writer (spec ownership rules).
+
+## Slices
+
+1. This ADR, plus §1: migration, sqlc counts, MemStore, apid create and deploy admission, CLI `managed_kind`, limits entry, docs (`docs/application-auth.md`, plan limits page).
+2. §2 builderd: reserved build arg, shared runtime for declared `GREGALE_RUNNER_*`, metal test that a Dockerfile `FROM ${GREGALE_RUNNER_NODE22}` deploys two-drive.
+3. Auth template on `GREGALE_RUNNER_NODE22`. A prod canary on a Free fixture account (enabled by platform flag for that account only) checks that the layer is ≤ 256 MB and that a second app deploys beside it.

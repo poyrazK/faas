@@ -19321,6 +19321,11 @@ const (
 	// AuthKeyChangeWait bounds how long `gregale auth keys` waits for the
 	// restarted Auth app to publish a key change.
 	AuthKeyChangeWait = 5 * time.Minute
+	// ExemptAuthAppsPerAccount is how many apps created for Gregale Auth
+	// (`managed_kind: "auth"`) a quota owner runs outside its plan's
+	// DeployedApps, so Auth fits beside the one app a Free account deploys
+	// (ADR-20261206194000). A further Auth app counts like any other app.
+	ExemptAuthAppsPerAccount = 1
 	// AuthVerifierMinRefetch is the least time between two JWKS fetches by
 	// Gregale's verifiers (the Data API, the auth SDKs) when a token names an
 	// unknown key. `gregale auth keys rotate` waits this long after the

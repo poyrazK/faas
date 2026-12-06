@@ -576,6 +576,10 @@ const (
 	// Redis caches (their apps) than api.RedisCachesMax (ADR-20261116192126
 	// amendment 4).
 	QuotaErrorKindRedisCaches QuotaErrorKind = "redis_caches"
+	// QuotaErrorKindAuthApps counts Gregale Auth apps against
+	// api.ExemptAuthAppsPerAccount (ADR-20261206194000). Creation never
+	// reports it: an Auth app past the allowance is created as a plain app.
+	QuotaErrorKindAuthApps QuotaErrorKind = "auth_apps"
 )
 
 type QuotaError struct {

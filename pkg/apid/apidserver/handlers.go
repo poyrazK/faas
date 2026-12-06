@@ -304,6 +304,9 @@ func (s *server) createAppInOrg(w http.ResponseWriter, r *http.Request, acct sta
 	if prob == nil {
 		prob = s.blockedAppNameProblem(acct.ID, app.Slug)
 	}
+	if prob == nil {
+		app.ManagedKind, prob = s.createAppManagedKind(r, acct, req)
+	}
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -395,6 +398,30 @@ func (s *server) createAppInOrg(w http.ResponseWriter, r *http.Request, acct sta
 
 // buildApp applies defaults and validates a create request, returning the App to
 // persist or a *Problem describing the first violation.
+// createAppManagedKind validates CreateAppRequest.ManagedKind. Only "auth"
+// exists, for a plain app while the application_auth gate is on: it buys an
+// exemption from DeployedApps (ADR-20261206194000), so it is not offered
+// while Auth is dark.
+func (s *server) createAppManagedKind(r *http.Request, acct state.Account, req api.CreateAppRequest) (string, *api.Problem) {
+	switch req.ManagedKind {
+	case "":
+		return "", nil
+	case state.AppManagedKindAuth:
+		if req.Type != "" && req.Type != string(state.AppTypeApp) {
+			return "", api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
+				"Invalid managed kind", "managed_kind auth is only valid for type app")
+		}
+		if !s.applicationAuthEnabled(flagSubject(r, acct)) {
+			return "", api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
+				"Invalid managed kind", "Gregale Auth is not available to this account")
+		}
+		return state.AppManagedKindAuth, nil
+	default:
+		return "", api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
+			"Invalid managed kind", fmt.Sprintf("managed_kind must be auth or omitted, got %q", req.ManagedKind))
+	}
+}
+
 func (s *server) buildApp(acct state.Account, req api.CreateAppRequest, limits api.Limits) (state.App, *api.Problem) {
 	if api.IsReservedAppSlug(req.Slug) {
 		return state.App{}, api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
