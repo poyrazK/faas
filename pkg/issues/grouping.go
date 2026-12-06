@@ -7,11 +7,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -51,8 +53,13 @@ func Normalize(in api.IssueEvent, now time.Time, limits api.IssueLimits) (api.Is
 	if _, err := uuid.Parse(in.EventID); err != nil {
 		return in, "", "", errors.New("event_id must be a UUID")
 	}
-	if in.OccurredAt.IsZero() || in.OccurredAt.After(now.Add(api.IssueMaxClockSkew)) || in.OccurredAt.Before(now.AddDate(0, 0, -limits.RetentionDays)) {
-		return in, "", "", errors.New("occurred_at must be within retention and clock-skew bounds")
+	switch {
+	case in.OccurredAt.IsZero():
+		return in, "", "", errors.New("occurred_at is required (an RFC 3339 timestamp)")
+	case in.OccurredAt.After(now.Add(api.IssueMaxClockSkew)):
+		return in, "", "", fmt.Errorf("occurred_at is more than %s in the future; check the reporter's clock", api.IssueMaxClockSkew)
+	case in.OccurredAt.Before(now.AddDate(0, 0, -limits.RetentionDays)):
+		return in, "", "", fmt.Errorf("occurred_at is older than the plan's %d-day issue retention", limits.RetentionDays)
 	}
 	if in.SourceKind == "" {
 		in.SourceKind = "exception"
@@ -114,7 +121,7 @@ func Normalize(in api.IssueEvent, now time.Time, limits api.IssueLimits) (api.Is
 		in.Redactions = append(in.Redactions, names...)
 		return value
 	}
-	in.ExceptionType = sanitize(strings.TrimSpace(in.ExceptionType), api.IssueMaxTypeBytes)
+	in.ExceptionType = sanitize(singleLine(in.ExceptionType), api.IssueMaxTypeBytes)
 	in.Message = sanitize(in.Message, api.IssueMessageMaxBytes)
 	in.StackTrace = sanitize(in.StackTrace, api.IssueStackMaxBytes)
 	in.Route = sanitize(in.Route, api.IssueMaxTypeBytes)
@@ -170,6 +177,26 @@ func Normalize(in api.IssueEvent, now time.Time, limits api.IssueLimits) (api.Is
 	return in, fingerprint, title, nil
 }
 
+// singleLine folds line breaks, tabs and other control characters into
+// single spaces: exception types and titles are one-line labels in lists,
+// tables and notifications (Issues hunt r117).
+func singleLine(value string) string {
+	var b strings.Builder
+	space := false
+	for _, r := range value {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			space = b.Len() > 0
+			continue
+		}
+		if space {
+			b.WriteByte(' ')
+			space = false
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 func groupingResult(in api.IssueEvent) (string, string) {
 	decision := decideGrouping(in, GroupingVersionFor(in))
 	fingerprint := groupingFingerprint(decision.parts, decision.explanation.GroupingVersion)
@@ -180,7 +207,7 @@ func groupingResult(in api.IssueEvent) (string, string) {
 	if in.SourceKind == "http" && in.HTTPStatus != 0 {
 		title = httpIssueTitle(in)
 	}
-	title, _ = redact.New(api.IssueMessageMaxBytes).Apply(title)
+	title, _ = redact.New(api.IssueMessageMaxBytes).Apply(singleLine(title))
 	// Redaction and its truncation marker can expand the output past the
 	// database title limit even when each submitted field is within bounds.
 	title = safetext.Truncate(title, api.IssueMessageMaxBytes)
@@ -272,10 +299,15 @@ func PayloadDigest(in api.IssueEvent) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// RegressionClockSkew is how far a reporter's clock may run behind apid's
+// before an occurrence after the resolution reads as late delivery (r125: an
+// event 35 ms "before" resolved_at did not regress the issue).
+const RegressionClockSkew = 5 * time.Second
+
 // Recurs excludes late delivery and occurrences from older, co-serving releases.
 func Recurs(issue api.Issue, deployment string, occurred time.Time, newerRelease ...bool) bool {
 	sameOrNewer := deployment == issue.FixedDeploymentID || (len(newerRelease) > 0 && newerRelease[0])
-	return issue.State == "resolved" && issue.ResolvedAt != nil && occurred.After(*issue.ResolvedAt) && sameOrNewer
+	return issue.State == "resolved" && issue.ResolvedAt != nil && occurred.After(issue.ResolvedAt.Add(-RegressionClockSkew)) && sameOrNewer
 }
 
 // Preserve source directories so two same-named modules cannot collapse.

@@ -1200,11 +1200,19 @@ func cmdAppDispatch(args []string) int {
 		case "costs":
 			return cmdAppCosts(slug, commandArgs)
 		case subRename:
-			if len(args) != 3 {
+			// Rename does not prompt; --yes is accepted for scripts that pass
+			// it to every mutating command (r145: it printed bare usage).
+			renameArgs := make([]string, 0, len(args))
+			for _, a := range args {
+				if a != "--yes" && a != "-y" {
+					renameArgs = append(renameArgs, a)
+				}
+			}
+			if len(renameArgs) != 3 {
 				PrintUsage(os.Stderr, "usage: gregale app <slug> rename <new-slug>", "apps")
 				return 1
 			}
-			return cmdAppRename(slug, args[2])
+			return cmdAppRename(slug, renameArgs[2])
 		case subRestart:
 			return cmdAppRestart(slug, commandArgs)
 		case subExec:
