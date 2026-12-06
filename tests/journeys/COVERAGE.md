@@ -19,6 +19,16 @@ expiry, rotation, catalog drift and revocation. See the
 It does not certify external OAuth provider login/refresh or API/bridge restart
 recovery; local preparation checks do not establish deployed acceptance.
 
+Scenario tests (`gregale test`, preview behind `scenario_tests`) have
+`TestScenarioTests` (full tier): `validate` (offline manifest check),
+`preflight` (opt-in and developer-slot checks; skips when the account has not
+joined the preview), `passing_run` (a warm real-VM run of the probe reports
+`passed` and writes `--report`; logs `scenario_test_warm_run_s`),
+`failing_run` (a failed expectation exits non-zero and names it) and
+`sessions_removed` (no developer session left). Not covered: cold and
+restored profiles, services, chaos, managed PostgreSQL and buckets, suites
+and the contained rehearsal features.
+
 Gregale Flags (inventory row 154, internal behind `customer_flags`) has
 `TestFeatureFlagsJourney`: a project app evaluating flags with the Node
 runtime SDK, a customer rule served to one verified customer (API key),
