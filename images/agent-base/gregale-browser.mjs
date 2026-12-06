@@ -1386,7 +1386,7 @@ export async function actOn(port, args, dialogs = null) {
     // dialog stays open is reported instead of hanging the action.
     const armedTab = target.id;
     let onBlocked;
-    const blocked = new Promise((r) => (onBlocked = r));
+    const dialogBlock = new Promise((r) => (onBlocked = r));
     if (dialogs) {
       if (args.dialog) {
         await dialogs.arm(armedTab, args.dialog.accept, args.dialog.text);
@@ -1618,7 +1618,7 @@ export async function actOn(port, args, dialogs = null) {
       return page;
     })();
     work.catch(() => {});
-    const out = await Promise.race([work, blocked.then((d) => ({ [DIALOG_BLOCKED]: d }))]);
+    const out = await Promise.race([work, dialogBlock.then((d) => ({ [DIALOG_BLOCKED]: d }))]);
     if (out && out[DIALOG_BLOCKED]) {
       return await dialogBlocked(port, target, out[DIALOG_BLOCKED]);
     }
