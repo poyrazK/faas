@@ -76,6 +76,34 @@ func New(cap int) *Redactor {
 // regexes each time dominated that path.
 var sharedDefaultPatterns = sync.OnceValue(defaultPatterns)
 
+// groupingStableExcluded names the rules added after Issues fingerprints
+// were first computed (2026-12-06, hunt r139). Grouping keeps hashing text
+// redacted without them, so an existing issue whose message carries such a
+// secret keeps its fingerprint; stored text still uses every rule.
+var groupingStableExcluded = map[string]bool{
+	"private_key": true, "url_credentials": true, "aws_access_key": true, "vendor_token": true,
+	"ai_api_key": true, "gregale_token": true, "secret_value": true, "phone": true,
+}
+
+var sharedGroupingPatterns = sync.OnceValue(func() []Pattern {
+	var out []Pattern
+	for _, p := range sharedDefaultPatterns() {
+		if !groupingStableExcluded[p.Name] {
+			out = append(out, p)
+		}
+	}
+	return out
+})
+
+// NewGroupingStable is New with the rule set Issues fingerprints were
+// defined over. Use it only for text that is hashed, never stored or shown.
+func NewGroupingStable(cap int) *Redactor {
+	if cap <= 0 {
+		cap = 4096
+	}
+	return &Redactor{patterns: sharedGroupingPatterns(), cap: cap}
+}
+
 // Default returns the canonical ADR-096 pattern set. Exposed so
 // the wire-side grep tripwire (handlers_app_errors_security_test.go)
 // can re-check the output against the same regexes the writer used.
