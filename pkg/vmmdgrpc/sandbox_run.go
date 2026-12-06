@@ -922,6 +922,13 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 			return fcvm.SandboxWakeRequest{}, invalid("device goes with a browser session and must be valid: " + msg)
 		}
 	}
+	if start.GetBrowserCaptureBodies() {
+		// ADR-20261206083500 §3.
+		if !wake.Browser {
+			return fcvm.SandboxWakeRequest{}, invalid("browser_capture_bodies goes with a browser session")
+		}
+		wake.CaptureBodies = true
+	}
 	if len(wake.EgressProxySealed) > 0 && wake.Network != api.SandboxNetworkWeb {
 		return fcvm.SandboxWakeRequest{}, invalid("egress_proxy needs network_mode web")
 	}
@@ -1232,6 +1239,21 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		}
 		argv = append(argv, "--direction", a.GetDirection())
 	case "back", "snapshot":
+	case api.SandboxBrowserActionNetwork, api.SandboxBrowserActionConsole, api.SandboxBrowserActionNetworkBody, api.SandboxBrowserActionHAR:
+		// ADR-20261206083500 §4: each field is a flag the kind takes, the URL
+		// filter one value after "--".
+		var c api.SandboxBrowserCapture
+		if p := a.GetCapture(); p != nil {
+			c = api.SandboxBrowserCapture{Limit: int(p.GetLimit()), After: p.GetAfter(), URLContains: p.GetUrlContains(),
+				ErrorsOnly: p.GetErrorsOnly(), Level: p.GetLevel(), Entry: p.GetEntry(), Path: p.GetPath()}
+		}
+		if a.GetScreenshot() {
+			return nil, 0, 0, a.GetKind() + " reads the capture and takes no screenshot"
+		}
+		if problem := api.ValidateSandboxBrowserCapture(a.GetKind(), c); problem != "" {
+			return nil, 0, 0, problem
+		}
+		argv = append(argv, sandboxCaptureFlags(a.GetKind(), c)...)
 	case api.SandboxBrowserActionMCP:
 		// ADR-20261202083459 §4: the tool is a flag from a closed set; its
 		// arguments are one JSON object after "--", with only the names
@@ -1251,6 +1273,38 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		return nil, 0, 0, "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
 	return argv, timeout, a.GetMaxOutputBytes(), ""
+}
+
+// sandboxCaptureFlags are a validated capture read's flags for
+// gregale-browser act (ADR-20261206083500 §4).
+func sandboxCaptureFlags(kind string, c api.SandboxBrowserCapture) []string {
+	var out []string
+	switch kind {
+	case api.SandboxBrowserActionNetwork, api.SandboxBrowserActionConsole:
+		out = append(out, "--after", strconv.FormatInt(c.After, 10))
+		if c.Limit > 0 {
+			out = append(out, "--limit", strconv.Itoa(c.Limit))
+		}
+		if kind == api.SandboxBrowserActionConsole {
+			if c.Level != "" {
+				out = append(out, "--level", c.Level)
+			}
+			return out
+		}
+		if c.ErrorsOnly {
+			out = append(out, "--errors")
+		}
+		if c.URLContains != "" {
+			out = append(out, "--", c.URLContains)
+		}
+	case api.SandboxBrowserActionNetworkBody:
+		out = append(out, "--entry", strconv.FormatInt(c.Entry, 10))
+	case api.SandboxBrowserActionHAR:
+		if c.Path != "" {
+			out = append(out, "--path", c.Path)
+		}
+	}
+	return out
 }
 
 // sandboxActionKeys are the keys press takes, as gregale-browser's ACT_KEYS.

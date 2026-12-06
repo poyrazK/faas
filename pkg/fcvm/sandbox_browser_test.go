@@ -237,3 +237,19 @@ func TestBrowserStartCommandCarriesDevice(t *testing.T) {
 		t.Errorf("an invalid device reached the start command: %q", got)
 	}
 }
+
+// adr: 20261206083500 §3 — a session that keeps bodies says so, with its
+// plan's body budget, in the start command's environment; one that does not
+// adds nothing.
+func TestBrowserStartCommandCarriesCaptureBodies(t *testing.T) {
+	req := sandboxBrowserCommands(SandboxWakeRequest{Plan: api.PlanPro, Browser: true, CaptureBodies: true})
+	if !strings.HasPrefix(req.StartCmd, "GREGALE_BROWSER_CAPTURE_BODIES=1 GREGALE_BROWSER_CAPTURE_BODIES_MB=32 GREGALE_BROWSER_DOWNLOAD_MAX_MB=") {
+		t.Errorf("start command %q does not keep bodies", req.StartCmd)
+	}
+	if req := sandboxBrowserCommands(SandboxWakeRequest{Plan: api.PlanPro, Browser: true}); strings.Contains(req.StartCmd, "CAPTURE") {
+		t.Errorf("a session that keeps no bodies asks for them: %q", req.StartCmd)
+	}
+	if got := sandboxCaptureEnv(api.PlanFree, true); got != "" {
+		t.Errorf("a plan without a body budget keeps bodies: %q", got)
+	}
+}

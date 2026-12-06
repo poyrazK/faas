@@ -30,6 +30,8 @@ type fakeBrowse struct {
 	// lifetimeS and maxActions its caps.
 	egressProxy           string
 	lifetimeS, maxActions int
+	// captureBodies is open's capture_bodies (ADR-20261206083500).
+	captureBodies bool
 }
 
 func (f *fakeBrowse) admit(_ context.Context, _ state.Account, url string, maxChars int,
