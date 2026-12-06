@@ -17,6 +17,9 @@ Connect from inside the sandbox with these development URLs.
 
 Both servers listen on loopback. Postgres data and its write-ahead log use
 the workspace volume in persistent sessions and disk-backed scratch under
-`/home/app` in ephemeral sessions. The services own the `.sandbox-services` directory
-and clear their data on each fresh boot. Keep any database backups you need
-across fresh boots elsewhere under `/workspace`.
+`/home/app` in ephemeral sessions. Postgres reopens the same database after a
+service restart or a cold resume with its persistent volume. Run
+`sandbox-services start` inside the session to restart the pair after a service exits.
+
+Server-side workspace snapshots skip the `.sandbox-services` directory. Use
+`pg_dump` to save a portable Postgres backup elsewhere under `/workspace`.

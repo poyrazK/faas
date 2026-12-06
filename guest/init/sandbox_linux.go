@@ -46,6 +46,11 @@ func runSandboxGuest(log *slog.Logger) error {
 		log.Error("sandbox: prepare workspace", "err", err)
 		return err
 	}
+	archiveExclude, err := readWorkspaceArchiveExclude()
+	if err != nil {
+		log.Error("sandbox: workspace archive exclusion", "err", err)
+		return err
+	}
 	// A cold-booted session's drive1 is already its plan's size, so grow the
 	// filesystem before a template's start command can fill it; vmmd's later
 	// grow_workspace then finds nothing to do. A restored session never
@@ -79,6 +84,7 @@ func runSandboxGuest(log *slog.Logger) error {
 		log.Warn("sandbox: resume listener unavailable", "err", err)
 	}
 	srv := newSandboxServer(sandboxWorkspace, sandboxHome, sandboxUID, runner, log)
+	srv.workspaceArchiveExclude = archiveExclude
 	srv.templateStarted.Store(started)
 	// A recording's segments go here; without it gregale-browser records
 	// nothing and says so (ADR-20261201081510 §4).

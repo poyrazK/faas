@@ -16,7 +16,8 @@ RUN apk upgrade --no-cache && \
     sed -i -e 's/^node:/app:/' -e '/^app:/s#/home/node:#/home/app:#' /etc/passwd && \
     sed -i 's/^node:/app:/' /etc/group && \
     mv /home/node /home/app && \
-    mkdir -p /workspace && chown 1000:1000 /workspace
+    mkdir -p /workspace /etc/faas && chown 1000:1000 /workspace && \
+    printf '%s\n' '.sandbox-services' > /etc/faas/workspace-archive-exclude
 
 COPY --chmod=0755 sandbox-services.sh /usr/local/bin/sandbox-services
 

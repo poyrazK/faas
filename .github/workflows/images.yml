@@ -783,7 +783,7 @@ jobs:
         shell: bash
         run: |
           pin_pattern='^(FROM |ARG NPM_(VERSION|SHA256)=)'
-          lfs_pin_pattern='^ARG GIT_LFS_(VERSION|SHA256)='
+          lfs_pin_pattern='^ARG GIT_LFS_[A-Z0-9_]+='
           agent_pins=$(grep -E "$pin_pattern" images/agent-base.Dockerfile)
           agent_lfs_pins=$(grep -E "$lfs_pin_pattern" images/agent-base.Dockerfile)
           locked_dockerfiles=$(jq -er '.pinned[].dockerfile' images/Dockerfile.lock)
@@ -800,7 +800,7 @@ jobs:
             fi
             if [[ "$template" == sandbox-dev &&
                   "$(grep -E "$lfs_pin_pattern" "$dockerfile")" != "$agent_lfs_pins" ]]; then
-              echo "::error file=$dockerfile::Update the Git LFS version and checksum to match agent-base."
+              echo "::error file=$dockerfile::Update the Git LFS source and build pins to match agent-base."
               exit 1
             fi
             docker buildx build --platform linux/amd64 --load \
@@ -828,7 +828,7 @@ jobs:
           done
           exit "$scan_status"
 
-      - name: Start template databases and run a query
+      - name: Check template database startup and recovery
         shell: bash
         run: |
           check_databases() {
@@ -836,31 +836,41 @@ jobs:
             shift
             docker run --rm -i --network none --tmpfs /tmp:mode=1777 \
               -e "EXPECTED_SCRATCH=$scratch_dir" "$@" sandbox-services:ci /bin/bash -es <<'SMOKE'
-          mkdir -p "$EXPECTED_SCRATCH/data"
-          touch "$EXPECTED_SCRATCH/data/stale"
-          sandbox-services start &
-          services=$!
+          start_services() {
+            sandbox-services start &
+            services=$!
+            for ((attempt = 0; attempt < 60; attempt++)); do
+              if sandbox-services ready; then
+                return 0
+              fi
+              kill -0 "$services" || return 1
+              sleep 1
+            done
+            echo "sandbox template databases did not become ready" >&2
+            return 1
+          }
+
+          mkdir -p "$EXPECTED_SCRATCH/data/.postgres-init"
+          touch "$EXPECTED_SCRATCH/data/.postgres-init/stale"
           trap 'kill "$services" 2>/dev/null || true; wait "$services" 2>/dev/null || true' EXIT
           export PGHOST=127.0.0.1 PGUSER=app PGDATABASE=postgres
-          for ((attempt = 0; attempt < 60; attempt++)); do
-            if sandbox-services ready; then
-              data_dir=$(psql -Atqc 'show data_directory')
-              test "$data_dir" = "$EXPECTED_SCRATCH/data/postgres"
-              test -d "$data_dir/pg_wal"
-              test ! -e "$EXPECTED_SCRATCH/data/stale"
-              psql -v ON_ERROR_STOP=1 -c 'create table smoke as select 1 as value'
-              test "$(psql -Atqc 'select value from smoke')" = 1
-              kill "$services"
-              wait "$services"
-              trap - EXIT
-              test ! -e "$EXPECTED_SCRATCH/data"
-              exit 0
-            fi
-            kill -0 "$services"
-            sleep 1
-          done
-          echo "sandbox template databases did not become ready" >&2
-          exit 1
+          start_services
+          data_dir=$(psql -Atqc 'show data_directory')
+          test "$data_dir" = "$EXPECTED_SCRATCH/data/postgres"
+          test -d "$data_dir/pg_wal"
+          test ! -e "$EXPECTED_SCRATCH/data/.postgres-init"
+          psql -v ON_ERROR_STOP=1 -c 'create table smoke as select 1 as value'
+          valkey-cli -h 127.0.0.1 shutdown nosave
+          if wait "$services"; then
+            echo "the supervisor must report an unexpected daemon exit" >&2
+            exit 1
+          fi
+          test -s "$data_dir/PG_VERSION"
+          start_services
+          test "$(psql -Atqc 'select value from smoke')" = 1
+          kill "$services"
+          wait "$services"
+          trap - EXIT
           SMOKE
           }
           check_databases /home/app/.sandbox-services

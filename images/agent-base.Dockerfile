@@ -39,9 +39,13 @@ FROM mirror.gcr.io/library/node:22-alpine@sha256:12f54cafa58d0e96554ae05871e2966
 ARG NPM_VERSION=11.21.2
 ARG NPM_SHA256=8ad8563b81e71b90ef405b140bccf3ba9b5e7884ab210bd49ee4e2f4bc6f61f5
 
-# Upstream Linux amd64 Git LFS includes the CVE-2026-105802 and CVE-2026-105803 fixes.
+# Git LFS 3.8.1 fixes CVE-2026-105802 and CVE-2026-105803. Build that release
+# with patched x/net to also clear GO-2026-6612.
 ARG GIT_LFS_VERSION=3.8.1
-ARG GIT_LFS_SHA256=e72cf723a4a660438862282e8aecf3885fc8123e88bfcad534cf6b941a354b75
+ARG GIT_LFS_SHA256=1939307bef808580f7c8954ede7072889d7e76721f5d6fdc4ab110bf907330ab
+ARG GIT_LFS_REVISION=a662a6db
+ARG GIT_LFS_GO_VERSION=go1.26.11
+ARG GIT_LFS_X_NET_VERSION=v0.62.0
 
 COPY --chmod=0644 images/agent-base/package.json images/agent-base/package-lock.json /opt/gregale/agents/
 COPY --chmod=0644 pkg/agentpresets/presets.json /usr/share/faas/agent-presets.json
@@ -64,11 +68,18 @@ RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt \
       chromium nss freetype harfbuzz ttf-freefont font-noto-emoji sudo \
       curl build-base python3-dev py3-pip jq openssh-client openssl patch \
       file zip unzip xz zstd sqlite bind-tools && \
+    apk add --no-cache --virtual .git-lfs-build go && \
     curl -fsSL --retry 3 -o /tmp/git-lfs.tar.gz \
-      "https://github.com/git-lfs/git-lfs/releases/download/v${GIT_LFS_VERSION}/git-lfs-linux-amd64-v${GIT_LFS_VERSION}.tar.gz" && \
+      "https://github.com/git-lfs/git-lfs/releases/download/v${GIT_LFS_VERSION}/git-lfs-v${GIT_LFS_VERSION}.tar.gz" && \
     echo "${GIT_LFS_SHA256}  /tmp/git-lfs.tar.gz" | sha256sum -c - && \
-    tar -xOzf /tmp/git-lfs.tar.gz "git-lfs-${GIT_LFS_VERSION}/git-lfs" > /usr/local/bin/git-lfs && \
-    chmod 0755 /usr/local/bin/git-lfs && \
+    tar -xzf /tmp/git-lfs.tar.gz -C /tmp && \
+    (cd "/tmp/git-lfs-${GIT_LFS_VERSION}" && \
+      export GOTOOLCHAIN="${GIT_LFS_GO_VERSION}" GOMODCACHE=/tmp/git-lfs-mod GOCACHE=/tmp/git-lfs-build && \
+      go get "golang.org/x/net@${GIT_LFS_X_NET_VERSION}" && \
+      CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/git-lfs/git-lfs/v3/config.GitCommit=${GIT_LFS_REVISION}" \
+        -o /usr/local/bin/git-lfs ./git-lfs.go) && \
+    rm -rf "/tmp/git-lfs-${GIT_LFS_VERSION}" /tmp/git-lfs-mod /tmp/git-lfs-build /tmp/git-lfs.tar.gz && \
+    apk del .git-lfs-build && \
     git lfs install --system --skip-repo && \
     chmod 0755 /opt/gregale /opt/gregale/agents /opt/gregale/browser /usr/share/faas && \
     cd /opt/gregale/agents && \
