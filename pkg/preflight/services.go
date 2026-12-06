@@ -80,6 +80,9 @@ func assessWorkload(fsys fs.FS, w reposcan.Workload, compose []Finding) Service 
 		service.Profile.DockerfilePath = dockerfile
 	}
 	service.Findings = prefixSources(verdict.Findings, dir)
+	if finding, ok := serviceNodeEntryFinding(fsys, dir, profile); ok {
+		service.Findings = append(service.Findings, finding)
+	}
 	if dockerfile != "" {
 		service.Findings = append(service.Findings, scanDockerfile(fsys, dockerfile)...)
 	}
@@ -88,6 +91,26 @@ func assessWorkload(fsys fs.FS, w reposcan.Workload, compose []Finding) Service 
 		service.Level = worst(service.Level, f.Level)
 	}
 	return service
+}
+
+// serviceNodeEntryFinding runs the library check (nodeEntryFinding) on a Node
+// service below or at the root, with sources made repository-relative.
+func serviceNodeEntryFinding(fsys fs.FS, dir string, profile frameworkprofile.Profile) (Finding, bool) {
+	if profile.Family != "node" {
+		return Finding{}, false
+	}
+	sub := fsys
+	if dir != "" {
+		var err error
+		if sub, err = fs.Sub(fsys, dir); err != nil {
+			return Finding{}, false
+		}
+	}
+	finding, ok := nodeEntryFinding(sub, profile)
+	if !ok {
+		return Finding{}, false
+	}
+	return prefixSources([]Finding{finding}, dir)[0], true
 }
 
 // buildProfile infers a built service's run contract from the directory it
@@ -201,9 +224,15 @@ func scanDockerfile(fsys fs.FS, name string) []Finding {
 	return findings
 }
 
+// scanComposeOrder is reposcan's compose filename preference: it reads the
+// first one present, so only that file's services become workloads.
+var scanComposeOrder = []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}
+
 // composeServiceFindings applies the Compose disqualifiers per service, so a
-// proxy's Docker socket is not charged to the API next to it. Keys are
-// service names.
+// proxy's Docker socket is not charged to the API next to it. It reads the
+// compose file reposcan reads (the first of scanComposeOrder present), so a
+// stale second compose file is not charged to the services. Keys are service
+// names.
 func composeServiceFindings(fsys fs.FS) map[string][]Finding {
 	type service struct {
 		Privileged  any   `yaml:"privileged"`
@@ -211,13 +240,16 @@ func composeServiceFindings(fsys fs.FS) map[string][]Finding {
 		Volumes     []any `yaml:"volumes"`
 	}
 	found := map[string][]Finding{}
-	for _, file := range composeNames {
+	for _, file := range scanComposeOrder {
+		if _, err := fs.Stat(fsys, file); err != nil {
+			continue
+		}
 		var doc struct {
 			Services map[string]service `yaml:"services"`
 		}
 		body := readServiceFile(fsys, file)
 		if body == "" || yaml.Unmarshal([]byte(body), &doc) != nil {
-			continue
+			return found
 		}
 		names := make([]string, 0, len(doc.Services))
 		for name := range doc.Services {
@@ -240,6 +272,7 @@ func composeServiceFindings(fsys fs.FS) map[string][]Finding {
 				}
 			}
 		}
+		return found
 	}
 	return found
 }

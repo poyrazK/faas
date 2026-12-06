@@ -224,3 +224,59 @@ func codeIn(findings []Finding, code string) (Finding, bool) {
 	}
 	return Finding{}, false
 }
+
+// A library kept below the root still gets the node-entry check: answering per
+// service must not skip what the root verdict would have said.
+func TestAssess_ServiceThatOnlyExportsIsFlagged(t *testing.T) {
+	fsys := mapFS(map[string]string{
+		"compose.yml": `services:
+  lib:
+    build: ./packages/lib
+  cache:
+    image: redis:7
+`,
+		"packages/lib/package.json": `{"name":"lib","main":"index.js"}`,
+		"packages/lib/index.js":     "module.exports = require('./lib/core');\n",
+		"packages/lib/lib/core.js":  "module.exports = function core() {};\n",
+	})
+	verdict, err := Assess(fsys)
+	if err != nil {
+		t.Fatalf("Assess: %v", err)
+	}
+	lib := serviceNamed(t, verdict.Services, "lib")
+	f, ok := codeIn(lib.Findings, "node_entry_exports_only")
+	if !ok || lib.Level == LevelGreen || verdict.Level == LevelGreen {
+		t.Fatalf("lib = %+v (verdict %q), want node_entry_exports_only and not green", lib, verdict.Level)
+	}
+	if f.Sources[0] != "packages/lib/index.js" {
+		t.Errorf("sources = %v, want repository-relative", f.Sources)
+	}
+}
+
+// reposcan reads only the first compose file present (compose.yaml first), so
+// a stale docker-compose.yml's disqualifiers are not charged to the services.
+func TestAssess_ComposeFindingsComeFromTheFileTheScanReads(t *testing.T) {
+	fsys := mapFS(map[string]string{
+		"compose.yaml": `services:
+  web:
+    build: ./web
+  cache:
+    image: redis:7
+`,
+		"docker-compose.yml": `services:
+  web:
+    build: ./web
+    privileged: true
+`,
+		"web/package.json": `{"name":"web","scripts":{"start":"node server.js"}}`,
+		"web/server.js":    "require('http').createServer().listen(process.env.PORT, '0.0.0.0')\n",
+	})
+	verdict, err := Assess(fsys)
+	if err != nil {
+		t.Fatalf("Assess: %v", err)
+	}
+	web := serviceNamed(t, verdict.Services, "web")
+	if f, ok := codeIn(web.Findings, "privileged_mode"); ok {
+		t.Errorf("web charged with %+v from the compose file reposcan does not read", f)
+	}
+}
