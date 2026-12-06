@@ -1665,33 +1665,37 @@ type MemStore struct {
 	projectEnvironmentApprovals               map[string]ProjectEnvironmentApproval
 	projectEnvironmentConfigs                 map[string][]ProjectEnvironmentConfig
 	projectEnvironmentSecrets                 map[string]ProjectEnvironmentSecret
-	secretGroups                              map[string]SecretGroup
-	secretGroupValues                         map[string]SecretGroupValue
-	secretRotationPolicies                    map[string]SecretRotationPolicy
-	secretGroupVersions                       map[string][]SecretGroupValueVersion
-	secretGroupLinks                          map[string]SecretGroupLink
-	secretGroupPresenceChangedAt              map[SecretGroupLinkTarget]time.Time
-	projectEnvironmentSecretChanges           map[string][]api.ProjectReleaseSealedVariableChange
-	wafEmergencyExclusions                    map[string]map[string]AppWAFEmergencyExclusion
-	projectComposeDatastores                  map[string][]string // project ID → names (ADR-20261019120004 am. 2)
-	projectSharedSecretGenerations            map[string]int64
-	projectAppStageAdmissions                 map[string]string
-	projectEnvironmentRoutePolicies           map[string]ProjectEnvironmentRoutePolicy
-	projectEnvironmentEdgePolicies            map[string]ProjectEnvironmentEdgePolicy
-	projectEnvironmentBranches                map[string]ProjectEnvironmentBranch           // environment ID
-	projectEnvironmentBranchDeployments       map[string]projectEnvironmentBranchDeployment // deployment ID
-	projectEnvironmentBranchDatabases         map[string]ProjectEnvironmentBranchDatabase   // copy row ID
-	projectEnvironmentBranchBuckets           map[string]ProjectEnvironmentBranchBucket     // copy row ID
-	environmentBranchCaptures                 map[string]EnvironmentBranchCapture           // parent deployment ID
-	environmentBranchCaptureObjects           map[string]EnvironmentBranchCaptureObject     // storage key
-	objectBucketOverlays                      map[string]ObjectBucketOverlay                // bucket ID
-	objectBucketOverlayTombstones             map[string]map[string]bool                    // bucket ID -> key
-	projectEnvironmentPromotions              map[string]ProjectEnvironmentPromotion
-	projectEnvironmentPromotionFlags          map[string]promotionFeatureFlags
-	projectEnvironmentQualifications          map[string][]ProjectEnvironmentQualification
-	projectReleaseSets                        map[string]ProjectReleaseSet
-	activeProjectReleaseSets                  map[string]string
-	projectEnvironmentPromotionWorkloads      map[string][]ProjectEnvironmentPromotionWorkload
+	// projectEnvironmentSecretAges remembers, per key, when each value it
+	// held was first set (value hash → time), as the version table does in
+	// Postgres (ADR-20261205144951).
+	projectEnvironmentSecretAges         map[string]map[string]time.Time
+	secretGroups                         map[string]SecretGroup
+	secretGroupValues                    map[string]SecretGroupValue
+	secretRotationPolicies               map[string]SecretRotationPolicy
+	secretGroupVersions                  map[string][]SecretGroupValueVersion
+	secretGroupLinks                     map[string]SecretGroupLink
+	secretGroupPresenceChangedAt         map[SecretGroupLinkTarget]time.Time
+	projectEnvironmentSecretChanges      map[string][]api.ProjectReleaseSealedVariableChange
+	wafEmergencyExclusions               map[string]map[string]AppWAFEmergencyExclusion
+	projectComposeDatastores             map[string][]string // project ID → names (ADR-20261019120004 am. 2)
+	projectSharedSecretGenerations       map[string]int64
+	projectAppStageAdmissions            map[string]string
+	projectEnvironmentRoutePolicies      map[string]ProjectEnvironmentRoutePolicy
+	projectEnvironmentEdgePolicies       map[string]ProjectEnvironmentEdgePolicy
+	projectEnvironmentBranches           map[string]ProjectEnvironmentBranch           // environment ID
+	projectEnvironmentBranchDeployments  map[string]projectEnvironmentBranchDeployment // deployment ID
+	projectEnvironmentBranchDatabases    map[string]ProjectEnvironmentBranchDatabase   // copy row ID
+	projectEnvironmentBranchBuckets      map[string]ProjectEnvironmentBranchBucket     // copy row ID
+	environmentBranchCaptures            map[string]EnvironmentBranchCapture           // parent deployment ID
+	environmentBranchCaptureObjects      map[string]EnvironmentBranchCaptureObject     // storage key
+	objectBucketOverlays                 map[string]ObjectBucketOverlay                // bucket ID
+	objectBucketOverlayTombstones        map[string]map[string]bool                    // bucket ID -> key
+	projectEnvironmentPromotions         map[string]ProjectEnvironmentPromotion
+	projectEnvironmentPromotionFlags     map[string]promotionFeatureFlags
+	projectEnvironmentQualifications     map[string][]ProjectEnvironmentQualification
+	projectReleaseSets                   map[string]ProjectReleaseSet
+	activeProjectReleaseSets             map[string]string
+	projectEnvironmentPromotionWorkloads map[string][]ProjectEnvironmentPromotionWorkload
 	// githubDeployBranches stores the optional branch→scope rules keyed by
 	// project ID. It mirrors github_deploy_branches in Postgres.
 	githubDeployBranches map[string]map[string]string

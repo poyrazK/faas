@@ -125,14 +125,32 @@ func SecretRotationPoliciesPath(org string) string {
 	return "/v1/orgs/" + url.PathEscape(org) + "/secret-rotation-policies"
 }
 
-// SetSecretRotationPolicy creates or replaces one policy.
+// AppSecretRotationPolicyPath is the policy of one app key. The app route
+// resolves an organization app through the app's access check, so a member
+// reaches it without naming the organization.
+func AppSecretRotationPolicyPath(slug, key, scope string) string {
+	path := "/v1/apps/" + url.PathEscape(slug) + "/secrets/" + url.PathEscape(key) + "/rotation"
+	if scope != "" {
+		path += "?scope=" + url.QueryEscape(scope)
+	}
+	return path
+}
+
+// SetSecretRotationPolicy creates or replaces one policy. An app key without
+// an organization goes through the app route.
 func (c *Client) SetSecretRotationPolicy(ctx context.Context, org string, req SetSecretRotationPolicyRequest) (SecretRotationPolicy, error) {
 	var out SecretRotationPolicy
+	if t := req.SecretRotationTarget; org == "" && t.App != "" && t.Key != "" {
+		return out, c.do(ctx, http.MethodPut, AppSecretRotationPolicyPath(t.App, t.Key, t.Scope), SetSecretRotationPolicyRequest{EveryDays: req.EveryDays}, &out)
+	}
 	return out, c.do(ctx, http.MethodPut, SecretRotationPoliciesPath(org), req, &out)
 }
 
 // DeleteSecretRotationPolicy clears one policy.
 func (c *Client) DeleteSecretRotationPolicy(ctx context.Context, org string, target SecretRotationTarget) error {
+	if org == "" && target.App != "" && target.Key != "" {
+		return c.do(ctx, http.MethodDelete, AppSecretRotationPolicyPath(target.App, target.Key, target.Scope), nil, nil)
+	}
 	return c.do(ctx, http.MethodDelete, SecretRotationPoliciesPath(org)+"?"+target.Query().Encode(), nil, nil)
 }
 
@@ -171,6 +189,9 @@ type SecretRotationReportResponse struct {
 	Items   []SecretRotationItem `json:"items"`
 	Overdue int                  `json:"overdue"`
 	DueSoon int                  `json:"due_soon"`
+	// Truncated is set when the owner has more app secrets than a report
+	// reads (SecretRotationReportAppSecretsMax): keys past that are missing.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // SecretRotationReportPath is the report of the caller's own keys, or of an

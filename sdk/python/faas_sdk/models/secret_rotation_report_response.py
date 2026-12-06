@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.secret_rotation_item import SecretRotationItem
 
@@ -22,6 +24,8 @@ class SecretRotationReportResponse:
     """How many keys are overdue."""
     due_soon: int
     """How many keys are due within seven days."""
+    truncated: bool | Unset = UNSET
+    """Set when the owner has more app secrets than a report reads (20,000); keys past them are missing."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -34,6 +38,8 @@ class SecretRotationReportResponse:
 
         due_soon = self.due_soon
 
+        truncated = self.truncated
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -43,6 +49,8 @@ class SecretRotationReportResponse:
                 "due_soon": due_soon,
             }
         )
+        if truncated is not UNSET:
+            field_dict["truncated"] = truncated
 
         return field_dict
 
@@ -62,10 +70,13 @@ class SecretRotationReportResponse:
 
         due_soon = d.pop("due_soon")
 
+        truncated = d.pop("truncated", UNSET)
+
         secret_rotation_report_response = cls(
             items=items,
             overdue=overdue,
             due_soon=due_soon,
+            truncated=truncated,
         )
 
         secret_rotation_report_response.additional_properties = d

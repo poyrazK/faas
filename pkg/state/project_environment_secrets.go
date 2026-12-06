@@ -73,15 +73,24 @@ func (m *MemStore) SetProjectEnvironmentSecret(_ context.Context, secret Project
 	previous, exists := m.projectEnvironmentSecrets[id]
 	if exists {
 		secret.SecretVersion, secret.CreatedAt = previous.SecretVersion+1, previous.CreatedAt
-		secret.ValueChangedAt = previous.ValueChangedAt
-		if sealedValueChanged(previous.ValueHash, secret.ValueHash, previous.Ciphertext, secret.Ciphertext, previous.Kid, secret.Kid) {
-			secret.ValueChangedAt = now
+		changed := sealedValueChanged(previous.ValueHash, secret.ValueHash, previous.Ciphertext, secret.Ciphertext, previous.Kid, secret.Kid)
+		switch {
+		case !changed:
+			secret.ValueChangedAt = previous.ValueChangedAt
+		case secret.ValueChangedAt.IsZero() || secret.ValueChangedAt.Equal(previous.ValueChangedAt):
+			secret.ValueChangedAt = m.priorProjectEnvironmentSecretAgeLocked(id, secret.ValueHash, now)
 		}
+		m.rememberProjectEnvironmentSecretAgeLocked(id, previous)
 	} else {
 		if len(m.projectEnvironmentSecretsLocked(secret.ProjectID, secret.EnvironmentSlug)) >= max {
 			return ProjectEnvironmentSecret{}, ErrProjectEnvironmentSecretLimit
 		}
-		secret.SecretVersion, secret.CreatedAt, secret.ValueChangedAt = 1, now, now
+		secret.SecretVersion, secret.CreatedAt = 1, now
+		if secret.ValueChangedAt.IsZero() {
+			// A copy carries its source's time; anything else may be a value
+			// the key held before.
+			secret.ValueChangedAt = m.priorProjectEnvironmentSecretAgeLocked(id, secret.ValueHash, now)
+		}
 	}
 	secret.UpdatedAt = now
 	secret.Ciphertext = append([]byte(nil), secret.Ciphertext...)
@@ -112,6 +121,7 @@ func (m *MemStore) DeleteProjectEnvironmentSecret(_ context.Context, accountID, 
 		return ErrNotFound
 	}
 	now := time.Now().UTC()
+	m.rememberProjectEnvironmentSecretAgeLocked(id, secret)
 	delete(m.projectEnvironmentSecrets, id)
 	m.recordProjectEnvironmentSecretChangeLocked(env.ID, key, "removed", now)
 	m.advanceProjectSharedSecretGenerationLocked(projectID, environmentSlug)
@@ -225,4 +235,26 @@ func (m *MemStore) dropAppSecretGroupLinksLocked(appID string) {
 			delete(m.secretGroupLinks, id)
 		}
 	}
+}
+
+// rememberProjectEnvironmentSecretAgeLocked records when the value a key is
+// leaving was first set, so the value coming back keeps that time.
+func (m *MemStore) rememberProjectEnvironmentSecretAgeLocked(id string, old ProjectEnvironmentSecret) {
+	if old.ValueHash == "" {
+		return
+	}
+	if m.projectEnvironmentSecretAges == nil {
+		m.projectEnvironmentSecretAges = map[string]map[string]time.Time{}
+	}
+	if m.projectEnvironmentSecretAges[id] == nil {
+		m.projectEnvironmentSecretAges[id] = map[string]time.Time{}
+	}
+	m.projectEnvironmentSecretAges[id][old.ValueHash] = valueChangedAtOr(old.ValueChangedAt, old.UpdatedAt)
+}
+
+func (m *MemStore) priorProjectEnvironmentSecretAgeLocked(id, valueHash string, now time.Time) time.Time {
+	if at, ok := m.projectEnvironmentSecretAges[id][valueHash]; ok && valueHash != "" && !at.IsZero() {
+		return at
+	}
+	return now
 }

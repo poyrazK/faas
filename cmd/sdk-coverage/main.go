@@ -737,6 +737,8 @@ var methodRouteMap = map[string]string{
 	"GET /v1/secrets/rotation":                                               "SecretRotationReport",
 	"GET /v1/orgs/{organization}/secrets/rotation":                           "SecretRotationReport",
 	"GET /v1/apps/{slug}/secrets/rotation":                                   "AppSecretRotationReport",
+	"PUT /v1/apps/{slug}/secrets/{key}/rotation":                             "SetSecretRotationPolicy",
+	"DELETE /v1/apps/{slug}/secrets/{key}/rotation":                          "DeleteSecretRotationPolicy",
 	// API sandbox management and scoped partner workflows.
 	"DELETE /v1/apps/{slug}/api-sandbox-scenarios/{scenario}":                              "DeleteAPISandboxLibraryScenario",
 	"DELETE /v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}":              "EndReleaseAPISandbox",

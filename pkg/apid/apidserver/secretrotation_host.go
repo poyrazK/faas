@@ -44,12 +44,16 @@ func (s *server) registerSecretRotationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/orgs/{organization}/secret-rotation-policies", write(svc.Delete))
 	mux.HandleFunc("GET /v1/secrets/rotation", read(svc.Report))
 	mux.HandleFunc("GET /v1/orgs/{organization}/secrets/rotation", read(svc.Report))
-	mux.HandleFunc("GET /v1/apps/{slug}/secrets/rotation", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(
-		func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	onApp := func(scopes []string, h func(http.ResponseWriter, *http.Request, state.App)) http.HandlerFunc {
+		return s.authLimited(s.requireMFA(s.requireScope(scopes...)(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
 			if app, ok := s.loadApp(w, r, acct, r.PathValue("slug")); ok {
-				svc.AppReport(w, r, app)
+				h(w, r, app)
 			}
-		}))))
+		})))
+	}
+	mux.HandleFunc("GET /v1/apps/{slug}/secrets/rotation", onApp(api.ScopesReadSurface, svc.AppReport))
+	mux.HandleFunc("PUT /v1/apps/{slug}/secrets/{key}/rotation", onApp(api.ScopesSecretsWriteSurface, svc.AppSet))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/secrets/{key}/rotation", onApp(api.ScopesSecretsWriteSurface, svc.AppDelete))
 }
 
 // secretRotationDigestInterval is how often the weekly digest sweep looks

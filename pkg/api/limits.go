@@ -64,13 +64,16 @@ const (
 // days in [SecretRotationEveryMinDays, SecretRotationEveryMaxDays]; one owner
 // keeps at most SecretRotationPolicyCountMax policies. A key is due soon
 // within SecretRotationDueSoonDays of its due date. The weekly digest names at
-// most SecretRotationDigestItemsMax keys.
+// most SecretRotationDigestItemsMax keys. A report reads at most
+// SecretRotationReportAppSecretsMax app secrets of one owner and says when it
+// stopped there.
 const (
-	SecretRotationEveryMinDays   = 1
-	SecretRotationEveryMaxDays   = 3650
-	SecretRotationPolicyCountMax = 5000
-	SecretRotationDueSoonDays    = 7
-	SecretRotationDigestItemsMax = 20
+	SecretRotationEveryMinDays        = 1
+	SecretRotationEveryMaxDays        = 3650
+	SecretRotationPolicyCountMax      = 5000
+	SecretRotationDueSoonDays         = 7
+	SecretRotationDigestItemsMax      = 20
+	SecretRotationReportAppSecretsMax = 20000
 )
 
 // Sealed value history (ADR-20261128195037 §2), on every plan: a replaced or

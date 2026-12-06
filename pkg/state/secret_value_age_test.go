@@ -112,6 +112,34 @@ func TestSecretValueAgeSurvivesRestore(t *testing.T) {
 		if restored := setGroup("cccccccccccccccc", "sealed-a"); !restored.Equal(groupFirst) {
 			t.Fatalf("restored group value age = %v, want the original %v", restored, groupFirst)
 		}
+
+		project, err := s.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "value-age"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: account.ID, ProjectID: project.ID, Slug: "production"}); err != nil && !errors.Is(err, state.ErrConflict) {
+			t.Fatal(err)
+		}
+		setShared := func(hash, ciphertext string) time.Time {
+			t.Helper()
+			if _, err := s.SetProjectEnvironmentSecret(ctx, state.ProjectEnvironmentSecret{AccountID: account.ID, ProjectID: project.ID,
+				EnvironmentSlug: "production", Key: "DB_PASSWORD", Ciphertext: []byte(ciphertext), Kid: kid, ValueHash: hash}, 10); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := s.ListProjectEnvironmentSecrets(ctx, account.ID, project.ID, "production")
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("shared secrets = %v, %v", rows, err)
+			}
+			return rows[0].ValueChangedAt
+		}
+		sharedFirst := setShared("ffffffffffffffff", "sealed-x")
+		time.Sleep(5 * time.Millisecond)
+		if rotated := setShared("1111111111111111", "sealed-y"); !rotated.After(sharedFirst) {
+			t.Fatalf("a new shared value kept its age: %v, first %v", rotated, sharedFirst)
+		}
+		if restored := setShared("ffffffffffffffff", "sealed-x"); !restored.Equal(sharedFirst) {
+			t.Fatalf("restored shared value age = %v, want the original %v", restored, sharedFirst)
+		}
 	})
 }
 

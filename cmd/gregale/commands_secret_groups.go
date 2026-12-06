@@ -278,27 +278,30 @@ func cmdSecretGroupWrite(args []string, rotate bool) int {
 		}
 		written = append(written, out)
 	}
-	if rotateDays > 0 {
-		keys := make([]string, len(pairs))
-		for i, pair := range pairs {
-			keys[i] = pair.Key
-		}
-		if code := setRotationPolicies(context.Background(), client, org, api.SecretRotationTarget{Group: name}, keys, rotateDays); code != 0 {
-			return code
-		}
-	}
+	// The values are stored: restart and report them before the rotation
+	// policy, so a policy that fails never leaves linked apps on the old value.
 	receipt, err := secretGroupWriteReceipt(client, org, name, written, *restart)
 	if err != nil {
 		return printErr("Stored, but could not finish the receipt", err)
 	}
 	if jsonOutput {
-		return jsonOut(writeJSON(receipt))
+		if code := jsonOut(writeJSON(receipt)); code != 0 {
+			return code
+		}
+	} else {
+		for _, out := range written {
+			_, _ = fmt.Fprintf(osStdout, "Set %s in %s (v%d).\n", out.Value.Key, out.Group, out.Value.Version)
+		}
+		printSecretGroupReach(receipt.Reach, receipt.Restarted)
 	}
-	for _, out := range written {
-		_, _ = fmt.Fprintf(osStdout, "Set %s in %s (v%d).\n", out.Value.Key, out.Group, out.Value.Version)
+	if rotateDays == 0 {
+		return 0
 	}
-	printSecretGroupReach(receipt.Reach, receipt.Restarted)
-	return 0
+	keys := make([]string, len(pairs))
+	for i, pair := range pairs {
+		keys[i] = pair.Key
+	}
+	return setRotationPolicies(context.Background(), client, org, api.SecretRotationTarget{Group: name}, keys, rotateDays)
 }
 
 // secretGroupReceipt is set's and rotate's JSON: the written keys, every app

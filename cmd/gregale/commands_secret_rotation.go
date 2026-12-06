@@ -202,6 +202,13 @@ func secretsRotationAudit(org string, failOnOverdue bool) int {
 	if failOnOverdue && report.Overdue > 0 {
 		return printErr("Secrets overdue for rotation", fmt.Errorf("%d key(s) are past their rotation policy", report.Overdue))
 	}
+	if report.Truncated {
+		err := fmt.Errorf("the owner has more than %d app secrets; keys past them are not in this report", api.SecretRotationReportAppSecretsMax)
+		if failOnOverdue {
+			return printErr("Rotation report is incomplete", err)
+		}
+		PrintWarn(osStderr, "%v", err)
+	}
 	return 0
 }
 

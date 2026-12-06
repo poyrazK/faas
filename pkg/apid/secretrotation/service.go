@@ -37,6 +37,29 @@ func (s Service) Set(w http.ResponseWriter, r *http.Request, acct state.Account)
 	if !httpkit.DecodeJSONLimit(w, r, &req, maxBodyBytes) {
 		return
 	}
+	s.set(w, r, acct, req)
+}
+
+// AppSet serves PUT /v1/apps/{slug}/secrets/{key}/rotation?scope=: the policy
+// of one app key, set by anyone who may manage the app's secrets. The app
+// route resolves an organization app through the usual app access check, so
+// the owner is the app's account rather than the caller (ADR-20261205144951).
+// The caller has loaded app.
+func (s Service) AppSet(w http.ResponseWriter, r *http.Request, app state.App) {
+	var req api.SetSecretRotationPolicyRequest
+	if !httpkit.DecodeJSONLimit(w, r, &req, maxBodyBytes) {
+		return
+	}
+	req.SecretRotationTarget = api.SecretRotationTarget{App: app.Slug, Scope: r.URL.Query().Get("scope"), Key: r.PathValue("key")}
+	s.set(w, r, state.Account{ID: app.AccountID}, req)
+}
+
+// AppDelete serves DELETE /v1/apps/{slug}/secrets/{key}/rotation?scope=.
+func (s Service) AppDelete(w http.ResponseWriter, r *http.Request, app state.App) {
+	s.clear(w, r, state.Account{ID: app.AccountID}, api.SecretRotationTarget{App: app.Slug, Scope: r.URL.Query().Get("scope"), Key: r.PathValue("key")})
+}
+
+func (s Service) set(w http.ResponseWriter, r *http.Request, acct state.Account, req api.SetSecretRotationPolicyRequest) {
 	if req.EveryDays < api.SecretRotationEveryMinDays || req.EveryDays > api.SecretRotationEveryMaxDays {
 		api.WriteProblem(w, api.ErrValidation("every_days must be 1 to 3650"))
 		return
@@ -72,7 +95,10 @@ func (s Service) Set(w http.ResponseWriter, r *http.Request, acct state.Account)
 }
 
 func (s Service) Delete(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	target := api.SecretRotationTargetFromQuery(r.URL.Query())
+	s.clear(w, r, acct, api.SecretRotationTargetFromQuery(r.URL.Query()))
+}
+
+func (s Service) clear(w http.ResponseWriter, r *http.Request, acct state.Account, target api.SecretRotationTarget) {
 	policies, ok := s.store(w)
 	if !ok {
 		return

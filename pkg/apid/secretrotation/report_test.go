@@ -71,7 +71,7 @@ func TestEvaluateAndForApp(t *testing.T) {
 	}
 
 	start := time.Now().UTC()
-	if items, err := secretrotation.Evaluate(ctx, s, account.ID, start, nil); err != nil || len(items) != 0 {
+	if items, _, err := secretrotation.Evaluate(ctx, s, account.ID, start, nil); err != nil || len(items) != 0 {
 		t.Fatalf("no policies: %+v, %v", items, err)
 	}
 	for _, p := range []state.SecretRotationPolicy{
@@ -84,7 +84,7 @@ func TestEvaluateAndForApp(t *testing.T) {
 		}
 	}
 	// Key policies only: keys without one are not reported.
-	items, err := secretrotation.Evaluate(ctx, s, account.ID, start.Add(40*24*time.Hour), nil)
+	items, _, err := secretrotation.Evaluate(ctx, s, account.ID, start.Add(40*24*time.Hour), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestEvaluateAndForApp(t *testing.T) {
 	if _, err := s.SetSecretRotationPolicy(ctx, state.SecretRotationPolicy{AccountID: account.ID, TargetKind: state.SecretRotationTargetDefault, EveryDays: 200}, 10); err != nil {
 		t.Fatal(err)
 	}
-	items, err = secretrotation.Evaluate(ctx, s, account.ID, start.Add(85*24*time.Hour), nil)
+	items, _, err = secretrotation.Evaluate(ctx, s, account.ID, start.Add(85*24*time.Hour), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,8 +106,9 @@ func TestEvaluateAndForApp(t *testing.T) {
 	}
 
 	// The app in production reads its default-scope keys, the group linked to
-	// that scope and the production environment's keys.
-	forApp, err := secretrotation.ForApp(ctx, s, app, "production", items)
+	// that scope and the production environment's keys, and nothing else.
+	at := start.Add(85 * 24 * time.Hour)
+	forApp, err := secretrotation.EvaluateApp(ctx, s, app, "production", at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,32 +117,12 @@ func TestEvaluateAndForApp(t *testing.T) {
 	if got := summarize(forApp); got != want {
 		t.Fatalf("for app in production =\n%s\nwant\n%s", got, want)
 	}
-	forStaging, err := secretrotation.ForApp(ctx, s, app, "staging", items)
+	forStaging, err := secretrotation.EvaluateApp(ctx, s, app, "staging", at)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := summarize(forStaging); got != "app api/staging STAGING_ONLY ok 0 default" {
 		t.Fatalf("for app in staging = %s", got)
-	}
-
-	// EvaluateApp reads only what the app reads and agrees with ForApp.
-	for _, scope := range []string{"production", "staging"} {
-		at := start.Add(85 * 24 * time.Hour)
-		all, err := secretrotation.Evaluate(ctx, s, account.ID, at, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want, err := secretrotation.ForApp(ctx, s, app, scope, all)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := secretrotation.EvaluateApp(ctx, s, app, scope, at)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if summarize(got) != summarize(want) {
-			t.Fatalf("EvaluateApp(%s) =\n%s\nwant\n%s", scope, summarize(got), summarize(want))
-		}
 	}
 }
 
@@ -185,7 +166,7 @@ func TestEvaluatePagesAndSkipsDeletedApps(t *testing.T) {
 	if err := s.DeleteApp(ctx, gone.ID); err != nil {
 		t.Fatal(err)
 	}
-	items, err := secretrotation.Evaluate(ctx, s, account.ID, time.Now(), nil)
+	items, _, err := secretrotation.Evaluate(ctx, s, account.ID, time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

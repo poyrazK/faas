@@ -110,9 +110,13 @@ func (d *Digest) Pass(ctx context.Context) error {
 }
 
 func (d *Digest) owner(ctx context.Context, owner string, now time.Time) error {
-	items, err := Evaluate(ctx, d.Store, owner, now, nil)
+	items, truncated, err := Evaluate(ctx, d.Store, owner, now, nil)
 	if err != nil {
 		return err
+	}
+	if truncated && d.Log != nil {
+		d.Log.Warn("secret rotation digest: owner has more app secrets than a report reads; later keys are left out",
+			"owner_account_id", owner, "max", api.SecretRotationReportAppSecretsMax)
 	}
 	digest, ok := BuildDigest(items)
 	if !ok {

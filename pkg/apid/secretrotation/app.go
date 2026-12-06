@@ -15,52 +15,6 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// ForApp narrows an owner's report to the keys app reads in scope: its own
-// secrets in that scope, the values of groups linked to it or to its project
-// environment, and that environment's secrets (ADR-20261205144951 §4). It
-// does not apply a release's explicit secret selection, so it may name a
-// project key the release does not inherit; the result only warns.
-func ForApp(ctx context.Context, store state.Store, app state.App, scope string, items []api.SecretRotationItem) ([]api.SecretRotationItem, error) {
-	scope = state.SecretGroupAppScope(scope)
-	environment, project := "", ""
-	if app.ProjectID != "" && app.PreviewOfSlug == "" {
-		environment = scope
-		if state.IsProductionScope(scope) {
-			environment = "production"
-		}
-		p, err := store.ProjectByID(ctx, app.ProjectID)
-		if err != nil {
-			return nil, fmt.Errorf("secret rotation: project of %s: %w", app.Slug, err)
-		}
-		project = p.Slug
-	}
-	linked, err := linkedGroupKeys(ctx, store, app, scope, project, environment)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]api.SecretRotationItem, 0)
-	for _, item := range items {
-		switch item.Kind {
-		case state.SecretRotationTargetApp:
-			if item.App != app.Slug || state.SecretGroupAppScope(item.Scope) != scope {
-				continue
-			}
-		case state.SecretRotationTargetGroup:
-			if !linked[item.Group+"\x00"+item.Key] {
-				continue
-			}
-		case state.SecretRotationTargetProjectEnvironment:
-			if project == "" || item.Project != project || item.Environment != environment {
-				continue
-			}
-		default:
-			continue
-		}
-		out = append(out, item)
-	}
-	return out, nil
-}
-
 func linkedGroupKeys(ctx context.Context, store state.Store, app state.App, scope, project, environment string) (map[string]bool, error) {
 	links, ok := store.(state.SecretGroupLinkStore)
 	if !ok {
@@ -82,10 +36,13 @@ func linkedGroupKeys(ctx context.Context, store state.Store, app state.App, scop
 	return out, nil
 }
 
-// EvaluateApp is ForApp(Evaluate(...)) without reading the rest of the
-// owner's secrets: only app's secrets, the groups linked to it in scope and
-// its project environment's secrets. The CLI reads it after every deploy and
-// env list, so its cost must not grow with the owner's other apps.
+// EvaluateApp lists the keys with a rotation policy that app reads in scope
+// (ADR-20261205144951 §4): its own secrets in that scope, the values of groups
+// linked to it or to its project environment, and that environment's secrets.
+// It reads only those, never the rest of the owner's secrets: the CLI reads
+// it after every deploy and env list. It does not apply a release's explicit
+// secret selection, so it may name a project key the release does not
+// inherit; the result only warns.
 func EvaluateApp(ctx context.Context, store state.Store, app state.App, scope string, now time.Time) ([]api.SecretRotationItem, error) {
 	policyStore, ok := store.(state.SecretRotationPolicyStore)
 	if !ok {

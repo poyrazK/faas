@@ -16,10 +16,10 @@ import (
 )
 
 // appSecretPage is how many app secrets Evaluate reads a page; appSecretPages
-// bounds the walk.
+// bounds the walk at api.SecretRotationReportAppSecretsMax.
 const (
 	appSecretPage  = 100
-	appSecretPages = 200
+	appSecretPages = api.SecretRotationReportAppSecretsMax / appSecretPage
 )
 
 // AppSecretFilter drops the app secrets a caller may not see.
@@ -28,28 +28,29 @@ type AppSecretFilter func([]state.AccountAppSecret) ([]state.AccountAppSecret, e
 // Evaluate lists every sealed key of owner covered by a rotation policy, the
 // key's own or the owner default, with when it is due (ADR-20261205144951 §3),
 // most overdue first. Platform-managed credentials are left out. visible,
-// when set, filters the app secrets.
-func Evaluate(ctx context.Context, store state.Store, owner string, now time.Time, visible AppSecretFilter) ([]api.SecretRotationItem, error) {
+// when set, filters the app secrets. truncated reports that the owner has
+// more app secrets than a report reads, so keys past the bound are missing.
+func Evaluate(ctx context.Context, store state.Store, owner string, now time.Time, visible AppSecretFilter) (items []api.SecretRotationItem, truncated bool, err error) {
 	policyStore, ok := store.(state.SecretRotationPolicyStore)
 	if !ok {
-		return nil, nil
+		return nil, false, nil
 	}
 	policies, err := policyStore.ListSecretRotationPolicies(ctx, owner)
 	if err != nil || len(policies) == 0 {
-		return nil, err
+		return nil, false, err
 	}
 	e := newEvaluation(policies, now)
 	if err := e.appSecrets(ctx, store, owner, visible); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := e.groupValues(ctx, store, owner); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := e.environmentSecrets(ctx, store, owner); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	sort.SliceStable(e.items, func(i, j int) bool { return e.items[i].DueAt < e.items[j].DueAt })
-	return e.items, nil
+	return e.items, e.truncated, nil
 }
 
 type evaluation struct {
@@ -58,6 +59,7 @@ type evaluation struct {
 	keyDays     map[string]int
 	targets     map[string]bool // kind+id with a key policy
 	items       []api.SecretRotationItem
+	truncated   bool // appSecrets stopped at its page bound
 }
 
 func newEvaluation(policies []state.SecretRotationPolicy, now time.Time) *evaluation {
@@ -138,6 +140,7 @@ func (e *evaluation) appSecrets(ctx context.Context, store state.Store, owner st
 			return nil
 		}
 	}
+	e.truncated = true
 	return nil
 }
 
@@ -206,7 +209,11 @@ func (e *evaluation) environmentSecrets(ctx context.Context, store state.Store, 
 }
 
 // Report serves GET /v1/secrets/rotation: the owner's keys with a policy,
-// filterable by ?status=.
+// filterable by ?status=. Only app rows are filtered by the caller's access:
+// group and project environment keys follow the secret groups' read rule
+// (secretgroups.Access: the owner, or a member allowed to read projects),
+// app-bound keys are refused there, and project-limited keys never reach this
+// route (middleware.projectLimitedOpenRoutes does not list it).
 func (s Service) Report(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	status := r.URL.Query().Get("status")
 	switch status {
@@ -223,12 +230,12 @@ func (s Service) Report(w http.ResponseWriter, r *http.Request, acct state.Accou
 	visible := func(rows []state.AccountAppSecret) ([]state.AccountAppSecret, error) {
 		return appaccess.VisibleResources(r, store, actor, rows, func(row state.AccountAppSecret) string { return row.AppID })
 	}
-	items, err := Evaluate(r.Context(), store, acct.ID, time.Now().UTC(), visible)
+	items, truncated, err := Evaluate(r.Context(), store, acct.ID, time.Now().UTC(), visible)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not build the rotation report"))
 		return
 	}
-	out := api.SecretRotationReportResponse{Items: make([]api.SecretRotationItem, 0, len(items))}
+	out := api.SecretRotationReportResponse{Items: make([]api.SecretRotationItem, 0, len(items)), Truncated: truncated}
 	for _, item := range items {
 		switch item.Status {
 		case api.SecretRotationStatusOverdue:

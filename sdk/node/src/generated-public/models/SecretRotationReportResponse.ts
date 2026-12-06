@@ -16,5 +16,9 @@ export type SecretRotationReportResponse = {
    * How many keys are due within seven days.
    */
   due_soon: number;
+  /**
+   * Set when the owner has more app secrets than a report reads (20,000); keys past them are missing.
+   */
+  truncated?: boolean;
 };
 

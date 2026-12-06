@@ -18446,6 +18446,62 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/secrets/{key}/rotation:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Slug of the app that reads the key.
+        schema: {type: string}
+      - name: key
+        in: path
+        required: true
+        description: Key the policy covers.
+        schema: {type: string}
+      - name: scope
+        in: query
+        required: false
+        description: "Deployment scope of the key (default: default)."
+        schema: {type: string}
+    put:
+      tags: [secrets]
+      operationId: setAppSecretRotationPolicy
+      summary: Create or replace the rotation policy of one app key.
+      description: |
+        The app route resolves an organization app through the app's own
+        access check, so any member who may manage the app's secrets sets its
+        policies without naming the organization. Only `every_days` is read
+        from the body; the path and `scope` name the target.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetSecretRotationPolicyRequest'}
+      responses:
+        '200':
+          description: The app key's stored policy.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretRotationPolicy'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/SecretRotationPolicyLimit'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    delete:
+      tags: [secrets]
+      operationId: deleteAppSecretRotationPolicy
+      summary: Clear the rotation policy of one app key.
+      description: |
+        Clears the policy the key's own PUT set. The key falls back to the
+        owner default, if one is set. Works on an app in its delete grace
+        period, so a policy it left behind can be removed.
+      responses:
+        '204': {description: The app key's policy was cleared.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/secret-groups/{name}/values/{key}/versions:
     parameters:
       - name: name
@@ -51761,6 +51817,9 @@ components:
           items: {$ref: '#/components/schemas/SecretRotationItem'}
         overdue: {type: integer, description: How many keys are overdue.}
         due_soon: {type: integer, description: How many keys are due within seven days.}
+        truncated:
+          type: boolean
+          description: Set when the owner has more app secrets than a report reads (20,000); keys past them are missing.
     SecretRotationTarget:
       description: What a rotation policy covers; its fields are part of SetSecretRotationPolicyRequest and SecretRotationPolicy.
       type: object

@@ -118,7 +118,7 @@ func (m *MemStore) recordSecretVersionLocked(old AppSecret, replacedBy string) {
 	}
 	v := SecretVersion{ID: m.secretVersionSeq, Scope: old.Scope, Key: old.Key, Ciphertext: append([]byte(nil), old.Ciphertext...),
 		Kid: old.Kid, ValueHash: old.ValueHash, SecretClass: class, ReplacedBy: replacedBy, ReplacedAt: time.Now().UTC(),
-		ValueChangedAt: old.ValueChangedAt}
+		ValueChangedAt: valueChangedAtOr(old.ValueChangedAt, old.UpdatedAt)}
 	list := append([]SecretVersion{v}, m.secretVersions[k]...)
 	if len(list) > SecretVersionsPerKey {
 		list = list[:SecretVersionsPerKey]

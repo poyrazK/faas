@@ -2078,6 +2078,114 @@ export class SecretsService {
     });
   }
   /**
+   * Create or replace the rotation policy of one app key.
+   * The app route resolves an organization app through the app's own
+   * access check, so any member who may manage the app's secrets sets its
+   * policies without naming the organization. Only `every_days` is read
+   * from the body; the path and `scope` name the target.
+   *
+   * @returns SecretRotationPolicy The app key's stored policy.
+   * @throws ApiError
+   */
+  public static setAppSecretRotationPolicy({
+    slug,
+    key,
+    requestBody,
+    scope,
+  }: {
+    /**
+     * Slug of the app that reads the key.
+     */
+    slug: string,
+    /**
+     * Key the policy covers.
+     */
+    key: string,
+    requestBody: SetSecretRotationPolicyRequest,
+    /**
+     * Deployment scope of the key (default: default).
+     */
+    scope?: string,
+  }): CancelablePromise<SecretRotationPolicy> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/secrets/{key}/rotation',
+      path: {
+        'slug': slug,
+        'key': key,
+      },
+      query: {
+        'scope': scope,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: secret_rotation_policy_limit`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Clear the rotation policy of one app key.
+   * Clears the policy the key's own PUT set. The key falls back to the
+   * owner default, if one is set. Works on an app in its delete grace
+   * period, so a policy it left behind can be removed.
+   *
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteAppSecretRotationPolicy({
+    slug,
+    key,
+    scope,
+  }: {
+    /**
+     * Slug of the app that reads the key.
+     */
+    slug: string,
+    /**
+     * Key the policy covers.
+     */
+    key: string,
+    /**
+     * Deployment scope of the key (default: default).
+     */
+    scope?: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/secrets/{key}/rotation',
+      path: {
+        'slug': slug,
+        'key': key,
+      },
+      query: {
+        'scope': scope,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
    * List the retained earlier values of a key of a secret group.
    * The key's current metadata and its earlier values, newest first:
    * metadata only, never a value. Earlier values are kept for 30 days, at
