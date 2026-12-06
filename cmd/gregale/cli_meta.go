@@ -7062,7 +7062,7 @@ var cliCommands = []cliCommand{
 				}, Examples: []string{"gregale data-api agents add shop-data support-bot --connection 55555555-5555-5555-5555-555555555555 --tables orders,customers --functions refund_order --subject svc_support --read-only"}},
 				{Name: "list", Short: "List agent scopes and whether unlisted agents may connect", Positionals: []string{"<name>"}, Examples: []string{"gregale data-api agents list shop-data"}},
 				{Name: "remove", Short: "Remove an agent's scope", Positionals: []string{"<name>", "<agent>"}, Examples: []string{"gregale data-api agents remove shop-data support-bot"}},
-				{Name: "mode", Short: "Let unlisted agents in (all) or refuse them (only-listed)", Positionals: []string{"<name>", "<all|only-listed>"}, Notes: []string{"Your own keys and sessions are never agents and keep working."}, Examples: []string{"gregale data-api agents mode shop-data only-listed"}},
+				{Name: "mode", Short: "Let unlisted agents in (all) or refuse them (only-listed)", Positionals: []string{"<name>", "<all|only-listed>"}, Notes: []string{"Your own keys and sessions are never agents and keep working."}, Examples: []string{"gregale data-api agents mode set shop-data only-listed"}},
 				{Name: "activity", Short: "Recent agent writes, deletes, file links and refusals", Positionals: []string{"<name>"}, Notes: []string{"Reads are not recorded."}, Flags: []cliFlag{
 					{Name: "agent", Value: "AGENT", Short: "only this agent's activity"},
 					{Name: "limit", Value: "N", Short: "events to show, 1 to 100 (default 20)"},

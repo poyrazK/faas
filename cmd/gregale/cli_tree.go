@@ -617,6 +617,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"data-api advanced migration check", "data-api advanced migration preview"},
 	{"data-api advanced migration explain", "data-api advanced migration guide"},
 	{"data-api serve", "data-api dev"},
+	{"data-api agents mode set", "data-api agents mode"},
 	{"data-api advanced fixture export", "data-api advanced fixture build"},
 	{"data-api storage export", "data-api storage sql"},
 	{"data-api hooks export", "data-api hooks sql"},
