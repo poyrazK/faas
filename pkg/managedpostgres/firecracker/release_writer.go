@@ -60,7 +60,8 @@ SELECT pg_advisory_xact_lock(hashtextextended('gregale-credentials', 0));
 DO $gregale$ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_roles r WHERE r.rolname = '%[2]s'
-      AND shobj_description(r.oid, 'pg_authid') IN ('gregale:credential:v1:%[3]s:read_write', 'gregale:retired-release-writer:v1:%[3]s')
+      AND (shobj_description(r.oid, 'pg_authid') = 'gregale:credential:v1:%[3]s:read_write'
+           OR shobj_description(r.oid, 'pg_authid') ~ '^gregale:retired-release-writer:v1:%[3]s(:gregale_rt_[0-9a-f]{40})?$')
       AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
       AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid OR m.roleid = r.oid)
   ) THEN
@@ -71,7 +72,10 @@ DO $gregale$ BEGIN
   IF has_database_privilege('%[2]s', '%[1]s', 'CONNECT') THEN
     RAISE EXCEPTION 'gregale: runtime writer retains database access' USING ERRCODE = 'P0001';
   END IF;
-  COMMENT ON ROLE %[2]s IS 'gregale:retired-release-writer:v1:%[3]s';
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '%[2]s'
+      AND shobj_description(oid, 'pg_authid') = 'gregale:credential:v1:%[3]s:read_write') THEN
+    COMMENT ON ROLE %[2]s IS 'gregale:retired-release-writer:v1:%[3]s';
+  END IF;
 END $gregale$;
 COMMIT;
 `, database, role, scope), nil

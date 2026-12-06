@@ -37,3 +37,16 @@ transactions. An absent database/role or failure is not retirement proof.
   replicated provider's promotion/restore timeline separately.
 
 This does not provide shared filesystem or arbitrary-volume writer fencing.
+
+## Successor admission receipt
+
+The native provider has an internal successor gate. It will issue a writer in
+its reserved release-identity namespace only when the predecessor is sealed
+and has no observed sessions or prepared transactions. In the same target
+database transaction that grants login and write privileges, it stores the
+exact successor in the predecessor's retirement marker. Concurrent candidates
+cannot both win; a retry can return only the previously selected successor,
+and cannot revive one that later retired. Normal credential issuance rejects
+these reserved identities. This gives the release controller a durable
+SQL-side decision to reconcile; it does not replace the release controller's
+ownership record, timeline pin, or in-flight admission barrier.

@@ -90,6 +90,12 @@ COMMIT;
 // Data API roles must end without any way to create objects; the closing
 // assertion fails the batch (SQLSTATE P0001) otherwise.
 func credentialSQL(database, role, scope string, access managedpostgres.CredentialAccess, verifier string) (string, error) {
+	return credentialSQLWithGuard(database, role, scope, access, verifier, "")
+}
+
+// guard is provider-composed SQL, never caller input. It participates in the
+// same transaction as granting access to the credential.
+func credentialSQLWithGuard(database, role, scope string, access managedpostgres.CredentialAccess, verifier, guard string) (string, error) {
 	if !identifierPattern.MatchString(database) || !rolePattern.MatchString(role) || !scopePattern.MatchString(scope) || !verifierPattern.MatchString(verifier) {
 		return "", fmt.Errorf("firecracker: invalid credential parameters")
 	}
@@ -97,7 +103,7 @@ func credentialSQL(database, role, scope string, access managedpostgres.Credenti
 	fmt.Fprintf(&b, `\connect %[3]s
 BEGIN;
 SELECT pg_advisory_xact_lock(hashtextextended('gregale-credentials', 0));
-DO $gregale$ BEGIN
+%[6]sDO $gregale$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '%[1]s'
       AND shobj_description(oid, 'pg_authid') LIKE 'gregale:retired-release-writer:v1:%%') THEN
     RAISE EXCEPTION 'gregale: release writer identity is retired' USING ERRCODE = 'P0001';
@@ -109,7 +115,7 @@ DO $gregale$ BEGIN
   END IF;
 END $gregale$;
 COMMENT ON ROLE %[1]s IS 'gregale:credential:v1:%[4]s:%[5]s';
-`, role, verifier, database, scope, access)
+`, role, verifier, database, scope, access, guard)
 	if access == managedpostgres.CredentialSession {
 		// Session logins hold server connections directly; the role limit
 		// keeps one binding from exhausting the database (ADR-20261110120000).

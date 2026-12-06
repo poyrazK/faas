@@ -252,9 +252,9 @@ func TestCredentialBatchesEnforceTheRoleModel(t *testing.T) {
 	if _, err := apiConn.Exec(ctx, "SELECT count(*) FROM items"); pgState(err) != "42501" {
 		t.Errorf("data api reading public.items = %v, want 42501", err)
 	}
-	// Re-issuing keeps exactly the one setting.
+	// Re-issuing restores exactly the two contract timeout settings.
 	issue("binding-api", managedpostgres.CredentialDataAPI)
-	if err := mig.QueryRow(ctx, "SELECT rolconfig FROM pg_roles WHERE rolname = $1", apiMaterial.Username).Scan(&settings); err != nil || len(settings) != 1 {
+	if err := mig.QueryRow(ctx, "SELECT rolconfig FROM pg_roles WHERE rolname = $1", apiMaterial.Username).Scan(&settings); err != nil || len(settings) != 2 || settings[0] != "statement_timeout=15000" || settings[1] != "lock_timeout=5000" {
 		t.Fatalf("settings after re-issue = %v, %v", settings, err)
 	}
 	// The closing assertion refuses a Data API role that reaches public rows.

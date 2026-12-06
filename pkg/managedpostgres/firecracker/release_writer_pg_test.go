@@ -45,19 +45,24 @@ func TestReleaseWriterRetirementOnPostgres(t *testing.T) {
 	id := provisionTestDatabase(t, p)
 	old := managedpostgres.CredentialRequest{ProviderResourceID: id, BindingID: uuid.NewString(), IdentityKey: "release-a", Access: managedpostgres.CredentialReadWrite}
 	next := old
-	next.IdentityKey = "release-b"
+	next.IdentityKey = releaseWriterIdentityPrefix + uuid.NewString()
+	rival := next
+	rival.IdentityKey = releaseWriterIdentityPrefix + uuid.NewString()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_, _ = super.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
 		_, _ = super.Exec(ctx, "GRANT CONNECT ON DATABASE postgres, template1 TO PUBLIC")
-		for _, req := range []managedpostgres.CredentialRequest{old, next} {
+		for _, req := range []managedpostgres.CredentialRequest{old, next, rival} {
 			_, _ = super.Exec(ctx, "DROP ROLE IF EXISTS "+credentialRoleName(id, req.IdentityKey, req.Access))
 		}
 		_ = super.Close(ctx)
 	})
 	if _, err := p.RetireReleaseWriter(ctx, next); !errors.Is(err, managedpostgres.ErrConflict) {
 		t.Fatalf("missing role must not be accepted as retired: %v", err)
+	}
+	if _, err := p.IssueCredentials(ctx, next); !errors.Is(err, managedpostgres.ErrInvalid) {
+		t.Fatalf("ordinary issuance must reject a reserved writer: %v", err)
 	}
 	oldMaterial, err := p.IssueCredentials(ctx, old)
 	if err != nil {
@@ -83,6 +88,9 @@ func TestReleaseWriterRetirementOnPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer held.Close(context.WithoutCancel(ctx))
+	if _, err := p.AdmitReleaseWriter(ctx, old, next); !errors.Is(err, managedpostgres.ErrConflict) {
+		t.Fatalf("a live source must prevent admission: %v", err)
+	}
 	if _, err := held.Exec(ctx, "INSERT INTO writer_test VALUES ('old-before')"); err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +103,20 @@ func TestReleaseWriterRetirementOnPostgres(t *testing.T) {
 	if _, err := admin.Exec(ctx, "REVOKE CONNECT ON DATABASE "+name+" FROM PUBLIC"); err != nil {
 		t.Fatal(err)
 	}
+	seal, err := retireReleaseWriterSQL(name, oldMaterial.Username, credentialScope(id, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.admin(ctx, id, seal); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := held.Exec(ctx, "SELECT 1"); err != nil {
+		t.Fatalf("positive control: old backend must still be open after the login seal: %v", err)
+	}
+	if _, err := p.AdmitReleaseWriter(ctx, old, next); !errors.Is(err, managedpostgres.ErrConflict) {
+		t.Fatalf("sealing login is not proof that the old session drained: %v", err)
+	}
+
 	if _, err := held.Exec(ctx, "BEGIN; INSERT INTO writer_test VALUES ('prepared'); PREPARE TRANSACTION 'pre_"+name+"'"); err != nil {
 		t.Fatal(err)
 	}
@@ -108,6 +130,9 @@ func TestReleaseWriterRetirementOnPostgres(t *testing.T) {
 	obs, err := p.RetireReleaseWriter(ctx, old)
 	if err != nil || obs.PreparedTransactions == 0 {
 		t.Fatalf("retirement must report the prepared transaction: %+v, %v", obs, err)
+	}
+	if _, err := p.AdmitReleaseWriter(ctx, old, next); !errors.Is(err, managedpostgres.ErrConflict) {
+		t.Fatalf("outstanding prepared work must prevent admission: %v", err)
 	}
 	if _, err := admin.Exec(ctx, "ROLLBACK PREPARED 'pre_"+name+"'"); err != nil {
 		t.Fatal(err)
@@ -128,9 +153,34 @@ func TestReleaseWriterRetirementOnPostgres(t *testing.T) {
 		_ = c.Close(ctx)
 		t.Fatal("retired credentials still connect")
 	}
-	m, err := p.IssueCredentials(ctx, next)
-	if err != nil {
-		t.Fatal(err)
+	type result struct {
+		req managedpostgres.CredentialRequest
+		m   managedpostgres.CredentialMaterial
+		err error
+	}
+	results := make(chan result, 2)
+	for _, req := range []managedpostgres.CredentialRequest{next, rival} {
+		go func() {
+			m, err := p.AdmitReleaseWriter(ctx, old, req)
+			results <- result{req, m, err}
+		}()
+	}
+	winner, loser := <-results, <-results
+	if winner.err != nil {
+		winner, loser = loser, winner
+	}
+	if winner.err != nil || !errors.Is(loser.err, managedpostgres.ErrConflict) {
+		t.Fatalf("exactly one candidate must win: winner error %v, loser error %v", winner.err, loser.err)
+	}
+	if _, err := p.RetireReleaseWriter(ctx, old); err != nil {
+		t.Fatalf("retiring again must preserve the successor claim: %v", err)
+	}
+	if _, err := p.AdmitReleaseWriter(ctx, old, loser.req); !errors.Is(err, managedpostgres.ErrConflict) {
+		t.Fatalf("a repeat retirement must not admit a second successor: %v", err)
+	}
+	m, err := p.AdmitReleaseWriter(ctx, old, winner.req)
+	if err != nil || m.Username != winner.m.Username {
+		t.Fatalf("lost reply recovery must return the exact admitted successor: %v", err)
 	}
 	c, err := as(m)
 	if err != nil {
@@ -143,5 +193,11 @@ func TestReleaseWriterRetirementOnPostgres(t *testing.T) {
 	var entries int
 	if err := admin.QueryRow(ctx, "SELECT count(*) FROM writer_test WHERE marker IN ('old-before','new-after')").Scan(&entries); err != nil || entries != 2 {
 		t.Fatalf("committed evidence: %d, %v", entries, err)
+	}
+	if _, err := p.RetireReleaseWriter(ctx, winner.req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.AdmitReleaseWriter(ctx, old, winner.req); !errors.Is(err, managedpostgres.ErrConflict) {
+		t.Fatalf("an old request must not reopen a subsequently retired successor: %v", err)
 	}
 }
