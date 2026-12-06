@@ -541,7 +541,7 @@ of the shared `faas`. That is outside this ADR.
   `instance_bridge_resume_wait_seconds`
 - `vmmd_forward_rpcs_total{rpc}` (legacy path; must reach zero before
   removal)
-- `instance_bridge_activity_checks_total{result}` (P1d shadow comparison of
+- `vmmd_instance_bridge_activity_checks_total{result}` (P1d shadow comparison of
   a bridge's counters with vmmd's activity tracker)
 
 Alerts:
@@ -812,7 +812,7 @@ its own.
       and that the hello names the instance, keeps one connection per
       bridge (also for adopted ones that have the socket) and every 5 s
       compares the counters with its activity tracker
-      (`instance_bridge_activity_checks_total{result}`: `agree`,
+      (`vmmd_instance_bridge_activity_checks_total{result}`: `agree`,
       `bridge_only_busy`, `vmmd_only_busy`, `error`). It decides nothing
       from them yet. `vmmd_only_busy` is expected for executions and tail
       tasks; `bridge_only_busy` is not while vmmd forwards, and is logged.

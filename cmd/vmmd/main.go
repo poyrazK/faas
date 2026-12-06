@@ -2274,7 +2274,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	impl.WithInstanceBridgeHandoff(cfg.AdoptRunningVMs && cfg.AdoptionRecord)
 	impl.ReconcileInstanceBridgeUnits(ctx)
 	// Bridge activity counters in shadow (connection-survival ADR P1d):
-	// returns at once unless FAAS_INSTANCE_BRIDGE_CONTROL=1.
+	// returns at once unless FAAS_INSTANCE_BRIDGE_CONTROL=1. The counter goes
+	// on the ops registry: /metrics serves only vmmd's own registries.
+	if err := vmmdgrpc.RegisterInstanceBridgeMetrics(ops.Registry()); err != nil {
+		return fmt.Errorf("register instance bridge metrics: %w", err)
+	}
 	go impl.RunInstanceBridgeActivityShadow(ctx)
 	if err := enableDatabaseVMs(ctx, impl, cfg.DatabaseVMs, mgr.JailLeases(), log); err != nil {
 		return err
