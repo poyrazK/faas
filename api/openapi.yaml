@@ -19523,6 +19523,40 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/auth/verify-email/confirm:
+    post:
+      tags: [auth]
+      operationId: verifyEmailWithKey
+      summary: Verify the email address with the token from the mailed link.
+      description: |
+        The browser-free way to spend a verification link: send the `token`
+        query value of the mailed link with the account's own full-access API
+        key. The token proves the mailbox and the key proves the account, as
+        a signed-in browser does on the link page. A token issued for another
+        account is refused with `403` and is not spent. Available after the
+        30-day verification period ends, when other routes answer
+        `email_verification_required`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailVerificationConfirmRequest' }
+      responses:
+        '200':
+          description: The address is verified, or already was.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailVerificationConfirmResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '410':
+          description: The token is invalid, expired or already used.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/auth/sessions/revoke_all:
     post:
       tags: [auth]
@@ -150734,6 +150768,19 @@ components:
       required: [status]
       properties:
         status: { type: string, enum: [sent, already_verified] }
+        email: { type: string, format: email }
+    EmailVerificationConfirmRequest:
+      description: "Body of `POST /v1/auth/verify-email/confirm`."
+      type: object
+      required: [token]
+      properties:
+        token: { type: string, maxLength: 128, description: "The `token` query value of the mailed verification link." }
+    EmailVerificationConfirmResponse:
+      description: "Result of `POST /v1/auth/verify-email/confirm`."
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [verified, already_verified] }
         email: { type: string, format: email }
     SecurityActivityResponse:
       description: "Body of `GET /v1/account/security-activity`."

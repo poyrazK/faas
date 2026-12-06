@@ -4,6 +4,8 @@
 /* eslint-disable */
 import type { AuthCapabilities } from '../models/AuthCapabilities.js';
 import type { CSRFTokenResponse } from '../models/CSRFTokenResponse.js';
+import type { EmailVerificationConfirmRequest } from '../models/EmailVerificationConfirmRequest.js';
+import type { EmailVerificationConfirmResponse } from '../models/EmailVerificationConfirmResponse.js';
 import type { EmailVerificationResendResponse } from '../models/EmailVerificationResendResponse.js';
 import type { MagicLinkSignupRequest } from '../models/MagicLinkSignupRequest.js';
 import type { OAuthTokenExchangeResponse } from '../models/OAuthTokenExchangeResponse.js';
@@ -915,6 +917,44 @@ export class AuthService {
       errors: {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Verify the email address with the token from the mailed link.
+   * The browser-free way to spend a verification link: send the `token`
+   * query value of the mailed link with the account's own full-access API
+   * key. The token proves the mailbox and the key proves the account, as
+   * a signed-in browser does on the link page. A token issued for another
+   * account is refused with `403` and is not spent. Available after the
+   * 30-day verification period ends, when other routes answer
+   * `email_verification_required`.
+   *
+   * @returns EmailVerificationConfirmResponse The address is verified, or already was.
+   * @throws ApiError
+   */
+  public static verifyEmailWithKey({
+    requestBody,
+  }: {
+    requestBody: EmailVerificationConfirmRequest,
+  }): CancelablePromise<EmailVerificationConfirmResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/auth/verify-email/confirm',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        410: `The token is invalid, expired or already used.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

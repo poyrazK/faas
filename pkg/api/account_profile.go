@@ -28,6 +28,19 @@ type EmailVerificationResendResponse struct {
 	Email  string `json:"email,omitempty"`
 }
 
+// EmailVerificationConfirmRequest is the POST /v1/auth/verify-email/confirm
+// body: the token from the mailed verification link.
+type EmailVerificationConfirmRequest struct {
+	Token string `json:"token"`
+}
+
+// EmailVerificationConfirmResponse is POST /v1/auth/verify-email/confirm.
+// Status is "verified" or "already_verified".
+type EmailVerificationConfirmResponse struct {
+	Status string `json:"status"`
+	Email  string `json:"email,omitempty"`
+}
+
 // SecurityActivityResponse is GET /v1/account/security-activity: the
 // account's security events of the last SecurityActivityLookback, newest
 // first.

@@ -1093,6 +1093,8 @@ export type { EgressFlowLogEntry } from './EgressFlowLogEntry.js';
 export type { EgressFlowLogResponse } from './EgressFlowLogResponse.js';
 export type { EgressOverageRequest } from './EgressOverageRequest.js';
 export type { EgressOverageResponse } from './EgressOverageResponse.js';
+export type { EmailVerificationConfirmRequest } from './EmailVerificationConfirmRequest.js';
+export type { EmailVerificationConfirmResponse } from './EmailVerificationConfirmResponse.js';
 export type { EmailVerificationResendResponse } from './EmailVerificationResendResponse.js';
 export type { EnableAlertPresetRequest } from './EnableAlertPresetRequest.js';
 export type { EnableEdgeAttackModeRequest } from './EnableEdgeAttackModeRequest.js';

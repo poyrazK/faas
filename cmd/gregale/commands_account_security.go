@@ -2,9 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
+	"strings"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Account security and profile commands (ADR 20261107103000). Sessions,
@@ -97,8 +102,8 @@ func cmdAccountSessionsRevoke(args []string) int {
 	return 0
 }
 
-// cmdAccountEmail: `verify` mails a new verification link, `update` opens
-// the change-email form in the browser.
+// cmdAccountEmail: `verify` mails a new verification link (or, given the
+// link, confirms it), `update` opens the change-email form in the browser.
 func cmdAccountEmail(args []string) int {
 	if len(args) == 0 {
 		PrintUsage(os.Stderr, "usage: gregale account email {verify|update}", "account")
@@ -116,12 +121,16 @@ func cmdAccountEmail(args []string) int {
 }
 
 func cmdAccountEmailVerify(args []string) int {
-	if noArgs("account email verify", args) != 0 {
+	if len(args) > 1 || (len(args) == 1 && strings.HasPrefix(args[0], "-")) {
+		PrintUsage(os.Stderr, "usage: gregale account email verify [LINK|TOKEN]", "account")
 		return 1
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
+	}
+	if len(args) == 1 {
+		return confirmEmailVerification(client, args[0])
 	}
 	status, err := client.ResendEmailVerification(context.Background())
 	if err != nil {
@@ -136,6 +145,50 @@ func cmdAccountEmailVerify(args []string) int {
 	}
 	PrintOK(osStdout, "Verification link sent; it is valid for 24 hours")
 	return 0
+}
+
+// confirmEmailVerification spends a mailed verification link with this
+// CLI's credentials, so an agent with only a mailbox finishes signup
+// without a browser.
+func confirmEmailVerification(client *api.Client, arg string) int {
+	token, err := emailVerificationToken(arg)
+	if err != nil {
+		return printErr("Invalid verification link", err)
+	}
+	out, err := client.ConfirmEmailVerification(context.Background(), token)
+	if err != nil {
+		return printErr("Could not verify your email address", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(out))
+	}
+	if out.Status == "already_verified" {
+		PrintOK(osStdout, "Your email address is already verified")
+		return 0
+	}
+	PrintOK(osStdout, "Email address %s verified", out.Email)
+	return 0
+}
+
+// emailVerificationToken accepts the whole link from the mail or the bare
+// token, and returns the token.
+func emailVerificationToken(arg string) (string, error) {
+	arg = strings.TrimSpace(arg)
+	if !strings.Contains(arg, "://") {
+		if arg == "" || strings.ContainsAny(arg, "/?=& ") {
+			return "", errors.New("pass the link from the verification email, or its token")
+		}
+		return arg, nil
+	}
+	u, err := url.Parse(arg)
+	if err != nil {
+		return "", fmt.Errorf("parse link: %w", err)
+	}
+	token := strings.TrimSpace(u.Query().Get("token"))
+	if !strings.HasSuffix(u.Path, "/verify-email") || token == "" {
+		return "", errors.New("this is not a Gregale email verification link")
+	}
+	return token, nil
 }
 
 func cmdAccountPassword(args []string) int {

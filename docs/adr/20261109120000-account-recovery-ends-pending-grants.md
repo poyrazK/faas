@@ -81,3 +81,16 @@ behind:
 - **Make the verify link claim the account (drop the password):** the owner
   who did set the password loses it on a click; the sign-in requirement
   keeps both cases correct.
+
+## Amendment 1 (2026-12-06): the account's own key also proves the account
+
+Agents and CI sign up with `gregale signup --password-stdin` and read their
+own mailbox, but have no browser. `POST /v1/auth/verify-email/confirm`
+(`gregale account email verify LINK|TOKEN`) spends the token with the
+account's own full-access API key: the token proves the mailbox and the key
+proves the account, exactly what the signed-in browser proves. A token issued
+for another account answers `403` and is not spent, so the owner's click
+still cannot verify a squatter's account. A link the owner forwards to the
+squatter was already usable from the squatter's signed-in browser; the key
+path adds no new case. The route stays open after the 30-day grace, like the
+resend.

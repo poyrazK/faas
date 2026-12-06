@@ -12677,9 +12677,18 @@ Verify or change your sign-in email
 
 #### account email verify
 
-Send a new email verification link
+Send a new email verification link, or confirm one
 
-`gregale account email verify`
+`gregale account email verify [LINK|TOKEN]`
+
+Examples:
+
+```sh
+gregale account email verify
+gregale account email verify 'https://api.gregale.dev/v1/auth/verify-email?token=...'
+```
+
+With no argument, mails a new 24-hour link. With the link from that mail (or its token), verifies the address without a browser, using this CLI&#39;s credentials; a link sent for another account is refused.
 
 #### account email update
 
