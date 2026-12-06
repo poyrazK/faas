@@ -1,4 +1,4 @@
--- filename: 20261206175010100_sandbox_app_read_boundaries.sql
+-- filename: 20261206202656300_sandbox_app_read_boundaries.sql
 -- migration-compat: expand
 
 -- +goose Up

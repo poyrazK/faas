@@ -1,4 +1,4 @@
--- filename: 20261206184219773_sandbox_protected_storage.sql
+-- filename: 20261206202656500_sandbox_protected_storage.sql
 -- migration-compat: expand
 
 -- +goose Up

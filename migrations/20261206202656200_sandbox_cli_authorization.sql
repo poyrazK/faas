@@ -1,4 +1,4 @@
--- filename: 20261206173033200_sandbox_cli_authorization.sql
+-- filename: 20261206202656200_sandbox_cli_authorization.sql
 -- migration-compat: expand
 
 -- +goose Up

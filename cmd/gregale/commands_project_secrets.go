@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -51,7 +52,7 @@ func cmdProjectsEnvironmentSecrets(args []string) int {
 	}
 	_, _ = fmt.Fprintf(osStdout, "Shared secrets %s/%s (%d of %d)\n", listed.ProjectSlug, listed.Environment, len(listed.Secrets), listed.Limit)
 	for _, secret := range listed.Secrets {
-		_, _ = fmt.Fprintf(osStdout, "  %s  v%d  updated %s\n", secret.Key, secret.Version, secret.UpdatedAt)
+		_, _ = fmt.Fprintf(osStdout, "  %s  v%d  updated %s%s\n", secret.Key, secret.Version, secret.UpdatedAt, secretValueAgeSuffix(secret.ValueChangedAt, time.Now()))
 	}
 	return 0
 }

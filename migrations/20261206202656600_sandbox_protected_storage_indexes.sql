@@ -1,4 +1,4 @@
--- filename: 20261206184221953_sandbox_protected_storage_indexes.sql
+-- filename: 20261206202656600_sandbox_protected_storage_indexes.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 

@@ -119,10 +119,10 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261206084319100_sandbox_browser_capture.sql", "20261206084319200_sandbox_browser_capture_validate.sql",
 		// ADR-20261206152828: browser dialogs.
 		"20261206152828100_sandbox_browser_dialogs.sql", "20261206152828200_sandbox_browser_dialogs_validate.sql",
-		"20261206173033100_sandbox_cli_apps.sql", "20261206173033200_sandbox_cli_authorization.sql",
-		"20261206175010100_sandbox_app_read_boundaries.sql", "20261206175010200_sandbox_app_read_backfill.sql",
-		"20261206184219773_sandbox_protected_storage.sql", "20261206184221953_sandbox_protected_storage_indexes.sql",
-		"20261206184223971_sandbox_profile_app_read_backfill.sql"} {
+		"20261206202656100_sandbox_cli_apps.sql", "20261206202656200_sandbox_cli_authorization.sql",
+		"20261206202656300_sandbox_app_read_boundaries.sql", "20261206202656400_sandbox_app_read_backfill.sql",
+		"20261206202656500_sandbox_protected_storage.sql", "20261206202656600_sandbox_protected_storage_indexes.sql",
+		"20261206202656700_sandbox_profile_app_read_backfill.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

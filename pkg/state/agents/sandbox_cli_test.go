@@ -284,7 +284,7 @@ func TestSandboxCLIBackfillsPriorCopies(t *testing.T) {
 		INSERT INTO sandbox_cli_apps (sandbox_id, app_id) SELECT $1, id FROM app`, parent.ID, account); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := migrations.FS.ReadFile("20261206175010200_sandbox_app_read_backfill.sql")
+	raw, err := migrations.FS.ReadFile("20261206202656400_sandbox_app_read_backfill.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
