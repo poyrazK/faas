@@ -20,6 +20,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/devloop"
 	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/imageupload"
+	"github.com/onebox-faas/faas/pkg/apid/registrycreds"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid"
@@ -151,7 +152,10 @@ type server struct {
 	releasePerformanceCaptureEnabled func() bool
 	// envExec opens non-production values for `gregale env exec`; nil keeps
 	// it off (env_exec.go, ADR-20261128195037 §3).
-	envExec                  envvars.Opener
+	envExec envvars.Opener
+	// registryChecker resolves a project deploy's registry images through
+	// secretd (ADR-20261205140000); nil skips the check.
+	registryChecker          registrycreds.Checker
 	apiSandboxProbeClient    *http.Client
 	apiSandboxReceiverClient *http.Client
 	privateTools             *toolregistry.PrivateExecutor
@@ -5662,6 +5666,14 @@ func (s *server) handler() http.Handler {
 		s.authLimited(s.requireMFA(s.requireScope(api.ScopesRegistryCredentialsWriteSurface...)(s.setRegistryCredential))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/registry-credentials",
 		s.authLimited(s.requireMFA(s.requireScope(api.ScopesRegistryCredentialsWriteSurface...)(s.deleteRegistryCredential))))
+	// The same credentials on a project (ADR-20261205140000): its apps
+	// pull with them for the hosts they hold none of their own for.
+	mux.HandleFunc("GET /v1/projects/{slug}/registry-credentials",
+		s.authLimited(s.requireMFA(s.requireScope(api.ScopesRegistryCredentialsReadSurface...)(s.listProjectRegistryCredentials))))
+	mux.HandleFunc("PUT /v1/projects/{slug}/registry-credentials",
+		s.authLimited(s.requireMFA(s.requireScope(api.ScopesRegistryCredentialsWriteSurface...)(s.setProjectRegistryCredential))))
+	mux.HandleFunc("DELETE /v1/projects/{slug}/registry-credentials",
+		s.authLimited(s.requireMFA(s.requireScope(api.ScopesRegistryCredentialsWriteSurface...)(s.deleteProjectRegistryCredential))))
 
 	// Customer env vars (issue #395 / ADR-045). Plaintext VALUE flows
 	// through PUT over TLS; persisted as-is (no seal step) by
