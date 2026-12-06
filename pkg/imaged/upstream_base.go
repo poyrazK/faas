@@ -376,13 +376,14 @@ func (h *Handler) upstreamIndexEntries(ctx context.Context, refresh bool) ([]ups
 // cache starts a background load and reports false: an account the flag does
 // not release only feeds the demand log, which must not add a storage read
 // to its deployment.
-func (h *Handler) cachedUpstreamIndexEntries() ([]upstreamIndexEntry, bool) {
+func (h *Handler) cachedUpstreamIndexEntries(ctx context.Context) ([]upstreamIndexEntry, bool) {
 	h.upstreamIndex.mu.Lock()
 	fresh := !h.upstreamIndex.loadedAt.IsZero() && time.Since(h.upstreamIndex.loadedAt) < upstreamIndexCacheTTL
 	entries, busy := h.upstreamIndex.entries, h.upstreamIndex.loading != nil
 	h.upstreamIndex.mu.Unlock()
 	if !fresh && !busy {
-		go func() { _, _ = h.upstreamIndexEntries(context.Background(), false) }()
+		warm := context.WithoutCancel(ctx) // outlives the deployment that noticed
+		go func() { _, _ = h.upstreamIndexEntries(warm, false) }()
 	}
 	return entries, fresh
 }
@@ -514,7 +515,7 @@ func (h *Handler) upstreamBaseFor(ctx context.Context, app state.App, dep state.
 			return upstreamMatch{}, false
 		}
 	} else {
-		entries, indexLoaded = h.cachedUpstreamIndexEntries()
+		entries, indexLoaded = h.cachedUpstreamIndexEntries(ctx)
 	}
 	matchable := make([]upstreamIndexEntry, 0, len(entries))
 	for _, e := range entries {
