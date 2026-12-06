@@ -5383,6 +5383,7 @@ var cliCommands = []cliCommand{
 				{Name: "viewport", Short: "the browser's viewport, in place of --device", Value: "WxH[@SCALE]"},
 				{Name: "mobile", Short: "with --viewport: a mobile layout with touch", Bool: true},
 				{Name: "user-agent", Short: "the browser's user agent, over the device's; {chrome} is its version", Value: "UA"},
+				{Name: "cli-app", Short: "grant the guest CLI read-only access to this personal app"},
 				{Name: "capture-bodies", Short: "the browser also keeps response and request bodies in its network capture", Bool: true},
 			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
 				"gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405",

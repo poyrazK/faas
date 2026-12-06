@@ -225,6 +225,7 @@ func sandboxEnv(home, user string, tty bool, requested map[string]string) []stri
 	for k, v := range requested {
 		env[k] = v
 	}
+	env["PATH"] = sandboxCLIBinDir + ":" + env["PATH"]
 	env["GREGALE_OUTBOUND_URL"] = OutboundRelayEndpoint
 	out := make([]string, 0, len(env))
 	for k, v := range env {

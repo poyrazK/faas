@@ -117,6 +117,8 @@ type Sandbox struct {
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
 // AgentRunQueuedPerAccount, which queued sessions share with queued runs.
 type SandboxAdmission struct {
+	// CLIApp is a personal app slug resolved to an immutable ID at admission.
+	CLIApp string
 	// EgressProxyID is the customer egress proxy a web session leaves
 	// through (ADR-20261202083459 §1).
 	EgressProxyID string
@@ -299,6 +301,18 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	id, err := s.q.InsertSandboxSession(ctx, tx, params)
 	if err != nil {
 		return "", fmt.Errorf("insert sandbox session: %w", err)
+	}
+	if a.CLIApp != "" {
+		if a.TenantID != "" {
+			return "", ErrSandboxCLIApp
+		}
+		n, err := s.q.InsertSandboxCLIApp(ctx, tx, sqlc.InsertSandboxCLIAppParams{SessionID: id, AccountID: a.AccountID, Slug: a.CLIApp})
+		if err != nil {
+			return "", fmt.Errorf("link sandbox CLI app: %w", err)
+		}
+		if n == 0 {
+			return "", ErrSandboxCLIApp
+		}
 	}
 	if a.BrowserProfile != nil {
 		if err := s.holdBrowserProfile(ctx, tx, a.AccountID, id, *a.BrowserProfile); err != nil {

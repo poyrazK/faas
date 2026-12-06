@@ -20,6 +20,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/resourcelabels"
+	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/labels"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
@@ -197,7 +198,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	admission, prob := h.createAdmission(r.Context(), acct, &body)
+	admission, prob := h.createAdmission(r, acct, &body)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -213,7 +214,8 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 
 // createAdmission checks a create request and returns the session to admit:
 // the platform image, the plan, then the seller image and the template.
-func (h *Handler) createAdmission(ctx context.Context, acct state.Account, body *createBody) (agentstore.SandboxAdmission, *api.Problem) {
+func (h *Handler) createAdmission(r *http.Request, acct state.Account, body *createBody) (agentstore.SandboxAdmission, *api.Problem) {
+	ctx := r.Context()
 	if prob := h.platformImage(body); prob != nil {
 		return agentstore.SandboxAdmission{}, prob
 	}
@@ -221,6 +223,16 @@ func (h *Handler) createAdmission(ctx context.Context, acct state.Account, body 
 		return agentstore.SandboxAdmission{}, prob
 	}
 	admission, prob := h.admission(ctx, acct, *body)
+	if prob == nil && body.CLIApp != "" {
+		actor, key, ok := middleware.AccountFromContext(r)
+		if !ok || actor.ID != acct.ID || admission.TenantID != "" ||
+			key != nil && (key.PlatformTenantID != "" || key.AppID != "" || key.ProjectLimited || key.OrgRole != "") ||
+			!middleware.HasScope(r, api.ScopesReadSurface...) {
+			return agentstore.SandboxAdmission{}, api.NewProblem(http.StatusForbidden, api.CodeForbidden,
+				"Sandbox CLI app access denied", "linking an app requires personal account access and app read scope")
+		}
+		admission.CLIApp = body.CLIApp
+	}
 	if prob == nil && body.Image != "" {
 		prob = h.image(ctx, acct, api.SandboxImageSource{Image: body.Image, Pull: body.Pull, RegistryAuth: body.RegistryAuth}, &admission)
 	}
@@ -580,6 +592,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxEnded, "Sandbox ended", "the session closed, expired or failed")
 	case errors.Is(err, agentstore.ErrTenantNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeAgentTenantNotFound, "Tenant not found", "the account has no such platform tenant")
+	case errors.Is(err, agentstore.ErrSandboxCLIApp):
+		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Sandbox CLI app unavailable", "cli_app must name an app in your personal account")
 	case errors.Is(err, agentstore.ErrEgressProxyGone):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeSandboxEgressProxyNotFound, "Egress proxy not found",
 			"the session's egress proxy was deleted while it was being created; list them with GET /v1/sandbox-egress-proxies")

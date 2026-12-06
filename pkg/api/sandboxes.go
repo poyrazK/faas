@@ -323,10 +323,12 @@ func ValidSandboxTemplateName(name string) bool {
 // AgentRunRAMMBMax, kind ephemeral, network registries, an idle timeout of
 // SandboxIdleExpirySec and a lifetime of the plan's SandboxMaxLifetimeSec.
 type CreateSandboxRequest struct {
-	Preset       string            `json:"preset"`
-	Kind         string            `json:"kind,omitempty"`
-	RAMMB        int               `json:"ram_mb,omitempty"`
-	Tenant       string            `json:"tenant,omitempty"`
+	Preset string `json:"preset"`
+	Kind   string `json:"kind,omitempty"`
+	RAMMB  int    `json:"ram_mb,omitempty"`
+	Tenant string `json:"tenant,omitempty"`
+	// CLIApp grants the session read-only CLI access to one personal app.
+	CLIApp       string            `json:"cli_app,omitempty"`
 	Network      *SandboxNetwork   `json:"network,omitempty"`
 	IdleTimeoutS int               `json:"idle_timeout_s,omitempty"`
 	LifetimeS    int               `json:"lifetime_s,omitempty"`
