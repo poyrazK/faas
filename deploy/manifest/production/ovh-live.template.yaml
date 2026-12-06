@@ -221,6 +221,12 @@ egress:
   danger_accept_rfc1918_lateral_movement: true
   overlay_exceptions:
     - 10.20.0.0/24
+  # Owner 2026-12-06 (ADR-20261112121456 §3 amendment 1): web-mode sandbox
+  # sessions leave from their node's own address; production has no egress
+  # gateway. To move them to a dedicated host later, declare agent_gateway,
+  # turn on vmmd FAAS_AGENT_EGRESS_GATEWAY (it takes precedence), then drop
+  # this line.
+  sandbox_node_egress: true
 
 # Branded S3 gateway (ADR 20261025111015). `managed` installs and health-gates
 # s3-gatewayd on the control-plane node from these operator-local files on the

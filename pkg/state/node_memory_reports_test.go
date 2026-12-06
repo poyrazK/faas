@@ -1,6 +1,6 @@
 package state_test
 
-// adr: 20261101091815
+// adr: 20261101091815, 20261205174347
 
 import (
 	"context"
@@ -60,6 +60,35 @@ func testNodeMemoryReports(t *testing.T, store nodeMemoryReportTestStore) {
 	}
 	if got, ok := report(t0); !ok || got.MeasuredMB != 950 || got.UsedMB != nil {
 		t.Fatalf("report after a newer measurement = %+v, %v", got, ok)
+	}
+	if got, _ := report(t0); got.VMChargeMB != nil || !got.VMChargeAt.IsZero() {
+		t.Fatalf("a report without VM charges read back %v at %v", got.VMChargeMB, got.VMChargeAt)
+	}
+
+	// ADR-20261205174347 §4 amendment 1: VM charges round-trip with their
+	// own read time, an empty set stays non-nil, and a newer report without
+	// them clears them.
+	chargedAt := t0.Add(1500 * time.Millisecond)
+	if err := store.UpsertNodeMemoryReport(ctx, state.NodeMemoryReport{NodeID: node.ID, MeasuredMB: 960, MeasuredAt: t0.Add(2 * time.Second),
+		VMChargeMB: map[string]float64{"sandbox-a": 78.5, "sandbox-b": 1030}, VMChargeAt: chargedAt}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = report(t0)
+	if len(got.VMChargeMB) != 2 || got.VMChargeMB["sandbox-a"] != 78.5 || got.VMChargeMB["sandbox-b"] != 1030 || !got.VMChargeAt.Equal(chargedAt) {
+		t.Fatalf("VM charges = %v at %v; want both sessions at %v", got.VMChargeMB, got.VMChargeAt, chargedAt)
+	}
+	if err := store.UpsertNodeMemoryReport(ctx, state.NodeMemoryReport{NodeID: node.ID, MeasuredMB: 960, MeasuredAt: t0.Add(3 * time.Second),
+		VMChargeMB: map[string]float64{}, VMChargeAt: chargedAt}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := report(t0); got.VMChargeMB == nil || len(got.VMChargeMB) != 0 {
+		t.Fatalf("an empty VM charge set read back as %#v; want empty, not nil", got.VMChargeMB)
+	}
+	if err := store.UpsertNodeMemoryReport(ctx, state.NodeMemoryReport{NodeID: node.ID, MeasuredMB: 960, MeasuredAt: t0.Add(4 * time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := report(t0); got.VMChargeMB != nil {
+		t.Fatalf("a newer report without VM charges kept %v", got.VMChargeMB)
 	}
 }
 
