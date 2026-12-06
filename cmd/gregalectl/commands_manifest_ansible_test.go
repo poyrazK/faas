@@ -517,6 +517,49 @@ func TestRenderManifestAnsibleFiles_AgentEgressGateway(t *testing.T) {
 	}
 }
 
+// adr: 20261112121456 §3 amendment 1 — egress.sandbox_node_egress lets
+// web-mode sandbox sessions on compute hosts leave from the node's own
+// address; the control plane gets nothing, and it is off by default.
+func TestRenderManifestAnsibleFiles_SandboxNodeEgress(t *testing.T) {
+	base := strings.Replace(validManifestYAML,
+		"    - name: fsn-1\n      role: control-plane\n",
+		"    - name: fsn-1\n      role: control-plane\n      address: fsn-1.gregale.dev:7100\n    - name: fsn-2\n      role: compute-only\n      address: fsn-2.gregale.dev:50051\n", 1)
+	for _, on := range []bool{false, true} {
+		t.Run(fmt.Sprintf("on=%t", on), func(t *testing.T) {
+			yaml := base
+			if on {
+				yaml += "egress:\n  sandbox_node_egress: true\n"
+			}
+			m, err := manifest.Parse([]byte(yaml))
+			if err != nil {
+				t.Fatalf("manifest.Parse: %v", err)
+			}
+			if errs := m.Validate(); errs != nil {
+				t.Fatalf("manifest.Validate: %v", errs)
+			}
+			files, err := renderManifestAnsibleFiles(m, t.TempDir())
+			if err != nil {
+				t.Fatalf("renderManifestAnsibleFiles: %v", err)
+			}
+			var cpVars, computeVars string
+			for _, file := range files {
+				switch {
+				case strings.HasSuffix(file.Path, "fsn-1.yml"):
+					cpVars = string(file.Body)
+				case strings.HasSuffix(file.Path, "fsn-2.yml"):
+					computeVars = string(file.Body)
+				}
+			}
+			if got := strings.Contains(computeVars, "faas_sandbox_web_node_egress: true\n"); got != on {
+				t.Errorf("compute host vars carry node egress = %t, want %t:\n%s", got, on, computeVars)
+			}
+			if strings.Contains(cpVars, "faas_sandbox_web_node_egress") {
+				t.Errorf("control-plane host received node egress:\n%s", cpVars)
+			}
+		})
+	}
+}
+
 // adr: 20261117185346 §4 — with proxy on, the gateway runs agentproxyd and
 // every node's vmmd gets its registration URL; off, neither.
 func testRenderAgentEgressGateway(t *testing.T, proxy bool) {

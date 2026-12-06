@@ -11896,6 +11896,8 @@ type NodeMemoryReport struct {
 	FrozenInstances int32
 	MeasuredAt      pgtype.Timestamptz
 	ReportedAt      pgtype.Timestamptz
+	VmChargeMb      []byte
+	VmChargeAt      pgtype.Timestamptz
 }
 
 type NotificationChannel struct {
@@ -18473,19 +18475,20 @@ type SandboxSession struct {
 	// ADR-20261124075005: a desktop session's screen as WIDTHxHEIGHT; agentd starts gregale-desktop at it. NULL: not a desktop.
 	DesktopResolution pgtype.Text
 	// ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.
-	EgressProxyID  pgtype.UUID
-	MaxActions     pgtype.Int4
-	Locale         pgtype.Text
-	Timezone       pgtype.Text
-	GeoLatitude    pgtype.Float8
-	GeoLongitude   pgtype.Float8
-	GeoAccuracyM   pgtype.Int4
-	Device         pgtype.Text
-	ViewportWidth  pgtype.Int4
-	ViewportHeight pgtype.Int4
-	ViewportScale  pgtype.Float8
-	ViewportMobile pgtype.Bool
-	UserAgent      pgtype.Text
+	EgressProxyID        pgtype.UUID
+	MaxActions           pgtype.Int4
+	Locale               pgtype.Text
+	Timezone             pgtype.Text
+	GeoLatitude          pgtype.Float8
+	GeoLongitude         pgtype.Float8
+	GeoAccuracyM         pgtype.Int4
+	Device               pgtype.Text
+	ViewportWidth        pgtype.Int4
+	ViewportHeight       pgtype.Int4
+	ViewportScale        pgtype.Float8
+	ViewportMobile       pgtype.Bool
+	UserAgent            pgtype.Text
+	BrowserCaptureBodies bool
 }
 
 type SandboxSessionCapture struct {
