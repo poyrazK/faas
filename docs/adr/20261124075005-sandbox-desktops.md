@@ -452,3 +452,12 @@ Owner decision, 2026-12-06: a zoom action, its region given as x, y, width and h
 4. **Hosted.** `gregale_desktop` takes action `zoom` with x, y, width and height. It records no action and runs nothing in the guest: it answers at once with the `screenshot_url` of the region of the session's last kept screenshot, `GET /v1/sandboxes/{id}/actions/{seq}/screenshot?crop=X,Y,W,H`. That screenshot's own `scale_from` says whether the region is in scaled pixels. A session without a kept screenshot is refused, and so is one whose last screenshot asked for was not kept or is not taken yet, rather than cropping an older screen than the agent saw.
 5. **The endpoint.** `?crop=X,Y,WIDTH,HEIGHT`, in the screenshot's own pixels, serves that region, scaled down to fit `?fit` or, without it, 1280x800, as a JPEG at quality 90. The header's size is checked against the region (422 when it is not wholly on the screenshot) and the decode bound of amendment 17 before decoding.
 6. **Rollout.** apid and the MCP server alone; every desktop image works, as the crop is made on the host.
+
+## Amendment 20 (2026-12-06): actions go out and come back on notifications
+
+Owner decision, 2026-12-06: wake the action path with Postgres notifications instead of polls. Measured on metal at main b3bd9f0ab1 (two runs), an action waited 8–99 ms for agentd to send it (its 100 ms ActionTick) and 7–242 ms for apid to deliver its result (its 250 ms loop): about 175 ms of a 0.3–0.9 s action.
+
+1. **Created.** apid sends `sandbox_action_created` with the session id after it records an action, from the agent tools and the HTTP API. The agentd replica holding that session wakes its pump, which sends the action at once.
+2. **Ended.** agentd sends `sandbox_action_ended` with the session id after it records an action's end, or ends a session's open actions. apid wakes its delivery loop, which posts the result at once.
+3. **Nudges, not delivery.** The sandbox_actions rows stay the truth. A lost notification is caught by the polls, which stay as they are: agentd's ActionTick and apid's 250 ms loop. Both channels go through the daemon's notify hub, so neither parks a connection of its own.
+4. **Rollout.** Either side can go first: an apid without the notifications leaves agentd on its tick, and an agentd without them leaves apid on its loop.

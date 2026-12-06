@@ -1127,6 +1127,15 @@ UPDATE sandbox_sessions SET fork_requested_at=coalesce(fork_requested_at, now())
  WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
  AND state IN ('starting','ready','frozen','pausing');
 
+-- name: NotifySandboxActionCreated :exec
+-- ADR-20261124075005 amendment 20: wakes the agentd replica holding the
+-- session to send its new action now, instead of at its next poll.
+SELECT pg_notify('sandbox_action_created', sqlc.arg(session_id)::text);
+
+-- name: NotifySandboxActionEnded :exec
+-- Amendment 20: wakes apid to deliver an ended action's result now.
+SELECT pg_notify('sandbox_action_ended', sqlc.arg(session_id)::text);
+
 -- name: NotifySandboxSessionRequest :exec
 -- Wakes the agentd replica holding a session to renew its lease now and see
 -- a pause, close or fork request, instead of at its next renewal. The row is
@@ -1470,7 +1479,7 @@ UPDATE sandbox_actions a SET state='running', started_at=now()
  WHERE a.id=sqlc.arg(id)::text::uuid AND a.state='pending' AND sb.id=a.session_id
  AND sb.lease_token=sqlc.arg(lease_token)::text;
 
--- name: FinishSandboxAction :execrows
+-- name: FinishSandboxAction :one
 -- agentd records a running action's end under its session's lease. A nil
 -- exit code is an action that never ran to its end.
 UPDATE sandbox_actions a SET state='done', exit_code=sqlc.narg(exit_code)::integer, output=sqlc.narg(output)::bytea, finished_at=now(),
@@ -1480,7 +1489,8 @@ UPDATE sandbox_actions a SET state='done', exit_code=sqlc.narg(exit_code)::integ
   delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
  FROM sandbox_sessions sb
  WHERE a.id=sqlc.arg(id)::text::uuid AND a.state='running' AND sb.id=a.session_id
- AND sb.lease_token=sqlc.arg(lease_token)::text;
+ AND sb.lease_token=sqlc.arg(lease_token)::text
+ RETURNING a.session_id::text AS session_id;
 
 -- name: EndOpenSandboxActions :execrows
 -- Ends a session's actions that will not run to their end: on a fresh
