@@ -489,7 +489,8 @@ SELECT count(*)::integer FROM sandbox_sessions WHERE account_id=sqlc.arg(account
 -- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
   image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,
-  max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent)
+  max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
+  browser_capture_bodies)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.arg(kind)::text,sqlc.arg(preset)::text,
   sqlc.arg(ram_mb)::integer,sqlc.arg(network_mode)::text,sqlc.arg(idle_timeout_sec)::integer,sqlc.arg(expires_at)::timestamptz,
   sqlc.arg(labels)::jsonb,sqlc.narg(workspace_snapshot_id)::text::uuid,sqlc.narg(image_ref)::text,sqlc.narg(image_job_id)::text::uuid,
@@ -499,7 +500,7 @@ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.a
   sqlc.narg(max_actions)::integer,sqlc.narg(locale)::text,sqlc.narg(timezone)::text,sqlc.narg(geo_latitude)::double precision,
   sqlc.narg(geo_longitude)::double precision,sqlc.narg(geo_accuracy_m)::integer,sqlc.narg(device)::text,
   sqlc.narg(viewport_width)::integer,sqlc.narg(viewport_height)::integer,sqlc.narg(viewport_scale)::double precision,
-  sqlc.narg(viewport_mobile)::boolean,sqlc.narg(user_agent)::text)
+  sqlc.narg(viewport_mobile)::boolean,sqlc.narg(user_agent)::text,sqlc.arg(browser_capture_bodies)::boolean)
 RETURNING id::text AS id;
 
 -- name: CountPersistentSandboxSessions :one
@@ -520,7 +521,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
-  coalesce(user_agent, '')::text AS user_agent,
+  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -541,7 +542,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
-  coalesce(user_agent, '')::text AS user_agent,
+  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -649,7 +650,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(ep.sealed_url, ''::bytea)::bytea AS egress_proxy_sealed,
   coalesce(sb.locale, '')::text AS locale, coalesce(sb.timezone, '')::text AS timezone, sb.geo_latitude, sb.geo_longitude, sb.geo_accuracy_m,
   coalesce(sb.device, '')::text AS device, sb.viewport_width, sb.viewport_height, sb.viewport_scale, sb.viewport_mobile,
-  coalesce(sb.user_agent, '')::text AS user_agent
+  coalesce(sb.user_agent, '')::text AS user_agent, sb.browser_capture_bodies
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
  LEFT JOIN sandbox_egress_proxies ep ON ep.id=sb.egress_proxy_id AND ep.account_id=sb.account_id
  LEFT JOIN sandbox_session_captures cap ON (sb.fork_capture_id IS NOT NULL AND cap.id=sb.fork_capture_id)
@@ -1104,17 +1105,19 @@ SELECT state, (task_kind IS NOT NULL)::boolean AS is_task,
 -- name: InsertSandboxFork :one
 -- A fork is a new session with its source's machine, network, image and
 -- volume size, action cap (ADR-20261203195815 §4), locale, timezone and
--- location (ADR-20261204171327 §1) and device (ADR-20261205144118 §1),
--- queued until its
--- capture is uploaded.
+-- location (ADR-20261204171327 §1), device (ADR-20261205144118 §1) and
+-- body capture (ADR-20261206083500 §3), queued until its capture is
+-- uploaded.
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,max_actions,
-  locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent)
+  locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
+  browser_capture_bodies)
 SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF(sqlc.arg(fork_capture_id)::text, '')::uuid,
   src.egress_proxy_id, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
-  src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent
+  src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
+  src.browser_capture_bodies
  FROM sandbox_sessions src WHERE src.id=sqlc.arg(source_id)::text::uuid AND src.account_id=sqlc.arg(account_id)::text::uuid
 RETURNING id::text AS id;
 
@@ -1492,9 +1495,18 @@ UPDATE sandbox_actions a SET state='done', finished_at=now(),
 -- ADR-20261117065818 §3: the thread a gregale_browser session answers (its
 -- first action's), its state, and how many actions it has had. A session
 -- the HTTP API drives answers no thread: its endpoint and thread are ''.
+-- Capture reads are counted apart (ADR-20261206083500 amendment 1).
 SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
-  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id)::integer AS actions, sb.record,
-  (coalesce(sb.desktop_resolution, '') <> '')::boolean AS desktop, coalesce(sb.max_actions, 0)::integer AS max_actions
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind <> ALL(sqlc.arg(capture_kinds)::text[]))::integer AS actions,
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = ANY(sqlc.arg(capture_kinds)::text[]))::integer AS capture_reads,
+  sb.record,
+  (coalesce(sb.desktop_resolution, '') <> '')::boolean AS desktop, coalesce(sb.max_actions, 0)::integer AS max_actions,
+  coalesce(sb.desktop_resolution, '')::text AS desktop_resolution,
+  -- ADR-20261124075005 amendment 17: whether the session's last action that
+  -- kept a screenshot asked for one, and the screen it was scaled from.
+  EXISTS (SELECT 1 FROM sandbox_actions s WHERE s.session_id = sb.id AND s.args @> '{"screenshot": true}')::boolean AS last_shot,
+  coalesce((SELECT s.args->>'scale_from' FROM sandbox_actions s WHERE s.session_id = sb.id AND s.args @> '{"screenshot": true}'
+    ORDER BY s.seq DESC LIMIT 1), '')::text AS last_shot_scale_from
  FROM sandbox_sessions sb JOIN sandbox_actions a ON a.session_id = sb.id AND a.seq = 1
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid;
 
@@ -1517,18 +1529,26 @@ UPDATE sandbox_actions SET delivered_at = now() WHERE id = sqlc.arg(id)::text::u
 -- name: InsertSandboxAPIAction :one
 -- ADR-20261128180713 §3: the HTTP API records an action as the session's
 -- next, once per Idempotency-Key, while the session is live and has fewer
--- than max_actions. Seqs run 1..n, so the next seq past max_actions is
--- the cap, checked in the same statement that takes the seq: two actions
--- racing for the last one cannot both pass. A session that ended or is
--- full inserts nothing (no row, like a repeat).
+-- than max_actions of its kind. A capture read counts only capture reads,
+-- against max_actions alone; any other action counts the others, against
+-- the session's own max_actions too (ADR-20261206083500 amendment 1). The
+-- count is checked in the same statement that takes the seq: two actions
+-- racing for the last one read the same max(seq), so one of them fails on
+-- (session_id, seq) and retries against the new count. A session that
+-- ended or is full inserts nothing (no row, like a repeat).
 INSERT INTO sandbox_actions (session_id, account_id, seq, kind, args, idempotency_key)
 SELECT sb.id, sb.account_id, n.next_seq,
   sqlc.arg(kind)::text, sqlc.arg(args)::jsonb, sqlc.arg(idempotency_key)::text
  FROM sandbox_sessions sb
- CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq FROM sandbox_actions a WHERE a.session_id = sb.id) n
+ CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq,
+   count(*) FILTER (WHERE a.kind = ANY(sqlc.arg(capture_kinds)::text[])) AS capture_reads,
+   count(*) FILTER (WHERE a.kind <> ALL(sqlc.arg(capture_kinds)::text[])) AS actions
+   FROM sandbox_actions a WHERE a.session_id = sb.id) n
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
- AND n.next_seq <= least(sqlc.arg(max_actions)::integer, coalesce(sb.max_actions, sqlc.arg(max_actions)::integer))
+ AND CASE WHEN sqlc.arg(kind)::text = ANY(sqlc.arg(capture_kinds)::text[])
+   THEN n.capture_reads < sqlc.arg(max_actions)::integer
+   ELSE n.actions < least(sqlc.arg(max_actions)::integer, coalesce(sb.max_actions, sqlc.arg(max_actions)::integer)) END
 ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 RETURNING id::text AS id, seq;
 

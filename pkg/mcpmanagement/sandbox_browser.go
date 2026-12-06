@@ -215,6 +215,7 @@ func registerSandboxBrowser(s *mcp.Server, m *management) {
 			setIf(args, "paths", a.Paths, len(a.Paths) > 0)
 			return m.browserCall(ctx, a.SandboxID, "gregale_sandbox_browser_file_upload", args, a.MaxChars)
 		})
+	registerSandboxBrowserCapture(s, m)
 }
 
 func setIf(args map[string]any, name string, value any, ok bool) {
@@ -299,14 +300,8 @@ func (m *management) waitBrowserAction(ctx context.Context, id string, seq int) 
 // browserActionEnd is an ended action as a tool answers it, or why it
 // failed.
 func browserActionEnd(id string, res api.SandboxActionResult) (map[string]any, error) {
-	output := strings.TrimSpace(res.Output)
-	switch {
-	case res.ExitCode == nil:
-		return nil, invalid("browser_failed", nonEmpty(output, "the browser action did not run"))
-	case *res.ExitCode == browserHumanControl:
-		return nil, invalid("sandbox_browser_human_control", nonEmpty(output, "a person is controlling this browser in its live view; try again after they hand back"))
-	case *res.ExitCode != 0:
-		return nil, invalid("browser_failed", nonEmpty(output, fmt.Sprintf("the browser action exited %d", *res.ExitCode)))
+	if err := browserActionEndStatus(res); err != nil {
+		return nil, err
 	}
 	var r browserMCPResult
 	if err := json.Unmarshal(res.Result, &r); err != nil {
@@ -323,6 +318,21 @@ func browserActionEnd(id string, res api.SandboxActionResult) (map[string]any, e
 		out["challenge"], out["notice"] = r.Challenge, browserChallengeNotice
 	}
 	return out, nil
+}
+
+// browserActionEndStatus is why an ended action failed, or nil when it
+// exited 0.
+func browserActionEndStatus(res api.SandboxActionResult) error {
+	output := strings.TrimSpace(res.Output)
+	switch {
+	case res.ExitCode == nil:
+		return invalid("browser_failed", nonEmpty(output, "the browser action did not run"))
+	case *res.ExitCode == browserHumanControl:
+		return invalid("sandbox_browser_human_control", nonEmpty(output, "a person is controlling this browser in its live view; try again after they hand back"))
+	case *res.ExitCode != 0:
+		return invalid("browser_failed", nonEmpty(output, fmt.Sprintf("the browser action exited %d", *res.ExitCode)))
+	}
+	return nil
 }
 
 func nonEmpty(s, fallback string) string {

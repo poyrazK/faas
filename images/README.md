@@ -46,6 +46,49 @@ the Grype scan sidecar vmmd's boot gate reads, plus the platform agent layer
 (drive1 holding only `/etc/faas/agent.json`) at
 `base/agent-layer-v1-amd64.ext4`. Unset, it stages neither.
 
+### Python dependencies in the shared sandbox
+
+Alpine manages the system Python. From your project directory, create a virtual
+environment and install your project's dependencies into it.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+### Sandbox image acceptance
+
+On an isolated Linux KVM test node, run the metal harness as root. Export
+`FAAS_TEST_AGENT_RUN_BASE` with the staged candidate agent rootfs and
+`FAAS_TEST_KERNEL` with its test kernel. Use the same Firecracker version and
+host settings for both memory sizes.
+
+```sh
+(
+  report_dir=$(mktemp -d "${TMPDIR:-/tmp}/gregale-sandbox-bench.XXXXXX") || exit 1
+  failed=0
+  for ram_mib in 1024 2048; do
+    report="$report_dir/sandbox-bench-$ram_mib.json"
+    if ! FAAS_TEST_SANDBOX_BENCH=1 FAAS_TEST_SANDBOX_BENCH_ONLY=preset \
+      FAAS_TEST_SANDBOX_BENCH_DEV=1 FAAS_TEST_SANDBOX_BENCH_RAM_MB="$ram_mib" \
+      FAAS_TEST_SANDBOX_BENCH_OUT="$report" \
+      RUN_REGEX='^TestMetalSandboxStartBench$' \
+      make test-metal PKGS=./pkg/fcvm RUN_ARGS='-timeout 30m -v'; then
+      failed=1
+    elif [ ! -s "$report" ]; then
+      printf 'The %s MiB benchmark did not produce a report.\n' "$ram_mib" >&2
+      failed=1
+    fi
+  done
+  printf 'Benchmark reports are in %s\n' "$report_dir"
+  exit "$failed"
+)
+```
+
+The benchmark records cold and restored time to readiness and first command,
+then builds and loads a native npm addon with Chromium running. The JSON
+records peak bytes charged to Firecracker's host cgroup for each sample.
+
 The runtime/base images are published under `ghcr.io/poyrazk/<image>` by the
 `runtime-bases` matrix in `.github/workflows/images.yml`. `builder-base` keeps
 its separate multi-arch publication job. Runtime Dockerfiles are pinned to

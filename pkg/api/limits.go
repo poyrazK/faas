@@ -2598,6 +2598,16 @@ const ReleaseApprovalTimeoutMax = 7 * 24 * time.Hour
 const ReleaseApprovalTimeoutDefault = 24 * time.Hour
 const ReleaseApprovalCommentMax = 200
 
+// A change held in a protected project environment expires after
+// ProtectedChangeTTLDefault unless decided. A decision's comment holds at
+// most ProtectedChangeCommentMax bytes; one listing returns at most
+// ProtectedChangeListMax changes. Who requested or decided a change is
+// recorded in at most ProtectedChangePrincipalMax bytes.
+const ProtectedChangeTTLDefault = 72 * time.Hour
+const ProtectedChangeCommentMax = 1000
+const ProtectedChangeListMax = 200
+const ProtectedChangePrincipalMax = 200
+
 // A policy notifies at most ReleaseApprovalNotifyChannelsMax channels; meterd
 // tries an approval event at most ReleaseApprovalNotifyAttemptsMax times,
 // waiting ReleaseApprovalNotifyRetryBase doubled per attempt between tries.
@@ -12642,6 +12652,38 @@ var (
 	// Playwright MCP tool with at most SandboxBrowserMCPArgumentsMaxBytes of
 	// JSON arguments.
 	SandboxBrowserMCPArgumentsMaxBytes = 8 << 10
+	// ADR-20261206083500: a browser session keeps its last
+	// SandboxBrowserCaptureRequestsMax requests and
+	// SandboxBrowserCaptureConsoleMax console entries; a network or console
+	// read returns at most SandboxBrowserCaptureReadMax entries
+	// (SandboxBrowserCaptureReadDefault when unset). With capture_bodies, a
+	// response body of at most SandboxBrowserCaptureBodyMaxBytes is kept,
+	// SandboxBrowserCaptureBodiesMaxBytes in all by plan, a request body up
+	// to SandboxBrowserCaptureRequestBodyMaxBytes, and network_body returns
+	// at most SandboxBrowserCaptureBodyReadMaxBytes of one, so its base64
+	// still fits vmmd's output cap (SandboxTaskOutputMaxBytes).
+	// Chromium buffers at most the plan's budget of bodies for a page and
+	// SandboxBrowserCaptureChildBufferDivisor-th of it for an iframe or
+	// worker. Header values are cut at SandboxBrowserCaptureHeaderMaxChars,
+	// URLs and console text at SandboxBrowserCaptureURLMaxChars and
+	// SandboxBrowserCaptureTextMaxChars, and har leaves at least
+	// SandboxBrowserCaptureHARFreeReserveBytes of the workspace free.
+	// Capture reads count against SandboxBrowserCaptureReadsMax per
+	// session, not the session's action cap (amendment 1).
+	SandboxBrowserCaptureRequestsMax         = 1000
+	SandboxBrowserCaptureConsoleMax          = 1000
+	SandboxBrowserCaptureReadMax             = 500
+	SandboxBrowserCaptureReadDefault         = 100
+	SandboxBrowserCaptureBodyMaxBytes        = 1 << 20
+	SandboxBrowserCaptureBodiesMaxBytes      = [4]int{0, 16 << 20, 32 << 20, 64 << 20}
+	SandboxBrowserCaptureRequestBodyMaxBytes = 64 << 10
+	SandboxBrowserCaptureBodyReadMaxBytes    = 128 << 10
+	SandboxBrowserCaptureChildBufferDivisor  = 4
+	SandboxBrowserCaptureHeaderMaxChars      = 1024
+	SandboxBrowserCaptureURLMaxChars         = 4096
+	SandboxBrowserCaptureTextMaxChars        = 4096
+	SandboxBrowserCaptureHARFreeReserveBytes = 16 << 20
+	SandboxBrowserCaptureReadsMax            = [4]int{0, 2000, 5000, 5000}
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.
@@ -19279,6 +19321,13 @@ const (
 	// AuthKeyChangeWait bounds how long `gregale auth keys` waits for the
 	// restarted Auth app to publish a key change.
 	AuthKeyChangeWait = 5 * time.Minute
+	// AuthVerifierMinRefetch is the least time between two JWKS fetches by
+	// Gregale's verifiers (the Data API, the auth SDKs) when a token names an
+	// unknown key. `gregale auth keys rotate` waits this long after the
+	// standby key is published before it signs, so a verifier that fetched
+	// just before can fetch again for the first token the key signs (prod
+	// Auth canary, 2026-12-06).
+	AuthVerifierMinRefetch = 30 * time.Second
 	// AuthPasswordMinLength bounds the configurable minimum password length:
 	// the floor is NIST SP 800-63B's eight characters (GoTrue's own default
 	// of six is below it) and is also an Auth app's default; bcrypt reads 72
@@ -22293,12 +22342,13 @@ const (
 	SandboxDesktopMCPQualityMax         = 95
 	SandboxDesktopMCPScreenshotMaxBytes = 3 << 20
 	SandboxDesktopMCPWindowsMax         = 100
-	// Since amendment 16 they scale a screen larger than
-	// SandboxDesktopMCPScaleWidth x SandboxDesktopMCPScaleHeight down to fit
-	// it (the size computer-use models are trained on), and map act
+	// Since amendment 16 they, and since amendment 17 the hosted
+	// gregale_desktop tool, scale a screen larger than
+	// SandboxDesktopScaleWidth x SandboxDesktopScaleHeight down to fit it
+	// (the size computer-use models are trained on), and map act
 	// coordinates back to the screen.
-	SandboxDesktopMCPScaleWidth  = 1280
-	SandboxDesktopMCPScaleHeight = 800
+	SandboxDesktopScaleWidth  = 1280
+	SandboxDesktopScaleHeight = 800
 )
 
 // SandboxSessionActionsMax is the actions a session may run: the plan's

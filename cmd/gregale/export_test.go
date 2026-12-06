@@ -539,6 +539,7 @@ var AuthAdminKeyID = &authAdminKeyID
 var AuthAdminKeyName = &authAdminKeyName
 var AuthEmailTypes = &authEmailTypes
 var AuthKeyChangePoll = &authKeyChangePoll
+var AuthKeyLearnWait = &authKeyLearnWait
 var AuthRestartRetryPause = &authRestartRetryPause
 var AuthRestartRetryWindow = &authRestartRetryWindow
 var AuthSigningKeyName = &authSigningKeyName
@@ -725,6 +726,8 @@ var CapturePreviewRun = capturePreviewRun
 var CaptureStderr = captureStderr
 var CaptureStderrSwap = captureStderrSwap
 var CaptureStdout = captureStdout
+
+var PrintCapturePage = printCapturePage
 var CaptureStdoutSwap = captureStdoutSwap
 var CaptureSuiteTestOutput = captureSuiteTestOutput
 var CheckCapacityForCreate = checkCapacityForCreate

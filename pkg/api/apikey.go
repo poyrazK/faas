@@ -424,6 +424,10 @@ const (
 	// qualification without gaining deployment or secret access.
 	ScopeProjectEnvironmentRead    = "project_environments:read"
 	ScopeProjectEnvironmentQualify = "project_environments:qualify"
+	// ScopeProtectedEnvironmentDirect lets an organization key whose role is
+	// owner or admin change a protected project environment at once instead
+	// of being held for approval. Only owners and admins may mint it.
+	ScopeProtectedEnvironmentDirect = "protected_environments:direct"
 	// ScopeGithubManage controls customer-facing GitHub installation and
 	// repository binding operations. It is intentionally separate from
 	// deploy:write so a CI key cannot silently take over a source-control
@@ -461,37 +465,38 @@ const (
 // validScopes is the closed set of scope strings the API accepts. The
 // order is not significant — callers can pass scopes in any order.
 var validScopes = map[string]struct{}{
-	ScopeAdmin:                     {},
-	ScopeAppsRead:                  {},
-	ScopeDeployWrite:               {},
-	ScopeSecretsRead:               {},
-	ScopeSecretsWrite:              {},
-	ScopeSecretsRequest:            {},
-	ScopeAgent:                     {},
-	ScopeUsageRead:                 {},
-	ScopeRunsRead:                  {},
-	ScopeRunsWrite:                 {},
-	ScopeEnvRead:                   {},
-	ScopeEnvWrite:                  {},
-	ScopeRegistryCredentialsRead:   {},
-	ScopeRegistryCredentialsWrite:  {},
-	ScopeUpstreamsWrite:            {},
-	ScopeMetricsWrite:              {},
-	ScopeDelayedTasksRead:          {},
-	ScopeDelayedTasksWrite:         {},
-	ScopeEventsPublish:             {},
-	ScopeQueuesSend:                {},
-	ScopeAppsInvoke:                {},
-	ScopeQueuesConsume:             {},
-	ScopeStorageManage:             {},
-	ScopeStorageRead:               {},
-	ScopeStorageWrite:              {},
-	ScopeManagedPostgresManage:     {},
-	ScopeManagedPostgresRead:       {},
-	ScopeDataRead:                  {},
-	ScopeProjectEnvironmentRead:    {},
-	ScopeProjectEnvironmentQualify: {},
-	ScopeGithubManage:              {},
+	ScopeAdmin:                      {},
+	ScopeAppsRead:                   {},
+	ScopeDeployWrite:                {},
+	ScopeSecretsRead:                {},
+	ScopeSecretsWrite:               {},
+	ScopeSecretsRequest:             {},
+	ScopeAgent:                      {},
+	ScopeUsageRead:                  {},
+	ScopeRunsRead:                   {},
+	ScopeRunsWrite:                  {},
+	ScopeEnvRead:                    {},
+	ScopeEnvWrite:                   {},
+	ScopeRegistryCredentialsRead:    {},
+	ScopeRegistryCredentialsWrite:   {},
+	ScopeUpstreamsWrite:             {},
+	ScopeMetricsWrite:               {},
+	ScopeDelayedTasksRead:           {},
+	ScopeDelayedTasksWrite:          {},
+	ScopeEventsPublish:              {},
+	ScopeQueuesSend:                 {},
+	ScopeAppsInvoke:                 {},
+	ScopeQueuesConsume:              {},
+	ScopeStorageManage:              {},
+	ScopeStorageRead:                {},
+	ScopeStorageWrite:               {},
+	ScopeManagedPostgresManage:      {},
+	ScopeManagedPostgresRead:        {},
+	ScopeDataRead:                   {},
+	ScopeProjectEnvironmentRead:     {},
+	ScopeProjectEnvironmentQualify:  {},
+	ScopeGithubManage:               {},
+	ScopeProtectedEnvironmentDirect: {},
 }
 
 // IsValidScope reports whether s is in the allowed scope vocabulary.

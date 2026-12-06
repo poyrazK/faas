@@ -5383,6 +5383,7 @@ var cliCommands = []cliCommand{
 				{Name: "viewport", Short: "the browser's viewport, in place of --device", Value: "WxH[@SCALE]"},
 				{Name: "mobile", Short: "with --viewport: a mobile layout with touch", Bool: true},
 				{Name: "user-agent", Short: "the browser's user agent, over the device's; {chrome} is its version", Value: "UA"},
+				{Name: "capture-bodies", Short: "the browser also keeps response and request bodies in its network capture", Bool: true},
 			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
 				"gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405",
 				"gregale sandbox session create --network web --browser --device iphone-15",
@@ -5457,6 +5458,31 @@ var cliCommands = []cliCommand{
 						"gregale sandbox browser proxies add berlin --accept-aup --country DE < proxy-url.txt"}},
 				{Name: subRm, Short: "Delete an egress proxy; refused while a session that has not ended uses it", Positionals: []string{"<name>"}},
 			}},
+			// ADR-20261206083500 §5: the browser's network and console capture.
+			{Name: "requests", Short: "List a browser session's recent requests: status, timing and redacted headers", Positionals: []string{"<sandbox-id>"},
+				Flags: []cliFlag{
+					{Name: "limit", Short: "most requests a read lists, 1-500 (default 100)", Value: "N"},
+					{Name: "after", Short: "continue from a previous read's next_after", Value: "CURSOR"},
+					{Name: "url-contains", Short: "only requests whose URL contains this", Value: "TEXT"},
+					{Name: "errors", Short: "only failed requests and statuses of 400 or more", Bool: true},
+					{Name: "follow", Short: "keep reading, printing each request once it ends, until interrupted", Bool: true},
+				}, Examples: []string{"gregale sandbox browser requests 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --errors"}},
+			{Name: "logs", Short: "List a browser session's console messages and uncaught errors", Positionals: []string{"<sandbox-id>"},
+				Flags: []cliFlag{
+					{Name: "limit", Short: "most entries a read lists, 1-500 (default 100)", Value: "N"},
+					{Name: "after", Short: "continue from a previous read's next_after", Value: "CURSOR"},
+					{Name: "level", Short: "least level: all (default), warning or error", Value: "LEVEL", ClosedSet: []string{"all", "warning", "error"}},
+					{Name: "follow", Short: "keep reading new entries until interrupted", Bool: true},
+				}, Examples: []string{"gregale sandbox browser logs 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --level error --follow"}},
+			{Name: "read", Short: "Print one captured request's response body", Positionals: []string{"<sandbox-id>"},
+				Notes: []string{"Bodies are kept only by sessions created with --capture-bodies."},
+				Flags: []cliFlag{
+					{Name: "entry", Short: "the request's seq, from requests (required)", Value: "SEQ"},
+					{Name: "output", Short: "write the body to this file instead of stdout", Value: "FILE"},
+				}, Examples: []string{"gregale sandbox browser read 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --entry 42"}},
+			{Name: "export", Short: "Write a browser session's captured requests as a HAR file in its workspace", Positionals: []string{"<sandbox-id>"},
+				Flags:    []cliFlag{{Name: "path", Short: "where to write it, under /workspace, ending .har", Value: "PATH"}},
+				Examples: []string{"gregale sandbox browser export 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --path /workspace/checkout.har"}},
 			// ADR-20261205144118 §2: device presets for --device.
 			{Name: "devices", Short: "The device presets a browser session can render as", Subcommands: []cliSub{
 				{Name: subList, Short: "List the device presets: size, scale and whether each is mobile",
@@ -8154,6 +8180,19 @@ var cliCommands = []cliCommand{
 				}},
 				{Name: "protect", Short: "Protect an environment"},
 				{Name: "unprotect", Short: "Remove environment protection"},
+				{Name: "change", Aliases: []string{"changes"}, Short: "List and decide changes held in a protected environment", Notes: []string{
+					"A protected environment holds a developer's or API key's deploy, staged with no traffic, until an owner or admin approves it.",
+				}, Subcommands: []cliSub{
+					{Name: "list", Aliases: []string{"ls"}, Short: "List held changes, newest first", Positionals: []string{"<project-slug>", "<environment-slug>"}},
+					{Name: "get", Aliases: []string{"show"}, Short: "Show a held change", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}},
+					{Name: "approve", Short: "Approve a held change and start its release", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}, Flags: []cliFlag{
+						{Name: "comment", Value: "TEXT", Short: "why you approve"},
+						{Name: "no-start", Bool: true, Short: "approve without starting the held release"},
+					}},
+					{Name: "reject", Short: "Reject a held change", Positionals: []string{"<project-slug>", "<environment-slug>", "<change-id>"}, Flags: []cliFlag{
+						{Name: "comment", Value: "TEXT", Req: true, Short: "why you reject"},
+					}},
+				}},
 				{Name: "inspect", Short: "Inspect the active graph and environment deployments"},
 				{Name: "release-sets", Short: "List release graphs and qualify changes with binding checks", Notes: []string{"Covers activation, rollback and deactivation."}, Subcommands: []cliSub{
 					{Name: "diff", Short: "Compare project release activations across workloads", Positionals: []string{"<project>", "<environment>"}, Examples: []string{"gregale environment release-sets diff shop production --json", "gregale environment release-sets diff shop production --activation TARGET_UUID --against-activation BASELINE_UUID --impact --json", "gregale environment release-sets diff shop production --activation TARGET_UUID --against-activation BASELINE_UUID --impact-timeline --json"}, Flags: []cliFlag{{Name: "activation", Value: "UUID|list", Short: "activation to compare, or list the recorded switches"}, {Name: "against-activation", Value: "UUID", Short: "earlier activation to use as the baseline"}, {Name: "impact", Bool: true, Short: "review recorded workload impact"}, {Name: "impact-timeline", Bool: true, Short: "review each activation in the selected interval"}, {Name: "flag-before", Value: "VERSION", Short: "page older flag publications with --impact-timeline"}, {Name: "gateway-before", Value: "CURSOR", Short: "page older gateway edits with --impact-timeline"}, {Name: "config-before", Value: "VERSION", Short: "page older environment configuration publications with --impact-timeline"}, {Name: "sealed-before", Value: "CURSOR", Short: "page older sealed variable changes with --impact-timeline"}, {Name: "change-timeline", Short: "review all recorded changes in time order"}, {Name: "since-activation", Bool: true, Short: "review recorded changes since the active activation"}, {Name: "change-through", Value: "TIMESTAMP", Short: "reuse the cutoff of a changes-since-activation window"}, {Name: "change-kind", Value: "KIND", Short: "filter the change timeline by kind"}, {Name: "change-before", Value: "CURSOR", Short: "page older recorded changes"}, {Name: "org", Value: "SLUG", Short: "organization that owns the project"}, {Name: "before", Value: "CURSOR", Short: "cursor for older history or intervening activations"}, {Name: "limit", Value: "N", Short: "history page size"}}},
