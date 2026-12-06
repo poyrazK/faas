@@ -1,0 +1,189 @@
+---
+# ADR-20261117185346 amendment 2026-12-06: the agent egress gateway on this
+# compute host, in the faas-agentgw namespace. Runs before
+# agent_egress_client: it mints both keys, so the client finds the gateway's
+# public key as a fact and the gateway already knows the client's.
+
+- name: agent_egress_node_gateway — not placed here, remove any earlier one
+  when: not (faas_agent_egress_node_gateway | bool)
+  block:
+    - name: agent_egress_node_gateway — look for an earlier namespace unit
+      ansible.builtin.stat:
+        path: /etc/systemd/system/faas-agentgw-netns.service
+      register: faas_agent_egress_node_unit
+
+    - name: agent_egress_node_gateway — stop the proxy, tunnel, firewall and namespace
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop:
+        - faas-agentproxyd.service
+        - faas-agentgw-wg.service
+        - faas-agentgw-firewall.service
+        - faas-agentgw-netns.service
+      failed_when: false
+      when: faas_agent_egress_node_unit.stat.exists
+
+    - name: agent_egress_node_gateway — remove the units and config
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/faas-agentproxyd.service
+        - /etc/systemd/system/faas-agentgw-wg.service
+        - /etc/systemd/system/faas-agentgw-firewall.service
+        - /etc/systemd/system/faas-agentgw-netns.service
+        - /usr/local/sbin/faas-agentgw-netns
+        - /etc/faas/agent-egress-node
+      when: faas_agent_egress_node_unit.stat.exists
+      notify: reload systemd for the agent node gateway
+
+- name: agent_egress_node_gateway — placed here
+  when: faas_agent_egress_node_gateway | bool
+  block:
+    - name: agent_egress_node_gateway — require the manifest contract
+      ansible.builtin.assert:
+        that:
+          - faas_agent_egress_iface | default('') | length > 0
+          - faas_agent_egress_node_slice | default('') | length > 0
+          - faas_agent_egress_tunnel_cidr | default('') | length > 0
+          - faas_agent_egress_node_gateway_tunnel_address | length > 0
+          - faas_agent_egress_node_underlay_host | length > 0
+          - faas_agent_egress_node_underlay_gateway | length > 0
+          - faas_agent_egress_node_uplink_host | length > 0
+          - faas_agent_egress_node_uplink_gateway | length > 0
+        fail_msg: >-
+          This host places the agent gateway but its host_vars are incomplete.
+          Regenerate them with `make manifest-ansible` from a manifest that sets
+          egress.agent_gateway.node.
+
+    - name: agent_egress_node_gateway — install wireguard-tools and nftables
+      ansible.builtin.apt:
+        name:
+          - wireguard-tools
+          - nftables
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: agent_egress_node_gateway — create the config directory
+      ansible.builtin.file:
+        path: /etc/faas/agent-egress-node
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: agent_egress_node_gateway — install the namespace helper
+      ansible.builtin.template:
+        src: faas-agentgw-netns.j2
+        dest: /usr/local/sbin/faas-agentgw-netns
+        owner: root
+        group: root
+        mode: "0755"
+      notify: restart the agent node gateway namespace
+
+    - name: agent_egress_node_gateway — install the units
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: /etc/systemd/system/{{ item }}
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - faas-agentgw-netns.service
+        - faas-agentgw-firewall.service
+        - faas-agentgw-wg.service
+      notify: restart the agent node gateway namespace
+
+    - name: agent_egress_node_gateway — mint the gateway and client keys once
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+        wg genkey > {{ item }}
+      args:
+        creates: "{{ item }}"
+        executable: /bin/bash
+      loop:
+        - /etc/faas/agent-egress-node/{{ faas_agent_egress_node_gateway_iface }}.key
+        - /etc/wireguard/{{ faas_agent_egress_iface }}.key
+
+    - name: agent_egress_node_gateway — read the keys
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop:
+        - /etc/faas/agent-egress-node/{{ faas_agent_egress_node_gateway_iface }}.key
+        - /etc/wireguard/{{ faas_agent_egress_iface }}.key
+      register: faas_agent_egress_node_keys
+      no_log: true
+
+    - name: agent_egress_node_gateway — derive the public keys
+      ansible.builtin.command: wg pubkey
+      args:
+        stdin: "{{ item.content | b64decode | trim }}"
+      loop: "{{ faas_agent_egress_node_keys.results }}"
+      register: faas_agent_egress_node_pubkeys
+      changed_when: false
+      no_log: true
+
+    # agent_egress_client reads faas_agent_egress_gateway_public_key; a fact
+    # outranks the empty host_vars value the generator writes in node mode.
+    - name: agent_egress_node_gateway — publish the keys
+      ansible.builtin.set_fact:
+        faas_agent_egress_node_gateway_private_key: "{{ faas_agent_egress_node_keys.results[0].content | b64decode | trim }}"
+        faas_agent_egress_gateway_public_key: "{{ faas_agent_egress_node_pubkeys.results[0].stdout | trim }}"
+        faas_agent_egress_node_client_public_key: "{{ faas_agent_egress_node_pubkeys.results[1].stdout | trim }}"
+      no_log: true
+
+    - name: agent_egress_node_gateway — render the gateway tunnel
+      ansible.builtin.template:
+        src: gateway.conf.j2
+        dest: /etc/faas/agent-egress-node/{{ faas_agent_egress_node_gateway_iface }}.conf
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      notify: restart the agent node gateway tunnel
+
+    # The agent_egress_gateway role's table, unchanged: inside the namespace
+    # the agent interface is the gateway's WireGuard end, the public side is
+    # the uplink and the one agent address is the uplink's.
+    - name: agent_egress_node_gateway — render the gateway firewall
+      ansible.builtin.template:
+        src: "{{ role_path }}/../agent_egress_gateway/templates/agent-egress-gw.nft.j2"
+        dest: /etc/faas/agent-egress-node/agent-egress-gw.nft
+        owner: root
+        group: root
+        mode: "0600"
+        validate: /usr/sbin/nft -c -f %s
+      vars:
+        faas_agent_egress_iface: "{{ faas_agent_egress_node_gateway_iface }}"
+        faas_agent_egress_gateway_address: "{{ faas_agent_egress_node_gateway_tunnel_address }}"
+        faas_agent_egress_gateway_public_iface: "{{ faas_agent_egress_node_uplink_peer_iface }}"
+        faas_agent_egress_addresses:
+          - "{{ faas_agent_egress_node_uplink_gateway | regex_replace('/.*$', '') }}"
+      notify: restart the agent node gateway firewall
+
+    - name: agent_egress_node_gateway — start the namespace, firewall and tunnel
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop:
+        - faas-agentgw-netns.service
+        - faas-agentgw-firewall.service
+        - faas-agentgw-wg.service
+
+    - name: agent_egress_node_gateway — converge agentproxyd
+      ansible.builtin.include_tasks: agentproxyd.yml
+      when: faas_agentproxyd_enabled | bool
+
+    - name: agent_egress_node_gateway — stop agentproxyd while the proxy is off
+      ansible.builtin.systemd_service:
+        name: faas-agentproxyd.service
+        enabled: false
+        state: stopped
+      failed_when: false
+      when: not (faas_agentproxyd_enabled | bool)

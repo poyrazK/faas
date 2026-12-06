@@ -298,3 +298,69 @@ func TestDesktopScaleFollowsTheLastScreenshot(t *testing.T) {
 		}
 	}
 }
+
+// TestDesktopZoom: zoom answers at once with a crop URL of the session's
+// last kept screenshot, its region mapped from that screenshot's pixels to
+// the screen's, and records no action (amendment 19).
+func TestDesktopZoom(t *testing.T) {
+	f, _, sessions := newBrowserFixture(t)
+	desktopSessions(sessions)
+	f.h.DesktopOpen = (&fakeDesktop{}).admit
+	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: "ep-1", ThreadID: "t-1"})
+	caller := keyCaller(callbackAccount)
+	setKept := func(seq int, scaleFrom string) {
+		th := sessions.threads["sbx-1"]
+		th.DesktopResolution, th.KeptShotSeq, th.KeptShotScaleFrom, th.LastShotSeq = "1920x1080", seq, scaleFrom, seq
+		sessions.threads["sbx-1"] = th
+	}
+	zoom := func(id string, x, y, w, h int, extra ...any) string {
+		t.Helper()
+		args := map[string]any{"action": "zoom", "session_id": "sbx-1", "x": x, "y": y, "width": w, "height": h}
+		for i := 0; i+1 < len(extra); i += 2 {
+			args[extra[i].(string)] = extra[i+1]
+		}
+		if code := f.invokeAs(t, desktopInvocation(token, "t-1", id, args), &caller); code != http.StatusOK {
+			t.Fatalf("zoom = %d", code)
+		}
+		return resultText(t, f.inbox.messages[len(f.inbox.messages)-1])
+	}
+	n := len(sessions.actions)
+	setKept(0, "")
+	if got := zoom("z0", 0, 0, 10, 10); !strings.Contains(got, "has none yet") {
+		t.Fatalf("zoom without a screenshot = %q", got)
+	}
+	setKept(4, "1920x1080")
+	if got := zoom("z1", 100, 50, 101, 21); !strings.Contains(got, `"screenshot_url":"https://api.example.test/v1/sandboxes/sbx-1/actions/4/screenshot?crop=150,75,152,32"`) {
+		t.Fatalf("scaled zoom = %q", got)
+	}
+	if got := zoom("z2", 1200, 0, 100, 10); !strings.Contains(got, "wholly on the last screenshot, 1280x720") {
+		t.Fatalf("zoom off the scaled screenshot = %q", got)
+	}
+	// scale false takes screen pixels even after a scaled screenshot.
+	if got := zoom("z2s", 1500, 900, 200, 100, "scale", false); !strings.Contains(got, "/actions/4/screenshot?crop=1500,900,200,100") {
+		t.Fatalf("zoom with scale false = %q", got)
+	}
+	// Huge values do not wrap past the bounds check.
+	if got := zoom("z2o", 1<<62, 0, 1, 1); !strings.Contains(got, "wholly on the last screenshot") {
+		t.Fatalf("zoom at a huge x = %q", got)
+	}
+	// A later screenshot that was not kept is not replaced by this one.
+	th := sessions.threads["sbx-1"]
+	th.LastShotSeq = 6
+	sessions.threads["sbx-1"] = th
+	if got := zoom("z2k", 0, 0, 10, 10); !strings.Contains(got, "last screenshot was not kept") {
+		t.Fatalf("zoom after an unkept screenshot = %q", got)
+	}
+	setKept(5, "")
+	if got := zoom("z3", 1800, 1000, 120, 80); !strings.Contains(got, "/actions/5/screenshot?crop=1800,1000,120,80") {
+		t.Fatalf("full-size zoom = %q", got)
+	}
+	if len(sessions.actions) != n {
+		t.Fatalf("zoom recorded %d actions", len(sessions.actions)-n)
+	}
+	args := map[string]any{"action": "zoom", "session_id": "sbx-1", "x": 1, "y": 1}
+	f.invokeAs(t, desktopInvocation(token, "t-1", "z4", args), &caller)
+	if got := resultText(t, f.inbox.messages[len(f.inbox.messages)-1]); !strings.Contains(got, "zoom needs x, y, width and height") {
+		t.Fatalf("zoom without a size = %q", got)
+	}
+}
