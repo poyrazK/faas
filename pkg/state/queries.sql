@@ -4396,11 +4396,17 @@ GROUP BY route, latency_ms;
 -- overall p95, and cold-boot-only p95 in SQL so each progression tick transfers
 -- only one row. A long-lived session's duration (WebSocket, event or gRPC
 -- stream) is not a request latency: it counts as a request and a 5xx but stays
--- out of both percentiles (ADR-20261028110044 amendment 7).
+-- out of both percentiles (ADR-20261028110044 amendment 7). A 501 to any
+-- method but GET or POST is the app declining a method it never implemented
+-- (HEAD, OPTIONS, PUT probes), not a failure: prod hunt r113 rolled back a
+-- fresh release on six of them. A 501 to GET or POST still counts, so a
+-- release whose router refuses everything is still caught.
+-- RequestTelemetryKnownServerErrors filters the same way, so the known-error
+-- subtraction never removes errors this summary did not count.
 WITH weighted AS (
     SELECT latency_ms,
            SUM(count::bigint) AS requests,
-           SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600) AS server_errors,
+           SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600 AND NOT (status = 501 AND method NOT IN ('GET', 'POST'))) AS server_errors,
            SUM(count::bigint) FILTER (WHERE cold_boot) AS cold_boot_requests,
            COALESCE(SUM(count::bigint) FILTER (WHERE NOT long_lived), 0) AS latency_requests,
            COALESCE(SUM(count::bigint) FILTER (WHERE cold_boot AND NOT long_lived), 0) AS cold_boot_latency_requests
@@ -4474,7 +4480,7 @@ WITH known AS (
        AND deployment_id = sqlc.arg('baseline_id')::uuid
        AND received_at >= sqlc.arg('baseline_since')::timestamptz
        AND received_at < sqlc.arg('baseline_until')::timestamptz
-       AND status >= 500 AND status < 600
+       AND status >= 500 AND status < 600 AND NOT (status = 501 AND method NOT IN ('GET', 'POST'))
 )
 SELECT COALESCE(SUM(r.count::bigint), 0)::bigint AS known_server_errors
   FROM request_telemetry AS r
@@ -4483,7 +4489,7 @@ SELECT COALESCE(SUM(r.count::bigint), 0)::bigint AS known_server_errors
    AND r.deployment_id = sqlc.arg('release_id')::uuid
    AND r.received_at >= sqlc.arg('release_since')::timestamptz
    AND r.received_at < sqlc.arg('release_until')::timestamptz
-   AND r.status >= 500 AND r.status < 600;
+   AND r.status >= 500 AND r.status < 600 AND NOT (r.status = 501 AND r.method NOT IN ('GET', 'POST'));
 
 -- name: RequestTelemetrySharedRouteLatency :one
 -- Release and predecessor p95 over only the method+route pairs both served in

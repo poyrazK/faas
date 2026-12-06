@@ -69,6 +69,13 @@ const (
 	SecretVersionsPerKey       = 10
 )
 
+// Command cron defaults: what a command cron gets when --timeout-seconds or
+// --max-output-bytes is omitted (the crons table's column defaults).
+const (
+	CronCommandDefaultTimeoutSeconds = 600
+	CronCommandDefaultMaxOutputBytes = 1 << 20
+)
+
 // Pipeline limits bound durable orchestration independently of Run concurrency.
 const (
 	ExecutionPipelineReuseRetention     = 24 * time.Hour

@@ -3011,7 +3011,7 @@ func (s *server) planRollback(r *http.Request, acct state.Account, app state.App
 		if err != nil {
 			switch {
 			case errors.Is(err, state.ErrNoRollbackTarget):
-				return rollbackPlan{}, api.ErrRollbackTargetNotFound(fmt.Sprintf("no rollback-eligible deployment with id %q belongs to app %q", *req.TargetDeploymentID, app.ID))
+				return rollbackPlan{}, api.ErrRollbackTargetNotFound(fmt.Sprintf("no rollback-eligible deployment with id %q belongs to app %q", *req.TargetDeploymentID, app.Slug))
 			case errors.Is(err, state.ErrRollbackTargetAlreadyLive):
 				candidate, readErr := s.store.DeploymentByID(ctx, *req.TargetDeploymentID)
 				if readErr != nil {
@@ -5676,6 +5676,28 @@ func (s *server) resolveGraceWindow(ctx context.Context, accountID string) (*int
 
 // --- usage -----------------------------------------------------------------
 
+// usageAppSlugs names each usage row's app (prod hunt r115): the account's
+// live apps in one read, then AppByID, which also answers for a deleted app,
+// only for the rows that read did not name. Best effort: a failed read leaves
+// the row's slug empty.
+func (s *server) usageAppSlugs(ctx context.Context, accountID string, rows []state.Usage) map[string]string {
+	slugs := map[string]string{}
+	if apps, err := s.store.ListApps(ctx, accountID); err == nil {
+		for _, app := range apps {
+			slugs[app.ID] = app.Slug
+		}
+	}
+	for _, u := range rows {
+		if _, ok := slugs[u.AppID]; ok {
+			continue
+		}
+		if app, err := s.store.AppByID(ctx, u.AppID); err == nil {
+			slugs[u.AppID] = app.Slug
+		}
+	}
+	return slugs
+}
+
 func (s *server) getUsage(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	monthStr := r.URL.Query().Get("month")
 	month, err := time.Parse("2006-01", orDefault(monthStr, time.Now().UTC().Format("2006-01")))
@@ -5691,9 +5713,12 @@ func (s *server) getUsage(w http.ResponseWriter, r *http.Request, acct state.Acc
 	}
 	limits := api.MustLimitsFor(acct.Plan)
 	out := make([]api.UsageResponse, 0, len(rows))
+	slugs := s.usageAppSlugs(r.Context(), acct.ID, rows)
 	for _, u := range rows {
+		slug := slugs[u.AppID]
 		out = append(out, api.UsageResponse{
 			AppID:           u.AppID,
+			AppSlug:         slug,
 			MBSeconds:       u.MBSeconds,
 			Requests:        u.Requests,
 			IncludedGBHours: int64(limits.IncludedGBHours),

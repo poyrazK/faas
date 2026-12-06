@@ -1933,10 +1933,11 @@ var cliCommands = []cliCommand{
 			}},
 			{Name: subChanges, Short: "List recorded changes and health transitions, newest first", Examples: []string{
 				"gregale app changes my-api",
+				"gregale app changes my-api --since 2h",
 				"gregale app changes my-api --since 2026-10-08T12:00:00Z --json",
 			}, Flags: []cliFlag{
-				{Name: "since", Short: "window start, RFC3339 (default: 24h before until)", Value: "RFC3339"},
-				{Name: "until", Short: "window end, RFC3339 (default: now)", Value: "RFC3339"},
+				{Name: "since", Short: "window start, RFC3339 or a duration back from now such as 2h (default: 24h before until)", Value: "RFC3339"},
+				{Name: "until", Short: "window end, RFC3339 or a duration back from now (default: now)", Value: "RFC3339"},
 			}},
 			{Name: "scale", Common: true, Short: "Preview or change resources and settings", Examples: []string{
 				"gregale app scale my-api --interactive",
@@ -5245,7 +5246,11 @@ var cliCommands = []cliCommand{
 		Name:    "run",
 		DocSlug: "run",
 		Short:   "Run code, or one command from an image, in a disposable sandbox",
+		// Prod hunt r107: code runs come first; image runs are off on some
+		// installations.
 		Examples: []string{
+			"gregale run --runtime python313 --source 'print(42)'",
+			"gregale run --runtime node22 --file ./script.js",
 			"gregale run --image alpine echo hello",
 			"gregale run --image python:3.12-slim -e MODE=batch python -c 'print(42)'",
 			"gregale run -it --image alpine sh",
@@ -7021,7 +7026,7 @@ var cliCommands = []cliCommand{
 				}, Examples: []string{"gregale data-api agents add shop-data support-bot --connection 55555555-5555-5555-5555-555555555555 --tables orders,customers --functions refund_order --subject svc_support --read-only"}},
 				{Name: "list", Short: "List agent scopes and whether unlisted agents may connect", Positionals: []string{"<name>"}, Examples: []string{"gregale data-api agents list shop-data"}},
 				{Name: "remove", Short: "Remove an agent's scope", Positionals: []string{"<name>", "<agent>"}, Examples: []string{"gregale data-api agents remove shop-data support-bot"}},
-				{Name: "mode", Short: "Let unlisted agents in (all) or refuse them (only-listed)", Positionals: []string{"<name>", "<all|only-listed>"}, Notes: []string{"Your own keys and sessions are never agents and keep working."}, Examples: []string{"gregale data-api agents mode shop-data only-listed"}},
+				{Name: "mode", Short: "Let unlisted agents in (all) or refuse them (only-listed)", Positionals: []string{"<name>", "<all|only-listed>"}, Notes: []string{"Your own keys and sessions are never agents and keep working."}, Examples: []string{"gregale data-api agents mode set shop-data only-listed"}},
 				{Name: "activity", Short: "Recent agent writes, deletes, file links and refusals", Positionals: []string{"<name>"}, Notes: []string{"Reads are not recorded."}, Flags: []cliFlag{
 					{Name: "agent", Value: "AGENT", Short: "only this agent's activity"},
 					{Name: "limit", Value: "N", Short: "events to show, 1 to 100 (default 20)"},
@@ -8965,7 +8970,7 @@ var cliCommands = []cliCommand{
 			}},
 			accountWebhookCLISubcommand(),
 			{Name: "inbound", Short: "List, re-key or delete a function's inbound webhook endpoints",
-				Notes: []string{"update reads the provider's new signing secret from stdin or a variable, never an argument.", "A redeploy also applies a changed signing_secret_env value."},
+				Notes: []string{"update reads the provider's new signing secret from stdin or a variable, never an argument.", "A redeploy replaces an existing endpoint's signing secret with its signing_secret_env value only when GREGALE_APPLY_WEBHOOK_SECRETS=1 is set; otherwise use update."},
 				Subcommands: []cliSub{
 					{Name: "list", Short: "List the app's inbound webhook endpoints", Flags: []cliFlag{{Name: "app", Short: "app slug (defaults to the linked one)", Value: "slug"}}},
 					{Name: "update", Short: "Replace an endpoint's signing secret", Positionals: []string{"<endpoint-id-or-name>"}, Flags: []cliFlag{

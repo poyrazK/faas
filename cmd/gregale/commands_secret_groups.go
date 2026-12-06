@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -341,6 +342,12 @@ func printSecretGroupReach(reach []api.SecretGroupReachApp, restarted []string) 
 			stale++
 		}
 		_, _ = fmt.Fprintf(osStdout, "  %s (scope %s): %s\n", app.App, app.Scope, status)
+		if len(app.OverriddenKeys) > 0 {
+			// Prod hunt r106: the app's own value wins over the group's, so
+			// "up to date" alone claimed a rotation reached it.
+			_, _ = fmt.Fprintf(osStdout, "    keeps its own value for %s; the group's value does not reach it (gregale env unset %s KEY --env %s to use the group's)\n",
+				strings.Join(app.OverriddenKeys, ", "), app.App, app.Scope)
+		}
 	}
 	if stale > 0 {
 		_, _ = fmt.Fprintln(osStdout, "They pick up the new value at their next boot; pass --restart to restart them now.")
