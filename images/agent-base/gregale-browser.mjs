@@ -1352,6 +1352,8 @@ export async function actOn(port, args, dialogs = null) {
       break;
   }
   let target = pages.find((p) => p.id === state.active);
+  const armedTab = target.id;
+  let polling = true;
   await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
   let ws = await connect(target);
   let cdp = cdpSession(ws);
@@ -1383,8 +1385,9 @@ export async function actOn(port, args, dialogs = null) {
     await enable(cdp);
     // ADR-20261206152828 §3-4: the action answers the tab's open dialog, or
     // arms an answer for the first one it opens; without one, a tab whose
-    // dialog stays open is reported instead of hanging the action.
-    const armedTab = target.id;
+    // dialog stays open is reported instead of hanging the action. The
+    // tab is polled rather than watched for Page.javascriptDialogOpening:
+    // a dialog that opened before this session enabled Page sends none.
     let onBlocked;
     const dialogBlock = new Promise((r) => (onBlocked = r));
     if (dialogs) {
@@ -1396,18 +1399,17 @@ export async function actOn(port, args, dialogs = null) {
           return await dialogBlocked(port, target, open);
         }
       }
-      cdp.on('Page.javascriptDialogOpening', () => {
-        const check = async (n) => {
+      (async () => {
+        for (let n = 0; polling;) {
           await new Promise((r) => setTimeout(r, DIALOG_BLOCKED_CHECK_MS));
-          const d = await dialogs.open(armedTab).catch(() => null);
-          if (d && n >= 2) {
+          const d = polling ? await dialogs.open(armedTab).catch(() => null) : null;
+          n = d ? n + 1 : 0;
+          if (n >= 3) {
             onBlocked(d);
-          } else if (d) {
-            await check(n + 1);
+            return;
           }
-        };
-        check(0).catch(() => {});
-      });
+        }
+      })().catch(() => {});
     }
     const left = () => Math.max(0, deadline - Date.now() - 2000);
     // settle waits for a load the action started, or briefly for one to
@@ -1624,6 +1626,7 @@ export async function actOn(port, args, dialogs = null) {
     }
     return out;
   } finally {
+    polling = false;
     ws.close();
     if (dialogs && args.dialog) {
       await dialogs.disarm(armedTab);
