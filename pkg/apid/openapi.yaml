@@ -73781,7 +73781,7 @@ paths:
             schema: { $ref: '#/components/schemas/IngestEventsRequest' }
       responses:
         '200':
-          description: What happened to each event of the batch, and the month's usage.
+          description: What happened to each ingested event, and this month's event usage.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FlagEventsResponse' }
