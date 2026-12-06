@@ -77,7 +77,7 @@ func ParseSource(ref string) (Source, error) {
 		if rest != "" {
 			project, config, _ := strings.Cut(rest, "/")
 			if project == "" || strings.Contains(config, "/") {
-				return Source{}, fmt.Errorf("Doppler source %q: want doppler:<project>/<config>", ref)
+				return Source{}, fmt.Errorf("doppler source %q: want doppler:<project>/<config>", ref)
 			}
 			src.Project, src.Config = project, config
 		}
@@ -89,7 +89,7 @@ func ParseSource(ref string) (Source, error) {
 		return Source{Provider: AWSSM, Ref: ref, SecretID: rest}, refuseFlagLike(rest)
 	case HashiVault:
 		if strings.Trim(rest, "/") == "" {
-			return Source{}, fmt.Errorf("Vault source %q: want vault:<mount>/<path>", ref)
+			return Source{}, fmt.Errorf("vault source %q: want vault:<mount>/<path>", ref)
 		}
 		return Source{Provider: HashiVault, Ref: ref, Path: rest}, refuseFlagLike(rest)
 	}

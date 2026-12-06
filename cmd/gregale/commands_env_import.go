@@ -404,11 +404,11 @@ func (t *projectEnvImportTarget) write(ctx context.Context, key, value string) e
 }
 
 // finish drops plain copies of overwritten keys: one kind per key.
-func (t *projectEnvImportTarget) finish(_ context.Context, _, overwritten []string, _ bool, _ *envImportReceipt) error {
+func (t *projectEnvImportTarget) finish(ctx context.Context, _, overwritten []string, _ bool, _ *envImportReceipt) error {
 	if len(overwritten) == 0 {
 		return nil
 	}
-	removed, err := editEnvironmentConfig(t.client, t.project, t.environment, func(doc map[string]json.RawMessage) bool {
+	removed, err := editEnvironmentConfig(ctx, t.client, t.project, t.environment, func(doc map[string]json.RawMessage) bool {
 		changed := false
 		for _, k := range overwritten {
 			if _, ok := doc[k]; ok && api.ProjectEnvironmentConfigEnvKey(k) {
@@ -463,11 +463,11 @@ func (t *groupImportTarget) write(ctx context.Context, key, value string) error 
 	return err
 }
 
-func (t *groupImportTarget) finish(_ context.Context, written, _ []string, restart bool, receipt *envImportReceipt) error {
+func (t *groupImportTarget) finish(ctx context.Context, written, _ []string, restart bool, receipt *envImportReceipt) error {
 	if len(written) == 0 {
 		return nil
 	}
-	groupReceipt, err := secretGroupWriteReceipt(t.client, t.org, t.name, t.written, restart)
+	groupReceipt, err := secretGroupWriteReceipt(ctx, t.client, t.org, t.name, t.written, restart)
 	receipt.Restarted = groupReceipt.Restarted
 	if err != nil {
 		return err
