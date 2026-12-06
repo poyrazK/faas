@@ -79,6 +79,9 @@ type SandboxActionArgs struct {
 	ElementAction string `json:"element_action,omitempty"`
 	// ADR-20261206083500 §4: a capture read's fields.
 	api.SandboxBrowserCapture
+	// ADR-20261206152828 §3: the answer to the tab's open JavaScript
+	// dialog, or to the first one the action opens.
+	Dialog *api.SandboxBrowserDialogAnswer `json:"dialog,omitempty"`
 }
 
 // ValidateSandboxAction checks an action's fields for kind with the rules
@@ -93,6 +96,9 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 	}
 	if a.MaxChars < 0 || a.MaxChars > api.SandboxBrowseMaxChars {
 		return fmt.Sprintf("max_chars must be 1-%d", api.SandboxBrowseMaxChars)
+	}
+	if refusal := api.ValidateSandboxBrowserDialogAnswer(kind, a.Dialog); refusal != "" {
+		return refusal
 	}
 	switch kind {
 	case "navigate", "tab_open":
@@ -520,6 +526,9 @@ type BrowserOpen struct {
 	// CaptureBodies keeps bodies in the session's network capture
 	// (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// Dialogs is the session's dialog policy (ADR-20261206152828 §2); ""
+	// is auto.
+	Dialogs string
 }
 
 // BrowserSessionThread reads the account's gregale_browser session id. A

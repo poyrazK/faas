@@ -32,6 +32,8 @@ func (f *fakeCaptureAPI) serve(t *testing.T) {
 		"console":      `{"entries":[{"seq":2,"time":"2026-12-06T10:00:00Z","level":"error","source":"exception","text":"boom","url":"https://e.com/app.js","line":7}],"next_after":2,"dropped":0}`,
 		"network_body": `{"entry":4,"mime_type":"application/octet-stream","encoding":"base64","body":"aGVsbG8="}`,
 		"har":          `{"path":"/workspace/a.har","entries":2,"bytes":900}`,
+		// ADR-20261206152828 §4: respond's snapshot reports the dialog it answered.
+		"snapshot": `{"url":"https://e.com/","elements":[],"dialogs":[{"type":"prompt","message":"Name?","answer":"accepted","by":"action","tab":1}]}`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()

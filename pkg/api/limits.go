@@ -12674,6 +12674,15 @@ var (
 	SandboxBrowserCaptureTextMaxChars        = 4096
 	SandboxBrowserCaptureHARFreeReserveBytes = 16 << 20
 	SandboxBrowserCaptureReadsMax            = [4]int{0, 2000, 5000, 5000}
+	// ADR-20261206152828: a browser session answers its pages' JavaScript
+	// dialogs. An action's prompt answer is at most
+	// SandboxBrowserDialogTextMaxChars characters; in a context a CDP
+	// client created, the client has SandboxBrowserDialogClientGraceMs to
+	// answer a dialog before the session's policy does; the guest keeps the
+	// last SandboxBrowserDialogLogMax dialogs for actions' reports.
+	SandboxBrowserDialogTextMaxChars  = 1000
+	SandboxBrowserDialogClientGraceMs = 10_000
+	SandboxBrowserDialogLogMax        = 100
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.

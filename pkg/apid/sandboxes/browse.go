@@ -155,7 +155,7 @@ func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, o
 		Browser: true, Record: open.Record, Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb, EgressProxy: open.EgressProxy},
 		IdleTimeoutS: idle, LifetimeS: lifetime, MaxActions: open.MaxActions, Locale: open.Locale, Timezone: open.Timezone,
 		Geolocation: open.Geolocation, Device: open.Device, Viewport: open.Viewport, UserAgent: open.UserAgent,
-		CaptureBodies: open.CaptureBodies}})
+		CaptureBodies: open.CaptureBodies, Dialogs: open.Dialogs}})
 	if prob != nil {
 		return sb, false, prob
 	}

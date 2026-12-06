@@ -205,6 +205,7 @@ class Sandbox:
         mobile: bool = False,
         user_agent: Optional[str] = None,
         capture_bodies: bool = False,
+        dialogs: Optional[str] = None,
         ready_timeout: float = 120.0,
         transport: Optional[Transport] = None,
         _conn: Optional[Connection] = None,
@@ -240,6 +241,14 @@ class Sandbox:
         if capture_bodies and not browser:
             raise InvalidArgumentException("capture_bodies needs browser=True")
         body["capture_bodies"] = True if capture_bodies else None
+        # ADR-20261206152828 §2: how the browser answers pages' JavaScript
+        # dialogs; unset is OK on alerts and Cancel on questions. A
+        # Playwright script that answers its own dialogs wants "leave".
+        if dialogs is not None and dialogs not in ("accept", "dismiss", "leave"):
+            raise InvalidArgumentException("dialogs is 'accept', 'dismiss' or 'leave'")
+        if dialogs and not browser:
+            raise InvalidArgumentException("dialogs needs browser=True")
+        body["dialogs"] = dialogs or None
         if not browser_profile and (browser_profile_org or browser_profile_mode):
             raise InvalidArgumentException("browser_profile_org and browser_profile_mode need browser_profile")
         body["browser_profile"] = (
@@ -685,6 +694,19 @@ class Sandbox:
         /workspace and returns {path, entries, bytes}; read it with
         files.read."""
         return self._browser_capture({"kind": "har", "path": path})
+
+    def browser_answer_dialog(self, accept: bool, text: Optional[str] = None) -> Dict[str, Any]:
+        """Answers the JavaScript dialog open on the browser's active tab
+        (ADR-20261206152828 §3): OK with accept=True, and text for a prompt.
+        Returns the snapshot action's result; its dialogs list the dialog it
+        answered, empty when none was open. Needs browser=True; a session
+        answers dialogs itself unless created with dialogs="leave"."""
+        if text is not None and not accept:
+            raise InvalidArgumentException("text goes with accept=True")
+        dialog: Dict[str, Any] = {"accept": bool(accept)}
+        if text:
+            dialog["text"] = text
+        return self._browser_capture({"kind": "snapshot", "dialog": dialog})
 
     def _browser_capture(self, body: Dict[str, Any]) -> Dict[str, Any]:
         accepted = self._conn.control("POST", "/actions", json_body=body)
