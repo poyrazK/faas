@@ -250,6 +250,23 @@ func (s *Store) RegistryCredential(ctx context.Context, appID, registry string) 
 	return row.Username, row.PasswordEncrypted, nil
 }
 
+// ProjectRegistryCredential implements secretd.RegistryCheckStore.
+func (s *Store) ProjectRegistryCredential(ctx context.Context, accountID, projectID, registry string) (string, []byte, error) {
+	account, aerr := pgUUID(accountID)
+	project, perr := pgUUID(projectID)
+	if aerr != nil || perr != nil || registry == "" {
+		return "", nil, secretd.ErrUnknownRegistryCredential
+	}
+	row, err := s.q.ProjectRegistryCredentialSealed(ctx, s.db, sqlc.ProjectRegistryCredentialSealedParams{AccountID: account, ProjectID: project, Registry: registry})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, secretd.ErrUnknownRegistryCredential
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("secretpg: project registry credential: %w", err)
+	}
+	return row.Username, row.PasswordEncrypted, nil
+}
+
 // PreparesImage implements secretd.Store.
 func (s *Store) PreparesImage(ctx context.Context, appID, nodeName string, since time.Time) (bool, error) {
 	app, perr := pgUUID(appID)

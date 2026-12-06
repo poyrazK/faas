@@ -903,8 +903,10 @@ type Engine struct {
 	frozenYieldOne func(ctx context.Context, instanceID, reason string) bool
 	// nodeMemoryLocal measures this scheduler's node for its peers, and
 	// nodeMemoryReports caches every node's report (ADR 20261101091815,
-	// node_memory_reports.go).
+	// node_memory_reports.go). nodeVMChargeLocal adds each VM's charge to
+	// the report (ADR-20261205174347 §4 amendment 1).
 	nodeMemoryLocal   NodeMemorySource
+	nodeVMChargeLocal NodeVMChargeSource
 	nodeMemoryReports atomic.Pointer[map[string]state.NodeMemoryReport]
 
 	// telemetryCache is the receiver for the batched vmmd Stats rows carried

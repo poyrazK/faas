@@ -1,4 +1,4 @@
--- filename: 20261206090000100_deployment_webhook_environment.sql
+-- filename: 20261206130000100_deployment_webhook_environment.sql
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
