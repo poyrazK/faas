@@ -42930,7 +42930,7 @@ func (q *Queries) IssueDeleteOwnershipRules(ctx context.Context, db DBTX, appID 
 const issueDeploymentScope = `-- name: IssueDeploymentScope :one
 SELECT d.id, d.commit_sha, d.image_digest, d.created_at FROM deployments d JOIN apps a ON a.id = d.app_id
 WHERE d.id = $1 AND d.app_id = $2 AND a.account_id = $3
-AND ($4::text = 'application' OR EXISTS (
+AND ($4::text = 'application' OR d.scope = $4::text OR EXISTS (
  SELECT 1 FROM project_release_members rm JOIN project_release_sets rs ON rs.id = rm.release_id
  WHERE rm.app_id = a.id AND rm.deployment_id = d.id AND rs.environment_slug = $4::text AND rs.account_id = a.account_id))
 `
@@ -44815,6 +44815,26 @@ func (q *Queries) IssueRevokeToken(ctx context.Context, db DBTX, arg IssueRevoke
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const issueRolledBack = `-- name: IssueRolledBack :one
+SELECT EXISTS (SELECT 1 FROM deployments d JOIN deployments f ON f.app_id = d.app_id
+ WHERE d.id = $1 AND f.id = $2
+ AND d.status = 'live' AND f.status <> 'live')::bool
+`
+
+type IssueRolledBackParams struct {
+	DeploymentID      pgtype.UUID
+	FixedDeploymentID pgtype.UUID
+}
+
+// A deployment older than an issue's fix that serves again while the fix no
+// longer does: the fix was rolled back, so the failure has regressed.
+func (q *Queries) IssueRolledBack(ctx context.Context, db DBTX, arg IssueRolledBackParams) (bool, error) {
+	row := db.QueryRow(ctx, issueRolledBack, arg.DeploymentID, arg.FixedDeploymentID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const issueSetNewIssueAssignee = `-- name: IssueSetNewIssueAssignee :one

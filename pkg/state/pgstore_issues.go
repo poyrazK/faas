@@ -447,7 +447,15 @@ func (s *PgStore) recordIssueTx(ctx context.Context, tx pgx.Tx, in RecordIssuePa
 	if err = q.IssueInsertEvent(ctx, tx, sqlc.IssueInsertEventParams{AppID: owner.ID, DeploymentID: dep.ID, EventID: issueUUID(in.Event.EventID), IssueID: row.ID, OriginalIssueID: provenanceID, PayloadHash: in.PayloadHash, Payload: raw, OccurredAt: issueTime(in.Event.OccurredAt), ReceivedAt: issueTime(in.Now), ConsumerID: consumer, TenantID: tenant, OccurrenceCount: count, HttpTimeBuckets: bucketJSON}); err != nil {
 		return api.IssueEventResponse{}, err
 	}
-	regressed := issues.Recurs(issueRow(group), c.DeploymentID, issueLatestEventTime(in), group.FixedDeploymentCreatedAt.Valid && dep.CreatedAt.Time.After(group.FixedDeploymentCreatedAt.Time))
+	newer := group.FixedDeploymentCreatedAt.Valid && dep.CreatedAt.Time.After(group.FixedDeploymentCreatedAt.Time)
+	if !newer && group.State == "resolved" && group.FixedDeploymentID.Valid && group.FixedDeploymentID != dep.ID {
+		// An older release reporting the failure again after a rollback has
+		// regressed too (r132); one still draining beside the fix has not.
+		if newer, err = q.IssueRolledBack(ctx, tx, sqlc.IssueRolledBackParams{DeploymentID: dep.ID, FixedDeploymentID: group.FixedDeploymentID}); err != nil {
+			return api.IssueEventResponse{}, err
+		}
+	}
+	regressed := issues.Recurs(issueRow(group), c.DeploymentID, issueLatestEventTime(in), newer)
 	row, err = q.IssueObserve(ctx, tx, sqlc.IssueObserveParams{ID: row.ID, OccurredAt: issueTime(issueEarliestEventTime(in)), LastOccurredAt: issueTime(issueLatestEventTime(in)), Regressed: regressed, OccurrenceCount: count})
 	if err != nil {
 		return api.IssueEventResponse{}, err

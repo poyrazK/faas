@@ -12500,9 +12500,15 @@ FROM orgs WHERE id = sqlc.arg(org_id) FOR SHARE;
 -- name: IssueDeploymentScope :one
 SELECT d.id, d.commit_sha, d.image_digest, d.created_at FROM deployments d JOIN apps a ON a.id = d.app_id
 WHERE d.id = sqlc.arg(deployment_id) AND d.app_id = sqlc.arg(app_id) AND a.account_id = sqlc.arg(account_id)
-AND (sqlc.arg(environment)::text = 'application' OR EXISTS (
+AND (sqlc.arg(environment)::text = 'application' OR d.scope = sqlc.arg(environment)::text OR EXISTS (
  SELECT 1 FROM project_release_members rm JOIN project_release_sets rs ON rs.id = rm.release_id
  WHERE rm.app_id = a.id AND rm.deployment_id = d.id AND rs.environment_slug = sqlc.arg(environment)::text AND rs.account_id = a.account_id));
+-- name: IssueRolledBack :one
+-- A deployment older than an issue's fix that serves again while the fix no
+-- longer does: the fix was rolled back, so the failure has regressed.
+SELECT EXISTS (SELECT 1 FROM deployments d JOIN deployments f ON f.app_id = d.app_id
+ WHERE d.id = sqlc.arg(deployment_id) AND f.id = sqlc.arg(fixed_deployment_id)
+ AND d.status = 'live' AND f.status <> 'live')::bool;
 -- name: IssueFindGroup :one
 SELECT * FROM app_issues WHERE app_id = sqlc.arg(app_id) AND environment = sqlc.arg(environment)
 AND grouping_version = sqlc.arg(grouping_version) AND fingerprint = sqlc.arg(fingerprint) FOR UPDATE;
