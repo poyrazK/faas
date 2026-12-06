@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestDesktopFit(t *testing.T) {
@@ -71,6 +73,42 @@ func TestScaleDesktopTree(t *testing.T) {
 	}
 	if got := scaleDesktopTree(tree, 1024, 768); got != tree {
 		t.Fatal("a screen that fits had its tree rewritten")
+	}
+	// A box partly off the screen's left is scaled too; text in a name or
+	// value that looks like a box is not.
+	tree = "    [3] push button \"Save @300,150 90x30\" @-12,40 300x21 value=\"meet @300,150 1200x900\" focused\n" +
+		"  [4] text \"say \\\"hi\\\" @3,3 3x3\"\n"
+	want = "    [3] push button \"Save @300,150 90x30\" @-8,27 200x14 value=\"meet @300,150 1200x900\" focused\n" +
+		"  [4] text \"say \\\"hi\\\" @3,3 3x3\"\n"
+	if got := scaleDesktopTree(tree, 1920, 1080); got != want {
+		t.Fatalf("tree =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TestDesktopAnswerScreenSkipsAFittingScreen: a screen that fits is not
+// decoded (its bytes are not even an image here) and is remembered with the
+// scale it was asked for, which an act call without scale then follows.
+func TestDesktopAnswerScreenSkipsAFittingScreen(t *testing.T) {
+	m := &management{}
+	shot := desktopShot{value: map[string]any{"screenshot": map[string]any{"width": 1024, "height": 768}}, image: &mcp.ImageContent{Data: []byte("not decoded")}}
+	if _, _, err := m.desktopAnswerScreen("sbx-a", &shot, true, 75); err != nil {
+		t.Fatal(err)
+	}
+	if !m.desktopActScaled("sbx-a", nil) || !m.desktopActScaled("sbx-none", nil) {
+		t.Fatal("an act after a scaled screenshot, or with none, is not scaled")
+	}
+	big := desktopShot{value: map[string]any{"screenshot": map[string]any{"width": 1920, "height": 1080}}, image: &mcp.ImageContent{Data: []byte("not decoded")}}
+	if _, _, err := m.desktopAnswerScreen("sbx-b", &big, false, 75); err != nil {
+		t.Fatal(err)
+	}
+	f := false
+	if m.desktopActScaled("sbx-b", nil) || m.desktopActScaled("sbx-a", &f) {
+		t.Fatal("an act after a full-size screenshot, or with scale false, is scaled")
+	}
+	// Learning the size from gregale-desktop size keeps the scale asked for.
+	m.desktopScreens.put("sbx-b", desktopScreenInfo{w: 1920, h: 1080})
+	if m.desktopActScaled("sbx-b", nil) {
+		t.Fatal("a size lookup forgot the last screenshot's scale")
 	}
 }
 

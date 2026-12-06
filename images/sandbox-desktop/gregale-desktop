@@ -114,10 +114,11 @@ SETTLE_QUIET_S = 0.15
 SETTLE_POLL_S = 0.02
 SETTLE_BEFORE_TIMEOUT_S = 0.2
 # Since amendment 16 a pointer command that has not changed the screen within
-# SETTLE_POINTER_IDLE_S takes its screenshot then (a click on empty space, a
-# scroll at a page's end): the probe saw pointer redraws start within 220 ms.
-SETTLE_POINTER_IDLE_S = 0.25
-POINTER_COMMANDS = {"click", "move", "down", "up", "drag", "scroll"}
+# its SETTLE_POINTER_IDLE_S takes its screenshot then (a click on empty space, a
+# scroll at a page's end): the probe saw pointer redraws start within 220 ms,
+# and every action but a launch draw within 450 ms. A click or drag can start
+# something slower (a menu, a dialog, a page), so it gets the longer wait.
+SETTLE_POINTER_IDLE_S = {"click": 0.45, "drag": 0.45, "move": 0.25, "down": 0.25, "up": 0.25, "scroll": 0.25}
 ACT_JPEG_QUALITY = 70
 ACT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key",
                 "launch", "open", "windows", "window", "cursor", "tree", "element"}
@@ -2248,7 +2249,7 @@ def act_run(args, inner):
     if not shoot:
         return
     quality = None if args.print_screenshot == "png" else (ACT_JPEG_QUALITY if args.quality is None else args.quality)
-    idle = SETTLE_POINTER_IDLE_S if inner and inner[0] in POINTER_COMMANDS else None
+    idle = SETTLE_POINTER_IDLE_S.get(inner[0]) if inner else None
     shot = SettledImage(quality)
     try:
         image = shot.image(settle(bound, before=before, idle=idle, opened=shot.opened))

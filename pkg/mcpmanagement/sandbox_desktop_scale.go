@@ -35,24 +35,57 @@ func desktopFit(w, h int) (int, int, float64) {
 	return int(math.Round(float64(w) / f)), int(math.Round(float64(h) / f)), f
 }
 
-// desktopScaled is a call's scale field: true unless it says false.
+// desktopScaled is a screenshot call's scale field: true unless it says
+// false.
 func desktopScaled(scale *bool) bool { return scale == nil || *scale }
 
-// desktopAnswerScreen remembers shot's screen size and, with scale, scales
-// shot down to the fit size. It returns the screen size.
+// desktopActScaled is an act call's scale field. Unset, it follows the
+// desktop's last screenshot, so an agent that asked for full-size
+// screenshots gives points in screen pixels without saying so again.
+func (m *management) desktopActScaled(id string, scale *bool) bool {
+	if scale != nil {
+		return *scale
+	}
+	if s, ok := m.desktopScreens.get(id); ok && s.answered {
+		return s.scaled
+	}
+	return true
+}
+
+// desktopAnswerScreen remembers shot's screen size and whether it was
+// answered scaled and, with scale, scales shot down to the fit size. It
+// returns the screen size.
 func (m *management) desktopAnswerScreen(id string, shot *desktopShot, scale bool, quality int) (int, int, error) {
 	s, _ := shot.value["screenshot"].(map[string]any)
 	w, _ := s["width"].(int)
 	h, _ := s["height"].(int)
 	if w > 0 && h > 0 {
-		m.desktopScreens.put(id, w, h)
+		m.desktopScreens.put(id, desktopScreenInfo{w: w, h: h, answered: true, scaled: scale})
 	}
-	if scale {
+	// A screen that fits is answered as it came, without decoding it.
+	if _, _, f := desktopFit(w, h); scale && f != 1 {
 		if err := scaleDesktopShot(shot, quality); err != nil {
 			return 0, 0, err
 		}
 	}
 	return w, h, nil
+}
+
+// desktopScaleActPoints maps an act call's points from the scaled
+// screenshot's pixels to the screen's (amendment 16).
+func (m *management) desktopScaleActPoints(ctx context.Context, a *actSandboxDesktopArgs) error {
+	if !m.desktopActScaled(a.SandboxID, a.Scale) || (a.X == nil && a.ToX == nil) {
+		return nil
+	}
+	w, h, err := m.desktopScreen(ctx, a.SandboxID)
+	if err != nil {
+		return err
+	}
+	if a.X, a.Y, err = desktopScalePoint(a.X, a.Y, w, h, "x and y"); err != nil {
+		return err
+	}
+	a.ToX, a.ToY, err = desktopScalePoint(a.ToX, a.ToY, w, h, "to_x and to_y")
+	return err
 }
 
 // scaleDesktopTreeValue rewrites value's tree, if it has one, for a scaled
@@ -67,34 +100,46 @@ func scaleDesktopTreeValue(value map[string]any, w, h int) {
 // starts over, and a desktop's next act asks its screen size again.
 const desktopScreenCacheMax = 4096
 
-// desktopScreenCache remembers each desktop's screen size: a desktop's
-// resolution is fixed when it starts.
+// desktopScreenCache remembers each desktop's screen size (a desktop's
+// resolution is fixed when it starts) and whether its last screenshot was
+// answered scaled.
 type desktopScreenCache struct {
 	mu      sync.Mutex
-	screens map[string][2]int
+	screens map[string]desktopScreenInfo
 }
 
-func (c *desktopScreenCache) get(id string) (int, int, bool) {
+// desktopScreenInfo is one desktop's screen; answered says a screenshot
+// was answered, and scaled whether it was asked for scaled.
+type desktopScreenInfo struct {
+	w, h             int
+	answered, scaled bool
+}
+
+func (c *desktopScreenCache) get(id string) (desktopScreenInfo, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s, ok := c.screens[id]
-	return s[0], s[1], ok
+	return s, ok
 }
 
-func (c *desktopScreenCache) put(id string, w, h int) {
+func (c *desktopScreenCache) put(id string, s desktopScreenInfo) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.screens == nil || len(c.screens) >= desktopScreenCacheMax {
-		c.screens = map[string][2]int{}
+		c.screens = map[string]desktopScreenInfo{}
 	}
-	c.screens[id] = [2]int{w, h}
+	if !s.answered {
+		old := c.screens[id]
+		s.answered, s.scaled = old.answered, old.scaled
+	}
+	c.screens[id] = s
 }
 
 // desktopScreen is a desktop's screen size, remembered or asked for with
 // gregale-desktop size.
 func (m *management) desktopScreen(ctx context.Context, id string) (int, int, error) {
-	if w, h, ok := m.desktopScreens.get(id); ok {
-		return w, h, nil
+	if s, ok := m.desktopScreens.get(id); ok {
+		return s.w, s.h, nil
 	}
 	out, err := m.desktopRun(ctx, id, []string{"size"}, desktopTextOutputMax)
 	if err != nil {
@@ -106,7 +151,7 @@ func (m *management) desktopScreen(ctx context.Context, id string) (int, int, er
 	if !ok || werr != nil || herr != nil || w <= 0 || h <= 0 {
 		return 0, 0, invalid("invalid_response", "the desktop answered an unreadable screen size")
 	}
-	m.desktopScreens.put(id, w, h)
+	m.desktopScreens.put(id, desktopScreenInfo{w: w, h: h})
 	return w, h, nil
 }
 
@@ -185,7 +230,11 @@ func boxDownscale(src *image.RGBA, w, h int) *image.RGBA {
 }
 
 var (
-	desktopTreeBox    = regexp.MustCompile(`@(\d+),(\d+) (\d+)x(\d+)`)
+	// desktopTreeBox is a tree line's box: after its indent, [ref], role and
+	// JSON-quoted name (gregale-desktop's tree_line), so text in a name or
+	// value is never taken for one. A box may start off the screen's left or
+	// top.
+	desktopTreeBox    = regexp.MustCompile(`(?m)^( *\[\d+\] [^"\n]*"(?:[^"\\\n]|\\.)*") @(-?\d+),(-?\d+) (\d+)x(\d+)`)
 	desktopTreeScreen = regexp.MustCompile(`^screen (\d+)x(\d+)`)
 )
 
@@ -203,6 +252,6 @@ func scaleDesktopTree(tree string, w, h int) string {
 	tree = desktopTreeScreen.ReplaceAllString(tree, fmt.Sprintf("screen %dx%d", iw, ih))
 	return desktopTreeBox.ReplaceAllStringFunc(tree, func(m string) string {
 		p := desktopTreeBox.FindStringSubmatch(m)
-		return "@" + scale(p[1]) + "," + scale(p[2]) + " " + scale(p[3]) + "x" + scale(p[4])
+		return p[1] + " @" + scale(p[2]) + "," + scale(p[3]) + " " + scale(p[4]) + "x" + scale(p[5])
 	})
 }

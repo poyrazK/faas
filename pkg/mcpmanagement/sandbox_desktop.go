@@ -119,7 +119,7 @@ type actSandboxDesktopArgs struct {
 	// Tree is a pointer: unset follows the server's default (amendment 13).
 	Tree *bool `json:"tree,omitempty" jsonschema:"With the screenshot, the focused window's new accessibility tree too; default false"`
 	// Scale is a pointer so its default can be true (amendment 16).
-	Scale *bool `json:"scale,omitempty" jsonschema:"x, y, to_x and to_y are in the pixels of a screenshot scaled to fit 1280x800 (the default), and the answer's screenshot is scaled the same way; false takes screen pixels and answers the screen at full size, as screenshots taken with scale false"`
+	Scale *bool `json:"scale,omitempty" jsonschema:"x, y, to_x and to_y are in the pixels of a screenshot scaled to fit 1280x800, and the answer's screenshot is scaled the same way; false takes screen pixels and answers the screen at full size. Default: as the desktop's last screenshot was asked for (scaled when there was none)"`
 }
 
 // toolImage is a tool's structured result with an image the handler adds
@@ -246,18 +246,11 @@ func (m *management) actSandboxDesktop(ctx context.Context, a actSandboxDesktopA
 	if err := validateSegment(a.SandboxID, "sandbox_id"); err != nil {
 		return nil, err
 	}
-	if desktopScaled(a.Scale) && (a.X != nil || a.ToX != nil) {
-		// Points come in the scaled screenshot's pixels (amendment 16).
-		w, h, err := m.desktopScreen(ctx, a.SandboxID)
-		if err != nil {
-			return nil, err
-		}
-		if a.X, a.Y, err = desktopScalePoint(a.X, a.Y, w, h, "x and y"); err != nil {
-			return nil, err
-		}
-		if a.ToX, a.ToY, err = desktopScalePoint(a.ToX, a.ToY, w, h, "to_x and to_y"); err != nil {
-			return nil, err
-		}
+	// Unset, scale follows the desktop's last screenshot (amendment 16).
+	scaled := m.desktopActScaled(a.SandboxID, a.Scale)
+	a.Scale = &scaled
+	if err := m.desktopScaleActPoints(ctx, &a); err != nil {
+		return nil, err
 	}
 	steps, err := desktopActionArgv(a)
 	if err != nil {

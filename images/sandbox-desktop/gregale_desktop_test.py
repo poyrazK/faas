@@ -706,14 +706,17 @@ class Act(unittest.TestCase):
 
     def test_settle_ends_an_unchanged_pointer_action_at_its_idle_bound(self):
         # Amendment 16: a click that changed nothing ends at idle, not the bound.
-        waited = self.settle_with([b"a"], 0.5, before=gd.zlib.crc32(b"a"), idle=gd.SETTLE_POINTER_IDLE_S)
-        self.assertGreaterEqual(waited, gd.SETTLE_POINTER_IDLE_S)
-        self.assertLess(waited, gd.SETTLE_POINTER_IDLE_S + 2 * gd.SETTLE_POLL_S)
+        for cmd, idle in (("scroll", 0.25), ("click", 0.45)):
+            self.assertEqual(gd.SETTLE_POINTER_IDLE_S[cmd], idle)
+            waited = self.settle_with([b"a"], 0.5, before=gd.zlib.crc32(b"a"), idle=idle)
+            self.assertGreaterEqual(waited, idle)
+            self.assertLess(waited, idle + 2 * gd.SETTLE_POLL_S)
+        self.assertNotIn("key", gd.SETTLE_POINTER_IDLE_S)
 
     def test_settle_idle_does_not_cut_a_change_short(self):
         # The click draws at 200 ms: the quiet time after it still counts.
         frames = [b"a"] * 11 + [b"b"]
-        waited = self.settle_with(frames, 2.0, before=gd.zlib.crc32(b"a"), idle=gd.SETTLE_POINTER_IDLE_S)
+        waited = self.settle_with(frames, 2.0, before=gd.zlib.crc32(b"a"), idle=gd.SETTLE_POINTER_IDLE_S["move"])
         self.assertGreaterEqual(waited, 0.2 + gd.SETTLE_QUIET_S)
 
     def test_settle_answers_its_last_frame(self):
