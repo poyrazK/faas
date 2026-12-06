@@ -649,6 +649,30 @@ closed by a later slice:
     it does, and an idle session detaches like any client.
   - The reply reader and formatter `redis exec` used in guest-init move to
     `pkg/rediscli`, shared by guest-init and the CLI prompt.
+- **Amendment 8 (2026-12-06): `gregale redis export` and `import`.** Owner
+  decisions: an RDB file, moved by the CLI, with no platform change.
+  - **Through the session tunnel.** Both commands open the amendment 6
+    session (same binding, `--app`, `--environment`, billing and audit) and
+    talk RESP over it. The proxy refuses `SYNC` to customer sessions, so
+    Valkey never streams its own RDB. Export instead runs `SCAN`, then
+    pipelined `DUMP` and `PTTL`, and writes the payloads as an RDB file:
+    a `DUMP` payload is a key's RDB value encoding plus a version and
+    crc64, so the values are copied as raw bytes, never decoded. Import
+    reads the file (`pkg/redisrdb`: every value type except modules and Redis 7.4 hash
+    field expiry, with LZF and integer keys) and replays each key with `RESTORE`
+    (`ABSTTL` for expiries), batched. Export asks for a read-only session
+    and falls back to a full one while those are switched off.
+  - **Import refuses a non-empty cache** unless `--merge` (`RESTORE
+    REPLACE`) or `--replace` (`FLUSHALL SYNC` first, typed confirmation
+    or `--yes`). A refused key stops the import; earlier keys stay.
+  - **Best effort, not point in time.** The cache keeps serving during an
+    export; each key is consistent, the file as a whole is not. Documented;
+    no `CLIENT PAUSE`, which would stall every writer.
+  - Not loaded: databases other than 0, module values, function
+    libraries (counted and reported), keys already expired. A file of
+    Redis 7.4+ (RDB 12) is refused by `RESTORE` with the version named.
+  - The export file is written beside the target and renamed into place
+    only after the last key, so a failed export leaves no partial dump.
 
 ## Rejected alternatives
 

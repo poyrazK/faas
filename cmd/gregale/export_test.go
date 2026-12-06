@@ -3646,3 +3646,22 @@ func ParseRedisConnectArgs(args []string) (string, string, string, bool, bool, [
 	p, err := parseRedisConnectArgs(args)
 	return p.cache, p.app, p.environment, p.readOnly, p.proxy, p.clientArgs, err
 }
+
+// ParseRedisTransferArgs parses `redis export` (importing false) or `redis
+// import` arguments into cache, file, output, merge, replace, yes.
+func ParseRedisTransferArgs(args []string, importing bool) (string, string, string, bool, bool, bool, error) {
+	name := "export"
+	if importing {
+		name = "import"
+	}
+	p, err := parseRedisTransferArgs(name, args, importing)
+	return p.cache, p.file, p.output, p.merge, p.replace, p.yes, err
+}
+
+// RedisImportSource opens an import's dump the way the command does.
+func RedisImportSource(path string) (io.Reader, func(), error) { return redisImportSource(path) }
+
+// RedisExportTarget is the export command's output target.
+func RedisExportTarget(path string) (io.Writer, func(bool) error, error) {
+	return redisExportTarget(path)
+}
