@@ -99,6 +99,27 @@ func Downscale(src image.Image, w, h int) *image.RGBA {
 	return dst
 }
 
+// elementPoint is a point gregale-desktop's element command reports: the
+// pixel its mouse click went to, or the element's centre off the screen.
+var elementPoint = regexp.MustCompile(`(clicked at|centre) (-?\d+),(-?\d+)`)
+
+// ElementOutput rewrites the points in an element command's output or
+// error from the w x h screen's pixels to its scaled screenshot's.
+func ElementOutput(text string, w, h int) string {
+	_, _, f := Fit(w, h)
+	if f == 1 {
+		return text
+	}
+	scale := func(s string) string {
+		v, _ := strconv.Atoi(s)
+		return strconv.Itoa(int(math.Round(float64(v) / f)))
+	}
+	return elementPoint.ReplaceAllStringFunc(text, func(m string) string {
+		p := elementPoint.FindStringSubmatch(m)
+		return p[1] + " " + scale(p[2]) + "," + scale(p[3])
+	})
+}
+
 var (
 	// treeBox is a tree line's box: after its indent, [ref], role and
 	// JSON-quoted name (gregale-desktop's tree_line), so text in a name or
@@ -110,8 +131,13 @@ var (
 
 // Tree rewrites a gregale-desktop tree's positions and sizes from the
 // w x h screen's pixels to its scaled screenshot's, so an agent can click
-// by them.
+// by them. A tree that starts with its own "screen WxH" line is scaled for
+// that screen, the one it was read from.
 func Tree(tree string, w, h int) string {
+	if m := treeScreen.FindStringSubmatch(tree); m != nil {
+		w, _ = strconv.Atoi(m[1])
+		h, _ = strconv.Atoi(m[2])
+	}
 	iw, ih, f := Fit(w, h)
 	if f == 1 {
 		return tree

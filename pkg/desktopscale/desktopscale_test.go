@@ -77,9 +77,6 @@ func TestTree(t *testing.T) {
 	if got := Tree(tree, 1920, 1080); got != want {
 		t.Fatalf("tree =\n%s\nwant\n%s", got, want)
 	}
-	if got := Tree(tree, 1024, 768); got != tree {
-		t.Fatal("a screen that fits had its tree rewritten")
-	}
 	// A box partly off the screen's left is scaled too; text in a name or
 	// value that looks like a box is not.
 	tree = "    [3] push button \"Save @300,150 90x30\" @-12,40 300x21 value=\"meet @300,150 1200x900\" focused\n" +
@@ -88,5 +85,26 @@ func TestTree(t *testing.T) {
 		"  [4] text \"say \\\"hi\\\" @3,3 3x3\"\n"
 	if got := Tree(tree, 1920, 1080); got != want {
 		t.Fatalf("tree =\n%s\nwant\n%s", got, want)
+	}
+	// A tree read from another screen than the one given is scaled for its
+	// own.
+	tree = "screen 1024x768, 1 elements\n[1] button \"Go\" @960,540 90x30\n"
+	if got := Tree(tree, 1920, 1080); got != tree {
+		t.Fatalf("a fitting tree was scaled: %s", got)
+	}
+}
+
+func TestElementOutput(t *testing.T) {
+	for in, want := range map[string]string{
+		"push button \"Save\": clicked at 1500,900":       "push button \"Save\": clicked at 1000,600",
+		"the element's centre 2100,-30 is off the screen": "the element's centre 1400,-20 is off the screen",
+		"done": "done",
+	} {
+		if got := ElementOutput(in, 1920, 1080); got != want {
+			t.Errorf("ElementOutput(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := ElementOutput("clicked at 1000,700", 1024, 768); got != "clicked at 1000,700" {
+		t.Fatalf("a fitting screen's output = %q", got)
 	}
 }

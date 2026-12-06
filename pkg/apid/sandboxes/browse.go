@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image/jpeg"
 	"io"
@@ -275,6 +276,10 @@ func (h *Handler) ActionScreenshot(w http.ResponseWriter, r *http.Request, acct 
 	size := shot.Bytes
 	if fit != "" {
 		scaled, err := fitScreenshot(src, fitW, fitH)
+		if errors.Is(err, errScreenshotTooLarge) {
+			api.WriteProblem(w, api.ErrValidation("the screenshot is too large to scale; fetch it without fit"))
+			return
+		}
 		if err != nil {
 			if h.Log != nil {
 				h.Log.Warn("sandboxes: scale screenshot", "sandbox_id", r.PathValue("id"), "err", err)
@@ -295,6 +300,15 @@ func (h *Handler) ActionScreenshot(w http.ResponseWriter, r *http.Request, acct 
 // re-encoded at, the MCP desktop tools' default.
 const fitScreenshotQuality = 75
 
+// fitScreenshotMaxPixels bounds the screenshots ?fit decodes: four of the
+// largest desktop's screens, room for a tall browser page. Decoding one
+// takes about 7 bytes a pixel, 58 MB at the bound.
+var fitScreenshotMaxPixels = 4 * int64(api.SandboxDesktopWidthMax) * int64(api.SandboxDesktopHeightMax)
+
+// errScreenshotTooLarge: a screenshot past fitScreenshotMaxPixels is not
+// scaled.
+var errScreenshotTooLarge = errors.New("the screenshot is too large to scale")
+
 // fitScreenshot is the JPEG in src scaled down to fit a w x h box, or as it
 // came when it fits.
 func fitScreenshot(src io.Reader, w, h int) ([]byte, error) {
@@ -302,14 +316,25 @@ func fitScreenshot(src io.Reader, w, h int) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read screenshot: %w", err)
 	}
+	// The guest wrote this JPEG: its header's size is checked before
+	// decoding, which allocates for every pixel it claims.
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("read screenshot size: %w", err)
+	}
+	iw, ih, f := desktopscale.FitWithin(cfg.Width, cfg.Height, w, h)
+	if f == 1 {
+		return raw, nil
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > fitScreenshotMaxPixels {
+		return nil, errScreenshotTooLarge
+	}
 	img, err := jpeg.Decode(bytes.NewReader(raw))
 	if err != nil {
 		return nil, fmt.Errorf("decode screenshot: %w", err)
 	}
-	b := img.Bounds()
-	iw, ih, f := desktopscale.FitWithin(b.Dx(), b.Dy(), w, h)
-	if f == 1 {
-		return raw, nil
+	if b := img.Bounds(); b.Dx() != cfg.Width || b.Dy() != cfg.Height {
+		return nil, errors.New("decode screenshot: its size differs from its header's")
 	}
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, desktopscale.Downscale(img, iw, ih), &jpeg.Options{Quality: fitScreenshotQuality}); err != nil {

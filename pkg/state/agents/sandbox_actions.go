@@ -480,6 +480,11 @@ type SandboxThread struct {
 	// gregale_desktop scales its screenshots and points from
 	// (ADR-20261124075005 amendment 17).
 	DesktopResolution string
+	// LastShot says an action of the session asked for a screenshot, and
+	// LastShotScaleFrom is the last such action's ScaleFrom: empty when it
+	// was answered full size (amendment 17).
+	LastShot          bool
+	LastShotScaleFrom string
 }
 
 // BrowserOpen is what a gregale_browser open asks for (ADR-20261117065818
@@ -520,7 +525,8 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 		return SandboxThread{}, fmt.Errorf("read browser session: %w", err)
 	}
 	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions), Record: row.Record, Desktop: row.Desktop,
-		MaxActions: int(row.MaxActions), DesktopResolution: row.DesktopResolution}, nil
+		MaxActions: int(row.MaxActions), DesktopResolution: row.DesktopResolution,
+		LastShot: row.LastShot, LastShotScaleFrom: row.LastShotScaleFrom}, nil
 }
 
 // SandboxActionEnd is an ended action whose result apid has not yet

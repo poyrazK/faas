@@ -118,6 +118,7 @@ func NewDesktopEvalServer(opts DesktopEvalOptions) (*mcp.Server, error) {
 	if opts.FullSize {
 		// As before amendment 16: the screen at full size, points in its
 		// pixels, and no scale field to ask otherwise.
+		shotDescription = strings.Replace(shotDescription, desktopScaleNote, "", 1)
 		delete(shotSchema.Properties, "scale")
 		delete(actSchema.Properties, "scale")
 		scaledShot, scaledAct := shot, act

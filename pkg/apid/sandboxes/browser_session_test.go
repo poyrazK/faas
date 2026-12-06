@@ -217,4 +217,26 @@ func TestActionScreenshotFit(t *testing.T) {
 	if w := get("wide"); w.Code != http.StatusUnprocessableEntity && w.Code != http.StatusBadRequest {
 		t.Errorf("an unreadable fit = %d", w.Code)
 	}
+
+	// A screenshot whose header claims more pixels than ?fit decodes is
+	// refused before it is decoded; without fit it is served as kept.
+	var huge bytes.Buffer
+	if err := jpeg.Encode(&huge, image.NewGray(image.Rect(0, 0, 4000, 2100)), &jpeg.Options{Quality: 30}); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.Put(context.Background(), "sandbox-screenshots/a/s/huge.jpg", bytes.NewReader(huge.Bytes())); err != nil {
+		t.Fatal(err)
+	}
+	f.store.actionResults["sbx/3"] = agentstore.SandboxActionResult{Kind: "screenshot", State: "done",
+		Screenshot: agentstore.SandboxScreenshot{Key: "sandbox-screenshots/a/s/huge.jpg", Bytes: int64(huge.Len())}}
+	for fit, want := range map[string]int{"?fit=1280x800": http.StatusUnprocessableEntity, "": http.StatusOK} {
+		r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/sbx/actions/3/screenshot"+fit, nil)
+		r.SetPathValue("id", "sbx")
+		r.SetPathValue("seq", "3")
+		w := httptest.NewRecorder()
+		f.h.ActionScreenshot(w, r, pro())
+		if w.Code != want && !(want == http.StatusUnprocessableEntity && w.Code == http.StatusBadRequest) {
+			t.Errorf("a huge screenshot %q = %d %s", fit, w.Code, w.Body.String())
+		}
+	}
 }

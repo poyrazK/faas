@@ -247,12 +247,14 @@ func TestDesktopScalesALargeScreen(t *testing.T) {
 	shot.Args.Screenshot, shot.Args.ScaleFrom, shot.ScreenshotBytes = true, "1920x1080", 40_000
 	tree := actionEnd("d-2", "sbx-1", "call_2", "desktop_tree", 3, &zero, "screen 1920x1080, 1 elements\n[1] button \"Go\" @960,540 90x30\n")
 	tree.Args.ScaleFrom = "1920x1080"
-	sessions.ends = []agentstore.SandboxActionEnd{shot, tree}
+	element := actionEnd("d-3", "sbx-1", "call_3", "desktop_element", 4, &zero, "push button \"Save\": clicked at 1500,900\n")
+	element.Args.ScaleFrom = "1920x1080"
+	sessions.ends = []agentstore.SandboxActionEnd{shot, tree, element}
 	for i := range sessions.ends {
 		sessions.ends[i].Call.IssuedAt = f.now
 	}
 	before := len(f.inbox.messages)
-	if settled, err := f.h.DeliverSandboxActions(context.Background()); err != nil || settled != 2 {
+	if settled, err := f.h.DeliverSandboxActions(context.Background()); err != nil || settled != 3 {
 		t.Fatalf("deliver = %d, %v", settled, err)
 	}
 	r := runResult(t, f.inbox.messages[before])
@@ -263,5 +265,36 @@ func TestDesktopScalesALargeScreen(t *testing.T) {
 	r = runResult(t, f.inbox.messages[before+1])
 	if r["output"] != "screen 1280x720, 1 elements\n[1] button \"Go\" @640,360 60x20" {
 		t.Fatalf("scaled tree %v", r)
+	}
+	r = runResult(t, f.inbox.messages[before+2])
+	if r["output"] != "push button \"Save\": clicked at 1000,600" {
+		t.Fatalf("scaled element %v", r)
+	}
+}
+
+// TestDesktopScaleFollowsTheLastScreenshot: a call without scale on a
+// session whose last screenshot was full size gives screen pixels; one
+// after a scaled screenshot, or before any, is scaled (amendment 17).
+func TestDesktopScaleFollowsTheLastScreenshot(t *testing.T) {
+	f, _, sessions := newBrowserFixture(t)
+	desktopSessions(sessions)
+	f.h.DesktopOpen = (&fakeDesktop{}).admit
+	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: "ep-1", ThreadID: "t-1"})
+	caller := keyCaller(callbackAccount)
+	for i, tc := range []struct {
+		lastShot  bool
+		scaleFrom string
+		x         int
+	}{{true, "", 600}, {true, "1920x1080", 900}, {false, "", 900}} {
+		th := sessions.threads["sbx-1"]
+		th.DesktopResolution, th.LastShot, th.LastShotScaleFrom = "1920x1080", tc.lastShot, tc.scaleFrom
+		sessions.threads["sbx-1"] = th
+		args := map[string]any{"action": "click", "session_id": "sbx-1", "x": 600, "y": 400}
+		if code := f.invokeAs(t, desktopInvocation(token, "t-1", fmt.Sprintf("f%d", i), args), &caller); code != http.StatusOK {
+			t.Fatalf("click = %d", code)
+		}
+		if got := sessions.actions[len(sessions.actions)-1].Args; *got.X != tc.x {
+			t.Errorf("last shot %v scaled from %q: x = %d, want %d", tc.lastShot, tc.scaleFrom, *got.X, tc.x)
+		}
 	}
 }

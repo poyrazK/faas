@@ -209,6 +209,9 @@ func TestDesktopEvalFullSize(t *testing.T) {
 		if strings.Contains(string(raw), `"scale"`) {
 			t.Errorf("%s offers scale", tool.Name)
 		}
+		if strings.Contains(tool.Description, "1280x800") {
+			t.Errorf("%s says its screenshots are scaled: %s", tool.Name, tool.Description)
+		}
 	}
 	if res, text := evalCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "gde-1"}); res.IsError || !strings.Contains(text, `"width":4`) {
 		t.Fatalf("screenshot: %s", text)
