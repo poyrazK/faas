@@ -7,8 +7,11 @@ package manifest
 // staged managed PostgreSQL credentials through it, which a database
 // rollback (`gregale rollback --restore-databases`) and a cutover need once
 // runtime credentials are sealed to the runtime domain
-// (docs/runbooks/secretd.md). Compute nodes keep opening runtime secrets
-// themselves until each is switched over on its own.
+// (docs/runbooks/secretd.md). Each compute node gets secretd's address
+// (faas_secretd_target): vmmd_service issues the node's secretd client leaf,
+// schedd grants peers through it, and imaged opens verification secrets
+// (an MCP listing's probe secret) through it. Compute nodes keep opening
+// apps' runtime secrets themselves until each is switched over on its own.
 //
 // secretd also needs the runtime seal domain's identity on the control
 // plane: set the GitHub environment variable

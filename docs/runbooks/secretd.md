@@ -16,7 +16,9 @@ compute nodes can stop holding the runtime seal domain's identity.
    the control plane's Ansible variables and converge. A manifest-driven
    fleet sets `secretd: {enabled: true}` in its manifest instead; `gregalectl
    manifest ansible` then renders the variable on the control-plane host,
-   listening on its fleet address. The role creates the
+   listening on its fleet address, and `faas_secretd_target` on every compute
+   host (step 1 of "Turn it on for a compute node", plus imaged's
+   verification secrets below). The role creates the
    `faas-secretd` user, issues the `secretd.faas` leaf and installs the unit
    and its drop-in. The release activation starts it. The role stops the
    converge if `runtime.age` is not staged (step 1) or if the listener's host
@@ -62,6 +64,27 @@ Keep the audit migration when rolling binaries back. Removing the apid
 drop-in restores the historical fleet-only verification path; runtime-domain
 cutovers require the new verifier. This change does not stage the private
 runtime identity in apid.
+
+## Verification secrets on compute (MCP probe secrets)
+
+imaged opens verification secrets through secretd: an MCP listing's probe
+secret (ADR-20261127191645), the bearer token the tool contract gate and the
+listing's behavior checks call a production candidate with. imaged holds the
+deployment's verification lease while it asks, and secretd opens only keys
+the listing or the app's verification contract names. With
+`faas_secretd_target` set on a compute node, compute_only_service installs
+`faas-imaged.service.d/97-faas-imaged-secretd-client.conf` (the node's
+`secret-opener` leaf as a credential and `FAAS_SECRETD_TARGET`) and restarts
+imaged; the converge stops first if vmmd_service has not issued the leaf.
+
+Without it, every production deploy of an MCP server published with
+`--probe-secret` (every `external-oauth` listing) fails closed:
+`smoke_contract_unavailable` until the recovery window ends, then
+`deployment_verification_unavailable`, and the contract check reads
+`unverified`. Check after a converge: `systemctl show faas-imaged -p
+Environment` names `FAAS_SECRETD_TARGET`, and a production deploy of a
+probe-secret listing records a `compatible` (or `breaking`) contract check,
+not `unverified`.
 
 ## Turn it on for a compute node (slice 3c-1)
 

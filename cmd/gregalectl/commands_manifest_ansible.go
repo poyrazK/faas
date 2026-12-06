@@ -224,17 +224,17 @@ func renderManifestAnsibleFiles(m *manifest.Manifest, outputDir string) ([]manif
 			body += renderCustomDomainEdgeVars(m.PublicEdge.CustomDomains)
 			body += renderScheddListenVars(m)
 			body += renderObjectStorageGatewayVars(m.ObjectStorage)
-			secretdVars, secretdErr := renderSecretdVars(m.Secretd, host)
-			if secretdErr != nil {
-				return nil, secretdErr
-			}
-			body += secretdVars
 			if standby := m.PostgreSQL.Standby; standby != nil {
 				// ADR-1344 §8: the primary admits replication from the
 				// standby's address and keeps its slot.
 				body += fmt.Sprintf("faas_postgres_standby_address: %q\n", standby.Address)
 			}
 		}
+		secretdVars, secretdErr := renderSecretdVars(m.Secretd, m.Fleet.Hosts, host)
+		if secretdErr != nil {
+			return nil, secretdErr
+		}
+		body += secretdVars
 		body += databases.hostVars(host, hostScheddTarget)
 		body += renderServiceTCPVars(m.ServiceTCP, host)
 		body += renderComputeEdgeVars(m.PublicEdge, host, postgresListenAddress, computeAllowedCIDRs)
