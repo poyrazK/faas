@@ -281,6 +281,10 @@ var routeExclude = map[string]bool{
 	"POST /v1/runtime/data-api/change-status":           true,
 	"POST /v1/runtime/data-api/embedding-status":        true,
 
+	// Single-writer qualification is restricted to an explicitly enrolled account.
+	// Keep it out of public discovery until release; mirror in scripts/ci/speccompliance/spec_compliance_test.go.
+	"POST /v1/apps/{slug}/single-writer-releases": true,
+
 	// ADR-1027 in-place major upgrades: a preview gated by
 	// FAAS_MANAGED_POSTGRES_UPGRADE_ACCOUNTS and answering like unregistered
 	// routes outside it, so it stays out of the public OpenAPI spec and
