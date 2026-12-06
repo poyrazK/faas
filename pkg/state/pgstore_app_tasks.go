@@ -190,10 +190,10 @@ func (s *PgStore) createCappedAppTask(ctx context.Context, resolved CreateAppTas
 func createAppTaskOnDB(ctx context.Context, db sqlc.DBTX, resolved CreateAppTaskParams) (AppTask, error) {
 	// ADR-1037: an interactive task's attach record is inserted by the same
 	// statement, so no claim can observe the task without it.
-	var interactiveTTY bool
+	var interactiveTTY, redisReadOnly bool
 	var attachDigest []byte
 	if resolved.Interactive != nil {
-		interactiveTTY = resolved.Interactive.TTY
+		interactiveTTY, redisReadOnly = resolved.Interactive.TTY, resolved.Interactive.RedisReadOnly
 		attachDigest = familyStoredCredential(credhash.FamilyAttach, credTagInteractiveAttach, resolved.Interactive.TokenSHA256)
 	}
 	row := db.QueryRow(ctx, `
@@ -230,8 +230,8 @@ func createAppTaskOnDB(ctx context.Context, db sqlc.DBTX, resolved CreateAppTask
 		   ))
 		returning *
 		), attach as (
-		insert into app_task_attach_sessions (task_id, tty, attach_token_sha256, created_at)
-		select id, $17::boolean, $18::bytea, $9 from created where $18::bytea is not null
+		insert into app_task_attach_sessions (task_id, tty, attach_token_sha256, created_at, redis_read_only)
+		select id, $17::boolean, $18::bytea, $9, $20::boolean from created where $18::bytea is not null
 		)
 		select `+appTaskSelectColumns+` from created`,
 		resolved.AccountID, resolved.AppID, resolved.DeploymentID, string(resolved.Kind),
@@ -239,7 +239,7 @@ func createAppTaskOnDB(ctx context.Context, db sqlc.DBTX, resolved CreateAppTask
 		resolved.MaxOutputBytes, resolved.CreatedAt, nullableCronID(resolved.CronID), resolved.ScheduledFor,
 		policyJSON(resolved.FailureRules), nullableCronID(resolved.OccurrenceID), resolved.StartDeadlineAt,
 		nullableCronID(resolved.ExclusiveOperationID), nullableGeneration(resolved.ExclusiveGeneration),
-		interactiveTTY, attachDigest, nullableRunLimit(resolved.runLimit))
+		interactiveTTY, attachDigest, nullableRunLimit(resolved.runLimit), redisReadOnly)
 	task, err := scanAppTask(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if resolved.ExclusiveOperationID != "" {
