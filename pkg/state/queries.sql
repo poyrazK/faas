@@ -12598,6 +12598,33 @@ FROM impact_events e LEFT JOIN linked_customers l ON l.issue_id=e.issue_id AND l
 GROUP BY e.issue_id;
 -- name: IssueCount :one
 SELECT count(*) FROM app_issues WHERE app_id = sqlc.arg(app_id);
+-- name: IssueCountActive :one
+-- Issues that count against the plan cap: open ones and any that still
+-- hold retained evidence. Resolved or ignored groups whose events aged out
+-- stay for regression matching but no longer use the cap.
+SELECT count(*) FROM app_issues i WHERE i.app_id = sqlc.arg(app_id)
+AND (i.state = 'open' OR EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id));
+-- name: IssuePruneStaleGroup :execrows
+-- Bounds app_issues rows: drops the least recently seen closed group that
+-- has no retained events, no grouping links, no split branches and no
+-- tracker ticket receipts.
+DELETE FROM app_issues d WHERE d.id = (
+ SELECT i.id FROM app_issues i
+ WHERE i.app_id = sqlc.arg(app_id) AND i.state <> 'open'
+ AND NOT EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_group_links l WHERE l.issue_id = i.id OR l.canonical_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM app_issues s WHERE s.split_source_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM native_issue_ticket_receipts r WHERE r.issue_id = i.id)
+ ORDER BY i.last_seen_at LIMIT 1 FOR UPDATE SKIP LOCKED);
+-- name: IssueEvictOldestEvents :execrows
+-- At the retained-events cap the oldest evidence makes room for new events,
+-- so a noisy issue can never stop the app from recording new failures.
+WITH oldest AS (
+ SELECT e.app_id,e.deployment_id,e.event_id FROM issue_events e
+ WHERE e.app_id=sqlc.arg(app_id)
+ ORDER BY e.received_at LIMIT sqlc.arg(batch_limit) FOR UPDATE OF e SKIP LOCKED
+)
+DELETE FROM issue_events e USING oldest x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id;
 -- name: IssueCountEvents :one
 SELECT count(*) FROM issue_events WHERE app_id = sqlc.arg(app_id);
 -- name: IssueCountRecentEvents :one
