@@ -125,3 +125,61 @@ func TestLargeDesktopIsScaledAndPointsMapBack(t *testing.T) {
 		t.Fatalf("scale false image width %d", w)
 	}
 }
+
+// TestDesktopZoom: zoom answers a region of the last screenshot at the
+// screen's own pixels, mapped from the scaled screenshot unless the last
+// one was full size, and leaves the act tool's scale as it was
+// (ADR-20261124075005 amendment 19).
+func TestDesktopZoom(t *testing.T) {
+	f := desktopFakeScreen(t, 1920, 1080)
+	cs, _ := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	zoom := func(z, extra map[string]any) (*mcp.CallToolResult, map[string]json.RawMessage) {
+		args := map[string]any{"sandbox_id": "sbx-desktop", "zoom": z}
+		for k, v := range extra {
+			args[k] = v
+		}
+		return desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", args)
+	}
+	res, out := zoom(map[string]any{"x": 100, "y": 50, "width": 101, "height": 21}, nil)
+	if res.IsError {
+		t.Fatalf("zoom = %v", out)
+	}
+	var region map[string]any
+	_ = json.Unmarshal(out["zoom"], &region)
+	if region["x"] != float64(150) || region["y"] != float64(75) || region["width"] != float64(152) || region["height"] != float64(32) ||
+		region["image_width"] != float64(152) || region["image_height"] != float64(32) || region["screen_width"] != float64(1920) {
+		t.Fatalf("zoom = %s", out["zoom"])
+	}
+	// The crop is not answered as a screenshot: act points stay on the last one.
+	if _, ok := out["screenshot"]; ok {
+		t.Fatalf("zoom answered a screenshot: %s", out["screenshot"])
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(resultImage(res).Data))
+	if err != nil || cfg.Width != 152 || cfg.Height != 32 {
+		t.Fatalf("zoom image %v %v", cfg, err)
+	}
+	// A region larger than 1280x800 is scaled down to fit it.
+	res, out = zoom(map[string]any{"x": 0, "y": 0, "width": 1280, "height": 720}, map[string]any{"format": "png"})
+	if cfg, _, err = image.DecodeConfig(bytes.NewReader(resultImage(res).Data)); res.IsError || err != nil || cfg.Width != 1280 || cfg.Height != 720 {
+		t.Fatalf("whole-screen zoom %v %v %v", cfg, err, out)
+	}
+	if _, out = zoom(map[string]any{"x": 1200, "y": 0, "width": 100, "height": 10}, nil); toolErrorCode(t, out) != "invalid_argument" {
+		t.Fatalf("a zoom off the scaled screenshot = %v", out)
+	}
+	if _, out = zoom(map[string]any{"x": int64(1) << 62, "y": 0, "width": 1, "height": 1}, nil); toolErrorCode(t, out) != "invalid_argument" {
+		t.Fatalf("a zoom at a huge x = %v", out)
+	}
+	if _, out = zoom(map[string]any{"x": 0, "y": 0, "width": 10, "height": 10}, map[string]any{"tree": true}); toolErrorCode(t, out) != "invalid_argument" {
+		t.Fatalf("zoom with a tree = %v", out)
+	}
+	// After a full-size screenshot the region is in screen pixels, and
+	// stays so: a zoom does not change the scale.
+	if res, out = desktopCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "sbx-desktop", "scale": false}); res.IsError {
+		t.Fatalf("full-size screenshot = %v", out)
+	}
+	for range 2 {
+		if _, out = zoom(map[string]any{"x": 1800, "y": 1000, "width": 120, "height": 80}, nil); !strings.Contains(string(out["zoom"]), `"x":1800`) {
+			t.Fatalf("full-size zoom = %v", out)
+		}
+	}
+}

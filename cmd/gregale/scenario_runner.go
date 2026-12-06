@@ -1635,6 +1635,14 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 		receipt.Error = "create isolated PostgreSQL fixture: " + err.Error()
 		return
 	}
+	for i := range workloads {
+		ready, err := waitForTestWorkloadPostgres(ctx, client, workloads[i].project, receipt.RunID, workloads[i].session, devPostgresReadyWait, devPostgresReadyPoll)
+		if err != nil {
+			receipt.Error = fmt.Sprintf("PostgreSQL for %s: %v", workloads[i].name, err)
+			return
+		}
+		workloads[i].session = ready
+	}
 	advancePhase("deploy")
 	previousStdout := osStdout
 	if jsonOutput {

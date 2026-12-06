@@ -1,7 +1,8 @@
 // Package desktopscale scales a sandbox desktop's screenshots and tree down
 // to the size computer-use models are trained at, and maps points on a
 // scaled screenshot back to the screen (ADR-20261124075005 amendments 16
-// and 17). The MCP desktop tools and the hosted gregale_desktop tool share
+// and 17), and crops a zoom's region at the screen's pixels (amendment 19).
+// The MCP desktop tools and the hosted gregale_desktop tool share
 // it, so a point means the same pixel through either.
 package desktopscale
 
@@ -60,6 +61,80 @@ func ScreenPoint(x, y, w, h int) (int, int, bool) {
 		return 0, 0, false
 	}
 	return min(int(math.Round((float64(x)+0.5)*f-0.5)), w-1), min(int(math.Round((float64(y)+0.5)*f-0.5)), h-1), true
+}
+
+// Region is a zoom's region on the screen, in screen pixels.
+type Region struct {
+	X, Y, Width, Height int
+}
+
+// String is the region as the screenshot endpoint's crop takes it,
+// X,Y,WIDTH,HEIGHT.
+func (r Region) String() string {
+	return fmt.Sprintf("%d,%d,%d,%d", r.X, r.Y, r.Width, r.Height)
+}
+
+// Within says r is non-empty and wholly on a w x h image. It compares
+// without adding to r's fields, so huge ones cannot wrap past the check.
+func (r Region) Within(w, h int) bool {
+	return r.X >= 0 && r.Y >= 0 && r.Width >= 1 && r.Height >= 1 && r.Width <= w && r.Height <= h &&
+		r.X <= w-r.Width && r.Y <= h-r.Height
+}
+
+// ScreenRegion maps a zoom's region, x, y, w and h in the pixels of a
+// screenshot of the sw x sh screen (scaled when scaled says so), to the
+// screen's pixels it covers. ok is false for a region that is empty or not
+// wholly on the screenshot (ADR-20261124075005 amendment 19).
+func ScreenRegion(x, y, w, h, sw, sh int, scaled bool) (Region, bool) {
+	iw, ih, f := Fit(sw, sh)
+	if !scaled {
+		iw, ih, f = sw, sh, 1
+	}
+	if !(Region{X: x, Y: y, Width: w, Height: h}).Within(iw, ih) {
+		return Region{}, false
+	}
+	x0, y0 := int(math.Floor(float64(x)*f)), int(math.Floor(float64(y)*f))
+	x1, y1 := min(int(math.Ceil(float64(x+w)*f)), sw), min(int(math.Ceil(float64(y+h)*f)), sh)
+	return Region{X: x0, Y: y0, Width: x1 - x0, Height: y1 - y0}, true
+}
+
+// ParseRegion reads X,Y,WIDTH,HEIGHT.
+func ParseRegion(s string) (Region, bool) {
+	parts := strings.Split(s, ",")
+	if len(parts) != 4 {
+		return Region{}, false
+	}
+	var v [4]int
+	for i, p := range parts {
+		n, err := strconv.Atoi(strings.TrimSpace(p))
+		if err != nil {
+			return Region{}, false
+		}
+		v[i] = n
+	}
+	r := Region{X: v[0], Y: v[1], Width: v[2], Height: v[3]}
+	if r.X < 0 || r.Y < 0 || r.Width < 1 || r.Height < 1 {
+		return Region{}, false
+	}
+	return r, true
+}
+
+// Crop is src's region r, scaled down to fit maxW x maxH when larger: a
+// zoom shows the screen's pixels, never enlarged. ok is false when r is
+// not wholly on src.
+func Crop(src image.Image, r Region, maxW, maxH int) (image.Image, bool) {
+	b := src.Bounds()
+	if !r.Within(b.Dx(), b.Dy()) {
+		return nil, false
+	}
+	rect := image.Rect(b.Min.X+r.X, b.Min.Y+r.Y, b.Min.X+r.X+r.Width, b.Min.Y+r.Y+r.Height)
+	sub := image.NewRGBA(image.Rect(0, 0, r.Width, r.Height))
+	draw.Draw(sub, sub.Bounds(), src, rect.Min, draw.Src)
+	iw, ih, f := FitWithin(r.Width, r.Height, maxW, maxH)
+	if f == 1 {
+		return sub, true
+	}
+	return Downscale(sub, iw, ih), true
 }
 
 // OffScreenshot is the refusal for a point off the scaled screenshot of a
