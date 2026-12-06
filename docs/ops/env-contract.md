@@ -73,6 +73,8 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_APID_LOOPBACK` | gatewayd-internal | `default` |  |  | `` |  |
 | `FAAS_APID_METRICS_ADDR` | apid | `default` |  |  | `` |  |
 | `FAAS_APID_OTEL_SPANS_WRITER_SOCKET` | apid, gatewayd-internal, gatewayd-public, outboundd, vmmd | `default` |  |  | `` |  |
+| `FAAS_APID_REGISTRY_CHECK_TLS_CERT_PATH` | apid | `dropin` |  |  | `` | apid registry-check client certificate for secretd (project deploy image check, ADR-20261205140000) |
+| `FAAS_APID_REGISTRY_CHECK_TLS_KEY_PATH` | apid | `dropin` |  |  | `` | apid registry-check client key via systemd LoadCredential (ADR-20261205140000) |
 | `FAAS_APID_REQUEST_IDLE_TIMEOUT` | apid | `default` |  |  | `` |  |
 | `FAAS_APID_REQUEST_MAX_HEADER_BYTES` | apid | `default` |  |  | `` |  |
 | `FAAS_APID_REQUEST_READ_TIMEOUT` | apid | `default` |  |  | `` |  |

@@ -38,6 +38,8 @@ func (f *fakeEvalDesktop) exec(_ context.Context, id string, cmd []string, env m
 	switch cmd[1] {
 	case "screenshot":
 		return DesktopExecResult{Stdout: base64.StdEncoding.EncodeToString(buf.Bytes())}, nil
+	case "size":
+		return DesktopExecResult{Stdout: "4x3\n"}, nil
 	case "act":
 		// act --print-screenshot (amendment 15): the command, then the screen.
 		line, _ := json.Marshal(map[string]string{"output": "", "screenshot": base64.StdEncoding.EncodeToString(buf.Bytes())})

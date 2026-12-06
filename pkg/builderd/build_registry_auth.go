@@ -28,7 +28,9 @@ type SealedRegistryCredential struct {
 // its registry returned: pulls exchange such a key for ECR's password, which
 // a builder cannot do, and the key itself must never reach a registry.
 func loadBuildRegistryCredentials(ctx context.Context, store state.Store, app state.App) ([]SealedRegistryCredential, []string, error) {
-	rows, err := store.ListAppRegistryCredentials(ctx, app.AccountID, app.ID)
+	// The app's own credentials, and its project's for the hosts it has
+	// none for (ADR-20261205140000).
+	rows, err := state.RegistryCredentialsForApp(ctx, store, app)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load registry credentials: %w", err)
 	}

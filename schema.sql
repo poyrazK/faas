@@ -64804,6 +64804,26 @@ UNION
 
 
 --
+-- Name: project_registry_credentials; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_registry_credentials (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    registry text NOT NULL,
+    username text NOT NULL,
+    password_encrypted bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_used_at timestamp with time zone,
+    CONSTRAINT project_registry_credentials_password_chk CHECK ((length(password_encrypted) > 0)),
+    CONSTRAINT project_registry_credentials_registry_chk CHECK (((length(registry) > 0) AND (length(registry) <= 253))),
+    CONSTRAINT project_registry_credentials_username_chk CHECK (((length(username) > 0) AND (length(username) <= 256)))
+);
+
+
+--
 -- Name: project_release_activation_events; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -86108,6 +86128,22 @@ ALTER TABLE ONLY public.project_migrations
 
 
 --
+-- Name: project_registry_credentials project_registry_credentials_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_registry_credentials
+    ADD CONSTRAINT project_registry_credentials_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: project_registry_credentials project_registry_credentials_project_registry_uq; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_registry_credentials
+    ADD CONSTRAINT project_registry_credentials_project_registry_uq UNIQUE (project_id, registry);
+
+
+--
 -- Name: project_release_activation_events project_release_activation_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -99771,6 +99807,13 @@ CREATE INDEX project_migrations_account_idx ON public.project_migrations USING b
 --
 
 CREATE INDEX project_migrations_project_idx ON public.project_migrations USING btree (account_id, project_slug);
+
+
+--
+-- Name: project_registry_credentials_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX project_registry_credentials_account_idx ON public.project_registry_credentials USING btree (account_id);
 
 
 --
@@ -127340,6 +127383,22 @@ ALTER TABLE ONLY public.project_migration_recoveries
 
 ALTER TABLE ONLY public.project_migrations
     ADD CONSTRAINT project_migrations_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_registry_credentials project_registry_credentials_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_registry_credentials
+    ADD CONSTRAINT project_registry_credentials_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: project_registry_credentials project_registry_credentials_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_registry_credentials
+    ADD CONSTRAINT project_registry_credentials_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.projects(id) ON DELETE CASCADE;
 
 
 --
