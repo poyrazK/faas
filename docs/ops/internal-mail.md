@@ -3221,9 +3221,9 @@ deleted.
 the weekly secret rotation digest of
 [ADR-20261205144951](../adr/20261205144951-secret-rotation-hygiene.md) §5 in
 apid, maild and private reconciliation. Units and examples keep it off. Apply
-[`20261205210542400_secret_rotation_digest_notices.sql`](../../migrations/20261205210542400_secret_rotation_digest_notices.sql)
+[`20261206091500400_secret_rotation_digest_notices.sql`](../../migrations/20261206091500400_secret_rotation_digest_notices.sql)
 and
-[`20261205210542500_platform_mail_secret_rotation_due.sql`](../../migrations/20261205210542500_platform_mail_secret_rotation_due.sql)
+[`20261206091500500_platform_mail_secret_rotation_due.sql`](../../migrations/20261206091500500_platform_mail_secret_rotation_due.sql)
 before opting in. It has the same gate, transport and reader requirements as
 the compute cap notices above.
 

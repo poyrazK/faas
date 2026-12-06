@@ -1938,6 +1938,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "data_api_embeddings.go"),     // ADR-20261129170000 Data API embedding progress reports.
 		filepath.Join(root, "pkg", "api", "data_api_webhooks.go"),       // ADR-20261129210000 Data API change rules on app webhooks.
 		filepath.Join(root, "pkg", "api", "data_api_mcp.go"),            // ADR-20261129150000 MCP data tools.
+		filepath.Join(root, "pkg", "api", "data_api_mcp_agents.go"),     // ADR-20261205134954 agent scopes.
 		filepath.Join(root, "pkg", "api", "compose_healthcheck.go"),
 		filepath.Join(root, "pkg", "api", "upload_image_archive.go"), // ADR-20261127120000 amendment 1 image base.
 		filepath.Join(root, "pkg", "api", "project_local_images.go"), // ADR-20261130140000 Compose local images.

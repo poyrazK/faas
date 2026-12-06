@@ -29772,6 +29772,9 @@ func (s *PgStore) DeleteAccount(ctx context.Context, id string) error {
 		        (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org))))`},
 		{"deployments", `delete from deployments
 		   where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
+		// Cache history has no foreign key to apps, so it outlives a purge for
+		// the cost report; it goes with the account.
+		{"managed_valkey_cache_history", `delete from managed_valkey_cache_history where account_id = $1`},
 		{"apps", `delete from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org))`},
 		{"api_keys", `delete from api_keys where account_id = $1`},
 		{"idempotency_keys", `delete from idempotency_keys where account_id = $1`},

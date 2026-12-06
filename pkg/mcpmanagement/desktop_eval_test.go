@@ -33,11 +33,15 @@ func (f *fakeEvalDesktop) exec(_ context.Context, id string, cmd []string, env m
 		return DesktopExecResult{ExitCode: 2, Stderr: "bad call"}, nil
 	}
 	f.runs = append(f.runs, cmd[1:])
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, image.NewGray(image.Rect(0, 0, 4, 3)))
 	switch cmd[1] {
 	case "screenshot":
-		var buf bytes.Buffer
-		_ = png.Encode(&buf, image.NewGray(image.Rect(0, 0, 4, 3)))
 		return DesktopExecResult{Stdout: base64.StdEncoding.EncodeToString(buf.Bytes())}, nil
+	case "act":
+		// act --print-screenshot (amendment 15): the command, then the screen.
+		line, _ := json.Marshal(map[string]string{"output": "", "screenshot": base64.StdEncoding.EncodeToString(buf.Bytes())})
+		return DesktopExecResult{Stdout: string(line) + "\n"}, nil
 	case "tree":
 		return DesktopExecResult{Stdout: "[1] push button \"Save\" @10,10 actions=press\n"}, nil
 	}

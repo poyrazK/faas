@@ -146,6 +146,9 @@ type SandboxWakeRequest struct {
 	// Locale is a browser session's locale, timezone and location, which
 	// gregale-browser's start command carries (ADR-20261204171327 §3).
 	Locale api.SandboxLocaleSettings
+	// Device is a browser session's viewport and user agent, which
+	// gregale-browser's start command carries (ADR-20261205144118 §3).
+	Device api.SandboxDeviceSettings
 }
 
 // WakeSandbox cold-boots one sandbox session VM on the execution-only path
@@ -311,18 +314,22 @@ const (
 // which guest-init's /bin/sh -c reads: a guest from before downloads
 // ignores it, where it would refuse an unknown flag.
 func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
-	req.StartCmd, req.ReadyCmd, req.ReadyTimeout = sandboxBrowserStartCommand(req.Plan, req.Locale), sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
+	req.StartCmd, req.ReadyCmd, req.ReadyTimeout = sandboxBrowserStartCommand(req.Plan, req.Locale, req.Device), sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
 	return req
 }
 
 // sandboxBrowserStartCommand is the browser's start command on plan, with
-// the session's locale settings (ADR-20261204171327 §3) when they are
-// valid; vmmd refused invalid ones before.
-func sandboxBrowserStartCommand(plan api.Plan, locale api.SandboxLocaleSettings) string {
+// the session's locale settings (ADR-20261204171327 §3) and device
+// (ADR-20261205144118 §3) when they are valid; vmmd refused invalid ones
+// before.
+func sandboxBrowserStartCommand(plan api.Plan, locale api.SandboxLocaleSettings, device api.SandboxDeviceSettings) string {
 	i := plan.PlanIndex()
 	env := fmt.Sprintf("GREGALE_BROWSER_DOWNLOAD_MAX_MB=%d ", api.SandboxBrowserDownloadMaxMB[i])
 	if locale.Problem() == "" {
 		env += locale.BrowserEnv()
+	}
+	if device.Problem() == "" {
+		env += device.BrowserEnv()
 	}
 	if api.SandboxLiveViewersMax[i] < 1 {
 		// Explicit: the guest's own default starts a live server.

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
@@ -20,6 +21,7 @@ import (
 
 	coreruleset "github.com/corazawaf/coraza-coreruleset/v4"
 	"github.com/corazawaf/coraza/v3"
+	"github.com/corazawaf/coraza/v3/types"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gateway"
@@ -35,7 +37,10 @@ type EmergencyMatch struct {
 // EmergencyEngine is a compiled emergency rule set. The zero value and nil
 // match nothing.
 type EmergencyEngine struct {
-	waf    coraza.WAF
+	waf coraza.WAF
+	// rawWAF holds the phase-2 rules for the raw pass over a body past the
+	// parsed check's bound (amendment 7); nil without phase-2 rules.
+	rawWAF coraza.WAF
 	byID   map[int]api.EdgeWAFEmergencyRule
 	active int
 	// activeIDs are the GM ids of the rules in observe or block, and
@@ -65,7 +70,7 @@ func CompileEmergency(set api.EdgeWAFEmergencyRuleSet) (*EmergencyEngine, error)
 		return nil, errors.New(prob.Detail)
 	}
 	e := &EmergencyEngine{byID: map[int]api.EdgeWAFEmergencyRule{}}
-	var rules []string
+	var rules, bodyRules []string
 	for _, r := range set.Rules {
 		phase, err := api.EdgeWAFEmergencyRuleFrame(r)
 		if err != nil {
@@ -82,6 +87,7 @@ func CompileEmergency(set api.EdgeWAFEmergencyRuleSet) (*EmergencyEngine, error)
 		e.activeIDs = append(e.activeIDs, r.ID)
 		if phase == 2 {
 			e.bodyIDs = append(e.bodyIDs, r.ID)
+			bodyRules = append(bodyRules, r.Rule)
 		}
 		if r.Mode == api.EdgeWAFEmergencyModeBlock {
 			e.blockIDs = append(e.blockIDs, r.ID)
@@ -96,6 +102,11 @@ func CompileEmergency(set api.EdgeWAFEmergencyRuleSet) (*EmergencyEngine, error)
 		return nil, err
 	}
 	e.waf = waf
+	if len(bodyRules) > 0 {
+		if e.rawWAF, err = newEmergencyRawWAF(bodyRules, engine); err != nil {
+			return nil, err
+		}
+	}
 	return e, nil
 }
 
@@ -120,7 +131,21 @@ func newEmergencyWAF(rules []string) (coraza.WAF, error) {
 const emergencyBodyAsRaw = `SecRule REQUEST_HEADERS:Content-Type "@rx ^(?:application/(?:[a-z0-9.+-]*\+)?xml|text/xml)" "id:200100,phase:1,t:none,t:lowercase,pass,nolog,ctl:requestBodyProcessor=RAW"
 SecAction "id:200101,phase:1,pass,nolog,ctl:forceRequestBodyVariable=On"`
 
+// emergencyRawBody makes every body raw text in REQUEST_BODY, whatever its
+// Content-Type, for the raw pass over a body past the parsed check's bound
+// (amendment 7): one value per rule, however many fields the body has.
+const emergencyRawBody = `SecAction "id:200102,phase:1,pass,nolog,ctl:requestBodyProcessor=RAW"`
+
 func newEmergencyWAFWith(rules []string, opts engineOptions) (coraza.WAF, error) {
+	return newEmergencyWAFBody(rules, opts, api.EdgeWAFMaxInlineBodyBytes, emergencyBodyAsRaw)
+}
+
+// newEmergencyRawWAF compiles the phase-2 rules for the raw pass.
+func newEmergencyRawWAF(rules []string, opts engineOptions) (coraza.WAF, error) {
+	return newEmergencyWAFBody(rules, opts, api.EdgeWAFEmergencyMaxBodyBytes, emergencyRawBody)
+}
+
+func newEmergencyWAFBody(rules []string, opts engineOptions, bodyLimit int, bodyDirectives string) (coraza.WAF, error) {
 	directives := fmt.Sprintf(`Include @coraza.conf-recommended
 SecRuleEngine DetectionOnly
 SecAuditEngine Off
@@ -128,7 +153,7 @@ SecResponseBodyAccess Off
 SecRequestBodyLimit %d
 SecRequestBodyInMemoryLimit %d
 SecRequestBodyLimitAction ProcessPartial
-%s`, api.EdgeWAFMaxInlineBodyBytes, api.EdgeWAFMaxInlineBodyBytes, opts.rules(emergencyBodyAsRaw+"\n"+strings.Join(rules, "\n")))
+%s`, bodyLimit, bodyLimit, opts.rules(bodyDirectives+"\n"+strings.Join(rules, "\n")))
 	waf, err := coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(coreruleset.FS).WithDirectives(directives))
 	if err != nil {
 		return nil, fmt.Errorf("compile WAF emergency rules: %w", err)
@@ -153,16 +178,35 @@ func (e *EmergencyEngine) Check(s gateway.WAFSample, exclude []string) ([]Emerge
 	// A body that fails to process must not lose what the phases that ran
 	// matched: a header match of a block rule still refuses the request.
 	procErr := processRequest(tx, s)
-	var out []EmergencyMatch
+	return e.matches(tx, exclude, nil), procErr
+}
+
+// CheckRawBody runs the phase-2 rules over body as one raw value (amendment
+// 7), adding their matches to found. Only the body is given, so the
+// header and URI parts of the rules, already scored by Check, cannot match
+// twice.
+func (e *EmergencyEngine) CheckRawBody(s gateway.WAFSample, body []byte, exclude []string, found []EmergencyMatch) ([]EmergencyMatch, error) {
+	if e == nil || e.rawWAF == nil || len(body) == 0 {
+		return found, nil
+	}
+	tx := e.rawWAF.NewTransactionWithID(rxTransactionID(s.AppID, txSeq.Add(1)))
+	defer func() { _ = tx.Close() }()
+	raw := gateway.WAFSample{AppID: s.AppID, Method: s.Method, Host: s.Host, URI: "/", Proto: s.Proto, Header: http.Header{}, ClientIP: s.ClientIP, Body: body}
+	procErr := processRequest(tx, raw)
+	return e.matches(tx, exclude, found), procErr
+}
+
+// matches adds tx's matches of active rules not in exclude to found, once
+// per rule.
+func (e *EmergencyEngine) matches(tx types.Transaction, exclude []string, found []EmergencyMatch) []EmergencyMatch {
 	for _, m := range tx.MatchedRules() {
-		id := m.Rule().ID()
-		r, ok := e.byID[id]
-		if !ok || slices.Contains(exclude, r.ID) || slices.ContainsFunc(out, func(x EmergencyMatch) bool { return x.Rule.ID == r.ID }) {
+		r, ok := e.byID[m.Rule().ID()]
+		if !ok || slices.Contains(exclude, r.ID) || slices.ContainsFunc(found, func(x EmergencyMatch) bool { return x.Rule.ID == r.ID }) {
 			continue
 		}
-		out = append(out, EmergencyMatch{Rule: r, UUID: api.EdgeWAFEmergencyRuleUUID(r.ID)})
+		found = append(found, EmergencyMatch{Rule: r, UUID: api.EdgeWAFEmergencyRuleUUID(r.ID)})
 	}
-	return out, procErr
+	return found
 }
 
 // EmergencyRules holds the compiled WAF emergency rule set. The runtime
@@ -264,13 +308,19 @@ func (i *Inspector) CheckEmergency(s gateway.WAFSample, exclude []string) gatewa
 	if e.Active() == 0 {
 		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineClean}
 	}
+	// The parsed check scores the bounded prefix; a body past it is also
+	// scanned raw, whole up to EdgeWAFEmergencyMaxBodyBytes (amendment 7).
+	full := s.Body[:min(len(s.Body), api.EdgeWAFEmergencyMaxBodyBytes)]
 	if len(s.Body) > api.EdgeWAFMaxInlineBodyBytes {
 		s.Body, s.BodyTruncated = s.Body[:api.EdgeWAFMaxInlineBodyBytes], true
 	}
 	if b, cut := boundBodyFields(s.Body, s.Header.Get("Content-Type"), api.EdgeWAFMaxInlineBodyFields); cut {
 		s.Body, s.BodyTruncated = b, true
 	}
-	estimate := estimateEmergency()
+	if len(full) == len(s.Body) {
+		full = nil
+	}
+	estimate := estimateEmergency() + estimateEmergencyRawMsPerKiB*float64(len(full))/1024
 	network := emergencyNetworkKey(s.AppID, s.ClientIP)
 	// A network over its share of the app's budget or, while every slot is
 	// busy, of the slots is refused, not waved through, while a block rule
@@ -303,6 +353,11 @@ func (i *Inspector) CheckEmergency(s gateway.WAFSample, exclude []string) gatewa
 	defer i.emergencySlots.releaseFor(tenant, network)
 	checkStart := time.Now()
 	matches, err := e.Check(s, exclude)
+	if full != nil {
+		var rawErr error
+		matches, rawErr = e.CheckRawBody(s, full, exclude, matches)
+		err = errors.Join(err, rawErr)
+	}
 	i.settleEmergency(s.AppID, network, estimate, time.Since(checkStart))
 	return emergencyResult(matches, err, time.Since(start).Seconds())
 }

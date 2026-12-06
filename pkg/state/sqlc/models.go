@@ -4539,13 +4539,27 @@ type DataApiInspectionExecution struct {
 	FinishedAt      pgtype.Timestamptz
 }
 
+// ADR-20261205134954 per-agent limits (tables, functions, subject, read-only) on a Data API's MCP data tools.
+type DataApiMcpAgentScope struct {
+	AppID        pgtype.UUID
+	ConnectionID pgtype.UUID
+	Name         string
+	Relations    []string
+	Functions    []string
+	Subject      string
+	ReadOnly     bool
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 // ADR-20261129150000 sealed Data API server key (slot m) apid uses for MCP data tools.
 type DataApiMcpKey struct {
-	AppID     pgtype.UUID
-	SealedKey []byte
-	Subject   string
-	ReadOnly  bool
-	UpdatedAt pgtype.Timestamptz
+	AppID            pgtype.UUID
+	SealedKey        []byte
+	Subject          string
+	ReadOnly         bool
+	UpdatedAt        pgtype.Timestamptz
+	AgentsOnlyListed bool
 }
 
 type DataApiRuntimeConnectionObservation struct {
@@ -11141,6 +11155,13 @@ type ManagedValkeyCacheGrant struct {
 	CreatedAt  pgtype.Timestamptz
 	EnvKey     string
 	Source     string
+	Scope      string
+}
+
+type ManagedValkeyCacheHistory struct {
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
 }
 
 type ManagedValkeyCacheSample struct {
@@ -18446,13 +18467,19 @@ type SandboxSession struct {
 	// ADR-20261124075005: a desktop session's screen as WIDTHxHEIGHT; agentd starts gregale-desktop at it. NULL: not a desktop.
 	DesktopResolution pgtype.Text
 	// ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.
-	EgressProxyID pgtype.UUID
-	MaxActions    pgtype.Int4
-	Locale        pgtype.Text
-	Timezone      pgtype.Text
-	GeoLatitude   pgtype.Float8
-	GeoLongitude  pgtype.Float8
-	GeoAccuracyM  pgtype.Int4
+	EgressProxyID  pgtype.UUID
+	MaxActions     pgtype.Int4
+	Locale         pgtype.Text
+	Timezone       pgtype.Text
+	GeoLatitude    pgtype.Float8
+	GeoLongitude   pgtype.Float8
+	GeoAccuracyM   pgtype.Int4
+	Device         pgtype.Text
+	ViewportWidth  pgtype.Int4
+	ViewportHeight pgtype.Int4
+	ViewportScale  pgtype.Float8
+	ViewportMobile pgtype.Bool
+	UserAgent      pgtype.Text
 }
 
 type SandboxSessionCapture struct {

@@ -60,3 +60,23 @@ func AgentChargeMB(ramMB, peakMB int, rssMB float64) int {
 	}
 	return min(used+PerVMOverheadMB, full)
 }
+
+// SandboxChargeMB is the measured charge of a sandbox session with plan RAM
+// ramMB (ADR-20261205174347 §4): its guest memory chargeMB, at least
+// SandboxChargeFloorMB, plus PerVMOverheadMB, never more than
+// BillableRAMMB(ramMB). A session no sample has seen yet (NaN or negative)
+// is charged SandboxStartChargeMB.
+func SandboxChargeMB(ramMB int, chargeMB float64) int {
+	used := SandboxStartChargeMB
+	if !math.IsNaN(chargeMB) && chargeMB >= 0 {
+		used = max(SandboxChargeFloorMB, int(math.Ceil(chargeMB)))
+	}
+	return min(used+PerVMOverheadMB, BillableRAMMB(ramMB))
+}
+
+// SandboxReservationMB is the RAM a sandbox session with plan RAM ramMB
+// books against the measured admission overcommit bound
+// (ADR-20261205174347 §4), before PerVMOverheadMB.
+func SandboxReservationMB(ramMB int) int {
+	return min(ramMB, SandboxReservationFloorMB)
+}

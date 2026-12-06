@@ -404,9 +404,10 @@ func (p *Poller) Tick(ctx context.Context) error {
 	}
 	sidecarByDeploy := p.deploymentSidecarMBs(ctx, instances)
 	if p.FleetStats != nil {
-		rows, rolled, bridgeMB := p.tickFleet(ctx, nodes, byNode, sidecarByDeploy)
+		rows, rolled, bridgeMB, vms := p.tickFleet(ctx, nodes, byNode, sidecarByDeploy)
 		p.Reader.Replace(rows)
 		p.publishMemoryShadowWithBridges(instances, rows, bridgeMB, started)
+		p.publishVMMemory(vms, started)
 		p.publishQuietPaused(rows, started)
 		p.publishMeasuredCPU(rows, started)
 		p.observePauses(ctx, rows, p.now())
@@ -433,6 +434,7 @@ func (p *Poller) Tick(ctx context.Context) error {
 		}
 		p.Reader.Replace(rows)
 		p.publishMemoryShadowWithBridges(instances, rows, p.Telemetry.InstanceBridgeMB(p.now()), started)
+		p.publishVMMemory(vmSamplesFromTelemetry(telemetrySnapshot), started)
 		p.publishQuietPaused(rows, started)
 		p.publishMeasuredCPU(rows, started)
 		p.publishCPUPressure(p.Telemetry.CPUPressure(p.now()), started)
@@ -450,6 +452,7 @@ func (p *Poller) Tick(ctx context.Context) error {
 	rolled := make([]wire.InstanceStatRow, 0, len(instances))
 	bridgeMB := make(map[string]int)
 	pressure := make(map[string]sched.NodeCPUPressure)
+	var vms []vmSample
 	for _, node := range nodes {
 		nodeRows, nodeRolled, snap := p.tickNode(ctx, node, byNode[node.ID], sidecarByDeploy)
 		rows = append(rows, nodeRows...)
@@ -458,11 +461,13 @@ func (p *Poller) Tick(ctx context.Context) error {
 			bridgeMB[node.ID] = nodeBridge
 		}
 		snapshotCPUPressure(pressure, node.ID, snap)
+		vms = append(vms, vmSamplesFromStats(node.ID, snap)...)
 	}
 	// Replace is atomic; readers see either the previous snapshot
 	// or the next, never a torn mix.
 	p.Reader.Replace(rows)
 	p.publishMemoryShadowWithBridges(instances, rows, bridgeMB, started)
+	p.publishVMMemory(vms, started)
 	p.publishQuietPaused(rows, started)
 	p.publishMeasuredCPU(rows, started)
 	p.publishCPUPressure(pressure, started)
@@ -830,12 +835,13 @@ func (p *Poller) tickFleet(
 	nodes []state.ComputeNode,
 	byNode map[string][]state.Instance,
 	sidecarByDeploy map[string][]int,
-) ([]InstanceStat, []wire.InstanceStatRow, map[string]int) {
+) ([]InstanceStat, []wire.InstanceStatRow, map[string]int, []vmSample) {
 	type result struct {
 		node     string
 		rows     []InstanceStat
 		rolled   []wire.InstanceStatRow
 		bridgeMB int
+		vms      []vmSample
 	}
 	wanted := 0
 	for _, node := range nodes {
@@ -844,7 +850,7 @@ func (p *Poller) tickFleet(
 		}
 	}
 	if wanted == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 
 	results := make(chan result, wanted)
@@ -870,7 +876,8 @@ func (p *Poller) tickFleet(
 				return
 			}
 			rows, rolled := p.decodeStatsSnapshot(node, siblings, snap, sidecarByDeploy)
-			results <- result{node: node.ID, rows: rows, rolled: rolled, bridgeMB: snapshotBridgeMB(snap)}
+			results <- result{node: node.ID, rows: rows, rolled: rolled, bridgeMB: snapshotBridgeMB(snap),
+				vms: vmSamplesFromStats(node.ID, snap)}
 		}()
 	}
 	wg.Wait()
@@ -878,15 +885,17 @@ func (p *Poller) tickFleet(
 
 	var rows []InstanceStat
 	var rolled []wire.InstanceStatRow
+	var vms []vmSample
 	bridgeMB := make(map[string]int)
 	for got := range results {
 		rows = append(rows, got.rows...)
 		rolled = append(rolled, got.rolled...)
+		vms = append(vms, got.vms...)
 		if got.bridgeMB > 0 {
 			bridgeMB[got.node] = got.bridgeMB
 		}
 	}
-	return rows, rolled, bridgeMB
+	return rows, rolled, bridgeMB, vms
 }
 
 func (p *Poller) decodeStatsSnapshot(

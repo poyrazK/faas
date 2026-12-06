@@ -751,6 +751,10 @@ export type { DataAPIEmbeddingReport } from './models/DataAPIEmbeddingReport.js'
 export type { DataAPIEmbeddingStatus } from './models/DataAPIEmbeddingStatus.js';
 export type { DataAPIEmbeddingTableReport } from './models/DataAPIEmbeddingTableReport.js';
 export type { DataAPIInspectionResponse } from './models/DataAPIInspectionResponse.js';
+export type { DataAPIMCPAgentScope } from './models/DataAPIMCPAgentScope.js';
+export type { DataAPIMCPAgentScopeRequest } from './models/DataAPIMCPAgentScopeRequest.js';
+export type { DataAPIMCPAgentsModeRequest } from './models/DataAPIMCPAgentsModeRequest.js';
+export type { DataAPIMCPAgentsResponse } from './models/DataAPIMCPAgentsResponse.js';
 export type { DataAPIMCPRequest } from './models/DataAPIMCPRequest.js';
 export type { DataAPIMCPResponse } from './models/DataAPIMCPResponse.js';
 export type { DataAPIMCPSettingsRequest } from './models/DataAPIMCPSettingsRequest.js';

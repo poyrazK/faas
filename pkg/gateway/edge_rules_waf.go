@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -221,7 +222,7 @@ func (h *Handler) applyEdgeRuleWAFRule(w http.ResponseWriter, r *http.Request, a
 	sample.GraphQL = wafGraphQLRequest(r, rule) && h.edgeFeatureReleased(platformflags.EdgeWAFGraphQLValues, app)
 	if (rule.Mode == api.EdgeWAFModeWarn || rule.Mode == api.EdgeWAFModeBlock) && h.edgeFeatureReleased(platformflags.EdgeWAFBlocking, app) {
 		if sample.Strict && h.wafInline != nil && h.edgeFeatureReleased(platformflags.EdgeWAFInlineBody, app) {
-			sample.Body, sample.BodyTruncated = body.read(w, r, app)
+			sample.Body, sample.BodyTruncated = body.read(w, r, app, api.EdgeWAFMaxInlineBodyBytes)
 		}
 		res := h.checkEdgeRuleWAFInline(rule, sample)
 		outcome := res.Outcome
@@ -280,18 +281,27 @@ func requestHasBody(r *http.Request) bool {
 	return r.Body != nil && r.Body != http.NoBody && r.ContentLength != 0
 }
 
-// wafInlineBody is the body prefix warn and block rules score in-path
-// (ADR-831 amendment 22), read at most once per request however many waf
-// rules match.
+// wafInlineBody is the body prefix the in-path checks score: the first
+// api.EdgeWAFMaxInlineBodyBytes for warn and block rules (ADR-831 amendment
+// 22), up to api.EdgeWAFEmergencyMaxBodyBytes for emergency rules
+// (ADR-20261202210153 amendment 7). It reads each byte at most once per
+// request however many checks ask, reading further only when a check asks
+// for more than was read.
 type wafInlineBody struct {
-	done      bool
-	prefix    []byte
-	truncated bool
+	started bool
+	// skip is set when the body is not to be read in-path at all.
+	skip bool
+	buf  []byte
+	// eof is set once buf holds the whole body.
+	eof bool
+	// rest is the body after buf; total is the admission-like deadline.
+	rest  io.ReadCloser
+	total time.Time
 }
 
-// read returns the first api.EdgeWAFMaxInlineBodyBytes of r's body, and
-// whether the body is longer, and puts the bytes it read back in front of
-// the rest, so the app and the off-path sample receive the body unchanged.
+// read returns the first limit bytes of r's body, and whether the body is
+// longer, and puts the bytes it read back in front of the rest, so the app
+// and the off-path sample receive the body unchanged.
 //
 // It reads only a body that upload admission (admitRequestBody) would read
 // to the end before the app wakes anyway, under the same deadlines: the
@@ -302,51 +312,65 @@ type wafInlineBody struct {
 // the sampled check, when the connection cannot take a read deadline, and
 // for a body whose read failed: the error is put back after the bytes read,
 // for admission to answer.
-func (b *wafInlineBody) read(w http.ResponseWriter, r *http.Request, app App) ([]byte, bool) {
-	if b.done {
-		return b.prefix, b.truncated
+func (b *wafInlineBody) read(w http.ResponseWriter, r *http.Request, app App, limit int) ([]byte, bool) {
+	if !b.started {
+		b.started = true
+		if !requestHasBody(r) || requestBodyStreams(r, app) || !api.EdgeWAFInlineBodyInspectable(r.Header.Get("Content-Encoding")) {
+			b.skip = true
+		}
+		b.rest = r.Body
+		b.total = time.Now().Add(api.RequestUploadTimeoutForBytes(max(r.ContentLength, 0)))
 	}
-	b.done = true
-	if !requestHasBody(r) || requestBodyStreams(r, app) || !api.EdgeWAFInlineBodyInspectable(r.Header.Get("Content-Encoding")) {
+	if b.skip {
 		return nil, false
 	}
+	// With a known length read exactly what is needed; without one read a
+	// byte past limit to learn whether the body is longer.
+	want := limit + 1
+	if r.ContentLength >= 0 {
+		want = int(min(r.ContentLength, int64(limit)))
+	}
+	if !b.eof && len(b.buf) < want && !b.fill(w, r, want) {
+		return nil, false
+	}
+	n := min(len(b.buf), limit)
+	if r.ContentLength >= 0 {
+		return b.buf[:n], r.ContentLength > int64(limit)
+	}
+	return b.buf[:n], len(b.buf) > limit
+}
+
+// fill reads the body until buf holds want bytes or the body ends, and puts
+// buf back in front of the rest. It reports false, and stops reading this
+// request's body in-path, when the connection cannot take a read deadline
+// or the read failed.
+func (b *wafInlineBody) fill(w http.ResponseWriter, r *http.Request, want int) bool {
 	controller := http.NewResponseController(w)
-	total := time.Now().Add(api.RequestUploadTimeoutForBytes(max(r.ContentLength, 0)))
-	if err := controller.SetReadDeadline(wafBodyReadDeadline(total)); err != nil {
-		return nil, false
+	if err := controller.SetReadDeadline(wafBodyReadDeadline(b.total)); err != nil {
+		b.skip = true
+		return false
 	}
 	defer func() { _ = controller.SetReadDeadline(time.Time{}) }()
-
-	size := int64(api.EdgeWAFMaxInlineBodyBytes) + 1
-	if r.ContentLength >= 0 {
-		size = min(r.ContentLength, int64(api.EdgeWAFMaxInlineBodyBytes))
-	}
-	buf := make([]byte, size)
-	n := 0
+	buf := slices.Grow(b.buf, want-len(b.buf))[:want]
+	n := len(b.buf)
 	var err error
 	for n < len(buf) && err == nil {
 		var m int
-		m, err = r.Body.Read(buf[n:])
+		m, err = b.rest.Read(buf[n:])
 		n += m
 		if err == nil {
-			_ = controller.SetReadDeadline(wafBodyReadDeadline(total))
+			_ = controller.SetReadDeadline(wafBodyReadDeadline(b.total))
 		}
 	}
-	buf = buf[:n]
+	b.buf = buf[:n]
 	if err != nil && !errors.Is(err, io.EOF) {
-		r.Body = &wafReplayedBody{Reader: io.MultiReader(bytes.NewReader(buf), wafErrReader{err}), Closer: r.Body}
-		return nil, false
+		r.Body = &wafReplayedBody{Reader: io.MultiReader(bytes.NewReader(b.buf), wafErrReader{err}), Closer: b.rest}
+		b.skip = true
+		return false
 	}
-	r.Body = &wafReplayedBody{Reader: io.MultiReader(bytes.NewReader(buf), r.Body), Closer: r.Body}
-	switch {
-	case r.ContentLength > int64(api.EdgeWAFMaxInlineBodyBytes):
-		b.prefix, b.truncated = buf, true
-	case n > api.EdgeWAFMaxInlineBodyBytes:
-		b.prefix, b.truncated = buf[:api.EdgeWAFMaxInlineBodyBytes], true
-	default:
-		b.prefix = buf
-	}
-	return b.prefix, b.truncated
+	b.eof = errors.Is(err, io.EOF) || (r.ContentLength >= 0 && int64(n) >= r.ContentLength)
+	r.Body = &wafReplayedBody{Reader: io.MultiReader(bytes.NewReader(b.buf), b.rest), Closer: b.rest}
+	return true
 }
 
 // wafBodyReadDeadline is the next read's deadline: the idle timeout from

@@ -1,127 +1,88 @@
+// adr: 20261116192126 — a cache binding serves one environment (amendment 5).
 package apidserver_test
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// An app already bound to a cache was let through under any variable name:
-// binding it again with --env DATABASE_URL replaced the database URL. A
-// plain variable was not seen at all. Only a variable that already holds
-// this cache's URL is rewritten without --replace.
-func TestRedisCacheBindOverwriteGuardChecksTheValue(t *testing.T) {
-	e := apidserver.SetupSecrets(t, api.PlanPro)
-	store := *e.Store()
-	apidserver.MustSeedApp(t, e, "web")
-	for _, name := range []string{"first", "second"} {
-		if rec := e.Do(t, "POST", "/v1/redis", api.CreateRedisCacheRequest{Name: name, MemoryMB: 32}, nil); rec.Code != http.StatusCreated {
-			t.Fatalf("create %s: %d %s", name, rec.Code, rec.Body.String())
-		}
+// Code review 2026-12-05: an app holds one binding per cache, so binding a
+// second environment moved production's binding and cut production off.
+// The second bind is refused and production keeps its binding.
+func TestRedisBindSecondEnvironmentRefused(t *testing.T) {
+	e, store, web := redisEnvironmentFixture(t)
+	if rec := e.Do(t, "POST", "/v1/redis/sessions/bindings", api.BindRedisCacheRequest{App: "shop-web"}, nil); rec.Code != http.StatusOK {
+		t.Fatalf("bind production: %d %s", rec.Code, rec.Body.String())
 	}
-	bind := func(cache string, req api.BindRedisCacheRequest) (int, string) {
-		req.App = "web"
-		rec := e.Do(t, "POST", "/v1/redis/"+cache+"/bindings", req, nil)
-		return rec.Code, rec.Body.String()
+	rec := e.Do(t, "POST", "/v1/redis/sessions/bindings", api.BindRedisCacheRequest{App: "shop-web", Environment: "stg", EnvKey: "STAGING_REDIS"}, nil)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "redis_bound_other_environment") {
+		t.Fatalf("bind stg over production: %d %s, want 409 redis_bound_other_environment", rec.Code, rec.Body.String())
 	}
-	if code, body := bind("first", api.BindRedisCacheRequest{}); code != http.StatusOK {
-		t.Fatalf("bind first: %d %s", code, body)
-	}
-	if code, body := bind("second", api.BindRedisCacheRequest{EnvKey: "DATABASE_URL"}); code != http.StatusOK {
-		t.Fatalf("bind second as DATABASE_URL: %d %s", code, body)
-	}
-	if code, body := bind("first", api.BindRedisCacheRequest{EnvKey: "DATABASE_URL"}); code != http.StatusConflict || !strings.Contains(body, "redis_binding_env_exists") {
-		t.Fatalf("bound app, other variable: %d %s, want 409 redis_binding_env_exists", code, body)
-	}
-	if code, body := bind("first", api.BindRedisCacheRequest{}); code != http.StatusOK {
-		t.Fatalf("rebind first under its own REDIS_URL: %d %s", code, body)
-	}
-
-	web, err := store.AppBySlug(t.Context(), "web")
+	cache, err := store.AppBySlug(t.Context(), "sessions")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.UpsertAppEnvInScope(t.Context(), web.AccountID, web.ID, api.DefaultEnvScope, "CACHE_URL", "redis://elsewhere:6379"); err != nil {
-		t.Fatal(err)
+	if grant, err := store.GetManagedValkeyCacheGrant(t.Context(), cache.ID, web.ID); err != nil || !state.IsProductionScope(grant.Scope) || grant.EnvKey != "REDIS_URL" {
+		t.Fatalf("production grant after the refused bind = %+v, %v", grant, err)
 	}
-	if code, body := bind("first", api.BindRedisCacheRequest{EnvKey: "CACHE_URL"}); code != http.StatusConflict {
-		t.Fatalf("plain CACHE_URL: %d %s, want 409", code, body)
-	}
-	if code, body := bind("first", api.BindRedisCacheRequest{EnvKey: "CACHE_URL", Replace: true}); code != http.StatusOK {
-		t.Fatalf("plain CACHE_URL --replace: %d %s", code, body)
-	}
-	envs, err := store.ListAppEnvInScope(t.Context(), web.AccountID, web.ID, api.DefaultEnvScope)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, env := range envs {
-		if env.Key == "CACHE_URL" {
-			t.Fatalf("plain CACHE_URL kept after --replace; the app would have two values")
-		}
+	if _, err := store.GetAppSecretInScope(t.Context(), web.AccountID, web.ID, "stg", "STAGING_REDIS"); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("stg variable after the refused bind: %v, want not found", err)
 	}
 }
 
-// A Hobby cache created at 448 MB, the maximum before the VM reserved
-// fragmentation room, could not change its idle timeout (the unchanged size
-// failed the new 384 MB check), and an update asked for a 568 MB VM on a
-// 512 MB plan.
-func TestRedisCacheAboveTheNewPlanMaximum(t *testing.T) {
-	e := apidserver.SetupSecrets(t, api.PlanHobby)
-	store := *e.Store()
-	if rec := e.Do(t, "POST", "/v1/redis", api.CreateRedisCacheRequest{Name: "big", MemoryMB: 384}, nil); rec.Code != http.StatusCreated {
-		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
-	}
-	app, err := store.AppBySlug(t.Context(), "big")
+// Code review 2026-12-05: a Compose binding keeps the consumer's value shape
+// (here a database index), which the copy did not recognise as the cache's.
+func TestEnvironmentCopyDropsComposeShapedCacheValue(t *testing.T) {
+	e, store, web := redisEnvironmentFixture(t)
+	ctx := t.Context()
+	cache, err := store.AppBySlug(ctx, "sessions")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dep, err := store.LatestDeployment(t.Context(), app.ID); err == nil {
-		if err := store.UpdateDeploymentStatus(t.Context(), dep.ID, state.DeployLive, ""); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := store.UpdateManagedValkeyCache(t.Context(), app.ID, 448, api.ManagedValkeyDefaultEvictionPolicy); err != nil {
+	if err := store.GrantManagedValkeyCache(ctx, state.ManagedValkeyCacheGrant{CacheAppID: cache.ID, AppID: web.ID, AccountID: web.AccountID,
+		EnvKey: "REDIS_URL", Source: api.RedisBindingSourceCompose, Scope: api.DefaultEnvScope}); err != nil {
 		t.Fatal(err)
 	}
-	if rec := e.Do(t, "PATCH", "/v1/redis/big", api.UpdateRedisCacheRequest{IdleTimeoutS: 1800}, map[string]string{"Idempotency-Key": "idle"}); rec.Code != http.StatusOK {
-		t.Fatalf("idle change on a 448 MB Hobby cache: %d %s, want 200", rec.Code, rec.Body.String())
+	if err := store.UpsertAppEnvInScope(ctx, web.AccountID, web.ID, api.DefaultEnvScope, "REDIS_URL", api.ManagedValkeyURL("sessions")+"/2"); err != nil {
+		t.Fatal(err)
 	}
-	rec := e.Do(t, "PATCH", "/v1/redis/big", api.UpdateRedisCacheRequest{EvictionPolicy: "allkeys-lfu", IdleTimeoutS: 3600}, map[string]string{"Idempotency-Key": "policy"})
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "redis_cache_exceeds_plan") ||
-		!strings.Contains(rec.Body.String(), "--memory 384 --evict") {
-		t.Fatalf("policy change on a 448 MB Hobby cache: %d %s, want 409 redis_cache_exceeds_plan", rec.Code, rec.Body.String())
+	rec := e.Do(t, "POST", "/v1/projects/shop/environments", api.CreateProjectEnvironmentRequest{Slug: "qa", FromEnvironment: "production"}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("copy: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := e.Do(t, "POST", "/v1/redis/big/upgrade", nil, map[string]string{"Idempotency-Key": "upgrade"}); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "redis_cache_exceeds_plan") {
-		t.Fatalf("update of a 448 MB Hobby cache: %d %s, want 409 redis_cache_exceeds_plan", rec.Code, rec.Body.String())
-	}
-	// The refused change kept the idle timeout it had.
-	if after, err := store.AppBySlug(t.Context(), "big"); err != nil || after.IdleTimeoutS != 1800 {
-		t.Fatalf("idle timeout after a refused change = %d, %v; want 1800", after.IdleTimeoutS, err)
+	var created api.ProjectEnvironmentResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Clone == nil ||
+		!slices.Equal(created.Clone.CacheVariablesRemoved, []string{"shop-web REDIS_URL"}) {
+		t.Fatalf("copy response %s: want cache_variables_removed [shop-web REDIS_URL]", rec.Body.String())
 	}
 }
 
-// A deleted cache can be purged (the name-taken refusal sends customers
-// there) and restored through the deleted-apps routes.
-func TestDeletedManagedCacheReachesDeletedAppRoutes(t *testing.T) {
-	e := apidserver.SetupSecrets(t, api.PlanPro)
-	store := *e.Store()
-	if rec := e.Do(t, "POST", "/v1/redis", api.CreateRedisCacheRequest{Name: "gone", MemoryMB: 32}, nil); rec.Code != http.StatusCreated {
-		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+// Code review 2026-12-05: a soft-deleted app kept a deleted environment's
+// binding, and restoring it reconnected a new environment of that name.
+func TestEnvironmentDeleteRevokesDeletedAppBinding(t *testing.T) {
+	e, store, web := redisEnvironmentFixture(t)
+	ctx := t.Context()
+	if rec := e.Do(t, "POST", "/v1/redis/sessions/bindings", api.BindRedisCacheRequest{App: "shop-web", Environment: "stg"}, nil); rec.Code != http.StatusOK {
+		t.Fatalf("bind stg: %d %s", rec.Code, rec.Body.String())
 	}
-	app, err := store.AppBySlug(t.Context(), "gone")
+	if _, err := store.CompareAndSetAppStatus(ctx, web.ID, state.AppActive, state.AppDeleted); err != nil {
+		t.Fatalf("soft-delete: %v", err)
+	}
+	if rec := e.Do(t, "DELETE", "/v1/projects/shop/environments/stg", nil, nil); rec.Code >= 300 {
+		t.Fatalf("delete environment: %d %s", rec.Code, rec.Body.String())
+	}
+	cache, err := store.AppBySlug(ctx, "sessions")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec := e.Do(t, "DELETE", "/v1/redis/gone", nil, nil); rec.Code != http.StatusNoContent {
-		t.Fatalf("delete: %d %s", rec.Code, rec.Body.String())
-	}
-	for _, path := range []string{"/v1/deleted-apps/" + app.ID + "/restore", "/v1/deleted-apps/" + app.ID + "/purge"} {
-		if rec := e.Do(t, "POST", path, nil, nil); strings.Contains(rec.Body.String(), "managed_cache_app") {
-			t.Errorf("POST %s: %d %s, want it to reach the deleted-apps handler", path, rec.Code, rec.Body.String())
-		}
+	if grant, err := store.GetManagedValkeyCacheGrant(ctx, cache.ID, web.ID); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("deleted app's stg grant after the environment delete = %+v, %v; want not found", grant, err)
 	}
 }

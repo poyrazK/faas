@@ -5259,7 +5259,11 @@ func (s *server) createKey(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, api.ErrCapacity("could not generate key"))
 		return
 	}
-	expiresAt := api.NewAPIKeyExpiry(scopes, time.Now())
+	expiresAt, err := api.RequestedAPIKeyExpiry(scopes, req.ExpiresInS, time.Now())
+	if err != nil {
+		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid expiry", err.Error()))
+		return
+	}
 	// PR 6 (issue #190 / IAM-6) dual-write: the legacy /v1/keys
 	// POST persists the key against the caller's personal org
 	// so api_keys.org_id is populated (the 00127 NOT NULL flip).

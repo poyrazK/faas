@@ -5692,6 +5692,22 @@
       "sealed_key",
       "subject",
       "read_only",
+      "updated_at",
+      "agents_only_listed"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "data_api_mcp_agent_scopes",
+    "columns": [
+      "app_id",
+      "connection_id",
+      "name",
+      "relations",
+      "functions",
+      "subject",
+      "read_only",
+      "created_at",
       "updated_at"
     ],
     "kind": "operational"
@@ -19529,6 +19545,7 @@
       "closed_at",
       "created_at",
       "desktop_resolution",
+      "device",
       "durability",
       "egress_allow",
       "egress_deny",
@@ -19577,7 +19594,12 @@
       "tenant_id",
       "timezone",
       "updated_at",
+      "user_agent",
       "vcpu",
+      "viewport_height",
+      "viewport_mobile",
+      "viewport_scale",
+      "viewport_width",
       "volume_gb",
       "workspace_snapshot_id"
     ],
@@ -25120,6 +25142,7 @@
       "cache_app_id",
       "created_at",
       "env_key",
+      "scope",
       "source"
     ],
     "kind": "operational"
@@ -25503,6 +25526,15 @@
       "start_ms",
       "state",
       "storage_key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "managed_valkey_cache_history",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at"
     ],
     "kind": "operational"
   }

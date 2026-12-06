@@ -4836,6 +4836,12 @@ type Querier interface {
 	ListManagedValkeyCacheGrantees(ctx context.Context, db DBTX, cacheAppID pgtype.UUID) ([]string, error)
 	// One cache's bindings to live apps.
 	ListManagedValkeyCacheGrants(ctx context.Context, db DBTX, cacheAppID pgtype.UUID) ([]ListManagedValkeyCacheGrantsRow, error)
+	// A cache's bindings held by soft-deleted apps. Deleting the cache drops
+	// them, so a restored app never comes back with a URL to a deleted cache.
+	ListManagedValkeyCacheGrantsOfDeletedApps(ctx context.Context, db DBTX, cacheAppID pgtype.UUID) ([]ListManagedValkeyCacheGrantsOfDeletedAppsRow, error)
+	// Every cache app the account has had, deleted and purged ones included, so
+	// billing keeps their label.
+	ListManagedValkeyCacheHistoryAppIDs(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]string, error)
 	// Candidate lookup for schedd fan-out. The final JSON filter matcher remains
 	// in pkg/events; these predicates only prune source/type patterns and page
 	// through the tenant's enabled subscriptions without an unbounded scan.
@@ -8344,8 +8350,12 @@ type Querier interface {
 	// Why a managed PostgreSQL database is awake (gregale postgres activity,
 	// ADR-20261125231222). apid is the only writer.
 	// Records one start of the database's compute with its likely cause: the
-	// first match of app_wake, cron, request, app_start, running_app over the
-	// apps bound to the database at the start, else external. A start already
+	// first match of app_wake, cron, request, platform, app_start, running_app
+	// over the apps bound to the database at the start, else external. platform
+	// is a boot the platform started for a bound app (a snapshot refresh after a
+	// node roll, ADR-20261125231222 amendment 1): its detail is the trigger
+	// after "platform.". The boot's instance records its start only once ready,
+	// after the app has connected, so the boot event is what dates it. A start already
 	// recorded is left alone; it reports whether it recorded this one.
 	RecordManagedPostgresComputeStart(ctx context.Context, db DBTX, arg RecordManagedPostgresComputeStartParams) (bool, error)
 	// Closes the database's latest start at or before the suspend, if it is

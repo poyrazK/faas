@@ -10784,19 +10784,19 @@ SELECT EXISTS (
 -- its source when gregale.yaml binds the same pair, so a deploy never takes
 -- it over and never removes it later; a hand binding takes over a manifest
 -- one (ADR-20261116192126 amendment 3).
-INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id, env_key, source)
+INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id, env_key, source, scope)
 VALUES (sqlc.arg(cache_app_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(account_id)::uuid,
-        sqlc.arg(env_key)::text, sqlc.arg(source)::text)
-ON CONFLICT (cache_app_id, app_id) DO UPDATE SET env_key = EXCLUDED.env_key,
+        sqlc.arg(env_key)::text, sqlc.arg(source)::text, sqlc.arg(scope)::text)
+ON CONFLICT (cache_app_id, app_id) DO UPDATE SET env_key = EXCLUDED.env_key, scope = EXCLUDED.scope,
     source = CASE WHEN EXCLUDED.source = 'manifest' THEN managed_valkey_cache_grants.source ELSE EXCLUDED.source END;
 
 -- name: GetManagedValkeyCacheGrant :one
-SELECT env_key, source FROM managed_valkey_cache_grants
+SELECT env_key, source, scope FROM managed_valkey_cache_grants
 WHERE cache_app_id = sqlc.arg(cache_app_id)::uuid AND app_id = sqlc.arg(app_id)::uuid;
 
 -- name: ListManagedValkeyCacheGrants :many
 -- One cache's bindings to live apps.
-SELECT a.slug AS app_slug, g.env_key, g.source
+SELECT a.slug AS app_slug, g.env_key, g.source, g.scope
 FROM managed_valkey_cache_grants g
 JOIN apps a ON a.id = g.app_id
 WHERE g.cache_app_id = sqlc.arg(cache_app_id)::uuid
@@ -10806,17 +10806,35 @@ ORDER BY a.slug;
 -- name: RevokeManagedValkeyCacheGrant :one
 DELETE FROM managed_valkey_cache_grants
 WHERE cache_app_id = sqlc.arg(cache_app_id)::uuid AND app_id = sqlc.arg(app_id)::uuid
-RETURNING env_key, source;
+RETURNING env_key, source, scope;
 
 -- name: ListAccountManagedValkeyCacheGrants :many
 -- Every binding of an account's caches to its live apps, so a deploy can
 -- find the bindings its gregale.yaml no longer declares.
-SELECT g.cache_app_id, a.slug AS app_slug, g.env_key, g.source
+SELECT g.cache_app_id, g.app_id, a.slug AS app_slug, g.env_key, g.source, g.scope
 FROM managed_valkey_cache_grants g
 JOIN apps a ON a.id = g.app_id
 WHERE g.account_id = sqlc.arg(account_id)::uuid
   AND a.status <> 'deleted' AND a.deleted_at IS NULL
 ORDER BY g.cache_app_id, a.slug;
+
+-- name: ListManagedValkeyCacheHistoryAppIDs :many
+-- Every cache app the account has had, deleted and purged ones included, so
+-- billing keeps their label.
+SELECT app_id::text AS app_id
+FROM managed_valkey_cache_history
+WHERE account_id = sqlc.arg(account_id)::uuid
+ORDER BY created_at, app_id;
+
+-- name: ListManagedValkeyCacheGrantsOfDeletedApps :many
+-- A cache's bindings held by soft-deleted apps. Deleting the cache drops
+-- them, so a restored app never comes back with a URL to a deleted cache.
+SELECT g.app_id, g.env_key, g.source, g.scope
+FROM managed_valkey_cache_grants g
+JOIN apps a ON a.id = g.app_id
+WHERE g.cache_app_id = sqlc.arg(cache_app_id)::uuid
+  AND (a.status = 'deleted' OR a.deleted_at IS NOT NULL)
+ORDER BY g.app_id;
 
 -- name: ListManagedValkeyCacheGrantees :many
 -- The live apps bound to a cache, so deleting it can name them.
