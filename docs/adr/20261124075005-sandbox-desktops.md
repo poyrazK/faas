@@ -399,3 +399,45 @@ Owner decisions, 2026-12-06: a 250 ms bound for pointer actions that change noth
 | a screenshot with no wait | 87 ms | 62 ms |
 
 5. **Rollout.** Items 1 and 2 are in the desktop base image; an older image behaves as before. Item 3 is the management server alone and works with every image. The limits are `SandboxDesktopMCPScaleWidth` and `SandboxDesktopMCPScaleHeight` in pkg/api/limits.go.
+
+## Amendment 17 (2026-12-06): scaled screenshots in the hosted gregale_desktop tool
+
+Owner decision, 2026-12-06: the hosted tool scales per call, as the MCP tools do; the screenshot endpoint is unchanged unless asked.
+
+1. **Points.** A `gregale_desktop` call on a session whose screen is larger than 1280x800 takes x, y, to_x and to_y on the scaled screenshot (1920x1080 is answered at 1280x720) and apid maps them to the screen's pixels before recording the action, with amendment 16's mapping (the centre of the screenshot pixel, clamped to the screen). A point off the scaled screenshot is refused as a tool result. The screen is the session's `desktop_resolution`, read with the session's thread; a program in the guest that changes the screen with RANDR is not followed. `scale: false` on a call takes screen pixels and answers it full size. A call without `scale` follows the session's last screenshot, as the MCP act tool does: the last action that kept one is read with the thread, and if it was answered full size the call's points are screen pixels; before any screenshot a call is scaled.
+2. **Result.** The action's args record the screen it was scaled from (`scale_from`, WIDTHxHEIGHT). Its result's `screenshot_url` then carries `?fit=1280x720`, the result gives `screen_width` and `screen_height`, a tree's positions are rewritten to the screenshot's pixels as the MCP tools rewrite them (for the screen of the tree's own `screen WxH` line), and an element action's `clicked at X,Y` or off-screen centre is given in the screenshot's pixels too. A screen that fits, the default 1024x768 included, is unchanged.
+3. **The screenshot endpoint.** `GET /v1/sandboxes/{id}/actions/{seq}/screenshot?fit=WIDTHxHEIGHT` serves a kept screenshot larger than that box scaled down to fit it (a box average, JPEG quality 75), and one that fits as it was kept, without decoding it. The guest wrote the JPEG, so its header's size is read first and one over four 1920x1080 screens is refused (422) before it is decoded. Without `fit` it is unchanged, so browser actions, SDKs and dashboards see what they saw. The stored screenshot stays full size: the session's recording and anyone fetching it without `fit` keep the screen's detail.
+4. **Shared code.** The fit, the point mapping, the downscale and the tree rewrite move to `pkg/desktopscale`, used by apid and the management server, so a point means the same pixel through either. The limits are renamed `SandboxDesktopScaleWidth` and `SandboxDesktopScaleHeight`.
+5. **Rollout.** apid alone. An older agentd or vmmd ignores `scale_from` (the points it carries are already the screen's). While apid instances are mixed, an older one that delivers a newer action's result serves its screenshot full size, and the agent's next point is still read as a scaled one; the window is one apid release.
+6. **Measured** with the desktop agent eval (scripts/agent-eval/desktop_eval.py, the MCP tools, Claude) on a 1920x1080 desktop: the seven tasks twice each, scaled screenshots (the default) against full-size ones (`--variants tree,full-size`, the `full-size` variant added here).
+
+| | scaled | full size |
+|---|---|---|
+| tasks done | 14/14 | 14/14 |
+| mean turns | 13.4 | 12.7 |
+| new input tokens per turn (cache writes, mostly screenshots) | 2,612 | 3,298 |
+| cost per turn | $0.030 | $0.035 |
+| cost per task | $0.40 | $0.44 |
+
+   Scaling cost no accuracy: every task passed both ways, and pixel clicks on the scaled screenshot landed (up to 16 pixel actions in a task). It cut the new tokens of a turn by about a fifth and the cost per turn by 15%. The saving is less than the images' token counts suggest (about 1,230 against 2,760) because the model API already shrinks a 1920x1080 image to fit 1568 pixels on its long side. The turn counts differ within the runs' noise (the file-manager task alone took 21 to 38 turns).
+
+## Amendment 18 (2026-12-06): an action server in the guest
+
+Owner decision, 2026-12-06: a long-running Python server with a small client, measured before it is kept. After amendment 16 an action's fixed cost was Python's start and gregale-desktop's imports, about 34 ms of every action.
+
+1. **The server.** `gregale-desktop start` runs one more supervised process, `gregale-desktop serve`, as the session's user. It listens on a Unix socket, `gregale-desktop.sock` in the user's runtime directory (`/tmp/runtime-1000`, mode 0700; the socket 0600), and serves a connection only from its own uid (SO_PEERCRED). For each request it forks a child that takes the launcher's stdin, stdout and stderr (passed as descriptors with SCM_RIGHTS), working directory and environment, runs the command as the launcher would, and exits; the server sends the child's exit code back. The server itself never runs a command, so each child starts from the same state, with gregale-desktop already imported.
+2. **The launcher.** `/usr/local/bin/gregale-desktop` imports only os, socket and sys. It sends the action commands (act, screenshot, the input commands, cursor, size, launch, open, windows, window, tree, element, clipboard) to the server and exits with the code it answers. Any other command (start, wait, prewarm, view, the recording and profile commands), a socket that is missing or another user's, or a connection that fails before the request is sent runs in the launcher's own process, as before; nothing runs twice. If the server ends while a command runs, the launcher fails with a message and exit 1.
+3. **Timeouts.** An exec's timeout kills the launcher; its connection closes, and the server kills the command's process group. A killed command leaves no process behind (checked in the container).
+4. **Pause, snapshot and fork.** The server is an ordinary process with a listening socket: a paused or snapshotted desktop resumes with it, and a fork's copy serves its own VM. It keeps no state between requests and no connection outside the guest. If it exits, start starts it again within 2 s, and the launcher runs commands itself meanwhile.
+5. **Measured** in the desktop container (1024x768, 2 CPUs), medians, the amendment 16 image against this one, and this image with the server bypassed:
+
+| | am. 16 | served | this image, in-process |
+|---|---|---|---|
+| `size` | 34 ms | 23 ms | 33 ms |
+| act with nothing to do | 33 ms | 23 ms | 34 ms |
+| a screenshot with no wait | 61 ms | 51 ms | 63 ms |
+| an action that draws, with its screenshot | 249 ms | 230 ms | 241 ms |
+| a pointer action that changes nothing, with its screenshot | 303 ms | 295 ms | 302 ms |
+
+   About 11 ms of every action is saved; what is left is Python's own start (about 20 ms). Starting Python without `site` would save about 2 more, not worth a launcher that must add it back for the fallback.
+6. **Rollout.** The desktop base image alone. An older image has no server and its launcher runs every command itself.

@@ -877,6 +877,154 @@ class LazyModules(unittest.TestCase):
         self.assertEqual(out.stdout.strip(), "ok", out.stderr)
 
 
+LAUNCHER = os.path.join(HERE, "gregale-desktop-launcher")
+
+
+def load_launcher():
+    loader = importlib.machinery.SourceFileLoader("gregale_desktop_launcher", LAUNCHER)
+    spec = importlib.util.spec_from_loader("gregale_desktop_launcher", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def read_text(path):
+    """path's text, or "" when there is none."""
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def fake_command(argv):
+    """The server's command in these tests: shows what it was given."""
+    import sys
+    import time
+    if argv[0] == "click":
+        with open(os.environ["PID_FILE"], "w") as f:
+            f.write(str(os.getpid()))
+        time.sleep(30)
+    print(json.dumps({"argv": argv, "cwd": os.getcwd(), "env": os.environ.get("PROBE"), "stdin": sys.stdin.read()}))
+    print("to stderr", file=sys.stderr)
+    return 3
+
+
+@unittest.skipUnless(hasattr(__import__("socket"), "SO_PEERCRED"), "the action server runs on Linux")
+class ActionServer(unittest.TestCase):
+    """Amendment 18: the launcher sends a served command to the action
+    server, which runs it on the launcher's stdin, stdout and stderr, in its
+    directory and environment, and answers its exit code; a launcher that
+    dies stops its command; without a server the launcher runs it itself."""
+
+    def setUp(self):
+        import signal
+        import tempfile
+        import time
+        self.dir = tempfile.mkdtemp()
+        self.sock = os.path.join(self.dir, gd.SERVER_SOCKET)
+        self.pid = os.fork()
+        if self.pid == 0:
+            try:
+                gd.cmd_serve(None, path=self.sock, run=fake_command)
+            finally:
+                os._exit(0)
+        deadline = time.monotonic() + 5
+        while not os.path.exists(self.sock):
+            self.assertLess(time.monotonic(), deadline, "the server did not listen")
+            time.sleep(0.01)
+        self.addCleanup(lambda: (os.kill(self.pid, signal.SIGKILL), os.waitpid(self.pid, 0)))
+
+    def launch(self, *argv, **kw):
+        import subprocess
+        import sys
+        env = {"XDG_RUNTIME_DIR": self.dir, "PROBE": "p-1", "PID_FILE": os.path.join(self.dir, "pid"), "PATH": os.environ.get("PATH", "")}
+        return subprocess.Popen([sys.executable, "-I", LAUNCHER, *argv], env=env, cwd=self.dir, stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
+
+    def test_the_launcher_and_the_server_serve_the_same_commands(self):
+        launcher = load_launcher()
+        self.assertEqual(launcher.SERVED_COMMANDS, gd.SERVED_COMMANDS)
+        self.assertEqual(launcher.SERVER_SOCKET, gd.SERVER_SOCKET)
+        for name in gd.SERVED_COMMANDS:
+            self.assertIn(name, gd.COMMANDS.keys() | gd.INPUT_COMMANDS)
+
+    def test_a_served_command_runs_as_the_launcher(self):
+        p = self.launch("type", "--", "héllo wörld")
+        out, err = p.communicate(b"from stdin", timeout=10)
+        self.assertEqual(p.returncode, 3, err)
+        got = json.loads(out)
+        self.assertEqual(got, {"argv": ["type", "--", "héllo wörld"], "cwd": os.path.realpath(self.dir), "env": "p-1",
+                               "stdin": "from stdin"})
+        self.assertEqual(err, b"to stderr\n")
+
+    def test_a_dead_launcher_stops_its_command(self):
+        import signal
+        import time
+        p = self.launch("click", "1", "2")
+        pid_file = os.path.join(self.dir, "pid")
+        deadline = time.monotonic() + 5
+        while not read_text(pid_file):
+            self.assertLess(time.monotonic(), deadline, "the command did not start")
+            time.sleep(0.01)
+        child = int(read_text(pid_file))
+        p.send_signal(signal.SIGKILL)
+        p.communicate()
+        deadline = time.monotonic() + 5
+        while read_text(f"/proc/{child}/stat").split()[2:3] not in ([], ["Z"]):
+            self.assertLess(time.monotonic(), deadline, "the command outlived its launcher")
+            time.sleep(0.01)
+        # The server still serves.
+        q = self.launch("size")
+        q.communicate(b"", timeout=10)
+        self.assertEqual(q.returncode, 3)
+
+    def test_without_a_server_the_launcher_runs_it(self):
+        launcher = load_launcher()
+        old = os.environ.get("XDG_RUNTIME_DIR")
+        os.environ["XDG_RUNTIME_DIR"] = os.path.join(self.dir, "none")
+        try:
+            self.assertIsNone(launcher.served(["size"]))
+        finally:
+            if old is None:
+                del os.environ["XDG_RUNTIME_DIR"]
+            else:
+                os.environ["XDG_RUNTIME_DIR"] = old
+        # A command the server does not run is never sent.
+        self.assertIsNone(launcher.served(["start", "--resolution", "1024x768"]))
+        self.assertIsNone(launcher.served([]))
+
+    def test_the_socket_is_the_users_alone(self):
+        import stat
+        self.assertEqual(stat.S_IMODE(os.stat(self.sock).st_mode) & 0o077, 0)
+
+    def test_requests(self):
+        self.assertEqual(gd.decode_request(b"1\0/w\x002\0A=1\0B=x=y\0act\0--\0click"),
+                         ("/w", {"A": "1", "B": "x=y"}, ["act", "--", "click"]))
+        for bad in (b"", b"2\0/\x000\0size", b"1\0/\x005\0A=1\0size", b"1\0/\0x\0size"):
+            with self.assertRaises(ValueError):
+                gd.decode_request(bad)
+
+    def test_exit_codes(self):
+        import sys
+
+        def raises(e):
+            def run():
+                raise e
+            return run
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(gd.exit_code(lambda: 0), 0)
+            self.assertEqual(gd.exit_code(lambda: None), 0)
+            self.assertEqual(gd.exit_code(raises(SystemExit(2))), 2)
+            self.assertEqual(gd.exit_code(raises(SystemExit("usage"))), 1)
+            hook = sys.excepthook
+            sys.excepthook = lambda *a: None
+            try:
+                self.assertEqual(gd.exit_code(raises(KeyError("x"))), 1)
+            finally:
+                sys.excepthook = hook
+
+
 class Recording(unittest.TestCase):
     """The recorder's guest contract (ADR-20261124075005 amendment 7): the
     same area layout and commands as gregale-browser's, which vmmd drives."""

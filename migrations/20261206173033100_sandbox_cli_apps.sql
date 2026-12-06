@@ -1,4 +1,4 @@
--- filename: 20261206100000100_sandbox_cli_apps.sql
+-- filename: 20261206173033100_sandbox_cli_apps.sql
 -- migration-compat: expand
 
 -- +goose Up

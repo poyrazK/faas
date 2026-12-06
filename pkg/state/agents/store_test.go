@@ -101,7 +101,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// browser network capture (kind CHECK v5, browser_capture_bodies).
 		"20261203092001501_sandbox_actions_desktop_tree.sql", "20261203092010122_sandbox_actions_desktop_tree_validate.sql",
 		"20261206084319100_sandbox_browser_capture.sql", "20261206084319200_sandbox_browser_capture_validate.sql",
-		"20261206100000100_sandbox_cli_apps.sql", "20261206100000200_sandbox_cli_authorization.sql"} {
+		"20261206173033100_sandbox_cli_apps.sql", "20261206173033200_sandbox_cli_authorization.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
