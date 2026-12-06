@@ -583,6 +583,13 @@ var WaitForProjectApplyTimeouts = waitForProjectApplyTimeouts
 var CrashExcerptLines = crashExcerptLines
 var OsStdin = &osStdin
 var OsStdout = &osStdout
+
+// BeginTestDeployCapture starts a test workload's deploy capture and returns
+// its finish function.
+func BeginTestDeployCapture(out io.Writer, name string) func(ok bool) {
+	return beginTestDeployCapture(out, name).finish
+}
+
 var ProfileOverride = &profileOverride
 var ProjectEnvironmentClonePollInterval = &projectEnvironmentClonePollInterval
 var ProjectEnvironmentPromotionPollInterval = &projectEnvironmentPromotionPollInterval
