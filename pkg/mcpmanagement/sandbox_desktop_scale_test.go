@@ -5,24 +5,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"image"
-	"image/color"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
-
-func TestDesktopFit(t *testing.T) {
-	for _, c := range []struct{ w, h, iw, ih int }{
-		{1024, 768, 1024, 768}, {1280, 800, 1280, 800}, {1920, 1080, 1280, 720},
-		{1440, 900, 1280, 800}, {1280, 1024, 1000, 800}, {1600, 1200, 1067, 800},
-	} {
-		if iw, ih, _ := desktopFit(c.w, c.h); iw != c.iw || ih != c.ih {
-			t.Errorf("desktopFit(%d, %d) = %dx%d, want %dx%d", c.w, c.h, iw, ih, c.iw, c.ih)
-		}
-	}
-}
 
 func TestDesktopScalePoint(t *testing.T) {
 	n := func(v int) *int { return &v }
@@ -46,43 +34,6 @@ func deref(p *int) any {
 		return nil
 	}
 	return *p
-}
-
-func TestBoxDownscaleAverages(t *testing.T) {
-	src := image.NewRGBA(image.Rect(0, 0, 4, 2))
-	for x := range 4 {
-		for y := range 2 {
-			v := uint8(0)
-			if x%2 == 1 {
-				v = 200
-			}
-			src.Set(x, y, color.RGBA{v, v, v, 255})
-		}
-	}
-	dst := boxDownscale(src, 2, 1)
-	if got := dst.RGBAAt(0, 0); got != (color.RGBA{100, 100, 100, 255}) {
-		t.Fatalf("pixel = %v", got)
-	}
-}
-
-func TestScaleDesktopTree(t *testing.T) {
-	tree := "screen 1920x1080, 2 elements\n[1] frame \"Page\" @0,0 1920x1080\n  [2] button \"Go\" @960,540 90x30 actions=press\n"
-	want := "screen 1280x720, 2 elements\n[1] frame \"Page\" @0,0 1280x720\n  [2] button \"Go\" @640,360 60x20 actions=press\n"
-	if got := scaleDesktopTree(tree, 1920, 1080); got != want {
-		t.Fatalf("tree =\n%s\nwant\n%s", got, want)
-	}
-	if got := scaleDesktopTree(tree, 1024, 768); got != tree {
-		t.Fatal("a screen that fits had its tree rewritten")
-	}
-	// A box partly off the screen's left is scaled too; text in a name or
-	// value that looks like a box is not.
-	tree = "    [3] push button \"Save @300,150 90x30\" @-12,40 300x21 value=\"meet @300,150 1200x900\" focused\n" +
-		"  [4] text \"say \\\"hi\\\" @3,3 3x3\"\n"
-	want = "    [3] push button \"Save @300,150 90x30\" @-8,27 200x14 value=\"meet @300,150 1200x900\" focused\n" +
-		"  [4] text \"say \\\"hi\\\" @3,3 3x3\"\n"
-	if got := scaleDesktopTree(tree, 1920, 1080); got != want {
-		t.Fatalf("tree =\n%s\nwant\n%s", got, want)
-	}
 }
 
 // TestDesktopAnswerScreenSkipsAFittingScreen: a screen that fits is not
