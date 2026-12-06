@@ -19556,6 +19556,7 @@
     "columns": [
       "account_id",
       "browser",
+      "browser_capture_bodies",
       "browser_profile_id",
       "browser_profile_mode",
       "close_requested_at",
