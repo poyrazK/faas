@@ -273,7 +273,8 @@ const overdueSecretsNamed = 5
 // are past their rotation policy (ADR-20261205144951 §4). It never fails the
 // deploy: a server without the report, or any error, prints nothing.
 func renderOverdueSecrets(ctx context.Context, c *Client, appSlug, scope string) {
-	if jsonOutput {
+	// The legacy build-exit path renders success without a client.
+	if jsonOutput || c == nil {
 		return
 	}
 	report, err := c.AppSecretRotationReport(ctx, appSlug, scope)

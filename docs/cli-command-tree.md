@@ -278,6 +278,7 @@ touch them. The tables below map each earlier name.
 | `gregale data-api advanced verify release` | `gregale data-api advanced release verify` |
 | `gregale data-api advanced write-check` | `gregale data-api advanced write check` |
 | `gregale data-api advanced write-readiness` | `gregale data-api advanced write readiness` |
+| `gregale data-api agents mode` | `gregale data-api agents mode set` |
 | `gregale data-api dev` | `gregale data-api serve` |
 | `gregale data-api hooks sql` | `gregale data-api hooks export` |
 | `gregale data-api storage sql` | `gregale data-api storage export` |
