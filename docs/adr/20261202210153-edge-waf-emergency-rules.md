@@ -389,3 +389,45 @@ target it. Customers' `kind=waf` rules keep CRS's parsing.
 Rejected: failing closed for the whole app (a distributed flood becomes an
 outage for every user), borrowing from a node-wide spare and then passing
 (raises the bar but still passes once the spare is gone), and alerting only.
+
+## Amendment 7 (2026-12-05): the whole body, up to 64 KiB
+
+A phase-2 rule saw only the body prefix `kind=waf` rules score in-path
+(ADR-831 amendment 22): the first `EdgeWAFMaxInlineBodyFields` (12) JSON
+values or form fields within `EdgeWAFMaxInlineBodyBytes` (2 KiB). That bound
+was set by CRS's cost, which grows with every rule times every field. An
+exploit put after 2 KiB of padding, or in the 13th field, passed every
+emergency rule.
+
+1. Where a phase-2 emergency rule applies, the gateway reads up to
+   `EdgeWAFEmergencyMaxBodyBytes` (64 KiB) of the body, under the same
+   conditions and deadlines as the in-path body read of amendment 22, once
+   per request; `kind=waf` rules still get their 2 KiB from the same bytes.
+   The app receives the body unchanged.
+2. The parsed check is unchanged: it scores the bounded prefix. When the
+   body goes past that bound, the phase-2 rules also run over the body read,
+   as one raw `REQUEST_BODY` value whatever its Content-Type (a second
+   compiled set that forces the RAW processor). Only the body is given to
+   that pass, so header and URI parts cannot match twice. Its cost is one
+   value per rule however many fields the body has: on an M3 under load,
+   about 0.04 ms for 4 KiB and 0.35 ms for 64 KiB with 5 or 50 rules
+   (`BenchmarkCheckEmergencyRawPass`), charged to the app's emergency budget
+   by measured time (the admission estimate is 0.01 ms per KiB).
+3. Rules that read a body must target `REQUEST_BODY` and match its raw form
+   (the transforms undo URL, JavaScript and HTML encoding). GM-0001, GM-0003
+   and GM-0005 already did; GM-0002 now also looks for
+   `class.module.classLoader.` after `&`, a quote or at the start of the
+   raw body.
+
+`TestCheckEmergencyRawPass` covers payloads in the 20th JSON field, after
+10 KiB of padding, JSON-escaped deep in a body, in a late form field, a
+Spring4Shell name after 40 fields or deep in JSON, and React2Shell after
+padding: all seven passed before and are matched now. The false-positive
+corpus is unchanged (0 of 37,188 benign requests).
+
+Consequences: a body past 64 KiB is checked in its first 64 KiB only; an
+exploit after that passes. The gateway holds up to 64 KiB of a request's
+body before the app wakes where a phase-2 rule applies (admission reads the
+body to the end anyway). Raising the parsed bound for emergency rules alone
+was rejected: its cost grows with rules times fields, so a 64 KiB form of
+short fields would cost tens of milliseconds a check.
