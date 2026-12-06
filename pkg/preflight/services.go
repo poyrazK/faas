@@ -224,55 +224,60 @@ func scanDockerfile(fsys fs.FS, name string) []Finding {
 	return findings
 }
 
-// scanComposeOrder is reposcan's compose filename preference: it reads the
-// first one present, so only that file's services become workloads.
-var scanComposeOrder = []string{"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}
-
 // composeServiceFindings applies the Compose disqualifiers per service, so a
 // proxy's Docker socket is not charged to the API next to it. It reads the
-// compose file reposcan reads (the first of scanComposeOrder present), so a
-// stale second compose file is not charged to the services. Keys are service
-// names.
+// Compose model the scan deploys from (reposcan.ResolvedCompose: the first
+// compose file present, its automatic override, extends and include), so a
+// setting in an override counts and a stale second compose file does not.
+// Keys are service names.
 func composeServiceFindings(fsys fs.FS) map[string][]Finding {
 	type service struct {
 		Privileged  any   `yaml:"privileged"`
 		NetworkMode any   `yaml:"network_mode"`
 		Volumes     []any `yaml:"volumes"`
 	}
+	type services struct {
+		Services map[string]service `yaml:"services"`
+	}
 	found := map[string][]Finding{}
-	for _, file := range scanComposeOrder {
-		if _, err := fs.Stat(fsys, file); err != nil {
-			continue
+	body, src, err := reposcan.ResolvedCompose(fsys)
+	if err != nil || body == nil {
+		return found
+	}
+	var doc services
+	if yaml.Unmarshal(body, &doc) != nil {
+		return found
+	}
+	if len(doc.Services) == 0 {
+		// The wrapped form reposcan also accepts: services under `compose:`.
+		var wrapped struct {
+			Compose services `yaml:"compose"`
 		}
-		var doc struct {
-			Services map[string]service `yaml:"services"`
-		}
-		body := readServiceFile(fsys, file)
-		if body == "" || yaml.Unmarshal([]byte(body), &doc) != nil {
+		if yaml.Unmarshal(body, &wrapped) != nil {
 			return found
 		}
-		names := make([]string, 0, len(doc.Services))
-		for name := range doc.Services {
-			names = append(names, name)
+		doc = wrapped.Compose
+	}
+	names := make([]string, 0, len(doc.Services))
+	for name := range doc.Services {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		s := doc.Services[name]
+		source := []string{src + ": " + name}
+		if strings.EqualFold(fmt.Sprint(s.Privileged), "true") {
+			found[name] = append(found[name], ruleFinding(ruleNamed("privileged_mode"), source))
 		}
-		sort.Strings(names)
-		for _, name := range names {
-			s := doc.Services[name]
-			source := []string{file + ": " + name}
-			if strings.EqualFold(fmt.Sprint(s.Privileged), "true") {
-				found[name] = append(found[name], ruleFinding(ruleNamed("privileged_mode"), source))
-			}
-			if strings.EqualFold(fmt.Sprint(s.NetworkMode), "host") {
-				found[name] = append(found[name], ruleFinding(ruleNamed("host_networking"), source))
-			}
-			for _, volume := range s.Volumes {
-				if strings.Contains(fmt.Sprint(volume), "/var/run/docker.sock") {
-					found[name] = append(found[name], ruleFinding(ruleNamed("docker_socket"), source))
-					break
-				}
+		if strings.EqualFold(fmt.Sprint(s.NetworkMode), "host") {
+			found[name] = append(found[name], ruleFinding(ruleNamed("host_networking"), source))
+		}
+		for _, volume := range s.Volumes {
+			if strings.Contains(fmt.Sprint(volume), "/var/run/docker.sock") {
+				found[name] = append(found[name], ruleFinding(ruleNamed("docker_socket"), source))
+				break
 			}
 		}
-		return found
 	}
 	return found
 }

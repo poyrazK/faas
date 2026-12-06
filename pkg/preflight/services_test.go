@@ -280,3 +280,34 @@ func TestAssess_ComposeFindingsComeFromTheFileTheScanReads(t *testing.T) {
 		t.Errorf("web charged with %+v from the compose file reposcan does not read", f)
 	}
 }
+
+// The automatic override is part of what the scan deploys, so a disqualifier
+// it adds belongs to its service.
+func TestAssess_ComposeOverrideDisqualifiersCount(t *testing.T) {
+	fsys := mapFS(map[string]string{
+		"compose.yaml": `services:
+  web:
+    build: ./web
+  worker:
+    image: ghcr.io/acme/worker:1
+`,
+		"compose.override.yaml": `services:
+  worker:
+    privileged: true
+`,
+		"web/package.json": `{"name":"web","scripts":{"start":"node server.js"}}`,
+		"web/server.js":    "require('http').createServer().listen(process.env.PORT, '0.0.0.0')\n",
+	})
+	verdict, err := Assess(fsys)
+	if err != nil {
+		t.Fatalf("Assess: %v", err)
+	}
+	worker := serviceNamed(t, verdict.Services, "worker")
+	f, ok := codeIn(worker.Findings, "privileged_mode")
+	if !ok || worker.Level != LevelRed {
+		t.Fatalf("worker = %+v, want privileged_mode from the override", worker)
+	}
+	if want := "compose.yaml + compose.override.yaml: worker"; f.Sources[0] != want {
+		t.Errorf("source = %q, want %q", f.Sources[0], want)
+	}
+}
