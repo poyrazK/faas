@@ -80,11 +80,7 @@ func runSandboxGuest(log *slog.Logger) error {
 	}
 	srv := newSandboxServer(sandboxWorkspace, sandboxHome, sandboxUID, runner, log)
 	srv.templateStarted.Store(started)
-	// A recording's segments go here; without it gregale-browser records
-	// nothing and says so (ADR-20261201081510 §4).
-	if err := srv.ensureArea(srv.recordingArea); err != nil {
-		log.Warn("sandbox: browser recording area unavailable", "err", err)
-	}
+	srv.ensureBrowserAreas(log)
 	guestStage(sandboxReadyStage)
 	ctx := context.Background()
 	for {
