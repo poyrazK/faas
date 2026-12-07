@@ -152,12 +152,14 @@ func rollbackBucketSyncCandidateReview(ctx context.Context, review bucketSyncCan
 	}
 	for i, entry := range review.Entries {
 		result := bucketSyncApplyResult{Key: entry.Key, Path: entry.Path, Version: entry.VersionID, Action: "rollback"}
-		if !completed[i] {
+		if priorApplyWork, ok := completed[i]; !ok {
 			result.Status, result.Detail = "skipped", "replacement did not complete in apply-review"
 		} else if err := ctx.Err(); err != nil {
 			result.Status, result.Detail = "not_attempted", err.Error()
 		} else {
-			replacement := bucketSyncReviewedReplacement{path: entry.Path, before: entry.Expected, after: *entry.Local.Fingerprint}
+			replacement := bucketSyncReviewedReplacement{
+				path: entry.Path, before: entry.Expected, after: *entry.Local.Fingerprint, priorApplyWork: priorApplyWork,
+			}
 			err := applyBucketSyncReviewedFile(ctx, roots, replacement, bucketSyncEntryCheckpointPath(checkpointDir, i))
 			recordBucketSyncReviewReplacementOutcome(&result, err)
 		}
@@ -166,8 +168,8 @@ func rollbackBucketSyncCandidateReview(ctx context.Context, review bucketSyncCan
 	return report, nil
 }
 
-func bucketSyncCompletedReviewEntries(review bucketSyncCandidateReview, dir string) (map[int]bool, error) {
-	completed := make(map[int]bool)
+func bucketSyncCompletedReviewEntries(review bucketSyncCandidateReview, dir string) (map[int]string, error) {
+	completed := make(map[int]string)
 	for i, entry := range review.Entries {
 		if entry.Status != "ready" {
 			continue
@@ -185,7 +187,7 @@ func bucketSyncCompletedReviewEntries(review bucketSyncCandidateReview, dir stri
 		}
 		switch journal.Phase {
 		case "completed":
-			completed[i] = true
+			completed[i] = bucketSyncReviewWorkPrefix + journal.ID
 		case "preparing", "prepared":
 		default:
 			return nil, fmt.Errorf("invalid apply-review journal phase for %q", entry.Path)

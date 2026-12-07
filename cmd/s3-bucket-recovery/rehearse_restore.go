@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -155,7 +156,7 @@ func rehearseRestore(ctx context.Context, primary bucket, vault, target store, s
 	if manifest.SourceBucketSHA256 == "" {
 		return errors.New("restore rehearsal requires a snapshot that records its source bucket")
 	}
-	if manifest.SourceBucketSHA256 == target.scopeSHA256 {
+	if matchesRehearsalSource(primary, manifest.SourceBucketSHA256) {
 		return errors.New("restore rehearsal requires a dedicated destination bucket separate from the snapshot source")
 	}
 	if options.probeKey != "" {
@@ -221,35 +222,60 @@ func rehearseRestore(ctx context.Context, primary bucket, vault, target store, s
 	return saveRestoreRehearsal(primary, options, report)
 }
 
+func matchesRehearsalSource(destination bucket, sourceScope string) bool {
+	if snapshotBucketScope(destination) == sourceScope {
+		return true
+	}
+	endpoint, err := bucketEndpoint(destination)
+	if err != nil {
+		return false
+	}
+	// Existing manifests may record either spelling of the HTTPS origin.
+	switch endpoint.Port() {
+	case "":
+		endpoint.Host += ":443"
+	case "443":
+		endpoint.Host = strings.TrimSuffix(endpoint.Host, ":443")
+	default:
+		return false
+	}
+	destination.endpoint = endpoint.String()
+	return snapshotBucketScope(destination) == sourceScope
+}
+
 func saveRestoreRehearsal(primary bucket, options restoreRehearsalOptions, report *restoreRehearsalReport) error {
-	var budgetErr error
-	report.Code, report.Passed = "rehearsal_passed", true
-	if options.maxDuration > 0 && report.CompletedAt.Sub(report.StartedAt) > options.maxDuration {
-		budgetErr = fmt.Errorf("restore rehearsal exceeded the %s time budget", options.maxDuration)
-		report.Code, report.Passed, report.Detail = "rehearsal_time_budget_exceeded", false, budgetErr.Error()
+	var rehearsalErr error
+	report.Code = "rehearsal_passed"
+	switch {
+	case options.maxDuration > 0 && report.CompletedAt.Sub(report.StartedAt) > options.maxDuration:
+		report.Code = "rehearsal_time_budget_exceeded"
+		rehearsalErr = fmt.Errorf("restore rehearsal exceeded the %s time budget", options.maxDuration)
+	case options.probePath != "":
+		receipt := restoreVerificationReceipt{
+			SnapshotID: report.SnapshotID, ManifestSHA256: report.ManifestSHA256,
+			VerifiedAt: report.CompletedAt, Probe: report.probe,
+		}
+		if err := saveCheckedRestoreProbe(options.probePath, primary, receipt, receipt.VerifiedAt.Add(options.probeMaxAge), time.Now().UTC()); err != nil {
+			report.Code = "probe_save_failed"
+			rehearsalErr = fmt.Errorf("save rehearsal probe: %w", err)
+		} else {
+			report.ProbeFile = options.probePath
+		}
+	}
+	report.Passed = rehearsalErr == nil
+	if rehearsalErr != nil {
+		report.Detail = rehearsalErr.Error()
 	}
 	body, err := json.Marshal(report)
 	if err == nil {
 		err = publishSnapshotFile(options.receipt, append(body, '\n'))
 	}
 	if err != nil {
-		report.Code = "receipt_save_failed"
-		return errors.Join(budgetErr, fmt.Errorf("save rehearsal receipt: %w", err))
+		report.Code, report.Passed = "receipt_save_failed", false
+		return errors.Join(rehearsalErr, fmt.Errorf("save rehearsal receipt: %w", err))
 	}
 	report.Receipt = options.receipt
-	if budgetErr != nil || options.probePath == "" {
-		return budgetErr
-	}
-	receipt := restoreVerificationReceipt{
-		SnapshotID: report.SnapshotID, ManifestSHA256: report.ManifestSHA256,
-		VerifiedAt: report.CompletedAt, Probe: report.probe,
-	}
-	if err := saveCheckedRestoreProbe(options.probePath, primary, receipt, receipt.VerifiedAt.Add(options.probeMaxAge), time.Now().UTC()); err != nil {
-		report.Code = "probe_save_failed"
-		return fmt.Errorf("save rehearsal probe: %w", err)
-	}
-	report.ProbeFile = options.probePath
-	return nil
+	return rehearsalErr
 }
 
 func checkRehearsalOutputPaths(options restoreRehearsalOptions) error {

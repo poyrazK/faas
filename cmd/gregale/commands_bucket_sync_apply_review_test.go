@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -28,13 +29,16 @@ func TestBucketSyncApplyReviewPreservesDisplacedFileAndReportsDrift(t *testing.T
 	restore, candidates, backup := filepath.Join(bundle, "restore"), filepath.Join(bundle, "candidates"), filepath.Join(bundle, "backup")
 	originals := map[string]string{
 		"candidate-drift": "old candidate drift", "local-drift": "old local drift",
-		"nested/ready": "keep the original bytes\x00\n", "occupied": "keep this local file",
+		"nested/ready": "keep the original bytes\x00\n", "occupied": "keep this local file", "linked": "keep both hard links",
 	}
 	const replacement = "verified backup revision"
 	planPath, receiptPath, reviewPath := writeBucketSyncTestRecoveryReview(t, stdout, stderr, bundle, originals, replacement)
 	writeBucketSyncTestReviewFile(t, restore, "local-drift", "edited after review")
 	writeBucketSyncTestReviewFile(t, candidates, "candidate-drift", "candidate edited after review")
 	writeBucketSyncTestReviewFile(t, backup, "occupied", "prior backup")
+	if err := os.Link(filepath.Join(restore, "linked"), filepath.Join(bundle, "other-link")); err != nil {
+		t.Fatal(err)
+	}
 	args := []string{"bucket", "sync", "apply-review", planPath, "--receipt", receiptPath, "--review", reviewPath, "--backup-directory", backup, "--json"}
 	if code := run(args); code != 1 {
 		t.Fatalf("unconfirmed apply exited %d", code)
@@ -59,6 +63,9 @@ func TestBucketSyncApplyReviewPreservesDisplacedFileAndReportsDrift(t *testing.T
 			if entry.Status != want {
 				t.Fatalf("unexpected apply result %+v", entry)
 			}
+			if entry.Path == "linked" && !strings.Contains(entry.Detail, "hard links") {
+				t.Fatalf("expected a hard-link conflict, got %+v", entry)
+			}
 		}
 		checkBucketSyncTestReviewFile(t, restore, "nested/ready", replacement)
 		checkBucketSyncTestReviewFile(t, backup, "nested/ready", originals["nested/ready"])
@@ -67,7 +74,9 @@ func TestBucketSyncApplyReviewPreservesDisplacedFileAndReportsDrift(t *testing.T
 		checkBucketSyncTestReviewFile(t, restore, "candidate-drift", originals["candidate-drift"])
 		checkBucketSyncTestReviewFile(t, restore, "occupied", originals["occupied"])
 		checkBucketSyncTestReviewFile(t, backup, "occupied", "prior backup")
-		for _, name := range []string{"local-drift", "candidate-drift"} {
+		checkBucketSyncTestReviewFile(t, restore, "linked", originals["linked"])
+		checkBucketSyncTestReviewFile(t, bundle, "other-link", originals["linked"])
+		for _, name := range []string{"local-drift", "candidate-drift", "linked"} {
 			if _, err := os.Lstat(filepath.Join(backup, name)); !os.IsNotExist(err) {
 				t.Fatalf("unexpected backup for %s (%v)", name, err)
 			}
@@ -117,7 +126,12 @@ func TestBucketSyncApplyReviewResumesAnUnjournaledSwap(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		racing bool
-	}{{name: "records completed replacement"}, {name: "restores edit that won the race", racing: true}} {
+		linked bool
+	}{
+		{name: "records completed replacement"},
+		{name: "restores edit that won the race", racing: true},
+		{name: "restores displaced file with an extra link", linked: true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			const name, original, replacement = "report", "original bytes", "verified replacement"
@@ -165,13 +179,24 @@ func TestBucketSyncApplyReviewResumesAnUnjournaledSwap(t *testing.T) {
 			} else if err := file.install(ctx, roots.candidates); err != nil {
 				t.Fatal(err)
 			}
+			if tc.linked {
+				if err := os.Link(filepath.Join(backupPath, name), filepath.Join(t.TempDir(), "alias")); err != nil {
+					t.Fatal(err)
+				}
+			}
 			err := applyBucketSyncReviewedFile(ctx, roots, reviewed, journalPath)
-			if tc.racing {
+			switch {
+			case tc.racing:
 				if !errors.Is(err, errBucketSyncReviewConflict) {
 					t.Fatalf("expected a late conflict, got %v", err)
 				}
 				checkBucketSyncTestReviewFile(t, restorePath, name, late)
-			} else {
+			case tc.linked:
+				if !errors.Is(err, errBucketSyncReviewConflict) || !strings.Contains(err.Error(), "hard links") {
+					t.Fatalf("expected a late hard-link conflict, got %v", err)
+				}
+				checkBucketSyncTestReviewFile(t, restorePath, name, original)
+			default:
 				if err != nil {
 					t.Fatal(err)
 				}

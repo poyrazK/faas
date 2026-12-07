@@ -22,8 +22,9 @@ type bucketSyncReviewFileJournal struct {
 }
 
 type bucketSyncReviewedReplacement struct {
-	path          string
-	before, after bucketSyncFileFingerprint
+	path           string
+	before, after  bucketSyncFileFingerprint
+	priorApplyWork string
 }
 
 type bucketSyncReviewedFile struct {
@@ -78,6 +79,9 @@ func applyBucketSyncReviewedFile(ctx context.Context, roots bucketSyncReviewAppl
 			if err == nil {
 				return fmt.Errorf("%w: backup path is occupied", errBucketSyncReviewConflict)
 			}
+			return err
+		}
+		if err := file.verifyDisplacedLinkCount(restore, 1); err != nil {
 			return err
 		}
 		if err := restore.Mkdir(file.workName, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
@@ -177,6 +181,9 @@ func (file bucketSyncReviewedFile) install(ctx context.Context, candidates *os.R
 		return err
 	}
 	if _, err := file.backup.Lstat(file.name); errors.Is(err, fs.ErrNotExist) {
+		if err := file.verifyDisplacedLinkCount(file.restore, 1); err != nil {
+			return err
+		}
 		err = bucketSyncReviewFileOperation(file.restore, file.backup, file.name, file.name, linkBucketSyncReviewBackup)
 		if err != nil && !errors.Is(err, fs.ErrExist) {
 			if errors.Is(err, syscall.EXDEV) {
@@ -194,6 +201,10 @@ func (file bucketSyncReviewedFile) install(ctx context.Context, candidates *os.R
 		return err
 	}
 	if err := file.verifyOriginal(ctx); err != nil {
+		return err
+	}
+	// The live path, backup and any journaled apply link account for this inode.
+	if err := file.verifyDisplacedLinkCount(file.backup, 2); err != nil {
 		return err
 	}
 	if !file.directoriesMatch() {
@@ -224,6 +235,13 @@ func (file bucketSyncReviewedFile) finish(ctx context.Context) error {
 		return err
 	}
 	if err := verifyBucketSyncReviewFingerprint(ctx, file.restore, file.name, file.replacement.after, "installed replacement"); err != nil {
+		return err
+	}
+	// After the swap, the work path takes the place of the live path.
+	if err := file.verifyDisplacedLinkCount(file.backup, 2); err != nil {
+		if errors.Is(err, errBucketSyncReviewConflict) {
+			return file.undoSwap(ctx, "the displaced file has unexpected hard links")
+		}
 		return err
 	}
 	return file.syncWork()
@@ -286,6 +304,30 @@ func bucketSyncSameReviewFile(first *os.Root, firstName string, second *os.Root,
 	a, firstErr := first.Lstat(firstName)
 	b, secondErr := second.Lstat(secondName)
 	return firstErr == nil && secondErr == nil && a.Mode().IsRegular() && b.Mode().IsRegular() && os.SameFile(a, b)
+}
+
+func (file bucketSyncReviewedFile) verifyDisplacedLinkCount(root *os.Root, expected uint64) error {
+	info, err := root.Lstat(file.name)
+	if err != nil {
+		return bucketSyncReviewPathError("displaced file", err)
+	}
+	if name := file.replacement.priorApplyWork; name != "" {
+		// A completed apply can leave its verified staging link if it exits
+		// before cleanup. Rollback can preserve that inode safely.
+		if work, err := openArtifactTaskDirectory(file.restore, name); err == nil {
+			defer work.Close()
+			dir, dirErr := work.Stat(".")
+			alias, aliasErr := work.Lstat("verified")
+			if dirErr == nil && dir.Mode().Perm()&0077 == 0 && aliasErr == nil && os.SameFile(info, alias) {
+				expected++
+			}
+		}
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.Mode().IsRegular() || uint64(stat.Nlink) != expected {
+		return fmt.Errorf("%w: displaced file has unexpected hard links", errBucketSyncReviewConflict)
+	}
+	return nil
 }
 
 func verifyBucketSyncReviewFingerprint(ctx context.Context, root *os.Root, name string, expected bucketSyncFileFingerprint, subject string) error {

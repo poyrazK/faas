@@ -644,7 +644,8 @@ a checked probe after a passing rehearsal. Choose a selected object of
 at most 64 KiB. The file uses the mapped destination key and can be
 passed to the live-read release checks below. It expires after 24 hours
 by default. Use `--probe-max-age` to set a different lifetime and a fresh
-path for each published probe.
+path for each published probe. If the requested probe cannot be saved,
+the rehearsal exits nonzero and the receipt records a failed verdict.
 
 ### Check rehearsal evidence in CI
 

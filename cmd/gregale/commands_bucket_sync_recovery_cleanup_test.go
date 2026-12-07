@@ -175,12 +175,6 @@ func TestBucketSyncRecoveryCleanupUsesPreserveLinksAfterRollback(t *testing.T) {
 	}
 	defer applyLock.Close()
 	rollbackID := bucketSyncReviewRollbackID(applyID, preserve)
-	rollbackState := bucketSyncCheckpoint{Version: bucketSyncCheckpointVersion, PlanSHA256: review.PlanSHA256, ReviewRollbackSHA256: rollbackID}
-	rollbackDir, rollbackLock, err := openBucketSyncRunCheckpoint("rollback-"+rollbackID, rollbackState, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rollbackLock.Close()
 	roots := bucketSyncReviewApplyRoots{
 		restore:    openBucketSyncTestCleanupDirectory(t, paths.restore, false),
 		candidates: openBucketSyncTestCleanupDirectory(t, paths.candidates, false),
@@ -188,20 +182,33 @@ func TestBucketSyncRecoveryCleanupUsesPreserveLinksAfterRollback(t *testing.T) {
 	}
 	reviewed := bucketSyncReviewedReplacement{path: name, before: *review.Entries[0].Local.Fingerprint, after: review.Entries[0].Expected}
 	applyWork := stageBucketSyncTestCleanupWork(t, roots, reviewed, bucketSyncEntryCheckpointPath(applyDir, 0), true)
-	reviewed.before, reviewed.after = reviewed.after, reviewed.before
-	rollbackRoots := bucketSyncReviewApplyRoots{restore: roots.restore, candidates: roots.backup, backup: openBucketSyncTestCleanupDirectory(t, preserve, true)}
-	rollbackWork := stageBucketSyncTestCleanupWork(t, rollbackRoots, reviewed, bucketSyncEntryCheckpointPath(rollbackDir, 0), true)
-	targetLock, err := lockBucketCheckpoint(bucketSyncReviewTargetLockPath(applyDir, paths.restore), "recovery target")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := targetLock.Close(); err != nil {
-		t.Fatal(err)
-	}
 	if err := applyLock.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := rollbackLock.Close(); err != nil {
+	rollback := []string{"bucket", "sync", "rollback-review", planPath, "--receipt", receiptPath, "--review", reviewPath,
+		"--backup-directory", backup, "--preserve-directory", preserve, "--confirm", "--json"}
+	if code := run(rollback); code != 0 {
+		t.Fatalf("rollback with a retained apply staging link exited %d. stdout %s, stderr %s", code, stdout, stderr)
+	}
+	home, _, err := gregaleStateHome()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollbackDir := bucketSyncCheckpointDirectory(home, "rollback-"+rollbackID)
+	var journal bucketSyncReviewFileJournal
+	if err := readBucketSyncCheckpoint(bucketSyncEntryCheckpointPath(rollbackDir, 0), &journal); err != nil || journal.Phase != "completed" {
+		t.Fatalf("rollback journal did not complete: %+v (%v)", journal, err)
+	}
+	// Recreate the two valid links that an interruption before rollback
+	// cleanup would have left behind.
+	rollbackWork := filepath.Join(paths.restore, filepath.Dir(name), bucketSyncReviewWorkPrefix+journal.ID)
+	if err := os.Mkdir(rollbackWork, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(preserve, name), filepath.Join(rollbackWork, "replacement")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(paths.restore, name), filepath.Join(rollbackWork, "verified")); err != nil {
 		t.Fatal(err)
 	}
 

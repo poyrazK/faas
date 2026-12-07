@@ -51,6 +51,64 @@ func TestRehearsalOutputsRejectFilenameAliases(t *testing.T) {
 	}
 }
 
+func TestRehearsalRecognizesSnapshotSourceWithDefaultHTTPSPort(t *testing.T) {
+	for _, tc := range []struct {
+		source, destination string
+		match               bool
+	}{
+		{"https://source.example", "https://SOURCE.example:443/", true},
+		{"https://source.example:443", "https://source.example", true},
+		{"https://[2001:db8::1]:443", "https://[2001:db8::1]/", true},
+		{"https://source.example:8443", "https://source.example", false},
+		{"https://source.example:443", "https://rehearsal.example", false},
+	} {
+		source := bucket{endpoint: tc.source, region: "us-east-1", name: "objects"}
+		destination := bucket{endpoint: tc.destination, region: source.region, name: source.name}
+		if got := matchesRehearsalSource(destination, snapshotBucketScope(source)); got != tc.match {
+			t.Errorf("source match for %q and %q = %v, want %v", tc.source, tc.destination, got, tc.match)
+		}
+		destination.name = "other-bucket"
+		if matchesRehearsalSource(destination, snapshotBucketScope(source)) {
+			t.Errorf("different bucket at %q matched source", tc.destination)
+		}
+	}
+}
+
+func TestRehearsalReceiptRecordsProbeOutputFailure(t *testing.T) {
+	dir := t.TempDir()
+	options := restoreRehearsalOptions{receipt: filepath.Join(dir, "receipt.json"), probePath: filepath.Join(dir, "probe.json"), probeMaxAge: time.Second}
+	primary := bucket{endpoint: "https://rehearsal.example", region: "us-east-1", name: "rehearsal"}
+	now := time.Now().UTC()
+	report := restoreRehearsalReport{
+		Version: restoreRehearsalReceiptVersion, Executed: true, ExtraKeysChecked: true,
+		ManifestSHA256: digest([]byte("manifest")), BucketScopeSHA256: snapshotBucketScope(primary),
+		SelectionSHA256: digest([]byte("selection")), RecoveryPoint: now.Add(-3 * time.Minute),
+		snapshotVerificationReport: snapshotVerificationReport{
+			ExpectedObjects: 1, ExpectedBytes: 4, MetadataInManifest: true, Verified: true,
+			probe: &restoreReceiptProbe{OriginalKey: "report", DestinationKey: "report", SHA256: digest([]byte("data")), Bytes: 4},
+			recoveryReport: recoveryReport{
+				SnapshotID: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", Objects: 1, Bytes: 4, StartedAt: now.Add(-2 * time.Minute),
+				CompletedAt: now.Add(-time.Minute), DurationMilliseconds: time.Minute.Milliseconds(),
+			},
+		},
+	}
+	if err := saveRestoreRehearsal(primary, options, &report); err == nil || report.Passed || report.Code != "probe_save_failed" {
+		t.Fatalf("expected an expired probe to fail the rehearsal: %+v (%v)", report, err)
+	}
+	receipt, err := readRestoreRehearsalReceipt(options.receipt)
+	if err != nil || receipt.Passed || !receipt.Verified || receipt.Code != report.Code || receipt.Detail != report.Detail {
+		t.Fatalf("saved receipt disagrees with rehearsal: %+v (%v)", receipt, err)
+	}
+	verdict := restoreRehearsalCheckReport{CheckedAt: now}
+	policy := restoreRehearsalPolicy{maxAge: time.Hour, maxDuration: time.Hour, maxRecoveryPointAge: time.Hour}
+	if code, err := checkRestoreRehearsalPolicy(receipt, policy, &verdict); err == nil || code != "restore_rehearsal_not_passed" {
+		t.Fatalf("CI accepted a receipt for a failed rehearsal: %s (%v)", code, err)
+	}
+	if _, err := os.Lstat(options.probePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed probe unexpectedly published: %v", err)
+	}
+}
+
 func TestRehearseRestoreCLI(t *testing.T) {
 	const id, data, contentType = "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "data", "text/csv"
 	const key, mapped, extra = "reports/weekly.csv", "drill/weekly.csv", "unrelated.csv"

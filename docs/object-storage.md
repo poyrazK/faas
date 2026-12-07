@@ -636,8 +636,9 @@ gregale bucket sync apply-review restore.json --confirm \
 ```
 
 Gregale checks the current file and candidate against their reviewed
-SHA-256 fingerprints before replacement. A change to either file or an
-occupied backup path reports a conflict. Other ready files can still
+SHA-256 fingerprints before replacement. A change to either file, an
+occupied backup path, or another hard link to the file being replaced
+reports a conflict. Other ready files can still
 complete. Each completed replacement preserves its displaced file at
 the same relative path in the backup directory.
 
@@ -660,8 +661,9 @@ gregale bucket sync rollback-review restore.json --confirm \
 ```
 
 Gregale rechecks the installed file against the receipt and the backup
-against the review. A changed file, missing backup, or occupied preserve
-path reports a conflict. A completed rollback restores the original
+against the review. A changed file, missing backup, occupied preserve
+path, or another hard link to the installed file reports a conflict.
+A completed rollback restores the original
 bytes and keeps the displaced replacement at the same relative path in
 the preserve directory. The original backup remains available.
 
