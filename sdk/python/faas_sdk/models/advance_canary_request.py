@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.canary_cache_recovery import CanaryCacheRecovery
     from ..models.comparison_canary_advance_guard import ComparisonCanaryAdvanceGuard
     from ..models.profile_gate_override import ProfileGateOverride
     from ..models.rollout_decision import RolloutDecision
@@ -32,10 +33,12 @@ class AdvanceCanaryRequest:
     profile_gate_override: ProfileGateOverride | Unset = UNSET
     """Audited customer exception bound to the current profiling policy revision."""
     decision: RolloutDecision | Unset = UNSET
-    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted.
-    Aggregates only; no request payloads, routes, URLs or customer text."""
+    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted. Worker
+    decisions contain aggregates. Control-plane decisions can also include retained-event evidence."""
     comparison_advance: ComparisonCanaryAdvanceGuard | Unset = UNSET
     """Exact reviewed candidate step, traffic split and intended next stage of an accepted balanced comparison."""
+    cache_recovery: CanaryCacheRecovery | Unset = UNSET
+    """One recovery choice for a failed preparation on this release."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -55,6 +58,10 @@ class AdvanceCanaryRequest:
         if not isinstance(self.comparison_advance, Unset):
             comparison_advance = self.comparison_advance.to_dict()
 
+        cache_recovery: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.cache_recovery, Unset):
+            cache_recovery = self.cache_recovery.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -70,14 +77,15 @@ class AdvanceCanaryRequest:
             field_dict["decision"] = decision
         if comparison_advance is not UNSET:
             field_dict["comparison_advance"] = comparison_advance
+        if cache_recovery is not UNSET:
+            field_dict["cache_recovery"] = cache_recovery
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.comparison_canary_advance_guard import (
-            ComparisonCanaryAdvanceGuard,
-        )
+        from ..models.canary_cache_recovery import CanaryCacheRecovery
+        from ..models.comparison_canary_advance_guard import ComparisonCanaryAdvanceGuard
         from ..models.profile_gate_override import ProfileGateOverride
         from ..models.rollout_decision import RolloutDecision
 
@@ -107,12 +115,20 @@ class AdvanceCanaryRequest:
         else:
             comparison_advance = ComparisonCanaryAdvanceGuard.from_dict(_comparison_advance)
 
+        _cache_recovery = d.pop("cache_recovery", UNSET)
+        cache_recovery: CanaryCacheRecovery | Unset
+        if isinstance(_cache_recovery, Unset):
+            cache_recovery = UNSET
+        else:
+            cache_recovery = CanaryCacheRecovery.from_dict(_cache_recovery)
+
         advance_canary_request = cls(
             expected_step=expected_step,
             profile_gate_rollback=profile_gate_rollback,
             profile_gate_override=profile_gate_override,
             decision=decision,
             comparison_advance=comparison_advance,
+            cache_recovery=cache_recovery,
         )
 
         advance_canary_request.additional_properties = d

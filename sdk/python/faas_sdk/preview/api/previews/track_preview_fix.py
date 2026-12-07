@@ -117,7 +117,8 @@ def sync_detailed(
         preview (str):
         id (UUID):
         commit (str):
-        body (PreviewFixTrackingOptions | Unset):
+        body (PreviewFixTrackingOptions | Unset): Select which recorded preview failure and
+            proposed fix to track.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -162,7 +163,8 @@ def sync(
         preview (str):
         id (UUID):
         commit (str):
-        body (PreviewFixTrackingOptions | Unset):
+        body (PreviewFixTrackingOptions | Unset): Select which recorded preview failure and
+            proposed fix to track.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -202,7 +204,8 @@ async def asyncio_detailed(
         preview (str):
         id (UUID):
         commit (str):
-        body (PreviewFixTrackingOptions | Unset):
+        body (PreviewFixTrackingOptions | Unset): Select which recorded preview failure and
+            proposed fix to track.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -245,7 +248,8 @@ async def asyncio(
         preview (str):
         id (UUID):
         commit (str):
-        body (PreviewFixTrackingOptions | Unset):
+        body (PreviewFixTrackingOptions | Unset): Select which recorded preview failure and
+            proposed fix to track.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

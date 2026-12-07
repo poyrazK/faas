@@ -16,6 +16,8 @@ T = TypeVar("T", bound="ProductionReplayComparisonRequest")
 
 @_attrs_define
 class ProductionReplayComparisonRequest:
+    """Select the production request and releases to replay and compare."""
+
     baseline_deployment_id: UUID
     """Last passing deployment for the recorded GET."""
     deployment_id: UUID

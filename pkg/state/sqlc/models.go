@@ -636,6 +636,8 @@ type AlertChannelResolveRetry struct {
 	Attempts      int32
 	NextAttemptAt pgtype.Timestamptz
 	LastError     string
+	LeasedUntil   pgtype.Timestamptz
+	RecoveryDueAt pgtype.Timestamptz
 }
 
 type AlertChannelStandDown struct {
@@ -653,6 +655,8 @@ type AlertChannelStandDown struct {
 	ObservationTransition bool
 	PagerdutyTargetSealed []byte
 	PagerdutyRegion       pgtype.Text
+	LeasedUntil           pgtype.Timestamptz
+	RecoveryDueAt         pgtype.Timestamptz
 }
 
 type AlertDeferredFire struct {
@@ -663,6 +667,9 @@ type AlertDeferredFire struct {
 	ChannelOnly   bool
 	Started       bool
 	NextAttemptAt pgtype.Timestamptz
+	OrdinaryDueAt pgtype.Timestamptz
+	LeasedUntil   pgtype.Timestamptz
+	Superseded    bool
 }
 
 type AlertDelivery struct {
@@ -683,17 +690,23 @@ type AlertDelivery struct {
 	ReadinessEventID        string
 	ReadinessDestination    string
 	ReadinessFailoverReason string
+	WebhookUrl              pgtype.Text
+	WebhookRecovered        bool
 }
 
 type AlertEpisode struct {
-	ID         pgtype.UUID
-	RuleID     pgtype.UUID
-	AccountID  pgtype.UUID
-	OpenedAt   pgtype.Timestamptz
-	ResolvedAt pgtype.Timestamptz
-	RuleName   pgtype.Text
-	RuleMetric pgtype.Text
-	AppID      pgtype.UUID
+	ID                           pgtype.UUID
+	RuleID                       pgtype.UUID
+	AccountID                    pgtype.UUID
+	OpenedAt                     pgtype.Timestamptz
+	ResolvedAt                   pgtype.Timestamptz
+	RuleName                     pgtype.Text
+	RuleMetric                   pgtype.Text
+	AppID                        pgtype.UUID
+	WebhookFireReceipts          []byte
+	DeliveredPagerdutyChannelIds []pgtype.UUID
+	UnsettledPagerdutyFires      []byte
+	LegacyPagerdutyChannelIds    []pgtype.UUID
 }
 
 type AlertHistoricalRollbackClaim struct {
@@ -702,9 +715,12 @@ type AlertHistoricalRollbackClaim struct {
 }
 
 type AlertObservationCheck struct {
-	RuleID      pgtype.UUID
-	EvaluatedAt pgtype.Timestamptz
-	SkipReason  string
+	RuleID          pgtype.UUID
+	EvaluatedAt     pgtype.Timestamptz
+	SkipReason      string
+	ScheduledAt     pgtype.Timestamptz
+	ScheduleAnchor  pgtype.Timestamptz
+	IntervalSeconds pgtype.Int4
 }
 
 type AlertPreset struct {
@@ -775,6 +791,13 @@ type AlertRule struct {
 	EnvironmentID                   pgtype.UUID
 	JobName                         pgtype.Text
 	CronID                          pgtype.UUID
+	ObservationStartedAt            pgtype.Timestamptz
+	ObservationEndedAt              pgtype.Timestamptz
+	ObservationIntervalSeconds      int32
+	ObservationScheduleAt           pgtype.Timestamptz
+	AnomalyCheckedAt                pgtype.Timestamptz
+	AnomalyEpisodeChannels          pgtype.Bool
+	EnvironmentScopeID              pgtype.UUID
 }
 
 type AlertRuleChannel struct {
@@ -798,20 +821,29 @@ type AlertTestSend struct {
 }
 
 type AlertWebhookStandDown struct {
-	ID                  pgtype.UUID
-	RuleID              pgtype.UUID
-	AppID               pgtype.UUID
-	RuleName            string
-	Metric              string
-	Comparison          string
-	Threshold           float64
-	WindowSpec          string
-	EnvironmentScope    string
-	WebhookUrl          string
-	WebhookSecretSealed []byte
-	QueuedAt            pgtype.Timestamptz
-	NextAttemptAt       pgtype.Timestamptz
-	Attempts            int32
+	ID                     pgtype.UUID
+	RuleID                 pgtype.UUID
+	AppID                  pgtype.UUID
+	RuleName               string
+	Metric                 string
+	Comparison             string
+	Threshold              float64
+	WindowSpec             string
+	EnvironmentScope       string
+	WebhookUrl             string
+	WebhookSecretSealed    []byte
+	QueuedAt               pgtype.Timestamptz
+	NextAttemptAt          pgtype.Timestamptz
+	Attempts               int32
+	LeasedUntil            pgtype.Timestamptz
+	RecoveryDueAt          pgtype.Timestamptz
+	Observed               pgtype.Float8
+	EnvironmentID          pgtype.UUID
+	Reason                 string
+	EpisodeOpenedAt        pgtype.Timestamptz
+	AccountID              pgtype.UUID
+	RecipientAccepted      bool
+	PendingFireDeliveryIds []pgtype.UUID
 }
 
 type AnalyticsCohort struct {
@@ -1222,6 +1254,8 @@ type ApiKey struct {
 	ParentKeyID     pgtype.UUID
 	RunsPrincipalID pgtype.UUID
 	DisplayPrefix   pgtype.Text
+	OrgRole         pgtype.Text
+	OrgRoleChosen   bool
 }
 
 // ADR-20261030133644 agent client names for hosted MCP keys; apid is the only writer.
@@ -2208,9 +2242,10 @@ type AppRuntimeConfigChange struct {
 }
 
 type AppRuntimeConfigScopeChange struct {
-	AppID     pgtype.UUID
-	Scope     string
-	ChangedAt pgtype.Timestamptz
+	AppID                        pgtype.UUID
+	Scope                        string
+	ChangedAt                    pgtype.Timestamptz
+	SecretGroupPresenceChangedAt pgtype.Timestamptz
 }
 
 type AppRuntimeGeneration struct {
@@ -2266,6 +2301,8 @@ type AppSecret struct {
 	LastRuntimeReloadInstanceID      pgtype.Text
 	SecretVersion                    pgtype.Int8
 	SecretClass                      string
+	// ADR-20261205144951: when the sealed value last changed (not a reseal); NULL for values last written before it, read as updated_at.
+	ValueChangedAt pgtype.Timestamptz
 }
 
 type AppSecretRevocation struct {
@@ -2314,6 +2351,21 @@ type AppSecretRuntimeReloadObservation struct {
 	ApplicationAckErrorCode  pgtype.Text
 	WorkloadName             string
 	ApplicationAckGeneration string
+}
+
+type AppSecretVersion struct {
+	ID             int64
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	Scope          string
+	Key            string
+	Ciphertext     []byte
+	Kid            pgtype.Text
+	ValueHash      pgtype.Text
+	SecretClass    string
+	ReplacedBy     string
+	ReplacedAt     pgtype.Timestamptz
+	ValueChangedAt pgtype.Timestamptz
 }
 
 type AppServiceAddressCursor struct {
@@ -2408,6 +2460,7 @@ type AppTaskAttachSession struct {
 	NodeID            pgtype.Text
 	NodeRecordedAt    pgtype.Timestamptz
 	CreatedAt         pgtype.Timestamptz
+	RedisReadOnly     bool
 }
 
 // ADR-20261118070000 service-mesh caller identity of a running app task VM, written by schedd.
@@ -2479,6 +2532,13 @@ type AppVerificationContract struct {
 	UpdatedAt      pgtype.Timestamptz
 }
 
+type AppWafEmergencyExclusion struct {
+	AppID     pgtype.UUID
+	RuleID    string
+	CreatedBy pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
 type AppWakeTransition struct {
 	ID           pgtype.UUID
 	AppID        pgtype.UUID
@@ -2508,6 +2568,8 @@ type AppWebhook struct {
 	CreatedByAccountID              pgtype.UUID
 	PreviousSecretSealed            []byte
 	PreviousSecretExpiresAt         pgtype.Timestamptz
+	// ADR-20261129210000 Data API change rules {"rules":[{"table","ops","changed"}]} for event data_api.change; NULL otherwise.
+	DataChangeFilter []byte
 }
 
 type AppWebhookDelivery struct {
@@ -3197,6 +3259,61 @@ type BuilderVmCleanup struct {
 	UpdatedAt     pgtype.Timestamptz
 }
 
+type CacheInspectionRosterGuard struct {
+	Singleton  bool
+	Generation int64
+	ObservedAt pgtype.Timestamptz
+}
+
+type CanaryCachePreflight struct {
+	DeploymentID  pgtype.UUID
+	PlanUpdatedAt pgtype.Timestamptz
+	AttemptID     pgtype.UUID
+	Attempts      int32
+	StartedAt     pgtype.Timestamptz
+	LeaseUntil    pgtype.Timestamptz
+	RetryAt       pgtype.Timestamptz
+	Result        []byte
+}
+
+type CanaryCachePreparation struct {
+	DeploymentID   pgtype.UUID
+	AppID          pgtype.UUID
+	Step           int32
+	PlanUpdatedAt  pgtype.Timestamptz
+	Policy         string
+	State          string
+	AttemptID      pgtype.UUID
+	LeaseUntil     pgtype.Timestamptz
+	StageID        pgtype.UUID
+	FreshUntil     pgtype.Timestamptz
+	RequestedAt    pgtype.Timestamptz
+	ReadyAt        pgtype.Timestamptz
+	CutoverAt      pgtype.Timestamptz
+	Detail         string
+	HeldAt         pgtype.Timestamptz
+	RecoveryAction string
+	RecoveryAt     pgtype.Timestamptz
+	RecoveryActor  string
+	FirstHeldAt    pgtype.Timestamptz
+	ChecksPassedAt pgtype.Timestamptz
+	Prestaged      bool
+}
+
+type CanaryEventLossObservation struct {
+	DeploymentID   pgtype.UUID
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	ActiveMatchers []byte
+	Progress       []byte
+	StaleReason    string
+}
+
+type CanaryEventLossPending struct {
+	DeploymentID pgtype.UUID
+	OutboxID     int64
+}
+
 type CanaryRouteGate struct {
 	AppID     pgtype.UUID
 	AccountID pgtype.UUID
@@ -3556,6 +3673,23 @@ type CommitBlockedEvent struct {
 	ObservedAt  pgtype.Timestamptz
 }
 
+type CommitChangesActivatedCapture struct {
+	SourceID  pgtype.UUID
+	CaptureID pgtype.UUID
+}
+
+type CommitChangesReceiptLimitOverride struct {
+	AccountID         pgtype.UUID
+	ReceiptLimit      int64
+	PayloadBytesLimit int64
+}
+
+type CommitChangesReceiptUsage struct {
+	AccountID    pgtype.UUID
+	ReceiptCount int64
+	PayloadBytes int64
+}
+
 type CommitReceipt struct {
 	ID                      pgtype.UUID
 	AccountID               pgtype.UUID
@@ -3573,6 +3707,17 @@ type CommitReceipt struct {
 	PublicationSource       pgtype.Text
 	PublicationEventID      pgtype.Text
 	SchemaVersion           string
+	CountsTowardCommitLimit pgtype.Bool
+}
+
+type CommitReceiptAccountUsage struct {
+	AccountID    pgtype.UUID
+	ReceiptCount int64
+}
+
+type CommitReceiptLimitOverride struct {
+	AccountID    pgtype.UUID
+	ReceiptLimit int32
 }
 
 type CommitReceiptUsage struct {
@@ -3629,6 +3774,11 @@ type CommitSource struct {
 	RelayReservedDeferredCheckAt pgtype.Timestamptz
 	RelayConnectMs               pgtype.Int4
 	RelayConnectObservedAt       pgtype.Timestamptz
+	ChangesPendingInstall        []byte
+	ChangesCaptureID             pgtype.UUID
+	ChangesManifestManaged       bool
+	ChangesManifestPaused        bool
+	ChangesOperatorPaused        bool
 }
 
 type ComparisonRolloutInvestigation struct {
@@ -4383,6 +4533,13 @@ type DataApiChangeHookReport struct {
 	LastDroppedAt pgtype.Timestamptz
 }
 
+// ADR-20261129170000 embedding progress last reported by each Data API runtime (counts and codes only).
+type DataApiEmbeddingReport struct {
+	AppID      pgtype.UUID
+	ReportedAt pgtype.Timestamptz
+	Report     []byte
+}
+
 type DataApiInspectionAdmission struct {
 	TaskID               pgtype.UUID
 	AccountID            pgtype.UUID
@@ -4405,6 +4562,29 @@ type DataApiInspectionExecution struct {
 	ProtocolVersion int16
 	StdoutSha256    []byte
 	FinishedAt      pgtype.Timestamptz
+}
+
+// ADR-20261205134954 per-agent limits (tables, functions, subject, read-only) on a Data API's MCP data tools.
+type DataApiMcpAgentScope struct {
+	AppID        pgtype.UUID
+	ConnectionID pgtype.UUID
+	Name         string
+	Relations    []string
+	Functions    []string
+	Subject      string
+	ReadOnly     bool
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
+// ADR-20261129150000 sealed Data API server key (slot m) apid uses for MCP data tools.
+type DataApiMcpKey struct {
+	AppID            pgtype.UUID
+	SealedKey        []byte
+	Subject          string
+	ReadOnly         bool
+	UpdatedAt        pgtype.Timestamptz
+	AgentsOnlyListed bool
 }
 
 type DataApiRuntimeConnectionObservation struct {
@@ -4927,6 +5107,11 @@ type Deployment struct {
 	RollbackReleaseReview      []byte
 	BeforeCheckpointHook       pgtype.Bool
 	BuildRegistryScope         []string
+	CommitChangesIntent        []byte
+	CommitChangesReconciledAt  pgtype.Timestamptz
+	CommitChangesAttemptAt     pgtype.Timestamptz
+	RouteProductionServingGaps pgtype.Multirange[pgtype.Range[pgtype.Timestamptz]]
+	ReleaseConfigCapture       bool
 }
 
 type DeploymentAlias struct {
@@ -5026,6 +5211,15 @@ type DeploymentDependencyGate struct {
 	Blocker      string
 }
 
+type DeploymentDirectHandoffCoverage struct {
+	AppID           pgtype.UUID
+	TargetID        pgtype.UUID
+	BaselineID      pgtype.UUID
+	RecordedAt      pgtype.Timestamptz
+	BaselineCovered bool
+	TargetCovered   bool
+}
+
 // Event subscriptions a production manifest deploy declares, applied when the deployment serves all production traffic; written only by apid (ADR-20261101030512).
 type DeploymentEventSubscriptionIntent struct {
 	DeploymentID            pgtype.UUID
@@ -5035,6 +5229,30 @@ type DeploymentEventSubscriptionIntent struct {
 	Reason                  string
 	CreatedAt               pgtype.Timestamptz
 	UpdatedAt               pgtype.Timestamptz
+	ReleaseConfig           []byte
+}
+
+type DeploymentFirstTraffic struct {
+	DeploymentID         pgtype.UUID
+	RecordedAt           pgtype.Timestamptz
+	ServingBefore        []byte
+	EnteredAtFullTraffic bool
+	FlagProjectID        pgtype.UUID
+	FlagEnvironmentID    pgtype.UUID
+	FlagVersion          pgtype.Int8
+}
+
+type DeploymentFullTrafficInterval struct {
+	ID                    pgtype.UUID
+	AppID                 pgtype.UUID
+	Scope                 string
+	DeploymentID          pgtype.UUID
+	StartedAt             pgtype.Timestamptz
+	EndedAt               pgtype.Timestamptz
+	LastStageID           pgtype.UUID
+	BaselineID            pgtype.UUID
+	RolloutStartedAt      pgtype.Timestamptz
+	BaselineFullStartedAt pgtype.Timestamptz
 }
 
 type DeploymentImagePreparation struct {
@@ -5047,6 +5265,15 @@ type DeploymentImagePreparation struct {
 	Phase          string
 	UpdatedAt      pgtype.Timestamptz
 	PhaseStartedAt pgtype.Timestamptz
+}
+
+type DeploymentLayerUpload struct {
+	DeploymentID pgtype.UUID
+	NodeID       pgtype.UUID
+	LayerKey     string
+	State        string
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
 }
 
 type DeploymentLog struct {
@@ -5143,23 +5370,26 @@ type DeploymentProjectReleaseWorker struct {
 }
 
 type DeploymentPromotionReceipt struct {
-	AppID                       pgtype.UUID
-	AttemptID                   string
-	RequestHash                 string
-	DeploymentID                pgtype.UUID
-	ExpectedServingDeploymentID string
-	Scope                       string
-	ProjectID                   string
-	EnvironmentID               string
-	AcceptedAt                  pgtype.Timestamptz
-	ServingVerification         []byte
-	Automatic                   bool
-	AutomaticVerifyAfter        pgtype.Timestamptz
-	IncidentRepairCheck         []byte
-	IncidentRepairVerifyAfter   pgtype.Timestamptz
-	ProductionCheckPath         pgtype.Text
-	ProductionVerifyAfter       pgtype.Timestamptz
-	RepairDraft                 []byte
+	AppID                             pgtype.UUID
+	AttemptID                         string
+	RequestHash                       string
+	DeploymentID                      pgtype.UUID
+	ExpectedServingDeploymentID       string
+	Scope                             string
+	ProjectID                         string
+	EnvironmentID                     string
+	AcceptedAt                        pgtype.Timestamptz
+	ServingVerification               []byte
+	Automatic                         bool
+	AutomaticVerifyAfter              pgtype.Timestamptz
+	IncidentRepairCheck               []byte
+	IncidentRepairVerifyAfter         pgtype.Timestamptz
+	ProductionCheckPath               pgtype.Text
+	ProductionVerifyAfter             pgtype.Timestamptz
+	RepairDraft                       []byte
+	RepairSubmission                  []byte
+	RepairPreviewVerifyAfter          pgtype.Timestamptz
+	RepairPreviewVerifiedDeploymentID pgtype.UUID
 }
 
 type DeploymentPublicBuildUrl struct {
@@ -5231,6 +5461,11 @@ type DeploymentReleaseEnvSnapshot struct {
 	ValuesJson   []byte
 }
 
+type DeploymentReleasePostgresEvidence struct {
+	DeploymentID pgtype.UUID
+	Bindings     []byte
+}
+
 type DeploymentReleaseSecretSnapshot struct {
 	DeploymentID pgtype.UUID
 	ValuesJson   []byte
@@ -5274,6 +5509,20 @@ type DeploymentRollbackOperation struct {
 	ProductionVerifyAfter pgtype.Timestamptz
 }
 
+type DeploymentRolloutStage struct {
+	ID                    pgtype.UUID
+	AppID                 pgtype.UUID
+	Scope                 string
+	BaselineID            pgtype.UUID
+	TargetID              pgtype.UUID
+	Step                  int32
+	TargetPercent         int32
+	StartedAt             pgtype.Timestamptz
+	EndedAt               pgtype.Timestamptz
+	RolloutStartedAt      pgtype.Timestamptz
+	BaselineFullStartedAt pgtype.Timestamptz
+}
+
 type DeploymentRoutePolicySnapshot struct {
 	DeploymentID  pgtype.UUID
 	AppID         pgtype.UUID
@@ -5282,6 +5531,12 @@ type DeploymentRoutePolicySnapshot struct {
 	Sha256        string
 	SchemaVersion int32
 	CapturedAt    pgtype.Timestamptz
+}
+
+type DeploymentRuntimeConfigEvidence struct {
+	DeploymentID pgtype.UUID
+	RecordedAt   pgtype.Timestamptz
+	Entries      []byte
 }
 
 type DeploymentRuntimeEnvironmentOwner struct {
@@ -5558,13 +5813,17 @@ type EdgeRule struct {
 }
 
 type EdgeRuleChangeLog struct {
-	ID         int64
-	AppID      pgtype.UUID
-	RuleID     pgtype.UUID
-	Operation  string
-	MatchHosts []string
-	CreatedAt  pgtype.Timestamptz
-	AccountIds []pgtype.UUID
+	ID                  int64
+	AppID               pgtype.UUID
+	RuleID              pgtype.UUID
+	Operation           string
+	MatchHosts          []string
+	CreatedAt           pgtype.Timestamptz
+	AccountIds          []pgtype.UUID
+	PolicyTransactionID pgtype.Text
+	PolicyBatchID       pgtype.Int8
+	PolicyBeforeVersion pgtype.Int4
+	PolicyAfterVersion  pgtype.Int4
 }
 
 type EdgeRuleEvent struct {
@@ -5744,6 +6003,26 @@ type EnvironmentBuildArtifactPin struct {
 	SourceID    pgtype.UUID
 	CandidateID pgtype.UUID
 	ArtifactID  pgtype.UUID
+}
+
+type EnvironmentChange struct {
+	ID                   pgtype.UUID
+	AccountID            pgtype.UUID
+	ProjectID            pgtype.UUID
+	EnvironmentID        pgtype.UUID
+	Kind                 string
+	AppID                pgtype.UUID
+	DeploymentID         pgtype.UUID
+	Summary              []byte
+	RequestedByAccountID pgtype.UUID
+	RequestedByPrincipal string
+	State                string
+	DecidedByAccountID   pgtype.UUID
+	DecidedByPrincipal   string
+	DecisionComment      string
+	ExpiresAt            pgtype.Timestamptz
+	CreatedAt            pgtype.Timestamptz
+	DecidedAt            pgtype.Timestamptz
 }
 
 type EnvironmentDeploymentCronActivation struct {
@@ -6415,14 +6694,15 @@ type EventExecutionOutcome struct {
 }
 
 type EventExecutionRoot struct {
-	RootInvocationID pgtype.UUID
-	RootCreatedAt    pgtype.Timestamptz
-	SubscriptionID   pgtype.UUID
-	AccountID        pgtype.UUID
-	AppID            pgtype.UUID
-	AcceptedAt       pgtype.Timestamptz
-	OutboxID         int64
-	RetentionSeconds int32
+	RootInvocationID    pgtype.UUID
+	RootCreatedAt       pgtype.Timestamptz
+	SubscriptionID      pgtype.UUID
+	AccountID           pgtype.UUID
+	AppID               pgtype.UUID
+	AcceptedAt          pgtype.Timestamptz
+	OutboxID            int64
+	RetentionSeconds    int32
+	ReleaseEventWatchID pgtype.UUID
 }
 
 type EventFanoutAttemptHistory struct {
@@ -6443,6 +6723,7 @@ type EventFanoutAttemptHistory struct {
 	RetryStopReason   string
 	FilterReason      string
 	HistoryBytes      int64
+	FilterReasonCode  string
 }
 
 type EventFanoutHistorySummary struct {
@@ -6592,6 +6873,7 @@ type EventRecoveryJob struct {
 	ExecutionAttentionNextAt      pgtype.Timestamptz
 	FailureCount                  int32
 	LastFailure                   string
+	ReleaseEventWindowID          pgtype.UUID
 }
 
 type EventRecoveryWorkflowResult struct {
@@ -6636,23 +6918,25 @@ type EventReplayJob struct {
 	FailureCount          int32
 	NextAttemptAt         pgtype.Timestamptz
 	LastFailure           string
+	ReleaseEventWindowID  pgtype.UUID
 }
 
 type EventReplayJobItem struct {
-	JobID         pgtype.UUID
-	OutboxID      int64
-	AcceptedAt    pgtype.Timestamptz
-	EventSource   string
-	EventID       string
-	EventType     string
-	SchemaVersion string
-	State         string
-	Attempts      int32
-	FailureCode   string
-	LastError     string
-	Retryable     bool
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
+	JobID                   pgtype.UUID
+	OutboxID                int64
+	AcceptedAt              pgtype.Timestamptz
+	EventSource             string
+	EventID                 string
+	EventType               string
+	SchemaVersion           string
+	State                   string
+	Attempts                int32
+	FailureCode             string
+	LastError               string
+	Retryable               bool
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+	RoutingFailureHistoryID pgtype.Int8
 }
 
 type EventRoutingBacklog struct {
@@ -7608,20 +7892,23 @@ type GatewayTrafficPolicyObservation struct {
 }
 
 type GatewayTrafficRuntimeObservation struct {
-	NodeName              string
-	Generation            int64
-	BootID                pgtype.UUID
-	ReportedAt            pgtype.Timestamptz
-	RetryEnabled          bool
-	RateCounterMode       string
-	RetryCounterMode      string
-	RetryBackendID        string
-	DeadlineSigning       bool
-	PolicySnapshot        bool
-	SecurityRevocation    bool
-	ManagedHttp           bool
-	ManagedCircuit        bool
-	EdgeHeaderSecretsBoot pgtype.UUID
+	NodeName                             string
+	Generation                           int64
+	BootID                               pgtype.UUID
+	ReportedAt                           pgtype.Timestamptz
+	RetryEnabled                         bool
+	RateCounterMode                      string
+	RetryCounterMode                     string
+	RetryBackendID                       string
+	DeadlineSigning                      bool
+	PolicySnapshot                       bool
+	SecurityRevocation                   bool
+	ManagedHttp                          bool
+	ManagedCircuit                       bool
+	EdgeHeaderSecretsBoot                pgtype.UUID
+	ResponseCachePublicationBoot         pgtype.UUID
+	ResponseCacheGroupPublicationBoot    pgtype.UUID
+	ResponseCachePreparedPublicationBoot pgtype.UUID
 }
 
 type GdprRequest struct {
@@ -7659,13 +7946,6 @@ type GithubCheckUpdate struct {
 	ProductionWorkflowRunID               pgtype.Int8
 }
 
-type GithubConnectionVerification struct {
-	AccountID      pgtype.UUID
-	InstallationID int64
-	VerifiedAt     pgtype.Timestamptz
-	Access         []byte
-}
-
 type GithubCiReleaseHandoff struct {
 	AppID         pgtype.UUID
 	RepositoryID  int64
@@ -7675,6 +7955,13 @@ type GithubCiReleaseHandoff struct {
 	DeployAttempt int64
 	Branch        string
 	CommitSha     string
+}
+
+type GithubConnectionVerification struct {
+	AccountID      pgtype.UUID
+	InstallationID int64
+	VerifiedAt     pgtype.Timestamptz
+	Access         []byte
 }
 
 type GithubDeliveryTarget struct {
@@ -7694,19 +7981,23 @@ type GithubDeployBranch struct {
 }
 
 type GithubDeployPolicy struct {
-	ProjectID            pgtype.UUID
-	AccountID            pgtype.UUID
-	RootDir              string
-	IgnoredPaths         []byte
-	PreviewEnabled       bool
-	PreviewTtlHours      int32
-	UpdatedAt            pgtype.Timestamptz
-	PreviewServicePolicy string
-	ProductionTrigger    string
-	PreviewBotPrs        bool
-	PreviewDraftPrs      bool
-	PreviewMode          string
-	CiGate               []byte
+	ProjectID                pgtype.UUID
+	AccountID                pgtype.UUID
+	RootDir                  string
+	IgnoredPaths             []byte
+	PreviewEnabled           bool
+	PreviewTtlHours          int32
+	UpdatedAt                pgtype.Timestamptz
+	PreviewServicePolicy     string
+	ProductionTrigger        string
+	PreviewBotPrs            bool
+	PreviewDraftPrs          bool
+	PreviewMode              string
+	PreviewBrowserSpec       string
+	PreviewBrowserAdvisory   bool
+	PreviewBrowserWorkflow   string
+	PreviewBrowserGeneration string
+	CiGate                   []byte
 }
 
 type GithubDeployment struct {
@@ -7737,6 +8028,23 @@ type GithubProductionSmokeAttempt struct {
 	JobID        int64
 	Status       string
 	UpdatedAt    pgtype.Timestamptz
+}
+
+type GithubRepairRequest struct {
+	InstallationID int64
+	RepositoryID   int64
+	PrNumber       int32
+	CommentID      int64
+	Repository     string
+	AuthorID       int64
+	AuthorLogin    string
+	AppID          pgtype.UUID
+	AttemptID      pgtype.Text
+	Plan           []byte
+	LastNotice     pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+	NextAttemptAt  pgtype.Timestamptz
+	LeaseUntil     pgtype.Timestamptz
 }
 
 type GithubTransportRecovery struct {
@@ -8125,6 +8433,7 @@ type InstanceResourceMinute struct {
 	CpuMs              int64
 	CpuPeakMillicores  int32
 	CpuLimitMillicores int32
+	AwakeReason        string
 }
 
 // Per-instance route activity per minute; written by apid from gateways, swept by meterd (ADR-20261121170000).
@@ -8151,6 +8460,7 @@ type InstanceRuntimeConfigReceipt struct {
 	AcknowledgedAt        pgtype.Timestamptz
 	SecretRefs            []byte
 	SidecarSecretVersions []byte
+	ProjectConfig         []byte
 }
 
 type InstanceSnapshotRecovery struct {
@@ -8537,20 +8847,21 @@ type Invocation struct {
 }
 
 type InvocationAttemptHistory struct {
-	ID               int64
-	InvocationID     pgtype.UUID
-	AccountID        pgtype.UUID
-	AppID            pgtype.UUID
-	RootInvocationID pgtype.UUID
-	RootCreatedAt    pgtype.Timestamptz
-	ReplayGeneration int64
-	Attempt          int32
-	StartedAt        pgtype.Timestamptz
-	FinishedAt       pgtype.Timestamptz
-	Outcome          string
-	ErrorDetail      string
-	NextAttemptAt    pgtype.Timestamptz
-	RetainUntil      pgtype.Timestamptz
+	ID                     int64
+	InvocationID           pgtype.UUID
+	AccountID              pgtype.UUID
+	AppID                  pgtype.UUID
+	RootInvocationID       pgtype.UUID
+	RootCreatedAt          pgtype.Timestamptz
+	ReplayGeneration       int64
+	Attempt                int32
+	StartedAt              pgtype.Timestamptz
+	FinishedAt             pgtype.Timestamptz
+	Outcome                string
+	ErrorDetail            string
+	NextAttemptAt          pgtype.Timestamptz
+	RetainUntil            pgtype.Timestamptz
+	AnsweredByDeploymentID pgtype.UUID
 }
 
 type InvocationBacklogCounter struct {
@@ -9488,7 +9799,7 @@ type LogEvent struct {
 	Fields        []byte
 }
 
-type LogEvents202611 struct {
+type LogEvents202612 struct {
 	ID            pgtype.UUID
 	OccurredAt    pgtype.Timestamptz
 	AccountID     pgtype.UUID
@@ -9511,7 +9822,7 @@ type LogEvents202611 struct {
 	Fields        []byte
 }
 
-type LogEvents202612 struct {
+type LogEvents202701 struct {
 	ID            pgtype.UUID
 	OccurredAt    pgtype.Timestamptz
 	AccountID     pgtype.UUID
@@ -10040,6 +10351,44 @@ type ManagedPostgresLiveLoginAttempt struct {
 	AttemptedAt pgtype.Timestamptz
 }
 
+// ADR-20261203140817 developer-database logins for gregale dev --local; apid is the only writer; no secrets.
+type ManagedPostgresLocalLogin struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	DatabaseID  pgtype.UUID
+	AppID       pgtype.UUID
+	WorkspaceID string
+	ActorUserID pgtype.UUID
+	State       string
+	ExpiresAt   pgtype.Timestamptz
+	RevokedAt   pgtype.Timestamptz
+	RetryAt     pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
+}
+
+type ManagedPostgresMigrationRehearsal struct {
+	AccountID           pgtype.UUID
+	AppID               pgtype.UUID
+	RunID               pgtype.UUID
+	DatabaseID          pgtype.UUID
+	SourceDatabaseID    pgtype.UUID
+	BaseSha             string
+	HeadSha             string
+	RequestSha256       string
+	Plan                []byte
+	Status              string
+	Step                string
+	Code                string
+	Sqlstate            string
+	BaseSmoke           []byte
+	HeadSmoke           []byte
+	CreatedAt           pgtype.Timestamptz
+	ExpiresAt           pgtype.Timestamptz
+	CleanupAfter        pgtype.Timestamptz
+	CleanedAt           pgtype.Timestamptz
+	TestedPostgresMajor int16
+}
+
 // Cumulative managed PostgreSQL overage charge delivered per billing provider, usage subject and UTC month; written only by apid (ADR-20261031110037).
 type ManagedPostgresOverageDelivery struct {
 	Provider                  string
@@ -10093,6 +10442,25 @@ type ManagedPostgresPlanExcessNotice struct {
 	ReminderMailIntentID pgtype.UUID
 }
 
+type ManagedPostgresRehearsalPullRequest struct {
+	AppID             pgtype.UUID
+	BindingID         pgtype.UUID
+	PrNumber          int64
+	BaseSha           string
+	HeadSha           string
+	AttemptID         pgtype.UUID
+	OptedIn           bool
+	Status            string
+	Code              string
+	Published         string
+	NextPollAt        pgtype.Timestamptz
+	LeaseID           pgtype.UUID
+	LeaseUntil        pgtype.Timestamptz
+	AttemptNamespace  pgtype.UUID
+	WakeVersion       int64
+	AttemptGeneration int64
+}
+
 type ManagedPostgresResize struct {
 	ID                      pgtype.UUID
 	AccountID               pgtype.UUID
@@ -10113,6 +10481,30 @@ type ManagedPostgresResize struct {
 	ErrorCode               pgtype.Text
 	Automatic               bool
 	AutoGrowIdleAt          pgtype.Timestamptz
+}
+
+type ManagedPostgresRestoreDrill struct {
+	SourceDatabaseID         pgtype.UUID
+	RunID                    pgtype.UUID
+	AccountID                pgtype.UUID
+	OrgID                    pgtype.UUID
+	PolicySubjectID          pgtype.UUID
+	TargetDatabaseID         pgtype.UUID
+	SourceBackendID          string
+	SourceBackendFingerprint string
+	SourceResourceID         string
+	PointInTime              pgtype.Timestamptz
+	ExpectTable              string
+	Status                   string
+	Step                     string
+	Code                     string
+	CreatedAt                pgtype.Timestamptz
+	ExpiresAt                pgtype.Timestamptz
+	RetryAt                  pgtype.Timestamptz
+	CheckedAt                pgtype.Timestamptz
+	CleanedAt                pgtype.Timestamptz
+	LeaseToken               pgtype.UUID
+	LeaseUntil               pgtype.Timestamptz
 }
 
 type ManagedPostgresRestoreProof struct {
@@ -10904,6 +11296,35 @@ type ManagedValkeyCacheGrant struct {
 	AppID      pgtype.UUID
 	AccountID  pgtype.UUID
 	CreatedAt  pgtype.Timestamptz
+	EnvKey     string
+	Source     string
+	Scope      string
+}
+
+type ManagedValkeyCacheHistory struct {
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
+type ManagedValkeyCacheSample struct {
+	AppID            pgtype.UUID
+	SampledAt        pgtype.Timestamptz
+	DeploymentID     string
+	InstanceID       string
+	RunID            string
+	UsedMemoryBytes  int64
+	RssBytes         int64
+	MaxmemoryBytes   int64
+	Keys             int64
+	EvictedKeys      int64
+	ExpiredKeys      int64
+	KeyspaceHits     int64
+	KeyspaceMisses   int64
+	ConnectedClients int32
+	UptimeSeconds    int64
+	EvictedDelta     int64
+	Reset            bool
 }
 
 type McpBridgeLease struct {
@@ -10945,6 +11366,9 @@ type McpContractCheck struct {
 	ToolScanNewHigh    int32
 	ToolScanOverrideID pgtype.UUID
 	ToolScanReviewed   bool
+	Behavior           []byte
+	BehaviorFailed     int32
+	BehaviorOverrideID pgtype.UUID
 }
 
 type McpContractOverride struct {
@@ -10962,25 +11386,27 @@ type McpContractOverride struct {
 }
 
 type McpListing struct {
-	AppID              pgtype.UUID
-	AccountID          pgtype.UUID
-	Title              string
-	Summary            string
-	Endpoint           string
-	Tools              []byte
-	RegistryName       string
-	ShowUsage          bool
-	Version            int32
-	PublishedAt        pgtype.Timestamptz
-	UpdatedAt          pgtype.Timestamptz
-	Contract           []byte
-	ContractSha256     pgtype.Text
-	ProbeSecret        string
-	ToolScan           []byte
-	ToolScanAt         pgtype.Timestamptz
-	ToolScanHigh       int32
-	ToolScanReview     string
-	ToolScanReviewedBy string
+	AppID                pgtype.UUID
+	AccountID            pgtype.UUID
+	Title                string
+	Summary              string
+	Endpoint             string
+	Tools                []byte
+	RegistryName         string
+	ShowUsage            bool
+	Version              int32
+	PublishedAt          pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	Contract             []byte
+	ContractSha256       pgtype.Text
+	ProbeSecret          string
+	ToolScan             []byte
+	ToolScanAt           pgtype.Timestamptz
+	ToolScanHigh         int32
+	ToolScanReview       string
+	ToolScanReviewedBy   string
+	BehaviorChecks       []byte
+	BehaviorChecksSha256 string
 }
 
 type McpOauthRetirement struct {
@@ -11262,6 +11688,11 @@ type MigrationSource struct {
 	Phase            string
 	Proof            string
 	ActiveLeaseToken pgtype.Text
+}
+
+type MigrationTaskPostgresEvidence struct {
+	TaskID   pgtype.UUID
+	Bindings []byte
 }
 
 type MigrationVerification struct {
@@ -11611,22 +12042,25 @@ type NodeMemoryReport struct {
 	FrozenInstances int32
 	MeasuredAt      pgtype.Timestamptz
 	ReportedAt      pgtype.Timestamptz
+	VmChargeMb      []byte
+	VmChargeAt      pgtype.Timestamptz
 }
 
 type NotificationChannel struct {
-	ID              pgtype.UUID
-	AccountID       pgtype.UUID
-	Name            string
-	Kind            string
-	TargetSealed    []byte
-	TargetHint      string
-	PagerdutyRegion pgtype.Text
-	Email           pgtype.Text
-	LastDeliveredAt pgtype.Timestamptz
-	LastError       pgtype.Text
-	LastErrorAt     pgtype.Timestamptz
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
+	ID                       pgtype.UUID
+	AccountID                pgtype.UUID
+	Name                     string
+	Kind                     string
+	TargetSealed             []byte
+	TargetHint               string
+	PagerdutyRegion          pgtype.Text
+	Email                    pgtype.Text
+	LastDeliveredAt          pgtype.Timestamptz
+	LastError                pgtype.Text
+	LastErrorAt              pgtype.Timestamptz
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+	PagerdutyRouteGeneration int64
 }
 
 type NotificationOutbox struct {
@@ -12629,6 +13063,18 @@ type OrgMembership struct {
 	JoinedAt           pgtype.Timestamptz
 	RemovedAt          pgtype.Timestamptz
 	AccessRevision     int64
+}
+
+type OrgResourceMove struct {
+	ID             pgtype.UUID
+	Kind           string
+	SubjectID      pgtype.UUID
+	FromOrgID      pgtype.UUID
+	ToOrgID        pgtype.UUID
+	ActorAccountID pgtype.UUID
+	AppIds         []pgtype.UUID
+	DatabaseIds    []pgtype.UUID
+	CreatedAt      pgtype.Timestamptz
 }
 
 type OrgSecurityPolicy struct {
@@ -13837,6 +14283,28 @@ type PrPreviewBrowserGrant struct {
 	ExpiresAt    pgtype.Timestamptz
 }
 
+type PrPreviewEnvironmentBrowserCheck struct {
+	ID                  pgtype.UUID
+	RootAppID           pgtype.UUID
+	CommitSha           string
+	SelectionSha        string
+	TriggerDeploymentID pgtype.UUID
+	RunID               string
+	RunAttempt          int64
+	Outcome             string
+	Report              []byte
+	ExpiresAt           pgtype.Timestamptz
+	CreatedAt           pgtype.Timestamptz
+	PolicyGeneration    string
+}
+
+type PrPreviewEnvironmentBrowserGrant struct {
+	CheckID      pgtype.UUID
+	DeploymentID pgtype.UUID
+	TokenDigest  string
+	ExpiresAt    pgtype.Timestamptz
+}
+
 type PrPreviewFeedback struct {
 	ID                   pgtype.UUID
 	RootAppID            pgtype.UUID
@@ -13850,6 +14318,17 @@ type PrPreviewFeedback struct {
 	ResolvedAt           pgtype.Timestamptz
 	ResolvedDeploymentID pgtype.UUID
 	ResolvedCommitSha    pgtype.Text
+}
+
+type PrPreviewFixTrack struct {
+	AppID                    pgtype.UUID
+	FailedDeploymentID       pgtype.UUID
+	FailedRevision           int64
+	PrNumber                 int32
+	FixCommitSha             string
+	FixDeploymentID          pgtype.UUID
+	PublicationStatus        string
+	PublicationNextAttemptAt pgtype.Timestamptz
 }
 
 type PrPreviewProductionReview struct {
@@ -13900,6 +14379,19 @@ type PrPreviewSet struct {
 	BranchFallback         pgtype.Text
 	ResponseVerification   []byte
 	ConfigurationPreflight []byte
+}
+
+type PreviewBrowserRetry struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	RootAppID      pgtype.UUID
+	RunID          string
+	Attempt        int64
+	SelectionSha   string
+	InstallationID int64
+	Review         []byte
+	Status         string
+	ExpiresAt      pgtype.Timestamptz
 }
 
 type PrewarmIntent struct {
@@ -14429,16 +14921,17 @@ type ProfileRouteAlertState struct {
 }
 
 type Project struct {
-	ID               pgtype.UUID
-	AccountID        pgtype.UUID
-	Slug             string
-	RepoFullName     pgtype.Text
-	ProductionBranch pgtype.Text
-	InstallID        pgtype.Int8
-	ScanSource       string
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
-	OrgID            pgtype.UUID
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	Slug               string
+	RepoFullName       pgtype.Text
+	ProductionBranch   pgtype.Text
+	InstallID          pgtype.Int8
+	ScanSource         string
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	OrgID              pgtype.UUID
+	DefaultPreviewMode string
 }
 
 type ProjectAppStageAdmission struct {
@@ -14458,6 +14951,13 @@ type ProjectBindingVerificationRun struct {
 	ExpiresAt       pgtype.Timestamptz
 }
 
+type ProjectComposeDatastore struct {
+	ProjectID pgtype.UUID
+	AccountID pgtype.UUID
+	Names     []string
+	UpdatedAt pgtype.Timestamptz
+}
+
 type ProjectDeployRollbackMember struct {
 	DeploymentID  pgtype.UUID
 	ProjectID     pgtype.UUID
@@ -14465,14 +14965,15 @@ type ProjectDeployRollbackMember struct {
 }
 
 type ProjectEnvironment struct {
-	ID                     pgtype.UUID
-	AccountID              pgtype.UUID
-	ProjectID              pgtype.UUID
-	Slug                   string
-	Protected              bool
-	CreatedAt              pgtype.Timestamptz
-	UpdatedAt              pgtype.Timestamptz
-	SharedSecretGeneration int64
+	ID                           pgtype.UUID
+	AccountID                    pgtype.UUID
+	ProjectID                    pgtype.UUID
+	Slug                         string
+	Protected                    bool
+	CreatedAt                    pgtype.Timestamptz
+	UpdatedAt                    pgtype.Timestamptz
+	SharedSecretGeneration       int64
+	SecretGroupPresenceChangedAt pgtype.Timestamptz
 }
 
 type ProjectEnvironmentApproval struct {
@@ -15647,6 +16148,37 @@ type ProjectEnvironmentSecret struct {
 	SecretVersion   int64
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	// ADR-20261205144951: when the sealed value last changed (not a reseal); NULL for values last written before it, read as updated_at.
+	ValueChangedAt pgtype.Timestamptz
+}
+
+type ProjectEnvironmentSecretChange struct {
+	ID            pgtype.UUID
+	EnvironmentID pgtype.UUID
+	Key           string
+	Operation     string
+	RecordedAt    pgtype.Timestamptz
+}
+
+type ProjectEnvironmentSecretHistoryState struct {
+	Singleton                       bool
+	RecordingStartedAt              pgtype.Timestamptz
+	GroupPresenceRecordingStartedAt pgtype.Timestamptz
+	SecretIntentRecordingStartedAt  pgtype.Timestamptz
+}
+
+type ProjectEnvironmentSecretVersion struct {
+	ID              int64
+	AccountID       pgtype.UUID
+	ProjectID       pgtype.UUID
+	EnvironmentSlug string
+	Key             string
+	Ciphertext      []byte
+	Kid             string
+	ValueHash       string
+	ReplacedBy      string
+	ReplacedAt      pgtype.Timestamptz
+	ValueChangedAt  pgtype.Timestamptz
 }
 
 type ProjectEnvironmentWorkloadDeploymentSpec struct {
@@ -15770,6 +16302,45 @@ type ProjectPromotionWorkerTarget struct {
 	DeploymentID pgtype.UUID
 }
 
+type ProjectRegistryCredential struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	ProjectID         pgtype.UUID
+	Registry          string
+	Username          string
+	PasswordEncrypted []byte
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	LastUsedAt        pgtype.Timestamptz
+}
+
+type ProjectReleaseActivationEvent struct {
+	ActivationID            pgtype.UUID
+	EnvironmentID           pgtype.UUID
+	ReleaseID               pgtype.UUID
+	PreviousReleaseID       pgtype.UUID
+	RollbackSourceReleaseID pgtype.UUID
+	RecordedAt              pgtype.Timestamptz
+	BeforeMembers           []byte
+	AfterMembers            []byte
+}
+
+type ProjectReleaseActivationReceipt struct {
+	ActivationID         pgtype.UUID
+	DeploymentID         pgtype.UUID
+	ProjectID            pgtype.UUID
+	ReleaseID            pgtype.UUID
+	PreviousReleaseID    pgtype.UUID
+	PreviousDeploymentID pgtype.UUID
+	PreviousActivationID pgtype.UUID
+	Environment          string
+	RecordedAt           pgtype.Timestamptz
+	ServingBefore        []byte
+	FlagEnvironmentID    pgtype.UUID
+	FlagVersion          pgtype.Int8
+	BaselineSnapshot     []byte
+}
+
 type ProjectReleaseAddition struct {
 	AppID       pgtype.UUID
 	AccountID   pgtype.UUID
@@ -15793,6 +16364,12 @@ type ProjectReleaseConfigIntent struct {
 	AccountID pgtype.UUID
 	AttemptID string
 	Payload   []byte
+}
+
+type ProjectReleaseEndEvent struct {
+	ReleaseID     pgtype.UUID
+	EndedAt       pgtype.Timestamptz
+	EnvironmentID pgtype.UUID
 }
 
 type ProjectReleaseMember struct {
@@ -15926,6 +16503,20 @@ type ProjectWorkerReleasePin struct {
 	ReleaseID        pgtype.UUID
 	DeploymentID     pgtype.UUID
 	CreatedAt        pgtype.Timestamptz
+}
+
+type PromotionRepairPatchRun struct {
+	AppID                pgtype.UUID
+	AttemptID            string
+	ID                   string
+	Status               string
+	Plan                 []byte
+	Input                []byte
+	Result               []byte
+	LeaseUntil           pgtype.Timestamptz
+	CreatedAt            pgtype.Timestamptz
+	Publication          []byte
+	PublicationExpiresAt pgtype.Timestamptz
 }
 
 type ProvisionedStaticEgressIp struct {
@@ -16136,6 +16727,398 @@ type ReleaseDatabaseSwitch struct {
 	MigrationLeaseUntil  pgtype.Timestamptz
 }
 
+type ReleaseEventExecutionReplayGuard struct {
+	InvocationID     pgtype.UUID
+	ReplayGeneration int64
+	RestoredWindowID pgtype.UUID
+}
+
+type ReleaseEventExecutionWatch struct {
+	WindowID                pgtype.UUID
+	DeadlineAt              pgtype.Timestamptz
+	MinEvents               int32
+	MaxFailedEvents         int32
+	Progress                []byte
+	NextCheckAt             pgtype.Timestamptz
+	FinishedAt              pgtype.Timestamptz
+	MaxTerminalFailedEvents pgtype.Int4
+	RollbackDueAt           pgtype.Timestamptz
+	RollbackBlockedAt       pgtype.Timestamptz
+	RollbackBlockedCode     string
+}
+
+type ReleaseEventHandlerCheck struct {
+	DeploymentID        pgtype.UUID
+	Policy              []byte
+	FixturesSha256      string
+	Artifact            []byte
+	SandboxAppID        pgtype.UUID
+	SandboxDeploymentID pgtype.UUID
+	Status              string
+	Code                string
+	StartedAt           pgtype.Timestamptz
+	DeadlineAt          pgtype.Timestamptz
+	NextCheckAt         pgtype.Timestamptz
+	FinishedAt          pgtype.Timestamptz
+	Results             []byte
+}
+
+type ReleaseEventHandlerCheckFixture struct {
+	InvocationID   pgtype.UUID
+	DeploymentID   pgtype.UUID
+	Ordinal        int32
+	Name           string
+	ExpectedResult []byte
+	RequireAck     bool
+}
+
+type ReleaseEventHandlerCheckHop struct {
+	FixtureInvocationID pgtype.UUID
+	InvocationID        pgtype.UUID
+	CapturedEventID     pgtype.UUID
+	SubscriptionSha256  string
+	RoutingEnvelope     []byte
+}
+
+type ReleaseEventHandlerCheckSubscriber struct {
+	DeploymentID            pgtype.UUID
+	SourceDeploymentID      pgtype.UUID
+	SandboxAppID            pgtype.UUID
+	SandboxDeploymentID     pgtype.UUID
+	Artifact                []byte
+	PublisherSubscriptions  []byte
+	SubscriberSubscriptions []byte
+}
+
+type ReleaseEventLossWatch struct {
+	WindowID            pgtype.UUID
+	DeadlineAt          pgtype.Timestamptz
+	MinEvents           int32
+	MaxEventLoss        int32
+	Baseline            []byte
+	Progress            []byte
+	CursorAt            pgtype.Timestamptz
+	CursorID            int64
+	NextCheckAt         pgtype.Timestamptz
+	FinishedAt          pgtype.Timestamptz
+	RollbackEnabled     bool
+	RollbackDueAt       pgtype.Timestamptz
+	RollbackOperationID pgtype.UUID
+	RollbackBlockedAt   pgtype.Timestamptz
+	RollbackBlockedCode string
+}
+
+type ReleaseEventRecoveryExecution struct {
+	JobID               pgtype.UUID
+	OutboxID            int64
+	InvocationID        pgtype.UUID
+	InvocationCreatedAt pgtype.Timestamptz
+	ReplayGeneration    int64
+	TerminalState       pgtype.Text
+	Attempts            pgtype.Int4
+	CompletedAt         pgtype.Timestamptz
+	RecordedAt          pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingDeferredRetry struct {
+	JobID             pgtype.UUID
+	OutboxID          int64
+	Generation        int64
+	AcceptedAt        pgtype.Timestamptz
+	ConfirmedAccess   []byte
+	State             string
+	Reason            string
+	NextAttemptAt     pgtype.Timestamptz
+	FailedAttempts    int32
+	ContendedAttempts int32
+}
+
+type ReleaseEventRoutingFence struct {
+	AccountID pgtype.UUID
+	Revision  int64
+}
+
+type ReleaseEventRoutingHandlerFollowupReplay struct {
+	SelectionID         pgtype.UUID
+	Position            int32
+	InvocationID        pgtype.UUID
+	InvocationCreatedAt pgtype.Timestamptz
+	ReplayGeneration    int64
+	TerminalState       pgtype.Text
+	TerminalAttempts    pgtype.Int4
+	CompletedAt         pgtype.Timestamptz
+	RecordedAt          pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetryConsumerIncreaseMatch struct {
+	WakeID                int64
+	IncreasedAt           pgtype.Timestamptz
+	SelectionID           pgtype.UUID
+	Position              int32
+	CapacityWaitStartedAt pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetryConsumerIncreaseWake struct {
+	ID             int64
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	SubscriptionID string
+	IncreaseXid    pgtype.Uint64
+	IncreasedAt    pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetryConsumerWake struct {
+	ID             int64
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	SubscriptionID string
+	ReleaseXid     pgtype.Uint64
+	ReleasedAt     pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetryPlanWake struct {
+	AccountID     pgtype.UUID
+	Plan          string
+	UpgradeXid    pgtype.Uint64
+	UpgradedAt    pgtype.Timestamptz
+	ExpiresAt     pgtype.Timestamptz
+	AccountLimit  int32
+	AppLimit      int32
+	ConsumerLimit int32
+	AccountSlots  int64
+	AppSlots      []byte
+	ConsumerSlots []byte
+}
+
+type ReleaseEventRoutingHandlerRetryPlanWakeMatch struct {
+	AccountID             pgtype.UUID
+	UpgradedAt            pgtype.Timestamptz
+	SelectionID           pgtype.UUID
+	Position              int32
+	InvocationID          pgtype.UUID
+	CapacityWaitStartedAt pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetrySelection struct {
+	ID                           pgtype.UUID
+	BatchID                      pgtype.UUID
+	AccountID                    pgtype.UUID
+	ActorAccountID               pgtype.UUID
+	IdempotencyKey               pgtype.UUID
+	SelectionSha256              string
+	ConfirmedAccess              []byte
+	CreatedAt                    pgtype.Timestamptz
+	CancelledAt                  pgtype.Timestamptz
+	CancelledByAccountID         pgtype.UUID
+	ParentSelectionID            pgtype.UUID
+	TargetWindowID               pgtype.UUID
+	TargetDeploymentID           pgtype.UUID
+	ReceiptProtectionUntil       pgtype.Timestamptz
+	ProtectionWarningProcessedAt pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetrySelectionItem struct {
+	SelectionID                pgtype.UUID
+	Position                   int32
+	AcceptedAt                 pgtype.Timestamptz
+	RoutingGeneration          int64
+	InvocationID               pgtype.UUID
+	InvocationCreatedAt        pgtype.Timestamptz
+	ReplayGeneration           int64
+	State                      string
+	Reason                     string
+	ReplayInvocationID         pgtype.UUID
+	NextAttemptAt              pgtype.Timestamptz
+	FailedAttempts             int32
+	ContendedAttempts          int32
+	CancelledByOperator        bool
+	FollowupDueAt              pgtype.Timestamptz
+	ProtectedOutboxID          pgtype.Int8
+	WaitReason                 string
+	CapacityWaitAccountID      pgtype.UUID
+	CapacityWaitAppID          pgtype.UUID
+	CapacityWaitSubscriptionID pgtype.Text
+	CapacityWaitStartedAt      pgtype.Timestamptz
+	CapacityWaitSnapshot       interface{}
+	PendingWakeTrigger         pgtype.Text
+	PendingWakeAt              pgtype.Timestamptz
+	LastAttemptTrigger         pgtype.Text
+	LastAttemptAt              pgtype.Timestamptz
+	PendingWakeRecordedAt      pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetrySelectionNotice struct {
+	SelectionID    pgtype.UUID
+	PublisherOrgID pgtype.UUID
+	NextCheckAt    pgtype.Timestamptz
+	ProcessedAt    pgtype.Timestamptz
+	FollowupDueAt  pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetrySlotReleaseMatch struct {
+	WakeID                int64
+	ReleasedAt            pgtype.Timestamptz
+	SelectionID           pgtype.UUID
+	Position              int32
+	CapacityWaitStartedAt pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingHandlerRetrySlotReleaseWaitMatch struct {
+	WakeID                int64
+	ReleasedAt            pgtype.Timestamptz
+	SelectionID           pgtype.UUID
+	Position              int32
+	CapacityWaitStartedAt pgtype.Timestamptz
+	FollowupDueAt         pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingIncident struct {
+	ID             pgtype.UUID
+	WindowID       pgtype.UUID
+	OpenedAt       pgtype.Timestamptz
+	ResolvedAt     pgtype.Timestamptz
+	Code           string
+	Fixture        string
+	App            string
+	SubscriptionID string
+	LastHealthyAt  pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingReceiptWatch struct {
+	ID          pgtype.UUID
+	IncidentID  pgtype.UUID
+	AccountID   pgtype.UUID
+	OutboxID    int64
+	EventSource string
+	EventID     string
+	AcceptedAt  pgtype.Timestamptz
+	StartedAt   pgtype.Timestamptz
+	NextCheckAt pgtype.Timestamptz
+	Status      string
+	FinishedAt  pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingRecovery struct {
+	JobID           pgtype.UUID
+	IncidentID      pgtype.UUID
+	SelectionSha256 string
+}
+
+type ReleaseEventRoutingRecoveryNotice struct {
+	JobID    pgtype.UUID
+	OutboxID int64
+	WatchID  pgtype.UUID
+	QueuedAt pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingRecoveryOutcome struct {
+	JobID         pgtype.UUID
+	OutboxID      int64
+	WatchID       pgtype.UUID
+	Stage         string
+	Outcome       string
+	RoutingReason string
+	Attempts      int32
+	CompletedAt   pgtype.Timestamptz
+	RecordedAt    pgtype.Timestamptz
+	ProcessedAt   pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingRetryBatch struct {
+	ID                   pgtype.UUID
+	IncidentID           pgtype.UUID
+	ActorAccountID       pgtype.UUID
+	IdempotencyKey       pgtype.UUID
+	SelectionSha256      string
+	ConfirmedAccess      []byte
+	CreatedAt            pgtype.Timestamptz
+	CancelledAt          pgtype.Timestamptz
+	CancelledByAccountID pgtype.UUID
+}
+
+type ReleaseEventRoutingRetryBatchDelivery struct {
+	BatchID             pgtype.UUID
+	Position            int32
+	JobID               pgtype.UUID
+	OutboxID            int64
+	AcceptedAt          pgtype.Timestamptz
+	RoutingGeneration   int64
+	RoutingState        string
+	RoutingReason       string
+	InvocationID        pgtype.UUID
+	InvocationCreatedAt pgtype.Timestamptz
+	ReplayGeneration    pgtype.Int8
+	TerminalState       pgtype.Text
+	TerminalAttempts    pgtype.Int4
+	CompletedAt         pgtype.Timestamptz
+	RecordedAt          pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingRetryBatchHandlerReplay struct {
+	BatchID             pgtype.UUID
+	Position            int32
+	InvocationID        pgtype.UUID
+	InvocationCreatedAt pgtype.Timestamptz
+	ReplayGeneration    int64
+	TerminalState       pgtype.Text
+	TerminalAttempts    pgtype.Int4
+	CompletedAt         pgtype.Timestamptz
+	RecordedAt          pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingRetryBatchItem struct {
+	BatchID           pgtype.UUID
+	Position          int32
+	JobID             pgtype.UUID
+	OutboxID          int64
+	Generation        int64
+	AcceptedAt        pgtype.Timestamptz
+	EventSource       pgtype.Text
+	EventID           pgtype.Text
+	State             string
+	Reason            string
+	NextAttemptAt     pgtype.Timestamptz
+	FailedAttempts    int32
+	ContendedAttempts int32
+}
+
+type ReleaseEventRoutingRetryBatchNotice struct {
+	BatchID        pgtype.UUID
+	AccountID      pgtype.UUID
+	PublisherOrgID pgtype.UUID
+	NextCheckAt    pgtype.Timestamptz
+	ProcessedAt    pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingRetryHandlerNotice struct {
+	BatchID        pgtype.UUID
+	Position       int32
+	AccountID      pgtype.UUID
+	PublisherOrgID pgtype.UUID
+	QueuedAt       pgtype.Timestamptz
+	ProcessedAt    pgtype.Timestamptz
+}
+
+type ReleaseEventRoutingWatch struct {
+	WindowID         pgtype.UUID
+	CheckedRevision  int64
+	CheckedAt        pgtype.Timestamptz
+	HealthyCheckedAt pgtype.Timestamptz
+}
+
+type ReleaseEventWindow struct {
+	ID                       pgtype.UUID
+	AppID                    pgtype.UUID
+	DeploymentID             pgtype.UUID
+	PreviousDeploymentID     pgtype.UUID
+	CheckedProjectRollbackID pgtype.UUID
+	OpenedAt                 pgtype.Timestamptz
+	ClosedAt                 pgtype.Timestamptz
+	ReplacementDeploymentID  pgtype.UUID
+}
+
 type ReleaseFreeze struct {
 	ID                    pgtype.UUID
 	AccountID             pgtype.UUID
@@ -16177,6 +17160,20 @@ type ReleaseOutcomeCheck struct {
 	CheckedAt    pgtype.Timestamptz
 }
 
+type ReleasePerformanceSnapshot struct {
+	ID                   pgtype.UUID
+	AppID                pgtype.UUID
+	BaselineDeploymentID pgtype.UUID
+	TargetDeploymentID   pgtype.UUID
+	ObservedAt           pgtype.Timestamptz
+	SavedAt              pgtype.Timestamptz
+	Evidence             []byte
+	CaptureSource        string
+	EvidenceStatus       string
+	RolloutStageID       pgtype.UUID
+	PromotionID          pgtype.UUID
+}
+
 type ReleaseSecretKeyRetirement struct {
 	Kid       string
 	RetiredAt pgtype.Timestamptz
@@ -16202,6 +17199,13 @@ type RequestAnalyticsAppGap struct {
 	UpdatedAt    pgtype.Timestamptz
 	DroppedTotal int64
 	PendingSince pgtype.Timestamptz
+}
+
+type RequestAnalyticsCleanDrain struct {
+	NodeName       string
+	DrainedAt      pgtype.Timestamptz
+	DeliveredUntil pgtype.Timestamptz
+	ResumedAt      pgtype.Timestamptz
 }
 
 type RequestAnalyticsCoverageGap struct {
@@ -16376,48 +17380,11 @@ type RequestTelemetry struct {
 	PlatformRefusal             bool
 	DeploymentPinned            bool
 	LongLived                   bool
-}
-
-type RequestTelemetry202611 struct {
-	ID                          pgtype.UUID
-	AccountID                   pgtype.UUID
-	AppID                       pgtype.UUID
-	DeploymentID                pgtype.UUID
-	Route                       string
-	Method                      string
-	Status                      int32
-	LatencyMs                   int32
-	ColdBoot                    bool
-	TraceID                     pgtype.Text
-	SpansSummary                []byte
-	ReceivedAt                  pgtype.Timestamptz
-	Count                       int32
-	UaFamily                    string
-	ReferrerHost                string
-	Country                     string
-	WakeID                      pgtype.Text
-	InstanceID                  pgtype.Text
-	GuestDurationMs             int32
-	GuestRuntime                string
-	GuestOutcome                string
-	GuestErrorClass             string
-	ConsumerID                  pgtype.UUID
-	NodeID                      string
-	Region                      string
-	CommitSha                   string
-	DeploymentTag               string
-	DeploymentCreatedAt         string
-	ImageDigest                 string
-	PlatformTenantID            pgtype.UUID
-	GuestCpuTimeMs              int32
-	GuestPeakRssMb              int32
-	GuestResourceUsageAvailable bool
-	FlagEvidence                []byte
-	ContentOutcome              string
-	TraceInferred               bool
-	PlatformRefusal             bool
-	DeploymentPinned            bool
-	LongLived                   bool
+	ExecutionPath               string
+	ExecutionWakeID             string
+	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type RequestTelemetry202612 struct {
@@ -16460,6 +17427,11 @@ type RequestTelemetry202612 struct {
 	PlatformRefusal             bool
 	DeploymentPinned            bool
 	LongLived                   bool
+	ExecutionPath               string
+	ExecutionWakeID             string
+	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type RequestTelemetry202701 struct {
@@ -16502,6 +17474,58 @@ type RequestTelemetry202701 struct {
 	PlatformRefusal             bool
 	DeploymentPinned            bool
 	LongLived                   bool
+	ExecutionPath               string
+	ExecutionWakeID             string
+	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
+}
+
+type RequestTelemetry202702 struct {
+	ID                          pgtype.UUID
+	AccountID                   pgtype.UUID
+	AppID                       pgtype.UUID
+	DeploymentID                pgtype.UUID
+	Route                       string
+	Method                      string
+	Status                      int32
+	LatencyMs                   int32
+	ColdBoot                    bool
+	TraceID                     pgtype.Text
+	SpansSummary                []byte
+	ReceivedAt                  pgtype.Timestamptz
+	Count                       int32
+	UaFamily                    string
+	ReferrerHost                string
+	Country                     string
+	WakeID                      pgtype.Text
+	InstanceID                  pgtype.Text
+	GuestDurationMs             int32
+	GuestRuntime                string
+	GuestOutcome                string
+	GuestErrorClass             string
+	ConsumerID                  pgtype.UUID
+	NodeID                      string
+	Region                      string
+	CommitSha                   string
+	DeploymentTag               string
+	DeploymentCreatedAt         string
+	ImageDigest                 string
+	PlatformTenantID            pgtype.UUID
+	GuestCpuTimeMs              int32
+	GuestPeakRssMb              int32
+	GuestResourceUsageAvailable bool
+	FlagEvidence                []byte
+	ContentOutcome              string
+	TraceInferred               bool
+	PlatformRefusal             bool
+	DeploymentPinned            bool
+	LongLived                   bool
+	ExecutionPath               string
+	ExecutionWakeID             string
+	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type RequestTelemetryAppGap struct {
@@ -16571,6 +17595,11 @@ type RequestTelemetryDefault struct {
 	PlatformRefusal             bool
 	DeploymentPinned            bool
 	LongLived                   bool
+	ExecutionPath               string
+	ExecutionWakeID             string
+	WakeWaitMs                  int32
+	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 type ReservedIpInventory struct {
@@ -16603,12 +17632,173 @@ type ResourceNamespace struct {
 	ID pgtype.UUID
 }
 
+type ResponseCacheCheckGrant struct {
+	Digest    []byte
+	ExpiresAt pgtype.Timestamptz
+}
+
+type ResponseCacheCommittedEdgeStage struct {
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+	EdgeStageID  pgtype.UUID
+	Revision     pgtype.Int8
+	FreshUntil   pgtype.Timestamptz
+}
+
+type ResponseCacheDeployPlan struct {
+	AppID                   pgtype.UUID
+	Host                    string
+	Routes                  []byte
+	AllowWake               bool
+	RetainPrevious          bool
+	UpdatedAt               pgtype.Timestamptz
+	NotificationChannelIds  []pgtype.UUID
+	CanaryPreparationPolicy string
+	RefillAfterWake         bool
+	WakeRefillControls      []byte
+	WakeRefillEnabledAt     pgtype.Timestamptz
+}
+
+type ResponseCacheDeployTarget struct {
+	AppID        pgtype.UUID
+	UpdatedAt    pgtype.Timestamptz
+	DeploymentID pgtype.UUID
+	ActivatedAt  interface{}
+}
+
+type ResponseCachePreparation struct {
+	ID                 pgtype.UUID
+	AppID              pgtype.UUID
+	DeploymentID       pgtype.UUID
+	PlanUpdatedAt      pgtype.Timestamptz
+	BaselineRevision   int64
+	PreparedAt         pgtype.Timestamptz
+	ExpiresAt          pgtype.Timestamptz
+	Payload            []byte
+	PublicationID      pgtype.UUID
+	CutoverAt          pgtype.Timestamptz
+	PromotionOnly      bool
+	EdgeStageID        pgtype.UUID
+	EdgeAttemptID      pgtype.UUID
+	ScheduledReleaseID pgtype.UUID
+}
+
+type ResponseCachePreparationGateway struct {
+	PreparationID pgtype.UUID
+	NodeName      string
+	StageID       pgtype.UUID
+	BootID        pgtype.UUID
+	Generation    int64
+}
+
+type ResponseCachePublication struct {
+	ID                  pgtype.UUID
+	AppID               pgtype.UUID
+	RuleID              pgtype.UUID
+	RuleUpdatedAt       pgtype.Timestamptz
+	Host                string
+	RequestPath         string
+	AllowWake           bool
+	WokeApp             bool
+	State               string
+	Reason              string
+	BaselineRevision    int64
+	Revision            pgtype.Int8
+	Payload             []byte
+	FreshUntil          pgtype.Timestamptz
+	RetainUntil         pgtype.Timestamptz
+	NextAttemptAt       pgtype.Timestamptz
+	LeaseUntil          pgtype.Timestamptz
+	CreatedAt           pgtype.Timestamptz
+	PublishedAt         pgtype.Timestamptz
+	ConfirmedAt         pgtype.Timestamptz
+	AdditionalRoutes    []byte
+	FailedPath          string
+	ExpectedReleaseID   string
+	ObservedReleaseID   string
+	UndoOf              pgtype.UUID
+	RestoredFrom        pgtype.UUID
+	TargetDeploymentID  pgtype.UUID
+	DeployPlanUpdatedAt pgtype.Timestamptz
+	RetryOf             pgtype.UUID
+	CutoverAt           pgtype.Timestamptz
+	RollbackOperationID pgtype.UUID
+}
+
+type ResponseCachePublicationAvailableUndo struct {
+	PublicationID     pgtype.UUID
+	SourceID          pgtype.UUID
+	ExpectedReleaseID string
+	PublishedAt       pgtype.Timestamptz
+	ExpiresAt         interface{}
+}
+
+type ResponseCachePublicationCurrentMember struct {
+	PublicationID pgtype.UUID
+	RuleID        pgtype.UUID
+	RequestPath   string
+}
+
+type ResponseCachePublicationGateway struct {
+	PublicationID pgtype.UUID
+	NodeName      string
+	BootID        pgtype.UUID
+	Generation    int64
+}
+
+type ResponseCachePublicationMember struct {
+	PublicationID pgtype.UUID
+	RuleID        pgtype.UUID
+	RuleUpdatedAt pgtype.Timestamptz
+	RequestPath   string
+}
+
+type ResponseCachePublicationUndo struct {
+	PublicationID pgtype.UUID
+	SourceID      pgtype.UUID
+	Payload       []byte
+}
+
 type ResponseCachePurgeChangeLog struct {
-	ID        int64
-	AppID     pgtype.UUID
-	PathGlob  string
-	Tag       string
-	CreatedAt pgtype.Timestamptz
+	ID            int64
+	AppID         pgtype.UUID
+	PathGlob      string
+	Tag           string
+	CreatedAt     pgtype.Timestamptz
+	IsPublication bool
+}
+
+type ResponseCacheRollbackTarget struct {
+	AppID               pgtype.UUID
+	DeploymentID        pgtype.UUID
+	UpdatedAt           pgtype.Timestamptz
+	ActivatedAt         interface{}
+	RollbackOperationID pgtype.UUID
+}
+
+type ResponseCacheSavedCheck struct {
+	ID                     pgtype.UUID
+	AppID                  pgtype.UUID
+	RuleID                 pgtype.UUID
+	Host                   string
+	Path                   string
+	CreatedAt              pgtype.Timestamptz
+	CheckedAt              pgtype.Timestamptz
+	LastRun                []byte
+	ExpectedContentVersion string
+}
+
+type ResponseCacheWakeRefill struct {
+	InstanceID pgtype.UUID
+	WakeID     pgtype.UUID
+}
+
+type ResponseCacheWakeRefillObservation struct {
+	RuleID     pgtype.UUID
+	WakeID     pgtype.UUID
+	Outcome    string
+	ObservedAt pgtype.Timestamptz
+	FreshUntil pgtype.Timestamptz
 }
 
 type RouteCheckHistory struct {
@@ -16703,6 +17893,7 @@ type RouteMonitor struct {
 	CustomerRecoveryState []byte
 	LastHealthyDeployment []byte
 	OnViolation           string
+	RegressionShadow      []byte
 }
 
 type RouteMonitorIncident struct {
@@ -16744,6 +17935,34 @@ type RouteProbeRound struct {
 	AppID       pgtype.UUID
 	WindowStart pgtype.Timestamptz
 	ClaimedAt   pgtype.Timestamptz
+}
+
+type RouteRegressionEvidence struct {
+	ID        pgtype.UUID
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+	SavedAt   pgtype.Timestamptz
+	Body      []byte
+}
+
+type RouteReleaseReviewSnapshot struct {
+	AppID                 pgtype.UUID
+	AccountID             pgtype.UUID
+	CandidateDeploymentID pgtype.UUID
+	Scope                 string
+	EnvironmentID         pgtype.UUID
+	EvidenceSha256        string
+	SavedAt               pgtype.Timestamptz
+	Evidence              []byte
+}
+
+type RouteReleaseVerdictSnapshot struct {
+	AppID                 pgtype.UUID
+	AccountID             pgtype.UUID
+	CandidateDeploymentID pgtype.UUID
+	EvidenceSha256        string
+	SavedAt               pgtype.Timestamptz
+	Evidence              []byte
 }
 
 type RouteRemovalApproval struct {
@@ -17334,8 +18553,8 @@ type SandboxAction struct {
 	Kind            string
 	Args            []byte
 	EndpointID      pgtype.UUID
-	ThreadID        string
-	ToolCallID      string
+	ThreadID        pgtype.Text
+	ToolCallID      pgtype.Text
 	IssuedAt        pgtype.Timestamptz
 	State           string
 	ExitCode        pgtype.Int4
@@ -17346,6 +18565,106 @@ type SandboxAction struct {
 	DeliveredAt     pgtype.Timestamptz
 	ScreenshotKey   pgtype.Text
 	ScreenshotBytes pgtype.Int8
+	// ADR-20261128180713 §3: an HTTP API action's Idempotency-Key, unique per session; NULL for a gregale_browser tool call.
+	IdempotencyKey pgtype.Text
+}
+
+// ADR-20261202083459 CAPTCHAs browser sessions reached; agentd inserts, meterd delivers and records the outcome.
+type SandboxBrowserChallenge struct {
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	SandboxID          pgtype.UUID
+	Provider           string
+	PageOrigin         string
+	State              string
+	Attempts           int32
+	AvailableAt        pgtype.Timestamptz
+	LeaseUntil         pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	LastError          pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	ChannelsNotifiedAt pgtype.Timestamptz
+	ChannelsDelivered  bool
+}
+
+// ADR-20261202083459 notification channels that get sandbox browser CAPTCHA alerts; apid is the only writer.
+type SandboxBrowserChallengeChannel struct {
+	AccountID pgtype.UUID
+	ChannelID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
+// ADR-20261128180713 §2 browser profiles; apid inserts rows, sets writer_session_id and delete_requested_at; agentd records saves and deletes rows.
+type SandboxBrowserProfile struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	Name              string
+	Generation        int32
+	StorageKey        pgtype.Text
+	SealedKey         []byte
+	Bytes             int64
+	Sha256            pgtype.Text
+	WriterSessionID   pgtype.UUID
+	DeleteRequestedAt pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	LastUsedAt        pgtype.Timestamptz
+	// ADR-20261124075005 amendment 10: browser (a browser session's Chromium profile) or desktop (a desktop session's home); apid sets it at insert.
+	Kind            string
+	RequiresAppRead bool
+}
+
+// ADR-20261128180713 §2 browser profile saves agentd reserved (pending) or replaced (old); agentd inserts and deletes rows.
+type SandboxBrowserProfileSafe struct {
+	ID            pgtype.UUID
+	ProfileID     pgtype.UUID
+	AccountID     pgtype.UUID
+	SandboxID     pgtype.UUID
+	State         string
+	StorageKey    string
+	ReservedBytes int64
+	CreatedAt     pgtype.Timestamptz
+}
+
+// ADR-20261201081510 browser session recordings; agentd inserts, updates and deletes rows; apid sets delete_requested_at.
+type SandboxBrowserRecording struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	SandboxID         pgtype.UUID
+	State             string
+	MaxBytes          int64
+	Bytes             int64
+	Frames            int32
+	DurationMs        int64
+	Truncated         bool
+	RetentionDays     int32
+	StartedAt         pgtype.Timestamptz
+	EndedAt           pgtype.Timestamptz
+	ExpiresAt         pgtype.Timestamptz
+	DeleteRequestedAt pgtype.Timestamptz
+}
+
+// ADR-20261201081510 recording segments agentd reserved (pending) and vmmd stored (stored); agentd inserts, updates and deletes rows.
+type SandboxBrowserRecordingSegment struct {
+	RecordingID   pgtype.UUID
+	N             int32
+	AccountID     pgtype.UUID
+	State         string
+	StorageKey    string
+	ReservedBytes int64
+	Bytes         int64
+	Sha256        pgtype.Text
+	StartMs       int64
+	EndMs         int64
+	Frames        int32
+	CreatedAt     pgtype.Timestamptz
+}
+
+type SandboxCliApp struct {
+	SandboxID              pgtype.UUID
+	AppID                  pgtype.UUID
+	IssuerKeyID            pgtype.UUID
+	IssuedByAccountSession bool
 }
 
 // ADR-20261117091026 account default web-mode domain policy, written by apid.
@@ -17356,6 +18675,21 @@ type SandboxEgressPolicy struct {
 	UpdatedAt  pgtype.Timestamptz
 }
 
+// ADR-20261202083459 customer egress proxies for web sandbox sessions; apid is the only writer.
+type SandboxEgressProxy struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Name          string
+	Host          string
+	Port          int32
+	Scheme        string
+	SealedUrl     []byte
+	AupAcceptedBy pgtype.UUID
+	AupAcceptedAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	Country       pgtype.Text
+}
+
 // ADR-20261027090013 §11 exposed sandbox ports; apid inserts and deletes rows; gatewayd-internal caches them to route preview hosts.
 type SandboxPort struct {
 	SandboxID  pgtype.UUID
@@ -17363,6 +18697,8 @@ type SandboxPort struct {
 	Port       int32
 	Visibility string
 	CreatedAt  pgtype.Timestamptz
+	// ADR-20261027090013 item 17: the public TCP port (50000-59999) apid allocated to this public sandbox port; NULL when it has none.
+	TcpPublicPort pgtype.Int4
 }
 
 // ADR-20261027090013 sandbox sessions; apid inserts queued intents, closes queued ones and requests the close of live ones; agentd (ADR-20261027090014) owns every other transition.
@@ -17420,6 +18756,34 @@ type SandboxSession struct {
 	ForkCaptureID      pgtype.UUID
 	ForkRequestedAt    pgtype.Timestamptz
 	ForkLocalRefusedAt pgtype.Timestamptz
+	BrowserProfileID   pgtype.UUID
+	BrowserProfileMode pgtype.Text
+	Record             bool
+	// ADR-20261124075005: a desktop session's screen as WIDTHxHEIGHT; agentd starts gregale-desktop at it. NULL: not a desktop.
+	DesktopResolution pgtype.Text
+	// ADR-20261202083459 the customer egress proxy a web session leaves through; a missing proxy fails the session.
+	EgressProxyID               pgtype.UUID
+	MaxActions                  pgtype.Int4
+	Locale                      pgtype.Text
+	Timezone                    pgtype.Text
+	GeoLatitude                 pgtype.Float8
+	GeoLongitude                pgtype.Float8
+	GeoAccuracyM                pgtype.Int4
+	Device                      pgtype.Text
+	ViewportWidth               pgtype.Int4
+	ViewportHeight              pgtype.Int4
+	ViewportScale               pgtype.Float8
+	ViewportMobile              pgtype.Bool
+	UserAgent                   pgtype.Text
+	BrowserCaptureBodies        bool
+	BrowserDialogs              pgtype.Text
+	PlacedInstanceID            pgtype.Text
+	RequiresAppRead             bool
+	PinnedTemplateRootfsKey     pgtype.Text
+	PinnedTemplateStartCmd      pgtype.Text
+	PinnedTemplateReadyCmd      pgtype.Text
+	PinnedTemplateReadyTimeoutS pgtype.Int4
+	PinnedRegistryRootfsKey     pgtype.Text
 }
 
 type SandboxSessionCapture struct {
@@ -17480,12 +18844,14 @@ type SandboxSessionUsage struct {
 }
 
 type SandboxStorageHour struct {
-	AccountID      pgtype.UUID
-	Hour           pgtype.Timestamptz
-	PausedSessions int32
-	CaptureBytes   int64
-	VolumeBytes    int64
-	CreatedAt      pgtype.Timestamptz
+	AccountID             pgtype.UUID
+	Hour                  pgtype.Timestamptz
+	PausedSessions        int32
+	CaptureBytes          int64
+	VolumeBytes           int64
+	CreatedAt             pgtype.Timestamptz
+	BrowserProfileBytes   int64
+	BrowserRecordingBytes int64
 }
 
 // ADR-20261027090013: named sandbox templates; each owns one apps row with sandbox_template = true that builds its image.
@@ -17539,6 +18905,7 @@ type SandboxWorkspaceSnapshot struct {
 	DeleteRequestedAt pgtype.Timestamptz
 	CreatedAt         pgtype.Timestamptz
 	ReadyAt           pgtype.Timestamptz
+	RequiresAppRead   bool
 }
 
 // Named analytics queries per environment; digests and threshold alerts run by meterd (ADR-20261122190000).
@@ -17567,6 +18934,23 @@ type SavedInsight struct {
 	UpdatedAt       pgtype.Timestamptz
 }
 
+type SavedPreviewRolloutInvestigation struct {
+	AppID        pgtype.UUID
+	AttemptID    string
+	ID           pgtype.UUID
+	EnqueuedAt   pgtype.Timestamptz
+	CollectAfter pgtype.Timestamptz
+	CompletedAt  pgtype.Timestamptz
+	Evidence     []byte
+}
+
+type SavedPreviewRolloutTransition struct {
+	AppID        pgtype.UUID
+	AttemptID    string
+	FinishedAt   pgtype.Timestamptz
+	RolloutState string
+}
+
 type SavedRouteRequirement struct {
 	AppID        pgtype.UUID
 	AccountID    pgtype.UUID
@@ -17577,17 +18961,19 @@ type SavedRouteRequirement struct {
 }
 
 type ScenarioCapturedEvent struct {
-	ID            pgtype.UUID
-	AccountID     pgtype.UUID
-	RunID         string
-	AppID         pgtype.UUID
-	Source        string
-	Type          string
-	SchemaVersion string
-	Data          []byte
-	Oversized     bool
-	CreatedAt     pgtype.Timestamptz
-	EventID       pgtype.Text
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	RunID               string
+	AppID               pgtype.UUID
+	Source              string
+	Type                string
+	SchemaVersion       string
+	Data                []byte
+	Oversized           bool
+	CreatedAt           pgtype.Timestamptz
+	EventID             pgtype.Text
+	FixtureInvocationID pgtype.UUID
+	EventTime           pgtype.Text
 }
 
 type ScenarioCapturedPlatformCall struct {
@@ -17813,24 +19199,36 @@ type ScheduleOccurrence struct {
 }
 
 type ScheduledRelease struct {
-	ID                   pgtype.UUID
-	AccountID            pgtype.UUID
-	AppID                pgtype.UUID
-	DeploymentID         pgtype.UUID
-	ReleaseAt            pgtype.Timestamptz
-	Canary               []byte
-	NotifyChannelIds     []pgtype.UUID
-	OverrideFreeze       string
-	OverrideFreezeIds    []pgtype.UUID
-	State                string
-	OutcomeCode          string
-	OutcomeDetail        string
-	ScheduledBy          string
-	CreatedAt            pgtype.Timestamptz
-	UpdatedAt            pgtype.Timestamptz
-	StartedAt            pgtype.Timestamptz
-	ScheduledByAccountID pgtype.UUID
-	ScheduledByKeyID     pgtype.UUID
+	ID                        pgtype.UUID
+	AccountID                 pgtype.UUID
+	AppID                     pgtype.UUID
+	DeploymentID              pgtype.UUID
+	ReleaseAt                 pgtype.Timestamptz
+	Canary                    []byte
+	NotifyChannelIds          []pgtype.UUID
+	OverrideFreeze            string
+	OverrideFreezeIds         []pgtype.UUID
+	State                     string
+	OutcomeCode               string
+	OutcomeDetail             string
+	ScheduledBy               string
+	CreatedAt                 pgtype.Timestamptz
+	UpdatedAt                 pgtype.Timestamptz
+	StartedAt                 pgtype.Timestamptz
+	ScheduledByAccountID      pgtype.UUID
+	ScheduledByKeyID          pgtype.UUID
+	CachePlanVersion          string
+	CacheFailurePolicy        string
+	CacheOutcome              string
+	CacheDetail               string
+	CacheClaimID              pgtype.UUID
+	CacheClaimUntil           pgtype.Timestamptz
+	CacheStartCandidate       bool
+	CacheCandidateStart       string
+	CacheCandidateStartDetail string
+	CachePrestageAttemptID    pgtype.UUID
+	CacheUsedPrestage         bool
+	CacheCutoverDelayReason   string
 }
 
 // One non-secret secretbox probe per seal domain, sealed to the domain recipient alone (ADR 20261022111812).
@@ -17841,12 +19239,72 @@ type SealDomainProbe struct {
 	UpdatedAt  pgtype.Timestamptz
 }
 
+type SecretDeveloperOpenAudit struct {
+	ID        int64
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Scope     string
+	UserID    pgtype.UUID
+	Entries   int32
+	OpenedAt  pgtype.Timestamptz
+}
+
 type SecretGrant struct {
 	AppID           pgtype.UUID
 	NodeID          pgtype.UUID
 	GrantedByNodeID pgtype.UUID
 	GrantedAt       pgtype.Timestamptz
 	ExpiresAt       pgtype.Timestamptz
+}
+
+type SecretGroup struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+	CreatedBy pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+type SecretGroupLink struct {
+	ID              pgtype.UUID
+	GroupID         pgtype.UUID
+	AccountID       pgtype.UUID
+	TargetKind      string
+	ProjectID       pgtype.UUID
+	EnvironmentSlug pgtype.Text
+	AppID           pgtype.UUID
+	Scope           pgtype.Text
+	CreatedBy       pgtype.UUID
+	CreatedAt       pgtype.Timestamptz
+}
+
+type SecretGroupValue struct {
+	GroupID       pgtype.UUID
+	AccountID     pgtype.UUID
+	Key           string
+	Ciphertext    []byte
+	Kid           string
+	ValueHash     string
+	SecretVersion int64
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+	// ADR-20261205144951: when the sealed value last changed (not a reseal); NULL for values last written before it, read as updated_at.
+	ValueChangedAt pgtype.Timestamptz
+}
+
+type SecretGroupValueVersion struct {
+	ID             int64
+	GroupID        pgtype.UUID
+	AccountID      pgtype.UUID
+	Key            string
+	Ciphertext     []byte
+	Kid            string
+	ValueHash      string
+	SecretVersion  int64
+	ReplacedBy     string
+	ReplacedAt     pgtype.Timestamptz
+	ValueChangedAt pgtype.Timestamptz
 }
 
 type SecretOpenAudit struct {
@@ -17857,6 +19315,27 @@ type SecretOpenAudit struct {
 	Entries  int32
 	OpenedAt pgtype.Timestamptz
 	JobID    pgtype.UUID
+}
+
+// Weekly secret rotation digests mailed, one per owner, recipient and ISO week; written only by apid.
+type SecretRotationDigestNotice struct {
+	OwnerAccountID     pgtype.UUID
+	RecipientAccountID pgtype.UUID
+	WeekStart          pgtype.Date
+	MailedAt           pgtype.Timestamptz
+}
+
+// ADR-20261205144951: rotate-every policies for sealed keys; apid is the only writer.
+type SecretRotationPolicy struct {
+	AccountID  pgtype.UUID
+	TargetKind string
+	TargetID   pgtype.UUID
+	Scope      string
+	Key        string
+	EveryDays  int32
+	CreatedBy  pgtype.UUID
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type SecretVerificationAudit struct {
@@ -17903,6 +19382,16 @@ type ServiceRecovery struct {
 	Failures      int32
 	NextAttemptAt pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+}
+
+type ServingReleaseEventRoutingWindow struct {
+	WindowID        pgtype.UUID
+	DeploymentID    pgtype.UUID
+	AppID           pgtype.UUID
+	AccountID       pgtype.UUID
+	Slug            string
+	Revision        int32
+	RoutingRevision int64
 }
 
 type Session struct {
@@ -17992,6 +19481,7 @@ type SnapshotRuntimeConfigReceipt struct {
 	AllSecrets            bool
 	SecretRefs            []byte
 	SidecarSecretVersions []byte
+	ProjectConfig         []byte
 }
 
 // Per-(account, app, day) byte totals from snapshots.mem_bytes + disk_bytes + overlay staging. Source: pkg/meter/storage.go cron tick. ADR-049 §B.3. Informational only — not billed today; the future "Pro plan 1 GB included" PR consumes this surface.
@@ -18173,6 +19663,7 @@ type StoredWorkflow struct {
 	TestSuite        []byte
 	TestReport       []byte
 	EnvironmentID    pgtype.UUID
+	EnvironmentKey   pgtype.UUID
 }
 
 type StoredWorkflowFailureGuard struct {
@@ -18208,22 +19699,24 @@ type StoredWorkflowFailurePolicy struct {
 }
 
 type StoredWorkflowLiveBaselinePromotion struct {
-	PromotionID  pgtype.UUID
-	AppID        pgtype.UUID
-	Name         string
-	BaselineName string
-	Revision     int64
-	SuiteID      pgtype.UUID
-	Receipt      []byte
-	PromotedAt   pgtype.Timestamptz
+	PromotionID    pgtype.UUID
+	AppID          pgtype.UUID
+	Name           string
+	BaselineName   string
+	Revision       int64
+	SuiteID        pgtype.UUID
+	Receipt        []byte
+	PromotedAt     pgtype.Timestamptz
+	EnvironmentKey pgtype.UUID
 }
 
 type StoredWorkflowLiveBaselineRetirement struct {
-	RetirementID pgtype.UUID
-	AppID        pgtype.UUID
-	Name         string
-	BaselineName string
-	Receipt      []byte
+	RetirementID   pgtype.UUID
+	AppID          pgtype.UUID
+	Name           string
+	BaselineName   string
+	Receipt        []byte
+	EnvironmentKey pgtype.UUID
 }
 
 type StoredWorkflowLiveSuite struct {
@@ -18237,6 +19730,7 @@ type StoredWorkflowLiveSuite struct {
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 	Managed          bool
+	EnvironmentKey   pgtype.UUID
 }
 
 type StoredWorkflowLiveVerification struct {
@@ -18253,6 +19747,7 @@ type StoredWorkflowLiveVerification struct {
 	RequestFingerprint []byte
 	Report             []byte
 	CreatedAt          pgtype.Timestamptz
+	EnvironmentKey     pgtype.UUID
 }
 
 type StoredWorkflowPublishPolicy struct {
@@ -18283,6 +19778,7 @@ type StoredWorkflowRevision struct {
 	PublishedByApiKeyID  pgtype.UUID
 	CheckEvidence        []byte
 	EnvironmentID        pgtype.UUID
+	EnvironmentKey       pgtype.UUID
 }
 
 type StripePushDedupe struct {

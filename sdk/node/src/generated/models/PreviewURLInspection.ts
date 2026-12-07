@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Select a private preview workload and an app-relative request to inspect.
+ */
 export type PreviewURLInspection = {
   /**
    * Gregale preview URL including the route or exact dashboard preview deployment link.
@@ -13,11 +16,11 @@ export type PreviewURLInspection = {
   path?: string;
   method?: 'GET' | 'HEAD';
   /**
-   * Capture request diagnostics for this preview response.
+   * Capture request diagnostics when issuing the preview URL check.
    */
   trace?: boolean;
   /**
-   * Optional app UUIDs that restrict both the preview root and selected workload.
+   * Optional app UUIDs restricting the preview root and inspected workload.
    */
   allowed_workload_app_ids?: Array<string>;
 };

@@ -102,6 +102,11 @@ const CapabilityPreviewBrowserCheck = "preview-browser-check"
 const CapabilityProductionSmoke = "production-smoke"
 const CapabilityStagedDeploymentCheck = "staged-deployment-check"
 
+// CapabilityLogWindowRead is intentionally opt-in, with a distinct audience
+// that can never be exchanged for a deploy bearer.
+const CapabilityLogWindowRead = "log-window-read"
+const LogWindowAudience = "gregale-ci-logs"
+
 // OIDCBearerScopes is the default closed scope set for an OIDC-derived
 // bearer. The historical default remains deploy-only.
 func OIDCBearerScopes() []string {
@@ -124,6 +129,8 @@ func OIDCBearerScopesForCapability(capability string) ([]string, error) {
 		return []string{api.ScopePreviewsVerify}, nil
 	case CapabilityPreviewBrowserCheck, CapabilityProductionSmoke, CapabilityStagedDeploymentCheck:
 		return nil, nil // Handles the request directly without issuing a bearer.
+	case CapabilityLogWindowRead:
+		return []string{api.ScopeLogsWindowRead}, nil
 	default:
 		return nil, errors.New("unsupported OIDC capability")
 	}

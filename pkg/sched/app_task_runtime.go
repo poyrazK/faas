@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/rehearsalcommand"
 	"github.com/onebox-faas/faas/pkg/rehearsalrecorder"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -111,6 +112,12 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 	if err != nil {
 		return ResolvedAppTaskRuntime{}, withAppTaskStage("placement", err)
 	}
+	// ADR-20261204195146: a developer layer still uploading boots only where
+	// it is.
+	placementRequest, err = e.pinPendingLayer(ctx, placementRequest, app, dep)
+	if err != nil {
+		return ResolvedAppTaskRuntime{}, withAppTaskStage("placement", err)
+	}
 	placement, err := e.choosePlacementLocked(ctx, placementRequest)
 	if err != nil {
 		return ResolvedAppTaskRuntime{}, withAppTaskStage("placement", err)
@@ -148,7 +155,9 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 			return ResolvedAppTaskRuntime{}, err
 		}
 	}
-	migration := task.Kind == state.AppTaskKindRelease
+	// Release and schema tasks receive migration credentials (ADR-1448,
+	// ADR-20261201151132).
+	migration := task.Kind.ChangesSchema()
 	if recorder, ok := e.store.(state.ProjectMigrationTaskRuntimeStore); ok && !migration {
 		contract, readErr := recorder.ProjectMigrationTaskIsContract(ctx, task)
 		if readErr != nil {
@@ -159,6 +168,12 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 	runtimeValues, err := e.loadRuntimeDeploymentValuesForTask(ctx, app, dep, migration)
 	if err != nil {
 		return ResolvedAppTaskRuntime{}, withAppTaskStage("sealed_env", fmt.Errorf("sched: resolve app task sealed env: %w", err))
+	}
+	if task.Kind == state.AppTaskKindSchema {
+		runtimeValues.MainSecrets.Entries, err = schemaTaskSealedEnv(task, runtimeValues.MainSecrets.Entries)
+		if err != nil {
+			return ResolvedAppTaskRuntime{}, withAppTaskStage("sealed_env", err)
+		}
 	}
 	if recorder, ok := e.store.(state.ProjectMigrationTaskRuntimeStore); ok {
 		if err := recorder.BindProjectMigrationTaskRuntime(ctx, task, runtimeValues.ConfigFence); err != nil {
@@ -188,7 +203,7 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 		StartupDeadlineS: startupDeadlineForApp(app, acct.Plan), ExecutionMode: executionModeForApp(app),
 		Plan: acct.Plan, AccountID: acct.ID, AppID: app.ID, DeploymentID: dep.ID,
 		SealedEnv: runtimeValues.MainSecrets.Entries,
-		APIEnv: e.withWorkloadS3Env(app, e.withPublicAPIURL(appendPlatformIdentity(apiEnv,
+		APIEnv: e.withWorkloadS3Env(app, e.withPublicAPIURL(app, appendPlatformIdentity(apiEnv,
 			app, dep, acct, placement.NodeID, request.ID, placement.Region))),
 		EgressAllowlist:     prefixesToCIDRStrings(app.EgressAllowlist),
 		EgressPorts:         app.EgressPorts,
@@ -266,11 +281,16 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 			return ResolvedAppTaskRuntime{}, err
 		}
 	}
+	var releaseBindings state.ReleasePostgresBindings
+	if task.Kind.ChangesSchema() {
+		releaseBindings = runtimeValues.releasePostgresBindings(true)
+	}
 	return ResolvedAppTaskRuntime{
-		publish:   publish,
-		retire:    retire,
-		NodeID:    placement.NodeID,
-		RuntimeID: runtimeID,
+		releaseBindings: releaseBindings,
+		publish:         publish,
+		retire:          retire,
+		NodeID:          placement.NodeID,
+		RuntimeID:       runtimeID,
 		Spec: AppTaskRestoreSpec{Instance: runtimeID, DeploymentID: dep.ID, App: spec,
 			RequireServiceCallerIdentity: task.BindingVerification != nil && task.BindingVerification.ManagedService != nil},
 		release: func() {
@@ -290,4 +310,24 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 			return nil
 		},
 	}, nil
+}
+
+// schemaTaskSealedEnv keeps only the migration credential a schema run names
+// (ADR-20261201151132 §3): the task VM receives that one secret and no other
+// app or project secret.
+func schemaTaskSealedEnv(task state.AppTask, entries []fcvm.SealedEnvEntry) ([]fcvm.SealedEnvEntry, error) {
+	args, ok := api.ParseAppTaskSQLCommand(task.Command)
+	if !ok || task.CommandShell {
+		return nil, errors.New("sched: schema task command is not the SQL built-in")
+	}
+	var kept []fcvm.SealedEnvEntry
+	for _, entry := range entries {
+		if entry.Key == args.EnvKey {
+			kept = append(kept, entry)
+		}
+	}
+	if len(kept) == 0 {
+		return nil, fmt.Errorf("sched: schema task credential %s is not delivered to this deployment scope", args.EnvKey)
+	}
+	return kept, nil
 }

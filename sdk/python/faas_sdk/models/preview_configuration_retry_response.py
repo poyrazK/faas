@@ -16,6 +16,8 @@ T = TypeVar("T", bound="PreviewConfigurationRetryResponse")
 
 @_attrs_define
 class PreviewConfigurationRetryResponse:
+    """The result of a preview setup retry for the pinned PR revision."""
+
     root_slug: str
     commit_sha: str
     status: PreviewConfigurationRetryResponseStatus

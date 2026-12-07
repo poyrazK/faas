@@ -13,9 +13,9 @@ class PreviewBrowserRequirement:
     """Current passing browser check to require for the project. Provide this field on its own in the policy patch."""
 
     preview: str
-    """ Root PR preview slug for the app. """
+    """Root PR preview slug for the app."""
     check_id: str
-    """ ID of the current passing browser check. """
+    """ID of the current passing browser check."""
 
     def to_dict(self) -> dict[str, Any]:
         preview = self.preview

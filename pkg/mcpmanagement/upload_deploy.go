@@ -77,11 +77,17 @@ func (m *management) planUploadDeploy(ctx context.Context, args planUploadDeploy
 	if args.FirstDeploy && args.CreateOnly {
 		return nil, invalid("invalid_argument", "first_deploy requires a source deployment")
 	}
+	deployArgs := planLocalDeployArgs{uploaded: true, firstDeploy: args.FirstDeploy, App: args.App, Reason: args.Reason, CreateOnly: args.CreateOnly}
+	target, err := m.preflightDirectoryDeploy(ctx, deployArgs)
+	if err != nil {
+		return nil, err
+	}
 	dir, err := m.uploadedProject(args.App, args.UploadID, args.Files)
 	if err != nil {
 		return nil, err
 	}
-	plan, err := m.planDirDeploy(ctx, dir, planLocalDeployArgs{uploaded: true, firstDeploy: args.FirstDeploy, Path: dir, App: args.App, Reason: args.Reason, CreateOnly: args.CreateOnly})
+	deployArgs.Path = dir
+	plan, err := m.planDirDeployWithTarget(ctx, dir, deployArgs, target)
 	if err != nil {
 		m.opts.uploads.removeDir(dir)
 		return nil, err

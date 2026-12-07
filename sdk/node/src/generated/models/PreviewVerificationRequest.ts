@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Select the exact private preview deployment and HTTP path to verify.
+ */
 export type PreviewVerificationRequest = {
   /**
    * Full pull request head SHA.

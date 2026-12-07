@@ -17,12 +17,39 @@ import (
 	"github.com/onebox-faas/faas/pkg/dataapi/clientgen"
 )
 
-func cmdDataAPI(args []string) int {
-	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale data-api <connect|write-readiness|write-check|create|delete|deploy|configure|server-key|usage|live|storage|hooks|types|diff|check|refresh|sync|status|rotation|health|replay|diagnostics|dev|install|onboard|integrate|migration|fixture|explain|verify|transaction>", "data-api")
+// dataAPIEverydayUsage lists the verbs `gregale data-api` shows; the rest
+// live under `data-api advanced` (ADR-20261129120500).
+const dataAPIEverydayUsage = "usage: gregale data-api <create|deploy|delete|configure|status|health|diagnostics|usage|types|sync|policy|search|server-key|live|storage|hooks|dev|onboard|integrate|advanced>"
+
+// dataAPIAdvancedVerbs run under `data-api advanced`. Their earlier
+// top-level names keep dispatching, so scripts and CI do not break.
+var dataAPIAdvancedVerbs = []string{"connect", "write-readiness", "write-check", "rotation", "transaction", "verify", "explain", "fixture", "migration", "install", "check", "diff", "refresh", "replay"}
+
+func cmdDataAPIAdvanced(args []string) int {
+	if len(args) == 0 || !slices.Contains(dataAPIAdvancedVerbs, args[0]) {
+		PrintUsage(os.Stderr, "usage: gregale data-api advanced <"+strings.Join(dataAPIAdvancedVerbs, "|")+">", "data-api")
 		return 1
 	}
+	return cmdDataAPI(args)
+}
+
+func cmdDataAPI(args []string) int {
+	if len(args) == 0 {
+		PrintUsage(os.Stderr, dataAPIEverydayUsage, "data-api")
+		return 1
+	}
+	// Earlier tree spellings of verbs now under `advanced` (`data-api write
+	// readiness`, `data-api rotation check`) keep running their command.
+	if args[0] != "advanced" {
+		if alias, used, ok := matchCliTreeAlias(append([]string{"data-api", "advanced"}, args...)); ok && used > 2 {
+			if rewritten := joinTreeRewrite(alias, args[used-2:]); len(rewritten) > 1 && rewritten[1] == "advanced" {
+				return cmdDataAPI(rewritten[1:])
+			}
+		}
+	}
 	switch args[0] {
+	case "advanced":
+		return cmdDataAPIAdvanced(args[1:])
 	case "connect":
 		return cmdDataAPIConnect(args[1:])
 	case "write-readiness":
@@ -85,8 +112,20 @@ func cmdDataAPI(args []string) int {
 		return cmdDataAPIDeploy(args[1:])
 	case "sync":
 		return cmdDataAPISync(args[1:])
+	case "policy":
+		return cmdDataAPIPolicy(args[1:])
+	case "search":
+		return cmdDataAPISearch(args[1:])
+	case "cron":
+		return cmdDataAPICron(args[1:])
+	case "agents":
+		return cmdDataAPIAgents(args[1:])
+	case "history":
+		return cmdDataAPIHistory(args[1:])
+	case "insights":
+		return cmdDataAPIInsights(args[1:])
 	default:
-		return printErr("Unknown Data API command", fmt.Errorf("use connect, write readiness, write check, create, delete, deploy, configure, server-key, usage, live, storage, hooks, types, diff, refresh, sync, status, rotation, health, replay, diagnostics, check, dev, install, onboard, integrate, migration, fixture, explain, verify or transaction"))
+		return printErr("Unknown Data API command", fmt.Errorf("use create, deploy, delete, configure, status, health, diagnostics, usage, types, sync, policy, search, cron, agents, history, insights, server-key, live, storage, hooks, dev, onboard, integrate, or advanced for qualification and recovery tools"))
 	}
 }
 
@@ -175,11 +214,12 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	audience := fs.String("audience", "", "required application JWT audience")
 	origins := fs.String("origins", "", "comma-separated allowed browser origins")
 	resume := fs.Bool("resume", false, "resume configuration and deployment of an existing app")
-	authApp := unreleasedStringFlag(fs, "auth", "Auth app whose tokens to verify (replaces --issuer, --jwks-url and --audience)")
+	authApp := unreleasedStringFlagContext(ctx, fs, "auth", "Auth app whose tokens to verify (default: the database's or account's only Auth app)")
 	publicRead := fs.String("public-read", "", "comma-separated schema.relation list readable without a token")
 	publicRPC := fs.String("public-rpc", "", "comma-separated schema.function list callable without a token by GET")
 	aggregates := fs.Bool("aggregates", false, "enable aggregate queries (also enables the SQL deadline)")
-	migrations := fs.String("migrations", "", "single-app project: migration directory run as this app's release task")
+	migrations := fs.String("migrations", "", "migration directory run as this app's release task (default ./migrations when present)")
+	separateMigrations := fs.Bool("separate-migrations", false, "apply migrations from a separate app instead of this app's release task (needed for coordinated refresh)")
 	releaseCommand := fs.String("release-command", dataAPIDefaultReleaseCommand, "single-app release command run with "+dataAPIMigrationEnv)
 	if err := fs.Parse(normalizeDataAPITypeArgs(args)); err != nil {
 		return 1
@@ -197,7 +237,11 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	if *authApp != "" && (*issuer != "" || *jwks != "" || *audience != "") {
 		return printErr("Invalid flags", errors.New("--auth replaces --issuer, --jwks-url and --audience; pass one or the other"))
 	}
-	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || *database == "" || (!*readOnly && *schema != "api") || (*readOnly && *schema != "public") || api.ValidateScope(*scope) != nil || (*authApp == "" && !explicitIssuer) {
+	// With application Auth on and no verifier named, the API verifies the
+	// account's Gregale Auth app (ADR-20261129120500). Partial issuer flags
+	// stay a usage error rather than silently switching to Auth.
+	defaultAuth := applicationAuthForAccountContext(ctx) && *authApp == "" && *issuer == "" && *jwks == "" && *audience == "" && !*resume
+	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || *database == "" || (!*readOnly && *schema != "api") || (*readOnly && *schema != "public") || api.ValidateScope(*scope) != nil || (*authApp == "" && !explicitIssuer && !defaultAuth) {
 		PrintUsage(os.Stderr, dataAPICreateUsage(), "data-api")
 		return 1
 	}
@@ -206,6 +250,15 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	}
 	if *publicRPC != "" && !validDataAPIPublicRPC(*publicRPC) {
 		return printErr("Invalid --public-rpc", fmt.Errorf("list at most %d unique schema.function names", api.DataAPIPublicRPCMaxFunctions))
+	}
+	// One app serves the API and runs migrations as its release task unless
+	// the schema is owned elsewhere (ADR-20261129120500).
+	singleApp, err := dataAPICreateSingleApp(fs, *migrations, *separateMigrations, *readOnly)
+	if err != nil {
+		return printErr("Invalid flags", err)
+	}
+	if *migrations == "" && singleApp && dataAPILocalMigrationsDir(fs.Arg(0)) {
+		*migrations = dataAPIDefaultMigrationsDir
 	}
 	if *migrations != "" {
 		if _, err := checkedDataAPIMigrations(*migrations, *releaseCommand); err != nil {
@@ -234,6 +287,20 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	}
 	if db.State != "ready" {
 		return printErr("Database unavailable", errors.New("the managed database must be ready"))
+	}
+	if defaultAuth {
+		slug, err := defaultDataAPIAuthApp(ctx, client, db.ID)
+		if err != nil {
+			return printErr("No token verifier chosen", err)
+		}
+		resolved, err := resolveAuthIssuer(ctx, client, slug)
+		if err != nil {
+			return printErr("Could not resolve the Auth app", err)
+		}
+		*issuer, *jwks, *audience = resolved.Issuer, resolved.JWKSURL, resolved.Audience
+		if !jsonOutput {
+			fmt.Fprintf(os.Stderr, "Verifying tokens from Auth app %s (pass --auth or --issuer to choose another)\n", slug)
+		}
 	}
 	// Check the backend offers data_api credentials before creating anything.
 	// On production-us the command created an app first and only then failed
@@ -272,19 +339,28 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	if origin, ok := dataAPIUsageURL(client.BaseURL()); ok {
 		settings[dataAPIUsageURLKey] = origin
 	}
+	// Query shapes (operators and column names, never values) are on for new
+	// APIs so `data-api insights` has something to rank (ADR-20261130200000).
+	settings["DATA_API_QUERY_SHAPES"] = "1"
 	if *aggregates {
 		settings["DATA_API_SQL_DEADLINE"], settings["DATA_API_AGGREGATES"] = "1", "1"
 	}
 	if err := configureDataAPI(ctx, client, app, db.ID, *scope, settings, hooks.binding); err != nil {
 		return printErr("Data API configuration failed; the app is retained for recovery", err)
 	}
-	if *migrations != "" {
+	if singleApp {
 		if err := attachDataAPIMigrationBinding(ctx, client, app, db.ID, *scope); err != nil {
 			return printErr("Migration binding failed; the app is retained for recovery", err)
 		}
+	}
+	if *migrations != "" {
 		return deploySingleAppDataAPI(ctx, client, app.Slug, *scope, *migrations, *releaseCommand, "15m")
 	}
-	return deployDataAPIRuntime(ctx, client, app.Slug, *scope, "", hooks.deployment)
+	code := deployDataAPIRuntime(ctx, client, app.Slug, *scope, "", hooks.deployment)
+	if code == 0 && singleApp && !jsonOutput {
+		fmt.Fprintf(os.Stderr, "Next: add numbered SQL migrations and ship them with `gregale data-api deploy %s` from the directory holding migrations/ (start from `gregale init --template data-api-starter`).\n", app.Slug)
+	}
+	return code
 }
 
 func configureDataAPI(ctx context.Context, client *api.Client, app api.AppResponse, database, scope string, settings map[string]string, callbacks ...func(api.ManagedPostgresBinding) error) error {
@@ -292,7 +368,7 @@ func configureDataAPI(ctx context.Context, client *api.Client, app api.AppRespon
 	if settings["DATA_API_READ_ONLY"] == "true" {
 		access = "read_only"
 	}
-	binding, err := client.CreateManagedPostgresBinding(api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("data-api", app.ID, database, scope)), database, api.CreateManagedPostgresBindingRequest{AppID: app.ID, Scope: scope, EnvironmentKey: "DATABASE_URL", Access: access})
+	binding, err := createDataAPIBinding(ctx, client, database, addResourceIdempotencyKey("data-api", app.ID, database, scope), api.CreateManagedPostgresBindingRequest{AppID: app.ID, Scope: scope, EnvironmentKey: "DATABASE_URL", Access: access})
 	if err != nil {
 		return err
 	}
@@ -340,7 +416,7 @@ func configureDataAPI(ctx context.Context, client *api.Client, app api.AppRespon
 		}
 	}
 	// Optional owner opt-ins are stored only when requested; absence keeps them off.
-	for _, key := range []string{"DATA_API_ALLOWED_ORIGINS", "DATA_API_PUBLIC_READ", "DATA_API_PUBLIC_RPC", "DATA_API_SQL_DEADLINE", "DATA_API_AGGREGATES", dataAPIUsageURLKey} {
+	for _, key := range []string{"DATA_API_ALLOWED_ORIGINS", "DATA_API_PUBLIC_READ", "DATA_API_PUBLIC_RPC", "DATA_API_SQL_DEADLINE", "DATA_API_AGGREGATES", "DATA_API_QUERY_SHAPES", dataAPIUsageURLKey} {
 		if settings[key] == "" {
 			continue
 		}

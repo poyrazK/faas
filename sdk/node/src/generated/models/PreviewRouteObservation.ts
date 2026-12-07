@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { PreviewRequestLookup } from './PreviewRequestLookup.js';
+/**
+ * An HTTP observation tied to one deployment and commit.
+ */
 export type PreviewRouteObservation = (PreviewRequestLookup & {
   commit_sha: string;
   http_status: number;

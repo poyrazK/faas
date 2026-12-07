@@ -13,6 +13,8 @@ T = TypeVar("T", bound="PreviewFixTrackingOptions")
 
 @_attrs_define
 class PreviewFixTrackingOptions:
+    """Select which recorded preview failure and proposed fix to track."""
+
     publish_comparison: bool | Unset = UNSET
     """Approve publication of the verified comparison on the existing GitHub preview check. A later tracking
     request without this option preserves the approval."""

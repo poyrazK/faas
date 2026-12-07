@@ -18,6 +18,8 @@ T = TypeVar("T", bound="PreviewVerificationResponse")
 
 @_attrs_define
 class PreviewVerificationResponse:
+    """The response check recorded against a specific preview deployment and commit."""
+
     root_slug: str
     commit_sha: str
     deployment_id: str
@@ -25,11 +27,11 @@ class PreviewVerificationResponse:
     verified: bool
     checked_at: datetime.datetime
     review_url: str | Unset = UNSET
-    """ Signed-in dashboard link to the exact deployment after a successful check. """
+    """Signed-in dashboard link to the exact deployment after a successful check."""
     checked_path: str | Unset = UNSET
-    """ Checked application path when it has no query parameters. """
+    """Checked application path when it has no query parameters."""
     diagnostics: PreviewVerificationDiagnostics | Unset = UNSET
-    """ Signed-in evidence and read-only lookup for an automatic preview check's original failed response. """
+    """Signed-in evidence and read-only lookup for an automatic preview check's original failed response."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

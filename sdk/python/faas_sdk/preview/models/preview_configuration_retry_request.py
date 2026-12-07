@@ -13,6 +13,8 @@ T = TypeVar("T", bound="PreviewConfigurationRetryRequest")
 
 @_attrs_define
 class PreviewConfigurationRetryRequest:
+    """Identify the PR head whose preview setup should be retried."""
+
     commit_sha: str
     parent_app: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

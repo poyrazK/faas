@@ -85,7 +85,8 @@ func testBackgroundSandboxReceipt(t *testing.T, proposal bool) {
 			}
 			_ = json.NewEncoder(w).Encode(sandboxproto.ExecResult{Handle: "fixture-command"})
 		case "GET " + session + "/exec/fixture-command":
-			_ = json.NewEncoder(w).Encode(sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: "fixture-command"},
+			code := 0
+			_ = json.NewEncoder(w).Encode(sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: "fixture-command", ExitCode: &code},
 				Stdout: payload, StdoutOffset: int64(len(payload))})
 		default:
 			t.Errorf("unexpected sandbox request %s %s", r.Method, r.URL.Path)

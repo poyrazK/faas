@@ -64,6 +64,27 @@ type SandboxAdmission struct {
 	// WorkspaceKey is the persisted workspace the session starts from
 	// (ADR-20261027090013 step 7).
 	WorkspaceKey string
+	// BrowserProfile is the browser session's profile (ADR-20261128180713
+	// §2): vmmd loads it before booted and saves it when read_write.
+	BrowserProfile *SandboxBrowserProfile
+	// BrowserRecording records the browser (ADR-20261201081510 §1).
+	BrowserRecording *SandboxBrowserRecording
+	// EgressProxyID and EgressProxySealed are a web session's customer
+	// egress proxy, sealed by apid; vmmd opens it (ADR-20261202083459 §1).
+	EgressProxyID     string
+	EgressProxySealed []byte
+	// Locale is a browser session's locale, timezone and location
+	// (ADR-20261204171327 §3).
+	Locale api.SandboxLocaleSettings
+	// Device is a browser session's viewport and user agent
+	// (ADR-20261205144118 §3).
+	Device api.SandboxDeviceSettings
+	// CaptureBodies keeps bodies in the browser's network capture
+	// (ADR-20261206083500 §3).
+	CaptureBodies bool
+	// Dialogs is how the browser answers its pages' JavaScript dialogs
+	// (ADR-20261206152828 §2); "" is auto.
+	Dialogs string
 	// ImageKey is the seller image's full-rootfs artifact the session
 	// boots in place of the platform sandbox layer; vmmd checks its shape.
 	ImageKey string
@@ -199,6 +220,9 @@ type SandboxBooted struct {
 	BootMs       int64
 	Actions      bool
 	EgressPolicy bool
+	// EgressProxy: the VM leaves through its customer egress proxy
+	// (ADR-20261202083459 §1).
+	EgressProxy bool
 	// Reattached: the running VM took the new stream (ADR-20261122132055
 	// §7); nothing booted.
 	Reattached bool
@@ -222,6 +246,45 @@ type SandboxAction struct {
 	MaxOutputBytes int64
 	// Screenshot has vmmd also store the viewport (ADR-20261117065818 §5).
 	Screenshot bool
+	// Values, WaitFor, WaitMS, Paths and Tab are the fields of the kinds
+	// ADR-20261128180713 §3 adds: select, wait, upload and the tab kinds.
+	Values  []string
+	WaitFor string
+	WaitMS  int64
+	Paths   []string
+	Tab     int
+	// Desktop is a desktop_ kind's fields (ADR-20261124075005 amendment 4).
+	Desktop *SandboxDesktopAction
+	// MCPTool and MCPArguments are an mcp action's Playwright MCP call
+	// (ADR-20261202083459 §4).
+	MCPTool      string
+	MCPArguments string
+	// Capture is a capture read's fields (ADR-20261206083500 §4).
+	Capture *api.SandboxBrowserCapture
+	// Dialog answers the tab's open JavaScript dialog, or the first one the
+	// action opens (ADR-20261206152828 §3).
+	Dialog *api.SandboxBrowserDialogAnswer
+}
+
+// SandboxDesktopAction is a desktop action's fields, relayed as agentd
+// sent them; vmmd validates them.
+type SandboxDesktopAction struct {
+	X, Y, ToX, ToY int
+	HasPoint       bool
+	Button         string
+	Double         bool
+	Triple         bool
+	Amount         int
+	Keys           []string
+	App            string
+	AppArgs        []string
+	Target         string
+	SettleMS       int
+	// ADR-20261124075005 amendment 9: an element action's Ref and
+	// ElementAction, a tree's Scope.
+	Ref           int
+	ElementAction string
+	Scope         string
 }
 
 // SandboxActionDone is a browser action's end as vmmd reports it.
@@ -273,6 +336,26 @@ type SandboxSpec struct {
 	// Browser has vmmd start the sandbox browser as the session's commands,
 	// and makes the warm snapshot the browser shape's (ADR-20261116182615).
 	Browser bool
+	// BrowserProfile is the browser's profile (ADR-20261128180713 §2).
+	BrowserProfile *SandboxBrowserProfile
+	// BrowserRecording records the browser (ADR-20261201081510 §1).
+	BrowserRecording *SandboxBrowserRecording
+	// EgressProxyID and EgressProxySealed are the session's customer
+	// egress proxy (ADR-20261202083459 §1).
+	EgressProxyID     string
+	EgressProxySealed []byte
+	// Locale is the browser's locale, timezone and location
+	// (ADR-20261204171327 §3).
+	Locale api.SandboxLocaleSettings
+	// Device is the browser's viewport and user agent
+	// (ADR-20261205144118 §3).
+	Device api.SandboxDeviceSettings
+	// CaptureBodies keeps bodies in the browser's network capture
+	// (ADR-20261206083500 §3).
+	CaptureBodies bool
+	// Dialogs is how the browser answers its pages' JavaScript dialogs
+	// (ADR-20261206152828 §2); "" is auto.
+	Dialogs string
 	// Task is the session's sandbox task, if it is one.
 	Task *SandboxTask
 	// EgressAllow and EgressDeny are the session's domain policy.
@@ -329,6 +412,60 @@ var (
 	SandboxClose  = SandboxControl{Op: SandboxOpClose}
 )
 
+// SandboxBrowserProfile is a browser session's profile (ADR-20261128180713
+// §2): where its current archive is and the sealed key that opens it (none
+// for a profile never saved), how the session holds it, and at most how
+// much is unpacked.
+type SandboxBrowserProfile struct {
+	ProfileID  string
+	Mode       string
+	StorageKey string
+	SealedKey  []byte
+	MaxBytes   int64
+	// OwnerID is the profile's owner namespace, an organization's for an
+	// org profile (ADR-20261203195815 §1); empty is the session's account.
+	OwnerID string
+	// Kind is "desktop" for a desktop profile (ADR-20261124075005
+	// amendment 10), empty for a browser profile.
+	Kind string
+}
+
+// SandboxBrowserRecording is a browser session's recording
+// (ADR-20261201081510 §1): MaxBytes is what it may still store; a new VM
+// continues it at FirstSegment and OffsetMS.
+type SandboxBrowserRecording struct {
+	MaxBytes     int64
+	FirstSegment int
+	OffsetMS     int64
+}
+
+// Persist kinds: what a persist writes.
+const (
+	SandboxPersistWorkspace        = ""
+	SandboxPersistBrowserProfile   = "browser_profile"
+	SandboxPersistBrowserRecording = "browser_recording"
+)
+
+// SandboxPersistRequest is vmmd's request for room for one persist: a
+// workspace, a browser profile save or a recording segment (kind).
+type SandboxPersistRequest struct {
+	RequestID string
+	Kind      string
+	// Segment is a browser_recording persist's segment.
+	Segment *SandboxRecordingSegment
+}
+
+// SandboxRecordingSegment is one closed recording segment
+// (ADR-20261201081510 §4).
+type SandboxRecordingSegment struct {
+	N         int
+	StartMS   int64
+	EndMS     int64
+	Frames    int
+	Bytes     int64
+	Truncated bool
+}
+
 // SandboxPersistGrant is agentd's answer to a persist request: a reserved
 // snapshot, or Refusal, a problem as JSON.
 type SandboxPersistGrant struct {
@@ -347,6 +484,8 @@ type SandboxPersistDone struct {
 	Bytes      int64
 	SHA256     string
 	Failed     bool
+	// SealedKey is a browser profile save's sealed crashcrypt key.
+	SealedKey []byte
 }
 
 // SandboxPersistRecorded is agentd's record of a written archive.
@@ -369,8 +508,9 @@ type SandboxHooks struct {
 	Frozen        func(ctx context.Context) error
 	FreezeRefused func(ctx context.Context, reason string) error
 	Thawed        func(ctx context.Context) error
-	// PersistRequested and PersistDone relay a workspace persist's events.
-	PersistRequested func(ctx context.Context, requestID string) error
+	// PersistRequested and PersistDone relay a persist's events: a
+	// workspace's, a browser profile save's or a recording segment's.
+	PersistRequested func(ctx context.Context, r SandboxPersistRequest) error
 	PersistDone      func(ctx context.Context, d SandboxPersistDone) error
 	// Usage relays vmmd's cumulative usage of the session VM
 	// (ADR-20261027090013 step 11).
@@ -462,7 +602,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	if err != nil {
 		return err
 	}
-	req := Request{Instance: SandboxInstanceID(a.SandboxID), Plan: a.Plan, RAMMB: a.RAMMB, VCPU: a.VCPU, CPUMillicores: a.CPUMillicores}
+	req := Request{Instance: SandboxInstanceID(a.SandboxID), Plan: a.Plan, RAMMB: a.RAMMB, VCPU: a.VCPU, CPUMillicores: a.CPUMillicores, Sandbox: true}
 	if a.Base != "" {
 		// Bases are node-local: only the nodes that stage one boot it.
 		req.basePool = r.basePool
@@ -539,9 +679,10 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		BaseKey: baseKey, LayerKey: r.cfg.SandboxLayerKey, VCPU: a.VCPU, MemSizeMiB: a.RAMMB,
 		CPUMillicores: a.CPUMillicores, QuietPauseAfter: api.QuietPauseAfterMillis * time.Millisecond, Network: a.network(),
 		WorkspaceKey: a.WorkspaceKey, ImageKey: a.ImageKey, StartCmd: a.StartCmd, ReadyCmd: a.ReadyCmd, ReadyTimeout: a.ReadyTimeout,
-		Browser: a.Browser, Task: a.Task,
+		Browser: a.Browser, BrowserProfile: a.BrowserProfile, BrowserRecording: a.BrowserRecording, Task: a.Task,
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume,
-		Persistent: a.Persistent && a.Task == nil}
+		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
+		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, Persistent: a.Persistent && a.Task == nil}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
 		spec.Snapshot, spec.SessionCapture = &snap, true
@@ -602,8 +743,12 @@ func (r *AgentRunner) sandboxBaseKey(a SandboxAdmission) (string, error) {
 		return "", &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox base %q is not enabled on this schedd", a.Base)}
 	case len(r.basePool) == 0:
 		return "", &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox base %q has no node that stages it", a.Base)}
-	case a.ImageKey != "" || a.StartCmd != "" || a.Browser:
+	case a.ImageKey != "" || a.Browser:
 		return "", &AgentRunInvalidError{Reason: "a sandbox base goes with a preset session, without an image, template or browser"}
+	case (a.StartCmd != "" || a.ReadyCmd != "") && !storagekey.IsSandboxDesktopBase(key):
+		// Only the desktop's commands (agentd's constants) run on a base,
+		// after the boot or restore (ADR-20261124075005 amendment 2).
+		return "", &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox base %q runs no start or ready commands", a.Base)}
 	}
 	return key, nil
 }
@@ -731,8 +876,15 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		CpuMillicores: int32(spec.CPUMillicores), QuietPauseAfterMs: spec.QuietPauseAfter.Milliseconds(), NetworkMode: spec.Network,
 		WorkspaceKey: spec.WorkspaceKey, ImageKey: spec.ImageKey, StartCmd: spec.StartCmd, ReadyCmd: spec.ReadyCmd,
 		ReadyTimeoutMs: spec.ReadyTimeout.Milliseconds(), Snapshot: snapshotToProto(spec.Snapshot), Browser: spec.Browser,
-		Task:        sandboxTaskToProto(spec.Task),
-		EgressAllow: spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
+		BrowserProfile: browserProfileToVMMProto(spec.BrowserProfile),
+		Recording:      browserRecordingToVMMProto(spec.BrowserRecording),
+		EgressProxyId:  spec.EgressProxyID, EgressProxySealed: spec.EgressProxySealed,
+		Locale:               sandboxLocaleToVMMProto(spec.Locale),
+		Device:               sandboxDeviceToVMMProto(spec.Device),
+		BrowserCaptureBodies: spec.Browser && spec.CaptureBodies,
+		BrowserDialogs:       sandboxDialogsForVMM(spec),
+		Task:                 sandboxTaskToProto(spec.Task),
+		EgressAllow:          spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
 		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom,
 		VolumeGb:       int32(spec.Volume.GB), //nolint:gosec // G115: bounded by the plan's volume cap.
 		VolumeBackupId: spec.Volume.BackupID, VolumeBackupIntervalMs: spec.Volume.BackupEvery.Milliseconds(),
@@ -743,6 +895,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 	}
 	closed := make(chan struct{})
 	go func() {
+		closing := false
 		for {
 			select {
 			case <-streamCtx.Done():
@@ -750,6 +903,12 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 			case req, ok := <-control:
 				if !ok {
 					return
+				}
+				// After close only a persist's answers go on: vmmd saves a
+				// browser profile before it ends the stream
+				// (ADR-20261128180713 §2).
+				if closing && req.Op != SandboxOpPersistGrant && req.Op != SandboxOpPersistRecorded {
+					continue
 				}
 				msg := sandboxControlFrame(req)
 				if msg == nil {
@@ -759,8 +918,8 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 					return
 				}
 				if req == SandboxClose {
+					closing = true
 					close(closed)
-					return
 				}
 			}
 		}
@@ -806,7 +965,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.Booted != nil {
 				b := event.GetBooted()
 				err = hooks.Booted(ctx, SandboxBooted{Method: b.GetMethod().String(), BootMs: b.GetBootMs(), Actions: b.GetActions(), EgressPolicy: b.GetEgressPolicy(),
-					Reattached: b.GetReattached()})
+					EgressProxy: b.GetEgressProxy(), Reattached: b.GetReattached()})
 			}
 		case event.GetActivity() != nil:
 			if hooks.Activity != nil {
@@ -826,13 +985,13 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			err = call(hooks.Thawed)
 		case event.GetPersistRequested() != nil:
 			if hooks.PersistRequested != nil {
-				err = hooks.PersistRequested(ctx, event.GetPersistRequested().GetRequestId())
+				err = hooks.PersistRequested(ctx, persistRequestFromVMMProto(event.GetPersistRequested()))
 			}
 		case event.GetPersistDone() != nil:
 			if hooks.PersistDone != nil {
 				d := event.GetPersistDone()
 				err = hooks.PersistDone(ctx, SandboxPersistDone{RequestID: d.GetRequestId(), SnapshotID: d.GetSnapshotId(),
-					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed()})
+					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed(), SealedKey: d.GetSealedKey()})
 			}
 		case event.GetUsage() != nil:
 			if hooks.Usage != nil {
@@ -932,7 +1091,9 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Action{Action: &vmmdpb.RunSandboxAction{
 				ActionId: a.ID, Kind: a.Kind, Url: a.URL, Ref: int32(a.Ref), Text: a.Text, Submit: a.Submit, Key: a.Key,
 				Direction: a.Direction, MaxChars: int32(a.MaxChars), TimeoutMs: a.Timeout.Milliseconds(), MaxOutputBytes: a.MaxOutputBytes,
-				Screenshot: a.Screenshot}}}
+				Screenshot: a.Screenshot, Values: a.Values, WaitFor: a.WaitFor, WaitMs: a.WaitMS, Paths: a.Paths, Tab: int32(a.Tab),
+				Desktop: desktopActionToVMMD(a.Desktop), McpTool: a.MCPTool, McpArguments: a.MCPArguments,
+				Capture: sandboxCaptureToVMMProto(a.Capture), Dialog: sandboxDialogToVMMProto(a.Dialog)}}}
 		}
 	}
 	return nil
@@ -990,4 +1151,94 @@ func (r *AgentRunner) poolNodeState(ctx context.Context, nodeID string) (known, 
 func errCaptureNodeUnavailable(nodeID string) error {
 	return api.NewProblem(503, api.CodeCapacity, "Capture node busy",
 		"the paused session's capture is only on node "+nodeID+", which cannot take it now")
+}
+
+func browserRecordingToVMMProto(r *SandboxBrowserRecording) *vmmdpb.RunSandboxRecording {
+	if r == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxRecording{MaxBytes: r.MaxBytes, FirstSegment: int32(r.FirstSegment), OffsetMs: r.OffsetMS} //nolint:gosec // G115: at most 999999.
+}
+
+func persistRequestFromVMMProto(p *vmmdpb.RunSandboxPersistRequested) SandboxPersistRequest {
+	r := SandboxPersistRequest{RequestID: p.GetRequestId(), Kind: p.GetKind()}
+	if g := p.GetSegment(); g != nil {
+		r.Segment = &SandboxRecordingSegment{N: int(g.GetN()), StartMS: g.GetStartMs(), EndMS: g.GetEndMs(), Frames: int(g.GetFrames()),
+			Bytes: g.GetBytes(), Truncated: g.GetTruncated()}
+	}
+	return r
+}
+
+// sandboxLocaleToVMMProto is a browser's settings on vmmd's start, nil
+// when none is set.
+func sandboxLocaleToVMMProto(l api.SandboxLocaleSettings) *vmmdpb.RunSandboxLocale {
+	if l.IsZero() {
+		return nil
+	}
+	out := &vmmdpb.RunSandboxLocale{Locale: l.Locale, Timezone: l.Timezone}
+	if l.Geo != nil {
+		out.HasGeo, out.Latitude, out.Longitude, out.AccuracyM = true, l.Geo.Latitude, l.Geo.Longitude, int32(l.Geo.Accuracy) //nolint:gosec // G115: at most 100000.
+	}
+	return out
+}
+
+// sandboxDeviceToVMMProto is a browser's device on vmmd's start, nil when
+// none is set (ADR-20261205144118 §3).
+func sandboxDeviceToVMMProto(d api.SandboxDeviceSettings) *vmmdpb.RunSandboxDevice {
+	if d.IsZero() {
+		return nil
+	}
+	out := &vmmdpb.RunSandboxDevice{UserAgent: d.UserAgent}
+	if v := d.Viewport; v != nil {
+		out.HasViewport, out.Width, out.Height, out.Scale, out.Mobile = true, int32(v.Width), int32(v.Height), v.Scale, v.Mobile //nolint:gosec // G115: at most 3840.
+	}
+	return out
+}
+
+// sandboxDialogToVMMProto is an action's answer to a JavaScript dialog on
+// vmmd's action (ADR-20261206152828 §3), nil when it carries none.
+func sandboxDialogToVMMProto(d *api.SandboxBrowserDialogAnswer) *vmmdpb.RunSandboxDialogAnswer {
+	if d == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxDialogAnswer{Accept: d.Accept, Text: d.Text}
+}
+
+// sandboxDialogsForVMM is a browser session's dialog policy for vmmd
+// (ADR-20261206152828 §2), "" for any other session.
+func sandboxDialogsForVMM(spec SandboxSpec) string {
+	if !spec.Browser {
+		return ""
+	}
+	return spec.Dialogs
+}
+
+// sandboxCaptureToVMMProto is a capture read's fields on vmmd's action
+// (ADR-20261206083500 §4), nil when the action is not one.
+func sandboxCaptureToVMMProto(c *api.SandboxBrowserCapture) *vmmdpb.RunSandboxCaptureRead {
+	if c == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxCaptureRead{Limit: int32(c.Limit), After: c.After, UrlContains: c.URLContains, //nolint:gosec // G115: at most SandboxBrowserCaptureReadMax.
+		ErrorsOnly: c.ErrorsOnly, Level: c.Level, Entry: c.Entry, Path: c.Path}
+}
+
+func browserProfileToVMMProto(p *SandboxBrowserProfile) *vmmdpb.RunSandboxBrowserProfile {
+	if p == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxBrowserProfile{ProfileId: p.ProfileID, Mode: p.Mode, StorageKey: p.StorageKey, SealedKey: p.SealedKey,
+		MaxBytes: p.MaxBytes, Kind: p.Kind, OwnerId: p.OwnerID}
+}
+
+// desktopActionToVMMD is a desktop action's fields on vmmd's stream, or nil
+// for a browser action.
+func desktopActionToVMMD(d *SandboxDesktopAction) *vmmdpb.RunSandboxDesktopAction {
+	if d == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxDesktopAction{X: int32(d.X), Y: int32(d.Y), HasPoint: d.HasPoint, ToX: int32(d.ToX), ToY: int32(d.ToY), //nolint:gosec // G115: agentd bounds points to the screen.
+		Button: d.Button, Double: d.Double, Triple: d.Triple, Amount: int32(d.Amount), Keys: d.Keys, App: d.App, AppArgs: d.AppArgs, //nolint:gosec // G115: bounded scroll amount.
+		Target: d.Target, SettleMs: int32(d.SettleMS), //nolint:gosec // G115: bounded settle wait.
+		Ref: int32(d.Ref), ElementAction: d.ElementAction, Scope: d.Scope} //nolint:gosec // G115: agentd bounds the tree ref.
 }

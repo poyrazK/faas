@@ -140,7 +140,9 @@ func (s *PgStore) createCheckedRollbackOnce(ctx context.Context, acct, app, targ
 		}
 	}
 	var r api.RollbackOperation
-	if claim, ok := routeMonitorRollbackClaim(ctx); ok {
+	if watch, ok := ctx.Value(releaseEventWatchRollbackKey{}).(releaseEventWatchRollback); ok {
+		r, err = s.createReleaseEventWatchRollbackTx(ctx, tx, acct, app, target, current, reason, watch)
+	} else if claim, ok := routeMonitorRollbackClaim(ctx); ok {
 		r, err = s.createMonitorRollbackTx(ctx, tx, acct, app, target, current, reason, claim)
 	} else {
 		r, err = s.createCheckedRollbackTx(ctx, tx, acct, app, target, current, reason, id)
@@ -362,6 +364,20 @@ func (s *PgStore) CommitCheckedRollback(ctx context.Context, snapshot api.Rollba
 		return r, err
 	}
 	ctx = WithCheckedRollbackReleaseReview(ctx, review)
+	if r.Trigger == api.ReleaseEventLossRollbackTrigger || r.Trigger == api.ReleaseEventExecutionRollbackTrigger {
+		if _, err := checkReleaseEventLossRollbackTarget(ctx, tx, r.AppID, r.ID, r.TargetDeploymentID, r.CurrentDeploymentID); err != nil {
+			return r, err
+		}
+	}
+	if r.Trigger == api.ReleaseEventExecutionRollbackTrigger {
+		row, err := lockReleaseEventExecutionRollback(ctx, tx, r.AppID, r.ID, r.TargetDeploymentID, r.CurrentDeploymentID)
+		if err != nil {
+			return r, err
+		}
+		if err := checkReleaseEventExecutionRollbackEvidence(ctx, tx, mustPgUUID(r.ID), row, s.releaseEventExecutionAnswerGrace()); err != nil {
+			return r, err
+		}
+	}
 	ctx = withCheckedRollback(ctx, r.ID)
 	if _, err = q.AuthorizeCheckedRollback(ctx, tx, r.ID); err != nil {
 		return r, err

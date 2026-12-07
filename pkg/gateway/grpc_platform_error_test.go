@@ -125,17 +125,25 @@ func TestGRPCWrapperKeepsInnerStatusForTelemetry(t *testing.T) {
 func TestObservedStatusCountsFailedGRPCCalls(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
+		native bool
 		header map[string]string
 		want   int
 	}{
-		{"unavailable trailer", map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "14"}, http.StatusServiceUnavailable},
-		{"trailers-only internal", map[string]string{"Content-Type": "application/grpc+proto", "Grpc-Status": "13"}, http.StatusInternalServerError},
-		{"not found", map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "5"}, http.StatusNotFound},
-		{"ok", map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "0"}, http.StatusOK},
-		{"plain http 200", map[string]string{"Content-Type": "text/plain", "Grpc-Status": "14"}, http.StatusOK},
+		{"unavailable trailer", true, map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "14"}, http.StatusServiceUnavailable},
+		{"trailers-only internal", true, map[string]string{"Content-Type": "application/grpc+proto", "Grpc-Status": "13"}, http.StatusInternalServerError},
+		{"not found observed from response alone", false, map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "5"}, http.StatusNotFound},
+		{"ok", true, map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "0"}, http.StatusOK},
+		{"missing grpc-status", true, map[string]string{"Content-Type": "application/grpc"}, http.StatusBadGateway},
+		{"malformed grpc-status", true, map[string]string{"Content-Type": "application/grpc", http.TrailerPrefix + "Grpc-Status": "invalid"}, http.StatusBadGateway},
+		{"missing native response content type", true, nil, http.StatusBadGateway},
+		{"wrong native response content type", true, map[string]string{"Content-Type": "text/html", "Grpc-Status": "0"}, http.StatusBadGateway},
+		{"plain http 200", false, map[string]string{"Content-Type": "text/plain", "Grpc-Status": "14"}, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/svc/M", nil)
+			if tc.native {
+				req.Header.Set("Content-Type", "application/grpc")
+			}
 			rec := &statusRecorder{ResponseWriter: httptest.NewRecorder(), status: http.StatusOK, request: req}
 			req = req.WithContext(withResponseRecorder(req.Context(), rec))
 			rec.WriteHeader(http.StatusOK)
@@ -147,6 +155,39 @@ func TestObservedStatusCountsFailedGRPCCalls(t *testing.T) {
 			}
 		})
 	}
+	t.Run("client closed before terminal status", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/svc/M", nil)
+		rec := &statusRecorder{ResponseWriter: httptest.NewRecorder(), status: http.StatusOK, request: req}
+		req = req.WithContext(withResponseRecorder(req.Context(), rec))
+		rec.Header().Set("Content-Type", "application/grpc")
+		rec.WriteHeader(http.StatusOK)
+		cancel()
+		if got := observedStatus(req, http.StatusOK); got != statusClientClosedRequest {
+			t.Fatalf("observedStatus = %d, want client closed", got)
+		}
+	})
+	t.Run("non-200 responses", func(t *testing.T) {
+		for _, tc := range []struct {
+			contentType  string
+			status, want int
+		}{
+			{"application/grpc", http.StatusNoContent, http.StatusBadGateway},
+			{"application/grpc", http.StatusFound, http.StatusBadGateway},
+			{"application/grpc", http.StatusNotFound, http.StatusNotFound},
+			{"application/json", http.StatusNoContent, http.StatusNoContent},
+			{"application/grpc-web", http.StatusNoContent, http.StatusNoContent},
+		} {
+			req := httptest.NewRequest(http.MethodPost, "/svc/M", nil)
+			req.Header.Set("Content-Type", tc.contentType)
+			rec := &statusRecorder{ResponseWriter: httptest.NewRecorder(), status: http.StatusOK, request: req}
+			req = req.WithContext(withResponseRecorder(req.Context(), rec))
+			rec.WriteHeader(tc.status)
+			if got := observedStatus(req, tc.status); got != tc.want {
+				t.Errorf("%s with response %d was recorded as %d, want %d", tc.contentType, tc.status, got, tc.want)
+			}
+		}
+	})
 }
 
 func TestGRPCPercentEncode(t *testing.T) {

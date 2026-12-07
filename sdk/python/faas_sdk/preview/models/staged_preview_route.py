@@ -15,6 +15,8 @@ T = TypeVar("T", bound="StagedPreviewRoute")
 
 @_attrs_define
 class StagedPreviewRoute:
+    """A saved preview comparison and its zero-traffic production candidate."""
+
     status: StagedPreviewRouteStatus
     checked_at: datetime.datetime
     http_status: int | Unset = UNSET

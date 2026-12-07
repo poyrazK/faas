@@ -7,9 +7,11 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.release_preview_readiness import ReleasePreviewReadiness, check_release_preview_readiness
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.preview_build_log_page import PreviewBuildLogPage
     from ..models.preview_request_lookup import PreviewRequestLookup
     from ..models.preview_verification_response import PreviewVerificationResponse
     from ..models.release_preview_build_logs import ReleasePreviewBuildLogs
@@ -20,22 +22,7 @@ T = TypeVar("T", bound="ReleasePreview")
 
 @_attrs_define
 class ReleasePreview:
-    """
-    Attributes:
-        parent_app (str):
-        parent_app_id (UUID):
-        preview_app (str):
-        preview_app_id (UUID):
-        pr_number (int):
-        deployment_id (UUID):
-        commit_sha (str):
-        status (str):
-        build_id (UUID | Unset):
-        build_status (str | Unset):
-        build_logs (ReleasePreviewBuildLogs | Unset):
-        verification (PreviewVerificationResponse | Unset):
-        failure_request (PreviewRequestLookup | Unset):
-    """
+    """One exact PR preview deployment with its readiness and retained evidence."""
 
     parent_app: str
     parent_app_id: UUID
@@ -47,9 +34,17 @@ class ReleasePreview:
     status: str
     build_id: UUID | Unset = UNSET
     build_status: str | Unset = UNSET
+    readiness: ReleasePreviewReadiness | Unset = UNSET
+    """Completion of readiness and any required environment browser check for this deployment. Present for a live
+    deployment."""
     build_logs: ReleasePreviewBuildLogs | Unset = UNSET
+    """An excerpt of the latest retained output from the selected preview build."""
+    build_log_page: PreviewBuildLogPage | Unset = UNSET
+    """A forward page of retained build output for a pinned preview build."""
     verification: PreviewVerificationResponse | Unset = UNSET
+    """The response check recorded against a specific preview deployment and commit."""
     failure_request: PreviewRequestLookup | Unset = UNSET
+    """The app, workload, deployment and request identifiers used to retrieve retained preview diagnostics."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -75,9 +70,17 @@ class ReleasePreview:
 
         build_status = self.build_status
 
+        readiness: str | Unset = UNSET
+        if not isinstance(self.readiness, Unset):
+            readiness = self.readiness
+
         build_logs: dict[str, Any] | Unset = UNSET
         if not isinstance(self.build_logs, Unset):
             build_logs = self.build_logs.to_dict()
+
+        build_log_page: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.build_log_page, Unset):
+            build_log_page = self.build_log_page.to_dict()
 
         verification: dict[str, Any] | Unset = UNSET
         if not isinstance(self.verification, Unset):
@@ -105,8 +108,12 @@ class ReleasePreview:
             field_dict["build_id"] = build_id
         if build_status is not UNSET:
             field_dict["build_status"] = build_status
+        if readiness is not UNSET:
+            field_dict["readiness"] = readiness
         if build_logs is not UNSET:
             field_dict["build_logs"] = build_logs
+        if build_log_page is not UNSET:
+            field_dict["build_log_page"] = build_log_page
         if verification is not UNSET:
             field_dict["verification"] = verification
         if failure_request is not UNSET:
@@ -116,6 +123,7 @@ class ReleasePreview:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.preview_build_log_page import PreviewBuildLogPage
         from ..models.preview_request_lookup import PreviewRequestLookup
         from ..models.preview_verification_response import PreviewVerificationResponse
         from ..models.release_preview_build_logs import ReleasePreviewBuildLogs
@@ -146,12 +154,26 @@ class ReleasePreview:
 
         build_status = d.pop("build_status", UNSET)
 
+        _readiness = d.pop("readiness", UNSET)
+        readiness: ReleasePreviewReadiness | Unset
+        if isinstance(_readiness, Unset):
+            readiness = UNSET
+        else:
+            readiness = check_release_preview_readiness(_readiness)
+
         _build_logs = d.pop("build_logs", UNSET)
         build_logs: ReleasePreviewBuildLogs | Unset
         if isinstance(_build_logs, Unset):
             build_logs = UNSET
         else:
             build_logs = ReleasePreviewBuildLogs.from_dict(_build_logs)
+
+        _build_log_page = d.pop("build_log_page", UNSET)
+        build_log_page: PreviewBuildLogPage | Unset
+        if isinstance(_build_log_page, Unset):
+            build_log_page = UNSET
+        else:
+            build_log_page = PreviewBuildLogPage.from_dict(_build_log_page)
 
         _verification = d.pop("verification", UNSET)
         verification: PreviewVerificationResponse | Unset
@@ -178,7 +200,9 @@ class ReleasePreview:
             status=status,
             build_id=build_id,
             build_status=build_status,
+            readiness=readiness,
             build_logs=build_logs,
+            build_log_page=build_log_page,
             verification=verification,
             failure_request=failure_request,
         )

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The exact before and after targets for a preview route check.
+ */
 export type PreviewRouteVerification = {
   evidence_url: string;
   target_url: string;

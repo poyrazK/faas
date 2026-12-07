@@ -96,7 +96,7 @@ SELECT covered_since, hours_covered_since FROM request_analytics_rollup_coverage
 -- either side from the minute tier (amendment 2); callers pass an empty
 -- hour range to read minutes only. Groups are (dimension, method) over the
 -- window, top sqlc.arg(group_limit) by requests, the rest folded into one
--- __other__ group; with hourly they are also split by UTC hour (callers
+-- __other__ group; with hourly they are also split by UTC bucket (callers
 -- zero-fill). group_by 'status' groups the route rows by HTTP status. The
 -- route/method filter applies to route rows only, so callers pass group_by
 -- 'route' or 'status' with it. A bucket counts when it starts inside the
@@ -124,7 +124,7 @@ WITH filtered AS NOT MATERIALIZED (
       AND rh.bucket_start >= sqlc.arg(hours_from)::timestamptz
       AND rh.bucket_start <  sqlc.arg(hours_until)::timestamptz
 ), grouped AS NOT MATERIALIZED (
-    SELECT CASE WHEN sqlc.arg(hourly)::bool THEN date_bin('1 hour', bucket_start, 'epoch'::timestamptz)
+    SELECT CASE WHEN sqlc.arg(hourly)::bool THEN date_bin(make_interval(mins => COALESCE(NULLIF(sqlc.arg(bucket_minutes)::int, 0), 60)), bucket_start, 'epoch'::timestamptz)
                 ELSE 'epoch'::timestamptz END AS bucket,
            CASE WHEN sqlc.arg(group_by)::text = 'status' THEN status::text ELSE dimension END AS dimension,
            CASE WHEN sqlc.arg(group_by)::text = 'route' THEN request_analytics_method(method) ELSE '' END AS method,
@@ -362,9 +362,18 @@ ON CONFLICT(id) DO NOTHING;
 DELETE FROM request_analytics_rollup_windows WHERE id=sqlc.arg(id)::uuid AND state='pending';
 
 -- name: RequestAnalyticsCoverageGaps :many
+SELECT g.app_id::uuid AS app_id, g.reason::text AS reason
+FROM request_analytics_coverage_gaps(
+ sqlc.arg(app_ids)::uuid[], sqlc.narg(admission_until)::timestamptz,
+ sqlc.arg(window_until)::timestamptz, sqlc.arg(window_from)::timestamptz, sqlc.arg(rollups)::boolean
+) g ORDER BY g.app_id, g.reason;
+
+-- name: RequestTelemetryCaptureCoverageGaps :many
 -- Prefer independent gateway counting proof for rollups, while raw responses
 -- require raw delivery proof. Later heartbeats never rewrite historical proof.
-WITH participating_nodes AS (
+WITH scope AS (
+ SELECT DISTINCT unnest(sqlc.arg(app_ids)::uuid[]) AS app_id
+), participating_nodes AS (
  -- A node that went silent may still have served the window, but one that
  -- finished draining out of the fleet before it began served none of it
  -- (prod 2026-11-24: two nodes retired days earlier left every window
@@ -385,36 +394,177 @@ WITH participating_nodes AS (
  SELECT node_name,'raw'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_telemetry_app_gaps WHERE pending_count>0
  UNION ALL
  SELECT node_name,'analytics'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_analytics_app_gaps WHERE pending_count>0
+), fresh_raw_coverage AS (
+ -- A healthy interval can advance only while the last heartbeat is
+ -- within the same 30-second continuity grace as record_telemetry_coverage.
+ SELECT node_name,enabled,sampling_basis_points,healthy_since,source_at
+ FROM request_telemetry_coverage
+ WHERE sqlc.arg(retry_watermark_lag)::boolean AND received_at>=statement_timestamp()-interval '30 seconds'
+), missing_coverage AS (
+ SELECT e.node_name,e.source_kind,c.node_name IS NULL AS heartbeat_expired,
+  c.healthy_since IS NOT NULL AND c.enabled AND c.sampling_basis_points=10000
+  AND c.healthy_since<=sqlc.arg(window_from)::timestamptz AND c.source_at<sqlc.arg(window_until)::timestamptz
+  AND EXISTS(SELECT 1 FROM compute_nodes n WHERE n.name=c.node_name AND n.active) AS watermark_pending
+ FROM evidence e LEFT JOIN fresh_raw_coverage c ON c.node_name=e.node_name AND e.source_kind='raw'
+ WHERE NOT EXISTS(
+  SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=e.node_name AND i.source_kind=e.source_kind
+   AND i.covered_since<=sqlc.arg(window_from)::timestamptz AND i.covered_until>=sqlc.arg(window_until)::timestamptz
+ )
 ), gaps AS (
- SELECT 'telemetry_coverage_unknown'::text AS reason WHERE NOT EXISTS(SELECT 1 FROM evidence)
+ SELECT scope.app_id, 'telemetry_coverage_unknown'::text AS reason FROM scope WHERE NOT EXISTS(SELECT 1 FROM evidence)
  OR (sqlc.arg(rollups)::boolean AND EXISTS(SELECT 1 FROM evidence WHERE source_kind='raw') AND NOT EXISTS(
- SELECT 1 FROM request_analytics_rollup_audit WHERE app_id=sqlc.arg(app_id)::uuid AND audited_since<=sqlc.arg(window_from)::timestamptz))
+ SELECT 1 FROM request_analytics_rollup_audit WHERE app_id=scope.app_id AND audited_since<=sqlc.arg(window_from)::timestamptz))
  OR EXISTS(SELECT 1 FROM request_analytics_coverage_gaps g JOIN evidence e USING(node_name,source_kind)
- WHERE g.app_id=sqlc.arg(app_id)::uuid AND g.history_incomplete AND g.gap_from>sqlc.arg(window_from)::timestamptz)
- OR EXISTS(SELECT 1 FROM evidence e WHERE NOT EXISTS(
- SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=e.node_name AND i.source_kind=e.source_kind
- AND i.covered_since<=sqlc.arg(window_from)::timestamptz AND i.covered_until>=sqlc.arg(window_until)::timestamptz))
+ WHERE g.app_id=scope.app_id AND g.history_incomplete AND g.gap_from>sqlc.arg(window_from)::timestamptz)
+ OR EXISTS(SELECT 1 FROM missing_coverage WHERE NOT watermark_pending)
  UNION
- SELECT 'telemetry_window_incomplete'::text WHERE EXISTS(
+ SELECT scope.app_id, 'telemetry_ingestion_pending'::text FROM scope WHERE EXISTS(
+ SELECT 1 FROM missing_coverage WHERE watermark_pending)
+ UNION
+ SELECT scope.app_id, 'telemetry_window_incomplete'::text FROM scope WHERE EXISTS(
  SELECT 1 FROM request_analytics_coverage_gaps g JOIN evidence e USING(node_name,source_kind)
- WHERE g.app_id=sqlc.arg(app_id)::uuid AND g.gap_from<sqlc.arg(window_until)::timestamptz AND g.gap_until>=sqlc.arg(window_from)::timestamptz)
+ WHERE g.app_id=scope.app_id AND g.gap_from<sqlc.arg(window_until)::timestamptz AND g.gap_until>=sqlc.arg(window_from)::timestamptz)
  UNION
  -- A live backlog holds rows recorded since it began: since the heartbeat
  -- before the one that first reported it, which had not counted them.
  -- Earlier windows keep their proof.
  -- Loss is a coverage gap, above.
- SELECT 'telemetry_ingestion_pending'::text WHERE EXISTS(
+ SELECT scope.app_id, 'telemetry_ingestion_pending'::text FROM scope WHERE EXISTS(
  SELECT 1 FROM pending_app_gaps p JOIN evidence e USING(node_name,source_kind)
- WHERE p.app_id=sqlc.arg(app_id)::uuid AND sqlc.arg(window_until)::timestamptz>p.pending_since)
+ WHERE p.app_id=scope.app_id AND sqlc.arg(window_until)::timestamptz>p.pending_since
+ -- An expired raw heartbeat cannot finish proving an uncovered capture,
+ -- even if its last report mentioned a backlog.
+ AND (NOT sqlc.arg(retry_watermark_lag)::boolean OR NOT EXISTS(
+ SELECT 1 FROM missing_coverage m WHERE m.node_name=p.node_name AND m.source_kind=p.source_kind
+ AND m.source_kind='raw' AND m.heartbeat_expired)))
  UNION
  -- A pending rollup marker that outlived the rollup cadence was settled by a
  -- rollup that did not clear it if its own minute rolled up; otherwise that
  -- minute was never counted. An hour row proves nothing about one minute.
- SELECT CASE WHEN w.state='lost' THEN 'telemetry_window_incomplete'
+ SELECT w.app_id, CASE WHEN w.state='lost' THEN 'telemetry_window_incomplete'
  WHEN w.bucket_start>=now()-interval '15 minutes' THEN 'telemetry_ingestion_pending'
  WHEN EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=w.app_id AND m.bucket_start=w.bucket_start) THEN NULL
  ELSE 'telemetry_window_incomplete' END
- FROM request_analytics_rollup_windows w WHERE sqlc.arg(rollups)::boolean AND w.app_id=sqlc.arg(app_id)::uuid
+ FROM request_analytics_rollup_windows w JOIN scope USING (app_id) WHERE sqlc.arg(rollups)::boolean
  AND w.bucket_start<sqlc.arg(window_until)::timestamptz AND w.bucket_start+interval '1 minute'>sqlc.arg(window_from)::timestamptz
 )
-SELECT DISTINCT reason::text AS reason FROM gaps WHERE reason IS NOT NULL ORDER BY reason;
+SELECT DISTINCT app_id::uuid AS app_id, reason::text AS reason FROM gaps WHERE reason IS NOT NULL ORDER BY app_id, reason;
+
+-- name: RequestAnalyticsExecutionPathHours :many
+-- Read the route denominator and the bounded path cohorts from one snapshot.
+-- Merge both histogram representations while old writers remain in service.
+SELECT h.bucket_start, h.dimension_kind,
+       SUM(h.requests)::bigint AS requests,
+       MAX(h.latency_max_ms)::int AS latency_max_ms,
+       request_analytics_hist_sum(CASE
+           WHEN h.latency_hist_int4 IS NULL THEN h.latency_hist
+           WHEN h.latency_hist IS NULL THEN h.latency_hist_int4::bigint[]
+           ELSE request_analytics_hist_add(h.latency_hist, h.latency_hist_int4::bigint[])
+       END)::bigint[] AS latency_hist
+FROM request_analytics_hours AS h
+WHERE h.app_id = sqlc.arg(app_id)
+  AND h.account_id = sqlc.arg(account_id)
+  AND h.dimension = sqlc.arg(route)::text
+  AND request_analytics_method(h.method) = sqlc.arg(method)::text
+  AND h.bucket_start >= sqlc.arg(window_from)::timestamptz
+  AND h.bucket_start < sqlc.arg(window_until)::timestamptz
+  AND h.dimension_kind IN ('route', 'route_path_warm', 'route_path_snapshot_restore',
+      'route_path_fresh_boot', 'route_path_unknown')
+GROUP BY h.bucket_start, h.dimension_kind
+ORDER BY h.bucket_start, h.dimension_kind;
+
+-- name: RequestExecutionPathHourlyCoverage :many
+-- Only an hourly source that started before the baseline can prove the
+-- historical comparison. Delivery evidence is checked for each window.
+SELECT c.app_id
+FROM request_analytics_rollup_coverage c
+WHERE c.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+  AND c.hours_covered_since <= sqlc.arg(covered_before)::timestamptz
+  AND NOT EXISTS (
+      SELECT 1 FROM request_analytics_rollup_gaps g
+      WHERE g.app_id = c.app_id AND g.bucket_start >= sqlc.arg(window_from)::timestamptz
+        AND g.bucket_start < sqlc.arg(window_until)::timestamptz
+  );
+
+-- name: RequestAnalyticsRegressionImpact :many
+-- Score both settled periods across the authorized app/owner pairs. Budget
+-- ordinals come from the same histogram boundaries as execution path history.
+WITH scope AS (
+    SELECT unnest(sqlc.arg(app_ids)::uuid[]) AS app_id,
+           unnest(sqlc.arg(account_ids)::uuid[]) AS account_id
+), hourly AS (
+    SELECT h.app_id, h.dimension AS route, request_analytics_method(h.method) AS method, h.bucket_start,
+           COALESCE(SUM(h.requests) FILTER (WHERE h.dimension_kind = 'route'), 0)::bigint AS requests,
+           COALESCE(SUM(h.requests) FILTER (WHERE h.dimension_kind <> 'route'), 0)::bigint AS path_requests,
+           COALESCE(MAX(h.latency_max_ms) FILTER (WHERE h.dimension_kind = 'route'), 0)::int AS max_ms,
+           COALESCE(SUM((
+               SELECT SUM(COALESCE(h.latency_hist[b.bucket], 0) + COALESCE(h.latency_hist_int4[b.bucket], 0))
+               FROM generate_series(sqlc.arg(known_from)::int,
+                   cardinality(COALESCE(h.latency_hist, h.latency_hist_int4::bigint[]))) AS b(bucket)
+           )) FILTER (WHERE h.dimension_kind = 'route' AND h.latency_max_ms > sqlc.arg(budget_ms)::int), 0)::bigint AS known,
+           COALESCE(SUM(COALESCE(h.latency_hist[sqlc.arg(ambiguous_bucket)::int], 0)
+                      + COALESCE(h.latency_hist_int4[sqlc.arg(ambiguous_bucket)::int], 0))
+               FILTER (WHERE h.dimension_kind = 'route'), 0)::bigint AS ambiguous
+    FROM scope
+    JOIN request_analytics_hours h ON h.app_id = scope.app_id AND h.account_id = scope.account_id
+    WHERE h.bucket_start >= sqlc.arg(window_from)::timestamptz AND h.bucket_start < sqlc.arg(window_until)::timestamptz
+      AND h.dimension_kind IN ('route', 'route_path_warm', 'route_path_snapshot_restore',
+          'route_path_fresh_boot', 'route_path_unknown')
+      AND (left(h.dimension, 1) = '/' OR left(split_part(h.dimension, ' ', 2), 1) = '/')
+      AND char_length(h.dimension) <= 256
+    GROUP BY h.app_id, h.dimension, request_analytics_method(h.method), h.bucket_start
+), periods AS (
+    SELECT app_id, route, method, (bucket_start >= sqlc.arg(current_from)::timestamptz) AS latest,
+           SUM(requests)::bigint AS requests,
+           bool_and(requests = path_requests)::bool AS covered,
+           SUM(known)::bigint AS over_min,
+           CASE WHEN MAX(max_ms) > sqlc.arg(budget_ms)::int THEN SUM(known + ambiguous)::bigint ELSE 0::bigint END AS over_max
+    FROM hourly
+    GROUP BY app_id, route, method, (bucket_start >= sqlc.arg(current_from)::timestamptz)
+), compared AS (
+    SELECT latest.app_id, latest.route, latest.method, latest.requests AS current_requests,
+           latest.over_min AS current_min, latest.over_max AS current_max,
+           COALESCE(previous.requests, 0)::bigint AS previous_requests,
+           COALESCE(previous.over_min, 0)::bigint AS previous_min,
+           COALESCE(previous.over_max, 0)::bigint AS previous_max,
+           (latest.over_min::numeric * previous.requests - previous.over_max::numeric * latest.requests)
+               / NULLIF(previous.requests, 0) AS change_min,
+           (latest.over_max::numeric * previous.requests - previous.over_min::numeric * latest.requests)
+               / NULLIF(previous.requests, 0) AS change_max,
+           latest.covered AND COALESCE(previous.covered, true)
+               AND COALESCE(latest.app_id = ANY(sqlc.arg(covered_app_ids)::uuid[]), false) AS covered
+    FROM periods latest
+    LEFT JOIN periods previous
+      ON previous.app_id = latest.app_id AND previous.route = latest.route
+      AND previous.method = latest.method AND NOT previous.latest
+    WHERE latest.latest AND latest.requests > 0
+), classified AS (
+    SELECT *, CASE
+        WHEN NOT covered THEN 'incomplete_telemetry'
+        WHEN previous_requests = 0 THEN 'insufficient_baseline'
+        WHEN change_min > 0 THEN 'regression'
+        WHEN change_max > 0 THEN 'uncertain'
+        ELSE 'stable'
+    END::text AS status
+    FROM compared
+), counts AS (
+    SELECT COUNT(*) FILTER (WHERE status = 'insufficient_baseline')::bigint AS insufficient_baselines,
+           COUNT(*) FILTER (WHERE status = 'incomplete_telemetry')::bigint AS incomplete_telemetry,
+           COUNT(*) FILTER (WHERE status IN ('stable', 'regression', 'uncertain'))::bigint AS compared_routes,
+           (COUNT(*) FILTER (WHERE status <> 'stable') > 25)::bool AS more_routes
+    FROM classified
+)
+SELECT COALESCE(c.app_id::text, '')::text AS app_id,
+       COALESCE(c.route, '')::text AS route, COALESCE(c.method, '')::text AS method,
+       COALESCE(c.status, '')::text AS status,
+       COALESCE(c.current_requests, 0)::bigint AS current_requests,
+       COALESCE(c.current_min, 0)::bigint AS current_min, COALESCE(c.current_max, 0)::bigint AS current_max,
+       COALESCE(c.previous_requests, 0)::bigint AS previous_requests,
+       COALESCE(c.previous_min, 0)::bigint AS previous_min, COALESCE(c.previous_max, 0)::bigint AS previous_max,
+       counts.insufficient_baselines, counts.incomplete_telemetry, counts.compared_routes, counts.more_routes
+FROM counts
+LEFT JOIN classified c ON c.status <> 'stable'
+ORDER BY CASE c.status WHEN 'regression' THEN 0 WHEN 'uncertain' THEN 1 ELSE 2 END,
+    CASE WHEN c.status IN ('regression', 'uncertain') THEN c.change_min END DESC NULLS LAST,
+    c.current_requests DESC, c.app_id, c.route, c.method
+LIMIT 25;

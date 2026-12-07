@@ -6,6 +6,9 @@ import type { ComparisonCanaryAbortReceipt } from './ComparisonCanaryAbortReceip
 import type { ComparisonCanaryAdvanceReceipt } from './ComparisonCanaryAdvanceReceipt.js';
 import type { ComparisonCanaryVerification } from './ComparisonCanaryVerification.js';
 import type { PromotionServingVerification } from './PromotionServingVerification.js';
+/**
+ * The recorded serving checks associated with a promotion.
+ */
 export type PromotionServingVerifications = {
   staged_preview_check_id?: string;
   /**

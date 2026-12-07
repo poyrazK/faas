@@ -20,6 +20,8 @@ T = TypeVar("T", bound="PreviewRouteProduction")
 
 @_attrs_define
 class PreviewRouteProduction:
+    """Production serving evidence associated with the verified preview route."""
+
     merge_commit_sha: str
     can_check: bool
     pull_request_url: str | Unset = UNSET
@@ -34,7 +36,9 @@ class PreviewRouteProduction:
     another operation."""
     deployment_id: str | Unset = UNSET
     check: StagedPreviewRoute | Unset = UNSET
+    """A saved preview comparison and its zero-traffic production candidate."""
     saved_rollout: SavedPreviewRollout | Unset = UNSET
+    """A production rollout linked to an existing preview route comparison."""
     promotion_review_url: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

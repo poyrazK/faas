@@ -34,6 +34,16 @@ var (
 	// authKeyChangePoll is how often a key command re-reads the restarted
 	// app; tests shorten it.
 	authKeyChangePoll = 3 * time.Second
+	// authKeyLearnWait waits, between publishing a standby key and making it
+	// sign, until every verifier may fetch the key set again; tests replace it.
+	authKeyLearnWait = func(ctx context.Context) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(api.AuthVerifierMinRefetch):
+			return nil
+		}
+	}
 )
 
 const authKeysUsage = "usage: gregale auth keys <list|create|activate|revoke|rotate> NAME [ID]"
@@ -310,8 +320,8 @@ func (k authKeyCommand) revoke(ctx context.Context, id string) int {
 	return 0
 }
 
-// rotate adds a standby key, waits until the running app publishes it, then
-// makes it sign. The previous key keeps verifying until it is revoked.
+// rotate adds a standby key, waits until the running app publishes it and
+// every verifier may have fetched it, then makes it sign. The previous key keeps verifying until it is revoked.
 func (k authKeyCommand) rotate(ctx context.Context) int {
 	id, err := k.addStandby(ctx)
 	if err != nil {
@@ -322,6 +332,16 @@ func (k authKeyCommand) rotate(ctx context.Context) int {
 	}
 	if err := k.waitFor(ctx, func(s authPublicSettings) bool { return slices.Contains(s.Keys.Verifying, id) }); err != nil {
 		return printErr("Could not rotate the signing key", fmt.Errorf("standby key %s was added but not yet published; finish with `gregale auth keys activate %s %s`: %w", id, k.app.Slug, id, err))
+	}
+	// A verifier that fetched the key set just before the standby key was
+	// published refetches for an unknown key only after
+	// api.AuthVerifierMinRefetch; until then it refused tokens from the new
+	// key (prod Auth canary, 2026-12-06).
+	if !jsonOutput {
+		_, _ = fmt.Fprintf(osStdout, "Key %s is published; waiting %s so every verifier can learn it before it signs...\n", id, api.AuthVerifierMinRefetch)
+	}
+	if err := authKeyLearnWait(ctx); err != nil {
+		return printErr("Could not rotate the signing key", fmt.Errorf("standby key %s is published but does not sign yet; finish with `gregale auth keys activate %s %s`: %w", id, k.app.Slug, id, err))
 	}
 	previous, err := k.makeSigner(ctx, id)
 	if err != nil {
@@ -354,7 +374,16 @@ type authAdminKeySetting struct {
 }
 
 type authPublicSettings struct {
-	App          string   `json:"app"`
+	App string `json:"app"`
+	// Issuer is the iss the running app signs tokens with; empty from an
+	// Auth app older than this field.
+	Issuer string `json:"issuer"`
+	// LegacySignIn is the old provider imported users' passwords are
+	// checked with, and until when (`gregale auth legacy`); nil when off.
+	LegacySignIn *struct {
+		Provider string `json:"provider"`
+		Until    string `json:"until"`
+	} `json:"legacy_sign_in"`
 	SiteURL      string   `json:"site_url"`
 	RedirectURLs []string `json:"redirect_urls"`
 	Signup       struct {
@@ -428,7 +457,12 @@ type authPublicSettings struct {
 	SelfDeletion       bool `json:"self_deletion"`
 	OrganizationClaims bool `json:"organization_claims"`
 	Impersonation      bool `json:"impersonation"`
-	Web3               struct {
+	// TestUsers is absent from Auth apps that predate test users.
+	TestUsers struct {
+		Enabled bool `json:"enabled"`
+		TestApp bool `json:"test_app"`
+	} `json:"test_users"`
+	Web3 struct {
 		Ethereum bool `json:"ethereum"`
 		Solana   bool `json:"solana"`
 	} `json:"web3"`

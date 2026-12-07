@@ -18,6 +18,8 @@ T = TypeVar("T", bound="PromotionServingVerification")
 
 @_attrs_define
 class PromotionServingVerification:
+    """The observed production response and its serving deployment after promotion."""
+
     status: PromotionServingVerificationStatus
     expected_deployment_id: str
     checked_at: datetime.datetime

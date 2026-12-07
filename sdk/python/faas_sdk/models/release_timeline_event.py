@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar
+from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -11,6 +12,7 @@ from ..models.release_timeline_event_kind import ReleaseTimelineEventKind, check
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.release_event_routing_receipt_watch import ReleaseEventRoutingReceiptWatch
     from ..models.rollout_decision import RolloutDecision
 
 
@@ -27,13 +29,17 @@ class ReleaseTimelineEvent:
     """What happened, in one sentence."""
     actor: str | Unset = UNSET
     """A person's email, or Gregale for automatic steps."""
+    routing_incident_id: UUID | Unset = UNSET
+    """Incident identifier for the delivery impact report."""
+    routing_receipt_watch: ReleaseEventRoutingReceiptWatch | Unset = UNSET
+    """A saved watch that tracks changes to the evidence for an unresolved receipt."""
     traffic_percent: int | Unset = UNSET
     """The release's traffic share after this event."""
     repeats: int | Unset = UNSET
     """Further holds with the same rule this event stands for."""
     decision: RolloutDecision | Unset = UNSET
-    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted.
-    Aggregates only; no request payloads, routes, URLs or customer text."""
+    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted. Worker
+    decisions contain aggregates. Control-plane decisions can also include retained-event evidence."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -44,6 +50,14 @@ class ReleaseTimelineEvent:
         summary = self.summary
 
         actor = self.actor
+
+        routing_incident_id: str | Unset = UNSET
+        if not isinstance(self.routing_incident_id, Unset):
+            routing_incident_id = str(self.routing_incident_id)
+
+        routing_receipt_watch: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.routing_receipt_watch, Unset):
+            routing_receipt_watch = self.routing_receipt_watch.to_dict()
 
         traffic_percent = self.traffic_percent
 
@@ -64,6 +78,10 @@ class ReleaseTimelineEvent:
         )
         if actor is not UNSET:
             field_dict["actor"] = actor
+        if routing_incident_id is not UNSET:
+            field_dict["routing_incident_id"] = routing_incident_id
+        if routing_receipt_watch is not UNSET:
+            field_dict["routing_receipt_watch"] = routing_receipt_watch
         if traffic_percent is not UNSET:
             field_dict["traffic_percent"] = traffic_percent
         if repeats is not UNSET:
@@ -75,6 +93,7 @@ class ReleaseTimelineEvent:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.release_event_routing_receipt_watch import ReleaseEventRoutingReceiptWatch
         from ..models.rollout_decision import RolloutDecision
 
         d = dict(src_dict)
@@ -85,6 +104,20 @@ class ReleaseTimelineEvent:
         summary = d.pop("summary")
 
         actor = d.pop("actor", UNSET)
+
+        _routing_incident_id = d.pop("routing_incident_id", UNSET)
+        routing_incident_id: UUID | Unset
+        if isinstance(_routing_incident_id, Unset):
+            routing_incident_id = UNSET
+        else:
+            routing_incident_id = UUID(_routing_incident_id)
+
+        _routing_receipt_watch = d.pop("routing_receipt_watch", UNSET)
+        routing_receipt_watch: ReleaseEventRoutingReceiptWatch | Unset
+        if isinstance(_routing_receipt_watch, Unset):
+            routing_receipt_watch = UNSET
+        else:
+            routing_receipt_watch = ReleaseEventRoutingReceiptWatch.from_dict(_routing_receipt_watch)
 
         traffic_percent = d.pop("traffic_percent", UNSET)
 
@@ -102,6 +135,8 @@ class ReleaseTimelineEvent:
             kind=kind,
             summary=summary,
             actor=actor,
+            routing_incident_id=routing_incident_id,
+            routing_receipt_watch=routing_receipt_watch,
             traffic_percent=traffic_percent,
             repeats=repeats,
             decision=decision,

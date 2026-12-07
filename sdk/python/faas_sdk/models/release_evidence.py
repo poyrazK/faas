@@ -30,15 +30,19 @@ class ReleaseEvidence:
     app_id: UUID
     approval_state: str | Unset = UNSET
     staging: ReleaseStagingEvidence | Unset = UNSET
+    """Saved checks and candidate data for a zero-traffic staged deployment."""
     current_traffic: ReleaseTrafficSnapshot | Unset = UNSET
+    """The observed production traffic weights for the releases in scope."""
     promotion: ReleasePromotionEvidence | Unset = UNSET
     """The most recent accepted guarded promotion for this exact deployment, with its recorded observations."""
     automation: ReleaseAutomation | Unset = UNSET
+    """An app’s automatic promotion policy and its current progress."""
     github_production_check: ReleaseGitHubProductionCheck | Unset = UNSET
+    """The GitHub check associated with verification of a production release."""
     next_action: ReleaseNextAction | Unset = UNSET
     """Suggested review or verification. Reading the action has no side effects."""
     comparison_repair: ReleaseComparisonEvidence | Unset = UNSET
-    """Exact release and GET evidence for a comparison repair."""
+    """Exact release and GET evidence for a comparison repair or saved preview rollout."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -107,9 +111,7 @@ class ReleaseEvidence:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.release_automation import ReleaseAutomation
         from ..models.release_comparison_evidence import ReleaseComparisonEvidence
-        from ..models.release_git_hub_production_check import (
-            ReleaseGitHubProductionCheck,
-        )
+        from ..models.release_git_hub_production_check import ReleaseGitHubProductionCheck
         from ..models.release_next_action import ReleaseNextAction
         from ..models.release_promotion_evidence import ReleasePromotionEvidence
         from ..models.release_staging_evidence import ReleaseStagingEvidence

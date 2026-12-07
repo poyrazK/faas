@@ -75,10 +75,14 @@ func TestPreviewRequestCountAnomaly(t *testing.T) {
 			prom := &previewAnomalyProm{}
 			config := alerts.AnomalyPreviewComparison{Comparison: tc.comparison, Threshold: tc.multiplier, CandidateThreshold: &tc.candidate}
 			got, err := alerts.PreviewAnomaly(t.Context(), prom, "orders", "15m", config, now)
-			if err != nil || prom.calls != 1 || got.Evaluated != 161 || got.Skipped != 7 ||
-				len(got.SkippedWindows) != 7 || len(got.Breaches) != 1 ||
+			wantSkipped, telemetryIndex := 7, 2
+			if tc.comparison == api.AlertComparisonBelowBaseline {
+				wantSkipped, telemetryIndex = 11, 3
+			}
+			if err != nil || prom.calls != 1 || got.Evaluated != 168-wantSkipped || got.Skipped != wantSkipped ||
+				len(got.SkippedWindows) != wantSkipped || len(got.Breaches) != 1 ||
 				!got.FirstCheckAt.Equal(first) || !got.LastCheckAt.Equal(last) || got.StepSeconds != 3600 {
-				t.Fatalf("preview=%+v queries=%d err=%v, want 161 evaluated, 7 skipped, and one breach", got, prom.calls, err)
+				t.Fatalf("preview=%+v queries=%d err=%v, want %d evaluated, %d skipped, and one breach", got, prom.calls, err, 168-wantSkipped, wantSkipped)
 			}
 			want := api.AlertAnomalyPreviewBreach{EvaluatedAt: first.Add(time.Duration(tc.hour) * time.Hour), Observed: tc.observed, Baseline: 100, TriggerValue: tc.trigger}
 			if got.Breaches[0] != want {
@@ -86,7 +90,7 @@ func TestPreviewRequestCountAnomaly(t *testing.T) {
 			}
 			wantHistory := api.AlertAnomalyPreviewSkippedWindow{EvaluatedAt: first.Add(2 * time.Hour), Reason: api.AlertAnomalyInsufficientHistory}
 			wantTelemetry := api.AlertAnomalyPreviewSkippedWindow{EvaluatedAt: first.Add(6 * time.Hour), Reason: api.AlertAnomalyTelemetryMissing}
-			if got.SkippedWindows[0] != wantHistory || got.SkippedWindows[2] != wantTelemetry {
+			if got.SkippedWindows[0] != wantHistory || got.SkippedWindows[telemetryIndex] != wantTelemetry {
 				t.Fatalf("skipped windows=%+v, want first=%+v and third=%+v", got.SkippedWindows, wantHistory, wantTelemetry)
 			}
 			if got.Candidate == nil || got.Candidate.Threshold != tc.candidate || got.Candidate.Breaches == nil || len(got.Candidate.Breaches) != tc.candidateBreaches {
@@ -268,7 +272,7 @@ func TestReplayErrorRateAnomalyZeroBaselineFallback(t *testing.T) {
 		len(got.Breaches) != 1 || len(got.Candidate.Breaches) != 3 || got.IncidentReplay == nil {
 		t.Fatalf("replay=%+v reads=%d err=%v, want one normal breach and two additional fallback breaches", got, len(fake.ranges), err)
 	}
-	if want := (incidentReplayRange{start, time.Minute, 120}); fake.ranges[16] != want {
+	if want := (incidentReplayRange{start.Add(-17 * time.Minute), time.Minute, 137}); fake.ranges[16] != want {
 		t.Fatalf("failure range=%+v, want current checks only: %+v", fake.ranges[16], want)
 	}
 	if fallback := got.Candidate.ZeroBaselineFallback; fallback.MinimumErrorRatePct != 5 || fallback.MinimumFailedRequests != 5 || got.Candidate.Threshold != 3 {
@@ -290,8 +294,8 @@ func TestReplayErrorRateAnomalyZeroBaselineFallback(t *testing.T) {
 		len(got.IncidentReplay.CandidateIncidents) != 3 || !got.IncidentReplay.CandidateIncidents[2].OpenedAt.Equal(at(13)) {
 		t.Fatalf("regular breach=%+v incidents=%+v, want the candidate's first incident to open on the first qualifying fallback", normal, got.IncidentReplay.CandidateIncidents)
 	}
-	if got.Skipped != 2 || got.SkippedWindows[0].Reason != api.AlertAnomalyInsufficientTraffic ||
-		got.SkippedWindows[1].Reason != api.AlertAnomalyInsufficientHistory {
+	if got.Skipped != 6 || got.SkippedWindows[4].Reason != api.AlertAnomalyInsufficientTraffic ||
+		got.SkippedWindows[5].Reason != api.AlertAnomalyInsufficientHistory {
 		t.Fatalf("skips=%+v, want the traffic and history requirements to apply to the candidate", got.SkippedWindows)
 	}
 
@@ -347,7 +351,7 @@ func TestReplayErrorRateAnomalyUsesLiveCoverageAndFloor(t *testing.T) {
 	}
 	config := alerts.AnomalyPreviewComparison{Metric: "error_rate_pct", Comparison: api.AlertComparisonAboveBaseline, Threshold: 3}
 	got, err := alerts.ReplayAnomalyIncidents(t.Context(), fake, "orders", "5m", config, start, 15)
-	if err != nil || len(fake.ranges) != 16 || got.Evaluated != 116 || got.Skipped != 4 || len(got.Breaches) != 1 {
+	if err != nil || len(fake.ranges) != 16 || got.Evaluated != 115 || got.Skipped != 5 || len(got.Breaches) != 1 {
 		t.Fatalf("replay=%+v reads=%d err=%v, want one eligible error-rate breach and four skips", got, len(fake.ranges), err)
 	}
 	breach := got.Breaches[0]
@@ -364,6 +368,7 @@ func TestReplayErrorRateAnomalyUsesLiveCoverageAndFloor(t *testing.T) {
 		{14, api.AlertAnomalyInsufficientTraffic, 10, 50},
 		{15, api.AlertAnomalyTelemetryMissing, -1, 0},
 		{17, api.AlertAnomalyInsufficientTraffic, 0, 50},
+		{21, api.AlertAnomalyZeroBaseline, 100, 0},
 		{55, api.AlertAnomalyInsufficientHistory, 100, 0},
 	} {
 		skipped := got.SkippedWindows[i]
@@ -415,7 +420,7 @@ func TestReplayRequestCountAnomalyIncidents(t *testing.T) {
 		t.Fatalf("expected one bounded range per day, got %v", prom.ranges)
 	}
 	for day, r := range prom.ranges {
-		if want := (incidentReplayRange{start.Add(-time.Duration(day) * 24 * time.Hour), time.Minute, 120}); r != want {
+		if want := (incidentReplayRange{start.Add(-7*time.Minute - time.Duration(day)*24*time.Hour), time.Minute, 127}); r != want {
 			t.Errorf("day %d range=%+v, want %+v", day, r, want)
 		}
 	}
@@ -438,6 +443,45 @@ func TestReplayRequestCountAnomalyIncidents(t *testing.T) {
 			incident.EligibleNotifications != 2 || !incident.LastEligibleAt.Equal(start.Add(time.Duration(want.repeat)*time.Minute)) {
 			t.Errorf("incident=%+v, want one recovery on first healthy check and two eligible notifications", incident)
 		}
+	}
+}
+
+func TestAnomalyReplayKeepsCooldownAcrossWindowStart(t *testing.T) {
+	start := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	opened := start.Add(-time.Minute)
+	prom := &incidentReplayProm{countAt: func(at time.Time) float64 {
+		if at.Equal(opened) || at.Equal(start) {
+			return 0
+		}
+		return 100
+	}}
+	config := alerts.AnomalyPreviewComparison{Comparison: api.AlertComparisonBelowBaseline, Threshold: 0.25, ConfirmRecovery: true}
+	got, err := alerts.ReplayAnomalyIncidents(t.Context(), prom, "orders", "5m", config, start, 30)
+	if err != nil || len(got.Breaches) != 1 || !got.FirstCheckAt.Equal(start) || got.Evaluated != 120 {
+		t.Fatalf("visible window=%+v, err=%v", got, err)
+	}
+	for i, incidents := range [][]api.AlertObservedIncident{got.IncidentReplay.Incidents, got.IncidentReplay.RecoveryConfirmation.Incidents} {
+		if len(incidents) != 1 || !incidents[0].OpenedAt.Equal(opened) || incidents[0].EligibleNotifications != 0 ||
+			!incidents[0].LastEligibleAt.Equal(opened) || incidents[0].EndedAt == nil ||
+			!incidents[0].EndedAt.Equal(start.Add(time.Duration(i+1)*time.Minute)) {
+			t.Fatalf("replay %d: incidents=%+v, want the existing incident to retain its cooldown", i, incidents)
+		}
+	}
+}
+
+func TestAnomalyReplayDiscardsHistoryFromReusedEnvironment(t *testing.T) {
+	start := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	cfg := alerts.AnomalyPreviewComparison{Comparison: api.AlertComparisonBelowBaseline, Threshold: 0.25,
+		EnvironmentCreatedAt: start.AddDate(0, 0, -2)}
+	prom := &incidentReplayProm{countAt: func(at time.Time) float64 {
+		if at.Equal(start) {
+			return 0
+		}
+		return 100
+	}}
+	got, err := alerts.ReplayAnomalyIncidents(t.Context(), prom, "orders", "5m", cfg, start, 30)
+	if err != nil || len(got.Breaches) != 0 || got.Skipped != 120 || got.SkippedWindows[0].Reason != api.AlertAnomalyInsufficientHistory {
+		t.Fatalf("preview=%+v err=%v, want only history from after the environment was created", got, err)
 	}
 }
 
@@ -546,7 +590,7 @@ func TestAnomalySameWeekdayComparison(t *testing.T) {
 		t.Fatalf("replay=%+v ranges=%v err=%v, want both baselines over the same two hours", got, prom.ranges, err)
 	}
 	for i, days := range []int{14, 21} {
-		want := incidentReplayRange{sunday.Add(-time.Duration(days) * 24 * time.Hour), time.Minute, 120}
+		want := incidentReplayRange{sunday.Add(-12*time.Minute - time.Duration(days)*24*time.Hour), time.Minute, 132}
 		if prom.ranges[8+i] != want {
 			t.Errorf("additional history=%+v, want %+v", prom.ranges[8+i], want)
 		}
@@ -559,7 +603,7 @@ func TestAnomalySameWeekdayComparison(t *testing.T) {
 		t.Fatalf("weekday coverage=%+v daily=%+v, want one fallback and an independent weekday check", weekday, got.SkippedWindows)
 	}
 	daily, candidate := got.IncidentReplay.Incidents, got.IncidentReplay.CandidateIncidents
-	if len(daily) != 1 || !daily[0].OpenedAt.Equal(sunday) ||
+	if len(daily) != 1 || !daily[0].OpenedAt.Before(sunday) ||
 		len(candidate) != 1 || !candidate[0].OpenedAt.Equal(outageStart) ||
 		candidate[0].EndedAt == nil || !candidate[0].EndedAt.Equal(recovery) || candidate[0].EligibleNotifications != 1 {
 		t.Fatalf("daily=%+v candidate=%+v, want a weekday incident only during the outage", daily, candidate)

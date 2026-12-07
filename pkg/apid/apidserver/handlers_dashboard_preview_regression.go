@@ -69,7 +69,8 @@ func (s *server) dashboardPreviewRegression(w http.ResponseWriter, r *http.Reque
 		from, fromErr := s.store.DeploymentByID(ctx, result.LastPassing.DeploymentID)
 		to, toErr := s.store.DeploymentByID(ctx, result.FirstFailing.DeploymentID)
 		if fromErr == nil && toErr == nil && from.AppID == app.ID && to.AppID == app.ID {
-			result.SetChanges(s.computeReleaseDiff(ctx, app, &from, to))
+			baseline := api.ReleaseDiffBaseline{Source: api.ReleaseDiffExplicitPair}
+			result.SetChanges(s.computeReleaseDiff(ctx, app, &from, to, baseline, false, nil))
 		}
 	}
 	page := struct {

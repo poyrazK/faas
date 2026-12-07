@@ -40,7 +40,7 @@ class ProjectEnvironmentBranchResponse:
     private_networks: ProjectEnvironmentBranchResponsePrivateNetworks
     """Whether the branch's instances join their workloads' private networks."""
     depth: int
-    """1 for a branch of an ordinary environment"""
+    """1 for a branch of an ordinary environment, 2 for a branch of a branch."""
     data: ProjectEnvironmentBranchResponseData
     """Whether the copies of the parent's managed PostgreSQL databases exist. The branch's workloads start only
     when this is ready."""

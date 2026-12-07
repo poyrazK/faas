@@ -15,8 +15,10 @@ from ..models.financial_costs_response_invoice_reconciliation import (
     FinancialCostsResponseInvoiceReconciliation,
     check_financial_costs_response_invoice_reconciliation,
 )
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.financial_cost_breakdown import FinancialCostBreakdown
     from ..models.financial_meter_costs import FinancialMeterCosts
     from ..models.invoice import Invoice
 
@@ -41,6 +43,12 @@ class FinancialCostsResponse:
     invoices: list[Invoice]
     invoice_reconciliation: FinancialCostsResponseInvoiceReconciliation
     missing_bill_components: list[str]
+    redis_cache_app_ids: list[str] | Unset = UNSET
+    """The account's managed Redis cache apps among the report's applications, so a listing can show caches on
+    their own lines. Their cost is already in the meters. Omitted when the account has none."""
+    breakdown: FinancialCostBreakdown | Unset = UNSET
+    """The report's allocations summed by the requested grouping; present only when the request named `by`. The
+    groups add up to the meters' allocated totals."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -76,6 +84,14 @@ class FinancialCostsResponse:
 
         missing_bill_components = self.missing_bill_components
 
+        redis_cache_app_ids: list[str] | Unset = UNSET
+        if not isinstance(self.redis_cache_app_ids, Unset):
+            redis_cache_app_ids = self.redis_cache_app_ids
+
+        breakdown: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.breakdown, Unset):
+            breakdown = self.breakdown.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -95,11 +111,16 @@ class FinancialCostsResponse:
                 "missing_bill_components": missing_bill_components,
             }
         )
+        if redis_cache_app_ids is not UNSET:
+            field_dict["redis_cache_app_ids"] = redis_cache_app_ids
+        if breakdown is not UNSET:
+            field_dict["breakdown"] = breakdown
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.financial_cost_breakdown import FinancialCostBreakdown
         from ..models.financial_meter_costs import FinancialMeterCosts
         from ..models.invoice import Invoice
 
@@ -140,6 +161,15 @@ class FinancialCostsResponse:
 
         missing_bill_components = cast(list[str], d.pop("missing_bill_components"))
 
+        redis_cache_app_ids = cast(list[str], d.pop("redis_cache_app_ids", UNSET))
+
+        _breakdown = d.pop("breakdown", UNSET)
+        breakdown: FinancialCostBreakdown | Unset
+        if isinstance(_breakdown, Unset):
+            breakdown = UNSET
+        else:
+            breakdown = FinancialCostBreakdown.from_dict(_breakdown)
+
         financial_costs_response = cls(
             account_id=account_id,
             currency=currency,
@@ -154,6 +184,8 @@ class FinancialCostsResponse:
             invoices=invoices,
             invoice_reconciliation=invoice_reconciliation,
             missing_bill_components=missing_bill_components,
+            redis_cache_app_ids=redis_cache_app_ids,
+            breakdown=breakdown,
         )
 
         financial_costs_response.additional_properties = d

@@ -31,7 +31,7 @@ class RolloutInvestigationReadyWebhookPayload:
     """A saved-preview canary investigation finished collecting evidence."""
 
     event_id: UUID
-    """ Stable investigation event ID shared by retries and recipients. """
+    """Stable investigation event ID shared by retries and recipients."""
     investigation_id: UUID
     app_id: UUID
     app: str
@@ -42,7 +42,7 @@ class RolloutInvestigationReadyWebhookPayload:
     candidate_http_status: int
     completed_at: datetime.datetime
     history_path: str
-    """ Signed-in rollout history path for this attempt. """
+    """Signed-in rollout history path for this attempt."""
     restoration: RolloutInvestigationReadyWebhookPayloadRestoration | Unset = UNSET
     repair_lookup: RolloutInvestigationReadyWebhookPayloadRepairLookup | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -120,9 +120,7 @@ class RolloutInvestigationReadyWebhookPayload:
 
         app = d.pop("app")
 
-        status = check_rollout_investigation_ready_webhook_payload_status(
-            d.pop("status")
-        )
+        status = check_rollout_investigation_ready_webhook_payload_status(d.pop("status"))
 
         promotion_attempt_id = d.pop("promotion_attempt_id")
 
@@ -141,20 +139,14 @@ class RolloutInvestigationReadyWebhookPayload:
         if isinstance(_restoration, Unset):
             restoration = UNSET
         else:
-            restoration = RolloutInvestigationReadyWebhookPayloadRestoration.from_dict(
-                _restoration
-            )
+            restoration = RolloutInvestigationReadyWebhookPayloadRestoration.from_dict(_restoration)
 
         _repair_lookup = d.pop("repair_lookup", UNSET)
         repair_lookup: RolloutInvestigationReadyWebhookPayloadRepairLookup | Unset
         if isinstance(_repair_lookup, Unset):
             repair_lookup = UNSET
         else:
-            repair_lookup = (
-                RolloutInvestigationReadyWebhookPayloadRepairLookup.from_dict(
-                    _repair_lookup
-                )
-            )
+            repair_lookup = RolloutInvestigationReadyWebhookPayloadRepairLookup.from_dict(_repair_lookup)
 
         rollout_investigation_ready_webhook_payload = cls(
             event_id=event_id,

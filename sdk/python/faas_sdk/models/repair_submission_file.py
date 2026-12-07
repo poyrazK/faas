@@ -11,12 +11,7 @@ T = TypeVar("T", bound="RepairSubmissionFile")
 
 @_attrs_define
 class RepairSubmissionFile:
-    """
-    Attributes:
-        path (str):
-        additions (int):
-        deletions (int):
-    """
+    """A reviewed file change to include in the repair draft."""
 
     path: str
     additions: int

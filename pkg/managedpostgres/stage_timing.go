@@ -2,6 +2,7 @@ package managedpostgres
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -62,4 +63,15 @@ func (t *StageTimes) LogAttrs() []any {
 		attrs = append(attrs, name+"_ms", totals[name].Milliseconds())
 	}
 	return attrs
+}
+
+// logRestorePass logs where one provision pass of a restore spent its time:
+// the provider's own steps (the Neon adapter records its API calls, the
+// point mapping and the lineage proof) and the service's. A branch copy's
+// readiness waits on these passes (2026-12-01: ~3.9 s, ~1.5-2 s of it after
+// Neon's own operations had finished, with nothing saying where).
+func logRestorePass(ctx context.Context, database *Database, observed *ObservedDatabase, started time.Time, times *StageTimes) {
+	attrs := append([]any{"database_id", database.ID, "status", string(observed.Status),
+		"total_ms", time.Since(started).Milliseconds()}, times.LogAttrs()...)
+	slog.InfoContext(ctx, "managed postgres restore pass", attrs...)
 }

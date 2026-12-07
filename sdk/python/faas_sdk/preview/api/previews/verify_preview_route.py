@@ -107,7 +107,8 @@ def sync_detailed(
     selected serving deployment. The comparison links expose no path.
 
     Args:
-        body (PreviewRouteVerification):
+        body (PreviewRouteVerification): The exact before and after targets for a preview route
+            check.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -140,7 +141,8 @@ def sync(
     selected serving deployment. The comparison links expose no path.
 
     Args:
-        body (PreviewRouteVerification):
+        body (PreviewRouteVerification): The exact before and after targets for a preview route
+            check.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -168,7 +170,8 @@ async def asyncio_detailed(
     selected serving deployment. The comparison links expose no path.
 
     Args:
-        body (PreviewRouteVerification):
+        body (PreviewRouteVerification): The exact before and after targets for a preview route
+            check.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -199,7 +202,8 @@ async def asyncio(
     selected serving deployment. The comparison links expose no path.
 
     Args:
-        body (PreviewRouteVerification):
+        body (PreviewRouteVerification): The exact before and after targets for a preview route
+            check.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

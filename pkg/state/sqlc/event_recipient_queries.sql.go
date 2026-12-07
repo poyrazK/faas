@@ -137,7 +137,7 @@ WITH ranked AS (
  SELECT h.id,h.occurred_at,
    h.id IN (s.latest_id,s.latest_failure_id,s.latest_replay_id) AS protected,
    row_number() OVER (ORDER BY (h.id IN (s.latest_id,s.latest_failure_id,s.latest_replay_id)) DESC,h.id DESC) AS position,
-   sum(h.history_bytes) OVER (ORDER BY (h.id IN (s.latest_id,s.latest_failure_id,s.latest_replay_id)) DESC,h.id DESC) AS bytes
+   sum(h.history_bytes + octet_length(h.filter_reason_code)) OVER (ORDER BY (h.id IN (s.latest_id,s.latest_failure_id,s.latest_replay_id)) DESC,h.id DESC) AS bytes
  FROM event_fanout_attempt_history h JOIN event_fanout_history_summaries s
   ON s.outbox_id=h.outbox_id AND s.subscription_id=h.subscription_id
  WHERE h.outbox_id=$1::bigint AND h.subscription_id=$2::text
@@ -209,7 +209,7 @@ func (q *Queries) EventHistoryDueRecipients(ctx context.Context, db DBTX, arg Ev
 }
 
 const eventHistoryList = `-- name: EventHistoryList :many
-SELECT h.id, h.outbox_id, h.app_id, h.subscription_id, h.action, h.state, h.attempts, h.failure_code, h.retryable, h.last_error, h.occurred_at, h.capacity_scope, h.capacity_deferrals, h.details_truncated, h.retry_stop_reason, h.filter_reason, h.history_bytes,o.event_id,o.source AS event_source,o.event_type
+SELECT h.id, h.outbox_id, h.app_id, h.subscription_id, h.action, h.state, h.attempts, h.failure_code, h.retryable, h.last_error, h.occurred_at, h.capacity_scope, h.capacity_deferrals, h.details_truncated, h.retry_stop_reason, h.filter_reason, h.history_bytes, h.filter_reason_code,o.event_id,o.source AS event_source,o.event_type
 FROM event_fanout_attempt_history h JOIN event_fanout_outbox o ON o.id=h.outbox_id
 JOIN apps a ON a.id=h.app_id AND a.account_id=o.account_id
 WHERE h.app_id=$1::uuid AND ($2::text='' OR o.source=$2::text) AND ($3::text='' OR o.event_id=$3::text)
@@ -245,6 +245,7 @@ type EventHistoryListRow struct {
 	RetryStopReason   string
 	FilterReason      string
 	HistoryBytes      int64
+	FilterReasonCode  string
 	EventID           string
 	EventSource       string
 	EventType         string
@@ -284,6 +285,7 @@ func (q *Queries) EventHistoryList(ctx context.Context, db DBTX, arg EventHistor
 			&i.RetryStopReason,
 			&i.FilterReason,
 			&i.HistoryBytes,
+			&i.FilterReasonCode,
 			&i.EventID,
 			&i.EventSource,
 			&i.EventType,
@@ -423,7 +425,7 @@ func (q *Queries) EventHistorySchedulePrune(ctx context.Context, db DBTX, arg Ev
 
 const eventHistorySummaries = `-- name: EventHistorySummaries :many
 SELECT s.outbox_id, s.subscription_id, s.app_id, s.observed_outcomes, s.capacity_deferrals, s.coalesced_outcomes, s.compacted_outcomes, s.compacted_through_id, s.compacted_through_at, s.first_capacity_wait_at, s.last_capacity_wait_at, s.last_capacity_scope, s.last_outcome_capacity_scope, s.last_was_coalesced, s.latest_id, s.latest_failure_id, s.latest_replay_id, s.next_prune_at, (SELECT count(*) FROM event_fanout_attempt_history h WHERE h.outbox_id=s.outbox_id AND h.subscription_id=s.subscription_id)::bigint AS retained_records,
- (SELECT coalesce(sum(h.history_bytes),0)::bigint FROM event_fanout_attempt_history h WHERE h.outbox_id=s.outbox_id AND h.subscription_id=s.subscription_id)::bigint AS retained_bytes
+ (SELECT coalesce(sum(h.history_bytes + octet_length(h.filter_reason_code)),0)::bigint FROM event_fanout_attempt_history h WHERE h.outbox_id=s.outbox_id AND h.subscription_id=s.subscription_id)::bigint AS retained_bytes
 FROM event_fanout_history_summaries s JOIN event_fanout_outbox o ON o.id=s.outbox_id
 JOIN apps a ON a.id=s.app_id AND a.account_id=o.account_id
 WHERE s.app_id=$1::uuid AND ($2::text='' OR o.source=$2::text) AND ($3::text='' OR o.event_id=$3::text)
@@ -509,13 +511,13 @@ func (q *Queries) EventHistorySummaries(ctx context.Context, db DBTX, arg EventH
 
 const eventRecipientAppendHistory = `-- name: EventRecipientAppendHistory :one
 INSERT INTO event_fanout_attempt_history
-    (outbox_id, app_id, subscription_id, action, state, attempts, failure_code, retryable, last_error, occurred_at, retry_stop_reason, filter_reason,
+    (outbox_id, app_id, subscription_id, action, state, attempts, failure_code, retryable, last_error, occurred_at, retry_stop_reason, filter_reason, filter_reason_code,
      capacity_scope,capacity_deferrals,details_truncated)
 VALUES ($1::bigint, $2::uuid, $3::text,
         $4::text, $5::text, $6::integer,
         $7::text, $8::boolean, $9::text,
-        $10::timestamptz, $11::text,$12::text,$13::text,
-        $14::bigint,$15::boolean)
+        $10::timestamptz, $11::text,$12::text,$13::text,$14::text,
+        $15::bigint,$16::boolean)
 RETURNING id
 `
 
@@ -532,6 +534,7 @@ type EventRecipientAppendHistoryParams struct {
 	OccurredAt        pgtype.Timestamptz
 	RetryStopReason   string
 	FilterReason      string
+	FilterReasonCode  string
 	CapacityScope     string
 	CapacityDeferrals int64
 	DetailsTruncated  bool
@@ -551,6 +554,7 @@ func (q *Queries) EventRecipientAppendHistory(ctx context.Context, db DBTX, arg 
 		arg.OccurredAt,
 		arg.RetryStopReason,
 		arg.FilterReason,
+		arg.FilterReasonCode,
 		arg.CapacityScope,
 		arg.CapacityDeferrals,
 		arg.DetailsTruncated,
@@ -1038,7 +1042,7 @@ SET state = 'pending', generation = generation + 1, attempts = 0, generation_cap
  delivery_deadline_at=CASE WHEN $1::boolean THEN NULL ELSE event_recipient_delivery_deadline(recipient,(SELECT o.created_at FROM event_fanout_outbox o WHERE o.id=outbox_id),'{}'::jsonb) END,
     available_at = $2::timestamptz, claim_token = NULL, lease_until = NULL
 WHERE outbox_id = $3::bigint AND subscription_id = $4::text
-  AND state = 'failed'
+  AND state = 'failed' AND backfill_job_id IS NOT DISTINCT FROM $5::uuid
 `
 
 type EventRecipientReplayParams struct {
@@ -1046,6 +1050,7 @@ type EventRecipientReplayParams struct {
 	NowAt          pgtype.Timestamptz
 	OutboxID       int64
 	SubscriptionID string
+	JobID          pgtype.UUID
 }
 
 func (q *Queries) EventRecipientReplay(ctx context.Context, db DBTX, arg EventRecipientReplayParams) (int64, error) {
@@ -1054,6 +1059,7 @@ func (q *Queries) EventRecipientReplay(ctx context.Context, db DBTX, arg EventRe
 		arg.NowAt,
 		arg.OutboxID,
 		arg.SubscriptionID,
+		arg.JobID,
 	)
 	if err != nil {
 		return 0, err
@@ -1070,6 +1076,8 @@ CROSS JOIN LATERAL jsonb_array_elements(COALESCE(o.recipient_snapshot, '[]'::jso
 WHERE o.account_id = $2::uuid AND r.recipient->>'app_id' = a.id::text
   AND (o.recipient_claims OR o.state IN ('delivered', 'pending'))
   AND (o.recipient_progress -> (r.recipient->>'id'))->>'state' = 'failed'
+  AND NOT EXISTS (SELECT 1 FROM event_fanout_recipients claimed WHERE claimed.outbox_id=o.id
+      AND claimed.subscription_id=r.recipient->>'id' AND claimed.backfill_job_id IS NOT NULL)
   AND coalesce(((o.recipient_progress -> (r.recipient->>'id'))->>'retryable')::boolean, false)
  AND (event_recipient_delivery_deadline(r.recipient,o.created_at,'{}'::jsonb) IS NULL OR event_recipient_delivery_deadline(r.recipient,o.created_at,'{}'::jsonb)>clock_timestamp())
   AND (($3::text = '' AND $4::text = '') OR
@@ -1155,6 +1163,8 @@ SELECT EXISTS (
     CROSS JOIN LATERAL jsonb_array_elements(COALESCE(o.recipient_snapshot, '[]'::jsonb)) r(recipient)
     WHERE o.account_id = $1::uuid AND r.recipient->>'app_id' = $2::text
       AND (o.recipient_progress -> (r.recipient->>'id'))->>'state' = 'failed'
+  AND NOT EXISTS (SELECT 1 FROM event_fanout_recipients claimed WHERE claimed.outbox_id=o.id
+      AND claimed.subscription_id=r.recipient->>'id' AND claimed.backfill_job_id IS NOT NULL)
       AND coalesce(((o.recipient_progress -> (r.recipient->>'id'))->>'retryable')::boolean, false)
  AND (event_recipient_delivery_deadline(r.recipient,o.created_at,'{}'::jsonb) IS NULL OR event_recipient_delivery_deadline(r.recipient,o.created_at,'{}'::jsonb)>clock_timestamp())
       AND (($3::text = '' AND $4::text = '') OR
@@ -1288,7 +1298,7 @@ func (q *Queries) EventRecoveryLegacySettled(ctx context.Context, db DBTX, id in
 
 const eventRecoveryPublishedVersion = `-- name: EventRecoveryPublishedVersion :one
 SELECT published_version FROM stored_workflows
-WHERE app_id=$1::uuid AND name=$2::text
+WHERE app_id=$1::uuid AND name=$2::text AND environment_id IS NULL
 `
 
 type EventRecoveryPublishedVersionParams struct {

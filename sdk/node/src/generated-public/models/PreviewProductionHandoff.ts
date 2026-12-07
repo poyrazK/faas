@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { PreviewProductionCandidate } from './PreviewProductionCandidate.js';
+/**
+ * A verified preview and its proposed production release handoff.
+ */
 export type PreviewProductionHandoff = {
   review_url?: string;
   preview_retired?: boolean;

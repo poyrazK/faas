@@ -2,6 +2,7 @@ package sched
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/sched/flowcount"
@@ -39,6 +40,11 @@ func (c *NodeAwareFlowCounter) Warm(ctx context.Context, instances []state.Insta
 	}
 	covered := make(map[string]struct{})
 	for _, row := range c.telemetry.Snapshot(now) {
+		// A node that could not read conntrack does not cover its
+		// instances: the local reader measures them where it can.
+		if row.Telemetry.OpenConnsUnavailable {
+			continue
+		}
 		covered[row.Telemetry.InstanceID] = struct{}{}
 	}
 	missing := make([]state.Instance, 0, len(instances))
@@ -76,6 +82,34 @@ func (c *NodeAwareFlowCounter) Open(ctx context.Context, instanceID string) (int
 		return c.fallback.Open(ctx, instanceID)
 	}
 	return 0, nil
+}
+
+// errInboundUnknown reports that the instance's node does not split open
+// flows by direction; callers use the total instead.
+var errInboundUnknown = errors.New("sched: open flows not split by direction")
+
+// OpenInbound returns the flows a peer opened toward the instance, from
+// fresh compute telemetry first and then the local reader. An error means
+// the direction is unknown (an older node, or a reader without the split);
+// the caller then uses Open's total, which is today's behaviour.
+func (c *NodeAwareFlowCounter) OpenInbound(ctx context.Context, instanceID string) (int64, error) {
+	if c == nil {
+		return 0, errInboundUnknown
+	}
+	now := time.Now()
+	if c.now != nil {
+		now = c.now()
+	}
+	if value, found, known := c.telemetry.LookupOpenInboundConns(instanceID, now); found {
+		if !known {
+			return 0, errInboundUnknown
+		}
+		return value, nil
+	}
+	if counter, ok := c.fallback.(flowcount.InboundCounter); ok {
+		return counter.OpenInbound(ctx, instanceID)
+	}
+	return 0, errInboundUnknown
 }
 
 // Snapshot returns remote bounded flow detail when fresh and falls back to

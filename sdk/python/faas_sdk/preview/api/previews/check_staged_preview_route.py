@@ -102,7 +102,8 @@ def sync_detailed(
     zero production traffic. An unsuccessful check holds promotion.
 
     Args:
-        body (StagedPreviewRouteRequest):
+        body (StagedPreviewRouteRequest): The selected candidate and current serving release for a
+            staged route check.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -135,7 +136,8 @@ def sync(
     zero production traffic. An unsuccessful check holds promotion.
 
     Args:
-        body (StagedPreviewRouteRequest):
+        body (StagedPreviewRouteRequest): The selected candidate and current serving release for a
+            staged route check.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -163,7 +165,8 @@ async def asyncio_detailed(
     zero production traffic. An unsuccessful check holds promotion.
 
     Args:
-        body (StagedPreviewRouteRequest):
+        body (StagedPreviewRouteRequest): The selected candidate and current serving release for a
+            staged route check.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -194,7 +197,8 @@ async def asyncio(
     zero production traffic. An unsuccessful check holds promotion.
 
     Args:
-        body (StagedPreviewRouteRequest):
+        body (StagedPreviewRouteRequest): The selected candidate and current serving release for a
+            staged route check.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

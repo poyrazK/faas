@@ -46,6 +46,7 @@ func CollectScopeWith(ctx context.Context, store EvidenceStore, client *promql.C
 	collectInstances(ctx, store, &e)
 	if e.AssessMemory {
 		collectMemory(ctx, store, &e)
+		e.MemoryPeak, e.Awake = ReadResourceEvidence(ctx, store, app.ID, time.Now().UTC())
 	}
 	if e.AssessWorkers && app.Manifest.ExecutionMode == api.ExecutionModeWorker {
 		// A worker serves no requests; its queue is the workload evidence.
@@ -54,14 +55,49 @@ func CollectScopeWith(ctx context.Context, store EvidenceStore, client *promql.C
 		return Evaluate(e)
 	}
 	if e.MetricsAllowed && e.DeploymentsKnown {
-		var ids []string
-		for _, d := range servingDeploymentsInScope(e.Live, e.Scope) {
+		serving := servingDeploymentsInScope(e.Live, e.Scope)
+		ids := make([]string, 0, len(serving))
+		for _, d := range serving {
 			ids = append(ids, d.ID)
 		}
 		e.Metrics = appmetrics.FetchRequestHealth(ctx, client, app.ID, ids)
+		if len(serving) > 1 && e.Metrics.Source == appmetrics.SourcePrometheus {
+			// A rollout step can change weights without changing the release IDs.
+			current, err := store.LiveDeployments(ctx, app.ID)
+			if err != nil || state.ServiceAbortPending(current, e.Scope) ||
+				!sameSplitServingPeriod(serving, servingDeploymentsInScope(current, e.Scope)) {
+				e.Metrics = appmetrics.RequestHealth{Source: appmetrics.SourceDegraded, Reason: "serving_period_unconfirmed"}
+			}
+		}
 	}
 	e.Now = time.Now().UTC()
 	return Evaluate(e)
+}
+
+func sameSplitServingPeriod(before, after []state.Deployment) bool {
+	if len(before) != len(after) {
+		return false
+	}
+	byID := make(map[string]state.Deployment, len(before))
+	for _, d := range before {
+		byID[d.ID] = d
+	}
+	for _, current := range after {
+		previous, ok := byID[current.ID]
+		oldHandoff, newHandoff := previous.ServiceRolloutHandoff, current.ServiceRolloutHandoff
+		if !ok || previous.TrafficPercent != current.TrafficPercent ||
+			(previous.DeletedAt == nil) != (current.DeletedAt == nil) ||
+			oldHandoff.Action != newHandoff.Action || oldHandoff.Phase != newHandoff.Phase || oldHandoff.Generation != newHandoff.Generation {
+			return false
+		}
+		oldSince, oldConfirmed := oldHandoff.PromotionServingSince(previous.TrafficPercent)
+		newSince, newConfirmed := newHandoff.PromotionServingSince(current.TrafficPercent)
+		if oldConfirmed != newConfirmed || !oldSince.Equal(newSince) {
+			return false
+		}
+		delete(byID, current.ID)
+	}
+	return true
 }
 
 func collectDeployments(ctx context.Context, store EvidenceStore, e *Evidence) {

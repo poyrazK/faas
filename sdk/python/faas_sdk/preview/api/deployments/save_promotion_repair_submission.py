@@ -98,12 +98,13 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: RepairSubmissionReport,
 ) -> Response[Problem | PromotionRepairSubmission]:
-    """Save a review for an already-pushed and locally verified repair commit.
+    """Save a repair draft review from a verified hosted patch or an already-pushed repair commit.
 
     Args:
         slug (str):
         attempt_id (str):
-        body (RepairSubmissionReport):
+        body (RepairSubmissionReport): A pushed fix requires branch and fix_commit together. For
+            Gregale publication, provide validation_run_id and omit both.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -133,12 +134,13 @@ def sync(
     client: AuthenticatedClient | Client,
     body: RepairSubmissionReport,
 ) -> Problem | PromotionRepairSubmission | None:
-    """Save a review for an already-pushed and locally verified repair commit.
+    """Save a repair draft review from a verified hosted patch or an already-pushed repair commit.
 
     Args:
         slug (str):
         attempt_id (str):
-        body (RepairSubmissionReport):
+        body (RepairSubmissionReport): A pushed fix requires branch and fix_commit together. For
+            Gregale publication, provide validation_run_id and omit both.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -163,12 +165,13 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: RepairSubmissionReport,
 ) -> Response[Problem | PromotionRepairSubmission]:
-    """Save a review for an already-pushed and locally verified repair commit.
+    """Save a repair draft review from a verified hosted patch or an already-pushed repair commit.
 
     Args:
         slug (str):
         attempt_id (str):
-        body (RepairSubmissionReport):
+        body (RepairSubmissionReport): A pushed fix requires branch and fix_commit together. For
+            Gregale publication, provide validation_run_id and omit both.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -196,12 +199,13 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: RepairSubmissionReport,
 ) -> Problem | PromotionRepairSubmission | None:
-    """Save a review for an already-pushed and locally verified repair commit.
+    """Save a repair draft review from a verified hosted patch or an already-pushed repair commit.
 
     Args:
         slug (str):
         attempt_id (str):
-        body (RepairSubmissionReport):
+        body (RepairSubmissionReport): A pushed fix requires branch and fix_commit together. For
+            Gregale publication, provide validation_run_id and omit both.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

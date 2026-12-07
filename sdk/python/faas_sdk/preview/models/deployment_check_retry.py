@@ -16,6 +16,8 @@ T = TypeVar("T", bound="DeploymentCheckRetry")
 
 @_attrs_define
 class DeploymentCheckRetry:
+    """The reviewed retry or accepted retry receipt for an exact staged check."""
+
     retry_id: UUID
     app: str
     deployment_id: UUID

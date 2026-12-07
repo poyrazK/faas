@@ -17,15 +17,17 @@ T = TypeVar("T", bound="GitHubPushActionsRun")
 
 @_attrs_define
 class GitHubPushActionsRun:
+    """Details of the GitHub Actions run tied to the selected push."""
+
     id: str
     attempt: str
     status: str
     url: str
-    """ GitHub link for this exact workflow attempt. """
+    """GitHub link for this exact workflow attempt."""
     workflow: str | Unset = UNSET
     conclusion: str | Unset = UNSET
     failure: GitHubPushRunFailure | Unset = UNSET
-    """ Available job evidence from the selected failed CI attempt. """
+    """Available job evidence from the selected failed GitHub Actions attempt."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

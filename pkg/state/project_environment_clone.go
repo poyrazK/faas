@@ -45,6 +45,8 @@ type ProjectEnvironmentClone struct {
 	// only: consumers active, alert rules paused.
 	capturedConsumers  map[string]projectCloneConsumers
 	capturedAlertRules map[string]projectCloneAlertRules
+	// capturedStoredWorkflows are copied disabled by a full clone only.
+	capturedStoredWorkflows map[string]projectCloneStoredWorkflows
 	// branch makes the target an environment branch of the source, recorded in
 	// the same transaction (ADR-20261031193635); branchOut receives its row.
 	branch    *ProjectEnvironmentBranchCreate
@@ -54,6 +56,9 @@ type ProjectEnvironmentClone struct {
 	// databases and overlays the buckets, so they leave the branch's data
 	// pending instead of refusing it.
 	branchManagedPostgres int
+	// pullRequestOverlay is set on a pull request's branch whose apps'
+	// pr-preview values and secrets it gets (project_environment_clone_pr_branch.go).
+	pullRequestOverlay bool
 }
 
 // ProjectEnvironmentCloneResult contains non-secret copy counts.
@@ -65,8 +70,12 @@ type ProjectEnvironmentCloneResult struct {
 	ProjectSecretsCopied   int // ADR-1139
 	WorkloadsCopied        int
 	BindingsCopied         int
-	RoutesCopied           int
-	PoliciesCopied         int
+	// CacheVariablesRemoved names ("app KEY") the cache URLs apid removed
+	// from the new environment after the copy (ADR-20261116192126
+	// amendment 5); the store never fills it.
+	CacheVariablesRemoved []string
+	RoutesCopied          int
+	PoliciesCopied        int
 	// CronsCopied counts the crons a full clone copied paused
 	// (ADR-20261104120000 amendment 2026-11-12).
 	CronsCopied int
@@ -80,7 +89,10 @@ type ProjectEnvironmentCloneResult struct {
 	ConsumerKeysCopied       int
 	AlertRulesCopied         int
 	AlertRulesLeftWithSource int
-	SharedResources          []string
+	// StoredWorkflowsCopied counts the stored workflows a full clone copied
+	// disabled (ADR-20261104120000 amendment 2026-11-29).
+	StoredWorkflowsCopied int
+	SharedResources       []string
 }
 
 // ProjectEnvironmentCloneManagedBindingsError prevents provider credentials
@@ -155,6 +167,7 @@ func (m *MemStore) CloneProjectEnvironment(ctx context.Context, clone ProjectEnv
 		clone.capturedEventSubscriptions = capturedCloneEventSubscriptions(records)
 		clone.capturedConsumers = capturedCloneConsumers(records)
 		clone.capturedAlertRules = capturedCloneAlertRules(records)
+		clone.capturedStoredWorkflows = capturedCloneStoredWorkflows(records)
 		if err := m.checkCloneCronQuotaLocked(clone.capturedCrons, limits); err != nil {
 			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 		}
@@ -162,6 +175,9 @@ func (m *MemStore) CloneProjectEnvironment(ctx context.Context, clone ProjectEnv
 			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 		}
 		if err := m.checkCloneAlertRuleQuotaLocked(clone.capturedAlertRules, limits); err != nil {
+			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+		}
+		if err := m.checkCloneStoredWorkflowQuotaLocked(clone.capturedStoredWorkflows, limits); err != nil {
 			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 		}
 	} else if clone.branch != nil {
@@ -283,7 +299,9 @@ func (m *MemStore) CloneProjectEnvironment(ctx context.Context, clone ProjectEnv
 	if managed > 0 && !clone.ShareResources && !clone.ManagedBindingsPrepared {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, &ProjectEnvironmentCloneManagedBindingsError{ManagedSecretCount: managed}
 	}
-	if err := m.checkProjectCloneQuotaLocked(apps, valueScopes, clone.ManagedBindingsPrepared, limits, clone.capturedValues); err != nil {
+	pullRequest := clone.pullRequestBranch()
+	overlay := pullRequest && m.pullRequestBranchOverlayLocked(clone.ProjectID)
+	if err := m.checkProjectCloneQuotaLocked(apps, valueScopes, clone.ManagedBindingsPrepared, limits, clone.capturedValues, pullRequest, overlay); err != nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 	}
 	if err := m.validateProjectCloneTrafficPoliciesLocked(apps, clone.SourceSlug, clone.TargetSlug); err != nil {
@@ -405,11 +423,22 @@ func (m *MemStore) CloneProjectEnvironment(ctx context.Context, clone ProjectEnv
 		result.VariablesCopied, result.SecretsCopied = m.copyCapturedCloneValuesLocked(clone, created.CreatedAt)
 	} else {
 		result.VariablesCopied = m.copyProjectEnvironmentVariablesLocked(apps, valueScopes, clone.TargetSlug, created.CreatedAt)
-		result.SecretsCopied = m.copyProjectEnvironmentSecretsLocked(apps, valueScopes, clone.TargetSlug, created.CreatedAt)
+		switch {
+		case overlay:
+			// A pull request's branch: pr-preview values over production's,
+			// and pr-preview secrets in place of production's.
+			preview := previewValueScopes(apps)
+			result.VariablesCopied += m.copyProjectEnvironmentVariablesLocked(apps, preview, clone.TargetSlug, created.CreatedAt)
+			result.SecretsCopied = m.copyProjectEnvironmentSecretsLocked(apps, preview, clone.TargetSlug, created.CreatedAt)
+		case !pullRequest:
+			result.SecretsCopied = m.copyProjectEnvironmentSecretsLocked(apps, valueScopes, clone.TargetSlug, created.CreatedAt)
+		}
 	}
 	if clone.capturedValues == nil {
-		result.ProjectSecretsCopied = m.copyProjectEnvironmentSharedSecretsLocked(clone, created.CreatedAt)
-		result.SecretReferencesCopied = m.copyProjectEnvironmentSecretReferencesLocked(apps, source.ID, created, now)
+		if !pullRequest {
+			result.ProjectSecretsCopied = m.copyProjectEnvironmentSharedSecretsLocked(clone, created)
+			result.SecretReferencesCopied = m.copyProjectEnvironmentSecretReferencesLocked(apps, source.ID, created, now)
+		}
 		m.copyProjectEnvironmentSecretSuppressionsLocked(apps, source.ID, created, now)
 	} else if len(capturedRecords) > 0 {
 		// A durable clone writes the shared secrets it captured
@@ -433,6 +462,7 @@ func (m *MemStore) CloneProjectEnvironment(ctx context.Context, clone ProjectEnv
 		m.copyCapturedEventSubscriptionsLocked(clone, created, created.CreatedAt, &result)
 		m.copyCapturedConsumersLocked(clone, created, created.CreatedAt, &result)
 		m.copyCapturedAlertRulesLocked(clone, created, created.CreatedAt, &result)
+		m.copyCapturedStoredWorkflowsLocked(clone, created, created.CreatedAt, &result)
 		if result.RoutesCopied < result.WorkloadsCopied {
 			result.SharedResources = append(result.SharedResources, "routes")
 		}
@@ -515,7 +545,7 @@ func (m *MemStore) projectCloneManagedSecretCountLocked(apps map[string]string, 
 	return count
 }
 
-func (m *MemStore) checkProjectCloneQuotaLocked(apps map[string]string, scopes map[string]string, managedBindingsPrepared bool, limits api.Limits, captured map[string]projectCloneWorkloadValues) error {
+func (m *MemStore) checkProjectCloneQuotaLocked(apps map[string]string, scopes map[string]string, managedBindingsPrepared bool, limits api.Limits, captured map[string]projectCloneWorkloadValues, pullRequest, overlay bool) error {
 	for appID, slug := range apps {
 		source := scopes[appID]
 		secretCount, sourceSecrets, envCount, sourceEnv := 0, 0, 0, 0
@@ -549,8 +579,12 @@ func (m *MemStore) checkProjectCloneQuotaLocked(apps map[string]string, scopes m
 			}
 			continue
 		}
+		if pullRequest {
+			// A pull request's branch copies no secret and no reference.
+			sourceSecrets, sourceEnv = m.pullRequestBranchQuotaLocked(appID, source, overlay)
+		}
 		observedSecrets := secretCount + sourceSecrets
-		if managedBindingsPrepared {
+		if managedBindingsPrepared && !pullRequest {
 			for _, secret := range m.secrets {
 				if secret.AppID == appID && secret.Scope == source && (secret.ManagedPostgresBindingID != "" || secret.ManagedObjectStorageCredentialID != "") {
 					observedSecrets--
@@ -582,7 +616,7 @@ func (m *MemStore) copyProjectEnvironmentSecretReferencesLocked(apps map[string]
 	}
 	for key, row := range rows {
 		m.appEnvironmentSecretRefs[key] = row
-		m.markEnvironmentRuntimeChangedAndSnapshotsLocked(key.AppID, target.Slug, now)
+		m.markEnvironmentSecretIntentChangedLocked(key.AppID, target.Slug, now)
 	}
 	return len(rows)
 }
@@ -596,7 +630,7 @@ func (m *MemStore) copyProjectEnvironmentSecretSuppressionsLocked(apps map[strin
 	}
 	for key := range rows {
 		m.appEnvironmentSecretSuppressions[key] = now
-		m.markEnvironmentRuntimeChangedAndSnapshotsLocked(key.AppID, target.Slug, now)
+		m.markEnvironmentSecretIntentChangedLocked(key.AppID, target.Slug, now)
 	}
 }
 

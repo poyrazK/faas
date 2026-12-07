@@ -16,6 +16,8 @@ T = TypeVar("T", bound="ReleaseTrafficSnapshot")
 
 @_attrs_define
 class ReleaseTrafficSnapshot:
+    """The observed production traffic weights for the releases in scope."""
+
     observed_at: datetime.datetime
     deployments: list[ReleaseTrafficDeployment]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

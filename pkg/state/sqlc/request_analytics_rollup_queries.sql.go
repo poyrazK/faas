@@ -306,89 +306,277 @@ func (q *Queries) RecordRequestAnalyticsWindow(ctx context.Context, db DBTX, arg
 }
 
 const requestAnalyticsCoverageGaps = `-- name: RequestAnalyticsCoverageGaps :many
-WITH participating_nodes AS (
- -- A node that went silent may still have served the window, but one that
- -- finished draining out of the fleet before it began served none of it
- -- (prod 2026-11-24: two nodes retired days earlier left every window
- -- telemetry_coverage_unknown).
- SELECT w.node_name FROM request_analytics_coverage_watermarks w WHERE w.registered_at < $1::timestamptz
- AND NOT EXISTS(SELECT 1 FROM compute_nodes c WHERE c.name=w.node_name AND NOT c.active
-  AND c.drain_completed_at <= $2::timestamptz AND w.source_at <= c.drain_completed_at)
- UNION
- SELECT name AS node_name FROM compute_nodes WHERE active AND created_at < $1::timestamptz
- UNION
- SELECT node_name FROM request_analytics_coverage_intervals WHERE covered_since < $1::timestamptz AND covered_until>=$2::timestamptz
-), evidence AS (
- SELECT n.node_name, CASE WHEN $3::boolean AND EXISTS(
- SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=n.node_name AND i.source_kind='analytics'
- AND i.covered_since<=$2::timestamptz AND i.covered_until>=$1::timestamptz
- ) THEN 'analytics' ELSE 'raw' END::text AS source_kind FROM participating_nodes n
-), pending_app_gaps AS (
- SELECT node_name,'raw'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_telemetry_app_gaps WHERE pending_count>0
- UNION ALL
- SELECT node_name,'analytics'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_analytics_app_gaps WHERE pending_count>0
-), gaps AS (
- SELECT 'telemetry_coverage_unknown'::text AS reason WHERE NOT EXISTS(SELECT 1 FROM evidence)
- OR ($3::boolean AND EXISTS(SELECT 1 FROM evidence WHERE source_kind='raw') AND NOT EXISTS(
- SELECT 1 FROM request_analytics_rollup_audit WHERE app_id=$4::uuid AND audited_since<=$2::timestamptz))
- OR EXISTS(SELECT 1 FROM request_analytics_coverage_gaps g JOIN evidence e USING(node_name,source_kind)
- WHERE g.app_id=$4::uuid AND g.history_incomplete AND g.gap_from>$2::timestamptz)
- OR EXISTS(SELECT 1 FROM evidence e WHERE NOT EXISTS(
- SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=e.node_name AND i.source_kind=e.source_kind
- AND i.covered_since<=$2::timestamptz AND i.covered_until>=$1::timestamptz))
- UNION
- SELECT 'telemetry_window_incomplete'::text WHERE EXISTS(
- SELECT 1 FROM request_analytics_coverage_gaps g JOIN evidence e USING(node_name,source_kind)
- WHERE g.app_id=$4::uuid AND g.gap_from<$1::timestamptz AND g.gap_until>=$2::timestamptz)
- UNION
- -- A live backlog holds rows recorded since it began: since the heartbeat
- -- before the one that first reported it, which had not counted them.
- -- Earlier windows keep their proof.
- -- Loss is a coverage gap, above.
- SELECT 'telemetry_ingestion_pending'::text WHERE EXISTS(
- SELECT 1 FROM pending_app_gaps p JOIN evidence e USING(node_name,source_kind)
- WHERE p.app_id=$4::uuid AND $1::timestamptz>p.pending_since)
- UNION
- -- A pending rollup marker that outlived the rollup cadence was settled by a
- -- rollup that did not clear it if its own minute rolled up; otherwise that
- -- minute was never counted. An hour row proves nothing about one minute.
- SELECT CASE WHEN w.state='lost' THEN 'telemetry_window_incomplete'
- WHEN w.bucket_start>=now()-interval '15 minutes' THEN 'telemetry_ingestion_pending'
- WHEN EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=w.app_id AND m.bucket_start=w.bucket_start) THEN NULL
- ELSE 'telemetry_window_incomplete' END
- FROM request_analytics_rollup_windows w WHERE $3::boolean AND w.app_id=$4::uuid
- AND w.bucket_start<$1::timestamptz AND w.bucket_start+interval '1 minute'>$2::timestamptz
-)
-SELECT DISTINCT reason::text AS reason FROM gaps WHERE reason IS NOT NULL ORDER BY reason
+SELECT g.app_id::uuid AS app_id, g.reason::text AS reason
+FROM request_analytics_coverage_gaps(
+ $1::uuid[], $2::timestamptz,
+ $3::timestamptz, $4::timestamptz, $5::boolean
+) g ORDER BY g.app_id, g.reason
 `
 
 type RequestAnalyticsCoverageGapsParams struct {
-	WindowUntil pgtype.Timestamptz
-	WindowFrom  pgtype.Timestamptz
-	Rollups     bool
-	AppID       pgtype.UUID
+	AppIds         []pgtype.UUID
+	AdmissionUntil pgtype.Timestamptz
+	WindowUntil    pgtype.Timestamptz
+	WindowFrom     pgtype.Timestamptz
+	Rollups        bool
 }
 
-// Prefer independent gateway counting proof for rollups, while raw responses
-// require raw delivery proof. Later heartbeats never rewrite historical proof.
-func (q *Queries) RequestAnalyticsCoverageGaps(ctx context.Context, db DBTX, arg RequestAnalyticsCoverageGapsParams) ([]string, error) {
+type RequestAnalyticsCoverageGapsRow struct {
+	AppID  pgtype.UUID
+	Reason string
+}
+
+func (q *Queries) RequestAnalyticsCoverageGaps(ctx context.Context, db DBTX, arg RequestAnalyticsCoverageGapsParams) ([]RequestAnalyticsCoverageGapsRow, error) {
 	rows, err := db.Query(ctx, requestAnalyticsCoverageGaps,
+		arg.AppIds,
+		arg.AdmissionUntil,
 		arg.WindowUntil,
 		arg.WindowFrom,
 		arg.Rollups,
-		arg.AppID,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []RequestAnalyticsCoverageGapsRow{}
 	for rows.Next() {
-		var reason string
-		if err := rows.Scan(&reason); err != nil {
+		var i RequestAnalyticsCoverageGapsRow
+		if err := rows.Scan(&i.AppID, &i.Reason); err != nil {
 			return nil, err
 		}
-		items = append(items, reason)
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const requestAnalyticsExecutionPathHours = `-- name: RequestAnalyticsExecutionPathHours :many
+SELECT h.bucket_start, h.dimension_kind,
+       SUM(h.requests)::bigint AS requests,
+       MAX(h.latency_max_ms)::int AS latency_max_ms,
+       request_analytics_hist_sum(CASE
+           WHEN h.latency_hist_int4 IS NULL THEN h.latency_hist
+           WHEN h.latency_hist IS NULL THEN h.latency_hist_int4::bigint[]
+           ELSE request_analytics_hist_add(h.latency_hist, h.latency_hist_int4::bigint[])
+       END)::bigint[] AS latency_hist
+FROM request_analytics_hours AS h
+WHERE h.app_id = $1
+  AND h.account_id = $2
+  AND h.dimension = $3::text
+  AND request_analytics_method(h.method) = $4::text
+  AND h.bucket_start >= $5::timestamptz
+  AND h.bucket_start < $6::timestamptz
+  AND h.dimension_kind IN ('route', 'route_path_warm', 'route_path_snapshot_restore',
+      'route_path_fresh_boot', 'route_path_unknown')
+GROUP BY h.bucket_start, h.dimension_kind
+ORDER BY h.bucket_start, h.dimension_kind
+`
+
+type RequestAnalyticsExecutionPathHoursParams struct {
+	AppID       pgtype.UUID
+	AccountID   pgtype.UUID
+	Route       string
+	Method      string
+	WindowFrom  pgtype.Timestamptz
+	WindowUntil pgtype.Timestamptz
+}
+
+type RequestAnalyticsExecutionPathHoursRow struct {
+	BucketStart   pgtype.Timestamptz
+	DimensionKind string
+	Requests      int64
+	LatencyMaxMs  int32
+	LatencyHist   []int64
+}
+
+// Read the route denominator and the bounded path cohorts from one snapshot.
+// Merge both histogram representations while old writers remain in service.
+func (q *Queries) RequestAnalyticsExecutionPathHours(ctx context.Context, db DBTX, arg RequestAnalyticsExecutionPathHoursParams) ([]RequestAnalyticsExecutionPathHoursRow, error) {
+	rows, err := db.Query(ctx, requestAnalyticsExecutionPathHours,
+		arg.AppID,
+		arg.AccountID,
+		arg.Route,
+		arg.Method,
+		arg.WindowFrom,
+		arg.WindowUntil,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RequestAnalyticsExecutionPathHoursRow{}
+	for rows.Next() {
+		var i RequestAnalyticsExecutionPathHoursRow
+		if err := rows.Scan(
+			&i.BucketStart,
+			&i.DimensionKind,
+			&i.Requests,
+			&i.LatencyMaxMs,
+			&i.LatencyHist,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const requestAnalyticsRegressionImpact = `-- name: RequestAnalyticsRegressionImpact :many
+WITH scope AS (
+    SELECT unnest($1::uuid[]) AS app_id,
+           unnest($2::uuid[]) AS account_id
+), hourly AS (
+    SELECT h.app_id, h.dimension AS route, request_analytics_method(h.method) AS method, h.bucket_start,
+           COALESCE(SUM(h.requests) FILTER (WHERE h.dimension_kind = 'route'), 0)::bigint AS requests,
+           COALESCE(SUM(h.requests) FILTER (WHERE h.dimension_kind <> 'route'), 0)::bigint AS path_requests,
+           COALESCE(MAX(h.latency_max_ms) FILTER (WHERE h.dimension_kind = 'route'), 0)::int AS max_ms,
+           COALESCE(SUM((
+               SELECT SUM(COALESCE(h.latency_hist[b.bucket], 0) + COALESCE(h.latency_hist_int4[b.bucket], 0))
+               FROM generate_series($3::int,
+                   cardinality(COALESCE(h.latency_hist, h.latency_hist_int4::bigint[]))) AS b(bucket)
+           )) FILTER (WHERE h.dimension_kind = 'route' AND h.latency_max_ms > $4::int), 0)::bigint AS known,
+           COALESCE(SUM(COALESCE(h.latency_hist[$5::int], 0)
+                      + COALESCE(h.latency_hist_int4[$5::int], 0))
+               FILTER (WHERE h.dimension_kind = 'route'), 0)::bigint AS ambiguous
+    FROM scope
+    JOIN request_analytics_hours h ON h.app_id = scope.app_id AND h.account_id = scope.account_id
+    WHERE h.bucket_start >= $6::timestamptz AND h.bucket_start < $7::timestamptz
+      AND h.dimension_kind IN ('route', 'route_path_warm', 'route_path_snapshot_restore',
+          'route_path_fresh_boot', 'route_path_unknown')
+      AND (left(h.dimension, 1) = '/' OR left(split_part(h.dimension, ' ', 2), 1) = '/')
+      AND char_length(h.dimension) <= 256
+    GROUP BY h.app_id, h.dimension, request_analytics_method(h.method), h.bucket_start
+), periods AS (
+    SELECT app_id, route, method, (bucket_start >= $8::timestamptz) AS latest,
+           SUM(requests)::bigint AS requests,
+           bool_and(requests = path_requests)::bool AS covered,
+           SUM(known)::bigint AS over_min,
+           CASE WHEN MAX(max_ms) > $4::int THEN SUM(known + ambiguous)::bigint ELSE 0::bigint END AS over_max
+    FROM hourly
+    GROUP BY app_id, route, method, (bucket_start >= $8::timestamptz)
+), compared AS (
+    SELECT latest.app_id, latest.route, latest.method, latest.requests AS current_requests,
+           latest.over_min AS current_min, latest.over_max AS current_max,
+           COALESCE(previous.requests, 0)::bigint AS previous_requests,
+           COALESCE(previous.over_min, 0)::bigint AS previous_min,
+           COALESCE(previous.over_max, 0)::bigint AS previous_max,
+           (latest.over_min::numeric * previous.requests - previous.over_max::numeric * latest.requests)
+               / NULLIF(previous.requests, 0) AS change_min,
+           (latest.over_max::numeric * previous.requests - previous.over_min::numeric * latest.requests)
+               / NULLIF(previous.requests, 0) AS change_max,
+           latest.covered AND COALESCE(previous.covered, true)
+               AND COALESCE(latest.app_id = ANY($9::uuid[]), false) AS covered
+    FROM periods latest
+    LEFT JOIN periods previous
+      ON previous.app_id = latest.app_id AND previous.route = latest.route
+      AND previous.method = latest.method AND NOT previous.latest
+    WHERE latest.latest AND latest.requests > 0
+), classified AS (
+    SELECT app_id, route, method, current_requests, current_min, current_max, previous_requests, previous_min, previous_max, change_min, change_max, covered, CASE
+        WHEN NOT covered THEN 'incomplete_telemetry'
+        WHEN previous_requests = 0 THEN 'insufficient_baseline'
+        WHEN change_min > 0 THEN 'regression'
+        WHEN change_max > 0 THEN 'uncertain'
+        ELSE 'stable'
+    END::text AS status
+    FROM compared
+), counts AS (
+    SELECT COUNT(*) FILTER (WHERE status = 'insufficient_baseline')::bigint AS insufficient_baselines,
+           COUNT(*) FILTER (WHERE status = 'incomplete_telemetry')::bigint AS incomplete_telemetry,
+           COUNT(*) FILTER (WHERE status IN ('stable', 'regression', 'uncertain'))::bigint AS compared_routes,
+           (COUNT(*) FILTER (WHERE status <> 'stable') > 25)::bool AS more_routes
+    FROM classified
+)
+SELECT COALESCE(c.app_id::text, '')::text AS app_id,
+       COALESCE(c.route, '')::text AS route, COALESCE(c.method, '')::text AS method,
+       COALESCE(c.status, '')::text AS status,
+       COALESCE(c.current_requests, 0)::bigint AS current_requests,
+       COALESCE(c.current_min, 0)::bigint AS current_min, COALESCE(c.current_max, 0)::bigint AS current_max,
+       COALESCE(c.previous_requests, 0)::bigint AS previous_requests,
+       COALESCE(c.previous_min, 0)::bigint AS previous_min, COALESCE(c.previous_max, 0)::bigint AS previous_max,
+       counts.insufficient_baselines, counts.incomplete_telemetry, counts.compared_routes, counts.more_routes
+FROM counts
+LEFT JOIN classified c ON c.status <> 'stable'
+ORDER BY CASE c.status WHEN 'regression' THEN 0 WHEN 'uncertain' THEN 1 ELSE 2 END,
+    CASE WHEN c.status IN ('regression', 'uncertain') THEN c.change_min END DESC NULLS LAST,
+    c.current_requests DESC, c.app_id, c.route, c.method
+LIMIT 25
+`
+
+type RequestAnalyticsRegressionImpactParams struct {
+	AppIds          []pgtype.UUID
+	AccountIds      []pgtype.UUID
+	KnownFrom       int32
+	BudgetMs        int32
+	AmbiguousBucket int32
+	WindowFrom      pgtype.Timestamptz
+	WindowUntil     pgtype.Timestamptz
+	CurrentFrom     pgtype.Timestamptz
+	CoveredAppIds   []pgtype.UUID
+}
+
+type RequestAnalyticsRegressionImpactRow struct {
+	AppID                 string
+	Route                 string
+	Method                string
+	Status                string
+	CurrentRequests       int64
+	CurrentMin            int64
+	CurrentMax            int64
+	PreviousRequests      int64
+	PreviousMin           int64
+	PreviousMax           int64
+	InsufficientBaselines int64
+	IncompleteTelemetry   int64
+	ComparedRoutes        int64
+	MoreRoutes            bool
+}
+
+// Score both settled periods across the authorized app/owner pairs. Budget
+// ordinals come from the same histogram boundaries as execution path history.
+func (q *Queries) RequestAnalyticsRegressionImpact(ctx context.Context, db DBTX, arg RequestAnalyticsRegressionImpactParams) ([]RequestAnalyticsRegressionImpactRow, error) {
+	rows, err := db.Query(ctx, requestAnalyticsRegressionImpact,
+		arg.AppIds,
+		arg.AccountIds,
+		arg.KnownFrom,
+		arg.BudgetMs,
+		arg.AmbiguousBucket,
+		arg.WindowFrom,
+		arg.WindowUntil,
+		arg.CurrentFrom,
+		arg.CoveredAppIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RequestAnalyticsRegressionImpactRow{}
+	for rows.Next() {
+		var i RequestAnalyticsRegressionImpactRow
+		if err := rows.Scan(
+			&i.AppID,
+			&i.Route,
+			&i.Method,
+			&i.Status,
+			&i.CurrentRequests,
+			&i.CurrentMin,
+			&i.CurrentMax,
+			&i.PreviousRequests,
+			&i.PreviousMin,
+			&i.PreviousMax,
+			&i.InsufficientBaselines,
+			&i.IncompleteTelemetry,
+			&i.ComparedRoutes,
+			&i.MoreRoutes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -635,20 +823,20 @@ WITH filtered AS NOT MATERIALIZED (
       AND rh.bucket_start >= $5::timestamptz
       AND rh.bucket_start <  $6::timestamptz
 ), grouped AS NOT MATERIALIZED (
-    SELECT CASE WHEN $8::bool THEN date_bin('1 hour', bucket_start, 'epoch'::timestamptz)
+    SELECT CASE WHEN $8::bool THEN date_bin(make_interval(mins => COALESCE(NULLIF($9::int, 0), 60)), bucket_start, 'epoch'::timestamptz)
                 ELSE 'epoch'::timestamptz END AS bucket,
            CASE WHEN $3::text = 'status' THEN status::text ELSE dimension END AS dimension,
            CASE WHEN $3::text = 'route' THEN request_analytics_method(method) ELSE '' END AS method,
            requests, error_requests, cold_boots, request_time_ms, latency_max_ms, latency_hist, latency_hist_int4
     FROM filtered
-    WHERE ($9::text = '' OR dimension = $9::text)
-      AND ($10::text = '' OR request_analytics_method(method) = $10::text)
+    WHERE ($10::text = '' OR dimension = $10::text)
+      AND ($11::text = '' OR request_analytics_method(method) = $11::text)
 ), top_groups AS (
     SELECT dimension, method
     FROM grouped
     GROUP BY dimension, method
     ORDER BY SUM(requests) DESC, dimension ASC, method ASC
-    LIMIT $11::int
+    LIMIT $12::int
 )
 SELECT f.bucket::timestamptz AS bucket,
        COALESCE(t.dimension, '__other__')::text AS dimension,
@@ -682,17 +870,18 @@ ORDER BY 1 ASC, 4 DESC, 2 ASC, 3 ASC
 `
 
 type RequestAnalyticsRollupGroupsParams struct {
-	AppID       pgtype.UUID
-	AccountID   pgtype.UUID
-	GroupBy     string
-	WindowFrom  pgtype.Timestamptz
-	HoursFrom   pgtype.Timestamptz
-	HoursUntil  pgtype.Timestamptz
-	WindowUntil pgtype.Timestamptz
-	Hourly      bool
-	Route       string
-	Method      string
-	GroupLimit  int32
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+	GroupBy       string
+	WindowFrom    pgtype.Timestamptz
+	HoursFrom     pgtype.Timestamptz
+	HoursUntil    pgtype.Timestamptz
+	WindowUntil   pgtype.Timestamptz
+	Hourly        bool
+	BucketMinutes int32
+	Route         string
+	Method        string
+	GroupLimit    int32
 }
 
 type RequestAnalyticsRollupGroupsRow struct {
@@ -712,7 +901,7 @@ type RequestAnalyticsRollupGroupsRow struct {
 // either side from the minute tier (amendment 2); callers pass an empty
 // hour range to read minutes only. Groups are (dimension, method) over the
 // window, top sqlc.arg(group_limit) by requests, the rest folded into one
-// __other__ group; with hourly they are also split by UTC hour (callers
+// __other__ group; with hourly they are also split by UTC bucket (callers
 // zero-fill). group_by 'status' groups the route rows by HTTP status. The
 // route/method filter applies to route rows only, so callers pass group_by
 // 'route' or 'status' with it. A bucket counts when it starts inside the
@@ -731,6 +920,7 @@ func (q *Queries) RequestAnalyticsRollupGroups(ctx context.Context, db DBTX, arg
 		arg.HoursUntil,
 		arg.WindowUntil,
 		arg.Hourly,
+		arg.BucketMinutes,
 		arg.Route,
 		arg.Method,
 		arg.GroupLimit,
@@ -853,6 +1043,174 @@ func (q *Queries) RequestAnalyticsRollupRouteDeployments(ctx context.Context, db
 			&i.DeploymentID,
 			&i.Requests,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const requestExecutionPathHourlyCoverage = `-- name: RequestExecutionPathHourlyCoverage :many
+SELECT c.app_id
+FROM request_analytics_rollup_coverage c
+WHERE c.app_id = ANY($1::uuid[])
+  AND c.hours_covered_since <= $2::timestamptz
+  AND NOT EXISTS (
+      SELECT 1 FROM request_analytics_rollup_gaps g
+      WHERE g.app_id = c.app_id AND g.bucket_start >= $3::timestamptz
+        AND g.bucket_start < $4::timestamptz
+  )
+`
+
+type RequestExecutionPathHourlyCoverageParams struct {
+	AppIds        []pgtype.UUID
+	CoveredBefore pgtype.Timestamptz
+	WindowFrom    pgtype.Timestamptz
+	WindowUntil   pgtype.Timestamptz
+}
+
+// Only an hourly source that started before the baseline can prove the
+// historical comparison. Delivery evidence is checked for each window.
+func (q *Queries) RequestExecutionPathHourlyCoverage(ctx context.Context, db DBTX, arg RequestExecutionPathHourlyCoverageParams) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, requestExecutionPathHourlyCoverage,
+		arg.AppIds,
+		arg.CoveredBefore,
+		arg.WindowFrom,
+		arg.WindowUntil,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var app_id pgtype.UUID
+		if err := rows.Scan(&app_id); err != nil {
+			return nil, err
+		}
+		items = append(items, app_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const requestTelemetryCaptureCoverageGaps = `-- name: RequestTelemetryCaptureCoverageGaps :many
+WITH scope AS (
+ SELECT DISTINCT unnest($1::uuid[]) AS app_id
+), participating_nodes AS (
+ -- A node that went silent may still have served the window, but one that
+ -- finished draining out of the fleet before it began served none of it
+ -- (prod 2026-11-24: two nodes retired days earlier left every window
+ -- telemetry_coverage_unknown).
+ SELECT w.node_name FROM request_analytics_coverage_watermarks w WHERE w.registered_at < $2::timestamptz
+ AND NOT EXISTS(SELECT 1 FROM compute_nodes c WHERE c.name=w.node_name AND NOT c.active
+  AND c.drain_completed_at <= $3::timestamptz AND w.source_at <= c.drain_completed_at)
+ UNION
+ SELECT name AS node_name FROM compute_nodes WHERE active AND created_at < $2::timestamptz
+ UNION
+ SELECT node_name FROM request_analytics_coverage_intervals WHERE covered_since < $2::timestamptz AND covered_until>=$3::timestamptz
+), evidence AS (
+ SELECT n.node_name, CASE WHEN $4::boolean AND EXISTS(
+ SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=n.node_name AND i.source_kind='analytics'
+ AND i.covered_since<=$3::timestamptz AND i.covered_until>=$2::timestamptz
+ ) THEN 'analytics' ELSE 'raw' END::text AS source_kind FROM participating_nodes n
+), pending_app_gaps AS (
+ SELECT node_name,'raw'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_telemetry_app_gaps WHERE pending_count>0
+ UNION ALL
+ SELECT node_name,'analytics'::text AS source_kind,app_id,coalesce(pending_since,last_gap_at) AS pending_since FROM request_analytics_app_gaps WHERE pending_count>0
+), fresh_raw_coverage AS (
+ -- A healthy interval can advance only while the last heartbeat is
+ -- within the same 30-second continuity grace as record_telemetry_coverage.
+ SELECT node_name,enabled,sampling_basis_points,healthy_since,source_at
+ FROM request_telemetry_coverage
+ WHERE $5::boolean AND received_at>=statement_timestamp()-interval '30 seconds'
+), missing_coverage AS (
+ SELECT e.node_name,e.source_kind,c.node_name IS NULL AS heartbeat_expired,
+  c.healthy_since IS NOT NULL AND c.enabled AND c.sampling_basis_points=10000
+  AND c.healthy_since<=$3::timestamptz AND c.source_at<$2::timestamptz
+  AND EXISTS(SELECT 1 FROM compute_nodes n WHERE n.name=c.node_name AND n.active) AS watermark_pending
+ FROM evidence e LEFT JOIN fresh_raw_coverage c ON c.node_name=e.node_name AND e.source_kind='raw'
+ WHERE NOT EXISTS(
+  SELECT 1 FROM request_analytics_coverage_intervals i WHERE i.node_name=e.node_name AND i.source_kind=e.source_kind
+   AND i.covered_since<=$3::timestamptz AND i.covered_until>=$2::timestamptz
+ )
+), gaps AS (
+ SELECT scope.app_id, 'telemetry_coverage_unknown'::text AS reason FROM scope WHERE NOT EXISTS(SELECT 1 FROM evidence)
+ OR ($4::boolean AND EXISTS(SELECT 1 FROM evidence WHERE source_kind='raw') AND NOT EXISTS(
+ SELECT 1 FROM request_analytics_rollup_audit WHERE app_id=scope.app_id AND audited_since<=$3::timestamptz))
+ OR EXISTS(SELECT 1 FROM request_analytics_coverage_gaps g JOIN evidence e USING(node_name,source_kind)
+ WHERE g.app_id=scope.app_id AND g.history_incomplete AND g.gap_from>$3::timestamptz)
+ OR EXISTS(SELECT 1 FROM missing_coverage WHERE NOT watermark_pending)
+ UNION
+ SELECT scope.app_id, 'telemetry_ingestion_pending'::text FROM scope WHERE EXISTS(
+ SELECT 1 FROM missing_coverage WHERE watermark_pending)
+ UNION
+ SELECT scope.app_id, 'telemetry_window_incomplete'::text FROM scope WHERE EXISTS(
+ SELECT 1 FROM request_analytics_coverage_gaps g JOIN evidence e USING(node_name,source_kind)
+ WHERE g.app_id=scope.app_id AND g.gap_from<$2::timestamptz AND g.gap_until>=$3::timestamptz)
+ UNION
+ -- A live backlog holds rows recorded since it began: since the heartbeat
+ -- before the one that first reported it, which had not counted them.
+ -- Earlier windows keep their proof.
+ -- Loss is a coverage gap, above.
+ SELECT scope.app_id, 'telemetry_ingestion_pending'::text FROM scope WHERE EXISTS(
+ SELECT 1 FROM pending_app_gaps p JOIN evidence e USING(node_name,source_kind)
+ WHERE p.app_id=scope.app_id AND $2::timestamptz>p.pending_since
+ -- An expired raw heartbeat cannot finish proving an uncovered capture,
+ -- even if its last report mentioned a backlog.
+ AND (NOT $5::boolean OR NOT EXISTS(
+ SELECT 1 FROM missing_coverage m WHERE m.node_name=p.node_name AND m.source_kind=p.source_kind
+ AND m.source_kind='raw' AND m.heartbeat_expired)))
+ UNION
+ -- A pending rollup marker that outlived the rollup cadence was settled by a
+ -- rollup that did not clear it if its own minute rolled up; otherwise that
+ -- minute was never counted. An hour row proves nothing about one minute.
+ SELECT w.app_id, CASE WHEN w.state='lost' THEN 'telemetry_window_incomplete'
+ WHEN w.bucket_start>=now()-interval '15 minutes' THEN 'telemetry_ingestion_pending'
+ WHEN EXISTS(SELECT 1 FROM request_analytics_minutes m WHERE m.app_id=w.app_id AND m.bucket_start=w.bucket_start) THEN NULL
+ ELSE 'telemetry_window_incomplete' END
+ FROM request_analytics_rollup_windows w JOIN scope USING (app_id) WHERE $4::boolean
+ AND w.bucket_start<$2::timestamptz AND w.bucket_start+interval '1 minute'>$3::timestamptz
+)
+SELECT DISTINCT app_id::uuid AS app_id, reason::text AS reason FROM gaps WHERE reason IS NOT NULL ORDER BY app_id, reason
+`
+
+type RequestTelemetryCaptureCoverageGapsParams struct {
+	AppIds            []pgtype.UUID
+	WindowUntil       pgtype.Timestamptz
+	WindowFrom        pgtype.Timestamptz
+	Rollups           bool
+	RetryWatermarkLag bool
+}
+
+type RequestTelemetryCaptureCoverageGapsRow struct {
+	AppID  pgtype.UUID
+	Reason string
+}
+
+// Prefer independent gateway counting proof for rollups, while raw responses
+// require raw delivery proof. Later heartbeats never rewrite historical proof.
+func (q *Queries) RequestTelemetryCaptureCoverageGaps(ctx context.Context, db DBTX, arg RequestTelemetryCaptureCoverageGapsParams) ([]RequestTelemetryCaptureCoverageGapsRow, error) {
+	rows, err := db.Query(ctx, requestTelemetryCaptureCoverageGaps,
+		arg.AppIds,
+		arg.WindowUntil,
+		arg.WindowFrom,
+		arg.Rollups,
+		arg.RetryWatermarkLag,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RequestTelemetryCaptureCoverageGapsRow{}
+	for rows.Next() {
+		var i RequestTelemetryCaptureCoverageGapsRow
+		if err := rows.Scan(&i.AppID, &i.Reason); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

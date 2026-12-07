@@ -18,6 +18,8 @@ T = TypeVar("T", bound="PreviewRoutePublication")
 
 @_attrs_define
 class PreviewRoutePublication:
+    """The tracking result for a preview route comparison handed off to a release."""
+
     status: PreviewRoutePublicationStatus
     github_check_url: str | Unset = UNSET
     published_at: datetime.datetime | Unset = UNSET

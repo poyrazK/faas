@@ -16,6 +16,8 @@ T = TypeVar("T", bound="DeploymentRebuildRequest")
 
 @_attrs_define
 class DeploymentRebuildRequest:
+    """Choose the cache mode and verification inputs for rebuilding a retained deployment."""
+
     cache_mode: DeploymentRebuildRequestCacheMode
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

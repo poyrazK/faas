@@ -11,10 +11,7 @@ from ..models.comparison_canary_health_sample_status import (
     ComparisonCanaryHealthSampleStatus,
     check_comparison_canary_health_sample_status,
 )
-from ..models.comparison_canary_health_status import (
-    ComparisonCanaryHealthStatus,
-    check_comparison_canary_health_status,
-)
+from ..models.comparison_canary_health_status import ComparisonCanaryHealthStatus, check_comparison_canary_health_status
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -37,8 +34,8 @@ class ComparisonCanaryHealth:
     hold_rule: str | Unset = UNSET
     """Rollout rule holding the observed current step."""
     observation: RolloutDecision | Unset = UNSET
-    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted.
-    Aggregates only; no request payloads, routes, URLs or customer text."""
+    """Evidence behind one decision about a rollout: why a canary stage advanced, is held, or was aborted. Worker
+    decisions contain aggregates. Control-plane decisions can also include retained-event evidence."""
     observation_audit_id: str | Unset = UNSET
     observed_traffic_percent: float | Unset = UNSET
     """Candidate share of sampled production requests across the exact pair. Synthetic probes are excluded."""

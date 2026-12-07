@@ -83,9 +83,9 @@ class SourceRefDeployRequest:
     """Exact GitHub Actions workflow path and job display name in .github/workflows/FILE.yml:JOB format. Requires
     stage_verification_path."""
     stage_deployment_check: str | Unset = UNSET
-    """ GitHub Actions workflow and job in .github/workflows/FILE.yml:JOB format. Binds the job's run and temporary
+    """GitHub Actions workflow and job in .github/workflows/FILE.yml:JOB format. Binds the job's run and temporary
     access to the staged deployment. Requires stage_verification_path and is mutually exclusive with
-    stage_github_check. """
+    stage_github_check."""
     stage_browser_check_spec: str | Unset = UNSET
     """Repository-relative Playwright spec that must pass on the exact candidate before it takes traffic. Requires
     stage_verification_path."""

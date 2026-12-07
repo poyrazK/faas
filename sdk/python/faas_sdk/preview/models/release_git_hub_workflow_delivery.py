@@ -18,10 +18,13 @@ T = TypeVar("T", bound="ReleaseGitHubWorkflowDelivery")
 
 @_attrs_define
 class ReleaseGitHubWorkflowDelivery:
+    """The saved delivery status for a release verification workflow."""
+
     status: str
     event_id: str
     delivered_at: datetime.datetime | Unset = UNSET
     smoke: ReleaseGitHubProductionSmoke | Unset = UNSET
+    """GitHub Actions smoke-check evidence for the promoted release."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

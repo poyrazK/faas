@@ -25,6 +25,8 @@ T = TypeVar("T", bound="DeploymentRebuild")
 
 @_attrs_define
 class DeploymentRebuild:
+    """A reviewed or accepted rebuild with its original source and staged deployment."""
+
     id: UUID
     """Reuse this receipt ID after an interrupted apply."""
     original_deployment_id: UUID

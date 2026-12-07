@@ -17,6 +17,8 @@ T = TypeVar("T", bound="StagedPreviewPromotion")
 
 @_attrs_define
 class StagedPreviewPromotion:
+    """Preview comparison evidence that a staged promotion must match."""
+
     comparison_url: str
     check_id: str
     """Passing staged route check from the saved comparison."""

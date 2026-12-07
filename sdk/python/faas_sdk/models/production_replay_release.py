@@ -12,9 +12,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.comparison_repair_rollout import ComparisonRepairRollout
     from ..models.preview_production_handoff import PreviewProductionHandoff
-    from ..models.production_repair_verification_target import (
-        ProductionRepairVerificationTarget,
-    )
+    from ..models.production_repair_verification_target import ProductionRepairVerificationTarget
     from ..models.promotion_serving_verification import PromotionServingVerification
     from ..models.rollback_operation import RollbackOperation
 
@@ -24,34 +22,32 @@ T = TypeVar("T", bound="ProductionReplayRelease")
 
 @_attrs_define
 class ProductionReplayRelease:
-    """
-    Attributes:
-        status (str):
-        path (str): Original GET checked on the staged and production release.
-        target (ProductionRepairVerificationTarget): Check the original GET against the promoted merge of the exact
-            repair PR. Supply one of from_promotion, from_incident, or from_comparison.
-        handoff (PreviewProductionHandoff):
-        deployment_id (UUID | Unset):
-        promotion_attempt_id (str | Unset):
-        verification (PromotionServingVerification | Unset):
-        rollback_target_deployment_id (UUID | Unset): Exact predecessor recorded by the failed comparison repair promotion.
-        rollback_available (bool | Unset): The failed comparison repair still serves all traffic and has no accepted
-            rollback. Review the rollback before applying.
-        rollback (RollbackOperation | Unset):
-        rollout (ComparisonRepairRollout | Unset):
-    """
+    """The deployment and source revision linked to a replay repair."""
 
     status: str
     path: str
+    """Original GET checked on the staged and production release."""
     target: ProductionRepairVerificationTarget
+    """Check the original GET against the promoted merge of the exact repair PR. Supply one of from_promotion,
+    from_incident, or from_comparison."""
     handoff: PreviewProductionHandoff
+    """A verified preview and its proposed production release handoff."""
     deployment_id: UUID | Unset = UNSET
     promotion_attempt_id: str | Unset = UNSET
     verification: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
     rollout: ComparisonRepairRollout | Unset = _attrs_field(default=UNSET, kw_only=True)
+    """Guarded production rollout progress for an approved comparison repair."""
     rollback_target_deployment_id: UUID | Unset = UNSET
+    """Exact predecessor recorded by the failed comparison repair promotion."""
     rollback_available: bool | Unset = UNSET
+    """The failed comparison repair still serves all traffic and has no accepted rollback. Review the rollback
+    before applying."""
     rollback: RollbackOperation | Unset = UNSET
+    """Durable progress of a rollback. A checked historical rollback reports its binding gates; a plain rollback
+    (manual, dashboard, alert, or first-wake 5xx auto-rollback) reports preparing until its target serves (complete,
+    with recovery_ms) or fails. This receipt grants no authority to reuse binding evidence or move traffic for
+    another operation."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -118,9 +114,7 @@ class ProductionReplayRelease:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.comparison_repair_rollout import ComparisonRepairRollout
         from ..models.preview_production_handoff import PreviewProductionHandoff
-        from ..models.production_repair_verification_target import (
-            ProductionRepairVerificationTarget,
-        )
+        from ..models.production_repair_verification_target import ProductionRepairVerificationTarget
         from ..models.promotion_serving_verification import PromotionServingVerification
         from ..models.rollback_operation import RollbackOperation
 

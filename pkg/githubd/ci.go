@@ -96,9 +96,13 @@ func (c *ChecksAPI) WriteBlockedCICheck(ctx context.Context, check ci.GitHubChec
 			return 0, err
 		}
 	}
-	method, endpoint := http.MethodPost, GitHubAPI+"/repos/"+check.Source.Repository+"/check-runs"
 	payload := checkRunRequest{Name: check.Name(), HeadSHA: check.Source.CommitSHA, Status: "completed", Conclusion: "action_required", ExternalID: check.ExternalID(),
 		Output: &checkRunOutput{Title: "Gregale CI blocked: compute unavailable", Summary: "Compute execution is unavailable. Gregale CI recorded this commit as a blocked run. Run: " + check.RunID + "."}}
+	return c.writeCICheckPayload(ctx, token, check.Source.Repository, id, payload)
+}
+
+func (c *ChecksAPI) writeCICheckPayload(ctx context.Context, token, repository string, id int64, payload checkRunRequest) (int64, error) {
+	method, endpoint := http.MethodPost, GitHubAPI+"/repos/"+repository+"/check-runs"
 	if id > 0 {
 		method, endpoint, payload.HeadSHA = http.MethodPatch, endpoint+"/"+strconv.FormatInt(id, 10), ""
 	}
@@ -135,6 +139,10 @@ func (c *ChecksAPI) findCICheck(ctx context.Context, token string, check ci.GitH
 }
 
 func (c *ChecksAPI) findOwnedCICheck(ctx context.Context, token, repository, sha, name, externalID string) (int64, error) {
+	return c.findRepositoryCheck(ctx, token, repository, sha, name, externalID, 0)
+}
+
+func (c *ChecksAPI) findRepositoryCheck(ctx context.Context, token, repository, sha, name, externalID string, appID int64) (int64, error) {
 	for page := 1; page <= api.CIGitHubCheckMaxPages; page++ {
 		values := url.Values{"filter": {"all"}, "check_name": {name}, "per_page": {strconv.Itoa(api.CIGitHubCheckPageSize)}, "page": {strconv.Itoa(page)}}
 		endpoint := GitHubAPI + "/repos/" + repository + "/commits/" + sha + "/check-runs?" + values.Encode()
@@ -143,7 +151,7 @@ func (c *ChecksAPI) findOwnedCICheck(ctx context.Context, token, repository, sha
 			return 0, err
 		}
 		for _, run := range out.CheckRuns {
-			if run.ID > 0 && run.Name == name && run.ExternalID == externalID && run.HeadSHA == sha {
+			if run.ID > 0 && run.Name == name && run.ExternalID == externalID && run.HeadSHA == sha && (appID == 0 || run.App.ID == appID) {
 				return run.ID, nil
 			}
 		}
@@ -164,6 +172,9 @@ type ciCheckPage struct {
 		Name       string `json:"name"`
 		ExternalID string `json:"external_id"`
 		HeadSHA    string `json:"head_sha"`
+		App        struct {
+			ID int64 `json:"id"`
+		} `json:"app"`
 	} `json:"check_runs"`
 }
 

@@ -11,9 +11,11 @@ T = TypeVar("T", bound="SetDeploymentCheckPolicyRequest")
 
 @_attrs_define
 class SetDeploymentCheckPolicyRequest:
+    """Set which named GitHub jobs must pass before a release can be promoted."""
+
     expected_revision: int
     required_checks: list[str]
-    """ Required jobs in .github/workflows/FILE.yml:JOB format. An empty array clears the policy. """
+    """Required jobs in .github/workflows/FILE.yml:JOB format. An empty array clears the policy."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

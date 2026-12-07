@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -36,13 +37,30 @@ func runSandboxGuest(log *slog.Logger) error {
 	// A persistent session's workspace is its volume (ADR-20261122132055
 	// §4); a volume that will not mount fails the boot, so the session
 	// never writes its workspace to the root instead.
-	if _, err := mountSandboxVolume(log); err != nil {
+	volume, err := mountSandboxVolume(log)
+	if err != nil {
 		log.Error("sandbox: workspace volume", "err", err)
 		return err
 	}
 	if err := prepareSandboxDirs(); err != nil {
 		log.Error("sandbox: prepare workspace", "err", err)
 		return err
+	}
+	archiveExclude, err := readWorkspaceArchiveExclude()
+	if err != nil {
+		log.Error("sandbox: workspace archive exclusion", "err", err)
+		return err
+	}
+	// A cold-booted session's drive1 is already its plan's size, so grow the
+	// filesystem before a template's start command can fill it; vmmd's later
+	// grow_workspace then finds nothing to do. A restored session never
+	// comes through here: vmmd grows it after the restore.
+	if !volume {
+		growCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if _, err := growSandboxLayer(growCtx, log, 0); err != nil {
+			log.Warn("sandbox: workspace not grown at boot", "err", err)
+		}
+		cancel()
 	}
 	runner := execRunner{uid: sandboxUID, openPTY: openSandboxPTY, setSize: setAppTaskPTYSize}
 	if os.Getpid() == 1 {
@@ -66,7 +84,9 @@ func runSandboxGuest(log *slog.Logger) error {
 		log.Warn("sandbox: resume listener unavailable", "err", err)
 	}
 	srv := newSandboxServer(sandboxWorkspace, sandboxHome, sandboxUID, runner, log)
+	srv.workspaceArchiveExclude = archiveExclude
 	srv.templateStarted.Store(started)
+	srv.ensureBrowserAreas(log)
 	guestStage(sandboxReadyStage)
 	ctx := context.Background()
 	for {

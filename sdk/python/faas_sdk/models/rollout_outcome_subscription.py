@@ -21,6 +21,8 @@ T = TypeVar("T", bound="RolloutOutcomeSubscription")
 
 @_attrs_define
 class RolloutOutcomeSubscription:
+    """An app webhook’s subscription to retained rollout outcomes."""
+
     app: str
     app_id: UUID
     webhook_id: UUID

@@ -14,7 +14,7 @@ export type ReleaseComparisonEvidence = {
    */
   saved_preview?: boolean;
   /**
-   * Authenticated source link when retained.
+   * Signed-in link to the retained preview comparison for this release.
    */
   preview_comparison_url?: string;
   path: string;

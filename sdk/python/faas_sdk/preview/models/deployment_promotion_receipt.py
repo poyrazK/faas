@@ -19,7 +19,10 @@ T = TypeVar("T", bound="DeploymentPromotionReceipt")
 
 @_attrs_define
 class DeploymentPromotionReceipt:
-    """Immutable acceptance of a guarded 100 percent traffic promotion with optional timestamped serving verification."""
+    """Immutable acceptance of a guarded traffic promotion or comparison canary start with optional timestamped serving
+    verification.
+
+    """
 
     attempt_id: str
     request_hash: str
@@ -34,6 +37,7 @@ class DeploymentPromotionReceipt:
     automatic: bool | Unset = UNSET
     """The app policy authorized this promotion."""
     serving_verification: PromotionServingVerifications | Unset = UNSET
+    """The recorded serving checks associated with a promotion."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

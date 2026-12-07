@@ -1,8 +1,6 @@
 from typing import Literal
 
-RolloutInvestigationReadyWebhookPayloadRepairLookupTool = Literal[
-    "gregale_get_promotion_repair"
-]
+RolloutInvestigationReadyWebhookPayloadRepairLookupTool = Literal["gregale_get_promotion_repair"]
 
 ROLLOUT_INVESTIGATION_READY_WEBHOOK_PAYLOAD_REPAIR_LOOKUP_TOOL_VALUES: set[
     RolloutInvestigationReadyWebhookPayloadRepairLookupTool

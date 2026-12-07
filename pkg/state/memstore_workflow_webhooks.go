@@ -42,7 +42,7 @@ func (m *MemStore) SaveWebhookWorkflowBinding(_ context.Context, opts WebhookWor
 		}
 	}
 	dep, account, eligible := m.workflowScheduleTargetLocked(endpoint.AppID)
-	if !eligible || (endpoint.Provider != InboundWebhookProviderStripe && endpoint.Provider != InboundWebhookProviderGeneric) {
+	if !eligible || !endpoint.Provider.Known() {
 		return WebhookWorkflowBinding{}, ErrWebhookWorkflowUnavailable
 	}
 	spec, _, err := webhookWorkflowDefinition(dep.Workflows, m.storedWorkflowRecordsLocked(endpoint.AppID), opts.WorkflowName, account.Plan)
@@ -111,7 +111,7 @@ func (m *MemStore) AcceptVerifiedWebhookWorkflow(_ context.Context, verified Inb
 	}
 	if strings.TrimSpace(eventID) == "" || len(eventID) > api.WorkflowWebhookEventMaxBytes ||
 		(eventType != "" && !api.ValidInboundWebhookEventType(eventType)) ||
-		(endpoint.Provider == InboundWebhookProviderGeneric && (!api.ValidInboundWebhookEventType(eventType) || !api.ValidInboundWebhookEventID(eventID))) {
+		(endpoint.Provider.strictEventID() && (!api.ValidInboundWebhookEventType(eventType) || !api.ValidInboundWebhookEventID(eventID))) {
 		return WebhookWorkflowReceipt{}, true, ErrStoredWorkflowInvalid
 	}
 	key := webhookWorkflowReceiptKey(endpoint.ID, eventID)

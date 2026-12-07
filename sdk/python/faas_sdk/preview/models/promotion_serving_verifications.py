@@ -21,10 +21,17 @@ T = TypeVar("T", bound="PromotionServingVerifications")
 
 @_attrs_define
 class PromotionServingVerifications:
+    """The recorded serving checks associated with a promotion."""
+
     staged_preview_check_id: str | Unset = UNSET
+    staged_preview_comparison_url: str | Unset = UNSET
+    """Authenticated source link for the saved preview rollout."""
     production: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
     predecessor: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
     comparison_canary: ComparisonCanaryVerification | Unset = _attrs_field(default=UNSET, kw_only=True)
+    """The verification associated with a reviewed comparison canary stage."""
     repairs: PromotionServingVerificationsRepairs | Unset = UNSET
     """Retained exact-route repair proofs keyed by the source promotion attempt, regression incident, or replay
     comparison."""
@@ -36,6 +43,8 @@ class PromotionServingVerifications:
 
     def to_dict(self) -> dict[str, Any]:
         staged_preview_check_id = self.staged_preview_check_id
+
+        staged_preview_comparison_url = self.staged_preview_comparison_url
 
         production: dict[str, Any] | Unset = UNSET
         if not isinstance(self.production, Unset):
@@ -69,6 +78,8 @@ class PromotionServingVerifications:
         field_dict.update({})
         if staged_preview_check_id is not UNSET:
             field_dict["staged_preview_check_id"] = staged_preview_check_id
+        if staged_preview_comparison_url is not UNSET:
+            field_dict["staged_preview_comparison_url"] = staged_preview_comparison_url
         if production is not UNSET:
             field_dict["production"] = production
         if predecessor is not UNSET:
@@ -94,6 +105,8 @@ class PromotionServingVerifications:
 
         d = dict(src_dict)
         staged_preview_check_id = d.pop("staged_preview_check_id", UNSET)
+
+        staged_preview_comparison_url = d.pop("staged_preview_comparison_url", UNSET)
 
         _production = d.pop("production", UNSET)
         production: PromotionServingVerification | Unset
@@ -141,6 +154,7 @@ class PromotionServingVerifications:
 
         promotion_serving_verifications = cls(
             staged_preview_check_id=staged_preview_check_id,
+            staged_preview_comparison_url=staged_preview_comparison_url,
             production=production,
             predecessor=predecessor,
             comparison_canary=comparison_canary,

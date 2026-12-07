@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 type savedPlanReference struct {
@@ -40,6 +42,13 @@ func (m *management) getSavedPlan(ctx context.Context, args getActionArgs) (any,
 	if !validActionID(args.PlanID) {
 		return nil, invalid("invalid_argument", "plan_id must be an exact saved plan ID")
 	}
+	m.mu.Lock()
+	first := m.plans[args.PlanID]
+	isFirst := isFirstDeployProposal(first)
+	m.mu.Unlock()
+	if isFirst {
+		return m.savedFirstDeployPlan(ctx, args, first)
+	}
 	selector := appArgs{App: args.App, Project: args.Project, Environment: args.Environment}
 	target, err := m.actionTarget(ctx, selector)
 	if err != nil {
@@ -66,8 +75,54 @@ func (m *management) getSavedPlan(ctx context.Context, args getActionArgs) (any,
 	if err != nil {
 		return nil, err
 	}
+	// Temporary local sources are not part of the normal durable plan store.
+	view.Durable = view.Durable && p.LocalSource == nil
 	guard := m.guardActionHistory(view, selector, target, diagnostics)
 	return m.guardSavedPlan(guard, p.ExpiresAt, func() bool { return m.plans[args.PlanID] == p && time.Now().Before(p.ExpiresAt) }), nil
+}
+
+func isFirstDeployProposal(p *releasePlan) bool {
+	return p != nil && p.Action == "local_deploy" && p.LocalSource != nil && p.LocalSource.NewApp && p.AppID == "" && p.Scope == api.DefaultEnvScope
+}
+
+// A first-deploy proposal has no app record to authorize against yet.
+// Bind it to the original connection store and currently verified account,
+// and only expose the fixed projection, not an upload path or replay key.
+func (m *management) savedFirstDeployPlan(ctx context.Context, args getActionArgs, p *releasePlan) (any, error) {
+	if args.App != p.App || args.Project != "" || args.Environment != "" || m.opts.AllowedApps != nil || p.APIBase != m.opts.APIBase || p.Profile != m.opts.Profile {
+		return nil, invalid("invalid_plan", "plan is not available for this connection and target")
+	}
+	check := func(ctx context.Context) error {
+		account, err := m.client.Whoami(ctx)
+		if err != nil {
+			return err
+		}
+		if account.ID != p.AccountID {
+			return invalid("account_changed", "account identity changed; create a new connection and plan")
+		}
+		return nil
+	}
+	if err := check(ctx); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.plans[args.PlanID] != p || !time.Now().Before(p.ExpiresAt) {
+		return nil, invalid("plan_expired", "saved review expired; inspect action history and native state before replanning")
+	}
+	fields, err := m.projectSavedAppPlan(p)
+	if err != nil {
+		return nil, err
+	}
+	view, err := m.savedReview(fields)
+	if err != nil {
+		return nil, err
+	}
+	// Having a plan store does not make this temporary proposal durable.
+	view.Durable = false
+	return m.guardSavedPlan(&guardedRead{value: view, check: check}, p.ExpiresAt, func() bool {
+		return m.plans[args.PlanID] == p && time.Now().Before(p.ExpiresAt)
+	}), nil
 }
 
 func (m *management) getEnvironmentPlan(ctx context.Context, args getEnvironmentActionArgs) (any, error) {

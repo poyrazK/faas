@@ -5,7 +5,34 @@
 -- ADR-076 webhook ledger, earlier migrations). This file never executes against a database.
 CREATE TABLE accounts (
  id uuid NOT NULL,
+ plan text NOT NULL,
+ status text NOT NULL,
+ abuse_hold_at timestamptz
+);
+CREATE TABLE orgs (
+ id uuid NOT NULL,
+ personal_org boolean NOT NULL,
+ personal_owner_account_id uuid,
+ deleted_pending boolean NOT NULL,
  plan text NOT NULL
+);
+CREATE TABLE api_keys (
+ id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ org_id uuid NOT NULL,
+ scopes text[] NOT NULL,
+ status text NOT NULL,
+ expires_at timestamptz
+);
+CREATE TABLE runtime_config_entries (
+ config_key text NOT NULL,
+ scope text NOT NULL,
+ scope_id text NOT NULL,
+ effective_value jsonb
+);
+CREATE TABLE notification_channels (
+ id uuid NOT NULL,
+ account_id uuid NOT NULL
 );
 CREATE TABLE platform_tenants (
  id uuid NOT NULL,
@@ -240,6 +267,13 @@ CREATE TABLE sandbox_sessions (
  lease_expires_at timestamptz,
  node_id text,
  placed_node_id text CHECK (placed_node_id IS NULL OR (char_length(placed_node_id) >= 1 AND char_length(placed_node_id) <= 128)),
+ placed_instance_id text,
+ requires_app_read boolean NOT NULL DEFAULT false,
+ pinned_template_rootfs_key text,
+ pinned_registry_rootfs_key text,
+ pinned_template_start_cmd text,
+ pinned_template_ready_cmd text,
+ pinned_template_ready_timeout_s integer,
  instance_id text,
  close_requested_at timestamptz,
  last_activity_at timestamptz NOT NULL DEFAULT now(),
@@ -248,11 +282,14 @@ CREATE TABLE sandbox_sessions (
  closed_at timestamptz,
  workspace_snapshot_id uuid,
  template_id uuid,
+ browser_profile_id uuid,
+ browser_profile_mode text,
  image_ref text,
  image_job_id uuid,
  egress_allow text[],
  egress_deny text[],
  browser boolean NOT NULL DEFAULT false,
+ record boolean NOT NULL DEFAULT false,
  task_kind text,
  task_url text,
  task_max_chars integer,
@@ -269,7 +306,22 @@ CREATE TABLE sandbox_sessions (
  durability text,
  resumed_cold boolean NOT NULL DEFAULT false,
  forked_from uuid,
- resume_not_before timestamptz
+ resume_not_before timestamptz,
+ egress_proxy_id uuid,
+ max_actions integer,
+ locale text,
+ timezone text,
+ geo_latitude double precision,
+ geo_longitude double precision,
+ geo_accuracy_m integer,
+ device text,
+ viewport_width integer,
+ viewport_height integer,
+ viewport_scale double precision,
+ viewport_mobile boolean,
+ user_agent text,
+ browser_capture_bodies boolean NOT NULL DEFAULT false,
+ browser_dialogs text CHECK (browser_dialogs IS NULL OR browser_dialogs IN ('accept', 'dismiss', 'leave'))
 );
 
 CREATE TABLE sandbox_session_captures (
@@ -321,6 +373,8 @@ CREATE TABLE sandbox_storage_hours (
  capture_bytes bigint NOT NULL CHECK (capture_bytes >= 0),
  volume_bytes bigint NOT NULL CHECK (volume_bytes >= 0),
  created_at timestamptz NOT NULL DEFAULT now(),
+ browser_profile_bytes bigint NOT NULL DEFAULT 0 CHECK (browser_profile_bytes >= 0),
+ browser_recording_bytes bigint NOT NULL DEFAULT 0 CHECK (browser_recording_bytes >= 0),
  PRIMARY KEY (account_id, hour)
 );
 CREATE TABLE agent_sandbox_task_calls (
@@ -400,7 +454,102 @@ CREATE TABLE sandbox_workspace_snapshots (
  expires_at timestamptz NOT NULL,
  delete_requested_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
- ready_at timestamptz
+ ready_at timestamptz,
+ requires_app_read boolean NOT NULL DEFAULT false
+);
+CREATE TABLE sandbox_browser_profiles (
+ requires_app_read boolean NOT NULL DEFAULT false,
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ generation integer NOT NULL DEFAULT 0,
+ storage_key text,
+ sealed_key bytea,
+ bytes bigint NOT NULL DEFAULT 0,
+ sha256 text,
+ writer_session_id uuid,
+ delete_requested_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ last_used_at timestamptz NOT NULL DEFAULT now(),
+ kind text NOT NULL DEFAULT 'browser'
+);
+CREATE TABLE sandbox_browser_profile_saves (
+ id uuid PRIMARY KEY,
+ profile_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ sandbox_id uuid NOT NULL,
+ state text NOT NULL DEFAULT 'pending',
+ storage_key text NOT NULL,
+ reserved_bytes bigint NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE sandbox_browser_recordings (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ sandbox_id uuid NOT NULL UNIQUE,
+ state text NOT NULL DEFAULT 'recording',
+ max_bytes bigint NOT NULL,
+ bytes bigint NOT NULL DEFAULT 0,
+ frames integer NOT NULL DEFAULT 0,
+ duration_ms bigint NOT NULL DEFAULT 0,
+ truncated boolean NOT NULL DEFAULT false,
+ retention_days integer NOT NULL,
+ started_at timestamptz NOT NULL DEFAULT now(),
+ ended_at timestamptz,
+ expires_at timestamptz,
+ delete_requested_at timestamptz
+);
+CREATE TABLE sandbox_browser_recording_segments (
+ recording_id uuid NOT NULL,
+ n integer NOT NULL,
+ account_id uuid NOT NULL,
+ state text NOT NULL DEFAULT 'pending',
+ storage_key text NOT NULL UNIQUE,
+ reserved_bytes bigint NOT NULL,
+ bytes bigint NOT NULL DEFAULT 0,
+ sha256 text,
+ start_ms bigint NOT NULL,
+ end_ms bigint NOT NULL,
+ frames integer NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (recording_id, n)
+);
+CREATE TABLE sandbox_egress_proxies (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ host text NOT NULL,
+ port integer NOT NULL,
+ scheme text NOT NULL,
+ sealed_url bytea NOT NULL,
+ aup_accepted_by uuid NOT NULL,
+ aup_accepted_at timestamptz NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ country text,
+ UNIQUE (account_id, name)
+);
+CREATE TABLE sandbox_browser_challenges (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ sandbox_id uuid NOT NULL,
+ provider text NOT NULL,
+ page_origin text NOT NULL,
+ state text NOT NULL DEFAULT 'pending',
+ attempts integer NOT NULL DEFAULT 0,
+ available_at timestamptz NOT NULL DEFAULT now(),
+ lease_until timestamptz,
+ finished_at timestamptz,
+ last_error text,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ channels_notified_at timestamptz,
+ channels_delivered boolean NOT NULL DEFAULT false
+);
+CREATE TABLE sandbox_browser_challenge_channels (
+ account_id uuid NOT NULL,
+ channel_id uuid NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, channel_id)
 );
 CREATE TABLE sandbox_ports (
  sandbox_id uuid NOT NULL,
@@ -408,12 +557,14 @@ CREATE TABLE sandbox_ports (
  port integer NOT NULL,
  visibility text NOT NULL DEFAULT 'private',
  created_at timestamptz NOT NULL DEFAULT now(),
+ tcp_public_port integer,
  PRIMARY KEY (sandbox_id, port)
 );
 CREATE TABLE jobs (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
  status text NOT NULL,
+ image_ref text,
  image_storage_key text,
  image_materialization_status text NOT NULL,
  image_materialization_error text
@@ -421,6 +572,7 @@ CREATE TABLE jobs (
 CREATE TABLE apps (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
+ org_id uuid,
  slug text NOT NULL,
  status text NOT NULL,
  sandbox_template boolean NOT NULL DEFAULT false
@@ -463,4 +615,11 @@ CREATE TABLE agent_run_approval_decisions (
  note text NOT NULL DEFAULT '',
  decided_by text NOT NULL DEFAULT '',
  decided_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE sandbox_cli_apps (
+ sandbox_id uuid PRIMARY KEY,
+ app_id uuid NOT NULL,
+ issuer_key_id uuid,
+ issued_by_account_session boolean NOT NULL DEFAULT false
 );

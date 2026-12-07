@@ -11,6 +11,8 @@ T = TypeVar("T", bound="RegressionRollbackVerificationRequest")
 
 @_attrs_define
 class RegressionRollbackVerificationRequest:
+    """Choose the route to verify after restoring the reviewed production release."""
+
     incident_id: str
     """Incident ID from a production regression webhook."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

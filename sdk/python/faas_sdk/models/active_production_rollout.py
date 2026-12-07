@@ -25,6 +25,8 @@ T = TypeVar("T", bound="ActiveProductionRollout")
 
 @_attrs_define
 class ActiveProductionRollout:
+    """The current production rollout with its authoritative candidate and progression."""
+
     app: str
     """Production app slug."""
     app_id: UUID
@@ -39,9 +41,11 @@ class ActiveProductionRollout:
     release_path: str | Unset = UNSET
     """Dashboard path for the exact candidate."""
     current_traffic: ReleaseTrafficSnapshot | Unset = UNSET
+    """The observed production traffic weights for the releases in scope."""
     comparison: ReleaseComparisonEvidence | Unset = UNSET
-    """Exact release and GET evidence for a comparison repair."""
+    """Exact release and GET evidence for a comparison repair or saved preview rollout."""
     last_outcome: ProductionRolloutOutcome | Unset = UNSET
+    """The retained terminal verdict and evidence for a production rollout attempt."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

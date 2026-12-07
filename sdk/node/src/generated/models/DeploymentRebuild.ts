@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A reviewed or accepted rebuild with its original source and staged deployment.
+ */
 export type DeploymentRebuild = {
   /**
    * Reuse this receipt ID after an interrupted apply.

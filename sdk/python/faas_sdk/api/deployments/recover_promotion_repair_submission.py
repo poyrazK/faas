@@ -98,15 +98,15 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: RepairSubmissionApply,
 ) -> Response[Problem | PromotionRepairSubmission]:
-    """Reconcile a previously attempted repair draft.
+    """Resume an approved hosted repair draft.
 
-     Reads GitHub to recover the approved draft and records its receipt. This endpoint cannot create a
-    pull request.
+     Continues a started, approved publication for a managed branch. For a pushed branch, reconciles a
+    draft GitHub has already created.
 
     Args:
         slug (str):
         attempt_id (str):
-        body (RepairSubmissionApply):
+        body (RepairSubmissionApply): Apply the exact approved repair draft review.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -136,15 +136,15 @@ def sync(
     client: AuthenticatedClient | Client,
     body: RepairSubmissionApply,
 ) -> Problem | PromotionRepairSubmission | None:
-    """Reconcile a previously attempted repair draft.
+    """Resume an approved hosted repair draft.
 
-     Reads GitHub to recover the approved draft and records its receipt. This endpoint cannot create a
-    pull request.
+     Continues a started, approved publication for a managed branch. For a pushed branch, reconciles a
+    draft GitHub has already created.
 
     Args:
         slug (str):
         attempt_id (str):
-        body (RepairSubmissionApply):
+        body (RepairSubmissionApply): Apply the exact approved repair draft review.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -169,15 +169,15 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: RepairSubmissionApply,
 ) -> Response[Problem | PromotionRepairSubmission]:
-    """Reconcile a previously attempted repair draft.
+    """Resume an approved hosted repair draft.
 
-     Reads GitHub to recover the approved draft and records its receipt. This endpoint cannot create a
-    pull request.
+     Continues a started, approved publication for a managed branch. For a pushed branch, reconciles a
+    draft GitHub has already created.
 
     Args:
         slug (str):
         attempt_id (str):
-        body (RepairSubmissionApply):
+        body (RepairSubmissionApply): Apply the exact approved repair draft review.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -205,15 +205,15 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: RepairSubmissionApply,
 ) -> Problem | PromotionRepairSubmission | None:
-    """Reconcile a previously attempted repair draft.
+    """Resume an approved hosted repair draft.
 
-     Reads GitHub to recover the approved draft and records its receipt. This endpoint cannot create a
-    pull request.
+     Continues a started, approved publication for a managed branch. For a pushed branch, reconciles a
+    draft GitHub has already created.
 
     Args:
         slug (str):
         attempt_id (str):
-        body (RepairSubmissionApply):
+        body (RepairSubmissionApply): Apply the exact approved repair draft review.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

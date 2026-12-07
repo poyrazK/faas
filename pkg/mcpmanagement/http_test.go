@@ -425,6 +425,10 @@ func TestRemoteManagementOAuthAccountIsolation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			aliceNames := toolNamesOf(aliceCatalog.Tools)
+			if !slices.Contains(aliceNames, "gregale_get_release_review") {
+				t.Fatalf("alice tool count=%d names=%v", len(aliceNames), aliceNames)
+			}
 			bobCatalog, err := bobSession.ListTools(ctx, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -433,6 +437,10 @@ func TestRemoteManagementOAuthAccountIsolation(t *testing.T) {
 			if !slices.Contains(aliceTools, "gregale_apply_deploy") || slices.Contains(bobTools, "gregale_apply_deploy") ||
 				!slices.Contains(aliceTools, previewReviewTool) || !slices.Contains(bobTools, previewReviewTool) {
 				t.Fatal("OAuth grants exposed tools outside their access or omitted preview review")
+			}
+			bobNames := toolNamesOf(bobCatalog.Tools)
+			if !slices.Contains(bobNames, "gregale_get_release_review") {
+				t.Fatalf("bob tool count=%d names=%v", len(bobNames), bobNames)
 			}
 			aliceContext := callTool(t, ctx, aliceSession, "gregale_context", map[string]any{}, false)
 			bobContext := callTool(t, ctx, bobSession, "gregale_context", map[string]any{}, false)

@@ -40,6 +40,7 @@ type logSnapshot struct {
 	Note       string `json:"note,omitempty"`
 	// endReason is the stream's terminal reason, such as archive_missing.
 	endReason string
+	ended     bool
 }
 
 // errNoRunningInstance is the live stream's degraded frame for an app with no
@@ -213,6 +214,7 @@ func appendLogEvent(result *logSnapshot, event api.Event, limit int, clean func(
 		}
 		return invalid("logs_unavailable", "The log stream is degraded because the scheduler is temporarily unavailable; retry shortly")
 	case "end":
+		result.ended = true
 		var end struct {
 			Reason string `json:"reason"`
 		}

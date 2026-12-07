@@ -11,6 +11,8 @@ T = TypeVar("T", bound="PreviewBrowserAccess")
 
 @_attrs_define
 class PreviewBrowserAccess:
+    """A short-lived access grant scoped to one preview workload release."""
+
     workload: str
     parent_app: str
     preview: str

@@ -146,6 +146,13 @@ func (s *server) createOrgAPIKey(w http.ResponseWriter, r *http.Request, acct st
 			"Invalid scopes", err.Error()))
 		return
 	}
+	switch state.OrgRole(req.Role) {
+	case "", state.OrgRoleAdmin, state.OrgRoleDeveloper, state.OrgRoleViewer, state.OrgRoleBilling:
+	default:
+		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
+			"Invalid role", "role must be admin, developer, viewer or billing"))
+		return
+	}
 	// Cap check (account-wide, PR 6 quota). The org binding does
 	// not change the per-account limit; a developer with keys
 	// minted against two orgs still counts against the single
@@ -193,7 +200,7 @@ func (s *server) createOrgAPIKey(w http.ResponseWriter, r *http.Request, acct st
 		activityData["expires_at"] = expiresAt.UTC().Format(time.RFC3339)
 	}
 	activity := newOrgAPIKeyActivity(r, acct, mem.OrgID, "api_key.created", activityData)
-	k, err := s.createOrgAPIKeyWithActivity(r.Context(), acct, mem.OrgID, hash, req.Label, scopes, expiresAt, bindIP, bindUA, nil, activity)
+	k, err := s.createOrgAPIKeyWithActivity(state.WithOrgKeyRole(r.Context(), state.OrgRole(req.Role)), acct, mem.OrgID, hash, req.Label, scopes, expiresAt, bindIP, bindUA, nil, activity)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not create key"))
 		return
@@ -475,6 +482,7 @@ func orgAPIKeyResponse(k state.APIKey) api.APIKeyResponse {
 		Scopes:    k.Scopes,
 		CreatedAt: k.CreatedAt.UTC().Format(time.RFC3339),
 		Status:    k.Status,
+		Role:      string(k.OrgRole),
 	}
 	if k.LastUsedAt != nil {
 		resp.LastUsedAt = k.LastUsedAt.UTC().Format(time.RFC3339)

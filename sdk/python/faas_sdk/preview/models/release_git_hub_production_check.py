@@ -17,10 +17,13 @@ T = TypeVar("T", bound="ReleaseGitHubProductionCheck")
 
 @_attrs_define
 class ReleaseGitHubProductionCheck:
+    """The GitHub check associated with verification of a production release."""
+
     status: str
     message: str
     url: str | Unset = UNSET
     workflow_delivery: ReleaseGitHubWorkflowDelivery | Unset = UNSET
+    """The saved delivery status for a release verification workflow."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

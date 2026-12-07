@@ -19,6 +19,7 @@ class PreviewVerificationDiagnostics:
 
     url: str
     lookup: PreviewRequestLookup
+    """The app, workload, deployment and request identifiers used to retrieve retained preview diagnostics."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

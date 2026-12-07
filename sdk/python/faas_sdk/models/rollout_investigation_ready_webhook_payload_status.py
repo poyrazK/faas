@@ -2,9 +2,7 @@ from typing import Literal
 
 RolloutInvestigationReadyWebhookPayloadStatus = Literal["complete", "partial"]
 
-ROLLOUT_INVESTIGATION_READY_WEBHOOK_PAYLOAD_STATUS_VALUES: set[
-    RolloutInvestigationReadyWebhookPayloadStatus
-] = {
+ROLLOUT_INVESTIGATION_READY_WEBHOOK_PAYLOAD_STATUS_VALUES: set[RolloutInvestigationReadyWebhookPayloadStatus] = {
     "complete",
     "partial",
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 // browserGuestVMM answers sandbox calls like guest-init and records them.
@@ -70,7 +71,7 @@ func TestBrowserSessionStartsTheBrowserAfterAColdBoot(t *testing.T) {
 			starts = append(starts, r)
 		}
 	}
-	if len(starts) != 1 || starts[0].StartCmd != sandboxBrowserStartCmd || starts[0].ReadyCmd != sandboxBrowserReadyCmd ||
+	if len(starts) != 1 || starts[0].StartCmd != sandboxBrowserStartCommand(browserWake("sbx-browser").Plan, api.SandboxLocaleSettings{}, api.SandboxDeviceSettings{}) || starts[0].ReadyCmd != sandboxBrowserReadyCmd ||
 		starts[0].TimeoutMillis != sandboxBrowserReadyTimeout.Milliseconds() {
 		t.Fatalf("template starts %+v; want the browser's commands once", starts)
 	}
@@ -105,6 +106,66 @@ func TestBrowserPrewarmRunsAPlainExec(t *testing.T) {
 	}
 }
 
+// adr: 20261124075005 §3b, amendments 2 and 5 — a capture of the desktop
+// base runs gregale-desktop prewarm as the session's user, then drops the
+// guest's page cache as root; other bases' captures run no prewarm.
+func TestCapturePrewarmsTheDesktop(t *testing.T) {
+	vmm := &browserGuestVMM{fakeVMM: &fakeVMM{}}
+	m := newTestManager(&fakeInputRunner{}, vmm)
+	wake := browserWake("sbx-capture")
+	wake.Browser, wake.BaseKey = false, storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64")
+	if err := m.prewarmCapture(t.Context(), wake); err != nil {
+		t.Fatalf("prewarm: %v", err)
+	}
+	ops := vmm.ops()
+	if len(ops) != 2 || ops[0].Op != sandboxproto.OpExec || !slices.Equal(ops[0].Argv, []string{"/usr/local/bin/gregale-desktop", "prewarm"}) ||
+		ops[0].RunAs == sandboxproto.RunAsRoot {
+		t.Fatalf("desktop prewarm ran %+v; want an exec of gregale-desktop prewarm as the user first", ops)
+	}
+	// Amendment 5: then the guest's page cache is dropped as root.
+	if ops[1].Op != sandboxproto.OpExec || ops[1].RunAs != sandboxproto.RunAsRoot ||
+		!slices.Equal(ops[1].Argv, []string{"/bin/sh", "-c", "sync && echo 1 > /proc/sys/vm/drop_caches"}) {
+		t.Fatalf("after the prewarm ran %+v; want the guest's page cache dropped as root", ops[1])
+	}
+	wake.BaseKey = storagekey.BaseForArch(storagekey.SandboxUbuntuBaseRuntime, "amd64")
+	if err := m.prewarmCapture(t.Context(), wake); err != nil || len(vmm.ops()) != 2 {
+		t.Fatalf("an Ubuntu base capture prewarmed: %v %+v", err, vmm.ops())
+	}
+	vmm.exitCode = 1
+	wake.BaseKey = storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64")
+	if err := m.prewarmCapture(t.Context(), wake); err == nil {
+		t.Fatal("a failed desktop prewarm was accepted")
+	}
+}
+
+// adr: 20261124075005 amendment 2 — a desktop base session has no manifest:
+// its start and ready commands run by template_start after the cold boot.
+// Another base without an image refuses commands.
+func TestDesktopBaseSessionStartsItsCommandsAfterAColdBoot(t *testing.T) {
+	vmm := &browserGuestVMM{fakeVMM: &fakeVMM{}}
+	m := newTestManager(&fakeInputRunner{}, vmm)
+	req := browserWake("sbx-desktop")
+	req.Browser, req.BaseKey = false, storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64")
+	req.StartCmd, req.ReadyCmd, req.ReadyTimeout = "gregale-desktop start --resolution 1280x800", "gregale-desktop wait", 45*time.Second
+	if _, err := m.WakeSandbox(t.Context(), req); err != nil {
+		t.Fatalf("WakeSandbox: %v", err)
+	}
+	t.Cleanup(func() { _ = m.Destroy(context.Background(), "sbx-desktop") })
+	var starts []sandboxproto.Request
+	for _, r := range vmm.ops() {
+		if r.Op == sandboxproto.OpTemplateStart {
+			starts = append(starts, r)
+		}
+	}
+	if len(starts) != 1 || starts[0].StartCmd != req.StartCmd || starts[0].ReadyCmd != req.ReadyCmd {
+		t.Fatalf("template starts %+v; want the desktop's commands once", starts)
+	}
+	req.Instance, req.BaseKey = "sbx-ubuntu", storagekey.BaseForArch(storagekey.SandboxUbuntuBaseRuntime, "amd64")
+	if _, err := m.WakeSandbox(t.Context(), req); err == nil || !strings.Contains(err.Error(), "image drive") {
+		t.Fatalf("commands on the Ubuntu base = %v", err)
+	}
+}
+
 // adr: 20261116182615 §3 — a task's command is one exec in the session; its
 // result keeps stdout only, at most the task's output cap.
 func TestRunSandboxTaskKeepsStdoutWithinItsCap(t *testing.T) {
@@ -131,5 +192,64 @@ func TestRunSandboxTaskKeepsStdoutWithinItsCap(t *testing.T) {
 	}
 	if _, err := m.RunSandboxTask(t.Context(), "sbx-task", "sbx-sbx-task", nil, time.Minute, 5); err == nil {
 		t.Fatal("a task without a command ran")
+	}
+}
+
+func TestBrowserStartCommandNamesThePlansLiveView(t *testing.T) {
+	for plan, want := range map[api.Plan]string{
+		api.PlanFree:  "GREGALE_BROWSER_DOWNLOAD_MAX_MB=0 gregale-browser --live-viewers 0",
+		api.PlanHobby: "GREGALE_BROWSER_DOWNLOAD_MAX_MB=100 gregale-browser --live-viewers 2 --live-fps 5",
+		api.PlanScale: "GREGALE_BROWSER_DOWNLOAD_MAX_MB=1024 gregale-browser --live-viewers 10 --live-fps 10",
+	} {
+		if got := sandboxBrowserStartCommand(plan, api.SandboxLocaleSettings{}, api.SandboxDeviceSettings{}); got != want {
+			t.Errorf("%s: start command %q; want %q", plan, got, want)
+		}
+	}
+}
+
+// adr: 20261204171327 §3 — the session's locale, timezone and location ride
+// the start command's environment; a value with shell syntax never does.
+func TestBrowserStartCommandCarriesLocale(t *testing.T) {
+	loc := api.SandboxLocaleSettings{Locale: "de-DE", Timezone: "Europe/Berlin",
+		Geo: &api.SandboxGeolocation{Latitude: 52.52, Longitude: 13.405, Accuracy: 100}}
+	want := "GREGALE_BROWSER_DOWNLOAD_MAX_MB=0 GREGALE_BROWSER_LOCALE=de-DE GREGALE_BROWSER_TIMEZONE=Europe/Berlin " +
+		"GREGALE_BROWSER_GEO=52.52,13.405,100 gregale-browser --live-viewers 0"
+	if got := sandboxBrowserStartCommand(api.PlanFree, loc, api.SandboxDeviceSettings{}); got != want {
+		t.Errorf("start command %q; want %q", got, want)
+	}
+	bad := api.SandboxLocaleSettings{Locale: "de;reboot"}
+	if got := sandboxBrowserStartCommand(api.PlanFree, bad, api.SandboxDeviceSettings{}); got != "GREGALE_BROWSER_DOWNLOAD_MAX_MB=0 gregale-browser --live-viewers 0" {
+		t.Errorf("a bad locale reached the start command: %q", got)
+	}
+}
+
+// adr: 20261205144118 §3 — the session's device rides the start command's
+// environment, the user agent base64-encoded; an invalid device never does.
+func TestBrowserStartCommandCarriesDevice(t *testing.T) {
+	dev := api.SandboxDeviceSettings{Viewport: &api.SandboxViewport{Width: 393, Height: 852, Scale: 3, Mobile: true}, UserAgent: "UA/{chrome}"}
+	want := "GREGALE_BROWSER_DOWNLOAD_MAX_MB=0 GREGALE_BROWSER_VIEWPORT=393x852@3 GREGALE_BROWSER_MOBILE=1 " +
+		"GREGALE_BROWSER_USER_AGENT_B64=VUEve2Nocm9tZX0= gregale-browser --live-viewers 0"
+	if got := sandboxBrowserStartCommand(api.PlanFree, api.SandboxLocaleSettings{}, dev); got != want {
+		t.Errorf("start command %q; want %q", got, want)
+	}
+	bad := api.SandboxDeviceSettings{Viewport: &api.SandboxViewport{Width: 9999, Height: 852, Scale: 3}}
+	if got := sandboxBrowserStartCommand(api.PlanFree, api.SandboxLocaleSettings{}, bad); got != "GREGALE_BROWSER_DOWNLOAD_MAX_MB=0 gregale-browser --live-viewers 0" {
+		t.Errorf("an invalid device reached the start command: %q", got)
+	}
+}
+
+// adr: 20261206083500 §3 — a session that keeps bodies says so, with its
+// plan's body budget, in the start command's environment; one that does not
+// adds nothing.
+func TestBrowserStartCommandCarriesCaptureBodies(t *testing.T) {
+	req := sandboxBrowserCommands(SandboxWakeRequest{Plan: api.PlanPro, Browser: true, CaptureBodies: true})
+	if !strings.HasPrefix(req.StartCmd, "GREGALE_BROWSER_CAPTURE_BODIES=1 GREGALE_BROWSER_CAPTURE_BODIES_MB=32 GREGALE_BROWSER_DOWNLOAD_MAX_MB=") {
+		t.Errorf("start command %q does not keep bodies", req.StartCmd)
+	}
+	if req := sandboxBrowserCommands(SandboxWakeRequest{Plan: api.PlanPro, Browser: true}); strings.Contains(req.StartCmd, "CAPTURE") {
+		t.Errorf("a session that keeps no bodies asks for them: %q", req.StartCmd)
+	}
+	if got := sandboxCaptureEnv(api.PlanFree, true); got != "" {
+		t.Errorf("a plan without a body budget keeps bodies: %q", got)
 	}
 }

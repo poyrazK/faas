@@ -19,7 +19,10 @@ T = TypeVar("T", bound="ProductionReplayRepair")
 
 @_attrs_define
 class ProductionReplayRepair:
+    """A repair review associated with a production replay comparison."""
+
     comparison: ProductionReplayComparison
+    """The baseline and candidate replay results for a retained production request."""
     app_id: UUID
     repository: str
     """GitHub owner and repository pinned by the replayed release."""

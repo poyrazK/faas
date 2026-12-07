@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseGitHubProductionSmokeAttempt } from './ReleaseGitHubProductionSmokeAttempt.js';
+/**
+ * GitHub Actions smoke-check evidence for the promoted release.
+ */
 export type ReleaseGitHubProductionSmoke = {
   status: 'awaiting_run' | 'running' | 'passed' | 'failed';
   /**

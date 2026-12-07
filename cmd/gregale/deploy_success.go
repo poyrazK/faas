@@ -157,6 +157,9 @@ func deploymentPromotionCommand(ctx context.Context, c *Client, appSlug string, 
 }
 
 func renderQueuedDeployment(dep api.DeploymentResponse, appURL string, darkDeploy bool) {
+	if renderHeldChange(dep) {
+		return
+	}
 	if !darkDeploy {
 		PrintOK(osStdout, "Deployment %s queued. %s", dep.ID, appURL)
 		return
@@ -178,7 +181,12 @@ func renderSuccessfulDeployment(ctx context.Context, c *Client, dep api.Deployme
 }
 
 func renderSuccessfulDeploymentWithOptions(ctx context.Context, c *Client, dep api.DeploymentResponse, appSlug string, darkDeploy bool) int {
+	// A failed re-read returns dep itself, held change included; a re-read
+	// without one means the change was decided or the release started.
 	final := deploymentWithReceipt(ctx, c, dep)
+	if final.RolloutState != rolloutStateAborted && renderHeldChange(final) {
+		return 0
+	}
 	app, appOK := deploymentApp(ctx, c, appSlug)
 	appURL := deployedAppURL(appSlug)
 	if appOK {
@@ -202,10 +210,12 @@ func renderSuccessfulDeploymentWithOptions(ctx context.Context, c *Client, dep a
 		// ADR-198: name the revision that just went live. During a canary the
 		// customer is watching two revisions at once, so "candidate" without
 		// saying WHICH one is the least useful moment to omit it.
+		// Prod hunt r88: "live" at 1% read as fully released; say how much
+		// traffic it takes.
 		if label := renderRevision(final.Revision); label != "" {
-			PrintOK(osStdout, "Candidate %s live. %s", label, appURL)
+			PrintOK(osStdout, "Candidate %s serving %d%% of traffic. %s", label, final.TrafficPercent, appURL)
 		} else {
-			PrintOK(osStdout, "Candidate live. %s", appURL)
+			PrintOK(osStdout, "Candidate serving %d%% of traffic. %s", final.TrafficPercent, appURL)
 		}
 		PrintProgress(osStdout, "Rollout: %d%% traffic · step %d/%d · in progress", final.TrafficPercent, step, final.CanaryTotalSteps)
 		PrintProgress(osStdout, "follow: gregale release wait %s --rollout", final.ID)
@@ -293,6 +303,7 @@ func renderSuccessfulDeploymentWithOptions(ctx context.Context, c *Client, dep a
 			renderDeploymentReleaseSummary(osStdout, summary, appSlug)
 		}
 	}
+	renderOverdueSecrets(ctx, c, appSlug, final.Scope)
 	return 0
 }
 
@@ -503,6 +514,9 @@ func writeWaitedDeploymentReceiptUntilWithSourceMaps(ctx context.Context, c *Cli
 	var configurationErr error
 	if session := sessionFromContext(ctx); session != nil && final.Status == statusLive && (!waitForRollout || final.RolloutState != rolloutStateAborted) && (!darkDeploy || final.TrafficPercent == 0) {
 		configurationErr = session.applySettings(ctx, c)
+		if configurationErr == nil {
+			configurationErr = session.applyActivatedPostgresChanges(ctx, c, final)
+		}
 	}
 	receipt := newDeployReceipt(final, prov, appURL, sourceSHA256, simplePlans...)
 	receipt.IssueSourceMaps = sourceMaps

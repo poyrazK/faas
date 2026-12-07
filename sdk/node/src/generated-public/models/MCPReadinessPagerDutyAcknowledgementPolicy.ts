@@ -11,7 +11,7 @@ export type MCPReadinessPagerDutyAcknowledgementPolicy = {
    */
   sync_unacknowledgements?: boolean;
   /**
-   * Selected native PagerDuty destination
+   * Selected native PagerDuty destination, retained when disabled.
    */
   destination?: 'primary' | 'fallback';
   /**

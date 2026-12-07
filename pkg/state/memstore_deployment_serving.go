@@ -23,6 +23,14 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 	if existed {
 		d.ProjectDeployGroupID = prev.ProjectDeployGroupID
 		d.projectDeployProjectID = prev.projectDeployProjectID
+		if d.PromotedAt == nil || prev.PromotedAt != nil && prev.PromotedAt.After(*d.PromotedAt) {
+			d.PromotedAt = prev.PromotedAt
+		}
+		if d.Status == DeployLive && d.TrafficPercent == 100 &&
+			(prev.Status == DeployLive && prev.TrafficPercent < 100 || prev.Status != DeployLive && prev.RolloutCompletedAt != nil) {
+			now := time.Now().UTC()
+			d.PromotedAt = &now
+		}
 	}
 	if existed && prev.Status != DeployLive && d.Status == DeployLive && IsServiceRollout(d) {
 		now := time.Now().UTC()
@@ -35,6 +43,7 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 	m.consumeMCPReadinessOverrideLocked(prev, d)
 	d = m.preserveFailedRollbackTargetLocked(id, d)
 	m.recordAppliedLifecycleLocked(prev, d, existed)
+	m.recordFirstTrafficLocked(d)
 	switch {
 	case deploymentServing(d):
 		delete(m.deploymentServingEndedAt, id)
@@ -56,6 +65,12 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 	}
 	m.settleAutomaticStagedCanaryLocked(prev, d)
 	m.deployments[id] = d
+	if !rolloutInFlight(d) || d.DeletedAt != nil {
+		delete(m.canaryEventLoss, id)
+	}
+	if IsProductionScope(d.Scope) && (prev.Status != d.Status || prev.TrafficPercent != d.TrafficPercent || prev.RolloutState != d.RolloutState) {
+		m.applyServingEventSubscriptionsLocked(d.AppID)
+	}
 }
 
 // preserveFailedRollbackTargetLocked mirrors the rollback failure trigger

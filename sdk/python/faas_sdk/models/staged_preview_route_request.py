@@ -13,6 +13,8 @@ T = TypeVar("T", bound="StagedPreviewRouteRequest")
 
 @_attrs_define
 class StagedPreviewRouteRequest:
+    """The selected candidate and current serving release for a staged route check."""
+
     url: str
     path: str
     """Original app-relative GET path without a query."""

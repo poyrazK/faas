@@ -23,14 +23,17 @@ import (
 func TestAuthCreateDeploysRuntimeAfterConfiguration(t *testing.T) {
 	t.Setenv("FAAS_APPLICATION_AUTH_ENABLED", "1")
 	for _, tc := range []struct {
-		name              string
-		resume, workflows bool
-	}{{name: "create"}, {name: "resume-keeps-keys", resume: true}, {name: "workflows", workflows: true}, {name: "resume-keeps-events-key", resume: true, workflows: true}} {
-		t.Run(tc.name, func(t *testing.T) { testAuthCreateDeploysRuntime(t, tc.resume, tc.workflows) })
+		name                           string
+		resume, workflows, noRedirects bool
+	}{
+		{name: "create"}, {name: "resume-keeps-keys", resume: true}, {name: "workflows", workflows: true}, {name: "resume-keeps-events-key", resume: true, workflows: true},
+		{name: "no-redirect-urls", noRedirects: true}, {name: "resume-clears-redirect-urls", resume: true, noRedirects: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testAuthCreateDeploysRuntime(t, tc.resume, tc.workflows, tc.noRedirects) })
 	}
 }
 
-func testAuthCreateDeploysRuntime(t *testing.T, resume, workflows bool) {
+func testAuthCreateDeploysRuntime(t *testing.T, resume, workflows, noRedirects bool) {
 	main.ResetJSONOut(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -41,6 +44,7 @@ func testAuthCreateDeploysRuntime(t *testing.T, resume, workflows bool) {
 	base := main.ZeroConfigDeployServer(t, "shop-auth", &dockerfile, &source, nil)
 	defer base.Close()
 	secrets := map[string]string{}
+	var unset []string
 	created, patched, minted := 0, 0, 0
 	var bindingAccess string
 	app := map[string]any{"id": "a1", "slug": "shop-auth", "type": "app", "url": "https://shop-auth.gregale.app", "require_authn": true, "public_auth": map[string]string{"mode": "bearer"}}
@@ -60,7 +64,7 @@ func testAuthCreateDeploysRuntime(t *testing.T, resume, workflows bool) {
 		case r.Method == "GET" && r.URL.Path == "/v1/apps/shop-auth/secrets":
 			list := api.AppSecretListResponse{}
 			if resume {
-				list.Secrets = []api.AppSecretResponse{{Key: main.AuthSigningKeyPrefix + "0A1B2C3D"}, {Key: main.AuthSignerPrefix + "0A1B2C3D"}, {Key: main.AuthJWTSecretName}, {Key: main.AuthEventsKeyName}}
+				list.Secrets = []api.AppSecretResponse{{Key: main.AuthSigningKeyPrefix + "0A1B2C3D"}, {Key: main.AuthSignerPrefix + "0A1B2C3D"}, {Key: main.AuthJWTSecretName}, {Key: main.AuthEventsKeyName}, {Key: "AUTH_REDIRECT_URLS"}}
 			}
 			main.WriteJSONTest(w, list)
 		case r.Method == "POST" && r.URL.Path == "/v1/keys":
@@ -86,8 +90,18 @@ func testAuthCreateDeploysRuntime(t *testing.T, resume, workflows bool) {
 		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/v1/apps/shop-auth/secrets/"):
 			var body api.PutAppSecretRequest
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Value == "" {
+				// As production does (pkg/api/secrets.go).
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"title":"Validation failed","status":422,"code":"validation_failed","detail":"secret value must not be empty"}`))
+				return
+			}
 			secrets[strings.TrimPrefix(r.URL.Path, "/v1/apps/shop-auth/secrets/")] = body.Value
 			main.WriteJSONTest(w, map[string]any{})
+		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/v1/apps/shop-auth/secrets/"):
+			unset = append(unset, strings.TrimPrefix(r.URL.Path, "/v1/apps/shop-auth/secrets/"))
+			w.WriteHeader(http.StatusNoContent)
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/deployments"):
 			if patched != 1 || secrets["AUTH_SITE_URL"] == "" {
 				t.Errorf("deployment preceded configuration: patched=%d secrets=%d", patched, len(secrets))
@@ -99,7 +113,10 @@ func testAuthCreateDeploysRuntime(t *testing.T, resume, workflows bool) {
 	}))
 	defer server.Close()
 	t.Setenv("FAAS_API", server.URL)
-	args := []string{"create", "shop-auth", "--database", database, "--site-url", "https://shop.example.com", "--redirect-urls", "https://shop.example.com/cb, http://localhost:3000/cb"}
+	args := []string{"create", "shop-auth", "--database", database, "--site-url", "https://shop.example.com"}
+	if !noRedirects {
+		args = append(args, "--redirect-urls", "https://shop.example.com/cb, http://localhost:3000/cb")
+	}
 	if resume {
 		args = append(args, "--resume")
 	}
@@ -119,8 +136,17 @@ func testAuthCreateDeploysRuntime(t *testing.T, resume, workflows bool) {
 	if created != wantCreated || atomic.LoadInt32(&dockerfile) != 1 || atomic.LoadInt32(&source) != 1 {
 		t.Fatalf("incomplete create: created=%d dockerfile=%d source=%d", created, dockerfile, source)
 	}
-	if secrets["AUTH_EXTERNAL_URL"] != "https://shop-auth.gregale.app" || secrets["AUTH_REDIRECT_URLS"] != "https://shop.example.com/cb,http://localhost:3000/cb" || secrets["AUTH_AUTOCONFIRM"] != "0" || secrets["AUTH_DISABLE_SIGNUP"] != "0" {
+	wantRedirects := "https://shop.example.com/cb,http://localhost:3000/cb"
+	if noRedirects {
+		wantRedirects = ""
+	}
+	if secrets["AUTH_EXTERNAL_URL"] != "https://shop-auth.gregale.app" || secrets["AUTH_REDIRECT_URLS"] != wantRedirects || secrets["AUTH_AUTOCONFIRM"] != "0" || secrets["AUTH_DISABLE_SIGNUP"] != "0" {
 		t.Fatalf("unexpected settings: %v", secrets)
+	}
+	// Without --redirect-urls nothing empty is written; a resumed app that
+	// had redirect URLs has them removed.
+	if wantUnset := noRedirects && resume; (len(unset) == 1 && unset[0] == "AUTH_REDIRECT_URLS") != wantUnset || len(unset) > 1 {
+		t.Fatalf("unset %v, want AUTH_REDIRECT_URLS only when resuming without --redirect-urls", unset)
 	}
 	if secrets["AUTH_APP_SLUG"] != "shop-auth" || secrets["AUTH_GREGALE_API_URL"] != strings.TrimRight(os.Getenv("FAAS_API"), "/") {
 		t.Fatalf("app identity not sealed: %q %q", secrets["AUTH_APP_SLUG"], secrets["AUTH_GREGALE_API_URL"])
@@ -227,11 +253,11 @@ func TestAuthTemplateRuntimeBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, bound := range map[string]int{"accessTokenSeconds": api.AuthAccessTokenTTLSeconds, "pool": api.AuthMaxPoolConnections, "frontPool": api.AuthFrontPoolConnections,
+	for name, bound := range map[string]int{"accessTokenSeconds": api.AuthAccessTokenTTLSeconds, "testCodeMinDigits": api.AuthTestCodeMinDigits, "testCodeMaxDigits": api.AuthTestCodeMaxDigits, "pool": api.AuthMaxPoolConnections, "frontPool": api.AuthFrontPoolConnections,
 		"bodyBytes": api.AuthMaxRequestBytes, "authzBodyBytes": api.AuthAuthzBodyBytes, "authzConfigBytes": api.AuthAuthzConfigBytes, "redirectURLs": api.AuthMaxRedirectURLs,
 		"migrationStatementMs": api.AuthMigrationStatementTimeoutMS, "invitationSeconds": api.AuthInvitationTTLSeconds,
 		"emailTimeoutMs": api.AuthEmailTimeoutMs, "hookBodyBytes": api.AuthHookBodyBytes, "storageURLSeconds": api.AuthStorageURLSeconds,
-		"adminBodyBytes": api.AuthAdminBodyBytes, "importBatch": api.AuthImportBatch, "adminPageSize": api.AuthAdminPageSize, "customClaimsBytes": api.AuthCustomClaimsMaxBytes, "signupDomains": api.AuthSignupDomainsMax, "waitlistPending": api.AuthWaitlistMaxPending, "signupApproveBatch": api.AuthSignupApproveBatch, "impersonationDefaultMinutes": api.AuthImpersonationDefaultMinutes, "impersonationMaxMinutes": api.AuthImpersonationMaxMinutes, "reauthenticationSeconds": api.AuthReauthenticationSeconds, "sessionMinMinutes": api.AuthSessionMinMinutes, "sessionMaxMinutes": api.AuthSessionMaxMinutes, "emailSubjectChars": api.AuthEmailSubjectMaxChars, "emailBodyBytes": api.AuthEmailBodyMaxBytes, "signingKeys": api.AuthMaxSigningKeys,
+		"adminBodyBytes": api.AuthAdminBodyBytes, "importBatch": api.AuthImportBatch, "legacyDigestBytes": api.AuthLegacyDigestMaxBytes, "legacyPBKDF2MaxIterations": api.AuthLegacyPBKDF2MaxIterations, "legacyScryptMaxBytes": api.AuthLegacyScryptMaxBytes, "legacyCheckTimeoutMs": api.AuthLegacyCheckTimeoutMs, "legacyClientSecretBytes": api.AuthLegacyClientSecretMaxBytes, "legacyResetBatch": api.AuthLegacyResetBatch, "legacyResetWorkers": api.AuthLegacyResetWorkers, "legacyChecksConcurrent": api.AuthLegacyChecksConcurrent, "legacyCheckWaitMs": api.AuthLegacyCheckWaitMs, "legacyRetryTimeoutMs": api.AuthLegacyRetryTimeoutMs, "legacyRemoteConcurrent": api.AuthLegacyRemoteConcurrent, "legacyRemoteFailures": api.AuthLegacyRemoteFailuresMax, "legacyRemoteTracked": api.AuthLegacyRemoteTracked, "legacyProviderDownMs": api.AuthLegacyProviderDownMs, "legacyNoRowsCacheMs": api.AuthLegacyNoRowsCacheMs, "legacyRedirectBytes": api.AuthLegacyRedirectMaxBytes, "importIdentities": api.AuthImportIdentitiesMax, "orgImportMembers": api.AuthOrgImportMembersMax, "orgImportRoleChars": api.AuthOrgImportRoleMaxChars, "roleNameChars": api.AuthRoleNameMaxChars, "importTOTPMinChars": api.AuthImportTOTPSecretMinChars, "importTOTPMaxChars": api.AuthImportTOTPSecretMaxChars, "importProviderIDChars": api.AuthImportProviderIDMaxChars, "orgNameChars": api.AuthOrgNameMaxChars, "adminPageSize": api.AuthAdminPageSize, "customClaimsBytes": api.AuthCustomClaimsMaxBytes, "signupDomains": api.AuthSignupDomainsMax, "waitlistPending": api.AuthWaitlistMaxPending, "signupApproveBatch": api.AuthSignupApproveBatch, "impersonationDefaultMinutes": api.AuthImpersonationDefaultMinutes, "impersonationMaxMinutes": api.AuthImpersonationMaxMinutes, "reauthenticationSeconds": api.AuthReauthenticationSeconds, "sessionMinMinutes": api.AuthSessionMinMinutes, "sessionMaxMinutes": api.AuthSessionMaxMinutes, "emailSubjectChars": api.AuthEmailSubjectMaxChars, "emailBodyBytes": api.AuthEmailBodyMaxBytes, "signingKeys": api.AuthMaxSigningKeys,
 		"emailGrantSeconds": api.ProductControlEmailGrantSeconds,
 		"teamMembers":       api.ProductControlTeamMaxMembers, "teamInvitations": api.ProductControlTeamMaxInvitations,
 		"teamEmailBytes": api.ProductControlTeamEmailMaxBytes, "teamContextBytes": api.ProductControlTeamContextMaxBytes,
@@ -382,8 +408,8 @@ func TestDataAPIAuthFlagReplacesManualIssuer(t *testing.T) {
 	if code := main.CmdDataAPI([]string{"create", "notes-data", "--database", "db", "--auth", "shop-auth", "--issuer", "https://other.example"}); code == 0 {
 		t.Fatal("--auth combined with an explicit issuer")
 	}
-	if code := main.CmdDataAPI([]string{"create", "notes-data", "--database", "db"}); code == 0 {
-		t.Fatal("create accepted without an issuer or --auth")
+	if code := main.CmdDataAPI([]string{"create", "notes-data", "--database", "db", "--issuer", "https://id.example"}); code == 0 {
+		t.Fatal("create accepted a partial issuer without --jwks-url and --audience")
 	}
 	t.Setenv("HOME", t.TempDir())
 	resolved := false
@@ -608,5 +634,52 @@ func TestAuthConfigAnonymousUsersAndLinking(t *testing.T) {
 	}
 	if code := main.CmdAuth([]string{"config", "shop-auth", "--web3", "bitcoin"}); code == 0 {
 		t.Fatal("accepted an unknown chain")
+	}
+}
+
+// auth init does not run auth config, so email flags for an app that exists
+// are refused with the command that sets them, not dropped.
+func TestAuthInitRefusesEmailFlagsForAnExistingApp(t *testing.T) {
+	t.Setenv("FAAS_APPLICATION_AUTH_ENABLED", "1")
+	resetJSONEnv(t)
+	authIssuerServer(t, func(http.ResponseWriter, *http.Request) bool { return false })
+	dir := writeAuthProject(t, map[string]string{"package.json": "{\n  \"dependencies\": {\n    \"next\": \"^15.0.0\"\n  }\n}\n", "app/page.tsx": ""})
+	previous := (*main.OsStdin)
+	(*main.OsStdin) = strings.NewReader("re_test_key_123\n")
+	t.Cleanup(func() { (*main.OsStdin) = previous })
+	_, stderr, restore := main.SwapIO(t)
+	defer restore()
+	code := main.Run([]string{"auth", "init", "shop-auth", "--dir", dir, "--yes", "--email-provider", "resend", "--email-from", "auth@shop.example.com", "--email-api-key-stdin"})
+	if code == 0 || !strings.Contains(stderr(), "init does not change its email provider") || !strings.Contains(stderr(), "gregale auth config shop-auth --email-provider resend") {
+		t.Fatalf("auth init = %d: %s", code, stderr())
+	}
+}
+
+// Verifiers must use the issuer the app signs with, which a custom domain
+// added later does not change.
+func TestAuthSigningIssuer(t *testing.T) {
+	var settings main.AuthPublicSettings
+	if got := main.AuthSigningIssuer(settings, "https://shop-auth.gregale.app/auth/v1"); got != "https://shop-auth.gregale.app/auth/v1" {
+		t.Errorf("without the field = %q", got)
+	}
+	settings.Issuer = "https://shop-auth.gregale.app/auth/v1"
+	if got := main.AuthSigningIssuer(settings, "https://auth.shop.example/auth/v1"); got != settings.Issuer {
+		t.Errorf("moved = %q", got)
+	}
+}
+
+// An Auth flag registered before the account's view is known is checked
+// only when passed: unknown for an account without Auth and never offered
+// as a suggestion.
+func TestUnreleasedFlagIsCheckedOnlyWhenPassed(t *testing.T) {
+	resetJSONEnv(t)
+	_, stderr, restore := main.SwapIO(t)
+	defer restore()
+	if code := main.Run([]string{"data-api", "create", "notes", "--database", "db", "--auht", "shop-auth"}); code == 0 || strings.Contains(stderr(), "--auth") {
+		t.Fatalf("a typo suggested the hidden flag: %d: %s", code, stderr())
+	}
+	before := len(stderr())
+	if code := main.Run([]string{"data-api", "create", "notes", "--database", "db", "--auth", "shop-auth"}); code == 0 || !strings.Contains(stderr()[before:], "unknown flag --auth") || strings.Contains(stderr()[before:], "Did you mean") {
+		t.Fatalf("hidden flag = %d: %s", code, stderr()[before:])
 	}
 }

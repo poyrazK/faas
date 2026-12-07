@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { GitHubReleaseCheckEvidence } from './GitHubReleaseCheckEvidence.js';
+/**
+ * The policy revision and check results recorded for a particular deployment.
+ */
 export type DeploymentCheckPolicyEvidence = {
   revision: number;
   current_revision: number;

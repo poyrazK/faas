@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { Canary, CanaryFailure, httpsOrigin, requireValue } from '../../data-api/staging/canary.mjs'
+import { inState, parkedInstance } from '../../data-api/staging/checks.mjs'
 
 // Native acceptance for application Auth (ADR-1190): the Auth app, a Data API
 // bound to it and a migration release are built by Gregale's remote builder,
@@ -174,16 +175,16 @@ export class AuthCanary extends Canary {
 
       await this.check('park_and_wake_sign_in', async () => {
         const deployment = this.report.deployments.find(x => x.app === auth.slug)?.deployment_id
-        const parked = await this.wait(() => this.request(`/v1/apps/${auth.slug}/instances`), xs => xs.some(x => x.state === 'PARKED' && x.deployment_id === deployment), 900_000)
-        const record = instances => instances.filter(x => x.deployment_id === deployment && ['PARKED', 'RUNNING'].includes(x.state)).map(x => ({ id: x.id, deployment_id: x.deployment_id, wake_id: x.wake_id, state: x.state, ram_mb: x.ram_mb }))
-        this.report.instances.push(...record(parked)); await this.save()
+        const parked = await this.wait(() => parkedInstance((path, init) => this.request(path, init), auth.slug, deployment), x => x !== null, 900_000)
+        const record = instances => instances.filter(x => x.deployment_id === deployment && (inState(x, 'parked') || inState(x, 'running'))).map(x => ({ id: x.id, deployment_id: x.deployment_id, wake_id: x.wake_id, state: x.state, ram_mb: x.ram_mb }))
+        this.report.instances.push(...record([parked])); await this.save()
         const start = Date.now()
         const signedIn = await this.json(authURL + '/auth/v1/token?grant_type=password', { method: 'POST', body: { email: this.email('alice'), password: this.password } })
         this.report.wake_duration_ms = Date.now() - start
         requireValue(signedIn.status === 200 && signedIn.data?.access_token, 'wake_sign_in_failed')
         const rows = await this.notes(apiURL, signedIn.data.access_token)
         requireValue(rows.status === 200 && rows.data?.length === 1, 'new_session_lost_rows')
-        const running = await this.wait(() => this.request(`/v1/apps/${auth.slug}/instances`), xs => xs.some(x => x.state === 'RUNNING' && x.deployment_id === deployment))
+        const running = await this.wait(() => this.request(`/v1/apps/${auth.slug}/instances`), xs => xs.some(x => inState(x, 'running') && x.deployment_id === deployment))
         this.report.instances.push(...record(running)); await this.save()
       })
 
@@ -191,7 +192,7 @@ export class AuthCanary extends Canary {
         const app = await this.request(`/v1/apps/${auth.slug}`)
         const instances = await this.request(`/v1/apps/${auth.slug}/instances`)
         requireValue(Number.isInteger(app.ram_mb) && app.ram_mb > 0, 'app_ram_missing')
-        requireValue(instances.every(x => x.state !== 'FAILED' && (!x.ram_mb || x.ram_mb <= app.ram_mb)), 'auth_instance_failed_or_oversized')
+        requireValue(instances.every(x => !inState(x, 'failed') && (!x.ram_mb || x.ram_mb <= app.ram_mb)), 'auth_instance_failed_or_oversized')
         this.report.plan = { ram_mb: app.ram_mb, instances: instances.length }
         // The storage rollup is daily; record it when it has run.
         const usage = await this.request(`/v1/usage/storage?day=${new Date().toISOString().slice(0, 10)}`).catch(() => null)
@@ -202,7 +203,7 @@ export class AuthCanary extends Canary {
       this.report.result = 'passed'
     } catch (error) {
       this.report.result = 'failed'
-      this.report.failure = { check: this.report.current_check, code: this.signal?.aborted ? 'canary_interrupted' : error instanceof CanaryFailure ? error.code : 'canary_check_failed' }
+      this.report.failure = { check: this.report.current_check, code: this.signal?.aborted ? 'canary_interrupted' : error instanceof CanaryFailure ? error.code : 'canary_check_failed', ...(error?.cliCode ? { cli_code: error.cliCode } : {}) }
     } finally {
       await this.cleanup()
       await rm(this.workspace, { recursive: true, force: true })

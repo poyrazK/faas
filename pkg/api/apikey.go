@@ -305,10 +305,12 @@ func ConstantTimeEqualHash(a, b []byte) bool {
 //	               /v1/deployments/{id}, /v1/deployments/{id}/logs,
 //	               /v1/apps/{slug}/instances, /v1/apps/{slug}/logs,
 //	               /v1/apps/{slug}/secrets (list only), /v1/keys,
-//	               /v1/audit-events, /v1/audit-events/{id},
+//	               /v1/audit-events, /v1/audit-events/{id} (app-scoped
+//	               events only; admin reads the whole account),
 //	               /v1/invocations, /v1/invocations/{id},
 //	               /v1/delayed-tasks/{id}, /v1/account,
-//	               /v1/account/export, /v1/crons, /v1/domains.
+//	               /v1/crons, /v1/domains. /v1/account/export is
+//	               admin-only (prod hunt r90).
 //	deploy:write — POST/PATCH/DELETE on /v1/apps, /v1/apps/{slug},
 //	               /v1/domains, /v1/crons, /v1/invocations/queues/*,
 //	               /v1/delayed-tasks, /v1/account/restore,
@@ -397,6 +399,11 @@ const (
 	// deployment authority. Existing deploy:write keys remain valid.
 	ScopeEventsPublish = "events:publish"
 	ScopeQueuesSend    = "queues:send"
+	// ScopeAppsInvoke calls an app's functions through the API (sync and
+	// async invoke) without deployment authority, for a service that only
+	// triggers work. Existing deploy:write keys remain valid (2026-11-29
+	// async review).
+	ScopeAppsInvoke = "apps:invoke"
 	// Consumer keys can lease, ack, nack and extend pull-queue messages
 	// (ADR-1140) without deployment authority.
 	ScopeQueuesConsume = "queues:consume"
@@ -417,6 +424,10 @@ const (
 	// qualification without gaining deployment or secret access.
 	ScopeProjectEnvironmentRead    = "project_environments:read"
 	ScopeProjectEnvironmentQualify = "project_environments:qualify"
+	// ScopeProtectedEnvironmentDirect lets an organization key whose role is
+	// owner or admin change a protected project environment at once instead
+	// of being held for approval. Only owners and admins may mint it.
+	ScopeProtectedEnvironmentDirect = "protected_environments:direct"
 	// ScopeGithubManage controls customer-facing GitHub installation and
 	// repository binding operations. It is intentionally separate from
 	// deploy:write so a CI key cannot silently take over a source-control
@@ -432,6 +443,9 @@ const (
 	ScopePreviewsVerify = "previews:verify"
 	// ScopePreviewsRequest is minted only in an app-bound agent token.
 	ScopePreviewsRequest = "previews:request"
+	// ScopeLogsWindowRead is issued only to an app-bound OIDC bearer. It
+	// permits one bounded runtime-log query, never tails or other read APIs.
+	ScopeLogsWindowRead = "logs_window:read"
 	// Reserved for synthetic principals backed by platform_tenant_access_tokens.
 	// They are deliberately excluded from validScopes and cannot be minted as
 	// account-wide API-key scopes.
@@ -455,36 +469,38 @@ const (
 // validScopes is the closed set of scope strings the API accepts. The
 // order is not significant — callers can pass scopes in any order.
 var validScopes = map[string]struct{}{
-	ScopeAdmin:                     {},
-	ScopeAppsRead:                  {},
-	ScopeDeployWrite:               {},
-	ScopeSecretsRead:               {},
-	ScopeSecretsWrite:              {},
-	ScopeSecretsRequest:            {},
-	ScopeAgent:                     {},
-	ScopeUsageRead:                 {},
-	ScopeRunsRead:                  {},
-	ScopeRunsWrite:                 {},
-	ScopeEnvRead:                   {},
-	ScopeEnvWrite:                  {},
-	ScopeRegistryCredentialsRead:   {},
-	ScopeRegistryCredentialsWrite:  {},
-	ScopeUpstreamsWrite:            {},
-	ScopeMetricsWrite:              {},
-	ScopeDelayedTasksRead:          {},
-	ScopeDelayedTasksWrite:         {},
-	ScopeEventsPublish:             {},
-	ScopeQueuesSend:                {},
-	ScopeQueuesConsume:             {},
-	ScopeStorageManage:             {},
-	ScopeStorageRead:               {},
-	ScopeStorageWrite:              {},
-	ScopeManagedPostgresManage:     {},
-	ScopeManagedPostgresRead:       {},
-	ScopeDataRead:                  {},
-	ScopeProjectEnvironmentRead:    {},
-	ScopeProjectEnvironmentQualify: {},
-	ScopeGithubManage:              {},
+	ScopeAdmin:                      {},
+	ScopeAppsRead:                   {},
+	ScopeDeployWrite:                {},
+	ScopeSecretsRead:                {},
+	ScopeSecretsWrite:               {},
+	ScopeSecretsRequest:             {},
+	ScopeAgent:                      {},
+	ScopeUsageRead:                  {},
+	ScopeRunsRead:                   {},
+	ScopeRunsWrite:                  {},
+	ScopeEnvRead:                    {},
+	ScopeEnvWrite:                   {},
+	ScopeRegistryCredentialsRead:    {},
+	ScopeRegistryCredentialsWrite:   {},
+	ScopeUpstreamsWrite:             {},
+	ScopeMetricsWrite:               {},
+	ScopeDelayedTasksRead:           {},
+	ScopeDelayedTasksWrite:          {},
+	ScopeEventsPublish:              {},
+	ScopeQueuesSend:                 {},
+	ScopeAppsInvoke:                 {},
+	ScopeQueuesConsume:              {},
+	ScopeStorageManage:              {},
+	ScopeStorageRead:                {},
+	ScopeStorageWrite:               {},
+	ScopeManagedPostgresManage:      {},
+	ScopeManagedPostgresRead:        {},
+	ScopeDataRead:                   {},
+	ScopeProjectEnvironmentRead:     {},
+	ScopeProjectEnvironmentQualify:  {},
+	ScopeGithubManage:               {},
+	ScopeProtectedEnvironmentDirect: {},
 }
 
 // IsValidScope reports whether s is in the allowed scope vocabulary.
@@ -657,7 +673,10 @@ var (
 	ScopesDelayedTasksWriteSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeDelayedTasksWrite}
 	ScopesEventsPublishSurface     = []string{ScopeAdmin, ScopeDeployWrite, ScopeEventsPublish}
 	ScopesQueuesSendSurface        = []string{ScopeAdmin, ScopeDeployWrite, ScopeQueuesSend}
-	ScopesQueuesConsumeSurface     = []string{ScopeAdmin, ScopeDeployWrite, ScopeQueuesConsume}
+	// ScopesAppsInvokeSurface: POST /v1/apps/{slug}/invoke and
+	// /invoke/async. Polling an async result stays on the read surface.
+	ScopesAppsInvokeSurface    = []string{ScopeAdmin, ScopeDeployWrite, ScopeAppsInvoke}
+	ScopesQueuesConsumeSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeQueuesConsume}
 
 	// ScopesRegistryCredentialsReadSurface: GET on
 	// /v1/apps/{slug}/registry-credentials (issue #461 / ADR-062).

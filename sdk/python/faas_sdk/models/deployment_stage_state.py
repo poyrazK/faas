@@ -67,7 +67,7 @@ class DeploymentStageState:
     staged_browser_check_spec: str | Unset = UNSET
     """Repository-relative Playwright spec required before this candidate receives traffic."""
     staged_browser_check: PreviewBrowserCheck | Unset = UNSET
-    """Browser verification tied to one deployment and GitHub Actions run."""
+    """Browser verification tied to the selected release or PR workload set and GitHub Actions run."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

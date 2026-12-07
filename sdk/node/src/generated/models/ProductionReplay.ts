@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The recorded result of replaying a production request in isolation.
+ */
 export type ProductionReplay = {
   replay_id: string;
   kind: 'replay';

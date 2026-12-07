@@ -25,6 +25,10 @@ type debugTelemetryCursor struct {
 	Route            string    `json:"route,omitempty"`
 	DeploymentID     string    `json:"deployment_id,omitempty"`
 	Status           int       `json:"status,omitempty"`
+	MinStatus        int       `json:"min_status,omitempty"`
+	ExactRoute       bool      `json:"exact_route,omitempty"`
+	WarmOnly         bool      `json:"warm_only,omitempty"`
+	Method           string    `json:"method,omitempty"`
 	ColdBoot         *bool     `json:"cold_boot,omitempty"`
 	ConsumerID       string    `json:"consumer_id,omitempty"`
 	MinLatencyMS     int       `json:"min_latency_ms,omitempty"`
@@ -53,6 +57,10 @@ func encodeDebugTelemetryCursorWithFilters(appID, route string, filters debugTel
 		Route:            route,
 		DeploymentID:     filters.DeploymentID,
 		Status:           filters.Status,
+		MinStatus:        filters.MinStatus,
+		ExactRoute:       filters.ExactRoute,
+		WarmOnly:         filters.WarmOnly,
+		Method:           filters.Method,
 		ColdBoot:         filters.ColdBoot,
 		ConsumerID:       filters.ConsumerID,
 		MinLatencyMS:     filters.MinLatencyMS,
@@ -116,6 +124,10 @@ func (c debugTelemetryCursor) filters() debugTelemetryCursorFilters {
 	return debugTelemetryCursorFilters{
 		DeploymentID: c.DeploymentID,
 		Status:       c.Status,
+		MinStatus:    c.MinStatus,
+		ExactRoute:   c.ExactRoute,
+		WarmOnly:     c.WarmOnly,
+		Method:       c.Method,
 		ColdBoot:     c.ColdBoot,
 		ConsumerID:   c.ConsumerID,
 		MinLatencyMS: c.MinLatencyMS,

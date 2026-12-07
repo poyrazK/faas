@@ -16,9 +16,11 @@ T = TypeVar("T", bound="ProductionReplayRequest")
 
 @_attrs_define
 class ProductionReplayRequest:
+    """Select a recorded production request to replay on an exact release."""
+
     deployment_id: UUID
     fixture: ProductionReplayRequestFixture
-    """ Synthetic JSON fixture for the isolated runtime. """
+    """Synthetic JSON fixture for the isolated runtime."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

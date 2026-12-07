@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { PreviewFeedbackResolution } from './PreviewFeedbackResolution.js';
+/**
+ * A review comment tied to an exact preview deployment and page.
+ */
 export type PreviewFeedbackThread = {
   id: string;
   path: string;

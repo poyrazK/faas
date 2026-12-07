@@ -8,6 +8,7 @@ import type { SecretRuntimeReloadObservation } from './SecretRuntimeReloadObserv
  * A sealed secret envelope: key name, sealed ciphertext (server can't read it), version, and timestamps. Scope is the env-scope the row belongs to. Older clients see scope='default' echoed on every row.
  */
 export type AppSecretResponse = {
+  value_changed_at?: string;
   /**
    * Present on writes: the config revision recorded and the config guard watching it.
    */

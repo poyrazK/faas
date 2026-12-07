@@ -12,12 +12,14 @@ T = TypeVar("T", bound="PreviewRouteObservation")
 
 @_attrs_define
 class PreviewRouteObservation:
+    """An HTTP observation tied to one deployment and commit."""
+
     app: str
     """Production parent app slug."""
     workload_app: str
     """Production workload app slug."""
     deployment_id: str
-    """Exact preview deployment UUID."""
+    """Deployment UUID recorded on the retained preview request."""
     request_id: str
     commit_sha: str
     http_status: int

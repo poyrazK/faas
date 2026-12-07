@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -343,6 +344,204 @@ func TestCheckCapForStagingKeepsWritableAppHeadroom(t *testing.T) {
 	}
 	if sizeMB != 41 {
 		t.Fatalf("Go function app image = %d MiB, want 41 MiB with runtime headroom", sizeMB)
+	}
+}
+
+// A tree whose bytes sit in one large binary beside many small files reads
+// far larger under the padded estimate than it is. node:lts-alpine plus
+// guest-init (measured 2026-12-04 with e2fsprogs 1.47 at 4 KiB blocks:
+// 199.8 MB in 2,488 files, 1,583 under 4 KiB, 206 MB in whole blocks)
+// estimated 293 MB but fits a 256 MB image with 17.8 MB free; the
+// block-accurate estimate admits it as a full-rootfs image on Free. A
+// two-drive layer keeps mke2fs's 5% root reserve, so the same tree is
+// refused there.
+func TestCheckCapForStagingAdmitsLargeBinaryImages(t *testing.T) {
+	limits := api.MustLimitsFor(api.PlanFree)
+	stats := SmallFileStats{ContentBytes: 209_500_000, SmallRatio: 0.636, AllocatedBytes: 215_950_000, Entries: 3_422}
+	if padded := max(BasePaddedSizeMB(stats.ContentBytes, stats.SmallRatio), PaddedSizeMB(stats.ContentBytes)); padded <= limits.EphemeralDiskMaxMB() {
+		t.Fatalf("padded estimate %d MB already fits; the case no longer covers the gap", padded)
+	}
+	sizeMB, err := CheckCapForFullRootfsStaging(limits, stats)
+	if err != nil {
+		t.Fatalf("CheckCapForFullRootfsStaging: %v", err)
+	}
+	// 206 MB of blocks + 33 MB of ext4 metadata + 8 MB headroom.
+	if sizeMB != 247 {
+		t.Fatalf("sizeMB = %d, want 247", sizeMB)
+	}
+	// The same tree with 12.8 MB of root reserve on top no longer fits.
+	if sizeMB, err := CheckCapForStaging(limits, stats); err == nil || sizeMB != 260 {
+		t.Fatalf("two-drive: sizeMB = %d, err = %v, want a refusal at 260 MB", sizeMB, err)
+	}
+}
+
+// A tree neither estimate fits is refused with the smaller of the two as
+// the size it needs.
+func TestCheckCapForStagingRefusesWithTheSmallerEstimate(t *testing.T) {
+	limits := api.MustLimitsFor(api.PlanFree)
+	stats := SmallFileStats{ContentBytes: 300 * mib, SmallRatio: 0.5, AllocatedBytes: 300 * mib, Entries: 100}
+	sizeMB, err := CheckCapForFullRootfsStaging(limits, stats)
+	if p := api.AsProblem(err); p == nil || p.Code != api.CodeAppLayerTooBig {
+		t.Fatalf("err = %v, want %s", err, api.CodeAppLayerTooBig)
+	}
+	if want := BlockSizeMB(stats, limits.EphemeralDiskMaxMB(), 0); sizeMB != want || want != 300+33+8 {
+		t.Fatalf("sizeMB = %d, want the block estimate %d (341)", sizeMB, want)
+	}
+}
+
+// Without a tally (apparent bytes only, which undercount a tree of small
+// files) only the padded estimate admits, so a caller that builds stats by
+// hand cannot be more lenient than the build that walks the tree.
+func TestCheckCapForStagingNeedsATallyForTheBlockEstimate(t *testing.T) {
+	limits := api.MustLimitsFor(api.PlanFree)
+	stats := SmallFileStats{ContentBytes: 200 * mib, SmallRatio: 0.9}
+	sizeMB, err := CheckCapForFullRootfsStaging(limits, stats)
+	if err == nil {
+		t.Fatal("untallied stats were admitted by the block estimate")
+	}
+	if padded := max(BasePaddedSizeMB(stats.ContentBytes, stats.SmallRatio), PaddedSizeMB(stats.ContentBytes)); sizeMB != padded {
+		t.Fatalf("sizeMB = %d, want the padded %d", sizeMB, padded)
+	}
+}
+
+// A tree that fits by blocks but would leave the image almost out of
+// inodes (65,536 at 256 MB) is not admitted by the block estimate.
+func TestCheckCapForStagingKeepsInodeHeadroom(t *testing.T) {
+	limits := api.MustLimitsFor(api.PlanFree)
+	stats := SmallFileStats{ContentBytes: 200 * mib, SmallRatio: 0.9, AllocatedBytes: 180 * mib, Entries: 65_000}
+	if _, err := CheckCapForFullRootfsStaging(limits, stats); err == nil {
+		t.Fatal("a tree of 65,000 entries was admitted into a 65,536-inode image")
+	}
+	stats.Entries = 60_000
+	if _, err := CheckCapForFullRootfsStaging(limits, stats); err != nil {
+		t.Fatalf("60,000 entries: %v", err)
+	}
+}
+
+// BlockTally charges a long symlink target a block and a directory the
+// blocks its entries fill.
+func TestBlockTally(t *testing.T) {
+	var tally BlockTally
+	tally.Symlink("bin/short", "busybox")
+	tally.Symlink("bin/long", strings.Repeat("x", 60))
+	// 200 entries of 20-byte names: 200 × 28 + 24 = 5,624 bytes, two
+	// leaves of a 3 KiB fill under an htree root.
+	for i := range 200 {
+		tally.File(fmt.Sprintf("lib/%020d", i), 1)
+	}
+	// root, bin, lib, 2 links, 200 files.
+	if got := tally.Entries(); got != 205 {
+		t.Fatalf("Entries = %d, want 205", got)
+	}
+	// long symlink 1 + files 200 + root 1 + bin 1 + lib (1 + 2) blocks.
+	if want := int64(1+200+1+1+3) * 4096; tally.AllocatedBytes() != want {
+		t.Fatalf("AllocatedBytes = %d blocks, want %d", tally.AllocatedBytes()/4096, want/4096)
+	}
+}
+
+// A hard link adds a directory entry and no inode or blocks.
+func TestBlockTallyLink(t *testing.T) {
+	var tally BlockTally
+	tally.File("a/f", 8192)
+	tally.Link("b/f-link")
+	// root, a, b, f.
+	if got := tally.Entries(); got != 4 {
+		t.Fatalf("Entries = %d, want 4", got)
+	}
+	// f 2 blocks + root, a, b one each.
+	if want := int64(2+3) * 4096; tally.AllocatedBytes() != want {
+		t.Fatalf("AllocatedBytes = %d blocks, want %d", tally.AllocatedBytes()/4096, want/4096)
+	}
+}
+
+// Past the leaves an htree root indexes, a second level of index blocks
+// sits between the root and the leaves.
+func TestDirBlocks(t *testing.T) {
+	for _, tc := range []struct{ bytes, want int64 }{
+		{24, 1},
+		{4096, 1},
+		{4097, 1 + 2},
+		{dxRootLimit * 3072, 1 + dxRootLimit},
+		{600 * 3072, 1 + 600 + 2}, // 600 leaves over 383 per index block
+	} {
+		if got := dirBlocks(tc.bytes); got != tc.want {
+			t.Errorf("dirBlocks(%d) = %d, want %d", tc.bytes, got, tc.want)
+		}
+	}
+}
+
+func TestExt4MetadataBytesMatchesMke2fsDefaults(t *testing.T) {
+	for _, tc := range []struct{ fsMB, wantMB int64 }{
+		{256, 16 + 16 + 1},  // inode_ratio 4 KiB ("small"), 16 MiB journal
+		{512, 8 + 16 + 2},   // inode_ratio 16 KiB, 16 MiB journal
+		{2048, 32 + 64 + 8}, // 64 MiB journal
+	} {
+		if got := ext4MetadataBytes(int(tc.fsMB)); got != tc.wantMB*mib {
+			t.Errorf("ext4MetadataBytes(%d) = %d MiB, want %d", tc.fsMB, got/mib, tc.wantMB)
+		}
+	}
+}
+
+// InspectStaging charges each file its whole blocks and each directory one.
+func TestInspectStagingAllocatedBytes(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, size := range map[string]int{"a": 1, "d/b": 5000, "d/c": 8192} {
+		if err := os.WriteFile(filepath.Join(root, name), make([]byte, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stats, err := InspectStaging(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// root + d, then a 1 B file (1 block), 5000 B (2), 8192 B (2).
+	if want := int64(2*4096 + 4096 + 2*4096 + 2*4096); stats.AllocatedBytes != want {
+		t.Fatalf("AllocatedBytes = %d, want %d", stats.AllocatedBytes, want)
+	}
+	if stats.Entries != 5 {
+		t.Fatalf("Entries = %d, want 5", stats.Entries)
+	}
+	if stats.ContentBytes != 1+5000+8192 {
+		t.Fatalf("ContentBytes = %d", stats.ContentBytes)
+	}
+}
+
+// A file's hard links share its inode and blocks, as mkfs.ext4 -d stores
+// them; ContentBytes still counts each link, as DirSize does.
+func TestInspectStagingHardLinks(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a"), make([]byte, 8192), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(root, "a"), filepath.Join(root, "d", "a2")); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := InspectStaging(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// root + d, then a's 2 blocks once.
+	if want := int64(2*4096 + 2*4096); stats.AllocatedBytes != want {
+		t.Fatalf("AllocatedBytes = %d, want %d", stats.AllocatedBytes, want)
+	}
+	if stats.Entries != 3 {
+		t.Fatalf("Entries = %d, want 3", stats.Entries)
+	}
+	if stats.ContentBytes != 2*8192 {
+		t.Fatalf("ContentBytes = %d, want %d", stats.ContentBytes, 2*8192)
+	}
+	base, err := inspectBaseStaging(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base.AllocatedBytes != 0 || base.Entries != 0 || base.ContentBytes != stats.ContentBytes || base.SmallRatio != stats.SmallRatio {
+		t.Fatalf("inspectBaseStaging = %+v, want %+v without the tally", base, stats)
 	}
 }
 

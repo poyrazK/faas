@@ -11,11 +11,7 @@ T = TypeVar("T", bound="ReleasePreviewBuildLogs")
 
 @_attrs_define
 class ReleasePreviewBuildLogs:
-    """
-    Attributes:
-        lines (list[str]):
-        truncated (bool):
-    """
+    """An excerpt of the latest retained output from the selected preview build."""
 
     lines: list[str]
     truncated: bool

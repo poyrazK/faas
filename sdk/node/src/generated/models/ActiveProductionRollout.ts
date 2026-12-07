@@ -5,6 +5,9 @@
 import type { ProductionRolloutOutcome } from './ProductionRolloutOutcome.js';
 import type { ReleaseComparisonEvidence } from './ReleaseComparisonEvidence.js';
 import type { ReleaseTrafficSnapshot } from './ReleaseTrafficSnapshot.js';
+/**
+ * The current production rollout with its authoritative candidate and progression.
+ */
 export type ActiveProductionRollout = {
   /**
    * Production app slug.

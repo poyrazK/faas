@@ -17,6 +17,8 @@ T = TypeVar("T", bound="SetReleaseAutomationRequest")
 
 @_attrs_define
 class SetReleaseAutomationRequest:
+    """Change the app’s automatic promotion policy with its expected generation."""
+
     enabled: bool
     expected_generation: int
     rollout: SetReleaseAutomationRequestRollout | Unset = UNSET

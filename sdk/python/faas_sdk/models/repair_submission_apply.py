@@ -11,10 +11,7 @@ T = TypeVar("T", bound="RepairSubmissionApply")
 
 @_attrs_define
 class RepairSubmissionApply:
-    """
-    Attributes:
-        review_id (str):
-    """
+    """Apply the exact approved repair draft review."""
 
     review_id: str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The failed job and first failing step reported for a push workflow.
+ */
 export type GitHubPushFailedJob = {
   id: string;
   name: string;

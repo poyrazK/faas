@@ -6,6 +6,9 @@ import type { ComparisonCanaryAbortReceipt } from './ComparisonCanaryAbortReceip
 import type { ComparisonCanaryAdvanceReceipt } from './ComparisonCanaryAdvanceReceipt.js';
 import type { ComparisonCanaryHealth } from './ComparisonCanaryHealth.js';
 import type { ComparisonCanaryVerification } from './ComparisonCanaryVerification.js';
+/**
+ * Guarded production rollout progress for an approved comparison repair.
+ */
 export type ComparisonRepairRollout = {
   preset: 'balanced';
   status: string;

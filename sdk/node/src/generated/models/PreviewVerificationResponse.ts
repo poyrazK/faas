@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { PreviewVerificationDiagnostics } from './PreviewVerificationDiagnostics.js';
+/**
+ * The response check recorded against a specific preview deployment and commit.
+ */
 export type PreviewVerificationResponse = {
   root_slug: string;
   commit_sha: string;

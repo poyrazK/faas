@@ -15,9 +15,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.comparison_canary_abort_receipt import ComparisonCanaryAbortReceipt
-    from ..models.comparison_canary_advance_receipt import (
-        ComparisonCanaryAdvanceReceipt,
-    )
+    from ..models.comparison_canary_advance_receipt import ComparisonCanaryAdvanceReceipt
     from ..models.comparison_canary_health import ComparisonCanaryHealth
     from ..models.comparison_canary_verification import ComparisonCanaryVerification
 
@@ -27,6 +25,8 @@ T = TypeVar("T", bound="ComparisonRepairRollout")
 
 @_attrs_define
 class ComparisonRepairRollout:
+    """Guarded production rollout progress for an approved comparison repair."""
+
     preset: ComparisonRepairRolloutPreset
     status: str
     step: int
@@ -34,6 +34,7 @@ class ComparisonRepairRollout:
     traffic_percent: int
     predecessor_deployment_id: UUID
     check: ComparisonCanaryVerification | Unset = UNSET
+    """The verification associated with a reviewed comparison canary stage."""
     abort: ComparisonCanaryAbortReceipt | Unset = UNSET
     """Committed exact abort and predecessor restoration. Current production traffic and the original GET are
     reported separately."""
@@ -100,12 +101,8 @@ class ComparisonRepairRollout:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.comparison_canary_abort_receipt import (
-            ComparisonCanaryAbortReceipt,
-        )
-        from ..models.comparison_canary_advance_receipt import (
-            ComparisonCanaryAdvanceReceipt,
-        )
+        from ..models.comparison_canary_abort_receipt import ComparisonCanaryAbortReceipt
+        from ..models.comparison_canary_advance_receipt import ComparisonCanaryAdvanceReceipt
         from ..models.comparison_canary_health import ComparisonCanaryHealth
         from ..models.comparison_canary_verification import ComparisonCanaryVerification
 

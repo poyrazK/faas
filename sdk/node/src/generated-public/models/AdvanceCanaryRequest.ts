@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { CanaryCacheRecovery } from './CanaryCacheRecovery.js';
 import type { ComparisonCanaryAdvanceGuard } from './ComparisonCanaryAdvanceGuard.js';
 import type { ProfileGateOverride } from './ProfileGateOverride.js';
 import type { RolloutDecision } from './RolloutDecision.js';
@@ -26,5 +27,9 @@ export type AdvanceCanaryRequest = {
    * Pins one customer-reviewed advancement. The comparison draft retains the accepted receipt by step.
    */
   comparison_advance?: ComparisonCanaryAdvanceGuard;
+  /**
+   * Optional operator choice for the current final-step cache hold.
+   */
+  cache_recovery?: CanaryCacheRecovery;
 };
 

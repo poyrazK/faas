@@ -16,6 +16,8 @@ T = TypeVar("T", bound="ReleaseAutomation")
 
 @_attrs_define
 class ReleaseAutomation:
+    """An app’s automatic promotion policy and its current progress."""
+
     mode: ReleaseAutomationMode
     generation: int
     deployment_id: UUID | Unset = UNSET

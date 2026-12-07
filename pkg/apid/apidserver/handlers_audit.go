@@ -137,6 +137,7 @@ func (s *server) listAuditEvents(w http.ResponseWriter, r *http.Request, acct st
 	filter := state.CustomerEventFilter{
 		AccountID: acct.ID, IncludeAnonymous: includeAnonymous,
 		KindPrefix: prefix, AppID: appIDFilter, Since: since, Limit: limit,
+		AppScopedOnly: auditAppScopedOnly(r),
 	}
 	var rows []state.Event
 	var err error
@@ -165,7 +166,19 @@ func (s *server) listAuditEvents(w http.ResponseWriter, r *http.Request, acct st
 	// `limit` is a parsed query-string value the analysis can't bound.
 	// Limit the audit-events list response to listAuditEventsLimitMax rows.
 	out := make([]api.AuditEventResponse, 0, listAuditEventsLimitMax)
+	appScopedOnly := auditAppScopedOnly(r)
+	// An agent credential reads only its own Data API MCP activity
+	// (ADR-20261205134954): other agents' targets, files and links stay
+	// hidden from it.
+	agentKey, agent := dataAPIMCPAgentKey(r)
+	agentConnection := agentKey.ID
 	for _, e := range rows {
+		if appScopedOnly && !appScopedAuditEvent(e.Kind, e.Data) {
+			continue
+		}
+		if agent && strings.HasPrefix(e.Kind, api.DataAPIMCPAgentAuditPrefix) && !eventDataHasConnection(e.Data, agentConnection) {
+			continue
+		}
 		if !since.IsZero() && e.At.Before(since) {
 			continue
 		}
@@ -218,7 +231,7 @@ func (s *server) getAuditEvent(w http.ResponseWriter, r *http.Request, acct stat
 		return
 	}
 	for _, e := range rows {
-		if e.ID == target {
+		if e.ID == target && (!auditAppScopedOnly(r) || appScopedAuditEvent(e.Kind, e.Data)) {
 			writeJSON(w, http.StatusOK, auditEventResponse(e))
 			return
 		}
@@ -267,6 +280,15 @@ func eventDataHasAppID(data json.RawMessage, want string) bool {
 		return false
 	}
 	return payload.AppID == want
+}
+
+// eventDataHasConnection reports whether an audit row names this agent
+// connection.
+func eventDataHasConnection(data json.RawMessage, want string) bool {
+	var payload struct {
+		ConnectionID string `json:"connection_id"`
+	}
+	return want != "" && json.Unmarshal(data, &payload) == nil && payload.ConnectionID == want
 }
 
 // dataSeverity extracts the "severity" field from an audit row's

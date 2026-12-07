@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { GitHubPushActionsRun } from './GitHubPushActionsRun.js';
 import type { GitHubPushReleaseCheck } from './GitHubPushReleaseCheck.js';
+/**
+ * The release and Actions evidence associated with one exact GitHub push.
+ */
 export type GitHubPushRelease = {
   app: string;
   app_id: string;

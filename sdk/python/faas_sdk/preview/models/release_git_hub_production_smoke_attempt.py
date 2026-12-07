@@ -17,6 +17,8 @@ T = TypeVar("T", bound="ReleaseGitHubProductionSmokeAttempt")
 
 @_attrs_define
 class ReleaseGitHubProductionSmokeAttempt:
+    """The outcome of a single GitHub workflow attempt against a production release."""
+
     status: ReleaseGitHubProductionSmokeAttemptStatus
     run_id: str
     run_attempt: int

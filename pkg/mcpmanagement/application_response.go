@@ -11,25 +11,26 @@ import (
 )
 
 type applicationResponseArgs struct {
-	App          string `json:"app" jsonschema:"App slug"`
-	DeploymentID string `json:"deployment_id" jsonschema:"Exact deployment UUID"`
-	Path         string `json:"path,omitempty" jsonschema:"App-relative path (default /)"`
-	Project      string `json:"project,omitempty" jsonschema:"Required for named environments"`
-	Environment  string `json:"environment,omitempty" jsonschema:"Omit for default"`
+	App          string  `json:"app" jsonschema:"Gregale app slug"`
+	DeploymentID string  `json:"deployment_id" jsonschema:"Exact accepted deployment UUID; not a revision or alias"`
+	Path         string  `json:"path,omitempty" jsonschema:"App-relative GET path; defaults to /"`
+	ExpectJSON   *string `json:"expect_json,omitempty" jsonschema:"Optional whole JSON value as text, at most 4096 bytes; must match to verify"`
+	Project      string  `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
+	Environment  string  `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
 }
 
 type applicationResponseResult struct {
 	api.DeploymentResponseCheckResult
-	SchemaVersion        int       `json:"schema_version"`
-	Path                 string    `json:"path"`
-	CheckedAt            time.Time `json:"checked_at"`
-	Verified             bool      `json:"verified"`
-	PublicAccessVerified bool      `json:"public_access_verified"`
+	SchemaVersion int       `json:"schema_version"`
+	Path          string    `json:"path"`
+	CheckedAt     time.Time `json:"checked_at"`
+	api.DeploymentResponseEvidence
+	PublicAccessVerified bool `json:"public_access_verified"`
 }
 
 func registerApplicationResponse(s *mcp.Server, m *management) {
 	if m.opts.AllowWrites {
-		registerTool(s, m, "gregale_verify_application_response", "GET an exact live deployment with deploy access. May wake and run the app and incur costs. Returns up to 4 KB of untrusted text. Only 2xx verifies the release. Public access remains unverified.", false, m.verifyApplicationResponse)
+		registerTool(s, m, "gregale_verify_application_response", "Run an owner-authorized GET against an exact live deployment, including private apps, using the same check as release verify. Can wake the app, execute application code and incur costs; requires deploy access. Returns HTTP status and up to 4 KB of untrusted response body. A 2xx passes the HTTP check; when expect_json is supplied the complete JSON body must match too. Public access remains unverified. Does not follow redirects, promote, deploy or retry the GET.", false, m.verifyApplicationResponse)
 	}
 }
 
@@ -45,6 +46,14 @@ func (m *management) verifyApplicationResponse(ctx context.Context, args applica
 	}
 	if !api.ValidDeploymentResponseCheckPath(args.Path) {
 		return nil, invalid("invalid_argument", "path must be a bounded app-relative GET path without a fragment or controls")
+	}
+	var expected string
+	if args.ExpectJSON != nil {
+		expected = *args.ExpectJSON
+	}
+	expectation, err := api.ParseDeploymentResponseExpectation(expected, args.ExpectJSON != nil)
+	if err != nil {
+		return nil, invalid("invalid_argument", err.Error())
 	}
 	request, deploymentID, err := m.applicationResponseTarget(ctx, args)
 	if err != nil {
@@ -62,6 +71,7 @@ func (m *management) verifyApplicationResponse(ctx context.Context, args applica
 	if !result.Matches(request, deploymentID) {
 		return nil, invalid("invalid_response", "response did not identify the selected app, deployment, environment and running instance")
 	}
+	evidence := expectation.Evaluate(result)
 	// Redaction can expand short credential-like strings. Preserve the body
 	// bound after sanitization too, without splitting UTF-8 or hiding truncation.
 	result.Body = m.clean(result.Body)
@@ -69,7 +79,7 @@ func (m *management) verifyApplicationResponse(ctx context.Context, args applica
 		result.Body = safetext.Truncate(result.Body, api.DeploymentResponseCheckMaxBodyBytes)
 		result.BodyTruncated = true
 	}
-	out := applicationResponseResult{DeploymentResponseCheckResult: result, SchemaVersion: 1, Path: args.Path, CheckedAt: time.Now().UTC(), Verified: result.HTTPStatus >= 200 && result.HTTPStatus < 300}
+	out := applicationResponseResult{DeploymentResponseCheckResult: result, SchemaVersion: 1, Path: args.Path, CheckedAt: time.Now().UTC(), DeploymentResponseEvidence: evidence}
 	// Active checks also withhold their response if consent or identity changed.
 	return &guardedRead{value: out, check: func(ctx context.Context) error {
 		return m.recheckApplicationResponseTarget(ctx, args, request)
@@ -143,8 +153,10 @@ func applicationResponseSchema() map[string]any {
 	props["http_status"] = map[string]any{"type": "integer", "minimum": 200, "maximum": 599}
 	props["body"] = map[string]any{"type": "string", "maxLength": api.DeploymentResponseCheckMaxBodyBytes}
 	props["body_truncated"] = map[string]any{"type": "boolean"}
+	props["http_2xx"] = map[string]any{"type": "boolean"}
+	props["content_check"] = map[string]any{"type": "string", "enum": []string{"not_requested", "not_checked", "unavailable", "failed", "passed"}}
 	props["verified"] = map[string]any{"type": "boolean"}
 	props["public_access_verified"] = map[string]any{"type": "boolean", "const": false}
 	props["checked_at"] = map[string]any{"type": "string", "format": "date-time"}
-	return map[string]any{"type": "object", "required": []string{"schema_version", "app_id", "deployment_id", "scope", "instance_id", "http_status", "body", "body_truncated", "path", "checked_at", "verified", "public_access_verified"}, "properties": props, "additionalProperties": false}
+	return map[string]any{"type": "object", "required": []string{"schema_version", "app_id", "deployment_id", "scope", "instance_id", "http_status", "body", "body_truncated", "path", "checked_at", "http_2xx", "content_check", "verified", "public_access_verified"}, "properties": props, "additionalProperties": false}
 }

@@ -22,12 +22,14 @@ T = TypeVar("T", bound="PreviewRequestEvidence")
 
 @_attrs_define
 class PreviewRequestEvidence:
+    """Captured HTTP evidence and correlated runtime logs for one private preview request."""
+
     app: str
-    """ Production parent app slug. """
+    """Production parent app slug."""
     workload_app: str
-    """ Production workload app slug. """
+    """Production workload app slug."""
     deployment_id: str
-    """ Exact preview deployment UUID. """
+    """Deployment UUID recorded on the retained preview request."""
     request_id: str
     app_id: str
     workload_app_id: str

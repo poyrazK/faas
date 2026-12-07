@@ -21,10 +21,15 @@ T = TypeVar("T", bound="ComparisonCanaryVerification")
 
 @_attrs_define
 class ComparisonCanaryVerification:
+    """The verification associated with a reviewed comparison canary stage."""
+
     status: ComparisonCanaryVerificationStatus
     candidate: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
     predecessor: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
     restoration: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

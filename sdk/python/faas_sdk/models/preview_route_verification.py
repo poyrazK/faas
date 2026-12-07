@@ -13,6 +13,8 @@ T = TypeVar("T", bound="PreviewRouteVerification")
 
 @_attrs_define
 class PreviewRouteVerification:
+    """The exact before and after targets for a preview route check."""
+
     evidence_url: str
     target_url: str
     path: str

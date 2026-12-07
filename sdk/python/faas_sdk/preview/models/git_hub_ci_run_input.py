@@ -11,6 +11,8 @@ T = TypeVar("T", bound="GitHubCIRunInput")
 
 @_attrs_define
 class GitHubCIRunInput:
+    """GitHub Actions run coordinates bound to the OIDC exchange."""
+
     run_id: str
     attempt: str
     commit_sha: str

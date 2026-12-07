@@ -37,7 +37,7 @@ class RolloutOutcomeWebhookPayload:
     finished_at: datetime.datetime
     path: str
     history_path: str
-    """Signed-in rollout history path for this attempt."""
+    """Authenticated rollout history path associated with the delivered outcome."""
     verification: RolloutOutcomeWebhookPayloadVerification | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

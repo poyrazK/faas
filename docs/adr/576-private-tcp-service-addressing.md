@@ -142,6 +142,10 @@ answer. Cross-account and unknown names stay indistinguishable. `.internal`
 HTTPS aliases are unchanged. The answer is switched on by gatewayd-internal
 `service_tcp_dns`, which requires `service_tcp_listen`.
 
+A booting instance's address carries no `running` row yet; it is named
+through vmmd under the booting-caller checks of ADR-20261026150000
+(amendment 2026-12-01).
+
 The caller lookup (source address to live instance) is never cached. Host
 addresses are recycled when instances end, so a cache keyed by source address
 could hand a new instance from another account the previous caller's

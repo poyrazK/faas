@@ -49,6 +49,8 @@ type InternalSender struct {
 
 	managedPostgresRestoreSlotEnabled func() bool
 	managedPostgresPlanExcessEnabled  func() bool
+	managedPostgresAwakeEnabled       func() bool
+	secretRotationDueEnabled          func() bool
 }
 
 func NewInternalSender(socket, token, from string, enabled func() bool) (*InternalSender, error) {

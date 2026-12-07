@@ -128,7 +128,7 @@ func TestAgentRunDrivesStageOnlyWhenConfigured(t *testing.T) {
 	// staged and imaged running, and a background retry stages it once it
 	// can.
 	ubuntuKey := storagekey.BaseForArch(storagekey.SandboxUbuntuBaseRuntime, "amd64")
-	hs.h.ubuntuBaseRetryFirst = 10 * time.Millisecond
+	hs.h.sandboxBaseRetryFirst = 10 * time.Millisecond
 	retryCtx, cancelRetry := context.WithCancel(ctx)
 	defer cancelRetry()
 	setEnv(SandboxUbuntuBaseRefEnv, "ghcr.io/poyrazk/sandbox-ubuntu:latest")
@@ -157,6 +157,22 @@ func TestAgentRunDrivesStageOnlyWhenConfigured(t *testing.T) {
 		t.Fatalf("ubuntu base staging = %+v, %v", got, err)
 	}
 	for _, key := range []string{ubuntuKey, wire.ScanKeyForBaseKey(ubuntuKey)} {
+		rc, err := hs.be.Get(ctx, key)
+		if err != nil {
+			t.Fatalf("%s not published: %v", key, err)
+		}
+		_ = rc.Close()
+	}
+
+	// adr: 20261124075005 amendment 2 — the desktop base stages the same
+	// way, after the Ubuntu one.
+	desktopKey := storagekey.BaseForArch(storagekey.SandboxDesktopBaseRuntime, "amd64")
+	setEnv(SandboxDesktopBaseRefEnv, "ghcr.io/poyrazk/sandbox-desktop@sha256:"+strings.Repeat("e", 64))
+	got, err = hs.h.EnsureAgentRunDrives(ctx, "amd64", lookup)
+	if err != nil || len(got) != 3 || got[2].Runtime != storagekey.SandboxDesktopBaseRuntime {
+		t.Fatalf("desktop base staging = %+v, %v", got, err)
+	}
+	for _, key := range []string{desktopKey, wire.ScanKeyForBaseKey(desktopKey)} {
 		rc, err := hs.be.Get(ctx, key)
 		if err != nil {
 			t.Fatalf("%s not published: %v", key, err)
@@ -192,4 +208,28 @@ func readScanSidecar(ctx context.Context, be storage.StorageBackend, key string)
 		return out, err
 	}
 	return out, json.Unmarshal(body, &out)
+}
+
+// adr: 20261027090013 — only the agent and Ubuntu sandbox bases restore
+// setuid on sudo; every other base, and any key that merely starts like
+// theirs, gets none.
+func TestBaseSetuidPaths(t *testing.T) {
+	tests := []struct {
+		key  string
+		want []string
+	}{
+		{key: storagekey.BaseForArch(storagekey.AgentRunBaseRuntime, "amd64"), want: []string{"/usr/bin/sudo"}},
+		{key: storagekey.BaseForArch(storagekey.AgentRunBaseRuntime, "arm64"), want: []string{"/usr/bin/sudo"}},
+		{key: storagekey.BaseForArch("node22", "amd64")},
+		{key: storagekey.BaseForArch("", "amd64")},
+		{key: storagekey.BaseForArch(storagekey.SandboxUbuntuBaseRuntime, "amd64"), want: []string{"/usr/bin/sudo"}},
+		{key: storagekey.BaseForArch(storagekey.AgentRunBaseRuntime, "amd64") + ".digest"},
+		{key: strings.TrimSuffix(storagekey.BaseForArch(storagekey.AgentRunBaseRuntime, "amd64"), "amd64.ext4") + "x/y.ext4"},
+	}
+	for _, tc := range tests {
+		got := baseSetuidPaths(tc.key)
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("baseSetuidPaths(%q) = %v, want %v", tc.key, got, tc.want)
+		}
+	}
 }

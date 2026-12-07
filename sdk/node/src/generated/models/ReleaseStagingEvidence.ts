@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { DeploymentCheckPolicyEvidence } from './DeploymentCheckPolicyEvidence.js';
 import type { GitHubReleaseCheckEvidence } from './GitHubReleaseCheckEvidence.js';
+/**
+ * Saved checks and candidate data for a zero-traffic staged deployment.
+ */
 export type ReleaseStagingEvidence = {
   path: string;
   status: string;

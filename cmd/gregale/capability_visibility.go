@@ -205,14 +205,8 @@ func cachedHiddenCapabilities(token string) ([]string, time.Time, bool) {
 	return NewClient(apiBase(), token).CompletionCache().HiddenCapabilities()
 }
 
-// readHiddenCapabilities asks the API; the client stores the answer in the
-// completion cache on the way.
-func readHiddenCapabilities(token string) ([]string, bool) {
-	return readHiddenCapabilitiesContext(context.Background(), token)
-}
-
-// readHiddenCapabilitiesContext is readHiddenCapabilities bounded by a
-// caller's context as well as capabilityViewTimeout.
+// readHiddenCapabilitiesContext is an account capability read bounded by a
+// caller's context as well as capabilityViewTimeout. The client caches the answer.
 func readHiddenCapabilitiesContext(parent context.Context, token string) ([]string, bool) {
 	ctx, cancel := context.WithTimeout(parent, capabilityViewTimeout)
 	defer cancel()
@@ -256,10 +250,18 @@ func commandCapabilityPath(args []string) string {
 // localCommands never call the platform. A hidden capability leaves them out
 // of help like its other commands but does not refuse to run them.
 var localCommands = map[string]bool{
-	"data-api integrate": true,
-	"data-api dev":       true,
-	"run tasks validate": true,
-	"run tasks generate": true,
+	"data-api integrate":           true,
+	"data-api dev":                 true,
+	"debug handoff":                true,
+	"debug incidents":              true,
+	"debug incidents compare":      true,
+	"debug incidents export":       true,
+	"debug incidents import":       true,
+	"debug incidents merge":        true,
+	"run tasks validate":           true,
+	"run tasks generate":           true,
+	"events test":                  true,
+	"postgres migration preflight": true,
 }
 
 // hiddenCommand reports an invocation whose command is hidden, with its
@@ -271,13 +273,30 @@ func hiddenCommand(args []string, helpRequest bool) (string, bool) {
 	if !helpRequest && localCommands[path] {
 		return path, false
 	}
-	return path, capabilityHiddenForRun(cliPathCapability(path), helpRequest)
+	if !helpRequest && path == "debug investigate" {
+		// The selected lead determines which capability, if any, is needed.
+		return path, false
+	}
+	capability := cliPathCapability(path)
+	if path == "debug bundle" && !helpRequest && len(args) >= 2 {
+		// Exact request export retains its debugger gate. Scoped capture and
+		// the shared help entry use app health.
+		_, positional := normalizeDebugFlagArgs(args[2:], debugBundleValueFlags)
+		if len(positional) == 2 {
+			capability = "production-debugger"
+		}
+	}
+	return path, capabilityHiddenForRun(capability, helpRequest)
 }
 
 // capabilityHiddenForRun reports whether capability is hidden for the
 // account: by the discovery view for help, and for a run only when the
 // cached view hides it and a fresh read agrees.
 func capabilityHiddenForRun(capability string, helpRequest bool) bool {
+	return capabilityHiddenForRunContext(context.Background(), capability, helpRequest)
+}
+
+func capabilityHiddenForRunContext(ctx context.Context, capability string, helpRequest bool) bool {
 	if capability == "" || capabilityReleaseAll() {
 		return false
 	}
@@ -290,7 +309,7 @@ func capabilityHiddenForRun(capability string, helpRequest bool) bool {
 		// GREG-06). Help for a command the user names is then shown;
 		// listings still use the tier defaults, and logged out the tier
 		// defaults decide as before (ADR-20261023115741).
-		view := discoveryCapabilityView()
+		view := discoveryCapabilityViewContext(ctx)
 		return !view.unconfirmed && view.hides(capability)
 	}
 	token := loadTokenWithDiagnostics(io.Discard)
@@ -301,7 +320,7 @@ func capabilityHiddenForRun(capability string, helpRequest bool) bool {
 	if !ok || !slices.Contains(cached, capability) {
 		return false
 	}
-	fresh, read := readHiddenCapabilities(token)
+	fresh, read := readHiddenCapabilitiesContext(ctx, token)
 	if !read {
 		return true
 	}
@@ -374,7 +393,19 @@ func discoverableCliCommands() []cliCommand {
 // with a request context, which bounds the capability read.
 func discoverableCliCommandsContext(ctx context.Context) []cliCommand {
 	view := discoveryCapabilityViewContext(ctx)
-	return view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view)))
+	return discoverableCliCommandsIn(view)
+}
+
+// offlineDiscoverableCliCommands is discoverableCliCommands for usage, help
+// JSON and error text: the run's view or the cached one, never a new API
+// read (Hunt 14 H14-89), so an account the view releases Auth, the realtime
+// preview or monetization to finds their commands there too.
+func offlineDiscoverableCliCommands() []cliCommand {
+	return discoverableCliCommandsIn(offlineCapabilityView())
+}
+
+func discoverableCliCommandsIn(view capabilityView) []cliCommand {
+	return view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view), mcpGatewayInView(view)))
 }
 
 // publicReferenceCommands is the manifest the public reference documents:

@@ -29,12 +29,20 @@ const prefix = "sbx2"
 // old or new, accepts one.
 const previewPrefix = "sbxp1"
 
+// filePrefix marks a file link token (ADR-20261027090013 amendment "file
+// links"), its own format like a preview token's.
+const filePrefix = "sbxf1"
+
 // keyInfo separates the sandbox signing key from every other use of the key
 // it is derived from.
 const keyInfo = "gregale sandbox session ed25519 v2"
 
-// maxBytes bounds a token before any decoding.
-const maxBytes = 1024
+// maxBytes bounds a token before any decoding; maxFileBytes a file link's,
+// which names a workspace path of up to api.SandboxFileLinkMaxPathBytes.
+const (
+	maxBytes     = 1024
+	maxFileBytes = 2048
+)
 
 // ErrToken is a token that is malformed, forged, for another format or key,
 // or expired. The data plane answers it like an absent route.
@@ -56,7 +64,7 @@ type Claims struct {
 	ExecTimeoutMaxMillis int64 `json:"et,omitempty"`
 	ExecOutputMaxBytes   int64 `json:"eo,omitempty"`
 	// WorkspaceMaxBytes bounds what one workspace archive unpacks
-	// (SandboxWorkspaceMaxMB).
+	// (SandboxWorkspaceArchiveMaxMB).
 	WorkspaceMaxBytes int64 `json:"wb,omitempty"`
 }
 
@@ -109,10 +117,59 @@ type PreviewClaims struct {
 	Port      int       `json:"p"`
 	IssuedAt  time.Time `json:"i"`
 	ExpiresAt time.Time `json:"x"`
+	// Mode is PreviewModeView or PreviewModeControl (ADR-20261128180713
+	// §1); empty, from a token minted before modes, is control. The gateway
+	// tells the guest with the PreviewModeHeader.
+	Mode string `json:"m,omitempty"`
+}
+
+// Preview token modes, and the header the gateway names a request's mode
+// in for the guest.
+const (
+	PreviewModeView    = "view"
+	PreviewModeControl = "control"
+	PreviewModeHeader  = "Gregale-Preview-Mode"
+)
+
+// EffectiveMode is c's mode: view only when the token says so.
+func (c PreviewClaims) EffectiveMode() string {
+	if c.Mode == PreviewModeView {
+		return PreviewModeView
+	}
+	return PreviewModeControl
 }
 
 // SignPreview returns the preview token for c.
 func (i *Issuer) SignPreview(c PreviewClaims) (string, error) { return i.sign(previewPrefix, c) }
+
+// FileClaims is what a file link grants: reading (or, with Write, writing)
+// one workspace path of one session through the data plane's
+// files:download (files:upload) route. Nothing else. It names no
+// placement: the gateway asks apid where the session runs on each use, so a
+// link outlives a pause.
+type FileClaims struct {
+	SandboxID string    `json:"s"`
+	AccountID string    `json:"a"`
+	Path      string    `json:"p"`
+	Write     bool      `json:"w,omitempty"`
+	IssuedAt  time.Time `json:"i"`
+	ExpiresAt time.Time `json:"x"`
+}
+
+// ErrFileTokenTooLong: a file link's token would be longer than VerifyFile
+// accepts, as a path of escaped characters can make it within
+// api.SandboxFileLinkMaxPathBytes. Refusing it at signing means no link is
+// handed out that can never work.
+var ErrFileTokenTooLong = errors.New("sandboxtoken: the file link's token is too long")
+
+// SignFile returns the file link token for c, or ErrFileTokenTooLong.
+func (i *Issuer) SignFile(c FileClaims) (string, error) {
+	token, err := i.sign(filePrefix, c)
+	if err == nil && len(token) > maxFileBytes {
+		return "", ErrFileTokenTooLong
+	}
+	return token, err
+}
 
 func (i *Issuer) sign(format string, claims any) (string, error) {
 	body, err := json.Marshal(claims)
@@ -175,8 +232,27 @@ func (v *Verifier) VerifyPreview(token string, now time.Time) (PreviewClaims, er
 	return c, nil
 }
 
+// VerifyFile checks a file link token's signature and expiry at now and
+// returns what it grants.
+func (v *Verifier) VerifyFile(token string, now time.Time) (FileClaims, error) {
+	var c FileClaims
+	if len(token) > maxFileBytes || v.verifyAny(filePrefix, token, &c) != nil || c.SandboxID == "" || c.AccountID == "" ||
+		c.Path == "" || !now.Before(c.ExpiresAt) {
+		return FileClaims{}, ErrToken
+	}
+	return c, nil
+}
+
 func (v *Verifier) verify(format, token string, claims any) error {
 	if len(token) > maxBytes {
+		return ErrToken
+	}
+	return v.verifyAny(format, token, claims)
+}
+
+// verifyAny is verify without the length bound, which each caller applies.
+func (v *Verifier) verifyAny(format, token string, claims any) error {
+	if len(token) > maxFileBytes {
 		return ErrToken
 	}
 	parts := strings.Split(token, ".")

@@ -96,7 +96,9 @@ on Free and Hobby, and all of these hold:
   `node_modules` and need a plan whose app layer fits it; upgrading to
   15.5 or 16 is enough. Next 16.3.0 to 16.3.4 also ship `node_modules`:
   their build fails when asked for a standalone server, which 16.3.5 fixed;
-- the `build` script runs `next build`;
+- the `build` script runs `next build`, either directly or through one
+  script it runs by name, such as `run-s db:migrate build:next` or
+  `npm run build:app`;
 - the `start` script is `next start`, with no `prestart` or `poststart`
   script. It may set `-p`/`--port`, `-H`/`--hostname` and
   `--keepAliveTimeout`, each with a plain value such as `3000`, `$PORT` or
@@ -194,3 +196,17 @@ The filesystem is ephemeral, and each instance has its own. Pages Next.js
 regenerates (ISR) and optimized images are cached on that instance's disk and
 built again on a new one. Serve large static assets from
 [object storage](storage.md) instead of `public/`.
+
+## Example repository
+
+[gregale-dev/nextjs-postgres-starter](https://github.com/gregale-dev/nextjs-postgres-starter)
+is a Next.js App Router app built with `output: 'standalone'` from a
+multi-stage `Dockerfile`, with PostgreSQL migrations that run as a release
+command and a `/healthz` route that never touches the database. Use it as a
+template, or deploy it as it is:
+
+```bash
+git clone https://github.com/gregale-dev/nextjs-postgres-starter
+cd nextjs-postgres-starter
+gregale deploy --name my-next-app
+```

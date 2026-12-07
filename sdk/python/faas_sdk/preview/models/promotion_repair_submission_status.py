@@ -1,10 +1,15 @@
-from enum import Enum
+from typing import Literal
+
+PromotionRepairSubmissionStatus = Literal["draft_registered", "publication_pending", "review"]
+
+PROMOTION_REPAIR_SUBMISSION_STATUS_VALUES: set[PromotionRepairSubmissionStatus] = {
+    "draft_registered",
+    "publication_pending",
+    "review",
+}
 
 
-class PromotionRepairSubmissionStatus(str, Enum):
-    DRAFT_REGISTERED = "draft_registered"
-    PUBLICATION_PENDING = "publication_pending"
-    REVIEW = "review"
-
-    def __str__(self) -> str:
-        return str(self.value)
+def check_promotion_repair_submission_status(value: str) -> PromotionRepairSubmissionStatus:
+    if value in PROMOTION_REPAIR_SUBMISSION_STATUS_VALUES:
+        return value
+    raise TypeError(f"Unexpected value {value!r}. Expected one of {PROMOTION_REPAIR_SUBMISSION_STATUS_VALUES!r}")

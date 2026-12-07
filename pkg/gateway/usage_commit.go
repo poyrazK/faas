@@ -303,7 +303,9 @@ func abortUnrecordedResponse(holder *usageCommitHolder, rec *statusRecorder) {
 		if commit.h.metrics != nil {
 			commit.h.metrics.IncUsageCommitAbort()
 		}
-		panic(http.ErrAbortHandler)
+		if !rec.upgradeUsageRefused {
+			panic(http.ErrAbortHandler)
+		}
 	}
 }
 

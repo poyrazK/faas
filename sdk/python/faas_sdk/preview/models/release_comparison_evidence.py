@@ -19,14 +19,20 @@ T = TypeVar("T", bound="ReleaseComparisonEvidence")
 
 @_attrs_define
 class ReleaseComparisonEvidence:
-    """Exact release and GET evidence for a comparison repair."""
+    """Exact release and GET evidence for a comparison repair or saved preview rollout."""
 
     comparison_id: UUID
     path: str
     status: str
     message: str
+    saved_preview: bool | Unset = UNSET
+    """True when the comparison ID identifies a staged preview check."""
+    preview_comparison_url: str | Unset = UNSET
+    """Signed-in link to the retained preview comparison for this release."""
     rollout: ComparisonRepairRollout | Unset = UNSET
+    """Guarded production rollout progress for an approved comparison repair."""
     verification: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -37,6 +43,10 @@ class ReleaseComparisonEvidence:
         status = self.status
 
         message = self.message
+
+        saved_preview = self.saved_preview
+
+        preview_comparison_url = self.preview_comparison_url
 
         rollout: dict[str, Any] | Unset = UNSET
         if not isinstance(self.rollout, Unset):
@@ -56,6 +66,10 @@ class ReleaseComparisonEvidence:
                 "message": message,
             }
         )
+        if saved_preview is not UNSET:
+            field_dict["saved_preview"] = saved_preview
+        if preview_comparison_url is not UNSET:
+            field_dict["preview_comparison_url"] = preview_comparison_url
         if rollout is not UNSET:
             field_dict["rollout"] = rollout
         if verification is not UNSET:
@@ -77,6 +91,10 @@ class ReleaseComparisonEvidence:
 
         message = d.pop("message")
 
+        saved_preview = d.pop("saved_preview", UNSET)
+
+        preview_comparison_url = d.pop("preview_comparison_url", UNSET)
+
         _rollout = d.pop("rollout", UNSET)
         rollout: ComparisonRepairRollout | Unset
         if isinstance(_rollout, Unset):
@@ -96,6 +114,8 @@ class ReleaseComparisonEvidence:
             path=path,
             status=status,
             message=message,
+            saved_preview=saved_preview,
+            preview_comparison_url=preview_comparison_url,
             rollout=rollout,
             verification=verification,
         )

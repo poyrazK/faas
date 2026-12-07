@@ -1,11 +1,12 @@
 from typing import Literal
 
-AppTaskResponseKind = Literal["cron", "manual", "release"]
+AppTaskResponseKind = Literal["cron", "manual", "release", "schema"]
 
 APP_TASK_RESPONSE_KIND_VALUES: set[AppTaskResponseKind] = {
     "cron",
     "manual",
     "release",
+    "schema",
 }
 
 

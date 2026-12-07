@@ -25,11 +25,12 @@ class ReleasePromotionEvidence:
     accepted_at: datetime.datetime
     predecessor_deployment_id: str
     verification: PromotionServingVerifications | Unset = UNSET
+    """The recorded serving checks associated with a promotion."""
     rollback: RollbackOperation | Unset = UNSET
-    """ Durable progress of a rollback. A checked historical rollback reports its binding gates; a plain rollback
+    """Durable progress of a rollback. A checked historical rollback reports its binding gates; a plain rollback
     (manual, dashboard, alert, or first-wake 5xx auto-rollback) reports preparing until its target serves (complete,
     with recovery_ms) or fails. This receipt grants no authority to reuse binding evidence or move traffic for
-    another operation. """
+    another operation."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -65,9 +66,7 @@ class ReleasePromotionEvidence:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.promotion_serving_verifications import (
-            PromotionServingVerifications,
-        )
+        from ..models.promotion_serving_verifications import PromotionServingVerifications
         from ..models.rollback_operation import RollbackOperation
 
         d = dict(src_dict)

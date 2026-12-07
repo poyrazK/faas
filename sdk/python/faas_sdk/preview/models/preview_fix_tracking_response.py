@@ -22,6 +22,8 @@ T = TypeVar("T", bound="PreviewFixTrackingResponse")
 
 @_attrs_define
 class PreviewFixTrackingResponse:
+    """The tracked fix revision and current verification of the original preview failure."""
+
     preview: str
     failed_deployment_id: UUID
     fix_commit_sha: str

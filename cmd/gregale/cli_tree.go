@@ -48,12 +48,13 @@ var cliTreeNouns = []cliTreeNoun{
 	{"invocation", "Run apps and functions, inspect calls and wait for results", "Run"},
 	{"function", "Generate typed clients for calls between a project's functions", "Run"},
 	{"env", "Set, list and sync an app's sealed variables", "Configure"},
+	{"secret-group", "Share sealed values across projects and apps", "Configure"},
 	{"domain", "Manage custom domains", "Configure"},
 	{"edge", "Manage edge rules, rule lists, caching and CORS", "Configure"},
 	{"api", "Manage your API: routes, OpenAPI spec, consumers and tenants", "Configure"},
 	{"flag", "Roll out feature flags to selected customers", "Configure"},
 	{"postgres", "Create, attach and restore managed PostgreSQL databases", "Data"},
-	{"redis", "Create and bind managed Redis-compatible (Valkey) caches", "Data"},
+	{"redis", "Create and bind Redis-compatible caches (Valkey)", "Data"},
 	{"bucket", "Manage object storage buckets", "Data"},
 	{"export", "Verify and compare saved JSON Lines exports offline", "Data"},
 	{"pipeline", "Sync PostgreSQL sources into read-only mirrors", "Data"},
@@ -117,6 +118,9 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release repair", "deployment repair"},
 	{"release submit-fix", "deployment submit-fix"},
 	{"release verify-fix", "deployment verify-fix"},
+	{"release event check", "deployment event-check"},
+	{"release event-recovery", "deployment event-recovery"},
+	{"release event-recovery list", "deployment event-recovery preview"},
 	{"release resolve", "deployment resolve"},
 	{"release hide", "deploys clear"},
 	{"release prune", "deploys clear-obsolete"},
@@ -164,6 +168,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"app delete", "apps rm"},
 	{"app restore", "apps restore"},
 	{"app purge", "apps purge"},
+	{"app move", "apps move"},
 	{"app instances", "ps"},
 	{"app park", "park"},
 	{"app wake", "wake"},
@@ -186,6 +191,10 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261122132055: sessions sit under `sandbox session`, since
 	// `sandbox` alone is the agent runs group (owner's call).
 	{"sandbox session", "sandbox-sessions"},
+	{"sandbox browser watch", "sandbox-browser live"},
+	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
+	{"sandbox browser", "sandbox-browser"},
+	{"sandbox desktop", "sandbox-desktop"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},
@@ -208,6 +217,12 @@ var cliTreeAliases = []cliTreeAlias{
 	{"env diff", "env diff"},
 	{"env history", "env history"},
 	{"env rollback", "env rollback"},
+	{"env exec", "env exec"},
+	{"environment env list", "projects environments env list"},
+	{"environment env set", "projects environments env set"},
+	{"environment env push", "projects environments env push"},
+	{"environment env unset", "projects environments env unset"},
+	{"environment env history", "projects environments env history"},
 	{"domain default set", "domains set-default"},
 	{"domain", "domains"},
 	{"edge rule", "edge-rules"},
@@ -291,6 +306,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"export", "export"},
 	{"pipeline", "pipeline"},
 	{"data-api", "data-api"},
+	{"secret-group", "secret-group"},
 	{"ai", "ai"},
 	{"realtime", "realtime"},
 
@@ -374,6 +390,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"debug trace", "trace"},
 	{"debug issue", "issues"},
 	{"debug explain", "debug rollout"},
+	{"debug incident advance", "debug continue"},
+	{"debug incident note create", "debug incidents note"},
 	{"debug", "debug"},
 	{"dashboard", "dashboards"},
 	{"open dashboard", "dashboard"},
@@ -518,6 +536,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"debug issue releases compare", "issues compare-releases"},
 	{"debug issue token create", "issues create-token"},
 	{"debug issue token revoke", "issues revoke-token"},
+	{"debug issue token list", "issues tokens"},
 	{"edge rule waf review", "edge-rules waf-review"},
 	{"environment release-sets stage cancel", "projects environments release-sets cancel-stage"},
 	{"environment release-sets deactivation prepare", "projects environments release-sets prepare-deactivation"},
@@ -593,16 +612,17 @@ var cliTreeAliases = []cliTreeAlias{
 	{"environment gitops override delete", "projects environments gitops remove-override"},
 	{"environment release-sets stage create", "projects environments release-sets stage"},
 	{"environment release-sets verification", "projects environments release-sets verification-runs"},
-	{"data-api rotation check", "data-api rotation preflight"},
-	{"data-api write readiness", "data-api write-readiness"},
-	{"data-api write check", "data-api write-check"},
-	{"data-api migration check", "data-api migration preview"},
-	{"data-api migration explain", "data-api migration guide"},
+	{"data-api advanced rotation check", "data-api advanced rotation preflight"},
+	{"data-api advanced write readiness", "data-api advanced write-readiness"},
+	{"data-api advanced write check", "data-api advanced write-check"},
+	{"data-api advanced migration check", "data-api advanced migration preview"},
+	{"data-api advanced migration explain", "data-api advanced migration guide"},
 	{"data-api serve", "data-api dev"},
-	{"data-api fixture export", "data-api fixture build"},
+	{"data-api agents mode set", "data-api agents mode"},
+	{"data-api advanced fixture export", "data-api advanced fixture build"},
 	{"data-api storage export", "data-api storage sql"},
 	{"data-api hooks export", "data-api hooks sql"},
-	{"data-api release verify", "data-api verify release"},
+	{"data-api advanced release verify", "data-api advanced verify release"},
 
 	// Proposed 2026-10-29 for review (round 9: one-off verbs).
 	{"account dpa get", "account dpa"},
@@ -644,6 +664,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"key grace-window set", "keys grace-window"},
 	{"org members update", "orgs members change-role"},
 	{"org owner set", "orgs transfer-ownership"},
+	{"org owner grant", "orgs owner-add"},
+	{"org owner revoke", "orgs owner-remove"},
 	{"org usage", "orgs seat-usage"},
 	{"org standards operation cancel", "orgs standards operation abort"},
 	{"realtime drain status", "realtime drain-status"},
@@ -707,6 +729,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"debug issue impact-alert set", "issues impact-alert"},
 	{"debug issue ownership-rule get", "issues ownership-rules"},
 	{"debug issue ownership-rule set", "issues ownership-rules"},
+	{"debug issue frequency get", "issues frequency-alerts"},
+	{"debug issue frequency set", "issues frequency-alerts"},
 	// These three take their mode as their first word; each tree verb runs
 	// one mode (CLI audit 2026-10-31: `lifecycle-alert get save` saved).
 	{"debug issue lifecycle-alert", "issues lifecycle-alerts"},
@@ -726,6 +750,10 @@ var cliTreeAliases = []cliTreeAlias{
 	// billing-connection's modes are manifest verbs, and status reads a
 	// stored record.
 	{"edge rule waf update", "edge-rules waf-exclude"},
+	// ADR-20261202210153: Gregale WAF emergency rules an app can exclude.
+	{"edge rule emergency list", "edge-rules waf-emergency"},
+	{"edge rule emergency disable", "edge-rules waf-emergency-exclude"},
+	{"edge rule emergency enable", "edge-rules waf-emergency-include"},
 	{"account billing-connection get", "account billing-connection status"},
 	// Round 12 (2026-10-31): the postgres verbs. Overage shows or sets a
 	// setting, so it gets both verbs; a compute policy is set, and the
@@ -739,6 +767,17 @@ var cliTreeAliases = []cliTreeAlias{
 	{"postgres resize status", "postgres resize-status"},
 	// ADR-20261102123523: what a database gives PR previews is a setting.
 	{"postgres previews set", "postgres previews"},
+	// A saved route regression is read with get.
+	{"api route regression get", "routes monitor regression"},
+	// #8278's diagnosis and restore drill commands: drills are a group, an
+	// incident report is read with get, and a preflight is `check`.
+	{"postgres drill run", "postgres restore-drill-run"},
+	{"postgres drill status", "postgres restore-drill-status"},
+	{"postgres drill list", "postgres restore-drill-list"},
+	{"postgres drill check", "postgres restore-drill-check"},
+	{"postgres drill plan", "postgres restore-drill-plan"},
+	{"postgres incident get", "postgres incident"},
+	{"postgres migration check", "postgres migration preflight"},
 
 	// Operator tools live under the hidden admin command (rule 7) and keep
 	// their names; the naming rules cover the customer tree.
@@ -945,6 +984,9 @@ func rewriteTreePath(args []string) ([]string, error) {
 		return nil, errFoldFlagRequired{fmt.Errorf("gregale %s needs %s; run 'gregale %s --help' for usage", path, strings.Join(flags, " or "), path)}
 	}
 	alias, used, ok := matchCliTreeAlias(args)
+	if err := treeGroupVerbMissing(args, alias, used, ok); err != nil {
+		return nil, err
+	}
 	if !ok {
 		return args, nil
 	}
@@ -956,6 +998,55 @@ func rewriteTreePath(args []string) ([]string, error) {
 		return joinTreeRewrite(alias, args[used:]), nil
 	}
 	return spellTodayVerbs(args), nil
+}
+
+// errTreeVerbMissing names a tree group typed without one of its verbs.
+type errTreeVerbMissing struct{ error }
+
+// treeGroupVerbMissing answers a tree group (`flag rollout`) followed by a
+// word that is none of its verbs. Prod hunt r114: `flag rollout NAME 50`
+// reached today's `flags` dispatcher and answered `unknown subcommand
+// "rollout"`, though `rollout` is a real group whose verb is `set`.
+func treeGroupVerbMissing(args []string, alias cliTreeAlias, used int, matched bool) error {
+	words := leadingTreeWords(args)
+	if used >= len(words) || oldPathDepth(args) > used {
+		return nil
+	}
+	if matched {
+		// Today's command may still take the word after the alias
+		// (`cron run ID` runs `crons run ID`).
+		today := strings.Fields(alias.Old)
+		if oldPathDepth(spellTodayVerbs(append(slices.Clone(today), args[used:]...))) > len(today) {
+			return nil
+		}
+	}
+	group := strings.Join(words[:used+1], " ")
+	if _, ok := cliTreeAliasIndex()[group]; ok {
+		return nil
+	}
+	var verbs []string
+	for _, alias := range cliTreeAliases {
+		if rest, ok := strings.CutPrefix(alias.New, group+" "); ok {
+			if verb, _, _ := strings.Cut(rest, " "); !slices.Contains(verbs, verb) {
+				verbs = append(verbs, verb)
+			}
+		}
+	}
+	if len(verbs) == 0 {
+		return nil
+	}
+	got := "nothing"
+	if len(args) > used+1 {
+		got = fmt.Sprintf("%q", args[used+1])
+	}
+	example := "gregale " + group + " " + verbs[0]
+	for _, arg := range args[used+1:] {
+		if strings.HasPrefix(arg, "-") {
+			break
+		}
+		example += " " + arg
+	}
+	return errTreeVerbMissing{fmt.Errorf("gregale %s needs a subcommand (%s), got %s; did you mean '%s'? run 'gregale %s --help' for usage", group, strings.Join(verbs, ", "), got, example, group)}
 }
 
 // joinTreeRewrite builds today's argv for alias, with each standard verb
@@ -1125,6 +1216,10 @@ func rewriteAppListener(args []string) ([]string, error) {
 	return append([]string{appSlugFallback, app, protocol, verb}, tail...), nil
 }
 
+// treeSpellingWithoutContext is set while cliTreeSpelling runs; one CLI
+// invocation runs at a time, like the other per-run globals.
+var treeSpellingWithoutContext bool
+
 // takeAppTarget returns the app a tree `app` verb addresses: the first
 // argument when it is slug-shaped, else --app, else the linked app.
 func takeAppTarget(args []string) (string, []string, error) {
@@ -1150,6 +1245,9 @@ func takeAppTarget(args []string) (string, []string, error) {
 	}
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") && api.ValidAppSlug(args[0]) {
 		return args[0], args[1:], nil
+	}
+	if treeSpellingWithoutContext {
+		return "", nil, errAppTarget
 	}
 	app, err := resolveAppFlagOrContext("")
 	if err != nil || app == "" {
@@ -1566,6 +1664,12 @@ func printCliTreeHelp(w io.Writer, topic cliTreeTopic) {
 // rewrite runs exactly args today. It reports false when args already use
 // the tree's names or have no tree spelling.
 func cliTreeSpelling(args []string) ([]string, bool) {
+	// Spelling a command path never reads the linked checkout: an app the
+	// path does not name stays unnamed. Prod hunt r102: a flag error's help
+	// hint read `app scale <linked app>` for `app other-app scale --bogus`.
+	previous := treeSpellingWithoutContext
+	treeSpellingWithoutContext = true
+	defer func() { treeSpellingWithoutContext = previous }()
 	// A tree path rewrites to today's path; it is spelled as that path's
 	// tree spelling when the tree has since named it differently.
 	rewritten, err := rewriteCliTree(args)

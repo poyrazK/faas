@@ -193,6 +193,10 @@ message InstanceResourceMinute {
   int64 cpu_ms = 11;
   int32 cpu_peak_millicores = 12;
   int32 cpu_limit_millicores = 13;
+  // awake_reason is why the idle ladder saw the instance awake for most of
+  // the minute: requests, cpu, net, pausable or not_paused; empty when vmmd
+  // did not measure it (ADR-20261107122928 amendment 9).
+  string awake_reason = 14;
 }
 
 message IngestInstanceResourceMinutesRequest {

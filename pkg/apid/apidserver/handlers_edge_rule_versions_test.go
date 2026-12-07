@@ -44,8 +44,13 @@ func TestEdgeRuleSetVersions_IfMatchAndRollback(t *testing.T) {
 	if got := rec.Header().Get("ETag"); got != `"2"` {
 		t.Fatalf("412 ETag = %q, want the current \"2\"", got)
 	}
-	if rec := e.Do(t, "GET", "/v1/edge-rules/"+created.ID, nil, nil); rec.Code != http.StatusOK {
+	rec = e.Do(t, "GET", "/v1/edge-rules/"+created.ID, nil, nil)
+	if rec.Code != http.StatusOK {
 		t.Fatalf("rule deleted despite the failed precondition: %d", rec.Code)
+	}
+	// A single-rule read carries the ETag too, for the CLI's WAF merge.
+	if got := rec.Header().Get("ETag"); got != `"2"` {
+		t.Fatalf("get ETag = %q, want the current \"2\"", got)
 	}
 
 	rec = e.Do(t, "GET", "/v1/apps/"+slug+"/edge-rules/versions", nil, nil)

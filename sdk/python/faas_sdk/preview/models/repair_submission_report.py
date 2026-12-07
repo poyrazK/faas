@@ -6,26 +6,29 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="RepairSubmissionReport")
 
 
 @_attrs_define
 class RepairSubmissionReport:
-    """
-    Attributes:
-        branch (str):
-        fix_commit (str):
-        tested_source_tree (str):
-        local_http_status (int):
+    """A pushed fix requires branch and fix_commit together. For Gregale publication, provide validation_run_id and omit
+    both.
+
     """
 
-    branch: str
-    fix_commit: str
-    tested_source_tree: str
-    local_http_status: int
+    validation_run_id: str | Unset = UNSET
+    """Supply a verified hosted run instead of local evidence."""
+    branch: str | Unset = UNSET
+    fix_commit: str | Unset = UNSET
+    tested_source_tree: str | Unset = UNSET
+    local_http_status: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        validation_run_id = self.validation_run_id
+
         branch = self.branch
 
         fix_commit = self.fix_commit
@@ -36,29 +39,35 @@ class RepairSubmissionReport:
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
-        field_dict.update(
-            {
-                "branch": branch,
-                "fix_commit": fix_commit,
-                "tested_source_tree": tested_source_tree,
-                "local_http_status": local_http_status,
-            }
-        )
+        field_dict.update({})
+        if validation_run_id is not UNSET:
+            field_dict["validation_run_id"] = validation_run_id
+        if branch is not UNSET:
+            field_dict["branch"] = branch
+        if fix_commit is not UNSET:
+            field_dict["fix_commit"] = fix_commit
+        if tested_source_tree is not UNSET:
+            field_dict["tested_source_tree"] = tested_source_tree
+        if local_http_status is not UNSET:
+            field_dict["local_http_status"] = local_http_status
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
-        branch = d.pop("branch")
+        validation_run_id = d.pop("validation_run_id", UNSET)
 
-        fix_commit = d.pop("fix_commit")
+        branch = d.pop("branch", UNSET)
 
-        tested_source_tree = d.pop("tested_source_tree")
+        fix_commit = d.pop("fix_commit", UNSET)
 
-        local_http_status = d.pop("local_http_status")
+        tested_source_tree = d.pop("tested_source_tree", UNSET)
+
+        local_http_status = d.pop("local_http_status", UNSET)
 
         repair_submission_report = cls(
+            validation_run_id=validation_run_id,
             branch=branch,
             fix_commit=fix_commit,
             tested_source_tree=tested_source_tree,

@@ -7,10 +7,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..models.release_next_action_kind import (
-    ReleaseNextActionKind,
-    check_release_next_action_kind,
-)
+from ..models.release_next_action_kind import ReleaseNextActionKind, check_release_next_action_kind
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="ReleaseNextAction")

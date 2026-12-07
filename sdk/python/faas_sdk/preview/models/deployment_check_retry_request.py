@@ -11,6 +11,8 @@ T = TypeVar("T", bound="DeploymentCheckRetryRequest")
 
 @_attrs_define
 class DeploymentCheckRetryRequest:
+    """Select the required deployment check and explain why a retry is needed."""
+
     selector: str
     """Required .github/workflows/FILE.yml:JOB selector."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

@@ -19,6 +19,40 @@
       faas_secretd_metrics_listen is a loopback host:port.
   when: faas_secretd_listen | length > 0
 
+# A manifest-driven fleet listens on the control plane's fleet hostname,
+# which the overlay role's /etc/hosts entry (earlier in this play) points at
+# the private card. Resolve it the way secretd will, and refuse a name that
+# reaches a public address: the wildcard check above cannot see that.
+- name: secretd_service — resolve the listener host
+  ansible.builtin.command:
+    argv:
+      - getent
+      - ahosts
+      - "{{ faas_secretd_listen | urlsplit('hostname') }}"
+  register: faas_secretd_listen_resolved
+  changed_when: false
+  check_mode: false
+  when: faas_secretd_listen | length > 0
+
+- name: secretd_service — require a private listener address
+  vars:
+    faas_secretd_listen_addresses: >-
+      {{ faas_secretd_listen_resolved.stdout_lines | map('split') | map('first')
+         | map('regex_replace', '^::ffff:', '') | unique | list }}
+  ansible.builtin.assert:
+    that:
+      - faas_secretd_listen_addresses | length > 0
+      - >-
+        faas_secretd_listen_addresses
+        | reject('match', '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.|::1$|f[cd][0-9a-f]{2}:)')
+        | list | length == 0
+    fail_msg: >-
+      faas_secretd_listen {{ faas_secretd_listen }} resolves to
+      {{ faas_secretd_listen_addresses | join(', ') }}: secretd listens only
+      on a private (RFC 1918 or ULA) or loopback address. Check this host's
+      /etc/hosts entry for its fleet name (the overlay role writes it).
+  when: faas_secretd_listen | length > 0
+
 - name: secretd_service — inspect the runtime domain identity
   ansible.builtin.stat:
     path: /etc/faas/secrets/domains/runtime.age
@@ -169,6 +203,44 @@
     path: /etc/systemd/system/faas-apid.service.d/51-faas-postgres-verifier.conf
     state: absent
   when: faas_secretd_listen | length == 0
+  notify: restart faas-apid postgres verifier
+
+# ADR-20261128195037 §3: `gregale env exec` stays off until the operator sets
+# faas_env_exec_enabled; without this drop-in apid answers env_exec_unavailable.
+- name: secretd_service — configure env exec
+  ansible.builtin.template:
+    src: 52-faas-env-exec.conf.j2
+    dest: /etc/systemd/system/faas-apid.service.d/52-faas-env-exec.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: faas_secretd_listen | length > 0 and faas_env_exec_enabled | bool
+  notify: restart faas-apid postgres verifier
+
+- name: secretd_service — remove env exec while it is off
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-apid.service.d/52-faas-env-exec.conf
+    state: absent
+  when: faas_secretd_listen | length == 0 or not (faas_env_exec_enabled | bool)
+  notify: restart faas-apid postgres verifier
+
+# ADR-20261205140000: a project deploy's registry image check runs in secretd;
+# without this drop-in apid skips it.
+- name: secretd_service — configure the registry image check
+  ansible.builtin.template:
+    src: 53-faas-registry-check.conf.j2
+    dest: /etc/systemd/system/faas-apid.service.d/53-faas-registry-check.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: faas_secretd_listen | length > 0 and faas_registry_check_enabled | bool
+  notify: restart faas-apid postgres verifier
+
+- name: secretd_service — remove the registry image check while it is off
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-apid.service.d/53-faas-registry-check.conf
+    state: absent
+  when: faas_secretd_listen | length == 0 or not (faas_registry_check_enabled | bool)
   notify: restart faas-apid postgres verifier
 
 # Without the drop-in the unit has no listener and no identity; CD's start

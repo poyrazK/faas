@@ -127,6 +127,9 @@ func (m *MemStore) bindingPromotionRevisionLocked(appID string) (string, error) 
 }
 
 func (m *MemStore) PromoteDeploymentWithBindings(ctx context.Context, id string, fence BindingPromotionFence, serving string) (BindingPromotionResult, error) {
+	if fence.PreparedCache != nil {
+		return BindingPromotionResult{}, ErrPreparedCachePromotion
+	}
 	ctx = WithBindingReleaseFences(ctx, []BindingPromotionFence{fence})
 	guard := &bindingTrafficGuard{fence: fence}
 	var expected []string

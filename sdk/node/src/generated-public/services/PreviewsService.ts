@@ -62,7 +62,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -118,7 +120,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -168,7 +172,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -216,7 +222,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -263,7 +271,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -281,6 +291,9 @@ export class PreviewsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * ID of the retained preview browser check.
+     */
     id: string,
   }): CancelablePromise<PreviewBrowserCheck> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -298,7 +311,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -326,8 +341,17 @@ export class PreviewsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * ID of the failed browser check to use as the baseline.
+     */
     id: string,
+    /**
+     * Full commit SHA of the proposed preview fix.
+     */
     fixCommitSha?: string,
+    /**
+     * ID of the browser run that tested the proposed fix.
+     */
     fixBrowserCheckId?: string,
   }): CancelablePromise<PreviewBrowserFixComparison> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -349,7 +373,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -396,7 +422,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -441,7 +469,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -482,7 +512,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -493,7 +525,7 @@ export class PreviewsService {
   }
   /**
    * Read a browser retry receipt and its observed GitHub attempt.
-   * @returns PreviewBrowserRetry Reviewed browser retry or retained receipt.
+   * @returns PreviewBrowserRetry The browser retry review or its recorded outcome if already applied.
    * @throws ApiError
    */
   public static getPreviewBrowserRetry({
@@ -504,6 +536,9 @@ export class PreviewsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * ID of the saved preview browser retry.
+     */
     id: string,
   }): CancelablePromise<PreviewBrowserRetry> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -522,7 +557,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -533,7 +570,7 @@ export class PreviewsService {
   }
   /**
    * Rerun the exact browser job in a current reviewed plan.
-   * @returns PreviewBrowserRetry Reviewed browser retry or retained receipt.
+   * @returns PreviewBrowserRetry The accepted retry of the selected preview browser job.
    * @throws ApiError
    */
   public static applyPreviewBrowserRetry({
@@ -545,6 +582,9 @@ export class PreviewsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * ID of the reviewed browser retry to apply.
+     */
     id: string,
     requestBody: PreviewBrowserRetryRequest,
   }): CancelablePromise<PreviewBrowserRetry> {
@@ -566,7 +606,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -611,7 +653,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -653,7 +697,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });
@@ -700,7 +746,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -740,8 +788,152 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Read an exact retained preview request from a signed-in evidence link or managed preview URL.
+   * A signed-in dashboard evidence link identifies the original request
+   * and its deployment. Alternatively pass a managed preview URL and its
+   * public request ID. An exact preview hostname must name the original
+   * release. Requires log access for the preview's production parent and
+   * workload, and a debugger-enabled plan.
+   *
+   * @returns PreviewRequestEvidence Exact preview request evidence.
+   * @throws ApiError
+   */
+  public static getPreviewRequestEvidenceByUrl({
+    url,
+    requestId,
+    allowedAppId,
+  }: {
+    /**
+     * Signed-in link identifying the retained preview request.
+     */
+    url: string,
+    /**
+     * Required with a managed preview URL. Omit when url is a signed-in evidence link.
+     */
+    requestId?: string,
+    /**
+     * Optional repeated production app UUIDs that narrow diagnostic consent.
+     */
+    allowedAppId?: Array<string>,
+  }): CancelablePromise<PreviewRequestEvidence> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/previews/request-evidence',
+      query: {
+        'url': url,
+        'request_id': requestId,
+        'allowed_app_id': allowedAppId,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Read an exact saved preview request comparison.
+   * Reads two retained observations without sending an application request.
+   * @returns PreviewRouteComparison The original and later requests.
+   * @throws ApiError
+   */
+  public static getPreviewRouteComparison({
+    url,
+    allowedAppId,
+  }: {
+    /**
+     * Signed-in link identifying the saved preview route comparison.
+     */
+    url: string,
+    /**
+     * Optional repeated production app UUIDs narrowing diagnostic consent.
+     */
+    allowedAppId?: Array<string>,
+  }): CancelablePromise<PreviewRouteComparison> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/previews/request-comparison',
+      query: {
+        'url': url,
+        'allowed_app_id': allowedAppId,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Run the same captured GET on an exact later preview release.
+   * Requires diagnostic and deploy access. Confirms the original path,
+   * pull request and workload before sending one traced request to the
+   * selected serving deployment. The comparison links expose no path.
+   *
+   * @returns PreviewRouteComparison The original and later requests and their signed-in comparison link.
+   * @throws ApiError
+   */
+  public static verifyPreviewRoute({
+    requestBody,
+  }: {
+    requestBody: PreviewRouteVerification,
+  }): CancelablePromise<PreviewRouteComparison> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/previews/request-comparison',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        502: `The selected preview could not return a trusted response.`,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
         returns 503 instead of accepting plaintext).
@@ -777,7 +969,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -786,138 +980,6 @@ export class PreviewsService {
       },
     });
   }
-  /**
-   * Read an exact retained preview request from a signed-in evidence link or managed preview URL.
-   * A signed-in dashboard evidence link identifies the original request
-   * and its deployment. Alternatively pass a managed preview URL and its
-   * public request ID. An exact preview hostname must name the original
-   * release. Requires log access for the preview's production parent and
-   * workload, and a debugger-enabled plan.
-   *
-   * @returns PreviewRequestEvidence Exact preview request evidence.
-   * @throws ApiError
-   */
-  public static getPreviewRequestEvidenceByUrl({
-    url,
-    requestId,
-    allowedAppId,
-  }: {
-    url: string,
-    /**
-     * Required with a managed preview URL. Omit when url is a signed-in evidence link.
-     */
-    requestId?: string,
-    /**
-     * Optional repeated production app UUIDs that narrow diagnostic consent.
-     */
-    allowedAppId?: Array<string>,
-  }): CancelablePromise<PreviewRequestEvidence> {
-    return __request(this?.clientConfig ?? OpenAPI, {
-      method: 'GET',
-      url: '/v1/previews/request-evidence',
-      query: {
-        'url': url,
-        'request_id': requestId,
-        'allowed_app_id': allowedAppId,
-      },
-      errors: {
-        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
-        401: `code: unauthorized`,
-        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
-        404: `code: not_found`,
-        429: `429 application/problem+json response. Authentication throttling uses
-        \`auth_rate_limited\`; plan and usage limits use their specific stable
-        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
-        `,
-        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
-        host age recipient not loaded → registry credential PUT
-        returns 503 instead of accepting plaintext).
-        `,
-      },
-    });
-  }
-  /**
-   * Read an exact saved preview request comparison.
-   * Reads two retained observations without sending an application request.
-   * @returns PreviewRouteComparison The original and later requests.
-   * @throws ApiError
-   */
-  public static getPreviewRouteComparison({
-    url,
-    allowedAppId,
-  }: {
-    url: string,
-    /**
-     * Optional repeated production app UUIDs narrowing diagnostic consent.
-     */
-    allowedAppId?: Array<string>,
-  }): CancelablePromise<PreviewRouteComparison> {
-    return __request(this?.clientConfig ?? OpenAPI, {
-      method: 'GET',
-      url: '/v1/previews/request-comparison',
-      query: {
-        'url': url,
-        'allowed_app_id': allowedAppId,
-      },
-      errors: {
-        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
-        401: `code: unauthorized`,
-        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
-        404: `code: not_found`,
-        409: `code: conflict`,
-        429: `429 application/problem+json response. Authentication throttling uses
-        \`auth_rate_limited\`; plan and usage limits use their specific stable
-        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
-        `,
-        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
-        host age recipient not loaded → registry credential PUT
-        returns 503 instead of accepting plaintext).
-        `,
-      },
-    });
-  }
-
-  /**
-   * Run the same captured GET on an exact later preview release.
-   * Requires diagnostic and deploy access. Confirms the original path,
-   * pull request and workload before sending one traced request to the
-   * selected serving deployment. The comparison links expose no path.
-   *
-   * @returns PreviewRouteComparison The original and later requests and their signed-in comparison link.
-   * @throws ApiError
-   */
-  public static verifyPreviewRoute({
-    requestBody,
-  }: {
-    requestBody: PreviewRouteVerification,
-  }): CancelablePromise<PreviewRouteComparison> {
-    return __request(this?.clientConfig ?? OpenAPI, {
-      method: 'POST',
-      url: '/v1/previews/request-comparison',
-      body: requestBody,
-      mediaType: 'application/json',
-      errors: {
-        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
-        401: `code: unauthorized`,
-        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
-        404: `code: not_found`,
-        409: `code: conflict`,
-        429: `429 application/problem+json response. Authentication throttling uses
-        \`auth_rate_limited\`; plan and usage limits use their specific stable
-        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
-        `,
-        502: `The selected preview could not return a trusted response.`,
-        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
-        host age recipient not loaded → registry credential PUT
-        returns 503 instead of accepting plaintext).
-        `,
-      },
-    });
-  }
-
   /**
    * Read retained evidence for an exact protected preview request.
    * Use the trace lookup from preview inspection. Requires access to
@@ -925,7 +987,7 @@ export class PreviewsService {
    * and a plan with the debugger. Reads retained platform metadata and
    * bounded trace-correlated runtime logs for the original deployment.
    *
-   * @returns PreviewRequestEvidence Exact preview request evidence.
+   * @returns PreviewRequestEvidence The retained request diagnostics for the selected app workload and deployment.
    * @throws ApiError
    */
   public static getPreviewRequestEvidence({
@@ -938,8 +1000,17 @@ export class PreviewsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Gateway request ID recorded for this preview deployment.
+     */
     requestId: string,
+    /**
+     * The exact preview deployment that handled the request.
+     */
     deploymentId: string,
+    /**
+     * Parent app slug of the workload that handled the request.
+     */
     workloadApp: string,
   }): CancelablePromise<PreviewRequestEvidence> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -961,7 +1032,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -1017,7 +1090,9 @@ export class PreviewsService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
       },
     });

@@ -18,6 +18,8 @@ T = TypeVar("T", bound="GitHubReleaseCheckEvidence")
 
 @_attrs_define
 class GitHubReleaseCheckEvidence:
+    """The recorded GitHub job verdict associated with a pinned release."""
+
     workflow: str
     job: str
     status: GitHubReleaseCheckEvidenceStatus
@@ -25,7 +27,7 @@ class GitHubReleaseCheckEvidence:
     run_url: str | Unset = UNSET
     attempt: int | Unset = UNSET
     deployment_id: UUID | Unset = UNSET
-    """ The exact candidate when the job is configured for deployment-specific checks. """
+    """The exact candidate when the job is configured for deployment-specific checks."""
     retryable: bool | Unset = UNSET
     """The provider exposed a failed job that can be reviewed for retry."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

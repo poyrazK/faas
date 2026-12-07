@@ -16,12 +16,13 @@ import (
 // ResolvedAppTaskRuntime is the command-free result of resolving a task's
 // immutable deployment pin into one vmmd wake envelope.
 type ResolvedAppTaskRuntime struct {
-	NodeID    string
-	RuntimeID string
-	Spec      AppTaskRestoreSpec
-	release   func()
-	ready     func(context.Context) error
-	publish   func(context.Context, *AppTaskRestoreOutcome) error
+	NodeID          string
+	RuntimeID       string
+	Spec            AppTaskRestoreSpec
+	releaseBindings state.ReleasePostgresBindings
+	release         func()
+	ready           func(context.Context) error
+	publish         func(context.Context, *AppTaskRestoreOutcome) error
 	// retire ends the task VM's service-mesh identity before the VM is
 	// destroyed (ADR-20261118070000). Nil when the task has none.
 	retire func(context.Context) error
@@ -117,6 +118,7 @@ func (b *RoutedVmmdAppTaskBackend) Restore(ctx context.Context, request AppTaskR
 	}
 	return &routedVmmdAppTaskSession{
 		router: b.router, nodeID: resolved.NodeID, instance: outcome.Instance, release: resolved.release, retire: resolved.retire,
+		releaseBindings: resolved.releaseBindings,
 	}, nil
 }
 
@@ -127,12 +129,17 @@ func destroyRestoredAppTask(parent context.Context, router RoutedAppTaskVMM, nod
 }
 
 type routedVmmdAppTaskSession struct {
-	router   RoutedAppTaskVMM
-	nodeID   string
-	instance string
-	release  func()
-	retire   func(context.Context) error
-	once     sync.Once
+	router          RoutedAppTaskVMM
+	nodeID          string
+	instance        string
+	release         func()
+	retire          func(context.Context) error
+	once            sync.Once
+	releaseBindings state.ReleasePostgresBindings
+}
+
+func (s *routedVmmdAppTaskSession) releasePostgresBindings() state.ReleasePostgresBindings {
+	return s.releaseBindings
 }
 
 func (s *routedVmmdAppTaskSession) Execute(ctx context.Context, request AppTaskExecuteRequest) (AppTaskOutcome, error) {

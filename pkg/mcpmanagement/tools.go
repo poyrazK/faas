@@ -30,8 +30,9 @@ type deploymentsArgs struct {
 }
 
 type deploymentArgs struct {
-	DeploymentID string `json:"deployment_id,omitempty" jsonschema:"Exact deployment ID; omit to inspect an app's latest deployment"`
-	App          string `json:"app,omitempty" jsonschema:"Consented app whose latest deployment to inspect; omit when supplying deployment_id"`
+	DeploymentID     string `json:"deployment_id,omitempty" jsonschema:"Exact deployment ID; omit to inspect an app's latest deployment"`
+	App              string `json:"app,omitempty" jsonschema:"Consented app whose latest deployment to inspect; omit when supplying deployment_id"`
+	IncludeBuildLogs bool   `json:"include_build_logs,omitempty" jsonschema:"Include the newest retained build/deploy logs for this exact deployment"`
 }
 
 type appView struct {
@@ -239,6 +240,10 @@ type deploymentView struct {
 	ErrorFix              string                             `json:"error_fix,omitempty"`
 	Scope                 string                             `json:"scope"`
 	TrafficPercent        int                                `json:"traffic_percent"`
+	FailureEvidence       *api.DeploymentFailureEvidence     `json:"failure_evidence,omitempty"`
+	Next                  *Recovery                          `json:"next,omitempty"`
+	BuildLogs             *logSnapshot                       `json:"build_logs,omitempty"`
+	BuildLogsStatus       string                             `json:"build_logs_status,omitempty"`
 }
 
 func projectDeployment(d api.DeploymentResponse) deploymentView {
@@ -285,22 +290,26 @@ func (m *management) getDeployment(ctx context.Context, args deploymentArgs) (an
 		if args.DeploymentID != "" {
 			return nil, invalid("invalid_argument", "supply either app or deployment_id")
 		}
-		return m.getLatestDeployment(ctx, args.App)
+		return m.getLatestDeployment(ctx, args.App, args.IncludeBuildLogs)
 	}
 	if err := validateSegment(args.DeploymentID, "deployment_id"); err != nil {
 		return nil, err
 	}
 	d, err := m.client.GetDeployment(ctx, args.DeploymentID)
-	if err == nil {
-		err = m.deploymentAccess(ctx, d)
-	}
 	if err != nil {
 		return nil, err
 	}
-	return m.deploymentWithReleaseEvidence(ctx, d), nil
+	if !promotionServingMatches(d.ID, args.DeploymentID) {
+		return nil, invalid("invalid_response", "deployment does not match the requested ID")
+	}
+	if err := m.deploymentAccess(ctx, d); err != nil {
+		return nil, err
+	}
+	return m.deploymentWithReleaseEvidence(ctx, d, args.IncludeBuildLogs), nil
+
 }
 
-func (m *management) getLatestDeployment(ctx context.Context, slug string) (any, error) {
+func (m *management) getLatestDeployment(ctx context.Context, slug string, includeBuildLogs bool) (any, error) {
 	if err := validateSegment(slug, "app"); err != nil {
 		return nil, err
 	}
@@ -321,7 +330,7 @@ func (m *management) getLatestDeployment(ctx context.Context, slug string) (any,
 	if err := m.deploymentAccess(ctx, d); err != nil {
 		return nil, err
 	}
-	return m.deploymentWithReleaseEvidence(ctx, d), nil
+	return m.deploymentWithReleaseEvidence(ctx, d, includeBuildLogs), nil
 }
 
 type metricsArgs struct {

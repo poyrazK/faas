@@ -18,12 +18,16 @@ T = TypeVar("T", bound="AlertObservationCoverage")
 
 @_attrs_define
 class AlertObservationCoverage:
-    """Recorded live Observe only checks during the 24 hours before this response."""
+    """Live Observe only coverage for the current observation session over the preceding 24 hours."""
 
     attempted: int
     """Recorded checks including skipped checks."""
     completed: int
     """Checks that evaluated the condition."""
+    expected: int | Unset = UNSET
+    """Expected checks for the active session time at the evaluator cadence."""
+    missed: int | Unset = UNSET
+    """Expected checks with no recorded attempt."""
     skipped: list[AlertObservationSkipCount] | Unset = UNSET
     """Recorded skips grouped by reason."""
     last_checked_at: datetime.datetime | Unset = UNSET
@@ -34,6 +38,10 @@ class AlertObservationCoverage:
         attempted = self.attempted
 
         completed = self.completed
+
+        expected = self.expected
+
+        missed = self.missed
 
         skipped: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.skipped, Unset):
@@ -54,6 +62,10 @@ class AlertObservationCoverage:
                 "completed": completed,
             }
         )
+        if expected is not UNSET:
+            field_dict["expected"] = expected
+        if missed is not UNSET:
+            field_dict["missed"] = missed
         if skipped is not UNSET:
             field_dict["skipped"] = skipped
         if last_checked_at is not UNSET:
@@ -69,6 +81,10 @@ class AlertObservationCoverage:
         attempted = d.pop("attempted")
 
         completed = d.pop("completed")
+
+        expected = d.pop("expected", UNSET)
+
+        missed = d.pop("missed", UNSET)
 
         _skipped = d.pop("skipped", UNSET)
         skipped: list[AlertObservationSkipCount] | Unset = UNSET
@@ -89,6 +105,8 @@ class AlertObservationCoverage:
         alert_observation_coverage = cls(
             attempted=attempted,
             completed=completed,
+            expected=expected,
+            missed=missed,
             skipped=skipped,
             last_checked_at=last_checked_at,
         )

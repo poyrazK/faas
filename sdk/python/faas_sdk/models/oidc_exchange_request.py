@@ -27,23 +27,25 @@ class OIDCExchangeRequest:
     """Body for `POST /v1/auth/oidc/exchange`."""
 
     provider: str
-    """ IdP identifier (`github`, `gitlab`, `circleci`, or generic `oidc`). Used for audit attribution only — the
-    issuer is pinned in the JWT `iss` claim. """
+    """IdP identifier (`github`, `gitlab`, `circleci`, or generic `oidc`). Used for audit attribution only — the
+    issuer is pinned in the JWT `iss` claim."""
     token: str
-    """ Raw IdP-issued JWT (the IdP token from `ACTIONS_ID_TOKEN_REQUEST_TOKEN` etc.). """
+    """Raw IdP-issued JWT (the IdP token from `ACTIONS_ID_TOKEN_REQUEST_TOKEN` etc.)."""
     aud: str
-    """ The `aud` claim the customer pinned in the action. Must match the trust policy's `audience` array verbatim.
-    """
+    """The `aud` claim the customer pinned in the action. Must match the trust policy's `audience` array verbatim."""
     github_ci: GitHubCIRunInput | Unset = UNSET
+    """GitHub Actions run coordinates bound to the OIDC exchange."""
     app: str | Unset = UNSET
-    """ Optional app slug for audit attribution. Empty skips the audit app attribution. """
+    """Optional app slug for audit attribution. Empty skips the audit app attribution."""
     capability: OIDCExchangeRequestCapability | Unset = UNSET
-    """ Optional closed OIDC capability profile. Omitting it requests a deploy bearer. """
+    """Optional closed OIDC capability profile. Omitting it requests a deploy bearer."""
     browser_check: PreviewBrowserCheckRequest | Unset = UNSET
-    """ Select a PR preview or staged production release from its GitHub deployment status. Omit outcome to start
-    the check. """
+    """Select a PR preview or staged production release from its GitHub deployment status. Omit outcome to start
+    the check."""
     production_smoke: GitHubProductionSmokeReport | Unset = UNSET
+    """GitHub job and response evidence reported for an exact production smoke attempt."""
     deployment_check: StagedDeploymentCheckRequest | Unset = UNSET
+    """Select an exact staged check for a GitHub Actions access exchange."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -104,9 +106,7 @@ class OIDCExchangeRequest:
         from ..models.git_hub_ci_run_input import GitHubCIRunInput
         from ..models.git_hub_production_smoke_report import GitHubProductionSmokeReport
         from ..models.preview_browser_check_request import PreviewBrowserCheckRequest
-        from ..models.staged_deployment_check_request import (
-            StagedDeploymentCheckRequest,
-        )
+        from ..models.staged_deployment_check_request import StagedDeploymentCheckRequest
 
         d = dict(src_dict)
         provider = d.pop("provider")

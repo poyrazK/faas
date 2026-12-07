@@ -16,8 +16,10 @@ T = TypeVar("T", bound="PreviewInspectionReplay")
 
 @_attrs_define
 class PreviewInspectionReplay:
+    """Replay evidence from a bounded request to the selected preview workload."""
+
     app: str
-    """ Production app at the preview root. """
+    """Production app at the preview root."""
     pr_number: int
     deployment_id: str
     method: PreviewInspectionReplayMethod

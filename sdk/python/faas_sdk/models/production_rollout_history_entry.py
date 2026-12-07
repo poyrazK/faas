@@ -24,6 +24,8 @@ T = TypeVar("T", bound="ProductionRolloutHistoryEntry")
 
 @_attrs_define
 class ProductionRolloutHistoryEntry:
+    """One production rollout attempt with its target release and outcome."""
+
     status: ProductionRolloutOutcomeStatus
     deployment_id: UUID
     """Candidate from the recorded rollout."""
@@ -43,7 +45,9 @@ class ProductionRolloutHistoryEntry:
     preview_comparison_url: str | Unset = UNSET
     """Authenticated source link when retained."""
     verification: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
     candidate_failure: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
     rollback_available: bool | Unset = UNSET
     """A guarded rollback may be reviewed while the failed candidate still serves production."""
     investigation: ProductionRolloutInvestigation | Unset = UNSET

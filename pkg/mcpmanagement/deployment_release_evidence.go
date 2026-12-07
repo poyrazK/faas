@@ -7,8 +7,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-func (m *management) deploymentWithReleaseEvidence(ctx context.Context, d api.DeploymentResponse) deploymentView {
-	view := projectDeployment(d)
+func (m *management) deploymentWithReleaseEvidence(ctx context.Context, d api.DeploymentResponse, includeBuildLogs bool) deploymentView {
+	view := m.deploymentDiagnosis(ctx, d, includeBuildLogs)
 	if !api.ValidDeploymentResponseCheckID(d.ID) || normalizedScope(d.Scope) != api.DefaultEnvScope || d.Kind == "preview" {
 		return view
 	}

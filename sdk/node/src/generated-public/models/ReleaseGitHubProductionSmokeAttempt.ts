@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The outcome of a single GitHub workflow attempt against a production release.
+ */
 export type ReleaseGitHubProductionSmokeAttempt = {
   status: 'running' | 'passed' | 'failed';
   run_id: string;

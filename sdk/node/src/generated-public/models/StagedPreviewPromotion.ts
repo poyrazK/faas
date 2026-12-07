@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Preview comparison evidence that a staged promotion must match.
+ */
 export type StagedPreviewPromotion = {
   comparison_url: string;
   /**

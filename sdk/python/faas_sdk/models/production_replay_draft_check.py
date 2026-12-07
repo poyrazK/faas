@@ -12,12 +12,10 @@ T = TypeVar("T", bound="ProductionReplayDraftCheck")
 
 @_attrs_define
 class ProductionReplayDraftCheck:
-    """
-    Attributes:
-        deployment_id (UUID): Exact private preview deployment returned by draft status.
-    """
+    """The preview verification result for a specific replay repair draft."""
 
     deployment_id: UUID
+    """Exact private preview deployment returned by draft status."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

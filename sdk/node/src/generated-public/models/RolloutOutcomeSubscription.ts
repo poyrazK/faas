@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * An app webhook’s subscription to retained rollout outcomes.
+ */
 export type RolloutOutcomeSubscription = {
   app: string;
   app_id: string;

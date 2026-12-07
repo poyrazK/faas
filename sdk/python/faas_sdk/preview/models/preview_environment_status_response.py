@@ -16,9 +16,7 @@ if TYPE_CHECKING:
     from ..models.preview_browser_check import PreviewBrowserCheck
     from ..models.preview_browser_setup import PreviewBrowserSetup
     from ..models.preview_environment_diagnosis import PreviewEnvironmentDiagnosis
-    from ..models.preview_environment_member_response import (
-        PreviewEnvironmentMemberResponse,
-    )
+    from ..models.preview_environment_member_response import PreviewEnvironmentMemberResponse
     from ..models.preview_feedback import PreviewFeedback
     from ..models.preview_reproduction_plan import PreviewReproductionPlan
 
@@ -31,7 +29,7 @@ class PreviewEnvironmentStatusResponse:
     """Aggregate current-head readiness for a recorded GitHub PR preview workload set."""
 
     root_slug: str
-    """ Root preview slug, empty in a non-root workload view. """
+    """Root preview slug, empty in a non-root workload view."""
     repo_full_name: str
     pr_number: int
     commit_sha: str
@@ -42,18 +40,17 @@ class PreviewEnvironmentStatusResponse:
     total_workloads: int
     members: list[PreviewEnvironmentMemberResponse]
     diagnosis: PreviewEnvironmentDiagnosis | Unset = UNSET
-    """ Read-only diagnosis for the recorded PR head. """
+    """Read-only diagnosis for the recorded PR head."""
     reproduction: PreviewReproductionPlan | Unset = UNSET
-    """ Local development handoff for a recorded single-app GitHub PR head. Configuration includes key names only.
-    """
+    """Local development handoff for a recorded single-app GitHub PR head. Configuration includes key names only."""
     feedback: PreviewFeedback | Unset = UNSET
-    """ Private, bounded review threads for the recorded PR preview. Requires app read scope. """
+    """Private, bounded review threads for the recorded PR preview. Requires app read scope."""
     browser_check_required: bool | Unset = UNSET
-    """ Preview readiness requires a passing browser check. """
+    """Preview readiness requires a passing browser check."""
     browser_check: PreviewBrowserCheck | Unset = UNSET
-    """ Browser verification tied to the selected release or PR workload set and GitHub Actions run. """
+    """Browser verification tied to the selected release or PR workload set and GitHub Actions run."""
     browser_check_setup: PreviewBrowserSetup | Unset = UNSET
-    """ Setup status for an advisory preview environment browser check. """
+    """Setup and GitHub job status for a preview environment browser check."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -138,9 +135,7 @@ class PreviewEnvironmentStatusResponse:
         from ..models.preview_browser_check import PreviewBrowserCheck
         from ..models.preview_browser_setup import PreviewBrowserSetup
         from ..models.preview_environment_diagnosis import PreviewEnvironmentDiagnosis
-        from ..models.preview_environment_member_response import (
-            PreviewEnvironmentMemberResponse,
-        )
+        from ..models.preview_environment_member_response import PreviewEnvironmentMemberResponse
         from ..models.preview_feedback import PreviewFeedback
         from ..models.preview_reproduction_plan import PreviewReproductionPlan
 

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -33,6 +35,29 @@ type RequestAnalyticsRollup struct {
 	RequestTimeMS int64
 	LatencyMaxMS  int32
 	LatencyHist   [api.RequestAnalyticsLatencyBuckets]int64
+}
+
+const executionPathKindPrefix = "route_path_"
+
+// RequestAnalyticsExecutionPathKind maps execution evidence to a bounded
+// hourly rollup dimension. Empty evidence is classified as unknown by the
+// producer only when it knows the request went through its classifier.
+func RequestAnalyticsExecutionPathKind(path string) string {
+	switch path {
+	case "warm", "snapshot_restore", "fresh_boot", "unknown":
+		return executionPathKindPrefix + path
+	default:
+		return ""
+	}
+}
+
+// RequestAnalyticsExecutionPath returns the path carried by a rollup kind.
+func RequestAnalyticsExecutionPath(kind string) string {
+	path, ok := strings.CutPrefix(kind, executionPathKindPrefix)
+	if ok && RequestAnalyticsExecutionPathKind(path) == kind {
+		return path
+	}
+	return ""
 }
 
 // RequestAnalyticsCoverage records a first covered minute and/or a pending
@@ -172,7 +197,17 @@ func addRequestAnalyticsRollupsTx(ctx context.Context, tx pgx.Tx, rows []Request
 	q := sqlc.New()
 	for start := 0; start < len(rows); start += api.RequestAnalyticsRollupFlushRowsMax {
 		end := min(start+api.RequestAnalyticsRollupFlushRowsMax, len(rows))
-		if err := q.AddRequestAnalyticsMinutes(ctx, tx, requestAnalyticsMinutesParams(rows[start:end])); err != nil {
+		chunk := rows[start:end]
+		hourOnly := func(row RequestAnalyticsRollup) bool {
+			return RequestAnalyticsExecutionPath(row.DimensionKind) != ""
+		}
+		if slices.ContainsFunc(chunk, hourOnly) {
+			chunk = slices.DeleteFunc(slices.Clone(chunk), hourOnly)
+		}
+		if len(chunk) == 0 {
+			continue
+		}
+		if err := q.AddRequestAnalyticsMinutes(ctx, tx, requestAnalyticsMinutesParams(chunk)); err != nil {
 			return fmt.Errorf("add request analytics rollups: %w", mapErr(err))
 		}
 	}
@@ -354,6 +389,14 @@ func (s *PgStore) RecordRequestAnalyticsRollupGapsFromTelemetry(ctx context.Cont
 	return nil
 }
 
+// RequestAnalyticsExecutionPathHours reads route totals and path histograms
+// under the analytics statement budget.
+func (s *PgStore) RequestAnalyticsExecutionPathHours(ctx context.Context, arg sqlc.RequestAnalyticsExecutionPathHoursParams) ([]sqlc.RequestAnalyticsExecutionPathHoursRow, error) {
+	return routeAnalyticsRead(ctx, s, func(db sqlc.DBTX) ([]sqlc.RequestAnalyticsExecutionPathHoursRow, error) {
+		return sqlc.New().RequestAnalyticsExecutionPathHours(ctx, db, arg)
+	})
+}
+
 // RequestAnalyticsRollupGroups reads rollup groups under the analytics
 // statement budget, as the raw analytics reads do.
 func (s *PgStore) RequestAnalyticsRollupGroups(ctx context.Context, arg sqlc.RequestAnalyticsRollupGroupsParams) ([]sqlc.RequestAnalyticsRollupGroupsRow, error) {
@@ -370,11 +413,11 @@ func (s *PgStore) RequestAnalyticsRollupGroups(ctx context.Context, arg sqlc.Req
 // Prometheus histogram read 3.6 ms). It never exceeds maxMS, the largest
 // latency the histogram holds, which also stands for the overflow bucket.
 //
-// Raw-row analytics (RequestTelemetryAnalyticsSummary and friends) read each
-// row's latency_ms instead: exact for a request with its own row, the bucket
-// upper bound for requests a collapsed row stands for. The two answers for
-// one window can differ by up to one bucket width, raw reading high, when a
-// window moves between tiers (the rollups flag, the raw retention boundary).
+// Raw-row analytics (RequestTelemetryAnalyticsSummary and friends)
+// interpolate the same way inside the bucket each row's latency_ms is the
+// upper bound of (bucket_floor_ms in queries.sql), so a window reads alike
+// from either tier. The gates and monitors that read request_telemetry
+// directly still take the bucket upper bound.
 func RequestAnalyticsHistPercentile(hist []int64, maxMS int32, q float64) int {
 	var total int64
 	for _, c := range hist {

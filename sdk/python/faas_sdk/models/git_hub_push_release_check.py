@@ -12,6 +12,8 @@ T = TypeVar("T", bound="GitHubPushReleaseCheck")
 
 @_attrs_define
 class GitHubPushReleaseCheck:
+    """A recorded HTTP check for the deployment associated with a push."""
+
     deployment_id: UUID
     path: str
     http_status: int

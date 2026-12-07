@@ -12,6 +12,8 @@ T = TypeVar("T", bound="StagedDeploymentCheckAccess")
 
 @_attrs_define
 class StagedDeploymentCheckAccess:
+    """Short-lived credentials scoped to the selected staged deployment check."""
+
     deployment_id: UUID
     access_url: str
     """Private exact-deployment access link with a short-lived credential in the fragment."""

@@ -4,7 +4,7 @@ import http from 'node:http'
 import { createHash } from 'node:crypto'
 import { createServer } from '../server.mjs'
 import { runtimeConfig, publicReadConfig, publicRpcConfig, serverKeyConfig, serverKeyPermissions, publicReadMaxAge, limits } from '../config.mjs'
-import { selectEmbeddings, clientKey, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, unsafePublicRelations, unsafePublicFunctions, publicReadTarget, publicRpcTarget, publicReadCache, rowSecured, rowSecurityDenial, createAccessSafety } from '../access.mjs'
+import { selectEmbeddings, clientKey, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, serverAgent, unsafePublicRelations, unsafePublicFunctions, publicReadTarget, publicRpcTarget, publicReadCache, rowSecured, rowSecurityDenial, createAccessSafety } from '../access.mjs'
 
 const keyA = 'gdsk_' + 'A'.repeat(43)
 const keyB = 'gdsk_' + 'b'.repeat(42) + '-'
@@ -30,9 +30,21 @@ test('server keys are stored as two distinct SHA-256 slots and matched by exact 
   assert.equal(serverKeyConfig({}), null)
   assert.throws(() => serverKeyConfig({ DATA_API_SERVER_KEY_A_SHA256: 'ABC' }), /DATA_API_SERVER_KEY_A_SHA256/)
   assert.throws(() => serverKeyConfig({ DATA_API_SERVER_KEY_A_SHA256: hash(keyA), DATA_API_SERVER_KEY_B_SHA256: hash(keyA) }), /differ/)
+  // Slot m is the key apid holds for MCP data tools (ADR-20261129150000).
+  const keyM = 'gdsk_' + 'M'.repeat(43)
+  const withMCP = serverKeyConfig({ DATA_API_SERVER_KEY_A_SHA256: hash(keyA), DATA_API_SERVER_KEY_M_SHA256: hash(keyM), DATA_API_SERVER_KEY_M_PERMISSIONS: '{"version":1,"access":"read"}' })
+  assert.equal(matchServerKey(withMCP, keyM), 'm')
+  assert.equal(withMCP.find(entry => entry.slot === 'm').permissions.access, 'read')
+  assert.throws(() => serverKeyConfig({ DATA_API_SERVER_KEY_B_SHA256: hash(keyB), DATA_API_SERVER_KEY_M_SHA256: hash(keyB) }), /differ/)
   assert.deepEqual(serverSubject(undefined), { subject: null })
   assert.deepEqual(serverSubject('user-1'), { subject: 'user-1' })
   for (const value of ['', 'a\nb', 'x'.repeat(limits.serverKeySubjectMaxBytes + 1)]) assert.equal(serverSubject(value).invalid, true)
+})
+
+test('a server key may name a listed MCP agent with a short lowercase name', () => {
+  assert.deepEqual(serverAgent(undefined), { agent: null })
+  assert.deepEqual(serverAgent('support-bot'), { agent: 'support-bot' })
+  for (const value of ['', 'Support', '1bot', 'bot_1', 'a\nb', 'a'.repeat(64)]) assert.equal(serverAgent(value).invalid, true, value)
 })
 
 test('select embedding detection lists relations and rejects shapes it cannot classify', () => {
@@ -220,24 +232,28 @@ test('anonymous budgets apply by default when the owner set no rate limit', asyn
 test('server keys sign server claims, may act for a subject and stay out of browsers', async t => {
   const { state, send } = await fixture(t)
   assert.equal((await send('/rest/v1/notes', { method: 'POST', headers: { Authorization: `Bearer ${keyA}` } })).status, 200)
-  assert.deepEqual(Object.keys(state.calls[0].claims).sort(), ['exp', 'gregale_access', 'gregale_server_key', 'role'])
+  assert.deepEqual(Object.keys(state.calls[0].claims).sort(), ['exp', 'gregale_access', 'gregale_request_id', 'gregale_server_key', 'role'])
   assert.equal(state.calls[0].claims.gregale_access, 'server')
   assert.equal(state.calls[0].claims.gregale_server_key, 'a')
   assert.equal((await send('/rest/v1/rpc/save_note', { method: 'POST', headers: { Authorization: `Bearer ${keyB}`, 'X-Gregale-Subject': 'user-42' } })).status, 200)
   assert.equal(state.calls[1].claims.sub, 'user-42')
   assert.equal(state.calls[1].claims.gregale_server_key, 'b')
+  // A listed MCP agent becomes the gregale_agent claim (ADR-20261205134954).
+  assert.equal((await send('/rest/v1/notes', { headers: { Authorization: `Bearer ${keyA}`, 'X-Gregale-Agent': 'support-bot' } })).status, 200)
+  assert.equal(state.calls.at(-1).claims.gregale_agent, 'support-bot')
   assert.equal((await send('/openapi.json', { headers: { Authorization: `Bearer ${keyA}` } })).status, 200)
   for (const [headers, status, code] of [
     [{ Authorization: `Bearer ${keyA}`, Origin: 'https://app.example' }, 403, 'server_key_browser_forbidden'],
     [{ Authorization: 'Bearer gdsk_' + 'Z'.repeat(43) }, 401, 'token_invalid'],
     [{ Authorization: 'Bearer gdsk_short' }, 401, 'token_invalid'],
     [{ Authorization: `Bearer ${keyA}`, 'X-Gregale-Subject': 'bad\tsubject' }, 401, 'token_invalid'],
+    [{ Authorization: `Bearer ${keyA}`, 'X-Gregale-Agent': 'Bad Agent' }, 401, 'token_invalid'],
   ]) {
     const response = await send('/rest/v1/notes', { headers })
     assert.equal(response.status, status)
     assert.equal(JSON.parse(response.body).code, code)
   }
-  assert.equal(state.calls.length, 3)
+  assert.equal(state.calls.length, 4)
   assert.deepEqual(state.logs.filter(entry => entry.access?.kind === 'server').map(entry => entry.access.server_key_slot).slice(0, 2), ['a', 'b'])
   assert.doesNotMatch(JSON.stringify(state.logs), /gdsk_|user-42/)
 })
@@ -251,9 +267,10 @@ test('server keys are rejected when no slot is configured', async t => {
 
 test('application JWTs cannot claim another access kind or server slot', async t => {
   const { state, send } = await fixture(t)
-  assert.equal((await send('/rest/v1/notes', { headers: { Authorization: 'Bearer header.payload.signature' } })).status, 200)
+  assert.equal((await send('/rest/v1/notes', { headers: { Authorization: 'Bearer header.payload.signature', 'X-Gregale-Agent': 'support-bot' } })).status, 200)
   assert.equal(state.calls[0].claims.gregale_access, 'user')
   assert.equal(state.calls[0].claims.gregale_server_key, undefined)
+  assert.equal(state.calls[0].claims.gregale_agent, undefined, 'only a server key may name an MCP agent')
   assert.equal(state.calls[0].claims.sub, 'private-subject')
 })
 

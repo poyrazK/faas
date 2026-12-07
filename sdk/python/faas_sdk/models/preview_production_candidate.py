@@ -17,16 +17,7 @@ T = TypeVar("T", bound="PreviewProductionCandidate")
 
 @_attrs_define
 class PreviewProductionCandidate:
-    """
-    Attributes:
-        deployment_id (str):
-        revision (int):
-        phase (str):
-        summary (str):
-        url (str):
-        release_evidence (ReleaseEvidence | Unset): Release checks and a separate snapshot of current traffic for a
-            public HTTP app's default production scope.
-    """
+    """The immutable candidate selected for promotion after preview verification."""
 
     deployment_id: str
     revision: int
@@ -34,6 +25,7 @@ class PreviewProductionCandidate:
     summary: str
     url: str
     release_evidence: ReleaseEvidence | Unset = UNSET
+    """Release checks and a separate snapshot of current traffic for a public HTTP app's default production scope."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

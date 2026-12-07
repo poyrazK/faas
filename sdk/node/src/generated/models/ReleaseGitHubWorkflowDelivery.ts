@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseGitHubProductionSmoke } from './ReleaseGitHubProductionSmoke.js';
+/**
+ * The saved delivery status for a release verification workflow.
+ */
 export type ReleaseGitHubWorkflowDelivery = {
   status: string;
   event_id: string;

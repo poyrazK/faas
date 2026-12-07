@@ -18,10 +18,13 @@ T = TypeVar("T", bound="PreviewRequestTrace")
 
 @_attrs_define
 class PreviewRequestTrace:
+    """Correlation data for an individual request captured by the preview gateway."""
+
     request_id: str
     trace_id: str
     status: PreviewRequestTraceStatus
     lookup: PreviewRequestLookup | Unset = UNSET
+    """The app, workload, deployment and request identifiers used to retrieve retained preview diagnostics."""
     evidence_url: str | Unset = UNSET
     """Signed-in dashboard link for the captured request."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

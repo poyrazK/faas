@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProductionReplay } from './ProductionReplay.js';
+/**
+ * The baseline and candidate replay results for a retained production request.
+ */
 export type ProductionReplayComparison = {
   comparison_id: string;
   app: string;

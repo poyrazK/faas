@@ -19,15 +19,21 @@ T = TypeVar("T", bound="PreviewRouteComparison")
 
 @_attrs_define
 class PreviewRouteComparison:
+    """The verdict and recorded responses from checking the same route on two preview deployments."""
+
     app_id: str
     workload_app_id: str
     before: PreviewRouteObservation
+    """An HTTP observation tied to one deployment and commit."""
     after: PreviewRouteObservation
+    """An HTTP observation tied to one deployment and commit."""
     recovered: bool
     """The selected release returned a 2xx response."""
     comparison_url: str
     publication: PreviewRoutePublication | Unset = UNSET
+    """The tracking result for a preview route comparison handed off to a release."""
     production: PreviewRouteProduction | Unset = UNSET
+    """Production serving evidence associated with the verified preview route."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

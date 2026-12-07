@@ -33,10 +33,19 @@ type RollbackOperation struct {
 	ServingVerification *PromotionServingVerification `json:"serving_verification,omitempty"`
 	// Plain rollbacks (ADR-1446) also report what started them
 	// (manual, auto_5xx, alert), the measured time from request to serving,
-	// and a failure detail. Checked rollbacks leave these empty.
-	Trigger    string `json:"trigger,omitempty"`
-	RecoveryMS *int64 `json:"recovery_ms,omitempty"`
-	Error      string `json:"error,omitempty"`
+	// and a failure detail. Event-watch checked rollbacks also report their trigger.
+	Trigger    string               `json:"trigger,omitempty"`
+	RecoveryMS *int64               `json:"recovery_ms,omitempty"`
+	Error      string               `json:"error,omitempty"`
+	Cache      *RollbackCacheStatus `json:"cache,omitempty"`
+}
+
+// RollbackCacheStatus tracks background cache work for this production cutover.
+type RollbackCacheStatus struct {
+	Status          string `json:"status"`
+	ReceiptID       string `json:"receipt_id,omitempty"`
+	FirstFreshHitMS *int64 `json:"first_fresh_hit_ms,omitempty"`
+	FirstHitState   string `json:"first_hit_state,omitempty"`
 }
 
 // CheckedRequest reconstructs the request bound to an exact checked rollback.

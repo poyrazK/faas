@@ -11,18 +11,23 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/release"
-	"github.com/onebox-faas/faas/pkg/apid/releasediff"
 	"github.com/onebox-faas/faas/pkg/apid/releasetimeline"
 	"github.com/onebox-faas/faas/pkg/dashboard"
 	"github.com/onebox-faas/faas/pkg/httpsec"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+const releaseTimelineDeploymentsMax = 500
+
 // getReleaseTimeline serves GET /v1/deployments/{id}/timeline.
 func (s *server) getReleaseTimeline(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	w.Header().Set("Cache-Control", "no-store")
 	d, app, ok := s.loadCanaryDeployment(w, r, acct)
 	if !ok {
+		return
+	}
+	if problem := s.authorizeNamedApp(r, acct, app); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	timeline, err := s.releaseTimeline(r.Context(), app, d)
@@ -41,11 +46,31 @@ func (s *server) releaseTimeline(ctx context.Context, app state.App, d state.Dep
 	if err != nil {
 		return api.ReleaseTimeline{}, err
 	}
-	in := releasetimeline.Inputs{Deployment: s.withRolloutHold(ctx, s.deploymentResponse(ctx, d, app)), App: app.Slug,
+	in := releasetimeline.Inputs{EventLossWatch: s.releaseEventLossWatch(ctx, d.ID), EventExecutionWatch: s.releaseEventExecutionWatch(ctx, d.ID),
+		EventHandlerCheck: s.releaseEventHandlerCheck(ctx, d.ID),
+		Deployment:        s.withRolloutHold(ctx, s.deploymentResponse(ctx, d, app)), App: app.Slug,
+		EventRecovery:      s.releaseEventRecoveryStatus(ctx, app, d.ID),
 		AutoRollbackReason: d.LastAutoRollbackReason, Watched: d.RollbackOn5xx, WatchWindow: api.PostReleaseWatchWindow,
 		AuditTruncated: len(rows) > api.ReleaseTimelineAuditRowsMax, Actor: s.releaseActorNamer(ctx), Now: timeNow()}
+	in.Deployment.CanaryCachePreparation = s.canaryCachePreparationView(ctx, d)
 	if in.AuditTruncated {
 		rows = rows[:api.ReleaseTimelineAuditRowsMax]
+	}
+	if store, ok := s.store.(state.ReleaseEventRoutingWatchStore); ok {
+		incidents, err := store.ListReleaseEventRoutingIncidents(ctx, d.ID, api.ReleaseTimelineAuditRowsMax+1)
+		if err != nil {
+			return api.ReleaseTimeline{}, err
+		}
+		in.AuditTruncated = in.AuditTruncated || len(incidents) > api.ReleaseTimelineAuditRowsMax
+		in.EventRoutingIncidents = incidents[:min(len(incidents), api.ReleaseTimelineAuditRowsMax)]
+	}
+	if store, ok := s.store.(state.ReleaseEventRoutingReceiptWatchStore); ok {
+		watches, err := store.ListReleaseEventRoutingReceiptWatches(ctx, app.AccountID, app.ID, d.ID, api.ReleaseTimelineAuditRowsMax+1)
+		if err != nil {
+			return api.ReleaseTimeline{}, err
+		}
+		in.AuditTruncated = in.AuditTruncated || len(watches) > api.ReleaseTimelineAuditRowsMax
+		in.EventRoutingReceiptWatches = watches[:min(len(watches), api.ReleaseTimelineAuditRowsMax)]
 	}
 	for _, row := range rows {
 		in.Audit = append(in.Audit, releasetimeline.AuditRow{ID: row.ID, At: row.At, Kind: string(row.Kind), Actor: row.Actor, Data: row.Data})
@@ -59,10 +84,10 @@ func (s *server) releaseTimeline(ctx context.Context, app state.App, d state.Dep
 			logCustomerFailure(s.log, "read rollback outcome for release timeline", err)
 		}
 	}
-	if releases, err := s.store.ListDeploymentsForApp(ctx, app.ID, releaseDiffDeploymentsMax, 0); err != nil {
+	if releases, err := s.store.ListDeploymentsForApp(ctx, app.ID, releaseTimelineDeploymentsMax, 0); err != nil {
 		logCustomerFailure(s.log, "list deployments for release timeline", err)
 	} else {
-		in.Stable, in.ReplacedBy = stableRelease(releases, d), replacingRelease(releases, d)
+		in.Stable, in.ReplacedBy = s.stableRelease(ctx, releases, d), replacingRelease(releases, d)
 	}
 	if _, status, err := s.releaseApprovalState(ctx, app, d); err != nil {
 		logCustomerFailure(s.log, "read release approval for release timeline", err)
@@ -80,7 +105,7 @@ func (s *server) releaseTimeline(ctx context.Context, app state.App, d state.Dep
 // stableRelease is the release a canary in flight returns traffic to on
 // abort: the newest earlier live release of its scope that still serves.
 // Otherwise it is the release this one replaced.
-func stableRelease(releases []state.Deployment, d state.Deployment) *releasetimeline.Release {
+func (s *server) stableRelease(ctx context.Context, releases []state.Deployment, d state.Deployment) *releasetimeline.Release {
 	var best *state.Deployment
 	for i, other := range releases {
 		if other.ID == d.ID || deploymentScope(other.Scope) != deploymentScope(d.Scope) || !other.CreatedAt.Before(d.CreatedAt) ||
@@ -92,11 +117,15 @@ func stableRelease(releases []state.Deployment, d state.Deployment) *releasetime
 		}
 	}
 	if best == nil {
-		prev, ok := releasediff.Predecessor(releases, d)
-		if !ok {
+		prev, err := s.releaseDiffPredecessor(ctx, d)
+		if err != nil {
+			logCustomerFailure(s.log, "read predecessor for release timeline", err)
 			return nil
 		}
-		best = &prev
+		if prev == nil {
+			return nil
+		}
+		best = prev
 	}
 	return &releasetimeline.Release{ID: best.ID, Revision: best.Revision}
 }

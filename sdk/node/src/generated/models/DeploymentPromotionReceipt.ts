@@ -4,7 +4,7 @@
 /* eslint-disable */
 import type { PromotionServingVerifications } from './PromotionServingVerifications.js';
 /**
- * Immutable acceptance of a guarded 100 percent traffic promotion with optional timestamped serving verification.
+ * Immutable acceptance of a guarded traffic promotion or comparison canary start with optional timestamped serving verification.
  */
 export type DeploymentPromotionReceipt = {
   attempt_id: string;

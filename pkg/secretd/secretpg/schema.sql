@@ -91,6 +91,16 @@ CREATE TABLE app_registry_credentials (
     password_encrypted bytea NOT NULL
 );
 
+-- Projection of project_registry_credentials: the credential an app pulls
+-- with when it holds none of its own for the host (ADR-20261205140000).
+CREATE TABLE project_registry_credentials (
+    account_id         uuid  NOT NULL,
+    project_id         uuid  NOT NULL,
+    registry           text  NOT NULL,
+    username           text  NOT NULL,
+    password_encrypted bytea NOT NULL
+);
+
 -- Projection of deployment_image_preparations: the node a deployment's image
 -- preparation runs on, which may pull the app's private images
 -- (ADR-20261110210000 slice 3j-2).
@@ -179,7 +189,12 @@ CREATE TABLE sandbox_sessions (
     placed_node_id text,
     state      text NOT NULL,
     template_id  uuid,
-    image_job_id uuid
+    image_job_id uuid,
+    requires_app_read boolean NOT NULL,
+    pinned_template_rootfs_key text,
+    pinned_registry_rootfs_key text,
+    close_requested_at timestamptz,
+    lease_expires_at timestamptz
 );
 
 CREATE TABLE sandbox_templates (
@@ -219,4 +234,28 @@ CREATE TABLE mcp_listings (
     app_id       uuid  NOT NULL PRIMARY KEY,
     contract     jsonb,
     probe_secret text  NOT NULL DEFAULT ''
+);
+
+-- Projections for `gregale env exec` (ADR-20261128195037 §3): an app's
+-- project, whether that project's environment is protected, and secretd's
+-- record of every developer open.
+CREATE TABLE apps (
+    id         uuid NOT NULL PRIMARY KEY,
+    project_id uuid
+);
+
+CREATE TABLE project_environments (
+    project_id uuid    NOT NULL,
+    slug       text    NOT NULL,
+    protected  boolean NOT NULL DEFAULT false
+);
+
+CREATE TABLE secret_developer_open_audit (
+    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    account_id uuid        NOT NULL,
+    app_id     uuid        NOT NULL,
+    scope      text        NOT NULL,
+    user_id    uuid        NOT NULL,
+    entries    integer     NOT NULL,
+    opened_at  timestamptz NOT NULL DEFAULT now()
 );

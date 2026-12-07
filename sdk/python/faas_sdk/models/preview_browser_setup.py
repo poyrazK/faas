@@ -20,16 +20,16 @@ class PreviewBrowserSetup:
     """Setup and GitHub job status for a preview environment browser check."""
 
     status: str
-    """ Setup state, such as workflow_missing, queued, failed_before_report, or ready_to_require. """
+    """Setup state, such as workflow_missing, queued, failed_before_report, or ready_to_require."""
     next_action: str
-    """ How to continue setup from the current state. """
+    """How to continue setup from the current state."""
     workflow: str | Unset = UNSET
-    """ Repository-relative path to the configured workflow. """
+    """Repository-relative path to the configured workflow."""
     require_command: str | Unset = UNSET
-    """ Command to require the current passing check for the project. """
+    """Command to require the current passing check for the project."""
     github_job: PreviewBrowserJob | Unset = UNSET
-    """ GitHub Actions attempt associated with a selected preview release. Browser check evidence is reported
-    separately. """
+    """GitHub Actions attempt associated with a selected preview release. Browser check evidence is reported
+    separately."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -21,6 +21,8 @@ T = TypeVar("T", bound="ReleaseGitHubProductionSmoke")
 
 @_attrs_define
 class ReleaseGitHubProductionSmoke:
+    """GitHub Actions smoke-check evidence for the promoted release."""
+
     status: ReleaseGitHubProductionSmokeStatus
     attempts: list[ReleaseGitHubProductionSmokeAttempt] | Unset = UNSET
     """Recent GitHub job attempts with the newest first."""

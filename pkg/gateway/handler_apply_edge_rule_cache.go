@@ -78,6 +78,14 @@ func (h *Handler) applyEdgeRuleCache(w http.ResponseWriter, r *http.Request, app
 	if rule == nil {
 		return false, nil
 	}
+	if !isRouteProbe(r.Context()) {
+		rec.cacheActivityAppID, rec.cacheActivityRuleID = app.ID, rule.ID
+	}
+	if rec.cacheCheck != nil {
+		rec.cacheCheck.matchedRuleID = rule.ID
+		rec.cacheCheck.decision = trafficDecisionFrom(r.Context())
+	}
+
 	// Apply the rule's method filter as a defence-in-depth pass:
 	// the matcher already filtered by methods, but a rule with
 	// Methods=nil matches anything and we still want to honour
@@ -109,7 +117,14 @@ func (h *Handler) applyEdgeRuleCache(w http.ResponseWriter, r *http.Request, app
 	// before cache access. Legacy adapters without a routing snapshot retain
 	// the empty dimension for requests that have no version pin.
 	key := responseCacheKeyForRequest(r, app.ID, versionAffinityDeploymentForRequest(h.backend, app.ID, r), rule)
-	outcome, entry := h.responseCache.Get(key)
+	var productionHost string
+	if preparedCacheProductionRequest(r.Context(), app, key.DeploymentID) {
+		productionHost = host
+		if method == http.MethodGet && rec != nil && rec.cacheCheck == nil && !isRouteProbe(r.Context()) {
+			rec.cacheCutoverHost, rec.cacheCutoverDeployment = host, key.DeploymentID
+		}
+	}
+	outcome, entry, reason := h.lookupCacheWithStage(r.Context(), key, productionHost)
 	// Also refuse entries captured before this origin veto was introduced.
 	if entry != nil && responseForbidsSharedCaching(http.Header(entry.header)) {
 		return false, rule
@@ -148,7 +163,12 @@ func (h *Handler) applyEdgeRuleCache(w http.ResponseWriter, r *http.Request, app
 		w.Header().Set("Content-Length", itoaLen(entry.body))
 		h.applyCachedRouteLifecycle(w, r, app, entry)
 		w.WriteHeader(entry.statusCode)
-		_, _ = w.Write(entry.body)
+		written, err := w.Write(entry.body)
+		if entry.wakeRefillUse != nil && method == http.MethodGet && productionHost != "" &&
+			rec.cacheCheck == nil && !isRouteProbe(r.Context()) && err == nil && written == len(entry.body) {
+			//nolint:contextcheck // the refill worker records the completed hit under its own shutdown context.
+			h.observeCacheWakeRefillUse(entry)
+		}
 		rec.status = entry.statusCode
 		rec.Bytes = int64(len(entry.body))
 		h.recordEdgeEgress(r, app, len(entry.body))
@@ -214,11 +234,13 @@ func (h *Handler) applyEdgeRuleCache(w http.ResponseWriter, r *http.Request, app
 		// responsibility of commit 13's
 		// applyEdgeRuleCacheStaleOnError wrapper (called
 		// from the gate-failure branch).
+		rec.cacheWakeReason = cacheWakeExpired
 		recordTrafficCache(r.Context(), "miss")
 		h.metricsIncCacheOutcome(app.ID, "miss")
 		return false, rule
 	case "":
 		// Miss. Fall through to the wake gate.
+		rec.cacheWakeReason = reason
 		recordTrafficCache(r.Context(), "miss")
 		h.metricsIncCacheOutcome(app.ID, "miss")
 		return false, rule

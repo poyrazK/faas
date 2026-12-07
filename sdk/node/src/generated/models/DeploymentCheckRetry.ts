@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The reviewed retry or accepted retry receipt for an exact staged check.
+ */
 export type DeploymentCheckRetry = {
   retry_id: string;
   app: string;

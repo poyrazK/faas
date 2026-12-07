@@ -18,6 +18,8 @@ T = TypeVar("T", bound="PreviewProductionHandoff")
 
 @_attrs_define
 class PreviewProductionHandoff:
+    """A verified preview and its proposed production release handoff."""
+
     preview: str
     app: str
     app_id: str
@@ -34,6 +36,7 @@ class PreviewProductionHandoff:
     production_branch: str | Unset = UNSET
     merge_commit_sha: str | Unset = UNSET
     candidate: PreviewProductionCandidate | Unset = UNSET
+    """The immutable candidate selected for promotion after preview verification."""
     preview_verification_path_matches: bool | Unset = UNSET
     """The requested verification_path has a retained passing check for the exact preview release."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

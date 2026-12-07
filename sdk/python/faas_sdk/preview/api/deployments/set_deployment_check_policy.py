@@ -102,7 +102,8 @@ def sync_detailed(
 
     Args:
         slug (str):
-        body (SetDeploymentCheckPolicyRequest):
+        body (SetDeploymentCheckPolicyRequest): Set which named GitHub jobs must pass before a
+            release can be promoted.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -137,7 +138,8 @@ def sync(
 
     Args:
         slug (str):
-        body (SetDeploymentCheckPolicyRequest):
+        body (SetDeploymentCheckPolicyRequest): Set which named GitHub jobs must pass before a
+            release can be promoted.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -167,7 +169,8 @@ async def asyncio_detailed(
 
     Args:
         slug (str):
-        body (SetDeploymentCheckPolicyRequest):
+        body (SetDeploymentCheckPolicyRequest): Set which named GitHub jobs must pass before a
+            release can be promoted.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -200,7 +203,8 @@ async def asyncio(
 
     Args:
         slug (str):
-        body (SetDeploymentCheckPolicyRequest):
+        body (SetDeploymentCheckPolicyRequest): Set which named GitHub jobs must pass before a
+            release can be promoted.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

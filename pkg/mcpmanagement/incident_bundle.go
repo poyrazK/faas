@@ -35,6 +35,8 @@ type incidentBundleSection struct {
 	ReadFinishedAt string               `json:"read_finished_at,omitempty"`
 	Result         json.RawMessage      `json:"result,omitempty"`
 	Error          *diagnosticReadError `json:"error,omitempty"`
+	retryable      bool
+	retryAt        *time.Time
 }
 
 type incidentRuntimeLogs struct {

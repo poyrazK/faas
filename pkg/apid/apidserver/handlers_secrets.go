@@ -31,6 +31,8 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/envvars"
+	"github.com/onebox-faas/faas/pkg/apid/previewconfig"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -162,7 +164,8 @@ func (s *server) listSecretsInScope(w http.ResponseWriter, r *http.Request, acct
 		out = append(out, api.AppSecretResponse{
 			Key: row.Key, Scope: row.Scope, SecretClass: row.SecretClass,
 			CreatedAt: row.CreatedAt.UTC().Format(time.RFC3339), UpdatedAt: row.UpdatedAt.UTC().Format(time.RFC3339),
-			Kid: row.Kid, ValueHash: displayValueHash(row.AccountID, row.ValueHash),
+			ValueChangedAt: api.SecretValueChangedAt(row.ValueChangedAt, row.UpdatedAt),
+			Kid:            row.Kid, ValueHash: displayValueHash(row.AccountID, row.ValueHash),
 			DeliveryVersion: row.DeliveryVersion, DeliveredVersion: row.DeliveredVersion,
 			DeliveryStatus:               string(row.DeliveryStatus),
 			LastDeliveryAttemptAt:        formatOptionalSecretTime(row.LastDeliveryAttemptAt),
@@ -207,7 +210,8 @@ func writeSecretListAll(w http.ResponseWriter, rows []state.AppSecret, quota int
 		bucket[r.Scope] = append(bucket[r.Scope], api.ScopedAppSecretResponse{
 			Scope: r.Scope, Key: r.Key, SecretClass: r.SecretClass,
 			CreatedAt: r.CreatedAt.UTC().Format(time.RFC3339), UpdatedAt: r.UpdatedAt.UTC().Format(time.RFC3339),
-			Kid: r.Kid, ValueHash: displayValueHash(r.AccountID, r.ValueHash),
+			ValueChangedAt: api.SecretValueChangedAt(r.ValueChangedAt, r.UpdatedAt),
+			Kid:            r.Kid, ValueHash: displayValueHash(r.AccountID, r.ValueHash),
 			DeliveryVersion: r.DeliveryVersion, DeliveredVersion: r.DeliveredVersion,
 			DeliveryStatus:               string(r.DeliveryStatus),
 			LastDeliveryAttemptAt:        formatOptionalSecretTime(r.LastDeliveryAttemptAt),
@@ -297,6 +301,10 @@ func formatOptionalSecretTime(value *time.Time) string {
 func (s *server) setSecret(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	slug := r.PathValue("slug")
 	key := r.PathValue("key")
+	if prob := singleSupabaseBindingWriteProblem(key); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if prob := api.ValidateSecretKey(key); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -318,10 +326,21 @@ func (s *server) setSecret(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, api.ErrValidation("invalid JSON body"))
 		return
 	}
+	replaceKind, prob := envvars.KindCheck(r.Context(), s.store, app, scope, key, false, replaceKindRequested(r))
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	receipt, prob := s.setAppSecret(r, acct, app, scope, key, req)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
+	}
+	if replaceKind {
+		if err := s.envKeyKindReplace(r, acct, app, scope, key, false); err != nil {
+			api.WriteProblem(w, api.ErrCapacity("the sealed value was saved, but the plain value of the key could not be removed; remove it with `gregale env unset --plain`"))
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Key          string                   `json:"key"`
@@ -419,6 +438,9 @@ func (s *server) setAppSecret(r *http.Request, acct state.Account, app state.App
 // HMAC key is a misconfiguration that must surface as a 5xx, not
 // a silently empty value_hash.
 func (s *server) sealAndPersist(c stdctx, acct state.Account, app state.App, scope, key, value, secretClass string, limits api.Limits) *api.Problem {
+	if problem := s.newAppSealedKeyProblem(c, acct.ID, app.ID, scope, key); problem != nil {
+		return problem
+	}
 	ciphertext, kid, valueHash, problem := s.sealSecretValue("app secret", app.AccountID, key, value, limits.SecretValueMaxBytes)
 	if problem != nil {
 		return problem
@@ -538,9 +560,6 @@ func (s *server) deleteSecret(w http.ResponseWriter, r *http.Request, acct state
 	if !ok {
 		return
 	}
-	safeAppSlug := logsanitize.Field(app.Slug)
-	safeAppSlug = strings.ReplaceAll(safeAppSlug, "\n", "")
-	safeAppSlug = strings.ReplaceAll(safeAppSlug, "\r", "")
 	scope, _, prob := s.appScopeFromQuery(r, app, false /* allowAll */)
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -552,7 +571,7 @@ func (s *server) deleteSecret(w http.ResponseWriter, r *http.Request, acct state
 	if err != nil {
 		s.abandonConfigChange(r.Context(), change)
 		if errors.Is(err, state.ErrNotFound) {
-			api.WriteProblem(w, api.ErrSecretNotFound(key))
+			s.deleteMissingSecret(w, r, acct, app, scope, key)
 			return
 		}
 		if errors.Is(err, state.ErrConflict) {
@@ -564,28 +583,56 @@ func (s *server) deleteSecret(w http.ResponseWriter, r *http.Request, acct state
 	}
 	// ADR-1451: deletion is revocation; a guard never restores it.
 	s.finishConfigChange(r.Context(), change, state.ConfigSourceSecretDelete, key, true)
-	if removesPreviewCopy {
-		s.removeFromPRPreviews(r.Context(), acct, app, previewRemoval)
-	}
-	if key == "DATA_API_USAGE_URL" {
-		s.forgetDataAPIAccess(r.Context(), acct.ID, app.ID)
-	}
-	invalidated, err := s.invalidateAppSnapshots(r.Context(), app.ID)
-	if err != nil {
-		s.log.Error("secret delete: invalidate snapshots", "app", safeAppSlug, "err", err)
-		s.audit.Emit(r.Context(), "secret.snapshot_invalidation_failed", &acct.ID, map[string]any{
-			"app_id": app.ID, "scope": scope, "name": key, "operation": "delete",
-		})
+	if err := s.afterSecretRevocation(r.Context(), acct, app, scope, key, revocation.ID, previewRemoval, removesPreviewCopy); err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not invalidate application snapshots"))
 		return
 	}
-	s.recordSecretDeleteEvents(r.Context(), acct, app, scope, key, invalidated, revocation.ID)
+	// Purge last, so a failure here never skips the revocation's snapshot
+	// and preview cleanup above.
+	if err := s.purgeSecretHistory(r, acct, app, scope, key); err != nil {
+		api.WriteProblem(w, api.ErrCapacity("secret deleted, but its retained versions could not be purged; retry the delete with purge_history=true"))
+		return
+	}
 	if prefersSecretRevocationRepresentation(r.Header.Get("Prefer")) {
 		w.Header().Set("Preference-Applied", "return=representation")
 		writeJSON(w, http.StatusOK, secretRevocationResponse(revocation))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// deleteMissingSecret answers a delete of a key that is not set: a key
+// removed earlier can still have its history purged after a leak
+// (ADR-20261128195037 §2.5); otherwise it is secret_not_found.
+func (s *server) deleteMissingSecret(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, scope, key string) {
+	if wantsSecretHistoryPurge(r) {
+		s.purgeRemovedSecretHistory(w, r, acct, app, scope, key)
+		return
+	}
+	api.WriteProblem(w, api.ErrSecretNotFound(key))
+}
+
+// afterSecretRevocation runs what every removal of a sealed value needs once
+// the row is revoked: the PR preview copies go, Data API access is forgotten
+// with its URL, the app's snapshots are invalidated, and the revocation is
+// recorded. deleteSecret and a replace_kind write share it.
+func (s *server) afterSecretRevocation(ctx context.Context, acct state.Account, app state.App, scope, key, revocationID string, previewRemoval previewconfig.Removal, removesPreviewCopy bool) error {
+	if removesPreviewCopy {
+		s.removeFromPRPreviews(ctx, acct, app, previewRemoval)
+	}
+	if key == "DATA_API_USAGE_URL" {
+		s.forgetDataAPIAccess(ctx, acct.ID, app.ID)
+	}
+	invalidated, err := s.invalidateAppSnapshots(ctx, app.ID)
+	if err != nil {
+		s.log.Error("secret delete: invalidate snapshots", "app", logsanitize.Field(app.Slug), "err", err)
+		s.audit.Emit(ctx, "secret.snapshot_invalidation_failed", &acct.ID, map[string]any{
+			"app_id": app.ID, "scope": scope, "name": key, "operation": "delete",
+		})
+		return err
+	}
+	s.recordSecretDeleteEvents(ctx, acct, app, scope, key, invalidated, revocationID)
+	return nil
 }
 
 func (s *server) recordSecretDeleteEvents(ctx context.Context, acct state.Account, app state.App, scope, key string, invalidated int, revocationID string) {

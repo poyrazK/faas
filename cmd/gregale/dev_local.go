@@ -97,7 +97,7 @@ func cmdDevLocal(args []string) int {
 	noRemote := fs.Bool("no-remote", false, "do not connect to the developer session's database and buckets")
 	offline := fs.Bool("offline", false, "run Postgres and buckets in Docker instead of using the developer session")
 	postgres := fs.Bool("postgres", false, "with --offline, start Postgres and set DATABASE_URL")
-	reset := fs.Bool("reset", false, "with --offline, wipe the local database and bucket files first")
+	reset := fs.Bool("reset", false, "with --offline (or in a Compose project), wipe the local datastore data first")
 	sleepScale := fs.Float64("workflow-sleep-scale", 0, "multiply workflow sleeps and event timeouts by this (0: sleeps finish at once, waits last until an event)")
 	var buckets devBucketNames
 	fs.Var(&buckets, "bucket", "with --offline, a local bucket; repeatable")
@@ -123,6 +123,10 @@ func cmdDevLocal(args []string) int {
 	}
 	if reproducing && *name != "" {
 		return printErr("Invalid flags", errors.New("--from-preview runs locally without a developer session; omit --name"))
+	}
+	if dir, err := devLocalDir(*sourcePath); !reproducing && err == nil && devComposeApplies(dir) {
+		return cmdDevLocalCompose(fs, dir, devComposeFlags{sourcePath: *sourcePath, name: *name, port: *port,
+			offline: *offline, reset: *reset, noRemote: *noRemote, noReload: *noReload}, *envFile)
 	}
 	if (*postgres || len(buckets) > 0 || *reset) && !*offline {
 		return printErr("Invalid flags", errors.New("--postgres, --bucket and --reset go with --offline; without it the developer session's database and buckets are used"))
@@ -336,6 +340,52 @@ func cmdDevLocal(args []string) int {
 	<-watchDone
 	_, _ = fmt.Fprintln(osStdout, "\nStopped.")
 	return 0
+}
+
+// cmdDevLocalCompose runs `dev --local` in a Compose project
+// (ADR-20261202123558) with the flags it takes.
+func cmdDevLocalCompose(fs *flag.FlagSet, dir string, flags devComposeFlags, envFile string) int {
+	set := flagSetWasSet(fs)
+	for _, name := range []string{"watch-command", "workflow-sleep-scale", "postgres", "bucket"} {
+		if set[name] {
+			return printErr("Invalid flags", fmt.Errorf("--%s is for a single app or functions; in a Compose project each service runs as it is declared (use --offline to run its datastores locally)", name))
+		}
+	}
+	if flags.name != "" && (flags.offline || flags.noRemote) {
+		return printErr("Invalid flags", errors.New("--name picks the developer session to connect to; it does nothing with --offline or --no-remote"))
+	}
+	if flags.offline && flags.noRemote {
+		return printErr("Invalid flags", errors.New("--offline already skips the developer session; drop --no-remote"))
+	}
+	if flags.port < 0 || flags.port > 65535 {
+		return printErr("Invalid port", errors.New("--port must be between 0 and 65535"))
+	}
+	_, envPath, _, err := devLocalInputs(flags.sourcePath, envFile, set["env-file"])
+	if err != nil {
+		return printErr("Could not start locally", err)
+	}
+	flags.dir, flags.envPath, flags.out, flags.errOut = dir, envPath, osStdout, osStderr
+	ctx, stop := signal.NotifyContext(context.Background(), testTerminationSignals()...)
+	defer stop()
+	if err := cmdDevCompose(ctx, flags); err != nil {
+		return printErr("Could not run the Compose project", err)
+	}
+	return 0
+}
+
+// devLocalDir is the absolute project directory of --path.
+func devLocalDir(sourcePath string) (string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	dir := sourcePath
+	if dir == "" {
+		dir = cwd
+	} else if !filepath.IsAbs(dir) {
+		dir = filepath.Join(cwd, dir)
+	}
+	return filepath.Abs(dir)
 }
 
 // devLocalInputs resolves the project directory and reads the --env-file

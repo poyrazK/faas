@@ -21,12 +21,15 @@ import (
 )
 
 // mcpCandidate is a gateway serving one candidate whose MCP endpoint lists
-// tools; with token set it answers 401 to any other bearer.
+// tools; with token set it answers 401 to any other bearer. callResult,
+// when set, answers tools/call (ADR-20261129075023 behavior checks).
 type mcpCandidate struct {
-	mu    sync.Mutex
-	tools string
-	token string
-	calls int
+	mu         sync.Mutex
+	tools      string
+	token      string
+	calls      int
+	callResult string
+	toolCalls  []string
 }
 
 func (c *mcpCandidate) handler(candidateID string) http.Handler {
@@ -48,6 +51,9 @@ func (c *mcpCandidate) handler(candidateID string) http.Handler {
 		var req struct {
 			ID     int    `json:"id"`
 			Method string `json:"method"`
+			Params struct {
+				Name string `json:"name"`
+			} `json:"params"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		w.Header().Set("Content-Type", "application/json")
@@ -58,6 +64,16 @@ func (c *mcpCandidate) handler(candidateID string) http.Handler {
 			result = fmt.Sprintf(`{"supportedVersions":[%q],"capabilities":{"tools":{}}}`, mcphosting.ProtocolVersion)
 		case "tools/list":
 			result = `{"tools":` + tools + `}`
+		case "tools/call":
+			c.mu.Lock()
+			c.toolCalls = append(c.toolCalls, req.Params.Name)
+			result = c.callResult
+			c.mu.Unlock()
+			if result == "" {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"error":{"code":-32601,"message":"no"}}`, req.ID)
+				return
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"error":{"code":-32601,"message":"no"}}`, req.ID)

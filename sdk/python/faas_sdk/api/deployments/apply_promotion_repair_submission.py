@@ -100,13 +100,13 @@ def sync_detailed(
 ) -> Response[Problem | PromotionRepairSubmission]:
     """Publish the exact approved repair review as a GitHub draft.
 
-     Requires pull request write permission for the bound GitHub installation. Agent writes use the
-    existing approval gate.
+     Agent writes use the existing approval gate. GitHub requires pull request write access and, for
+    managed branches, contents write access.
 
     Args:
         slug (str):
         attempt_id (str):
-        body (RepairSubmissionApply):
+        body (RepairSubmissionApply): Apply the exact approved repair draft review.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -138,13 +138,13 @@ def sync(
 ) -> Problem | PromotionRepairSubmission | None:
     """Publish the exact approved repair review as a GitHub draft.
 
-     Requires pull request write permission for the bound GitHub installation. Agent writes use the
-    existing approval gate.
+     Agent writes use the existing approval gate. GitHub requires pull request write access and, for
+    managed branches, contents write access.
 
     Args:
         slug (str):
         attempt_id (str):
-        body (RepairSubmissionApply):
+        body (RepairSubmissionApply): Apply the exact approved repair draft review.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -171,13 +171,13 @@ async def asyncio_detailed(
 ) -> Response[Problem | PromotionRepairSubmission]:
     """Publish the exact approved repair review as a GitHub draft.
 
-     Requires pull request write permission for the bound GitHub installation. Agent writes use the
-    existing approval gate.
+     Agent writes use the existing approval gate. GitHub requires pull request write access and, for
+    managed branches, contents write access.
 
     Args:
         slug (str):
         attempt_id (str):
-        body (RepairSubmissionApply):
+        body (RepairSubmissionApply): Apply the exact approved repair draft review.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -207,13 +207,13 @@ async def asyncio(
 ) -> Problem | PromotionRepairSubmission | None:
     """Publish the exact approved repair review as a GitHub draft.
 
-     Requires pull request write permission for the bound GitHub installation. Agent writes use the
-    existing approval gate.
+     Agent writes use the existing approval gate. GitHub requires pull request write access and, for
+    managed branches, contents write access.
 
     Args:
         slug (str):
         attempt_id (str):
-        body (RepairSubmissionApply):
+        body (RepairSubmissionApply): Apply the exact approved repair draft review.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

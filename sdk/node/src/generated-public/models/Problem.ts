@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { AgentApprovalPendingInfo } from './AgentApprovalPendingInfo.js';
 import type { BindingCheckReport } from './BindingCheckReport.js';
+import type { EventLossPromotionReport } from './EventLossPromotionReport.js';
 import type { FieldError } from './FieldError.js';
 import type { LogExcerpt } from './LogExcerpt.js';
 import type { MCPToolScanFinding } from './MCPToolScanFinding.js';
@@ -37,6 +38,10 @@ import type { SourceConfigurationPreflight } from './SourceConfigurationPrefligh
  */
 export type Problem = {
   configuration_preflight?: SourceConfigurationPreflight;
+  /**
+   * Retained-event evidence for a rejected guarded promotion.
+   */
+  event_loss_promotion?: EventLossPromotionReport;
   /**
    * The running project rollback identified by a project rollback start conflict.
    */

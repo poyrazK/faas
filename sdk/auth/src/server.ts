@@ -25,6 +25,12 @@ export const DEFAULT_LEEWAY_SECONDS = 60
 // an unknown key ID at most once every 30 seconds.
 const jwksTTLMs = 300_000
 const jwksMinRefetchMs = 30_000
+// Without any keys every token fails, so a failed first fetch (the Auth app
+// waking or restarting) is retried sooner.
+const jwksColdRefetchMs = 5_000
+// A fetch that failed this recently means the Auth app is still down, so
+// callers answer at once instead of waiting behind the next fetch.
+const jwksOutageWindowMs = 60_000
 const maxTokenLength = 16 << 10
 const maxBodyBytes = 64 << 10
 
@@ -152,13 +158,16 @@ export function createVerifier(options: VerifierOptions) {
     return keys
   }
 
-  // refresh fetches the key set at most once every 30 seconds; concurrent
-  // callers share one fetch. A failed refresh keeps cached keys working.
+  // refresh fetches the key set at most once every 30 seconds after the last
+  // fetch ended, or every 5 while no key set has been fetched; concurrent
+  // callers share one fetch. While a fetch failed within the outage window,
+  // callers do not wait for the next one: they get that failure, or the
+  // cached keys, at once. A failed refresh keeps cached keys working.
   function refresh(): Promise<void> {
-    if (now() - attemptAt < jwksMinRefetchMs) return fetching ?? Promise.resolve()
-    attemptAt = now()
+    if (fetching) return lastError && now() - attemptAt < jwksOutageWindowMs ? Promise.resolve() : fetching
+    if (now() - attemptAt < (cached ? jwksMinRefetchMs : jwksColdRefetchMs)) return Promise.resolve()
     fetching = fetchKeys().then(keys => { cached = { keys, fetchedAt: now() }; lastError = null }, err => { lastError = err })
-      .finally(() => { fetching = null })
+      .finally(() => { attemptAt = now(); fetching = null })
     return fetching
   }
 
@@ -169,7 +178,9 @@ export function createVerifier(options: VerifierOptions) {
     await refresh()
     const found = cached?.keys.get(kid)
     if (found) return found
-    if (!cached && lastError) throw new AuthError(lastError.status, lastError.code)
+    // The last fetch failed, so the key may be new: 503, as when no keys are
+    // cached, rather than calling a token we could not check invalid.
+    if (lastError) throw new AuthError(lastError.status, lastError.code)
     throw invalid(`unknown signing key ${kid}`)
   }
 
@@ -311,3 +322,58 @@ export function createClientCredentials(options: ClientCredentialsOptions) {
 }
 
 export type ClientCredentials = ReturnType<typeof createClientCredentials>
+
+export type TestSessionOptions = {
+  /** The Auth app's origin: a staging or preview Auth app, or http://localhost:9999 for `gregale auth dev`. */
+  url: string
+  /** A test email address (under .test, such as ci@shop.test) ... */
+  email?: string
+  /** ... or a test phone number, +1 555 555 0100 to 0199. */
+  phone?: string
+  /** An admin key with users:write (gaak_...); `gregale auth dev` needs none. */
+  adminKey?: string
+  fetch?: typeof fetch
+}
+
+export type TestSession = Readonly<{
+  access_token: string
+  refresh_token: string
+  expires_in: number
+  expires_at?: number
+  token_type: string
+  user: Readonly<{ id: string; email?: string; phone?: string }>
+}>
+
+/**
+ * Signs a test address in without any message and returns its session, for
+ * API tests that skip the sign-in pages (ADR-20261129091127). The user is
+ * created if new. A real Auth app needs test users on, which it allows only
+ * outside production; each test session is a security event there.
+ *
+ *   const { access_token } = await createTestSession({ url, email: 'ci@shop.test', adminKey })
+ */
+export async function createTestSession(options: TestSessionOptions): Promise<TestSession> {
+  const origin = baseURL(options.url)
+  const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis)
+  if ((options.email === undefined) === (options.phone === undefined)) throw new Error('createTestSession needs email or phone')
+  // Only `gregale auth dev` serves plain HTTP (on loopback) and takes no key.
+  const local = new URL(origin).protocol === 'http:'
+  if (!local && !/^gaak_[A-Za-z0-9_-]{43}$/.test(options.adminKey ?? '')) throw new Error('adminKey must be an Auth admin key (gaak_...) with users:write')
+  let response: Response
+  try {
+    response = await fetchImpl(`${origin}/admin/v1/test-sessions`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(options.adminKey ? { Authorization: `Bearer ${options.adminKey}` } : {}) },
+      body: JSON.stringify(options.email !== undefined ? { email: options.email } : { phone: options.phone }),
+    })
+  } catch {
+    throw new AuthError(503, 'auth_unavailable')
+  }
+  let body: (Partial<TestSession> & { code?: unknown }) | null = null
+  try { body = await response.json() } catch { body = null }
+  if (!response.ok || typeof body?.access_token !== 'string') {
+    const code = typeof body?.code === 'string' && /^[a-z0-9_]{1,64}$/.test(body.code) ? body.code : `http_${response.status}`
+    throw new AuthError(response.ok ? 502 : response.status, code)
+  }
+  return body as TestSession
+}

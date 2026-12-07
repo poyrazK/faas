@@ -145,7 +145,7 @@ func waitSandboxCommand(ctx context.Context, client *http.Client, endpoint, toke
 			return nil, errors.New("invalid repair sandbox command receipt")
 		}
 		if !value.Running {
-			if value.ExitCode != 0 || value.Signal != 0 || value.StdoutOffset != int64(len(value.Stdout)) {
+			if value.ExitCode == nil || *value.ExitCode != 0 || value.Signal != 0 || value.StdoutOffset != int64(len(value.Stdout)) {
 				return nil, errors.New("repair sandbox command failed")
 			}
 			return value.Stdout, nil

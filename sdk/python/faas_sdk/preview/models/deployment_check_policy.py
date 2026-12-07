@@ -11,6 +11,8 @@ T = TypeVar("T", bound="DeploymentCheckPolicy")
 
 @_attrs_define
 class DeploymentCheckPolicy:
+    """The revisioned policy for jobs required on a staged release."""
+
     revision: int
     required_checks: list[str]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

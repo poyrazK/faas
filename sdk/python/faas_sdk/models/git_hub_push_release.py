@@ -19,6 +19,8 @@ T = TypeVar("T", bound="GitHubPushRelease")
 
 @_attrs_define
 class GitHubPushRelease:
+    """The release and Actions evidence associated with one exact GitHub push."""
+
     app: str
     app_id: UUID
     repository: str
@@ -26,7 +28,7 @@ class GitHubPushRelease:
     branch: str
     status: str
     terminal: bool
-    """ Whether this snapshot ends the push watch. """
+    """Whether this snapshot ends the push watch."""
     message: str
     delivery_status: str | Unset = UNSET
     skip_reason: str | Unset = UNSET
@@ -35,10 +37,13 @@ class GitHubPushRelease:
     build_id: UUID | Unset = UNSET
     build_status: str | Unset = UNSET
     deployment_ids: list[UUID] | Unset = UNSET
-    """ Exact native deployments when the commit and branch have multiple matches. """
+    """Exact native deployments when the commit and branch have multiple matches."""
     http_check: GitHubPushReleaseCheck | Unset = UNSET
+    """A recorded HTTP check for the deployment associated with a push."""
     actions_run: GitHubPushActionsRun | Unset = UNSET
+    """Details of the GitHub Actions run tied to the selected push."""
     ci_run: GitHubPushActionsRun | Unset = UNSET
+    """Details of the GitHub Actions run tied to the selected push."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -57,7 +57,7 @@ func TestCmdRedisBindExplainsMissingApp(t *testing.T) {
 		notStderr  string
 	}{
 		{name: "existing app is bound", cacheFound: true, appFound: true, wantCode: 0, wantStdout: "Set REDIS_URL on web"},
-		{name: "missing app names the order", cacheFound: true, wantCode: 4, wantStderr: "Deploy it once with `gregale deploy --name web`, then bind the cache and deploy again."},
+		{name: "missing app names the order", cacheFound: true, wantCode: 4, wantStderr: "run `gregale add redis sessions --app web`: it declares the cache in gregale.yaml"},
 		{name: "missing cache is not blamed on the app", wantCode: 4, notStderr: "does not exist yet"},
 	}
 	for _, tt := range tests {
@@ -153,6 +153,13 @@ func TestCmdRedisCLI(t *testing.T) {
 			wantApp: "web", wantCmd: []string{"__gregale_redis_v1__", "sessions.svc.gregale:6379", "PING"},
 			wantCode: 127, wantStderr: "redeploy it",
 		},
+		{
+			// Prod hunt 2026-12-05: the error reply prints once, as redis-cli does.
+			name: "error reply prints once", args: []string{"sessions", "INCR", "name"}, bound: `["web"]`,
+			task:    `{"id":"t1","status":"failed","exit_code":1,"stdout_tail":"(error) ERR value is not an integer\n","failure":{"code":"redis_error","message":"ERR value is not an integer"}}`,
+			wantApp: "web", wantCmd: []string{"__gregale_redis_v1__", "sessions.svc.gregale:6379", "INCR", "name"},
+			wantCode: 1, wantStdout: "(error) ERR value is not an integer\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -188,5 +195,39 @@ func TestCmdRedisCLI(t *testing.T) {
 				t.Fatalf("exit = %d app = %q cmd = %q stdout = %q stderr = %q", code, gotApp, gotCmd, out.String(), stderr.String())
 			}
 		})
+	}
+}
+
+// Prod hunt 2026-12-05: `redis exec --json` printed the whole task record;
+// it prints the reply.
+func TestCmdRedisCLIJSON(t *testing.T) {
+	main.ResetJSONOut(t)
+	(*main.JsonOutput) = true
+	t.Cleanup(func() { (*main.JsonOutput) = false })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/redis/sessions":
+			_, _ = w.Write([]byte(`{"name":"sessions","bound_apps":["web"]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/web/tasks":
+			_, _ = w.Write([]byte(`{"id":"t1","status":"succeeded","exit_code":0,"stdout_tail":"\"v\"\n","command":["__gregale_redis_v1__","sessions.svc.gregale:6379","GET","k"]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_live_test")
+	main.WithCwd(t, t.TempDir())
+	var out bytes.Buffer
+	if code := main.CaptureStdoutSwap(t, &out, func() int { return main.CmdRedis([]string{"cli", "sessions", "GET", "k"}) }); code != 0 {
+		t.Fatalf("exit = %d, want 0", code)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("stdout %q: %v", out.String(), err)
+	}
+	if got["reply"] != `"v"` || got["cache"] != "sessions" || got["app"] != "web" || got["status"] != "succeeded" || got["stdout_tail"] != nil {
+		t.Fatalf("json = %v", got)
 	}
 }

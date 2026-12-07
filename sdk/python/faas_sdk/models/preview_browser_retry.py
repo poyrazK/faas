@@ -28,15 +28,15 @@ class PreviewBrowserRetry:
     workflow: str
     commit_sha: str
     job: PreviewBrowserJob
-    """ GitHub Actions attempt associated with a selected preview release. Browser check evidence is reported
-    separately. """
+    """GitHub Actions attempt associated with a selected preview release. Browser check evidence is reported
+    separately."""
     workloads: list[PreviewBrowserWorkload]
     status: str
-    """ One of planned, accepted, outcome_unknown, attempt_observed, or rejected. """
+    """One of planned, accepted, outcome_unknown, attempt_observed, or rejected."""
     expires_at: datetime.datetime
     next_attempt: int
     attempt_url: str | Unset = UNSET
-    """ GitHub URL for the next attempt after it has been observed. """
+    """GitHub URL for the next attempt after it has been observed."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

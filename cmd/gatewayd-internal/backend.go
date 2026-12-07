@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
@@ -45,6 +46,10 @@ type pgRouter struct {
 	// FAAS_TRAFFIC_AUTHORITATIVE_HOST_POLICY is enabled; fixtures leave it
 	// false to exercise the authoritative snapshot path.
 	cachedHostPolicy bool
+	// wafEmergencyExclusionReadFailures counts failed reads of an app's WAF
+	// emergency exclusions, each of which fails the resolve
+	// (ADR-20261202210153); nil in fixtures.
+	wafEmergencyExclusionReadFailures prometheus.Counter
 }
 
 // snapshotStore returns the authoritative public host snapshot reader, or
@@ -774,6 +779,10 @@ func (r pgRouter) toAppWithDeployment(ctx context.Context, app state.App, exact 
 	if err != nil {
 		return gateway.App{}, false, err
 	}
+	wafEmergencyExclusions, err := r.wafEmergencyExclusions(ctx, app.ID)
+	if err != nil {
+		return gateway.App{}, false, err
+	}
 	requestRateLimitRPS, requestRateLimitBurst := 0, 0
 	if app.RequestRateLimitRPS != nil {
 		requestRateLimitRPS = *app.RequestRateLimitRPS
@@ -787,6 +796,7 @@ func (r pgRouter) toAppWithDeployment(ctx context.Context, app state.App, exact 
 		ResourceOwnerID:              acct.ResourceOrgID,
 		EdgeRuleScope:                edgeRuleScope,
 		SecurityQuarantined:          securityQuarantined,
+		WAFEmergencyExclusions:       wafEmergencyExclusions,
 		Visibility:                   api.NormalizeAppVisibility(app.Visibility),
 		AccountStatus:                string(acct.Status),
 		AccountAbuseHeld:             acct.AbuseHeld(),
@@ -1001,6 +1011,37 @@ func edgeAnswersFromManifest(manifest state.AppManifest) ([]byte, string, bool, 
 // Empty in → empty out (custom-domain-only routing).
 func appsSuffix(domain string) string {
 	return hostidentity.AppsSuffix(domain)
+}
+
+// wafEmergencyExclusions returns the WAF emergency rules the app's owner
+// excluded (ADR-20261202210153). A change notifies app_changed, which drops
+// the app from the cache, so the next request reads them again.
+func (r *pgRouter) wafEmergencyExclusions(ctx context.Context, appID string) ([]string, error) {
+	out, err := wafEmergencyExclusionsFrom(ctx, r.store, appID)
+	if err != nil && r.wafEmergencyExclusionReadFailures != nil {
+		r.wafEmergencyExclusionReadFailures.Inc()
+	}
+	return out, err
+}
+
+// wafEmergencyExclusionsFrom reads the app's WAF emergency rule exclusions
+// (ADR-20261202210153 decision 6). A failed read fails the resolve like any
+// other read of the app: the backend then serves the last-known-good app,
+// exclusions included, within the stale window (ADR-20261027085556), rather
+// than caching the app without the customer's exclusions.
+func wafEmergencyExclusionsFrom(ctx context.Context, reader state.WAFEmergencyExclusionReader, appID string) ([]string, error) {
+	rows, err := reader.ListAppWAFEmergencyExclusions(ctx, appID)
+	if err != nil {
+		return nil, fmt.Errorf("load waf emergency exclusions for app %s: %w", appID, err)
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, row.RuleID)
+	}
+	return out, nil
 }
 
 // invalidator is the slice of gateway.PGBackend the notify loop drives. Declared
@@ -1286,11 +1327,19 @@ func handleDeploymentRouteInvalidation(ctx context.Context, inv invalidator, raw
 	return payload, refreshDeploymentRoute(ctx, inv, payload, log)
 }
 
+func invalidateDeploymentResponseCache(inv invalidator, appID string) {
+	if scoped, ok := inv.(interface{ InvalidateResponseCacheForDeploymentChange(string) }); ok {
+		scoped.InvalidateResponseCacheForDeploymentChange(appID)
+		return
+	}
+	inv.InvalidateResponseCacheByApp(appID)
+}
+
 func refreshDeploymentRoute(ctx context.Context, inv invalidator, payload db.DeploymentRouteChangedPayload, log *slog.Logger) bool {
 	if admission, ok := inv.(interface{ InvalidateWorkloadAdmission(string) }); ok {
 		admission.InvalidateWorkloadAdmission(payload.AppID)
 	}
-	inv.InvalidateResponseCacheByApp(payload.AppID)
+	invalidateDeploymentResponseCache(inv, payload.AppID)
 	// Load the candidate target before publishing its 100% weight into this
 	// process. Reversing this order creates a small 503 window when the old
 	// cached target is assigned zero but the new target is not cached yet.
@@ -1671,10 +1720,9 @@ func handleInvalidation(ctx context.Context, inv invalidator, n db.Notification,
 			// of the gateway process.
 			inv.InvalidateRoutesForApp(p.AppID)
 			inv.ResetApp(p.AppID)
-			// v1 cache lookup happens before target selection, so the
-			// deployment dimension is currently empty. Fence rollout and
-			// traffic changes with an app-wide cache purge.
-			inv.InvalidateResponseCacheByApp(p.AppID)
+			// Clear ordinary cache entries. Prepared groups are fenced by
+			// the exact committed production routing view.
+			invalidateDeploymentResponseCache(inv, p.AppID)
 			// A traffic update can give a previously cold deployment a positive
 			// weight. Re-read running instances before publishing that weight so
 			// a missed instance_changed notification cannot leave the picker

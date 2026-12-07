@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Set which named GitHub jobs must pass before a release can be promoted.
+ */
 export type SetDeploymentCheckPolicyRequest = {
   expected_revision: number;
   /**

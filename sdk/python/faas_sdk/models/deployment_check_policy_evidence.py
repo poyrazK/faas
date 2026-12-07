@@ -20,6 +20,8 @@ T = TypeVar("T", bound="DeploymentCheckPolicyEvidence")
 
 @_attrs_define
 class DeploymentCheckPolicyEvidence:
+    """The policy revision and check results recorded for a particular deployment."""
+
     revision: int
     current_revision: int
     status: DeploymentCheckPolicyEvidenceStatus

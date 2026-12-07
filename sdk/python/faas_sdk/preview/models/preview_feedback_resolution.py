@@ -13,6 +13,8 @@ T = TypeVar("T", bound="PreviewFeedbackResolution")
 
 @_attrs_define
 class PreviewFeedbackResolution:
+    """The replacement deployment and commit that resolve a feedback thread."""
+
     commit_sha: str
     deployment_id: UUID
     resolved_at: datetime.datetime

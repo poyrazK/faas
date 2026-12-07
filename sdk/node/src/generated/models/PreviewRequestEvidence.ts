@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { DebugEvidenceLogLine } from './DebugEvidenceLogLine.js';
 import type { PreviewRequestLookup } from './PreviewRequestLookup.js';
+/**
+ * Captured HTTP evidence and correlated runtime logs for one private preview request.
+ */
 export type PreviewRequestEvidence = (PreviewRequestLookup & {
   app_id: string;
   workload_app_id: string;

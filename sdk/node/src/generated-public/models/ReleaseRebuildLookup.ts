@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ReleasePreview } from './ReleasePreview.js';
 import type { ReleaseRebuildChoice } from './ReleaseRebuildChoice.js';
+/**
+ * Authorized preview evidence or rebuild choices resolved from a release link.
+ */
 export type ReleaseRebuildLookup = {
   source_url: string;
   /**

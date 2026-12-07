@@ -3,13 +3,17 @@ package sched
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apisupabase"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -20,6 +24,102 @@ type runtimeDeploymentValues struct {
 	MainSecrets sealedEnvDelivery
 	ConfigFence state.RuntimeAppConfigFence
 	Inputs      state.RuntimeConfigInputs
+}
+
+// releaseDiffConfig uses the primary workload inputs sent to vmmd. Project
+// configuration is already precedence-filtered; a delivered secret also
+// shadows a plaintext variable with the same guest key.
+func (values runtimeDeploymentValues) releaseDiffConfig() *state.DeploymentRuntimeConfig {
+	config := &state.DeploymentRuntimeConfig{
+		Variables: make(map[string]state.DeploymentRuntimeConfigEntry),
+		Secrets:   make(map[string]state.DeploymentRuntimeConfigEntry),
+		Postgres:  values.releasePostgresBindings(false),
+	}
+	for _, row := range values.Snapshot.Inherited {
+		config.Variables[row.Key] = state.DeploymentRuntimeConfigEntry{Origin: api.ReleaseDiffProjectEnvironmentConfig,
+			Fingerprint: releaseConfigFingerprint("variable", values.Snapshot.AppID, row.Key, row.Value)}
+	}
+	for key, value := range values.Inputs.Variables {
+		config.Variables[key] = state.DeploymentRuntimeConfigEntry{Origin: api.ReleaseDiffAppConfig,
+			Fingerprint: releaseConfigFingerprint("variable", values.Snapshot.AppID, key, value)}
+	}
+	appSecrets := make(map[string]state.AppSecret, len(values.Snapshot.Secrets))
+	for _, row := range values.Snapshot.Secrets {
+		appSecrets[row.Key] = row
+	}
+	projectSecrets := make(map[string]state.ProjectEnvironmentSecret, len(values.Snapshot.InheritedSecrets))
+	for _, row := range values.Snapshot.InheritedSecrets {
+		projectSecrets[row.Key] = row
+	}
+	for _, entry := range values.MainSecrets.Entries {
+		// Use the scoped version and creation identity, never secret values,
+		// ciphertext, or value hashes. Including identity catches re-creation
+		// at version one and changes to an alias's selected source.
+		if ref, ok := values.MainSecrets.References[entry.Key]; ok {
+			row, found := appSecrets[strings.TrimPrefix(ref, api.SecretRefPrefix)]
+			if !found {
+				return &state.DeploymentRuntimeConfig{}
+			}
+			config.Secrets[entry.Key] = state.DeploymentRuntimeConfigEntry{Origin: api.ReleaseDiffAppConfig,
+				Fingerprint: releaseConfigFingerprint("app secret", row.AppID, row.Scope, row.Key, row.CreatedAt.UTC(), row.SecretVersion)}
+		} else {
+			row, found := projectSecrets[entry.Key]
+			if !found {
+				return &state.DeploymentRuntimeConfig{}
+			}
+			config.Secrets[entry.Key] = state.DeploymentRuntimeConfigEntry{Origin: api.ReleaseDiffProjectEnvironmentConfig,
+				Fingerprint: releaseConfigFingerprint("project secret", row.ProjectID, row.EnvironmentSlug, row.Key, row.CreatedAt.UTC(), row.SecretVersion)}
+		}
+		delete(config.Variables, entry.Key)
+	}
+	return config
+}
+
+func (values runtimeDeploymentValues) releasePostgresBindings(migration bool) state.ReleasePostgresBindings {
+	// Frozen secret sets do not carry the resource identity of the sealed row.
+	if values.Snapshot.ReleaseSecretsPinned {
+		return nil
+	}
+	rows := make(map[string]state.AppSecret, len(values.Snapshot.Secrets))
+	for _, row := range values.Snapshot.Secrets {
+		rows[row.Key] = row
+	}
+	bindings := make(state.ReleasePostgresBindings)
+	for _, entry := range values.MainSecrets.Entries {
+		key := entry.Key
+		ref, ok := values.MainSecrets.References[key]
+		if !ok {
+			continue
+		}
+		row, found := rows[strings.TrimPrefix(ref, api.SecretRefPrefix)]
+		if !found {
+			return nil
+		}
+		if row.ManagedPostgresBindingID == "" {
+			continue
+		}
+		if row.ManagedPostgresAccess == "" {
+			return nil
+		}
+		if (row.ManagedPostgresAccess == "migration") != migration {
+			continue
+		}
+		if row.ManagedPostgresDatabaseID == "" {
+			return nil
+		}
+		bindings[key] = state.ReleasePostgresBinding{
+			DatabaseID: row.ManagedPostgresDatabaseID, DatabaseName: row.ManagedPostgresDatabaseName,
+			Access: row.ManagedPostgresAccess, BindingID: row.ManagedPostgresBindingID,
+			CredentialGeneration: row.ManagedCredentialGeneration,
+		}
+	}
+	return bindings
+}
+
+func releaseConfigFingerprint(parts ...any) string {
+	raw, _ := json.Marshal(parts)
+	digest := sha256.Sum256(raw)
+	return hex.EncodeToString(digest[:])
 }
 
 func runtimeValuesHaveEphemeralSecrets(snapshot state.RuntimeAppValuesSnapshot) bool {
@@ -36,7 +136,13 @@ func (e *Engine) loadRuntimeDeploymentValues(ctx context.Context, app state.App,
 }
 
 func (e *Engine) loadRuntimeDeploymentValuesForTask(ctx context.Context, app state.App, dep state.Deployment, release bool) (runtimeDeploymentValues, error) {
-	return buildRuntimeDeploymentValues(app, dep, e.readRuntimeDeploymentInputs(ctx, app.AccountID, dep), release)
+	reads := e.readRuntimeDeploymentInputs(ctx, app.AccountID, dep)
+	if reads.snapshotErr == nil {
+		if err := apisupabase.CheckBinding(ctx, e.store, app, reads.snapshot); err != nil {
+			return runtimeDeploymentValues{}, err
+		}
+	}
+	return buildRuntimeDeploymentValues(app, dep, reads, release)
 }
 
 // buildRuntimeDeploymentValues checks and assembles the values from their
@@ -72,11 +178,11 @@ func buildRuntimeDeploymentValues(app state.App, dep state.Deployment, reads run
 			return runtimeDeploymentValues{}, fmt.Errorf("invalid runtime secret grant: %w", state.ErrConflict)
 		}
 	}
-	result := runtimeDeploymentValues{Snapshot: snapshot, Inputs: state.RuntimeConfigInputs{Scope: snapshot.Scope, Boundary: boundary, Variables: map[string]string{}, SecretVersions: map[string]int64{}}}
+	result := runtimeDeploymentValues{Snapshot: snapshot, Inputs: state.RuntimeConfigInputs{Scope: snapshot.Scope, Boundary: boundary, ProjectConfig: snapshot.ProjectConfig, Variables: map[string]string{}, SecretVersions: map[string]int64{}}}
 	// ADR-1136: project environment variables sit below the app's own rows,
-	// which the state layer already removed from Inherited. They are not
-	// receipt inputs: freshness compares receipts with app_envs exactly, and a
-	// configuration change stamps the scope instead.
+	// which the state layer already removed from Inherited. Their version is
+	// observation metadata. Freshness still compares the app rows and the
+	// existing scope boundary.
 	for _, row := range snapshot.Inherited {
 		result.APIEnv = append(result.APIEnv, fcvm.APIEnvEntry{Key: row.Key, Value: row.Value})
 	}
@@ -104,10 +210,19 @@ func buildRuntimeDeploymentValues(app state.App, dep state.Deployment, reads run
 	}
 	// ADR-1139: an explicit secret selection is a least-privilege grant and
 	// inherits nothing; otherwise project secrets go first so vmmd lets the
-	// app's own entries win. They are not delivery candidates or receipt
-	// inputs: a change stamps the scope instead.
+	// app's own entries win. Only the inherited key names enter the receipt.
+	inheritedCount := 0
 	if len(refs) == 0 {
+		appSecretCount := len(result.MainSecrets.Entries)
 		result.MainSecrets.Entries = withInheritedProjectSecrets(snapshot.InheritedSecrets, result.MainSecrets.Entries)
+		inheritedCount = len(result.MainSecrets.Entries) - appSecretCount
+	}
+	if result.Inputs.ProjectConfig != nil {
+		result.Inputs.InheritedSecretKeys = make([]string, 0, inheritedCount)
+		for _, entry := range result.MainSecrets.Entries[:inheritedCount] {
+			result.Inputs.InheritedSecretKeys = append(result.Inputs.InheritedSecretKeys, entry.Key)
+		}
+		slices.Sort(result.Inputs.InheritedSecretKeys)
 	}
 	result.MainSecrets.Fence, err = state.NewRuntimeAppSecretFence(snapshot)
 	if err != nil {

@@ -68,7 +68,7 @@ func createRealtimeEndpointForTest(t *testing.T, e apidserver.TestEnv) string {
 	t.Cleanup(teardown)
 	apidserver.MustSeedApp(t, e, "rt-actions")
 	rec := e.Do(t, http.MethodPost, "/v1/apps/rt-actions/realtime/endpoints", api.CreateManagedRealtimeEndpointRequest{
-		CallbackURL: "https://example.com/callback", CallbackAuthToken: "callback-secret",
+		CallbackURL: "https://example.com/callback", CallbackAuthToken: "callback-secret", AuthMode: "none",
 	}, nil)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create endpoint: %d %s", rec.Code, rec.Body)

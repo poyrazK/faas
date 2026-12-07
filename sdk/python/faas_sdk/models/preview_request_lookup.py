@@ -11,12 +11,14 @@ T = TypeVar("T", bound="PreviewRequestLookup")
 
 @_attrs_define
 class PreviewRequestLookup:
+    """The app, workload, deployment and request identifiers used to retrieve retained preview diagnostics."""
+
     app: str
-    """ Production parent app slug. """
+    """Production parent app slug."""
     workload_app: str
-    """ Production workload app slug. """
+    """Production workload app slug."""
     deployment_id: str
-    """ Exact preview deployment UUID. """
+    """Deployment UUID recorded on the retained preview request."""
     request_id: str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

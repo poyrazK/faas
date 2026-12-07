@@ -14,15 +14,17 @@ T = TypeVar("T", bound="PreviewURLInspection")
 
 @_attrs_define
 class PreviewURLInspection:
+    """Select a private preview workload and an app-relative request to inspect."""
+
     url: str
     """Gregale preview URL including the route or exact dashboard preview deployment link."""
     path: str | Unset = UNSET
     """App-relative route when using an exact dashboard preview deployment link."""
     method: PreviewURLInspectionMethod | Unset = "GET"
     trace: bool | Unset = UNSET
-    """Capture request diagnostics for this preview response."""
+    """Capture request diagnostics when issuing the preview URL check."""
     allowed_workload_app_ids: list[str] | Unset = UNSET
-    """Optional app UUIDs that restrict both the preview root and selected workload."""
+    """Optional app UUIDs restricting the preview root and inspected workload."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -84,7 +84,7 @@ func cmdGithubSetup(args []string) int {
 	previewDrafts := fs.Bool("preview-drafts", false, "preview draft pull requests (the default)")
 	noPreviewDrafts := fs.Bool("no-preview-drafts", false, "preview a draft pull request only once it is ready for review")
 	previewServicePolicy := fs.String("preview-service-policy", "", "preview-to-production service calls: deny|allow_marked")
-	previewMode := fs.String("preview-mode", "", "how pull requests are previewed: app (the default) or branch, an environment branch of production per pull request")
+	previewMode := fs.String("preview-mode", "", "how pull requests are previewed: branch, an environment branch of production per pull request (new projects start here where environment branches are enabled), or app, preview apps; neither gets production's secrets, both get the apps' pr-preview values")
 	rootDir := fs.String("root-dir", "", "repository-relative source root for the root workload")
 	ignore := fs.String("ignore", "", "comma-separated ignored change paths")
 	rollout := fs.String("rollout", githubSetupRolloutStandard, "production rollout mode: standard|safe")
@@ -1068,6 +1068,12 @@ func renderGithubSetupReceipt(receipt githubSetupReceipt, existing []byte, exist
 		_, _ = fmt.Fprintf(osStdout, "  preview_services:  %s\n", receipt.Policy.PreviewServicePolicy)
 		if receipt.Policy.PreviewMode != "" {
 			_, _ = fmt.Fprintf(osStdout, "  preview_mode:      %s\n", receipt.Policy.PreviewMode)
+		}
+		if receipt.Policy.PreviewMode == "branch" && receipt.Policy.PreviewEnabled {
+			// A branch preview gets production's plain values and the apps'
+			// pr-preview values and secrets, never production's secrets
+			// (ADR-20261113121342 amendment 2026-12-03b).
+			_, _ = fmt.Fprintln(osStdout, "  note:              where environment branches are enabled, each pull request runs as a branch of production with production's plain values; set its secrets with gregale env set --env pr-preview")
 		}
 		_, _ = fmt.Fprintf(osStdout, "  preview_bots:      %t\n  preview_drafts:    %t\n", receipt.Policy.PreviewBotPRs, receipt.Policy.PreviewDraftPRs)
 	}

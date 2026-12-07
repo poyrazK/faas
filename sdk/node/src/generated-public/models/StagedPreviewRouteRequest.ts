@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The selected candidate and current serving release for a staged route check.
+ */
 export type StagedPreviewRouteRequest = {
   url: string;
   /**

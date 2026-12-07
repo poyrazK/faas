@@ -11,6 +11,8 @@ T = TypeVar("T", bound="RegressionRepairRegistration")
 
 @_attrs_define
 class RegressionRepairRegistration:
+    """Register the original regression and source revision for repair verification."""
+
     pr_number: int
     fix_commit: str
     base_commit: str

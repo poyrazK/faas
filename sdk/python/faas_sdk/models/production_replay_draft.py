@@ -7,7 +7,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..models.production_replay_draft_status import ProductionReplayDraftStatus
+from ..models.production_replay_draft_status import ProductionReplayDraftStatus, check_production_replay_draft_status
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -21,32 +21,26 @@ T = TypeVar("T", bound="ProductionReplayDraft")
 
 @_attrs_define
 class ProductionReplayDraft:
-    """
-    Attributes:
-        comparison_id (UUID):
-        status (ProductionReplayDraftStatus):
-        plan (ProductionReplayDraftPlan | Unset):
-        pull_request_url (str | Unset):
-        preview (str | Unset):
-        deployment_id (UUID | Unset): Exact private preview deployment used as the artifact source.
-        verification (ProductionReplay | Unset):
-        production (ProductionReplayRelease | Unset):
-    """
+    """The saved GitHub draft and its exact source revision."""
 
     comparison_id: UUID
     status: ProductionReplayDraftStatus
     plan: ProductionReplayDraftPlan | Unset = UNSET
+    """The reviewed source and target for publishing a replay repair as a draft."""
     pull_request_url: str | Unset = UNSET
     preview: str | Unset = UNSET
     deployment_id: UUID | Unset = UNSET
+    """Exact private preview deployment used as the artifact source."""
     verification: ProductionReplay | Unset = UNSET
+    """The recorded result of replaying a production request in isolation."""
     production: ProductionReplayRelease | Unset = UNSET
+    """The deployment and source revision linked to a replay repair."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         comparison_id = str(self.comparison_id)
 
-        status = self.status.value
+        status: str = self.status
 
         plan: dict[str, Any] | Unset = UNSET
         if not isinstance(self.plan, Unset):
@@ -100,7 +94,7 @@ class ProductionReplayDraft:
         d = dict(src_dict)
         comparison_id = UUID(d.pop("comparison_id"))
 
-        status = ProductionReplayDraftStatus(d.pop("status"))
+        status = check_production_replay_draft_status(d.pop("status"))
 
         _plan = d.pop("plan", UNSET)
         plan: ProductionReplayDraftPlan | Unset

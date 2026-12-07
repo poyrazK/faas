@@ -49,15 +49,9 @@ class RolloutInvestigationReadyWebhookPayloadRepairLookup:
         )
 
         d = dict(src_dict)
-        tool = check_rollout_investigation_ready_webhook_payload_repair_lookup_tool(
-            d.pop("tool")
-        )
+        tool = check_rollout_investigation_ready_webhook_payload_repair_lookup_tool(d.pop("tool"))
 
-        arguments = (
-            RolloutInvestigationReadyWebhookPayloadRepairLookupArguments.from_dict(
-                d.pop("arguments")
-            )
-        )
+        arguments = RolloutInvestigationReadyWebhookPayloadRepairLookupArguments.from_dict(d.pop("arguments"))
 
         rollout_investigation_ready_webhook_payload_repair_lookup = cls(
             tool=tool,

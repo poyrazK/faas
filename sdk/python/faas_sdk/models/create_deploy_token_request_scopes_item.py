@@ -5,10 +5,10 @@ CreateDeployTokenRequestScopesItem = Literal[
     "apps:read",
     "deploy:write",
     "env:write",
+    "previews:request",
     "secrets:request",
     "storage:manage",
     "usage:read",
-    "previews:request",
 ]
 
 CREATE_DEPLOY_TOKEN_REQUEST_SCOPES_ITEM_VALUES: set[CreateDeployTokenRequestScopesItem] = {
@@ -16,10 +16,10 @@ CREATE_DEPLOY_TOKEN_REQUEST_SCOPES_ITEM_VALUES: set[CreateDeployTokenRequestScop
     "apps:read",
     "deploy:write",
     "env:write",
+    "previews:request",
     "secrets:request",
     "storage:manage",
     "usage:read",
-    "previews:request",
 }
 
 

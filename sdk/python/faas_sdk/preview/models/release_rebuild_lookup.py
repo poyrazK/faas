@@ -18,18 +18,14 @@ T = TypeVar("T", bound="ReleaseRebuildLookup")
 
 @_attrs_define
 class ReleaseRebuildLookup:
-    """
-    Attributes:
-        source_url (str):
-        choices (list[ReleaseRebuildChoice]):
-        more (bool | Unset): Additional accessible receipts match.
-        preview (ReleasePreview | Unset):
-    """
+    """Authorized preview evidence or rebuild choices resolved from a release link."""
 
     source_url: str
     choices: list[ReleaseRebuildChoice]
     more: bool | Unset = UNSET
+    """Additional accessible receipts match."""
     preview: ReleasePreview | Unset = UNSET
+    """One exact PR preview deployment with its readiness and retained evidence."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

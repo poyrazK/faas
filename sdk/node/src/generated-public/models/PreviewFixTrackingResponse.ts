@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The tracked fix revision and current verification of the original preview failure.
+ */
 export type PreviewFixTrackingResponse = {
   preview: string;
   failed_deployment_id: string;

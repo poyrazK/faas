@@ -8,7 +8,7 @@ import type { PublishEventBatchResult } from './PublishEventBatchResult.js';
  */
 export type DataAPIChangeEventBatchResponse = {
   /**
-   * The app's producer source
+   * The app's producer source, app.APP_UUID.
    */
   source: string;
   results: Array<PublishEventBatchResult>;

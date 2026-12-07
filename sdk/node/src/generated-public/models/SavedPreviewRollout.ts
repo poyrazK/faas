@@ -5,6 +5,9 @@
 import type { ComparisonRepairRollout } from './ComparisonRepairRollout.js';
 import type { PromotionServingVerification } from './PromotionServingVerification.js';
 import type { ReleaseTrafficSnapshot } from './ReleaseTrafficSnapshot.js';
+/**
+ * A production rollout linked to an existing preview route comparison.
+ */
 export type SavedPreviewRollout = {
   path: string;
   status: string;

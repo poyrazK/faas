@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * An app’s automatic promotion policy and its current progress.
+ */
 export type ReleaseAutomation = {
   mode: 'disabled' | 'enabled' | 'paused';
   generation: number;

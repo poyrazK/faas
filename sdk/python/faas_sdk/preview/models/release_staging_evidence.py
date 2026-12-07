@@ -18,6 +18,8 @@ T = TypeVar("T", bound="ReleaseStagingEvidence")
 
 @_attrs_define
 class ReleaseStagingEvidence:
+    """Saved checks and candidate data for a zero-traffic staged deployment."""
+
     path: str
     status: str
     http_status: int | Unset = UNSET
@@ -25,7 +27,9 @@ class ReleaseStagingEvidence:
     first_failure: str | Unset = UNSET
     browser_run_url: str | Unset = UNSET
     github_check: GitHubReleaseCheckEvidence | Unset = UNSET
+    """The recorded GitHub job verdict associated with a pinned release."""
     check_policy: DeploymentCheckPolicyEvidence | Unset = UNSET
+    """The policy revision and check results recorded for a particular deployment."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

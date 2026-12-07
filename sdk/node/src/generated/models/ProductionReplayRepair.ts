@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ProductionReplayComparison } from './ProductionReplayComparison.js';
+/**
+ * A repair review associated with a production replay comparison.
+ */
 export type ProductionReplayRepair = {
   comparison: ProductionReplayComparison;
   app_id: string;

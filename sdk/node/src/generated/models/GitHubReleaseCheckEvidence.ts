@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The recorded GitHub job verdict associated with a pinned release.
+ */
 export type GitHubReleaseCheckEvidence = {
   workflow: string;
   job: string;

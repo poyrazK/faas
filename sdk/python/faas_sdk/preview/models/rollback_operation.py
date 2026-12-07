@@ -8,19 +8,14 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..models.rollback_operation_status import (
-    RollbackOperationStatus,
-    check_rollback_operation_status,
-)
-from ..models.rollback_operation_trigger import (
-    RollbackOperationTrigger,
-    check_rollback_operation_trigger,
-)
+from ..models.rollback_operation_status import RollbackOperationStatus, check_rollback_operation_status
+from ..models.rollback_operation_trigger import RollbackOperationTrigger, check_rollback_operation_trigger
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.binding_check_finding import BindingCheckFinding
     from ..models.promotion_serving_verification import PromotionServingVerification
+    from ..models.rollback_cache_status import RollbackCacheStatus
 
 
 T = TypeVar("T", bound="RollbackOperation")
@@ -60,13 +55,16 @@ class RollbackOperation:
     verification_path: str | Unset = UNSET
     """App-relative GET checked against the restored release."""
     serving_verification: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
     trigger: RollbackOperationTrigger | Unset = UNSET
-    """What started a plain rollback. Absent for a checked rollback."""
+    """What started a plain rollback or an automatic event-loss checked rollback."""
     recovery_ms: int | Unset = UNSET
     """Milliseconds from the plain rollback request until its target served. Present once a plain rollback is
     complete."""
     error: str | Unset = UNSET
     """Why a failed plain rollback did not restore the previous release; code carries the stable error code."""
+    cache: RollbackCacheStatus | Unset = UNSET
+    """Background cache work tied to the exact production rollback. The traffic switch completes independently."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -135,6 +133,10 @@ class RollbackOperation:
 
         error = self.error
 
+        cache: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.cache, Unset):
+            cache = self.cache.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -178,6 +180,8 @@ class RollbackOperation:
             field_dict["recovery_ms"] = recovery_ms
         if error is not UNSET:
             field_dict["error"] = error
+        if cache is not UNSET:
+            field_dict["cache"] = cache
 
         return field_dict
 
@@ -185,6 +189,7 @@ class RollbackOperation:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.binding_check_finding import BindingCheckFinding
         from ..models.promotion_serving_verification import PromotionServingVerification
+        from ..models.rollback_cache_status import RollbackCacheStatus
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -275,6 +280,13 @@ class RollbackOperation:
 
         error = d.pop("error", UNSET)
 
+        _cache = d.pop("cache", UNSET)
+        cache: RollbackCacheStatus | Unset
+        if isinstance(_cache, Unset):
+            cache = UNSET
+        else:
+            cache = RollbackCacheStatus.from_dict(_cache)
+
         rollback_operation = cls(
             id=id,
             app_id=app_id,
@@ -299,6 +311,7 @@ class RollbackOperation:
             trigger=trigger,
             recovery_ms=recovery_ms,
             error=error,
+            cache=cache,
         )
 
         rollback_operation.additional_properties = d

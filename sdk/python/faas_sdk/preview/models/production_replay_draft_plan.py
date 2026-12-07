@@ -11,14 +11,7 @@ T = TypeVar("T", bound="ProductionReplayDraftPlan")
 
 @_attrs_define
 class ProductionReplayDraftPlan:
-    """
-    Attributes:
-        base_branch (str):
-        base_commit (str):
-        fix_commit (str):
-        tested_source_tree (str):
-        fixture_sha256 (str):
-    """
+    """The reviewed source and target for publishing a replay repair as a draft."""
 
     base_branch: str
     base_commit: str

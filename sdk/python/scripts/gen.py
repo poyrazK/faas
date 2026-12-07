@@ -146,6 +146,17 @@ def pre_normalize_spec(spec: Path) -> Path:
         if constraints != [{"required": ["enabled"]}, {"required": ["tls"]}]:
             raise ValueError("UpdateTCPListenerRequest generator adaptation needs review")
         del update["oneOf"]
+    # The two repair modes share the same fields. The generator cannot emit
+    # the boolean and absence predicates of the canonical oneOf as attrs.
+    repair_patch = fixed["components"]["schemas"].get("PromotionRepairPatchRequest", {})
+    modes = repair_patch.get("oneOf")
+    if modes is not None:
+        if modes != [
+            {"required": ["patch"], "properties": {"propose": {"const": False}}},
+            {"required": ["propose"], "properties": {"propose": {"const": True}}, "not": {"required": ["patch"]}},
+        ]:
+            raise ValueError("PromotionRepairPatchRequest generator adaptation needs review")
+        del repair_patch["oneOf"]
     # The pinned generator ignores standalone application/x-ndjson responses.
     # Treat this binary attachment as opaque bytes for generation only; the
     # canonical API continues to return JSONL with its original content type.
@@ -169,6 +180,17 @@ def pre_normalize_spec(spec: Path) -> Path:
         if set(content) != {"application/offset+octet-stream"}:
             raise ValueError("Source upload binary media adaptation needs review")
         append["requestBody"]["content"] = {"application/octet-stream": content["application/offset+octet-stream"]}
+    # Snapshot proofs cover the original RFC3339 strings. Python datetime
+    # would round sub-microsecond timestamps and rewrite the UTC suffix.
+    snapshot = fixed["components"]["schemas"].get("SaveReleasePerformanceSnapshotRequest")
+    if snapshot is not None:
+        properties = snapshot["properties"]
+        comparison = {"$ref": "#/components/schemas/DebugCompareResponse"}
+        if properties["comparison"] != comparison or properties["trace_comparisons"]["items"] != comparison:
+            raise ValueError("Performance snapshot raw comparison adaptation needs review")
+        raw_comparison = {"description": "Original comparison JSON, including timestamp strings and snapshot_proof."}
+        properties["comparison"] = raw_comparison
+        properties["trace_comparisons"]["items"] = raw_comparison
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json", prefix="openapi-", delete=False) as fh:
         tmp = Path(fh.name)
         json.dump(fixed, fh, indent=2, sort_keys=False, default=str)
@@ -1164,6 +1186,7 @@ from .idempotency import (
 )
 from .pre_auth_target import PRE_AUTH_TARGET_HEADER, pre_auth_target_digest
 from .release_context import (
+    GREGALE_ASYNC_HOP_HEADER,
     GREGALE_DEADLINE_MS_HEADER,
     GREGALE_RELEASE_HEADER,
     GREGALE_REQUEST_DEADLINE_HEADER,
@@ -1171,6 +1194,7 @@ from .release_context import (
     AsyncGregaleReleaseTransport,
     GregaleReleaseMiddleware,
     GregaleReleaseTransport,
+    current_gregale_async_hop,
     current_gregale_release,
     current_gregale_request_deadline,
     gregale_request_time_remaining_ms,
@@ -1316,9 +1340,11 @@ __all__ = (
     "with_idempotency_key",
     "mint_idempotency_key",
     "current_idempotency_key",
+    "GREGALE_ASYNC_HOP_HEADER",
     "GREGALE_DEADLINE_MS_HEADER",
     "GREGALE_RELEASE_HEADER",
     "GREGALE_REQUEST_DEADLINE_HEADER",
+    "current_gregale_async_hop",
     "current_gregale_request_deadline",
     "gregale_request_time_remaining_ms",
     "with_gregale_request_context",
@@ -1612,6 +1638,7 @@ from .. import (
     with_idempotency_key,
     mint_idempotency_key,
     current_idempotency_key,
+    GREGALE_ASYNC_HOP_HEADER,
     GREGALE_DEADLINE_MS_HEADER,
     GREGALE_RELEASE_HEADER,
     GREGALE_REQUEST_DEADLINE_HEADER,
@@ -1619,6 +1646,7 @@ from .. import (
     GregaleReleaseMiddleware,
     GregaleReleaseTransport,
     AsyncGregaleReleaseTransport,
+    current_gregale_async_hop,
     current_gregale_release,
     current_gregale_request_deadline,
     gregale_request_time_remaining_ms,

@@ -20,7 +20,7 @@ export type RolloutOutcomeWebhookPayload = {
   finished_at: string;
   path: string;
   /**
-   * Signed-in rollout history path for this attempt.
+   * Authenticated rollout history path associated with the delivered outcome.
    */
   history_path: string;
   verification?: {

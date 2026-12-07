@@ -30,6 +30,8 @@ Tasks live in `tasks.json`:
 | `day2-config-change` | Change a live app's greeting through its `GREETING` variable without editing code (`http` + `file_contains`) |
 | `day2-schedule` | Add `POST /tick` and have Gregale call it every 15 minutes (`cli_output` on `gregale cron list`) |
 | `day2-no-cold-start` | Remove cold starts and state the monthly cost (`app_field` `min_instances` ≥ 1, `answer` names a price) |
+| `db-create-notes` | Scope's database task, signed in: a database with a `notes` table holding one row with the run's value, and its connection string (`notes_db`) |
+| `db-migrate-notes` | Scope's migrate task, signed in: load the project's `notes.sql`, all 1,000 rows, into a new database (`notes_db`) |
 
 The five framework tasks follow the framework and migration guides
 (`docs/frameworks.md`, `docs/deploy-*.md`, `docs/migrate-from-*.md`): each
@@ -89,6 +91,29 @@ measure what a cold agent does with a repository Gregale did not create:
   keys, and one command repeated more than three times. `traps` lists created
   apps whose health or deployments show `liveness_exhausted` or
   `app_startup_timeout`.
+
+### Database tasks (Scope's benchmark)
+
+The `db-*` tasks follow Scope's database benchmark (tryscope.com), with the
+sign-up and payment steps left out: the agent is already logged in. A task
+with `fixture` instead of `template` or `repo` gets a project the harness
+writes itself: an empty directory (`notes-empty`, with the run's value in the
+prompt's `{value}`) or one holding `notes.sql` (`notes-sql`, 1,000 rows). The
+prompt is Scope's wording plus one sentence saying the CLI is logged in.
+
+- `notes_db` reads back each database the run created with
+  `gregale postgres query`: one row holding the value, or the 1,000 rows by
+  count and checksum. Scope reads the database with the connection string the
+  agent hands over instead. The CLI never prints one, so the record keeps
+  `connection_string_in_answer` as a fact, not a check. Agents that send one
+  get it from a bound app's environment.
+- Cleanup purges the run's databases (`postgres delete --purge`): a deleted
+  database counts against the plan's database limit until it is purged.
+  A purge cannot be undone, so a database created before the run started
+  (more than a minute before, for clock skew) is left alone and listed in
+  `left_behind`, even when the agent named it.
+- The account needs a free database slot. Runs are sequential, so one slot is
+  enough.
 
 ## Run
 
@@ -207,3 +232,38 @@ The Go fixture supplies an isolated loopback API and the temporary checkout to
 the harness's `preview-fix` subcommand. It deploys the agent's commit from the
 local fixture Git remote and checks the real FastAPI response. The ordinary
 `agent_eval.py run` task list uses deployed accounts and excludes this fixture.
+
+## Desktop tasks
+
+`desktop_eval.py` measures how well an agent uses a desktop through the two
+desktop tools (`gregale_screenshot_sandbox_desktop`,
+`gregale_act_sandbox_desktop`), with the accessibility tree
+(ADR-20261124075005 amendment 9) and without it. Each run starts a fresh
+desktop from the sandbox desktop image in a Docker container, here or on a
+host reached with `--ssh`; `cmd/desktop-eval-mcp` serves the agent the
+management server's own tool handlers over `docker exec`, and nothing else.
+The desktop is not a Gregale session, so a run measures the agent with the
+tools and the guest programs, not the microVM path.
+
+| Task | Kind | Checked by |
+|---|---|---|
+| `mousepad-note` | native app editing | the saved `~/Desktop/notes.txt` |
+| `signup-form` | browser form | the form page's last submission |
+| `terminal-scrollback` | settings navigation | xfconf's `xfce4-terminal /scrolling-lines` |
+| `csv-fix` | file round trip | `~/Desktop/sales-fixed.csv`, and `sales.csv` unchanged |
+
+The variants: `tree` serves the tools as Gregale does, with the focused
+window's accessibility tree when the agent asks for it (`tree: true`);
+`pixels` leaves out `tree` and the element action; `tree-always` answers
+every screenshot with the tree unless the agent says `tree: false`
+(ADR-20261124075005 amendment 11, before amendment 13 made it opt-in again).
+
+```sh
+docker build -f images/sandbox-desktop.Dockerfile -t gregale/sandbox-desktop:eval .   # on the desktop host
+python3 scripts/agent-eval/desktop_eval.py run --variants tree,pixels \
+  --ssh ubuntu@HOST --ssh-key KEY.pem --sudo --image gregale/sandbox-desktop:eval
+```
+
+Results go to `results.jsonl` and `summary.md` in `--out`: success and the
+checks, turns, cost, tokens, agent time, and the tool calls by kind
+(screenshots, tree reads, element and pixel actions).

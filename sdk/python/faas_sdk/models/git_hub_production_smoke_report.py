@@ -17,6 +17,8 @@ T = TypeVar("T", bound="GitHubProductionSmokeReport")
 
 @_attrs_define
 class GitHubProductionSmokeReport:
+    """GitHub job and response evidence reported for an exact production smoke attempt."""
+
     deployment_id: UUID
     event_id: str
     verification_attempt_id: str

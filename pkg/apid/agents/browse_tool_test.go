@@ -26,6 +26,14 @@ type fakeBrowse struct {
 	calls    int
 	existing bool
 	problem  *api.Problem
+	// egressProxy is the proxy gregale_browser's open named, and
+	// lifetimeS and maxActions its caps.
+	egressProxy           string
+	lifetimeS, maxActions int
+	// captureBodies is open's capture_bodies (ADR-20261206083500).
+	captureBodies bool
+	// dialogs is open's dialogs (ADR-20261206152828).
+	dialogs string
 }
 
 func (f *fakeBrowse) admit(_ context.Context, _ state.Account, url string, maxChars int,

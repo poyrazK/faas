@@ -30,7 +30,7 @@ class PreviewBrowserCheckRequest:
     spec: str | Unset = UNSET
     """Required Playwright spec of a PR preview environment or staged production release."""
     spec_sha256: str | Unset = UNSET
-    """SHA-256 of the committed Playwright spec."""
+    """SHA-256 digest of the Playwright spec used for this browser run."""
     outcome: PreviewBrowserCheckRequestOutcome | Unset = UNSET
     observed_deployment_id: str | Unset = UNSET
     observed_workloads: list[str] | Unset = UNSET

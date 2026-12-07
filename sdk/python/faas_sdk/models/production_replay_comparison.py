@@ -21,13 +21,17 @@ T = TypeVar("T", bound="ProductionReplayComparison")
 
 @_attrs_define
 class ProductionReplayComparison:
+    """The baseline and candidate replay results for a retained production request."""
+
     comparison_id: UUID
     app: str
     promotion_attempt_id: str
     status: ProductionReplayComparisonStatus
     fixture_sha256: str
     baseline: ProductionReplay
+    """The recorded result of replaying a production request in isolation."""
     candidate: ProductionReplay
+    """The recorded result of replaying a production request in isolation."""
     release_diff_path: str
     release_diff_command: str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

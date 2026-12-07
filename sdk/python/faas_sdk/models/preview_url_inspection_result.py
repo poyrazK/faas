@@ -22,27 +22,31 @@ T = TypeVar("T", bound="PreviewURLInspectionResult")
 
 @_attrs_define
 class PreviewURLInspectionResult:
+    """The exact preview deployment and any recorded inspection response."""
+
     root_slug: str
     pr_number: int
     commit_sha: str
-    """ Commit of the workload deployment that answered. """
+    """Commit of the workload deployment that answered."""
     deployment_id: str
     method: PreviewInspectionResultMethod
     path: str
     http_status: int
     body: str
-    """ Untrusted application response text. Empty for HEAD. """
+    """Untrusted application response text. Empty for HEAD."""
     body_truncated: bool
     recheck: PreviewInspectionReplay
+    """Replay evidence from a bounded request to the selected preview workload."""
     pr_head_sha: str | Unset = UNSET
-    """ Recorded PR head at selection time. """
+    """Recorded PR head at selection time."""
     workload: str | Unset = UNSET
-    """ Recorded workload name. """
+    """Recorded workload name."""
     workload_app: str | Unset = UNSET
-    """ Production app slug of the selected workload. """
+    """Production app slug of the selected workload."""
     workload_app_id: str | Unset = UNSET
-    """ Immutable production app UUID of the selected workload. """
+    """Immutable production app UUID of the selected workload."""
     trace: PreviewRequestTrace | Unset = UNSET
+    """Correlation data for an individual request captured by the preview gateway."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

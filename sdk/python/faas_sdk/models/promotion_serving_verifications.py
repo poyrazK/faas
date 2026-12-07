@@ -21,12 +21,17 @@ T = TypeVar("T", bound="PromotionServingVerifications")
 
 @_attrs_define
 class PromotionServingVerifications:
+    """The recorded serving checks associated with a promotion."""
+
     staged_preview_check_id: str | Unset = UNSET
     staged_preview_comparison_url: str | Unset = UNSET
     """Authenticated source link for the saved preview rollout."""
     production: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
     predecessor: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
     comparison_canary: ComparisonCanaryVerification | Unset = _attrs_field(default=UNSET, kw_only=True)
+    """The verification associated with a reviewed comparison canary stage."""
     repairs: PromotionServingVerificationsRepairs | Unset = UNSET
     """Retained exact-route repair proofs keyed by the source promotion attempt, regression incident, or replay
     comparison."""

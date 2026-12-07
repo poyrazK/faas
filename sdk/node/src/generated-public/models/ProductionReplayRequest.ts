@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Select a recorded production request to replay on an exact release.
+ */
 export type ProductionReplayRequest = {
   deployment_id: string;
   /**

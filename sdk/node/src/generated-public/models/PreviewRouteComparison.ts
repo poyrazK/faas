@@ -5,6 +5,9 @@
 import type { PreviewRouteObservation } from './PreviewRouteObservation.js';
 import type { PreviewRouteProduction } from './PreviewRouteProduction.js';
 import type { PreviewRoutePublication } from './PreviewRoutePublication.js';
+/**
+ * The verdict and recorded responses from checking the same route on two preview deployments.
+ */
 export type PreviewRouteComparison = {
   app_id: string;
   workload_app_id: string;

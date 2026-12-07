@@ -34,6 +34,7 @@ class PreviewEnvironmentDiagnosis:
     phase: PreviewEnvironmentDiagnosisPhase
     verification_status: PreviewEnvironmentDiagnosisVerificationStatus
     verification: PreviewVerificationResponse | Unset = UNSET
+    """The response check recorded against a specific preview deployment and commit."""
     workload_verifications: list[PreviewWorkloadVerification] | Unset = UNSET
     """Required native HTTP checks for the selected deployments in a multi-workload PR preview."""
     configuration_preflight: PreviewConfigurationReport | Unset = UNSET

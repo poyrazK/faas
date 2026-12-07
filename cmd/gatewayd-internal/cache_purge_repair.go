@@ -58,6 +58,10 @@ func repairDurableResponseCachePurges(
 		if change.ID <= nextID {
 			continue
 		}
+		if change.Publication {
+			nextID = change.ID
+			continue
+		}
 		if strings.TrimSpace(change.AppID) == "" || (change.PathGlob != "" && change.Tag != "") {
 			return 0, fmt.Errorf("response-cache purge %d has invalid scope", change.ID)
 		}
@@ -130,6 +134,8 @@ func watchDurableResponseCachePurges(
 		baselineReady = true
 	}
 
+	// A new process scans live publications from the beginning to refill L1.
+	var publicationCursor int64
 	poll := time.NewTicker(responseCachePurgePollInterval)
 	defer poll.Stop()
 	lastPrune := time.Time{}
@@ -172,6 +178,22 @@ func watchDurableResponseCachePurges(
 				}
 			}
 			cancel()
+			if reader, ok := store.(cachePublicationReplayStore); ok {
+				replayCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+				applier, _ := inv.(cachePublicationApplier)
+				if err := replayCachePublications(replayCtx, reader, applier, nodeName, &publicationCursor, lastID); err != nil {
+					log.Warn("gatewayd: replay cache publications", "node", nodeName, "err", err)
+				}
+				stop()
+				if nodeName != "" {
+					ackCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+					err := reader.ReportCachePublicationReplaySupport(ackCtx, nodeName)
+					stop()
+					if err != nil {
+						log.Warn("gatewayd: report cache publication support", "node", nodeName, "err", err)
+					}
+				}
+			}
 			now := time.Now().UTC()
 			if lastPrune.IsZero() || now.Sub(lastPrune) >= responseCachePurgePruneInterval {
 				pruneCtx, pruneCancel := context.WithTimeout(ctx, 5*time.Second)

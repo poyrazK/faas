@@ -4,9 +4,12 @@
 /* eslint-disable */
 import type { AppReleaseReview } from './AppReleaseReview.js';
 import type { BuildPlan } from './BuildPlan.js';
+import type { CanaryCachePreparation } from './CanaryCachePreparation.js';
 import type { DatabaseSwitch } from './DatabaseSwitch.js';
+import type { DeploymentCachePreflight } from './DeploymentCachePreflight.js';
 import type { DeploymentCompanion } from './DeploymentCompanion.js';
 import type { DeploymentConfigurationStatus } from './DeploymentConfigurationStatus.js';
+import type { DeploymentFailureEvidence } from './DeploymentFailureEvidence.js';
 import type { DeploymentHealthcheck } from './DeploymentHealthcheck.js';
 import type { DeploymentLivenessProbe } from './DeploymentLivenessProbe.js';
 import type { DeploymentPromotionHold } from './DeploymentPromotionHold.js';
@@ -16,6 +19,8 @@ import type { DeploymentStageState } from './DeploymentStageState.js';
 import type { DeploymentWorkerDrainStatus } from './DeploymentWorkerDrainStatus.js';
 import type { DevPatchPreview } from './DevPatchPreview.js';
 import type { DurableEntityValidatorDeploymentInfo } from './DurableEntityValidatorDeploymentInfo.js';
+import type { EnvironmentChange } from './EnvironmentChange.js';
+import type { EventLossPromotionReport } from './EventLossPromotionReport.js';
 import type { LogExcerpt } from './LogExcerpt.js';
 import type { RollbackOperation } from './RollbackOperation.js';
 import type { RolloutDecision } from './RolloutDecision.js';
@@ -23,6 +28,7 @@ import type { ScanResult } from './ScanResult.js';
 import type { ScheduledRelease } from './ScheduledRelease.js';
 import type { SecretScanResult } from './SecretScanResult.js';
 import type { ServiceRolloutHandoffResponse } from './ServiceRolloutHandoffResponse.js';
+import type { StartupProbeFailure } from './StartupProbeFailure.js';
 import type { WorkflowSpec } from './WorkflowSpec.js';
 import type { WorkloadDependency } from './WorkloadDependency.js';
 /**
@@ -30,9 +36,19 @@ import type { WorkloadDependency } from './WorkloadDependency.js';
  */
 export type DeploymentResponse = {
   /**
+   * Retained-event comparison performed for this guarded traffic update.
+   */
+  event_loss_promotion?: EventLossPromotionReport;
+  canary_cache_preflight?: DeploymentCachePreflight;
+  canary_cache_preparation?: CanaryCachePreparation;
+  /**
    * Read-only diagnostics included by GET /v1/deployments/{id}; absent on older servers and other response surfaces.
    */
   configuration?: DeploymentConfigurationStatus;
+  /**
+   * Included by GET /v1/deployments/{id} for failed deployments.
+   */
+  failure_evidence?: DeploymentFailureEvidence;
   /**
    * Intent snapshot committed with a zero-traffic reviewed candidate.
    */
@@ -46,6 +62,10 @@ export type DeploymentResponse = {
    * The schedule of a release that waits live without traffic for its scheduled start, or how its latest schedule ended.
    */
   scheduled_release?: ScheduledRelease;
+  /**
+   * Set on a release held in a protected environment; it waits with no traffic until an owner or admin approves the change.
+   */
+  held_change?: EnvironmentChange;
   /**
    * The switch a rollback with restore_databases started.
    */
@@ -88,6 +108,7 @@ export type DeploymentResponse = {
    * Prescriptive remediation (1-3 lines).
    */
   error_fix?: string | null;
+  startup_probe_failure?: StartupProbeFailure;
   /**
    * Per-line log excerpts explaining the failure (error-explanations cluster). Capped at 20 entries × 512 bytes by the CLI tripwire.
    */
@@ -275,6 +296,10 @@ export type DeploymentResponse = {
    * Wall-clock timestamp at which the rollout reached complete.
    */
   rollout_completed_at?: string | null;
+  /**
+   * Latest recorded transition to 100% traffic in this environment.
+   */
+  promoted_at?: string;
   /**
    * Wall-clock timestamp at which the rollout was aborted.
    */

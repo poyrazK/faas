@@ -7,7 +7,10 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..models.release_rebuild_choice_cache_mode import ReleaseRebuildChoiceCacheMode
+from ..models.release_rebuild_choice_cache_mode import (
+    ReleaseRebuildChoiceCacheMode,
+    check_release_rebuild_choice_cache_mode,
+)
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="ReleaseRebuildChoice")
@@ -15,19 +18,7 @@ T = TypeVar("T", bound="ReleaseRebuildChoice")
 
 @_attrs_define
 class ReleaseRebuildChoice:
-    """
-    Attributes:
-        app (str):
-        app_id (UUID):
-        original_deployment_id (UUID):
-        rebuild_id (UUID):
-        commit_sha (str):
-        cache_mode (ReleaseRebuildChoiceCacheMode):
-        status (str):
-        deployment_id (UUID | Unset):
-        build_id (UUID | Unset):
-        build_status (str | Unset):
-    """
+    """An authorized saved rebuild that can be selected against its original link."""
 
     app: str
     app_id: UUID
@@ -52,7 +43,7 @@ class ReleaseRebuildChoice:
 
         commit_sha = self.commit_sha
 
-        cache_mode = self.cache_mode.value
+        cache_mode: str = self.cache_mode
 
         status = self.status
 
@@ -101,7 +92,7 @@ class ReleaseRebuildChoice:
 
         commit_sha = d.pop("commit_sha")
 
-        cache_mode = ReleaseRebuildChoiceCacheMode(d.pop("cache_mode"))
+        cache_mode = check_release_rebuild_choice_cache_mode(d.pop("cache_mode"))
 
         status = d.pop("status")
 

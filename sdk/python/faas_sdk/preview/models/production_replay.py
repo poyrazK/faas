@@ -18,18 +18,20 @@ T = TypeVar("T", bound="ProductionReplay")
 
 @_attrs_define
 class ProductionReplay:
+    """The recorded result of replaying a production request in isolation."""
+
     replay_id: UUID
     kind: ProductionReplayKind
     app: str
     promotion_attempt_id: str
     deployment_id: UUID
-    """ Original retained release. """
+    """Original retained release."""
     artifact_pin: str
     method: ProductionReplayMethod
     path: str
     status: ProductionReplayStatus
     isolated_deployment_id: UUID | Unset = UNSET
-    """ Isolated copy that answered the GET. """
+    """Isolated copy that answered the GET."""
     http_status: int | Unset = UNSET
     checked_at: datetime.datetime | Unset = UNSET
     blocker: str | Unset = UNSET

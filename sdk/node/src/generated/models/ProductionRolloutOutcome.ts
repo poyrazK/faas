@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { PromotionServingVerification } from './PromotionServingVerification.js';
+/**
+ * The retained terminal verdict and evidence for a production rollout attempt.
+ */
 export type ProductionRolloutOutcome = {
   status: 'verified' | 'failed' | 'aborted';
   /**

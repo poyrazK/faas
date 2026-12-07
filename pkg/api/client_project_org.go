@@ -80,6 +80,14 @@ func (c *Client) orgRoute(method, path string) (string, error) {
 	if bare == "/v1/apps" && method == http.MethodPost {
 		return orgBase + "/apps" + suffix, nil
 	}
+	// The personal app list shows only the apps the caller created; ListApps
+	// reads the organization's list instead, and a filtered list (labels)
+	// has no organization form (ADR-20261128120000).
+	if bare == "/v1/apps" && method == http.MethodGet {
+		return "", NewProblem(http.StatusBadRequest, CodeUnsupportedByCLI,
+			"--org does not apply to a filtered app list",
+			"list the organization's apps with gregale --org "+c.projectOrg+" apps, without a selector")
+	}
 	if rest, ok := strings.CutPrefix(bare, "/v1/apps/"); ok && method == http.MethodPost {
 		if slug, tail, _ := strings.Cut(rest, "/"); slug != "" && tail == "buckets" {
 			return orgBase + "/apps/" + slug + "/buckets" + suffix, nil

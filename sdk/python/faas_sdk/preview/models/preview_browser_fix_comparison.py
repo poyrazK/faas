@@ -22,6 +22,8 @@ T = TypeVar("T", bound="PreviewBrowserFixComparison")
 
 @_attrs_define
 class PreviewBrowserFixComparison:
+    """The original and replacement browser runs for a preview fix."""
+
     preview: str
     outcome: PreviewBrowserFixComparisonOutcome
     detail: str

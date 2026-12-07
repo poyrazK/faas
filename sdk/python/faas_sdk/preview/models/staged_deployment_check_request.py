@@ -12,6 +12,8 @@ T = TypeVar("T", bound="StagedDeploymentCheckRequest")
 
 @_attrs_define
 class StagedDeploymentCheckRequest:
+    """Select an exact staged check for a GitHub Actions access exchange."""
+
     deployment_id: UUID
     github_deployment_id: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

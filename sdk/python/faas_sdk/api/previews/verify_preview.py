@@ -110,7 +110,8 @@ def sync_detailed(
 
     Args:
         slug (str):
-        body (PreviewVerificationRequest):
+        body (PreviewVerificationRequest): Select the exact private preview deployment and HTTP
+            path to verify.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -148,7 +149,8 @@ def sync(
 
     Args:
         slug (str):
-        body (PreviewVerificationRequest):
+        body (PreviewVerificationRequest): Select the exact private preview deployment and HTTP
+            path to verify.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -181,7 +183,8 @@ async def asyncio_detailed(
 
     Args:
         slug (str):
-        body (PreviewVerificationRequest):
+        body (PreviewVerificationRequest): Select the exact private preview deployment and HTTP
+            path to verify.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -217,7 +220,8 @@ async def asyncio(
 
     Args:
         slug (str):
-        body (PreviewVerificationRequest):
+        body (PreviewVerificationRequest): Select the exact private preview deployment and HTTP
+            path to verify.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

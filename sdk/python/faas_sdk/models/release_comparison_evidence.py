@@ -28,9 +28,11 @@ class ReleaseComparisonEvidence:
     saved_preview: bool | Unset = UNSET
     """True when the comparison ID identifies a staged preview check."""
     preview_comparison_url: str | Unset = UNSET
-    """Authenticated source link when retained."""
+    """Signed-in link to the retained preview comparison for this release."""
     rollout: ComparisonRepairRollout | Unset = UNSET
+    """Guarded production rollout progress for an approved comparison repair."""
     verification: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

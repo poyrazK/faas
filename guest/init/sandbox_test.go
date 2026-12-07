@@ -453,3 +453,86 @@ func TestSandboxArchiveRoundTrip(t *testing.T) {
 		t.Fatal("an archive entry reached outside the workspace")
 	}
 }
+
+func TestSandboxWorkspaceArchivesExcludeTemplateState(t *testing.T) {
+	f := newSandboxFixture(t)
+	const excluded = ".sandbox-services"
+	const databaseFile = excluded + "/postgres/postmaster.pid"
+	f.srv.workspaceArchiveExclude = excluded
+	if err := os.MkdirAll(filepath.Join(f.workspace, excluded, "postgres"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{databaseFile: "live", "project.txt": "project", excluded + "-backup": "backup"} {
+		if err := os.WriteFile(filepath.Join(f.workspace, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(excluded, filepath.Join(f.workspace, "db-alias")); err != nil {
+		t.Fatal(err)
+	}
+
+	create := sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Path: ".", MaxBytes: 1 << 20}
+	archive := f.call(t, create, nil, nil)
+	var created sandboxproto.ArchiveResult
+	archive.decode(t, &created)
+	if created.Entries != 3 {
+		t.Fatalf("archive entries = %d, want the project, backup and symlink", created.Entries)
+	}
+	other := newSandboxFixture(t)
+	hydrate := sandboxproto.Request{Op: sandboxproto.OpArchiveExtract, Path: ".", MaxBytes: 1 << 20, MaxEntries: 10}
+	var restored sandboxproto.ArchiveResult
+	other.call(t, hydrate, bytes.NewReader(archive.data.Bytes()), nil).decode(t, &restored)
+	if _, err := os.Lstat(filepath.Join(other.workspace, excluded)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("archive restored the excluded directory: %v", err)
+	}
+
+	// Older archives can contain the live path. Hydrate their project files only.
+	legacy := tarGz(t, map[string]string{databaseFile: "stale", "project.txt": "restored"})
+	f.call(t, hydrate, bytes.NewReader(legacy), nil).decode(t, &restored)
+	if restored.Entries != 1 || restored.Bytes != int64(len("restored")) {
+		t.Fatalf("legacy archive restore = %+v", restored)
+	}
+	aliased := tarGz(t, map[string]string{"db-alias/postgres/postmaster.pid": "stale"})
+	if got := f.call(t, hydrate, bytes.NewReader(aliased), nil); got.code() != sandboxproto.CodeOutsideWorkspace {
+		t.Fatalf("restore through the symlink: %v", got.err)
+	}
+	for _, name := range []string{excluded, "db-alias"} {
+		create.Path = name
+		if got := f.call(t, create, nil, nil); got.code() != sandboxproto.CodeOutsideWorkspace {
+			t.Fatalf("archive of %q: %v", name, got.err)
+		}
+	}
+	got, err := os.ReadFile(filepath.Join(f.workspace, databaseFile))
+	if err != nil || string(got) != "live" {
+		t.Fatalf("template database file %q: %v", got, err)
+	}
+}
+
+// The browser profile area (ADR-20261128180713 §2) is outside the
+// workspace: an archive extracted into it is not in the workspace, and an
+// archive of it carries what is there.
+func TestSandboxArchiveBrowserProfileArea(t *testing.T) {
+	f := newSandboxFixture(t)
+	f.srv.profileArea = filepath.Join(filepath.Dir(f.workspace), "run", "faas", "browser-profile")
+	var extracted sandboxproto.ArchiveResult
+	f.call(t, sandboxproto.Request{Op: sandboxproto.OpArchiveExtract, Area: sandboxproto.AreaBrowserProfile, Path: "load",
+		MaxBytes: 1 << 20, MaxEntries: 10}, bytes.NewReader(tarGz(t, map[string]string{"Default/Cookies": "c"})), nil).decode(t, &extracted)
+	if got, err := os.ReadFile(filepath.Join(f.srv.profileArea, "load", "Default", "Cookies")); err != nil || string(got) != "c" {
+		t.Fatalf("profile file %q %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.workspace, "load")); !os.IsNotExist(err) {
+		t.Fatalf("the profile landed in the workspace: %v", err)
+	}
+	r := f.call(t, sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Area: sandboxproto.AreaBrowserProfile, Path: "load", MaxBytes: 1 << 20}, nil, nil)
+	var created sandboxproto.ArchiveResult
+	r.decode(t, &created)
+	if created.Entries < 1 {
+		t.Fatalf("profile archive %+v", created)
+	}
+	if err := (sandboxproto.Request{Op: sandboxproto.OpFileRead, Area: sandboxproto.AreaBrowserProfile, Path: "x", MaxBytes: 1}).Validate(); err == nil {
+		t.Fatal("a files operation took an area")
+	}
+	if !(sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Area: sandboxproto.AreaBrowserProfile}).HostOnlyFields() {
+		t.Fatal("the area is not host-only")
+	}
+}

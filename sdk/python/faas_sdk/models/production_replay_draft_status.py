@@ -1,19 +1,37 @@
-from enum import Enum
+from typing import Literal
+
+ProductionReplayDraftStatus = Literal[
+    "awaiting_verification",
+    "base_changed",
+    "commit_changed",
+    "draft_changed",
+    "failed",
+    "not_submitted",
+    "pending_preview",
+    "submission_pending",
+    "unavailable",
+    "verified",
+    "verifying",
+    "waiting_for_merge_record",
+]
+
+PRODUCTION_REPLAY_DRAFT_STATUS_VALUES: set[ProductionReplayDraftStatus] = {
+    "awaiting_verification",
+    "base_changed",
+    "commit_changed",
+    "draft_changed",
+    "failed",
+    "not_submitted",
+    "pending_preview",
+    "submission_pending",
+    "unavailable",
+    "verified",
+    "verifying",
+    "waiting_for_merge_record",
+}
 
 
-class ProductionReplayDraftStatus(str, Enum):
-    AWAITING_VERIFICATION = "awaiting_verification"
-    BASE_CHANGED = "base_changed"
-    COMMIT_CHANGED = "commit_changed"
-    DRAFT_CHANGED = "draft_changed"
-    FAILED = "failed"
-    NOT_SUBMITTED = "not_submitted"
-    PENDING_PREVIEW = "pending_preview"
-    SUBMISSION_PENDING = "submission_pending"
-    UNAVAILABLE = "unavailable"
-    VERIFIED = "verified"
-    VERIFYING = "verifying"
-    WAITING_FOR_MERGE_RECORD = "waiting_for_merge_record"
-
-    def __str__(self) -> str:
-        return str(self.value)
+def check_production_replay_draft_status(value: str) -> ProductionReplayDraftStatus:
+    if value in PRODUCTION_REPLAY_DRAFT_STATUS_VALUES:
+        return value
+    raise TypeError(f"Unexpected value {value!r}. Expected one of {PRODUCTION_REPLAY_DRAFT_STATUS_VALUES!r}")

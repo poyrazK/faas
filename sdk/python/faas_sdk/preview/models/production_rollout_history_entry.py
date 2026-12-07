@@ -24,6 +24,8 @@ T = TypeVar("T", bound="ProductionRolloutHistoryEntry")
 
 @_attrs_define
 class ProductionRolloutHistoryEntry:
+    """One production rollout attempt with its target release and outcome."""
+
     status: ProductionRolloutOutcomeStatus
     deployment_id: UUID
     """Candidate from the recorded rollout."""
@@ -38,7 +40,14 @@ class ProductionRolloutHistoryEntry:
     """Dashboard path for the recorded candidate."""
     attempt_path: str
     """Signed-in dashboard path for the exact promotion attempt."""
+    saved_preview: bool | Unset = UNSET
+    """True for a rollout started from a saved preview route comparison."""
+    preview_comparison_url: str | Unset = UNSET
+    """Authenticated source link when retained."""
     verification: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
+    candidate_failure: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
     rollback_available: bool | Unset = UNSET
     """A guarded rollback may be reviewed while the failed candidate still serves production."""
     investigation: ProductionRolloutInvestigation | Unset = UNSET
@@ -64,9 +73,17 @@ class ProductionRolloutHistoryEntry:
 
         attempt_path = self.attempt_path
 
+        saved_preview = self.saved_preview
+
+        preview_comparison_url = self.preview_comparison_url
+
         verification: dict[str, Any] | Unset = UNSET
         if not isinstance(self.verification, Unset):
             verification = self.verification.to_dict()
+
+        candidate_failure: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.candidate_failure, Unset):
+            candidate_failure = self.candidate_failure.to_dict()
 
         rollback_available = self.rollback_available
 
@@ -89,8 +106,14 @@ class ProductionRolloutHistoryEntry:
                 "attempt_path": attempt_path,
             }
         )
+        if saved_preview is not UNSET:
+            field_dict["saved_preview"] = saved_preview
+        if preview_comparison_url is not UNSET:
+            field_dict["preview_comparison_url"] = preview_comparison_url
         if verification is not UNSET:
             field_dict["verification"] = verification
+        if candidate_failure is not UNSET:
+            field_dict["candidate_failure"] = candidate_failure
         if rollback_available is not UNSET:
             field_dict["rollback_available"] = rollback_available
         if investigation is not UNSET:
@@ -122,12 +145,23 @@ class ProductionRolloutHistoryEntry:
 
         attempt_path = d.pop("attempt_path")
 
+        saved_preview = d.pop("saved_preview", UNSET)
+
+        preview_comparison_url = d.pop("preview_comparison_url", UNSET)
+
         _verification = d.pop("verification", UNSET)
         verification: PromotionServingVerification | Unset
         if isinstance(_verification, Unset):
             verification = UNSET
         else:
             verification = PromotionServingVerification.from_dict(_verification)
+
+        _candidate_failure = d.pop("candidate_failure", UNSET)
+        candidate_failure: PromotionServingVerification | Unset
+        if isinstance(_candidate_failure, Unset):
+            candidate_failure = UNSET
+        else:
+            candidate_failure = PromotionServingVerification.from_dict(_candidate_failure)
 
         rollback_available = d.pop("rollback_available", UNSET)
 
@@ -148,7 +182,10 @@ class ProductionRolloutHistoryEntry:
             path=path,
             release_path=release_path,
             attempt_path=attempt_path,
+            saved_preview=saved_preview,
+            preview_comparison_url=preview_comparison_url,
             verification=verification,
+            candidate_failure=candidate_failure,
             rollback_available=rollback_available,
             investigation=investigation,
         )

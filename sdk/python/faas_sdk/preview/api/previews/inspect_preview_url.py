@@ -105,7 +105,8 @@ def sync_detailed(
     Set trace to capture diagnostics for the selected release.
 
     Args:
-        body (PreviewURLInspection):
+        body (PreviewURLInspection): Select a private preview workload and an app-relative request
+            to inspect.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -141,7 +142,8 @@ def sync(
     Set trace to capture diagnostics for the selected release.
 
     Args:
-        body (PreviewURLInspection):
+        body (PreviewURLInspection): Select a private preview workload and an app-relative request
+            to inspect.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -172,7 +174,8 @@ async def asyncio_detailed(
     Set trace to capture diagnostics for the selected release.
 
     Args:
-        body (PreviewURLInspection):
+        body (PreviewURLInspection): Select a private preview workload and an app-relative request
+            to inspect.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -206,7 +209,8 @@ async def asyncio(
     Set trace to capture diagnostics for the selected release.
 
     Args:
-        body (PreviewURLInspection):
+        body (PreviewURLInspection): Select a private preview workload and an app-relative request
+            to inspect.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

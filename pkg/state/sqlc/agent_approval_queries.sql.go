@@ -650,8 +650,7 @@ func (q *Queries) InsertAgentApprovalWebhookDeliveries(ctx context.Context, db D
 }
 
 const listAgentApprovalChannelBindings = `-- name: ListAgentApprovalChannelBindings :many
-SELECT c.id, c.account_id, c.name, c.kind, c.target_sealed, c.target_hint, c.pagerduty_region, c.email,
-       c.last_delivered_at, c.last_error, c.last_error_at, c.created_at, c.updated_at
+SELECT c.id, c.account_id, c.name, c.kind, c.target_sealed, c.target_hint, c.pagerduty_region, c.email, c.last_delivered_at, c.last_error, c.last_error_at, c.created_at, c.updated_at, c.pagerduty_route_generation
 FROM agent_approval_channel_bindings b
 JOIN notification_channels c ON c.id = b.channel_id
 WHERE b.account_id = $1::uuid AND b.org_id IS NOT DISTINCT FROM $2::uuid
@@ -687,6 +686,7 @@ func (q *Queries) ListAgentApprovalChannelBindings(ctx context.Context, db DBTX,
 			&i.LastErrorAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PagerdutyRouteGeneration,
 		); err != nil {
 			return nil, err
 		}
@@ -960,8 +960,7 @@ func (q *Queries) MarkAgentApprovalChannelsNotified(ctx context.Context, db DBTX
 }
 
 const notificationChannelsForAgentApproval = `-- name: NotificationChannelsForAgentApproval :many
-SELECT DISTINCT c.id, c.account_id, c.name, c.kind, c.target_sealed, c.target_hint, c.pagerduty_region, c.email,
-       c.last_delivered_at, c.last_error, c.last_error_at, c.created_at, c.updated_at
+SELECT DISTINCT c.id, c.account_id, c.name, c.kind, c.target_sealed, c.target_hint, c.pagerduty_region, c.email, c.last_delivered_at, c.last_error, c.last_error_at, c.created_at, c.updated_at, c.pagerduty_route_generation
 FROM agent_approval_channel_bindings b
 JOIN notification_channels c ON c.id = b.channel_id
 WHERE (b.account_id = $1::uuid AND b.org_id IS NULL)
@@ -998,6 +997,7 @@ func (q *Queries) NotificationChannelsForAgentApproval(ctx context.Context, db D
 			&i.LastErrorAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PagerdutyRouteGeneration,
 		); err != nil {
 			return nil, err
 		}

@@ -4,9 +4,12 @@
 /* eslint-disable */
 import type { ProductionRolloutHistoryEntry } from './ProductionRolloutHistoryEntry.js';
 import type { ReleaseTrafficSnapshot } from './ReleaseTrafficSnapshot.js';
+/**
+ * A page of saved production rollout attempts for an app.
+ */
 export type ProductionRolloutHistory = {
   /**
-   * Production app slug.
+   * App slug whose recorded production rollouts are listed.
    */
   app: string;
   app_id: string;

@@ -31,6 +31,7 @@ func TestPredecessorIsTheLastReleaseThatServed(t *testing.T) {
 	rows := []state.Deployment{
 		release("old", t0, nil),
 		release("served", t0.Add(time.Hour), nil),
+		release("same-time", t0.Add(time.Hour), nil),
 		release("failed", t0.Add(2*time.Hour), func(d *state.Deployment) { d.Status = state.DeployFailed }),
 		release("parked", t0.Add(3*time.Hour), func(d *state.Deployment) {
 			d.Status, d.TrafficPercentExplicit = state.DeployLive, true
@@ -41,11 +42,11 @@ func TestPredecessorIsTheLastReleaseThatServed(t *testing.T) {
 		release("newer", t0.Add(5*time.Hour), nil),
 		to,
 	}
-	got, ok := Predecessor(rows, to)
+	got, ok := state.InferReleaseDiffPredecessor(rows, to)
 	if !ok || got.ID != "served" {
 		t.Fatalf("predecessor = %q, %v; want served", got.ID, ok)
 	}
-	if _, ok := Predecessor([]state.Deployment{to}, to); ok {
+	if _, ok := state.InferReleaseDiffPredecessor([]state.Deployment{to}, to); ok {
 		t.Fatal("a first release has no predecessor")
 	}
 	rows = append(rows, release("demoted", t0.Add(3*time.Hour+time.Minute), func(d *state.Deployment) {
@@ -53,7 +54,7 @@ func TestPredecessorIsTheLastReleaseThatServed(t *testing.T) {
 		ended := to.CreatedAt
 		d.ServingEndedAt = &ended
 	}))
-	if got, ok := Predecessor(rows, to); !ok || got.ID != "demoted" {
+	if got, ok := state.InferReleaseDiffPredecessor(rows, to); !ok || got.ID != "demoted" {
 		t.Fatalf("predecessor = %q, %v; want demoted", got.ID, ok)
 	}
 }
@@ -114,8 +115,66 @@ func TestCompareReportsEachSection(t *testing.T) {
 	if !d.Database.Changed || d.Database.ToReleaseCommand != "node migrate.mjs --to 7" {
 		t.Fatalf("database = %+v", d.Database)
 	}
-	if d.Summary != "new code, 5 config keys, 3 packages, 2 runtime settings, release command changed" {
+	if d.Summary != "new code, 5 config keys, 3 packages, 2 runtime settings, release command changed (database binding coverage unknown)" {
 		t.Fatalf("summary = %q", d.Summary)
+	}
+}
+
+func TestCompareCommandArgumentsAndExecutionMode(t *testing.T) {
+	from := release("from", t0, func(d *state.Deployment) {
+		d.ReleaseCommand = []string{"bin/migrate", "--label", "phase one"}
+		d.OverrideEntrypoint = []string{"bin/server", "phase one"}
+		d.OverrideCmd = []string{"--label", "phase one"}
+	})
+	to := release("to", t0.Add(time.Hour), func(d *state.Deployment) {
+		d.ReleaseCommand = []string{"bin/migrate", "--label", "phase", "one"}
+		d.OverrideEntrypoint = []string{"bin/server", "phase", "one"}
+		d.OverrideCmd = []string{"--label", "phase", "one"}
+	})
+	d := Compare(Inputs{From: &from, To: to})
+	if !d.Database.Changed || d.Database.FromReleaseCommand != `bin/migrate --label "phase one"` ||
+		d.Database.ToReleaseCommand != "bin/migrate --label phase one" {
+		t.Fatalf("release argument boundaries = %+v", d.Database)
+	}
+	want := []api.ReleaseDiffField{
+		{Field: "entrypoint", From: `bin/server "phase one"`, To: "bin/server phase one"},
+		{Field: "command", From: `--label "phase one"`, To: "--label phase one"},
+	}
+	if !reflect.DeepEqual(d.Runtime, want) {
+		t.Fatalf("runtime argument boundaries = %+v, want %+v", d.Runtime, want)
+	}
+
+	from.ReleaseCommand, to.ReleaseCommand = []string{"bin/migrate"}, []string{"bin/migrate"}
+	to.ReleaseCommandShell = true
+	d = Compare(Inputs{From: &from, To: to})
+	if !d.Database.Changed || d.Database.FromReleaseCommand != "bin/migrate" ||
+		d.Database.ToReleaseCommand != `(shell) "bin/migrate"` {
+		t.Fatalf("release shell mode = %+v", d.Database)
+	}
+}
+
+func TestCompareStartupConfigurationReportsOriginsWithoutTokens(t *testing.T) {
+	from, to := release("from", t0, nil), release("to", t0.Add(time.Hour), nil)
+	startup := func(origin api.ReleaseDiffConfigOrigin, version string) *state.DeploymentRuntimeConfig {
+		return &state.DeploymentRuntimeConfig{
+			Variables: map[string]state.DeploymentRuntimeConfigEntry{"PORT": {Origin: origin, Fingerprint: "same-input-token"}},
+			Secrets:   map[string]state.DeploymentRuntimeConfigEntry{"TOKEN": {Origin: api.ReleaseDiffAppConfig, Fingerprint: version}},
+		}
+	}
+	evidence := &api.ReleaseDiffConfigEvidence{Source: api.ReleaseDiffConfigRecorded, Scope: "default"}
+	diff := Compare(Inputs{From: &from, To: to, FromConfigEvidence: evidence, ToConfigEvidence: evidence,
+		FromRuntimeConfig: startup(api.ReleaseDiffProjectEnvironmentConfig, "internal-version-one"),
+		ToRuntimeConfig:   startup(api.ReleaseDiffAppConfig, "internal-version-two")})
+	want := api.ReleaseDiffKey{Key: "PORT", Change: api.ReleaseDiffChanged,
+		FromOrigin: api.ReleaseDiffProjectEnvironmentConfig, ToOrigin: api.ReleaseDiffAppConfig}
+	if !diff.Config.Known || diff.Config.ToEvidence.Source != api.ReleaseDiffConfigRecorded ||
+		!reflect.DeepEqual(diff.Config.Variables, []api.ReleaseDiffKey{want}) ||
+		len(diff.Config.Secrets) != 1 || diff.Config.Secrets[0].Change != api.ReleaseDiffChanged {
+		t.Fatalf("startup configuration diff = %+v", diff.Config)
+	}
+	raw, err := json.Marshal(diff.Config)
+	if err != nil || strings.Contains(string(raw), "internal-version") || strings.Contains(string(raw), "same-input-token") {
+		t.Fatalf("startup configuration diff contains internal comparison tokens: %s, %v", raw, err)
 	}
 }
 
@@ -123,7 +182,7 @@ func TestCompareUnknownSectionsAndFirstRelease(t *testing.T) {
 	from, to := release("from", t0, nil), release("to", t0.Add(time.Hour), nil)
 	d := Compare(Inputs{App: state.App{Slug: "shop"}, From: &from, To: to, ConfigNote: "history pruned", PkgsNote: "image releases have no build SBOM"})
 	if d.Config.Known || d.Config.Note != "history pruned" || d.Dependencies.Known || d.Dependencies.Note != "image releases have no build SBOM" ||
-		d.Code.Changed || d.Summary != "no changes found" {
+		d.Code.Changed || d.Summary != "no changes found in available evidence (configuration, packages and database binding coverage unknown)" {
 		t.Fatalf("diff = %+v", d)
 	}
 	first := Compare(Inputs{App: state.App{Slug: "shop"}, To: to})
@@ -139,6 +198,23 @@ func TestConfigAtPicksTheRevisionInForce(t *testing.T) {
 	}
 	if _, ok := ConfigAt(revs, t0.Add(-time.Minute)); ok {
 		t.Fatal("no revision is older than the release")
+	}
+}
+
+func TestSummarySurfacesWeakenedAuthentication(t *testing.T) {
+	for _, kind := range []string{"anonymous_access_added", "security_requirements_weakened"} {
+		t.Run(kind, func(t *testing.T) {
+			report := api.ReleaseDiff{
+				Config: api.ReleaseDiffConfig{Known: true}, Dependencies: api.ReleaseDiffDependencies{Known: true},
+				APIContract: &api.ReleaseDiffAPIContract{
+					Status: api.ReleaseDiffContractPartial, UnknownCount: 2,
+					Unknowns: []api.ReleaseDiffContractFinding{{Kind: "response_comparison_incomplete"}, {Kind: kind}},
+				},
+			}
+			if got := Summary(report); got != "weakened authentication requires review (API contract coverage unknown)" {
+				t.Fatalf("summary omitted the confirmed authentication change: %q", got)
+			}
+		})
 	}
 }
 
@@ -223,7 +299,10 @@ func TestCompareRuntimeBaseWithoutBuildEvidence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			from := tc.from
-			d := Compare(Inputs{App: state.App{Slug: "shop"}, From: &from, To: tc.to})
+			bindings := state.ReleasePostgresBindings{}
+			config := &state.DeploymentRuntimeConfig{Postgres: bindings}
+			d := Compare(Inputs{App: state.App{Slug: "shop"}, From: &from, To: tc.to, FromRuntimeConfig: config, ToRuntimeConfig: config,
+				FromMigration: bindings, ToMigration: bindings, PkgsKnown: true})
 			changed := false
 			for _, f := range d.Runtime {
 				changed = changed || f.Field == "runtime_base"

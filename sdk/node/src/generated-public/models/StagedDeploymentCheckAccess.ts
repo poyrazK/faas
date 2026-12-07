@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Short-lived credentials scoped to the selected staged deployment check.
+ */
 export type StagedDeploymentCheckAccess = {
   deployment_id: string;
   /**

@@ -5,10 +5,10 @@ DeployTokenResponseScopesItem = Literal[
     "apps:read",
     "deploy:write",
     "env:write",
+    "previews:request",
     "secrets:request",
     "storage:manage",
     "usage:read",
-    "previews:request",
 ]
 
 DEPLOY_TOKEN_RESPONSE_SCOPES_ITEM_VALUES: set[DeployTokenResponseScopesItem] = {
@@ -16,10 +16,10 @@ DEPLOY_TOKEN_RESPONSE_SCOPES_ITEM_VALUES: set[DeployTokenResponseScopesItem] = {
     "apps:read",
     "deploy:write",
     "env:write",
+    "previews:request",
     "secrets:request",
     "storage:manage",
     "usage:read",
-    "previews:request",
 }
 
 

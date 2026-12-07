@@ -15,7 +15,7 @@ T = TypeVar("T", bound="PromotionServingVerificationsRepairs")
 
 @_attrs_define
 class PromotionServingVerificationsRepairs:
-    """Retained exact-route repair proofs keyed by the original failed promotion attempt."""
+    """Retained exact-route repair proofs keyed by the source promotion attempt, regression incident, or replay comparison."""
 
     additional_properties: dict[str, PromotionServingVerification] = _attrs_field(init=False, factory=dict)
 

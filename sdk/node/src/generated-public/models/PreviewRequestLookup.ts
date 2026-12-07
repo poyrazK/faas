@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The app, workload, deployment and request identifiers used to retrieve retained preview diagnostics.
+ */
 export type PreviewRequestLookup = {
   /**
    * Production parent app slug.
@@ -12,7 +15,7 @@ export type PreviewRequestLookup = {
    */
   workload_app: string;
   /**
-   * Exact preview deployment UUID.
+   * Deployment UUID recorded on the retained preview request.
    */
   deployment_id: string;
   request_id: string;

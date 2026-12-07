@@ -17,18 +17,18 @@ class PreviewInspection:
     """Select a serving PR preview workload by PR number or exact deployment UUID."""
 
     path: str
-    """ App-relative request path with an optional query. """
+    """App-relative request path with an optional query."""
     pr_number: int | Unset = UNSET
-    """ Pull request number to resolve or require. """
+    """Pull request number to resolve or require."""
     deployment_id: str | Unset = UNSET
-    """ Exact preview deployment UUID. """
+    """Exact preview deployment UUID."""
     workload: str | Unset = UNSET
-    """ Recorded workload name. Defaults to the root workload. """
+    """Recorded workload name. Defaults to the root workload."""
     allowed_workload_app_ids: list[str] | Unset = UNSET
-    """ Optional app UUIDs that restrict both the preview root and selected workload. """
+    """Optional app UUIDs that restrict both the preview root and selected workload."""
     method: PreviewInspectionMethod | Unset = "GET"
     trace: bool | Unset = UNSET
-    """ Capture request diagnostics for this preview response. """
+    """Capture request diagnostics for this preview response."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

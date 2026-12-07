@@ -1,3 +1,4 @@
+import datetime
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
@@ -8,6 +9,7 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.debug_telemetry_list_response import DebugTelemetryListResponse
+from ...models.list_app_debug_requests_method import ListAppDebugRequestsMethod
 from ...models.problem import Problem
 from ...types import UNSET, Response, Unset
 
@@ -15,8 +17,14 @@ from ...types import UNSET, Response, Unset
 def _get_kwargs(
     slug: str,
     *,
+    from_: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
+    method: ListAppDebugRequestsMethod | Unset = UNSET,
+    min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
     limit: int | None | Unset = 20,
+    exact_route: bool | Unset = False,
+    warm_only: bool | Unset = False,
     route: None | str | Unset = UNSET,
     deployment_id: None | Unset | UUID = UNSET,
     status: int | None | Unset = UNSET,
@@ -27,6 +35,24 @@ def _get_kwargs(
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
+
+    json_from_: str | Unset = UNSET
+    if not isinstance(from_, Unset):
+        json_from_ = from_.isoformat()
+    params["from"] = json_from_
+
+    json_until: str | Unset = UNSET
+    if not isinstance(until, Unset):
+        json_until = until.isoformat()
+    params["until"] = json_until
+
+    json_method: str | Unset = UNSET
+    if not isinstance(method, Unset):
+        json_method = method
+
+    params["method"] = json_method
+
+    params["min_status"] = min_status
 
     json_since: None | str | Unset
     if isinstance(since, Unset):
@@ -41,6 +67,10 @@ def _get_kwargs(
     else:
         json_limit = limit
     params["limit"] = json_limit
+
+    params["exact_route"] = exact_route
+
+    params["warm_only"] = warm_only
 
     json_route: None | str | Unset
     if isinstance(route, Unset):
@@ -160,8 +190,14 @@ def sync_detailed(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    from_: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
+    method: ListAppDebugRequestsMethod | Unset = UNSET,
+    min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
     limit: int | None | Unset = 20,
+    exact_route: bool | Unset = False,
+    warm_only: bool | Unset = False,
     route: None | str | Unset = UNSET,
     deployment_id: None | Unset | UUID = UNSET,
     status: int | None | Unset = UNSET,
@@ -196,8 +232,14 @@ def sync_detailed(
 
     Args:
         slug (str):
+        from_ (datetime.datetime | Unset):
+        until (datetime.datetime | Unset):
+        method (ListAppDebugRequestsMethod | Unset):
+        min_status (int | Unset):
         since (None | str | Unset):
         limit (int | None | Unset):  Default: 20.
+        exact_route (bool | Unset):  Default: False.
+        warm_only (bool | Unset):  Default: False.
         route (None | str | Unset):
         deployment_id (None | Unset | UUID):
         status (int | None | Unset):
@@ -216,8 +258,14 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         slug=slug,
+        from_=from_,
+        until=until,
+        method=method,
+        min_status=min_status,
         since=since,
         limit=limit,
+        exact_route=exact_route,
+        warm_only=warm_only,
         route=route,
         deployment_id=deployment_id,
         status=status,
@@ -238,8 +286,14 @@ def sync(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    from_: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
+    method: ListAppDebugRequestsMethod | Unset = UNSET,
+    min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
     limit: int | None | Unset = 20,
+    exact_route: bool | Unset = False,
+    warm_only: bool | Unset = False,
     route: None | str | Unset = UNSET,
     deployment_id: None | Unset | UUID = UNSET,
     status: int | None | Unset = UNSET,
@@ -274,8 +328,14 @@ def sync(
 
     Args:
         slug (str):
+        from_ (datetime.datetime | Unset):
+        until (datetime.datetime | Unset):
+        method (ListAppDebugRequestsMethod | Unset):
+        min_status (int | Unset):
         since (None | str | Unset):
         limit (int | None | Unset):  Default: 20.
+        exact_route (bool | Unset):  Default: False.
+        warm_only (bool | Unset):  Default: False.
         route (None | str | Unset):
         deployment_id (None | Unset | UUID):
         status (int | None | Unset):
@@ -295,8 +355,14 @@ def sync(
     return sync_detailed(
         slug=slug,
         client=client,
+        from_=from_,
+        until=until,
+        method=method,
+        min_status=min_status,
         since=since,
         limit=limit,
+        exact_route=exact_route,
+        warm_only=warm_only,
         route=route,
         deployment_id=deployment_id,
         status=status,
@@ -311,8 +377,14 @@ async def asyncio_detailed(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    from_: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
+    method: ListAppDebugRequestsMethod | Unset = UNSET,
+    min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
     limit: int | None | Unset = 20,
+    exact_route: bool | Unset = False,
+    warm_only: bool | Unset = False,
     route: None | str | Unset = UNSET,
     deployment_id: None | Unset | UUID = UNSET,
     status: int | None | Unset = UNSET,
@@ -347,8 +419,14 @@ async def asyncio_detailed(
 
     Args:
         slug (str):
+        from_ (datetime.datetime | Unset):
+        until (datetime.datetime | Unset):
+        method (ListAppDebugRequestsMethod | Unset):
+        min_status (int | Unset):
         since (None | str | Unset):
         limit (int | None | Unset):  Default: 20.
+        exact_route (bool | Unset):  Default: False.
+        warm_only (bool | Unset):  Default: False.
         route (None | str | Unset):
         deployment_id (None | Unset | UUID):
         status (int | None | Unset):
@@ -367,8 +445,14 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         slug=slug,
+        from_=from_,
+        until=until,
+        method=method,
+        min_status=min_status,
         since=since,
         limit=limit,
+        exact_route=exact_route,
+        warm_only=warm_only,
         route=route,
         deployment_id=deployment_id,
         status=status,
@@ -387,8 +471,14 @@ async def asyncio(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    from_: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
+    method: ListAppDebugRequestsMethod | Unset = UNSET,
+    min_status: int | Unset = UNSET,
     since: None | str | Unset = UNSET,
     limit: int | None | Unset = 20,
+    exact_route: bool | Unset = False,
+    warm_only: bool | Unset = False,
     route: None | str | Unset = UNSET,
     deployment_id: None | Unset | UUID = UNSET,
     status: int | None | Unset = UNSET,
@@ -423,8 +513,14 @@ async def asyncio(
 
     Args:
         slug (str):
+        from_ (datetime.datetime | Unset):
+        until (datetime.datetime | Unset):
+        method (ListAppDebugRequestsMethod | Unset):
+        min_status (int | Unset):
         since (None | str | Unset):
         limit (int | None | Unset):  Default: 20.
+        exact_route (bool | Unset):  Default: False.
+        warm_only (bool | Unset):  Default: False.
         route (None | str | Unset):
         deployment_id (None | Unset | UUID):
         status (int | None | Unset):
@@ -445,8 +541,14 @@ async def asyncio(
         await asyncio_detailed(
             slug=slug,
             client=client,
+            from_=from_,
+            until=until,
+            method=method,
+            min_status=min_status,
             since=since,
             limit=limit,
+            exact_route=exact_route,
+            warm_only=warm_only,
             route=route,
             deployment_id=deployment_id,
             status=status,

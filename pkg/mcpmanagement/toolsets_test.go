@@ -57,7 +57,7 @@ func TestReadOnlyCoreCatalogMatchesStdioContract(t *testing.T) {
 			t.Fatalf("read-only core exposes mutation %s", tool.Name)
 		}
 	}
-	for _, name := range []string{"gregale_get_saved_plan", "gregale_check_plan", "gregale_list_actions", "gregale_get_action", "gregale_get_action_outcome", previewReviewTool, incidentRepairStatusTool} {
+	for _, name := range []string{"gregale_get_saved_plan", "gregale_check_plan", "gregale_list_actions", "gregale_get_action", "gregale_get_action_outcome", "gregale_get_request_evidence", previewReviewTool, incidentRepairStatusTool} {
 		if !slices.ContainsFunc(catalog.Tools, func(tool *mcp.Tool) bool { return tool.Name == name }) {
 			t.Errorf("default read-only core is missing %s", name)
 		}

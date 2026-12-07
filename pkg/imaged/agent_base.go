@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +24,12 @@ const AgentBaseRefEnv = "FAAS_AGENT_BASE_REF"
 // second drive0 beside the agent base, for preset ubuntu sessions
 // (ADR-20261128180407 amendment 2). Unset stages nothing.
 const SandboxUbuntuBaseRefEnv = "FAAS_SANDBOX_UBUNTU_BASE_REF"
+
+// SandboxDesktopBaseRefEnv names the digest-pinned linux/amd64 sandbox
+// desktop image (images/sandbox-desktop.Dockerfile) an agent-pool imaged
+// stages as a drive0 beside the agent base, for preset desktop sessions
+// (ADR-20261124075005 amendment 2). Unset stages nothing.
+const SandboxDesktopBaseRefEnv = "FAAS_SANDBOX_DESKTOP_BASE_REF"
 
 const (
 	agentLayerLabel = "agent-layer"
@@ -86,59 +93,73 @@ func (h *Handler) EnsureAgentRunDrives(ctx context.Context, arch string, envLook
 			return nil, err
 		}
 	}
-	if ubuntu := h.ensureSandboxUbuntuBase(ctx, arch, envLookup); ubuntu != nil {
-		bases = append(bases, *ubuntu)
+	for _, base := range optionalSandboxBases {
+		if got := h.ensureSandboxBase(ctx, arch, base, envLookup); got != nil {
+			bases = append(bases, *got)
+		}
 	}
 	return bases, nil
 }
 
-// Retry backoff of a failed Ubuntu base staging: it doubles from the first
-// wait to the last.
+// Retry backoff of a failed optional sandbox base staging: it doubles from
+// the first wait to the last.
 const (
-	sandboxUbuntuBaseRetryFirst = 30 * time.Second
-	sandboxUbuntuBaseRetryMax   = 10 * time.Minute
+	sandboxBaseRetryFirst = 30 * time.Second
+	sandboxBaseRetryMax   = 10 * time.Minute
 )
 
-// ensureSandboxUbuntuBase stages the Ubuntu sandbox base when
-// SandboxUbuntuBaseRefEnv is set, through the same digest-verified path:
-// guest-init as PID 1 and the scan sidecar vmmd's admission gate reads
-// (ADR-20261128180407 amendment 2). It is optional: a failure is logged and
-// leaves agent runs and every other session their drives, since only
-// preset ubuntu sessions boot it, and staging is retried in the background
-// with backoff until it succeeds or ctx ends.
-func (h *Handler) ensureSandboxUbuntuBase(ctx context.Context, arch string, envLookup func(string) string) *EnsureBasesResult {
-	ref := strings.TrimSpace(envLookup(SandboxUbuntuBaseRefEnv))
-	if ref == "" {
+// optionalSandboxBase is a platform drive0 beside the agent base that only
+// its own preset sessions boot.
+type optionalSandboxBase struct {
+	name, runtime, env string
+}
+
+// optionalSandboxBases are staged in this order: the Ubuntu computer
+// (ADR-20261128180407 amendment 2) and the desktop (ADR-20261124075005
+// amendment 2).
+var optionalSandboxBases = []optionalSandboxBase{
+	{name: "Ubuntu", runtime: storagekey.SandboxUbuntuBaseRuntime, env: SandboxUbuntuBaseRefEnv},
+	{name: "desktop", runtime: storagekey.SandboxDesktopBaseRuntime, env: SandboxDesktopBaseRefEnv},
+}
+
+// ensureSandboxBase stages an optional sandbox base when its env is set,
+// through the same digest-verified path: guest-init as PID 1 and the scan
+// sidecar vmmd's admission gate reads. A failure is logged and leaves agent
+// runs and every other session their drives, since only its preset sessions
+// boot it, and staging is retried in the background with backoff until it
+// succeeds or ctx ends.
+func (h *Handler) ensureSandboxBase(ctx context.Context, arch string, base optionalSandboxBase, envLookup func(string) string) *EnsureBasesResult {
+	if strings.TrimSpace(envLookup(base.env)) == "" {
 		return nil
 	}
-	got, err := h.stageSandboxUbuntuBase(ctx, arch, envLookup)
+	got, err := h.stageSandboxBase(ctx, arch, base, envLookup)
 	if err == nil {
 		return got
 	}
-	h.log.Error("imaged: the Ubuntu sandbox base was not staged; preset ubuntu sessions cannot boot on this node until a retry stages it",
-		"env", SandboxUbuntuBaseRefEnv, "err", err)
-	go h.retrySandboxUbuntuBase(ctx, arch, envLookup)
+	h.log.Error("imaged: a sandbox base was not staged; its preset sessions cannot boot on this node until a retry stages it",
+		"base", base.name, "env", base.env, "err", err)
+	go h.retrySandboxBase(ctx, arch, base, envLookup)
 	return nil
 }
 
-func (h *Handler) stageSandboxUbuntuBase(ctx context.Context, arch string, envLookup func(string) string) (*EnsureBasesResult, error) {
-	ref := strings.TrimSpace(envLookup(SandboxUbuntuBaseRefEnv))
-	got, err := h.EnsureBases(ctx, arch, []RuntimeBaseRef{{Runtime: storagekey.SandboxUbuntuBaseRuntime, Ref: ref, EnvOverride: SandboxUbuntuBaseRefEnv}}, envLookup)
+func (h *Handler) stageSandboxBase(ctx context.Context, arch string, base optionalSandboxBase, envLookup func(string) string) (*EnsureBasesResult, error) {
+	ref := strings.TrimSpace(envLookup(base.env))
+	got, err := h.EnsureBases(ctx, arch, []RuntimeBaseRef{{Runtime: base.runtime, Ref: ref, EnvOverride: base.env}}, envLookup)
 	switch {
 	case err != nil:
 		return nil, err
 	case len(got) != 1:
-		return nil, fmt.Errorf("imaged: Ubuntu sandbox base staging returned %d results", len(got))
+		return nil, fmt.Errorf("imaged: %s sandbox base staging returned %d results", base.name, len(got))
 	}
 	return &got[0], nil
 }
 
-// retrySandboxUbuntuBase stages the Ubuntu base again with backoff until it
+// retrySandboxBase stages an optional base again with backoff until it
 // succeeds or ctx ends.
-func (h *Handler) retrySandboxUbuntuBase(ctx context.Context, arch string, envLookup func(string) string) {
-	wait := h.ubuntuBaseRetryFirst
+func (h *Handler) retrySandboxBase(ctx context.Context, arch string, base optionalSandboxBase, envLookup func(string) string) {
+	wait := h.sandboxBaseRetryFirst
 	if wait <= 0 {
-		wait = sandboxUbuntuBaseRetryFirst
+		wait = sandboxBaseRetryFirst
 	}
 	for attempt := 1; ; attempt++ {
 		t := time.NewTimer(wait)
@@ -148,13 +169,13 @@ func (h *Handler) retrySandboxUbuntuBase(ctx context.Context, arch string, envLo
 			return
 		case <-t.C:
 		}
-		got, err := h.stageSandboxUbuntuBase(ctx, arch, envLookup)
+		got, err := h.stageSandboxBase(ctx, arch, base, envLookup)
 		if err == nil {
-			h.log.Info("imaged: the Ubuntu sandbox base is staged", "attempt", attempt, "digest", got.ConfigDigest)
+			h.log.Info("imaged: a sandbox base is staged", "base", base.name, "attempt", attempt, "digest", got.ConfigDigest)
 			return
 		}
-		h.log.Warn("imaged: Ubuntu sandbox base staging failed again", "attempt", attempt, "err", err)
-		wait = min(2*wait, sandboxUbuntuBaseRetryMax)
+		h.log.Warn("imaged: sandbox base staging failed again", "base", base.name, "attempt", attempt, "err", err)
+		wait = min(2*wait, sandboxBaseRetryMax)
 	}
 }
 
@@ -228,6 +249,27 @@ func writePlatformLayerTree(staging string, layer platformLayer, lchown func(str
 	for _, path := range append(dirs, marker) {
 		if err := lchown(path, 0, 0); err != nil {
 			return fmt.Errorf("imaged: %s ownership %s: %w", layer.label, path, err)
+		}
+	}
+	return nil
+}
+
+// sandboxBaseSetuidPaths are the binaries whose setuid bit the agent and
+// Ubuntu sandbox base builds restore (rootfs.BaseBuildInput.SetuidPaths).
+// Both images install sudo so app has passwordless root inside its own VM
+// (ADR-20261027090013 §10).
+var sandboxBaseSetuidPaths = []string{"/usr/bin/sudo"}
+
+// baseSetuidPaths names the setuid binaries of the base staged at baseKey:
+// sudo for the agent and Ubuntu sandbox bases on any arch, none for every
+// other base. Customer images never reach this path, so their setuid bits
+// stay stripped.
+func baseSetuidPaths(baseKey string) []string {
+	for _, runtime := range []string{storagekey.AgentRunBaseRuntime, storagekey.SandboxUbuntuBaseRuntime} {
+		prefix := strings.TrimSuffix(storagekey.BaseForArch(runtime, "-"), "-.ext4")
+		arch, ok := strings.CutPrefix(baseKey, prefix)
+		if ok && strings.HasSuffix(arch, ".ext4") && !strings.Contains(arch, "/") {
+			return slices.Clone(sandboxBaseSetuidPaths)
 		}
 	}
 	return nil

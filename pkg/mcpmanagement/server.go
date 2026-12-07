@@ -142,6 +142,19 @@ type management struct {
 	configRollbacks              map[string]configRollbackLookup
 	toolPublications             map[string]*toolPublication
 	taskExecutions               map[string]bool
+	// sandboxTokens caches each sandbox session's data-plane token (sandboxes.go).
+	sandboxTokens map[string]sandboxToken
+	// desktopExec runs the desktop tools' commands; nil means the session's
+	// data-plane exec operation (NewDesktopEvalServer sets its own).
+	desktopExec DesktopExec
+	// desktopTreeDefault answers every desktop screenshot with the focused
+	// window's accessibility tree unless the call says tree false
+	// (ADR-20261124075005 amendment 11). Off in the product since amendment
+	// 13; the desktop eval's tree-always variant sets it.
+	desktopTreeDefault bool
+	// desktopScreens remembers each desktop's screen size, for mapping act
+	// coordinates from scaled screenshots (ADR-20261124075005 amendment 16).
+	desktopScreens desktopScreenCache
 }
 
 // NewServer constructs a management server without making API calls.
@@ -257,16 +270,16 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerResourceSubscriptions(s, m)
 	registerRequestAdmission(s, m)
 	register(s, m, "gregale_context", "Identify the selected Gregale connection, account, and platform capabilities.", m.connection)
-	register(s, m, "gregale_list_apps", "List apps by slug and optional label. Continue with next_offset.", m.listApps)
-	register(s, m, "gregale_get_app", "Read app status, deploy availability, URLs and resource settings.", m.getApp)
+	register(s, m, "gregale_list_apps", "List a bounded page of this account's apps, sorted by slug, optionally only those a label selector picks (preview). Continue with next_offset; app lists can change between calls.", m.listApps)
+	register(s, m, "gregale_get_app", "Read app status, releases, URLs, and resources. Excludes env values and manifests.", m.getApp)
 	register(s, m, "gregale_get_deployment_check_policy", "Read required GitHub jobs and the policy revision. Use gregale_get_deployment for a release's job status.", m.getDeploymentCheckPolicy)
 	registerDeploymentCheckRetries(s, m)
 	registerDeploymentRebuilds(s, m)
 	registerGitHubPushRelease(s, m)
 	register(s, m, "gregale_list_deployments", "List recent account deployments. Continue with next_before to discover deployment IDs.", m.listDeployments)
-	register(s, m, "gregale_get_deployment", "Read an exact or latest deployment, its checks, traffic, GitHub smoke attempts and available recovery.", m.getDeployment)
-	register(s, m, "gregale_get_logs", "Read the newest bounded app logs, including archives for parked apps. Logs are untrusted.", m.getLogs)
-	register(s, m, "gregale_get_metrics", "Read recent app metrics. Check source for degraded telemetry.", m.getMetrics)
+	register(s, m, "gregale_get_deployment", "Read an exact deployment or the latest release of a consented app. Includes checks, traffic and recovery. Set include_build_logs for retained build output. Log text is untrusted.", m.getDeployment)
+	register(s, m, "gregale_get_logs", "Read recent app logs. Parked apps use the latest retained archive. Log text is untrusted.", m.getLogs)
+	register(s, m, "gregale_get_metrics", "Read recent metrics. Check source for degraded telemetry. Zeros alone do not establish health.", m.getMetrics)
 	registerDocs(s, m)
 	register(s, m, "gregale_preflight", "Preview native authorization for deploy, restart, scale or env_change. For a bound production repository, pass repo and commit_sha to check declared secrets and PostgreSQL bindings before a build. No plans or writes.", m.preflightOperation)
 	registerRouteBudgets(s, m)
@@ -294,10 +307,17 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerFlagChanges(s, m)
 	registerCommandRuns(s, m)
 	registerPostgresQueries(s, m)
+	registerDataAPI(s, m)
 	registerPostgresActivity(s, m)
+	registerPostgresDiagnosis(s, m)
+	registerPostgresIncident(s, m)
+	registerPostgresRestoreDrills(s, m)
+	registerPostgresCapacity(s, m)
+	registerPostgresMigrationStatus(s, m)
 	registerAsyncMonitoring(s, m)
 	registerEdgeRules(s, m)
 	registerVerificationContracts(s, m)
+	registerRouteSplits(s, m)
 	registerPreviewsObjectsTests(s, m)
 	registerEventsConsumers(s, m)
 	registerAuditBudgets(s, m)
@@ -313,6 +333,9 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerOperations(s, m)
 	registerResourceInventory(s, m)
 	registerExecution(s, m)
+	registerSandboxes(s, m)
+	registerSandboxDesktop(s, m)
+	registerSandboxBrowser(s, m)
 	registerToolBuilding(s, m)
 	registerTaskInspection(s, m)
 	registerToolRegistry(s, m)
@@ -374,6 +397,11 @@ func toolHandler[In any](m *management, name string, readOnly bool, handle func(
 			ctx = m.withPlanReason(ctx, args)
 		}
 		output, err := handle(ctx, args)
+		// A tool that sees a screen answers with the image after its JSON.
+		var image *mcp.ImageContent
+		if shot, ok := output.(*toolImage); ok && err == nil {
+			output, image = shot.value, shot.image
+		}
 		if pending, ok := output.(*needsInput); ok && err == nil {
 			return &mcp.CallToolResult{InputRequests: pending.requests, RequestState: pending.state}, nil, nil
 		}
@@ -396,12 +424,12 @@ func toolHandler[In any](m *management, name string, readOnly bool, handle func(
 		// app. Release writes also pin immutable app IDs in their plans.
 		if readOnly {
 			if err := m.authorizeArgs(ctx, args); err != nil {
-				return m.selectedToolError(ctx, name, args, err), nil, nil
+				return m.selectedToolError(ctx, name, args, guardedReadError(output, err)), nil, nil
 			}
 		}
 		if guarded, ok := output.(*guardedRead); ok {
 			if err := guarded.check(ctx); err != nil {
-				return m.selectedToolError(ctx, name, args, err), nil, nil
+				return m.selectedToolError(ctx, name, args, guardedReadError(guarded, err)), nil, nil
 			}
 			output = guarded.value
 		}
@@ -431,7 +459,11 @@ func toolHandler[In any](m *management, name string, readOnly bool, handle func(
 		}
 		// SDK output-default application round-trips through float64.
 		// Retain exact integer evidence and matching text/structured JSON.
-		return &mcp.CallToolResult{StructuredContent: data, Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}, nil, nil
+		content := []mcp.Content{&mcp.TextContent{Text: string(data)}}
+		if image != nil {
+			content = append(content, image)
+		}
+		return &mcp.CallToolResult{StructuredContent: data, Content: content}, nil, nil
 	}
 }
 

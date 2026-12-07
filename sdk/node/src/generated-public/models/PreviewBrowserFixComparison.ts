@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { PreviewBrowserCheck } from './PreviewBrowserCheck.js';
+/**
+ * The original and replacement browser runs for a preview fix.
+ */
 export type PreviewBrowserFixComparison = {
   preview: string;
   outcome: 'pending' | 'verified' | 'still_failing' | 'check_changed' | 'check_unverified';

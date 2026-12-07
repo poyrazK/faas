@@ -94,3 +94,33 @@ or `waking` and to name the same app and deployment on this node
 A serving row for the address still decides, a booting app task still has
 no service identity, and any mismatch answers none.
 Validation: `TestBootingServiceCallerRequiresMatchingBootingRow`.
+
+## Amendment 2026-12-01: service DNS names booting callers
+
+The amendment above let a booting guest call a service, but service-address
+DNS (ADR-576) still required the caller's `running` row. A booting app that
+opened a managed cache or TCP service at startup got the bridge address,
+and the bridge resets every port but the HTTP mesh: `redis://<cache>.svc.gregale`
+failed until the app was published, so an app that awaits its cache before
+listening never passed readiness (found deploying a multi-service compose
+project).
+
+When no serving row claims the source address, service DNS now asks vmmd for
+the booting owner and applies the same row checks (`bootingInstance`, shared
+with `bootingServiceCaller`). The readiness gate uses the row's `started_at`,
+which schedd stamps when it creates the row, before vmmd builds the
+namespace. A serving row still decides, app tasks and job tasks still get no
+booting identity, and an older vmmd or any error keeps the bridge answer.
+Validation: `TestServiceAddressLookupAnswersBootingCaller`.
+
+## Amendment 2026-12-01 (2): attach no longer widens the app's ports
+
+Item 4 kept `postgres attach` (and `databases:` in gregale.yaml) adding 5432
+to `apps.egress_ports` on plans that allow it. That opened the port toward
+every host, although the binding already opens it toward its own database on
+every plan (prod hunt r95). Attach and manifest bindings now leave
+`apps.egress_ports` alone and say the binding carries the port; an owner who
+wants 5432 toward other hosts adds it with `gregale app egress-ports add`.
+`data-api create` and `auth init` still set it on the single-purpose apps they
+create. Validation: `TestAnnouncePostgresEgressLeavesPortsAlone`,
+`TestDeployManifestPostgresBindingsLeavesEgressPortsAlone`.

@@ -352,7 +352,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	// Guarded like the cron intent above: contextcheck follows the request
 	// through the branch, not through an unconditional WithContext.
 	if stagedManifest.eventSubscriptionIntent != nil {
-		r = r.WithContext(state.ContextWithDeploymentEventSubscriptions(r.Context(), stagedManifest.eventSubscriptionIntent))
+		r = r.WithContext(state.ContextWithDeploymentEventSubscriptionConfig(r.Context(), stagedManifest.eventSubscriptionIntent))
 	}
 	if manifestProblem != nil {
 		api.WriteProblem(w, manifestProblem)
@@ -409,6 +409,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	res, err := apidsource.Enqueue(deployCtx, s.store, s.notif, apidsource.EnqueueParams{
 		OperationID:                operationID,
 		Rebuild:                    rebuildSource,
+		PrepareBuild:               s.stagePostgresChangesForBuild(acct, app, stagedManifest),
 		ExpectedReview:             rolloutReq.ExpectedReview,
 		ReviewedRolloutMode:        req.NativeRollout,
 		ReviewedSettings:           reviewedSettings,
@@ -484,9 +485,6 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	}
 	manifestCommitted = true
 	sourceAccepted = true
-	// `gregale deploy` installs its own block with PUT; only the
-	// source-ref path (GitHub pushes, `deploy --ref`) installs it here.
-	s.applyStagedPostgresChanges(context.WithoutCancel(r.Context()), acct, app, stagedManifest.postgresChanges)
 	s.auditSourceRefManifestScaling(r.Context(), acct, app, stagedManifest)
 	s.auditSourceRefDeploy(r, acct, app, res, prev, req, resolvedSHA, access, ann)
 	// Reload the deployment row so the response carries the
@@ -498,7 +496,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	d.StagedReview = res.StagedReview
-	s.auditDeploymentSchedule(r, acct, app, d, scheduleResult)
+	s.auditDeploymentSchedule(r, acct, app, d, sched, scheduleResult)
 	if rebuild != nil {
 		rebuild.StartedAt = time.Now()
 		plan, readErr := s.observeDeploymentRebuild(r.Context(), app, *rebuild)

@@ -114,7 +114,8 @@ def sync_detailed(
     Args:
         slug (str):
         operation (UUID):
-        body (RegressionRollbackVerificationRequest):
+        body (RegressionRollbackVerificationRequest): Choose the route to verify after restoring
+            the reviewed production release.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -154,7 +155,8 @@ def sync(
     Args:
         slug (str):
         operation (UUID):
-        body (RegressionRollbackVerificationRequest):
+        body (RegressionRollbackVerificationRequest): Choose the route to verify after restoring
+            the reviewed production release.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -189,7 +191,8 @@ async def asyncio_detailed(
     Args:
         slug (str):
         operation (UUID):
-        body (RegressionRollbackVerificationRequest):
+        body (RegressionRollbackVerificationRequest): Choose the route to verify after restoring
+            the reviewed production release.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -227,7 +230,8 @@ async def asyncio(
     Args:
         slug (str):
         operation (UUID):
-        body (RegressionRollbackVerificationRequest):
+        body (RegressionRollbackVerificationRequest): Choose the route to verify after restoring
+            the reviewed production release.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

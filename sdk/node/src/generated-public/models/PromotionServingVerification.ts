@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The observed production response and its serving deployment after promotion.
+ */
 export type PromotionServingVerification = {
   status: 'pending' | 'verified' | 'failed' | 'unavailable' | 'superseded';
   expected_deployment_id: string;

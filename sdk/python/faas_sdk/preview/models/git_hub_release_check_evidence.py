@@ -18,6 +18,8 @@ T = TypeVar("T", bound="GitHubReleaseCheckEvidence")
 
 @_attrs_define
 class GitHubReleaseCheckEvidence:
+    """The recorded GitHub job verdict associated with a pinned release."""
+
     workflow: str
     job: str
     status: GitHubReleaseCheckEvidenceStatus

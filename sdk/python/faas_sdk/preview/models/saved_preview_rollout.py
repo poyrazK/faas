@@ -19,11 +19,16 @@ T = TypeVar("T", bound="SavedPreviewRollout")
 
 @_attrs_define
 class SavedPreviewRollout:
+    """A production rollout linked to an existing preview route comparison."""
+
     path: str
     status: str
     rollout: ComparisonRepairRollout
+    """Guarded production rollout progress for an approved comparison repair."""
     current_traffic: ReleaseTrafficSnapshot | Unset = UNSET
+    """The observed production traffic weights for the releases in scope."""
     verification: PromotionServingVerification | Unset = UNSET
+    """The observed production response and its serving deployment after promotion."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

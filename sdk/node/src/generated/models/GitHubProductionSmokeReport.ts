@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * GitHub job and response evidence reported for an exact production smoke attempt.
+ */
 export type GitHubProductionSmokeReport = {
   deployment_id: string;
   event_id: string;

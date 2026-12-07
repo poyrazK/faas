@@ -22,7 +22,7 @@ export type PreviewBrowserCheckRequest = {
    */
   spec?: string;
   /**
-   * SHA-256 of the committed Playwright spec.
+   * SHA-256 digest of the Playwright spec used for this browser run.
    */
   spec_sha256?: string;
   outcome?: 'passed' | 'failed';

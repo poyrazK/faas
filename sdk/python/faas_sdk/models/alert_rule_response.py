@@ -73,7 +73,7 @@ class AlertRuleResponse:
     observed_incidents: list[AlertObservedIncident] | Unset = UNSET
     """Latest observation-only incidents, most recent first. Included in the individual rule response."""
     observation_coverage: AlertObservationCoverage | Unset = UNSET
-    """Recorded live Observe only checks during the 24 hours before this response."""
+    """Live Observe only coverage for the current observation session over the preceding 24 hours."""
     mcp_readiness_scope: str | Unset = UNSET
     """Immutable readiness environment selector. Omitted or empty means every environment; default selects only
     default. Valid only for mcp_readiness_unhealthy."""
@@ -88,8 +88,8 @@ class AlertRuleResponse:
     """Immutable subscription selector. Required only for event consumer metrics; webhook action and windows up to
     24h are required."""
     edge_rule_id: UUID | Unset = UNSET
-    """Immutable edge rule selector for edge_rule_hits, edge_rule_log_hits and edge_rule_activity; absent means
-    every rule of the app."""
+    """Edge rule selector. Required for cache_refresh_wakes and must reference a cache rule on the app. Edge-rule
+    hit metrics may omit it to count all app rules."""
     post_deploy_rollback_window_seconds: int | Unset = UNSET
     """Configured completed-release rollback eligibility window in seconds; 0 is disabled. Acceptance requires
     deployment-specific error_rate_pct or boot_failures evidence, a gt or gte comparison, and recorded predecessor
@@ -111,8 +111,8 @@ class AlertRuleResponse:
     job_name: str | Unset = UNSET
     """The job a job_failures rule counts; absent when it counts every job of the account."""
     cron_id: UUID | Unset = UNSET
-    """The cron a failed_invocations rule with failure_source cron counts; absent when it counts every cron of the
-    app."""
+    """The cron a cron_missed_runs rule, or a failed_invocations rule with failure_source cron, watches; absent
+    when it watches every cron of the app."""
     slo_id: UUID | Unset = UNSET
     """The customer SLO an slo_budget_burn or slo_budget_remaining_pct rule watches; absent for other metrics."""
     synthetic_check_id: UUID | Unset = UNSET

@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/dashboard"
 	"github.com/onebox-faas/faas/pkg/presetwhy"
+	"github.com/onebox-faas/faas/pkg/statefuldenylist"
 )
 
 // TestRender_Layout confirms the layout template parses, executes
@@ -398,6 +399,12 @@ func TestStatelessSlices_Shape(t *testing.T) {
 	if got := len(dashboard.StatelessDenylist); got != 8 {
 		t.Errorf("StatelessDenylist len = %d, want 8 (mirror of pkg/imaged/base.go)", got)
 	}
+	// Each entry shows the same remediation the deploy refusal gives.
+	for _, e := range dashboard.StatelessDenylist {
+		if want := statefuldenylist.Set[e.Name]; e.Hint != want {
+			t.Errorf("StatelessDenylist[%q].Hint = %q, want %q (statefuldenylist.Set)", e.Name, e.Hint, want)
+		}
+	}
 	if got := len(dashboard.StatelessClosedPaths); got != 10 {
 		t.Errorf("StatelessClosedPaths len = %d, want 10 (mirror of guest/init/stateless_advisory_linux.go)", got)
 	}
@@ -689,7 +696,7 @@ func TestRender_OrgsPage(t *testing.T) {
 		`<option value="user" selected>User</option>`,
 		"Older activity",
 		// Owner-only nudge surfaces only when CallersRole == owner.
-		"transfer_ownership",
+		"/transfer?to=",
 		// Back link.
 		`href="/dashboard/orgs"`,
 	} {

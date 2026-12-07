@@ -6,7 +6,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -19,17 +18,20 @@ type ScopedRestartStore interface {
 	ListScopedPendingRestarts(context.Context, string, string, string) ([]api.RuntimeConfigRestartStatusResponse, error)
 }
 type ScopedRouteStore interface {
-	ListScopedObservedRoutes(context.Context, string, string, string, time.Time, time.Time) ([]string, error)
+	ListScopedObservedRoutes(ctx context.Context, account, app, scope, environmentID string, since, until time.Time) ([]string, error)
 }
 type WorkerRolloutObservationStore interface {
 	ReadWorkerRolloutObservation(context.Context, string, string, string) (api.WorkerRolloutObservation, error)
 }
 
-func (s *PgStore) ListScopedObservedRoutes(ctx context.Context, account, app, scope string, since, until time.Time) ([]string, error) {
+func (s *PgStore) ListScopedObservedRoutes(ctx context.Context, account, app, scope, environmentID string, since, until time.Time) ([]string, error) {
 	if err := s.operationalAppOwner(ctx, account, app); err != nil {
 		return nil, err
 	}
-	return sqlc.New().ListScopedObservedRoutes(ctx, s.pool, sqlc.ListScopedObservedRoutesParams{AccountID: mustPgUUID(account), AppID: mustPgUUID(app), Scope: scope, Since: pgtype.Timestamptz{Time: since, Valid: true}, Until: pgtype.Timestamptz{Time: until, Valid: true}, RowLimit: api.RouteMetricsPerAppCap + 1})
+	return sqlc.New().ListScopedObservedRoutes(ctx, s.pool, sqlc.ListScopedObservedRoutesParams{
+		AccountID: mustPgUUID(account), AppID: mustPgUUID(app), Scope: scope, EnvironmentID: environmentID,
+		Since: NewPgtypeTime(since), Until: NewPgtypeTime(until), RowLimit: api.RouteMetricsPerAppCap + 1,
+	})
 }
 func (s *PgStore) ListScopedPendingRollbacks(ctx context.Context, account, app, scope string) ([]api.RollbackOperation, error) {
 	if err := s.operationalAppOwner(ctx, account, app); err != nil {

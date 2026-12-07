@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AppReleaseReview } from './AppReleaseReview.js';
+import type { EventLossPromotionPolicy } from './EventLossPromotionPolicy.js';
 import type { MCPReadinessExpectation } from './MCPReadinessExpectation.js';
 import type { ProductionRepairVerificationTarget } from './ProductionRepairVerificationTarget.js';
 import type { StagedPreviewPromotion } from './StagedPreviewPromotion.js';
@@ -11,6 +12,10 @@ import type { StagedPreviewPromotion } from './StagedPreviewPromotion.js';
  */
 export type UpdateDeploymentTrafficRequest = {
   staged_preview_route?: StagedPreviewPromotion;
+  /**
+   * Optional retained-event loss check for a 100% production promotion.
+   */
+  event_loss_policy?: EventLossPromotionPolicy;
   /**
    * Atomically require this release review at promotion. Requires 100% traffic and expected_serving_deployment_id. Default production also requires a promotion attempt ID and the exact latest candidate. Protected targets require their approval workflow.
    */

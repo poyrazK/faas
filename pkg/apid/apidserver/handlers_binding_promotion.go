@@ -11,6 +11,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/appaccess"
+	"github.com/onebox-faas/faas/pkg/apid/releaseevents"
 	"github.com/onebox-faas/faas/pkg/bindingcheck"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
@@ -18,15 +20,23 @@ import (
 )
 
 func (s *server) promoteDeploymentWithBindings(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	s.promoteDeploymentWithBindingPolicy(w, r, acct, false)
+	s.promoteDeploymentWithBindingPolicy(w, r, acct, false, false)
 }
 
 func (s *server) promoteDeploymentWithApplicationAck(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	s.promoteDeploymentWithBindingPolicy(w, r, acct, true)
+	s.promoteDeploymentWithBindingPolicy(w, r, acct, true, false)
 }
 
-func (s *server) promoteDeploymentWithBindingPolicy(w http.ResponseWriter, r *http.Request, acct state.Account, requireAck bool) {
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+func (s *server) promoteDeploymentWithPreparedCache(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	s.promoteDeploymentWithBindingPolicy(w, r, acct, false, true)
+}
+
+func (s *server) promoteDeploymentWithBindingPolicy(w http.ResponseWriter, r *http.Request, acct state.Account, requireAck, prepareCache bool) {
+	timeout := 15 * time.Second
+	if prepareCache {
+		timeout = api.CachePreparedPromotionTimeout
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	r = r.WithContext(ctx)
 	app, deployment, problem := s.bindingPromotionTarget(r, acct)
@@ -39,20 +49,63 @@ func (s *server) promoteDeploymentWithBindingPolicy(w http.ResponseWriter, r *ht
 		api.WriteProblem(w, p)
 		return
 	}
-	req, age, problem := bindingPromotionPolicy(r, acct, deployment)
+	var request api.PreparedCachePromotionRequest
+	var body any = &request.BindingPromotionRequest
+	if prepareCache {
+		body = &request
+	}
+	if err := decodeJSON(r, body); err != nil {
+		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", err.Error()))
+		return
+	}
+	if prepareCache && request.UseRegularCacheRefresh {
+		api.WriteProblem(w, bindingPromotionValidation("choose either prepared promotion or regular refresh"))
+		return
+	}
+	if prepareCache || request.UseRegularCacheRefresh {
+		if _, problem := appaccess.AuthorizeRoute(r, s.store, loadOrgAuditFrom(s.audit), actorAccount(r, acct), app,
+			"POST /v1/apps/{slug}/deployments/{deployment}/cache-preflight/prepare"); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
+	if prepareCache {
+		if request.CacheAttemptID == "" {
+			request.CacheAttemptID = uuid.NewString()
+		} else if id, err := uuid.Parse(request.CacheAttemptID); err != nil {
+			api.WriteProblem(w, bindingPromotionValidation("cache_attempt_id must be a UUID"))
+			return
+		} else {
+			request.CacheAttemptID = id.String()
+		}
+	}
+	if prepareCache && !api.ValidCachePreflightPlanVersion(request.CachePlanVersion) {
+		api.WriteProblem(w, bindingPromotionValidation("supply the saved cache plan version"))
+		return
+	}
+	req, age, problem := bindingPromotionPolicy(request.BindingPromotionRequest, acct, deployment)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
 	req.RequireApplicationAck = req.RequireApplicationAck || requireAck
-	result, report, problem := s.executeBindingPromotion(r, acct, app, deployment, req, age)
+	ctx, eventLoss, problem := releaseevents.PrepareLossPromotion(ctx, s.store, acct.ID, deployment, 100, req.EventLossPolicy)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	r = r.WithContext(ctx)
+	result, report, problem := s.executeBindingPromotion(r, acct, app, deployment, req, age, request.CachePlanVersion, request.CacheAttemptID, eventLoss)
+	releaseevents.RecordLossPromotion(ctx, s.audit, acct, app, eventLoss)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
 	s.emitBindingPromotion(r, acct, app, result, report)
+	resp := s.deploymentResponse(ctx, result.Deployment, app)
+	resp.EventLossPromotion = releaseevents.LossPromotionReceipt(eventLoss)
 	writeJSON(w, http.StatusOK, api.BindingPromotionResponse{
-		Deployment: s.deploymentResponse(ctx, result.Deployment, app), FromPercent: result.FromPercent,
+		Deployment: resp, FromPercent: result.FromPercent,
 		ToPercent: 100, AlreadyPromoted: result.FromPercent == 100, BindingsCheck: &report,
 	})
 }
@@ -82,11 +135,7 @@ func (s *server) bindingPromotionTarget(r *http.Request, acct state.Account) (st
 	return app, d, nil
 }
 
-func bindingPromotionPolicy(r *http.Request, acct state.Account, deployment state.Deployment) (api.BindingPromotionRequest, time.Duration, *api.Problem) {
-	var req api.BindingPromotionRequest
-	if err := decodeJSON(r, &req); err != nil {
-		return req, 0, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", err.Error())
-	}
+func bindingPromotionPolicy(req api.BindingPromotionRequest, acct state.Account, deployment state.Deployment) (api.BindingPromotionRequest, time.Duration, *api.Problem) {
 	age := api.DefaultBindingVerificationAge
 	if req.MaxVerificationAge != "" {
 		var err error
@@ -234,7 +283,7 @@ func bindingPromotionDeadline(report api.BindingCheckReport, inventory api.AppBi
 	return deadline, expiration
 }
 
-func (s *server) executeBindingPromotion(r *http.Request, acct state.Account, app state.App, deployment state.Deployment, req api.BindingPromotionRequest, age time.Duration) (state.BindingPromotionResult, api.BindingCheckReport, *api.Problem) {
+func (s *server) executeBindingPromotion(r *http.Request, acct state.Account, app state.App, deployment state.Deployment, req api.BindingPromotionRequest, age time.Duration, cachePlanVersion, cacheAttemptID string, eventLoss *api.EventLossPromotionReport) (state.BindingPromotionResult, api.BindingCheckReport, *api.Problem) {
 	contractCtx, contractProblem := s.contractTrafficContext(r.Context(), app, deployment)
 	if contractProblem != nil {
 		return state.BindingPromotionResult{}, api.BindingCheckReport{}, contractProblem
@@ -244,6 +293,19 @@ func (s *server) executeBindingPromotion(r *http.Request, acct state.Account, ap
 	if problem != nil {
 		return state.BindingPromotionResult{}, observation.report, problem
 	}
+	if cachePlanVersion != "" {
+		//nolint:contextcheck // contractTrafficContext derives this context from the inbound request.
+		prepared, problem := s.prepareCacheForTrafficChange(contractCtx, app, deployment.ID, cachePlanVersion, cacheAttemptID, "")
+		if problem != nil {
+			return state.BindingPromotionResult{}, observation.report, problem
+		}
+		// Preparation can take long enough for an approval or freeze to change.
+		if problem := s.releaseApprovalTrafficProblem(r, app, deployment); problem != nil {
+			return state.BindingPromotionResult{}, observation.report, problem
+		}
+		observation.fence.PreparedCache = &prepared
+	}
+	observation.fence.UseRegularCacheRefresh = req.UseRegularCacheRefresh
 	var result state.BindingPromotionResult
 	expected := ""
 	if req.ExpectedServingDeploymentID != nil {
@@ -256,6 +318,9 @@ func (s *server) executeBindingPromotion(r *http.Request, acct state.Account, ap
 		return err
 	})
 	if err != nil {
+		if problem := releaseevents.LossPromotionProblem(err, eventLoss); problem != nil {
+			return result, observation.report, problem
+		}
 		return result, observation.report, bindingPromotionWriteProblem(err, observation.report, observation.expiration)
 	}
 	observation.report.CheckedAt = result.CheckedAt
@@ -286,6 +351,8 @@ func bindingPromotionWriteProblem(err error, report api.BindingCheckReport, expi
 		}
 		report.Blockers = append(report.Blockers, finding)
 		return bindingPromotionProblem("bindings_check_changed", "Bindings check changed", finding.Message, report)
+	case errors.Is(err, state.ErrPreparedCachePromotion):
+		return preparedCachePromotionProblem("The cache preparation expired or became unavailable before promotion. Try preparing the routes again.")
 	case errors.Is(err, state.ErrTrafficServingChanged):
 		return api.ErrTrafficServingChanged()
 	case errors.Is(err, state.ErrStagedGitHubCheckRequired):

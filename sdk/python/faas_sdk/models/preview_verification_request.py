@@ -13,6 +13,8 @@ T = TypeVar("T", bound="PreviewVerificationRequest")
 
 @_attrs_define
 class PreviewVerificationRequest:
+    """Select the exact private preview deployment and HTTP path to verify."""
+
     commit_sha: str
     """Full pull request head SHA."""
     path: str

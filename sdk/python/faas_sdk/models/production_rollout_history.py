@@ -23,12 +23,15 @@ T = TypeVar("T", bound="ProductionRolloutHistory")
 
 @_attrs_define
 class ProductionRolloutHistory:
+    """A page of saved production rollout attempts for an app."""
+
     app: str
-    """Production app slug."""
+    """App slug whose recorded production rollouts are listed."""
     app_id: UUID
     scope: ProductionRolloutHistoryScope
     items: list[ProductionRolloutHistoryEntry]
     current_traffic: ReleaseTrafficSnapshot | Unset = UNSET
+    """The observed production traffic weights for the releases in scope."""
     next_before: str | Unset = UNSET
     """Cursor for the next page of older rollout attempts."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

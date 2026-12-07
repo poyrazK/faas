@@ -7,6 +7,9 @@ import type { PreviewProductionHandoff } from './PreviewProductionHandoff.js';
 import type { ProductionRepairVerificationTarget } from './ProductionRepairVerificationTarget.js';
 import type { PromotionServingVerification } from './PromotionServingVerification.js';
 import type { RollbackOperation } from './RollbackOperation.js';
+/**
+ * The deployment and source revision linked to a replay repair.
+ */
 export type ProductionReplayRelease = {
   status: string;
   /**

@@ -104,7 +104,10 @@ func (s *PgStore) AdmitStageScheduledWorkflow(ctx context.Context, appID, enviro
 	if err != nil {
 		return WorkflowScheduleCursor{}, false, err
 	}
-	named, err := q.CountActiveWorkflowRunsForAdmission(ctx, tx, sqlc.CountActiveWorkflowRunsForAdmissionParams{AppID: mustPgUUID(appID), WorkflowName: name})
+	// Overlap counts the stage's own runs: production may run a workflow of
+	// the same name (ADR-20261104120000 amendment 2026-11-29).
+	named, err := q.CountActiveWorkflowRunsForAdmission(ctx, tx, sqlc.CountActiveWorkflowRunsForAdmissionParams{AppID: mustPgUUID(appID), WorkflowName: name,
+		LaneDeploymentID: mustPgUUID(deploymentID)})
 	if err != nil {
 		return WorkflowScheduleCursor{}, false, err
 	}
@@ -223,7 +226,7 @@ func (m *MemStore) AdmitStageScheduledWorkflow(_ context.Context, appID, environ
 	for _, run := range m.workflowRuns {
 		if run.AppID == appID && (run.Status == WorkflowRunStatusPending || run.Status == WorkflowRunStatusRunning || run.Status == WorkflowRunStatusAwaitingEvent) {
 			admission.add(run.Status)
-			if run.WorkflowName == name {
+			if run.WorkflowName == name && m.workflowRunLaneLocked(run.DeploymentID) == m.workflowRunLaneLocked(deploymentID) {
 				named++
 			}
 		}

@@ -1946,6 +1946,10 @@ A preview gets the rest of its configuration from two places:
   for the isolated database when [PR preview databases](preview-databases.md)
   are enabled. `pr-preview` cannot be the name of a project environment.
 
+  A project on [branch previews](environment-branches.md#pull-request-previews)
+  uses the same scope: each pull request's branch gets these values and
+  secrets over production's plain values, and none of production's secrets.
+
 ### Access and egress gates
 
 Previews keep their production app's access and egress gates: password,

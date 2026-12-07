@@ -16,21 +16,21 @@ class PreviewBrowserJob:
     """GitHub Actions attempt associated with a selected preview release. Browser check evidence is reported separately."""
 
     status: str
-    """ Status of the GitHub job, such as queued, running, cancelled, or failed_before_report. """
+    """Status of the GitHub job, such as queued, running, cancelled, or failed_before_report."""
     url: str
-    """ GitHub link for the specific job or workflow attempt. """
+    """GitHub link for the specific job or workflow attempt."""
     attempt: int
     deployment_id: str
-    """ Exact Gregale release that triggered this attempt. """
+    """Exact Gregale release that triggered this attempt."""
     parent_app: str
-    """ Parent app slug of the triggering workload. """
+    """Parent app slug of the triggering workload."""
     preview: str
-    """ Preview slug of the triggering workload. """
+    """Preview slug of the triggering workload."""
     run_id: str | Unset = UNSET
     job_id: str | Unset = UNSET
     github_deployment_id: str | Unset = UNSET
     failed_step: str | Unset = UNSET
-    """ First failing GitHub job step, when available. """
+    """First failing GitHub job step, when available."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

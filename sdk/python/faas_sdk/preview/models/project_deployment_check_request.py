@@ -8,6 +8,7 @@ from attrs import define as _attrs_define
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.project_deployment_check_request_image_pins import ProjectDeploymentCheckRequestImagePins
     from ..models.project_deployment_check_workload import ProjectDeploymentCheckWorkload
 
 
@@ -38,6 +39,10 @@ class ProjectDeploymentCheckRequest:
     snapshots inherit prior release values."""
     workloads: list[ProjectDeploymentCheckWorkload] | Unset = UNSET
     managed: list[str] | Unset = UNSET
+    image_pins: ProjectDeploymentCheckRequestImagePins | Unset = UNSET
+    """For an atomic check, the digest each tagged image service would deploy."""
+    local_images: list[str] | Unset = UNSET
+    """For an atomic check, the services whose images come from the local machine."""
 
     def to_dict(self) -> dict[str, Any]:
         environment = self.environment
@@ -81,6 +86,14 @@ class ProjectDeploymentCheckRequest:
         if not isinstance(self.managed, Unset):
             managed = self.managed
 
+        image_pins: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.image_pins, Unset):
+            image_pins = self.image_pins.to_dict()
+
+        local_images: list[str] | Unset = UNSET
+        if not isinstance(self.local_images, Unset):
+            local_images = self.local_images
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update({})
@@ -114,11 +127,16 @@ class ProjectDeploymentCheckRequest:
             field_dict["workloads"] = workloads
         if managed is not UNSET:
             field_dict["managed"] = managed
+        if image_pins is not UNSET:
+            field_dict["image_pins"] = image_pins
+        if local_images is not UNSET:
+            field_dict["local_images"] = local_images
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.project_deployment_check_request_image_pins import ProjectDeploymentCheckRequestImagePins
         from ..models.project_deployment_check_workload import ProjectDeploymentCheckWorkload
 
         d = dict(src_dict)
@@ -164,6 +182,15 @@ class ProjectDeploymentCheckRequest:
 
         managed = cast(list[str], d.pop("managed", UNSET))
 
+        _image_pins = d.pop("image_pins", UNSET)
+        image_pins: ProjectDeploymentCheckRequestImagePins | Unset
+        if isinstance(_image_pins, Unset):
+            image_pins = UNSET
+        else:
+            image_pins = ProjectDeploymentCheckRequestImagePins.from_dict(_image_pins)
+
+        local_images = cast(list[str], d.pop("local_images", UNSET))
+
         project_deployment_check_request = cls(
             environment=environment,
             from_environment=from_environment,
@@ -180,6 +207,8 @@ class ProjectDeploymentCheckRequest:
             release_config=release_config,
             workloads=workloads,
             managed=managed,
+            image_pins=image_pins,
+            local_images=local_images,
         )
 
         return project_deployment_check_request

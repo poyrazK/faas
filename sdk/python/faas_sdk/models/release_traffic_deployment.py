@@ -12,6 +12,8 @@ T = TypeVar("T", bound="ReleaseTrafficDeployment")
 
 @_attrs_define
 class ReleaseTrafficDeployment:
+    """The identity and traffic share of one deployment in a saved snapshot."""
+
     deployment_id: UUID
     traffic_percent: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

@@ -346,6 +346,20 @@ type SendAppMessageResponse struct {
 	TraceID        string `json:"trace_id,omitempty"`
 }
 
+// EventSubscriptionSpec is the declarative configuration owned by a release.
+type EventSubscriptionSpec struct {
+	Source             string                   `json:"source"`
+	Type               string                   `json:"type"`
+	Filter             json.RawMessage          `json:"filter"`
+	SchemaVersions     []string                 `json:"schema_versions,omitempty"`
+	RoutingRetryPolicy *EventRoutingRetryPolicy `json:"routing_retry_policy,omitempty"`
+	WorkPolicy         string                   `json:"work_policy,omitempty"`
+	WorkKey            string                   `json:"work_key,omitempty"`
+	WorkFairnessKey    string                   `json:"work_fairness_key,omitempty"`
+	WorkAction         string                   `json:"work_action,omitempty"`
+	Ordered            bool                     `json:"ordered,omitempty"`
+}
+
 // EventSubscriptionResponse is one manifest-declared subscription currently
 // reconciled for an app. Filter is the normalized JSON object used by the
 // router when matching published events.
@@ -415,6 +429,7 @@ type EventFanoutFailureResponse struct {
 // operator replay request for an event recipient.
 type EventFanoutAttemptResponse struct {
 	FilterReason      string    `json:"filter_reason,omitempty"`
+	FilterReasonCode  string    `json:"filter_reason_code,omitempty"`
 	RetryStopReason   string    `json:"retry_stop_reason,omitempty"`
 	CapacityScope     string    `json:"capacity_scope,omitempty"`
 	CapacityDeferrals int64     `json:"capacity_deferrals,omitempty"`
@@ -942,6 +957,25 @@ type DevPostgresResponse struct {
 	MigrationEnvironmentKey string `json:"migration_environment_key,omitempty"`
 }
 
+// DevPostgresLocalLoginRequest asks for a local login on the developer
+// session's database (ADR-20261203140817).
+type DevPostgresLocalLoginRequest struct {
+	WorkspaceID string `json:"workspace_id"`
+}
+
+// DevPostgresLocalLoginResponse carries a local login's connection URLs.
+// They are returned once and never stored.
+type DevPostgresLocalLoginResponse struct {
+	ID         string    `json:"id"`
+	DatabaseID string    `json:"database_id"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	// DatabaseURL is a read_write login, as the session app's DATABASE_URL.
+	DatabaseURL string `json:"database_url"`
+	// MigrationDatabaseURL can change the schema, as the session app's
+	// MIGRATION_DATABASE_URL.
+	MigrationDatabaseURL string `json:"migration_database_url"`
+}
+
 // DevSessionResponse is returned when a developer preview is created or its
 // lease is refreshed. App.URL is the stable browser URL for this account and
 // developer workspace; ExpiresAt is renewed whenever the CLI syncs source.
@@ -990,6 +1024,11 @@ type RegisterScenarioTestRequest struct {
 	Members               []ScenarioTestWorkload  `json:"members"`
 	WebhookMode           string                  `json:"webhook_mode,omitempty"`
 	ActionEvidenceVersion int                     `json:"action_evidence_version,omitempty"`
+	// ScenarioTest marks a `gregale test` run, which needs the
+	// scenario-tests capability even with members only. A `gregale dev
+	// --all` group registers members only and omits it, so it stays open to
+	// every developer environment.
+	ScenarioTest bool `json:"scenario_test,omitempty"`
 }
 
 // RegisterScenarioTestResponse acknowledges durable capture before deployment.
@@ -2138,8 +2177,13 @@ const (
 	AppDeploymentAvailabilityMissing AppDeploymentAvailability = "no_live_deployment"
 )
 
+// AppResourcePlanHeader identifies the plan that governs an authorized app.
+const AppResourcePlanHeader = "X-Gregale-Resource-Plan"
+
 // AppResponse is an app as returned by the API.
 type AppResponse struct {
+	// ResourcePlan comes from the app detail response header on reads.
+	ResourcePlan              Plan   `json:"-"`
 	ServiceBindingFingerprint string `json:"service_binding_fingerprint,omitempty"`
 	ID                        string `json:"id"`
 	Slug                      string `json:"slug"`
@@ -2917,7 +2961,7 @@ type CanaryPresetSpec struct {
 //
 // Env values are persisted plaintext into override_env jsonb. Env
 // secret values are NOT plaintext — they are refs of the shape
-// "secret:NAME" where NAME matches ^[A-Z][A-Z0-9_]*$ and resolves at
+// "secret:NAME" where NAME matches ^[A-Za-z][A-Za-z0-9_]*$ and resolves at
 // wake time against the existing app_secrets table. The refs are
 // stored verbatim in override_env_secrets jsonb; runtime resolution
 // is a follow-up PR (imaged layer injection).
@@ -2930,7 +2974,7 @@ type CreateDeploymentOverrides struct {
 	// contract: argv = entrypoint + cmd). nil = no override.
 	Cmd []string `json:"cmd,omitempty"`
 	// Env is the plaintext env map applied at boot. Key per
-	// ValidateEnvKey (^[A-Z][A-Z0-9_]*$); per-value byte cap per
+	// ValidateEnvKey (^[A-Za-z][A-Za-z0-9_]*$); per-value byte cap per
 	// limits.EnvValueMaxBytes. nil/empty = no override.
 	Env map[string]string `json:"env,omitempty"`
 	// EnvSecrets is the sealed-secret-ref env map applied at boot.
@@ -3116,7 +3160,7 @@ const SecretRefPrefix = "secret:"
 // identifier grammar as env keys / secret keys (ADR-045 §Decision 1 mirror).
 // Exported so pkg/sched/engine.go::loadSealedEnvFor (PR-B) reuses it at
 // wake time — one regex, no drift between apid and schedd rejection logic.
-var SecretRefNameRe = lazyregexp.New(`^[A-Z][A-Z0-9_]*$`)
+var SecretRefNameRe = lazyregexp.New(`^[A-Za-z][A-Za-z0-9_]*$`)
 
 // Validate enforces every override field's constraint from
 // ADR-053 §Decision 1. Returns nil on success or a *Problem with
@@ -3579,8 +3623,22 @@ type DeploymentWorkerDrainStatus struct {
 	Deadline  *time.Time `json:"deadline,omitempty"`
 }
 
+// StartupProbeFailure is an observed, unsuccessful HTTP startup probe.
+type StartupProbeFailure struct {
+	Method     string `json:"method"`
+	Path       string `json:"path"`
+	HTTPStatus int    `json:"http_status"`
+}
+
 type DeploymentResponse struct {
-	Configuration *DeploymentConfigurationStatus `json:"configuration,omitempty"`
+	// StartupProbeFailure is omitted unless the startup probe recorded a non-2xx HTTP response.
+	StartupProbeFailure *StartupProbeFailure `json:"startup_probe_failure,omitempty"`
+
+	EventLossPromotion     *EventLossPromotionReport      `json:"event_loss_promotion,omitempty"`
+	CanaryCachePreflight   *DeploymentCachePreflight      `json:"canary_cache_preflight,omitempty"`
+	CanaryCachePreparation *CanaryCachePreparation        `json:"canary_cache_preparation,omitempty"`
+	Configuration          *DeploymentConfigurationStatus `json:"configuration,omitempty"`
+	FailureEvidence        *DeploymentFailureEvidence     `json:"failure_evidence,omitempty"`
 	// StagedReview is the intent snapshot committed with a reviewed candidate.
 	StagedReview           *AppReleaseReview                     `json:"staged_review,omitempty"`
 	WorkerDrain            *DeploymentWorkerDrainStatus          `json:"worker_drain,omitempty"`
@@ -3591,6 +3649,9 @@ type DeploymentResponse struct {
 	// pending while it waits, or how its latest schedule ended
 	// (ADR-20261021152201).
 	ScheduledRelease *ScheduledRelease `json:"scheduled_release,omitempty"`
+	// HeldChange is set on a release held in a protected environment: it
+	// waits without traffic until an owner or admin approves the change.
+	HeldChange *EnvironmentChange `json:"held_change,omitempty"`
 	// DatabaseSwitch is set on the response to a rollback that restores the
 	// database (ADR-20261023181931).
 	DatabaseSwitch *DatabaseSwitch `json:"database_switch,omitempty"`
@@ -3878,6 +3939,7 @@ type DeploymentResponse struct {
 	RolloutState         string     `json:"rollout_state,omitempty"`
 	RolloutStartedAt     *time.Time `json:"rollout_started_at,omitempty"`
 	RolloutCompletedAt   *time.Time `json:"rollout_completed_at,omitempty"`
+	PromotedAt           *time.Time `json:"promoted_at,omitempty"`
 	RolloutAbortedAt     *time.Time `json:"rollout_aborted_at,omitempty"`
 	RolloutAbortedReason string     `json:"rollout_aborted_reason,omitempty"`
 	// RolloutDecision is the evidence recorded with the latest rollout
@@ -4041,9 +4103,10 @@ type DeploymentAliasListResponse struct {
 // its own "min_instances required" presence rule. Splitting the
 // DTOs keeps each handler's contract crisp.
 type UpdateDeploymentTrafficRequest struct {
-	StagedPreviewRoute   *StagedPreviewPromotion  `json:"staged_preview_route,omitempty"`
-	ExpectedMCPReadiness *MCPReadinessExpectation `json:"expected_mcp_readiness,omitempty"`
-	ExpectedReview       *AppReleaseReview        `json:"expected_review,omitempty"`
+	StagedPreviewRoute   *StagedPreviewPromotion   `json:"staged_preview_route,omitempty"`
+	EventLossPolicy      *EventLossPromotionPolicy `json:"event_loss_policy,omitempty"`
+	ExpectedMCPReadiness *MCPReadinessExpectation  `json:"expected_mcp_readiness,omitempty"`
+	ExpectedReview       *AppReleaseReview         `json:"expected_review,omitempty"`
 	// IncidentRepair schedules verification of the registered repair after an accepted promotion.
 	IncidentRepair *ProductionRepairVerificationTarget `json:"incident_repair,omitempty"`
 	// ComparisonRepair schedules verification for a repair with a retained preview replay.
@@ -4145,7 +4208,8 @@ type AdvanceCanaryRequest struct {
 	ExpectedStep        int                  `json:"expected_step"`
 	// Decision is the circuit-breaker evidence for this advance (ADR-1447).
 	// Reserved for the lease-bound internal worker; public requests reject it.
-	Decision *RolloutDecision `json:"decision,omitempty"`
+	Decision      *RolloutDecision     `json:"decision,omitempty"`
+	CacheRecovery *CanaryCacheRecovery `json:"cache_recovery,omitempty"`
 }
 
 // CanaryAdvanceResponse carries the atomically advanced deployment and the
@@ -4667,6 +4731,9 @@ type APIKeyResponse struct {
 	Status        string   `json:"status,omitempty"`          // "active"|"grace"|"revoked"
 	RevokedAt     string   `json:"revoked_at,omitempty"`      // RFC3339
 	RotatedFromID string   `json:"rotated_from_id,omitempty"` // predecessor key id
+	// Role is the organization role an organization-owned key acts with;
+	// absent on personal keys (ADR-20261129100000).
+	Role string `json:"role,omitempty"`
 	// Plaintext appears ONLY on the create + rotate responses, never persisted.
 	Plaintext string `json:"plaintext,omitempty"`
 	// Projects are the slugs of the projects an agent key is limited to;
@@ -4786,6 +4853,11 @@ type CreateKeyRequest struct {
 	// person approve; absent for every kind, empty for none
 	// (ADR-20261104140058).
 	ApprovalCategories *[]string `json:"approval_categories,omitempty"`
+	// ExpiresInS shortens the key's lifetime to this many seconds
+	// (MinAPIKeyRequestedLifetime up to the default lifetime); 0 keeps
+	// the default (prod hunt 2026-12-05: a throwaway test key lived a
+	// year). An older apid ignores it.
+	ExpiresInS int64 `json:"expires_in_s,omitempty"`
 }
 
 // CreateOrgAPIKeyRequest is the body of POST /v1/orgs/{slug}/keys
@@ -4800,6 +4872,10 @@ type CreateKeyRequest struct {
 type CreateOrgAPIKeyRequest struct {
 	Label  string   `json:"label,omitempty"`
 	Scopes []string `json:"scopes,omitempty"`
+	// Role is the organization role the key acts with: admin, developer,
+	// viewer or billing. Absent means the creator's role, an owner's as
+	// admin (ADR-20261129100000).
+	Role string `json:"role,omitempty"`
 	// Projects limits an agent key to these projects' apps, by slug
 	// (ADR-20261104085712).
 	Projects []string `json:"projects,omitempty"`
@@ -5249,7 +5325,11 @@ type ListInstancesResponse struct {
 // without an integer→float→integer round trip; the SDK exposes
 // both the raw integer and the derived CPUHours getter.
 type UsageResponse struct {
-	AppID     string `json:"app_id"`
+	AppID string `json:"app_id"`
+	// AppSlug names the app, including one deleted since (prod hunt r115:
+	// deleted apps printed as bare UUIDs, so their GB-h could not be
+	// reconciled). Empty when the app row is gone.
+	AppSlug   string `json:"app_slug,omitempty"`
 	MBSeconds int64  `json:"mb_seconds"`
 	Requests  int64  `json:"requests"`
 	// IncludedGBHours is the included quota for the account's plan at the
@@ -5336,8 +5416,10 @@ func (u UsageResponse) TotalEgressGB() float64 {
 //
 // Cursor format: RFC3339Nano (matches state.Deployment.CreatedAt).
 type DeploymentListResponse struct {
-	Items      []DeploymentResponse `json:"items"`
-	NextBefore string               `json:"next_before,omitempty"`
+	Items                                []DeploymentResponse `json:"items"`
+	NextBefore                           string               `json:"next_before,omitempty"`
+	ProductionGraphDeploymentID          string               `json:"production_graph_deployment_id,omitempty"`
+	ProductionGraphCandidateDeploymentID string               `json:"production_graph_candidate_deployment_id,omitempty"`
 }
 
 // LatestDeploymentsByAppResponse is the account-scoped batch shape returned
@@ -7382,23 +7464,24 @@ type RouteRow struct {
 // total bridge failure. Single-box development retains the loopback gateway
 // control endpoint when Prometheus is not configured.
 type AppRoutesResponse struct {
-	Scope              string     `json:"scope,omitempty"`
-	ProjectID          string     `json:"project_id,omitempty"`
-	EnvironmentID      string     `json:"environment_id,omitempty"`
-	Coverage           string     `json:"coverage,omitempty"`
-	WindowStart        *time.Time `json:"window_start,omitempty"`
-	WindowEnd          *time.Time `json:"window_end,omitempty"`
-	Slug               string     `json:"slug"`
-	AppID              string     `json:"app_id,omitempty"`
-	Routes             []string   `json:"routes"`
-	Source             string     `json:"source"`
-	CollectorsExpected int        `json:"collectors_expected"`
-	CollectorsHealthy  int        `json:"collectors_healthy"`
-	// CapHit is true when the fleet union reaches RouteMetricsPerAppCap. A
-	// __route_other__ series alone does not set it: that bucket also counts
-	// requests that ended without a route label. It is encoded false when
-	// Source is unavailable, where cap state is unknown.
-	CapHit bool `json:"cap_hit"`
+	Scope         string     `json:"scope,omitempty"`
+	ProjectID     string     `json:"project_id,omitempty"`
+	EnvironmentID string     `json:"environment_id,omitempty"`
+	Coverage      string     `json:"coverage,omitempty"`
+	WindowStart   *time.Time `json:"window_start,omitempty"`
+	WindowEnd     *time.Time `json:"window_end,omitempty"`
+	Slug          string     `json:"slug"`
+	AppID         string     `json:"app_id,omitempty"`
+	Routes        []string   `json:"routes"`
+	// RetainedOnlyRoutes is the subset contributed only by the durable discovery catalog.
+	RetainedOnlyRoutes []string `json:"retained_only_routes,omitempty"`
+	Source             string   `json:"source"`
+	CollectorsExpected int      `json:"collectors_expected"`
+	CollectorsHealthy  int      `json:"collectors_healthy"`
+	// CapHit reports a known truncation in either source.
+	CapHit         bool `json:"cap_hit"`
+	ObservedCapHit bool `json:"observed_cap_hit,omitempty"`
+	RetainedCapHit bool `json:"retained_cap_hit,omitempty"`
 }
 
 // RequestAuditRecord is one exact, opt-in gateway observation returned by
@@ -7811,7 +7894,10 @@ const (
 // schema-parity AST gate can assert field-for-field equivalence with
 // the OpenAPI spec.
 type ProjectScanRequest struct {
-	AppSlugs               map[string]string `json:"app_slugs,omitempty"`
+	AppSlugs map[string]string `json:"app_slugs,omitempty"`
+	// LocalImages names the services `deploy --local-images` supplies from
+	// local Docker; a scan sends empty upload IDs (ADR-20261130140000).
+	LocalImages            map[string]string `json:"local_images,omitempty"`
 	Migration              bool              `json:"migration,omitempty"`
 	Source                 string            `json:"source"`                // tar.gz binary blob
 	ProjectSlug            string            `json:"project_slug"`          // kebab slug
@@ -7863,7 +7949,10 @@ type ApplyCachedProjectPlanRequest struct {
 // Shape mirrors ProjectScanRequest — the handler re-runs the scan
 // and re-checks the plan token internally.
 type ProjectApplyRequest struct {
-	AppSlugs               map[string]string     `json:"app_slugs,omitempty"`
+	AppSlugs map[string]string `json:"app_slugs,omitempty"`
+	// LocalImages maps each local-image service to its staged upload ID
+	// (ADR-20261130140000).
+	LocalImages            map[string]string     `json:"local_images,omitempty"`
 	Migration              bool                  `json:"migration,omitempty"`
 	Source                 string                `json:"source"`
 	ProjectSlug            string                `json:"project_slug"`
@@ -7992,13 +8081,22 @@ type PlanWorkload struct {
 	PublicURL string `json:"public_url,omitempty"`
 	// PublicAuthMode is the public URL's auth after apply ("bearer",
 	// "basic", ...); omitted when the URL is open to anonymous requests.
-	PublicAuthMode   string              `json:"public_auth_mode,omitempty"`
-	Name             string              `json:"name"`
-	RootDir          string              `json:"root_dir"`
-	Dockerfile       string              `json:"dockerfile,omitempty"`
-	Image            string              `json:"image,omitempty"`
+	PublicAuthMode string `json:"public_auth_mode,omitempty"`
+	Name           string `json:"name"`
+	RootDir        string `json:"root_dir"`
+	Dockerfile     string `json:"dockerfile,omitempty"`
+	Image          string `json:"image,omitempty"`
+	// ImageSource is "local_upload" when `deploy --local-images` supplies
+	// the service's image from local Docker (ADR-20261130140000).
+	ImageSource      string              `json:"image_source,omitempty"`
 	ImageHealthcheck *ComposeHealthcheck `json:"image_healthcheck,omitempty"`
-	ImageProcess     *ComposeProcess     `json:"image_process,omitempty"`
+	// ReadinessCheck is the HTTP or gRPC check of the serving port the
+	// deployment runs as its startup and liveness probe: a Compose curl or
+	// wget healthcheck converted to a host check, or a Kubernetes probe.
+	// Feature hints read it where the plan is built; it is not part of the
+	// plan's wire contract.
+	ReadinessCheck *DeploymentHealthcheck `json:"-"`
+	ImageProcess   *ComposeProcess        `json:"image_process,omitempty"`
 	// BuildTarget and BuildArgs show a source-built service's Compose build
 	// options (ADR-20261019142544); argument values stay out of plans.
 	BuildTarget string   `json:"build_target,omitempty"`
@@ -8362,17 +8460,25 @@ type ApplyResponseApp struct {
 // On staging or enqueue failure, Error is non-empty and the
 // deployment/build IDs are empty. Partial failure is by design.
 type AppliedBuild struct {
-	Configuration *DeploymentConfigurationStatus `json:"configuration,omitempty"`
-	Slug          string                         `json:"slug"`
-	AppID         string                         `json:"app_id"`
-	DeploymentID  string                         `json:"deployment_id,omitempty"`
-	BuildID       string                         `json:"build_id,omitempty"`
+	Configuration   *DeploymentConfigurationStatus `json:"configuration,omitempty"`
+	PostgresChanges *ProjectPostgresChangesInstall `json:"postgres_changes,omitempty"`
+	Slug            string                         `json:"slug"`
+	AppID           string                         `json:"app_id"`
+	DeploymentID    string                         `json:"deployment_id,omitempty"`
+	BuildID         string                         `json:"build_id,omitempty"`
 	// DeploymentStatus and BuildStatus are populated by clients that wait for
 	// project readiness. They are omitted in the immediate server enqueue
 	// response, preserving the original apply wire shape for --no-wait users.
 	DeploymentStatus string `json:"deployment_status,omitempty"`
 	BuildStatus      string `json:"build_status,omitempty"`
 	Error            string `json:"error,omitempty"`
+}
+
+// ProjectPostgresChangesInstall lets a CLI finish a workload's owner-side
+// installation after production rollout. It contains no connection URL.
+type ProjectPostgresChangesInstall struct {
+	OwnerEnv string                    `json:"owner_env"`
+	Request  PutPostgresChangesRequest `json:"request"`
 }
 
 // --- cosign trusted-publisher wire types (issue #472 / ADR-054) -------------
@@ -8800,7 +8906,7 @@ type Sidecar struct {
 	// Cmd overrides the CMD). Every element non-empty if present.
 	Cmd []string `json:"cmd,omitempty"`
 	// Env is the env map. Key per `ValidateEnvKey`
-	// (^[A-Z][A-Z0-9_]*$); per-value byte cap per
+	// (^[A-Za-z][A-Za-z0-9_]*$); per-value byte cap per
 	// `Limits.EnvValueMaxBytes`. Values are sealed at rest via
 	// secretbox. Plaintext on the wire; sealed on the column.
 	Env map[string]string `json:"env,omitempty"`
@@ -11027,6 +11133,7 @@ func (a *EdgeRuleBudgetAction) Validate() *Problem {
 // Only idempotent methods are cacheable. Anything outside
 // edgeRuleCacheMethodVocab trips Validate.
 type EdgeRuleCacheAction struct {
+	RefreshOnlyWhenAwake        bool     `json:"refresh_only_when_awake,omitempty"`
 	MaxAgeSeconds               int      `json:"max_age_seconds"`
 	StaleWhileRevalidateSeconds int      `json:"stale_while_revalidate_seconds,omitempty"`
 	StaleIfErrorSeconds         int      `json:"stale_if_error_seconds"`
@@ -11145,6 +11252,9 @@ func (a *EdgeRuleCacheAction) Validate() *Problem {
 			"cache action: stale_while_revalidate_seconds (%d) exceeds the hard cap (%d s = 5 min)",
 			a.StaleWhileRevalidateSeconds, ResponseCacheStaleWhileRevalidateMaxSeconds))
 	}
+	if a.RefreshOnlyWhenAwake && (a.StaleWhileRevalidateSeconds == 0 || a.StaleIfErrorSeconds != 0) {
+		return ErrValidation("cache action: refresh_only_when_awake requires a positive stale_while_revalidate_seconds and stale_if_error_seconds of 0")
+	}
 	// Methods defaults to {GET, HEAD} but may be empty (caller
 	// chose not to enumerate). Reject anything outside the closed
 	// vocab so a misconfigured rule cannot reach the gateway with
@@ -11244,6 +11354,10 @@ type EdgeRuleResponse struct {
 	UnreleasedFeatures []string  `json:"unreleased_features,omitempty"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
+	// SetETag is the app's rule-set version the response came with (the
+	// ETag header, ADR-961), for If-Match on a later update. Not in the
+	// JSON body; empty from an apid that does not send it.
+	SetETag string `json:"-"`
 }
 
 // Edge-rule metadata bounds; the edge_rules CHECK constraints mirror them.
@@ -11359,9 +11473,45 @@ type EdgeRuleHitStatsResponse struct {
 
 // EdgeRuleStatsResponse is GET /v1/apps/{slug}/edge-rules/stats.
 type EdgeRuleStatsResponse struct {
-	Window string                     `json:"window"`
-	Since  time.Time                  `json:"since"`
-	Rules  []EdgeRuleHitStatsResponse `json:"rules"`
+	Window             string                     `json:"window"`
+	Since              time.Time                  `json:"since"`
+	Rules              []EdgeRuleHitStatsResponse `json:"rules"`
+	CacheActivity      *EdgeRuleCacheActivity     `json:"cache_activity,omitempty"`
+	CacheRefreshImpact *CacheRefreshImpact        `json:"cache_refresh_impact,omitempty"`
+}
+
+// EdgeRuleCacheActivity is gateway telemetry for the exact requested window.
+type EdgeRuleCacheActivity struct {
+	From      time.Time                  `json:"from"`
+	Until     time.Time                  `json:"until"`
+	Available bool                       `json:"available"`
+	Rules     []EdgeRuleCacheActivityRow `json:"rules"`
+}
+
+// EdgeRuleCacheActivityRow counts responses and dispatches separately.
+// Serving stale after an origin failure contributes to both counts.
+type EdgeRuleCacheActivityRow struct {
+	RuleID                   string                    `json:"rule_id"`
+	EdgeResponses            int64                     `json:"edge_responses"`
+	OriginRequests           int64                     `json:"origin_requests"`
+	RefreshWakes             int64                     `json:"refresh_wakes"`
+	BypassCredentials        int64                     `json:"bypass_credentials"`
+	BypassRequest            int64                     `json:"bypass_request"`
+	EligibleGETs             int64                     `json:"eligible_gets,omitempty"`
+	RouteWakes               int64                     `json:"route_wakes,omitempty"`
+	RouteWakeReasons         *EdgeRuleCacheWakeReasons `json:"route_wake_reasons,omitempty"`
+	WakeRefilled             int64                     `json:"wake_refilled,omitempty"`
+	WakeRefillSkipped        int64                     `json:"wake_refill_skipped,omitempty"`
+	WakeRefillOriginRequests int64                     `json:"wake_refill_origin_requests,omitempty"`
+	WakeRefillUsed           *int64                    `json:"wake_refill_used,omitempty"`
+}
+
+// EdgeRuleCacheWakeReasons breaks down sampled request-triggered wakes.
+type EdgeRuleCacheWakeReasons struct {
+	ExpiredCopy           int64 `json:"expired_copy"`
+	NoUsableCopy          int64 `json:"no_usable_copy"`
+	CacheStoreUnavailable int64 `json:"cache_store_unavailable"`
+	Unknown               int64 `json:"unknown"`
 }
 
 // EdgeRuleEventResponse (ADR-964) is one sampled rule match, kind=waf
@@ -12176,8 +12326,13 @@ type DebugGuestExecutionEvidence struct {
 // verify which subset a cursor represents. ConsumerID accepts the special
 // value "__anonymous__" for requests without a stable consumer identity.
 type DebugTelemetryListFilters struct {
+	Route        string `json:"route,omitempty"`
+	ExactRoute   bool   `json:"exact_route,omitempty"`
+	WarmOnly     bool   `json:"warm_only,omitempty"`
 	DeploymentID string `json:"deployment_id,omitempty"`
 	Status       int    `json:"status,omitempty"`
+	MinStatus    int    `json:"min_status,omitempty"`
+	Method       string `json:"method,omitempty"`
 	ColdBoot     *bool  `json:"cold_boot,omitempty"`
 	ConsumerID   string `json:"consumer_id,omitempty"`
 	MinLatencyMS int    `json:"min_latency_ms,omitempty"`
@@ -12188,10 +12343,16 @@ type DebugTelemetryListFilters struct {
 // the previous response's NextCursor. Zero values preserve the endpoint
 // defaults. Limit is bounded by the API to 1..200 when supplied.
 type DebugTelemetryListOptions struct {
+	From         string
+	Until        string
 	Since        string
 	Route        string
+	ExactRoute   bool
+	WarmOnly     bool
 	DeploymentID string
 	Status       int
+	MinStatus    int
+	Method       string
 	ColdBoot     *bool
 	ConsumerID   string
 	MinLatencyMS int
@@ -12203,13 +12364,19 @@ type DebugTelemetryListOptions struct {
 // server applies the plan retention cap before reading rows and accepts only
 // ndjson or csv as the format.
 type DebugTelemetryExportOptions struct {
-	Since  string
-	Route  string
-	Format string
-	Limit  int
+	From       string
+	Until      string
+	Since      string
+	Route      string
+	ExactRoute bool
+	WarmOnly   bool
+	Format     string
+	Limit      int
 	// The request list's filters, with the same meaning.
 	DeploymentID string
 	Status       int
+	MinStatus    int
+	Method       string
 	ColdBoot     *bool
 	ConsumerID   string
 	MinLatencyMS int
@@ -12222,8 +12389,7 @@ type DebugTelemetryExportOptions struct {
 // a customer asks for a longer window than their plan permits. WindowStart
 // and WindowEnd are pinned across cursor pages. Complete is true only when
 // the current page contains every retained row in that bounded window.
-// Filters echoes the normalized server-side subset (deployment, status,
-// cold_boot, consumer, and minimum latency) that shaped the page.
+// Filters echoes the normalized server-side subset that shaped the page.
 type DebugTelemetryListResponse struct {
 	Since            string                      `json:"since"`
 	WindowStart      string                      `json:"window_start"`
@@ -12373,9 +12539,11 @@ type DebugRunningResponse struct {
 // request evidence endpoint. Attributes and status messages are intentionally
 // omitted; DBStatement is a sanitized fingerprint rather than raw SQL.
 type DebugTelemetrySpan struct {
-	TraceID       string `json:"trace_id"`
-	SpanID        string `json:"span_id"`
-	ParentSpanID  string `json:"parent_span_id,omitempty"`
+	TraceID      string `json:"trace_id"`
+	SpanID       string `json:"span_id"`
+	ParentSpanID string `json:"parent_span_id,omitempty"`
+	// ParentRemote is an internal OTLP hint. Nil means the producer did not supply it.
+	ParentRemote  *bool  `json:"-"`
 	Name          string `json:"name"`
 	Kind          string `json:"kind"`
 	StartTime     string `json:"start_time,omitempty"`
@@ -13028,12 +13196,60 @@ type RequestAnalyticsTimeseriesPoint struct {
 	P99MS         int     `json:"p99_ms"`
 }
 
+// RequestAnalyticsWindowTotals folds the exact route's full window, including
+// weighted latency percentiles computed over the combined request population.
+type RequestAnalyticsWindowTotals struct {
+	Requests      int64   `json:"requests"`
+	ErrorRequests int64   `json:"error_requests"`
+	ErrorRatePct  float64 `json:"error_rate_pct"`
+	ColdBoots     int64   `json:"cold_boots"`
+	P50MS         int     `json:"p50_ms"`
+	P95MS         int     `json:"p95_ms"`
+	P99MS         int     `json:"p99_ms"`
+}
+
 // RequestAnalyticsTimeseriesSeries is one zero-filled hourly series for a
 // selected top-N analytics group.
 type RequestAnalyticsTimeseriesSeries struct {
 	Value  string                            `json:"value"`
 	Method string                            `json:"method,omitempty"`
 	Points []RequestAnalyticsTimeseriesPoint `json:"points"`
+}
+
+// RequestExecutionCohort summarizes retained requests with the same wake
+// evidence. ObservedWakes counts distinct wake IDs in that cohort and window.
+type RequestExecutionCohort struct {
+	Path           string                  `json:"path"`
+	Requests       int64                   `json:"requests"`
+	OverBudget     int64                   `json:"over_budget"`
+	P95MS          int                     `json:"p95_ms"`
+	P95WakeWaitMS  *int                    `json:"p95_wake_wait_ms,omitempty"`
+	ObservedWakes  int64                   `json:"observed_wakes"`
+	ExampleWakeID  string                  `json:"example_wake_id,omitempty"`
+	WakeWait       *RequestExecutionTiming `json:"wake_wait,omitempty"`
+	GuestExecution *RequestExecutionTiming `json:"guest_execution,omitempty"`
+}
+
+// RequestExecutionTiming includes only retained requests with a recorded
+// measurement. The example is a retained row nearest its weighted p95.
+type RequestExecutionTiming struct {
+	P95MS            int    `json:"p95_ms"`
+	MeasuredRequests int64  `json:"measured_requests"`
+	ExampleRequestID string `json:"example_request_id"`
+}
+
+// RequestExecutionPathsResponse describes the retained sample used for the cohorts.
+type RequestExecutionPathsResponse struct {
+	From              string                   `json:"from"`
+	Until             string                   `json:"until"`
+	DeploymentID      string                   `json:"deployment_id,omitempty"`
+	WindowClamped     bool                     `json:"window_clamped"`
+	BudgetMS          int                      `json:"budget_ms"`
+	Truncated         bool                     `json:"truncated"`
+	Cohorts           []RequestExecutionCohort `json:"cohorts"`
+	TelemetryComplete *bool                    `json:"telemetry_complete,omitempty"`
+	TelemetryGaps     []string                 `json:"telemetry_gaps,omitempty"`
+	MatchedMinutes    []time.Time              `json:"matched_minutes,omitempty"`
 }
 
 // RequestAnalyticsTimeseriesResponse is the zero-filled hourly series used
@@ -13050,6 +13266,7 @@ type RequestAnalyticsTimeseriesResponse struct {
 	WindowClamped bool                               `json:"window_clamped"`
 	Bucket        string                             `json:"bucket"`
 	Points        []RequestAnalyticsTimeseriesPoint  `json:"points"`
+	WindowTotals  *RequestAnalyticsWindowTotals      `json:"window_totals,omitempty"`
 	Series        []RequestAnalyticsTimeseriesSeries `json:"series,omitempty"`
 	AsOf          string                             `json:"as_of"`
 	// TelemetryComplete and TelemetryGaps match RequestAnalyticsResponse.
@@ -13181,28 +13398,74 @@ func AllowedDebugRegressionAction(action string) bool {
 // deployment_ids; route is optional (empty = all routes); since
 // and until constrain the window.
 type DebugCompareRequest struct {
-	Source string `json:"source"`
-	Mirror string `json:"mirror"`
-	Route  string `json:"route,omitempty"`
-	Since  string `json:"since,omitempty"` // duration string ("3h", "7d")
-	Until  string `json:"until,omitempty"` // RFC3339 or empty for now
+	Source         string                           `json:"source"`
+	Mirror         string                           `json:"mirror"`
+	Route          string                           `json:"route,omitempty"`
+	Since          string                           `json:"since,omitempty"` // duration string ("3h", "7d")
+	Until          string                           `json:"until,omitempty"` // RFC3339 or empty for the settled telemetry cutoff
+	BeforeAfter    *DebugCompareBeforeAfterRequest  `json:"before_after,omitempty"`
+	RolloutStage   *DebugCompareRolloutStageRequest `json:"rollout_stage,omitempty"`
+	Windows        *DebugCompareSavedWindows        `json:"windows,omitempty"`
+	TraceBreakdown bool                             `json:"trace_breakdown,omitempty"`
 }
+
+// DebugCompareBeforeAfterRequest selects independent comparison windows. Two
+// empty ends use the recorded handoff, and two supplied ends select windows.
+type DebugCompareBeforeAfterRequest struct {
+	BaselineUntil string `json:"baseline_until,omitempty"`
+	TargetUntil   string `json:"target_until,omitempty"`
+}
+
+// DebugCompareSavedWindows reopens the exact effective intervals of a comparison.
+// A shared or rollout comparison uses Baseline for both releases.
+type DebugCompareSavedWindows struct {
+	Baseline DebugCompareInterval  `json:"baseline"`
+	Target   *DebugCompareInterval `json:"target,omitempty"`
+}
+
+type DebugCompareInterval struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+type DebugCompareWindow struct {
+	Start            string `json:"start"`
+	End              string `json:"end"`
+	RetentionClamped bool   `json:"retention_clamped"`
+	SettlingClamped  bool   `json:"settling_clamped,omitempty"`
+}
+
+type DebugCompareBeforeAfter struct {
+	Source         string             `json:"source"`
+	CutoverAt      string             `json:"cutover_at,omitempty"`
+	BaselineWindow DebugCompareWindow `json:"baseline_window"`
+	TargetWindow   DebugCompareWindow `json:"target_window"`
+}
+
+// DebugSlowRequestThresholdMS is the inclusive recorded latency cutoff used
+// by the debugger's slow request filter and release comparisons.
+const DebugSlowRequestThresholdMS = 1000
 
 // DebugCompareRouteStats is the per-route stats row in the
 // compare response. P50/P95/P99 are computed from the same
 // count-weighted percentile aggregate as
 // RequestTelemetryBaselineP95ByRoute (PR-A). Count is the
-// represented request count in the window for that route.
+// represented request count in the window for that route. Server error and
+// slow-request counts use the same samples. An omitted count means unavailable.
 type DebugCompareRouteStats struct {
-	Route     string `json:"route"`
-	SourceP50 int    `json:"source_p50_ms"`
-	SourceP95 int    `json:"source_p95_ms"`
-	SourceP99 int    `json:"source_p99_ms"`
-	SourceN   int64  `json:"source_count"`
-	MirrorP50 int    `json:"mirror_p50_ms"`
-	MirrorP95 int    `json:"mirror_p95_ms"`
-	MirrorP99 int    `json:"mirror_p99_ms"`
-	MirrorN   int64  `json:"mirror_count"`
+	Route              string `json:"route"`
+	SourceP50          int    `json:"source_p50_ms"`
+	SourceP95          int    `json:"source_p95_ms"`
+	SourceP99          int    `json:"source_p99_ms"`
+	SourceN            int64  `json:"source_count"`
+	SourceServerErrors *int64 `json:"source_server_errors,omitempty"`
+	SourceSlowRequests *int64 `json:"source_slow_requests,omitempty"`
+	MirrorP50          int    `json:"mirror_p50_ms"`
+	MirrorP95          int    `json:"mirror_p95_ms"`
+	MirrorP99          int    `json:"mirror_p99_ms"`
+	MirrorN            int64  `json:"mirror_count"`
+	MirrorServerErrors *int64 `json:"mirror_server_errors,omitempty"`
+	MirrorSlowRequests *int64 `json:"mirror_slow_requests,omitempty"`
 }
 
 // DebugCompareResponse is the wire envelope for the debug compare
@@ -13211,15 +13474,51 @@ type DebugCompareRouteStats struct {
 type DebugCompareResponse struct {
 	// Optional on older servers; diagnostic clients must require these fields
 	// before claiming an effective retained window (ADR-1623).
-	AppID            string                   `json:"app_id,omitempty"`
-	Since            string                   `json:"since,omitempty"`
-	WindowStart      string                   `json:"window_start,omitempty"`
-	WindowEnd        string                   `json:"window_end,omitempty"`
-	RetentionClamped *bool                    `json:"retention_clamped,omitempty"`
-	RouteFilter      string                   `json:"route_filter,omitempty"`
-	Source           string                   `json:"source"`
-	Mirror           string                   `json:"mirror"`
-	Routes           []DebugCompareRouteStats `json:"routes"`
+	AppID                  string                          `json:"app_id,omitempty"`
+	Since                  string                          `json:"since,omitempty"`
+	WindowStart            string                          `json:"window_start,omitempty"`
+	WindowEnd              string                          `json:"window_end,omitempty"`
+	RetentionClamped       *bool                           `json:"retention_clamped,omitempty"`
+	ServerErrorMinRequests int64                           `json:"server_error_min_requests,omitempty"`
+	SlowRequestThresholdMS int                             `json:"slow_request_threshold_ms,omitempty"`
+	RouteFilter            string                          `json:"route_filter,omitempty"`
+	Source                 string                          `json:"source"`
+	Mirror                 string                          `json:"mirror"`
+	Routes                 []DebugCompareRouteStats        `json:"routes"`
+	BeforeAfter            *DebugCompareBeforeAfter        `json:"before_after,omitempty"`
+	RolloutStage           *DebugCompareRolloutStageResult `json:"rollout_stage,omitempty"`
+	TraceBreakdown         *DebugCompareTraceBreakdown     `json:"trace_breakdown,omitempty"`
+	SnapshotProof          string                          `json:"snapshot_proof,omitempty"`
+}
+
+// DebugCompareTraceBreakdown reports observed critical paths in a bounded sample
+// of individually retained slow requests. The comparison envelope holds the
+// deployment pair and effective intervals.
+type DebugCompareTraceBreakdown struct {
+	Route                  string                     `json:"route"`
+	SlowRequestThresholdMS int                        `json:"slow_request_threshold_ms"`
+	SampleLimit            int                        `json:"sample_limit"`
+	Baseline               DebugCompareTraceCoverage  `json:"baseline"`
+	Target                 DebugCompareTraceCoverage  `json:"target"`
+	Patterns               []DebugCompareTracePattern `json:"patterns"`
+}
+
+type DebugCompareTraceCoverage struct {
+	RetainedSlowRequests int64 `json:"retained_slow_requests"`
+	InspectedRequests    int   `json:"inspected_requests"`
+	UsableTraces         int   `json:"usable_traces"`
+	SampleTruncated      bool  `json:"sample_truncated"`
+}
+
+type DebugCompareTracePattern struct {
+	Kind     string                       `json:"kind"`
+	Baseline DebugCompareTraceOccurrences `json:"baseline"`
+	Target   DebugCompareTraceOccurrences `json:"target"`
+}
+
+type DebugCompareTraceOccurrences struct {
+	Traces           int    `json:"traces"`
+	ExampleRequestID string `json:"example_request_id,omitempty"`
 }
 
 // DebugReplayRequest is the optional body for POST
@@ -14094,6 +14393,7 @@ type EventReceiptRoutingResponse struct {
 	RoutingRetryPolicy          *EventRoutingRetryPolicy `json:"routing_retry_policy,omitempty"`
 	RetrySpentMS                int64                    `json:"retry_spent_ms,omitempty"`
 	FilterReason                string                   `json:"filter_reason,omitempty"`
+	FilterReasonCode            string                   `json:"filter_reason_code,omitempty"`
 	RetryStopReason             string                   `json:"retry_stop_reason,omitempty"`
 	GenerationCapacityDeferrals *int                     `json:"generation_capacity_deferrals,omitempty"`
 	CapacityDeferrals           int                      `json:"capacity_deferrals"`
@@ -14196,6 +14496,7 @@ type AppHealthResponse struct {
 	Capacity             AppHealthCapacity  `json:"capacity"`
 	Checks               []AppHealthCheck   `json:"checks"`
 	Requests             *AppHealthRequests `json:"requests,omitempty"`
+	Triage               *AppHealthTriage   `json:"triage,omitempty"`
 }
 
 type AppHealthCapacity struct {

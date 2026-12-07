@@ -16,9 +16,9 @@ class GitHubCIGate:
     """The upstream CI workflow file and the deploy workflow file for GitHub CI-gated releases."""
 
     workflow: str | Unset = UNSET
-    """ Repository-relative path to the required CI workflow. """
+    """Repository-relative path to the required CI workflow."""
     deploy_workflow: str | Unset = UNSET
-    """ Repository-relative path to the generated deploy workflow. """
+    """Repository-relative path to the generated deploy workflow."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

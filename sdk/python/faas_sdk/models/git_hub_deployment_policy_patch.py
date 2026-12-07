@@ -32,7 +32,7 @@ class GitHubDeploymentPolicyPatch:
     """Partial replacement for a project's GitHub deployment policy."""
 
     ci_gate: GitHubCIGate | Unset = UNSET
-    """ The upstream CI workflow file and the deploy workflow file for GitHub CI-gated releases. """
+    """The upstream CI workflow file and the deploy workflow file for GitHub CI-gated releases."""
     root_dir: str | Unset = UNSET
     ignored_paths: list[str] | Unset = UNSET
     preview_enabled: bool | Unset = UNSET
@@ -42,13 +42,12 @@ class GitHubDeploymentPolicyPatch:
     preview_service_policy: GitHubDeploymentPolicyPatchPreviewServicePolicy | Unset = UNSET
     production_trigger: GitHubDeploymentPolicyPatchProductionTrigger | Unset = UNSET
     preview_browser_spec: str | Unset = UNSET
-    """ New or changed Playwright spec to prepare in advisory mode. An empty value clears the check. """
+    """New or changed Playwright spec to prepare in advisory mode. An empty value clears the check."""
     preview_browser_workflow: str | Unset = UNSET
-    """ YAML workflow path directly under .github/workflows. Defaults to .github/workflows/gregale.yml for a new
-    check. """
+    """YAML workflow path directly under .github/workflows. Defaults to .github/workflows/gregale.yml for a new
+    check."""
     require_preview_browser: PreviewBrowserRequirement | Unset = UNSET
-    """ Current passing browser check to require for the project. Provide this field on its own in the policy patch.
-    """
+    """Current passing browser check to require for the project. Provide this field on its own in the policy patch."""
     preview_mode: GitHubDeploymentPolicyPatchPreviewMode | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:

@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { GitHubPushRunFailure } from './GitHubPushRunFailure.js';
+/**
+ * Details of the GitHub Actions run tied to the selected push.
+ */
 export type GitHubPushActionsRun = {
   id: string;
   attempt: string;

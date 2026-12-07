@@ -12,11 +12,13 @@ T = TypeVar("T", bound="StagedDeploymentCheckAccess")
 
 @_attrs_define
 class StagedDeploymentCheckAccess:
+    """Short-lived credentials scoped to the selected staged deployment check."""
+
     deployment_id: UUID
     access_url: str
-    """ Private exact-deployment access link with a short-lived credential in the fragment. """
+    """Private exact-deployment access link with a short-lived credential in the fragment."""
     path: str
-    """ App-relative staged GET path. """
+    """App-relative staged GET path."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

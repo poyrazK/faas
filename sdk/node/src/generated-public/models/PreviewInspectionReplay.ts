@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Replay evidence from a bounded request to the selected preview workload.
+ */
 export type PreviewInspectionReplay = {
   /**
    * Production app at the preview root.

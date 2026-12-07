@@ -121,7 +121,8 @@ def sync_detailed(
         slug (str):
         attempt_id (str):
         run (UUID):
-        body (ProductionReplayRequest):
+        body (ProductionReplayRequest): Select a recorded production request to replay on an exact
+            release.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -162,7 +163,8 @@ def sync(
         slug (str):
         attempt_id (str):
         run (UUID):
-        body (ProductionReplayRequest):
+        body (ProductionReplayRequest): Select a recorded production request to replay on an exact
+            release.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -198,7 +200,8 @@ async def asyncio_detailed(
         slug (str):
         attempt_id (str):
         run (UUID):
-        body (ProductionReplayRequest):
+        body (ProductionReplayRequest): Select a recorded production request to replay on an exact
+            release.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -237,7 +240,8 @@ async def asyncio(
         slug (str):
         attempt_id (str):
         run (UUID):
-        body (ProductionReplayRequest):
+        body (ProductionReplayRequest): Select a recorded production request to replay on an exact
+            release.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

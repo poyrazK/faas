@@ -13,13 +13,15 @@ T = TypeVar("T", bound="GitHubPushFailedJob")
 
 @_attrs_define
 class GitHubPushFailedJob:
+    """The failed job and first failing step reported for a push workflow."""
+
     id: str
     name: str
     conclusion: str
     url: str
-    """ GitHub link for this exact job. """
+    """GitHub link for this exact job."""
     failed_step: str | Unset = UNSET
-    """ The first failed or timed-out step if GitHub reported one. """
+    """The first failed or timed-out step if GitHub reported one."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

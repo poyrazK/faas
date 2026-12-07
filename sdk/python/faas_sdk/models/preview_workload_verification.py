@@ -32,6 +32,7 @@ class PreviewWorkloadVerification:
     contract_sha256: str
     status: PreviewWorkloadVerificationStatus
     result: PreviewVerificationResponse | Unset = UNSET
+    """The response check recorded against a specific preview deployment and commit."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

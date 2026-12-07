@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -201,12 +202,16 @@ func validateServiceTCPListen(addr, serviceProxyAddr string) error {
 // startServiceTCPProxy returns drain, which a hand-off's old generation
 // calls to stop accepting and wait, within its ctx, for open sessions
 // (ADR-1736). Cancelling the run ctx still closes them at once.
-func startServiceTCPProxy(ctx context.Context, deps runDeps, addr string, services *gateway.ServiceProxy, store state.Store, errc chan<- error, log *slog.Logger) (drain func(context.Context) error, err error) {
+func startServiceTCPProxy(ctx context.Context, deps runDeps, addr string, services *gateway.ServiceProxy, store state.Store, nodeName string, errc chan<- error, log *slog.Logger) (drain func(context.Context) error, err error) {
 	if deps.nodeCache == nil || deps.metrics == nil {
 		return nil, errors.New("gatewayd: service_tcp_listen needs the vmmd node cache and metrics")
 	}
 	metrics := tcpmetrics.New(deps.metrics.Registry(), "gatewayd_internal_service")
 	forwarder := gateway.TCPForwarder{Nodes: deps.nodeCache.cache, Metrics: metrics}
+	// Managed Redis usage samples (ADR-20261116192126 amendment 2); nil on a
+	// store that cannot hold them.
+	redisStats := gateway.NewRedisStatsRecorder(store, log)
+	go redisStats.Run(ctx)
 	proxy, err := gateway.NewServiceTCPProxy(gateway.ServiceTCPProxyConfig{
 		Services:           services,
 		ResolveChaos:       newServiceTCPChaosResolver(store),
@@ -217,14 +222,17 @@ func startServiceTCPProxy(ctx context.Context, deps runDeps, addr string, servic
 			session.IdleTimeout = idle
 			return session.ServeConnAwaitingDial(ctx, conn, target)
 		},
-		OriginalDestination: gateway.TCPOriginalDestination,
-		AddressCIDR:         api.ServiceAddressCIDR(),
-		ReservedPorts:       api.ServiceTCPReservedPorts(),
-		SessionsPerAccount:  func(plan api.Plan) int { return plan.ServiceTCPSessionsPerAccount() },
-		MaxSessions:         api.ServiceTCPSessionsPerNodeMax,
-		WakeTimeout:         api.ServiceTCPWakeTimeout,
-		Metrics:             metrics,
-		Log:                 log,
+		OriginalDestination:    gateway.TCPOriginalDestination,
+		AddressCIDR:            api.ServiceAddressCIDR(),
+		ReservedPorts:          api.ServiceTCPReservedPorts(),
+		SessionsPerAccount:     func(plan api.Plan) int { return plan.ServiceTCPSessionsPerAccount() },
+		MaxSessions:            api.ServiceTCPSessionsPerNodeMax,
+		WakeTimeout:            api.ServiceTCPWakeTimeout,
+		Metrics:                metrics,
+		Log:                    log,
+		RedisStats:             redisStats,
+		CacheEnvironmentAllows: newServiceTCPCacheEnvironmentCheck(store),
+		CacheReadOnly:          newServiceTCPCacheReadOnlyCheck(store, nodeName),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("gatewayd: service TCP proxy: %w", err)
@@ -252,4 +260,122 @@ func startServiceTCPProxy(ctx context.Context, deps runDeps, addr string, servic
 			return drainCtx.Err()
 		}
 	}, nil
+}
+
+// newServiceTCPCacheEnvironmentCheck admits a caller to a managed cache only
+// from the environment its binding serves (ADR-20261116192126 amendment 5).
+// A caller without a binding (a standalone app under the account policy)
+// reaches a cache from production only. A caller with no deployment is a
+// legacy production instance.
+//
+// Answers are kept for cacheEnvironmentFresh, so a pool opening many short
+// connections does not read Postgres twice per connection, and a read that
+// fails falls back to an answer up to cacheEnvironmentStale old (code review
+// 2026-12-05). A binding change reaches the proxy within the fresh window.
+func newServiceTCPCacheEnvironmentCheck(store state.Store) func(context.Context, string, string, string) (bool, error) {
+	grants, ok := store.(state.ManagedValkeyGrantStore)
+	if !ok {
+		return nil
+	}
+	check := cacheEnvironmentCheck(store, grants)
+	memo := &cacheEnvironmentMemo{entries: map[string]cacheEnvironmentAnswer{}}
+	return func(ctx context.Context, callerAppID, callerDeploymentID, cacheAppID string) (bool, error) {
+		key := callerAppID + "\x00" + callerDeploymentID + "\x00" + cacheAppID
+		now := time.Now()
+		cached, found := memo.get(key)
+		if found && now.Sub(cached.at) < cacheEnvironmentFresh {
+			return cached.allowed, nil
+		}
+		allowed, err := check(ctx, callerAppID, callerDeploymentID, cacheAppID)
+		if err != nil {
+			if found && now.Sub(cached.at) < cacheEnvironmentStale {
+				return cached.allowed, nil
+			}
+			return false, err
+		}
+		memo.put(key, cacheEnvironmentAnswer{allowed: allowed, at: now})
+		return allowed, nil
+	}
+}
+
+// newServiceTCPCacheReadOnlyCheck answers whether a caller address is a
+// read-only `gregale redis connect` session (ADR-20261116192126 amendment
+// 6). It is not memoized: a session must be read-only from its first
+// command, and a cached "full" for a reused address could hand writes to a
+// read-only session. It adds no new way to fail: the caller identity it
+// follows already reads the same Postgres for every connection
+// (LiveServiceCallersByHostIP) and refuses when it cannot. A store without
+// the lookup admits every session as full, which only a store that cannot
+// hold read-only sessions does.
+func newServiceTCPCacheReadOnlyCheck(store state.Store, nodeName string) func(context.Context, string) (bool, error) {
+	lookup, ok := store.(interface {
+		AppTaskRedisReadOnlyByHostIP(ctx context.Context, nodeName, hostIP string) (bool, error)
+	})
+	if !ok {
+		return nil
+	}
+	return func(ctx context.Context, remoteAddr string) (bool, error) {
+		host, _, err := net.SplitHostPort(remoteAddr)
+		if err != nil {
+			host = remoteAddr
+		}
+		return lookup.AppTaskRedisReadOnlyByHostIP(ctx, nodeName, host)
+	}
+}
+
+const (
+	cacheEnvironmentFresh      = 15 * time.Second
+	cacheEnvironmentStale      = 5 * time.Minute
+	cacheEnvironmentMemoMaxLen = 10_000
+)
+
+type cacheEnvironmentAnswer struct {
+	allowed bool
+	at      time.Time
+}
+
+// cacheEnvironmentMemo keeps recent environment answers. It is cleared when
+// it grows past cacheEnvironmentMemoMaxLen; answers are cheap to recompute.
+type cacheEnvironmentMemo struct {
+	mu      sync.Mutex
+	entries map[string]cacheEnvironmentAnswer
+}
+
+func (m *cacheEnvironmentMemo) get(key string) (cacheEnvironmentAnswer, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	answer, ok := m.entries[key]
+	return answer, ok
+}
+
+func (m *cacheEnvironmentMemo) put(key string, answer cacheEnvironmentAnswer) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.entries) >= cacheEnvironmentMemoMaxLen {
+		clear(m.entries)
+	}
+	m.entries[key] = answer
+}
+
+// cacheEnvironmentCheck reads the caller deployment's environment and the
+// caller's binding to the cache.
+func cacheEnvironmentCheck(store state.Store, grants state.ManagedValkeyGrantStore) func(context.Context, string, string, string) (bool, error) {
+	return func(ctx context.Context, callerAppID, callerDeploymentID, cacheAppID string) (bool, error) {
+		scope := api.DefaultEnvScope
+		if callerDeploymentID != "" {
+			dep, err := store.DeploymentByID(ctx, callerDeploymentID)
+			if err != nil {
+				return false, fmt.Errorf("load caller deployment: %w", err)
+			}
+			scope = dep.Scope
+		}
+		grant, err := grants.GetManagedValkeyCacheGrant(ctx, cacheAppID, callerAppID)
+		if errors.Is(err, state.ErrNotFound) {
+			return state.IsProductionScope(scope), nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("load cache binding: %w", err)
+		}
+		return state.ManagedValkeyGrantAllows(grant.Scope, scope), nil
+	}
 }

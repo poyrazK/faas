@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * An authorized saved rebuild that can be selected against its original link.
+ */
 export type ReleaseRebuildChoice = {
   app: string;
   app_id: string;

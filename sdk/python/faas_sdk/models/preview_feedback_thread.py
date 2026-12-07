@@ -19,6 +19,8 @@ T = TypeVar("T", bound="PreviewFeedbackThread")
 
 @_attrs_define
 class PreviewFeedbackThread:
+    """A review comment tied to an exact preview deployment and page."""
+
     id: UUID
     path: str
     note: str
@@ -27,6 +29,7 @@ class PreviewFeedbackThread:
     deployment_id: UUID
     created_at: datetime.datetime
     resolution: PreviewFeedbackResolution | Unset = UNSET
+    """The replacement deployment and commit that resolve a feedback thread."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

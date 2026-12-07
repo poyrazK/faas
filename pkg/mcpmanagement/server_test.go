@@ -36,6 +36,11 @@ func connectConfiguredTestServer(t *testing.T, backend *httptest.Server, opts Op
 func connectSelectedTestServer(t *testing.T, backend *httptest.Server, opts Options, version string) (*mcp.ClientSession, context.Context) {
 	t.Helper()
 	c := api.NewClient(backend.URL, testToken)
+	return connectSelectedTestClient(t, c, opts, version)
+}
+
+func connectSelectedTestClient(t *testing.T, c *api.Client, opts Options, version string) (*mcp.ClientSession, context.Context) {
+	t.Helper()
 	c.SetCompletionCache(nil)
 	s, err := NewServer(c, opts)
 	if err != nil {
@@ -154,7 +159,7 @@ func TestManagementMCPJourney(t *testing.T) {
 			}
 			names := toolNamesOf(catalog.Tools)
 			for _, required := range []string{"gregale_context", "gregale_list_apps", "gregale_get_app", "gregale_list_deployments",
-				"gregale_get_deployment", "gregale_get_metrics", "gregale_get_logs", incidentRepairStatusTool} {
+				"gregale_get_deployment", "gregale_get_metrics", "gregale_get_logs", "gregale_get_release_review", "gregale_get_data_agent_activity", incidentRepairStatusTool} {
 				if !slices.Contains(names, required) {
 					t.Errorf("read-only catalog is missing %s", required)
 				}

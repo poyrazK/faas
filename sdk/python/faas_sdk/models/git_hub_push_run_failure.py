@@ -21,7 +21,7 @@ class GitHubPushRunFailure:
 
     jobs: list[GitHubPushFailedJob]
     truncated: bool | Unset = UNSET
-    """ Additional jobs may be available on GitHub. """
+    """Additional jobs may be available on GitHub."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

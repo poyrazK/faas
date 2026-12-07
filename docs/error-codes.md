@@ -178,7 +178,7 @@ HTTP 403 Forbidden · App too large
 
 The built app is larger than your plan's app filesystem
 
-See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md), [Deploy a Next.js app](deploy-nextjs.md), [Troubleshooting](troubleshooting.md).
+See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md), [Deploy a Next.js app](deploy-nextjs.md), [Deploy a Spring Boot app](deploy-spring-boot.md).
 
 ### `app_log_drain_invalid`
 
@@ -312,7 +312,7 @@ See [Authentication](auth.md), [Errors](errors.md).
 
 ### `bad_gateway`
 
-HTTP 503 Service Unavailable · App connection failed; Edge rule compile error
+HTTP 503 Service Unavailable · App connection failed; Cache check unavailable; Edge rule compile error
 
 Retry the request; if it still fails, check the app logs.
 
@@ -480,6 +480,30 @@ See [Troubleshooting](troubleshooting.md).
 
 ## C
 
+### `cache_candidate_start_capacity`
+
+HTTP 503 Service Unavailable · Candidate start delayed
+
+### `cache_candidate_start_failed`
+
+HTTP 503 Service Unavailable · Candidate could not start
+
+### `cache_candidate_start_timeout`
+
+HTTP 503 Service Unavailable · Candidate start timed out
+
+### `cache_preparation_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `cache_prepared_promotion_blocked`
+
+HTTP 409 Conflict · Cache preparation paused promotion
+
+### `cache_saved_check_limit`
+
+HTTP 409 Conflict · Saved cache check limit reached
+
 ### `cache_shrink_needs_evict`
 
 HTTP 409 Conflict · Shrinking needs --evict
@@ -487,6 +511,20 @@ HTTP 409 Conflict · Shrinking needs --evict
 ### `cache_waking`
 
 HTTP 503 Service Unavailable · Redis cache is waking
+
+### `canary_cache_held`
+
+HTTP 409 Conflict · Canary held for cache preparation
+
+Open the rollout to retry cache preparation or choose regular refresh for this release.
+
+### `canary_cache_hold_changed`
+
+HTTP 409 Conflict · The cache hold changed
+
+### `canary_cache_preparing`
+
+HTTP 409 Conflict · Preparing cache for 100% traffic
 
 ### `canary_step_conflict`
 
@@ -784,6 +822,24 @@ HTTP 409 Conflict · A database variable is already set in this developer enviro
 
 See [`gregale dev`](gregale-dev.md).
 
+### `dev_postgres_local_login_limit`
+
+HTTP 409 Conflict · Local database login limit reached
+
+See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
+
+### `dev_postgres_not_provisioned`
+
+HTTP 404 Not Found · No developer database
+
+See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
+
+### `dev_session_lease_ended`
+
+HTTP 409 Conflict · Developer session expired
+
+See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
+
 ### `dev_session_tearing_down`
 
 HTTP 409 Conflict · Developer environment is being removed
@@ -880,6 +936,12 @@ HTTP 404 Not Found · Edge rule not found
 
 HTTP 412 Precondition Failed · Edge rules changed
 
+### `edge_waf_emergency_exclusion_limit`
+
+HTTP 409 Conflict · WAF emergency rule exclusion limit reached
+
+See [Security](security.md#gregale-emergency-rules).
+
 ### `egress_allowlist_too_long`
 
 HTTP 400 Bad Request · Egress allowlist too long
@@ -891,6 +953,10 @@ See [Networking](networking.md#outbound-connections).
 HTTP 400 Bad Request · Too many egress ports
 
 See [Networking](networking.md#outbound-connections).
+
+### `egress_proxy_unavailable`
+
+HTTP 409 Conflict · Egress proxy unavailable
 
 ### `email_missing`
 
@@ -919,6 +985,48 @@ HTTP 409 Conflict · Request ID already used
 ### `env_batch_revision_conflict`
 
 HTTP 409 Conflict · Configuration changed
+
+### `env_exec_mfa_code_required`
+
+HTTP 403 Forbidden · Authenticator code required
+
+Run `gregale env exec` in a terminal; it asks for the code. Set up an authenticator with `gregale account mfa enroll` first.
+
+See [Environment variables](env.md).
+
+### `env_exec_production_refused`
+
+HTTP 403 Forbidden · Production values stay on the platform
+
+Run against a development or staging environment: `gregale env exec --env staging -- <command>`.
+
+See [Environment variables](env.md).
+
+### `env_exec_rate_limited`
+
+HTTP 429 Too Many Requests · Too many env exec opens
+
+See [Environment variables](env.md).
+
+### `env_exec_session_required`
+
+HTTP 403 Forbidden · Sign in to open values
+
+Run `gregale login` in a terminal, then retry.
+
+See [Environment variables](env.md).
+
+### `env_exec_unavailable`
+
+HTTP 503 Service Unavailable · Env exec is not enabled
+
+See [Environment variables](env.md).
+
+### `env_key_kind_conflict`
+
+HTTP 409 Conflict · Key exists as another kind
+
+See [Environment variables](env.md).
 
 ### `env_scope_invalid`
 
@@ -955,6 +1063,26 @@ Your code references an env var we haven't been given
 HTTP 400 Bad Request · Env var not set
 
 See [Environment variables](env.md).
+
+### `environment_change_held`
+
+HTTP 409 Conflict · Release waits for approval; Release was not approved
+
+Deploy it again to ask for approval, or ask an owner or admin to give it traffic.
+
+### `environment_change_not_pending`
+
+HTTP 409 Conflict · Change is not pending
+
+### `environment_change_self_approval`
+
+HTTP 403 Forbidden · Cannot decide your own change
+
+### `environment_change_session_required`
+
+HTTP 403 Forbidden · Sign in to decide
+
+Decide with your own `gregale login`, or open the change's page.
 
 ### `environment_cleanup_pending`
 
@@ -1085,6 +1213,14 @@ HTTP 503 Service Unavailable · Compute admission unavailable
 ### `forged`
 
 HTTP 403 Forbidden · GitHub installation could not be verified
+
+### `function_handler_not_found`
+
+HTTP 422 Unprocessable Entity · Function handler not found
+
+This app is a function, and its source has no handler file
+
+See [Functions and runtimes](functions.md), [Errors](errors.md).
 
 ### `function_init_failed`
 
@@ -1244,6 +1380,14 @@ HTTP 400 Bad Request · Handler required
 
 See [Functions and runtimes](functions.md).
 
+### `handler_retry_selection_key_conflict`
+
+HTTP 409 Conflict · Handler selection key already used
+
+### `handler_retry_target_changed`
+
+HTTP 409 Conflict · Subscriber release changed
+
 ### `header_mutation_forbidden`
 
 HTTP 422 Unprocessable Entity · Header mutation forbidden
@@ -1273,6 +1417,12 @@ See [Errors](errors.md).
 The response's `title` and `detail` describe the failure.
 
 See [Security](security.md).
+
+### `image_base_changed`
+
+HTTP 409 Conflict · Image base changed
+
+See [Container compatibility](container-compatibility.md).
 
 ### `image_egress_denied`
 
@@ -1306,7 +1456,7 @@ See [Event-driven workloads](event-driven.md#inbound-webhook-backlog).
 
 ### `inbound_webhook_bad_signature`
 
-HTTP 400 Bad Request · Invalid webhook signature; Invalid webhook timestamp; Webhook timestamp outside the window
+HTTP 400 Bad Request · Invalid webhook signature; Invalid webhook delivery; Invalid webhook timestamp
 
 ### `inbound_webhook_invalid`
 
@@ -1590,6 +1740,10 @@ See [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubles
 
 ## J
 
+### `job_artifact_verification_limit`
+
+HTTP 422 Unprocessable Entity · Artifact exceeds verification limit
+
 ### `job_command_invalid`
 
 HTTP 422 Unprocessable Entity · Job command invalid
@@ -1678,6 +1832,10 @@ HTTP 401 Unauthorized · JWT signature invalid
 
 ## L
 
+### `layer_lost`
+
+HTTP 409 Conflict · App layer lost before upload
+
 ### `log_archive_degraded`
 
 HTTP 503 Service Unavailable · Archived logs unavailable
@@ -1734,7 +1892,7 @@ See [Event-driven workloads](event-driven.md).
 
 ### `managed_cache_app`
 
-HTTP 409 Conflict · Managed Redis cache
+HTTP 409 Conflict · Redis-compatible cache
 
 ### `managed_postgres_ambiguous`
 
@@ -1786,7 +1944,7 @@ HTTP 422 Unprocessable Entity · Managed PostgreSQL plan unknown
 
 ### `managed_postgres_quota_exceeded`
 
-HTTP 403 Forbidden · Managed PostgreSQL quota exceeded
+HTTP 403 Forbidden · Managed PostgreSQL quota exceeded; Database class not in plan; Database limit reached
 
 Delete a database you no longer need or upgrade the plan, then try again; or restore the database with gregale postgres restore and attach the copy yourself.
 
@@ -1808,11 +1966,11 @@ HTTP 409 Conflict · Cache missing
 
 ### `managed_redis_limit`
 
-HTTP 403 Forbidden · Managed Redis cache limit reached
+HTTP 403 Forbidden · Redis cache limit reached
 
 ### `managed_redis_not_in_plan`
 
-HTTP 403 Forbidden · Managed Redis is not included in this plan
+HTTP 403 Forbidden · Redis-compatible caches are not included in this plan
 
 ### `max_min_instances_exceeded`
 
@@ -1839,6 +1997,12 @@ HTTP 409 Conflict · Last recovery code
 ### `mfa_required`
 
 HTTP 403 Forbidden or 409 Conflict · MFA required; MFA setup incomplete; Session required
+
+### `migration_database_changed`
+
+HTTP 409 Conflict · Migration database differs from restore source
+
+Review the recorded binding in the release diff before choosing a database to restore.
 
 ### `migration_recovery_blocked`
 
@@ -2004,9 +2168,15 @@ See [Account and organization management](account.md#member-limits).
 
 ### `org_invitation_cap_exceeded`
 
-HTTP 403 Forbidden · Organization invitation limit reached; Organization plan has no member seats
+HTTP 403 Forbidden · No free seat for another invitation; Organization invitation limit reached; Organization plan has no member seats
 
 See [Account and organization management](account.md#member-limits).
+
+### `org_invitation_email_mismatch`
+
+HTTP 403 Forbidden · Invitation is for another email
+
+See [Account and organization management](account.md#invitations).
 
 ### `org_invitation_expired`
 
@@ -2022,7 +2192,7 @@ See [Account and organization management](account.md#invitations).
 
 ### `org_last_owner`
 
-HTTP 409 Conflict · Cannot remove the last owner; Owner cannot leave
+HTTP 409 Conflict · Cannot remove the last owner
 
 See [Account and organization management](account.md#changing-roles-removing-members-and-ownership).
 
@@ -2378,6 +2548,12 @@ HTTP 403 Forbidden · Cron limit reached; Cron over plan limit
 
 See [Crons](crons.md).
 
+### `plan_cron_too_frequent`
+
+HTTP 402 Payment Required · Cron runs too often for this plan
+
+See [Crons](crons.md).
+
 ### `plan_crons_not_allowed`
 
 HTTP 402 Payment Required · Crons unavailable on this plan
@@ -2500,7 +2676,7 @@ See [Apps](apps.md#task-history).
 
 HTTP 403 Forbidden · App limit reached; Environment branch limit reached; PR preview environment too large
 
-See [Plans and pricing](plans.md#at-a-glance).
+See [Plans and pricing](plans.md#at-a-glance), [Use Gregale from coding agents](agents.md).
 
 ### `plan_limit_build_minutes`
 
@@ -2567,6 +2743,24 @@ See [Secrets](secrets.md#project-environment-secrets).
 HTTP 403 Forbidden · RAM over plan limit
 
 See [Plans and pricing](plans.md#at-a-glance).
+
+### `plan_limit_secret_group_keys`
+
+HTTP 403 Forbidden · Secret group key limit reached
+
+See [Secrets](secrets.md#secret-groups).
+
+### `plan_limit_secret_group_links`
+
+HTTP 403 Forbidden · Secret group link limit reached
+
+See [Secrets](secrets.md#secret-groups).
+
+### `plan_limit_secret_groups`
+
+HTTP 403 Forbidden · Secret group limit reached
+
+See [Secrets](secrets.md#secret-groups).
 
 ### `plan_limit_secrets`
 
@@ -2646,6 +2840,12 @@ HTTP 402 Payment Required · Plan does not unlock private network attachments
 
 See [Networking](networking.md).
 
+### `plan_project_registry_credential_quota`
+
+HTTP 413 Request Entity Too Large · Per-project registry credential quota reached
+
+See [Registry credentials](registry-credentials.md).
+
 ### `plan_public_auth_basic_not_allowed`
 
 HTTP 402 Payment Required · Basic public-URL auth is not available on this plan
@@ -2666,13 +2866,13 @@ See [Authentication](auth.md#app-access-control).
 
 ### `plan_queue_backlog_bytes`
 
-HTTP 403 Forbidden · Account queue backlog full
+HTTP 429 Too Many Requests · Account queue backlog full
 
 See [Event-driven workloads](event-driven.md#queue-backlog).
 
 ### `plan_queue_depth`
 
-HTTP 403 Forbidden · Per-app queue depth exceeded
+HTTP 429 Too Many Requests · Per-app queue depth exceeded
 
 See [Event-driven workloads](event-driven.md#queue-depth).
 
@@ -2986,7 +3186,13 @@ HTTP 409 Conflict · Protected environment; Protected environment approval requi
 
 Change it in the source environment and promote, or run `gregale project apply` and approve the plan. Deleting or rotating a secret stays open for incident response.
 
-Run `gregale project apply` or `gregale project promote` and approve the plan, or deploy with no traffic to stage the release.
+Deploy the app instead to ask for approval, or ask an owner or admin.
+
+### `project_environment_config_changed`
+
+HTTP 409 Conflict · Environment configuration changed
+
+Retry the command; it reads the latest configuration first.
 
 ### `project_promotion_queue_full`
 
@@ -3006,9 +3212,11 @@ HTTP 409 Conflict · Deployment control conflicted
 
 ### `project_release_rollback_required`
 
-HTTP 409 Conflict · Project release owns traffic; Project release rollback required
+HTTP 409 Conflict · Project release needs alert-only event watches; Project release owns traffic; Project release rollback required
 
 Roll back the project environment release, then retry this app rollback if needed.
+
+Stage a release with on_breach: alert or omit on_breach before publishing the project release.
 
 ### `project_release_secrets_pinned`
 
@@ -3240,6 +3448,10 @@ See [Authentication](auth.md), [Account and organization management](account.md)
 
 HTTP 409 Conflict · Variable already set
 
+### `redis_bound_other_environment`
+
+HTTP 409 Conflict · Cache bound to another environment
+
 ### `redis_cache_bound`
 
 HTTP 409 Conflict · Cache is still bound
@@ -3252,9 +3464,25 @@ HTTP 409 Conflict · Redis cache is larger than the plan allows
 
 HTTP 409 Conflict · Redis cache change in progress
 
+### `redis_not_bound`
+
+HTTP 409 Conflict · Cache not bound
+
+### `redis_read_only_unavailable`
+
+HTTP 409 Conflict · Read-only sessions not available
+
+Connect without --read-only using a key with deploy:write.
+
 ### `registry_credential_not_found`
 
 HTTP 400 Bad Request · Registry credential not set
+
+See [Registry credentials](registry-credentials.md).
+
+### `registry_image_unavailable`
+
+HTTP 422 Unprocessable Entity · An image cannot be pulled
 
 See [Registry credentials](registry-credentials.md).
 
@@ -3320,6 +3548,40 @@ Your release command exited non-zero or timed out; the previous release keeps se
 
 See [Safe releases](releases.md), [Troubleshooting](troubleshooting.md).
 
+### `release_comparison_window_expired`
+
+HTTP 409 Conflict · Saved telemetry has expired
+
+### `release_comparison_window_unaligned`
+
+HTTP 409 Conflict · Saved window cuts through telemetry minutes
+
+### `release_cutover_telemetry_pending`
+
+HTTP 409 Conflict · Target window is settling
+
+### `release_cutover_unavailable`
+
+HTTP 409 Conflict · Recorded cutover unavailable
+
+### `release_event_handler_check_required`
+
+HTTP 409 Conflict · Event handler check required; Event routing changed since rehearsal
+
+Restore the tested subscriber deployment and subscription routes, or stage a release with a fresh rehearsal.
+
+### `release_event_handler_check_unavailable`
+
+HTTP 409 Conflict · Event handler check unavailable
+
+### `release_event_recovery_changed`
+
+HTTP 409 Conflict · Routing attempt changed; Event acceptance changed; Receipt evidence changed
+
+### `release_event_recovery_unavailable`
+
+HTTP 409 Conflict · Delivery expired; Receipt expired; Receipt unavailable
+
 ### `release_freeze_limit`
 
 HTTP 409 Conflict · Too many freezes
@@ -3382,7 +3644,7 @@ HTTP 409 Conflict · Release cannot be scheduled
 
 ### `release_outcome_uncertain`
 
-HTTP 422 Unprocessable Entity
+HTTP 409 Conflict · Release outcome unknown
 
 See [Safe releases](releases.md).
 
@@ -3449,6 +3711,14 @@ See [Account and organization management](account.md#profile-sign-in-and-session
 ### `response_too_large`
 
 HTTP 413 Request Entity Too Large · Response exceeded plan cap
+
+### `retry_batch_handler_unavailable`
+
+HTTP 409 Conflict · Handler retry unavailable
+
+### `retry_batch_key_conflict`
+
+HTTP 409 Conflict · Retry batch key already used
 
 ### `rollback_attempt_accepted`
 
@@ -3538,6 +3808,10 @@ HTTP 409 Conflict · Rule conflicts with a route split
 
 HTTP 409 Conflict or 422 Unprocessable Entity · Split not supported for this app; Binding not ready; No live build
 
+### `routing_receipt_watch_limit`
+
+HTTP 429 Too Many Requests · Active receipt watch limit reached
+
 ### `run_artifact_destination_limit`
 
 HTTP 413 Request Entity Too Large · Artifact exceeds destination limit
@@ -3594,6 +3868,20 @@ HTTP 404 Not Found · No persisted exclusion matches
 
 HTTP 410 Gone · Secret entry unavailable
 
+### `secret_group_key_conflict`
+
+HTTP 409 Conflict · Secret group key conflict
+
+See [Secrets](secrets.md).
+
+### `secret_group_linked`
+
+HTTP 409 Conflict · Secret group is linked
+
+### `secret_group_ownership_required`
+
+HTTP 409 Conflict · Organization billing adoption required
+
 ### `secret_invalid_key`
 
 HTTP 400 Bad Request · Invalid secret key
@@ -3616,6 +3904,12 @@ HTTP 403 Forbidden · Suppression limit reached
 
 See [Environment variables](env.md).
 
+### `secret_rotation_policy_limit`
+
+HTTP 403 Forbidden · Rotation policy limit reached
+
+See [Secrets](secrets.md#rotation).
+
 ### `secret_scan_strict`
 
 HTTP 422 Unprocessable Entity · Secret-shaped values found in uploaded source
@@ -3629,6 +3923,14 @@ HTTP 503 Service Unavailable · Secret storage unavailable
 ### `secret_value_too_large`
 
 HTTP 413 Request Entity Too Large · Secret value too large
+
+See [Secrets](secrets.md).
+
+### `secret_version_not_retained`
+
+HTTP 404 Not Found · No earlier value retained
+
+Set the value again with `gregale env set`.
 
 See [Secrets](secrets.md).
 
@@ -3848,6 +4150,34 @@ HTTP 409 Conflict · Stored workflow changed; Suite target changed; Verification
 
 HTTP 413 Request Entity Too Large · Streaming response exceeded plan cap
 
+### `supabase_parent_unavailable`
+
+HTTP 409 Conflict · Production configuration unavailable
+
+### `supabase_preview_binding_path`
+
+HTTP 409 Conflict · Use the preview binding flow
+
+### `supabase_preview_changed`
+
+HTTP 409 Conflict · Preview selection changed
+
+### `supabase_preview_shadowed`
+
+HTTP 409 Conflict · Preview configuration conflicts
+
+### `supabase_preview_unavailable`
+
+HTTP 409 Conflict · Preview binding unavailable
+
+### `supabase_production_unknown`
+
+HTTP 409 Conflict · Production project not identified
+
+### `supabase_target_is_production`
+
+HTTP 409 Conflict · Production project blocked
+
 ### `suspend_timeout_always_on`
 
 HTTP 409 Conflict · Database is always-on
@@ -3865,6 +4195,10 @@ HTTP 422 Unprocessable Entity · Synthetic check limit reached
 See [Synthetic checks](synthetic-checks.md).
 
 ## T
+
+### `temporarily_unavailable`
+
+HTTP 503 Service Unavailable · Automatic capture is waiting
 
 ### `traffic_change_during_canary`
 
@@ -4010,7 +4344,7 @@ HTTP 422 Unprocessable Entity · Too many changes
 
 ### `unsupported_by_cli`
 
-HTTP 400 Bad Request or 403 Forbidden · --org does not apply to personal API keys; --org does not apply to this command; Endpoint requires the dashboard session cookie
+HTTP 400 Bad Request or 403 Forbidden · --org does not apply to a filtered app list; --org does not apply to personal API keys; --org does not apply to this command
 
 See [CLI guide](cli-setup.md), [Account and organization management](account.md).
 
@@ -4085,6 +4419,12 @@ See [Authentication](auth.md#email-verification), [Errors](errors.md).
 HTTP 403 Forbidden · Request blocked
 
 See [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+
+### `waf_emergency_network_limited`
+
+HTTP 429 Too Many Requests · Too many requests from this network
+
+See [Security](security.md#gregale-emergency-rules).
 
 ### `wait_for_warm`
 

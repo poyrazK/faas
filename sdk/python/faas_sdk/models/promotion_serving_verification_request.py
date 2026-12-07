@@ -17,10 +17,13 @@ T = TypeVar("T", bound="PromotionServingVerificationRequest")
 
 @_attrs_define
 class PromotionServingVerificationRequest:
+    """Select the production path and exact promotion attempt to verify."""
+
     predecessor: bool | Unset = UNSET
     """Check the predecessor after guarded rollback."""
     repair: ProductionRepairVerificationTarget | Unset = UNSET
-    """Check the GET from a retained production failure against the promoted merge of the exact repair PR."""
+    """Check the original GET against the promoted merge of the exact repair PR. Supply one of from_promotion,
+    from_incident, or from_comparison."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * GitHub Actions run coordinates bound to the OIDC exchange.
+ */
 export type GitHubCIRunInput = {
   run_id: string;
   attempt: string;
