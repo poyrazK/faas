@@ -2198,12 +2198,11 @@ DELETE FROM sandbox_jobs WHERE id IN (
 );
 
 -- name: PruneSandboxCheckoutReceipts :exec
--- Fingerprinted receipts use idempotency_keys_publish_receipts_created_at_idx.
+-- Match idempotency_keys_sandbox_checkout_expiry_idx.
 WITH expired AS (
     SELECT account_id, key FROM idempotency_keys
-     WHERE request_digest IS NOT NULL
+     WHERE starts_with(key, 'sandbox checkout root' || chr(10))
        AND created_at <= now() - interval '24 hours'
-       AND key LIKE (sqlc.arg(key_prefix)::text || '%')
      ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED
 )
 DELETE FROM idempotency_keys AS receipt USING expired

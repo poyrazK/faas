@@ -95677,6 +95677,13 @@ CREATE INDEX idempotency_keys_publish_receipts_created_at_idx ON public.idempote
 
 
 --
+-- Name: idempotency_keys_sandbox_checkout_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idempotency_keys_sandbox_checkout_expiry_idx ON public.idempotency_keys USING btree (created_at) WHERE starts_with(key, ('sandbox checkout root'::text || chr(10)));
+
+
+--
 -- Name: inbound_webhook_endpoints_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 

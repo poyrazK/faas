@@ -6613,18 +6613,17 @@ func (q *Queries) PickSandboxTCPPublicPort(ctx context.Context, db DBTX) (int32,
 const pruneSandboxCheckoutReceipts = `-- name: PruneSandboxCheckoutReceipts :exec
 WITH expired AS (
     SELECT account_id, key FROM idempotency_keys
-     WHERE request_digest IS NOT NULL
+     WHERE starts_with(key, 'sandbox checkout root' || chr(10))
        AND created_at <= now() - interval '24 hours'
-       AND key LIKE ($1::text || '%')
      ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED
 )
 DELETE FROM idempotency_keys AS receipt USING expired
  WHERE receipt.account_id = expired.account_id AND receipt.key = expired.key
 `
 
-// Fingerprinted receipts use idempotency_keys_publish_receipts_created_at_idx.
-func (q *Queries) PruneSandboxCheckoutReceipts(ctx context.Context, db DBTX, keyPrefix string) error {
-	_, err := db.Exec(ctx, pruneSandboxCheckoutReceipts, keyPrefix)
+// Match idempotency_keys_sandbox_checkout_expiry_idx.
+func (q *Queries) PruneSandboxCheckoutReceipts(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, pruneSandboxCheckoutReceipts)
 	return err
 }
 

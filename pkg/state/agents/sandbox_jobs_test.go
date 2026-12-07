@@ -241,10 +241,10 @@ func TestSandboxJobPruneExpiresCheckoutReceipts(t *testing.T) {
 	const expired = agents.SandboxCheckoutReceiptPrefix + "expired"
 	const live = agents.SandboxCheckoutReceiptPrefix + "live"
 	const unrelated = "unrelated expired receipt"
-	if _, err := pool.Exec(ctx, `INSERT INTO idempotency_keys (account_id, key, response_status, response_body, created_at, request_digest)
-		VALUES ($1, $2, 200, ''::bytea, now() - interval '25 hours', decode(repeat('00', 32), 'hex')),
-		       ($1, $3, 200, ''::bytea, now() - interval '23 hours', decode(repeat('00', 32), 'hex')),
-		       ($1, $4, 200, ''::bytea, now() - interval '25 hours', decode(repeat('00', 32), 'hex'))`,
+	if _, err := pool.Exec(ctx, `INSERT INTO idempotency_keys (account_id, key, response_status, response_body, created_at)
+		VALUES ($1, $2, 200, ''::bytea, now() - interval '25 hours'),
+		       ($1, $3, 200, ''::bytea, now() - interval '23 hours'),
+		       ($1, $4, 200, ''::bytea, now() - interval '25 hours')`,
 		account, expired, live, unrelated); err != nil {
 		t.Fatal(err)
 	}

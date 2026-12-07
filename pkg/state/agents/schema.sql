@@ -453,7 +453,6 @@ CREATE TABLE idempotency_keys (
     response_status integer NOT NULL,
     response_body bytea NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
-    request_digest bytea,
     PRIMARY KEY (account_id, key)
 );
 

@@ -300,6 +300,6 @@ const SandboxCheckoutReceiptPrefix = "sandbox checkout root\n"
 func (s *Store) PruneSandboxJobs(ctx context.Context) error {
 	return errors.Join(
 		s.q.PruneSandboxJobs(ctx, s.pool),
-		s.q.PruneSandboxCheckoutReceipts(ctx, s.pool, SandboxCheckoutReceiptPrefix),
+		s.q.PruneSandboxCheckoutReceipts(ctx, s.pool),
 	)
 }
