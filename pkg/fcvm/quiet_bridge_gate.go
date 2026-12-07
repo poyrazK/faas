@@ -49,6 +49,31 @@ func (m *Manager) quiesceBridges(ctx context.Context, instance string, minIdle t
 	return box.gate.Quiesce(ctx, instance, minIdle)
 }
 
+// QuietResumeForBridge answers a bridge that holds work at its quiet gate.
+// It resumes a quiet-paused guest, which reopens the gates. When it resumed
+// nothing, a gate is quiet that vmmd did not close (its state was lost), and
+// it reopens the gates under the instance's pause lock, once it sees the
+// guest running: a pause pass cannot pause the guest in between. A frozen
+// or still-paused guest keeps its gates quiet. Callers mark activity first,
+// as for any resume.
+func (m *Manager) QuietResumeForBridge(ctx context.Context, instance string) error {
+	resumed, err := m.quietResume(ctx, instance)
+	if err != nil || resumed {
+		return err
+	}
+	st := m.quietStateIfAny(instance)
+	if st == nil {
+		m.reopenBridges(context.WithoutCancel(ctx), instance)
+		return nil
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !st.paused.Load() {
+		m.reopenBridges(context.WithoutCancel(ctx), instance)
+	}
+	return nil
+}
+
 // reopenBridges reopens the bridges' gates once the guest runs.
 func (m *Manager) reopenBridges(ctx context.Context, instance string) {
 	if box := m.quietBridgeGate.Load(); box != nil {

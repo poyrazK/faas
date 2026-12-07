@@ -417,20 +417,26 @@ func (m *Manager) observePauseOutcome(c quietCandidate, outcome string) {
 // would leave the next request to find the guest still paused. In observe
 // mode it ends the instance's observed pause instead.
 func (m *Manager) QuietResume(ctx context.Context, instance string) error {
+	_, err := m.quietResume(ctx, instance)
+	return err
+}
+
+// quietResume is QuietResume, also reporting whether it resumed the guest.
+func (m *Manager) quietResume(ctx context.Context, instance string) (bool, error) {
 	st := m.quietStateIfAny(instance)
 	if st == nil {
-		return nil
+		return false, nil
 	}
 	if st.observing.Load() {
 		m.endQuietObservation(st)
 	}
 	if !st.paused.Load() {
-		return nil
+		return false, nil
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if !st.paused.Load() {
-		return nil
+		return false, nil
 	}
 	m.mu.Lock()
 	inst := m.live[instance]
@@ -444,16 +450,16 @@ func (m *Manager) QuietResume(ctx context.Context, instance string) error {
 		// Gone, or replaced by a new VM that was never paused: teardown owns
 		// the old process.
 		st.paused.Store(false)
-		return nil
+		return false, nil
 	}
 	if frozen {
-		return nil
+		return false, nil
 	}
 	m.mu.Lock()
 	migrating := functionMigrationActive(inst)
 	m.mu.Unlock()
 	if migrating {
-		return ErrInstanceBusy
+		return false, ErrInstanceBusy
 	}
 	wake := m.startColdWake(st, inst)
 	started := time.Now()
@@ -469,7 +475,7 @@ func (m *Manager) QuietResume(ctx context.Context, instance string) error {
 		} else {
 			m.quietMetrics.observeResumeError()
 		}
-		return fmt.Errorf("quiet resume %s: %w", instance, err)
+		return false, fmt.Errorf("quiet resume %s: %w", instance, err)
 	}
 	if !st.since.IsZero() {
 		st.lastStarted, st.lastEnded = st.since, time.Now()
@@ -486,7 +492,7 @@ func (m *Manager) QuietResume(ctx context.Context, instance string) error {
 	} else {
 		m.quietMetrics.observeResume(time.Since(started))
 	}
-	return nil
+	return true, nil
 }
 
 // quietResumeBestEffort resumes a quiet-paused instance before an

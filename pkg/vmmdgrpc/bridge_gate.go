@@ -9,14 +9,21 @@ package vmmdgrpc
 // forwards, so a gate never holds them; the gate matters once forwards
 // reach bridges directly (P2).
 //
-// Safety. A gate left quiet while the guest runs would hold every request
-// for the resume wait and then refuse it. So vmmd reopens a quiet gate it
-// finds when it connects to a bridge whose instance is not paused (after a
-// vmmd restart, adoption has resumed the guest), and after a failed quiesce
-// or reopen it reconnects and reopens.
+// Safety. A gate left quiet while the guest runs holds every request for
+// the resume wait and then refuses it, and a quiet gate whose resume events
+// reach nobody does the same. So:
+//   - vmmd pauses an instance only while every gate-capable bridge of it has
+//     a control connection and a live resume watcher;
+//   - it reopens a quiet gate it finds when it connects to a bridge whose
+//     guest it does not hold paused (after a vmmd restart, adoption has
+//     resumed the guest);
+//   - after a failed quiesce or reopen it reconnects and reopens, and the
+//     repair pass (every shadow tick) redials lost control connections,
+//     reopens stale gates and restarts stopped watchers.
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"time"
@@ -36,13 +43,14 @@ const (
 
 var instanceBridgeGateOps = prometheus.NewCounterVec(prometheus.CounterOpts{
 	Name: "vmmd_instance_bridge_gate_total",
-	Help: "Instance bridge gate operations by vmmd (connection-survival ADR P1d): quiesce (idle, busy, error), reopen (ok, error), resume (ok, error) asked by a bridge.",
+	Help: "Instance bridge gate operations by vmmd (connection-survival ADR P1d): quiesce (idle, busy, error, unready), reopen (ok, error), resume (ok, error) asked by a bridge, repair (ok, error).",
 }, []string{"op", "result"})
 
 var instanceBridgeGateResults = map[string][]string{
-	"quiesce": {"idle", "busy", "error"},
+	"quiesce": {"idle", "busy", "error", "unready"},
 	"reopen":  {"ok", "error"},
 	"resume":  {"ok", "error"},
+	"repair":  {"ok", "error"},
 }
 
 // instanceBridgeGateEnabled reports whether quiet pause uses the bridges'
@@ -56,11 +64,20 @@ type quietGateReader interface {
 	QuietGate(instance string) (paused bool, epoch uint64)
 }
 
+// bridgeResumer is fcvm.Manager's answer to a bridge holding work.
+type bridgeResumer interface {
+	QuietResumeForBridge(ctx context.Context, instance string) error
+}
+
 // InstanceBridgeGate returns the bridges' side of quiet pause for
-// fcvm.Manager.SetQuietBridgeGate, or nil unless FAAS_INSTANCE_BRIDGE_GATE=1.
-// It also starts resuming guests whose bridges hold work.
+// fcvm.Manager.SetQuietBridgeGate, or nil unless FAAS_INSTANCE_BRIDGE_GATE=1
+// and the VMM can resume for a bridge. It also starts resuming guests whose
+// bridges hold work.
 func (s *Server) InstanceBridgeGate() fcvm.QuietBridgeGate {
 	if !instanceBridgeGateEnabled() || s.streamBridges == nil {
+		return nil
+	}
+	if _, ok := s.vmm.(bridgeResumer); !ok {
 		return nil
 	}
 	s.streamBridges.setResumer(s.resumeForBridge)
@@ -68,23 +85,23 @@ func (s *Server) InstanceBridgeGate() fcvm.QuietBridgeGate {
 }
 
 // resumeForBridge resumes instance because one of its bridges holds work at
-// a quiet gate. QuietResume reopens the gates when it resumes the guest; a
-// gate vmmd did not close itself is reopened here once the guest runs.
+// a quiet gate. Like a forward it marks activity first, so the pause pass
+// cannot pause the guest again before the held work is admitted.
 func (s *Server) resumeForBridge(instance string) {
+	r, ok := s.vmm.(bridgeResumer)
+	if !ok {
+		return
+	}
+	s.beginActivity(instance)
+	defer s.endActivity(instance)
 	ctx, cancel := context.WithTimeout(context.Background(), bridgeResumeTimeout)
 	defer cancel()
-	if err := s.resumeQuiet(ctx, instance); err != nil {
+	if err := r.QuietResumeForBridge(ctx, instance); err != nil {
 		instanceBridgeGateOps.WithLabelValues("resume", "error").Inc()
 		s.log.Warn("vmmd: resume asked by instance bridge failed", "instance", instance, "err", err)
 		return
 	}
 	instanceBridgeGateOps.WithLabelValues("resume", "ok").Inc()
-	if q, ok := s.vmm.(quietGateReader); ok {
-		if paused, _ := q.QuietGate(instance); paused {
-			return // frozen: only a thaw resumes it
-		}
-	}
-	s.streamBridges.reopenInstance(ctx, instance)
 }
 
 type bridgeGate struct{ m *streamBridgeManager }
@@ -97,35 +114,46 @@ func (g bridgeGate) Reopen(ctx context.Context, instance string) {
 	g.m.reopenInstance(ctx, instance)
 }
 
+// gateTarget is one gate-capable bridge of an instance. client is nil while
+// it has no control connection; watching reports a resume watcher.
 type gateTarget struct {
-	entry  *streamBridgeEntry
-	client *instancebridge.ControlClient
+	entry    *streamBridgeEntry
+	client   *instancebridge.ControlClient
+	watching bool
 }
 
-// gateTargets lists instance's bridges that have a gate and a control
-// connection.
+// gateTargets lists instance's gate-capable bridges.
 func (m *streamBridgeManager) gateTargets(instance string) []gateTarget {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []gateTarget
 	for _, entry := range m.entries {
-		if entry.instance == instance && entry.control != nil && entry.gate && !entry.closed {
-			out = append(out, gateTarget{entry, entry.control})
+		if entry.instance == instance && entry.gate && !entry.closed {
+			out = append(out, gateTarget{entry, entry.control, entry.watch != nil})
 		}
 	}
 	return out
 }
 
 // quiesceInstance closes the gates of instance's bridges if each has been
-// idle for minIdle. On a busy or failed bridge it reopens the gates it
-// closed and reports false. Bridges without a gate are not asked: their
-// traffic passes through vmmd, whose own activity check covers it.
+// idle for minIdle. A busy, failed or unready bridge (no control connection,
+// or no resume watcher to hear its held work) keeps the instance running,
+// and the gates already closed are reopened. Bridges without a gate are not
+// asked: their traffic passes through vmmd, whose own activity check covers
+// it.
 func (m *streamBridgeManager) quiesceInstance(ctx context.Context, instance string, minIdle time.Duration) bool {
 	targets := m.gateTargets(instance)
+	m.mu.Lock()
+	needWatch := m.resumeHeld != nil
+	m.mu.Unlock()
+	for _, t := range targets {
+		if t.client == nil || needWatch && !t.watching {
+			instanceBridgeGateOps.WithLabelValues("quiesce", "unready").Inc()
+			return false
+		}
+	}
 	for i, t := range targets {
-		qctx, cancel := context.WithTimeout(ctx, bridgeControlReadTimeout)
-		idle, err := t.client.Quiesce(qctx, minIdle)
-		cancel()
+		idle, err := t.client.Quiesce(ctx, minIdle)
 		switch {
 		case err != nil:
 			instanceBridgeGateOps.WithLabelValues("quiesce", "error").Inc()
@@ -145,62 +173,63 @@ func (m *streamBridgeManager) quiesceInstance(ctx context.Context, instance stri
 	return true
 }
 
-// reopenInstance reopens the gates of instance's bridges.
+// reopenInstance reopens the gates of instance's bridges, reconnecting to
+// any that lost its control connection.
 func (m *streamBridgeManager) reopenInstance(ctx context.Context, instance string) {
 	m.openTargets(ctx, m.gateTargets(instance))
 }
 
 func (m *streamBridgeManager) openTargets(ctx context.Context, targets []gateTarget) {
 	for _, t := range targets {
-		octx, cancel := context.WithTimeout(ctx, bridgeControlReadTimeout)
-		err := t.client.Open(octx)
-		cancel()
-		if err == nil {
-			instanceBridgeGateOps.WithLabelValues("reopen", "ok").Inc()
+		if t.client == nil {
+			m.recoverGate(ctx, t.entry, nil)
 			continue
 		}
-		instanceBridgeGateOps.WithLabelValues("reopen", "error").Inc()
-		m.log.Warn("vmmd: instance bridge reopen failed; reconnecting", "instance", t.entry.instance, "err", err)
-		m.recoverGate(ctx, t.entry, t.client)
+		if err := t.client.Open(ctx); err != nil {
+			instanceBridgeGateOps.WithLabelValues("reopen", "error").Inc()
+			m.log.Warn("vmmd: instance bridge reopen failed; reconnecting", "instance", t.entry.instance, "err", err)
+			m.recoverGate(ctx, t.entry, t.client)
+			continue
+		}
+		instanceBridgeGateOps.WithLabelValues("reopen", "ok").Inc()
 	}
 }
 
-// recoverGate replaces entry's failed control connection and reopens the
-// bridge's gate on the new one. A bridge that stays unreachable is left
-// without a control connection: vmmd then pauses its instance as before,
-// and the bridge refuses held work after the resume wait.
+// recoverGate replaces entry's failed (or missing) control connection and
+// reopens the bridge's gate on the new one. A bridge that stays unreachable
+// is left without a control connection: its instance is not paused again,
+// and the repair pass keeps trying.
 func (m *streamBridgeManager) recoverGate(ctx context.Context, entry *streamBridgeEntry, failed *instancebridge.ControlClient) {
-	m.mu.Lock()
-	if entry.control == failed {
-		entry.control = nil
+	if failed != nil {
+		m.mu.Lock()
+		if entry.control == failed {
+			entry.control = nil
+		}
+		m.mu.Unlock()
+		_ = failed.Close()
 	}
-	m.mu.Unlock()
-	_ = failed.Close()
 	client, err := dialBridgeControl(ctx, entry)
 	if err == nil {
-		octx, cancel := context.WithTimeout(ctx, bridgeControlReadTimeout)
-		err = client.Open(octx)
-		cancel()
-	}
-	if err != nil {
-		if client != nil {
+		err = client.Open(ctx)
+		if err != nil {
 			_ = client.Close()
 		}
+	}
+	if err != nil {
+		instanceBridgeGateOps.WithLabelValues("reopen", "error").Inc()
 		m.log.Warn("vmmd: instance bridge gate unreachable", "instance", entry.instance, "err", err)
 		return
 	}
+	instanceBridgeGateOps.WithLabelValues("reopen", "ok").Inc()
 	m.installControl(entry, client)
 }
 
 // syncGate runs on a new control connection to a gate-capable bridge. It
 // reopens a quiet gate whose instance vmmd does not hold paused, and starts
 // the resume watcher.
-func (m *streamBridgeManager) syncGate(ctx context.Context, entry *streamBridgeEntry, client *instancebridge.ControlClient, stats instancebridge.Stats) {
-	if stats.Gate == instancebridge.GateQuiet && !m.instanceQuietPaused(entry.instance) {
-		octx, cancel := context.WithTimeout(ctx, bridgeControlReadTimeout)
-		err := client.Open(octx)
-		cancel()
-		if err != nil {
+func (m *streamBridgeManager) syncGate(ctx context.Context, entry *streamBridgeEntry, client *instancebridge.ControlClient, state string) {
+	if state == instancebridge.GateQuiet && !m.instanceQuietPaused(entry.instance) {
+		if err := client.Open(ctx); err != nil {
 			m.log.Warn("vmmd: reopening a stale quiet instance bridge gate failed", "instance", entry.instance, "err", err)
 		}
 	}
@@ -208,6 +237,48 @@ func (m *streamBridgeManager) syncGate(ctx context.Context, entry *streamBridgeE
 	resume := m.resumeHeld
 	m.mu.Unlock()
 	if resume != nil {
+		m.startResumeWatcher(entry, resume)
+	}
+}
+
+// repairGates runs every shadow tick. It redials gate-capable bridges that
+// lost their control connection (reopening a stale quiet gate), and
+// restarts resume watchers that stopped.
+func (m *streamBridgeManager) repairGates(ctx context.Context) {
+	m.mu.Lock()
+	var lost, unwatched []*streamBridgeEntry
+	for _, entry := range m.entries {
+		if !entry.gate || entry.closed {
+			continue
+		}
+		if entry.control == nil {
+			lost = append(lost, entry)
+		} else if entry.watch == nil && m.resumeHeld != nil {
+			unwatched = append(unwatched, entry)
+		}
+	}
+	resume := m.resumeHeld
+	m.mu.Unlock()
+	for _, entry := range lost {
+		client, err := dialBridgeControl(ctx, entry)
+		var state string
+		if err == nil {
+			state, err = client.Gate(ctx)
+			if err != nil {
+				_ = client.Close()
+			}
+		}
+		if err != nil {
+			instanceBridgeGateOps.WithLabelValues("repair", "error").Inc()
+			m.log.Debug("vmmd: instance bridge control still unavailable", "instance", entry.instance, "err", err)
+			continue
+		}
+		instanceBridgeGateOps.WithLabelValues("repair", "ok").Inc()
+		if m.installControl(entry, client) {
+			m.syncGate(ctx, entry, client, state)
+		}
+	}
+	for _, entry := range unwatched {
 		m.startResumeWatcher(entry, resume)
 	}
 }
@@ -230,7 +301,7 @@ func (m *streamBridgeManager) setResumer(resume func(instance string)) {
 	m.mu.Unlock()
 }
 
-// SetQuietGateReader tells the manager how vmmd holds each instance's quiet
+// setQuietGateReader tells the manager how vmmd holds each instance's quiet
 // pause, so a new control connection never reopens a gate whose guest is
 // paused.
 func (m *streamBridgeManager) setQuietGateReader(q quietGateReader) {
@@ -239,40 +310,65 @@ func (m *streamBridgeManager) setQuietGateReader(q quietGateReader) {
 	m.mu.Unlock()
 }
 
+// resumeWatch is one running resume watcher.
+type resumeWatch struct{ cancel context.CancelFunc }
+
 // startResumeWatcher keeps a WATCH connection to entry's bridge and resumes
-// its instance for each burst the bridge holds, until the entry closes.
+// its instance for each burst the bridge holds. When the connection ends the
+// watcher clears itself, so the repair pass starts another while the entry
+// is open; until then the instance is not paused.
 func (m *streamBridgeManager) startResumeWatcher(entry *streamBridgeEntry, resume func(string)) {
 	ctx, cancel := context.WithCancel(context.Background())
+	w := &resumeWatch{cancel: cancel}
 	m.mu.Lock()
-	if entry.closed || entry.watchCancel != nil {
+	if entry.closed || entry.watch != nil {
 		m.mu.Unlock()
 		cancel()
 		return
 	}
-	entry.watchCancel = cancel
+	entry.watch = w
 	m.mu.Unlock()
 	go func() {
-		defer cancel()
-		conn, err := dialBridgeControlConn(ctx, entry)
-		if err != nil {
-			m.log.Warn("vmmd: instance bridge resume watcher unavailable", "instance", entry.instance, "err", err)
-			return
-		}
-		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-		defer stop()
-		hctx, hcancel := context.WithTimeout(ctx, bridgeControlDialTimeout)
-		w, err := instancebridge.NewResumeWatcher(hctx, conn, entry.instance)
-		hcancel()
-		if err != nil {
-			_ = conn.Close()
-			m.log.Warn("vmmd: instance bridge resume watcher unavailable", "instance", entry.instance, "err", err)
-			return
-		}
-		defer func() { _ = w.Close() }()
-		for w.Next() == nil {
-			resume(entry.instance)
+		defer func() {
+			cancel()
+			m.mu.Lock()
+			if entry.watch == w {
+				entry.watch = nil
+			}
+			m.mu.Unlock()
+		}()
+		if err := watchResumes(ctx, entry, resume); err != nil && ctx.Err() == nil {
+			m.log.Warn("vmmd: instance bridge resume watcher stopped", "instance", entry.instance, "err", err)
 		}
 	}()
+}
+
+// watchResumes resumes entry's instance for each resume its bridge raises,
+// until the connection or ctx ends.
+func watchResumes(ctx context.Context, entry *streamBridgeEntry, resume func(string)) error {
+	conn, err := dialBridgeControlConn(ctx, entry)
+	if err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	hctx, hcancel := context.WithTimeout(ctx, bridgeControlDialTimeout)
+	w, err := instancebridge.NewResumeWatcher(hctx, conn, entry.instance)
+	hcancel()
+	if err != nil {
+		_ = conn.Close()
+		return err
+	}
+	defer func() { _ = w.Close() }()
+	for {
+		if err := w.Next(); err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return err
+		}
+		resume(entry.instance)
+	}
 }
 
 // dialBridgeControlConn dials entry's control socket and checks the peer is

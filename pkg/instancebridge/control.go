@@ -11,7 +11,9 @@ package instancebridge
 //	client → bridge  "FAAS-IBRIDGE-CTL/1\n"
 //	bridge → client  "HELLO <instance>\n"
 //	client → bridge  "STATS\n"
-//	bridge → client  "STATS <inflight> <sessions> <last-end-unix-nanos> <gate>\n"
+//	bridge → client  "STATS <inflight> <sessions> <last-end-unix-nanos>\n"
+//	client → bridge  "GATE\n"
+//	bridge → client  "GATE <open|quiet>\n"
 //	client → bridge  "QUIESCE <min-idle-nanos>\n"
 //	bridge → client  "IDLE\n" (the gate is now quiet) or "BUSY\n"
 //	client → bridge  "OPEN\n"
@@ -19,8 +21,10 @@ package instancebridge
 //	client → bridge  "WATCH\n"
 //	bridge → client  "RESUME\n" once per burst held at a quiet gate (gate.go)
 //
-// <gate> is "open" or "quiet" (slice 2). A slice 1 bridge sends no <gate>
-// and has none, so vmmd never quiesces it. After WATCH the connection
+// The gate requests are slice 2's. A slice 1 bridge answers GATE with an
+// error and closes the connection, so vmmd learns it has no gate, redials,
+// and never quiesces it. STATS keeps its slice 1 form, so a slice 1 vmmd
+// still reads a newer bridge. After WATCH the connection
 // carries only resume events; vmmd keeps a second connection for them.
 // The client checks that the hello names the instance it expects before it
 // trusts any counter. Unknown requests are answered "ERR <message>" and the
@@ -79,8 +83,8 @@ type Stats struct {
 	Sessions int64
 	// LastEnd is when the last request or session ended; zero if none has.
 	LastEnd time.Time
-	// Gate is GateOpen or GateQuiet, or empty for a bridge without a gate
-	// (slice 1).
+	// Gate is GateOpen or GateQuiet. Snapshot fills it; STATS on the wire
+	// does not carry it (ControlClient.Gate reads it).
 	Gate string
 }
 
@@ -167,7 +171,11 @@ func serveControlConn(ctx context.Context, conn net.Conn, instance string, c *Co
 			if !s.LastEnd.IsZero() {
 				end = s.LastEnd.UnixNano()
 			}
-			if _, err := fmt.Fprintf(conn, "STATS %d %d %d %s\n", s.Inflight, s.Sessions, end, s.Gate); err != nil {
+			if _, err := fmt.Fprintf(conn, "STATS %d %d %d\n", s.Inflight, s.Sessions, end); err != nil {
+				return
+			}
+		case "GATE":
+			if _, err := fmt.Fprintf(conn, "GATE %s\n", c.GateState()); err != nil {
 				return
 			}
 		case "QUIESCE":
@@ -214,10 +222,17 @@ func readControlLine(r *bufio.Reader) (string, error) {
 // ControlClient is vmmd's connection to one bridge's control socket. It is
 // safe for concurrent use; requests are serialized.
 type ControlClient struct {
+	// Timeout bounds each request from the moment it holds the connection;
+	// zero means 5 s. A context deadline that comes sooner still applies.
+	// Set it before first use.
+	Timeout time.Duration
+
 	mu   sync.Mutex
 	conn net.Conn
 	r    *bufio.Reader
 }
+
+const defaultControlTimeout = 5 * time.Second
 
 // DialControl connects to a bridge's control socket at path and checks that
 // it serves instance.
@@ -272,29 +287,43 @@ func (c *ControlClient) Stats(ctx context.Context) (Stats, error) {
 
 func parseStats(line string) (Stats, error) {
 	fields := strings.Fields(line)
-	if len(fields) < 4 || len(fields) > 5 || fields[0] != "STATS" {
+	if len(fields) != 4 || fields[0] != "STATS" {
 		return Stats{}, fmt.Errorf("bridge control stats: unexpected answer %q", line)
 	}
-	var gate string
-	if len(fields) == 5 {
-		gate = fields[4]
-		if gate != GateOpen && gate != GateQuiet {
-			return Stats{}, fmt.Errorf("bridge control stats: bad gate %q", gate)
-		}
-	}
 	var n [3]int64
-	for i, f := range fields[1:4] {
+	for i, f := range fields[1:] {
 		v, err := strconv.ParseInt(f, 10, 64)
 		if err != nil || v < 0 {
 			return Stats{}, fmt.Errorf("bridge control stats: bad counter %q", f)
 		}
 		n[i] = v
 	}
-	s := Stats{Inflight: n[0], Sessions: n[1], Gate: gate}
+	s := Stats{Inflight: n[0], Sessions: n[1]}
 	if n[2] != 0 {
 		s.LastEnd = time.Unix(0, n[2])
 	}
 	return s, nil
+}
+
+// ErrNoGate is ControlClient.Gate's answer from a bridge without a gate
+// (slice 1). That bridge has closed the connection.
+var ErrNoGate = errors.New("bridge has no gate")
+
+// Gate reads the bridge's gate state. A slice 1 bridge answers ErrNoGate and
+// closes the connection: the caller must dial again for any further request.
+func (c *ControlClient) Gate(ctx context.Context) (string, error) {
+	line, err := c.roundTrip(ctx, "GATE")
+	if err != nil {
+		if strings.Contains(err.Error(), "unknown request") {
+			return "", ErrNoGate
+		}
+		return "", fmt.Errorf("bridge control gate: %w", err)
+	}
+	state, ok := strings.CutPrefix(line, "GATE ")
+	if !ok || state != GateOpen && state != GateQuiet {
+		return "", fmt.Errorf("bridge control gate: unexpected answer %q", line)
+	}
+	return state, nil
 }
 
 // Quiesce asks the bridge to close its gate if the instance has been idle
@@ -328,9 +357,15 @@ func (c *ControlClient) Open(ctx context.Context) error {
 func (c *ControlClient) roundTrip(ctx context.Context, req string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		deadline = time.Now().Add(5 * time.Second)
+	// The request's time starts once it holds the connection: a request
+	// queued behind a slow one must not spend its budget waiting.
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = defaultControlTimeout
+	}
+	deadline := time.Now().Add(timeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
 	}
 	_ = c.conn.SetDeadline(deadline)
 	if _, err := io.WriteString(c.conn, req+"\n"); err != nil {

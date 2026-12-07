@@ -150,18 +150,14 @@ func TestControlRefusesUnknownProtocolAndRequests(t *testing.T) {
 }
 
 func TestParseStatsRejectsMalformedAnswers(t *testing.T) {
-	for _, line := range []string{"STATS 1 2", "STATS 1 2 3 4", "STATS 1 2 3 open x", "STATS -1 0 0", "STATS a 0 0", "STAT 1 2 3"} {
+	// STATS keeps its slice 1 form so a slice 1 vmmd reads a newer bridge.
+	for _, line := range []string{"STATS 1 2", "STATS 1 2 3 4", "STATS 1 2 3 open", "STATS -1 0 0", "STATS a 0 0", "STAT 1 2 3"} {
 		if _, err := parseStats(line); err == nil {
 			t.Fatalf("parseStats(%q) accepted a malformed answer", line)
 		}
 	}
-	// A slice 1 bridge reports no gate.
 	s, err := parseStats("STATS 2 1 0")
-	if err != nil || s.Inflight != 2 || s.Sessions != 1 || !s.LastEnd.IsZero() || s.Gate != "" {
-		t.Fatalf("parseStats = %+v, %v", s, err)
-	}
-	s, err = parseStats("STATS 0 0 5 quiet")
-	if err != nil || s.Gate != GateQuiet || s.LastEnd.UnixNano() != 5 {
+	if err != nil || s.Inflight != 2 || s.Sessions != 1 || !s.LastEnd.IsZero() {
 		t.Fatalf("parseStats = %+v, %v", s, err)
 	}
 }

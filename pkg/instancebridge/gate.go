@@ -43,7 +43,7 @@ const (
 // ErrResuming refuses work that a quiet gate held for the whole resume wait:
 // vmmd did not reopen it in time. The instance is still live; a retry
 // usually succeeds.
-var ErrResuming = errors.New("instance_resuming: the instance is resuming; retry")
+var ErrResuming = errors.New(ResumingPrefix + ": the instance is resuming; retry")
 
 // DefaultResumeWait is how long a quiet gate holds new work for vmmd to
 // resume the guest (api.InstanceBridgeResumeWaitSeconds).

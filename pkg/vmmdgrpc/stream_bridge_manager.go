@@ -54,15 +54,15 @@ type streamBridgeEntry struct {
 	// nil without FAAS_INSTANCE_BRIDGE_CONTROL. Guarded by the manager's mu.
 	control *instancebridge.ControlClient
 	// gate reports that the bridge has a gate (bridge_gate.go, P1d slice
-	// 2), and watchCancel stops its resume watcher. Guarded by the
+	// 2), and watch is its running resume watcher. Guarded by the
 	// manager's mu.
-	gate        bool
-	watchCancel context.CancelFunc
-	client      *http.Client
-	transport   *http2.Transport
-	waitDone    chan struct{}
-	waitMu      sync.Mutex
-	waitErr     error
+	gate      bool
+	watch     *resumeWatch
+	client    *http.Client
+	transport *http2.Transport
+	waitDone  chan struct{}
+	waitMu    sync.Mutex
+	waitErr   error
 
 	// guestErrors counts consecutive responses the bridge answered itself
 	// because its guest connection failed (bridgecompletion.GuestErrorHeader).

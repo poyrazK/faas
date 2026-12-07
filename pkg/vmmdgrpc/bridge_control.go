@@ -97,32 +97,42 @@ func (m *streamBridgeManager) connectControl(ctx context.Context, entry *streamB
 		// An adopted bridge started before the switch was on serves none.
 		return
 	}
-	client, err := dialBridgeControl(ctx, entry)
-	var stats instancebridge.Stats
-	if err == nil {
-		// The first STATS tells a gate-capable bridge (P1d slice 2) from a
-		// slice 1 one, which reports no gate.
-		readCtx, cancel := context.WithTimeout(ctx, bridgeControlReadTimeout)
-		stats, err = client.Stats(readCtx)
-		cancel()
-		if err != nil {
-			_ = client.Close()
-		}
-	}
+	client, gate, err := dialBridgeControlProbingGate(ctx, entry)
 	if err != nil {
 		instanceBridgeActivityChecks.WithLabelValues(bridgeActivityError).Inc()
 		m.log.Debug("vmmd: instance bridge control unavailable", "instance", entry.instance, "err", err)
 		return
 	}
 	m.mu.Lock()
-	entry.gate = stats.Gate != ""
+	entry.gate = gate != ""
 	m.mu.Unlock()
 	if !m.installControl(entry, client) {
 		return
 	}
-	if entry.gate {
-		m.syncGate(ctx, entry, client, stats)
+	if gate != "" {
+		m.syncGate(ctx, entry, client, gate)
 	}
+}
+
+// dialBridgeControlProbingGate connects to entry's control socket and asks
+// for the gate state, which tells a gate-capable bridge (P1d slice 2) from a
+// slice 1 one (empty state). A slice 1 bridge closes the connection on the
+// unknown request, so it is dialed again for the counters.
+func dialBridgeControlProbingGate(ctx context.Context, entry *streamBridgeEntry) (*instancebridge.ControlClient, string, error) {
+	client, err := dialBridgeControl(ctx, entry)
+	if err != nil {
+		return nil, "", err
+	}
+	gate, err := client.Gate(ctx)
+	if err == nil {
+		return client, gate, nil
+	}
+	_ = client.Close()
+	if !errors.Is(err, instancebridge.ErrNoGate) {
+		return nil, "", err
+	}
+	client, err = dialBridgeControl(ctx, entry)
+	return client, "", err
 }
 
 // installControl makes client entry's control connection, closing the one it
@@ -155,6 +165,9 @@ func dialBridgeControl(ctx context.Context, entry *streamBridgeEntry) (*instance
 		_ = conn.Close()
 		return nil, err
 	}
+	// Each request gets this long once it holds the connection, however
+	// long it queued behind the shadow read or a gate request.
+	client.Timeout = bridgeControlReadTimeout
 	return client, nil
 }
 
@@ -163,8 +176,11 @@ func (m *streamBridgeManager) closeControl(entry *streamBridgeEntry) {
 	m.mu.Lock()
 	client := entry.control
 	entry.control = nil
-	stopWatch := entry.watchCancel
-	entry.watchCancel = nil
+	var stopWatch context.CancelFunc
+	if entry.watch != nil {
+		stopWatch = entry.watch.cancel
+	}
+	entry.watch = nil
 	m.mu.Unlock()
 	if client != nil {
 		_ = client.Close()
@@ -198,9 +214,9 @@ func (m *streamBridgeManager) readBridgeActivity(ctx context.Context) []bridgeAc
 	m.mu.Unlock()
 	out := make([]bridgeActivity, 0, len(targets))
 	for _, t := range targets {
-		readCtx, cancel := context.WithTimeout(ctx, bridgeControlReadTimeout)
-		stats, err := t.client.Stats(readCtx)
-		cancel()
+		// The client's own timeout starts once it holds the connection,
+		// which gate requests share.
+		stats, err := t.client.Stats(ctx)
 		out = append(out, bridgeActivity{instance: t.instance, stats: stats, err: err})
 	}
 	return out
@@ -238,6 +254,9 @@ func (s *Server) RunInstanceBridgeActivityShadow(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
+		// Gate-capable bridges that lost their control connection or resume
+		// watcher (bridge_gate.go).
+		s.streamBridges.repairGates(ctx)
 		for _, b := range s.streamBridges.readBridgeActivity(ctx) {
 			inflight, _ := s.activity.Inflight(b.instance)
 			result := compareBridgeActivity(b, inflight)

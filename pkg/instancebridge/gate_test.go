@@ -111,8 +111,8 @@ func TestControlGateRoundTrip(t *testing.T) {
 	if idle, err := client.Quiesce(ctx, 0); err != nil || !idle {
 		t.Fatalf("quiesce = %v, %v; want IDLE", idle, err)
 	}
-	if s, err := client.Stats(ctx); err != nil || s.Gate != GateQuiet {
-		t.Fatalf("stats = %+v, %v; want a quiet gate", s, err)
+	if gate, err := client.Gate(ctx); err != nil || gate != GateQuiet {
+		t.Fatalf("gate = %q, %v; want quiet", gate, err)
 	}
 
 	watcher := dialWatcher(t, ctx, path)

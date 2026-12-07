@@ -823,9 +823,11 @@ its own.
       from them yet. `vmmd_only_busy` is expected for executions and tail
       tasks; `bridge_only_busy` is not while vmmd forwards, and is logged.
     - Slice 2, the quiet gate (2026-12-07). Every bridge with a control
-      socket has a gate (`pkg/instancebridge/gate.go`); STATS gains a
-      fifth field, `open` or `quiet`, so vmmd tells gate-capable bridges
-      from slice 1 ones. `QUIESCE <min-idle-nanos>` answers `IDLE` and
+      socket has a gate (`pkg/instancebridge/gate.go`). `GATE` answers
+      `GATE open|quiet`; a slice 1 bridge refuses it, so vmmd tells
+      gate-capable bridges from slice 1 ones while STATS keeps its slice 1
+      form (a slice 1 vmmd still reads a newer bridge). `QUIESCE
+      <min-idle-nanos>` answers `IDLE` and
       closes the gate only when nothing is in flight or held and the last
       request or session ended at least that long ago, else `BUSY`; counts
       are taken under the gate's lock, so a request is either counted
@@ -834,7 +836,7 @@ its own.
       none is held) on `WATCH` connections, and after
       `InstanceBridgeResumeWaitSeconds` (10) refuses held work: HTTP with a
       503 and `Retry-After: 1`, sessions with an `instance_resuming` ready
-      error. `OPEN` reopens it. Behind `FAAS_INSTANCE_BRIDGE_GATE=1` (vmmd,
+      error, which vmmd returns as gRPC Unavailable. `OPEN` reopens it. Behind `FAAS_INSTANCE_BRIDGE_GATE=1` (vmmd,
       default off; needs control sockets) quiet pause quiesces every
       gate-capable bridge of the instance after its own idle checks and
       before Firecracker pauses, with the instance's quiet pause delay as
@@ -842,10 +844,16 @@ its own.
       reopens the gates already closed. Every successful resume reopens
       them; a failed one leaves them quiet with the guest marked paused.
       vmmd keeps one `WATCH` connection per gate-capable bridge and answers
-      `RESUME` with `QuietResume`. On connecting it reopens a quiet gate
-      whose guest it does not hold paused (after a restart, adoption has
-      resumed the guest), and after a failed quiesce or reopen it
-      reconnects and reopens. While forwards pass through vmmd the gate
+      `RESUME` by marking activity and resuming the guest; when nothing was
+      paused (a stale gate) it reopens the gates under the instance's pause
+      lock. It pauses an instance only while each of its gate-capable
+      bridges has a control connection and a live watcher. On connecting it
+      reopens a quiet gate whose guest it does not hold paused (after a
+      restart, adoption has resumed the guest); after a failed quiesce or
+      reopen it reconnects and reopens; and every shadow tick it redials
+      lost control connections and restarts stopped watchers. Control
+      requests share one connection, so each one's timeout starts once it
+      holds it. While forwards pass through vmmd the gate
       never holds them: vmmd resumes the guest before forwarding. Metric
       `vmmd_instance_bridge_gate_total{op,result}`. Property tests: never
       paused with open work, one resume per burst. Rolling vmmd back past
