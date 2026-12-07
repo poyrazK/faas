@@ -37,7 +37,7 @@ image. Add `gregale.issue-source-maps.json` at the selected workload root:
 
 Configure the bundler to emit flat Source Map v3 files in that final directory,
 then deploy normally. The build publishes sanitized maps before it can become
-ready. See [automatic build source maps](issues.md#publish-source-maps-from-node-builds)
+ready. See [automatic build source maps](issues-reference.md#publish-source-maps-from-node-builds)
 for limits, supported paths and rollout requirements.
 
 ## Limits

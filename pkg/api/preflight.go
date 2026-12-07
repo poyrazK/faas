@@ -66,7 +66,46 @@ type PreflightProfile struct {
 }
 
 // PreflightVerdict is the assessed result for one source tree.
+//
+// A repository that declares several services (Compose, a Procfile, workspace
+// apps) or keeps its one service below the root is answered per service:
+// Services carries each one's verdict, Level is the worst of them, Findings
+// holds only repository-wide observations, and Profile still describes the
+// repository root.
 type PreflightVerdict struct {
+	Level    PreflightLevel     `json:"level"`
+	Findings []PreflightFinding `json:"findings,omitempty"`
+	Profile  PreflightProfile   `json:"profile"`
+	Services []PreflightService `json:"services,omitempty"`
+}
+
+// PreflightServiceKind says how a service in a multi-service repository would
+// reach Gregale.
+type PreflightServiceKind string
+
+const (
+	// PreflightServiceBuild is built from the repository's source.
+	PreflightServiceBuild PreflightServiceKind = "build"
+	// PreflightServiceImage runs a published image as it is.
+	PreflightServiceImage PreflightServiceKind = "image"
+	// PreflightServiceProxy is a reverse proxy Gregale's edge replaces; it is
+	// not deployed.
+	PreflightServiceProxy PreflightServiceKind = "proxy"
+	// PreflightServiceDatastore is a database or broker Gregale does not run
+	// as a service; the app binds a managed or hosted one instead.
+	PreflightServiceDatastore PreflightServiceKind = "datastore"
+)
+
+// PreflightService is one service of a multi-service repository, assessed on
+// its own.
+type PreflightService struct {
+	Name string               `json:"name"`
+	Kind PreflightServiceKind `json:"kind"`
+	// Path is the repository-relative directory the service builds from;
+	// empty for the root and for services that build nothing.
+	Path string `json:"path,omitempty"`
+	// Source names where the repository declares it, e.g. "compose.yml: api".
+	Source   string             `json:"source,omitempty"`
 	Level    PreflightLevel     `json:"level"`
 	Findings []PreflightFinding `json:"findings,omitempty"`
 	Profile  PreflightProfile   `json:"profile"`
