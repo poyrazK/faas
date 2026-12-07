@@ -15,3 +15,13 @@
 #
 # false renders 0, so turning it off takes effect at the next vmmd start.
 vmmd_sandbox_freeze_reclaim: true
+
+# vmmd_sandbox_cpu_slice (ADR-20261205174347 amendment 2): vmmd launches
+# sandbox session VMs in faas-tenant-sandbox.slice (cpu.weight 2 against 16
+# for each plan sub-slice, raised to 16 while a session starts), so a busy
+# node's apps win CPU over sessions' installs and builds. An older vmmd does
+# not look in that slice: turn this on only after every compute node runs a
+# vmmd that reads it, and before rolling vmmd back past that release turn it
+# off and let the sessions in the slice end. No effect with flat tenant
+# cgroups.
+vmmd_sandbox_cpu_slice: false
