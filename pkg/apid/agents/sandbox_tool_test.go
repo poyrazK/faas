@@ -115,6 +115,14 @@ func TestSandboxOpensAndActsForItsThread(t *testing.T) {
 			api.SandboxExecActionFileWrite, api.SandboxExecAction{Path: "blob", Content: []byte{0, 1, 2}}},
 		{map[string]any{"action": "write_file", "session_id": "sbx-exec", "path": "empty"},
 			api.SandboxExecActionFileWrite, api.SandboxExecAction{Path: "empty", Content: []byte{}}},
+		// The largest write, with a long path, still fits the row's args
+		// in base64; a shell line of redirections is not over-counted.
+		{map[string]any{"action": "write_file", "session_id": "sbx-exec", "path": strings.Repeat("p", 1000),
+			"content": strings.Repeat("c", api.SandboxExecWriteMaxBytes)},
+			api.SandboxExecActionFileWrite, api.SandboxExecAction{Path: strings.Repeat("p", 1000),
+				Content: []byte(strings.Repeat("c", api.SandboxExecWriteMaxBytes))}},
+		{map[string]any{"action": "exec", "session_id": "sbx-exec", "shell": strings.Repeat("a>b&&", 200)},
+			api.SandboxExecActionExec, api.SandboxExecAction{Shell: strings.Repeat("a>b&&", 200)}},
 		{map[string]any{"action": "read_file", "session_id": "sbx-exec", "path": "app/main.py"},
 			api.SandboxExecActionFileRead, api.SandboxExecAction{Path: "app/main.py"}},
 		{map[string]any{"action": "list_files", "session_id": "sbx-exec", "path": "app", "depth": 2},

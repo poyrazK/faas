@@ -150,8 +150,17 @@ func execFileRead(ctx context.Context, conn net.Conn, in api.SandboxExecAction) 
 		if len(raw) <= api.SandboxTaskOutputMaxBytes || len(content) == 0 {
 			return raw, nil
 		}
-		content = content[:len(content)/2]
+		content = cutRunes(content, len(content)/2)
 	}
+}
+
+// cutRunes is b's first n bytes, backed up to a rune boundary so UTF-8
+// text stays text.
+func cutRunes(b []byte, n int) []byte {
+	for n > 0 && n < len(b) && !utf8.RuneStart(b[n]) {
+		n--
+	}
+	return b[:n]
 }
 
 func execFileWrite(ctx context.Context, conn net.Conn, in api.SandboxExecAction) ([]byte, error) {
@@ -165,6 +174,10 @@ func execFileWrite(ctx context.Context, conn net.Conn, in api.SandboxExecAction)
 		return nil, guestError(err)
 	}
 	defer func() { _ = c.Close() }()
+	// The guest's reads ignore ctx: closing the call ends a stalled one,
+	// as sandboxproto.Do does.
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
 	if err := c.Upload(ctx, bytes.NewReader(in.Content)); err != nil {
 		return nil, guestError(err)
 	}

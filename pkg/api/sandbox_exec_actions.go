@@ -31,25 +31,29 @@ func IsSandboxExecActionKind(kind string) bool { return slices.Contains(SandboxE
 // Exec session limits (ADR-20261207200000 §3). One exec action runs at most
 // SandboxExecActionTimeoutSec (its own timeout_s may be lower); a session
 // closes after SandboxExecIdleCloseSec without an action, and at the plan's
-// SandboxMaxLifetimeSec at the latest, and runs at most
-// SandboxExecActionsMax actions. A RAP invocation is at most 8 KiB, so a
-// file_write carries at most SandboxExecWriteMaxBytes. An action keeps at
+// SandboxMaxLifetimeSec at the latest (the idle close is within the
+// ephemeral SandboxIdleExpirySec), and runs at most SandboxExecActionsMax
+// actions. A file_write carries at most SandboxExecWriteMaxBytes: its row
+// keeps the content in base64 under SandboxActionArgsMaxBytes. An action keeps at
 // most SandboxTaskOutputMaxBytes of output: each exec stream keeps its first
 // SandboxExecStreamHeadBytes and its last bytes up to half of that.
 var (
 	SandboxExecActionTimeoutSec = [4]int{0, 120, 600, 1800}
-	SandboxExecIdleCloseSec     = [4]int{0, 900, 1800, 1800}
+	SandboxExecIdleCloseSec     = [4]int{0, 600, 600, 600}
 	SandboxExecActionsMax       = [4]int{0, 500, 2000, 2000}
 )
 
 const (
-	SandboxExecWriteMaxBytes   = 6 << 10
+	SandboxExecWriteMaxBytes   = 4 << 10
 	SandboxExecArgvMax         = 256
 	SandboxExecEnvMax          = 32
 	SandboxExecPathMaxBytes    = 1024
 	SandboxExecListDepthMax    = 5
 	SandboxExecListEntriesMax  = 500
 	SandboxExecStreamHeadBytes = 16 << 10
+	// SandboxActionArgsMaxBytes bounds a sandbox_actions row's args as
+	// Postgres prints them (sandbox_actions.args CHECK).
+	SandboxActionArgsMaxBytes = 8192
 )
 
 // SandboxExecAction is an exec session action's fields: exec's argv (or
@@ -171,7 +175,7 @@ func ValidateSandboxExecAction(plan Plan, kind string, a SandboxExecAction) stri
 			return "file_write takes path, content and mode"
 		}
 		if len(a.Content) > SandboxExecWriteMaxBytes {
-			return fmt.Sprintf("content is at most %d bytes per call; write larger files in parts with exec", SandboxExecWriteMaxBytes)
+			return fmt.Sprintf("content is at most %d bytes per call; append larger files in parts with exec", SandboxExecWriteMaxBytes)
 		}
 		if a.Mode&^0o777 != 0 {
 			return "mode must be permission bits, such as 420 (0644) or 493 (0755)"

@@ -44,7 +44,12 @@ Actions: `open`, `exec`, `read_file`, `write_file`, `list_files`, `close`.
   `timed_out` and `wall_time_ms`.
 - `read_file` returns up to 64 KiB of a file: text, or base64 when the bytes
   are not UTF-8. `write_file` writes at most `SandboxExecWriteMaxBytes`
-  (6 KiB: a RAP invocation is at most 8 KiB) and creates parent directories.
+  (4 KiB: the stored action's arguments are at most
+  `SandboxActionArgsMaxBytes`, 8 KiB, and base64 grows content by a third) and
+  creates parent directories. `mode` applies only when the file is new. apid
+  refuses an action whose stored arguments would not fit, with a message that
+  asks for a shorter command or a smaller part, instead of letting the insert
+  fail and the agent retry.
   `list_files` lists up to `SandboxExecListDepthMax` levels and
   `SandboxExecListEntriesMax` entries. Paths are confined to the workspace by
   the guest.
@@ -86,12 +91,13 @@ gregale_sandbox's: `SandboxThread.Exec`.
 | Limit | Free | Hobby | Pro | Scale |
 |---|---|---|---|---|
 | `SandboxExecActionTimeoutSec` (one exec) | — | 120 | 600 | 1800 |
-| `SandboxExecIdleCloseSec` | — | 900 | 1800 | 1800 |
+| `SandboxExecIdleCloseSec` | — | 600 | 600 | 600 |
 | `SandboxExecActionsMax` (per session) | — | 500 | 2000 | 2000 |
 
 File actions run within the browser action timeout. A session that is idle
-between actions freezes and is not billed for it (ADR-20261027090013 §4.7), so
-the idle close is longer than a browser's.
+between actions freezes and is not billed for it (ADR-20261027090013 §4.7). The
+idle close is the ephemeral session bound, `SandboxIdleExpirySec` (600 s):
+admission refuses a longer one.
 
 ### 4. Results fit one inbox message
 
