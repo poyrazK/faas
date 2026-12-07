@@ -164,7 +164,7 @@ What survives:
 | Resize, Valkey or guest upgrade, node drain | kept (live handoff, below) | kept |
 | Crash inside the VM (guest panic, OOM kill) | **lost**; cold boot | reset |
 | Node loss while running | **lost**; re-placed empty in < 60 s | reset |
-| Node loss while parked | kept if the park snapshot is stored off-node like app snapshots, else lost | reset |
+| Node loss while parked | kept: the park snapshot is stored off-node like app snapshots (amendment 7) | reset |
 | Snapshot evicted or expired | **lost**; next wake is a cold boot | kept |
 
 - **Snapshot lifetime.** A parked cache's snapshot is kept for 7 days without
@@ -649,6 +649,82 @@ closed by a later slice:
     it does, and an idle session detaches like any client.
   - The reply reader and formatter `redis exec` used in guest-init move to
     `pkg/rediscli`, shared by guest-init and the CLI prompt.
+- **Amendment 7 (2026-12-06): a crash comes back empty, never older.** The
+  durability table promised that a crash or node loss while running loses
+  the data. In code it rolled back instead: nothing retired a cache's
+  capture after a wake, so the next wake after a crash restored the last
+  park, bringing back keys deleted since. Live rows are also kept per CPU
+  platform (ADR-20261024225612 amendment 1), so a wake on another CPU type
+  could restore an even older capture. Owner decision: come back empty.
+  - Once a VM of the cache is RUNNING, however it booted (restored, cold
+    booted, or a restore that fell back, including the node-local fallback
+    that keeps its capture for other nodes), schedd retires exactly the
+    captures the wake read before booting it, both tiers and all
+    platforms. It names them by ID, with no clock compared, so a park's
+    newer capture is never touched. It does so after the wake answers, off
+    the app lock, so wake latency is unchanged, and schedd's shutdown waits
+    for it like the wake's other bookkeeping.
+    A crash or node loss while running then cold-boots the
+    cache empty. A clean park captures again, so park and wake still keep
+    the data. A restore from a lineage parent's capture
+    (ADR-20261031193635 slice 5b) is left alone: that capture is no
+    snapshots row of the cache's own.
+  - When imaged publishes a cache's park capture it retires the
+    deployment's other live captures, so only the newest capture can ever
+    be restored. A capture that publishes late, while a live VM of the
+    deployment other than its source exists, is older than that VM's data:
+    imaged retires the capture itself instead. What remains is a narrow
+    race (a wake that read the snapshots, then inserted its instance after
+    a late capture's publish and check); the next park replaces that
+    capture.
+  - A cache takes no warm capture. Its park keeps one capture, the init
+    capture of its final memory; a warm capture taken earlier in the park
+    would be an older second copy, and a park that fresh traffic cancels
+    after the warm capture would leave it live beside the running VM.
+  - A cache parked on a node that is then lost keeps its data: park
+    captures are written to object storage before their row is published
+    (`node_join` forbids node-local `snap/`). That the capture restores on
+    a node of another CPU model is checked by a two-node metal test, not
+    assumed.
+  - A handoff deployment (live handoff above) restored and then crashed
+    cold-boots its handoff command; after its deadline that starts an empty
+    server, as any cache crash does.
+- **Amendment 8 (2026-12-06): `gregale redis export` and `import`.** Owner
+  decisions: an RDB file, moved by the CLI, with no platform change.
+  - **Through the session tunnel.** Both commands open the amendment 6
+    session (same binding, `--app`, `--environment`, billing and audit) and
+    talk RESP over it. The proxy refuses `SYNC` to customer sessions, so
+    Valkey never streams its own RDB. Export instead runs `SCAN`, then
+    pipelined `DUMP` and `PTTL`, and writes the payloads as an RDB file:
+    a `DUMP` payload is a key's RDB value encoding plus a version and
+    crc64, so the values are copied as raw bytes, never decoded. Import
+    reads the file (`pkg/redisrdb`: every value type except modules and Redis 7.4 hash
+    field expiry, with LZF and integer keys) and replays each key with `RESTORE`
+    (`ABSTTL` for expiries), batched. Export asks for a read-only session
+    and falls back to a full one while those are switched off.
+  - **Import refuses a non-empty cache** unless `--merge` (`RESTORE
+    REPLACE`) or `--replace` (`FLUSHALL SYNC` first, typed confirmation
+    or `--yes`; from standard input only `--yes`). Nothing is written until
+    the file is known to load: a probe `RESTORE` with a 1970 expiry checks
+    that the cache reads its RDB version, and a regular file is read whole
+    (records and checksum) first. `--replace` from standard input copies
+    the stream to a temporary file and checks it whole the same way before
+    emptying the cache; a stream merged or loaded into an empty cache is
+    checked as it loads. A key the cache refuses later stops the
+    import; the keys already loaded stay and are counted.
+  - **Best effort, not point in time.** The cache keeps serving during an
+    export; each key is consistent, the file as a whole is not. Documented;
+    no `CLIENT PAUSE`, which would stall every writer.
+  - Not loaded: databases other than 0, module values, function
+    libraries (counted and reported), keys already expired. A file of
+    Redis 7.4+ (RDB 12) is refused by `RESTORE` with the version named.
+  - The export file is written beside the target and renamed into place
+    only after the last key, so a failed export leaves no partial dump.
+    An export to standard output cannot be taken back; its error says the
+    redirect holds a partial dump. With `--json` the result goes to
+    standard output when `--output` is set, to standard error otherwise.
+  - The file header follows the dumped version: `REDIS` and four digits,
+    or `VALKEY` and three from RDB 80 (Valkey 9), which loads only its own.
 
 ## Rejected alternatives
 
@@ -684,5 +760,5 @@ closed by a later slice:
 - Product name: decided in amendment 4 (`redis` noun, "Redis-compatible
   cache (Valkey)" title); legal still confirms before GA.
 - The 7-day parked snapshot lifetime is provisional.
-- Whether park snapshots of caches are stored off-node (survive node loss)
-  depends on the snapshot store in use when this ships.
+- Park snapshots of caches are stored off-node (amendment 7); a two-node
+  metal test still has to show one restoring on another node.

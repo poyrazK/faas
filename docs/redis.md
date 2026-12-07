@@ -251,11 +251,49 @@ for the idle timeout.
 
 The cache is a cache: it has no disk persistence or replica.
 
-- Kept: data across parking and waking.
-- Lost: data when the cache's machine fails or the cache crashes.
+- Kept: data across parking and waking, also when the machine of a parked
+  cache fails.
+- Lost: data when the cache crashes or its machine fails while it runs. The
+  cache then starts empty; it never comes back with older data.
 
 Keep data you cannot lose in [managed PostgreSQL](postgres.md) or object
 storage.
+
+## Export and import
+
+Copy a cache's keys to a standard RDB file, and load one into a cache:
+
+```bash
+gregale redis export sessions --output sessions.rdb
+gregale redis import sessions sessions.rdb
+```
+
+Both run through a session of an app bound to the cache, like
+`gregale redis connect`, and take the same `--app` and `--env`.
+
+- Export reads every key with `SCAN`, `DUMP` and `PTTL` while the cache keeps
+  serving. Each key is copied whole, but keys written during the export may
+  be missing or newer. Stop the apps that write for an exact copy.
+- With `--output`, a failed export leaves no file. Without it the dump goes to
+  standard output, and a failed export leaves whatever was already written
+  there; delete it. With `--json`, the result goes to standard output when
+  you use `--output`, and to standard error otherwise.
+- The file loads in Redis and Valkey (`valkey-server --dbfilename
+  sessions.rdb`) as well as with `gregale redis import`.
+- Import loads each key with `RESTORE`. It refuses a cache that already
+  holds keys unless you add `--merge` (overwrite the keys the file has, keep
+  the rest) or `--replace` (empty the cache first; it asks you to type the
+  cache's name, or pass `--yes`; reading the dump from standard input with
+  `-`, pass `--yes`).
+- Import reads RDB files of Valkey and of Redis up to 7.2. A damaged file,
+  or one from Redis 7.4 or later, is refused before the cache is changed.
+  With `--replace`, a dump read from standard input is first copied to a
+  temporary file and checked the same way; otherwise a damaged stream stops
+  the import part way, keeping the keys already loaded.
+  Only database 0 is loaded. Keys whose expiry has passed are skipped, and
+  function libraries are not loaded.
+- A key the cache refuses, for instance because it is full, stops the
+  import; the keys already loaded stay, and the command says how many.
 
 ## Resize, update and restart
 
