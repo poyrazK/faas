@@ -184,6 +184,9 @@ func TestCliTreeRewrite(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"release list --app api", "deployments --app api"},
 		{"release get 42", "deploys status 42"},
+		{"postgres backup refresh status --plan", "postgres backup refresh status --plan"},
+		{"postgres backup get orders operation", "postgres backup refresh-status orders operation"},
+		{"postgres backup refresh-status orders operation", "postgres backup refresh-status orders operation"},
 		{"release canary advance --app api", "canary advance --app api"},
 		{"release contract resolve id", "deploy resolve-contract id"},
 		{"cron create --path /sync", "crons add --path /sync"},

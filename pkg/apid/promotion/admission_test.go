@@ -3,18 +3,29 @@ package promotion
 import (
 	"context"
 	"errors"
-	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/state"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 type queuedHealthStore struct {
 	healthControlStore
-	calls int
-	err   error
+	calls          int
+	err            error
+	canDispatch    bool
+	capacityChecks int
+}
+
+func (s *queuedHealthStore) ProjectEnvironmentPromotionAdmissionAvailable(_ context.Context, account, id string) (bool, error) {
+	if account != "account" || id != "promotion" {
+		panic("lost admission identity")
+	}
+	s.capacityChecks++
+	return s.canDispatch, nil
 }
 
 func (s *queuedHealthStore) DispatchProjectEnvironmentPromotion(_ context.Context, account, id, token string, generation int64) (*api.ProjectPromotionHealth, error) {
@@ -41,6 +52,57 @@ func TestQueuedReconcileNeverPreparesOrProbes(t *testing.T) {
 		}
 	}
 }
+func TestQueuedReconcileChecksPostgresEvidenceOnlyWhenAdmissionAvailable(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name           string
+		available      bool
+		wait           time.Duration
+		capacityChecks int
+		evidenceChecks int
+		dispatches     int
+	}{
+		{name: "waiting for capacity", wait: time.Minute, capacityChecks: 1},
+		{name: "ready to dispatch", available: true, wait: time.Minute, capacityChecks: 1, evidenceChecks: 2, dispatches: 1},
+		{name: "expired while waiting", wait: -time.Second, dispatches: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &queuedHealthStore{
+				healthControlStore: healthControlStore{
+					p: state.ProjectEnvironmentPromotion{
+						ID: "promotion", AccountID: "account", Status: "running",
+						SchemaEvidence: &state.ProjectPromotionSchemaEvidence{},
+						WriterEvidence: &state.ProjectPromotionWriterEvidence{},
+					},
+					h: &api.ProjectPromotionHealth{
+						Phase: "queued", Generation: 1,
+						Admission: &api.ProjectPromotionAdmission{WaitDeadline: now.Add(tc.wait)},
+					},
+				},
+				canDispatch: tc.available,
+			}
+			evidenceChecks := 0
+			actions := HealthActions{
+				Now: func() time.Time { return now },
+				CheckQueuedSchema: func(context.Context, state.ProjectEnvironmentPromotion, []state.ProjectEnvironmentPromotionWorkload) api.ProjectPromotionPostgresSchemaObservation {
+					evidenceChecks++
+					return api.ProjectPromotionPostgresSchemaObservation{}
+				},
+				CheckQueuedWriter: func(context.Context, state.ProjectEnvironmentPromotion) api.ProjectPromotionPostgresWriterObservation {
+					evidenceChecks++
+					return api.ProjectPromotionPostgresWriterObservation{}
+				},
+			}
+			if err := ReconcileHealth(t.Context(), s, state.PromotionHealthJob{}, actions); err != nil {
+				t.Fatal(err)
+			}
+			if s.capacityChecks != tc.capacityChecks || evidenceChecks != tc.evidenceChecks || s.calls != tc.dispatches {
+				t.Fatalf("got %d capacity checks, %d evidence checks, and %d dispatches", s.capacityChecks, evidenceChecks, s.calls)
+			}
+		})
+	}
+}
+
 func TestAdmissionErrorHTTP(t *testing.T) {
 	for _, scope := range []string{"account", "fleet"} {
 		w := httptest.NewRecorder()

@@ -34,6 +34,15 @@ func (m *MemStore) promotionAdmissionCountsLocked(account, id string) promotionA
 	}
 	return counts
 }
+func (m *MemStore) ProjectEnvironmentPromotionAdmissionAvailable(ctx context.Context, account, id string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return m.promotionAdmissionCountsLocked(account, id).waitingReason() == "", nil
+}
+
 func (m *MemStore) findPromotionApprovalLocked(p ProjectEnvironmentPromotion) (*ProjectEnvironmentApproval, error) {
 	if p.Approval == nil {
 		return nil, nil

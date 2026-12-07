@@ -596,7 +596,7 @@ touch them. The tables below map each earlier name.
 | `gregale platform-tenants trial-set` | `gregale api tenant trial set` |
 | `gregale platform-tenants trial` | `gregale api tenant trial get` |
 | `gregale postgres app-wake` | `gregale postgres app-wake set` |
-| `gregale postgres backup refresh-status` | `gregale postgres backup refresh status` |
+| `gregale postgres backup refresh-status` | `gregale postgres backup get` |
 | `gregale postgres backup-schedule-issues` | `gregale postgres backup schedule issues` |
 | `gregale postgres backup-schedule-recovery` | `gregale postgres backup schedule recover` |
 | `gregale postgres compute-policy-status` | `gregale postgres compute-policy status` |

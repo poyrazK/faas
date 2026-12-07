@@ -68,16 +68,16 @@ func CheckPostgresSchema(ctx context.Context, target PostgresRecoveryTarget, sto
 		result.Databases = rows
 		return result
 	}
-	if slices.ContainsFunc(rows, func(row api.ProjectPromotionPostgresSchemaRow) bool { return row.Status == "unknown" }) {
-		result := UnknownPostgresSchema("postgres_schema_evidence_unavailable", "Verify the affected database and retry preflight.")
-		result.Databases = rows
-		return result
-	}
 	if slices.ContainsFunc(rows, func(row api.ProjectPromotionPostgresSchemaRow) bool { return row.Status == "drift" }) {
 		return api.ProjectPromotionPostgresSchemaGate{
 			Status: "drift", Code: "postgres_schema_drift", Databases: rows,
 			NextStep: "Run postgres schema check on the affected database and review the drift.",
 		}
+	}
+	if slices.ContainsFunc(rows, func(row api.ProjectPromotionPostgresSchemaRow) bool { return row.Status == "unknown" }) {
+		result := UnknownPostgresSchema("postgres_schema_evidence_unavailable", "Verify the affected database and retry preflight.")
+		result.Databases = rows
+		return result
 	}
 	current, incomplete := readPostgresRecoveryBindings(ctx, target, store, inventory)
 	if incomplete || !maps.EqualFunc(bindings, current, slices.Equal[[]api.ProjectPromotionRecoveryBinding]) {

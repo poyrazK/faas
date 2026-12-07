@@ -777,7 +777,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"environment backup coverage", "projects environments backup-coverage"},
 	{"environment backup policy", "projects environments backup-policy"},
 	{"environment backup refresh", "projects environments backup-refresh"},
-	{"postgres backup refresh status", "postgres backup refresh-status"},
+	{"postgres backup get", "postgres backup refresh-status"},
 	{"postgres backup schedule issues", "postgres backup-schedule-issues"},
 	{"postgres backup schedule recover", "postgres backup-schedule-recovery"},
 	{"postgres promotion capture", "postgres promotion-capture"},

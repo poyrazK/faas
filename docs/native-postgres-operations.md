@@ -390,7 +390,7 @@ the refresh passes. Standard storage and verification usage applies.
 ```sh
 gregale postgres backup refresh orders --plan --json
 gregale postgres backup refresh orders --yes --wait --json
-gregale postgres backup refresh status orders OPERATION_UUID --json
+gregale postgres backup get orders OPERATION_UUID --json
 ```
 
 Interactive runs prompt for approval. When approving a saved preview in

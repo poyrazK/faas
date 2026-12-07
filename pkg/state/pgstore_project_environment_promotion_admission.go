@@ -14,6 +14,11 @@ func readPromotionAdmissionCountsDB(ctx context.Context, db sqlc.DBTX, account, 
 	r, err := sqlc.New().ReadPromotionAdmissionCounts(ctx, db, sqlc.ReadPromotionAdmissionCountsParams{AccountID: account, PromotionID: id})
 	return promotionAdmissionCounts{r.FleetActive, r.AccountActive, r.FleetQueued, r.AccountQueued, r.Older}, mapErr(err)
 }
+func (s *PgStore) ProjectEnvironmentPromotionAdmissionAvailable(ctx context.Context, account, id string) (bool, error) {
+	counts, err := readPromotionAdmissionCountsDB(ctx, s.pool, account, id)
+	return err == nil && counts.waitingReason() == "", err
+}
+
 func consumePromotionAdmissionApprovalDB(ctx context.Context, tx pgx.Tx, p ProjectEnvironmentPromotion) (*ProjectEnvironmentApproval, error) {
 	var r sqlc.ConsumePromotionAdmissionApprovalRow
 	err := pgx.ErrNoRows

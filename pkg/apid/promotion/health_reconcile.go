@@ -90,7 +90,14 @@ func reconcileOwnedHealth(ctx context.Context, store state.Store, job state.Prom
 		if !ok {
 			return fmt.Errorf("promotion admission storage unavailable")
 		}
-		if p.SchemaEvidence != nil && h.Admission != nil && now.Before(h.Admission.WaitDeadline) {
+		checkEvidence := h.Admission != nil && now.Before(h.Admission.WaitDeadline)
+		if checkEvidence && (p.SchemaEvidence != nil || p.WriterEvidence != nil) {
+			available, err := admission.ProjectEnvironmentPromotionAdmissionAvailable(ctx, p.AccountID, p.ID)
+			if err != nil || !available {
+				return err
+			}
+		}
+		if checkEvidence && p.SchemaEvidence != nil {
 			if a.CheckQueuedSchema == nil {
 				return fmt.Errorf("promotion schema verification unavailable")
 			}
@@ -101,7 +108,7 @@ func reconcileOwnedHealth(ctx context.Context, store state.Store, job state.Prom
 			check := a.CheckQueuedSchema(ctx, p, workloads)
 			ctx = state.WithQueuedPromotionSchemaCheck(ctx, p.ID, token, h.Generation, check)
 		}
-		if p.WriterEvidence != nil && h.Admission != nil && now.Before(h.Admission.WaitDeadline) {
+		if checkEvidence && p.WriterEvidence != nil {
 			if a.CheckQueuedWriter == nil {
 				return fmt.Errorf("promotion writer compatibility verification unavailable")
 			}

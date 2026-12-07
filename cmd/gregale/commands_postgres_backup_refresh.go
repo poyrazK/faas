@@ -115,7 +115,7 @@ func cmdPostgresBackupRefresh(args []string, status bool) int {
 		if org != "" {
 			orgFlag = " --org " + org
 		}
-		_, _ = fmt.Fprintf(osStderr, "Stopped waiting. Read this operation with gregale%s postgres backup refresh-status %s %s.\n", orgFlag, database, operation)
+		_, _ = fmt.Fprintf(osStderr, "Stopped waiting. Read this operation with gregale%s postgres backup get %s %s.\n", orgFlag, database, operation)
 		return 1
 	}
 	if run.State == "failed" {

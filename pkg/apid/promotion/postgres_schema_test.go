@@ -55,17 +55,25 @@ func TestCheckPostgresSchemaUsesExactDestinationInventory(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, inventoryDB, column, org, want string
-		truncated, moves                     bool
+		truncated, moves, otherUnavailable   bool
 		reads                                int32
 	}{
 		{name: "one catalog read for shared database", inventoryDB: dbID, column: "bigint", org: "org", want: "match", reads: 1},
 		{name: "catalog drift", inventoryDB: dbID, column: "private-catalog-literal", org: "org", want: "drift", reads: 1},
+		{name: "catalog drift with another unavailable database", inventoryDB: dbID, column: "private-catalog-literal", org: "org", want: "drift", otherUnavailable: true, reads: 1},
 		{name: "partial catalog", inventoryDB: dbID, column: "bigint", org: "org", want: "unknown", truncated: true, reads: 1},
 		{name: "mismatched bindings", inventoryDB: otherDB, column: "bigint", org: "org", want: "unknown"},
 		{name: "wrong database owner", inventoryDB: dbID, column: "bigint", org: "other", want: "unknown"},
 		{name: "binding changed while checking", inventoryDB: dbID, column: "bigint", org: "org", want: "unknown", moves: true, reads: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			baselines := manifest
+			if tc.otherUnavailable {
+				baselines.Databases = append([]api.ProjectPromotionPostgresSchemaBaseline(nil), manifest.Databases...)
+				baselines.Databases = append(baselines.Databases, api.ProjectPromotionPostgresSchemaBaseline{
+					DatabaseID: otherDB, SHA256: manifest.Databases[0].SHA256,
+				})
+			}
 			lookups := 0
 			inventory := postgresSchemaInventoryFixture(func(_ context.Context, request state.AppResourceInventoryRequest) (state.AppResourceInventoryPage, error) {
 				if request.Scope != "production" || request.Kind != "databases" || request.OrgID != "org" {
@@ -73,6 +81,9 @@ func TestCheckPostgresSchemaUsesExactDestinationInventory(t *testing.T) {
 				}
 				lookups++
 				id := tc.inventoryDB
+				if tc.otherUnavailable && request.AppID == "worker" {
+					id = otherDB
+				}
 				if tc.moves && lookups > len(target.Apps) {
 					id = otherDB
 				}
@@ -87,7 +98,12 @@ func TestCheckPostgresSchemaUsesExactDestinationInventory(t *testing.T) {
 				owner: managedpostgres.Database{ID: dbID, AccountID: "account", OrgID: tc.org},
 				raw:   schemaCatalogFixture(tc.column, tc.truncated),
 			}
-			got := CheckPostgresSchema(t.Context(), target, nil, inventory, reader, manifest)
+			got := CheckPostgresSchema(t.Context(), target, nil, inventory, reader, baselines)
+			if tc.otherUnavailable && (!got.RequiresReview() || got.Code != "postgres_schema_drift" ||
+				len(got.Databases) != 2 || got.Databases[0].Status != "drift" ||
+				got.Databases[1].Code != "postgres_schema_catalog_unavailable") {
+				t.Fatalf("confirmed drift must require review while preserving the unavailable result: %+v", got)
+			}
 			if tc.truncated && (got.Code != api.CodePostgresSchemaCatalogLimit || !got.RequiresReview()) {
 				t.Fatalf("truncated catalog must require review: %+v", got)
 			}

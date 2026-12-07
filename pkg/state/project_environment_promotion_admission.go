@@ -9,6 +9,10 @@ import (
 )
 
 type ProjectPromotionAdmissionStore interface {
+	// ProjectEnvironmentPromotionAdmissionAvailable is a read-only snapshot.
+	// Dispatch checks availability again under the admission lock.
+	ProjectEnvironmentPromotionAdmissionAvailable(ctx context.Context, account, id string) (bool, error)
+
 	// Dispatch requires the current health lease and generation. It performs no
 	// external work; capacity and original-intent checks commit with activation.
 	DispatchProjectEnvironmentPromotion(context.Context, string, string, string, int64) (*api.ProjectPromotionHealth, error)

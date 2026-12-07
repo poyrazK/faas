@@ -119,7 +119,23 @@ func testPromotionAdmission(t *testing.T, factory func(*testing.T) Store) {
 				p.ReleaseConfigurationHash = f.view.Hash
 				later, _, e := store.CreateProjectEnvironmentPromotion(ctx, p, f.workloads)
 				requirePromotionSnapshot(t, e)
+				admission := store.(ProjectPromotionAdmissionStore)
+				available, e := admission.ProjectEnvironmentPromotionAdmissionAvailable(ctx, f.account.ID, f.promotion.ID)
+				requirePromotionSnapshot(t, e)
+				if available {
+					t.Fatal("admission snapshot reported capacity while full")
+				}
 				freeAdmission(t, store, jobs)
+				available, e = admission.ProjectEnvironmentPromotionAdmissionAvailable(ctx, f.account.ID, f.promotion.ID)
+				requirePromotionSnapshot(t, e)
+				if !available {
+					t.Fatal("admission snapshot did not see free capacity for queue head")
+				}
+				available, e = admission.ProjectEnvironmentPromotionAdmissionAvailable(ctx, later.AccountID, later.ID)
+				requirePromotionSnapshot(t, e)
+				if available {
+					t.Fatal("admission snapshot let later request jump queue")
+				}
 				if n := dispatchAdmission(t, store, later, 1); n.Phase != "queued" {
 					t.Fatal("later request jumped queue")
 				}
