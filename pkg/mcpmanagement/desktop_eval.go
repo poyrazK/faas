@@ -108,9 +108,18 @@ func NewDesktopEvalServer(opts DesktopEvalOptions) (*mcp.Server, error) {
 			a.Tree = &off
 			return m.screenshotSandboxDesktop(ctx, a)
 		}
+		if action := actSchema.Properties["action"]; action != nil {
+			action.Description = strings.Replace(action.Description, ", element, or steps", ", or steps", 1)
+		}
 		if steps := actSchema.Properties["steps"]; steps != nil && steps.Items != nil {
 			delete(steps.Items.Properties, "ref")
 			delete(steps.Items.Properties, "element_action")
+			if action := steps.Items.Properties["action"]; action != nil {
+				action.Description = strings.Replace(action.Description, ", open or element", " or open", 1)
+			}
+			if text := steps.Items.Properties["text"]; text != nil {
+				text.Description = strings.TrimSuffix(text.Description, ", or element's set_text text")
+			}
 		}
 		act = func(ctx context.Context, a actSandboxDesktopArgs) (any, error) {
 			if a.Action == "element" || a.Ref != 0 || a.ElementAction != "" || a.Tree != nil {
@@ -132,7 +141,7 @@ func NewDesktopEvalServer(opts DesktopEvalOptions) (*mcp.Server, error) {
 		actDescription = strings.Replace(actDescription, desktopActStepsNote, "", 1)
 		delete(actSchema.Properties, "steps")
 		if action := actSchema.Properties["action"]; action != nil {
-			action.Description = strings.Replace(action.Description, ", element, or steps: the actions in steps in order in one call", " or element", 1)
+			action.Description = strings.Replace(action.Description, ", or steps: the actions in steps in order in one call", "", 1)
 		}
 		stepped := act
 		act = func(ctx context.Context, a actSandboxDesktopArgs) (any, error) {

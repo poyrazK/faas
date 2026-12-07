@@ -283,7 +283,12 @@ func (m *management) actSandboxDesktop(ctx context.Context, a actSandboxDesktopA
 		return nil, err
 	}
 	out := map[string]any{"sandbox_id": a.SandboxID, "action": a.Action, "done": true}
-	return m.actRun(ctx, a.SandboxID, steps, shot, blind, out)
+	res, err := m.actRun(ctx, a.SandboxID, steps, shot, blind, out)
+	var answered *desktopAnswerError
+	if errors.As(err, &answered) {
+		return nil, answered.err
+	}
+	return res, err
 }
 
 // actRun runs one action's commands, steps, and answers out with the screen
@@ -291,7 +296,7 @@ func (m *management) actSandboxDesktop(ctx context.Context, a actSandboxDesktopA
 // milliseconds for the screen to settle when blind is not negative.
 func (m *management) actRun(ctx context.Context, id string, steps [][]string, shot *actShot, blind int, out map[string]any) (any, error) {
 	if shot == nil && blind >= 0 {
-		output, err := m.desktopRunSettled(ctx, id, steps, blind)
+		output, err := m.desktopRunSettled(ctx, id, steps, blind, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -304,7 +309,11 @@ func (m *management) actRun(ctx context.Context, id string, steps [][]string, sh
 		if argv := desktopActOnceArgv(steps, shot); argv != nil {
 			output, screen, err := m.desktopActOnce(ctx, id, argv, shot.settle)
 			if err == nil {
-				return m.actAnswer(ctx, id, shot, out, output, screen)
+				res, err := m.actAnswer(ctx, id, shot, out, output, screen)
+				return res, answerError(err)
+			}
+			if desktopActOnceAnswered(err) {
+				return nil, answerError(err)
 			}
 			if !desktopActOnceUnknown(err) {
 				return nil, err
@@ -321,7 +330,31 @@ func (m *management) actRun(ctx context.Context, id string, steps [][]string, sh
 	if shot == nil {
 		return actBlindAnswer(out, output), nil
 	}
-	return m.actScreen(ctx, id, shot, out, output)
+	res, err := m.actScreen(ctx, id, shot, out, output)
+	return res, answerError(err)
+}
+
+// desktopAnswerError is an act call failing after its action ran: the
+// screen or the tree after it could not be read or was too large. A steps
+// call answers it as its last step done (amendment 23).
+type desktopAnswerError struct{ err error }
+
+func (e *desktopAnswerError) Error() string { return e.err.Error() }
+func (e *desktopAnswerError) Unwrap() error { return e.err }
+
+// answerError marks err, when not nil, as failing after the action ran.
+func answerError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &desktopAnswerError{err: err}
+}
+
+// desktopActOnceAnswered reports whether an act --print-screenshot command's
+// err came after its action ran: its answer was too large or unreadable.
+func desktopActOnceAnswered(err error) bool {
+	var in *inputError
+	return errors.As(err, &in) && (in.code == "response_too_large" || in.code == "invalid_response")
 }
 
 // actBlindAnswer is an act call's answer without the screen.
@@ -675,7 +708,7 @@ func desktopActionArgv(a actSandboxDesktopArgs) ([][]string, error) {
 	case "element":
 		return desktopElementArgv(a)
 	default:
-		return nil, invalid("invalid_argument", "action must be one of "+strings.Join(desktopActions, ", "))
+		return nil, invalid("invalid_argument", "action must be one of "+strings.Join(desktopActions, ", ")+", or steps to run several in one call")
 	}
 }
 

@@ -12866,8 +12866,9 @@ var (
 	SandboxDesktopTargetMaxBytes     = 2048
 	// One act call (amendment 23) runs at most SandboxDesktopActionStepsMax
 	// steps, each an action as one call would take, and its steps type at
-	// most SandboxDesktopMCPTypeMaxChars together, so the call keeps within
-	// the act tool's time.
+	// most SandboxDesktopMCPTypeMaxChars together. The steps run within the
+	// act tool's time less a reserve for the answer; a call that runs out
+	// answers the step it was in (pkg/mcpmanagement desktopStepsContext).
 	SandboxDesktopActionStepsMax = 10
 	// A desktop's accessibility tree (amendment 9) lists at most
 	// SandboxDesktopTreeMaxElements elements; gregale-desktop tree cuts the

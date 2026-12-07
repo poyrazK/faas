@@ -41,9 +41,9 @@ def calls(path):
 
 def kind(tool, inp):
     """A call's kind: look:... for a screenshot, act:... for an action."""
-    if "screenshot" in tool:
+    if tool == "gregale_screenshot_sandbox_desktop":
         return "look:screenshot" + ("+tree" if inp.get("tree") else "") + ("+zoom" if inp.get("zoom") else "")
-    if "act" in tool:
+    if tool == "gregale_act_sandbox_desktop":
         a = inp.get("action", "?")
         if a == "element":
             return "act:element:" + str(inp.get("element_action", "?"))

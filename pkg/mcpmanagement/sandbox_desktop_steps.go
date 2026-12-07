@@ -14,6 +14,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -72,6 +74,11 @@ func actBlindSettle(a *actSandboxDesktopArgs) (int, error) {
 	return settle, nil
 }
 
+// desktopStepsAnswerReserve is the act tool's time a steps call keeps for
+// its answer: the steps run until the tool's deadline less this, so a call
+// that runs out of time still answers which step it was in and the screen.
+const desktopStepsAnswerReserve = desktopActOnceMargin + 10*time.Second
+
 // actSandboxDesktopSteps runs an act call with action steps.
 func (m *management) actSandboxDesktopSteps(ctx context.Context, a actSandboxDesktopArgs, blind int) (any, error) {
 	steps, err := m.desktopStepsArgv(ctx, a)
@@ -82,25 +89,53 @@ func (m *management) actSandboxDesktopSteps(ctx context.Context, a actSandboxDes
 	if err != nil {
 		return nil, err
 	}
+	stepCtx, cancel := desktopStepsContext(ctx)
+	defer cancel()
 	out := map[string]any{"sandbox_id": a.SandboxID, "action": "steps", "done": true, "steps_done": len(steps)}
 	var outputs []map[string]any
+	var oldImage bool
 	for i, argvs := range steps[:len(steps)-1] {
-		output, err := m.desktopRunSettled(ctx, a.SandboxID, argvs, api.SandboxDesktopSettleDefaultMS)
+		output, err := m.desktopRunSettled(stepCtx, a.SandboxID, argvs, api.SandboxDesktopSettleDefaultMS, &oldImage)
 		if err != nil {
-			return m.actStepFailed(ctx, a.SandboxID, shot, out, i, err)
+			return m.actStepFailed(ctx, a.SandboxID, shot, out, i, desktopStepTimedOut(ctx, stepCtx, i, err))
 		}
 		if output = strings.TrimSpace(output); output != "" {
 			outputs = append(outputs, map[string]any{"step": i + 1, "output": output})
+			out["step_outputs"] = outputs
 		}
 	}
-	if outputs != nil {
-		out["step_outputs"] = outputs
-	}
-	res, err := m.actRun(ctx, a.SandboxID, steps[len(steps)-1], shot, blind, out)
-	if err != nil {
-		return m.actStepFailed(ctx, a.SandboxID, shot, out, len(steps)-1, err)
+	last := len(steps) - 1
+	res, err := m.actRun(stepCtx, a.SandboxID, steps[last], shot, blind, out)
+	var answered *desktopAnswerError
+	switch {
+	case errors.As(err, &answered):
+		// The last step ran; only the screen or tree after it failed.
+		out["screenshot_error"] = answered.err.Error()
+		out["next"] = "See the screen with gregale_screenshot_sandbox_desktop."
+		return out, nil
+	case err != nil:
+		return m.actStepFailed(ctx, a.SandboxID, shot, out, last, desktopStepTimedOut(ctx, stepCtx, last, err))
 	}
 	return res, nil
+}
+
+// desktopStepsContext is ctx less desktopStepsAnswerReserve before its
+// deadline, the time a steps call's steps have.
+func desktopStepsContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithDeadline(ctx, deadline.Add(-desktopStepsAnswerReserve))
+}
+
+// desktopStepTimedOut is err, or step i running out of the call's time when
+// the steps' time is up and the call's is not.
+func desktopStepTimedOut(ctx, stepCtx context.Context, i int, err error) error {
+	if stepCtx.Err() == nil || ctx.Err() != nil {
+		return err
+	}
+	return invalid("desktop_timeout", fmt.Sprintf("the call ran out of time in step %d, which may have partly run; send the rest in a new call", i+1))
 }
 
 // desktopStepsArgv checks an action steps call and returns each step's
@@ -118,6 +153,9 @@ func (m *management) desktopStepsArgv(ctx context.Context, a actSandboxDesktopAr
 	for i, st := range a.Steps {
 		if st.Action == "steps" {
 			return nil, invalid("invalid_argument", fmt.Sprintf("step %d: a step cannot be steps", i+1))
+		}
+		if !slices.Contains(desktopActions, st.Action) {
+			return nil, invalid("invalid_argument", fmt.Sprintf("step %d: action must be one of %s", i+1, strings.Join(desktopActions, ", ")))
 		}
 		sa := st.act(a)
 		if err := m.desktopScaleActPoints(ctx, &sa); err != nil {
@@ -146,32 +184,47 @@ func stepError(i int, err error) error {
 }
 
 // desktopRunSettled runs one action's commands, the last as act --wait so
-// the screen settles, settle milliseconds at most, before it returns. A
-// desktop whose image predates --wait refuses it before running anything;
-// the command then runs alone, followed by desktopStepPause.
-func (m *management) desktopRunSettled(ctx context.Context, id string, argvs [][]string, settle int) (string, error) {
+// the screen settles, settle milliseconds at most, before it returns. Its
+// exec gets the action's own time and the settle wait, as desktopActOnce's
+// does. A desktop whose image predates --wait refuses it before running
+// anything; the command then runs alone, followed by desktopStepPause, and
+// *oldImage (when not nil) skips the --wait for the call's later steps.
+func (m *management) desktopRunSettled(ctx context.Context, id string, argvs [][]string, settle int, oldImage *bool) (string, error) {
 	for _, argv := range argvs[:len(argvs)-1] {
 		if _, err := m.desktopRun(ctx, id, argv, desktopTextOutputMax); err != nil {
 			return "", err
 		}
 	}
 	last := argvs[len(argvs)-1]
-	wait := append([]string{"act", "--settle-ms", strconv.Itoa(settle), "--wait", "--"}, last...)
-	output, err := m.desktopRun(ctx, id, wait, desktopTextOutputMax)
-	if err == nil || !desktopWaitUnknown(err) {
-		return output, err
+	if oldImage == nil || !*oldImage {
+		wait := append([]string{"act", "--settle-ms", strconv.Itoa(settle), "--wait", "--"}, last...)
+		timeout := desktopActionTimeout + time.Duration(settle)*time.Millisecond + desktopActOnceMargin
+		output, err := m.desktopRunFor(ctx, id, wait, desktopTextOutputMax, timeout)
+		if err == nil || !desktopWaitUnknown(err) {
+			return output, err
+		}
+		if oldImage != nil {
+			*oldImage = true
+		}
 	}
-	if output, err = m.desktopRun(ctx, id, last, desktopTextOutputMax); err != nil {
+	output, err := m.desktopRun(ctx, id, last, desktopTextOutputMax)
+	if err != nil {
 		return "", err
 	}
 	return output, sleepContext(ctx, min(desktopStepPause, time.Duration(settle)*time.Millisecond))
 }
 
+// desktopWaitRefused is argparse's list of unrecognized arguments, "...: --wait",
+// ending an older image's refusal of act --wait.
+var desktopWaitRefused = regexp.MustCompile(`:\s+--wait\s*$`)
+
 // desktopWaitUnknown reports whether err is an image older than amendment
-// 23 refusing act's --wait, which argparse does before running anything.
+// 23 refusing act's --wait, which argparse does before running anything:
+// only as the unrecognized arguments argparse lists at the message's end,
+// so no other usage error reruns an action.
 func desktopWaitUnknown(err error) bool {
 	var in *inputError
-	return errors.As(err, &in) && in.code == "invalid_argument" && strings.Contains(in.message, "--wait")
+	return errors.As(err, &in) && in.code == "invalid_argument" && desktopWaitRefused.MatchString(in.message)
 }
 
 // actStepFailed answers an action steps call whose step i failed: which
