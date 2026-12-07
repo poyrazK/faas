@@ -57995,6 +57995,35 @@ CREATE TABLE public.object_deletions (
 
 
 --
+-- Name: object_derive_rules; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.object_derive_rules (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    bucket_id uuid NOT NULL,
+    name text NOT NULL,
+    pattern text NOT NULL,
+    route text NOT NULL,
+    source text DEFAULT ''::text NOT NULL,
+    allowed_values jsonb DEFAULT '{}'::jsonb NOT NULL,
+    max_bytes bigint NOT NULL,
+    managed_by text DEFAULT 'api'::text NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT object_derive_rules_allowed_values_check CHECK ((jsonb_typeof(allowed_values) = 'object'::text)),
+    CONSTRAINT object_derive_rules_managed_by_check CHECK ((managed_by = ANY (ARRAY['api'::text, 'manifest'::text]))),
+    CONSTRAINT object_derive_rules_max_bytes_check CHECK (((max_bytes > 0) AND (max_bytes <= 33554432))),
+    CONSTRAINT object_derive_rules_name_check CHECK ((name ~ '^[a-z][a-z0-9-]{0,62}$'::text)),
+    CONSTRAINT object_derive_rules_pattern_check CHECK (((length(pattern) >= 1) AND (length(pattern) <= 512))),
+    CONSTRAINT object_derive_rules_route_check CHECK ((((length(route) >= 1) AND (length(route) <= 512)) AND ("left"(route, 1) = '/'::text))),
+    CONSTRAINT object_derive_rules_source_check CHECK ((length(source) <= 512))
+);
+
+
+--
 -- Name: object_inventory_schedule; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -83219,6 +83248,22 @@ ALTER TABLE ONLY public.object_deletions
 
 
 --
+-- Name: object_derive_rules object_derive_rules_bucket_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_derive_rules
+    ADD CONSTRAINT object_derive_rules_bucket_id_name_key UNIQUE (bucket_id, name);
+
+
+--
+-- Name: object_derive_rules object_derive_rules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_derive_rules
+    ADD CONSTRAINT object_derive_rules_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: object_inventory_schedule object_inventory_schedule_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -98202,6 +98247,13 @@ CREATE UNIQUE INDEX object_deletions_active_key ON public.object_deletions USING
 --
 
 CREATE INDEX object_deletions_due ON public.object_deletions USING btree (retry_at, id) WHERE (state = ANY (ARRAY['prepared'::text, 'dispatched'::text]));
+
+
+--
+-- Name: object_derive_rules_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX object_derive_rules_app_idx ON public.object_derive_rules USING btree (account_id, app_id);
 
 
 --
@@ -123927,6 +123979,30 @@ ALTER TABLE ONLY public.object_deletions
 
 ALTER TABLE ONLY public.object_deletions
     ADD CONSTRAINT object_deletions_lifecycle_scan_id_fkey FOREIGN KEY (lifecycle_scan_id) REFERENCES public.object_lifecycle_scans(id) DEFERRABLE INITIALLY DEFERRED;
+
+
+--
+-- Name: object_derive_rules object_derive_rules_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_derive_rules
+    ADD CONSTRAINT object_derive_rules_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: object_derive_rules object_derive_rules_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_derive_rules
+    ADD CONSTRAINT object_derive_rules_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: object_derive_rules object_derive_rules_bucket_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_derive_rules
+    ADD CONSTRAINT object_derive_rules_bucket_id_fkey FOREIGN KEY (bucket_id) REFERENCES public.object_buckets(id) ON DELETE CASCADE;
 
 
 --

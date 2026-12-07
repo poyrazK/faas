@@ -24,6 +24,9 @@ type ManifestBucket struct {
 	Label      string
 	Create     bool
 	Triggers   *[]api.ObjectStorageComputeTrigger
+	// Derive replaces the derive rules the manifest set on the bucket
+	// (ADR-20261207225454); nil keeps them.
+	Derive *[]api.ObjectDeriveRule
 	// KeyPrefix limits the binding to object keys under it
 	// (ADR-20261106114500); empty binds the whole bucket.
 	KeyPrefix string
@@ -185,6 +188,11 @@ func (s *Service) EnsureManifestBuckets(ctx context.Context, acct state.Account,
 			}
 			if _, err = st.ReconcileObjectBucketComputeTriggers(ctx, acct.ID, app.ID, bucket.ID, api.ReconcileObjectStorageComputeTriggersRequest{ExpectedRevision: &current.Revision, Triggers: *want.Triggers}); err != nil {
 				return nil, err
+			}
+		}
+		if want.Derive != nil {
+			if prob, err := s.ensureManifestDeriveRules(ctx, acct, app, bucket, *want.Derive); prob != nil || err != nil {
+				return prob, err
 			}
 		}
 	}

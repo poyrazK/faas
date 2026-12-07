@@ -1,7 +1,9 @@
 -- filename: 20261207195638100_object_derive_rules.sql
+-- migration-compat: expand
 
 -- +goose Up
 -- +goose StatementBegin
+SET LOCAL lock_timeout = '5s';
 -- ADR-20261207225454: a public bucket renders a missing object once through
 -- its app. The edge reads these rules; apid writes them.
 CREATE TABLE IF NOT EXISTS object_derive_rules (

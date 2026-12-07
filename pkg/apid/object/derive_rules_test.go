@@ -26,7 +26,11 @@ func TestDeriveRulesNeedTheCapabilityAndAPaidPlan(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			res := httptest.NewRecorder()
-			refused := (&Service{Host: tc.host}).deriveUnavailable(res, state.Account{ID: "acct", Plan: tc.plan}, app)
+			prob := (&Service{Host: tc.host}).deriveProblem(state.Account{ID: "acct", Plan: tc.plan}, app)
+			refused := prob != nil
+			if refused {
+				api.WriteProblem(res, prob)
+			}
 			if tc.code == "-" {
 				if refused {
 					t.Fatalf("refused: %s", res.Body.String())
@@ -48,10 +52,9 @@ func TestDeriveRulesNeedTheCapabilityAndAPaidPlan(t *testing.T) {
 			}
 		})
 	}
-	if h := (&keyScopeHost{}); true {
-		(&Service{Host: h}).deriveUnavailable(httptest.NewRecorder(), state.Account{Plan: api.PlanPro}, app)
-		if len(h.asked) != 1 || h.asked[0] != api.ObjectStorageDeriveCapability {
-			t.Fatalf("asked = %v", h.asked)
-		}
+	h := &keyScopeHost{}
+	(&Service{Host: h}).deriveProblem(state.Account{Plan: api.PlanPro}, app)
+	if len(h.asked) != 1 || h.asked[0] != api.ObjectStorageDeriveCapability {
+		t.Fatalf("asked = %v", h.asked)
 	}
 }
