@@ -214,7 +214,7 @@ func (s *server) createAlertRule(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	if req.EdgeRuleID != "" && api.IsEdgeRuleAlertMetric(req.Metric) {
-		id, prob := s.edgeRules.ResolveActivityAlertRule(r.Context(), app.ID, req.EdgeRuleID)
+		id, prob := s.edgeRules.ResolveActivityAlertRule(r.Context(), app.ID, req.EdgeRuleID, req.Metric)
 		if prob != nil {
 			api.WriteProblem(w, prob)
 			return
@@ -1081,6 +1081,9 @@ func validateAlertRuleBody(req api.CreateAlertRuleRequest) *api.Problem {
 	if p := edgerules.ValidateActivityAlert(req.Metric, req.EdgeRuleID, req.WindowSpec); p != nil {
 		return p
 	}
+	if p := edgerules.ValidateCacheRefreshWakeThreshold(req.Metric, req.Comparison, req.Threshold); p != nil {
+		return p
+	}
 	if p := validateAlertRollbackWindow(alertRollbackWindowFrom(req.PostDeployRollbackWindowSeconds), string(alertRuleActionFrom(req.Action)),
 		req.Metric, req.Comparison, req.WindowSpec, req.Threshold); p != nil {
 		return p
@@ -1190,6 +1193,9 @@ func validateAlertRuleRowUpdate(merged state.AlertRule) *api.Problem {
 		return p
 	}
 	if p := edgerules.ValidateActivityAlert(string(merged.Metric), merged.EdgeRuleID, string(merged.WindowSpec)); p != nil {
+		return p
+	}
+	if p := edgerules.ValidateCacheRefreshWakeThreshold(string(merged.Metric), string(merged.Comparison), merged.Threshold); p != nil {
 		return p
 	}
 	if merged.PostDeployRollbackWindowSeconds > 0 && merged.AppID == "" {
@@ -1364,6 +1370,9 @@ func validateFailureSourceFamily(req api.CreateAlertRuleRequest) *api.Problem {
 func alertRuleFamily(m state.AlertMetric) string {
 	if api.IsEventConsumerAlertMetric(string(m)) {
 		return "event_consumer"
+	}
+	if m == state.AlertMetricCacheRefreshWakes {
+		return api.AlertMetricCacheRefreshWakes
 	}
 	if api.IsEdgeRuleAlertMetric(string(m)) {
 		return "edge_rule"

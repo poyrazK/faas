@@ -112,6 +112,11 @@ func newDeployReceipt(dep api.DeploymentResponse, prov *zeroConfigProvenance, ap
 		DeploymentResponse: dep,
 		SourceSHA256:       sourceSHA256,
 	}
+	if dep.Status == deploymentStatusFailed && dep.FailureEvidence == nil {
+		if stage := api.FailedDeploymentStage(dep); stage != "" {
+			r.FailureEvidence = &api.DeploymentFailureEvidence{Stage: stage}
+		}
+	}
 	if dep.Configuration != nil {
 		complete := dep.Configuration.Complete
 		r.ConfigurationComplete = &complete

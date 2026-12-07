@@ -33,6 +33,10 @@ func (h *Handler) CreateArchiveLink(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, h.snapshotProblem(acct, "sandbox.archive_link", err))
 		return
 	}
+	if snap.RequiresAppRead {
+		api.WriteProblem(w, linkedAppAccessDenied())
+		return
+	}
 	confidential, err := h.sandboxJobUsesSecrets(r.Context(), acct.ID, snap.SandboxID)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("sandbox archive authorization is unavailable"))
@@ -87,7 +91,7 @@ func (h *Handler) DownloadArchive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snap, err := h.readySnapshot(r.Context(), claims.AccountID, claims.SnapshotID)
-	if err != nil {
+	if err != nil || snap.RequiresAppRead {
 		http.NotFound(w, r)
 		return
 	}

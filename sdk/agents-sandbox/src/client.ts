@@ -79,6 +79,39 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * SandboxBrowserActionsMax; the plan's when omitted.
    */
   maxActions?: number;
+  /**
+   * The browser's or desktop's language, a BCP 47 tag such as de-DE; the
+   * egress proxy's country's, else en-US, when omitted.
+   */
+  locale?: string;
+  /**
+   * The browser's or desktop's IANA timezone such as Europe/Berlin; the
+   * egress proxy's country's, else UTC, when omitted.
+   */
+  timezone?: string;
+  /** Where a browser session's pages are, when they ask. */
+  geolocation?: Geolocation;
+  /**
+   * The device a browser session renders as: a preset such as iphone-15 or
+   * pixel-8 (`gregale sandbox browser devices list`); 1280x800 desktop when
+   * omitted. Exclusive with viewport.
+   */
+  device?: string;
+  /** A browser session's explicit viewport, in place of device. */
+  viewport?: Viewport;
+  /** The browser's user agent, over the device's; {chrome} is its version. */
+  userAgent?: string;
+  /**
+   * The browser also keeps response and request bodies in its network
+   * capture, for `browserNetworkBody` and HAR files (ADR-20261206083500).
+   */
+  captureBodies?: boolean;
+  /**
+   * How the browser answers pages' JavaScript dialogs (ADR-20261206152828
+   * §2): `accept`, `dismiss` or `leave` (answer each with an action's
+   * `dialog`). Unset: OK on alerts, Cancel on questions.
+   */
+  dialogs?: 'accept' | 'dismiss' | 'leave';
   /** Visibility of ports resolveExposedPort exposes; private by default. */
   portVisibility?: 'private' | 'public';
   /** How long create and resume wait for the VM; 120 s by default. */
@@ -95,6 +128,24 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
   /** A persistent session's vCPUs, within the plan. */
   vcpu?: number;
 }
+
+/** A browser session's viewport (ADR-20261205144118 §1). */
+export type Viewport = {
+  width: number;
+  height: number;
+  /** Device pixel ratio; 1 when omitted. */
+  scale?: number;
+  /** A mobile layout with touch. */
+  mobile?: boolean;
+};
+
+/** Where a browser session's pages are (ADR-20261204171327 §1). */
+export type Geolocation = {
+  latitude: number;
+  longitude: number;
+  /** Metres; 100 when omitted. */
+  accuracy?: number;
+};
 
 /** A saved browser profile (ADR-20261128180713 §2). */
 export type GregaleBrowserProfile = {
@@ -348,6 +399,14 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     desktop_profile: options.desktopProfile,
     record: options.record || undefined,
     max_actions: options.maxActions || undefined,
+    locale: options.locale || undefined,
+    timezone: options.timezone || undefined,
+    geolocation: options.geolocation,
+    device: options.device || undefined,
+    viewport: options.viewport,
+    user_agent: options.userAgent || undefined,
+    capture_bodies: options.captureBodies || undefined,
+    dialogs: options.dialogs || undefined,
   };
 }
 

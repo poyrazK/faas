@@ -51,6 +51,9 @@ func (s *server) prepareSafeProjectRelease(r *http.Request, acct state.Account, 
 		if len(req.ReleaseConfig) > 0 {
 			return api.ErrValidation("release_config requires atomic-config-verify mode")
 		}
+		if len(req.ImagePins) > 0 {
+			return api.ErrValidation("image_pins applies only to an atomic project release")
+		}
 		return nil
 	}
 	if req.Environment == "" {
@@ -79,6 +82,7 @@ func (s *server) prepareSafeProjectRelease(r *http.Request, acct state.Account, 
 	}
 	req.SafeRelease = &api.ProjectSafeRelease{Status: "building", PreviousReleaseID: release.ID, TTLSeconds: release.TTLSeconds, Deadline: time.Now().UTC().Add(api.ProjectSafeReleaseGracePeriod + time.Duration(len(release.Members)*api.BuildTimeoutSeconds)*time.Second)}
 	req.SafeRelease.AddServices = r.Header.Get(api.ProjectAddServicesHeader) == "required"
+	req.SafeRelease.ImagePins = req.ImagePins
 	if mode != "atomic" {
 		verification, problem := s.prepareProjectReleaseVerification(r.Context(), acct.ID, release)
 		if problem != nil {
@@ -143,6 +147,8 @@ func (s *server) prepareSafeProjectRelease(r *http.Request, acct state.Account, 
 	return nil
 }
 
+// safeProjectSourceApps selects an atomic release's apps. Callers run
+// verifySafeReleaseDatastores first, so the scan's datastores are verified.
 func (s *server) safeProjectSourceApps(r *http.Request, acct state.Account, req *scanPlanRequest, scan reposcan.Result) (state.Project, []state.App, *api.Problem) {
 	project, err := s.store.ProjectBySlug(r.Context(), acct.ID, req.ProjectSlug)
 	if err != nil {
@@ -152,7 +158,8 @@ func (s *server) safeProjectSourceApps(r *http.Request, acct state.Account, req 
 	if err != nil {
 		return state.Project{}, nil, api.ErrCapacity("safe deploy workloads could not be read")
 	}
-	selected, err := serviceadditions.Plan(r.Context(), s.store, acct, project, req.SafeRelease, apps, scan)
+	selected, err := serviceadditions.Plan(r.Context(), s.store, acct, project, req.SafeRelease, apps, scan,
+		serviceadditions.PlanSources{LocalImages: localImageNames(req.LocalImages), DatastoresVerified: true})
 	if err != nil {
 		return state.Project{}, nil, api.ErrValidation(err.Error())
 	}

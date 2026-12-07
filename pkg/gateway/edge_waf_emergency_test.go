@@ -105,8 +105,32 @@ func TestApplyWAFEmergency(t *testing.T) {
 
 // A skipped check is counted by reason, so operators can tell an app's spent
 // budget from a node short of check slots.
+// adr: 20261202210153 amendment 4 — a network over its share while a block
+// rule applies gets 429 with Retry-After, counted as refused and as a
+// network_budget skip.
+func TestApplyWAFEmergencyRefusesNetworkOverShare(t *testing.T) {
+	m := NewMetrics()
+	checker := &fakeWAFEmergency{active: true, result: WAFEmergencyResult{Outcome: WAFInlineSkipped, SkipReason: WAFInlineSkipNetworkBudget, Refuse: true}}
+	h := (&Handler{metrics: m}).WithWAFEmergencyChecker(checker)
+	rec := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "http://app.example.test/", nil)
+	if !h.applyWAFEmergency(rec, r, App{ID: "app-1"}, &wafInlineBody{}) {
+		t.Fatal("over-share network passed")
+	}
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "1" ||
+		!strings.Contains(rec.Body.String(), api.CodeWAFEmergencyNetworkLimited) {
+		t.Fatalf("answer = %d %v %s", rec.Code, rec.Header(), rec.Body.String())
+	}
+	if got := testutil.ToFloat64(m.wafEmergencyChecks.WithLabelValues("refused")); got != 1 {
+		t.Errorf("refused checks = %v, want 1", got)
+	}
+	if got := testutil.ToFloat64(m.wafEmergencySkips.WithLabelValues("app-1", WAFInlineSkipNetworkBudget)); got != 1 {
+		t.Errorf("network_budget skips = %v, want 1", got)
+	}
+}
+
 func TestApplyWAFEmergencyCountsSkipReason(t *testing.T) {
-	for _, reason := range []string{WAFInlineSkipBudget, WAFInlineSkipBusy, WAFInlineSkipAccountShare} {
+	for _, reason := range []string{WAFInlineSkipBudget, WAFInlineSkipBusy, WAFInlineSkipAccountShare, WAFInlineSkipNetworkBudget} {
 		m := NewMetrics()
 		checker := &fakeWAFEmergency{active: true, result: WAFEmergencyResult{Outcome: WAFInlineSkipped, SkipReason: reason}}
 		h := (&Handler{metrics: m}).WithWAFEmergencyChecker(checker)
@@ -136,8 +160,8 @@ func TestApplyWAFEmergencyReadsBodyOnce(t *testing.T) {
 	if h.applyWAFEmergency(w, r, App{ID: "app-1", AccountID: "acct-1"}, &shared) {
 		t.Fatal("clean check refused the request")
 	}
-	if string(checker.last.Body) != body || !shared.done {
-		t.Fatalf("checked body %q (read %v), want the body read once", checker.last.Body, shared.done)
+	if string(checker.last.Body) != body || !shared.started || string(shared.buf) != body {
+		t.Fatalf("checked body %q (read %v, held %q), want the body read once", checker.last.Body, shared.started, shared.buf)
 	}
 	if got, err := io.ReadAll(r.Body); err != nil || string(got) != body {
 		t.Errorf("app received %q (%v), want the body unchanged", got, err)

@@ -24,6 +24,9 @@ class DeploymentFailedWebhookPayload:
     deployment_id: str
     """Deployment that entered the failed state."""
     status: DeploymentFailedWebhookPayloadStatus
+    environment: str | Unset = UNSET
+    """Environment the failed deployment was for; production for the default scope. Absent on deliveries enqueued
+    before it was added."""
     error_code: str | Unset = UNSET
     error_hint: str | Unset = UNSET
     error_why: str | Unset = UNSET
@@ -37,6 +40,8 @@ class DeploymentFailedWebhookPayload:
         deployment_id = self.deployment_id
 
         status: str = self.status
+
+        environment = self.environment
 
         error_code = self.error_code
 
@@ -59,6 +64,8 @@ class DeploymentFailedWebhookPayload:
                 "status": status,
             }
         )
+        if environment is not UNSET:
+            field_dict["environment"] = environment
         if error_code is not UNSET:
             field_dict["error_code"] = error_code
         if error_hint is not UNSET:
@@ -81,6 +88,8 @@ class DeploymentFailedWebhookPayload:
 
         status = check_deployment_failed_webhook_payload_status(d.pop("status"))
 
+        environment = d.pop("environment", UNSET)
+
         error_code = d.pop("error_code", UNSET)
 
         error_hint = d.pop("error_hint", UNSET)
@@ -95,6 +104,7 @@ class DeploymentFailedWebhookPayload:
             app_id=app_id,
             deployment_id=deployment_id,
             status=status,
+            environment=environment,
             error_code=error_code,
             error_hint=error_hint,
             error_why=error_why,

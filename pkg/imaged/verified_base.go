@@ -227,7 +227,7 @@ func (h *Handler) buildVerifiedBase(ctx context.Context, r verifiedBaseRequest, 
 	if err := invalidateScanBeforeRebuild(ctx, r); err != nil {
 		return build, err
 	}
-	build.result, err = h.builder.BuildBase(ctx, rootfs.BaseBuildInput{Layers: layersAsReaders(readers), Storage: r.be, StorageKey: r.key, GuestInitPath: h.guestInitPath})
+	build.result, err = h.builder.BuildBase(ctx, rootfs.BaseBuildInput{Layers: layersAsReaders(readers), Storage: r.be, StorageKey: r.key, GuestInitPath: h.guestInitPath, SetuidPaths: baseSetuidPaths(r.key)})
 	if err != nil {
 		return build, err
 	}
@@ -312,7 +312,7 @@ func (h *Handler) applyVerifiedBaseDelta(ctx context.Context, r verifiedBaseRequ
 	if err := invalidateScanBeforeRebuild(ctx, r); err != nil {
 		return build, err
 	}
-	build.result, err = h.builder.BuildBaseFromStaging(ctx, staging, rootfs.BaseBuildInput{Storage: r.be, StorageKey: r.key, GuestInitPath: h.guestInitPath})
+	build.result, err = h.builder.BuildBaseFromStaging(ctx, staging, rootfs.BaseBuildInput{Storage: r.be, StorageKey: r.key, GuestInitPath: h.guestInitPath, SetuidPaths: baseSetuidPaths(r.key)})
 	return build, err
 }
 

@@ -16,7 +16,7 @@ FROM mirror.gcr.io/library/debian:13-slim@sha256:7378260c0a098d27ac206225db5e7d9
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-      ca-certificates bash procps python3 dbus dbus-x11 \
+      ca-certificates bash procps python3 dbus dbus-x11 tzdata \
       xvfb x11-utils xauth xdg-utils \
       xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfconf thunar xfce4-terminal mousepad \
       adwaita-icon-theme-legacy hicolor-icon-theme \
@@ -29,7 +29,13 @@ RUN apt-get update && \
     find / -xdev -perm /6000 -type f -exec chmod a-s {} + && \
     (id app >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash app) && \
     mkdir -p /workspace && chown 1000:1000 /workspace
-COPY --chmod=0755 images/sandbox-desktop/gregale-desktop /usr/local/bin/gregale-desktop
+# gregale-desktop runs from a module compiled here, behind a launcher, so an
+# action does not compile the 90 KB script first (amendment 16: 17 ms each).
+COPY --chmod=0644 images/sandbox-desktop/gregale-desktop /usr/local/lib/gregale-desktop/gregale_desktop.py
+COPY --chmod=0755 images/sandbox-desktop/gregale-desktop-launcher /usr/local/bin/gregale-desktop
+# COPY --chmod gives the directory it creates the file's mode too.
+RUN chmod 0755 /usr/local/lib/gregale-desktop && \
+    python3 -m compileall -q --invalidation-mode unchecked-hash /usr/local/lib/gregale-desktop
 COPY --chmod=0644 images/sandbox-desktop/index.html /usr/share/novnc/index.html
 COPY --chmod=0644 images/sandbox-desktop/chromium-flags /etc/chromium.d/gregale
 COPY --chmod=0644 images/sandbox-desktop/display.sh /etc/profile.d/gregale-display.sh

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/releasedatastores"
 	"github.com/onebox-faas/faas/pkg/apid/serviceadditions"
 	"github.com/onebox-faas/faas/pkg/reconcile"
 	"github.com/onebox-faas/faas/pkg/reposcan"
@@ -43,9 +44,10 @@ func checkMode(r *report, req api.ProjectDeploymentCheckRequest, config Config) 
 
 func checkRelease(ctx context.Context, r *report, store Reader, account state.Account, project state.Project, apps []state.App, baseline state.ProjectReleaseSet, req api.ProjectDeploymentCheckRequest, scan reposcan.Result, config Config) {
 	var sourceErr error
+	datastoresVerified := checkAtomicDatastores(ctx, r, store, account, project, scan)
 	if req.AddServices {
 		safe := &api.ProjectSafeRelease{AddServices: true, PreviousReleaseID: baseline.ID, TTLSeconds: baseline.TTLSeconds}
-		_, sourceErr = serviceadditions.Plan(ctx, store, account, project, safe, apps, scan)
+		_, sourceErr = serviceadditions.Plan(ctx, store, account, project, safe, apps, scan, serviceadditions.PlanSources{DatastoresVerified: datastoresVerified})
 		r.identities["service_additions"] = api.ProjectReleaseAdditionsPolicyID(safe.Additions)
 	} else {
 		apps, sourceErr = state.ProjectAppsForEnvironment(ctx, store, account.ID, project.ID, "production", apps)
@@ -59,8 +61,13 @@ func checkRelease(ctx context.Context, r *report, store Reader, account state.Ac
 				serving = append(serving, app)
 			}
 		}
+		if sourceErr == nil && (len(req.ImagePins) > api.MaxProjectImagePins || len(req.LocalImages) > api.MaxProjectLocalImages) {
+			sourceErr = fmt.Errorf("an atomic release pins at most %d image tags and uploads at most %d local images", api.MaxProjectImagePins, api.MaxProjectLocalImages)
+		}
 		if sourceErr == nil {
-			_, sourceErr = reconcile.ProjectSafeReleaseApps(serving, scan, req.Migrate, req.Workers)
+			sources := reconcile.NewProjectReleaseSources(req.LocalImages, req.ImagePins)
+			sources.DatastoresVerified = datastoresVerified
+			_, sourceErr = reconcile.ProjectSafeReleaseApps(serving, scan, req.Migrate, req.Workers, sources)
 			if sourceErr == nil && reconcile.ProjectReleaseHasImages(scan) && len(req.ReleaseConfig) > 0 {
 				sourceErr = fmt.Errorf("atomic image releases cannot also change configuration")
 			}
@@ -174,4 +181,36 @@ func checkAtomicImageSourceManifests(r *report, items []api.ProjectDeploymentChe
 			r.add("atomic_image_manifest_absent", "passed", item.Workload.Name, "No Gregale source manifest was found.", "")
 		}
 	}
+}
+
+// checkAtomicDatastores reports whether the release leaves the project's
+// datastores as they are (ADR-20261019120004 amendment 2). Membership is
+// checked against what the last deploy recorded; whether each one is already
+// bound needs the Compose configuration, so the release plan checks that. It
+// returns whether the datastores may ride along in the release.
+func checkAtomicDatastores(ctx context.Context, r *report, store Reader, account state.Account, project state.Project, scan reposcan.Result) bool {
+	var record releasedatastores.Record
+	reader, ok := store.(state.ProjectComposeDatastoreStore)
+	if !ok {
+		if len(scan.Managed) == 0 {
+			return true
+		}
+		r.add("atomic_datastores_unavailable", "unknown", "", "This server cannot read the project's recorded datastores.", "Use a server that records project datastores.")
+		return false
+	}
+	names, known, err := reader.ProjectComposeDatastores(ctx, account.ID, project.ID)
+	if err != nil {
+		r.add("atomic_datastores_unavailable", "unknown", "", "The project's recorded datastores could not be read.", "Retry the check.")
+		return false
+	}
+	record = releasedatastores.Record{Names: names, Known: known}
+	if err := releasedatastores.Verify(scan.Managed, record, nil); err != nil {
+		r.add("atomic_datastores_changed", "blocked", "", "The release would change the project's datastores: "+err.Error()+".", "Deploy once without --atomic to apply the datastore change, then release atomically.")
+		return false
+	}
+	if len(scan.Managed) > 0 {
+		// The binding rule needs the Compose configuration; the plan applies it.
+		r.add("atomic_datastores_unchanged", "passed", "", "The datastores match the project's last deploy. The release plan also requires each one Gregale provides to be bound already.", "")
+	}
+	return true
 }

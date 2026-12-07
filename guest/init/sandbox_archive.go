@@ -25,6 +25,50 @@ import (
 	"github.com/onebox-faas/faas/pkg/workspacearchive"
 )
 
+// An image can declare the name of one top-level workspace directory for
+// runtime state that stays on the volume but out of workspace archives.
+const sandboxWorkspaceArchiveExcludeFile = "/etc/faas/workspace-archive-exclude"
+
+func readWorkspaceArchiveExclude() (string, error) {
+	//nolint:forbidigo // fixed path in the template image
+	data, err := os.ReadFile(sandboxWorkspaceArchiveExcludeFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	name := strings.TrimSpace(string(data))
+	if !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "/\x00") {
+		return "", fmt.Errorf("%s must name one top-level workspace directory", sandboxWorkspaceArchiveExcludeFile)
+	}
+	return name, nil
+}
+
+func archiveExcludes(exclude, name string) bool {
+	return exclude != "" && (name == exclude || strings.HasPrefix(name, exclude+"/"))
+}
+
+// An archive may store symlinks, but following one while selecting its
+// source or writing a file could bypass the template state exclusion.
+func refuseArchiveSymlinks(root *os.Root, name string) error {
+	prefix := "."
+	for part := range strings.SplitSeq(name, "/") {
+		prefix = path.Join(prefix, part)
+		info, err := root.Lstat(prefix)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fileError(prefix, err)
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return sandboxError(sandboxproto.CodeOutsideWorkspace, "archive path %q traverses a symlink", prefix)
+		}
+	}
+	return nil
+}
+
 // archiveCreate streams rel as a tar.gz of at most req.MaxBytes.
 func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
 	root, rel, err := s.openArea(req)
@@ -42,11 +86,21 @@ func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxpro
 	gz := gzip.NewWriter(out)
 	tw := tar.NewWriter(gz)
 	entries := 0
+	exclude := ""
+	if req.Area == "" && rel == "." {
+		exclude = s.workspaceArchiveExclude
+	}
 	walkErr := fs.WalkDir(root.FS(), rel, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if name == rel {
+			return nil
+		}
+		if archiveExcludes(exclude, name) {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
 			return nil
 		}
 		archived, err := s.archiveEntry(root, tw, rel, name, entry)
@@ -195,7 +249,11 @@ func (s *sandboxServer) unpackArchive(root *os.Root, rel string, req sandboxprot
 		_ = pw.CloseWithError(err)
 		uploaded <- err
 	}()
-	result, err := s.extract(dest, pr, req.MaxEntries, req.MaxBytes, strict)
+	exclude := ""
+	if req.Area == "" && rel == "." {
+		exclude = s.workspaceArchiveExclude
+	}
+	result, err := s.extract(dest, pr, req.MaxEntries, req.MaxBytes, strict, exclude)
 	// Drain what the host still sends, so the upload ends cleanly.
 	_, _ = io.Copy(io.Discard, pr)
 	if uploadErr := <-uploaded; uploadErr != nil {
@@ -207,7 +265,7 @@ func (s *sandboxServer) unpackArchive(root *os.Root, rel string, req sandboxprot
 	return result, nil
 }
 
-func (s *sandboxServer) extract(dest *os.Root, archive io.Reader, maxEntries int, maxBytes int64, strict bool) (sandboxproto.ArchiveResult, error) {
+func (s *sandboxServer) extract(dest *os.Root, archive io.Reader, maxEntries int, maxBytes int64, strict bool, exclude string) (sandboxproto.ArchiveResult, error) {
 	var result sandboxproto.ArchiveResult
 	gz, err := gzip.NewReader(archive)
 	if err != nil {
@@ -215,6 +273,8 @@ func (s *sandboxServer) extract(dest *os.Root, archive io.Reader, maxEntries int
 	}
 	defer func() { _ = gz.Close() }()
 	tr := tar.NewReader(gz)
+	entries := 0
+	var excludedBytes int64
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -232,14 +292,31 @@ func (s *sandboxServer) extract(dest *os.Root, archive io.Reader, maxEntries int
 		if hdr.Typeflag == tar.TypeXGlobalHeader {
 			continue
 		}
-		if result.Entries++; result.Entries > maxEntries {
+		if entries++; entries > maxEntries {
 			return result, sandboxError(sandboxproto.CodeTooLarge, "the archive has more than %d entries", maxEntries)
 		}
 		name, ok := archiveName(hdr.Name)
 		if !ok {
 			return result, sandboxError(sandboxproto.CodeOutsideWorkspace, "archive entry %q leaves its directory", hdr.Name)
 		}
-		if err := s.extractEntry(dest, tr, hdr, name, &result, maxBytes, strict); err != nil {
+		if archiveExcludes(exclude, name) {
+			if hdr.Size > maxBytes-result.Bytes-excludedBytes {
+				return result, sandboxError(sandboxproto.CodeTooLarge, "the archive unpacks to more than %d bytes", maxBytes)
+			}
+			excludedBytes += hdr.Size
+			continue
+		}
+		if exclude != "" {
+			target := name
+			if hdr.Typeflag == tar.TypeSymlink {
+				target = path.Dir(name)
+			}
+			if err := refuseArchiveSymlinks(dest, target); err != nil {
+				return result, err
+			}
+		}
+		result.Entries++
+		if err := s.extractEntry(dest, tr, hdr, name, &result, maxBytes-excludedBytes, strict); err != nil {
 			return result, err
 		}
 	}

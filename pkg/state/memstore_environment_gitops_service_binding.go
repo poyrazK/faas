@@ -108,6 +108,7 @@ func (m *MemStore) ResolveEnvironmentGitOpsServiceBinding(ctx context.Context, c
 	return EnvironmentGitOpsServiceBindingRoute{
 		CallerAppID: callerAppID, CallerDeploymentID: callerDeploymentID,
 		TargetAppID: targetAppID, TargetDeploymentID: targetDeploymentID,
+		Scope:        targetDeployment.Scope,
 		ReleaseSetID: release.ID, AccountID: callerApp.AccountID,
 		RequireHTTPS: requireHTTPS, CallScope: callScope, Reliability: reliability,
 		ReconciliationActive: memory.source.Spec.Mode == "enforce" && !memory.source.Suspended,

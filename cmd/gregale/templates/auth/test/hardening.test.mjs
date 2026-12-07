@@ -51,6 +51,10 @@ async function harness(t, options) {
         res.statusCode = 400
         return res.end('{"code":400,"error_code":"invalid_credentials"}')
       }
+      if (req.url.startsWith('/.well-known/jwks.json')) {
+        res.setHeader('Cache-Control', 'public, max-age=600')
+        return res.end('{"keys":[]}')
+      }
       if (req.url.startsWith('/signup')) return res.end(JSON.stringify({ access_token: 't', user: { id: user, email: parsed.email } }))
       if (req.url.startsWith('/verify')) {
         res.writeHead(303, { Location: `https://shop.example.com/#access_token=${jwt({ sub: user, email: 'ann@example.com' })}&refresh_token=r` })
@@ -68,6 +72,16 @@ async function harness(t, options) {
 
 const post = (base, path, body, address = '203.0.113.7', headers = {}) => fetch(`${base}/auth/v1${path}`, {
   method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Real-IP': address, 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_1) Firefox/120.0', ...headers }, body: JSON.stringify(body),
+})
+
+test('no shared cache keeps the key set GoTrue marks public', async t => {
+  // Cloudflare kept the set GoTrue sends as public for ten minutes, past a
+  // key rotation.
+  const { base } = await harness(t)
+  const response = await fetch(`${base}/auth/v1/.well-known/jwks.json`)
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('cache-control'), 'no-cache')
+  assert.deepEqual(await response.json(), { keys: [] })
 })
 
 test('names what a request may send and to whom, as GoTrue reads it', () => {

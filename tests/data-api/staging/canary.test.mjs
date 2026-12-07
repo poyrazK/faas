@@ -61,6 +61,18 @@ test('child failures and output overflow never expose captured credentials', asy
   await assert.rejects(command(process.execPath, ['-e', 'process.exit(0)'], { env: process.env, expectedExitCode: 1 }), /^Error: command_failed$/)
 })
 
+test('a failed CLI command keeps only its stable problem code', async () => {
+  const problem = JSON.stringify({ title: 'private-test-token', detail: 'private-test-token', code: 'managed_postgres_unsupported' })
+  const failure = await command(process.execPath, ['-e', `console.error("private-test-token");console.error(${JSON.stringify(problem)});process.exit(1)`], { env: process.env }).catch(error => error)
+  assert.equal(failure.message, 'command_failed')
+  assert.equal(failure.cliCode, 'managed_postgres_unsupported')
+  assert.doesNotMatch(JSON.stringify(failure) + failure.stack, /private-test-token/)
+  for (const output of ['private-test-token', '{"code":"Private Test Token"}', '{"code":42}']) {
+    const other = await command(process.execPath, ['-e', `console.error(${JSON.stringify(output)});process.exit(1)`], { env: process.env }).catch(error => error)
+    assert.equal(other.cliCode, undefined, output)
+  }
+})
+
 async function fixture(t, { mode, ...options } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'data-api-canary-contract-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
@@ -305,7 +317,7 @@ test('binding retirement completes before app and database deletion', async t =>
   })
   runner.report.resources = [{ kind: 'database', id: 'db-id' }, { kind: 'app', id: 'app-id', slug: 'owned' }]
   await runner.cleanup()
-  assert.deepEqual(calls, ['postgres bindings list db-id', 'postgres bindings delete binding-id', 'postgres bindings get binding-id', 'app-read', 'app-delete', 'postgres delete db-id', 'postgres get db-id'])
+  assert.deepEqual(calls, ['postgres bindings list db-id', 'postgres bindings delete binding-id', 'postgres bindings get binding-id', 'app-read', 'app-delete', 'postgres delete db-id --purge --yes', 'postgres get db-id'])
   assert.equal(runner.report.cleanup.result, 'passed')
 })
 
@@ -460,7 +472,10 @@ async function journey(t, failure = '', mode = 'full') {
       }
       if (path.endsWith('/deployments')) return { items: deployments.filter(x => path.includes(x.app)) }
       if (path.startsWith('/v1/deployments/')) return deployments.find(x => x.id === path.split('/').at(-1))
-      if (path.endsWith('/instances')) return [{ id: '22222222-2222-4222-8222-222222222222', deployment_id: deployments.find(x => x.app.endsWith('-api')).id, state: instanceReads++ === 0 ? 'PARKED' : 'RUNNING' }]
+      // As production lists them: no live instance while parked, the parked
+      // row only in the history, states in lowercase.
+      if (path.endsWith('/instances?history=true')) return [{ id: '22222222-2222-4222-8222-222222222222', deployment_id: deployments.find(x => x.app.endsWith('-api')).id, state: 'parked' }]
+      if (path.endsWith('/instances')) return instanceReads++ === 0 ? [] : [{ id: '22222222-2222-4222-8222-222222222222', deployment_id: deployments.find(x => x.app.endsWith('-api')).id, state: 'running' }]
       return apps.get(path.split('/')[3])
     },
     runCommand: async (binary, argv, options) => {

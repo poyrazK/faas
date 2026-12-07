@@ -18042,6 +18042,37 @@ func (q *Queries) EnqueueAppHealthNotification(ctx context.Context, db DBTX, arg
 	return err
 }
 
+const enqueueAppWebhookNotification = `-- name: EnqueueAppWebhookNotification :exec
+WITH recipients AS (
+ SELECT array_agg(id ORDER BY id) AS ids FROM app_webhooks
+ WHERE app_id=$2::text::uuid AND account_id=$1::text::uuid AND scope='app' AND enabled
+ AND (cardinality(event_filter)=0 OR $3::text=ANY(event_filter))
+)
+INSERT INTO app_webhook_event_outbox(account_id,app_id,event,source_id,payload,recipient_webhook_ids)
+SELECT $1::text::uuid,$2::text::uuid,$3::text,
+ $4::text::uuid,$5::jsonb,ids
+FROM recipients WHERE cardinality(ids)>0 ON CONFLICT(event,source_id) DO NOTHING
+`
+
+type EnqueueAppWebhookNotificationParams struct {
+	AccountID string
+	AppID     string
+	Event     string
+	SourceID  string
+	Payload   []byte
+}
+
+func (q *Queries) EnqueueAppWebhookNotification(ctx context.Context, db DBTX, arg EnqueueAppWebhookNotificationParams) error {
+	_, err := db.Exec(ctx, enqueueAppWebhookNotification,
+		arg.AccountID,
+		arg.AppID,
+		arg.Event,
+		arg.SourceID,
+		arg.Payload,
+	)
+	return err
+}
+
 const enqueueEnvironmentGitNotification = `-- name: EnqueueEnvironmentGitNotification :exec
 INSERT INTO app_webhook_deliveries
     (source_event_id, webhook_id, account_id, event, payload, created_at, updated_at, next_attempt_at)
@@ -18328,37 +18359,6 @@ func (q *Queries) EnqueueInvocationRow(ctx context.Context, db DBTX, arg Enqueue
 		&i.EdgeJwtSubject,
 	)
 	return i, err
-}
-
-const enqueueProfileAlertNotification = `-- name: EnqueueProfileAlertNotification :exec
-WITH recipients AS (
- SELECT array_agg(id ORDER BY id) AS ids FROM app_webhooks
- WHERE app_id=$2::text::uuid AND account_id=$1::text::uuid AND scope='app' AND enabled
- AND (cardinality(event_filter)=0 OR $3::text=ANY(event_filter))
-)
-INSERT INTO app_webhook_event_outbox(account_id,app_id,event,source_id,payload,recipient_webhook_ids)
-SELECT $1::text::uuid,$2::text::uuid,$3::text,
- $4::text::uuid,$5::jsonb,ids
-FROM recipients WHERE cardinality(ids)>0 ON CONFLICT(event,source_id) DO NOTHING
-`
-
-type EnqueueProfileAlertNotificationParams struct {
-	AccountID string
-	AppID     string
-	Event     string
-	SourceID  string
-	Payload   []byte
-}
-
-func (q *Queries) EnqueueProfileAlertNotification(ctx context.Context, db DBTX, arg EnqueueProfileAlertNotificationParams) error {
-	_, err := db.Exec(ctx, enqueueProfileAlertNotification,
-		arg.AccountID,
-		arg.AppID,
-		arg.Event,
-		arg.SourceID,
-		arg.Payload,
-	)
-	return err
 }
 
 const enqueueProjectWorkerReconcile = `-- name: EnqueueProjectWorkerReconcile :exec
@@ -30843,7 +30843,7 @@ func (q *Queries) GetManagedPostgresUsageProgress(ctx context.Context, db DBTX, 
 }
 
 const getManagedValkeyCacheGrant = `-- name: GetManagedValkeyCacheGrant :one
-SELECT env_key, source FROM managed_valkey_cache_grants
+SELECT env_key, source, scope FROM managed_valkey_cache_grants
 WHERE cache_app_id = $1::uuid AND app_id = $2::uuid
 `
 
@@ -30855,12 +30855,13 @@ type GetManagedValkeyCacheGrantParams struct {
 type GetManagedValkeyCacheGrantRow struct {
 	EnvKey string
 	Source string
+	Scope  string
 }
 
 func (q *Queries) GetManagedValkeyCacheGrant(ctx context.Context, db DBTX, arg GetManagedValkeyCacheGrantParams) (GetManagedValkeyCacheGrantRow, error) {
 	row := db.QueryRow(ctx, getManagedValkeyCacheGrant, arg.CacheAppID, arg.AppID)
 	var i GetManagedValkeyCacheGrantRow
-	err := row.Scan(&i.EnvKey, &i.Source)
+	err := row.Scan(&i.EnvKey, &i.Source, &i.Scope)
 	return i, err
 }
 
@@ -32609,10 +32610,10 @@ func (q *Queries) GitHubRepositoryIDsBoundToAccount(ctx context.Context, db DBTX
 }
 
 const grantManagedValkeyCache = `-- name: GrantManagedValkeyCache :exec
-INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id, env_key, source)
+INSERT INTO managed_valkey_cache_grants (cache_app_id, app_id, account_id, env_key, source, scope)
 VALUES ($1::uuid, $2::uuid, $3::uuid,
-        $4::text, $5::text)
-ON CONFLICT (cache_app_id, app_id) DO UPDATE SET env_key = EXCLUDED.env_key,
+        $4::text, $5::text, $6::text)
+ON CONFLICT (cache_app_id, app_id) DO UPDATE SET env_key = EXCLUDED.env_key, scope = EXCLUDED.scope,
     source = CASE WHEN EXCLUDED.source = 'manifest' THEN managed_valkey_cache_grants.source ELSE EXCLUDED.source END
 `
 
@@ -32622,6 +32623,7 @@ type GrantManagedValkeyCacheParams struct {
 	AccountID  pgtype.UUID
 	EnvKey     string
 	Source     string
+	Scope      string
 }
 
 // A repeat binding records its variable. A hand or Compose binding keeps
@@ -32635,6 +32637,7 @@ func (q *Queries) GrantManagedValkeyCache(ctx context.Context, db DBTX, arg Gran
 		arg.AccountID,
 		arg.EnvKey,
 		arg.Source,
+		arg.Scope,
 	)
 	return err
 }
@@ -36458,8 +36461,9 @@ func (q *Queries) InsertDeploymentArtifactScan(ctx context.Context, db DBTX, arg
 }
 
 const insertDeploymentEventSubscriptionIntent = `-- name: InsertDeploymentEventSubscriptionIntent :exec
-INSERT INTO deployment_event_subscription_intents (deployment_id, app_id, declared_subscription_ids)
-VALUES ($1::uuid, $2::uuid, $3::uuid[])
+INSERT INTO deployment_event_subscription_intents (deployment_id, app_id, declared_subscription_ids, release_config, status)
+VALUES ($1::uuid, $2::uuid, $3::uuid[],
+        $4::jsonb, CASE WHEN $4::jsonb IS NULL THEN 'prepared' ELSE 'staged' END)
 ON CONFLICT (deployment_id) DO NOTHING
 `
 
@@ -36467,12 +36471,18 @@ type InsertDeploymentEventSubscriptionIntentParams struct {
 	DeploymentID            pgtype.UUID
 	AppID                   pgtype.UUID
 	DeclaredSubscriptionIds []pgtype.UUID
+	ReleaseConfig           []byte
 }
 
 // ADR-20261101030512: the event subscriptions a production manifest deploy
 // declares, applied once the deployment serves all production traffic.
 func (q *Queries) InsertDeploymentEventSubscriptionIntent(ctx context.Context, db DBTX, arg InsertDeploymentEventSubscriptionIntentParams) error {
-	_, err := db.Exec(ctx, insertDeploymentEventSubscriptionIntent, arg.DeploymentID, arg.AppID, arg.DeclaredSubscriptionIds)
+	_, err := db.Exec(ctx, insertDeploymentEventSubscriptionIntent,
+		arg.DeploymentID,
+		arg.AppID,
+		arg.DeclaredSubscriptionIds,
+		arg.ReleaseConfig,
+	)
 	return err
 }
 
@@ -38586,10 +38596,14 @@ func (q *Queries) InsertProjectEnvironmentCloneCapturedRoutePolicy(ctx context.C
 }
 
 const insertProjectEnvironmentCloneCapturedSecret = `-- name: InsertProjectEnvironmentCloneCapturedSecret :exec
-INSERT INTO app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class)
+INSERT INTO app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class, value_changed_at)
 VALUES ($1::uuid, $2::uuid, $3::text,
         $4::text, $5::bytea, nullif($6::text, ''),
-        nullif($7::text, ''), nullif($8::bigint, 0), $9::text)
+        nullif($7::text, ''), nullif($8::bigint, 0), $9::text,
+        (SELECT coalesce(src.value_changed_at, src.updated_at) FROM app_secrets src
+          WHERE src.app_id = $2::uuid AND src.key = $4::text
+            AND src.ciphertext = $5::bytea
+          ORDER BY src.value_changed_at NULLS LAST LIMIT 1))
 `
 
 type InsertProjectEnvironmentCloneCapturedSecretParams struct {
@@ -38606,6 +38620,8 @@ type InsertProjectEnvironmentCloneCapturedSecretParams struct {
 
 // Managed ownership columns are deliberately absent: provider credentials
 // must be recreated against isolated target bindings by their owner.
+// The copy keeps the age of the source value it was captured from: the same
+// sealed envelope in another scope of the app (ADR-20261205144951).
 func (q *Queries) InsertProjectEnvironmentCloneCapturedSecret(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneCapturedSecretParams) error {
 	_, err := db.Exec(ctx, insertProjectEnvironmentCloneCapturedSecret,
 		arg.AccountID,
@@ -40683,7 +40699,7 @@ INSERT INTO request_telemetry (
     platform_tenant_id,
     guest_cpu_time_ms, guest_peak_rss_mb, guest_resource_usage_available, flag_evidence,
     content_outcome, trace_inferred, platform_refusal, deployment_pinned, long_lived,
-    execution_path, execution_wake_id, wake_wait_ms, latency_sum_ms
+    execution_path, execution_wake_id, wake_wait_ms, latency_sum_ms, admitted_minute
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10, $11,
@@ -40711,7 +40727,8 @@ INSERT INTO request_telemetry (
     $38::text,
     $39::text,
     $40::int,
-    $41::bigint
+    $41::bigint,
+    $42::timestamptz
 )
 `
 
@@ -40757,6 +40774,7 @@ type InsertRequestTelemetryParams struct {
 	ExecutionWakeID             string
 	WakeWaitMs                  int32
 	LatencySumMs                pgtype.Int8
+	AdmittedMinute              pgtype.Timestamptz
 }
 
 // ---------------------------------------------------------------------------
@@ -40836,6 +40854,7 @@ func (q *Queries) InsertRequestTelemetry(ctx context.Context, db DBTX, arg Inser
 		arg.ExecutionWakeID,
 		arg.WakeWaitMs,
 		arg.LatencySumMs,
+		arg.AdmittedMinute,
 	)
 	return err
 }
@@ -41293,9 +41312,9 @@ func (q *Queries) InsertScheduledWorkflowRun(ctx context.Context, db DBTX, arg I
 }
 
 const insertSnapshotRuntimeConfigReceipt = `-- name: InsertSnapshotRuntimeConfigReceipt :exec
-INSERT INTO snapshot_runtime_config_receipts(snapshot_id, scope, boundary_at, variables, secret_versions, all_secrets,secret_refs,sidecar_secret_versions)
+INSERT INTO snapshot_runtime_config_receipts(snapshot_id, scope, boundary_at, variables, secret_versions, all_secrets,secret_refs,sidecar_secret_versions,project_config)
 VALUES ($1::uuid, $2::text, $3::timestamptz, $4::jsonb,
-    $5::jsonb, $6::boolean,$7::jsonb,$8::jsonb)
+    $5::jsonb, $6::boolean,$7::jsonb,$8::jsonb,$9::jsonb)
 `
 
 type InsertSnapshotRuntimeConfigReceiptParams struct {
@@ -41307,6 +41326,7 @@ type InsertSnapshotRuntimeConfigReceiptParams struct {
 	AllSecrets            bool
 	SecretRefs            []byte
 	SidecarSecretVersions []byte
+	ProjectConfig         []byte
 }
 
 func (q *Queries) InsertSnapshotRuntimeConfigReceipt(ctx context.Context, db DBTX, arg InsertSnapshotRuntimeConfigReceiptParams) error {
@@ -41319,6 +41339,7 @@ func (q *Queries) InsertSnapshotRuntimeConfigReceipt(ctx context.Context, db DBT
 		arg.AllSecrets,
 		arg.SecretRefs,
 		arg.SidecarSecretVersions,
+		arg.ProjectConfig,
 	)
 	return err
 }
@@ -42204,7 +42225,7 @@ func (q *Queries) InstanceLogsOwnedByApp(ctx context.Context, db DBTX, arg Insta
 }
 
 const instanceRuntimeConfigReceipt = `-- name: InstanceRuntimeConfigReceipt :one
-SELECT r.instance_id, r.wake_id, r.scope, r.boundary_at, r.variables, r.secret_versions, r.all_secrets, r.acknowledged_at, r.secret_refs, r.sidecar_secret_versions FROM instance_runtime_config_receipts r JOIN instances i ON i.id = r.instance_id AND i.wake_id = r.wake_id
+SELECT r.instance_id, r.wake_id, r.scope, r.boundary_at, r.variables, r.secret_versions, r.all_secrets, r.acknowledged_at, r.secret_refs, r.sidecar_secret_versions, r.project_config FROM instance_runtime_config_receipts r JOIN instances i ON i.id = r.instance_id AND i.wake_id = r.wake_id
 WHERE r.instance_id = $1::uuid
 `
 
@@ -42222,6 +42243,7 @@ func (q *Queries) InstanceRuntimeConfigReceipt(ctx context.Context, db DBTX, ins
 		&i.AcknowledgedAt,
 		&i.SecretRefs,
 		&i.SidecarSecretVersions,
+		&i.ProjectConfig,
 	)
 	return i, err
 }
@@ -42450,6 +42472,36 @@ func (q *Queries) IssueAddTransition(ctx context.Context, db DBTX, arg IssueAddT
 	return err
 }
 
+const issueAlertEnvironments = `-- name: IssueAlertEnvironments :many
+SELECT rs.environment_slug::text AS environment FROM project_release_members rm
+ JOIN project_release_sets rs ON rs.id = rm.release_id WHERE rm.app_id = $1
+UNION SELECT d.scope::text FROM deployments d WHERE d.app_id = $1 AND d.scope NOT IN ('', 'production', 'default')
+UNION SELECT i.environment::text FROM app_issues i WHERE i.app_id = $1
+`
+
+// The environments an app's issues can be filed under besides "application":
+// its project release environments, its stage deployment scopes, and any
+// environment an issue already carries (Issues hunt r143).
+func (q *Queries) IssueAlertEnvironments(ctx context.Context, db DBTX, appID pgtype.UUID) ([]string, error) {
+	rows, err := db.Query(ctx, issueAlertEnvironments, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var environment string
+		if err := rows.Scan(&environment); err != nil {
+			return nil, err
+		}
+		items = append(items, environment)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const issueApplySplitRule = `-- name: IssueApplySplitRule :one
 WITH selected AS MATERIALIZED (
  SELECT e.id,e.deployment_id,e.occurred_at,e.occurrence_count,
@@ -42599,6 +42651,21 @@ SELECT count(*) FROM app_issues WHERE app_id = $1
 
 func (q *Queries) IssueCount(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
 	row := db.QueryRow(ctx, issueCount, appID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const issueCountActive = `-- name: IssueCountActive :one
+SELECT count(*) FROM app_issues i WHERE i.app_id = $1
+AND (i.state = 'open' OR EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id))
+`
+
+// Issues that count against the plan cap: open ones and any that still
+// hold retained evidence. Resolved or ignored groups whose events aged out
+// stay for regression matching but no longer use the cap.
+func (q *Queries) IssueCountActive(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, issueCountActive, appID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -42899,7 +42966,7 @@ func (q *Queries) IssueDeleteOwnershipRules(ctx context.Context, db DBTX, appID 
 const issueDeploymentScope = `-- name: IssueDeploymentScope :one
 SELECT d.id, d.commit_sha, d.image_digest, d.created_at FROM deployments d JOIN apps a ON a.id = d.app_id
 WHERE d.id = $1 AND d.app_id = $2 AND a.account_id = $3
-AND ($4::text = 'application' OR EXISTS (
+AND ($4::text = 'application' OR d.scope = $4::text OR EXISTS (
  SELECT 1 FROM project_release_members rm JOIN project_release_sets rs ON rs.id = rm.release_id
  WHERE rm.app_id = a.id AND rm.deployment_id = d.id AND rs.environment_slug = $4::text AND rs.account_id = a.account_id))
 `
@@ -42971,6 +43038,51 @@ func (q *Queries) IssueEnrichAttribution(ctx context.Context, db DBTX, arg Issue
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const issueEvictOldestEvents = `-- name: IssueEvictOldestEvents :execrows
+WITH oldest AS (
+ SELECT e.app_id,e.deployment_id,e.event_id FROM issue_events e
+ WHERE e.app_id=$1
+ ORDER BY e.received_at LIMIT $2 FOR UPDATE OF e SKIP LOCKED
+)
+DELETE FROM issue_events e USING oldest x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id
+`
+
+type IssueEvictOldestEventsParams struct {
+	AppID      pgtype.UUID
+	BatchLimit int32
+}
+
+// At the retained-events cap the oldest evidence makes room for new events,
+// so a noisy issue can never stop the app from recording new failures.
+func (q *Queries) IssueEvictOldestEvents(ctx context.Context, db DBTX, arg IssueEvictOldestEventsParams) (int64, error) {
+	result, err := db.Exec(ctx, issueEvictOldestEvents, arg.AppID, arg.BatchLimit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const issueExceptionForRequest = `-- name: IssueExceptionForRequest :one
+SELECT issue_id FROM issue_events
+WHERE app_id=$1 AND (payload->>'request_id')=$2::text
+  AND COALESCE(payload->>'source_kind','exception')<>'http'
+ORDER BY received_at LIMIT 1
+`
+
+type IssueExceptionForRequestParams struct {
+	AppID     pgtype.UUID
+	RequestID string
+}
+
+// The issue of an event the app itself reported (not a gateway HTTP record)
+// for one request. A gateway 5xx for that request joins it (r119).
+func (q *Queries) IssueExceptionForRequest(ctx context.Context, db DBTX, arg IssueExceptionForRequestParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, issueExceptionForRequest, arg.AppID, arg.RequestID)
+	var issue_id pgtype.UUID
+	err := row.Scan(&issue_id)
+	return issue_id, err
 }
 
 const issueExpiredIgnores = `-- name: IssueExpiredIgnores :many
@@ -44516,6 +44628,32 @@ func (q *Queries) IssuePolicyOrg(ctx context.Context, db DBTX, orgID pgtype.UUID
 	return i, err
 }
 
+const issuePruneStaleGroup = `-- name: IssuePruneStaleGroup :execrows
+DELETE FROM app_issues d WHERE d.id = (
+ SELECT i.id FROM app_issues i
+ WHERE i.app_id = $1 AND i.state <> 'open'
+ AND NOT (i.state = 'ignored' AND (i.ignored_until IS NULL OR i.ignored_until > now()))
+ AND NOT EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id OR e.original_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_tracker_links t WHERE t.issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_split_rules sr WHERE sr.source_issue_id = i.id OR sr.target_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_group_links l WHERE l.issue_id = i.id OR l.canonical_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM app_issues s WHERE s.split_source_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM native_issue_ticket_receipts r WHERE r.issue_id = i.id)
+ ORDER BY i.last_seen_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+`
+
+// Bounds app_issues rows: drops the least recently seen closed group that
+// has no retained events, no grouping links, no split branches or rules, no
+// tracker links or ticket receipts, and is not still ignored (an active or
+// indefinite ignore is a decision the next occurrence must find).
+func (q *Queries) IssuePruneStaleGroup(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error) {
+	result, err := db.Exec(ctx, issuePruneStaleGroup, appID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const issuePurgeEvents = `-- name: IssuePurgeEvents :exec
 DELETE FROM issue_events WHERE app_id = $1 AND received_at < $2
 `
@@ -44738,6 +44876,83 @@ func (q *Queries) IssueRevokeToken(ctx context.Context, db DBTX, arg IssueRevoke
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const issueRolledBack = `-- name: IssueRolledBack :one
+SELECT EXISTS (SELECT 1 FROM deployments d JOIN deployments f ON f.app_id = d.app_id
+ WHERE d.id = $1 AND f.id = $2
+ AND d.scope IS NOT DISTINCT FROM f.scope
+ -- superseded: the fix served and was replaced. A fix still building or
+ -- staged has not shipped, so an older live release is not a rollback.
+ AND d.status = 'live' AND f.status = 'superseded')::bool
+`
+
+type IssueRolledBackParams struct {
+	DeploymentID      pgtype.UUID
+	FixedDeploymentID pgtype.UUID
+}
+
+// A deployment older than an issue's fix that serves again while the fix no
+// longer does: the fix was rolled back, so the failure has regressed.
+// Only within the fix's own scope: a live deployment of another stage is
+// not a rollback of this one.
+func (q *Queries) IssueRolledBack(ctx context.Context, db DBTX, arg IssueRolledBackParams) (bool, error) {
+	row := db.QueryRow(ctx, issueRolledBack, arg.DeploymentID, arg.FixedDeploymentID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const issueRouteCounts = `-- name: IssueRouteCounts :many
+SELECT COALESCE(e.payload->>'route','')::text AS route,
+ SUM(issue_window_weight(e.occurred_at,e.occurrence_count,e.http_time_buckets,$1::timestamptz,$2::timestamptz,true,true))::bigint AS events
+FROM issue_events e
+WHERE e.issue_id IN (SELECT $3::uuid UNION ALL SELECT issue_id FROM issue_group_links WHERE canonical_issue_id=$3)
+ AND e.occurred_at >= $1::timestamptz - interval '1 second' AND e.occurred_at <= $2::timestamptz + interval '1 second'
+ AND COALESCE(e.payload->>'route','')<>''
+GROUP BY 1
+HAVING SUM(issue_window_weight(e.occurred_at,e.occurrence_count,e.http_time_buckets,$1::timestamptz,$2::timestamptz,true,true))>0
+ORDER BY 2 DESC, 1
+LIMIT $4
+`
+
+type IssueRouteCountsParams struct {
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+	IssueID   pgtype.UUID
+	PageLimit int32
+}
+
+type IssueRouteCountsRow struct {
+	Route  string
+	Events int64
+}
+
+// Retained occurrences per route in the window, busiest first. An HTTP issue
+// spans every route that returned its status (r118); this says where.
+func (q *Queries) IssueRouteCounts(ctx context.Context, db DBTX, arg IssueRouteCountsParams) ([]IssueRouteCountsRow, error) {
+	rows, err := db.Query(ctx, issueRouteCounts,
+		arg.Since,
+		arg.Until,
+		arg.IssueID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IssueRouteCountsRow{}
+	for rows.Next() {
+		var i IssueRouteCountsRow
+		if err := rows.Scan(&i.Route, &i.Events); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const issueSetNewIssueAssignee = `-- name: IssueSetNewIssueAssignee :one
@@ -45834,7 +46049,11 @@ SELECT EXISTS (
  ) OR EXISTS (
  SELECT 1 FROM environment_build_artifact_pins p JOIN source_build_rootfs f ON f.id=p.artifact_id
  WHERE f.input_snapshot->>'storage_key'=$2::text
- ) OR EXISTS (SELECT 1 FROM environment_recovery_retained_keys p WHERE p.storage_key=$2::text) AS referenced
+ ) OR EXISTS (SELECT 1 FROM environment_recovery_retained_keys p WHERE p.storage_key=$2::text)
+ OR EXISTS (
+    SELECT 1 FROM sandbox_sessions sb WHERE sb.state NOT IN ('closed', 'failed', 'expired')
+       AND (sb.pinned_template_rootfs_key = $2::text OR sb.pinned_registry_rootfs_key = $2::text)
+ ) AS referenced
 `
 
 type LayerArtifactHasReferencesParams struct {
@@ -46745,7 +46964,7 @@ func (q *Queries) ListAccountDeletedApps(ctx context.Context, db DBTX, arg ListA
 }
 
 const listAccountManagedValkeyCacheGrants = `-- name: ListAccountManagedValkeyCacheGrants :many
-SELECT g.cache_app_id, a.slug AS app_slug, g.env_key, g.source
+SELECT g.cache_app_id, g.app_id, a.slug AS app_slug, g.env_key, g.source, g.scope
 FROM managed_valkey_cache_grants g
 JOIN apps a ON a.id = g.app_id
 WHERE g.account_id = $1::uuid
@@ -46755,9 +46974,11 @@ ORDER BY g.cache_app_id, a.slug
 
 type ListAccountManagedValkeyCacheGrantsRow struct {
 	CacheAppID pgtype.UUID
+	AppID      pgtype.UUID
 	AppSlug    string
 	EnvKey     string
 	Source     string
+	Scope      string
 }
 
 // Every binding of an account's caches to its live apps, so a deploy can
@@ -46773,9 +46994,11 @@ func (q *Queries) ListAccountManagedValkeyCacheGrants(ctx context.Context, db DB
 		var i ListAccountManagedValkeyCacheGrantsRow
 		if err := rows.Scan(
 			&i.CacheAppID,
+			&i.AppID,
 			&i.AppSlug,
 			&i.EnvKey,
 			&i.Source,
+			&i.Scope,
 		); err != nil {
 			return nil, err
 		}
@@ -48310,7 +48533,8 @@ SELECT s.account_id::text AS account_id, s.app_id::text AS app_id, s.scope, s.ke
  s.last_runtime_reload_at, coalesce(s.last_runtime_reload_error_code, '')::text AS last_runtime_reload_error_code,
  coalesce(s.last_runtime_reload_instance_id, '')::text AS last_runtime_reload_instance_id,
  s.created_at, s.updated_at, coalesce(s.secret_class, 'persistent')::text AS secret_class,
- coalesce(b.access, '')::text AS managed_postgres_access
+ coalesce(b.access, '')::text AS managed_postgres_access,
+ coalesce(s.value_changed_at, s.updated_at)::timestamptz AS value_changed_at
 FROM app_secrets s
 LEFT JOIN managed_postgres_bindings b ON b.id = s.managed_postgres_binding_id
  AND b.account_id = s.account_id AND b.app_id = s.app_id
@@ -48358,6 +48582,7 @@ type ListAppSecretsWithBindingAccessInScopeRow struct {
 	UpdatedAt                        pgtype.Timestamptz
 	SecretClass                      string
 	ManagedPostgresAccess            string
+	ValueChangedAt                   pgtype.Timestamptz
 }
 
 func (q *Queries) ListAppSecretsWithBindingAccessInScope(ctx context.Context, db DBTX, arg ListAppSecretsWithBindingAccessInScopeParams) ([]ListAppSecretsWithBindingAccessInScopeRow, error) {
@@ -48401,6 +48626,7 @@ func (q *Queries) ListAppSecretsWithBindingAccessInScope(ctx context.Context, db
 			&i.UpdatedAt,
 			&i.SecretClass,
 			&i.ManagedPostgresAccess,
+			&i.ValueChangedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -54841,7 +55067,7 @@ func (q *Queries) ListInvoiceSnapshots(ctx context.Context, db DBTX, arg ListInv
 }
 
 const listLatestDeploymentPerApp = `-- name: ListLatestDeploymentPerApp :many
-select distinct on (d.app_id) d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at
+select distinct on (d.app_id) d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at, d.route_production_serving_gaps, d.release_config_capture
 from deployments d
 join apps a on a.id = d.app_id
 where a.account_id = $1 and a.status <> 'deleted' and d.deleted_at IS NULL
@@ -54974,6 +55200,8 @@ func (q *Queries) ListLatestDeploymentPerApp(ctx context.Context, db DBTX, accou
 			&i.CommitChangesIntent,
 			&i.CommitChangesReconciledAt,
 			&i.CommitChangesAttemptAt,
+			&i.RouteProductionServingGaps,
+			&i.ReleaseConfigCapture,
 		); err != nil {
 			return nil, err
 		}
@@ -56641,7 +56869,7 @@ func (q *Queries) ListManagedValkeyCacheGrantees(ctx context.Context, db DBTX, c
 }
 
 const listManagedValkeyCacheGrants = `-- name: ListManagedValkeyCacheGrants :many
-SELECT a.slug AS app_slug, g.env_key, g.source
+SELECT a.slug AS app_slug, g.env_key, g.source, g.scope
 FROM managed_valkey_cache_grants g
 JOIN apps a ON a.id = g.app_id
 WHERE g.cache_app_id = $1::uuid
@@ -56653,6 +56881,7 @@ type ListManagedValkeyCacheGrantsRow struct {
 	AppSlug string
 	EnvKey  string
 	Source  string
+	Scope   string
 }
 
 // One cache's bindings to live apps.
@@ -56665,10 +56894,87 @@ func (q *Queries) ListManagedValkeyCacheGrants(ctx context.Context, db DBTX, cac
 	items := []ListManagedValkeyCacheGrantsRow{}
 	for rows.Next() {
 		var i ListManagedValkeyCacheGrantsRow
-		if err := rows.Scan(&i.AppSlug, &i.EnvKey, &i.Source); err != nil {
+		if err := rows.Scan(
+			&i.AppSlug,
+			&i.EnvKey,
+			&i.Source,
+			&i.Scope,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listManagedValkeyCacheGrantsOfDeletedApps = `-- name: ListManagedValkeyCacheGrantsOfDeletedApps :many
+SELECT g.app_id, g.env_key, g.source, g.scope
+FROM managed_valkey_cache_grants g
+JOIN apps a ON a.id = g.app_id
+WHERE g.cache_app_id = $1::uuid
+  AND (a.status = 'deleted' OR a.deleted_at IS NOT NULL)
+ORDER BY g.app_id
+`
+
+type ListManagedValkeyCacheGrantsOfDeletedAppsRow struct {
+	AppID  pgtype.UUID
+	EnvKey string
+	Source string
+	Scope  string
+}
+
+// A cache's bindings held by soft-deleted apps. Deleting the cache drops
+// them, so a restored app never comes back with a URL to a deleted cache.
+func (q *Queries) ListManagedValkeyCacheGrantsOfDeletedApps(ctx context.Context, db DBTX, cacheAppID pgtype.UUID) ([]ListManagedValkeyCacheGrantsOfDeletedAppsRow, error) {
+	rows, err := db.Query(ctx, listManagedValkeyCacheGrantsOfDeletedApps, cacheAppID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListManagedValkeyCacheGrantsOfDeletedAppsRow{}
+	for rows.Next() {
+		var i ListManagedValkeyCacheGrantsOfDeletedAppsRow
+		if err := rows.Scan(
+			&i.AppID,
+			&i.EnvKey,
+			&i.Source,
+			&i.Scope,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listManagedValkeyCacheHistoryAppIDs = `-- name: ListManagedValkeyCacheHistoryAppIDs :many
+SELECT app_id::text AS app_id
+FROM managed_valkey_cache_history
+WHERE account_id = $1::uuid
+ORDER BY created_at, app_id
+`
+
+// Every cache app the account has had, deleted and purged ones included, so
+// billing keeps their label.
+func (q *Queries) ListManagedValkeyCacheHistoryAppIDs(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]string, error) {
+	rows, err := db.Query(ctx, listManagedValkeyCacheHistoryAppIDs, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var app_id string
+		if err := rows.Scan(&app_id); err != nil {
+			return nil, err
+		}
+		items = append(items, app_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -58959,6 +59265,82 @@ func (q *Queries) ListRecentEventsForAccount(ctx context.Context, db DBTX, arg L
 	return items, nil
 }
 
+const listReleaseCompareTraceSamples = `-- name: ListReleaseCompareTraceSamples :many
+SELECT id, trace_id, trace_inferred, spans_summary
+FROM request_telemetry
+WHERE app_id = $1
+  AND account_id = $2
+  AND deployment_id = $3
+  AND route = $4
+  AND received_at >= $5
+  AND received_at < $6
+  AND latency_ms >= $7
+  AND (NOT $8::boolean
+       OR (NOT platform_refusal AND NOT deployment_pinned AND NOT long_lived AND NOT cold_boot))
+  AND count = 1
+  AND (received_at <> date_trunc('minute', received_at)
+       OR (trace_id IS NOT NULL AND NOT trace_inferred AND spans_summary IS NOT NULL))
+ORDER BY received_at DESC, id DESC
+LIMIT $9::int
+`
+
+type ListReleaseCompareTraceSamplesParams struct {
+	AppID        pgtype.UUID
+	AccountID    pgtype.UUID
+	DeploymentID pgtype.UUID
+	Route        string
+	WindowStart  pgtype.Timestamptz
+	WindowEnd    pgtype.Timestamptz
+	MinLatencyMs int32
+	WarmOnly     bool
+	SampleLimit  int32
+}
+
+type ListReleaseCompareTraceSamplesRow struct {
+	ID            pgtype.UUID
+	TraceID       pgtype.Text
+	TraceInferred bool
+	SpansSummary  []byte
+}
+
+// Release trace breakdowns compare the newest individually retained slow
+// requests, including rows with missing spans so coverage remains visible.
+// At minute boundaries, retain single-request rows with span evidence.
+func (q *Queries) ListReleaseCompareTraceSamples(ctx context.Context, db DBTX, arg ListReleaseCompareTraceSamplesParams) ([]ListReleaseCompareTraceSamplesRow, error) {
+	rows, err := db.Query(ctx, listReleaseCompareTraceSamples,
+		arg.AppID,
+		arg.AccountID,
+		arg.DeploymentID,
+		arg.Route,
+		arg.WindowStart,
+		arg.WindowEnd,
+		arg.MinLatencyMs,
+		arg.WarmOnly,
+		arg.SampleLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReleaseCompareTraceSamplesRow{}
+	for rows.Next() {
+		var i ListReleaseCompareTraceSamplesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TraceID,
+			&i.TraceInferred,
+			&i.SpansSummary,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRequestTelemetryByAccountTrace = `-- name: ListRequestTelemetryByAccountTrace :many
 SELECT DISTINCT ON (app_id)
        app_id, id, deployment_id, route, method, status, latency_ms, count,
@@ -59071,7 +59453,8 @@ SELECT id, deployment_id, route, method, status, latency_ms, count,
        cold_boot, trace_id, received_at, wake_id, instance_id,
        guest_duration_ms, guest_runtime, guest_outcome, guest_error_class,
        consumer_id, node_id, region, commit_sha, deployment_tag,
-       deployment_created_at, image_digest
+       deployment_created_at, image_digest,
+       (trace_id IS NOT NULL AND NOT trace_inferred AND spans_summary IS NOT NULL)::boolean AS has_trace_evidence
 FROM request_telemetry
 WHERE app_id = $1
   AND received_at >= $2
@@ -59079,36 +59462,40 @@ WHERE app_id = $1
   AND ($4::timestamptz IS NULL
        OR (received_at, id) < ($4::timestamptz,
                                $5::uuid))
-  -- Route labels carry their method ("GET /checkout"). A filter that is a
-  -- bare path ("/checkout") matches the path under every method.
+  -- Legacy bare-path filters also match method-qualified labels. Release
+  -- comparisons use the exact label from their per-route aggregation.
   AND ($6::text = '' OR route = $6::text
-       OR ($7::text = '' AND left($6::text, 1) = '/'
+       OR (NOT $7::boolean AND $8::text = '' AND left($6::text, 1) = '/'
            AND split_part(route, ' ', 2) = $6::text))
-  AND ($7::text = '' OR request_analytics_method(method) = $7::text)
-  AND ($8::int = 0 OR status >= $8::int)
+  AND ($8::text = '' OR request_analytics_method(method) = $8::text)
+  AND ($9::int = 0 OR status >= $9::int)
   -- Filters are explicit query parameters so sqlc keeps the generated
   -- params stable. The cursor stores the same values and the handler
   -- rejects a page walk when they change.
-  AND ($9::text = ''
-       OR deployment_id = NULLIF($9::text, '')::uuid)
-  AND ($10::int = 0
-       OR status = $10::int)
-  AND ($11::int = -1
-       OR cold_boot = ($11::int = 1))
+  AND ($10::text = ''
+       OR deployment_id = NULLIF($10::text, '')::uuid)
+  AND ($11::int = 0
+       OR status = $11::int)
+  AND ($12::int = -1
+       OR cold_boot = ($12::int = 1))
   AND (
-       ($12::boolean AND consumer_id IS NULL)
+       ($13::boolean AND consumer_id IS NULL)
        OR (
-           NOT $12::boolean
+           NOT $13::boolean
            AND (
-               $13::text = ''
-               OR consumer_id = NULLIF($13::text, '')::uuid
+               $14::text = ''
+               OR consumer_id = NULLIF($14::text, '')::uuid
            )
        )
   )
-  AND ($14::int = 0
-       OR latency_ms >= $14::int)
+  -- Same warm cohort as RequestTelemetryBaselineP95ByRoute.
+  AND (NOT $15::boolean
+       OR (NOT platform_refusal AND NOT deployment_pinned AND NOT long_lived AND NOT cold_boot))
+  AND ($16::int = 0
+       OR latency_ms >= $16::int)
+  AND (NOT $17::boolean OR count = 1)
 ORDER BY received_at DESC, id DESC
-LIMIT $15::int
+LIMIT $18::int
 `
 
 type ListRequestTelemetryByAppParams struct {
@@ -59118,6 +59505,7 @@ type ListRequestTelemetryByAppParams struct {
 	CursorReceivedAt  pgtype.Timestamptz
 	CursorID          pgtype.UUID
 	Route             string
+	ExactRoute        bool
 	Method            string
 	MinStatus         int32
 	DeploymentID      string
@@ -59125,7 +59513,9 @@ type ListRequestTelemetryByAppParams struct {
 	ColdBootFilter    int32
 	ConsumerAnonymous bool
 	ConsumerID        string
+	WarmOnly          bool
 	MinLatencyMs      int32
+	ExactOnly         bool
 	Limit             int32
 }
 
@@ -59153,6 +59543,7 @@ type ListRequestTelemetryByAppRow struct {
 	DeploymentTag       string
 	DeploymentCreatedAt string
 	ImageDigest         string
+	HasTraceEvidence    bool
 }
 
 // Canonical read pattern: "give me the last N requests for this app".
@@ -59169,6 +59560,7 @@ func (q *Queries) ListRequestTelemetryByApp(ctx context.Context, db DBTX, arg Li
 		arg.CursorReceivedAt,
 		arg.CursorID,
 		arg.Route,
+		arg.ExactRoute,
 		arg.Method,
 		arg.MinStatus,
 		arg.DeploymentID,
@@ -59176,7 +59568,9 @@ func (q *Queries) ListRequestTelemetryByApp(ctx context.Context, db DBTX, arg Li
 		arg.ColdBootFilter,
 		arg.ConsumerAnonymous,
 		arg.ConsumerID,
+		arg.WarmOnly,
 		arg.MinLatencyMs,
+		arg.ExactOnly,
 		arg.Limit,
 	)
 	if err != nil {
@@ -59210,6 +59604,7 @@ func (q *Queries) ListRequestTelemetryByApp(ctx context.Context, db DBTX, arg Li
 			&i.DeploymentTag,
 			&i.DeploymentCreatedAt,
 			&i.ImageDigest,
+			&i.HasTraceEvidence,
 		); err != nil {
 			return nil, err
 		}
@@ -66542,7 +66937,7 @@ func (q *Queries) LockProjectEnvironmentCloneGitSources(ctx context.Context, db 
 }
 
 const lockProjectEnvironmentCloneMaterializedEnvironment = `-- name: LockProjectEnvironmentCloneMaterializedEnvironment :one
-SELECT id, account_id, project_id, slug, protected, created_at, updated_at, shared_secret_generation FROM project_environments WHERE id=$1 AND account_id=$2 AND project_id=$3 AND slug=$4 FOR UPDATE
+SELECT id, account_id, project_id, slug, protected, created_at, updated_at, shared_secret_generation, secret_group_presence_changed_at FROM project_environments WHERE id=$1 AND account_id=$2 AND project_id=$3 AND slug=$4 FOR UPDATE
 `
 
 type LockProjectEnvironmentCloneMaterializedEnvironmentParams struct {
@@ -66569,6 +66964,7 @@ func (q *Queries) LockProjectEnvironmentCloneMaterializedEnvironment(ctx context
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SharedSecretGeneration,
+		&i.SecretGroupPresenceChangedAt,
 	)
 	return i, err
 }
@@ -83180,8 +83576,11 @@ func (q *Queries) PendingEnvironmentQualificationPostgresChecks(ctx context.Cont
 }
 
 const pendingLayerArtifactDeletions = `-- name: PendingLayerArtifactDeletions :many
-SELECT storage_key, state, coalesce(deletion_id::text, '')::text AS deletion_id FROM layer_artifact_retention
-WHERE state = 'deleting' OR (state = 'retained' AND delete_requested_at IS NOT NULL) ORDER BY storage_key
+SELECT r.storage_key, r.state, coalesce(r.deletion_id::text, '')::text AS deletion_id FROM layer_artifact_retention r
+WHERE r.state = 'deleting' OR (r.state = 'retained' AND r.delete_requested_at IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM sandbox_sessions sb WHERE sb.state NOT IN ('closed', 'failed', 'expired')
+      AND (sb.pinned_template_rootfs_key = r.storage_key OR sb.pinned_registry_rootfs_key = r.storage_key)
+)) ORDER BY r.storage_key
 `
 
 type PendingLayerArtifactDeletionsRow struct {
@@ -89034,7 +89433,7 @@ func (q *Queries) ReadCloneCheckpointObjectPublicationGrants(ctx context.Context
 }
 
 const readCloneCheckpointObjectPublicationSecrets = `-- name: ReadCloneCheckpointObjectPublicationSecrets :many
-SELECT s.account_id, s.app_id, s.key, s.ciphertext, s.created_at, s.updated_at, s.org_id, s.kid, s.scope, s.value_hash, s.managed_postgres_binding_id, s.managed_credential_ref, s.managed_credential_generation, s.managed_object_storage_credential_id, s.delivery_version, s.delivered_version, s.delivery_status, s.last_delivery_attempt_at, s.last_delivered_at, s.last_delivery_error_code, s.last_delivered_wake_id, s.last_delivered_instance_id, s.last_runtime_reload_version, s.last_runtime_reload_revision, s.last_runtime_reload_projection, s.last_runtime_reload_signal, s.last_runtime_reload_at, s.last_runtime_reload_error_code, s.last_runtime_reload_instance_id, s.secret_version, s.secret_class, (s.org_id IS NOT DISTINCT FROM a.org_id)::boolean AS org_matches_app
+SELECT s.account_id, s.app_id, s.key, s.ciphertext, s.created_at, s.updated_at, s.org_id, s.kid, s.scope, s.value_hash, s.managed_postgres_binding_id, s.managed_credential_ref, s.managed_credential_generation, s.managed_object_storage_credential_id, s.delivery_version, s.delivered_version, s.delivery_status, s.last_delivery_attempt_at, s.last_delivered_at, s.last_delivery_error_code, s.last_delivered_wake_id, s.last_delivered_instance_id, s.last_runtime_reload_version, s.last_runtime_reload_revision, s.last_runtime_reload_projection, s.last_runtime_reload_signal, s.last_runtime_reload_at, s.last_runtime_reload_error_code, s.last_runtime_reload_instance_id, s.secret_version, s.secret_class, s.value_changed_at, (s.org_id IS NOT DISTINCT FROM a.org_id)::boolean AS org_matches_app
 FROM app_secrets s LEFT JOIN apps a ON a.id=s.app_id
 WHERE s.managed_object_storage_credential_id=$1 ORDER BY s.key,s.app_id,s.scope FOR UPDATE OF s
 `
@@ -89071,6 +89470,7 @@ type ReadCloneCheckpointObjectPublicationSecretsRow struct {
 	LastRuntimeReloadInstanceID      pgtype.Text
 	SecretVersion                    pgtype.Int8
 	SecretClass                      string
+	ValueChangedAt                   pgtype.Timestamptz
 	OrgMatchesApp                    bool
 }
 
@@ -89117,6 +89517,7 @@ func (q *Queries) ReadCloneCheckpointObjectPublicationSecrets(ctx context.Contex
 			&i.LastRuntimeReloadInstanceID,
 			&i.SecretVersion,
 			&i.SecretClass,
+			&i.ValueChangedAt,
 			&i.OrgMatchesApp,
 		); err != nil {
 			return nil, err
@@ -95460,7 +95861,7 @@ func (q *Queries) ReadProjectEnvironmentClonePostgresBindingLedger(ctx context.C
 }
 
 const readProjectEnvironmentClonePostgresBindingSecrets = `-- name: ReadProjectEnvironmentClonePostgresBindingSecrets :many
-SELECT account_id, app_id, key, ciphertext, created_at, updated_at, org_id, kid, scope, value_hash, managed_postgres_binding_id, managed_credential_ref, managed_credential_generation, managed_object_storage_credential_id, delivery_version, delivered_version, delivery_status, last_delivery_attempt_at, last_delivered_at, last_delivery_error_code, last_delivered_wake_id, last_delivered_instance_id, last_runtime_reload_version, last_runtime_reload_revision, last_runtime_reload_projection, last_runtime_reload_signal, last_runtime_reload_at, last_runtime_reload_error_code, last_runtime_reload_instance_id, secret_version, secret_class FROM app_secrets WHERE managed_postgres_binding_id=$1 ORDER BY app_id,scope,key FOR UPDATE
+SELECT account_id, app_id, key, ciphertext, created_at, updated_at, org_id, kid, scope, value_hash, managed_postgres_binding_id, managed_credential_ref, managed_credential_generation, managed_object_storage_credential_id, delivery_version, delivered_version, delivery_status, last_delivery_attempt_at, last_delivered_at, last_delivery_error_code, last_delivered_wake_id, last_delivered_instance_id, last_runtime_reload_version, last_runtime_reload_revision, last_runtime_reload_projection, last_runtime_reload_signal, last_runtime_reload_at, last_runtime_reload_error_code, last_runtime_reload_instance_id, secret_version, secret_class, value_changed_at FROM app_secrets WHERE managed_postgres_binding_id=$1 ORDER BY app_id,scope,key FOR UPDATE
 `
 
 func (q *Queries) ReadProjectEnvironmentClonePostgresBindingSecrets(ctx context.Context, db DBTX, managedPostgresBindingID pgtype.UUID) ([]AppSecret, error) {
@@ -95504,6 +95905,7 @@ func (q *Queries) ReadProjectEnvironmentClonePostgresBindingSecrets(ctx context.
 			&i.LastRuntimeReloadInstanceID,
 			&i.SecretVersion,
 			&i.SecretClass,
+			&i.ValueChangedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -99127,18 +99529,30 @@ SELECT (SELECT values_json FROM deployment_release_secret_snapshots WHERE deploy
     COALESCE((SELECT jsonb_agg(jsonb_build_object('key',s.key,'ciphertext',encode(s.ciphertext,'base64'),
         'secret_class',s.secret_class,'kid',s.kid,'value_hash',s.value_hash,'secret_version',s.secret_version,'delivery_version',s.delivery_version,
         'created_at',s.created_at,'updated_at',s.updated_at,'managed_postgres_binding_id',s.managed_postgres_binding_id,
-        'managed_postgres_access',COALESCE((SELECT b.access FROM managed_postgres_bindings b WHERE b.id=s.managed_postgres_binding_id AND b.account_id=owner.account_id AND b.app_id=owner.app_id AND b.scope=owner.scope AND b.environment_key=s.key AND b.state<>'deleted'),''),
+        'managed_postgres_access',COALESCE(b.access,''),
+        'managed_postgres_database_id',COALESCE(b.database_id::text,''),
+        'managed_postgres_database_name',COALESCE(db.name,''),
         'managed_credential_ref',s.managed_credential_ref,'managed_credential_generation',s.managed_credential_generation,
         'managed_object_storage_credential_id',s.managed_object_storage_credential_id) ORDER BY s.key)
-        FROM app_secrets s WHERE s.account_id=owner.account_id AND s.app_id=owner.app_id AND s.scope=owner.scope),'[]'::jsonb)::jsonb AS secrets,
+        FROM app_secrets s
+        LEFT JOIN managed_postgres_bindings b ON b.id=s.managed_postgres_binding_id
+            AND b.account_id=owner.account_id AND b.app_id=owner.app_id AND b.scope=owner.scope AND b.environment_key=s.key AND b.state<>'deleted'
+        LEFT JOIN managed_postgres_databases db ON db.id=b.database_id AND db.account_id=b.database_account_id
+        WHERE s.account_id=owner.account_id AND s.app_id=owner.app_id AND s.scope=owner.scope),'[]'::jsonb)::jsonb AS secrets,
     COALESCE((SELECT jsonb_object_agg(signal.sidecar_name,signal.signal) FROM deployment_sidecar_secret_reload_signals signal
         WHERE signal.deployment_id=owner.id),'{}'::jsonb)::jsonb AS reload_signals,
     -- ADR-1136: the project environment configuration the deployment inherits.
-    COALESCE((SELECT jsonb_build_object('values',c.config_json,'created_at',c.created_at)
-        FROM project_environment_config_versions c
-        WHERE owner.inherits_project_environment AND c.account_id=owner.account_id AND c.project_id=owner.project_id
-            AND c.environment_slug=CASE WHEN owner.scope='default' THEN 'production' ELSE owner.scope END
-        ORDER BY c.version DESC LIMIT 1),'{}'::jsonb)::jsonb AS project_config,
+    COALESCE((SELECT jsonb_build_object('values',COALESCE(c.config_json,'{}'::jsonb),'created_at',c.created_at,
+        'environment_id',e.id,'version',COALESCE(c.version,0))
+        FROM project_environments e
+        LEFT JOIN LATERAL (
+            SELECT c.config_json,c.created_at,c.version FROM project_environment_config_versions c
+            WHERE c.account_id=e.account_id AND c.project_id=e.project_id AND c.environment_slug=e.slug
+            ORDER BY c.version DESC LIMIT 1
+        ) c ON true
+        WHERE owner.inherits_project_environment AND e.account_id=owner.account_id AND e.project_id=owner.project_id
+            AND e.slug=CASE WHEN owner.scope='default' THEN 'production' ELSE owner.scope END
+            AND (owner.environment_id='' OR e.id::text=owner.environment_id)),'{}'::jsonb)::jsonb AS project_config,
     owner.project_id,
     -- ADR-1139: the project environment secrets the deployment inherits.
     COALESCE((SELECT jsonb_agg(jsonb_build_object('key',p.key,'ciphertext',encode(p.ciphertext,'base64'),'kid',p.kid,
@@ -103322,19 +103736,31 @@ func (q *Queries) RecordInstanceApplicationStandardReceipt(ctx context.Context, 
 }
 
 const recordInstanceRuntimeConfigReceipt = `-- name: RecordInstanceRuntimeConfigReceipt :execrows
-INSERT INTO instance_runtime_config_receipts(instance_id, wake_id, scope, boundary_at, variables, secret_versions, all_secrets,secret_refs,sidecar_secret_versions)
-SELECT i.id, i.wake_id, d.scope, $1::timestamptz, $2::jsonb, $3::jsonb, $4::boolean,$5::jsonb,$6::jsonb
+INSERT INTO instance_runtime_config_receipts(instance_id, wake_id, scope, boundary_at, variables, secret_versions, all_secrets,secret_refs,sidecar_secret_versions,project_config)
+SELECT i.id, i.wake_id, d.scope, $1::timestamptz, $2::jsonb, $3::jsonb, $4::boolean,$5::jsonb,$6::jsonb,
+    $7::jsonb || jsonb_build_object('wake_id',i.wake_id)
 FROM instances i JOIN deployments d ON d.id = i.deployment_id
-WHERE i.id = $7::uuid AND i.wake_id = $8::uuid AND i.state = 'running'
-AND d.scope = $9::text FOR UPDATE OF i
+WHERE i.id = $8::uuid AND i.wake_id = $9::uuid AND i.state = 'running'
+AND d.scope = $10::text FOR UPDATE OF i
 ON CONFLICT (instance_id) DO UPDATE SET wake_id = excluded.wake_id, scope = excluded.scope,
     boundary_at = excluded.boundary_at, variables = excluded.variables, secret_versions = excluded.secret_versions,
-    all_secrets = excluded.all_secrets,secret_refs=excluded.secret_refs,sidecar_secret_versions=excluded.sidecar_secret_versions, acknowledged_at = now()
+    all_secrets = excluded.all_secrets,secret_refs=excluded.secret_refs,sidecar_secret_versions=excluded.sidecar_secret_versions, acknowledged_at = now(),
+    project_config=CASE WHEN instance_runtime_config_receipts.wake_id=excluded.wake_id
+                             AND instance_runtime_config_receipts.project_config->>'wake_id'=excluded.wake_id::text
+        THEN coalesce(instance_runtime_config_receipts.project_config || excluded.project_config,
+                      instance_runtime_config_receipts.project_config, excluded.project_config)
+        ELSE excluded.project_config END
 WHERE instance_runtime_config_receipts.wake_id <> excluded.wake_id OR
     (instance_runtime_config_receipts.scope = excluded.scope AND instance_runtime_config_receipts.boundary_at = excluded.boundary_at
      AND instance_runtime_config_receipts.variables = excluded.variables AND instance_runtime_config_receipts.secret_versions = excluded.secret_versions
      AND instance_runtime_config_receipts.all_secrets = excluded.all_secrets AND instance_runtime_config_receipts.secret_refs=excluded.secret_refs
-     AND instance_runtime_config_receipts.sidecar_secret_versions=excluded.sidecar_secret_versions)
+     AND instance_runtime_config_receipts.sidecar_secret_versions=excluded.sidecar_secret_versions
+     AND (excluded.project_config IS NULL
+        OR (instance_runtime_config_receipts.project_config->>'wake_id') IS DISTINCT FROM excluded.wake_id::text
+        OR (instance_runtime_config_receipts.project_config - 'inherited_secret_keys' = excluded.project_config - 'inherited_secret_keys'
+            AND (NOT (instance_runtime_config_receipts.project_config ? 'inherited_secret_keys')
+                 OR NOT (excluded.project_config ? 'inherited_secret_keys')
+                 OR instance_runtime_config_receipts.project_config->'inherited_secret_keys' = excluded.project_config->'inherited_secret_keys'))))
 `
 
 type RecordInstanceRuntimeConfigReceiptParams struct {
@@ -103344,6 +103770,7 @@ type RecordInstanceRuntimeConfigReceiptParams struct {
 	AllSecrets            bool
 	SecretRefs            []byte
 	SidecarSecretVersions []byte
+	ProjectConfig         []byte
 	InstanceID            pgtype.UUID
 	WakeID                pgtype.UUID
 	Scope                 string
@@ -103357,6 +103784,7 @@ func (q *Queries) RecordInstanceRuntimeConfigReceipt(ctx context.Context, db DBT
 		arg.AllSecrets,
 		arg.SecretRefs,
 		arg.SidecarSecretVersions,
+		arg.ProjectConfig,
 		arg.InstanceID,
 		arg.WakeID,
 		arg.Scope,
@@ -106165,7 +106593,7 @@ func (q *Queries) ReleaseProjectEnvironmentCloneWorkerLease(ctx context.Context,
 }
 
 const releaseRunReplacing = `-- name: ReleaseRunReplacing :many
-SELECT t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
+SELECT t.id::text AS task_id, t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
 FROM deployments target
 JOIN app_tasks t ON t.app_id = target.app_id
   AND t.kind = 'release'
@@ -106188,6 +106616,7 @@ type ReleaseRunReplacingParams struct {
 }
 
 type ReleaseRunReplacingRow struct {
+	TaskID       string
 	DeploymentID string
 	Revision     int32
 	Status       string
@@ -106212,6 +106641,7 @@ func (q *Queries) ReleaseRunReplacing(ctx context.Context, db DBTX, arg ReleaseR
 	for rows.Next() {
 		var i ReleaseRunReplacingRow
 		if err := rows.Scan(
+			&i.TaskID,
 			&i.DeploymentID,
 			&i.Revision,
 			&i.Status,
@@ -106228,7 +106658,7 @@ func (q *Queries) ReleaseRunReplacing(ctx context.Context, db DBTX, arg ReleaseR
 }
 
 const releaseRunsCrossedBy = `-- name: ReleaseRunsCrossedBy :many
-SELECT t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
+SELECT t.id::text AS task_id, t.deployment_id::text AS deployment_id, d.revision, t.status, t.started_at::timestamptz AS started_at
 FROM deployments target
 JOIN app_tasks t ON t.app_id = target.app_id
   AND t.kind IN ('release', 'schema')
@@ -106247,6 +106677,7 @@ type ReleaseRunsCrossedByParams struct {
 }
 
 type ReleaseRunsCrossedByRow struct {
+	TaskID       string
 	DeploymentID string
 	Revision     int32
 	Status       string
@@ -106268,6 +106699,7 @@ func (q *Queries) ReleaseRunsCrossedBy(ctx context.Context, db DBTX, arg Release
 	for rows.Next() {
 		var i ReleaseRunsCrossedByRow
 		if err := rows.Scan(
+			&i.TaskID,
 			&i.DeploymentID,
 			&i.Revision,
 			&i.Status,
@@ -106847,17 +107279,25 @@ UPDATE invocations i SET state='pending',attempts=0,last_error=NULL,outcome=NULL
     -- letter's result and retention horizon do not carry over.
     result=NULL,result_retention_until=NULL
 FROM production_invocation_work p WHERE p.id=i.id AND i.id=$1::uuid
-    AND i.account_id=$2::uuid AND i.app_id=$3::uuid AND i.state='dead_letter' AND NOT EXISTS(SELECT 1 FROM customer_operation_executions e WHERE e.invocation_id=i.id)
+    AND i.account_id=$2::uuid AND i.app_id=$3::uuid AND i.state='dead_letter'
+    AND ($4::bigint IS NULL OR i.replay_generation=$4::bigint)
+    AND NOT EXISTS(SELECT 1 FROM customer_operation_executions e WHERE e.invocation_id=i.id)
 `
 
 type ReplayProductionDeadLetterInvocationParams struct {
-	InvocationID pgtype.UUID
-	AccountID    pgtype.UUID
-	AppID        pgtype.UUID
+	InvocationID             pgtype.UUID
+	AccountID                pgtype.UUID
+	AppID                    pgtype.UUID
+	ExpectedReplayGeneration pgtype.Int8
 }
 
 func (q *Queries) ReplayProductionDeadLetterInvocation(ctx context.Context, db DBTX, arg ReplayProductionDeadLetterInvocationParams) (int64, error) {
-	result, err := db.Exec(ctx, replayProductionDeadLetterInvocation, arg.InvocationID, arg.AccountID, arg.AppID)
+	result, err := db.Exec(ctx, replayProductionDeadLetterInvocation,
+		arg.InvocationID,
+		arg.AccountID,
+		arg.AppID,
+		arg.ExpectedReplayGeneration,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -108499,7 +108939,8 @@ const requestTelemetryBaselineP95ByRoute = `-- name: RequestTelemetryBaselineP95
 WITH weighted AS (
     SELECT route,
            latency_ms,
-           SUM(count::bigint) AS weight
+           SUM(count::bigint) AS weight,
+           COALESCE(SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600), 0)::bigint AS server_errors
     FROM request_telemetry
     WHERE app_id = $1
       AND deployment_id = $2
@@ -108510,6 +108951,8 @@ WITH weighted AS (
 ), ranked AS (
     SELECT route,
            latency_ms,
+           server_errors,
+           weight,
            SUM(weight) OVER (
                PARTITION BY route
                ORDER BY latency_ms
@@ -108520,6 +108963,11 @@ WITH weighted AS (
 ), targets AS (
     SELECT route,
            total,
+           SUM(server_errors)::bigint AS server_errors,
+           COALESCE(SUM(weight) FILTER (
+               WHERE $6::int > 0
+                 AND latency_ms >= $6::int
+           ), 0)::bigint AS slow_requests,
            (total - 1)::numeric * 0.50 AS p50_rank,
            (total - 1)::numeric * 0.95 AS p95_rank,
            (total - 1)::numeric * 0.99 AS p99_rank
@@ -108528,6 +108976,8 @@ WITH weighted AS (
 ), values_at_rank AS (
     SELECT r.route,
            t.total,
+           t.server_errors,
+           t.slow_requests,
            t.p50_rank,
            t.p95_rank,
            t.p99_rank,
@@ -108551,7 +109001,7 @@ WITH weighted AS (
            ) AS p99_high
     FROM ranked AS r
     JOIN targets AS t USING (route)
-    GROUP BY r.route, t.total, t.p50_rank, t.p95_rank, t.p99_rank
+    GROUP BY r.route, t.total, t.server_errors, t.slow_requests, t.p50_rank, t.p95_rank, t.p99_rank
 )
 SELECT route,
        (p50_low + (p50_high - p50_low) *
@@ -108560,31 +109010,36 @@ SELECT route,
            (p95_rank - floor(p95_rank)))::int AS p95_ms,
        (p99_low + (p99_high - p99_low) *
            (p99_rank - floor(p99_rank)))::int AS p99_ms,
-       total::bigint AS n
+       total::bigint AS n,
+       server_errors::bigint AS server_errors,
+       slow_requests::bigint AS slow_requests
 FROM values_at_rank
 `
 
 type RequestTelemetryBaselineP95ByRouteParams struct {
-	AppID        pgtype.UUID
-	DeploymentID pgtype.UUID
-	ReceivedAt   pgtype.Timestamptz
-	ReceivedAt_2 pgtype.Timestamptz
-	Column5      bool
+	AppID                  pgtype.UUID
+	DeploymentID           pgtype.UUID
+	ReceivedAt             pgtype.Timestamptz
+	ReceivedAt_2           pgtype.Timestamptz
+	Column5                bool
+	SlowRequestThresholdMs int32
 }
 
 type RequestTelemetryBaselineP95ByRouteRow struct {
-	Route string
-	P50Ms int32
-	P95Ms int32
-	P99Ms int32
-	N     int64
+	Route        string
+	P50Ms        int32
+	P95Ms        int32
+	P99Ms        int32
+	N            int64
+	ServerErrors int64
+	SlowRequests int64
 }
 
-// Per-route p50/p95/p99 latency + represented request count for the
+// Per-route p50/p95/p99 latency, represented requests, and 5xx counts for the
 // compare endpoint and the regression detector (ADR-127 PR-B
 // cron + PR Debugger UX v1 compare handler). Single index scan
 // over the existing request_telemetry_app_dep_received_idx
-// (PR-A migration 00427) so the four aggregates share one
+// (PR-A migration 00427) so all aggregates share one
 // window. The recorder collapses burst traffic into bounded
 // latency-bucket rows with a `count` weight; expand that weight
 // mathematically instead of treating each aggregate row as one
@@ -108595,6 +109050,8 @@ type RequestTelemetryBaselineP95ByRouteRow struct {
 // not the deployment's own warm latency, as the release gates do:
 // platform refusals, requests pinned to a deployment, long-lived
 // streams and cold boots. Other callers pass false.
+// A positive slow_request_threshold_ms counts represented requests whose
+// stored latency (the upper bound for a bucket) meets the inclusive cutoff.
 func (q *Queries) RequestTelemetryBaselineP95ByRoute(ctx context.Context, db DBTX, arg RequestTelemetryBaselineP95ByRouteParams) ([]RequestTelemetryBaselineP95ByRouteRow, error) {
 	rows, err := db.Query(ctx, requestTelemetryBaselineP95ByRoute,
 		arg.AppID,
@@ -108602,6 +109059,7 @@ func (q *Queries) RequestTelemetryBaselineP95ByRoute(ctx context.Context, db DBT
 		arg.ReceivedAt,
 		arg.ReceivedAt_2,
 		arg.Column5,
+		arg.SlowRequestThresholdMs,
 	)
 	if err != nil {
 		return nil, err
@@ -108616,6 +109074,8 @@ func (q *Queries) RequestTelemetryBaselineP95ByRoute(ctx context.Context, db DBT
 			&i.P95Ms,
 			&i.P99Ms,
 			&i.N,
+			&i.ServerErrors,
+			&i.SlowRequests,
 		); err != nil {
 			return nil, err
 		}
@@ -108706,7 +109166,7 @@ const requestTelemetryCircuitBreakerSummary = `-- name: RequestTelemetryCircuitB
 WITH weighted AS (
     SELECT latency_ms,
            SUM(count::bigint) AS requests,
-           SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600) AS server_errors,
+           SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600 AND NOT (status = 501 AND method NOT IN ('GET', 'POST'))) AS server_errors,
            SUM(count::bigint) FILTER (WHERE cold_boot) AS cold_boot_requests,
            COALESCE(SUM(count::bigint) FILTER (WHERE NOT long_lived), 0) AS latency_requests,
            COALESCE(SUM(count::bigint) FILTER (WHERE cold_boot AND NOT long_lived), 0) AS cold_boot_latency_requests
@@ -108790,7 +109250,13 @@ type RequestTelemetryCircuitBreakerSummaryRow struct {
 // overall p95, and cold-boot-only p95 in SQL so each progression tick transfers
 // only one row. A long-lived session's duration (WebSocket, event or gRPC
 // stream) is not a request latency: it counts as a request and a 5xx but stays
-// out of both percentiles (ADR-20261028110044 amendment 7).
+// out of both percentiles (ADR-20261028110044 amendment 7). A 501 to any
+// method but GET or POST is the app declining a method it never implemented
+// (HEAD, OPTIONS, PUT probes), not a failure: prod hunt r113 rolled back a
+// fresh release on six of them. A 501 to GET or POST still counts, so a
+// release whose router refuses everything is still caught.
+// RequestTelemetryKnownServerErrors filters the same way, so the known-error
+// subtraction never removes errors this summary did not count.
 func (q *Queries) RequestTelemetryCircuitBreakerSummary(ctx context.Context, db DBTX, arg RequestTelemetryCircuitBreakerSummaryParams) (RequestTelemetryCircuitBreakerSummaryRow, error) {
 	row := db.QueryRow(ctx, requestTelemetryCircuitBreakerSummary,
 		arg.AppID,
@@ -109128,7 +109594,7 @@ WITH known AS (
        AND deployment_id = $5::uuid
        AND received_at >= $6::timestamptz
        AND received_at < $7::timestamptz
-       AND status >= 500 AND status < 600
+       AND status >= 500 AND status < 600 AND NOT (status = 501 AND method NOT IN ('GET', 'POST'))
 )
 SELECT COALESCE(SUM(r.count::bigint), 0)::bigint AS known_server_errors
   FROM request_telemetry AS r
@@ -109137,7 +109603,7 @@ SELECT COALESCE(SUM(r.count::bigint), 0)::bigint AS known_server_errors
    AND r.deployment_id = $2::uuid
    AND r.received_at >= $3::timestamptz
    AND r.received_at < $4::timestamptz
-   AND r.status >= 500 AND r.status < 600
+   AND r.status >= 500 AND r.status < 600 AND NOT (r.status = 501 AND r.method NOT IN ('GET', 'POST'))
 `
 
 type RequestTelemetryKnownServerErrorsParams struct {
@@ -110354,6 +110820,25 @@ func (q *Queries) RestoreDeploymentHTTPcrons(ctx context.Context, db DBTX, arg R
 	return result.RowsAffected(), nil
 }
 
+const restoreServiceRolloutTraffic = `-- name: RestoreServiceRolloutTraffic :exec
+UPDATE deployments
+SET traffic_percent = CASE WHEN id = $1::uuid THEN 100 ELSE 0 END,
+    promoted_at = CASE WHEN id = $1::uuid AND traffic_percent < 100
+                       THEN clock_timestamp() ELSE promoted_at END
+WHERE app_id = $2::uuid AND scope = $3 AND status = 'live'
+`
+
+type RestoreServiceRolloutTrafficParams struct {
+	PredecessorID pgtype.UUID
+	AppID         pgtype.UUID
+	Scope         string
+}
+
+func (q *Queries) RestoreServiceRolloutTraffic(ctx context.Context, db DBTX, arg RestoreServiceRolloutTrafficParams) error {
+	_, err := db.Exec(ctx, restoreServiceRolloutTraffic, arg.PredecessorID, arg.AppID, arg.Scope)
+	return err
+}
+
 const restoreTrafficPolicyAnalysisSettings = `-- name: RestoreTrafficPolicyAnalysisSettings :one
 SELECT set_config('statement_timeout', $1::text, true)::text AS timeout,
     set_config('jit', $2::text, true)::text AS jit
@@ -110692,7 +111177,7 @@ func (q *Queries) RetainStagedProjectRelease(ctx context.Context, db DBTX, arg R
 
 const retainedLayerBytesWithClonePins = `-- name: RetainedLayerBytesWithClonePins :one
 WITH retained_deployments AS (
-    SELECT d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at FROM deployments d JOIN apps a ON a.id = d.app_id
+    SELECT d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at, d.route_production_serving_gaps, d.release_config_capture FROM deployments d JOIN apps a ON a.id = d.app_id
     WHERE d.app_id = $1::uuid AND a.status <> 'deleted'
       AND (d.deleted_at IS NULL
            OR EXISTS (SELECT 1 FROM environment_recovery_retained_deployments p WHERE p.deployment_id=d.id)
@@ -111919,7 +112404,7 @@ func (q *Queries) RevokeManagedPostgresCutoverCredential(ctx context.Context, db
 const revokeManagedValkeyCacheGrant = `-- name: RevokeManagedValkeyCacheGrant :one
 DELETE FROM managed_valkey_cache_grants
 WHERE cache_app_id = $1::uuid AND app_id = $2::uuid
-RETURNING env_key, source
+RETURNING env_key, source, scope
 `
 
 type RevokeManagedValkeyCacheGrantParams struct {
@@ -111930,12 +112415,13 @@ type RevokeManagedValkeyCacheGrantParams struct {
 type RevokeManagedValkeyCacheGrantRow struct {
 	EnvKey string
 	Source string
+	Scope  string
 }
 
 func (q *Queries) RevokeManagedValkeyCacheGrant(ctx context.Context, db DBTX, arg RevokeManagedValkeyCacheGrantParams) (RevokeManagedValkeyCacheGrantRow, error) {
 	row := db.QueryRow(ctx, revokeManagedValkeyCacheGrant, arg.CacheAppID, arg.AppID)
 	var i RevokeManagedValkeyCacheGrantRow
-	err := row.Scan(&i.EnvKey, &i.Source)
+	err := row.Scan(&i.EnvKey, &i.Source, &i.Scope)
 	return i, err
 }
 
@@ -115638,6 +116124,24 @@ func (q *Queries) SetInvoiceEnrichment(ctx context.Context, db DBTX, arg SetInvo
 	return err
 }
 
+const setLiveDeploymentTrafficWeight = `-- name: SetLiveDeploymentTrafficWeight :exec
+UPDATE deployments
+SET traffic_percent = $1::int,
+    promoted_at = CASE WHEN $1::int = 100 AND traffic_percent < 100
+                       THEN clock_timestamp() ELSE promoted_at END
+WHERE id = $2::uuid AND status = 'live'
+`
+
+type SetLiveDeploymentTrafficWeightParams struct {
+	Weight       int32
+	DeploymentID pgtype.UUID
+}
+
+func (q *Queries) SetLiveDeploymentTrafficWeight(ctx context.Context, db DBTX, arg SetLiveDeploymentTrafficWeightParams) error {
+	_, err := db.Exec(ctx, setLiveDeploymentTrafficWeight, arg.Weight, arg.DeploymentID)
+	return err
+}
+
 const setManagedPostgresDatabaseExpiry = `-- name: SetManagedPostgresDatabaseExpiry :one
 UPDATE managed_postgres_databases SET expires_at=$1::timestamptz
 WHERE id=$2::uuid RETURNING id, account_id, name, region, postgres_major, service_class, availability, scale_to_zero, storage_limit_bytes, restore_window_seconds, backend_id, backend_fingerprint, provider_resource_id, state, desired_generation, observed_generation, last_error_code, lease_token, lease_until, created_at, updated_at, deleted_at, attempt_count, retry_at, restore_source_database_id, restore_source_resource_id, restore_point_in_time, cutover_id, environment_clone_operation_id, data_resource_id, clone_resource_role, accounting_required, org_id, purge_after, restore_slot_until, labels, previews, preview_source_database_id, preview_environment_id, preview_pr_number, expires_at, data_api_inspection_revision, recovery_region, restore_from_recovery, restore_recovery_timeline
@@ -115993,17 +116497,22 @@ UPDATE deployments d SET status = CASE WHEN $1::integer>0
     OR EXISTS(SELECT 1 FROM project_release_members rm JOIN project_release_sets rs ON rs.id=rm.release_id
         WHERE rm.deployment_id=d.id AND (rs.active OR rs.expires_at>now()))
     OR EXISTS(SELECT 1 FROM durable_work_retained_deployment_refs retained WHERE retained.deployment_id=d.id)
-    THEN 'live' ELSE 'superseded' END, traffic_percent=$1::integer
-WHERE d.id=$2::uuid
+    THEN 'live' ELSE 'superseded' END, traffic_percent=$1::integer,
+    promoted_at=CASE WHEN $1::integer=100
+        AND (d.traffic_percent<100 OR $2::timestamptz IS NOT NULL)
+        THEN COALESCE($2::timestamptz, clock_timestamp())
+        ELSE d.promoted_at END
+WHERE d.id=$3::uuid
 `
 
 type SetRetainedServiceRolloutSiblingTrafficParams struct {
 	TrafficPercent int32
+	PromotionAt    pgtype.Timestamptz
 	DeploymentID   pgtype.UUID
 }
 
 func (q *Queries) SetRetainedServiceRolloutSiblingTraffic(ctx context.Context, db DBTX, arg SetRetainedServiceRolloutSiblingTrafficParams) (int64, error) {
-	result, err := db.Exec(ctx, setRetainedServiceRolloutSiblingTraffic, arg.TrafficPercent, arg.DeploymentID)
+	result, err := db.Exec(ctx, setRetainedServiceRolloutSiblingTraffic, arg.TrafficPercent, arg.PromotionAt, arg.DeploymentID)
 	if err != nil {
 		return 0, err
 	}
@@ -116508,7 +117017,7 @@ func (q *Queries) SnapshotPublicationSource(ctx context.Context, db DBTX, instan
 }
 
 const snapshotRuntimeConfigReceipt = `-- name: SnapshotRuntimeConfigReceipt :one
-SELECT snapshot_id, scope, boundary_at, variables, secret_versions, all_secrets, secret_refs, sidecar_secret_versions FROM snapshot_runtime_config_receipts WHERE snapshot_id = $1::uuid
+SELECT snapshot_id, scope, boundary_at, variables, secret_versions, all_secrets, secret_refs, sidecar_secret_versions, project_config FROM snapshot_runtime_config_receipts WHERE snapshot_id = $1::uuid
 `
 
 func (q *Queries) SnapshotRuntimeConfigReceipt(ctx context.Context, db DBTX, snapshotID pgtype.UUID) (SnapshotRuntimeConfigReceipt, error) {
@@ -116523,6 +117032,7 @@ func (q *Queries) SnapshotRuntimeConfigReceipt(ctx context.Context, db DBTX, sna
 		&i.AllSecrets,
 		&i.SecretRefs,
 		&i.SidecarSecretVersions,
+		&i.ProjectConfig,
 	)
 	return i, err
 }

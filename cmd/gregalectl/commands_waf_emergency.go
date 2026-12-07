@@ -28,11 +28,11 @@ const dispatchWAFEmergency = "waf-emergency"
 
 func cmdWAFEmergencyDispatch(args []string) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(osStderr, "gregalectl waf-emergency: missing subcommand; want list|stats|check|add|mode|remove")
+		_, _ = fmt.Fprintln(osStderr, "gregalectl waf-emergency: missing subcommand; want list|library|stats|check|add|mode|remove")
 		return 2
 	}
 	handlers := map[string]func([]string) int{
-		"list": cmdWAFEmergencyList, "stats": cmdWAFEmergencyStats, "check": cmdWAFEmergencyCheck, "add": cmdWAFEmergencyAdd,
+		"list": cmdWAFEmergencyList, "library": cmdWAFEmergencyLibrary, "stats": cmdWAFEmergencyStats, "check": cmdWAFEmergencyCheck, "add": cmdWAFEmergencyAdd,
 		"mode": cmdWAFEmergencyMode, "remove": cmdWAFEmergencyRemove,
 	}
 	handler, ok := handlers[args[0]]
@@ -132,24 +132,38 @@ func cmdWAFEmergencyAdd(args []string) int {
 	reference := fs.String("reference", "", "CVE or advisory (shown to customers)")
 	mode := fs.String("mode", api.EdgeWAFEmergencyModeObserve, "observe, block or off")
 	ruleFile := fs.String("rule-file", "", "file holding one SecRule (- for stdin)")
+	fromLibrary := fs.String("from-library", "", "add the library rule with this id (see waf-emergency library) instead of --title, --reference and --rule-file")
 	replace := fs.Bool("replace", false, "replace the rule with this id instead of refusing it")
 	mutation := wafEmergencyMutationOptions(fs)
 	if err := fs.Parse(args); err != nil || !wafEmergencyNoPositional(fs, "add") {
 		return 2
 	}
-	rule, err := readWAFEmergencyRule(*ruleFile)
+	next, err := wafEmergencyAddRule(*fromLibrary, *id, *title, *reference, *ruleFile)
 	if err != nil {
 		_, _ = fmt.Fprintf(osStderr, "gregalectl waf-emergency add: %v\n", err)
+		if errors.Is(err, errWAFEmergencyLibraryBroken) {
+			return 1
+		}
 		return 2
 	}
-	next := api.EdgeWAFEmergencyRule{ID: strings.TrimSpace(*id), Title: strings.TrimSpace(*title),
-		Reference: strings.TrimSpace(*reference), Mode: *mode, Rule: rule}
+	next.Mode = *mode
+	modeSet := false
+	fs.Visit(func(f *flag.Flag) { modeSet = modeSet || f.Name == "mode" })
 	return runWAFEmergencyMutation("add", mutation, func(set *api.EdgeWAFEmergencyRuleSet) error {
 		i := slices.IndexFunc(set.Rules, func(r api.EdgeWAFEmergencyRule) bool { return r.ID == next.ID })
 		switch {
 		case i >= 0 && !*replace:
 			return fmt.Errorf("%s already exists; pass --replace to change it", next.ID)
 		case i >= 0:
+			// Replacing narrows or updates a rule; it must not quietly
+			// take a rule in block back to observe.
+			if !modeSet {
+				next.Mode = set.Rules[i].Mode
+			}
+			if set.Rules[i].Rule != next.Rule {
+				_, _ = fmt.Fprintf(osStderr, "gregalectl waf-emergency add: replacing %s's rule (mode %s)\n  was: %s\n  now: %s\n",
+					next.ID, next.Mode, set.Rules[i].Rule, next.Rule)
+			}
 			set.Rules[i] = next
 		default:
 			set.Rules = append(set.Rules, next)

@@ -113,6 +113,10 @@ func TestGregaleCLI_Deploy_HappyPath_ReachesAPID(t *testing.T) {
 			case <-r.Context().Done():
 			case <-time.After(2 * time.Second):
 			}
+		case strings.HasSuffix(r.URL.Path, "/secrets/rotation"):
+			// The post-deploy rotation warning (ADR-20261205144951 §4)
+			// prints nothing when the report is unavailable.
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

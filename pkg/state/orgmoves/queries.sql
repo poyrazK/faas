@@ -91,3 +91,57 @@ LEFT JOIN orgs o ON o.id = a.org_id
 WHERE (r.app_id IS NULL AND r.account_id = sqlc.arg(subject)::uuid)
    OR (a.status <> 'deleted'
        AND (CASE WHEN NOT o.personal_org AND o.resource_ownership_enabled THEN o.id ELSE a.account_id END) = sqlc.arg(subject)::uuid);
+
+-- name: ConvertProjects :many
+-- Every project of an organization being converted to a personal account
+-- (ADR-20261204061753), with its storage namespace.
+SELECT id, account_id, slug FROM projects WHERE org_id = sqlc.arg(org_id)::uuid ORDER BY slug, id;
+
+-- name: ConvertStandaloneApps :many
+-- Every live app of the organization outside a project.
+SELECT id, account_id, slug FROM apps
+WHERE org_id = sqlc.arg(org_id)::uuid AND project_id IS NULL AND status <> 'deleted'
+ORDER BY slug, id;
+
+-- name: ConvertForeignNamespaces :many
+-- The organization's projects and live apps that live in another account's
+-- namespace, which no move can take into the caller's personal account.
+SELECT 'project'::text AS kind, p.slug::text AS name FROM projects p
+WHERE p.org_id = sqlc.arg(org_id)::uuid AND p.account_id <> sqlc.arg(account_id)::uuid
+UNION ALL
+SELECT 'app'::text, a.slug::text FROM apps a
+WHERE a.org_id = sqlc.arg(org_id)::uuid AND a.status <> 'deleted' AND a.account_id <> sqlc.arg(account_id)::uuid
+ORDER BY 1, 2;
+
+-- name: ConvertLeftoverData :many
+-- Managed databases and object buckets still in the organization after every
+-- move: they are bound to no app, so no move carried them.
+SELECT 'database'::text AS kind, d.name::text AS name FROM managed_postgres_databases d
+WHERE d.org_id = sqlc.arg(org_id)::uuid AND d.state <> 'deleted'
+UNION ALL
+SELECT 'bucket'::text, b.name::text FROM object_buckets b
+WHERE b.org_id = sqlc.arg(org_id)::uuid AND b.state <> 'deleted'
+ORDER BY 1, 2;
+
+-- name: ConvertOtherMembers :one
+-- Active members other than the caller, read after the moves locked the
+-- organization.
+SELECT count(*)::integer FROM org_memberships
+WHERE org_id = sqlc.arg(org_id)::uuid AND account_id <> sqlc.arg(account_id)::uuid AND removed_at IS NULL;
+
+-- name: ConvertRevokeKeys :many
+-- Revokes the organization's API keys; their creators are mailed.
+UPDATE api_keys SET status = 'revoked', revoked_at = coalesce(revoked_at, now())
+WHERE org_id = sqlc.arg(org_id)::uuid AND status <> 'revoked'
+RETURNING id, account_id, coalesce(label, '')::text AS label;
+
+-- name: ConvertRevokeInvitations :exec
+UPDATE org_invitations SET revoked_at = now()
+WHERE org_id = sqlc.arg(org_id)::uuid AND consumed_at IS NULL AND revoked_at IS NULL;
+
+-- name: ConvertLockOrg :one
+-- The converting organization, locked so a membership insert (whose foreign
+-- key takes KEY SHARE on the row) waits for the conversion or is seen by the
+-- member count that follows. Taken after the moves' namespace and NO KEY
+-- UPDATE locks, so it only strengthens a lock this transaction holds.
+SELECT id FROM orgs WHERE id = sqlc.arg(org_id)::uuid FOR UPDATE;

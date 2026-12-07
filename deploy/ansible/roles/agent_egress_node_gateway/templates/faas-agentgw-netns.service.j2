@@ -1,0 +1,14 @@
+# {{ ansible_managed }}
+[Unit]
+Description=faas node-placed agent gateway namespace (ADR-20261117185346)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/faas-agentgw-netns up
+ExecStop=/usr/local/sbin/faas-agentgw-netns down
+
+[Install]
+WantedBy=multi-user.target

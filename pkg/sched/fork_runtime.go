@@ -178,8 +178,15 @@ func (e *Engine) resolveForkTarget(ctx context.Context, fork state.AppFork) (sta
 func (e *Engine) bootFork(ctx context.Context, ins state.Instance, app state.App, dep state.Deployment,
 	acct state.Account, placement Placement, snap state.Snapshot, sealedKey []byte) error {
 	limits := api.MustLimitsFor(acct.Plan)
+	// A fork restores the deployment's capture, so it boots the drive0 the
+	// capture was taken on: a shared runner or upstream base the deployment
+	// records, else the runtime-release or app-runtime base.
+	forkBase, err := e.deploymentBaseKey(ctx, app, dep, layerKey(dep.RootfsKey, dep.ID))
+	if err != nil {
+		return fmt.Errorf("sched: fork base: %w", err)
+	}
 	spec := AppSpec{
-		BaseKey: baseKey(app.Runtime), LayerKey: layerKey(dep.RootfsKey, dep.ID),
+		BaseKey: forkBase, LayerKey: layerKey(dep.RootfsKey, dep.ID),
 		VCPUCount: int32(appVCPUs(app)), MemSizeMiB: int32(app.RAMMB), //nolint:gosec // plan-bounded
 		CPUWeight: appCPUWeight(app), CPUUncapped: true,
 		CPUMillicores: int32(appCPUMillicores(app)), EgressMbit: int32(limits.EgressMbit), //nolint:gosec // plan-bounded

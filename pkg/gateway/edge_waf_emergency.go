@@ -7,6 +7,7 @@ package gateway
 
 import (
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -28,6 +29,14 @@ type WAFEmergencyResult struct {
 	Matches    []WAFEmergencyMatch
 	Seconds    float64
 	SkipReason string
+	// Refuse: the check was skipped because the client's network is over
+	// its share of the app's budget while a block rule applies to the app,
+	// so the request gets 429 rather than passing unchecked
+	// (ADR-20261202210153 amendment 4).
+	Refuse bool
+	// Spare: the app had spent its own emergency budget and the check ran
+	// on the gateway's spare budget (amendment 8).
+	Spare bool
 }
 
 // WAFEmergencyChecker checks requests against the active emergency rules.
@@ -69,16 +78,27 @@ func (h *Handler) applyWAFEmergency(w http.ResponseWriter, r *http.Request, app 
 	}
 	sample := newWAFEmergencySample(r, app)
 	if readsBody {
-		sample.Body, sample.BodyTruncated = body.read(w, r, app)
+		sample.Body, sample.BodyTruncated = body.read(w, r, app, api.EdgeWAFEmergencyMaxBodyBytes)
 	}
 	res := h.wafEmergency.CheckEmergency(sample, app.WAFEmergencyExclusions)
 	outcome := res.Outcome
-	if outcome == WAFInlineDetected {
+	switch {
+	case outcome == WAFInlineDetected:
 		outcome = "matched"
+	case res.Refuse:
+		// "skipped" stays the checks that let a request through unchecked.
+		outcome = "refused"
 	}
 	h.metrics.ObserveWAFEmergencyCheck(outcome, res.Seconds)
 	if res.Outcome == WAFInlineSkipped {
 		h.metrics.ObserveWAFEmergencySkip(app.ID, res.SkipReason)
+	}
+	if res.Spare {
+		h.metrics.ObserveWAFEmergencySpare(app.ID)
+	}
+	if res.Refuse {
+		writeWAFEmergencyNetworkLimited(w)
+		return true
 	}
 	var block *WAFEmergencyMatch
 	for i, m := range res.Matches {
@@ -98,6 +118,15 @@ func (h *Handler) applyWAFEmergency(w http.ResponseWriter, r *http.Request, app 
 	api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeWAFBlocked, "Request blocked",
 		"blocked by Gregale emergency rule "+block.ID+" ("+block.Reference+"): "+block.Title))
 	return true
+}
+
+// writeWAFEmergencyNetworkLimited answers a request from a network over its
+// share of the app's emergency check budget while a block rule applies.
+func writeWAFEmergencyNetworkLimited(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", strconv.Itoa(api.EdgeWAFEmergencyNetworkRetryAfterSeconds))
+	api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, api.CodeWAFEmergencyNetworkLimited, "Too many requests from this network",
+		"requests from this network to this app are arriving faster than Gregale's emergency rules can check them; retry after a moment").
+		WithDocs("https://gregale.dev/docs/security#gregale-emergency-rules"))
 }
 
 func newWAFEmergencySample(r *http.Request, app App) WAFSample {

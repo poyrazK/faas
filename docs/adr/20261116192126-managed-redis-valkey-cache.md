@@ -567,6 +567,88 @@ closed by a later slice:
     GB-h a month if the cache never parks (`api.ManagedValkeyAlwaysOnGBHours`).
     Invoices carry totals only, with no line items, so a cache line on the
     invoice waits for invoice line items.
+- **Amendment 5 (2026-12-05): environments, idleness and read access.**
+  Prod bug hunts 3–5 (rc.391–rc.394) found that a project environment
+  copied production's `REDIS_URL`, so staging read and wrote the production
+  cache. Owner decisions:
+  - **A binding serves one environment.** `managed_valkey_cache_grants`
+    gains `scope` (default `default`, expand-only migration). `redis bind
+    --environment ENV` writes the variable in that environment's scope and
+    grants only its deployments; without it the binding is production's.
+    The service TCP proxy checks the calling deployment's scope against the
+    grant (`environment_denied`); a caller without a grant is held to
+    production. An environment copy drops the copied cache URLs
+    (`cache_variables_removed`), so a new environment has no cache until one
+    is bound to it. Deleting an environment revokes its bindings; Compose
+    caches made for it (`<project>-<env>-<service>`) are left unbound and
+    named in the delete preview, for `redis delete`.
+  - **Idle means no data commands.** Unchanged in code (the gateway's
+    Redis session already detaches idle connections); documented, with the
+    pub/sub, tracking, `MULTI` and `WATCH` exceptions.
+  - **Read keys see command names only.** `redis exec` tasks returned to a
+    caller without `deploy:write` keep the command name and drop its
+    arguments, reply and error text.
+  - **Restoring a deleted cache is allowed** and says the cache starts
+    empty; its data snapshots go at delete.
+  - Smaller fixes in the same change: error replies reach the CLI
+    (`redis_error`), `redis exec --json`, a history table
+    (`managed_valkey_cache_history`) keeps billing's cache labels after
+    delete and purge, `redis update` of a current cache answers
+    `up_to_date`, `redis restart` waits for a running change, `redis get`
+    shows running/starting/parked, Compose caches take the service's
+    `--maxmemory`, memory limit and `--maxmemory-policy` (and `valkey`
+    images), `project export` writes cache services, and MCP gains
+    `gregale_plan_redis`.
+- **Amendment 6 (2026-12-06): `gregale redis connect`.** Interactive app
+  task sessions (ADR-1037) are on in production, so the interactive client
+  planned after `redis exec` is built the way `postgres connect` is. Owner
+  decisions:
+  - **The session rides a bound app.** `POST /v1/redis/{name}/sessions`
+    (`{app, environment, read_only}`) admits one interactive, non-tty task
+    of an app bound to the cache for that environment (default production;
+    `--app` picks among several), running the ADR-1037 port-forward
+    built-in to `<cache>.svc.gregale:6379`. A cache with no binding for the
+    environment is refused (`redis_not_bound`) with a `redis bind` hint.
+    The task is the bound app's: same VM size, billing, per-plan session
+    cap and audit row as any session. No new VM kind.
+  - **Full or read-only.** A `deploy:write` caller gets full access, the
+    same as `redis exec` with arguments. `--read-only`, and every caller
+    holding only a read scope (`apps:read`), gets a read-only session: the
+    task's attach record carries `redis_read_only` (expand-only migration),
+    the service proxy looks it up for the caller's address with the same
+    lease fences as its caller lookup, and the proxy's Redis session answers
+    every command outside `api.ManagedValkeyReadOnlyCommands` (Valkey's
+    `@read` commands plus connection, pub/sub receive and `MULTI`/`WATCH`)
+    with `-NOPERM`. Scripts are left out, even the `_RO` ones: a script can
+    keep the cache busy for every client, and `SCRIPT KILL` is not a read.
+    `CLIENT REPLY` is left out too. The check is in the proxy, so no client
+    can lift it. The gateway's attach endpoint accepts a read scope only for
+    a task marked `redis_read_only`; every other attach still needs
+    `deploy:write`.
+  - **Rollout.** A node whose gatewayd-internal predates the check would let
+    a read-only session write, and release N-1 runs beside N. apid admits
+    read-only sessions only with `FAAS_REDIS_READ_ONLY_SESSIONS=1`, set once
+    every gatewayd-internal carries the check. Until then `--read-only` is
+    refused (`redis_read_only_unavailable`) and a session needs
+    `deploy:write`.
+  - **Ending a session.** `DELETE /v1/redis/{name}/sessions/{id}?app=APP`
+    ends a session task of that cache; the CLI calls it when the attach
+    fails so the VM does not run on. A read key may end a read-only
+    session, which the app task route's `deploy:write` would refuse.
+  - **Open question.** A read key reading the cache through a read-only
+    session sits beside the 2026-12-05 decision that `redis exec` output is
+    hidden from read keys. The owner's decision for this amendment admits
+    read keys; the rollout switch keeps that off until confirmed.
+  - **Client.** The CLI runs a local `valkey-cli` or `redis-cli` against
+    the tunnel (arguments after `--` go to it). Without either it opens a
+    built-in prompt: redis-cli quoting, line editing and history, replies
+    printed as `redis exec` prints them. `--proxy` keeps only the tunnel
+    open for another client. No password exists to print: the proxy
+    authorizes the task VM.
+  - Opening the tunnel never wakes the cache; the first command sent through
+    it does, and an idle session detaches like any client.
+  - The reply reader and formatter `redis exec` used in guest-init move to
+    `pkg/rediscli`, shared by guest-init and the CLI prompt.
 
 ## Rejected alternatives
 

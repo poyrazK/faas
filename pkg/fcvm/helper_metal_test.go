@@ -45,6 +45,12 @@ func newMetalVMM(t *testing.T, timeout time.Duration) *JailerVMM {
 	// the free-page-reporting balloon on every cold boot, as production
 	// vmmd does on Firecracker 1.14+.
 	v.freePageReporting = os.Getenv("FAAS_TEST_FREE_PAGE_REPORTING") == "1"
+	// Acceptance hosts are small and shared: the production free-disk floor
+	// would refuse sandbox sessions on one with under 20 GB free. The floor's
+	// own test sets it.
+	if err := v.SetSandboxMinFreeDiskGB(0); err != nil {
+		t.Fatal(err)
+	}
 	// adr: 20261122132055 — FAAS_TEST_SANDBOX_DIFF=1 captures restored
 	// sandbox sessions as merged diffs.
 	v.WithSandboxDiffSnapshots(os.Getenv("FAAS_TEST_SANDBOX_DIFF") == "1", os.Getenv("FAAS_TEST_FC_VERSION"))

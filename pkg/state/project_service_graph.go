@@ -122,6 +122,7 @@ func resolveProjectServiceGraph(input projectServiceGraphInput, service string) 
 	return EnvironmentGitOpsServiceBindingRoute{CallerAppID: caller.AppID, CallerDeploymentID: caller.DeploymentID,
 		AppProtocol: target.Settings.AppProtocol, WebSocketEnabled: target.Settings.WebSocketEnabled,
 		TargetAppID: target.AppID, TargetDeploymentID: target.DeploymentID, AccountID: caller.AccountID, ReleaseSetID: graph.ID,
+		Scope:        target.Scope,
 		RequireHTTPS: caller.Settings.Manifest.ServiceBindingTransport.Effective() == api.ServiceBindingTransportHTTPS,
 		CallScope:    callScope, Reliability: reliability}, true, true, nil
 }

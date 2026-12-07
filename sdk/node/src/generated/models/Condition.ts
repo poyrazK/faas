@@ -17,7 +17,7 @@ export type Condition = {
    */
   message: string;
   /**
-   * When the condition last changed
+   * When the condition last changed, only when a recorded time says so.
    */
   since?: string;
   /**

@@ -21,6 +21,18 @@ func TestSchemaTaskSealedEnvKeepsOnlyTheNamedCredential(t *testing.T) {
 	if err != nil || len(kept) != 1 || kept[0].Key != "DATABASE_MIGRATION_URL" {
 		t.Fatalf("kept = %+v, err = %v; want only DATABASE_MIGRATION_URL", kept, err)
 	}
+	values := runtimeDeploymentValues{
+		Snapshot: state.RuntimeAppValuesSnapshot{Secrets: []state.AppSecret{
+			{Key: "unused", ManagedPostgresBindingID: "unused-binding", ManagedPostgresDatabaseID: "unused-db", ManagedPostgresAccess: "migration"},
+			{Key: "selected", ManagedPostgresBindingID: "selected-binding", ManagedPostgresDatabaseID: "selected-db", ManagedPostgresAccess: "migration"},
+		}},
+		MainSecrets: sealedEnvDelivery{Entries: kept, References: map[string]string{
+			"DATABASE_URL": api.SecretRefPrefix + "unused", "DATABASE_MIGRATION_URL": api.SecretRefPrefix + "selected",
+		}},
+	}
+	if bindings := values.releasePostgresBindings(true); len(bindings) != 1 || bindings["DATABASE_MIGRATION_URL"].DatabaseID != "selected-db" {
+		t.Fatalf("recorded schema task bindings = %+v, want only the delivered database", bindings)
+	}
 	task.Command = api.AppTaskSQLCommandFor("OTHER_MIGRATION_URL", []byte("SELECT 1;"))
 	if kept, err := schemaTaskSealedEnv(task, entries); err == nil {
 		t.Fatalf("an undelivered credential gave %+v", kept)

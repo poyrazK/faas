@@ -21,6 +21,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/onebox-faas/faas/pkg/apid/releaserouting"
 	"log/slog"
 	"net"
 	"net/http"
@@ -61,6 +62,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
 	"github.com/onebox-faas/faas/pkg/apid/receivers"
+	"github.com/onebox-faas/faas/pkg/apid/rediscache"
 	"github.com/onebox-faas/faas/pkg/apid/routeinsights"
 	"github.com/onebox-faas/faas/pkg/apid/runfiles"
 	"github.com/onebox-faas/faas/pkg/audit"
@@ -853,6 +855,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSafeProjectReleaseWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPromotionHealthWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runMailOutbox(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretRotationDigest(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runHostingReconciler(ctx) })
 		// ADR-20261122220000: read-only SQL checks imaged queues while it
 		// verifies a candidate.
@@ -881,6 +884,17 @@ func run(ctx context.Context, log *slog.Logger) error {
 			srv.runAgentActivitySweep(ctx)
 		})
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostReleaseWatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventLossWatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingWatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingReceiptWatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingRecoveryNoticeWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingDeferredRetryWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingRetryBatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingRetryBatchNoticeWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingRetryHandlerNoticeWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingHandlerRetrySelectionWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingHandlerRetrySelectionNoticeWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingHandlerRetryProtectionWarningWorker(ctx) })
 		// ADR-20261116120000: create the protection baseline for enrolled apps.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionHealthProber(ctx) })
@@ -909,6 +923,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretVersionSweeper(ctx) })
 		if err := srv.configureEnvExec(ctx, os.Getenv); err != nil {
 			slog.Error("apid: env exec stays off", "err", err)
+		}
+		if err := srv.configureRegistryCheck(ctx, os.Getenv); err != nil {
+			slog.Error("apid: project deploys skip the registry image check", "err", err)
 		}
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentBranchDataReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProjectEnvironmentCloneCoordinator(ctx) })
@@ -1035,6 +1052,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// surface can be dark-launched with the ginstal kill-switch
 		// that the apid gRPC receiver (Stage 4) already honors.
 		startDebugRegressionCron(ctx, srv, log, deps.getenv)
+		startAutomaticReleasePerformanceSnapshots(ctx, srv, log, deps.getenv)
 		startProfileDeploymentChecks(ctx, srv, log)
 		// API monetization workers pause while no account has it
 		// (ADR-20261018090210) and skip accounts it is not released to
@@ -1692,6 +1710,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithAtomicServiceAdditionsEnabled(deps.getenv("FAAS_ATOMIC_SERVICE_ADDITIONS_ENABLED") == "1").
 		WithProjectMigrationContractsEnabled(deps.getenv("FAAS_PROJECT_MIGRATION_CONTRACTS_ENABLED") == "1").
 		WithInteractiveAppTasksEnabled(apptaskattach.EnabledFromEnv(deps.getenv)).
+		WithRedisReadOnlySessionsEnabled(rediscache.ReadOnlySessionsFromEnv(deps.getenv)).
 		WithImageRunsEnabled(imagerun.EnabledFromEnv(deps.getenv)).
 		WithInternalCIConfig(ci.ConfigFromEnv(deps.getenv)).
 		WithInteractiveImageRunsEnabled(imagerun.InteractiveEnabledFromEnv(deps.getenv)).
@@ -1800,6 +1819,15 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// expiries; the domain doctor records them, nothing else can see them.
 	if expiryStore, ok := srv.store.(state.CustomDomainCertExpiryStore); ok {
 		ops.Registry().MustRegister(certexpiry.New(expiryStore, time.Now, srv.log))
+	}
+	if wakeHealth, ok := srv.store.(state.ReleaseEventRoutingHandlerRetryWakeHealthStore); ok {
+		ops.Registry().MustRegister(releaserouting.NewHandlerRetryWakeHealthCollector(wakeHealth, srv.log))
+	}
+	if wakeHealth, ok := srv.store.(state.ReleaseEventRoutingHandlerRetrySlotReleaseWakeHealthStore); ok {
+		ops.Registry().MustRegister(releaserouting.NewHandlerRetrySlotReleaseWakeHealthCollector(wakeHealth, srv.log))
+	}
+	if wakeHealth, ok := srv.store.(state.ReleaseEventRoutingHandlerRetryCapacityChangeWakeHealthStore); ok {
+		ops.Registry().MustRegister(releaserouting.NewHandlerRetryCapacityChangeWakeHealthCollectors(wakeHealth, srv.log)...)
 	}
 
 	srv.customMetricHistoryEnabled = deps.getenv("FAAS_CUSTOM_METRIC_HISTORY_ENABLED") == "1"
@@ -2163,6 +2191,12 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// because the operator never exported the env var.
 	srv.WithGatewaydControlURL(resolveGatewaydControlURL(deps.getenv))
 	srv.WithGatewaydControlFromRegistry(deps.getenv(gatewayControlFromRegistryEnv) == "1")
+	if targets := deps.getenv(cacheInspectionEdgeTargetsEnv); targets != "" {
+		srv.cacheInspectionEdgeTargets = parseCacheInspectionEdgeTargets(targets)
+	} else {
+		srv.cacheInspectionEdgeTargetsFile = cacheInspectionEdgeInventory
+	}
+	go srv.observeCacheInspectionRoster(ctx)
 	// ADR-156: same-box installs mirror durable realtime endpoint writes onto
 	// the local realtimed owner. Fleet installs replace it with the leased
 	// cross-node registrar below; the background reconciler repairs missed
@@ -2761,7 +2795,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if deps.captureDialTLS != nil {
 			deps.captureDialTLS("bridge", bridgeTLS)
 		}
-		bridgeSrv, bridgeLis, err = runGithubdBridgeServer(ctx, sock, bridgeTLS, srv.store, srv.notif, log, srv.ops, spoolRoot(), resolveGithubdStagingRoot(deps.getenv), srv.agentStepsAllowed, srv.releasePhaseOff, srv.applyBridgeSourceSettings, srv.prepareBridgePostgresChanges, srv.prepareBuildPreviewDatabases, srv.deliverGitHubSubscriptions, srv, srv.trackPostgresMigrationPR)
+		bridgeSrv, bridgeLis, err = runGithubdBridgeServer(ctx, sock, bridgeTLS, srv.store, srv.notif, log, srv.ops, spoolRoot(), resolveGithubdStagingRoot(deps.getenv), srv.agentStepsAllowed, srv.releasePhaseOff, srv.applyBridgeSourceSettings, srv.prepareBridgePostgresChanges, srv.prepareBuildPreviewDatabases, srv.deliverGitHubSubscriptions, srv, srv.trackPostgresMigrationPR, srv)
 		if err != nil {
 			_ = l.Close()
 			return fmt.Errorf("apid: githubd bridge listen %q: %w", sock, err)
@@ -3488,7 +3522,7 @@ func runAdvisoryServer(ctx context.Context, target string, tlsCfg *tls.Config, s
 // here are fatal — without the bridge listener githubd has no
 // way to enqueue builds and the dispatch path is silently
 // degraded (every push hits the noopEnqueuer path).
-func runGithubdBridgeServer(ctx context.Context, target string, tlsCfg *tls.Config, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error) (*grpc.Server, net.Listener, error) {
+func runGithubdBridgeServer(ctx context.Context, target string, tlsCfg *tls.Config, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder) (*grpc.Server, net.Listener, error) {
 	// Same multi-box guard as runAdvisoryServer — a tcp/dns
 	// target without TLS would silently build an insecure server.
 	// ADR-052.
@@ -3515,7 +3549,7 @@ func runGithubdBridgeServer(ctx context.Context, target string, tlsCfg *tls.Conf
 	// apid_githubd_bridge_enqueued_total on each landed build.
 	// The accessor is nil-receiver safe so the metric stays zero
 	// when ops is nil (test path).
-	registerGithubdBridge(srv, store, notif, log, ops, spool, stagingRoot, agentSteps, releasePhaseOff, applySettings, preparePostgresChanges, previewDatabases, githubSubscriptions, prBranches, postgresMigrationPRs)
+	registerGithubdBridge(srv, store, notif, log, ops, spool, stagingRoot, agentSteps, releasePhaseOff, applySettings, preparePostgresChanges, previewDatabases, githubSubscriptions, prBranches, postgresMigrationPRs, pushHold)
 	return srv, lis, nil
 }
 

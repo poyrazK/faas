@@ -14,7 +14,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -23,11 +25,18 @@ import (
 	keystore "github.com/onebox-faas/faas/pkg/state/dataapimcp"
 )
 
-// KeyStore keeps the sealed keys.
+// KeyStore keeps the sealed keys and the per-agent scopes
+// (ADR-20261205134954).
 type KeyStore interface {
 	Put(ctx context.Context, accountID, appID string, key keystore.Key) error
 	Get(ctx context.Context, accountID, appID string) (keystore.Key, error)
 	Delete(ctx context.Context, accountID, appID string) error
+	SetAgentsOnlyListed(ctx context.Context, accountID, appID string, onlyListed bool) error
+	PutAgentScope(ctx context.Context, accountID, appID string, scope keystore.AgentScope) error
+	ListAgentScopes(ctx context.Context, accountID, appID string) ([]keystore.AgentScope, error)
+	AgentScope(ctx context.Context, accountID, appID, connectionID string) (keystore.AgentScope, error)
+	DeleteAgentScope(ctx context.Context, accountID, appID, name string) error
+	MoveAgentScope(ctx context.Context, accountID, appID, from, to string) error
 }
 
 // Handler serves the settings and request routes. Seal and Open bind a key
@@ -41,6 +50,37 @@ type Handler struct {
 	AppURL func(slug string) string
 	Log    *slog.Logger
 	Audit  func(ctx context.Context, kind, accountID string, data map[string]any)
+	// Caller names the request's credential and whether it is an agent (an
+	// agent key, a hosted sign-in or an app agent). connections is the
+	// credential's id followed by the ids of the keys it was rotated from,
+	// so a scope written for an earlier key still applies; empty is no key.
+	Caller func(r *http.Request) (connections []string, agent bool)
+	// LiveConnections returns the ids of the account's usable agent
+	// connections; nil reports every scope's connection live.
+	LiveConnections func(ctx context.Context, accountID string) (map[string]bool, error)
+}
+
+// caller is Caller, with no credential when it is unset.
+func (h Handler) caller(r *http.Request) ([]string, bool) {
+	if h.Caller == nil {
+		return nil, false
+	}
+	connections, agent := h.Caller(r)
+	return connections, agent && len(connections) > 0
+}
+
+// liveConnections is LiveConnections, or nil (all live) when it is unset or
+// fails: liveness is advice in a listing, never access.
+func (h Handler) liveConnections(r *http.Request, accountID string) map[string]bool {
+	if h.LiveConnections == nil {
+		return nil
+	}
+	live, err := h.LiveConnections(r.Context(), accountID)
+	if err != nil {
+		h.Log.WarnContext(r.Context(), "data api mcp agent connections unavailable", "err", err)
+		return nil
+	}
+	return live
 }
 
 // Namespace is the seal namespace of an app's key.
@@ -99,7 +139,7 @@ func (h Handler) Enable(w http.ResponseWriter, r *http.Request, acct state.Accou
 		httpkit.WriteCustomerInternalProblem(w, r, h.Log, "data api mcp enable", "Could not store the MCP data tool key.", "Retry shortly.", err)
 		return
 	}
-	h.audit(r.Context(), "data_api.mcp_enabled", acct.ID, map[string]any{"app": app.Slug, "read_only": req.ReadOnly, "subject_set": req.Subject != ""})
+	h.audit(r.Context(), "data_api.mcp_enabled", acct.ID, map[string]any{"app": app.Slug, "app_id": app.ID, "read_only": req.ReadOnly, "subject_set": req.Subject != ""})
 	now := time.Now().UTC()
 	httpkit.WriteJSON(w, http.StatusOK, api.DataAPIMCPSettingsResponse{App: app.Slug, Enabled: true, Subject: req.Subject, ReadOnly: req.ReadOnly, UpdatedAt: &now})
 }
@@ -113,7 +153,7 @@ func (h Handler) Disable(w http.ResponseWriter, r *http.Request, acct state.Acco
 		httpkit.WriteCustomerInternalProblem(w, r, h.Log, "data api mcp disable", "Could not remove the MCP data tool key.", "Retry shortly.", err)
 		return
 	}
-	h.audit(r.Context(), "data_api.mcp_disabled", acct.ID, map[string]any{"app": app.Slug})
+	h.audit(r.Context(), "data_api.mcp_disabled", acct.ID, map[string]any{"app": app.Slug, "app_id": app.ID})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -138,10 +178,12 @@ func (h Handler) Request(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if !ok {
 		return
 	}
+	scope, ok := h.agentScope(w, r, acct, app, req, &key)
+	if !ok {
+		return
+	}
 	if key.readOnly && route != "read" {
-		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeDataAPIMCPReadOnly, "MCP data tools are read-only",
-			"the owner turned on MCP data tools for "+app.Slug+" with --mcp-read-only").
-			WithHint("Ask the owner to run gregale data-api configure "+app.Slug+" --mcp on without --mcp-read-only."))
+		api.WriteProblem(w, readOnlyProblem(app.Slug, scope))
 		return
 	}
 	target := h.AppURL(app.Slug) + req.Path()
@@ -154,10 +196,196 @@ func (h Handler) Request(w http.ResponseWriter, r *http.Request, acct state.Acco
 		return
 	}
 	out.App = app.Slug
-	if route != "read" {
-		h.audit(r.Context(), "data_api.mcp_"+route, acct.ID, map[string]any{"app": app.Slug, "operation": req.Operation, "relation": req.Relation, "function": req.Function, "status": out.Status})
+	if req.Operation == api.DataAPIMCPSchema && scope != nil {
+		out.Body = filterSchema(out.Body, req.Schema, scope.Relations, scope.Functions)
 	}
+	h.auditRequest(r.Context(), acct.ID, app, route, req, out.Status, scope)
 	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// auditRequest records writes, deletes and signed links, naming the agent
+// whose scope applied. A signed link is a bearer share of the file for up to
+// 7 days, so it is audited although it travels the read route
+// (ADR-20261021101510 amendment 4).
+func (h Handler) auditRequest(ctx context.Context, accountID string, app state.App, route string, req api.DataAPIMCPRequest, status int, scope *keystore.AgentScope) {
+	var kind string
+	data := map[string]any{"app": app.Slug, "app_id": app.ID, "operation": req.Operation, "status": status}
+	switch {
+	case req.Operation == api.DataAPIMCPSignFile:
+		kind, data["bucket"], data["file"] = "data_api.mcp_sign_file", req.Bucket, req.File
+		if len(req.Body) > 0 {
+			data["options"] = req.Body
+		}
+	case route != "read":
+		kind, data["relation"], data["function"] = "data_api.mcp_"+route, req.Relation, req.Function
+	default:
+		return
+	}
+	if scope != nil {
+		data["agent"], data["connection_id"] = scope.Name, scope.ConnectionID
+	}
+	h.audit(ctx, kind, accountID, data)
+}
+
+// agentScope applies the calling agent's scope (ADR-20261205134954): an
+// unlisted agent keeps the API-wide settings unless the owner listed agents
+// only; a listed one is held to its tables and functions, acts as its
+// subject, and may be read-only. Owner keys and sessions get no scope.
+func (h Handler) agentScope(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, req api.DataAPIMCPRequest, key *openedKey) (*keystore.AgentScope, bool) {
+	connections, agent := h.caller(r)
+	if !agent {
+		return nil, true
+	}
+	connection := connections[0]
+	scope, err := h.lineageScope(r, acct.ID, app.ID, connections)
+	switch {
+	case errors.Is(err, keystore.ErrNotFound):
+		if !key.onlyListed {
+			return nil, true
+		}
+		h.audit(r.Context(), "data_api.mcp_refused", acct.ID, map[string]any{"app": app.Slug, "app_id": app.ID, "operation": req.Operation, "connection_id": connection, "reason": "not_listed"})
+		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeDataAPIMCPAgentNotListed, "This agent has no scope on this Data API",
+			"the owner of "+app.Slug+" lets only listed agents use its MCP data tools").
+			WithHint("Ask the owner to run gregale data-api agents add "+app.Slug+" NAME --connection "+connection+"."))
+		return nil, false
+	case err != nil:
+		httpkit.WriteCustomerInternalProblem(w, r, h.Log, "data api mcp agent scope", "Could not read the agent's scope.", "Retry shortly.", err)
+		return nil, false
+	}
+	if allowed, lacks := api.DataAPIMCPAgentAllows(scope.Relations, scope.Functions, req); !allowed {
+		h.audit(r.Context(), "data_api.mcp_refused", acct.ID, map[string]any{"app": app.Slug, "app_id": app.ID, "operation": req.Operation, "target": lacks,
+			"agent": scope.Name, "connection_id": connection, "reason": "outside_scope"})
+		api.WriteProblem(w, scopeProblem(app.Slug, scope, req, lacks))
+		return nil, false
+	}
+	if scope.Subject != "" {
+		key.subject = scope.Subject
+	}
+	key.readOnly = key.readOnly || scope.ReadOnly
+	key.agent = scope.Name
+	return &scope, true
+}
+
+// lineageScope finds the scope of the caller's key, or of the nearest key it
+// was rotated from, so rotating an agent key keeps its scope. A scope found
+// on a predecessor moves to the current key (best effort: it still applies
+// where it is if the move fails), so the listing names the live key.
+func (h Handler) lineageScope(r *http.Request, accountID, appID string, connections []string) (keystore.AgentScope, error) {
+	scopes, err := h.Store.ListAgentScopes(r.Context(), accountID, appID)
+	if err != nil {
+		return keystore.AgentScope{}, err
+	}
+	for i, connection := range connections {
+		for _, scope := range scopes {
+			if scope.ConnectionID != connection {
+				continue
+			}
+			if i > 0 {
+				if err := h.Store.MoveAgentScope(r.Context(), accountID, appID, connection, connections[0]); err == nil {
+					scope.ConnectionID = connections[0]
+				} else if !errors.Is(err, keystore.ErrNotFound) {
+					h.Log.WarnContext(r.Context(), "data api mcp agent scope move failed", "app_id", appID, "err", err)
+				}
+			}
+			return scope, nil
+		}
+	}
+	return keystore.AgentScope{}, keystore.ErrNotFound
+}
+
+// scopeProblem names what the scope lacks. Entries match the form a request
+// names: bare for the API's first exposed schema, schema.name otherwise.
+func scopeProblem(app string, scope keystore.AgentScope, req api.DataAPIMCPRequest, lacks string) *api.Problem {
+	detail := "agent " + scope.Name + " may not use " + lacks + " on " + app
+	if req.Operation == api.DataAPIMCPSignFile {
+		detail = "agent " + scope.Name + " may not sign file links on " + app + " (its scope does not list " + api.DataAPIMCPStorageRelation + ")"
+	}
+	return api.NewProblem(http.StatusForbidden, api.CodeDataAPIMCPAgentScope, "Outside this agent's scope", detail).
+		WithHint("Use gregale_get_data_schema to see what this agent may use, or ask the owner to add " + lacks +
+			" with gregale data-api agents add (bare names cover the API's default schema; requests naming a schema need schema.name).")
+}
+
+func readOnlyProblem(app string, scope *keystore.AgentScope) *api.Problem {
+	if scope != nil && scope.ReadOnly {
+		return api.NewProblem(http.StatusForbidden, api.CodeDataAPIMCPReadOnly, "This agent is read-only",
+			"the owner gave agent "+scope.Name+" read-only access to "+app).
+			WithHint("Ask the owner to run gregale data-api agents add " + app + " " + scope.Name + " without --read-only.")
+	}
+	return api.NewProblem(http.StatusForbidden, api.CodeDataAPIMCPReadOnly, "MCP data tools are read-only",
+		"the owner turned on MCP data tools for "+app+" with --mcp-read-only").
+		WithHint("Ask the owner to run gregale data-api configure " + app + " --mcp on without --mcp-read-only.")
+}
+
+// filterSchema drops the OpenAPI paths, definitions and named parameters a
+// scope does not list, so an agent sees only what it may use. PostgREST
+// names a table's parameters rowFilter.<table>.<column> and body.<table>;
+// any parameter whose second segment is not listed goes. schema is the
+// request's, "" for the API's first exposed schema, matching how scope
+// entries are written. A body that is not an OpenAPI document is returned
+// as it was.
+func filterSchema(body json.RawMessage, schema string, tables, functions []string) json.RawMessage {
+	if len(tables) == 0 && len(functions) == 0 {
+		return body
+	}
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(body, &doc) != nil {
+		return body
+	}
+	scoped := func(name string) string {
+		if schema == "" {
+			return name
+		}
+		return schema + "." + name
+	}
+	listed := func(name string) bool {
+		return slices.Contains(tables, scoped(name)) || slices.Contains(functions, scoped(name))
+	}
+	path := func(path string) bool {
+		name := strings.TrimPrefix(path, "/")
+		if fn, ok := strings.CutPrefix(name, "rpc/"); ok {
+			return slices.Contains(functions, scoped(fn))
+		}
+		return name == "" || slices.Contains(tables, scoped(name))
+	}
+	definition := func(name string) bool { return path("/" + name) }
+	parameter := func(name string) bool {
+		parts := strings.Split(name, ".")
+		return len(parts) < 2 || listed(parts[1])
+	}
+	prune := func(raw json.RawMessage, keep func(string) bool) (json.RawMessage, bool) {
+		var entries map[string]json.RawMessage
+		if json.Unmarshal(raw, &entries) != nil {
+			return raw, false
+		}
+		for name := range entries {
+			if !keep(name) {
+				delete(entries, name)
+			}
+		}
+		out, err := json.Marshal(entries)
+		return out, err == nil
+	}
+	for field, keep := range map[string]func(string) bool{"paths": path, "definitions": definition, "parameters": parameter} {
+		if pruned, ok := prune(doc[field], keep); ok {
+			doc[field] = pruned
+		}
+	}
+	if components, ok := doc["components"]; ok {
+		var c map[string]json.RawMessage
+		if json.Unmarshal(components, &c) == nil {
+			for field, keep := range map[string]func(string) bool{"schemas": definition, "parameters": parameter, "requestBodies": parameter} {
+				if pruned, ok := prune(c[field], keep); ok {
+					c[field] = pruned
+				}
+			}
+			doc["components"], _ = json.Marshal(c)
+		}
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return body
+	}
+	return out
 }
 
 // boundRows adds the default limit to a select, and refuses one above the cap.
@@ -176,9 +404,11 @@ func boundRows(w http.ResponseWriter, query map[string][]string) bool {
 }
 
 type openedKey struct {
-	key      string
-	subject  string
-	readOnly bool
+	key        string
+	subject    string
+	readOnly   bool
+	onlyListed bool
+	agent      string // the listed agent the request runs as, if any
 }
 
 func (h Handler) key(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App) (openedKey, bool) {
@@ -199,7 +429,7 @@ func (h Handler) key(w http.ResponseWriter, r *http.Request, acct state.Account,
 		api.WriteProblem(w, api.ErrCapacity("could not open the MCP data tool key; run gregale data-api configure "+app.Slug+" --mcp on again"))
 		return openedKey{}, false
 	}
-	return openedKey{key: string(plain), subject: stored.Subject, readOnly: stored.ReadOnly}, true
+	return openedKey{key: string(plain), subject: stored.Subject, readOnly: stored.ReadOnly, onlyListed: stored.AgentsOnlyListed}, true
 }
 
 // noRedirectClient is the client send uses when the handler has none: one
@@ -223,6 +453,9 @@ func (h Handler) send(ctx context.Context, req api.DataAPIMCPRequest, target str
 	outbound.Header.Set("Cache-Control", "no-cache")
 	if key.subject != "" {
 		outbound.Header.Set("X-Gregale-Subject", key.subject)
+	}
+	if key.agent != "" {
+		outbound.Header.Set(api.DataAPIMCPAgentHeader, key.agent)
 	}
 	if req.Schema != "" {
 		outbound.Header.Set("Accept-Profile", req.Schema)

@@ -42,7 +42,8 @@ func TestSandboxJobTimelineSeparatesCommandAndReportOutcomes(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(sandboxproto.ExecResult{Handle: handle})
 	})
 	mux.HandleFunc("GET "+guestPath+"/exec/"+handle, func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: handle, ExitCode: 0}})
+		exitCode := 0
+		_ = json.NewEncoder(w).Encode(sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: handle, ExitCode: &exitCode}})
 	})
 	mux.HandleFunc("POST "+guestPath+"/workspace:persist", func(w http.ResponseWriter, r *http.Request) {
 		checkpoint, err := jobs.SandboxJob(r.Context(), account, jobID)

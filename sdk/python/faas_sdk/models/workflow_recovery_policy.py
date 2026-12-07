@@ -50,7 +50,7 @@ class WorkflowRecoveryPolicy:
     remain request-local."""
     hourly_execution_budget: int | Unset = UNSET
     """Required 1..100 for either automatic mode; zero or omitted in preview. Counts automatic job creation across
-    policy versions and automatic modes"""
+    policy versions and automatic modes, separately from preparation."""
     pause_after_failures: int | Unset = UNSET
     """Required 1..10 for either automatic mode; zero or omitted in preview. Consecutive proven failures pause
     automatic execution."""

@@ -17,16 +17,40 @@ can reuse them after the earlier attempt finishes. Removal, dependencies, declar
 environment keys, schedules, workers, images, migration commands, configuration
 snapshots and progressive rollout are unsupported in this first version.
 
-## Release the exact Compose images tested in CI
+## Release Compose images and source together
 
-For an existing HTTP image project with an active production release set,
-write the digests produced by CI into the `image:` fields of your Compose file.
-Use the full `registry/repository@sha256:…` reference for every workload.
-Each image must stay in its configured repository. Do not pass tags or change
-membership, commands, runtime configuration, or managed resource declarations
-in this release. Select a Compose-only directory without a `gregale.yaml`,
-`gregale.yml`, or `gregale.toml` at the workload or source root. Worker and
-migration releases are separate flows.
+An atomic release can include any mix of `build:` services, registry `image:`
+services and, with `--local-images`, images from your machine. Every service
+is staged at zero traffic and production switches only when all of them are
+ready. The project needs an active production release set.
+
+- **Tags are pinned.** For each `image:` tag, the CLI looks up the digest the
+  tag points to when it plans the release, prints `pinned <service> to …`, and
+  deploys exactly that digest even if the tag moves before the cutover. It
+  reads private registries with your `docker login` credentials, or the Docker
+  config `--docker-config` names; `--docker-config` also saves those
+  credentials to the project so Gregale can pull the images
+  ([registry credentials](registry-credentials.md#compose-projects)). A full `registry/repository@sha256:…`
+  reference needs no lookup. One release pins at most 64 tags, and each
+  service needs a unique name. Deploy the files you planned: if the uploaded
+  Compose file names a different image than the CLI pinned, the release is
+  refused.
+- **Check first.** `deploy check --atomic` pins tags the same way; add
+  `--local-images` to check the services you upload from your machine.
+- **Only images and source change.** Each image must stay in its configured
+  repository. Membership, commands, runtime configuration and managed
+  resource declarations cannot change in the same release. An image service's
+  directory must not hold a `gregale.yaml`, `gregale.yml` or `gregale.toml`.
+- **Workers and migrations.** `--workers` and `--migrate` work for image
+  services as for source services. An image service's migration comes from a
+  Compose service it waits for, or the root `Procfile` `release:` process.
+- **Datastores stay as they are.** A project with Compose datastores
+  (`postgres`, `redis`, `mysql`, …) releases atomically when the release
+  leaves them unchanged: the Compose file declares the same datastores as
+  your last normal deploy, and every database or cache Gregale provides is
+  already bound to the services that use it. Datastores Gregale does not
+  provide are listed with the usual warning. To add, remove or first set up a
+  datastore, deploy once without `--atomic`, then release atomically.
 
 ```sh
 gregale --non-interactive --json deploy check --project --project-slug shop --atomic --source=worktree

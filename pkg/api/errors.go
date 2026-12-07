@@ -91,18 +91,19 @@ func AsProblem(err error) *Problem {
 // §Conventions, UX spec §7). Every limit error carries the limit, the observed
 // value, and a docs URL so the surface never has to invent copy.
 type Problem struct {
-	RunBudget        *RunBudgetRefusal   `json:"run_budget,omitempty"`
-	ConditionField   string              `json:"condition_field,omitempty"`
-	ConditionIndex   *int                `json:"condition_index,omitempty"`
-	FieldExists      *bool               `json:"field_exists,omitempty"`
-	EntityKey        string              `json:"entity_key,omitempty"`
-	ExpectedVersion  *int64              `json:"expected_version,omitempty"`
-	CurrentVersion   *int64              `json:"current_version,omitempty"`
-	EntityExists     *bool               `json:"entity_exists,omitempty"`
-	MessageIndex     *int                `json:"message_index,omitempty"`
-	ExpectedSequence *int64              `json:"expected_sequence,omitempty"`
-	CurrentSequence  *int64              `json:"current_sequence,omitempty"`
-	BindingsCheck    *BindingCheckReport `json:"bindings_check,omitempty"`
+	EventLossPromotion *EventLossPromotionReport `json:"event_loss_promotion,omitempty"`
+	RunBudget          *RunBudgetRefusal         `json:"run_budget,omitempty"`
+	ConditionField     string                    `json:"condition_field,omitempty"`
+	ConditionIndex     *int                      `json:"condition_index,omitempty"`
+	FieldExists        *bool                     `json:"field_exists,omitempty"`
+	EntityKey          string                    `json:"entity_key,omitempty"`
+	ExpectedVersion    *int64                    `json:"expected_version,omitempty"`
+	CurrentVersion     *int64                    `json:"current_version,omitempty"`
+	EntityExists       *bool                     `json:"entity_exists,omitempty"`
+	MessageIndex       *int                      `json:"message_index,omitempty"`
+	ExpectedSequence   *int64                    `json:"expected_sequence,omitempty"`
+	CurrentSequence    *int64                    `json:"current_sequence,omitempty"`
+	BindingsCheck      *BindingCheckReport       `json:"bindings_check,omitempty"`
 	// CrossedReleases and RestorePoints explain rollback_crosses_release
 	// (ADR-1448).
 	CrossedReleases []RollbackCrossedRelease `json:"crossed_releases,omitempty"`
@@ -146,9 +147,9 @@ type Problem struct {
 	// DocsURL points the user at the single next action.
 	DocsURL string `json:"docs_url,omitempty"`
 	// RetryAfterSeconds is populated by SDK clients from the HTTP Retry-After
-	// header when it contains a delta in seconds. Keeping the value in the
-	// decoded Problem lets JSON-mode callers act on back-pressure without
-	// reaching into transport-specific response headers.
+	// header, including HTTP dates converted to a delay. Keeping the value
+	// in the decoded Problem lets JSON-mode callers act on back-pressure
+	// without reaching into transport-specific response headers.
 	RetryAfterSeconds *int64 `json:"retry_after_seconds,omitempty"`
 	// CheckoutURL is the provider-neutral hosted checkout URL for a paid
 	// upgrade. PaddleCheckoutURL remains below for backwards compatibility
@@ -1075,6 +1076,11 @@ const (
 	// with the same code. ADR-038 §Consequences Compatibility.
 	CodeSigInvalid       = "sig_invalid"
 	CodeNoRollbackTarget = "no_rollback_target"
+	// CodeLayerLost is returned by schedd when a developer deployment's app
+	// layer was handed off before its upload and its only copy is gone
+	// (ADR-20261204195146). The developer's next sync builds a new
+	// deployment.
+	CodeLayerLost = "layer_lost"
 	// CodeRollbackTargetNotFound is returned when the caller passes an
 	// explicit target_deployment_id that doesn't match any deployment of
 	// this app (or doesn't exist at all). Distinct from
@@ -1400,6 +1406,10 @@ const (
 	CodePlanJobRegistryCredentialNotAllowed = "plan_job_registry_credentials_not_allowed" // 403, Free
 	CodePlanJobRegistryCredentialQuota      = "plan_job_registry_credential_quota"        // 413, per-job cap reached
 	CodeJobRegistryCredentialNotFound       = "job_registry_credential_not_found"         // 400, DELETE absent
+	// ADR-20261205140000: project registry credentials and the deploy's
+	// pull check.
+	CodePlanProjectRegistryCredentialQuota = "plan_project_registry_credential_quota" // 413, per-project cap reached
+	CodeRegistryImageUnavailable           = "registry_image_unavailable"             // 422, an image: service cannot be pulled
 
 	// Plan-tier feature gates (M8 §6.5). Distinct from CodePlanLimit*
 	// because the failure mode is "your plan doesn't unlock this knob
@@ -2666,6 +2676,10 @@ func StatusForCode(code string) int {
 		return http.StatusRequestEntityTooLarge
 	case CodeJobRegistryCredentialNotFound:
 		return http.StatusBadRequest
+	case CodePlanProjectRegistryCredentialQuota:
+		return http.StatusRequestEntityTooLarge
+	case CodeRegistryImageUnavailable:
+		return http.StatusUnprocessableEntity
 	// ADR-098: data-placement hints (issue #395 mirror + Free gate).
 	// CodePlanDataUpstreamsNotAllowed = 402 (plan doesn't unlock the
 	// surface, like CodePlanWebhooksNotAllowed). CodePlanLimitDataUpstreams
@@ -3901,8 +3915,9 @@ func ErrDevSourceBaseMissing() *Problem {
 func ErrStatelessOnlyViolation(kind, detail string) *Problem {
 	return NewProblem(http.StatusUnprocessableEntity, CodeStatelessOnlyViolation,
 		"Stateless-only platform",
-		fmt.Sprintf("%s: %s — this platform is stateless in year one; "+
-			"use a managed service (S3/R2/Neon/Upstash/MongoDB Atlas).",
+		fmt.Sprintf("%s: %s — Gregale apps keep no data on local disk between wakes; "+
+			"put files in object storage (`gregale add bucket`) and databases in "+
+			"managed PostgreSQL (`gregale add postgres`, Hobby plan and up) or another hosted service.",
 			kind, detail)).
 		// Every WithDocs() in this file is sourced from
 		// docsBase (the package-local constant), which is
@@ -3911,6 +3926,18 @@ func ErrStatelessOnlyViolation(kind, detail string) *Problem {
 		// is added by PR-B (Wave 0, faas init + reference
 		// templates) — until then the URL 404s, consistent
 		// with every other docs URL in the file.
+		WithDocs(docsBase + "/storage")
+}
+
+// ErrStatelessDatastore is the stateless_only_violation for a deploy whose
+// image or final Dockerfile stage runs a datastore (postgres, redis, …).
+// detail already names the datastore and carries its remediation hint from
+// pkg/statefuldenylist, so unlike ErrStatelessOnlyViolation it adds no
+// generic managed-service advice that would repeat the hint.
+func ErrStatelessDatastore(kind, detail string) *Problem {
+	return NewProblem(http.StatusUnprocessableEntity, CodeStatelessOnlyViolation,
+		"Stateless-only platform",
+		fmt.Sprintf("%s: %s.", kind, detail)).
 		WithDocs(docsBase + "/storage")
 }
 
@@ -4816,6 +4843,11 @@ const (
 	// CodeWAFBlocked is the 403 a blocking kind=waf edge rule sends. It
 	// answered insufficient_scope, the API-key scope code (Hunt 33 H33-18).
 	CodeWAFBlocked = "waf_blocked"
+	// CodeWAFEmergencyNetworkLimited is the 429 a client network gets while
+	// it is over its share of an app's WAF emergency check budget and a
+	// block-mode emergency rule applies to the app (ADR-20261202210153
+	// amendment 4).
+	CodeWAFEmergencyNetworkLimited = "waf_emergency_network_limited"
 	// CodeRequestValidationFailed is the 422 a kind=validate edge
 	// rule emits when the inbound request body fails the customer's
 	// JSON Schema. Carries Problem.Errors (Cloudflare / Stripe shape)
@@ -6217,7 +6249,7 @@ func ErrAPIKeyExpired() *Problem {
 func ErrAPIKeyRevoked() *Problem {
 	return NewProblem(http.StatusUnauthorized, CodeAPIKeyRevoked,
 		"API key revoked",
-		"this API key has been revoked; create a new one with `gregale key create`").
+		"this API key has been revoked; sign in again with `gregale login` (or, for a CI or automation key, create a new one with `gregale key create`)").
 		WithDocs(docsBase + "/auth#expiry-and-rotation")
 }
 
@@ -6365,6 +6397,25 @@ func ErrPlanRegistryCredentialQuota(l Limits, observed int) *Problem {
 		"Per-app registry credential quota reached",
 		fmt.Sprintf("the %s plan caps private-registry credentials at %d per app; got %d. Delete one before adding another.", l.Plan, l.RegistryCredentialMax, observed)).
 		WithLimit(int64(l.RegistryCredentialMax), int64(observed)).
+		WithDocs(docsBase + "/registry-credentials")
+}
+
+// ErrPlanProjectRegistryCredentialQuota is returned when a project already
+// holds the plan's RegistryCredentialMax credentials (ADR-20261205140000).
+func ErrPlanProjectRegistryCredentialQuota(l Limits, observed int) *Problem {
+	return NewProblem(http.StatusRequestEntityTooLarge, CodePlanProjectRegistryCredentialQuota,
+		"Per-project registry credential quota reached",
+		fmt.Sprintf("the %s plan caps private-registry credentials at %d per project; got %d. Delete one before adding another.", l.Plan, l.RegistryCredentialMax, observed)).
+		WithLimit(int64(l.RegistryCredentialMax), int64(observed)).
+		WithDocs(docsBase + "/registry-credentials")
+}
+
+// ErrRegistryImageUnavailable is returned when a project deploy's check finds
+// that a registry refuses an image: service's pull or does not serve the
+// image (ADR-20261205140000). detail names each service, image and fix.
+func ErrRegistryImageUnavailable(detail string) *Problem {
+	return NewProblem(http.StatusUnprocessableEntity, CodeRegistryImageUnavailable,
+		"An image cannot be pulled", detail).
 		WithDocs(docsBase + "/registry-credentials")
 }
 
@@ -6910,7 +6961,7 @@ func ErrSidecarStatefulDenied(name, image string) *Problem {
 
 // ErrSidecarStatefulDeniedWithHint is the API-gate sidecar variant
 // of ErrSidecarStatefulDenied that surfaces the remediation hint
-// from pkg/statefuldenylist.Set ("use Neon", "use Upstash", …) in
+// from pkg/statefuldenylist.Set ("use Gregale managed PostgreSQL", "use Upstash", …) in
 // the RFC 7807 Detail field. The customer-facing copy is the hint
 // (so the dashboard / CLI can render actionable remediation);
 // name + image are present in the body so audit-log consumers can

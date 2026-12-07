@@ -47,6 +47,42 @@ func projectRequest(method, path, slug string, body []byte) (*http.Request, *htt
 	return req, httptest.NewRecorder()
 }
 
+func TestListAppDeploymentsIncludesActiveProductionGraphOnRequest(t *testing.T) {
+	srv, store, acct, project, app := newProjectLifecycleFixture(t)
+	manifest := app.Manifest
+	manifest.RevisionPinTTLSeconds = 3600
+	if _, err := store.UpdateApp(t.Context(), app.ID, state.UpdateAppParams{Manifest: &manifest}); err != nil {
+		t.Fatal(err)
+	}
+	deployment, err := store.CreateDeployment(t.Context(), state.Deployment{
+		AppID: app.ID, Scope: "production", ImageDigest: "sha256:graph", TrafficPercentExplicit: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkDeploymentLive(t.Context(), deployment.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PublishProjectReleaseSet(t.Context(), acct.ID, project.ID, "production", 1800, []state.ProjectReleaseMember{
+		{AppID: app.ID, DeploymentID: deployment.ID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		query, want string
+	}{
+		{},
+		{query: "?include_production_graph=true", want: deployment.ID},
+	} {
+		req, rec := projectRequest(http.MethodGet, "/v1/apps/"+app.Slug+"/deployments"+tc.query, app.Slug, nil)
+		srv.listAppDeployments(rec, req, acct)
+		var page api.DeploymentListResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); rec.Code != http.StatusOK || err != nil || page.ProductionGraphDeploymentID != tc.want {
+			t.Fatalf("deployment page %q = %d %s, want graph deployment %q", tc.query, rec.Code, rec.Body, tc.want)
+		}
+	}
+}
+
 func TestProjectLifecycleInspectUpdateAndDelete(t *testing.T) {
 	srv, store, acct, project, app := newProjectLifecycleFixture(t)
 

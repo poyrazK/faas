@@ -29,8 +29,8 @@ type SandboxTemplateSpec struct {
 	ReadyTimeoutSec int    `json:"ready_timeout_s,omitempty"`
 }
 
-// SandboxTemplatePin captures the build and boot commands selected for a job.
-type SandboxTemplatePin struct {
+// SandboxJobTemplateBuild captures the build and boot commands selected for a job.
+type SandboxJobTemplateBuild struct {
 	BuildID string `json:"build_id"`
 	SandboxTemplateSpec
 }

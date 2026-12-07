@@ -244,7 +244,8 @@ func TestSandboxJobReconnectsDownloadsAndRerunsPinnedCommit(t *testing.T) {
 		}
 		commandMu.Lock()
 		defer commandMu.Unlock()
-		commandResult = sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: "c0000000000000001", ExitCode: 7},
+		exitCode := 7
+		commandResult = sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: "c0000000000000001", ExitCode: &exitCode},
 			Stdout: stdout.Bytes(), Stderr: stderr.Bytes(), StdoutOffset: int64(stdout.Len()), StderrOffset: int64(stderr.Len())}
 		_ = json.NewEncoder(w).Encode(sandboxproto.ExecResult{Handle: commandResult.Handle})
 	}))

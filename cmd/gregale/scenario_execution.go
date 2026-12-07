@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/signal"
+	"strings"
 	"time"
 )
 
@@ -215,10 +216,58 @@ func printTestRunStart(plan testRunPlan, repeat int) {
 	_, _ = fmt.Fprintf(osStdout, "%s: starting local load (%d VUs, %s, attempt %d/%d)\n", label, cfg.VUs, budget, plan.Attempt, repeat)
 }
 
-func printTestRunResult(receipt testRunReceipt, repeat int) {
-	if receipt.Replay != nil {
-		_, _ = fmt.Fprintf(osStderr, "Replay available: gregale test replay --from REPORT.json --run-id %s --manifest MANIFEST.yaml\n", receipt.RunID)
+// testReplayManifestPath is this invocation's --manifest, for replay hints.
+var testReplayManifestPath string
+
+// printTestReplayHints names the replay command for each replayable failure,
+// after the reports are written so the command can point at the real file.
+// Without --report nothing was saved to replay from, so the hint says how to
+// save one instead; an interrupted run is not a failure worth replaying.
+func printTestReplayHints(results []testRunReceipt, reportPath string) {
+	if jsonOutput {
+		return
 	}
+	for _, receipt := range results {
+		if receipt.Replay == nil || receipt.Status == "passed" || strings.Contains(receipt.CleanupError, "run interrupted") {
+			continue
+		}
+		if reportPath == "" {
+			_, _ = fmt.Fprintf(osStderr, "To replay run %s later, rerun with --report PATH to save a replayable report\n", receipt.RunID)
+			continue
+		}
+		command := "gregale test replay --from " + quoteLogCommandArg(reportPath) + " --run-id " + receipt.RunID
+		if testReplayManifestPath != "" && testReplayManifestPath != "gregale-test.yaml" {
+			command += " --manifest " + quoteLogCommandArg(testReplayManifestPath)
+		}
+		_, _ = fmt.Fprintf(osStderr, "Replay: %s\n", command)
+	}
+}
+
+// testRunLabel describes one run the way printTestRunResult does, without the
+// attempt count.
+func testRunLabel(receipt testRunReceipt) string {
+	label := receipt.Profile
+	if receipt.Case != "" {
+		label += ", " + receipt.Case
+	}
+	if receipt.Attempt > 1 {
+		label += fmt.Sprintf(", attempt %d", receipt.Attempt)
+	}
+	return label
+}
+
+func firstLineSuffix(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return ": " + s
+}
+
+func printTestRunResult(receipt testRunReceipt, repeat int) {
 	if receipt.ReplayOf != "" {
 		_, _ = fmt.Fprintf(osStderr, "Replay of run %s\n", receipt.ReplayOf)
 	}
@@ -452,6 +501,21 @@ func finishTestRunReports(suite string, results []testRunReceipt, reportPath, ju
 	}
 	if suite != "" && !jsonOutput {
 		_, _ = fmt.Fprintf(osStdout, "suite %s: %d passed, %d failed, %d skipped\n", suite, passed, failed, skipped)
+	} else if len(results) > 1 && !jsonOutput {
+		_, _ = fmt.Fprintf(osStdout, "summary: %d passed, %d failed, %d skipped\n", passed, failed, skipped)
+	}
+	if !jsonOutput && (suite != "" || len(results) > 1) {
+		for _, receipt := range results {
+			if receipt.Status == "passed" || receipt.Status == "skipped" {
+				continue
+			}
+			_, _ = fmt.Fprintf(osStdout, "  failed: %s (%s)%s\n", receipt.Scenario, testRunLabel(receipt), firstLineSuffix(receipt.Error))
+		}
+	}
+	// A replay hint names the saved report, so it waits for every report to
+	// be written; an unsaved report would make the hint fail.
+	if len(outputErrors) == 0 {
+		printTestReplayHints(results, reportPath)
 	}
 	if err := errors.Join(outputErrors...); err != nil {
 		return printErr("Could not save test reports", &exitErr{msg: err.Error(), code: 1})

@@ -13,17 +13,25 @@ T = TypeVar("T", bound="DebugCompareRouteStats")
 
 @_attrs_define
 class DebugCompareRouteStats:
-    """Per-route latency stats for one side of the compare."""
+    """Per-route latency, 5xx counts, and slow-request counts for represented requests on both sides of the comparison."""
 
     route: str
     source_p50_ms: int | None | Unset = UNSET
     source_p95_ms: int | None | Unset = UNSET
     source_p99_ms: int | None | Unset = UNSET
     source_count: int | None | Unset = UNSET
+    source_server_errors: int | Unset = UNSET
+    """Represented 5xx responses. Omitted when this side has no error evidence."""
+    source_slow_requests: int | Unset = UNSET
+    """Represented source requests meeting the recorded latency cutoff. Omitted when this side has no samples."""
     mirror_p50_ms: int | None | Unset = UNSET
     mirror_p95_ms: int | None | Unset = UNSET
     mirror_p99_ms: int | None | Unset = UNSET
     mirror_count: int | None | Unset = UNSET
+    mirror_server_errors: int | Unset = UNSET
+    """Represented 5xx responses on the mirror deployment. Omitted when the mirror has no error evidence."""
+    mirror_slow_requests: int | Unset = UNSET
+    """Represented mirror requests meeting the recorded latency cutoff. Omitted when this side has no samples."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -53,6 +61,10 @@ class DebugCompareRouteStats:
         else:
             source_count = self.source_count
 
+        source_server_errors = self.source_server_errors
+
+        source_slow_requests = self.source_slow_requests
+
         mirror_p50_ms: int | None | Unset
         if isinstance(self.mirror_p50_ms, Unset):
             mirror_p50_ms = UNSET
@@ -77,6 +89,10 @@ class DebugCompareRouteStats:
         else:
             mirror_count = self.mirror_count
 
+        mirror_server_errors = self.mirror_server_errors
+
+        mirror_slow_requests = self.mirror_slow_requests
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -92,6 +108,10 @@ class DebugCompareRouteStats:
             field_dict["source_p99_ms"] = source_p99_ms
         if source_count is not UNSET:
             field_dict["source_count"] = source_count
+        if source_server_errors is not UNSET:
+            field_dict["source_server_errors"] = source_server_errors
+        if source_slow_requests is not UNSET:
+            field_dict["source_slow_requests"] = source_slow_requests
         if mirror_p50_ms is not UNSET:
             field_dict["mirror_p50_ms"] = mirror_p50_ms
         if mirror_p95_ms is not UNSET:
@@ -100,6 +120,10 @@ class DebugCompareRouteStats:
             field_dict["mirror_p99_ms"] = mirror_p99_ms
         if mirror_count is not UNSET:
             field_dict["mirror_count"] = mirror_count
+        if mirror_server_errors is not UNSET:
+            field_dict["mirror_server_errors"] = mirror_server_errors
+        if mirror_slow_requests is not UNSET:
+            field_dict["mirror_slow_requests"] = mirror_slow_requests
 
         return field_dict
 
@@ -144,6 +168,10 @@ class DebugCompareRouteStats:
 
         source_count = _parse_source_count(d.pop("source_count", UNSET))
 
+        source_server_errors = d.pop("source_server_errors", UNSET)
+
+        source_slow_requests = d.pop("source_slow_requests", UNSET)
+
         def _parse_mirror_p50_ms(data: object) -> int | None | Unset:
             if data is None:
                 return data
@@ -180,16 +208,24 @@ class DebugCompareRouteStats:
 
         mirror_count = _parse_mirror_count(d.pop("mirror_count", UNSET))
 
+        mirror_server_errors = d.pop("mirror_server_errors", UNSET)
+
+        mirror_slow_requests = d.pop("mirror_slow_requests", UNSET)
+
         debug_compare_route_stats = cls(
             route=route,
             source_p50_ms=source_p50_ms,
             source_p95_ms=source_p95_ms,
             source_p99_ms=source_p99_ms,
             source_count=source_count,
+            source_server_errors=source_server_errors,
+            source_slow_requests=source_slow_requests,
             mirror_p50_ms=mirror_p50_ms,
             mirror_p95_ms=mirror_p95_ms,
             mirror_p99_ms=mirror_p99_ms,
             mirror_count=mirror_count,
+            mirror_server_errors=mirror_server_errors,
+            mirror_slow_requests=mirror_slow_requests,
         )
 
         debug_compare_route_stats.additional_properties = d

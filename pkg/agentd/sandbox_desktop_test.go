@@ -26,6 +26,13 @@ func TestDesktopCommands(t *testing.T) {
 		{"another preset", agentstore.SandboxClaim{Preset: api.SandboxPresetUbuntu, DesktopResolution: "1280x800"}, "", false},
 		{"an image", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, ImageKey: "jobs/j.ext4", DesktopResolution: "1280x800"}, "", false},
 		{"shell text", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1280x800; reboot"}, "", false},
+		// adr: 20261204171327 §4 — the session's timezone and language.
+		{"locale", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1280x800",
+			Locale: agentstore.SessionLocale{Locale: "de-DE", Timezone: "Europe/Berlin"}},
+			"TZ=Europe/Berlin LANG=de_DE.UTF-8 LANGUAGE=de_DE gregale-desktop start --resolution 1280x800", true},
+		{"bad locale", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1280x800",
+			Locale: agentstore.SessionLocale{Timezone: "$(reboot)"}},
+			"gregale-desktop start --resolution 1280x800", true},
 	} {
 		start, ready, timeout, ok := desktopCommands(tc.claim)
 		if ok != tc.ok || start != tc.start {
@@ -66,7 +73,16 @@ func TestDesktopActionFrames(t *testing.T) {
 		t.Fatalf("element frame = %+v", d)
 	}
 	d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_tree", Args: agentstore.SandboxActionArgs{Scope: "all", App: "chromium"}})
-	if d.GetScope() != "all" || d.GetApp() != "chromium" {
+	if d.GetScope() != "all" || d.GetApp() != "chromium" || d.GetSettleMs() != 0 {
 		t.Fatalf("tree frame = %+v", d)
+	}
+	// An action that changes nothing waits for nothing unless asked
+	// (ADR-20261124075005 amendment 15).
+	if d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_screenshot"}); d.GetSettleMs() != 0 {
+		t.Fatalf("screenshot frame = %+v", d)
+	}
+	settle = 300
+	if d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_screenshot", Args: agentstore.SandboxActionArgs{SettleMS: &settle}}); d.GetSettleMs() != 300 {
+		t.Fatalf("screenshot frame with settle_ms = %+v", d)
 	}
 }

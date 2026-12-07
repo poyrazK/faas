@@ -124,7 +124,7 @@ func (h *Handler) applyEdgeRuleCache(w http.ResponseWriter, r *http.Request, app
 			rec.cacheCutoverHost, rec.cacheCutoverDeployment = host, key.DeploymentID
 		}
 	}
-	outcome, entry := h.lookupCacheWithStage(r.Context(), key, productionHost)
+	outcome, entry, reason := h.lookupCacheWithStage(r.Context(), key, productionHost)
 	// Also refuse entries captured before this origin veto was introduced.
 	if entry != nil && responseForbidsSharedCaching(http.Header(entry.header)) {
 		return false, rule
@@ -234,11 +234,13 @@ func (h *Handler) applyEdgeRuleCache(w http.ResponseWriter, r *http.Request, app
 		// responsibility of commit 13's
 		// applyEdgeRuleCacheStaleOnError wrapper (called
 		// from the gate-failure branch).
+		rec.cacheWakeReason = cacheWakeExpired
 		recordTrafficCache(r.Context(), "miss")
 		h.metricsIncCacheOutcome(app.ID, "miss")
 		return false, rule
 	case "":
 		// Miss. Fall through to the wake gate.
+		rec.cacheWakeReason = reason
 		recordTrafficCache(r.Context(), "miss")
 		h.metricsIncCacheOutcome(app.ID, "miss")
 		return false, rule

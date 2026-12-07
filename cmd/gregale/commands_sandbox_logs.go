@@ -93,7 +93,8 @@ func readSandboxLogs(ctx context.Context, session *sandboxSessionConnection, han
 			return 0, nil
 		}
 		if !out.Running && !hasOutput {
-			return sandboxCommandExitCode(out.ExitCode, out.Signal, false), nil
+			exitCode, _ := out.Exited()
+			return sandboxCommandExitCode(exitCode, out.Signal, false), nil
 		}
 		opts.stdoutOffset, opts.stderrOffset = out.StdoutOffset, out.StderrOffset
 		if !hasOutput {
@@ -112,7 +113,8 @@ func writeSandboxLogPage(id string, out sandboxproto.ExecOutput, follow bool) er
 			Signal: out.Signal, Stdout: string(out.Stdout), Stderr: string(out.Stderr),
 			StdoutOffset: out.StdoutOffset, StderrOffset: out.StderrOffset, Skipped: out.SkippedOutput}
 		if !out.Running {
-			page.ExitCode = &out.ExitCode
+			exitCode, _ := out.Exited()
+			page.ExitCode = &exitCode
 		}
 		if follow {
 			return writeNDJSON([]sandboxLogPage{page})

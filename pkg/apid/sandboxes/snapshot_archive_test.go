@@ -71,6 +71,14 @@ func TestSandboxArchiveLinkPrivacyAndExpiry(t *testing.T) {
 	if w := download(strings.SplitN(link.URL, "?", 2)[0], id); w.Code != http.StatusNotFound {
 		t.Fatalf("unsigned download = %d", w.Code)
 	}
+	f.store.snapshots[0].RequiresAppRead = true
+	if code := f.call(t, f.h.CreateArchiveLink, pro(), http.MethodPost, path, "", id, nil); code != http.StatusForbidden {
+		t.Fatalf("protected archive link = %d", code)
+	}
+	if w := download(link.URL, id); w.Code != http.StatusNotFound {
+		t.Fatalf("protected archive download = %d", w.Code)
+	}
+	f.store.snapshots[0].RequiresAppRead = false
 	f.now = expires
 	if w := download(link.URL, id); w.Code != http.StatusNotFound {
 		t.Fatalf("expired download = %d", w.Code)

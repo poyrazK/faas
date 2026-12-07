@@ -75,6 +75,11 @@ const cookieOnlyAdminStatusPath = "/v1/admin/status/incidents"
 const (
 	maxResponseBodyBytes  = int64(4 << 20)
 	maxAccountExportBytes = int64(1 << 30)
+	// A gateway observation can include a fully JSON-escaped content version.
+	// The response limits also reserve space for receipt and saved check metadata.
+	cacheGatewayObservationMaxBytes          = 1 << 10
+	cacheRefreshGroupRecheckMaxResponseBytes = int64(CacheRefreshMaxRoutes*TrafficRuntimeObservationMaxNodes*cacheGatewayObservationMaxBytes + (128 << 10))
+	cacheSavedCheckListMaxResponseBytes      = int64(CacheSavedChecksMaxPerApp * (TrafficRuntimeObservationMaxNodes*cacheGatewayObservationMaxBytes + (32 << 10)))
 	// rollbackRequestTimeout covers the server-side durability check for a
 	// historical rootfs. On an OCI cache miss apid downloads and hashes the
 	// signed layer before accepting the rollback; the normal 30s JSON timeout
@@ -233,7 +238,9 @@ func newClientTransport() http.RoundTripper {
 	if transport, ok := http.DefaultTransport.(*http.Transport); ok {
 		clone := transport.Clone()
 		clone.ResponseHeaderTimeout = DefaultClientTimeout
-		return agentReasonTransport{next: clone}
+		recheck := clone.Clone()
+		recheck.ResponseHeaderTimeout = CacheRefreshRecheckTimeout
+		return agentReasonTransport{next: clone, cacheRecheck: recheck}
 	}
 	return agentReasonTransport{next: http.DefaultTransport}
 }
@@ -580,6 +587,10 @@ func (c *Client) doReqWithSuccessAndResponseMeta(cli *http.Client, req *http.Req
 		switch out.(type) {
 		case *RouteCheckHistoryEntry, *AutomaticRouteCheck:
 			limit = RouteCheckHistoryEntryMaxBytes
+		case *CacheRefreshGroupRecheckResult:
+			limit = cacheRefreshGroupRecheckMaxResponseBytes
+		case *[]CacheSavedCheck:
+			limit = cacheSavedCheckListMaxResponseBytes
 		}
 	}
 	data, err := readBoundedResponse(resp, limit)
@@ -712,7 +723,14 @@ func apiErrorFromResponse(resp *http.Response, data []byte) error {
 	}
 	if ra := resp.Header.Get("Retry-After"); ra != "" {
 		p = *p.WithHeader("Retry-After", ra)
-		if seconds, err := strconv.ParseInt(strings.TrimSpace(ra), 10, 64); err == nil && seconds >= 0 {
+		value := strings.TrimSpace(ra)
+		if seconds, err := strconv.ParseInt(value, 10, 64); err == nil && seconds >= 0 {
+			p.RetryAfterSeconds = &seconds
+		} else if at, err := http.ParseTime(value); err == nil {
+			// HTTP dates have second precision. Round up so the client waits
+			// until the advertised time, even if the current second is partial.
+			seconds := max(at.Unix()-time.Now().Unix(), 0)
+			seconds = min(seconds, int64((1<<63-1)/time.Second))
 			p.RetryAfterSeconds = &seconds
 		}
 	}
@@ -2140,6 +2158,12 @@ func (c *Client) ScanProjectWithBindingEnvironment(
 	if err := writeProjectLocalImages(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build local images field: %w", err)
 	}
+	if err := writeProjectImagePins(ctx, w); err != nil {
+		return PlanResponse{}, fmt.Errorf("build image pins field: %w", err)
+	}
+	if err := writeProjectRegistryCredentials(ctx, w); err != nil {
+		return PlanResponse{}, fmt.Errorf("build registry credentials field: %w", err)
+	}
 	if err := w.Close(); err != nil {
 		return PlanResponse{}, fmt.Errorf("close multipart writer: %w", err)
 	}
@@ -2284,6 +2308,12 @@ func (c *Client) applyProjectPlan(
 	}
 	if err := writeProjectLocalImages(ctx, w); err != nil {
 		return ApplyResponse{}, fmt.Errorf("build local images field: %w", err)
+	}
+	if err := writeProjectImagePins(ctx, w); err != nil {
+		return ApplyResponse{}, fmt.Errorf("build image pins field: %w", err)
+	}
+	if err := writeProjectRegistryCredentials(ctx, w); err != nil {
+		return ApplyResponse{}, fmt.Errorf("build registry credentials field: %w", err)
 	}
 	if len(secrets) > 0 {
 		payload, err := json.Marshal(secrets)
@@ -3023,6 +3053,15 @@ func (c *Client) PatchDeploymentTrafficIfServing(ctx context.Context, id string,
 func (c *Client) PatchDeploymentTrafficIfServingWithMCPAccess(ctx context.Context, id string, percent int, servingID string, policy *MCPAccessPolicyExpectation) (DeploymentResponse, error) {
 	var out DeploymentResponse
 	err := c.doWithHeaders(ctx, "PATCH", "/v1/deployments/"+id+"/traffic", UpdateDeploymentTrafficRequest{TrafficPercent: percent, ExpectedServingDeploymentID: &servingID, ExpectedMCPAccessPolicy: policy}, &out, deploymentPromotionHeaders(ctx))
+	return out, err
+}
+
+// PromoteDeploymentWithEventLoss applies a server-side event loss budget at cutover.
+func (c *Client) PromoteDeploymentWithEventLoss(ctx context.Context, id string, servingID *string, policy EventLossPromotionPolicy) (DeploymentResponse, error) {
+	var out DeploymentResponse
+	err := c.do(ctx, "PATCH", "/v1/deployments/"+url.PathEscape(id)+"/traffic", UpdateDeploymentTrafficRequest{
+		TrafficPercent: 100, ExpectedServingDeploymentID: servingID, EventLossPolicy: &policy,
+	}, &out)
 	return out, err
 }
 
@@ -5643,6 +5682,21 @@ func (c *Client) DeleteAppRegistryCredential(ctx context.Context, slug, registry
 	return c.do(ctx, "DELETE", "/v1/apps/"+slug+"/registry-credentials?registry="+url.QueryEscape(registry), nil, nil)
 }
 
+// Project registry credentials (ADR-20261205140000): the same surface on a
+// project, whose apps use them for the hosts they hold none for.
+func (c *Client) ListProjectRegistryCredentials(ctx context.Context, slug string) (AppRegistryCredentialListResponse, error) {
+	var out AppRegistryCredentialListResponse
+	return out, c.do(ctx, "GET", "/v1/projects/"+url.PathEscape(slug)+"/registry-credentials", nil, &out)
+}
+func (c *Client) SetProjectRegistryCredential(ctx context.Context, slug, registry, username, password string) (AppRegistryCredentialResponse, error) {
+	var out AppRegistryCredentialResponse
+	return out, c.do(ctx, "PUT", "/v1/projects/"+url.PathEscape(slug)+"/registry-credentials",
+		PutAppRegistryCredentialRequest{Registry: registry, Username: username, Password: password}, &out)
+}
+func (c *Client) DeleteProjectRegistryCredential(ctx context.Context, slug, registry string) error {
+	return c.do(ctx, "DELETE", "/v1/projects/"+url.PathEscape(slug)+"/registry-credentials?registry="+url.QueryEscape(registry), nil, nil)
+}
+
 // Env vars (issue #395 / ADR-045). Plaintext by contract — values are
 // non-sensitive runtime config. Value never appears in the GET
 // response; only the key set + timestamps do (AppEnvResponse shape).
@@ -6358,6 +6412,10 @@ func (c *Client) ListLatestDeploymentsByApp(ctx context.Context) (LatestDeployme
 // ListAppDeployments returns one cursor page of deployments for slug. The
 // app-scoped route avoids making app-centric callers scan account-wide pages.
 func (c *Client) ListAppDeployments(ctx context.Context, slug, before string, limit int) (DeploymentListResponse, error) {
+	return c.listAppDeployments(ctx, slug, before, limit, false)
+}
+
+func (c *Client) listAppDeployments(ctx context.Context, slug, before string, limit int, includeProductionGraph bool) (DeploymentListResponse, error) {
 	var out DeploymentListResponse
 	q := url.Values{}
 	if before != "" {
@@ -6365,6 +6423,9 @@ func (c *Client) ListAppDeployments(ctx context.Context, slug, before string, li
 	}
 	if limit > 0 {
 		q.Set("limit", strconv.Itoa(limit))
+	}
+	if includeProductionGraph {
+		q.Set("include_production_graph", "true")
 	}
 	path := "/v1/apps/" + slug + "/deployments"
 	if encoded := q.Encode(); encoded != "" {
@@ -6998,6 +7059,17 @@ func (c *Client) TransferOrgOwnership(ctx context.Context, slug string, req Tran
 func (c *Client) MoveIntoOrg(ctx context.Context, slug string, req OrgMoveRequest) (OrgMoveResponse, error) {
 	var out OrgMoveResponse
 	return out, c.do(ctx, "POST", "/v1/orgs/"+slug+"/moves", req, &out)
+}
+
+// ConvertOrgToPersonal moves every project and standalone app of an
+// organization whose only member is the caller into the caller's personal
+// account, revokes the organization's API keys and deletes it
+// (ADR-20261204061753). DryRun lists what would move. The API takes it only
+// from a signed-in browser session, so an API-key client gets
+// browser_session_required.
+func (c *Client) ConvertOrgToPersonal(ctx context.Context, slug string, req OrgConvertRequest) (OrgConvertResponse, error) {
+	var out OrgConvertResponse
+	return out, c.do(ctx, "POST", "/v1/orgs/"+slug+"/convert", req, &out)
 }
 
 // AddOrgOwner makes an active member another owner (ADR-20261201201442).
@@ -8052,6 +8124,12 @@ func (c *Client) ListAppDebugRequestsWithOptions(ctx context.Context, slug strin
 	if opts.Route != "" {
 		q.Set("route", opts.Route)
 	}
+	if opts.ExactRoute {
+		q.Set("exact_route", "true")
+	}
+	if opts.WarmOnly {
+		q.Set("warm_only", "true")
+	}
 	if opts.DeploymentID != "" {
 		q.Set("deployment_id", opts.DeploymentID)
 	}
@@ -8151,6 +8229,12 @@ func (c *Client) ExportAppDebugRequestsWithInfo(ctx context.Context, slug string
 	}
 	if opts.Route != "" {
 		q.Set("route", opts.Route)
+	}
+	if opts.ExactRoute {
+		q.Set("exact_route", "true")
+	}
+	if opts.WarmOnly {
+		q.Set("warm_only", "true")
 	}
 	if opts.Format != "" {
 		q.Set("format", opts.Format)
@@ -8358,15 +8442,19 @@ func (c *Client) PatchAppsSlugDebugRegressions(ctx context.Context, slug string,
 // (empty = now). The response shape is stable across the dashboard
 // / API / CLI surfaces.
 func (c *Client) CompareAppDebugDeployments(ctx context.Context, slug, source, mirror, route, since, until string) (DebugCompareResponse, error) {
-	var out DebugCompareResponse
-	path := "/v1/apps/" + slug + "/debug/compare"
-	body := DebugCompareRequest{
+	return c.CompareAppDebugDeploymentWindows(ctx, slug, DebugCompareRequest{
 		Source: source,
 		Mirror: mirror,
 		Route:  route,
 		Since:  since,
 		Until:  until,
-	}
+	})
+}
+
+// CompareAppDebugDeploymentWindows reads a shared window or two cutover windows.
+func (c *Client) CompareAppDebugDeploymentWindows(ctx context.Context, slug string, body DebugCompareRequest) (DebugCompareResponse, error) {
+	var out DebugCompareResponse
+	path := "/v1/apps/" + url.PathEscape(slug) + "/debug/compare"
 	return out, c.do(ctx, "POST", path, body, &out)
 }
 

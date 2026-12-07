@@ -726,19 +726,20 @@ type FailedEventsData struct {
 // FailedEventPageItem is deliberately a display projection. Raw payload and
 // error detail are bounded by the handler before reaching the template.
 type FailedEventPageItem struct {
-	ID          string
-	AppSlug     string
-	Source      string
-	Origin      string
-	ErrorKind   string
-	Payload     string
-	Headers     string
-	ErrorDetail string
-	RetryCount  int
-	FirstFailed string
-	LastFailed  string
-	ReplayedAt  string
-	Status      string
+	ID             string
+	EventDetailURL string
+	AppSlug        string
+	Source         string
+	Origin         string
+	ErrorKind      string
+	Payload        string
+	Headers        string
+	ErrorDetail    string
+	RetryCount     int
+	FirstFailed    string
+	LastFailed     string
+	ReplayedAt     string
+	Status         string
 	// Replayable is false for an entry replay cannot redrive (event_route);
 	// it can only be discarded.
 	Replayable bool
@@ -4033,7 +4034,7 @@ type StatelessClosedPath struct {
 // without re-importing imaged's StatefulBaseImageDenylist (which
 // would couple the dashboard to the build pipeline).
 var StatelessDenylist = []StatelessDenylistEntry{
-	{Name: "postgres", Hint: "use Neon (https://neon.tech) or Supabase Postgres"},
+	{Name: "postgres", Hint: "use Gregale managed PostgreSQL on the Hobby plan and up (gregale add postgres --app <slug>), or Neon (https://neon.tech) or Supabase Postgres"},
 	{Name: "redis", Hint: "use Upstash Redis (https://upstash.com)"},
 	{Name: "mysql", Hint: "use PlanetScale (https://planetscale.com)"},
 	{Name: "mariadb", Hint: "use PlanetScale (https://planetscale.com)"},

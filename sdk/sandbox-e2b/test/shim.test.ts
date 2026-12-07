@@ -281,6 +281,24 @@ test('Sandbox.create caps the session\'s actions', async () => {
   assert.deepEqual(fake.created, { preset: 'codex', max_actions: 40 });
 });
 
+test('Sandbox.create sets the device and user agent', async () => {
+  // adr: 20261205144118 §1, §4
+  const { fake, opts } = setup();
+  await Sandbox.create('base', { ...opts, device: 'pixel-8', userAgent: 'UA/{chrome}' });
+  assert.deepEqual(fake.created, { preset: 'codex', device: 'pixel-8', user_agent: 'UA/{chrome}' });
+  await Sandbox.create('base', { ...opts, viewport: { width: 768, height: 1024, scale: 2, mobile: true } });
+  assert.deepEqual(fake.created, { preset: 'codex', viewport: { width: 768, height: 1024, scale: 2, mobile: true } });
+});
+
+test('Sandbox.create sets the locale, timezone and location', async () => {
+  // adr: 20261204171327 §1, §5
+  const { fake, opts } = setup();
+  await Sandbox.create('base', { ...opts, locale: 'de-DE', timezone: 'Europe/Berlin', geolocation: { latitude: 52.52, longitude: 13.405 } });
+  assert.deepEqual(fake.created, {
+    preset: 'codex', locale: 'de-DE', timezone: 'Europe/Berlin', geolocation: { latitude: 52.52, longitude: 13.405 },
+  });
+});
+
 test('foreground commands answer results, stream to callbacks and throw on failure', async () => {
   const { fake, opts } = setup();
   const sbx = await Sandbox.create(opts);

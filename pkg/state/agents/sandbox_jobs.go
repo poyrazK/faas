@@ -48,7 +48,7 @@ type SandboxJobInput struct {
 	SecretBindings   []api.SandboxJobSecretBinding  `json:"secret_bindings,omitempty"`
 	EffectiveNetwork *api.SandboxNetwork            `json:"effective_network,omitempty"`
 	TemplateID       string                         `json:"template_id,omitempty"`
-	TemplateBuild    *SandboxTemplatePin            `json:"template_build,omitempty"`
+	TemplateBuild    *SandboxJobTemplateBuild       `json:"template_build,omitempty"`
 	RerunOf          string                         `json:"rerun_of,omitempty"`
 	WorkspaceSource  *api.SandboxJobWorkspaceSource `json:"workspace_source,omitempty"`
 	SourceSnapshot   *api.SandboxSnapshot           `json:"source_snapshot,omitempty"`

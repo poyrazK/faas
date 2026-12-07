@@ -64,7 +64,8 @@ def sync_detailed(
     """Delete rows through MCP data tools
 
      Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete
-    category). A filter is required.
+    category). A filter is required. An API key needs both deploy:write and data:read, because the
+    answer carries the deleted rows.
 
     Args:
         slug (str):
@@ -99,7 +100,8 @@ def sync(
     """Delete rows through MCP data tools
 
      Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete
-    category). A filter is required.
+    category). A filter is required. An API key needs both deploy:write and data:read, because the
+    answer carries the deleted rows.
 
     Args:
         slug (str):
@@ -129,7 +131,8 @@ async def asyncio_detailed(
     """Delete rows through MCP data tools
 
      Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete
-    category). A filter is required.
+    category). A filter is required. An API key needs both deploy:write and data:read, because the
+    answer carries the deleted rows.
 
     Args:
         slug (str):
@@ -162,7 +165,8 @@ async def asyncio(
     """Delete rows through MCP data tools
 
      Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete
-    category). A filter is required.
+    category). A filter is required. An API key needs both deploy:write and data:read, because the
+    answer carries the deleted rows.
 
     Args:
         slug (str):

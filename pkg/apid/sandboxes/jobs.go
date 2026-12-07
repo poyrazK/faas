@@ -160,6 +160,9 @@ func (h *Handler) prepareJobSource(ctx context.Context, acct state.Account, req 
 		if err != nil {
 			return err
 		}
+		if snapshot.RequiresAppRead {
+			return agentstore.ErrSnapshotUnavailable
+		}
 		if snapshot.SandboxID != uuid.Nil.String() {
 			confidential, err := h.sandboxJobUsesSecrets(ctx, acct.ID, snapshot.SandboxID)
 			if err != nil {
@@ -184,21 +187,29 @@ func (h *Handler) prepareJobSource(ctx context.Context, acct state.Account, req 
 func (h *Handler) jobAdmission(ctx context.Context, acct state.Account, lifetime int, req *agentstore.SandboxJobInput) (agentstore.SandboxAdmission, *api.Problem) {
 	body := createBody{CreateSandboxRequest: api.CreateSandboxRequest{
 		Kind: api.SandboxKindEphemeral, LifetimeS: lifetime, SnapshotID: req.SnapshotID, Template: req.Template, Network: req.Network,
-	}, pinTemplate: true}
+	}}
 	if req.Template == "" {
 		body.Preset = "codex"
 	}
-	if req.TemplateBuild != nil {
-		// Validate the session shape without resolving the name again. The store
-		// checks that the original build still belongs to the original template.
-		a, prob := h.admission(ctx, acct, body)
-		a.ImageRef = api.SandboxTemplateRefPrefix + req.Template
-		a.TemplateID, a.TemplateBuild = req.TemplateID, req.TemplateBuild
+	if prob := h.platformImage(&body); prob != nil {
+		return agentstore.SandboxAdmission{}, prob
+	}
+	a, prob := h.admission(ctx, acct, body)
+	if prob != nil || req.Template == "" {
 		return a, prob
 	}
-	a, prob := h.createAdmission(ctx, acct, &body)
-	req.TemplateID, req.TemplateBuild = a.TemplateID, a.TemplateBuild
-	return a, prob
+	if req.TemplateBuild == nil {
+		t, prob := h.readyTemplate(ctx, acct, req.Template)
+		if prob != nil {
+			return a, prob
+		}
+		req.TemplateID = t.ID
+		req.TemplateBuild = &agentstore.SandboxJobTemplateBuild{BuildID: t.LiveDeploymentID, SandboxTemplateSpec: t.SandboxTemplateSpec}
+	}
+	// The store checks that the recorded build still belongs to the template.
+	a.ImageRef = api.SandboxTemplateRefPrefix + req.Template
+	a.TemplateID, a.TemplateBuild = req.TemplateID, req.TemplateBuild
+	return a, nil
 }
 
 func (h *Handler) ListJobs(w http.ResponseWriter, r *http.Request, acct state.Account) {

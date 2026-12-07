@@ -643,10 +643,21 @@ type Command struct {
 	Argv    []string `json:"argv"`
 	Running bool     `json:"running"`
 	// TTY: the command runs on a terminal, whose output is all stdout.
-	TTY           bool  `json:"tty,omitempty"`
-	ExitCode      int   `json:"exit_code,omitempty"`
+	TTY bool `json:"tty,omitempty"`
+	// ExitCode is set once the command has finished, 0 included: an int
+	// with omitempty dropped a successful exit, so a client waiting for
+	// exit_code beside running:false never saw one.
+	ExitCode      *int  `json:"exit_code,omitempty"`
 	Signal        int   `json:"signal,omitempty"`
 	StartedAtUnix int64 `json:"started_at_unix_ms"`
+}
+
+// Exited reports the command's exit code, and whether it has finished.
+func (c Command) Exited() (int, bool) {
+	if c.ExitCode == nil {
+		return 0, false
+	}
+	return *c.ExitCode, true
 }
 
 // ExecList answers exec_list.

@@ -129,6 +129,9 @@ func (h *Handler) readJobPatchSnapshot(r *http.Request, acct state.Account, job 
 	if err != nil {
 		return nil, empty, err
 	}
+	if snap.RequiresAppRead {
+		return nil, empty, patchSnapshotUnavailable(role)
+	}
 	confidential, err := h.sandboxJobUsesSecrets(ctx, acct.ID, snap.SandboxID)
 	if err != nil {
 		return nil, empty, api.ErrCapacity("sandbox archive authorization is unavailable")

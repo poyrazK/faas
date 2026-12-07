@@ -318,7 +318,11 @@ func (s *PgStore) ReconcileSafeProjectSubmission(ctx context.Context, accountID,
 		if !validProgressiveRelease(safe) {
 			return nil, ErrConflict
 		}
-		release, err := publishProjectReleaseSetTx(withReleaseAdditionChange(ctx, attemptID, safe, false), tx, accountID, r.Apply.ProjectID, "production", &safe.PreviousReleaseID, nil, safe.TTLSeconds, members, false, nil)
+		publishCtx := withReleaseAdditionChange(ctx, attemptID, safe, false)
+		if progressiveRelease(safe) {
+			publishCtx = context.WithValue(publishCtx, projectEventCanaryStageKey{}, true)
+		}
+		release, err := publishProjectReleaseSetTx(publishCtx, tx, accountID, r.Apply.ProjectID, "production", &safe.PreviousReleaseID, nil, safe.TTLSeconds, members, false, nil)
 		if errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) {
 			status, message = "conflicted", "The active release or project membership changed; production was not switched by this attempt."
 		} else if err != nil {

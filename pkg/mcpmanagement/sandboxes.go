@@ -123,6 +123,7 @@ type createSandboxArgs struct {
 	Resolution   string                      `json:"resolution,omitempty" jsonschema:"A desktop's screen, WIDTHxHEIGHT from 640x480 to 1920x1080; default 1024x768"`
 	Browser      bool                        `json:"browser,omitempty" jsonschema:"Run a browser in the session (a codex, opencode or claude-code preset with ram_mb 1024 or more) and drive it with the gregale_sandbox_browser_ tools"`
 	EgressProxy  string                      `json:"egress_proxy,omitempty" jsonschema:"Name of one of the account's egress proxies a browser session with network web leaves through (paid plans)"`
+	Dialogs      string                      `json:"dialogs,omitempty" jsonschema:"How a browser session answers pages' JavaScript dialogs: accept, dismiss, or leave them for gregale_sandbox_browser_handle_dialog; OK on alerts and Cancel on questions by default"`
 	Checkout     *api.SandboxCheckoutRequest `json:"checkout,omitempty" jsonschema:"Optionally import source from a connected GitHub repository when the sandbox becomes ready"`
 	WaitSeconds  *int                        `json:"wait_seconds,omitempty" jsonschema:"Wait up to this many seconds (0 to 45) for the session to be ready; default 20"`
 }
@@ -517,7 +518,10 @@ func (m *management) createSandbox(ctx context.Context, a createSandboxArgs) (an
 	}
 	req := api.CreateSandboxRequest{Preset: a.Preset, Image: a.Image, Template: a.Template, Kind: a.Kind, RAMMB: a.RAMMB,
 		VCPU: a.VCPU, VolumeGB: a.VolumeGB, IdleTimeoutS: a.IdleTimeoutS, LifetimeS: a.LifetimeS, Labels: a.Labels, SnapshotID: a.SnapshotID, Resolution: a.Resolution,
-		Browser: a.Browser}
+		Browser: a.Browser, Dialogs: a.Dialogs}
+	if a.Dialogs != "" && (!a.Browser || !api.ValidSandboxBrowserDialogs(a.Dialogs)) {
+		return nil, invalid("invalid_argument", "dialogs goes with browser: true and is accept, dismiss or leave")
+	}
 	switch a.Network {
 	case "":
 	case api.SandboxNetworkNone, api.SandboxNetworkRegistries, api.SandboxNetworkWeb:
@@ -774,7 +778,9 @@ func sandboxCommandView(c sandboxproto.Command) map[string]any {
 		v["tty"] = true
 	}
 	if !c.Running {
-		v["exit_code"] = c.ExitCode
+		// A guest from before exit codes became optional omits 0.
+		code, _ := c.Exited()
+		v["exit_code"] = code
 		if c.Signal != 0 {
 			v["signal"] = c.Signal
 		}

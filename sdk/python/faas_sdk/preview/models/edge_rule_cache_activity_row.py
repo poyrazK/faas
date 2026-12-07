@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.edge_rule_cache_wake_reasons import EdgeRuleCacheWakeReasons
+
 
 T = TypeVar("T", bound="EdgeRuleCacheActivityRow")
 
@@ -27,6 +31,8 @@ class EdgeRuleCacheActivityRow:
     """Public GET requests eligible for this cache rule."""
     route_wakes: int | Unset = UNSET
     """App wakes admitted by eligible GET requests."""
+    route_wake_reasons: EdgeRuleCacheWakeReasons | Unset = UNSET
+    """Sampled reasons for eligible GET requests that admitted a wake."""
     wake_refilled: int | Unset = UNSET
     """Responses stored after a normal app wake."""
     wake_refill_skipped: int | Unset = UNSET
@@ -54,6 +60,10 @@ class EdgeRuleCacheActivityRow:
 
         route_wakes = self.route_wakes
 
+        route_wake_reasons: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.route_wake_reasons, Unset):
+            route_wake_reasons = self.route_wake_reasons.to_dict()
+
         wake_refilled = self.wake_refilled
 
         wake_refill_skipped = self.wake_refill_skipped
@@ -78,6 +88,8 @@ class EdgeRuleCacheActivityRow:
             field_dict["eligible_gets"] = eligible_gets
         if route_wakes is not UNSET:
             field_dict["route_wakes"] = route_wakes
+        if route_wake_reasons is not UNSET:
+            field_dict["route_wake_reasons"] = route_wake_reasons
         if wake_refilled is not UNSET:
             field_dict["wake_refilled"] = wake_refilled
         if wake_refill_skipped is not UNSET:
@@ -91,6 +103,8 @@ class EdgeRuleCacheActivityRow:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.edge_rule_cache_wake_reasons import EdgeRuleCacheWakeReasons
+
         d = dict(src_dict)
         rule_id = d.pop("rule_id")
 
@@ -107,6 +121,13 @@ class EdgeRuleCacheActivityRow:
         eligible_gets = d.pop("eligible_gets", UNSET)
 
         route_wakes = d.pop("route_wakes", UNSET)
+
+        _route_wake_reasons = d.pop("route_wake_reasons", UNSET)
+        route_wake_reasons: EdgeRuleCacheWakeReasons | Unset
+        if isinstance(_route_wake_reasons, Unset):
+            route_wake_reasons = UNSET
+        else:
+            route_wake_reasons = EdgeRuleCacheWakeReasons.from_dict(_route_wake_reasons)
 
         wake_refilled = d.pop("wake_refilled", UNSET)
 
@@ -125,6 +146,7 @@ class EdgeRuleCacheActivityRow:
             bypass_request=bypass_request,
             eligible_gets=eligible_gets,
             route_wakes=route_wakes,
+            route_wake_reasons=route_wake_reasons,
             wake_refilled=wake_refilled,
             wake_refill_skipped=wake_refill_skipped,
             wake_refill_origin_requests=wake_refill_origin_requests,

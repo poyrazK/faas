@@ -135,10 +135,10 @@ export class Desktop extends Sandbox {
     return bytes;
   }
 
-  async #click(button: MouseButton, x?: number, y?: number, double = false): Promise<void> {
+  async #click(button: MouseButton, x?: number, y?: number, times: '' | '--double' | '--triple' = ''): Promise<void> {
     if ((x === undefined) !== (y === undefined)) throw new InvalidArgumentError('pass both x and y, or neither');
     const at = x === undefined ? await this.getCursorPosition() : { x, y: y as number };
-    await this.#run(['click', coord('x', at.x), coord('y', at.y), '--button', button, ...(double ? ['--double'] : [])]);
+    await this.#run(['click', coord('x', at.x), coord('y', at.y), '--button', button, ...(times ? [times] : [])]);
   }
 
   /** Clicks at (x, y), or where the pointer is. */
@@ -155,7 +155,12 @@ export class Desktop extends Sandbox {
   }
 
   async doubleClick(x?: number, y?: number): Promise<void> {
-    await this.#click('left', x, y, true);
+    await this.#click('left', x, y, '--double');
+  }
+
+  /** Clicks three times at (x, y), or where the pointer is: selects a line or a field. */
+  async tripleClick(x?: number, y?: number): Promise<void> {
+    await this.#click('left', x, y, '--triple');
   }
 
   async moveMouse(x: number, y: number): Promise<void> {

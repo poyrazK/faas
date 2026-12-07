@@ -31,7 +31,7 @@ func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 	const templateID = "28c9f53f-cdaf-4f39-bdf7-1c2ac137b58d"
 	const buildID = "b8d15bc4-3a49-41be-b657-75cab9a13429"
 	const workdir = "/workspace/checkout-working/project"
-	template := &agentstore.SandboxTemplatePin{BuildID: buildID}
+	template := &agentstore.SandboxJobTemplateBuild{BuildID: buildID}
 	original := agentstore.SandboxJob{ID: origin, AccountID: account, State: api.SandboxJobFailed, Request: agentstore.SandboxJobInput{
 		CreateSandboxJobRequest: api.CreateSandboxJobRequest{
 			SandboxCheckoutRequest: api.SandboxCheckoutRequest{Repository: "octocat/private", Ref: "main"},

@@ -15,7 +15,7 @@ import (
 func TestSandboxJobHistoryScopesFiltersAndPages(t *testing.T) {
 	pool := open(t)
 	ctx := t.Context()
-	raw, err := migrations.FS.ReadFile("20261206161800100_sandbox_job_history_index.sql")
+	raw, err := migrations.FS.ReadFile("20261207153217200_sandbox_job_history_index.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

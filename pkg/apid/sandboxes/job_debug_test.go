@@ -76,7 +76,7 @@ func TestSandboxJobDebugAdmitsPinnedSource(t *testing.T) {
 				Command:                []string{"original-command-canary"},
 				Secrets:                []api.SandboxJobSecretRef{{Env: "SECRET", Reference: "demo/test/PROVIDER_TOKEN"}},
 				Template:               "dev", Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb, Allow: []string{"packages.example.com"}},
-			}, TemplateID: templateID, TemplateBuild: &agentstore.SandboxTemplatePin{BuildID: buildID}}
+			}, TemplateID: templateID, TemplateBuild: &agentstore.SandboxJobTemplateBuild{BuildID: buildID}}
 			progress := agentstore.SandboxJobProgress{
 				Checkout: &api.SandboxCheckout{CommitSHA: checkoutSHA},
 				Archive:  &api.PersistSandboxWorkspaceResponse{SnapshotID: "old-result-archive"},

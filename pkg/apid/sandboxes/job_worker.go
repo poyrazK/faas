@@ -161,7 +161,7 @@ func (h *Handler) checkoutJob(ctx context.Context, job *agentstore.SandboxJob, a
 	}
 	narrow, cancel := context.WithTimeout(ctx, api.SandboxCheckoutTimeout)
 	defer cancel()
-	checkout, prob := h.checkout(narrow, acct, job.SandboxID, job.Request.SandboxCheckoutRequest)
+	checkout, prob := h.checkout(narrow, acct, job.SandboxID, job.Request.SandboxCheckoutRequest, false)
 	if prob != nil {
 		h.finishJob(job, api.SandboxJobFailed, prob)
 		return nil
@@ -245,7 +245,9 @@ func (h *Handler) pollJobCommand(ctx context.Context, job *agentstore.SandboxJob
 	if out.Running || len(out.Stdout)+len(out.Stderr) == page && !logs.Truncated {
 		return nil
 	}
-	job.Progress.ExitCode = &out.ExitCode
+	// Older guests omitted zero exit codes from finished command results.
+	exitCode, _ := out.Exited()
+	job.Progress.ExitCode = &exitCode
 	job.Progress.Signal = out.Signal
 	outcome := jobCommandOutcome(job)
 	now := h.now()

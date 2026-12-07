@@ -128,9 +128,14 @@ func ensureManifestRedisCache(ctx context.Context, client manifestRedisClient, s
 	cache, exists := byName[name]
 	switch {
 	case !exists && dependency.Create == nil:
-		return fmt.Errorf("gregale.yaml binds Redis cache %q to %s, but no cache has that name; add `create: true` under it, or create it with `gregale redis create %s`", name, slug, name)
+		// The name may belong to an app that is not a cache; creating it
+		// then answers "name taken" (prod hunt 2026-12-05), so say so.
+		return fmt.Errorf("gregale.yaml binds Redis cache %q to %s, but no cache has that name; add `create: true` under it, or create it with `gregale redis create %s` (if an app already uses the name, pick another cache name)", name, slug, name)
 	case !exists:
 		created, err := client.CreateRedisCache(ctx, dependency.Create.Request(name))
+		if problemStatus(err) == http.StatusConflict {
+			return fmt.Errorf("create Redis cache %s for %s: an app that is not a Redis cache already uses the name %q; name the cache something else in gregale.yaml: %w", name, slug, name, err)
+		}
 		if err != nil {
 			return fmt.Errorf("create Redis cache %s for %s: %w", name, slug, err)
 		}

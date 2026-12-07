@@ -32,6 +32,8 @@ func TestOrgOwnerActionPages(t *testing.T) {
 		{path: base + "/move?kind=app&name=api&from=acme", status: http.StatusOK, want: "Move app api"},
 		{path: base + "/move?kind=database&name=shop", status: http.StatusBadRequest},
 		{path: base + "/move?kind=app&name=api&from=Not_A_Slug", status: http.StatusBadRequest},
+		// ADR-20261204061753: the convert confirm page.
+		{path: base + "/convert", status: http.StatusOK, want: "Convert to a personal account"},
 	} {
 		rec := e.DoWithCookie(t, http.MethodGet, tc.path, cookie)
 		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.want) {

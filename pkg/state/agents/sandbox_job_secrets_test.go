@@ -55,7 +55,7 @@ func TestSandboxJobSecretDispatchRotationAndRevocation(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO project_environments (id, account_id, slug) VALUES ($1, $2, 'test')", env.environment, account); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := migrations.FS.ReadFile("20261206170000100_sandbox_job_secrets.sql")
+	raw, err := migrations.FS.ReadFile("20261207153217500_sandbox_job_secrets.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

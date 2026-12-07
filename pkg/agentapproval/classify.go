@@ -29,6 +29,10 @@ const (
 	// app and the write targets its production scope (?scope= or
 	// ?environment= empty, default or production).
 	TargetAppConfig
+	// TargetIssue: gated whatever the app, but only when the {issue_id}
+	// issue of the {slug} app exists; a missing one is the handler's 404,
+	// not a request for a person to approve (Issues hunt r127).
+	TargetIssue
 )
 
 // Rule is the classification of one route.
@@ -402,6 +406,8 @@ func classify(pattern string) (Rule, bool) {
 	switch {
 	case undoRoutes[key]:
 		return Rule{Category: api.AgentApprovalUndo}, true
+	case key == "DELETE /v1/apps/{}/issues/{}":
+		return Rule{Category: api.AgentApprovalDelete, Target: TargetIssue}, true
 	case method == "DELETE" || destructivePosts[key]:
 		return Rule{Category: api.AgentApprovalDelete}, true
 	case billing[key] || (billingPath.MatchString(path) && !strings.HasSuffix(path, "/preview") && !strings.HasSuffix(path, "/portal")):

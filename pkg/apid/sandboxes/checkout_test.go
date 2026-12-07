@@ -78,6 +78,11 @@ func TestCheckoutPublishesVerifiedSource(t *testing.T) {
 		published = dir
 		return nil
 	}
+	f.store.sessions[0].RequiresAppRead = true
+	if code := f.call(t, f.h.Checkout, pro(), http.MethodPost, "", checkoutRequest, sb.ID, nil); code != http.StatusForbidden || published != "" {
+		t.Fatalf("protected checkout = %d, directory %q", code, published)
+	}
+	f.store.sessions[0].RequiresAppRead = false
 	var got api.SandboxCheckout
 	code = f.call(t, f.h.Checkout, pro(), http.MethodPost, "", checkoutRequest, sb.ID, &got)
 	if code != http.StatusOK || !strings.HasPrefix(published, "checkout-") || got.SandboxID != sb.ID ||

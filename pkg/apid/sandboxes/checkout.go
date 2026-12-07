@@ -49,7 +49,7 @@ func (h *Handler) Checkout(w http.ResponseWriter, r *http.Request, acct state.Ac
 	ctx, cancel := context.WithTimeout(r.Context(), api.SandboxCheckoutTimeout)
 	defer cancel()
 	id := r.PathValue("id")
-	result, prob := h.checkout(ctx, acct, id, req)
+	result, prob := h.checkout(ctx, acct, id, req, CanAccessLinkedApp(r, acct))
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -57,7 +57,7 @@ func (h *Handler) Checkout(w http.ResponseWriter, r *http.Request, acct state.Ac
 	httpkit.WriteJSON(w, http.StatusOK, result)
 }
 
-func (h *Handler) checkout(ctx context.Context, acct state.Account, id string, req api.SandboxCheckoutRequest) (api.SandboxCheckout, *api.Problem) {
+func (h *Handler) checkout(ctx context.Context, acct state.Account, id string, req api.SandboxCheckoutRequest, appReadAllowed bool) (api.SandboxCheckout, *api.Problem) {
 	var out api.SandboxCheckout
 	if h.OpenCheckout == nil || h.PublishCheckout == nil {
 		return out, api.ErrCapacity("connected repository checkout is unavailable on this control-plane host")
@@ -65,6 +65,9 @@ func (h *Handler) checkout(ctx context.Context, acct state.Account, id string, r
 	sb, err := h.Store.Sandbox(ctx, acct.ID, id)
 	if err != nil {
 		return out, h.problem(acct, "sandbox.checkout", err)
+	}
+	if sb.RequiresAppRead && !appReadAllowed {
+		return out, linkedAppAccessDenied()
 	}
 	if agentstore.SandboxTerminal(sb.State) || sb.CloseRequestedAt != nil {
 		return out, h.problem(acct, "sandbox.checkout", agentstore.ErrSandboxNotLive)

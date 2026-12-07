@@ -210,7 +210,7 @@ func (h *Handler) refillCacheRoute(r *http.Request, app App, rule *EdgeRuleCache
 	}
 	key := responseCacheKeyForRequest(r, app.ID, target.DeploymentID, rule)
 	host := hostname(r.Host)
-	_, entry := h.lookupCacheWithStage(ctx, key, host)
+	_, entry, _ := h.lookupCacheWithStage(ctx, key, host)
 	refreshAhead := min(10*time.Second, time.Duration(rule.MaxAgeSeconds)*time.Second/4)
 	if entry != nil && (entry.key.PublicationRevision != 0 || entry.productionHost != "" ||
 		entry.freshUntil.After(time.Now().Add(refreshAhead))) {

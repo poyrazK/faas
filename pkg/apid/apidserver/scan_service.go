@@ -53,6 +53,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/projectmigration"
 	"github.com/onebox-faas/faas/pkg/apid/projectselection"
 	"github.com/onebox-faas/faas/pkg/apid/projectsetup"
+	"github.com/onebox-faas/faas/pkg/apid/registrycreds"
 	"github.com/onebox-faas/faas/pkg/apid/release"
 	"github.com/onebox-faas/faas/pkg/apid/resourcelabels"
 	"github.com/onebox-faas/faas/pkg/apid/serviceadditions"
@@ -117,10 +118,19 @@ type scanPlanRequest struct {
 	// LocalImages maps each service `deploy --local-images` supplies from
 	// local Docker to its staged upload ID; a scan sends empty IDs
 	// (ADR-20261130140000).
-	LocalImages  map[string]string
-	Migration    bool
-	SourcePath   string // spool path after validateAndSpool + extractTarGzToDir
-	SourceSHA256 string // hex digest of the original compressed bytes
+	LocalImages map[string]string
+	// ImagePins maps each image workload whose Compose image is a tag to the
+	// digest the CLI pinned it to, for an atomic release
+	// (ADR-20261019120004 amendment 1).
+	ImagePins map[string]api.ProjectImagePin
+	// RegistryCredentials are the credentials `deploy --docker-config`
+	// read for the project's image services (ADR-20261205140000): the
+	// scan checks pulls with them, the apply also stores them on the
+	// project. Never logged.
+	RegistryCredentials []api.PutAppRegistryCredentialRequest
+	Migration           bool
+	SourcePath          string // spool path after validateAndSpool + extractTarGzToDir
+	SourceSHA256        string // hex digest of the original compressed bytes
 	// ScanDir is the extracted source tree. Cleaned up by scanService's
 	// defer (task #19 fix; pre-fix was "cleaned up by caller" but no
 	// caller ever removed it, so every successful scan leaked the dir).
@@ -1136,9 +1146,13 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			continue
 		}
 		workload := workloadByName[strings.ToLower(app.WorkloadName)]
-		safeImage := safe && workload.Image != ""
+		// A local image workload deploys its upload below; a registry image
+		// workload deploys the digest its Compose reference or tag pin names
+		// (ADR-20261019120004 amendment 1).
+		safeImage := safe && workload.Image != "" && projectLocalImageUpload(ctx, projectAppServiceName(app)) == ""
 		if safeImage {
-			image, err := reconcile.PinnedProjectReleaseImage(app, workload, workloads)
+			release := tracker.Receipt.Apply.SafeRelease
+			image, err := reconcile.PinnedProjectReleaseImage(app, workload, workloads, reconcile.NewProjectReleaseSources(nil, release.ImagePins), release.ReleaseCommand != nil, release.Worker != nil)
 			if err != nil {
 				res.Error = err.Error()
 				out = append(out, res)
@@ -1243,7 +1257,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			out = append(out, res)
 			continue
 		}
-		if safeImage && manifest != nil {
+		if safe && workload.Image != "" && manifest != nil {
 			_ = os.Remove(staged)
 			res.Error = api.AtomicImageSourceManifestMessage
 			out = append(out, res)
@@ -2330,7 +2344,10 @@ func (s *server) scanService(
 		callableServices = append(callableServices, w.Name)
 	}
 	planScope := req.Environment
-	if planScope == "" {
+	if planScope == "" || req.SafeRelease != nil {
+		// An atomic release names production explicitly; its configuration
+		// lives in the default scope a production deploy writes. A normal
+		// deploy plans in the scope it applies to.
 		planScope = api.DefaultEnvScope
 	}
 	// Compose postgres services become managed databases where the account
@@ -2424,6 +2441,7 @@ func (s *server) scanService(
 		pw.UnsetEnvKeys, pw.ImportedEnvKeys, pw.UnsetEnvKeyReasons = projectsetup.SplitEnvImport(
 			withoutRedisProvidedKeys(w.Name, withoutProvidedKeys(w.Name, unset, composePostgres), composeRedis), envImport)
 		warnings = append(warnings, projectsetup.RewrittenEnvNotes(w.Name, pw.ImportedEnvKeys, envImport)...)
+		warnings = append(warnings, projectsetup.ReservedEnvNotes(w.Name, envImport, composeEnv.Kubernetes[w.Name])...)
 		slug := w.AppSlug
 		if slug == "" {
 			slug = w.Name
@@ -2597,12 +2615,20 @@ func (s *server) scanService(
 				return nil, state.Project{}, nil, nil, nil, nil, api.ErrValidation(fmt.Sprintf("workload %q: %s", workload.Name, api.AtomicImageSourceManifestMessage))
 			}
 		}
+		if prob := s.verifySafeReleaseDatastores(r.Context(), acct, req.ProjectSlug, filteredMc, composePostgres, composeRedis); prob != nil {
+			return nil, state.Project{}, nil, nil, nil, nil, prob
+		}
 		if _, _, prob := s.safeProjectSourceApps(r, acct, req, reposcan.Result{Workloads: filteredW, Managed: filteredMc, Tier: result.Tier}); prob != nil {
 			return nil, state.Project{}, nil, nil, nil, nil, prob
 		}
 		if err := serviceadditions.ValidatePlanToken(planToken, safeProjectReleaseID(req.SafeRelease)); err != nil {
 			return nil, state.Project{}, nil, nil, nil, nil, api.ErrValidation(err.Error())
 		}
+	}
+	// ADR-20261205140000: every registry image must be pullable with the
+	// credential its pull would use, before the plan or apply goes on.
+	if prob := s.checkProjectRegistryImages(r.Context(), acct, req, filteredW, limits); prob != nil {
+		return nil, state.Project{}, nil, nil, nil, nil, prob
 	}
 	// Mint a fresh plan_token unless one was supplied (apply path
 	// keeps the caller's; minting a new one would be confusing).
@@ -2698,9 +2724,15 @@ func (s *server) scanService(
 	}
 
 	if req.SafeRelease != nil {
+		if prob := s.verifySafeReleaseDatastores(r.Context(), acct, req.ProjectSlug, filteredMc, composePostgres, composeRedis); prob != nil {
+			return nil, state.Project{}, nil, nil, nil, nil, prob
+		}
 		project, apps, prob := s.safeProjectSourceApps(r, acct, req, reposcan.Result{Workloads: filteredW, Managed: filteredMc, Tier: result.Tier})
 		if prob != nil {
 			return nil, state.Project{}, nil, nil, nil, nil, prob
+		}
+		if problem := s.storeDeployRegistryCredentials(r.Context(), acct, project, req.RegistryCredentials); problem != nil {
+			return resp, state.Project{}, nil, nil, nil, nil, problem
 		}
 		if problem := s.stageSafeProjectCommand(r.Context(), acct.ID, project.ID, req); problem != nil {
 			return resp, state.Project{}, nil, nil, nil, nil, problem
@@ -2837,6 +2869,13 @@ func (s *server) scanService(
 			}
 		}
 	}()
+	// ADR-20261205140000: the deploy's registry credentials go on the
+	// project before any service is created or changed, so the first
+	// pulls already use them.
+	if problem := s.storeDeployRegistryCredentials(r.Context(), acct, project, req.RegistryCredentials); problem != nil {
+		capturedProb = problem
+		return resp, state.Project{}, nil, nil, nil, nil, problem
+	}
 
 	// Build the cron name list (handler uses index parity to look up
 	// the AppID post-reconcile). Order is the same as the scan order
@@ -3151,6 +3190,7 @@ func (s *server) scanService(
 			return postReconcileProblem(problem)
 		}
 	}
+	s.recordProjectComposeDatastores(r.Context(), acct, project, req.Environment, result.Managed)
 	if len(manifestBuckets) > 0 {
 		apps, err := s.store.AppsForProject(r.Context(), acct.ID, project.ID)
 		if err != nil {
@@ -3245,6 +3285,8 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 		initialSecrets         api.ProjectInitialSecrets
 		initialSecretsSet      bool
 		localImages            map[string]string
+		imagePins              map[string]api.ProjectImagePin
+		registryCredentials    []api.PutAppRegistryCredentialRequest
 	)
 	parsed := false
 	defer func() {
@@ -3307,6 +3349,22 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 			}
 			var prob *api.Problem
 			if localImages, prob = parseProjectLocalImages(part); prob != nil {
+				return nil, prob
+			}
+		case api.ProjectImagePinsField:
+			if imagePins != nil {
+				return nil, api.ErrValidation("image_pins must be supplied once")
+			}
+			var prob *api.Problem
+			if imagePins, prob = serviceadditions.ParseImagePins(part); prob != nil {
+				return nil, prob
+			}
+		case api.ProjectRegistryCredentialsField:
+			if registryCredentials != nil {
+				return nil, api.ErrValidation("registry_credentials must be supplied once")
+			}
+			var prob *api.Problem
+			if registryCredentials, prob = registrycreds.ParseDeployField(part); prob != nil {
 				return nil, prob
 			}
 		case "app_slug_prefix":
@@ -3489,6 +3547,8 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 		AppSlugs:               appSlugs,
 		AppSlugPrefix:          appSlugPrefix,
 		LocalImages:            localImages,
+		ImagePins:              imagePins,
+		RegistryCredentials:    registryCredentials,
 		Migration:              migration,
 		SourcePath:             sourcePath,
 		SourceSHA256:           hash,

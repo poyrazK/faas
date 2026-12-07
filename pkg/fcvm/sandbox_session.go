@@ -143,6 +143,18 @@ type SandboxWakeRequest struct {
 	// the guest. A node without the agent gateway refuses the session.
 	EgressProxyID     string
 	EgressProxySealed []byte
+	// Locale is a browser session's locale, timezone and location, which
+	// gregale-browser's start command carries (ADR-20261204171327 §3).
+	Locale api.SandboxLocaleSettings
+	// Device is a browser session's viewport and user agent, which
+	// gregale-browser's start command carries (ADR-20261205144118 §3).
+	Device api.SandboxDeviceSettings
+	// CaptureBodies keeps bodies in the browser's network capture
+	// (ADR-20261206083500 §3).
+	CaptureBodies bool
+	// Dialogs is how the browser answers its pages' JavaScript dialogs
+	// (ADR-20261206152828 §2): accept, dismiss or leave; "" is auto.
+	Dialogs string
 }
 
 // WakeSandbox cold-boots one sandbox session VM on the execution-only path
@@ -234,17 +246,6 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		inst.Net.SandboxWeb != (network == api.SandboxNetworkWeb) {
 		return destroy(fmt.Errorf("fcvm: sandbox wake did not produce a %s sandbox VM", req.Network))
 	}
-	// Disk writes must throttle, not OOM-kill the VM (sandboxMemoryHighGapMB).
-	// A failure only logs: the session runs with memory.max alone, as before.
-	// A warm capture's VM keeps 512 MB and only boots to be captured, and it
-	// is the one sandbox capture the native producer can take (pause and
-	// fork always publish through storage), whose allowance widens only
-	// memory.max: it is left without memory.high.
-	if !req.warmCapture {
-		if err := setSandboxMemoryHigh(inst.Lease); err != nil {
-			m.log.Warn("fcvm: sandbox memory.high not set", "instance", req.Instance, "err", err)
-		}
-	}
 	if err := awaitSandboxListener(ctx, dialer, req.Instance, agentRunDialWindow+req.ReadyTimeout); err != nil {
 		return destroy(err)
 	}
@@ -319,14 +320,46 @@ const (
 // which guest-init's /bin/sh -c reads: a guest from before downloads
 // ignores it, where it would refuse an unknown flag.
 func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
-	req.StartCmd, req.ReadyCmd, req.ReadyTimeout = sandboxBrowserStartCommand(req.Plan), sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
+	req.StartCmd = sandboxCaptureEnv(req.Plan, req.CaptureBodies) + sandboxDialogsEnv(req.Dialogs) +
+		sandboxBrowserStartCommand(req.Plan, req.Locale, req.Device)
+	req.ReadyCmd, req.ReadyTimeout = sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
 	return req
 }
 
-// sandboxBrowserStartCommand is the browser's start command on plan.
-func sandboxBrowserStartCommand(plan api.Plan) string {
+// sandboxCaptureEnv is the environment that keeps bodies in the browser's
+// network capture, up to the plan's budget (ADR-20261206083500 §3), or ""
+// when the session does not ask. A guest from before capture ignores it.
+func sandboxCaptureEnv(plan api.Plan, bodies bool) string {
+	budget := api.SandboxBrowserCaptureBodiesMaxBytes[plan.PlanIndex()] >> 20
+	if !bodies || budget < 1 {
+		return ""
+	}
+	return fmt.Sprintf("GREGALE_BROWSER_CAPTURE_BODIES=1 GREGALE_BROWSER_CAPTURE_BODIES_MB=%d ", budget)
+}
+
+// sandboxDialogsEnv is the environment that sets how the browser answers
+// its pages' JavaScript dialogs (ADR-20261206152828 §2), or "" for auto or
+// a policy that is not one. A guest from before dialogs ignores it.
+func sandboxDialogsEnv(policy string) string {
+	if policy == "" || !api.ValidSandboxBrowserDialogs(policy) {
+		return ""
+	}
+	return "GREGALE_BROWSER_DIALOGS=" + policy + " "
+}
+
+// sandboxBrowserStartCommand is the browser's start command on plan, with
+// the session's locale settings (ADR-20261204171327 §3) and device
+// (ADR-20261205144118 §3) when they are valid; vmmd refused invalid ones
+// before.
+func sandboxBrowserStartCommand(plan api.Plan, locale api.SandboxLocaleSettings, device api.SandboxDeviceSettings) string {
 	i := plan.PlanIndex()
 	env := fmt.Sprintf("GREGALE_BROWSER_DOWNLOAD_MAX_MB=%d ", api.SandboxBrowserDownloadMaxMB[i])
+	if locale.Problem() == "" {
+		env += locale.BrowserEnv()
+	}
+	if device.Problem() == "" {
+		env += device.BrowserEnv()
+	}
 	if api.SandboxLiveViewersMax[i] < 1 {
 		// Explicit: the guest's own default starts a live server.
 		return env + sandboxBrowserStartCmd + " --live-viewers 0"

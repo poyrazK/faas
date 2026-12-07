@@ -60,6 +60,13 @@ func (m *management) recoveryTool(r Recovery, tool string, args map[string]any) 
 		capability = api.ScopeStorageManage
 	case "gregale_plan_postgres":
 		capability = api.ScopeManagedPostgresManage
+	case "gregale_plan_redis":
+		// Registered only with both: the cache create needs deploy:write
+		// and the bind secrets:write.
+		capability = api.ScopeSecretsWrite
+		if !m.hasCapability(api.ScopeDeployWrite) {
+			capability = api.ScopeDeployWrite
+		}
 	}
 	if capability != "" && !m.hasCapability(capability) {
 		return Recovery{Action: "request_access"}
@@ -302,6 +309,11 @@ func (m *management) toolErrorForCall(name string, args any, err error) *mcp.Cal
 	if !m.toolWrites[name] && p.Recovery.Action == "inspect" && p.Code != api.CodeQuotaExhausted && (p.Status == 429 || p.Status >= 500 || p.Code == "timeout") {
 		// Reads can be retried with their original selectors, which are not echoed.
 		p.Recovery = Recovery{Action: "retry_read", Tool: name, ReuseInputs: true}
+	}
+	var recheck *verificationRecheckError
+	if name == "gregale_verify_incident_recovery" && errors.As(err, &recheck) &&
+		(p.Recovery.Action == "retry_read" || p.Recovery.Action == "inspect" && p.Code != api.CodeQuotaExhausted) {
+		p.Recovery = *verificationRetry(recheck.rollout)
 	}
 	if p.Recovery.Action == "retry_same_plan" || p.Recovery.Action == "retry_read" {
 		p.Recovery.AfterSeconds = p.RetryAfterSeconds

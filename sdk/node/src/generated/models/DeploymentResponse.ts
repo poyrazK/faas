@@ -9,6 +9,7 @@ import type { DatabaseSwitch } from './DatabaseSwitch.js';
 import type { DeploymentCachePreflight } from './DeploymentCachePreflight.js';
 import type { DeploymentCompanion } from './DeploymentCompanion.js';
 import type { DeploymentConfigurationStatus } from './DeploymentConfigurationStatus.js';
+import type { DeploymentFailureEvidence } from './DeploymentFailureEvidence.js';
 import type { DeploymentHealthcheck } from './DeploymentHealthcheck.js';
 import type { DeploymentLivenessProbe } from './DeploymentLivenessProbe.js';
 import type { DeploymentPromotionHold } from './DeploymentPromotionHold.js';
@@ -18,6 +19,8 @@ import type { DeploymentStageState } from './DeploymentStageState.js';
 import type { DeploymentWorkerDrainStatus } from './DeploymentWorkerDrainStatus.js';
 import type { DevPatchPreview } from './DevPatchPreview.js';
 import type { DurableEntityValidatorDeploymentInfo } from './DurableEntityValidatorDeploymentInfo.js';
+import type { EnvironmentChange } from './EnvironmentChange.js';
+import type { EventLossPromotionReport } from './EventLossPromotionReport.js';
 import type { LogExcerpt } from './LogExcerpt.js';
 import type { RollbackOperation } from './RollbackOperation.js';
 import type { RolloutDecision } from './RolloutDecision.js';
@@ -32,12 +35,20 @@ import type { WorkloadDependency } from './WorkloadDependency.js';
  * One deployment: id, app, source ref, build status, commit SHA, and lifecycle timestamps. The optional `has_overrides` and `override_*` fields are the persisted echo of the create-time overrides object; they round-trip via `GET /v1/apps/{slug}/deployments/{id}` so a customer can audit what their last deploy pinned. Env values are NEVER echoed — only the keys (`override_env_keys`); env_secrets refs ARE echoed because the ref shape is non-secret by design.
  */
 export type DeploymentResponse = {
+  /**
+   * Retained-event comparison performed for this guarded traffic update.
+   */
+  event_loss_promotion?: EventLossPromotionReport;
   canary_cache_preflight?: DeploymentCachePreflight;
   canary_cache_preparation?: CanaryCachePreparation;
   /**
    * Read-only diagnostics included by GET /v1/deployments/{id}; absent on older servers and other response surfaces.
    */
   configuration?: DeploymentConfigurationStatus;
+  /**
+   * Included by GET /v1/deployments/{id} for failed deployments.
+   */
+  failure_evidence?: DeploymentFailureEvidence;
   /**
    * Intent snapshot committed with a zero-traffic reviewed candidate.
    */
@@ -51,6 +62,10 @@ export type DeploymentResponse = {
    * The schedule of a release that waits live without traffic for its scheduled start, or how its latest schedule ended.
    */
   scheduled_release?: ScheduledRelease;
+  /**
+   * Set on a release held in a protected environment; it waits with no traffic until an owner or admin approves the change.
+   */
+  held_change?: EnvironmentChange;
   /**
    * The switch a rollback with restore_databases started.
    */
@@ -281,6 +296,10 @@ export type DeploymentResponse = {
    * Wall-clock timestamp at which the rollout reached complete.
    */
   rollout_completed_at?: string | null;
+  /**
+   * Latest recorded transition to 100% traffic in this environment.
+   */
+  promoted_at?: string;
   /**
    * Wall-clock timestamp at which the rollout was aborted.
    */

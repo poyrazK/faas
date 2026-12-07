@@ -362,7 +362,8 @@ func followSandboxTerminal(ctx context.Context, terminal *sandboxTerminal, out s
 			}
 		}
 		if !out.Running && len(out.Stdout) == 0 && len(out.Stderr) == 0 {
-			return out.ExitCode, nil
+			exitCode, _ := out.Exited()
+			return sandboxCommandExitCode(exitCode, out.Signal, false), nil
 		}
 		if out.Running && len(out.Stdout) == 0 && len(out.Stderr) == 0 {
 			select {

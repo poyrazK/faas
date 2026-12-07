@@ -59,6 +59,18 @@ type SandboxClaim struct {
 	DesktopResolution string
 	// Record records the session's browser (ADR-20261201081510 §2).
 	Record bool
+	// Locale is the session's locale, timezone and location
+	// (ADR-20261204171327 §1): its start commands carry them.
+	Locale SessionLocale
+	// Device is the browser session's device (ADR-20261205144118 §1): its
+	// start command carries it.
+	Device SessionDevice
+	// CaptureBodies keeps bodies in the browser's network capture
+	// (ADR-20261206083500 §3); its start command carries it.
+	CaptureBodies bool
+	// Dialogs is how the browser answers its pages' JavaScript dialogs
+	// (ADR-20261206152828 §2), "" for auto; its start command carries it.
+	Dialogs string
 	// Task is the session's sandbox task, if it is one
 	// (ADR-20261116182615 §3).
 	Task *SandboxTask
@@ -236,14 +248,17 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		ImageMissing: row.FromImage && row.ImageKey == "", TemplateBuildID: row.TemplateBuildID, StartCmd: row.StartCmd, ReadyCmd: row.ReadyCmd,
 		ReadyTimeout: time.Duration(row.ReadyTimeoutS) * time.Second, Browser: row.Browser, DesktopResolution: row.DesktopResolution, Record: row.Record, Task: task, EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, LeaseToken: token,
 		CreatedAt: row.CreatedAt.Time.UTC(), Preset: row.Preset,
+		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
+		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
+		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs,
 		SandboxLease: SandboxLease{CloseRequested: row.CloseRequested, IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second,
 			ExpiresAt: row.ExpiresAt.Time.UTC()}}, nil
 }
 
 // MarkSandboxPlaced records the node schedd placed the session on, before
 // it boots (ADR-20261117190000).
-func (s *Store) MarkSandboxPlaced(ctx context.Context, id, token, nodeID string) error {
-	n, err := s.q.MarkSandboxSessionPlaced(ctx, s.pool, sqlc.MarkSandboxSessionPlacedParams{NodeID: nodeID, SessionID: id, LeaseToken: token})
+func (s *Store) MarkSandboxPlaced(ctx context.Context, id, token, nodeID, instanceID string) error {
+	n, err := s.q.MarkSandboxSessionPlaced(ctx, s.pool, sqlc.MarkSandboxSessionPlacedParams{NodeID: nodeID, InstanceID: instanceID, SessionID: id, LeaseToken: token})
 	return fenced(n, err, "mark session placed")
 }
 

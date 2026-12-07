@@ -14,6 +14,11 @@ import (
 	"github.com/onebox-faas/faas/pkg/trafficrevocation"
 )
 
+// TrafficSecurityHeader carries a compute-owned response's security snapshot
+// to the public hop. A handler that answers through a hijacked connection (a
+// WebSocket upgrade) must copy it into the upgrade response itself.
+const TrafficSecurityHeader = trafficSecurityHeader
+
 const (
 	trafficSecurityHeader   = "X-Faas-Traffic-Security"
 	trafficSecurityRealtime = "v1;managed-realtime"

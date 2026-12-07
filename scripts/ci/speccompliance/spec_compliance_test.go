@@ -283,6 +283,7 @@ var routeExclude = map[string]bool{
 	"GET /dashboard/orgs/{slug}/transfer":                  true, // ADR-20261128150000 browser-only ownership transfer confirm page
 	"GET /dashboard/orgs/{slug}/delete":                    true, // ADR-20261128150000 browser-only organization delete confirm page
 	"GET /dashboard/orgs/{slug}/move":                      true, // ADR-20261129140000 browser-only org resource move confirm page
+	"GET /dashboard/orgs/{slug}/convert":                   true, // ADR-20261204061753 browser-only org convert-to-personal confirm page
 	"GET /dashboard/orgs/{slug}/owners/add":                true, // ADR-20261201201442 browser-only add-owner confirm page
 	"GET /dashboard/orgs/{slug}/owners/remove":             true, // ADR-20261201201442 browser-only remove-owner confirm page
 	"GET /dashboard/apps/{slug}/issues/{issue_id}/triage":  true, // ADR-1492 authenticated browser-only native response surface
@@ -773,6 +774,7 @@ var routeExclude = map[string]bool{
 	"GET /dashboard/apps/{slug}/changes":                            true, // ADR-751 HTML view of GET /v1/apps/{slug}/changes
 	"GET /dashboard/apps/{slug}/release-safety":                     true, // ADR-20261019071733 amd 1 HTML view of the freeze, gate, approval and schedule /v1 reads
 	"GET /dashboard/releases/{id}/approval":                         true, // ADR-20261020085706 HTML page over GET/POST /v1/deployments/{id}/approvals
+	"GET /dashboard/changes/{id}":                                   true, // ADR-20261205155648 HTML page over the held-change routes of a project environment
 	"GET /dashboard/apps/{slug}/log-search":                         true, // ADR-20261018083536 HTML view of GET /v1/apps/{slug}/log-events
 	"GET /dashboard/dashboards":                                     true, // ADR-20261022173833 HTML view of GET /v1/dashboards
 	"GET /dashboard/dashboards/{id}":                                true, // ADR-20261022173833 HTML view of GET /v1/dashboards/{id}/data
@@ -901,12 +903,24 @@ func init() {
 // they cross the apid/CLI boundary — but they belong to non-public surfaces
 // (CLI device-code, public status page).
 var dtoExclude = map[string]bool{
-	"APISandboxPartnerStep": true, // internal permit for an in-flight guest request
-	"ImageBaseLayer":        true, // declared inline as ImageBase.layers items
+	"ReleaseEventHandlerCheckPolicy":         true, // Source manifest declaration.
+	"ReleaseEventHandlerFixture":             true, // Source manifest fixture.
+	"ReleaseEventHandlerExpectedEvent":       true, // Source manifest assertion.
+	"ReleaseEventExecutionWatchPolicy":       true, // Source manifest declaration.
+	"ListReleasePerformanceSnapshotsOptions": true, // Client-side query options, represented as parameters.
+	"ProjectReleaseActivationDiffOptions":    true, // Client-side query options, represented as parameters.
+	"ReleasePerformanceSnapshotEvidence":     true, // Embedded in ReleasePerformanceSnapshot.
+	"APISandboxPartnerStep":                  true, // internal permit for an in-flight guest request
+	"ImageBaseLayer":                         true, // declared inline as ImageBase.layers items
+	// Gateway control listener messages are internal.
+	"CacheInspectControlRequest":  true,
+	"CacheInspectControlResponse": true,
+	"CacheInspectFreshnessTiming": true,
 	// Client query builders; their filters are declared on the slow-route and
 	// workspace regression history routes.
 	"SlowRoutesOptions":                    true,
 	"WorkspaceRouteRegressionHistoryQuery": true,
+	"DebugRouteRecoveryOptions":            true, // Client query parameters are declared on the route.
 	// ADR-20261130140000: the slice of a change event apid reads to match
 	// webhook rules; the payload's data is documented as an open object.
 	"DataAPIChangeData": true,
@@ -963,10 +977,17 @@ var dtoExclude = map[string]bool{
 	"OperationWorkflowPerformanceOptions":         true,
 	"OperationWorkflowPerformanceInstanceOptions": true,
 
-	"EventReplayPreviewOptions":      true, // client-only query options; the wire parameters are declared on the route
-	"EventReplayBackfillItemsQuery":  true, // client-only pagination/filter options; the wire parameters are declared on the route
-	"WorkflowSchedulePreviewInput":   true, // client-side request builder input; the wire parameters are query fields
-	"WorkflowSchedulePreviewOptions": true, // client-only query options; the wire parameters are declared on the route
+	"ReleaseEventRecoveryPreviewOptions":       true, // client-only query options; parameters are declared on the route
+	"ReleaseEventRoutingReceiptQuery":          true, // client-only query options; parameters are declared on the route
+	"ReleaseEventRoutingRecoveryStatusOptions": true, // query parameters are declared on the recovery status route
+	"ReleaseEventLossWatchPolicy":              true, // deployment manifest policy
+	"EventLossCanaryPolicy":                    true, // deployment manifest policy
+	"CanaryEventLossRecoveryRequest":           true, // worker-only Safe Deploy request
+	"CanaryEventLossRecoveryResponse":          true, // worker-only Safe Deploy response
+	"EventReplayPreviewOptions":                true, // client-only query options; the wire parameters are declared on the route
+	"EventReplayBackfillItemsQuery":            true, // client-only pagination/filter options; the wire parameters are declared on the route
+	"WorkflowSchedulePreviewInput":             true, // client-side request builder input; the wire parameters are query fields
+	"WorkflowSchedulePreviewOptions":           true, // client-only query options; the wire parameters are declared on the route
 	// Version listing carries these fields as individual query parameters,
 	// documented on the GET route; it has no JSON request body.
 	"ObjectVersionListRequest":          true,
@@ -1285,6 +1306,10 @@ var dtoExclude = map[string]bool{
 	// Export options are encoded as inline query parameters on the binary
 	// export endpoint, not as a standalone wire object.
 	"DebugTelemetryExportOptions": true,
+	// Route SDK options are encoded as inline query parameters.
+	"RouteTrafficOptions":       true,
+	"RouteReleaseOptions":       true,
+	"RouteReleaseReviewOptions": true,
 }
 
 // codeExclude lists Code* constants that are intentionally not in the
@@ -1386,22 +1411,29 @@ var schemaSpecOnly = map[string]bool{
 	// Same pattern as TriggerKind above: the DTO scanner walks
 	// struct types only; a `type X string` definition isn't a
 	// struct so it doesn't surface as a scanner name.
-	"FilterCriteriaOp":             true,
-	"KafkaSASLMechanism":           true,
-	"EnvDiffKind":                  true, // ADR-117 PR-C: typed-string discriminator in pkg/api/env_diff.go (scanner only sees *ast.StructType)
-	"RequestAnalyticsTelemetryGap": true, // closed string enum for RequestAnalytics*Response.telemetry_gaps ([]string in pkg/api)
-	"ResourceProfile":              true, // Named resource profile is a typed string; the scanner registers struct DTOs only.
-	"ServiceBindingPolicy":         true, // Typed-string enum in pkg/api/service_bindings.go; the schema is still part of the wire contract.
-	"ServiceBindingTransport":      true, // Typed-string enum in pkg/api/service_bindings.go; the schema is part of the binding transport wire contract.
-	"ServiceReliabilityPolicies":   true, // Named map schema for the per-binding policy object.
-	"PreviewServiceCallsPolicy":    true, // Typed-string enum in pkg/api/preview_service_calls.go; the schema is still part of the wire contract.
-	"ServiceCallerScopes":          true, // Named map DTO; its additionalProperties shape is documented directly in OpenAPI.
-	"ProjectInitialSecrets":        true, // Named nested map DTO; request serialization is covered by Go, Node and Python wire tests.
-	"ProjectServiceConnections":    true, // Named nested map DTO; connection choices are covered by migration wire and persistence tests.
-	"ProjectPublicBuildURLs":       true, // Named nested map; public URL wire and validation coverage.
-	"BillingRunExport":             true, // ADR-1503: enum shared by run and schedule DTOs, which carry it as a string field.
-	"BillingRunSources":            true, // ADR-1503: array enum shared by run and schedule DTOs, which carry it as []string.
-	"BillingProvider":              true, // ADR-1507: enum shared by connection and export DTOs, which carry it as a string field.
+	"FilterCriteriaOp":                   true,
+	"KafkaSASLMechanism":                 true,
+	"EnvDiffKind":                        true, // ADR-117 PR-C: typed-string discriminator in pkg/api/env_diff.go (scanner only sees *ast.StructType)
+	"RequestAnalyticsTelemetryGap":       true, // closed string enum for RequestAnalytics*Response.telemetry_gaps ([]string in pkg/api)
+	"ProjectReleaseChangeKind":           true, // Typed-string timeline event kind in pkg/api/project_release_change_timeline.go.
+	"ProjectReleaseConfigAdoptionStatus": true, // Typed-string adoption status in pkg/api/project_release_config_adoption.go.
+	"ProjectReleaseImpactEvidence":       true, // Typed-string coverage status in pkg/api/project_release_impact.go.
+	"ReleaseDiffConfigOrigin":            true, // Typed-string config origin in pkg/api/release_diff.go.
+	"ReleasePerformanceCaptureSource":    true, // String enum for the snapshot capture source.
+	"ReleasePerformanceEvidenceStatus":   true, // String enum for available snapshot evidence.
+	"ResourceProfile":                    true, // Named resource profile is a typed string; the scanner registers struct DTOs only.
+	"ServiceBindingPolicy":               true, // Typed-string enum in pkg/api/service_bindings.go; the schema is still part of the wire contract.
+	"ServiceBindingTransport":            true, // Typed-string enum in pkg/api/service_bindings.go; the schema is part of the binding transport wire contract.
+	"ServiceReliabilityPolicies":         true, // Named map schema for the per-binding policy object.
+	"PreviewServiceCallsPolicy":          true, // Typed-string enum in pkg/api/preview_service_calls.go; the schema is still part of the wire contract.
+	"ServiceCallerScopes":                true, // Named map DTO; its additionalProperties shape is documented directly in OpenAPI.
+	"ProjectInitialSecrets":              true, // Named nested map DTO; request serialization is covered by Go, Node and Python wire tests.
+	"ProjectServiceConnections":          true, // Named nested map DTO; connection choices are covered by migration wire and persistence tests.
+	"ProjectPublicBuildURLs":             true, // Named nested map; public URL wire and validation coverage.
+	"BillingRunExport":                   true, // ADR-1503: enum shared by run and schedule DTOs, which carry it as a string field.
+	"BillingRunSources":                  true, // ADR-1503: array enum shared by run and schedule DTOs, which carry it as []string.
+	"BillingProvider":                    true, // ADR-1507: enum shared by connection and export DTOs, which carry it as a string field.
+	"DebugRouteStartupGroup":             true, // String field validated by api.ValidDebugRouteStartupGroup.
 	// Scheduled-work policy structs live in pkg/workpolicy and are embedded
 	// in the pkg/api request/response DTOs. This scanner only indexes structs
 	// declared directly in pkg/api; request field parity still checks them.
@@ -1676,7 +1708,8 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "org_postgres_routes.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "org_object_routes.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "org_queue_routes.go"),
-		filepath.Join(root, "pkg/apid/apidserver", "secretgroups_host.go"), // ADR-20261130214124
+		filepath.Join(root, "pkg/apid/apidserver", "secretgroups_host.go"),   // ADR-20261130214124
+		filepath.Join(root, "pkg/apid/apidserver", "secretrotation_host.go"), // ADR-20261205144951
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "support_notifications.go"),
@@ -1906,6 +1939,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "data_api_embeddings.go"),     // ADR-20261129170000 Data API embedding progress reports.
 		filepath.Join(root, "pkg", "api", "data_api_webhooks.go"),       // ADR-20261129210000 Data API change rules on app webhooks.
 		filepath.Join(root, "pkg", "api", "data_api_mcp.go"),            // ADR-20261129150000 MCP data tools.
+		filepath.Join(root, "pkg", "api", "data_api_mcp_agents.go"),     // ADR-20261205134954 agent scopes.
 		filepath.Join(root, "pkg", "api", "compose_healthcheck.go"),
 		filepath.Join(root, "pkg", "api", "upload_image_archive.go"), // ADR-20261127120000 amendment 1 image base.
 		filepath.Join(root, "pkg", "api", "project_local_images.go"), // ADR-20261130140000 Compose local images.
@@ -1925,7 +1959,11 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", dtoFile),
 		filepath.Join(root, "pkg", "api", "support.go"),
 		filepath.Join(root, "pkg", "api", "deleted_apps.go"),
+		filepath.Join(root, "pkg", "api", "app_health_triage.go"),
+		filepath.Join(root, "pkg", "api", "debug_route_discovery.go"),
+		filepath.Join(root, "pkg", "api", "deployment_failure.go"),
 		filepath.Join(root, "pkg", "api", "deployment_response_check.go"),
+		filepath.Join(root, "pkg", "api", "route_recovery.go"),
 		filepath.Join(root, "pkg", "api", devBucketsFile),
 		filepath.Join(root, "pkg", "api", "mcp_policy.go"),
 		filepath.Join(root, "pkg", "api", "mcp_access_fingerprint.go"),
@@ -1963,6 +2001,16 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "mcp_readiness_fallback.go"),
 
 		filepath.Join(root, "pkg", "api", "event_replay_preview.go"),
+		filepath.Join(root, "pkg", "api", "event_routing_impact.go"),
+		filepath.Join(root, "pkg", "api", "release_event_recovery.go"),
+		filepath.Join(root, "pkg", "api", "release_event_loss_watch.go"),
+		filepath.Join(root, "pkg", "api", "release_event_execution_watch.go"),
+		filepath.Join(root, "pkg", "api", "release_event_handler_check.go"),
+		filepath.Join(root, "pkg", "api", "release_event_routing_impact.go"),
+		filepath.Join(root, "pkg", "api", "release_event_routing_recovery.go"),
+		filepath.Join(root, "pkg", "api", "release_event_routing_recovery_status.go"),
+		filepath.Join(root, "pkg", "api", "release_event_routing_retry_batch.go"),
+		filepath.Join(root, "pkg", "api", "release_event_routing_receipt_watch.go"),
 		filepath.Join(root, "pkg", "api", eventReplayBackfillFile),
 		filepath.Join(root, "pkg", "api", "event_circuit_breaker.go"),
 		filepath.Join(root, "pkg", "api", "event_consumer_execution_health.go"),
@@ -2136,6 +2184,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "conditions.go"),                      // resource conditions (ADR-20261030151810)
 		filepath.Join(root, "pkg", "api", "postgres_changes.go"),                // Postgres change workers (ADR-20261112140000)
 		filepath.Join(root, "pkg", "api", "app_egress_blocked.go"),              // an app's blocked outbound connections
+		filepath.Join(root, "pkg", "api", "environment_changes.go"),             // changes held in protected environments (ADR-20261205155648)
 		filepath.Join(root, "pkg", "api", cliauthFile),
 		filepath.Join(root, "pkg", "api", "browser_approvals.go"),
 		filepath.Join(root, "pkg", "api", "source_review.go"),
@@ -2255,6 +2304,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "project_environment_queues.go"),
 		filepath.Join(root, "pkg", "api", "project_environment_secrets.go"), // ADR-1139
 		filepath.Join(root, "pkg", "api", "secret_groups.go"),               // ADR-20261130214124
+		filepath.Join(root, "pkg", "api", "secret_rotation.go"),             // ADR-20261205144951
 		filepath.Join(root, "pkg", "api", "secret_group_links.go"),          // ADR-20261130214124
 		filepath.Join(root, "pkg", "api", "secret_group_versions.go"),       // ADR-20261130214124
 		filepath.Join(root, "pkg", "api", "project_release_bindings.go"),
@@ -2287,6 +2337,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "cache_check.go"),
 		filepath.Join(root, "pkg", "api", "cache_preflight.go"),
 		filepath.Join(root, "pkg", "api", "cache_refresh.go"),
+		filepath.Join(root, "pkg", "api", "cache_inspect.go"),
+		filepath.Join(root, "pkg", "api", "cache_saved_checks.go"),
 		filepath.Join(root, "pkg", "api", "project_rollback_operations.go"),
 		filepath.Join(root, "pkg", "api", "alert_rollbacks.go"),
 		filepath.Join(root, "pkg", "api", "binding_application_adoption.go"),
@@ -2310,6 +2362,18 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", releaseGatesFile),
 		filepath.Join(root, "pkg", "api", releaseApprovalsFile),
 		filepath.Join(root, "pkg", "api", releaseDiffFile),
+		filepath.Join(root, "pkg", "api", "release_diff_activations.go"),
+		filepath.Join(root, "pkg", "api", "project_release_activations.go"),
+		filepath.Join(root, "pkg", "api", "project_release_change_timeline.go"),
+		filepath.Join(root, "pkg", "api", "project_release_config_adoption.go"),
+		filepath.Join(root, "pkg", "api", "project_release_effective_config.go"),
+		filepath.Join(root, "pkg", "api", "project_release_environment_config.go"),
+		filepath.Join(root, "pkg", "api", "project_release_impact.go"),
+		filepath.Join(root, "pkg", "api", "project_release_sealed_variables.go"),
+		filepath.Join(root, "pkg", "api", "debug_compare_rollout.go"),
+		filepath.Join(root, "pkg", "api", "release_performance_snapshot.go"),
+		filepath.Join(root, "pkg", "api", "route_release_traffic.go"),
+		filepath.Join(root, "pkg", "api", "route_traffic.go"),
 		filepath.Join(root, "pkg", "api", releaseOutcomeFile),
 		filepath.Join(root, "pkg", "api", releaseTimelineFile),
 		filepath.Join(root, "pkg", "api", scheduledReleasesFile),
@@ -2401,6 +2465,10 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "route_monitor_regression.go"),
 		filepath.Join(root, "pkg", "api", "route_regression_evidence.go"),
 		filepath.Join(root, "pkg", "api", "route_regression_customer_impact.go"),
+		filepath.Join(root, "pkg", "api", "route_traffic.go"),
+		filepath.Join(root, "pkg", "api", "route_release_traffic.go"),
+		filepath.Join(root, "pkg", "api", "route_release_review.go"),
+		filepath.Join(root, "pkg", "api", "route_release_verdict_snapshot.go"),
 		filepath.Join(root, "pkg", "api", "canary_impact.go"),
 		filepath.Join(root, "pkg", "api", "execution_path_history.go"),
 		filepath.Join(root, "pkg", "api", "release_efficiency.go"),
@@ -2449,6 +2517,10 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 	// The preview response embeds the stable database switch's fields.
 	for field := range dtos["DatabaseSwitch"] {
 		dtos["MigrationDatabaseSwitch"][field] = true
+	}
+	// The latency sample also serializes the embedded request evidence fields.
+	for field := range dtos["DebugRouteRecoveryExample"] {
+		dtos["DebugRouteLatencySample"][field] = true
 	}
 	addRuntimeBuildSchemas(t, root, spec, dtos)
 	// The guest, scheduler and API share diagnostic DTOs. Check their

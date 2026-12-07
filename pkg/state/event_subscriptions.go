@@ -398,6 +398,10 @@ func (m *MemStore) UpsertEventSubscriptionInScope(_ context.Context, accountID, 
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.upsertEventSubscriptionLocked(accountID, appID, scope, source, typ, key, canonical)
+}
+
+func (m *MemStore) upsertEventSubscriptionLocked(accountID, appID, scope, source, typ, key string, canonical []byte) (EventSubscription, bool, error) {
 	app, appExists := m.apps[appID]
 	if !appExists {
 		app, appExists = m.apps[canonicalMemUUID(appID)]
@@ -428,7 +432,7 @@ func (m *MemStore) UpsertEventSubscriptionInScope(_ context.Context, accountID, 
 		if !existing.Enabled {
 			existing.Enabled, existing.ClonePaused = true, false
 			existing.UpdatedAt = time.Now().UTC()
-			m.eventSubscriptions[mapKey] = existing
+			m.putEventSubscriptionLocked(mapKey, existing)
 		}
 		return cloneEventSubscription(existing), false, nil
 	}
@@ -449,7 +453,7 @@ func (m *MemStore) UpsertEventSubscriptionInScope(_ context.Context, accountID, 
 	}
 	// Include the app id in the map key so two apps can declare the same
 	// source/type/filter without colliding in the in-memory implementation.
-	m.eventSubscriptions[mapKey] = subscription
+	m.putEventSubscriptionLocked(mapKey, subscription)
 	if m.eventExecutionCoverage == nil {
 		m.eventExecutionCoverage = map[string]executionCoverage{}
 	}
@@ -479,6 +483,9 @@ func (m *MemStore) DeleteEventSubscription(_ context.Context, id, accountID, app
 			return ErrNotFound
 		}
 		delete(m.eventSubscriptions, key)
+		if subscription.Enabled && subscription.DeploymentScope == "" {
+			m.invalidateCanaryEventLossLocked(subscription.AppID)
+		}
 		delete(m.eventWorkBindings, id)
 		return nil
 	}

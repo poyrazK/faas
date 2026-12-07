@@ -278,10 +278,13 @@ touch them. The tables below map each earlier name.
 | `gregale data-api advanced verify release` | `gregale data-api advanced release verify` |
 | `gregale data-api advanced write-check` | `gregale data-api advanced write check` |
 | `gregale data-api advanced write-readiness` | `gregale data-api advanced write readiness` |
+| `gregale data-api agents mode` | `gregale data-api agents mode set` |
 | `gregale data-api dev` | `gregale data-api serve` |
 | `gregale data-api hooks sql` | `gregale data-api hooks export` |
 | `gregale data-api storage sql` | `gregale data-api storage export` |
 | `gregale debug capture-diff` | `gregale debug capture diff` |
+| `gregale debug continue` | `gregale debug incident advance` |
+| `gregale debug incidents note` | `gregale debug incident note create` |
 | `gregale debug rollout` | `gregale debug explain` |
 | `gregale delayed-task add` | `gregale cron create --at` |
 | `gregale delayed-task cancel` | `gregale cron cancel` |
@@ -296,6 +299,9 @@ touch them. The tables below map each earlier name.
 | `gregale deploy retry` | `gregale release attempt retry` |
 | `gregale deploy status` | `gregale release attempt get` |
 | `gregale deployment diff` | `gregale release diff` |
+| `gregale deployment event-check` | `gregale release event check` |
+| `gregale deployment event-recovery preview` | `gregale release event-recovery list` |
+| `gregale deployment event-recovery` | `gregale release event-recovery` |
 | `gregale deployment resolve` | `gregale release resolve` |
 | `gregale deployment runtime` | `gregale release runtime` |
 | `gregale deployment status` | `gregale release status` |
@@ -463,6 +469,8 @@ touch them. The tables below map each earlier name.
 | `gregale issues compound-alerts save` | `gregale debug issue compound-alert set` |
 | `gregale issues compound-alerts` | `gregale debug issue compound-alert` |
 | `gregale issues create-token` | `gregale debug issue token create` |
+| `gregale issues frequency-alerts` | `gregale debug issue frequency get` |
+| `gregale issues frequency-alerts` | `gregale debug issue frequency set` |
 | `gregale issues impact-alert` | `gregale debug issue impact-alert get` |
 | `gregale issues impact-alert` | `gregale debug issue impact-alert set` |
 | `gregale issues lifecycle-alerts get` | `gregale debug issue lifecycle-alert get` |
@@ -476,6 +484,7 @@ touch them. The tables below map each earlier name.
 | `gregale issues source-maps retire` | `gregale debug issue source-map retire` |
 | `gregale issues source-maps status` | `gregale debug issue source-map get` |
 | `gregale issues source-maps` | `gregale debug issue source-map` |
+| `gregale issues tokens` | `gregale debug issue token list` |
 | `gregale jobs artifact-download` | `gregale job artifact download` |
 | `gregale jobs artifact-url` | `gregale job artifact get` |
 | `gregale jobs next` | `gregale job get --next` |

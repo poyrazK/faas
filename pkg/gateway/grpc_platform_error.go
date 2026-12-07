@@ -3,6 +3,7 @@ package gateway
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -204,20 +205,36 @@ func (w *grpcPlatformErrorWriter) Unwrap() http.ResponseWriter { return w.Respon
 // non-zero grpc-status trailer, so the HTTP status alone counted every failed
 // RPC as a success (microservices-demo, 2026-11-16: failing Python services
 // logged as 200). A non-zero status maps to its HTTP equivalent
-// (grpc-gateway's table); ok is false for a success or a non-gRPC response.
-func grpcObservedStatus(h http.Header) (int, bool) {
+// (grpc-gateway's table). A native request needs native response framing,
+// and only a terminal status of zero proves success.
+func grpcObservedStatus(r *http.Request, status int, h http.Header) int {
+	if status != http.StatusOK {
+		if status > http.StatusOK && status < http.StatusBadRequest && isGRPCRequest(r) {
+			return http.StatusBadGateway
+		}
+		return status
+	}
 	if !isGRPCContentType(h.Get("Content-Type")) {
-		return 0, false
+		if isGRPCRequest(r) {
+			return http.StatusBadGateway
+		}
+		return status
 	}
 	value := h.Get(http.TrailerPrefix + "Grpc-Status")
 	if value == "" {
 		value = h.Get("Grpc-Status") // Trailers-Only, or a declared trailer
 	}
 	code, err := strconv.Atoi(strings.TrimSpace(value))
-	if err != nil || code == 0 {
-		return 0, false
+	if err != nil {
+		if errors.Is(r.Context().Err(), context.Canceled) {
+			return statusClientClosedRequest
+		}
+		return http.StatusBadGateway
 	}
-	return httpStatusForGRPC(code), true
+	if code == 0 {
+		return status
+	}
+	return httpStatusForGRPC(code)
 }
 
 func httpStatusForGRPC(code int) int {

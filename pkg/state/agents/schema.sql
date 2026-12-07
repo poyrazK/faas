@@ -5,11 +5,30 @@
 -- ADR-076 webhook ledger, earlier migrations). This file never executes against a database.
 CREATE TABLE accounts (
  id uuid NOT NULL,
- plan text NOT NULL
+ plan text NOT NULL,
+ status text NOT NULL,
+ abuse_hold_at timestamptz
 );
 CREATE TABLE orgs (
  id uuid NOT NULL,
+ personal_org boolean NOT NULL,
+ personal_owner_account_id uuid,
+ deleted_pending boolean NOT NULL,
  plan text NOT NULL
+);
+CREATE TABLE api_keys (
+ id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ org_id uuid NOT NULL,
+ scopes text[] NOT NULL,
+ status text NOT NULL,
+ expires_at timestamptz
+);
+CREATE TABLE runtime_config_entries (
+ config_key text NOT NULL,
+ scope text NOT NULL,
+ scope_id text NOT NULL,
+ effective_value jsonb
 );
 CREATE TABLE notification_channels (
  id uuid NOT NULL,
@@ -248,6 +267,13 @@ CREATE TABLE sandbox_sessions (
  lease_expires_at timestamptz,
  node_id text,
  placed_node_id text CHECK (placed_node_id IS NULL OR (char_length(placed_node_id) >= 1 AND char_length(placed_node_id) <= 128)),
+ placed_instance_id text,
+ requires_app_read boolean NOT NULL DEFAULT false,
+ pinned_template_rootfs_key text,
+ pinned_registry_rootfs_key text,
+ pinned_template_start_cmd text,
+ pinned_template_ready_cmd text,
+ pinned_template_ready_timeout_s integer,
  instance_id text,
  close_requested_at timestamptz,
  last_activity_at timestamptz NOT NULL DEFAULT now(),
@@ -286,7 +312,20 @@ CREATE TABLE sandbox_sessions (
  forked_from uuid,
  resume_not_before timestamptz,
  egress_proxy_id uuid,
- max_actions integer
+ max_actions integer,
+ locale text,
+ timezone text,
+ geo_latitude double precision,
+ geo_longitude double precision,
+ geo_accuracy_m integer,
+ device text,
+ viewport_width integer,
+ viewport_height integer,
+ viewport_scale double precision,
+ viewport_mobile boolean,
+ user_agent text,
+ browser_capture_bodies boolean NOT NULL DEFAULT false,
+ browser_dialogs text CHECK (browser_dialogs IS NULL OR browser_dialogs IN ('accept', 'dismiss', 'leave'))
 );
 
 CREATE TABLE sandbox_session_captures (
@@ -419,11 +458,13 @@ CREATE TABLE sandbox_workspace_snapshots (
  expires_at timestamptz NOT NULL,
  delete_requested_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
- ready_at timestamptz
+ ready_at timestamptz,
+ requires_app_read boolean NOT NULL DEFAULT false
 );
 CREATE INDEX sandbox_workspace_sources_digest_idx ON sandbox_workspace_snapshots (account_id, sha256)
  WHERE sandbox_id = '00000000-0000-0000-0000-000000000000'::uuid AND delete_requested_at IS NULL;
 CREATE TABLE sandbox_browser_profiles (
+ requires_app_read boolean NOT NULL DEFAULT false,
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,
  name text NOT NULL,
@@ -491,6 +532,7 @@ CREATE TABLE sandbox_egress_proxies (
  aup_accepted_by uuid NOT NULL,
  aup_accepted_at timestamptz NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
+ country text,
  UNIQUE (account_id, name)
 );
 CREATE TABLE sandbox_browser_challenges (
@@ -528,6 +570,7 @@ CREATE TABLE jobs (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
  status text NOT NULL,
+ image_ref text,
  image_storage_key text,
  image_materialization_status text NOT NULL,
  image_materialization_error text
@@ -535,6 +578,7 @@ CREATE TABLE jobs (
 CREATE TABLE apps (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
+ org_id uuid,
  slug text NOT NULL,
  status text NOT NULL,
  sandbox_template boolean NOT NULL DEFAULT false
@@ -623,3 +667,10 @@ CREATE INDEX sandbox_jobs_runnable_idx ON sandbox_jobs (next_at, id)
     WHERE state NOT IN ('succeeded', 'failed', 'cancelled');
 CREATE INDEX sandbox_jobs_expiry_idx ON sandbox_jobs (expires_at)
     WHERE state IN ('succeeded', 'failed', 'cancelled');
+
+CREATE TABLE sandbox_cli_apps (
+ sandbox_id uuid PRIMARY KEY,
+ app_id uuid NOT NULL,
+ issuer_key_id uuid,
+ issued_by_account_session boolean NOT NULL DEFAULT false
+);

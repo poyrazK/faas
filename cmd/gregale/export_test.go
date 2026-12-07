@@ -28,6 +28,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/bindingrun"
 	"github.com/onebox-faas/faas/pkg/chaos"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
+	"github.com/onebox-faas/faas/pkg/oci"
+	"github.com/onebox-faas/faas/pkg/rediscli"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 )
 
@@ -538,6 +540,7 @@ var AuthAdminKeyID = &authAdminKeyID
 var AuthAdminKeyName = &authAdminKeyName
 var AuthEmailTypes = &authEmailTypes
 var AuthKeyChangePoll = &authKeyChangePoll
+var AuthKeyLearnWait = &authKeyLearnWait
 var AuthRestartRetryPause = &authRestartRetryPause
 var AuthRestartRetryWindow = &authRestartRetryWindow
 var AuthSigningKeyName = &authSigningKeyName
@@ -582,6 +585,13 @@ var WaitForProjectApplyTimeouts = waitForProjectApplyTimeouts
 var CrashExcerptLines = crashExcerptLines
 var OsStdin = &osStdin
 var OsStdout = &osStdout
+
+// BeginTestDeployCapture starts a test workload's deploy capture and returns
+// its finish function.
+func BeginTestDeployCapture(out io.Writer, name string) func(ok bool) {
+	return beginTestDeployCapture(out, name).finish
+}
+
 var ProfileOverride = &profileOverride
 var ProjectEnvironmentClonePollInterval = &projectEnvironmentClonePollInterval
 var ProjectEnvironmentPromotionPollInterval = &projectEnvironmentPromotionPollInterval
@@ -634,6 +644,13 @@ var ApplyTestSweepBaseline = applyTestSweepBaseline
 var ApprovalPolicyRequest = approvalPolicyRequest
 var AssertOneProblem = assertOneProblem
 var AssessTestPreflight = assessTestPreflight
+var TestSessionLease = testSessionLease
+var RegisterScenarioTestRun = registerScenarioTestRun
+var ScenarioTestsOptInHint = scenarioTestsOptInHint
+var TestManifestYAMLError = testManifestYAMLError
+var ChaosManifestError = chaosManifestError
+var AbsoluteTestOutputPaths = absoluteTestOutputPaths
+var ValidateScenarioChaosSpec = validateScenarioChaosSpec
 var AttachDataAPIConnectionBudget = attachDataAPIConnectionBudget
 var AttachPreviewRoutePolicyDrift = attachPreviewRoutePolicyDrift
 var AttachPreviewRouteRequirements = attachPreviewRouteRequirements
@@ -710,6 +727,8 @@ var CapturePreviewRun = capturePreviewRun
 var CaptureStderr = captureStderr
 var CaptureStderrSwap = captureStderrSwap
 var CaptureStdout = captureStdout
+
+var PrintCapturePage = printCapturePage
 var CaptureStdoutSwap = captureStdoutSwap
 var CaptureSuiteTestOutput = captureSuiteTestOutput
 var CheckCapacityForCreate = checkCapacityForCreate
@@ -2045,6 +2064,10 @@ var SecretAckProgressWithRestart = secretAckProgressWithRestart
 var SecretCellSummary = secretCellSummary
 var SecretRuntimeReloadLabel = secretRuntimeReloadLabel
 var SecretUpdatedAtSuffix = secretUpdatedAtSuffix
+var SecretValueAge = secretValueAge
+
+// RenderOverdueSecrets is the post-deploy rotation warning (ADR-20261205144951 §4).
+var RenderOverdueSecrets = renderOverdueSecrets
 var SelectDevCronPath = selectDevCronPath
 var SelectProductOnboardingWorkspace = selectProductOnboardingWorkspace
 var SelectTestReplay = selectTestReplay
@@ -2716,6 +2739,12 @@ func DockerConfigRegistryAuth(ctx context.Context, configPath, image string, hel
 	return dockerConfigRegistryAuth(ctx, configPath, image, helper)
 }
 
+// ADR-20261205140000: a Compose project's registry credentials from a
+// Docker config.
+func ProjectRegistryCredentials(ctx context.Context, sourceDir, configPath string) ([]api.PutAppRegistryCredentialRequest, error) {
+	return projectRegistryCredentials(ctx, sourceDir, nil, configPath, nil)
+}
+
 var RenderRouteMonitorReport = renderRouteMonitorReport
 
 var PreviewCompanionsFromManifest = previewCompanionsFromManifest
@@ -3084,6 +3113,11 @@ var (
 	RenderRouteSplit = renderRouteSplit
 )
 
+// WaitForTestWorkloadPostgres exposes waitForTestWorkloadPostgres.
+func WaitForTestWorkloadPostgres(ctx context.Context, client *api.Client, project, runID string, session api.DevSessionResponse, timeout, poll time.Duration) (api.DevSessionResponse, error) {
+	return waitForTestWorkloadPostgres(ctx, client, project, runID, session, timeout, poll)
+}
+
 // WaitForDevPostgres exposes waitForDevPostgres.
 func WaitForDevPostgres(ctx context.Context, session api.DevSessionResponse, timeout, poll time.Duration, get func(context.Context) (api.DevSessionResponse, error), waiting func(string)) (api.DevSessionResponse, error) {
 	return waitForDevPostgres(ctx, session, timeout, poll, get, waiting)
@@ -3125,12 +3159,21 @@ func MonetizationInView(tier bool, hidden ...string) bool {
 	return monetizationInView(accountCapabilityView(hidden))
 }
 
+// MCPGatewayInView is mcpGatewayInView for tier defaults or an account view
+// hiding hidden.
+func MCPGatewayInView(tier bool, hidden ...string) bool {
+	if tier {
+		return mcpGatewayInView(capabilityView{tier: true})
+	}
+	return mcpGatewayInView(accountCapabilityView(hidden))
+}
+
 // VerbsDiscoveredBy lists the verbs of command that discovery shows to an
 // account whose view hides hidden.
 func VerbsDiscoveredBy(command string, hidden ...string) []string {
 	view := accountCapabilityView(hidden)
 	var names []string
-	for _, c := range view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view))) {
+	for _, c := range view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view), mcpGatewayInView(view))) {
 		if c.Name == command {
 			for _, sub := range c.Subcommands {
 				names = append(names, sub.Name)
@@ -3145,7 +3188,7 @@ func VerbsDiscoveredBy(command string, hidden ...string) []string {
 func RealtimeVerbsDiscoveredBy(hidden ...string) []string {
 	view := accountCapabilityView(hidden)
 	var names []string
-	for _, command := range view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view))) {
+	for _, command := range view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view), mcpGatewayInView(view))) {
 		if command.Name == "realtime" {
 			for _, sub := range command.Subcommands {
 				names = append(names, sub.Name)
@@ -3460,6 +3503,12 @@ var (
 	DataAPIHistoryTarget      = parseDataAPIHistoryTarget
 )
 
+// Data API signed file links (ADR-20261021101510 amendment 4).
+var (
+	DataAPIStorageLink        = dataAPIStorageLink
+	DataAPIStorageLinkOptions = dataAPIStorageLinkOptions
+)
+
 type (
 	DataAPIHistoryTargetSpec     = dataAPIHistoryTarget
 	DataAPIHistoryRestoreReceipt = dataAPIHistoryRestoreReceipt
@@ -3553,4 +3602,47 @@ func CreateDataAPIBinding(ctx context.Context, client *api.Client, database, key
 	dataAPIBindingRetryBudget, dataAPIBindingRetryDelay = budget, delay
 	defer func() { dataAPIBindingRetryBudget, dataAPIBindingRetryDelay = oldBudget, oldDelay }()
 	return createDataAPIBinding(ctx, client, database, key, req)
+}
+
+// ResolveAtomicImagePinsForTest pins the Compose image tags of an atomic
+// release with a fake registry and no credentials.
+func ResolveAtomicImagePinsForTest(ctx context.Context, root string, local map[string]bool, resolve func(ref string) (oci.ImageResolution, error)) (map[string]api.ProjectImagePin, error) {
+	return resolveAtomicImagePins(ctx, root, local, fakeAtomicImageResolver(resolve), func(context.Context, string) *oci.BasicAuth { return nil })
+}
+
+type fakeAtomicImageResolver func(ref string) (oci.ImageResolution, error)
+
+func (f fakeAtomicImageResolver) ResolveImage(_ context.Context, ref string, _ *oci.BasicAuth) (oci.ImageResolution, error) {
+	return f(ref)
+}
+
+// AuditStaleSecrets runs the account secret audit against client and returns
+// the stale keys (app/scope/key) and how many managed credentials it skipped.
+func AuditStaleSecrets(ctx context.Context, client *api.Client, age time.Duration, now time.Time) ([]string, int, error) {
+	report, err := collectSecretAudit(ctx, client, age, now)
+	if err != nil {
+		return nil, 0, err
+	}
+	keys := make([]string, 0, len(report.StaleSecrets))
+	for _, f := range report.StaleSecrets {
+		keys = append(keys, f.AppSlug+"/"+f.Scope+"/"+f.Key)
+	}
+	return keys, report.ManagedSkipped, nil
+}
+
+// SplitRedisArgs is the `redis connect` prompt's line splitter.
+var SplitRedisArgs = splitRedisArgs
+
+// RunRedisPromptLines drives the `redis connect` prompt over conn with
+// lines as input, writing what a user would see to out.
+func RunRedisPromptLines(conn net.Conn, lines []string, out io.Writer) int {
+	p := &redisPrompt{conn: conn, replies: rediscli.NewReader(conn, redisPromptMaxReply), out: out}
+	return p.loop(bufioLines(strings.NewReader(strings.Join(lines, "\n"))))
+}
+
+// ParseRedisConnectArgs parses `redis connect` arguments into
+// (cache, app, environment, readOnly, proxy, clientArgs).
+func ParseRedisConnectArgs(args []string) (string, string, string, bool, bool, []string, error) {
+	p, err := parseRedisConnectArgs(args)
+	return p.cache, p.app, p.environment, p.readOnly, p.proxy, p.clientArgs, err
 }

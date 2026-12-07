@@ -68,6 +68,9 @@ func (h *Handler) captureWorkspaceSource(r *http.Request, acct state.Account, so
 	if err != nil {
 		return "", err
 	}
+	if sb.RequiresAppRead {
+		return "", linkedAppAccessDenied()
+	}
 	if sb.TenantID != "" {
 		return "", api.ErrSandboxUnsupported("workspace source", "workspace reruns require an account sandbox")
 	}

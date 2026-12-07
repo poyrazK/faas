@@ -36,7 +36,7 @@ class MCPReadinessPagerDutyAcknowledgementPolicy:
     """Whether this destination currently accepts signed provider unacknowledgements. False or absent preserves
     acknowledgement-only behavior; true releases only matching tracked provider ownership."""
     destination: MCPReadinessPagerDutyAcknowledgementPolicyDestination | Unset = UNSET
-    """Selected native PagerDuty destination"""
+    """Selected native PagerDuty destination, retained when disabled."""
     fallback_version: int | Unset = UNSET
     """Captured fallback configuration version; present for a fallback binding."""
     pagerduty_version: int | Unset = UNSET

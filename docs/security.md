@@ -480,14 +480,32 @@ for it, on every plan and whether or not the app has a `waf` rule. A rule in
 observe records its matches; a rule in block answers 403 naming the rule.
 Gregale usually starts a rule in observe and blocks once it has checked the
 rule does not catch normal traffic. The rules run before your app's own edge
-rules.
+rules. Rules that read the body check its first 64 KiB, however many fields
+it has (unlike `kind=waf`'s 12 fields within 2 KiB above); content past
+64 KiB is not checked.
+
+Each client network (/24, IPv6 /48) gets a share of the checking time your
+app has for these rules. While a rule in block applies to your app, a
+network that sends more than its share gets 429
+`waf_emergency_network_limited` with `Retry-After: 1`, so a flood cannot
+carry an exploit past the check. During a flood, all the /48s of one IPv6
+/32 share four networks' worth. If your own backend sends thousands of
+requests a second to the app from one network, turn the rule off for that
+app (below).
 
 Matches appear in `gregale edge rule events` and the WAF review as
-"Gregale emergency rule GM-NNNN". List the active rules and what your app
-excludes:
+"Gregale emergency rule GM-NNNN". List the active rules, how often each
+matched your app's requests (observed or blocked, over `--window` 1h, 24h or
+7d) and what your app excludes:
 
 ```
-gregale edge rule emergency list --app my-api
+gregale edge rule emergency list --app my-api --window 7d
+```
+
+Open a rule's example requests in the WAF review:
+
+```
+gregale edge rule waf review --app my-api --rule GM-0001
 ```
 
 If a rule refuses requests your app needs, turn it off for that app; the

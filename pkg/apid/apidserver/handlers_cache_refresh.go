@@ -24,18 +24,34 @@ type cachePublicationStore interface {
 	CachePublicationGatewayProgress(context.Context, int64) (api.RuntimePolicyComponentStatus, error)
 }
 
-func (s *server) cacheRefreshTarget(w http.ResponseWriter, r *http.Request, acct state.Account) (state.App, state.EdgeRule, bool) {
+func (s *server) cacheRefreshApp(w http.ResponseWriter, r *http.Request, acct state.Account) (state.App, bool) {
 	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
 	if !ok {
-		return app, state.EdgeRule{}, false
+		return app, false
 	}
 	if acct.Plan == api.PlanFree {
 		api.WriteProblem(w, api.ErrPlanFeatureGated("declarative-response-caching", acct.Plan))
+		return app, false
+	}
+	return app, true
+}
+
+func (s *server) cacheRefreshRule(ctx context.Context, app state.App, id string) (state.EdgeRule, error) {
+	rule, err := s.store.GetEdgeRuleByID(ctx, id)
+	if err == nil && (rule.AppID != app.ID || rule.AccountID != app.AccountID || rule.Kind != state.EdgeRuleKindCache) {
+		return state.EdgeRule{}, state.ErrNotFound
+	}
+	return rule, err
+}
+
+func (s *server) cacheRefreshTarget(w http.ResponseWriter, r *http.Request, acct state.Account) (state.App, state.EdgeRule, bool) {
+	app, ok := s.cacheRefreshApp(w, r, acct)
+	if !ok {
 		return app, state.EdgeRule{}, false
 	}
-	rule, err := s.store.GetEdgeRuleByID(r.Context(), r.PathValue("id"))
+	rule, err := s.cacheRefreshRule(r.Context(), app, r.PathValue("id"))
 	switch {
-	case errors.Is(err, state.ErrNotFound), err == nil && (rule.AppID != app.ID || rule.AccountID != app.AccountID || rule.Kind != state.EdgeRuleKindCache):
+	case errors.Is(err, state.ErrNotFound):
 		s.notFound(w, "no such cache rule")
 		return app, rule, false
 	case err != nil:
@@ -44,6 +60,20 @@ func (s *server) cacheRefreshTarget(w http.ResponseWriter, r *http.Request, acct
 	default:
 		return app, rule, true
 	}
+}
+
+// Receipt membership remains valid after a cache rule is deleted.
+func (s *server) cacheRefreshReceiptTarget(w http.ResponseWriter, r *http.Request, acct state.Account) (state.App, string, bool) {
+	app, ok := s.cacheRefreshApp(w, r, acct)
+	if !ok {
+		return app, "", false
+	}
+	ruleID := r.PathValue("id")
+	if _, err := uuid.Parse(ruleID); err != nil {
+		s.notFound(w, "no such cache rule")
+		return app, "", false
+	}
+	return app, ruleID, true
 }
 
 func validCacheRefreshRule(rule state.EdgeRule, now time.Time) bool {
@@ -230,12 +260,22 @@ func (s *server) cacheRefreshAdditionalRoutes(ctx context.Context, app state.App
 
 func (s *server) getCacheRefresh(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	w.Header().Set("Cache-Control", "no-store")
-	app, rule, ok := s.cacheRefreshTarget(w, r, acct)
-	if !ok {
-		return
-	}
+	var app state.App
+	var rule state.EdgeRule
+	var ruleID string
+	var ok bool
 	id := r.URL.Query().Get("receipt_id")
-	if id != "" {
+	if id == "" {
+		app, rule, ok = s.cacheRefreshTarget(w, r, acct)
+		if !ok {
+			return
+		}
+		ruleID = rule.ID
+	} else {
+		app, ruleID, ok = s.cacheRefreshReceiptTarget(w, r, acct)
+		if !ok {
+			return
+		}
 		parsed, err := uuid.Parse(id)
 		if err != nil {
 			api.WriteProblem(w, api.ErrValidation("receipt_id must be a UUID"))
@@ -248,7 +288,7 @@ func (s *server) getCacheRefresh(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, api.ErrCapacity("cache refresh receipt"))
 		return
 	}
-	p, err := store.GetResponseCachePublication(r.Context(), app.ID, rule.ID, id)
+	p, err := store.GetResponseCachePublication(r.Context(), app.ID, ruleID, id)
 	if errors.Is(err, state.ErrNotFound) {
 		s.notFound(w, "no cache refresh receipt")
 		return
@@ -256,6 +296,13 @@ func (s *server) getCacheRefresh(w http.ResponseWriter, r *http.Request, acct st
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("cache refresh receipt"))
 		return
+	}
+	if id != "" && p.State == "active" {
+		// Undo eligibility depends on the live rule. The receipt and its
+		// observations remain readable if the rule is unavailable.
+		if liveRule, err := s.cacheRefreshRule(r.Context(), app, ruleID); err == nil {
+			rule = liveRule
+		}
 	}
 	s.writeCacheRefreshReceipt(w, r, store, app, rule, p)
 }
@@ -278,11 +325,11 @@ func (s *server) writeCacheRefreshReceipt(w http.ResponseWriter, r *http.Request
 			app.Visibility != api.AppVisibilityInternal && rule.ID != "" &&
 			s.cacheRefreshHost(r.Context(), app, rule, p.Host, p.TargetDeploymentID != "") == nil {
 			undo, undoErr := store.ResponseCachePublicationUndoInfo(r.Context(), p.ID)
-			if undoErr != nil {
-				api.WriteProblem(w, api.ErrCapacity("cache publish undo"))
-				return
+			// Undo is optional metadata. The receipt is still usable for
+			// verification if the undo lookup cannot complete.
+			if undoErr == nil {
+				out.Undo = undo
 			}
-			out.Undo = undo
 		}
 	case "publishing":
 		current, curErr := store.CachePublicationCurrent(r.Context(), p.Revision)
