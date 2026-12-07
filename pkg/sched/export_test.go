@@ -1535,3 +1535,10 @@ func SetCompletionRetryDelays(t *testing.T, delays ...time.Duration) {
 	completionRetryDelays = delays
 	t.Cleanup(func() { completionRetryDelays = previous })
 }
+
+// SetNodeLocalColdFallback makes restores fall back to a cold boot for this
+// node's reasons, which keep the snapshot live for other nodes.
+func (f *fakeVMM) SetNodeLocalColdFallback() {
+	f.forceColdFallback = true
+	f.restoreFallbackReason = fcvm.RestoreFallbackNodeLocal
+}
