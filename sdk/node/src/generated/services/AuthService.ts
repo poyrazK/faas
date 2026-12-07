@@ -933,9 +933,11 @@ export class AuthService {
    * query value of the mailed link with the account's own full-access API
    * key. The token proves the mailbox and the key proves the account, as
    * a signed-in browser does on the link page. A token issued for another
-   * account is refused with `403` and is not spent. Available after the
-   * 30-day verification period ends, when other routes answer
-   * `email_verification_required`.
+   * account is refused with `403` and is not spent, as is a link from
+   * another Gregale (`409`) when `link_host` is sent. Only these token
+   * refusals (`403`, `410`) count toward the per-IP limit shared with the
+   * sign-in routes. Available after the 30-day verification period ends,
+   * when other routes answer `email_verification_required`.
    *
    * @returns EmailVerificationConfirmResponse The address is verified, or already was.
    * @throws ApiError
@@ -954,6 +956,7 @@ export class AuthService {
         400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        409: `The link was mailed by another Gregale (\`verification_link_other_server\`); the token is not spent.`,
         410: `The token is invalid, expired or already used.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable

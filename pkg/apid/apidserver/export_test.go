@@ -2559,6 +2559,9 @@ func (r *server) ResetSecurityMailLimiter() {
 	r.ageSharedMailSlots(-1)
 }
 
+// SetVerificationLinkOrigin sets the mail outbox's verification origin.
+func (r *server) SetVerificationLinkOrigin(origin string) { r.verificationLinkOrigin = origin }
+
 // SetVerificationClock moves the clock the email-verification grace reads.
 func (r *server) SetVerificationClock(now func() time.Time) { r.verificationClock = now }
 

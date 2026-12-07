@@ -101,6 +101,9 @@ self-hosted installs need not put under an `api.` name), so the server, not
 the CLI, refuses another Gregale's link: `409
 verification_link_other_server`, token unspent. Without a configured platform
 domain a mail links to whichever host its request used and the host is not
-checked. Token refusals (`403`, `410`) charge the per-IP bucket the sign-in
+checked; the mail outbox's verification origin counts as one of the
+server's hosts. Token refusals (`403`, `410`) charge the per-IP bucket the sign-in
 routes share; the limiter sits inside the authentication, MFA and scope
-checks, so a scope refusal or a success never charges it.
+checks, so a scope refusal or a success never charges it. A failed token
+lookup answers `500` and a store that cannot look tokens up `501`; neither is
+a token refusal, so neither charges it.

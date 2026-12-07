@@ -424,8 +424,12 @@ type server struct {
 	resendWebhookSecret string
 	// mailer emits the dunning + quota-warning emails. nil falls back
 	// to the noop sender so callers never need to nil-check.
-	deletionMailOutbox                  *mailoutbox.Service
-	verificationMailOutboxRequested     func() bool
+	deletionMailOutbox              *mailoutbox.Service
+	verificationMailOutboxRequested func() bool
+	// verificationLinkOrigin is FAAS_INTERNAL_MAIL_VERIFICATION_ORIGIN, the
+	// origin the mail outbox builds verification links on; the confirm
+	// route accepts links from its host too.
+	verificationLinkOrigin              string
 	passwordResetMailOutboxRequested    func() bool
 	passwordResetCredentials            *mailoutbox.ResetCredentials
 	magicLinkMailOutboxRequested        func() bool

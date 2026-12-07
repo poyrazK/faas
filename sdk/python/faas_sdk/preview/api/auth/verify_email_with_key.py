@@ -53,6 +53,11 @@ def _parse_response(
 
         return response_403
 
+    if response.status_code == 409:
+        response_409 = Problem.from_dict(response.json())
+
+        return response_409
+
     if response.status_code == 410:
         response_410 = Problem.from_dict(response.json())
 
@@ -91,9 +96,11 @@ def sync_detailed(
     query value of the mailed link with the account's own full-access API
     key. The token proves the mailbox and the key proves the account, as
     a signed-in browser does on the link page. A token issued for another
-    account is refused with `403` and is not spent. Available after the
-    30-day verification period ends, when other routes answer
-    `email_verification_required`.
+    account is refused with `403` and is not spent, as is a link from
+    another Gregale (`409`) when `link_host` is sent. Only these token
+    refusals (`403`, `410`) count toward the per-IP limit shared with the
+    sign-in routes. Available after the 30-day verification period ends,
+    when other routes answer `email_verification_required`.
 
     Args:
         body (EmailVerificationConfirmRequest): Body of `POST /v1/auth/verify-email/confirm`.
@@ -128,9 +135,11 @@ def sync(
     query value of the mailed link with the account's own full-access API
     key. The token proves the mailbox and the key proves the account, as
     a signed-in browser does on the link page. A token issued for another
-    account is refused with `403` and is not spent. Available after the
-    30-day verification period ends, when other routes answer
-    `email_verification_required`.
+    account is refused with `403` and is not spent, as is a link from
+    another Gregale (`409`) when `link_host` is sent. Only these token
+    refusals (`403`, `410`) count toward the per-IP limit shared with the
+    sign-in routes. Available after the 30-day verification period ends,
+    when other routes answer `email_verification_required`.
 
     Args:
         body (EmailVerificationConfirmRequest): Body of `POST /v1/auth/verify-email/confirm`.
@@ -160,9 +169,11 @@ async def asyncio_detailed(
     query value of the mailed link with the account's own full-access API
     key. The token proves the mailbox and the key proves the account, as
     a signed-in browser does on the link page. A token issued for another
-    account is refused with `403` and is not spent. Available after the
-    30-day verification period ends, when other routes answer
-    `email_verification_required`.
+    account is refused with `403` and is not spent, as is a link from
+    another Gregale (`409`) when `link_host` is sent. Only these token
+    refusals (`403`, `410`) count toward the per-IP limit shared with the
+    sign-in routes. Available after the 30-day verification period ends,
+    when other routes answer `email_verification_required`.
 
     Args:
         body (EmailVerificationConfirmRequest): Body of `POST /v1/auth/verify-email/confirm`.
@@ -195,9 +206,11 @@ async def asyncio(
     query value of the mailed link with the account's own full-access API
     key. The token proves the mailbox and the key proves the account, as
     a signed-in browser does on the link page. A token issued for another
-    account is refused with `403` and is not spent. Available after the
-    30-day verification period ends, when other routes answer
-    `email_verification_required`.
+    account is refused with `403` and is not spent, as is a link from
+    another Gregale (`409`) when `link_host` is sent. Only these token
+    refusals (`403`, `410`) count toward the per-IP limit shared with the
+    sign-in routes. Available after the 30-day verification period ends,
+    when other routes answer `email_verification_required`.
 
     Args:
         body (EmailVerificationConfirmRequest): Body of `POST /v1/auth/verify-email/confirm`.

@@ -128,7 +128,19 @@ func cmdAccountEmailVerify(args []string) int {
 	if afterDashes {
 		args = args[1:]
 	}
-	if len(args) > 1 || (len(args) == 1 && !afterDashes && strings.HasPrefix(args[0], "-") && !looksLikeVerificationToken(args[0])) {
+	if len(args) == 1 && !afterDashes && strings.HasPrefix(args[0], "-") && !looksLikeVerificationToken(args[0]) {
+		// A flag, not a token: -h/--help prints the command's help and
+		// anything else is an unknown flag, as on every other command.
+		err := newFlagSet("account email verify", flag.ContinueOnError).Parse(args)
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		if err == nil { // a lone "--"
+			PrintUsage(os.Stderr, "usage: gregale account email verify [LINK|TOKEN]", "account")
+		}
+		return 1
+	}
+	if len(args) > 1 {
 		PrintUsage(os.Stderr, "usage: gregale account email verify [LINK|TOKEN]", "account")
 		return 1
 	}

@@ -8,6 +8,7 @@ package emailverify
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -77,17 +78,23 @@ func (c Confirmer) ServeHTTP(w http.ResponseWriter, r *http.Request, actor state
 }
 
 // ownedBy refuses, without spending it, a token that was not issued to
-// accountID. Both refusals are 403s, the statuses the route's per-IP
-// limiter counts together with 410.
+// accountID. Only token refusals answer 403 or 410, the statuses the
+// route's per-IP limiter counts; a store that cannot look tokens up (501)
+// or fails (500) charges nothing.
 func (c Confirmer) ownedBy(w http.ResponseWriter, r *http.Request, hash []byte, accountID string) bool {
 	if c.TokenAccount == nil {
-		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden,
+		api.WriteProblem(w, api.NewProblem(http.StatusNotImplemented, api.CodeNotImplemented,
 			"Verification needs a browser here", "open the link in a browser signed in to the account instead"))
 		return false
 	}
 	ownerID, err := c.TokenAccount(r.Context(), hash)
-	if err != nil {
+	if errors.Is(err, state.ErrNotFound) {
 		api.WriteProblem(w, api.ErrVerificationLinkInvalid())
+		return false
+	}
+	if err != nil {
+		c.log().Error("email_verification.token_lookup", "err", err)
+		api.WriteProblem(w, api.ErrInternal("could not check the verification link; try again"))
 		return false
 	}
 	if ownerID != accountID {
@@ -106,14 +113,21 @@ func (c Confirmer) ownLinkHost(host string) bool {
 	if len(c.LinkHosts) == 0 {
 		return true
 	}
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	host = normalHost(host)
 	for _, h := range c.LinkHosts {
-		h = strings.ToLower(h)
+		h = normalHost(h)
 		if host == h || (isLoopback(host) && isLoopback(h)) {
 			return true
 		}
 	}
 	return false
+}
+
+// normalHost lowercases a host and drops a trailing dot and IPv6 brackets,
+// so "[::1]" and "::1" compare equal.
+func normalHost(host string) string {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 }
 
 func isLoopback(host string) bool {

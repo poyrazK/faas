@@ -6,6 +6,8 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="EmailVerificationConfirmRequest")
 
 
@@ -15,10 +17,15 @@ class EmailVerificationConfirmRequest:
 
     token: str
     """The `token` query value of the mailed verification link."""
+    link_host: str | Unset = UNSET
+    """The host of the link the token came from, when the caller had the whole link. A server with a platform
+    domain refuses another Gregale's link with `409 verification_link_other_server`, without spending the token."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         token = self.token
+
+        link_host = self.link_host
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -27,6 +34,8 @@ class EmailVerificationConfirmRequest:
                 "token": token,
             }
         )
+        if link_host is not UNSET:
+            field_dict["link_host"] = link_host
 
         return field_dict
 
@@ -35,8 +44,11 @@ class EmailVerificationConfirmRequest:
         d = dict(src_dict)
         token = d.pop("token")
 
+        link_host = d.pop("link_host", UNSET)
+
         email_verification_confirm_request = cls(
             token=token,
+            link_host=link_host,
         )
 
         email_verification_confirm_request.additional_properties = d

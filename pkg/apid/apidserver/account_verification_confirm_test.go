@@ -103,8 +103,11 @@ func TestConfirmEmailVerificationOtherServerLink(t *testing.T) {
 	if acct, err := store.AccountByEmail(t.Context(), "agent-env@example.com"); err != nil || acct.EmailVerified() {
 		t.Fatalf("verified by another server's link (err %v)", err)
 	}
-	if rec := flowBearer(h, http.MethodPost, path, key, body("WWW.example.com")); rec.Code != http.StatusOK {
-		t.Fatalf("own link host = %d %s, want 200", rec.Code, rec.Body.String())
+	// The mail outbox builds links on its own origin; that host is this
+	// server's too.
+	srv.SetVerificationLinkOrigin("https://api.example.com")
+	if rec := flowBearer(h, http.MethodPost, path, key, body("api.example.com")); rec.Code != http.StatusOK {
+		t.Fatalf("outbox origin link host = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 }
 

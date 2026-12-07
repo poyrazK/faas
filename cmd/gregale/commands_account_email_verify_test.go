@@ -82,4 +82,9 @@ func TestCmdAccountEmailVerifyConfirm(t *testing.T) {
 	if len(got) != len(want) {
 		t.Errorf("bad links reached the server: %q", got[len(want):])
 	}
+	for _, help := range []string{"-h", "--help"} {
+		if code := main.CmdAccount([]string{"email", "verify", help}); code != 0 {
+			t.Errorf("verify %s exit = %d, want 0 (help)", help, code)
+		}
+	}
 }
