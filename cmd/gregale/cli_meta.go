@@ -5392,7 +5392,7 @@ var cliCommands = []cliCommand{
 				{Name: "capture-bodies", Short: "the browser also keeps response and request bodies in its network capture", Bool: true},
 				{Name: "dialogs", Short: "how the browser answers pages' JavaScript dialogs (default: OK alerts, cancel questions)", Value: "POLICY",
 					ClosedSet: []string{"accept", "dismiss", "leave"}},
-				{Name: "docker", Short: "start a Docker Engine in the session before it is ready (ephemeral sessions, at least 1024 MB)", Bool: true},
+				{Name: "docker", Short: "start a Docker Engine in the session before it is ready (at least 1024 MB; raised to it when --ram-mb is unset)", Bool: true},
 			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
 				"gregale sandbox session create --docker",
 				"gregale sandbox session create --network web --browser --locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405",

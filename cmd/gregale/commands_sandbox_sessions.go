@@ -89,7 +89,7 @@ func cmdSandboxSessionCreate(args []string) int {
 	userAgent := fs.String("user-agent", "", "the browser's user agent, over the device's; {chrome} is its version")
 	captureBodies := fs.Bool("capture-bodies", false, "the browser also keeps response and request bodies in its network capture")
 	dialogs := fs.String("dialogs", "", "how the browser answers pages' JavaScript dialogs: accept, dismiss or leave (default: OK alerts, cancel questions)")
-	docker := fs.Bool("docker", false, "start a Docker Engine in the session before it is ready (ephemeral sessions, at least 1024 MB)")
+	docker := fs.Bool("docker", false, "start a Docker Engine in the session before it is ready (at least 1024 MB; raised to it when --ram-mb is unset)")
 	var labelArgs multiFlag
 	fs.Var(&labelArgs, "label", "label K=V (repeatable)")
 	if err := fs.Parse(flags); err != nil {

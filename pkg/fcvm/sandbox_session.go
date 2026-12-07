@@ -202,7 +202,8 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	var manifest string
 	if req.ImageKey != "" {
 		layer = req.ImageKey
-		encoded, err := sandboxManifest(req.StartCmd, req.ReadyCmd, req.ReadyTimeout)
+		encoded, err := sandboxManifest(req.StartCmd, req.ReadyCmd, req.ReadyTimeout,
+			sandboxManifestDocker{Docker: req.Docker, Mirror: m.sandboxDockerMirror})
 		if err != nil {
 			return nil, fmt.Errorf("fcvm: sandbox manifest: %w", err)
 		}
@@ -250,7 +251,12 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		inst.Net.SandboxWeb != (network == api.SandboxNetworkWeb) {
 		return destroy(fmt.Errorf("fcvm: sandbox wake did not produce a %s sandbox VM", req.Network))
 	}
-	if err := awaitSandboxListener(ctx, dialer, req.Instance, agentRunDialWindow+req.ReadyTimeout); err != nil {
+	listenWait := agentRunDialWindow + req.ReadyTimeout
+	if req.Docker && (req.StartCmd != "" || req.ReadyCmd != "") {
+		// A cold boot's manifest starts Docker before the commands.
+		listenWait += time.Duration(api.SandboxDockerReadyTimeoutSec) * time.Second
+	}
+	if err := awaitSandboxListener(ctx, dialer, req.Instance, listenWait); err != nil {
 		return destroy(err)
 	}
 	if layerBytes > 0 {
@@ -258,8 +264,9 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	}
 	// Docker starts on the grown drive and before a template's commands,
 	// which may use it (ADR-20261207161113 §3). A restored pause capture
-	// already runs it.
-	if req.Docker && !(req.SessionCapture && inst.Method == WakeRestore) {
+	// already runs it. A cold boot with commands started it from its
+	// manifest before them; docker_start then reads that start's outcome.
+	if req.Docker && (!req.SessionCapture || inst.Method != WakeRestore) {
 		version, err := startSandboxDocker(ctx, dialer, req.Instance, m.sandboxDockerMirror)
 		if err != nil {
 			return destroy(err)

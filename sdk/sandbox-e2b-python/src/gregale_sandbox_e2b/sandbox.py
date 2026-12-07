@@ -196,6 +196,7 @@ class Sandbox:
         browser_profile_mode: Optional[str] = None,
         browser_profile_org: Optional[str] = None,
         record: bool = False,
+        docker: bool = False,
         max_actions: Optional[int] = None,
         locale: Optional[str] = None,
         timezone: Optional[str] = None,
@@ -261,6 +262,8 @@ class Sandbox:
             else None
         )
         body["record"] = True if record else None
+        # ADR-20261207161113 §1: Docker Engine runs in the session.
+        body["docker"] = True if docker else None
         body["max_actions"] = max_actions or None
         api = _ApiOpts(api_key, api_base, request_timeout, transport).api()
         try:

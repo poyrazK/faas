@@ -71,6 +71,11 @@ type sandboxManifest struct {
 	StartCmd       string `json:"start_cmd,omitempty"`
 	ReadyCmd       string `json:"ready_cmd,omitempty"`
 	ReadyTimeoutMs int64  `json:"ready_timeout_ms,omitempty"`
+	// Docker and DockerRegistryMirror start Docker before the commands, on
+	// a cold boot of a docker session (ADR-20261207161113 §3), with the
+	// node's Docker Hub cache when vmmd serves one.
+	Docker               bool `json:"docker,omitempty"`
+	DockerRegistryMirror bool `json:"docker_registry_mirror,omitempty"`
 }
 
 func validateSandboxManifest(data []byte) error {

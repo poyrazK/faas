@@ -52,10 +52,16 @@ const (
 	dockerLogTail = 1200
 )
 
-// dockerEngine is the session's Docker Engine, started once by docker_start.
+// dockerEngine is the session's Docker Engine, started once: by
+// docker_start, or at a cold boot before the manifest's commands.
 type dockerEngine struct {
 	mu      sync.Mutex
 	started bool
+	// atBoot is set when the cold boot started it (startDockerAtBoot), with
+	// that start's outcome in bootVersion or bootErr.
+	atBoot      bool
+	bootVersion string
+	bootErr     error
 	// socket, configPath and logPath are the constants above; tests move
 	// them.
 	socket     string
@@ -120,47 +126,80 @@ func findDockerd() string {
 }
 
 // dockerStart answers docker_start: it starts dockerd once and waits until
-// it answers on its socket, within req.TimeoutMillis.
+// it answers on its socket, within req.TimeoutMillis. On a session whose
+// cold boot already started it, before the manifest's commands, it answers
+// that start's outcome.
 func (s *sandboxServer) dockerStart(ctx context.Context, req sandboxproto.Request) (any, error) {
 	e := s.docker
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.started {
+	switch {
+	case e.atBoot && e.bootErr != nil:
+		return nil, e.bootErr
+	case e.atBoot:
+		return sandboxproto.DockerStartResult{Version: e.bootVersion}, nil
+	case e.started:
 		return nil, sandboxError(sandboxproto.CodeExists, "Docker already started")
 	}
+	version, err := e.startLocked(ctx, s, req.RegistryMirror, time.Duration(req.TimeoutMillis)*time.Millisecond)
+	if err != nil {
+		return nil, err
+	}
+	return sandboxproto.DockerStartResult{Version: version}, nil
+}
+
+// startDockerAtBoot starts Docker before a cold-booted session's manifest
+// commands, which may use it (ADR-20261207161113 §3), and reports whether
+// it is up. A failure is kept for the host's docker_start, which ends the
+// session with it.
+func (s *sandboxServer) startDockerAtBoot(ctx context.Context, mirror bool, timeout time.Duration) bool {
+	e := s.docker
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.atBoot = true
+	e.bootVersion, e.bootErr = e.startLocked(ctx, s, mirror, timeout)
+	if e.bootErr != nil {
+		s.log.Warn("sandbox: docker at boot; the template's commands do not run", "err", e.bootErr)
+		return false
+	}
+	return true
+}
+
+// startLocked starts dockerd and waits until it answers, with e.mu held.
+func (e *dockerEngine) startLocked(ctx context.Context, s *sandboxServer, mirror bool, timeout time.Duration) (string, error) {
 	dockerd := e.find()
 	if dockerd == "" {
-		return nil, sandboxError(sandboxproto.CodeUnsupported,
+		return "", sandboxError(sandboxproto.CodeUnsupported,
 			"this image has no Docker Engine (no dockerd on PATH); start from a Gregale base or install docker-ce in the image")
 	}
 	if err := e.prepare(s.log, e.onVolume); err != nil {
-		return nil, sandboxError(sandboxproto.CodeStartFailed, "prepare Docker: %v", err)
+		return "", sandboxError(sandboxproto.CodeStartFailed, "prepare Docker: %v", err)
 	}
-	cfg, err := dockerDaemonConfig(e.mirrors(s.log, req.RegistryMirror))
+	cfg, err := dockerDaemonConfig(e.mirrors(s.log, mirror))
 	if err != nil {
-		return nil, sandboxError(sandboxproto.CodeInternal, "encode daemon.json: %v", err)
+		return "", sandboxError(sandboxproto.CodeInternal, "encode daemon.json: %v", err)
 	}
 	if err := writeGuestFile(e.configPath, cfg, 0o644); err != nil {
-		return nil, sandboxError(sandboxproto.CodeStartFailed, "write daemon.json: %v", err)
+		return "", sandboxError(sandboxproto.CodeStartFailed, "write daemon.json: %v", err)
 	}
 	//nolint:forbidigo // guest-init's own log directory
 	if err := os.MkdirAll(filepath.Dir(e.logPath), 0o755); err != nil {
-		return nil, sandboxError(sandboxproto.CodeStartFailed, "make the Docker log directory: %v", err)
+		return "", sandboxError(sandboxproto.CodeStartFailed, "make the Docker log directory: %v", err)
 	}
 	exited, err := e.run(s, dockerd)
 	if err != nil {
-		return nil, sandboxError(sandboxproto.CodeStartFailed, "start dockerd: %v", err)
+		return "", sandboxError(sandboxproto.CodeStartFailed, "start dockerd: %v", err)
 	}
 	e.started = true
-	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(req.TimeoutMillis)*time.Millisecond)
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	version, err := e.awaitReady(waitCtx, exited)
 	if err != nil {
-		return nil, sandboxError(sandboxproto.CodeStartFailed, "%v; dockerd log: %s", err, tailFile(e.logPath, dockerLogTail))
+		return "", sandboxError(sandboxproto.CodeStartFailed, "%v; dockerd log: %s", err, tailFile(e.logPath, dockerLogTail))
 	}
 	go e.supervise(s, dockerd, exited)
 	s.log.Info("sandbox: docker ready", "version", version)
-	return sandboxproto.DockerStartResult{Version: version}, nil
+	return version, nil
 }
 
 // mirrors starts the relay to vmmd's Docker Hub cache when vmmd serves one.

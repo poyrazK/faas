@@ -78,6 +78,33 @@ func TestDockerStartRefusesAnImageWithoutDockerd(t *testing.T) {
 	}
 }
 
+func TestDockerStartAnswersTheBootStart(t *testing.T) {
+	// adr: 20261207161113 §3 — a cold boot with commands starts Docker
+	// first; the host's docker_start then reads that outcome.
+	s := newSandboxServer(t.TempDir(), t.TempDir(), -1, nil, slog.New(slog.DiscardHandler))
+	s.docker.find = func() string { return "" }
+	if s.startDockerAtBoot(context.Background(), false, time.Second) {
+		t.Fatal("Docker came up at boot with no dockerd")
+	}
+	req := sandboxproto.Request{Op: sandboxproto.OpDockerStart, TimeoutMillis: 1000}
+	_, err := s.dockerStart(context.Background(), req)
+	var ge *sandboxproto.GuestError
+	if !errors.As(err, &ge) || ge.Code != sandboxproto.CodeUnsupported {
+		t.Fatalf("docker_start after a failed boot start = %v, want the boot's unsupported", err)
+	}
+
+	s = newSandboxServer(t.TempDir(), t.TempDir(), -1, nil, slog.New(slog.DiscardHandler))
+	s.docker.atBoot, s.docker.started, s.docker.bootVersion = true, true, "29.10.1"
+	res, err := s.dockerStart(context.Background(), req)
+	if got, ok := res.(sandboxproto.DockerStartResult); err != nil || !ok || got.Version != "29.10.1" {
+		t.Fatalf("docker_start after a boot start = %v, %v; want version 29.10.1", res, err)
+	}
+	s.docker.atBoot = false
+	if _, err := s.dockerStart(context.Background(), req); !errors.As(err, &ge) || ge.Code != sandboxproto.CodeExists {
+		t.Fatalf("a second docker_start = %v, want exists", err)
+	}
+}
+
 // fakeDockerd serves /_ping and /version on a unix socket.
 func fakeDockerd(t *testing.T) string {
 	t.Helper()

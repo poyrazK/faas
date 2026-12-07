@@ -48,6 +48,14 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    */
   browser?: boolean;
   /**
+   * Boot with Docker Engine running in the session, so `docker build` and
+   * `docker run` work; container ports can be exposed like any other port.
+   * A session left at its default RAM is raised to 1024 MB; a smaller ramMb
+   * is refused. Image data lives on the session's disk, or on its volume in
+   * a persistent session.
+   */
+  docker?: boolean;
+  /**
    * Start the browser on a saved, account-scoped profile (needs browser).
    * read_write (default) saves it back at close, on saveBrowserProfile()
    * and when a person hands back control in the live view; one live session
@@ -392,6 +400,7 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     tenant: options.tenant,
     snapshot_id: options.snapshotId,
     browser: options.browser || undefined,
+    docker: options.docker || undefined,
     kind: options.kind,
     volume_gb: options.volumeGb,
     vcpu: options.vcpu,

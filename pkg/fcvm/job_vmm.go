@@ -442,17 +442,30 @@ type sandboxManifestFile struct {
 	StartCmd       string `json:"start_cmd,omitempty"`
 	ReadyCmd       string `json:"ready_cmd,omitempty"`
 	ReadyTimeoutMs int64  `json:"ready_timeout_ms,omitempty"`
+	// Docker starts Docker before the commands (ADR-20261207161113 §3),
+	// through the node's Docker Hub cache when DockerRegistryMirror is set.
+	Docker               bool `json:"docker,omitempty"`
+	DockerRegistryMirror bool `json:"docker_registry_mirror,omitempty"`
+}
+
+// sandboxManifestDocker is a docker session's part of its manifest: whether
+// it runs Docker, and through the node's cache.
+type sandboxManifestDocker struct {
+	Docker, Mirror bool
 }
 
 // sandboxManifest encodes the sandbox.json a session from an image boots
-// with.
-func sandboxManifest(startCmd, readyCmd string, readyTimeout time.Duration) ([]byte, error) {
+// with. Docker goes in only with commands: a cold boot runs those before
+// guest-init listens, so before the host's docker_start.
+func sandboxManifest(startCmd, readyCmd string, readyTimeout time.Duration, docker sandboxManifestDocker) ([]byte, error) {
 	m := sandboxManifestFile{Kind: "sandbox", Version: 1}
 	if startCmd != "" || readyCmd != "" {
 		m.Version, m.StartCmd, m.ReadyCmd = 2, startCmd, readyCmd
 		if readyCmd != "" {
 			m.ReadyTimeoutMs = readyTimeout.Milliseconds()
 		}
+		m.Docker = docker.Docker
+		m.DockerRegistryMirror = docker.Docker && docker.Mirror
 	}
 	return json.Marshal(m)
 }

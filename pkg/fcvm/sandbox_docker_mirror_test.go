@@ -66,6 +66,7 @@ func TestDockerMirrorPortServesOnlyDockerLeases(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
 	if !strings.Contains(string(body), "cache:/v2/") {
 		t.Fatalf("answer %q", body)
 	}
