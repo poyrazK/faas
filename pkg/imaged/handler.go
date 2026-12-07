@@ -4203,6 +4203,9 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 		}
 		if created {
 			h.ops.RecordSnapshotPublication(stored.Tier, wire.SnapshotPublicationPublished)
+			if stored.StorageKey == snapshot.StorageKey && h.isManagedCacheDeployment(ctx, snapshot.DeploymentID) {
+				h.publishManagedCacheCapture(ctx, stored, snapshot.SourceInstanceID)
+			}
 		} else {
 			h.ops.RecordSnapshotPublication(stored.Tier, wire.SnapshotPublicationDuplicate)
 		}
