@@ -96,13 +96,23 @@ func TestSandboxJobAdmissionAndFencedCancellation(t *testing.T) {
 	if err := s.SaveSandboxJob(ctx, claimed, 0, false); !errors.Is(err, agents.ErrSandboxJobLeaseLost) {
 		t.Fatalf("dispatch checkpoint after cancellation: %v", err)
 	}
-	claimed.State = api.SandboxJobQueued
-	if err := s.SaveSandboxJob(ctx, claimed, 0, true); err != nil {
+	claimed.State = api.SandboxJobClosing
+	claimed.Progress.FinishState = api.SandboxJobSucceeded
+	if err := s.SaveSandboxJob(ctx, claimed, 0, true); !errors.Is(err, agents.ErrSandboxJobLeaseLost) {
+		t.Fatalf("completion after cancellation: %v", err)
+	}
+	if err := s.ReleaseSandboxJob(ctx, claimed.ID, claimed.Lease); err != nil {
 		t.Fatal(err)
 	}
 	again, err := s.ClaimSandboxJob(ctx)
-	if err != nil || !again.CancelRequested || again.Lease == claimed.Lease {
+	if err != nil || !again.CancelRequested || again.Lease == claimed.Lease ||
+		again.State != api.SandboxJobSavingArchive || again.Progress.FinishState != "" {
 		t.Fatalf("reclaim %+v, %v", again, err)
+	}
+	again.State = api.SandboxJobClosing
+	again.Progress.FinishState = api.SandboxJobCancelled
+	if err := s.SaveSandboxJob(ctx, again, 0, true); err != nil {
+		t.Fatal(err)
 	}
 }
 

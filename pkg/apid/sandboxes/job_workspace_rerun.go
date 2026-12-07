@@ -88,7 +88,7 @@ func (h *Handler) captureWorkspaceSource(r *http.Request, acct state.Account, so
 	if token == "" {
 		return "", api.ErrCapacity("could not authorize the sandbox workspace")
 	}
-	snap, err := h.JobClient.PersistSandboxWorkspace(ctx, sb.ID, token, source.Workdir)
+	snap, err := h.persistJobWorkspace(ctx, sb.ID, token, source.Workdir)
 	if err != nil {
 		var remote *api.APIError
 		if errors.As(err, &remote) {

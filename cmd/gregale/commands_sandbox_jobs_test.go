@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -78,5 +79,33 @@ func TestSandboxJobCLIReusesKeyAndReadsRetainedLogs(t *testing.T) {
 	stderr.Reset()
 	if code := main.Run([]string{"sandbox", "job", "secret", "revoke", ref}); code != 0 || !strings.Contains(stdout.String(), "Revoked "+ref) {
 		t.Fatalf("sandbox job secret revoke exited %d, output %s %s", code, stdout, stderr)
+	}
+}
+
+func TestSandboxJobCLIReadsAllAvailableTextLogPages(t *testing.T) {
+	const id = "0a095ba6-8793-476e-b0b2-9fb3dac80e34"
+	first := strings.Repeat("x", api.SandboxMCPStreamMaxBytes)
+	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Query().Get("stdout_offset") {
+		case "0":
+			_ = json.NewEncoder(w).Encode(api.SandboxJobLogs{Stdout: []byte(first), StdoutOffset: int64(len(first))})
+		case strconv.Itoa(len(first)):
+			_ = json.NewEncoder(w).Encode(api.SandboxJobLogs{Stderr: []byte("later error"), StdoutOffset: int64(len(first)), StderrOffset: 11, Done: true})
+		default:
+			t.Errorf("unexpected log cursor %s", r.URL.RawQuery)
+			http.NotFound(w, r)
+		}
+	})
+	args := []string{"sandbox", "job", "logs", id}
+	if code := main.Run(args); code != 0 || stdout.String() != first || stderr.String() != "later error" {
+		t.Fatalf("text logs exited %d, stdout length %d, stderr %q", code, stdout.Len(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	var page api.SandboxJobLogs
+	if code := main.Run(append([]string{"--json"}, args...)); code != 0 || json.Unmarshal(stdout.Bytes(), &page) != nil ||
+		page.StdoutOffset != int64(len(first)) || page.Done || stderr.Len() != 0 {
+		t.Fatalf("JSON log page exited %d, cursor %d, stderr %q", code, page.StdoutOffset, stderr.String())
 	}
 }

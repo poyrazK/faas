@@ -7236,6 +7236,25 @@ func (q *Queries) RecordSandboxVolumeBackup(ctx context.Context, db DBTX, arg Re
 	return recorded, err
 }
 
+const releaseSandboxJob = `-- name: ReleaseSandboxJob :execrows
+UPDATE sandbox_jobs
+SET lease_token = NULL, lease_until = NULL, next_at = now()
+WHERE id = $1::text::uuid AND lease_token = $2::text AND lease_until > now()
+`
+
+type ReleaseSandboxJobParams struct {
+	JobID string
+	Token string
+}
+
+func (q *Queries) ReleaseSandboxJob(ctx context.Context, db DBTX, arg ReleaseSandboxJobParams) (int64, error) {
+	result, err := db.Exec(ctx, releaseSandboxJob, arg.JobID, arg.Token)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const renewAgentRunLease = `-- name: RenewAgentRunLease :one
 UPDATE agent_runs SET lease_expires_at=now()+make_interval(secs=>$1::double precision), updated_at=now()
  WHERE id=$2::text::uuid AND lease_token=$3::text AND state IN ('starting','running','delivering')
@@ -8269,16 +8288,17 @@ SET state = $1, progress = $2,
     lease_until = CASE WHEN $4::boolean THEN NULL ELSE lease_until END,
     updated_at = now()
 WHERE id = $5::text::uuid AND lease_token = $6::text AND lease_until > now()
-  AND ($4::boolean OR NOT cancel_requested)
+  AND cancel_requested = $7
 `
 
 type SaveSandboxJobParams struct {
-	NewState     string
-	NewProgress  []byte
-	DelaySeconds int32
-	Release      bool
-	JobID        string
-	Token        string
+	NewState        string
+	NewProgress     []byte
+	DelaySeconds    int32
+	Release         bool
+	JobID           string
+	Token           string
+	CancelRequested bool
 }
 
 func (q *Queries) SaveSandboxJob(ctx context.Context, db DBTX, arg SaveSandboxJobParams) (int64, error) {
@@ -8289,6 +8309,7 @@ func (q *Queries) SaveSandboxJob(ctx context.Context, db DBTX, arg SaveSandboxJo
 		arg.Release,
 		arg.JobID,
 		arg.Token,
+		arg.CancelRequested,
 	)
 	if err != nil {
 		return 0, err

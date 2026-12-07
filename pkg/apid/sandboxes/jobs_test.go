@@ -138,14 +138,23 @@ func (s *sandboxJobFixtureStore) RenewSandboxJobLease(_ context.Context, id, tok
 func (s *sandboxJobFixtureStore) SaveSandboxJob(_ context.Context, job agentstore.SandboxJob, _ time.Duration, release bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if job.Lease != s.job.Lease || !release && s.job.CancelRequested {
+	if job.Lease != s.job.Lease || job.CancelRequested != s.job.CancelRequested {
 		return agentstore.ErrSandboxJobLeaseLost
 	}
-	job.CancelRequested = s.job.CancelRequested
 	if release {
 		job.Lease = ""
 	}
 	s.job = job
+	return nil
+}
+
+func (s *sandboxJobFixtureStore) ReleaseSandboxJob(_ context.Context, id, lease string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.job.ID != id || s.job.Lease != lease {
+		return agentstore.ErrSandboxJobLeaseLost
+	}
+	s.job.Lease = ""
 	return nil
 }
 
@@ -432,5 +441,40 @@ func TestSandboxJobCancellationClosesItsSandbox(t *testing.T) {
 	job, err := f.h.Jobs.SandboxJob(t.Context(), account, jobID)
 	if err != nil || job.State != api.SandboxJobCancelled || job.Progress.Failure != nil || f.store.sessions[0].State != agentstore.SandboxClosed {
 		t.Fatalf("cancelled job %+v, %v", job, err)
+	}
+}
+
+func TestSandboxJobCancellationWinsBeforeCompletionCheckpoint(t *testing.T) {
+	f := newFixture(t)
+	sb, status := f.create(t, pro(), `{"preset":"codex"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("create sandbox = %d", status)
+	}
+	f.store.sessions[0].State = agentstore.SandboxReady
+	const handle = "c0000000000000001"
+	jobs := &sandboxJobFixtureStore{sessions: f.store, job: agentstore.SandboxJob{
+		ID: jobID, AccountID: account, SandboxID: sb.ID, State: api.SandboxJobRunning,
+		Progress: agentstore.SandboxJobProgress{Handle: handle},
+	}}
+	f.h.Jobs = jobs
+	f.h.JobAccount = func(context.Context, string) (state.Account, error) { return pro(), nil }
+	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cancelled, err := jobs.CancelSandboxJob(r.Context(), account, jobID)
+		if err != nil || !cancelled.CancelRequested {
+			t.Errorf("cancel = %+v, %v", cancelled, err)
+		}
+		exit := 0
+		_ = json.NewEncoder(w).Encode(sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: handle, ExitCode: &exit}})
+	}))
+	defer guest.Close()
+	f.h.JobClient = api.NewClient(guest.URL, "")
+	for range 3 {
+		if err := f.h.ProcessJob(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job, err := jobs.SandboxJob(t.Context(), account, jobID)
+	if err != nil || job.State != api.SandboxJobCancelled || f.store.sessions[0].State != agentstore.SandboxClosed {
+		t.Fatalf("job = %+v, %v", job, err)
 	}
 }

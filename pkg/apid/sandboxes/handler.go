@@ -62,6 +62,8 @@ type Handler struct {
 	JobTemplates bool
 	JobClient    *api.Client
 	JobAccount   func(context.Context, string) (state.Account, error)
+	// PersistJobWorkspace uses the private compute gateway for job archives.
+	PersistJobWorkspace func(context.Context, string, string, string) (api.PersistSandboxWorkspaceResponse, error)
 	// OpenCheckout and PublishCheckout import source from a connected GitHub
 	// installation into the account's workspace using its sandbox token.
 	OpenCheckout     func(context.Context, state.Account, api.SandboxCheckoutRequest, int64) (CheckoutArchive, *api.Problem)

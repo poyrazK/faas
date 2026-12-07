@@ -260,8 +260,8 @@ func (s *Store) RenewSandboxJobLease(ctx context.Context, id, token string) erro
 	return err
 }
 
-// SaveSandboxJob checkpoints the phase under the current lease. A checkpoint
-// preceding a guest side effect also checks that cancellation has not won.
+// SaveSandboxJob checkpoints the phase under the current lease and checks that
+// the worker's view of cancellation still matches the row.
 func (s *Store) SaveSandboxJob(ctx context.Context, j SandboxJob, delay time.Duration, release bool) error {
 	progress, err := json.Marshal(j.Progress)
 	if err != nil {
@@ -269,8 +269,18 @@ func (s *Store) SaveSandboxJob(ctx context.Context, j SandboxJob, delay time.Dur
 	}
 	rows, err := s.q.SaveSandboxJob(ctx, s.pool, sqlc.SaveSandboxJobParams{
 		JobID: j.ID, Token: j.Lease, NewState: j.State, NewProgress: progress,
-		DelaySeconds: int32(delay / time.Second), Release: release,
+		DelaySeconds: int32(delay / time.Second), Release: release, CancelRequested: j.CancelRequested,
 	})
+	if err == nil && rows != 1 {
+		return ErrSandboxJobLeaseLost
+	}
+	return err
+}
+
+// ReleaseSandboxJob makes the current row available to another worker without
+// changing its phase or progress.
+func (s *Store) ReleaseSandboxJob(ctx context.Context, id, token string) error {
+	rows, err := s.q.ReleaseSandboxJob(ctx, s.pool, sqlc.ReleaseSandboxJobParams{JobID: id, Token: token})
 	if err == nil && rows != 1 {
 		return ErrSandboxJobLeaseLost
 	}

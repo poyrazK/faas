@@ -112,6 +112,22 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	if domain != "" && domain != domainUnset {
 		h.JobClient = api.NewClient("https://api."+domain, "").SetCompletionCache(nil)
 	}
+	h.PersistJobWorkspace = func(ctx context.Context, id, token, directory string) (api.PersistSandboxWorkspaceResponse, error) {
+		if base := s.gatewayControlURL(ctx); base != "" {
+			client := api.NewClient(base, "").SetCompletionCache(nil)
+			result, err := client.PersistSandboxWorkspace(ctx, id, token, directory)
+			var problem *api.APIError
+			// An older gateway's control listener returns a plain 404 from
+			// the mux before starting an archive.
+			if !errors.As(err, &problem) || problem.Problem.Status != http.StatusNotFound || problem.Problem.Code != "http_error" {
+				return result, err
+			}
+		}
+		if h.JobClient != nil {
+			return h.JobClient.PersistSandboxWorkspace(ctx, id, token, directory)
+		}
+		return api.PersistSandboxWorkspaceResponse{}, api.ErrCapacity("the sandbox compute gateway is unavailable")
+	}
 	h.EnsureImage = s.ensureSessionImage
 	h.OpenCheckout = s.openSandboxCheckout
 	h.CheckJobCheckout = s.resolveSandboxCheckout

@@ -27,6 +27,7 @@ type SandboxJobStore interface {
 	ClaimSandboxJobWithoutArchiving(context.Context) (agentstore.SandboxJob, error)
 	RenewSandboxJobLease(context.Context, string, string) error
 	SaveSandboxJob(context.Context, agentstore.SandboxJob, time.Duration, bool) error
+	ReleaseSandboxJob(context.Context, string, string) error
 	PruneSandboxJobs(context.Context) error
 }
 

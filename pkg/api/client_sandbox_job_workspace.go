@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -55,6 +57,14 @@ type SubmitSandboxJobWorkspaceRerunRequest struct {
 	SnapshotID string `json:"snapshot_id"`
 }
 
+// SandboxWorkspaceCaptureTimeout includes time to return the captured
+// workspace receipt after the control-plane request budget ends.
+const SandboxWorkspaceCaptureTimeout = SandboxDataTimeout + 5*time.Second
+
+var sandboxWorkspaceCaptureTransport = sync.OnceValue(func() http.RoundTripper {
+	return newClientTransportWithHeaderTimeout(SandboxWorkspaceCaptureTimeout)
+})
+
 // RerunSandboxJobFromWorkspace captures and admits a job using separate replay
 // steps, so retrying admission can reuse an already captured workspace.
 func (c *Client) RerunSandboxJobFromWorkspace(ctx context.Context, id, key string, req SandboxJobWorkspaceRerunRequest) (SandboxJob, error) {
@@ -71,7 +81,13 @@ func (c *Client) RerunSandboxJobFromWorkspace(ctx context.Context, id, key strin
 	}
 	jobPath := sandboxJobPath(origin.String())
 	var source CaptureSandboxJobWorkspaceResponse
-	err = c.doWithClientAndIdempotencyKey(ctx, c.uploadHTTP(), http.MethodPost, jobPath+"/workspace-source", req, &source, key)
+	captureHTTP := c.uploadHTTP()
+	if !c.requestTimeoutExplicit {
+		client := *c
+		client.http = captureHTTP
+		captureHTTP = client.sandboxSessionWithTimeout(c.token, SandboxWorkspaceCaptureTimeout, sandboxWorkspaceCaptureTransport).http
+	}
+	err = c.doWithClientAndIdempotencyKey(ctx, captureHTTP, http.MethodPost, jobPath+"/workspace-source", req, &source, key)
 	if err != nil {
 		return job, fmt.Errorf("capture the sandbox workspace: %w", err)
 	}

@@ -2134,7 +2134,12 @@ SET state = sqlc.arg(new_state), progress = sqlc.arg(new_progress),
     lease_until = CASE WHEN sqlc.arg(release)::boolean THEN NULL ELSE lease_until END,
     updated_at = now()
 WHERE id = sqlc.arg(job_id)::text::uuid AND lease_token = sqlc.arg(token)::text AND lease_until > now()
-  AND (sqlc.arg(release)::boolean OR NOT cancel_requested);
+  AND cancel_requested = sqlc.arg(cancel_requested);
+
+-- name: ReleaseSandboxJob :execrows
+UPDATE sandbox_jobs
+SET lease_token = NULL, lease_until = NULL, next_at = now()
+WHERE id = sqlc.arg(job_id)::text::uuid AND lease_token = sqlc.arg(token)::text AND lease_until > now();
 
 -- name: CancelSandboxJob :one
 UPDATE sandbox_jobs

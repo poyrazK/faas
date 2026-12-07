@@ -73,7 +73,6 @@ func (h *Handler) processJob(ctx context.Context, claim func(context.Context) (a
 	if err != nil {
 		return err
 	}
-	claimed := job
 	job.Progress.Timeline = slices.Clone(job.Progress.Timeline)
 	timeout := jobStepTimeout
 	if job.State == api.SandboxJobArchiving && !job.CancelRequested {
@@ -87,15 +86,15 @@ func (h *Handler) processJob(ctx context.Context, claim func(context.Context) (a
 	}
 	saveCtx, stop := context.WithTimeout(ctx, 3*time.Second)
 	defer stop()
+	if err == nil {
+		err = h.Jobs.SaveSandboxJob(saveCtx, job, jobStepDelay, true)
+	}
 	if errors.Is(err, agentstore.ErrSandboxJobLeaseLost) {
-		// Cancellation can win a pre-dispatch checkpoint while this worker
-		// still owns the lease. Release it so teardown can start immediately.
-		return h.Jobs.SaveSandboxJob(saveCtx, claimed, 0, true)
+		// If cancellation won, the current row is still ours to release.
+		// The next worker can start teardown from the saved checkpoint.
+		return h.Jobs.ReleaseSandboxJob(saveCtx, job.ID, job.Lease)
 	}
-	if err != nil {
-		return err
-	}
-	return h.Jobs.SaveSandboxJob(saveCtx, job, jobStepDelay, true)
+	return err
 }
 
 func (h *Handler) stepJob(ctx context.Context, job *agentstore.SandboxJob) error {
@@ -307,7 +306,7 @@ func (h *Handler) saveJobArchive(ctx context.Context, job *agentstore.SandboxJob
 			cancel()
 		}
 	}()
-	archive, err := h.JobClient.PersistSandboxWorkspace(archiveCtx, job.SandboxID, token, directory)
+	archive, err := h.persistJobWorkspace(archiveCtx, job.SandboxID, token, directory)
 	cancel()
 	if leaseErr := <-renewed; leaseErr != nil {
 		return leaseErr
@@ -320,6 +319,13 @@ func (h *Handler) saveJobArchive(ctx context.Context, job *agentstore.SandboxJob
 	finishJobPhase(job, api.SandboxJobSucceeded, h.now())
 	h.finishJob(job, jobCommandOutcome(job), nil)
 	return nil
+}
+
+func (h *Handler) persistJobWorkspace(ctx context.Context, sandboxID, token, directory string) (api.PersistSandboxWorkspaceResponse, error) {
+	if h.PersistJobWorkspace != nil {
+		return h.PersistJobWorkspace(ctx, sandboxID, token, directory)
+	}
+	return h.JobClient.PersistSandboxWorkspace(ctx, sandboxID, token, directory)
 }
 
 // Archive persistence may outlast the standard step lease. Stop the call

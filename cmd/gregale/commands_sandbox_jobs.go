@@ -324,7 +324,11 @@ func cmdSandboxJobRerun(args []string) int {
 			return printErr("Invalid workspace rerun", prob)
 		}
 	}
-	client, err := authedClient()
+	var captureTimeout time.Duration
+	if workspace != nil {
+		captureTimeout = api.SandboxWorkspaceCaptureTimeout
+	}
+	client, err := authedClientWithDeployTimeout(captureTimeout)
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
@@ -555,7 +559,8 @@ func followSandboxJobLogs(ctx context.Context, client *Client, id string, cursor
 			return err
 		}
 		hasOutput := len(page.Stdout)+len(page.Stderr) > 0
-		if hasOutput && page.StdoutOffset <= cursor.StdoutOffset && page.StderrOffset <= cursor.StderrOffset {
+		if len(page.Stdout) > 0 && page.StdoutOffset <= cursor.StdoutOffset ||
+			len(page.Stderr) > 0 && page.StderrOffset <= cursor.StderrOffset {
 			return errors.New("the job returned output without advancing its log cursor")
 		}
 		if jsonOutput && (!follow || hasOutput || page.Done || page.Truncated && !cursor.Truncated) {
@@ -577,7 +582,7 @@ func followSandboxJobLogs(ctx context.Context, client *Client, id string, cursor
 			}
 		}
 		cursor = page
-		if !follow || page.Done {
+		if page.Done || !follow && (jsonOutput || !hasOutput) {
 			return nil
 		}
 		if !hasOutput {
