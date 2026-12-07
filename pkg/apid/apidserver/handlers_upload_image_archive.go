@@ -76,7 +76,7 @@ func (s *server) resolveUploadedSourceTree(partPath string, acct state.Account, 
 	if prob := s.scanSourceTarballSecrets(partPath, api.MustLimitsFor(acct.Plan)); prob != nil {
 		return uploadedSourceTree{}, prob
 	}
-	if prob := scanForStatefulShapeAtRoot(partPath, opts.Dockerfile, opts.SourceRoot); prob != nil {
+	if prob := scanForAppStatefulShapeAtRoot(partPath, opts.Dockerfile, opts.SourceRoot, "", app); prob != nil {
 		return uploadedSourceTree{}, prob
 	}
 	if app.Type == state.AppTypeFunction {
