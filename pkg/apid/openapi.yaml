@@ -120492,6 +120492,12 @@ components:
           items:
             $ref: '#/components/schemas/SecretFile'
           description: "App secrets guest-init writes to /run/secrets for the main workload. Set from the app's Compose service secrets."
+        config_files:
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/ConfigFile'
+          description: "Files written into the main workload's filesystem when the app is deployed. Set from the app's Compose service configs."
         stop_grace_period:
           type: [string, "null"]
           description: "OCI StopGracePeriod as a Go duration string (e.g. \"30s\"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s) enforced by Validate."
@@ -137659,6 +137665,24 @@ components:
           minimum: 0
           maximum: 511
           description: "Permission bits; omitted means 0444."
+    ConfigFile:
+      type: object
+      description: "A Compose config written into the app's filesystem at deploy time. A changed config deploys a new version."
+      required: [target, content]
+      properties:
+        target:
+          type: string
+          maxLength: 1024
+          description: "Absolute path of the file in the app."
+        mode:
+          type: integer
+          minimum: 0
+          maximum: 511
+          description: "File permission bits; omitted means 0444."
+        content:
+          type: string
+          format: byte
+          description: "The file's bytes, base64-encoded (at most 64 KiB)."
     ComposeResources:
       type: object
       description: "A Compose service's deploy.replicas and deploy.resources.limits, converted to app settings. Omitted fields are undeclared and keep the app's own settings."
@@ -137771,6 +137795,10 @@ components:
           items:
             $ref: '#/components/schemas/SecretFile'
           description: "Compose secrets written to /run/secrets."
+        config_files_sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: "SHA-256 identifying the Compose configs written into the service's filesystem, without their content. Omitted when it has none."
         resources:
           $ref: '#/components/schemas/ComposeResources'
         command:
