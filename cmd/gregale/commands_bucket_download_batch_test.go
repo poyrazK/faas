@@ -23,7 +23,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/objectchecksum"
 )
 
-func TestBucketDownloadRetriesOriginalBatchGrant(t *testing.T) {
+func TestBucketDownloadRetriesOriginalPartGrant(t *testing.T) {
 	const body, etag, prefix = "ab", `"selected"`, "/v1/apps/demo/buckets/bucket"
 	manifest := &api.ObjectMultipartDownloadChecksum{}
 	for i := range len(body) {
@@ -33,16 +33,21 @@ func TestBucketDownloadRetriesOriginalBatchGrant(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct {
-		name        string
-		claimed     bool
-		wantSigners int32
+		name             string
+		individual       bool
+		claimed          bool
+		failure          int
+		wantSigningCalls int32
 	}{
-		{name: "original grant still holds the last slot"},
-		{name: "original grant was already claimed", claimed: true, wantSigners: 1},
+		{name: "batch grant holds the last slot", failure: http.StatusServiceUnavailable},
+		{name: "batch grant was already claimed", claimed: true, failure: http.StatusServiceUnavailable, wantSigningCalls: 1},
+		{name: "batch read receives a bad gateway response", failure: http.StatusBadGateway},
+		{name: "individual grant holds the last slot", individual: true, failure: http.StatusServiceUnavailable, wantSigningCalls: 1},
+		{name: "individual grant was already claimed", individual: true, claimed: true, failure: http.StatusServiceUnavailable, wantSigningCalls: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var unclaimed atomic.Bool
-			var originalGETs, replacementSigns atomic.Int32
+			var originalGETs, signingCalls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				grant := func(path string) api.ObjectSignedRequest {
 					return api.ObjectSignedRequest{Method: http.MethodGet, URL: "http://" + r.Host + path, ExpiresAt: time.Now().Add(time.Minute)}
@@ -66,7 +71,11 @@ func TestBucketDownloadRetriesOriginalBatchGrant(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(api.ObjectDownloadPartBatchRelease{})
 					return
 				case prefix + "/signed-url":
-					replacementSigns.Add(1)
+					if signingCalls.Add(1) == 1 && tc.individual {
+						unclaimed.Store(true)
+						_ = json.NewEncoder(w).Encode(grant("/data/1"))
+						return
+					}
 					if unclaimed.Load() {
 						api.WriteProblem(w, &api.Problem{Status: http.StatusConflict, Code: "object_storage_conflict", LimitKind: "active_url_capabilities"})
 						return
@@ -76,7 +85,7 @@ func TestBucketDownloadRetriesOriginalBatchGrant(t *testing.T) {
 				case "/data/1":
 					if originalGETs.Add(1) == 1 {
 						unclaimed.Store(!tc.claimed)
-						w.WriteHeader(http.StatusServiceUnavailable)
+						w.WriteHeader(tc.failure)
 						return
 					}
 					if tc.claimed {
@@ -117,13 +126,19 @@ func TestBucketDownloadRetriesOriginalBatchGrant(t *testing.T) {
 			defer cancel()
 			queue := &bucketDownloadQueue{whole: bucketDownloadWorkParts(plan)}
 			options := bucketTransferOptions{app: "demo", bucket: "bucket", key: "key", parallel: 2}
-			if err := transferBucketPartBatches(ctx, client, client, options, file, plan, queue, nil); err != nil {
+			wantBody := body
+			if tc.individual {
+				options.parallel = 1
+				queue.whole = queue.whole[:1]
+				wantBody = body[:1]
+			}
+			if err := transferBucketDownloadQueue(ctx, client, options, file, plan, queue, nil); err != nil {
 				t.Fatal(err)
 			}
 			got, err := os.ReadFile(file.Name())
-			if err != nil || string(got) != body || originalGETs.Load() != 2 || replacementSigns.Load() != tc.wantSigners || unclaimed.Load() {
-				t.Fatalf("downloaded %q, read error %v, original GETs %d, replacement signings %d, unclaimed grant %t",
-					got, err, originalGETs.Load(), replacementSigns.Load(), unclaimed.Load())
+			if err != nil || string(got) != wantBody || originalGETs.Load() != 2 || signingCalls.Load() != tc.wantSigningCalls || unclaimed.Load() {
+				t.Fatalf("downloaded %q, read error %v, original GETs %d, individual signing calls %d, unclaimed grant %t",
+					got, err, originalGETs.Load(), signingCalls.Load(), unclaimed.Load())
 			}
 		})
 	}

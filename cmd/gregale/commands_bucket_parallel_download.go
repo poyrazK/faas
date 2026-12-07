@@ -316,22 +316,24 @@ func downloadBucketPart(ctx context.Context, c bucketTransferClient, o bucketTra
 		if grant.URL != "" && !grant.ExpiresAt.After(time.Now()) {
 			grant = api.ObjectSignedRequest{}
 		}
-		retry, err := downloadBucketPartAttempt(ctx, c, o, file, plan, part, work.offset, &progress, grant)
-		if attempt > 1 && grant.URL != "" && errors.Is(err, errBucketPartForbidden) {
+		replayingGrant := attempt > 1 && grant.URL != ""
+		retry, err := downloadBucketPartAttempt(ctx, c, o, file, plan, part, work.offset, &progress, &grant)
+		if replayingGrant && errors.Is(err, errBucketPartForbidden) {
 			// The original request may have claimed the single-use grant.
 			grant = api.ObjectSignedRequest{}
-			retry, err = downloadBucketPartAttempt(ctx, c, o, file, plan, part, work.offset, &progress, grant)
-		}
-		// A failure before the part response may leave the grant unclaimed and
-		// occupying a signing slot. Try it again before requesting a new one.
-		if !errors.Is(err, errBucketCapabilityInterrupted) && !errors.Is(err, errBucketPartTemporary) {
-			grant = api.ObjectSignedRequest{}
+			retry, err = downloadBucketPartAttempt(ctx, c, o, file, plan, part, work.offset, &progress, &grant)
 		}
 		if errors.Is(err, errBucketPartRangeUnsupported) {
 			resumable = false
 			progress.checkpoint = nil
 			progress.reset()
-			retry, err = downloadBucketPartAttempt(ctx, c, o, file, plan, part, work.offset, &progress, grant)
+			grant = api.ObjectSignedRequest{}
+			retry, err = downloadBucketPartAttempt(ctx, c, o, file, plan, part, work.offset, &progress, &grant)
+		}
+		// A failure before the part response may leave the grant unclaimed and
+		// occupying a signing slot. Try it again before requesting a new one.
+		if !errors.Is(err, errBucketCapabilityInterrupted) && !errors.Is(err, errBucketPartTemporary) {
+			grant = api.ObjectSignedRequest{}
 		}
 		if err == nil {
 			return nil
@@ -362,11 +364,11 @@ func (p *bucketPartDownloadProgress) reset() {
 	p.digest.Reset()
 }
 
-func downloadBucketPartAttempt(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, file io.WriterAt, plan bucketDownloadPlan, part api.ObjectMultipartDownloadPart, offset int64, progress *bucketPartDownloadProgress, signed api.ObjectSignedRequest) (bool, error) {
+func downloadBucketPartAttempt(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, file io.WriterAt, plan bucketDownloadPlan, part api.ObjectMultipartDownloadPart, offset int64, progress *bucketPartDownloadProgress, grant *api.ObjectSignedRequest) (bool, error) {
 	resuming := progress.received != 0
 	remaining := part.SizeBytes - progress.received
 	interval := api.ObjectDownloadPartResumeRange{Start: offset + progress.received, End: offset + part.SizeBytes - 1}
-	if signed.URL == "" || !signed.ExpiresAt.After(time.Now()) {
+	if grant.URL == "" {
 		request := api.ObjectSignRequest{Method: http.MethodGet, Key: o.key, PartNumber: &part.PartNumber, VersionID: o.versionID}
 		if o.versionID == "" {
 			request.IfMatch, request.ChecksumMode = plan.ETag, "ENABLED"
@@ -374,8 +376,7 @@ func downloadBucketPartAttempt(ctx context.Context, c bucketTransferClient, o bu
 		if resuming {
 			request.PartResumeRange, request.ChecksumMode = &interval, ""
 		}
-		var err error
-		signed, err = plan.signPart(ctx, c, o, request)
+		signed, err := plan.signPart(ctx, c, o, request)
 		if err != nil {
 			var problem *api.APIError
 			if resuming && errors.As(err, &problem) && problem.Problem.Code == "object_storage_unsupported" {
@@ -383,8 +384,9 @@ func downloadBucketPartAttempt(ctx context.Context, c bucketTransferClient, o bu
 			}
 			return false, err
 		}
+		*grant = signed
 	}
-	response, err := sendBucketCapability(ctx, signed, http.MethodGet, nil, 0, "identity")
+	response, err := sendBucketCapability(ctx, *grant, http.MethodGet, nil, 0, "identity")
 	if err != nil {
 		return errors.Is(err, errBucketCapabilityInterrupted), err
 	}
@@ -400,7 +402,7 @@ func downloadBucketPartAttempt(ctx context.Context, c bucketTransferClient, o bu
 			return false, errBucketDownloadObjectChanged
 		}
 		return false, fmt.Errorf("part transfer rejected (HTTP %d)", response.StatusCode)
-	case http.StatusRequestTimeout, http.StatusInternalServerError, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+	case http.StatusRequestTimeout, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 		return true, fmt.Errorf("%w (HTTP %d)", errBucketPartTemporary, response.StatusCode)
 	case http.StatusNotImplemented:
 		if resuming {

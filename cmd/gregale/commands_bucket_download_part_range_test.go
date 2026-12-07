@@ -43,10 +43,12 @@ func TestBucketParallelDownloadPartRangeRetry(t *testing.T) {
 		name, wantError                       string
 		versioned, oldPlan, unsupported       bool
 		badRange, changed, corrupt, dropAgain bool
+		temporarySuffix                       bool
 	}{
 		{name: "suffix"},
 		{name: "versioned suffix", versioned: true},
 		{name: "suffix interrupted again", dropAgain: true},
+		{name: "suffix retries its original URL", temporarySuffix: true},
 		{name: "old plan retries full part", oldPlan: true},
 		{name: "unsupported range retries full part", unsupported: true},
 		{name: "wrong range", badRange: true, wantError: "response differs"},
@@ -59,7 +61,7 @@ func TestBucketParallelDownloadPartRangeRetry(t *testing.T) {
 			if tc.versioned {
 				version = uuid.NewString()
 			}
-			var full, retries atomic.Int32
+			var full, retries, suffixSigns atomic.Int32
 			var sent atomic.Int64
 			data := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if got := r.URL.Query().Get("versionId"); got != version || r.Header.Get("Accept-Encoding") != "identity" ||
@@ -73,11 +75,16 @@ func TestBucketParallelDownloadPartRangeRetry(t *testing.T) {
 				first, output := 0, body
 				if rangeHeader := r.Header.Get("Range"); rangeHeader != "" {
 					first = prefixSize
-					if retries.Add(1) == 2 {
+					attempt := retries.Add(1)
+					if tc.dropAgain && attempt == 2 {
 						first += 1 << 20
 					}
 					if rangeHeader != fmt.Sprintf("bytes=%d-%d", first, partSize-1) || r.URL.Query().Has("partNumber") {
 						t.Error("unexpected suffix request", rangeHeader, r.URL.Query())
+					}
+					if tc.temporarySuffix && attempt == 1 {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
 					}
 					if tc.unsupported {
 						w.WriteHeader(http.StatusNotImplemented)
@@ -141,6 +148,7 @@ func TestBucketParallelDownloadPartRangeRetry(t *testing.T) {
 				if req.PartResumeRange == nil {
 					signed.URL += "partNumber=1"
 				} else {
+					suffixSigns.Add(1)
 					signed.Headers["Range"] = req.PartResumeRange.RangeHeader()
 				}
 				_ = json.NewEncoder(w).Encode(signed)
@@ -168,7 +176,7 @@ func TestBucketParallelDownloadPartRangeRetry(t *testing.T) {
 				t.Fatal("download did not publish the verified part", err)
 			}
 			wantFull, wantRetries, wantSent := int32(1), int32(1), int64(partSize)
-			if tc.dropAgain {
+			if tc.dropAgain || tc.temporarySuffix {
 				wantRetries = 2
 			}
 			if tc.oldPlan || tc.unsupported {
@@ -179,6 +187,9 @@ func TestBucketParallelDownloadPartRangeRetry(t *testing.T) {
 			}
 			if full.Load() != wantFull || retries.Load() != wantRetries || sent.Load() != wantSent {
 				t.Fatalf("full reads %d, range reads %d, bytes sent %d", full.Load(), retries.Load(), sent.Load())
+			}
+			if tc.temporarySuffix && suffixSigns.Load() != 1 {
+				t.Fatalf("retry signed the same suffix %d times", suffixSigns.Load())
 			}
 		})
 	}
