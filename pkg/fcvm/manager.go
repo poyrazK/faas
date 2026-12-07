@@ -1083,6 +1083,8 @@ type Manager struct {
 	// sandboxSlice holds faas-tenant-sandbox.slice's startup weight while
 	// sessions start (sandbox_slice.go).
 	sandboxSlice sandboxSliceCPU
+	// sandboxCPUSlice: see WithSandboxCPUSlice.
+	sandboxCPUSlice bool
 	// flatTenantCgroups: see WithFlatTenantCgroups.
 	flatTenantCgroups          bool
 	resourceLinks              map[string]ownedResourceLink
@@ -5333,7 +5335,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	}
 	lease.buildMirrors = m.leaseBuildMirrors(req)
 	m.stampCgroupParent(&lease)
-	if parent := sandboxCgroupParent(req); parent != "" && !lease.IsBuilder {
+	if parent := m.sandboxCgroupParent(req); parent != "" && !lease.IsBuilder {
 		lease.cgroupParent = parent
 	}
 	if lease.IsBuilder && req.BorrowedBuilder {

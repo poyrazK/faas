@@ -121,8 +121,9 @@
 # share, so an app's wake and requests win over a session's install or build.
 # While any session starts vmmd raises the slice to a plan sub-slice's weight
 # (api.SandboxSliceStartupCPUWeight) and then writes this value back, so it
-# is api.SandboxSliceCPUWeight and not an operator variable. vmmd uses the
-# slice once it exists; an older vmmd ignores it.
+# is api.SandboxSliceCPUWeight and not an operator variable. The slice exists
+# on every node; vmmd launches sessions in it only with
+# vmmd_sandbox_cpu_slice on.
 - name: systemd_slices — write faas-tenant-sandbox.slice (sandbox sessions)
   ansible.builtin.copy:
     dest: /etc/systemd/system/faas-tenant-sandbox.slice
