@@ -45,8 +45,9 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 				t.Error("submission did not carry its stable run identity")
 			}
 			accepted = true
-			f.dep.Configuration = api.NewDeploymentConfigurationStatus("pending", "")
-			f.dep.Configuration.Crons.SessionID = runID
+			config := api.NewDeploymentConfigurationStatus("pending", "")
+			config.Crons.SessionID = runID
+			f.dep.Configuration = &config
 			f.serve(w, r)
 		case r.URL.Path == "/v1/apps/demo" && r.Method == http.MethodPatch && blockSettings:
 			api.WriteProblem(w, api.ErrValidation("settings write interrupted after submission"))
@@ -122,8 +123,7 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 		t.Fatalf("review: (%d) %+v %s", code, reviewed, osStderr)
 	}
 	runID = reviewed.ID
-	if code, _ := invoke("--resume", reviewed.ID, "--yes", "--check-path", path); code == 0 || !accepted ||
-		checks != 0 || !strings.Contains(osStderr.(*bytes.Buffer).String(), "Saved deploy settings remain pending") {
+	if code, _ := invoke("--resume", reviewed.ID, "--yes", "--check-path", path); code != 1 || !accepted || checks != 0 {
 		t.Fatalf("settings failure after acceptance: (%d) %s", code, osStderr)
 	}
 	client, err := authedClient()
@@ -141,6 +141,10 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 	session, err := loadSavedDeploySession(client, files[0])
 	if err != nil {
 		t.Fatal(err)
+	}
+	if session.record.Outcome != deploySubmissionAccepted || session.record.DeploymentID != deploymentID ||
+		len(session.record.Settings) != 2 || session.record.Settings[0].Done || session.record.Settings[1].Done {
+		t.Fatalf("accepted deployment did not retain both pending settings: %+v", session.record.Settings)
 	}
 	if journal := session.record.CronJournal; journal == nil || !journal.Managed || journal.Intent.SessionID != runID {
 		t.Fatalf("cron journal did not retain the submission attempt: %+v", journal)
