@@ -196,7 +196,9 @@ Use stable, low-cardinality `error_code` values, never customer IDs. A
 `fingerprint_override` forces a group when nothing else is stable.
 
 Bundled Node apps can map minified frames back to source with source maps,
-either in the reporter or published to Gregale at build or deploy time. See
+either in the reporter or published to Gregale at build or deploy time.
+Source maps need `failure-site-v1` or `cause-chain-v1`; with the default
+`legacy` strategy the reporter refuses source-map options at startup. See
 [Deployment-local Node source maps](issues-reference.md#deployment-local-node-source-maps)
 and [Publish source maps from Node builds](issues-reference.md#publish-source-maps-from-node-builds).
 
@@ -242,7 +244,7 @@ Assign new issues automatically by exception type, source (`exception`, `http`,
 ```
 
 ```sh
-gregale debug issue ownership-rules --app exports --rules-file issue-routing.json
+gregale debug issue ownership-rule set --app exports --rules-file issue-routing.json
 ```
 
 The first matching rule assigns each new issue; existing and manually assigned

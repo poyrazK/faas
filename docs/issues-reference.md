@@ -235,8 +235,8 @@ Read the configured rules or replace the complete policy (an empty rules array
 disables routing):
 
 ```sh
-gregale debug issue ownership-rules --app exports
-gregale debug issue ownership-rules --app exports --rules-file issue-routing.json
+gregale debug issue ownership-rule get --app exports
+gregale debug issue ownership-rule set --app exports --rules-file issue-routing.json
 ```
 
 The `GET /v1/apps/{slug}/issue-ownership-rules` endpoint reads the policy, and
