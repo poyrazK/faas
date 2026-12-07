@@ -8,6 +8,7 @@ type ReleaseRebuildSelector struct {
 	Repository    string
 	PullRequest   int
 	RebuildID     string
+	PreviewHead   string
 	// ExactTarget means the deployment is itself a rebuild. Only receipts
 	// for its original deployment can match its derived deployment ID.
 	ExactTarget bool

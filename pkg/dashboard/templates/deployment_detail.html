@@ -332,8 +332,8 @@
         <h2>Preview response</h2>
         {{if $.Data.Deployment.CommitSHA}}<p>Commit <code>{{$.Data.Deployment.CommitSHA}}</code></p>{{end}}
         {{with .Previous}}
-          <p>Recorded PR check{{if .CheckedPath}} for <code>{{.CheckedPath}}</code>{{end}} returned HTTP <strong>{{.HTTPStatus}}</strong>.</p>
-          {{if not .Verified}}<p><a href="/dashboard/apps/{{$.Data.App.Slug}}/deployments/{{$.Data.Deployment.ID}}/preview-regression">Find regression</a></p>{{end}}
+          <p>Recorded PR check{{if ne .CommitSHA $.Data.Deployment.CommitSHA}} for head <code>{{.CommitSHA}}</code>{{end}}{{if .CheckedPath}} for <code>{{.CheckedPath}}</code>{{end}} returned HTTP <strong>{{.HTTPStatus}}</strong>.</p>
+          {{if and (not .Verified) (eq .CommitSHA $.Data.Deployment.CommitSHA)}}<p><a href="/dashboard/apps/{{$.Data.App.Slug}}/deployments/{{$.Data.Deployment.ID}}/preview-regression">Find regression</a></p>{{end}}
           {{with .Diagnostics}}{{if .URL}}<p><a href="{{.URL}}">Diagnose failed request</a></p>{{end}}{{end}}
         {{end}}
         {{with .StartRepairCommand}}

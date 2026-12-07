@@ -10,10 +10,10 @@ type PreviewReleaseLookupStore interface {
 	FindPreviewReleases(ctx context.Context, parentIDs []string, repository, commitSHA string, limit int) ([]string, error)
 }
 
-// Look up immutable deployment history. The current PR set advances on every
-// push, so it cannot answer historical source queries.
+// Include the current head's reused builds alongside immutable build history.
 func (s *PgStore) FindPreviewReleases(ctx context.Context, parentIDs []string, repository, commitSHA string, limit int) ([]string, error) {
 	codeload, git := previewReleaseSourceURLs(repository, commitSHA)
+	codeloadPrefix, gitPrefix := previewReleaseSourceURLs(repository, "")
 	rows, err := s.pool.Query(ctx, `
 		select d.id::text
 		from apps parent
@@ -22,9 +22,19 @@ func (s *PgStore) FindPreviewReleases(ctx context.Context, parentIDs []string, r
 		join deployments d on d.app_id=preview.id and d.pr_number=preview.preview_pr_number
 		where parent.id=any($1::uuid[]) and parent.status<>'deleted'
 		  and preview.status<>'deleted' and d.kind='preview' and d.scope='default' and d.deleted_at is null
-		  and d.commit_sha=$2 and lower(d.source_url) in ($3,$4)
+		  and ((d.commit_sha=$2 and lower(d.source_url) in ($3,$4)) or exists (
+		    select 1 from pr_preview_sets p
+		    where p.account_id=parent.account_id and lower(p.repo_full_name)=lower($8)
+		      and p.pr_number=preview.preview_pr_number and p.closed_at is null and p.setup_error is null
+		      and p.commit_sha=$2 and p.member_pins_head=$2 and p.member_app_ids @> array[preview.id::text]
+		      and d.commit_sha<>$2 and d.commit_sha=p.member_pins->>preview.id::text
+		      and lower(d.source_url) in ($6 || d.commit_sha, $7 || d.commit_sha)
+		      and d.id=(select latest.id from deployments latest
+		                where latest.app_id=preview.id and latest.kind='preview' and latest.commit_sha=d.commit_sha
+		                order by latest.created_at desc, latest.id desc limit 1)
+		  ))
 		order by d.created_at desc, d.id
-		limit $5`, parentIDs, commitSHA, codeload, git, limit)
+		limit $5`, parentIDs, commitSHA, codeload, git, limit, codeloadPrefix, gitPrefix, repository)
 	if err != nil {
 		return nil, err
 	}
@@ -49,13 +59,24 @@ func (m *MemStore) FindPreviewReleases(_ context.Context, parentIDs []string, re
 			parents[parent.Slug] = parent
 		}
 	}
-	codeload, git := previewReleaseSourceURLs(repository, commitSHA)
+	pinned := make(map[string]string)
+	for _, set := range m.previewSets {
+		if set.Closed || set.SetupError != "" || set.CommitSHA != commitSHA || !strings.EqualFold(set.RepoFullName, repository) {
+			continue
+		}
+		for id, sha := range set.copyForRead().MemberCommitSHAs {
+			if sha != commitSHA && slices.Contains(set.MemberAppIDs, id) {
+				pinned[id] = m.previewDeploymentForCommitLocked(id, sha).ID
+			}
+		}
+	}
 	var matches []Deployment
 	for _, dep := range m.deployments {
-		if dep.Kind != DeploymentKindPreview || dep.Scope != "default" || dep.CommitSHA != commitSHA ||
+		if dep.Kind != DeploymentKindPreview || dep.Scope != "default" || dep.CommitSHA != commitSHA && pinned[dep.AppID] != dep.ID ||
 			dep.DeletedAt != nil {
 			continue
 		}
+		codeload, git := previewReleaseSourceURLs(repository, dep.CommitSHA)
 		src := strings.ToLower(dep.SourceURL)
 		if src != codeload && src != git {
 			continue

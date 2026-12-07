@@ -22,7 +22,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, id string, narrow []string, source *api.PreviewReleaseSelector, evidence bool, logs api.PreviewBuildLogCursor) (*api.ReleasePreview, error) {
+func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, id string, narrow []string, source *api.PreviewReleaseSelector, head string, evidence bool, logs api.PreviewBuildLogCursor) (*api.ReleasePreview, error) {
 	if slug != "" && !api.ValidPreviewAppSlug(slug) {
 		return nil, nil
 	}
@@ -40,10 +40,13 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 	}
 	if source != nil {
 		repo, exact := apihostingreceipt.PinnedPreviewRepository(api.DeploymentResponse{SourceURL: dep.SourceURL, CommitSHA: dep.CommitSHA})
-		if !exact || !strings.EqualFold(repo, source.Repository) || source.CommitSHA != dep.CommitSHA ||
+		if !exact || !strings.EqualFold(repo, source.Repository) ||
 			!source.MatchesDeploymentID(dep.ID) {
 			return nil, nil
 		}
+		head = source.CommitSHA
+	} else if head != "" && head == dep.CommitSHA {
+		return nil, nil
 	}
 	preview, err := s.store.AppByID(ctx, dep.AppID)
 	if errors.Is(err, state.ErrNotFound) {
@@ -78,16 +81,44 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 		ParentApp: parent.Slug, ParentAppID: parent.ID, PreviewApp: preview.Slug, PreviewAppID: preview.ID,
 		PRNumber: dep.PRNumber, DeploymentID: dep.ID, CommitSHA: dep.CommitSHA, Status: string(dep.Status),
 	}
+	var reused state.PRPreviewEnvironment
+	if head != "" && head != dep.CommitSHA {
+		if source != nil {
+			reused, err = s.readReusedPreviewEnvironment(ctx, dep, head, source.Repository)
+			if err != nil {
+				return nil, err
+			}
+		}
+		out.Verification = state.ReusedPRPreviewVerification(dep, preview.Slug, head)
+		if reused.Set.RootAppID == "" && out.Verification == nil {
+			return nil, nil
+		}
+		out.PRHeadSHA = head
+	}
 	if !evidence {
 		return out, nil
 	}
 	if dep.Status == state.DeployLive {
-		out.Readiness, err = s.releasePreviewReadiness(ctx, dep)
+		switch {
+		case out.PRHeadSHA == "":
+			out.Readiness, err = s.releasePreviewReadiness(ctx, dep)
+		default:
+			if reused.Set.RootAppID == "" {
+				reused, err = s.readReusedPreviewEnvironment(ctx, dep, head, "")
+			}
+			if err == nil {
+				out.Readiness, err = s.previewReadinessForEnvironment(ctx, dep, reused, head)
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
 	}
-	out.Verification = s.releasePreviewVerification(ctx, preview, dep)
+	if out.PRHeadSHA == "" {
+		out.Verification = s.releasePreviewVerification(ctx, preview, dep)
+	} else if proof := reused.Set.ResponseVerification; out.Verification == nil && proof.Matches(preview.Slug, head, dep.ID) {
+		out.Verification = &proof
+	}
 	if out.Verification != nil {
 		out.FailureRequest = s.releasePreviewFailureRequest(r, actor, parent, preview, dep, out.Verification)
 		out.Verification.Diagnostics = nil
@@ -110,6 +141,27 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 	return out, nil
 }
 
+func (s *server) readReusedPreviewEnvironment(ctx context.Context, dep state.Deployment, head, repository string) (state.PRPreviewEnvironment, error) {
+	reader, ok := s.store.(state.PRPreviewEnvironmentReader)
+	if !ok {
+		return state.PRPreviewEnvironment{}, nil
+	}
+	env, err := state.PRPreviewWorkloadEnvironment(ctx, reader, dep.AppID)
+	if errors.Is(err, state.ErrNotFound) {
+		return state.PRPreviewEnvironment{}, nil
+	}
+	if err != nil {
+		return state.PRPreviewEnvironment{}, err
+	}
+	member := env.Member(dep.AppID)
+	if env.Set.Closed || env.Set.CommitSHA != head || env.Set.PRNumber != dep.PRNumber ||
+		env.Set.MemberCommit(dep.AppID) != dep.CommitSHA || member == nil || member.DeploymentID != dep.ID ||
+		repository != "" && !strings.EqualFold(repository, env.Set.RepoFullName) {
+		return state.PRPreviewEnvironment{}, nil
+	}
+	return env, nil
+}
+
 func (s *server) releasePreviewReadiness(ctx context.Context, dep state.Deployment) (api.PreviewReleaseReadiness, error) {
 	if !api.DeploymentReadinessComplete(dep.StageState) {
 		return api.PreviewReadinessPending, nil
@@ -125,8 +177,15 @@ func (s *server) releasePreviewReadiness(ctx context.Context, dep state.Deployme
 	if err != nil {
 		return "", err
 	}
+	return s.previewReadinessForEnvironment(ctx, dep, environment, dep.CommitSHA)
+}
+
+func (s *server) previewReadinessForEnvironment(ctx context.Context, dep state.Deployment, environment state.PRPreviewEnvironment, head string) (api.PreviewReleaseReadiness, error) {
+	if !api.DeploymentReadinessComplete(dep.StageState) {
+		return api.PreviewReadinessPending, nil
+	}
 	set := environment.Set
-	if set.CommitSHA != dep.CommitSHA {
+	if set.CommitSHA != head {
 		// A newer PR head can reuse this deployment but has its own readiness.
 		return api.PreviewReadinessSuperseded, nil
 	}

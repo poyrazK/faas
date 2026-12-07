@@ -89,12 +89,17 @@ func (r PreviewReleaseLookup) Matches(q PreviewReleaseSelector) bool {
 	}
 	if r.Status == PreviewReleaseFound {
 		p := r.Preview
-		if p == nil || !p.Valid() || p.CommitSHA != q.CommitSHA || q.App != "" && p.ParentApp != q.App ||
+		if p == nil || !p.Valid() || p.SelectedHead() != q.CommitSHA || q.App != "" && p.ParentApp != q.App ||
 			!q.MatchesDeploymentID(p.DeploymentID) || len(r.Choices) != 0 || r.More {
 			return false
 		}
-		slug, id, err := (PreviewURLInspection{URL: r.SourceURL}).DashboardDeployment()
-		return err == nil && slug == p.PreviewApp && id == p.DeploymentID
+		link, err := parsePreviewInspectionURL(r.SourceURL)
+		if err != nil {
+			return false
+		}
+		slug, id, err := previewDashboardDeployment(link)
+		return err == nil && slug == p.PreviewApp && id == p.DeploymentID &&
+			(link.RawQuery == "" || PreviewVerificationReviewHead(link.RawQuery) == p.PRHeadSHA)
 	}
 	if r.Preview != nil || r.SourceURL != "" || len(r.Choices) > PreviewReleaseLimit {
 		return false

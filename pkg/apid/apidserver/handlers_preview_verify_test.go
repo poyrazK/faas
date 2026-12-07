@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,6 +20,9 @@ func TestPreviewVerificationRejectsChangedHeadAndScopesOIDC(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	store := *e.Store()
 	account := (*e.Acct()).ID
+	if _, err := store.CreateApp(t.Context(), state.App{AccountID: account, Slug: "api", Type: state.AppTypeApp, Status: state.AppActive, RAMMB: 128}); err != nil {
+		t.Fatal(err)
+	}
 	root := apidserver.SeedPreviewAppForTest(t, e, "pr-42-api", "api", 42)
 	other := apidserver.SeedPreviewAppForTest(t, e, "pr-43-api", "api", 43)
 	head := strings.Repeat("a", 40)
@@ -31,7 +35,7 @@ func TestPreviewVerificationRejectsChangedHeadAndScopesOIDC(t *testing.T) {
 	}
 	create := func(sha string) state.Deployment {
 		t.Helper()
-		dep, err := store.CreateDeployment(t.Context(), state.Deployment{AppID: root.ID, Kind: state.DeploymentKindPreview, CommitSHA: sha, Status: state.DeployLive})
+		dep, err := store.CreateDeployment(t.Context(), state.Deployment{AppID: root.ID, Kind: state.DeploymentKindPreview, CommitSHA: sha, Status: state.DeployLive, PRNumber: 42, SourceURL: "github://octo/api@" + sha})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -147,10 +151,19 @@ func TestPreviewVerificationRejectsChangedHeadAndScopesOIDC(t *testing.T) {
 	if err := store.PinPRPreviewMembers(ctx, pins, map[string]string{root.ID: nextHead}); err != nil {
 		t.Fatal(err)
 	}
+	selector := api.PreviewReleaseSelector{Repository: set.RepoFullName, CommitSHA: pinnedHead, App: "api"}
+	follow := e.Do(t, http.MethodGet, "/v1/releases/rebuild-lookup?app=api&repo=octo%2Fapi&commit_sha="+pinnedHead, nil, nil)
+	var lookup api.PreviewReleaseLookup
+	if follow.Code != http.StatusOK || json.Unmarshal(follow.Body.Bytes(), &lookup) != nil || !lookup.Matches(selector) ||
+		lookup.Preview == nil || lookup.Preview.DeploymentID != current.ID || lookup.Preview.CommitSHA != nextHead ||
+		lookup.Preview.PRHeadSHA != pinnedHead || lookup.Preview.Readiness != api.PreviewReadinessReady || lookup.Preview.Verification != nil {
+		t.Fatalf("lookup before verification: %d %s", follow.Code, follow.Body.String())
+	}
 	request.CommitSHA = pinnedHead
 	rec = e.Do(t, http.MethodPost, endpoint, request, token)
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &proof) != nil ||
-		!proof.Matches(root.Slug, pinnedHead, current.ID) || !proof.Verified || calls.Load() != 3 {
+		!proof.Matches(root.Slug, pinnedHead, current.ID) || !proof.Verified ||
+		!strings.HasSuffix(proof.ReviewURL, "?preview_head="+pinnedHead+"#preview-response") || calls.Load() != 3 {
 		t.Fatalf("pinned verification = %d %s, gateway calls = %d", rec.Code, rec.Body.String(), calls.Load())
 	}
 	persisted, err = store.GetPRPreviewSet(ctx, set.InstallationID, set.RepoFullName, set.PRNumber)
@@ -162,5 +175,67 @@ func TestPreviewVerificationRejectsChangedHeadAndScopesOIDC(t *testing.T) {
 	if err != nil || json.Unmarshal(deployment.StageState, &stages) != nil || stages.PreviewVerification == nil ||
 		!stages.PreviewVerification.Matches(root.Slug, nextHead, current.ID) {
 		t.Fatalf("verification for the old head was overwritten: %s (%v)", deployment.StageState, err)
+	}
+	set.CommitSHA = strings.Repeat("d", 40)
+	if err := store.PutPRPreviewSet(ctx, set); err != nil {
+		t.Fatal(err)
+	}
+	review := e.Do(t, http.MethodGet, "/v1/releases/rebuild-lookup?url="+url.QueryEscape(proof.ReviewURL), nil, nil)
+	var reopened api.ReleaseRebuildLookup
+	if review.Code != http.StatusOK || json.Unmarshal(review.Body.Bytes(), &reopened) != nil ||
+		reopened.Preview == nil || !reopened.Preview.Valid() || reopened.Preview.CommitSHA != nextHead ||
+		reopened.Preview.PRHeadSHA != pinnedHead || reopened.Preview.Verification == nil ||
+		!reopened.Preview.Verification.Matches(root.Slug, pinnedHead, current.ID) {
+		t.Fatalf("reopen after another push: %d %s", review.Code, review.Body.String())
+	}
+}
+
+func TestPreviewVerificationRechecksRequiredReadinessAfterProbe(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	store, account := *e.Store(), (*e.Acct()).ID
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, state.Project{AccountID: account, Slug: "verification", ProductionBranch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := store.CreateApp(ctx, state.App{AccountID: account, ProjectID: project.ID, Slug: "pr-42-verification",
+		Type: state.AppTypeApp, Status: state.AppActive, RAMMB: 128, PreviewOfSlug: "verification", PreviewPrNumber: 42,
+		PreviewPrState: state.PreviewPrStateOpen, RequireAuthn: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := strings.Repeat("a", 40)
+	set := state.PRPreviewSet{InstallationID: 77, RepoFullName: "octo/verification", PRNumber: 42,
+		CommitSHA: head, RootAppID: root.ID, MemberAppIDs: []string{root.ID}}
+	if err := store.PutPRPreviewSet(ctx, set); err != nil {
+		t.Fatal(err)
+	}
+	dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: root.ID, Kind: state.DeploymentKindPreview, CommitSHA: head, Status: state.DeployLive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		policy := state.DefaultGitHubDeployPolicy(project.ID, account)
+		policy.PreviewBrowserSpec = "tests/preview.spec.ts"
+		if _, err := store.UpsertGitHubDeployPolicy(r.Context(), policy); err != nil {
+			t.Error(err)
+		}
+		_ = json.NewEncoder(w).Encode(api.DeploymentResponseCheckResult{AppID: root.ID, DeploymentID: dep.ID, Scope: api.DefaultEnvScope,
+			InstanceID: uuid.NewString(), HTTPStatus: 200})
+	}))
+	defer gateway.Close()
+	(*e.S()).WithGatewaydControlURL(gateway.URL)
+	for i := 0; i < 2; i++ {
+		out := e.Do(t, http.MethodPost, "/v1/preview/"+root.Slug+"/verify",
+			api.PreviewVerificationRequest{CommitSHA: head, Path: "/", DeploymentID: dep.ID}, nil)
+		if out.Code != http.StatusConflict || !strings.Contains(out.Body.String(), "preview_not_ready") || calls.Load() != 1 {
+			t.Fatalf("verification attempt %d = %d %s, probe count %d", i, out.Code, out.Body.String(), calls.Load())
+		}
+	}
+	current, err := store.GetPRPreviewSet(ctx, set.InstallationID, set.RepoFullName, set.PRNumber)
+	if err != nil || current.ResponseVerification.DeploymentID != "" {
+		t.Fatalf("recorded a result for an unready preview: %+v (%v)", current.ResponseVerification, err)
 	}
 }

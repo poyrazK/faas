@@ -45,7 +45,7 @@ func (s *server) lookupPreviewRelease(r *http.Request, acct state.Account, q api
 	}
 	out.More = len(ids) > api.PreviewReleaseLimit
 	for _, id := range ids[:min(len(ids), api.PreviewReleaseLimit)] {
-		p, err := s.readReleasePreview(r, acct, "", id, allowed, &q, false, logs)
+		p, err := s.readReleasePreview(r, acct, "", id, allowed, &q, "", false, logs)
 		if err != nil {
 			return out, err
 		}
@@ -74,15 +74,18 @@ func (s *server) lookupPinnedPreviewRelease(r *http.Request, acct state.Account,
 	if u, err := uuid.Parse(id); err == nil && len(id) == 32 {
 		id = u.String()
 	}
-	p, err := s.readReleasePreview(r, acct, "", id, allowed, &q, true, logs)
+	p, err := s.readReleasePreview(r, acct, "", id, allowed, &q, "", true, logs)
 	if err == nil && p == nil && id != q.DeploymentID {
 		// Some stores retain compact IDs. The selector still checks UUID identity.
-		p, err = s.readReleasePreview(r, acct, "", q.DeploymentID, allowed, &q, true, logs)
+		p, err = s.readReleasePreview(r, acct, "", q.DeploymentID, allowed, &q, "", true, logs)
 	}
 	if err != nil || p == nil || !slices.Contains(allowed, p.ParentAppID) {
 		return out, err
 	}
 	out.Status, out.Preview = api.PreviewReleaseFound, p
 	out.SourceURL = api.PreviewDeploymentReviewURL(s.platformHost(), p.PreviewApp, p.DeploymentID)
+	if p.PRHeadSHA != "" && p.Verification != nil {
+		out.SourceURL = api.PreviewVerificationReviewURL(s.platformHost(), p.PreviewApp, p.DeploymentID, p.PRHeadSHA)
+	}
 	return out, nil
 }

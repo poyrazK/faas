@@ -40,6 +40,7 @@ type firstDeployResult struct {
 	Environment          string                             `json:"environment"`
 	TrafficEffect        string                             `json:"traffic_effect"`
 	Status               string                             `json:"status"`
+	ConfigurationPending string                             `json:"configuration_pending,omitempty"`
 	DeploymentStatus     string                             `json:"deployment_status,omitempty"`
 	PreviewURL           string                             `json:"preview_url,omitempty"`
 	Verification         *api.DeploymentResponseCheckResult `json:"verification,omitempty"`
@@ -267,6 +268,17 @@ func (r *firstDeployRun) submit(ctx context.Context, statePath string, client *C
 }
 
 func (r firstDeployRun) resumeSettings(ctx context.Context, c *Client, receipt api.DeploymentSubmissionReceipt) error {
+	return r.withDeploySession(c, receipt.DeploymentID, func(s *savedDeploySession) error {
+		if s.record.DeploymentID == "" {
+			if err := s.rememberSubmissionReceipt(receipt); err != nil {
+				return err
+			}
+		}
+		return s.applySettings(ctx, c)
+	})
+}
+
+func (r firstDeployRun) withDeploySession(c *Client, deploymentID string, use func(*savedDeploySession) error) error {
 	dir, err := deploySessionDir(c)
 	if err != nil {
 		return err
@@ -287,7 +299,7 @@ func (r firstDeployRun) resumeSettings(ctx context.Context, c *Client, receipt a
 				continue
 			}
 			s, err := loadSavedDeploySession(c, filepath.Join(dir, file.Name()))
-			if err == nil && r.matchesSession(s.record, receipt.DeploymentID) &&
+			if err == nil && r.matchesSession(s.record, deploymentID) &&
 				(s.record.DeploymentID != "" || sessionID == "" || s.record.CreatedAt.After(selected)) {
 				sessionID, selected = s.record.ID, s.record.CreatedAt
 				if s.record.DeploymentID != "" {
@@ -312,15 +324,10 @@ func (r firstDeployRun) resumeSettings(ctx context.Context, c *Client, receipt a
 	if err != nil {
 		return err
 	}
-	if !r.matchesSession(s.record, receipt.DeploymentID) {
+	if !r.matchesSession(s.record, deploymentID) {
 		return errors.New("saved settings belong to a different deployment attempt")
 	}
-	if s.record.DeploymentID == "" {
-		if err := s.rememberSubmissionReceipt(receipt); err != nil {
-			return err
-		}
-	}
-	return s.applySettings(ctx, c)
+	return use(s)
 }
 
 func (r firstDeployRun) matchesSession(record deploySessionRecord, deploymentID string) bool {
@@ -332,7 +339,7 @@ func (r firstDeployRun) result(status string) firstDeployResult {
 	out := firstDeployResult{firstDeployRun: r, Environment: api.DefaultEnvScope, Status: status,
 		TrafficEffect: "Create this app and serve its first release."}
 	switch status {
-	case "review_required", "pending", "response_failed":
+	case "review_required", "pending", "response_failed", "configuration_pending":
 		out.NextCommand = recoveryCLI() + " --non-interactive --json start --resume " + r.ID
 		if status == "review_required" {
 			out.NextCommand += " --yes"
@@ -366,6 +373,25 @@ func (r firstDeployRun) observe(ctx context.Context, client *Client, checkPath s
 			return code
 		}
 		return 1
+	}
+	var postgresChangesPending bool
+	if err := r.withDeploySession(client, dep.ID, func(session *savedDeploySession) error {
+		if err := session.applyActivatedPostgresChanges(ctx, client, dep); err != nil {
+			return err
+		}
+		postgresChangesPending = session.record.PostgresChanges.pending()
+		return nil
+	}); err != nil {
+		return printErr("Could not finish saved first deploy configuration; resume the same run", err)
+	}
+	if postgresChangesPending {
+		out = r.result("configuration_pending")
+		out.ConfigurationPending = "postgres_changes"
+		out.DeploymentStatus = dep.Status
+		if checkPath != "" {
+			out.NextCommand += " --check-path " + recoveryArgument(checkPath)
+		}
+		return jsonOut(writeJSON(out))
 	}
 	if checkPath == "" {
 		runner := startRunner{session: startSession{HealthPath: r.HealthPath}}

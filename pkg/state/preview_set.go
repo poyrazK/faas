@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/githubscope"
 	"github.com/onebox-faas/faas/pkg/lazyregexp"
 	"github.com/onebox-faas/faas/pkg/previewset"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 // PRPreviewSet is the current, exact workload set for one GitHub pull request.
@@ -300,18 +301,18 @@ func (s *PgStore) GetPRPreviewSet(ctx context.Context, installationID int64, rep
 }
 
 func (s *PgStore) PRPreviewEnvironmentByRoot(ctx context.Context, rootAppID string) (PRPreviewEnvironment, error) {
-	return s.prPreviewEnvironment(ctx, rootAppID, false)
+	return readPRPreviewEnvironment(ctx, s.pool, rootAppID, false)
 }
 
 func (s *PgStore) PRPreviewEnvironmentByMember(ctx context.Context, appID string) (PRPreviewEnvironment, error) {
-	return s.prPreviewEnvironment(ctx, appID, true)
+	return readPRPreviewEnvironment(ctx, s.pool, appID, true)
 }
 
-func (s *PgStore) prPreviewEnvironment(ctx context.Context, appID string, byMember bool) (PRPreviewEnvironment, error) {
+func readPRPreviewEnvironment(ctx context.Context, db sqlc.DBTX, appID string, byMember bool) (PRPreviewEnvironment, error) {
 	if _, err := uuid.Parse(appID); err != nil {
 		return PRPreviewEnvironment{}, ErrNotFound
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := db.Query(ctx, `
 		with selected as (
 			select installation_id, repo_full_name, pr_number, commit_sha, root_app_id,
 			       member_app_ids, closed_at is not null as closed, coalesce(setup_error, '') as setup_error,
@@ -518,6 +519,10 @@ func (m *MemStore) PRPreviewEnvironmentByMember(_ context.Context, appID string)
 func (m *MemStore) prPreviewEnvironment(appID string, byMember bool) (PRPreviewEnvironment, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.prPreviewEnvironmentLocked(appID, byMember)
+}
+
+func (m *MemStore) prPreviewEnvironmentLocked(appID string, byMember bool) (PRPreviewEnvironment, error) {
 	var set PRPreviewSet
 	found := false
 	for _, candidate := range m.previewSets {

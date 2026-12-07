@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -18,7 +17,7 @@ type PreviewVerificationRequest struct {
 }
 
 func (r PreviewVerificationRequest) Validate() error {
-	if _, err := hex.DecodeString(r.CommitSHA); err != nil || len(r.CommitSHA) != 40 || r.CommitSHA != strings.ToLower(r.CommitSHA) {
+	if !ValidSourceConfigurationCommit(r.CommitSHA) {
 		return fmt.Errorf("commit_sha must be the full 40-character pull request head SHA")
 	}
 	if !ValidDeploymentResponseCheckPath(r.Path) {
@@ -40,6 +39,25 @@ func PreviewDeploymentReviewURL(host, slug, deploymentID string) string {
 	}
 	link := url.URL{Scheme: "https", Host: host, Path: "/dashboard/apps/" + slug + "/deployments/" + deploymentID, Fragment: "preview-response"}
 	return link.String()
+}
+
+// PreviewVerificationReviewURL selects the receipt for a PR head when its
+// root uses a deployment built from an earlier head.
+func PreviewVerificationReviewURL(host, slug, deploymentID, head string) string {
+	link, err := url.Parse(PreviewDeploymentReviewURL(host, slug, deploymentID))
+	if err != nil || link.Host == "" || !ValidSourceConfigurationCommit(head) {
+		return ""
+	}
+	link.RawQuery = "preview_head=" + head
+	return link.String()
+}
+
+func PreviewVerificationReviewHead(query string) string {
+	head, ok := strings.CutPrefix(query, "preview_head=")
+	if !ok || !ValidSourceConfigurationCommit(head) {
+		return ""
+	}
+	return head
 }
 
 // PreviewFailureDiagnosticsURL opens the signed-in view of one deployment's

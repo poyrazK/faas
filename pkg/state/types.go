@@ -3487,6 +3487,9 @@ type StageState struct {
 	Current                      StageName                           `json:"current"`
 	CurrentStartedAt             *time.Time                          `json:"current_started_at,omitempty"`
 	History                      []StageStateItem                    `json:"history"`
+
+	// A reused deployment can have a separate receipt for each PR head.
+	PreviewVerificationsByHead map[string]api.PreviewVerificationResponse `json:"preview_verifications_by_head,omitempty"`
 }
 
 // StageStateItem is one closed stage transition in the

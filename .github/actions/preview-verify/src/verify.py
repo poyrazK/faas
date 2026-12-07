@@ -106,14 +106,15 @@ def deployment_link(api_base, member, receipt):
     receipt["deployment-url"] = f"https://{dashboard}/dashboard/apps/{slug}/deployments/{deployment_id}"
 
 
-def review_link(value, slug, deployment_id):
+def review_link(value, slug, deployment_id, head):
     if not isinstance(value, str) or not value:
         return ""
     parts = urllib.parse.urlsplit(value)
     path = f"/dashboard/apps/{slug}/deployments/{deployment_id}"
     if (
         re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]+)?", f"{parts.scheme}://{parts.netloc}")
-        and parts.path == path and not parts.query and parts.fragment == "preview-response"
+        and parts.path == path and parts.query in ("", f"preview_head={head}")
+        and parts.fragment == "preview-response"
         and value == parts.geturl()
     ):
         return value
@@ -209,7 +210,7 @@ def verify(event, receipt):
         receipt["preview-url"] = preview_url
     if http_status >= 300:
         raise CheckFailed(f"The application route returned HTTP {http_status}.")
-    if url := review_link(result.get("review_url"), root, deployment_id):
+    if url := review_link(result.get("review_url"), root, deployment_id, head):
         receipt["review-url"] = url
 
 

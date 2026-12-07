@@ -43,17 +43,21 @@ func (s *server) dashboardPreviewResponse(w http.ResponseWriter, r *http.Request
 		repair.Response.Matches(app.Slug, dep.CommitSHA, dep.ID) {
 		view.Previous = &repair.Response
 	}
-	if reader, ok := s.store.(state.PRPreviewEnvironmentReader); ok && view.Previous == nil {
-		env, err := reader.PRPreviewEnvironmentByRoot(r.Context(), app.ID)
-		proof := env.Set.ResponseVerification
-		if err == nil && proof.Matches(app.Slug, dep.CommitSHA, dep.ID) {
-			view.Previous = &proof
+	if view.Previous == nil {
+		view.Previous = s.releasePreviewVerification(r.Context(), app, dep)
+	}
+	if r.URL.Query().Has("preview_head") {
+		head := api.PreviewVerificationReviewHead(r.URL.RawQuery)
+		view.Previous = state.ReusedPRPreviewVerification(dep, app.Slug, head)
+		if head == "" || view.Previous == nil {
+			http.NotFound(w, r)
+			return nil, false
 		}
 	}
 	if view.Previous != nil && api.ValidDeploymentResponseCheckPath(view.Previous.CheckedPath) {
 		view.Path = view.Previous.CheckedPath
 	}
-	if !posting && (view.Previous != nil && !view.Previous.Verified ||
+	if !posting && (view.Previous != nil && view.Previous.CommitSHA == dep.CommitSHA && !view.Previous.Verified ||
 		dep.Status == state.DeployFailed && (dep.ErrorCode == api.CodeBuildFailed || dep.ErrorCode == api.CodeDepInstallFailed)) {
 		preview := api.AppResponse{ID: app.ID, Slug: app.Slug, PreviewOfSlug: app.PreviewOfSlug, PreviewPRNumber: app.PreviewPrNumber}
 		if plan := s.dashboardPreviewReproduction(r.Context(), preview, s.deploymentResponse(r.Context(), dep, app)); plan != nil {

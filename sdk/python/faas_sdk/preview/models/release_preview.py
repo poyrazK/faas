@@ -32,6 +32,8 @@ class ReleasePreview:
     deployment_id: UUID
     commit_sha: str
     status: str
+    pr_head_sha: str | Unset = UNSET
+    """Pull request head when the preview reuses a deployment built at commit_sha."""
     build_id: UUID | Unset = UNSET
     build_status: str | Unset = UNSET
     readiness: ReleasePreviewReadiness | Unset = UNSET
@@ -63,6 +65,8 @@ class ReleasePreview:
         commit_sha = self.commit_sha
 
         status = self.status
+
+        pr_head_sha = self.pr_head_sha
 
         build_id: str | Unset = UNSET
         if not isinstance(self.build_id, Unset):
@@ -104,6 +108,8 @@ class ReleasePreview:
                 "status": status,
             }
         )
+        if pr_head_sha is not UNSET:
+            field_dict["pr_head_sha"] = pr_head_sha
         if build_id is not UNSET:
             field_dict["build_id"] = build_id
         if build_status is not UNSET:
@@ -144,6 +150,8 @@ class ReleasePreview:
         commit_sha = d.pop("commit_sha")
 
         status = d.pop("status")
+
+        pr_head_sha = d.pop("pr_head_sha", UNSET)
 
         _build_id = d.pop("build_id", UNSET)
         build_id: UUID | Unset
@@ -198,6 +206,7 @@ class ReleasePreview:
             deployment_id=deployment_id,
             commit_sha=commit_sha,
             status=status,
+            pr_head_sha=pr_head_sha,
             build_id=build_id,
             build_status=build_status,
             readiness=readiness,

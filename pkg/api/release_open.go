@@ -46,6 +46,7 @@ type ReleasePreview struct {
 	PRNumber       int                          `json:"pr_number"`
 	DeploymentID   string                       `json:"deployment_id"`
 	CommitSHA      string                       `json:"commit_sha"`
+	PRHeadSHA      string                       `json:"pr_head_sha,omitempty"`
 	Status         string                       `json:"status"`
 	Readiness      PreviewReleaseReadiness      `json:"readiness,omitempty"`
 	BuildID        string                       `json:"build_id,omitempty"`
@@ -59,6 +60,15 @@ type ReleasePreview struct {
 type ReleasePreviewBuildLogs struct {
 	Lines     []string `json:"lines"`
 	Truncated bool     `json:"truncated"`
+}
+
+// SelectedHead is the PR revision being followed. CommitSHA remains the
+// immutable source revision of the selected deployment and its build logs.
+func (p ReleasePreview) SelectedHead() string {
+	if p.PRHeadSHA != "" {
+		return p.PRHeadSHA
+	}
+	return p.CommitSHA
 }
 
 func (p ReleasePreview) Terminal() bool {
@@ -90,17 +100,17 @@ func (p ReleasePreview) validReadiness() bool {
 func (p ReleasePreview) Matches(other ReleasePreview) bool {
 	return p.ParentApp == other.ParentApp && p.ParentAppID == other.ParentAppID &&
 		p.PreviewApp == other.PreviewApp && p.PreviewAppID == other.PreviewAppID &&
-		p.PRNumber == other.PRNumber && p.DeploymentID == other.DeploymentID && p.CommitSHA == other.CommitSHA
+		p.PRNumber == other.PRNumber && p.DeploymentID == other.DeploymentID && p.CommitSHA == other.CommitSHA && p.SelectedHead() == other.SelectedHead()
 }
 
 func (p ReleasePreview) Valid() bool {
 	slug, err := PRPreviewSlug(p.ParentApp, p.PRNumber)
 	return err == nil && slug == p.PreviewApp && ValidDeploymentResponseCheckID(p.ParentAppID) &&
 		ValidDeploymentResponseCheckID(p.PreviewAppID) && ValidDeploymentResponseCheckID(p.DeploymentID) &&
-		ValidSourceConfigurationCommit(p.CommitSHA) && p.Status != "" && p.validReadiness() &&
+		ValidSourceConfigurationCommit(p.CommitSHA) && ValidSourceConfigurationCommit(p.SelectedHead()) && p.Status != "" && p.validReadiness() &&
 		(p.BuildID == "" || ValidDeploymentResponseCheckID(p.BuildID)) &&
 		(p.BuildLogs == nil || p.BuildID != "") &&
-		(p.Verification == nil || p.Verification.Matches(p.PreviewApp, p.CommitSHA, p.DeploymentID)) &&
+		(p.Verification == nil || p.Verification.Matches(p.PreviewApp, p.SelectedHead(), p.DeploymentID)) &&
 		(p.FailureRequest == nil || p.FailureRequest.Validate() == nil && p.Verification != nil && !p.Verification.Verified &&
 			p.FailureRequest.App == p.ParentApp && p.FailureRequest.WorkloadApp == p.ParentApp && p.FailureRequest.DeploymentID == p.DeploymentID)
 }

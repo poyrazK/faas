@@ -113,6 +113,9 @@ func printOpenPreview(p *api.ReleasePreview, link string) {
 	}
 	PrintProgress(osStdout, "Preview %s · PR #%d · %s", p.PreviewApp, p.PRNumber, status)
 	PrintProgress(osStdout, "Deployment %s · commit %s", p.DeploymentID, p.CommitSHA)
+	if p.PRHeadSHA != "" {
+		PrintProgress(osStdout, "PR head %s · reused deployment", p.PRHeadSHA)
+	}
 	if p.BuildID != "" {
 		PrintProgress(osStdout, "Build %s · %s", p.BuildID, p.BuildStatus)
 	}

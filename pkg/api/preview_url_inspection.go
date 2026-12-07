@@ -69,15 +69,16 @@ func (r PreviewURLInspection) DashboardDeployment() (slug, deploymentID string, 
 
 func previewDashboardDeployment(u *url.URL) (slug, deploymentID string, err error) {
 	bad := errors.New("use an exact Gregale dashboard preview deployment link with an app-relative path")
-	if u.RawPath != "" || u.RawFragment != "" || u.RawQuery != "" || u.ForceQuery {
+	if u.RawPath != "" || u.RawFragment != "" || u.ForceQuery {
 		return "", "", bad
 	}
 	parts := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
 	switch {
 	case len(parts) == 5 && parts[0] == "dashboard" && parts[1] == "apps" && parts[3] == "deployments" &&
-		ValidPreviewAppSlug(parts[2]) && (u.Fragment == "" || u.Fragment == "preview-response"):
+		ValidPreviewAppSlug(parts[2]) && (u.Fragment == "" || u.Fragment == "preview-response") &&
+		(u.RawQuery == "" || u.Fragment == "preview-response" && PreviewVerificationReviewHead(u.RawQuery) != ""):
 		slug, deploymentID = parts[2], parts[4]
-	case len(parts) == 3 && parts[0] == "dashboard" && parts[1] == "releases" && u.Fragment == "":
+	case len(parts) == 3 && parts[0] == "dashboard" && parts[1] == "releases" && u.Fragment == "" && u.RawQuery == "":
 		deploymentID = parts[2]
 	default:
 		return "", "", bad

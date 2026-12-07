@@ -147317,6 +147317,9 @@ components:
         pr_number: { type: integer, minimum: 1 }
         deployment_id: { type: string, format: uuid }
         commit_sha: { type: string }
+        pr_head_sha:
+          type: string
+          description: Pull request head when the preview reuses a deployment built at commit_sha.
         status: { type: string }
         build_id: { type: string, format: uuid }
         build_status: { type: string }

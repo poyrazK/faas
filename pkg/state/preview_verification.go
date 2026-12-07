@@ -3,7 +3,12 @@ package state
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -11,6 +16,79 @@ import (
 
 type PRPreviewVerificationStore interface {
 	RecordPRPreviewVerification(context.Context, string, PRPreviewSet, api.PreviewVerificationResponse) error
+}
+
+type ReadyPRPreviewVerificationStore interface {
+	RecordReadyPRPreviewVerification(context.Context, string, PRPreviewEnvironment, api.PreviewVerificationResponse) error
+}
+
+// Browser attempts write under the same PR lock. Read their latest verdict
+// after acquiring it, so a rerun cannot begin between the read and recording.
+func (s *PgStore) RecordReadyPRPreviewVerification(ctx context.Context, accountID string, expected PRPreviewEnvironment, result api.PreviewVerificationResponse) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var rootID string
+	err = tx.QueryRow(ctx, `select root_app_id::text from pr_preview_sets
+		where account_id=$1 and installation_id=$2 and repo_full_name=$3 and pr_number=$4 and root_app_id=$5
+		for update`, accountID, expected.Set.InstallationID, expected.Set.RepoFullName, expected.Set.PRNumber, expected.Set.RootAppID).Scan(&rootID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	current, err := readPRPreviewEnvironment(ctx, tx, rootID, false)
+	if errors.Is(err, ErrNotFound) {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	if !samePreviewVerificationSelection(expected, current) {
+		return ErrConflict
+	}
+	if set := current.Set; previewVerificationRequiresBrowser(set) {
+		var spec, generation string
+		var advisory bool
+		err := tx.QueryRow(ctx, `select p.preview_browser_spec, p.preview_browser_generation, p.preview_browser_advisory
+			from github_deploy_policies p join apps a on a.project_id=p.project_id and a.account_id=p.account_id
+			where a.id=$1 for update of p`, rootID).Scan(&spec, &generation, &advisory)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && (spec != set.BrowserSpec || generation != set.BrowserGeneration || advisory) {
+			return ErrConflict
+		}
+		if err != nil {
+			return err
+		}
+		selection := SelectPreviewBrowserWorkloads(set, current.Members)
+		check, err := readPreviewEnvironmentBrowserCheck(tx.QueryRow(ctx, `select report, expires_at
+			from pr_preview_environment_browser_checks where root_app_id=$1 and commit_sha=$2 and selection_sha=$3
+			order by created_at desc, id desc limit 1`, rootID, set.CommitSHA, selection.SHA))
+		if err != nil {
+			return err
+		}
+		if check == nil || check.Outcome != api.PreviewBrowserCheckPassed {
+			return ErrConflict
+		}
+	}
+	if err := recordPRPreviewVerification(ctx, tx, accountID, current.Set, result, nil); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func previewVerificationRequiresBrowser(set PRPreviewSet) bool {
+	return set.BrowserSpec != "" && !set.BrowserAdvisory && set.BranchFallback == ""
+}
+
+func samePreviewVerificationSelection(expected, current PRPreviewEnvironment) bool {
+	a, b := expected.Set, current.Set
+	return a.RootAppID == b.RootAppID && a.CommitSHA == b.CommitSHA && !b.Closed && b.SetupError == "" &&
+		a.BranchFallback == b.BranchFallback && a.BrowserSpec == b.BrowserSpec && a.BrowserAdvisory == b.BrowserAdvisory &&
+		a.BrowserGeneration == b.BrowserGeneration && maps.Equal(a.MemberCommitSHAs, b.MemberCommitSHAs) &&
+		slices.Equal(expected.Members, current.Members)
 }
 
 // RecordPRPreviewVerification commits the evidence and its GitHub outbox
@@ -74,8 +152,17 @@ func recordPRPreviewVerification(ctx context.Context, db sqlc.DBTX, accountID st
 		   returning p.root_app_id, selected.response_verification as previous, selected.check_deployment_id
 		), retained as (
 		  update deployments d
-		     set stage_state = jsonb_set(coalesce(d.stage_state, '{}'::jsonb), '{preview_verification}',
-		         case when d.id = $6::uuid and $11::text = $8 then $7::jsonb else recorded.previous end)
+		     set stage_state = coalesce(d.stage_state, '{}'::jsonb)
+			         || case
+			              when d.id = $6::uuid and $11::text = $8 then jsonb_build_object('preview_verification', $7::jsonb)
+			              when d.id::text = recorded.previous->>'deployment_id' and d.commit_sha = recorded.previous->>'commit_sha'
+			                and recorded.previous->>'root_slug' = $9 and d.stage_state->'preview_verification' is null
+			              then jsonb_build_object('preview_verification', recorded.previous)
+			              else '{}'::jsonb end
+			         || case when d.id = $6::uuid and $11::text <> $8 then
+			              jsonb_build_object('preview_verifications_by_head',
+			                coalesce(d.stage_state->'preview_verifications_by_head', '{}'::jsonb) || jsonb_build_object($8::text, $7::jsonb))
+			              else '{}'::jsonb end
 		         || case
 		              when d.id = $6::uuid and $10::jsonb is not null
 		                then jsonb_build_object('promotion_repair_preview', $10::jsonb)
@@ -88,7 +175,7 @@ func recordPRPreviewVerification(ctx context.Context, db sqlc.DBTX, accountID st
 		              else '{}'::jsonb end
 		    from recorded
 		   where d.app_id = recorded.root_app_id and d.kind = 'preview'
-		     and ((d.id = $6::uuid and $11::text = $8) or (d.id::text = recorded.previous->>'deployment_id'
+		     and (d.id = $6::uuid or (d.id::text = recorded.previous->>'deployment_id'
 		          and d.commit_sha = recorded.previous->>'commit_sha' and recorded.previous->>'root_slug' = $9
 		          and d.stage_state->'preview_verification' is null))
 		)
@@ -111,6 +198,24 @@ func recordPRPreviewVerification(ctx context.Context, db sqlc.DBTX, accountID st
 func (m *MemStore) RecordPRPreviewVerification(_ context.Context, accountID string, set PRPreviewSet, result api.PreviewVerificationResponse) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.recordPRPreviewVerificationLocked(accountID, set, result)
+}
+
+func (m *MemStore) RecordReadyPRPreviewVerification(_ context.Context, accountID string, expected PRPreviewEnvironment, result api.PreviewVerificationResponse) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current, err := m.prPreviewEnvironmentLocked(expected.Set.RootAppID, false)
+	if err != nil {
+		return err
+	}
+	// MemStore does not run environment browser workflows.
+	if previewVerificationRequiresBrowser(current.Set) || !samePreviewVerificationSelection(expected, current) {
+		return ErrConflict
+	}
+	return m.recordPRPreviewVerificationLocked(accountID, current.Set, result)
+}
+
+func (m *MemStore) recordPRPreviewVerificationLocked(accountID string, set PRPreviewSet, result api.PreviewVerificationResponse) error {
 	key := accountID + "\x00" + previewSetKey(set.InstallationID, set.RepoFullName, set.PRNumber)
 	current := m.previewSets[key].copyForRead()
 	root := m.apps[set.RootAppID]
@@ -148,15 +253,26 @@ func (m *MemStore) RecordPRPreviewVerification(_ context.Context, accountID stri
 			}
 		}
 	}
-	// The retained receipt on a reused build belongs to its own head.
-	if !reusedRoot {
-		if err := m.retainPreviewVerificationLocked(latest, result, true); err != nil {
-			return err
-		}
+	if err := m.retainPreviewVerificationLocked(m.deployments[latest.ID], result, true); err != nil {
+		return err
 	}
 	stored.ResponseVerification = result
 	m.previewSets[key] = stored
 	return nil
+}
+
+// ReusedPRPreviewVerification returns the receipt checked at a PR head for
+// which this deployment was selected, with the original build's proof intact.
+func ReusedPRPreviewVerification(dep Deployment, slug, head string) *api.PreviewVerificationResponse {
+	var stage StageState
+	if head == dep.CommitSHA || json.Unmarshal(dep.StageState, &stage) != nil {
+		return nil
+	}
+	proof := stage.PreviewVerificationsByHead[head]
+	if !proof.Matches(slug, head, dep.ID) {
+		return nil
+	}
+	return &proof
 }
 
 func (m *MemStore) retainPreviewVerificationLocked(dep Deployment, result api.PreviewVerificationResponse, replace bool) error {
@@ -176,7 +292,21 @@ func (m *MemStore) retainPreviewVerificationLocked(dep Deployment, result api.Pr
 	if stage == nil {
 		stage = make(map[string]json.RawMessage)
 	}
-	stage["preview_verification"] = data
+	if result.CommitSHA == dep.CommitSHA {
+		stage["preview_verification"] = data
+	} else {
+		heads := make(map[string]json.RawMessage)
+		if raw := stage["preview_verifications_by_head"]; len(raw) != 0 {
+			if err := json.Unmarshal(raw, &heads); err != nil {
+				return err
+			}
+		}
+		heads[result.CommitSHA] = data
+		stage["preview_verifications_by_head"], err = json.Marshal(heads)
+		if err != nil {
+			return err
+		}
+	}
 	dep.StageState, err = json.Marshal(stage)
 	if err == nil {
 		m.deployments[dep.ID] = dep

@@ -24,8 +24,9 @@ TOKEN = {capability: "fp_oidc_" + character * 48 for capability, character in (
 ROUTE = f"/v1/preview/{ROOT}"
 
 
-def review_url(deployment):
-    return f"https://gregale.test/dashboard/apps/{ROOT}/deployments/{deployment}#preview-response"
+def review_url(deployment, head=None):
+    query = f"?preview_head={head}" if head else ""
+    return f"https://gregale.test/dashboard/apps/{ROOT}/deployments/{deployment}{query}#preview-response"
 
 
 class PreviewActionTest(unittest.TestCase):
@@ -103,7 +104,8 @@ class PreviewActionTest(unittest.TestCase):
                 proof = dict(root_slug=ROOT, commit_sha=HEADS[current], deployment_id=deployment,
                              http_status=status, verified=(status < 300))
                 if status < 300:
-                    proof["review_url"] = review_url(DEPLOYMENTS[2] if fixture.wrong_review_link else deployment)
+                    review_head = HEADS[current] if fixture.pinned_root is not None else None
+                    proof["review_url"] = review_url(DEPLOYMENTS[2] if fixture.wrong_review_link else deployment, review_head)
                 fixture.proofs.append(proof)
                 if fixture.wrong_receipt:
                     proof = {**proof, "commit_sha": HEADS[2]}
@@ -165,7 +167,7 @@ class PreviewActionTest(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(out["commit-sha"], HEADS[2])
         self.assertEqual(out["deployment-id"], DEPLOYMENTS[0])
-        self.assertEqual(out["review-url"], review_url(DEPLOYMENTS[0]))
+        self.assertEqual(out["review-url"], review_url(DEPLOYMENTS[0], HEADS[2]))
         self.assertEqual(self.probes, [(HEADS[2], DEPLOYMENTS[0])])
 
     def test_superseded_then_failed_then_repaired_release(self):

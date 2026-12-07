@@ -58,7 +58,7 @@ func (s *server) lookupReleaseRebuild(w http.ResponseWriter, r *http.Request, ac
 		return
 	}
 	if selector.DeploymentID != "" && selector.RebuildID == "" {
-		preview, err := s.readReleasePreview(r, acct, slug, selector.DeploymentID, narrow, nil, true, logs)
+		preview, err := s.readReleasePreview(r, acct, slug, selector.DeploymentID, narrow, nil, selector.PreviewHead, true, logs)
 		if err != nil {
 			logCustomerFailure(s.log, "open a preview deployment", err)
 			api.WriteProblem(w, api.ErrCapacity("could not look up the exact preview deployment"))
@@ -71,7 +71,7 @@ func (s *server) lookupReleaseRebuild(w http.ResponseWriter, r *http.Request, ac
 			return
 		}
 	}
-	if logs.BuildID != "" {
+	if logs.BuildID != "" || selector.PreviewHead != "" {
 		s.notFound(w, "no accessible preview matched this deployment")
 		return
 	}
@@ -243,11 +243,15 @@ func parseReleaseRebuildLink(raw, selected, host string) (state.ReleaseRebuildSe
 	default:
 		return q, "", "", bad
 	}
-	params, err := url.ParseQuery(u.RawQuery)
-	if err != nil || u.RawQuery != "" && (slug == "" || len(params) != 1 || len(params["rebuild"]) != 1) {
+	q.PreviewHead = api.PreviewVerificationReviewHead(u.RawQuery)
+	if q.PreviewHead != "" && (!api.ValidPreviewAppSlug(slug) || u.Fragment != "preview-response" || q.RebuildID != "") {
 		return q, "", "", bad
 	}
-	if id := params.Get("rebuild"); u.RawQuery != "" {
+	params, err := url.ParseQuery(u.RawQuery)
+	if err != nil || u.RawQuery != "" && q.PreviewHead == "" && (slug == "" || len(params) != 1 || len(params["rebuild"]) != 1) {
+		return q, "", "", bad
+	}
+	if id := params.Get("rebuild"); id != "" || u.RawQuery != "" && q.PreviewHead == "" {
 		parsed, err := uuid.Parse(id)
 		if err != nil || !api.ValidDeploymentResponseCheckID(id) || q.RebuildID != "" && q.RebuildID != parsed.String() {
 			return q, "", "", bad

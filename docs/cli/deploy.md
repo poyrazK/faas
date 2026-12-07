@@ -242,7 +242,11 @@ credential and local state directory to recover a resumable upload. The review
 expires after 15 minutes. The CLI can still recover an already accepted
 deployment by its saved submission identity after expiry. If the outcome is
 pending, repeat the command using that run ID and check path. Once a deployment
-ID has been recovered, `--yes` is optional.
+ID has been recovered, `--yes` is optional. If the result is
+`configuration_pending` with `configuration_pending: postgres_changes`, set the
+owner URL environment variable declared in `postgres_changes.connection_url_env`
+and resume the same run. The CLI completes the saved installation after the
+release takes production traffic, then checks the application response.
 
 `verified` means the exact deployment answered an owner-authorized GET with a
 2xx. A live app can still return `response_failed` for the selected path.

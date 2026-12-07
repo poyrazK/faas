@@ -19,13 +19,15 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 	const deploymentID = "22222222-2222-4222-8222-222222222222"
 	const wrongID = "33333333-3333-4333-8333-333333333333"
 	const path = "/items/5?q=gregale"
+	t.Setenv("GREGALE_TEST_FIRST_DEPLOY_OWNER_URL", "")
 	f := newDeployResumeFixture()
 	f.app.ID, f.app.RequireAuthn, f.dep.ID, f.dep.AppID = appID, true, deploymentID, appID
 	f.dep.Status = "pending"
 	var created, accepted, wrongResult bool
 	blockSettings := true
 	var runID string
-	var attempts, checks int
+	var attempts, checks, postgresWrites int
+	var postgresConnected bool
 	deployReliabilityCLI(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v1/account":
@@ -56,6 +58,18 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(api.DeploymentSubmissionReceipt{AttemptID: id, AppID: appID, DeploymentID: deploymentID, AcceptedAt: time.Now()})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/demo/postgres-changes":
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, "postgres_changes_not_found", "No Postgres Changes", "the first release will configure the change feed"))
+		case r.Method == http.MethodPut && r.URL.Path == "/v1/apps/demo/postgres-changes":
+			postgresWrites++
+			if r.URL.Query().Get("deployment_id") != deploymentID {
+				t.Errorf("Postgres Changes targeted a different release: %s", r.URL)
+			}
+			result := api.PostgresChangesResponse{Connected: postgresConnected, CaptureID: wrongID}
+			if !postgresConnected {
+				result.PendingInstall = &api.PostgresChangesPendingInstall{CaptureID: wrongID, DeploymentID: deploymentID}
+			}
+			_ = json.NewEncoder(w).Encode(result)
 		case r.URL.Path == "/v1/deployments/"+deploymentID:
 			_ = json.NewEncoder(w).Encode(f.dep)
 		case r.URL.Path == "/v1/deployments/"+deploymentID+"/url":
@@ -94,7 +108,14 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 	for name, content := range map[string]string{
 		"requirements.txt": "fastapi==0.115.12\nuvicorn==0.34.3\n",
 		"main.py":          "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/')\ndef read_root(): return {'ok': True}\n",
-		"gregale.yaml":     "hosting:\n  health: /\n  start: uvicorn main:app --host 0.0.0.0 --port $PORT\n" + resumeManifest,
+		"gregale.yaml": "hosting:\n  health: /\n  start: uvicorn main:app --host 0.0.0.0 --port $PORT\n" + resumeManifest + `queue_bindings:
+  - name: order-changes
+    queue_name: order-changes
+postgres_changes:
+  connection_url_env: GREGALE_TEST_FIRST_DEPLOY_OWNER_URL
+  queue_name: order-changes
+  feeds: [{name: orders, table: orders, columns: [id]}]
+`,
 	} {
 		if err := os.WriteFile(filepath.Join(source, name), []byte(content), 0600); err != nil {
 			t.Fatal(err)
@@ -149,7 +170,14 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 	if code != 0 || pending.Status != "pending" || pending.DeploymentID != deploymentID || checks != 0 {
 		t.Fatalf("resume: (%d) %+v %s", code, pending, osStderr)
 	}
-	f.dep.Status = "live"
+	f.dep.Status, f.dep.TrafficPercent = "live", 100
+	code, configuration := invoke("--resume", reviewed.ID, "--check-path", path)
+	if code != 0 || configuration.Status != "configuration_pending" || configuration.ConfigurationPending != "postgres_changes" ||
+		configuration.Verified || configuration.DeploymentID != deploymentID || checks != 0 || postgresWrites != 1 ||
+		!strings.Contains(configuration.NextCommand, reviewed.ID) || !strings.Contains(configuration.NextCommand, path) {
+		t.Fatalf("Postgres Changes recovery: (%d) %+v (%d writes) %s", code, configuration, postgresWrites, osStderr)
+	}
+	postgresConnected = true
 	code, verified := invoke("--resume", reviewed.ID, "--check-path", path)
 	if code != 0 || verified.Status != "verified" || !verified.Verified || verified.PublicAccessVerified ||
 		verified.ID != reviewed.ID || verified.DeploymentID != deploymentID || verified.Verification == nil ||
@@ -160,8 +188,8 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 	if code, _ := invoke("--resume", reviewed.ID, "--check-path", path); code == 0 {
 		t.Fatalf("wrong release should fail verification: %d %s", code, osStderr)
 	}
-	if attempts != 1 || checks != 2 || f.starts > 1 || f.submissions != 1 {
-		t.Fatalf("receipt lookups=%d checks=%d starts=%d submissions=%d", attempts, checks, f.starts, f.submissions)
+	if attempts != 1 || checks != 2 || postgresWrites != 2 || f.starts > 1 || f.submissions != 1 {
+		t.Fatalf("receipt lookups=%d checks=%d Postgres writes=%d starts=%d submissions=%d", attempts, checks, postgresWrites, f.starts, f.submissions)
 	}
 	if f.patches != 2 || f.app.Manifest.RequestTimeoutS != 30 || f.app.ScalingPolicy == nil || f.app.ScalingPolicy.MaxInstances != 3 {
 		t.Fatalf("accepted release skipped its saved manifest settings: %+v", f.app)

@@ -130,7 +130,8 @@ app-mode previews and enables them. For a project using branch previews,
 pass `--preview-mode app` to switch explicitly. The workflow needs a ready
 preview at the requested PR head. When an unchanged root workload is reused,
 the check records the requested PR head and tests the root deployment selected
-for that head.
+for that head. The review link opens the receipt for the checked head, with the
+deployment's build commit shown separately.
 
 The released CLI pins the verifier to its source commit. From a development
 build, pass `--preview-action-sha` with the full published source commit

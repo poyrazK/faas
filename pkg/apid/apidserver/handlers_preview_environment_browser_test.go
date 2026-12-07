@@ -203,6 +203,17 @@ func TestPrivatePreviewEnvironmentBrowserCheck(t *testing.T) {
 	get("building", false)
 	failed = run(broken, "101", 702, true)
 	afterFailure := get("failed", false)
+	verifyRoot := func() (api.PreviewVerificationResponse, error) {
+		t.Helper()
+		env, err := store.PRPreviewEnvironmentByRoot(ctx, frontend.ID)
+		must(err)
+		proof := api.PreviewVerificationResponse{RootSlug: frontend.Slug, DeploymentID: web,
+			CommitSHA: set.CommitSHA, CheckedPath: "/items/5", CheckedAt: time.Now().UTC(), HTTPStatus: 200, Verified: true}
+		return proof, store.RecordReadyPRPreviewVerification(ctx, account.ID, env, proof)
+	}
+	if _, err := verifyRoot(); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("recorded verification with failed browser gate: %v", err)
+	}
 	assertReleaseReadiness(broken, api.PreviewReadinessFailed, true, false)
 	traceFixture := os.Getenv("GREGALE_TEST_BROWSER_ENVIRONMENT_LOG") != ""
 	var originalRequest *api.PreviewBrowserRequestFailure
@@ -249,6 +260,17 @@ func TestPrivatePreviewEnvironmentBrowserCheck(t *testing.T) {
 	_, err = pool.Exec(ctx, `update deployments set stage_state = '{"history":[{"name":"readiness","status":"completed"}]}' where id = $1`, fixed)
 	must(err)
 	assertReleaseReadiness(fixed, api.PreviewReadinessReady, true, true)
+	rootProof, err := verifyRoot()
+	must(err)
+	reused, err := client.ResolvePreviewRelease(ctx, api.PreviewReleaseSelector{
+		Repository: set.RepoFullName, CommitSHA: set.CommitSHA, App: parent.Slug,
+	}, nil)
+	must(err)
+	if reused.Preview == nil || reused.Preview.PRHeadSHA != set.CommitSHA || reused.Preview.CommitSHA != frontendHead ||
+		reused.Preview.DeploymentID != web || !reused.Preview.Succeeded() || reused.Preview.Verification == nil ||
+		!reused.Preview.Verification.Matches(frontend.Slug, set.CommitSHA, web) {
+		t.Fatalf("cannot follow reused root: %+v with preview %+v", reused, reused.Preview)
+	}
 	if passed.Workloads[0].CommitSHA != frontendHead || passed.Workloads[0].DeploymentID != web || passed.Workloads[1].DeploymentID != fixed {
 		t.Fatalf("browser observed the wrong releases: %+v", passed.Workloads)
 	}
@@ -293,6 +315,14 @@ func TestPrivatePreviewEnvironmentBrowserCheck(t *testing.T) {
 	sessionValue, _, err := server.issueDashboardSession(ctx, review, account.ID, false, "password")
 	must(err)
 	sessioncookie.AddToRequest(review, sessionValue)
+	rootReview := httptest.NewRequestWithContext(ctx, http.MethodGet, reused.SourceURL, nil)
+	sessioncookie.AddToRequest(rootReview, sessionValue)
+	rootPage := httptest.NewRecorder()
+	customer.Config.Handler.ServeHTTP(rootPage, rootReview)
+	if rootPage.Code != http.StatusOK || !strings.Contains(rootPage.Body.String(), rootProof.CommitSHA) ||
+		!strings.Contains(rootPage.Body.String(), rootProof.CheckedPath) {
+		t.Fatalf("review link lost the exact reused-root receipt after a push (HTTP %d)", rootPage.Code)
+	}
 	pageResponse := httptest.NewRecorder()
 	customer.Config.Handler.ServeHTTP(pageResponse, review)
 	if pageResponse.Code != http.StatusOK || !strings.Contains(pageResponse.Body.String(), comparison.Detail) ||
@@ -315,6 +345,19 @@ func TestPrivatePreviewEnvironmentBrowserCheck(t *testing.T) {
 			&mcp.ClientSessionOptions{ProtocolVersion: api.MCPProtocolVersion})
 	must(err)
 	defer conn.Close()
+	rootResult, err := conn.CallTool(ctx, &mcp.CallToolParams{Name: "gregale_open_release", Arguments: map[string]any{"url": reused.SourceURL}})
+	must(err)
+	rootJSON, err := json.Marshal(rootResult.StructuredContent)
+	must(err)
+	var rootLookup struct {
+		Preview *api.ReleasePreview `json:"preview"`
+	}
+	must(json.Unmarshal(rootJSON, &rootLookup))
+	if rootResult.IsError || rootLookup.Preview == nil || rootLookup.Preview.DeploymentID != web ||
+		rootLookup.Preview.CommitSHA != frontendHead || rootLookup.Preview.PRHeadSHA != rootProof.CommitSHA ||
+		rootLookup.Preview.Verification == nil || !rootLookup.Preview.Verification.Matches(frontend.Slug, rootProof.CommitSHA, web) {
+		t.Fatalf("fresh MCP could not reopen the exact reused-root receipt: %s", rootJSON)
+	}
 	reopened, err := conn.CallTool(ctx, &mcp.CallToolParams{Name: "gregale_get_preview", Arguments: map[string]any{
 		"fix_verification": map[string]any{"review_url": reviewURL},
 	}})

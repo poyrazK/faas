@@ -17,6 +17,10 @@ export type ReleasePreview = {
   pr_number: number;
   deployment_id: string;
   commit_sha: string;
+  /**
+   * Pull request head when the preview reuses a deployment built at commit_sha.
+   */
+  pr_head_sha?: string;
   status: string;
   build_id?: string;
   build_status?: string;
