@@ -38,7 +38,19 @@ func TestSandboxJobCLIWorkspaceRerunRetriesTheSameSource(t *testing.T) {
 				t.Error(err)
 			}
 			check(t, req)
-			if captures.Add(1) > 1 {
+			if r.Header.Get("Prefer") != api.SandboxWorkspaceCapturePreference {
+				t.Error("workspace capture did not request an asynchronous response")
+			}
+			switch captures.Add(1) {
+			case 1:
+				w.WriteHeader(http.StatusAccepted)
+				_ = json.NewEncoder(w).Encode(api.CaptureSandboxJobWorkspaceResponse{Pending: true})
+				return
+			case 2:
+				if r.URL.Query().Get(api.SandboxWorkspaceCapturePollParam) != "1" {
+					t.Error("the CLI did not poll the pending capture")
+				}
+			default:
 				w.Header().Set("Idempotent-Replayed", "true")
 			}
 			_ = json.NewEncoder(w).Encode(api.CaptureSandboxJobWorkspaceResponse{SnapshotID: snapshot})
@@ -74,7 +86,7 @@ func TestSandboxJobCLIWorkspaceRerunRetriesTheSameSource(t *testing.T) {
 			t.Fatalf("workspace replay exited %d, output %s %s", code, stdout, stderr)
 		}
 	}
-	if captures.Load() != submissions.Load() || submissions.Load() != 3 {
+	if captures.Load() != 4 || submissions.Load() != 3 {
 		t.Fatalf("captures requested %d, admissions requested %d", captures.Load(), submissions.Load())
 	}
 }

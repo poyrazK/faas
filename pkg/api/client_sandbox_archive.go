@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -124,13 +123,17 @@ func (c *Client) OpenSandboxArchive(ctx context.Context, link SandboxArchiveLink
 	if c.requestTimeoutExplicit || link.Bytes <= 0 || resp.Header.Get("Accept-Ranges") != "bytes" {
 		return resp.Body, nil
 	}
-	return &sandboxArchiveReader{ctx: ctx, client: c, link: link, body: resp.Body, retries: sandboxArchiveStalledRetries}, nil
+	resumeCtx, cancel := context.WithCancel(ctx)
+	return &sandboxArchiveReader{ctx: resumeCtx, cancel: cancel, client: c, link: link, body: resp.Body, retries: sandboxArchiveStalledRetries}, nil
 }
 
 type sandboxArchiveReader struct {
-	ctx         context.Context
-	client      *Client
-	link        SandboxArchiveLink
+	ctx    context.Context
+	cancel context.CancelFunc
+	client *Client
+	link   SandboxArchiveLink
+
+	mu          sync.Mutex // permits Close while a read is in flight
 	body        io.ReadCloser
 	offset      int64
 	retryOffset int64
@@ -139,7 +142,13 @@ type sandboxArchiveReader struct {
 
 func (r *sandboxArchiveReader) Read(p []byte) (int, error) {
 	for {
-		n, err := r.body.Read(p)
+		r.mu.Lock()
+		body := r.body
+		r.mu.Unlock()
+		if body == nil {
+			return 0, http.ErrBodyReadAfterClose
+		}
+		n, err := body.Read(p)
 		r.offset += int64(n)
 		if err == io.EOF && r.offset < r.link.Bytes {
 			err = io.ErrUnexpectedEOF
@@ -148,14 +157,14 @@ func (r *sandboxArchiveReader) Read(p []byte) (int, error) {
 			r.retryOffset = r.offset
 			r.retries = sandboxArchiveStalledRetries
 		}
-		var networkErr net.Error
-		if err == nil || r.retries == 0 || r.offset == 0 || r.offset >= r.link.Bytes || r.ctx.Err() != nil ||
-			!(errors.Is(err, io.ErrUnexpectedEOF) ||
-				errors.As(err, &networkErr) && networkErr.Timeout()) {
+		// The response body can report a transport-specific read error,
+		// including a stream reset. Resume only the remaining bytes, with
+		// the original receipt and the same bounded retry policy.
+		if err == nil || r.retries == 0 || r.offset == 0 || r.offset >= r.link.Bytes || r.ctx.Err() != nil {
 			return n, err
 		}
 		r.retries--
-		if resumeErr := r.resume(); resumeErr != nil {
+		if resumeErr := r.resume(body); resumeErr != nil {
 			return n, errors.Join(err, resumeErr)
 		}
 		if n > 0 {
@@ -164,10 +173,28 @@ func (r *sandboxArchiveReader) Read(p []byte) (int, error) {
 	}
 }
 
-func (r *sandboxArchiveReader) Close() error { return r.body.Close() }
+func (r *sandboxArchiveReader) Close() error {
+	r.cancel()
+	r.mu.Lock()
+	body := r.body
+	r.body = nil
+	r.mu.Unlock()
+	if body == nil {
+		return nil
+	}
+	return body.Close()
+}
 
-func (r *sandboxArchiveReader) resume() error {
-	_ = r.body.Close()
+func (r *sandboxArchiveReader) resume(previous io.ReadCloser) error {
+	r.mu.Lock()
+	if r.body == nil {
+		r.mu.Unlock()
+		return http.ErrBodyReadAfterClose
+	}
+	// Close only needs to cancel the request while no stream is installed.
+	r.body = http.NoBody
+	r.mu.Unlock()
+	_ = previous.Close()
 	if !r.link.ExpiresAt.IsZero() && time.Now().After(r.link.ExpiresAt) && r.client.token != "" {
 		link, err := r.client.CreateSandboxArchiveLink(r.ctx, r.link.SnapshotID)
 		if err != nil {
@@ -181,6 +208,12 @@ func (r *sandboxArchiveReader) resume() error {
 	body, err := r.client.OpenSandboxArchiveFrom(r.ctx, r.link, r.offset)
 	if err != nil {
 		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.body == nil {
+		_ = body.Close()
+		return http.ErrBodyReadAfterClose
 	}
 	r.body = body
 	return nil

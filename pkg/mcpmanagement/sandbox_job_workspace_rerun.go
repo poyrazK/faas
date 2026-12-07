@@ -24,5 +24,9 @@ func (m *management) rerunSandboxJobFromWorkspace(ctx context.Context, a rerunSa
 	if prob := a.SandboxJobWorkspaceRerunRequest.Normalize(); prob != nil {
 		return nil, invalid("invalid_argument", prob.Detail)
 	}
-	return m.client.RerunSandboxJobFromWorkspace(ctx, a.JobID, a.IdempotencyKey, a.SandboxJobWorkspaceRerunRequest)
+	job, pending, err := m.client.TryRerunSandboxJobFromWorkspace(ctx, a.JobID, a.IdempotencyKey, a.SandboxJobWorkspaceRerunRequest)
+	if pending {
+		return map[string]any{"capture_pending": true, "idempotency_key": a.IdempotencyKey}, nil
+	}
+	return job, err
 }

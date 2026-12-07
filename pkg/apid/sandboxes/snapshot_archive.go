@@ -139,7 +139,9 @@ func (h *Handler) streamSnapshot(w http.ResponseWriter, r *http.Request, snap ag
 		}
 		defer body.Close()
 	}
-	w.Header().Set("Accept-Ranges", "bytes")
+	if storage.RangeCanResume(body) {
+		w.Header().Set("Accept-Ranges", "bytes")
+	}
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.Header().Set("Content-Type", "application/gzip")

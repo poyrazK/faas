@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -375,4 +376,50 @@ type archiveZeroReader struct{}
 func (archiveZeroReader) Read(p []byte) (int, error) {
 	clear(p)
 	return len(p), nil
+}
+
+func TestSandboxArchiveResumesAfterHTTP2StreamReset(t *testing.T) {
+	const full = "ABCDEFGHIJ"
+	const path = "/v1/sandbox-snapshots/fixture/archive"
+	var requests atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 || r.URL.Path != path {
+			t.Errorf("unexpected archive request: %s %s", r.Proto, r.URL.Path)
+		}
+		switch requests.Add(1) {
+		case 1:
+			w.Header().Set("Accept-Ranges", "bytes")
+			w.Header().Set("Content-Length", fmt.Sprint(len(full)))
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, full[:4])
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		case 2:
+			if got := r.Header.Get("Range"); got != "bytes=4-9" {
+				t.Errorf("resume range %q", got)
+			}
+			w.Header().Set("Content-Length", "6")
+			w.Header().Set("Content-Range", "bytes 4-9/10")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = io.WriteString(w, full[4:])
+		default:
+			t.Error("unexpected extra archive request")
+		}
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	client := api.NewClient(server.URL, "")
+	client.WrapTransport(func(http.RoundTripper) http.RoundTripper { return server.Client().Transport })
+	body, err := client.OpenSandboxArchive(t.Context(), api.SandboxArchiveLink{
+		SnapshotID: "fixture", URL: path + "?" + api.SandboxFileLinkTokenParam + "=fixture", Bytes: int64(len(full)), SHA256: "fixture",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	got, err := io.ReadAll(body)
+	if err != nil || string(got) != full || requests.Load() != 2 {
+		t.Fatalf("read %q, error %T %v, %d request(s)", got, err, err, requests.Load())
+	}
 }

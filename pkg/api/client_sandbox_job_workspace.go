@@ -48,7 +48,8 @@ func (r *SandboxJobWorkspaceRerunRequest) Normalize() *Problem {
 
 // CaptureSandboxJobWorkspaceResponse identifies the snapshot reserved for an attempt.
 type CaptureSandboxJobWorkspaceResponse struct {
-	SnapshotID string `json:"snapshot_id"`
+	SnapshotID string `json:"snapshot_id,omitempty"`
+	Pending    bool   `json:"pending,omitempty"`
 }
 
 // SubmitSandboxJobWorkspaceRerunRequest admits the captured source as a new job.
@@ -57,27 +58,57 @@ type SubmitSandboxJobWorkspaceRerunRequest struct {
 	SnapshotID string `json:"snapshot_id"`
 }
 
-// SandboxWorkspaceCaptureTimeout includes time to return the captured
-// workspace receipt after the control-plane request budget ends.
+// SandboxWorkspaceCaptureTimeout is the budget for one capture request,
+// including time to return its receipt.
 const SandboxWorkspaceCaptureTimeout = SandboxDataTimeout + 5*time.Second
 
 var sandboxWorkspaceCaptureTransport = sync.OnceValue(func() http.RoundTripper {
 	return newClientTransportWithHeaderTimeout(SandboxWorkspaceCaptureTimeout)
 })
 
-// RerunSandboxJobFromWorkspace captures and admits a job using separate replay
-// steps, so retrying admission can reuse an already captured workspace.
+// SandboxWorkspaceCapturePreference requests a pending receipt instead of
+// waiting for a workspace archive inside one HTTP request.
+const SandboxWorkspaceCapturePreference = "respond-async"
+const SandboxWorkspaceCapturePollParam = "poll"
+
+// RerunSandboxJobFromWorkspace waits for a durable workspace capture, then
+// admits the rerun with the same key. Canceling the wait leaves the capture
+// available for a subsequent request.
 func (c *Client) RerunSandboxJobFromWorkspace(ctx context.Context, id, key string, req SandboxJobWorkspaceRerunRequest) (SandboxJob, error) {
+	ctx, cancel := context.WithTimeout(ctx, SandboxWorkspacePersistTimeout()+2*time.Minute)
+	defer cancel()
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for poll := false; ; poll = true {
+		job, pending, err := c.rerunSandboxJobFromWorkspace(ctx, id, key, req, poll)
+		if err != nil || !pending {
+			return job, err
+		}
+		select {
+		case <-ctx.Done():
+			return SandboxJob{}, fmt.Errorf("wait for the sandbox workspace capture: %w", ctx.Err())
+		case <-tick.C:
+		}
+	}
+}
+
+// TryRerunSandboxJobFromWorkspace starts or checks a capture in one request.
+// Pending tells the caller to make the same request again with the same key.
+func (c *Client) TryRerunSandboxJobFromWorkspace(ctx context.Context, id, key string, req SandboxJobWorkspaceRerunRequest) (job SandboxJob, pending bool, err error) {
+	return c.rerunSandboxJobFromWorkspace(ctx, id, key, req, true)
+}
+
+func (c *Client) rerunSandboxJobFromWorkspace(ctx context.Context, id, key string, req SandboxJobWorkspaceRerunRequest, poll bool) (SandboxJob, bool, error) {
 	var job SandboxJob
 	origin, err := uuid.Parse(id)
 	if err != nil {
-		return job, ErrValidation("job_id must be a sandbox job ID")
+		return job, false, ErrValidation("job_id must be a sandbox job ID")
 	}
 	if !ValidSandboxJobKey(key) {
-		return job, ErrValidation("Idempotency-Key must contain 1 to 128 printable ASCII characters without spaces")
+		return job, false, ErrValidation("Idempotency-Key must contain 1 to 128 printable ASCII characters without spaces")
 	}
 	if prob := req.Normalize(); prob != nil {
-		return job, prob
+		return job, false, prob
 	}
 	jobPath := sandboxJobPath(origin.String())
 	var source CaptureSandboxJobWorkspaceResponse
@@ -87,15 +118,23 @@ func (c *Client) RerunSandboxJobFromWorkspace(ctx context.Context, id, key strin
 		client.http = captureHTTP
 		captureHTTP = client.sandboxSessionWithTimeout(c.token, SandboxWorkspaceCaptureTimeout, sandboxWorkspaceCaptureTransport).http
 	}
-	err = c.doWithClientAndIdempotencyKey(ctx, captureHTTP, http.MethodPost, jobPath+"/workspace-source", req, &source, key)
+	capturePath := jobPath + "/workspace-source"
+	if poll {
+		capturePath += "?" + SandboxWorkspaceCapturePollParam + "=1"
+	}
+	headers := http.Header{"Prefer": {SandboxWorkspaceCapturePreference}}
+	err = c.doWithClientAndHeadersAndIdempotencyKey(ctx, captureHTTP, http.MethodPost, capturePath, req, &source, key, headers)
 	if err != nil {
-		return job, fmt.Errorf("capture the sandbox workspace: %w", err)
+		return job, false, fmt.Errorf("capture the sandbox workspace: %w", err)
+	}
+	if source.Pending {
+		return job, true, nil
 	}
 	snapshot, err := uuid.Parse(source.SnapshotID)
 	if err != nil {
-		return job, fmt.Errorf("the sandbox workspace capture did not return a valid snapshot ID: %w", err)
+		return job, false, fmt.Errorf("the sandbox workspace capture did not return a valid snapshot ID: %w", err)
 	}
 	submit := SubmitSandboxJobWorkspaceRerunRequest{SandboxJobWorkspaceRerunRequest: req, SnapshotID: snapshot.String()}
 	err = c.doWithIdempotencyKey(ctx, http.MethodPost, jobPath+"/rerun-workspace", submit, &job, key)
-	return job, err
+	return job, false, err
 }

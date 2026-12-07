@@ -17,7 +17,7 @@ func TestSandboxJobMCPRerunsEditedWorkspace(t *testing.T) {
 	const key = "mcp-edit"
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
+		request := requests.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		if r.Header.Get("Authorization") != "Bearer "+testToken || r.Header.Get("Idempotency-Key") != key {
 			t.Error("workspace rerun request lost auth or its key")
@@ -28,6 +28,14 @@ func TestSandboxJobMCPRerunsEditedWorkspace(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.SandboxID != session ||
 				req.Workdir != "/workspace/project" || len(req.Secrets) != 0 {
 				t.Errorf("capture = %+v, %v", req, err)
+			}
+			if r.Header.Get("Prefer") != api.SandboxWorkspaceCapturePreference {
+				t.Error("workspace capture did not request a pending response")
+			}
+			if request == 1 {
+				w.WriteHeader(http.StatusAccepted)
+				_ = json.NewEncoder(w).Encode(api.CaptureSandboxJobWorkspaceResponse{Pending: true})
+				return
 			}
 			_ = json.NewEncoder(w).Encode(api.CaptureSandboxJobWorkspaceResponse{SnapshotID: snapshot})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/sandbox-jobs/"+origin+"/rerun-workspace":
@@ -53,9 +61,15 @@ func TestSandboxJobMCPRerunsEditedWorkspace(t *testing.T) {
 	}
 	args["workdir"] = "project"
 	result = callTool(t, ctx, cs, rerunSandboxJobFromWorkspaceTool, args, false)
+	var pending bool
+	if json.Unmarshal(result["capture_pending"], &pending) != nil || !pending ||
+		stringField(t, result, "idempotency_key") != key || requests.Load() != 1 {
+		t.Fatalf("pending capture returned %v, %d requests", result, requests.Load())
+	}
+	result = callTool(t, ctx, cs, rerunSandboxJobFromWorkspaceTool, args, false)
 	var source api.SandboxSnapshot
 	if stringField(t, result, "id") != "new-job" || stringField(t, result, "rerun_of") != origin ||
-		json.Unmarshal(result["source_snapshot"], &source) != nil || source.ID != snapshot || requests.Load() != 2 {
+		json.Unmarshal(result["source_snapshot"], &source) != nil || source.ID != snapshot || requests.Load() != 3 {
 		t.Fatalf("workspace rerun returned %v, %d requests", result, requests.Load())
 	}
 }

@@ -65,7 +65,7 @@ func TestSandboxArchiveLinkPrivacyAndExpiry(t *testing.T) {
 	w := download(link.URL, id)
 	if w.Code != http.StatusOK || w.Body.String() != archive ||
 		w.Header().Get("Content-Digest") != "sha-256=:"+base64.StdEncoding.EncodeToString(digest[:])+":" ||
-		w.Header().Get("Cache-Control") != "private, no-store" {
+		w.Header().Get("Cache-Control") != "private, no-store" || w.Header().Get("Accept-Ranges") != "bytes" {
 		t.Fatalf("download = %d %s %v", w.Code, w.Body.String(), w.Header())
 	}
 	if backend.ranges != 1 || backend.gets != 0 {

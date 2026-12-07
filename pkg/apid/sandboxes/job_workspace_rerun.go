@@ -6,12 +6,14 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -23,11 +25,13 @@ type WorkspaceCaptureStore interface {
 	ReserveIdempotentRequest(context.Context, string, string, []byte, time.Duration) (state.IdempotencyReservation, error)
 	PutIdempotent(context.Context, string, string, int, []byte) error
 	ReleaseIdempotent(context.Context, string, string) error
+	ReclaimIdempotent(context.Context, string, string, int, []byte) (bool, error)
 }
 
 type workspaceCaptureReceipt struct {
 	Request    api.SandboxJobWorkspaceRerunRequest
 	SnapshotID string
+	AttemptID  string
 }
 
 func workspaceCaptureKey(origin, key string) string {
@@ -36,7 +40,9 @@ func workspaceCaptureKey(origin, key string) string {
 
 func readWorkspaceCapture(status int, body []byte, req api.SandboxJobWorkspaceRerunRequest) (workspaceCaptureReceipt, error) {
 	var receipt workspaceCaptureReceipt
-	if status != http.StatusCreated || json.Unmarshal(body, &receipt) != nil || uuid.Validate(receipt.SnapshotID) != nil {
+	if (status != http.StatusCreated && status != http.StatusAccepted) || json.Unmarshal(body, &receipt) != nil ||
+		uuid.Validate(receipt.SnapshotID) != nil || (status == http.StatusAccepted && (uuid.Validate(receipt.AttemptID) != nil ||
+		receipt.SnapshotID != sandboxproto.JobArchiveSnapshotID(receipt.Request.SandboxID, receipt.AttemptID))) {
 		return receipt, api.ErrCapacity("the sandbox workspace capture receipt is unavailable")
 	}
 	if receipt.Request.SandboxJobWorkspaceSource != req.SandboxJobWorkspaceSource ||
@@ -61,15 +67,37 @@ func (h *Handler) CaptureJobWorkspace(w http.ResponseWriter, r *http.Request, ac
 		api.WriteProblem(w, prob)
 		return
 	}
-	snapshot, err := h.captureJobWorkspace(r, acct, origin, key, req)
-	if err != nil {
-		api.WriteProblem(w, h.sandboxJobProblem(acct, err))
-		return
+	async := strings.EqualFold(strings.TrimSpace(r.Header.Get("Prefer")), api.SandboxWorkspaceCapturePreference)
+	retry := r.URL.Query().Get(api.SandboxWorkspaceCapturePollParam) == ""
+	tick := time.NewTicker(workspaceCapturePollInterval)
+	defer tick.Stop()
+	for {
+		snapshot, err := h.captureJobWorkspace(r, acct, origin, key, req, retry)
+		if err != nil {
+			api.WriteProblem(w, h.sandboxJobProblem(acct, err))
+			return
+		}
+		if snapshot != "" {
+			httpkit.WriteJSON(w, http.StatusCreated, api.CaptureSandboxJobWorkspaceResponse{SnapshotID: snapshot})
+			return
+		}
+		if async {
+			w.Header().Set("Retry-After", "1")
+			httpkit.WriteJSON(w, http.StatusAccepted, api.CaptureSandboxJobWorkspaceResponse{Pending: true})
+			return
+		}
+		retry = false
+		select {
+		case <-r.Context().Done():
+			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Capture in progress",
+				"retry with the same key to recover the workspace capture").WithHeader("Retry-After", "1"))
+			return
+		case <-tick.C:
+		}
 	}
-	httpkit.WriteJSON(w, http.StatusCreated, api.CaptureSandboxJobWorkspaceResponse{SnapshotID: snapshot})
 }
 
-func (h *Handler) captureJobWorkspace(r *http.Request, acct state.Account, origin, key string, req api.SandboxJobWorkspaceRerunRequest) (string, error) {
+func (h *Handler) captureJobWorkspace(r *http.Request, acct state.Account, origin, key string, req api.SandboxJobWorkspaceRerunRequest, retry bool) (string, error) {
 	job, exists, err := h.workspaceRerunByKey(r, acct, origin, key, req)
 	if err != nil {
 		return "", err
@@ -80,54 +108,65 @@ func (h *Handler) captureJobWorkspace(r *http.Request, acct state.Account, origi
 	if h.WorkspaceCaptures == nil {
 		return "", api.ErrCapacity("the sandbox workspace capture store is unavailable")
 	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), api.SandboxWorkspaceCaptureTimeout)
+	defer cancel()
 	captureKey := workspaceCaptureKey(origin, key)
-	reservation, err := h.WorkspaceCaptures.ReserveIdempotentRequest(r.Context(), acct.ID, captureKey, nil, 2*api.SandboxWorkspaceCaptureTimeout)
-	if err != nil {
+	reservation, err := h.WorkspaceCaptures.ReserveIdempotentRequest(ctx, acct.ID, captureKey, nil, 2*api.SandboxWorkspaceCaptureTimeout)
+	if err != nil || reservation.InFlight {
 		return "", err
-	}
-	if reservation.InFlight {
-		return "", api.NewProblem(http.StatusConflict, api.CodeConflict, "Capture in progress",
-			"retry with the same key when the workspace capture finishes").WithHeader("Retry-After", "1")
 	}
 	if !reservation.Reserved {
 		receipt, err := readWorkspaceCapture(reservation.Status, reservation.Body, req)
-		return receipt.SnapshotID, err
+		if err != nil {
+			return "", err
+		}
+		return h.advanceWorkspaceCapture(ctx, acct, receipt, retry)
 	}
 
-	snapshot, err := h.createWorkspaceCapture(r, acct, origin, req)
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
-	defer cancel()
+	// Validate and record the attempt before dispatching any write. A new
+	// request can recover the agentd snapshot by its predetermined ID.
+	if err := h.prepareWorkspaceCapture(r.WithContext(ctx), acct, origin, req); err != nil {
+		h.releaseWorkspaceCapture(ctx, acct.ID, captureKey)
+		return "", err
+	}
+	attempt := uuid.NewString()
+	receipt := workspaceCaptureReceipt{Request: req, AttemptID: attempt, SnapshotID: sandboxproto.JobArchiveSnapshotID(req.SandboxID, attempt)}
+	body, err := json.Marshal(receipt)
+	if err == nil {
+		err = h.WorkspaceCaptures.PutIdempotent(ctx, acct.ID, captureKey, http.StatusAccepted, body)
+	}
 	if err != nil {
-		_ = h.WorkspaceCaptures.ReleaseIdempotent(saveCtx, acct.ID, captureKey)
+		// No remote work has started. Release only an uncommitted reservation.
+		h.releaseWorkspaceCapture(ctx, acct.ID, captureKey)
 		return "", err
 	}
-	body, err := json.Marshal(workspaceCaptureReceipt{Request: req, SnapshotID: snapshot})
-	if err != nil {
-		return "", err
-	}
-	if err := h.WorkspaceCaptures.PutIdempotent(saveCtx, acct.ID, captureKey, http.StatusCreated, body); err != nil {
-		return "", err
-	}
-	return snapshot, nil
+	return h.advanceWorkspaceCapture(ctx, acct, receipt, retry)
 }
 
-func (h *Handler) createWorkspaceCapture(r *http.Request, acct state.Account, origin string, req api.SandboxJobWorkspaceRerunRequest) (string, error) {
+func (h *Handler) releaseWorkspaceCapture(ctx context.Context, account, key string) {
+	save, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer stop()
+	_ = h.WorkspaceCaptures.ReleaseIdempotent(save, account, key)
+}
+
+func (h *Handler) prepareWorkspaceCapture(r *http.Request, acct state.Account, origin string, req api.SandboxJobWorkspaceRerunRequest) error {
 	original, err := h.Jobs.SandboxJob(r.Context(), acct.ID, origin)
 	if err != nil {
-		return "", err
+		return err
 	}
 	input, err := workspaceRerunInput(original, req)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if prob := h.JobSecrets.bind(r, acct.ID, &input); prob != nil {
-		return "", prob
+		return prob
 	}
-	return h.captureWorkspaceSource(r, acct, req.SandboxJobWorkspaceSource)
+	_, err = h.workspaceCaptureToken(r.Context(), acct, req.SandboxJobWorkspaceSource)
+	return err
 }
 
-func (h *Handler) captureWorkspaceSource(r *http.Request, acct state.Account, source api.SandboxJobWorkspaceSource) (string, error) {
-	ctx := r.Context()
+func (h *Handler) workspaceCaptureToken(ctx context.Context, acct state.Account, source api.SandboxJobWorkspaceSource) (string, error) {
 	if h.JobClient == nil {
 		return "", api.ErrCapacity("sandbox jobs cannot access the compute service")
 	}
@@ -155,19 +194,7 @@ func (h *Handler) captureWorkspaceSource(r *http.Request, acct state.Account, so
 	if token == "" {
 		return "", api.ErrCapacity("could not authorize the sandbox workspace")
 	}
-	snap, err := h.persistJobWorkspace(ctx, sb.ID, token, source.Workdir, "")
-	if err != nil {
-		var remote *api.APIError
-		if errors.As(err, &remote) {
-			return "", &remote.Problem
-		}
-		return "", err
-	}
-	id, err := uuid.Parse(snap.SnapshotID)
-	if err != nil {
-		return "", api.ErrCapacity("the workspace capture did not return a snapshot ID")
-	}
-	return id.String(), nil
+	return token, nil
 }
 
 // SubmitWorkspaceRerun admits a new job using the captured source and the

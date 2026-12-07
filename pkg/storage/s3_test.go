@@ -518,6 +518,12 @@ func TestS3ArchiveRangeFallsBackWhenEndpointReturnsWholeObject(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer body.Close()
+	if RangeCanResume(body) {
+		t.Fatal("a fallback reader without seek support must not advertise resume")
+	}
+	if _, err := GetRange(t.Context(), backend, key, 1, int64(len(archive)-1)); !errors.Is(err, ErrRangeUnsupported) {
+		t.Fatalf("nonzero range error = %v", err)
+	}
 	got, err := io.ReadAll(body)
 	if err != nil || string(got) != archive {
 		t.Fatalf("range fallback = %q, %v", got, err)

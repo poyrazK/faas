@@ -105,9 +105,16 @@ func toolSuccessSchema(name string) map[string]any {
 			},
 		}}
 	case name == rerunSandboxJobFromWorkspaceTool:
-		required = []string{"id", "state", "sandbox_id", "rerun_of", "source_snapshot"}
-		add("string", "id", "state", "sandbox_id", "rerun_of", "template_build_id")
+		add("string", "id", "state", "sandbox_id", "rerun_of", "template_build_id", "idempotency_key")
 		add("object", "source_snapshot")
+		props["capture_pending"] = map[string]any{"type": "boolean", "const": true}
+		return map[string]any{
+			"type": "object", "properties": props,
+			"anyOf": []any{
+				map[string]any{"required": []string{"id", "state", "sandbox_id", "rerun_of", "source_snapshot"}},
+				map[string]any{"required": []string{"capture_pending", "idempotency_key"}},
+			},
+		}
 	case name == openSandboxJobDebugTool:
 		required = []string{"job_id", "sandbox_id", "state", "expires_at", "max_command_seconds", "ready"}
 		add("string", "job_id", "sandbox_id", "state", "expires_at", "snapshot_id", "template", "template_build_id", "workdir")

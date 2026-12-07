@@ -69,8 +69,14 @@ func GetRange(ctx context.Context, backend StorageBackend, key string, offset, l
 	}
 	if reader, ok := backend.(ByteRangeReader); ok {
 		body, err := reader.GetRange(ctx, key, offset, length)
+		if err == nil {
+			if r, ok := body.(*rangeReadCloser); ok {
+				return r, nil
+			}
+			return &rangeReadCloser{Reader: body, Closer: body, resumable: true}, nil
+		}
 		if !errors.Is(err, ErrRangeUnsupported) {
-			return body, err
+			return nil, err
 		}
 	}
 	body, err := backend.Get(ctx, key)
@@ -80,10 +86,23 @@ func GetRange(ctx context.Context, backend StorageBackend, key string, offset, l
 	return rangeBody(body, offset, length)
 }
 
+// RangeCanResume reports whether a reader from GetRange can be reopened
+// at a nonzero offset using the resolved storage path.
+func RangeCanResume(body io.ReadCloser) bool {
+	r, ok := body.(*rangeReadCloser)
+	return ok && r.resumable
+}
+
+type rangeReadCloser struct {
+	io.Reader
+	io.Closer
+	resumable bool
+}
+
 func rangeBody(body io.ReadCloser, offset, length int64) (io.ReadCloser, error) {
+	seeker, seekable := body.(io.Seeker)
 	if offset > 0 {
-		seeker, ok := body.(io.Seeker)
-		if !ok {
+		if !seekable {
 			_ = body.Close()
 			return nil, ErrRangeUnsupported
 		}
@@ -92,10 +111,7 @@ func rangeBody(body io.ReadCloser, offset, length int64) (io.ReadCloser, error) 
 			return nil, err
 		}
 	}
-	return struct {
-		io.Reader
-		io.Closer
-	}{io.LimitReader(body, length), body}, nil
+	return &rangeReadCloser{Reader: io.LimitReader(body, length), Closer: body, resumable: seekable}, nil
 }
 
 // IsRemoteBackendKind reports whether kind selects a shared remote artifact

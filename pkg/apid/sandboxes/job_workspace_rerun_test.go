@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -27,10 +29,11 @@ import (
 
 func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 	f := newFixture(t)
-	f.h.WorkspaceCaptures = state.NewMemStore()
+	captureStore := &workspaceCaptureOutcomeFault{MemStore: state.NewMemStore(), failed: make(chan struct{}, 1)}
+	f.h.WorkspaceCaptures = captureStore
 	origin, key := jobID, "edited-rerun"
 	const sandboxID = "948972fe-b234-4374-9202-efa222e91fc2"
-	const snapshotID = "1ddfb42f-65f2-4b18-ade8-4b7ea521d6cc"
+	var snapshotID string
 	const templateID = "28c9f53f-cdaf-4f39-bdf7-1c2ac137b58d"
 	const buildID = "b8d15bc4-3a49-41be-b657-75cab9a13429"
 	const workdir = "/workspace/checkout-working/project"
@@ -63,9 +66,15 @@ func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 
 	var captures atomic.Int32
 	var archive bytes.Buffer
+	captureStarted := make(chan struct{})
+	finishCapture := make(chan struct{})
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:persist", func(w http.ResponseWriter, r *http.Request) {
-		captures.Add(1)
+		if captures.Add(1) != 1 {
+			t.Error("the workspace was archived more than once")
+			http.Error(w, "duplicate capture", http.StatusConflict)
+			return
+		}
 		var req api.PersistSandboxWorkspaceRequest
 		claims, err := f.signer.Verify(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), f.now)
 		if err != nil || r.PathValue("id") != sandboxID || claims.SandboxID != sandboxID || claims.AccountID != account ||
@@ -74,6 +83,20 @@ func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 			http.Error(w, "capture failed", http.StatusBadRequest)
 			return
 		}
+		attempt := r.Header.Get(api.SandboxJobArchiveAttemptHeader)
+		if uuid.Validate(attempt) != nil {
+			t.Errorf("invalid capture attempt: %q", attempt)
+			http.Error(w, "missing capture attempt", http.StatusBadRequest)
+			return
+		}
+		close(captureStarted)
+		select {
+		case <-finishCapture:
+		case <-r.Context().Done():
+			t.Error("ending the capture request interrupted the archive worker")
+			return
+		}
+		snapshotID = sandboxproto.JobArchiveSnapshotID(sandboxID, attempt)
 		if err := workspacearchive.Create(&archive, source, 1<<20, 10); err != nil {
 			t.Errorf("capture edited workspace: %v", err)
 			http.Error(w, "capture failed", http.StatusInternalServerError)
@@ -87,7 +110,8 @@ func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 			StorageKey: agentstore.SandboxSnapshotKey(account, snapshotID), Bytes: receipt.Bytes, SHA256: receipt.SHA256, ExpiresAt: receipt.ExpiresAt,
 		})
 		f.store.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(receipt)
+		// The snapshot committed, but the worker never got its receipt.
+		http.Error(w, "lost archive response", http.StatusBadGateway)
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
@@ -114,6 +138,46 @@ func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 	withSecret.Secrets = []api.SandboxJobSecretRef{{Env: "TEST_KEY", Reference: "demo/test/NEW_KEY"}}
 	if w := post(f.h.CaptureJobWorkspace, key, withSecret); w.Code != http.StatusForbidden || captures.Load() != 0 {
 		t.Fatalf("a credential without secret access captured source: %d %s", w.Code, w.Body)
+	}
+	body, err := json.Marshal(choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := httptest.NewRequest(http.MethodPost, "/v1/sandbox-jobs/"+origin+"/workspace-source", bytes.NewReader(body)).WithContext(ctx)
+	r.SetPathValue("id", origin)
+	r.Header.Set("Idempotency-Key", key)
+	r.Header.Set("Prefer", api.SandboxWorkspaceCapturePreference)
+	pending := httptest.NewRecorder()
+	f.h.CaptureJobWorkspace(pending, r, pro())
+	cancel()
+	// Release the fixture before any fatal assertion so the server can close.
+	defer func() {
+		select {
+		case <-finishCapture:
+		default:
+			close(finishCapture)
+		}
+	}()
+	var accepted api.CaptureSandboxJobWorkspaceResponse
+	if pending.Code != http.StatusAccepted || json.Unmarshal(pending.Body.Bytes(), &accepted) != nil || !accepted.Pending || accepted.SnapshotID != "" {
+		t.Fatalf("initial async capture = %d %s", pending.Code, pending.Body)
+	}
+	select {
+	case <-captureStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("capture did not continue after the request ended")
+	}
+	close(finishCapture)
+	select {
+	case <-captureStore.failed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected the archive response and the outcome write to fail")
+	}
+
+	if w := post(f.h.CaptureJobWorkspace, key, choice); w.Code < 500 {
+		t.Fatalf("a failed completion write returned %d %s", w.Code, w.Body)
 	}
 	var captured api.CaptureSandboxJobWorkspaceResponse
 	w := post(f.h.CaptureJobWorkspace, key, choice)
@@ -197,4 +261,24 @@ func TestSandboxJobWorkspaceRerunCapturesEditsAndReusesChild(t *testing.T) {
 	if w.Code != http.StatusNotFound || json.Unmarshal(w.Body.Bytes(), &problem) != nil || problem.Code != api.CodeSandboxSnapshotNotFound {
 		t.Fatalf("a snapshot from another session was admitted: %d %s", w.Code, w.Body)
 	}
+}
+
+type workspaceCaptureOutcomeFault struct {
+	*state.MemStore
+	failed           chan struct{}
+	failedCompletion atomic.Bool
+}
+
+func (s *workspaceCaptureOutcomeFault) PutIdempotent(ctx context.Context, accountID, key string, status int, body []byte) error {
+	if status >= 400 {
+		select {
+		case s.failed <- struct{}{}:
+		default:
+		}
+		return errors.New("workspace capture outcome write failed")
+	}
+	if status == http.StatusCreated && s.failedCompletion.CompareAndSwap(false, true) {
+		return errors.New("workspace capture completion write failed")
+	}
+	return s.MemStore.PutIdempotent(ctx, accountID, key, status, body)
 }
