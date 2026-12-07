@@ -462,3 +462,28 @@ Owner decision, 2026-12-06: wake the action path with Postgres notifications ins
 3. **Nudges, not delivery.** The sandbox_actions rows stay the truth. A lost notification is caught by the polls, which stay as they are: agentd's ActionTick and apid's 250 ms loop. agentd listens for `sandbox_action_created` on the same subscription as `sandbox_session_request`, so it parks one LISTEN connection for both even with the notify hub off (`FAAS_DB_NOTIFY_HUB=0`). With the hub on, every subscription shares the daemon's one connection.
 4. **Rollout.** Either side can go first: an apid without the notifications leaves agentd on its tick, and an agentd without them leaves apid on its loop.
 5. **Measured** on metal, two runs each, before and after: pickup 8–99 ms → 1–2 ms, deliver 7–242 ms → 4–8 ms. Wall time per action: type 0.46–0.92 s → 0.31–0.46 s, triple click 0.76 → 0.61 s, tree 0.31–0.61 → 0.31 s, screenshot 0.16–0.31 → 0.16 s. The run phase (schedd, vmmd and the guest) is unchanged.
+
+## Amendment 21 (2026-12-07): a queued session is claimed on a notification
+
+Owner decision, 2026-12-07: make opening a desktop faster, starting with agentd's claim. agentd looks for sessions to claim every `PollInterval` (1 s by default), so a new or resumed session waited about half a second, up to a whole one, before any replica picked it up.
+
+1. **The notification.** A trigger on `sandbox_sessions` sends `sandbox_session_claimable` (no payload) when a row is inserted or its `state` or `resume_requested_at` changes and it is then claimable: `queued`, or `paused` with a resume asked for and no retry delay (`resume_not_before`) still to run. pg_notify folds identical notifications within a transaction, so a batch open sends one. A session a claim hands back sends nothing: `starting` back to `queued` when schedd has no room, `resuming` back to `paused`. Woken at once, the replicas would claim and requeue it as fast as the round trips allow while the nodes are full; the poll paces those retries, as before.
+2. **The wake.** agentd listens on the same subscription as `sandbox_session_request` and `sandbox_action_created` (amendment 20), so it parks no extra connection. A notification ends the claim loop's wait at once; several during one pass leave one wake behind them. Every replica wakes and races for the row with `FOR UPDATE SKIP LOCKED`, as the poll already does.
+3. **Nudges, not delivery.** The poll stays as the fallback for a lost notification and for a session that becomes claimable another way: a handed-back session, a retry delay ending, a fork's capture reaching the shared store, an image or template becoming ready, a slot under the account's cap freeing.
+4. **Rollout.** The migration is expand-only and first; an agentd without the listener ignores the notification and keeps polling.
+5. **Measured** on metal, after the change: the first open 7.1–8.2 s (8.2–8.5 s before), a second open on the same node 3.0–3.3 s (3.4–3.8 s before). gregale-desktop now writes its start steps to `/tmp/gregale-desktop/timeline` (the guest's monotonic clock), and `TestMetalAgentDesktopTool` logs them; `FAAS_E2E_DESKTOP_WARM=1` turns warm snapshots on and makes its second open restore the first one's capture.
+
+   | open | boot_ms | desktop start (Xvfb → ports → Xfce mapped) |
+   |---|---|---|
+   | cold boot, cold page cache | 6.8–7.8 s | 0.15 → 2.8 → 5.6–6.6 s |
+   | cold boot, warm page cache | 2.7–2.9 s | 0.06 → 1.1 → 2.0 s |
+   | warm snapshot restore | 3.1–3.6 s | 0.1 → 1.8–1.9 → 2.4–2.8 s |
+
+   A warm snapshot holds the desktop stopped (§3b), so a restore still starts Xvfb, the VNC ports and Xfce, more slowly than a cold boot on a node whose page cache holds the desktop's files: the restored guest faults its memory in. On such a node it saves nothing (3.5–4.1 s end to end against 3.0–3.3 s); it helps only a node whose cache has lost the desktop.
+6. **A lighter desktop start.** The timeline and each process's CPU time showed the start bound by the guest's 2 vCPUs: about 3.3 s of CPU in its first 1.5 s on a warm page cache. Owner decision, 2026-12-07: trim the start rather than capture a running desktop.
+   - gregale-desktop starts its own processes (the two view servers, the recorder, the action server, prewarm's start) through the launcher, which imports the module compiled at build (amendment 16), instead of running the 90 KB file as a script that each of them compiled again.
+   - The view servers keep websockify from importing numpy, which it uses only to unmask what the viewer sends, input events of a few bytes; the import cost each more than the rest of its start.
+   - The D-Bus session starts xfconfd with Xfce's parts instead of on activation, which came 0.65 s after them while they waited on it.
+   - `xfce4-desktop.xml`: a plain backdrop and no desktop icons, so xfdesktop renders no SVG wallpaper and starts no Thunar for the icons. `xfce4-panel.xml`: one panel with the applications menu, the window list, the tray and the clock; Debian's default also ran a dock of launchers, a pager for the one workspace, a logout menu and a directory menu.
+
+   Measured on metal: the view servers' CPU 0.6 → 0.35 s, the panel's 0.68 → 0.35 s, the ports up at 0.67–0.72 s instead of 1.1–1.2 s. On a cold page cache the desktop is ready at 5.3 s instead of 5.7–6.6 s and the first open takes 7.3–7.4 s; on a warm one it is ready at 1.7–1.9 s instead of 2.0 s, the open 2.9–3.0 s. A warm snapshot restore is unchanged at 3.5–4.0 s, its start slowed by memory faults rather than CPU. What remains is Xfce's own start, about 1.2 s of its four processes on two vCPUs.

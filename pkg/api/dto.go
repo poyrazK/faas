@@ -8107,6 +8107,10 @@ type PlanWorkload struct {
 	// SecretFiles are the Compose secrets written to /run/secrets
 	// (ADR-20261023090000); they name app secrets, never values.
 	SecretFiles []SecretFile `json:"secret_files,omitempty"`
+	// ConfigFilesSHA256 identifies the Compose configs the service bakes into
+	// its app layer (api.ConfigFilesDigest, ADR-20261206120000) without
+	// their content; empty means none.
+	ConfigFilesSHA256 string `json:"config_files_sha256,omitempty"`
 	// Resources are the Compose deploy.replicas and resource limits the
 	// service declares (ADR-20261023120000).
 	Resources           *ComposeResources `json:"resources,omitempty"`

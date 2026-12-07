@@ -118,3 +118,32 @@ func (f rebuildTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 func testResponse(body, contentType string) *http.Response {
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {contentType}}, ContentLength: int64(len(body)), Body: io.NopCloser(strings.NewReader(body))}
 }
+
+func TestApplyRebuildReadsAcceptedReceiptWithoutWriting(t *testing.T) {
+	const originalID = "10000000-0000-4000-8000-000000000000"
+	const rebuildID = "20000000-0000-4000-8000-000000000000"
+	const builtID = "30000000-0000-4000-8000-000000000000"
+	const buildID = "40000000-0000-4000-8000-000000000000"
+	receipt := api.DeploymentRebuild{ID: rebuildID, App: "fastapi", CommitSHA: strings.Repeat("a", 40),
+		Status: "accepted", DeploymentID: builtID, BuildID: buildID,
+		DeploymentRebuildSource: api.DeploymentRebuildSource{OriginalDeploymentID: originalID, CacheMode: "bypass"}}
+	reads, writes := 0, 0
+	client := api.NewClient("https://api.gregale.dev", "fixture").WrapTransport(func(http.RoundTripper) http.RoundTripper {
+		return rebuildTransport(func(req *http.Request) (*http.Response, error) {
+			if req.Method == http.MethodGet {
+				reads++
+			} else {
+				writes++
+			}
+			body, err := json.Marshal(receipt)
+			if err != nil {
+				return nil, err
+			}
+			return testResponse(string(body), "application/json"), nil
+		})
+	})
+	got, err := Apply(t.Context(), client, originalID, rebuildID)
+	if err != nil || got.DeploymentID != builtID || got.BuildID != buildID || reads != 1 || writes != 0 {
+		t.Fatalf("resume lost or reapplied the accepted rebuild: %+v, reads %d, writes %d, error %v", got, reads, writes, err)
+	}
+}

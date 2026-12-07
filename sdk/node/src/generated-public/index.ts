@@ -283,6 +283,7 @@ export type { ComposeHealthcheck } from './models/ComposeHealthcheck.js';
 export type { ComposeProcess } from './models/ComposeProcess.js';
 export type { ComposeResources } from './models/ComposeResources.js';
 export type { ConfigChangeReceipt } from './models/ConfigChangeReceipt.js';
+export type { ConfigFile } from './models/ConfigFile.js';
 export type { ConfigGuard } from './models/ConfigGuard.js';
 export type { ConfigGuardDecision } from './models/ConfigGuardDecision.js';
 export type { ConfigGuardQuery } from './models/ConfigGuardQuery.js';

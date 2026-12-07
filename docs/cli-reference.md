@@ -4590,6 +4590,40 @@ Use --restart to apply them now.
 
 With --plain the pairs stay readable; a value that looks like a credential stops the push.
 
+### env import
+
+Import secrets from Doppler, 1Password, AWS Secrets Manager or Vault, sealed
+
+`gregale env import [--app <slug>] [--env <SCOPE>] [--project-env <PROJECT/ENV>] [--secret-group <NAME>] [--org <ORG>] [--overwrite] [--only <KEYS>] [--prefix <PREFIX>] [--skip-invalid] [--key <NAME>] [--restart] [--dry-run] <source>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked context) |  |
+| `--env <SCOPE>` | env scope (defaults to linked project environment) (also --scope) |  |
+| `--project-env <PROJECT/ENV>` | import into a project environment |  |
+| `--secret-group <NAME>` | import into an existing secret group |  |
+| `--org <ORG>` | organization that owns the secret group |  |
+| `--overwrite` | replace keys that already exist (old value stays in history) |  |
+| `--only <KEYS>` | import just these comma-separated keys (after --prefix) |  |
+| `--prefix <PREFIX>` | prepend this to every imported key |  |
+| `--skip-invalid` | skip source keys that are not valid Gregale keys |  |
+| `--key <NAME>` | store a whole AWS secret string under this key |  |
+| `--restart` | restart the app, or the group&#39;s linked apps, after importing |  |
+| `--dry-run` | show what would be created, skipped or overwritten |  |
+
+Examples:
+
+```sh
+gregale env import doppler:shop/prd --app my-api --dry-run
+gregale env import op://Production/stripe --secret-group stripe-live
+gregale env import aws-sm:prod/my-api --app my-api --env production --restart
+gregale env import vault:secret/shop --project-env shop/staging
+```
+
+Runs the provider&#39;s own CLI with your login; Gregale never stores provider credentials.
+
+Existing keys are skipped unless --overwrite; --dry-run shows the plan without writing.
+
 ### env diff
 
 Render the env-diff matrix (presence / value-equality across scopes)

@@ -246,6 +246,7 @@ func interpolateComposeCandidate(candidate *composeCandidate, values map[string]
 		{name: "stop_grace_period", value: &candidate.StopGracePeriod},
 		{name: "env_file", value: &candidate.EnvFile},
 		{name: "secrets", value: &candidate.Secrets},
+		{name: "configs", value: &candidate.Configs},
 		{name: "deploy", value: &candidate.Deploy},
 		{name: "scale", value: &candidate.Scale},
 		{name: "mem_limit", value: &candidate.MemLimit},
