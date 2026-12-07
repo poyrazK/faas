@@ -56,3 +56,221 @@ func (m *MemStore) publishDeploymentPlatformEventLocked(app App, dep Deployment,
 	_ = m.publishPlatformEventLocked(app.AccountID, api.DeploymentEventSource, typ, environmentID,
 		eventcontract.AppProducer(dep.AppID), data, now)
 }
+
+// publishAppPlatformEventLocked publishes an app's event with no
+// environment, inside the app's company.
+func (m *MemStore) publishAppPlatformEventLocked(accountID, appID, source, typ string, data map[string]any, now time.Time) {
+	_ = m.publishPlatformEventLocked(accountID, source, typ, "", eventcontract.AppProducer(appID), data, now)
+}
+
+// publishProductCustomerEventsLocked mirrors the
+// product_control_customers_platform_events trigger. prior is nil for a new
+// customer.
+func (m *MemStore) publishProductCustomerEventsLocked(account, app string, prior *api.ProductCustomer, after api.ProductCustomer, now time.Time) {
+	publish := func(typ string, extra map[string]any) {
+		data := map[string]any{"app_id": app, "tenant_id": after.TenantID}
+		for k, v := range extra {
+			data[k] = v
+		}
+		m.publishAppPlatformEventLocked(account, app, api.ProductEventSource, typ, data, now)
+	}
+	if prior == nil {
+		publish(api.ProductEventCustomerCreated, map[string]any{"plan": after.Plan, "revision": after.Revision, "trial": after.TrialEndsAt != nil})
+		return
+	}
+	switch {
+	case prior.TrialResolvedAt == nil && after.TrialResolvedAt != nil && prior.Plan != after.Plan:
+		publish(api.ProductEventCustomerTrialFellBack, map[string]any{"plan": after.Plan, "previous_plan": prior.Plan})
+	case prior.TrialResolvedAt == nil && after.TrialResolvedAt != nil:
+		publish(api.ProductEventCustomerTrialConverted, map[string]any{"plan": after.Plan})
+	case prior.Plan != after.Plan || prior.Revision != after.Revision:
+		publish(api.ProductEventCustomerPlanChanged, map[string]any{"plan": after.Plan, "previous_plan": prior.Plan, "revision": after.Revision})
+	}
+	if (prior.PaymentMethodAt == nil) != (after.PaymentMethodAt == nil) {
+		typ := api.ProductEventCustomerPaymentMethodSaved
+		if after.PaymentMethodAt == nil {
+			typ = api.ProductEventCustomerPaymentMethodRemoved
+		}
+		publish(typ, nil)
+	}
+	if prior.Suspended != after.Suspended {
+		typ := api.ProductEventCustomerUnsuspended
+		if after.Suspended {
+			typ = api.ProductEventCustomerSuspended
+		}
+		publish(typ, nil)
+	}
+}
+
+// publishProductOverdueEventLocked mirrors the
+// product_control_overdue_holds_platform_events trigger.
+func (m *MemStore) publishProductOverdueEventLocked(hold ProductOverdueHold, placed bool, now time.Time) {
+	data := map[string]any{"app_id": hold.AppID, "tenant_id": hold.TenantID, "document_id": hold.DocumentID}
+	typ := api.ProductEventCustomerOverdueUnblocked
+	if placed {
+		typ, data["due_at"] = api.ProductEventCustomerOverdueBlocked, hold.DueAt.UTC()
+	}
+	m.publishAppPlatformEventLocked(hold.AccountID, hold.AppID, api.ProductEventSource, typ, data, now)
+}
+
+// jobRunTerminal reports a job run's terminal aggregate statuses.
+func jobRunTerminal(status string) bool {
+	switch status {
+	case "succeeded", "failed", "cancelled", "dead_letter":
+		return true
+	}
+	return false
+}
+
+// publishJobRunFinishedLocked mirrors the job_runs_platform_events trigger:
+// before is the run's aggregate status before the change.
+func (m *MemStore) publishJobRunFinishedLocked(accountID, jobID, runID, before, after string, succeeded, failed, cancelled int, now time.Time) {
+	if before == after || !jobRunTerminal(after) || jobRunTerminal(before) {
+		return
+	}
+	_ = m.publishPlatformEventLocked(accountID, api.JobEventSource, api.JobEventRunFinished, "", "", map[string]any{
+		"job_id": jobID, "run_id": runID, "status": after,
+		"tasks_succeeded": succeeded, "tasks_failed": failed, "tasks_cancelled": cancelled}, now)
+}
+
+// publishBuildEventLocked mirrors the builds_platform_events trigger: before
+// is the build's status before the change.
+func (m *MemStore) publishBuildEventLocked(b Build, before string, now time.Time) {
+	after := string(b.Status)
+	if before == after || (after != "succeeded" && after != "failed") {
+		return
+	}
+	dep, ok := m.deployments[b.DeploymentID]
+	if !ok {
+		return
+	}
+	app, ok := m.apps[dep.AppID]
+	if !ok {
+		return
+	}
+	data := map[string]any{"app_id": dep.AppID, "deployment_id": b.DeploymentID, "build_id": b.ID, "status": after}
+	if after == "failed" && b.FailureClass != "" {
+		data["failure_class"] = string(b.FailureClass)
+	}
+	environmentID := ""
+	if !IsProductionScope(dep.Scope) && app.ProjectID != "" {
+		environmentID = m.projectEnvironmentIDLocked(app.ProjectID, dep.Scope)
+	}
+	_ = m.publishPlatformEventLocked(app.AccountID, api.BuildEventSource, "build."+after, environmentID,
+		eventcontract.AppProducer(dep.AppID), data, now)
+}
+
+// publishAppTransitionEventLocked mirrors the park and wake transition
+// triggers: typ is app.parked or app.woken.
+func (m *MemStore) publishAppTransitionEventLocked(appID, transitionID, typ string, now time.Time) {
+	app, ok := m.apps[appID]
+	if !ok {
+		return
+	}
+	m.publishAppPlatformEventLocked(app.AccountID, appID, api.AppEventSource, typ,
+		map[string]any{"app_id": appID, "transition_id": transitionID}, now)
+}
+
+// publishBudgetEventLocked mirrors the financial budget triggers.
+func (m *MemStore) publishBudgetEventLocked(accountID, typ string, data map[string]any, now time.Time) {
+	_ = m.publishPlatformEventLocked(accountID, api.BudgetEventSource, typ, "", "", data, now)
+}
+
+// putJobRunLocked stores a job run and publishes job.run_finished when its
+// aggregate status turns terminal, as the job_runs_platform_events trigger
+// does.
+func (m *MemStore) putJobRunLocked(key string, run JobRun) {
+	before := ""
+	if prior, ok := m.jobRuns[key]; ok {
+		before = prior.AggregateStatus
+	}
+	m.jobRuns[key] = run
+	if before != "" {
+		m.publishJobRunFinishedLocked(run.AccountID, run.JobID, run.ID, before, run.AggregateStatus,
+			run.TasksSucceeded, run.TasksFailed, run.TasksCancelled, time.Now().UTC())
+	}
+}
+
+// putBuildLocked stores a build and publishes build.succeeded or
+// build.failed when its status turns to one, as the builds_platform_events
+// trigger does.
+func (m *MemStore) putBuildLocked(key string, b Build) {
+	prior, existed := m.builds[key]
+	m.builds[key] = b
+	if existed {
+		m.publishBuildEventLocked(b, string(prior.Status), time.Now().UTC())
+	}
+}
+
+// putAlertEpisodeLocked stores an alert episode and publishes alert.opened
+// for a new one and alert.resolved when it resolves, as the
+// alert_episodes_platform_events trigger does.
+func (m *MemStore) putAlertEpisodeLocked(key string, ep AlertEpisode) {
+	prior, existed := m.alertEpisodes[key]
+	m.alertEpisodes[key] = ep
+	typ := api.AlertEventOpened
+	switch {
+	case !existed:
+	case prior.ResolvedAt == nil && ep.ResolvedAt != nil:
+		typ = api.AlertEventResolved
+	default:
+		return
+	}
+	appID, metric := ep.AppID, string(ep.Metric)
+	if rule, ok := m.alertRules[ep.RuleID]; ok {
+		if appID == "" {
+			appID = rule.AppID
+		}
+		if metric == "" {
+			metric = string(rule.Metric)
+		}
+	}
+	data := map[string]any{"rule_id": ep.RuleID, "episode_id": ep.ID, "opened_at": ep.OpenedAt.UTC()}
+	producer := ""
+	if appID != "" {
+		data["app_id"], producer = appID, eventcontract.AppProducer(appID)
+	}
+	if metric != "" {
+		data["metric"] = metric
+	}
+	if ep.ResolvedAt != nil {
+		data["resolved_at"] = ep.ResolvedAt.UTC()
+	}
+	_ = m.publishPlatformEventLocked(ep.AccountID, api.AlertEventSource, typ, "", producer, data, time.Now().UTC())
+}
+
+// putCustomDomainLocked stores a custom domain and publishes its
+// verification and certificate changes, as the
+// custom_domains_platform_events trigger does.
+func (m *MemStore) putCustomDomainLocked(key string, d CustomDomain) {
+	prior, existed := m.domains[key]
+	m.domains[key] = d
+	if !existed {
+		return
+	}
+	app, ok := m.apps[d.AppID]
+	if !ok {
+		return
+	}
+	now := time.Now().UTC()
+	publish := func(typ string, data map[string]any) {
+		data["app_id"], data["domain"] = d.AppID, d.Domain
+		_ = m.publishPlatformEventLocked(app.AccountID, api.DomainEventSource, typ, d.EnvironmentID,
+			eventcontract.AppProducer(d.AppID), data, now)
+	}
+	if prior.VerifiedAt.IsZero() && !d.VerifiedAt.IsZero() {
+		publish(api.DomainEventVerified, map[string]any{})
+	}
+	if prior.CertStatus != d.CertStatus {
+		switch d.CertStatus {
+		case "issued":
+			data := map[string]any{}
+			if !d.CertExpiresAt.IsZero() {
+				data["cert_expires_at"] = d.CertExpiresAt.UTC()
+			}
+			publish(api.DomainEventCertificateIssued, data)
+		case "failed":
+			publish(api.DomainEventCertificateFailed, map[string]any{})
+		}
+	}
+}

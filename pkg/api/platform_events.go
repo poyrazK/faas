@@ -9,6 +9,42 @@ const (
 	DeploymentEventFailed           = "deployment.failed"
 	DeploymentEventRolloutCompleted = "rollout.completed"
 	DeploymentEventRolloutAborted   = "rollout.aborted"
+
+	ProductEventSource  = "gregale.product"
+	IssueEventSource    = "gregale.issues"
+	JobEventSource      = "gregale.jobs"
+	BuildEventSource    = "gregale.builds"
+	AppEventSource      = "gregale.apps"
+	AlertEventSource    = "gregale.alerts"
+	BudgetEventSource   = "gregale.budgets"
+	PostgresEventSource = "gregale.postgres"
+	DomainEventSource   = "gregale.domains"
+
+	ProductEventCustomerCreated              = "product.customer.created"
+	ProductEventCustomerPlanChanged          = "product.customer.plan_changed"
+	ProductEventCustomerTrialConverted       = "product.customer.trial_converted"
+	ProductEventCustomerTrialFellBack        = "product.customer.trial_fell_back"
+	ProductEventCustomerPaymentMethodSaved   = "product.customer.payment_method_saved"
+	ProductEventCustomerPaymentMethodRemoved = "product.customer.payment_method_removed"
+	ProductEventCustomerSuspended            = "product.customer.suspended"
+	ProductEventCustomerUnsuspended          = "product.customer.unsuspended"
+	ProductEventCustomerOverdueBlocked       = "product.customer.overdue_blocked"
+	ProductEventCustomerOverdueUnblocked     = "product.customer.overdue_unblocked"
+
+	JobEventRunFinished = "job.run_finished"
+	BuildEventSucceeded = "build.succeeded"
+	BuildEventFailed    = "build.failed"
+	AppEventParked      = "app.parked"
+	AppEventWoken       = "app.woken"
+	AlertEventOpened    = "alert.opened"
+	AlertEventResolved  = "alert.resolved"
+
+	BudgetEventThresholdCrossed = "budget.threshold_crossed"
+	BudgetEventStopped          = "budget.stopped"
+
+	DomainEventVerified          = "domain.verified"
+	DomainEventCertificateIssued = "domain.certificate_issued"
+	DomainEventCertificateFailed = "domain.certificate_failed"
 )
 
 // PlatformEventDropsUnreceived reports whether an event of source is kept
@@ -16,7 +52,9 @@ const (
 // mirrors the SQL function platform_event_drops_unreceived.
 func PlatformEventDropsUnreceived(source string) bool {
 	switch source {
-	case ObjectEventSource, DeploymentEventSource:
+	case ObjectEventSource, DeploymentEventSource, ProductEventSource, IssueEventSource,
+		JobEventSource, BuildEventSource, AppEventSource, AlertEventSource, BudgetEventSource,
+		PostgresEventSource, DomainEventSource:
 		return true
 	}
 	return false

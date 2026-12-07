@@ -108,16 +108,25 @@ without a webhook receiver
 
 | Source | Type | When | `data` |
 |---|---|---|---|
-| `gregale.deployments` | `deployment.live` | A deployment starts serving | `app_id`, `deployment_id`, `environment`, `status` |
-| `gregale.deployments` | `deployment.failed` | A deployment fails | the same, and `error_code` |
-| `gregale.deployments` | `rollout.completed` | A progressive rollout reaches 100% | `app_id`, `deployment_id`, `environment`, `rollout_state`, `traffic_percent` |
-| `gregale.deployments` | `rollout.aborted` | A progressive rollout is aborted | the same |
+| `gregale.deployments` | `deployment.live`, `deployment.failed` | A deployment starts serving, or fails | `app_id`, `deployment_id`, `environment`, `status`; `error_code` on failure |
+| `gregale.deployments` | `rollout.completed`, `rollout.aborted` | A rollout reaches 100% or is aborted. A deploy without a canary also completes its rollout when it goes live | `app_id`, `deployment_id`, `environment`, `rollout_state`, `traffic_percent` |
+| `gregale.builds` | `build.succeeded`, `build.failed` | A build finishes | `app_id`, `deployment_id`, `build_id`, `status`; `failure_class` on failure |
+| `gregale.apps` | `app.parked`, `app.woken` | An app finishes parking or waking | `app_id`, `transition_id` |
+| `gregale.jobs` | `job.run_finished` | A job run reaches `succeeded`, `failed`, `cancelled` or `dead_letter` | `job_id`, `run_id`, `status`, `tasks_succeeded`, `tasks_failed`, `tasks_cancelled` |
+| `gregale.issues` | `issue.created`, `issue.regressed`, `issue.resolved`, `issue.reopened`, `issue.ignored`, `issue.assigned` | An issue opens, regresses, changes state or is assigned | `app_id`, `issue_id`, `environment`; `regression_count`, `state`, `fixed_deployment_id`, `assignee_account_id` or `assignee_team_id` where they apply |
+| `gregale.product` | `product.customer.created`, `product.customer.plan_changed`, `product.customer.trial_converted`, `product.customer.trial_fell_back` | A Product Control customer is added, changes plan, or their trial ends | `app_id`, `tenant_id`, `plan`; `previous_plan`, `revision`, `trial` where they apply |
+| `gregale.product` | `product.customer.payment_method_saved`, `product.customer.payment_method_removed`, `product.customer.suspended`, `product.customer.unsuspended` | A customer's payment method or suspension changes | `app_id`, `tenant_id` |
+| `gregale.product` | `product.customer.overdue_blocked`, `product.customer.overdue_unblocked` | An overdue invoice blocks a customer, or the block lifts | `app_id`, `tenant_id`, `document_id`; `due_at` when blocked |
+| `gregale.alerts` | `alert.opened`, `alert.resolved` | An alert rule fires or recovers | `rule_id`, `episode_id`, `opened_at`; `app_id`, `metric`, `resolved_at` where they apply |
+| `gregale.budgets` | `budget.threshold_crossed`, `budget.stopped` | A financial budget crosses a threshold, or stops work | `policy_id`, `revision`, `period_start`; `threshold_millicents`, or `period_end` and `resume_rule` |
+| `gregale.postgres` | `postgres.ready`, `postgres.failed`, `postgres.deleted` | A managed database becomes ready, fails or is deleted | `database_id`, `state`, `previous_state`; `error_code` on failure |
+| `gregale.domains` | `domain.verified`, `domain.certificate_issued`, `domain.certificate_failed` | A custom domain verifies, or its certificate is issued or fails | `app_id`, `domain`; `cert_expires_at` when issued |
 | `gregale.storage` | `object.created`, `object.removed` | See [object storage events](object-storage.md#events-and-notifications) | |
 
-`environment` is `production` for production deployments, otherwise the
-deployment's scope. An event of a project environment's deployment goes only to
-that environment's subscriptions, and only production events start workflows.
-An app's events stay inside its company.
+`environment` is `production` for production deployments and issues,
+otherwise their scope. An event of a project environment's deployment, build,
+issue or domain goes only to that environment's subscriptions, and only
+production events start workflows. An app's events stay inside its company.
 
 ```yaml
 event_triggers:

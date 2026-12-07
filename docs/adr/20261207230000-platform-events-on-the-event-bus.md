@@ -38,17 +38,23 @@ the outbound-webhook names where one exists.
 |---|---|---|
 | `gregale.deployments` | `deployment.live`, `deployment.failed`, `rollout.completed`, `rollout.aborted` | `deployments` status / rollout_state change |
 | `gregale.builds` | `build.succeeded`, `build.failed` | `builds` status change |
-| `gregale.apps` | `app.parked`, `app.woken`, `app.health_changed` | the transitions that already enqueue those webhooks |
+| `gregale.apps` | `app.parked`, `app.woken` | `app_park_transitions` / `app_wake_transitions` completing |
 | `gregale.jobs` | `job.run_finished` | `job_runs` reaching a terminal `aggregate_status` |
-| `gregale.issues` | `issue.created`, `issue.regressed`, `issue.resolved`, `issue.reopened`, `issue.assigned`, `issue.ignored`, `issue.threshold_reached` | `issue_activity` / the issue transition queries |
-| `gregale.product` | `product.customer.signed_up`, `product.customer.plan_changed`, `product.customer.trial_converted`, `product.customer.trial_fell_back`, `product.customer.payment_method_saved`, `product.customer.overdue_blocked`, `product.customer.overdue_unblocked` | Product Control customer, plan-history and overdue-hold writes |
+| `gregale.issues` | `issue.created`, `issue.regressed`, `issue.resolved`, `issue.reopened`, `issue.assigned`, `issue.ignored` | `app_issues` insert, state, regression count and assignee changes |
+| `gregale.product` | `product.customer.created`, `.plan_changed`, `.trial_converted`, `.trial_fell_back`, `.payment_method_saved`, `.payment_method_removed`, `.suspended`, `.unsuspended`, `.overdue_blocked`, `.overdue_unblocked` | `product_control_customers` and `product_control_overdue_holds` writes |
 | `gregale.alerts` | `alert.opened`, `alert.resolved` | `alert_episodes` open / resolve |
-| `gregale.budgets` | `budget.threshold_crossed`, `budget.stopped` | financial budget alerts and stops |
-| `gregale.postgres` | `postgres.ready`, `postgres.restored`, `postgres.failed`, `postgres.deleted` | `managed_postgres_databases` state change |
-| `gregale.domains` | `domain.verified`, `domain.certificate_issued`, `domain.certificate_failed` | custom domain verification and certificate state |
+| `gregale.budgets` | `budget.threshold_crossed`, `budget.stopped` | `financial_budget_alerts` / `financial_budget_stops` inserts |
+| `gregale.postgres` | `postgres.ready`, `postgres.failed`, `postgres.deleted` | `managed_postgres_databases` state change |
+| `gregale.domains` | `domain.verified`, `domain.certificate_issued`, `domain.certificate_failed` | `custom_domains` verification and certificate state |
 
-A family ships when its producers publish in both stores (§3) and the
-reference lists its schema; until then the source is reserved and absent.
+Not published yet: `app.health_changed` (health assessments are computed,
+not stored as a transition, so there is no transaction to publish from),
+Issues alert-policy thresholds (alert policies already notify), and a
+`postgres.restored` event (a restore is a database operation, not a state of
+the database row).
+
+Issues and managed Postgres have no MemStore implementation, so they
+publish from Postgres only; every other family is mirrored in MemStore.
 
 ### 2. Receipts like `gregale.storage`, outside plan caps (owner decision 2)
 
@@ -113,6 +119,10 @@ Rebuilding webhooks as a bus subscription kind is a separate decision.
 3. `gregale.issues`, `gregale.jobs`, `gregale.builds`.
 4. `gregale.apps`, `gregale.alerts`, `gregale.budgets`.
 5. `gregale.postgres`, `gregale.domains`.
+
+Slice 1 is migration `20261207230000100`; slices 2–5 are
+`20261208000000100`, a `NO TRANSACTION` migration because its triggers touch
+twelve tables.
 
 ## Consequences
 

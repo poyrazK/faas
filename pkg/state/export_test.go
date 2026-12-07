@@ -1246,3 +1246,4 @@ func (s *PgStore) FinalUsageBeforeForTest(ctx context.Context, accountID string,
 
 // UsageFinalBefore reports whether usage before at is final as of now.
 func UsageFinalBefore(at, now time.Time) bool { return usageFinalBefore(at, now) }
+var PlatformEventFamiliesContract = platformEventFamiliesContract
