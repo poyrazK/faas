@@ -3,6 +3,7 @@ package journeys
 import (
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,8 +30,12 @@ const issuesExceptionType = "E2EJourneyExportError"
 // to the caller (`--assignee me` lists it), resolve in v2, a new
 // occurrence in v2 reopens it as a regression, ignore then reopen, the
 // webhook receives the lifecycle events, an OTLP log export becomes its
-// own issue, gateway-observed HTTP 5xx become an HTTP issue, and a revoked
-// token is refused.
+// own issue, gateway-observed HTTP 5xx become an HTTP issue, the two
+// releases compare, frequency and compound alert rules deliver their
+// webhooks, an ownership rule assigns a new issue to a team, a saved view
+// lists the open issue, a split rule moves one route's occurrences to a
+// branch, and a revoked token is refused. The in-app steps are the Issues
+// beta checks (ADR-20261207194149).
 func TestIssues(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
@@ -241,18 +246,144 @@ func TestIssues(t *testing.T) {
 				t.Fatalf("GET /status?code=500: %s", r)
 			}
 		}
+		// HTTP issues group by status and class (ADR-20261207120000): the
+		// title names the status, the route is in the issue's route list.
+		// Releases before that grouping put the route in the title.
 		eventually(t, "gateway 5xx grouped into an HTTP issue", 3*time.Minute, 5*time.Second, func() (bool, string) {
 			doc := object(t, tg.ok(t, time.Minute, "debug", "issue", "list", "--app", slug).stdout)
 			var titles []string
 			for _, it := range issueObjects(field(doc, "items")) {
 				title := str(it, "title")
 				titles = append(titles, fmt.Sprintf("%s ×%v", title, num(it, "event_count")))
-				if strings.Contains(title, "500") && strings.Contains(title, "/status") && num(it, "event_count") >= hits {
+				if !strings.HasPrefix(title, "HTTP 500") || num(it, "event_count") < hits {
+					continue
+				}
+				if strings.Contains(title, "/status") || issueHasRoute(issueDetail(t, tg, slug, str(it, "id")), "/status") {
 					return true, ""
 				}
 			}
 			return false, strings.Join(titles, "; ")
 		})
+	})
+	s.check("release_comparison", func(t *testing.T) {
+		doc := object(t, tg.ok(t, time.Minute, "debug", "issue", "releases", "compare", "--app", slug,
+			"--baseline", depA, "--candidate", depB).stdout)
+		if str(doc, "baseline.deployment_id") != depA || str(doc, "candidate.deployment_id") != depB {
+			t.Fatalf("release comparison: %s", compact(doc))
+		}
+	})
+	s.check("frequency_and_compound_alerts", func(t *testing.T) {
+		skipHidden(t, hidden, "issue-alert-policies")
+		const alertType = "E2EJourneyAlertError"
+		hook := object(t, tg.ok(t, time.Minute, "webhook", "create", "--app", slug,
+			"--target-url", tg.appURL(slug)+"/cron", "--retry-policy", "none",
+			"--event", "issue.frequency_threshold_reached", "--event", "issue.compound_threshold_reached").stdout)
+		hookID := str(hook, "id")
+		if hookID == "" {
+			t.Fatalf("webhook create printed no id: %s", compact(hook))
+		}
+		if secret := str(hook, "webhook_secret"); secret != "" {
+			tg.addSensitive(secret)
+		}
+		dir := t.TempDir()
+		writeFile(t, dir, "frequency.json", `{"rules":[{"key":"e2ej-burst","enabled":true,"minimum_events":2,"window_seconds":300,"cooldown_seconds":60}]}`)
+		freq := object(t, tg.ok(t, time.Minute, "debug", "issue", "frequency", "set", "--app", slug,
+			"--rules-file", filepath.Join(dir, "frequency.json")).stdout)
+		if len(issueObjects(field(freq, "rules"))) != 1 {
+			t.Fatalf("frequency set: %s", compact(freq))
+		}
+		// minimum_customers 0 makes the compound rule event-only: the journey
+		// has no verified customers (docs/issues.md#customer-impact).
+		compound := object(t, tg.ok(t, time.Minute, "debug", "issue", "compound-alert", "set", "--app", slug,
+			"--key", "e2ej-compound", "--minimum-events", "2", "--minimum-customers", "0",
+			"--window-seconds", "300", "--cooldown-seconds", "60", "--expected-revision", "0").stdout)
+		if len(issueObjects(field(compound, "rules"))) != 1 {
+			t.Fatalf("compound-alert set: %s", compact(compound))
+		}
+		for line := range 2 {
+			issueIngestOK(t, tg.apiCall(http.MethodPost, ingestPath, issueEventOf(t, alertType, "/alerts", 30+line), tokenB))
+		}
+		want := []string{"issue.frequency_threshold_reached", "issue.compound_threshold_reached"}
+		eventually(t, "threshold alert webhooks delivered", 3*time.Minute, 5*time.Second, func() (bool, string) {
+			res := tg.run(t, time.Minute, "webhook", "deliveries", "--app", slug, hookID, "--all")
+			if res.exit != 0 {
+				return false, res.problem()
+			}
+			delivered := map[string]string{}
+			for _, d := range issueObjects(field(object(t, res.stdout), "deliveries")) {
+				if delivered[str(d, "event")] != "succeeded" {
+					delivered[str(d, "event")] = str(d, "status")
+				}
+			}
+			for _, ev := range want {
+				if delivered[ev] != "succeeded" {
+					return false, fmt.Sprint(delivered)
+				}
+			}
+			return true, ""
+		})
+	})
+	s.check("ownership_rule_assigns_team", func(t *testing.T) {
+		skipHidden(t, hidden, "issue-ownership")
+		const ownedType = "E2EJourneyOwnedError"
+		me := str(object(t, tg.ok(t, time.Minute, "whoami").stdout), "id")
+		team := object(t, tg.ok(t, time.Minute, "debug", "issue", "teams", "save", "--app", slug,
+			"--key", "e2ej-team", "--name", "Journey team", "--members", me).stdout)
+		teamID := str(team, "id")
+		if teamID == "" {
+			t.Fatalf("teams save: %s", compact(team))
+		}
+		dir := t.TempDir()
+		writeFile(t, dir, "rules.json", fmt.Sprintf(`{"rules":[{"exception_type":%q,"assignee_team_id":%q}]}`, ownedType, teamID))
+		tg.ok(t, time.Minute, "debug", "issue", "ownership-rule", "set", "--app", slug, "--rules-file", filepath.Join(dir, "rules.json"))
+		doc := issueIngestOK(t, tg.apiCall(http.MethodPost, ingestPath, issueEventOf(t, ownedType, "/owned", 12), tokenB))
+		it := findIssue(t, tg, slug, str(doc, "issue_id"))
+		if str(it, "assignee_team_id") != teamID {
+			t.Fatalf("a new %s issue must be assigned to team %s: %s", ownedType, teamID, compact(it))
+		}
+	})
+	s.check("saved_view_lists_issue", func(t *testing.T) {
+		skipHidden(t, hidden, "issue-saved-views")
+		tg.ok(t, time.Minute, "debug", "issue", "views", "save", "--app", slug,
+			"--key", "e2ej-open", "--name", "Journey open", "--state", "open")
+		doc := object(t, tg.ok(t, time.Minute, "debug", "issue", "views", "apply", "--app", slug, "--key", "e2ej-open").stdout)
+		if !hasIssue(doc, issueID) {
+			t.Fatalf("the open-issues view does not list open issue %s: %s", issueID, compact(field(doc, "items")))
+		}
+	})
+	s.check("split_rule_moves_route", func(t *testing.T) {
+		skipHidden(t, hidden, "issue-split-rules")
+		const splitType = "E2EJourneySplitError"
+		// Grouping ignores the route, so both routes share one issue.
+		var sourceID string
+		for i, route := range []string{"/split/a", "/split/a", "/split/b"} {
+			doc := issueIngestOK(t, tg.apiCall(http.MethodPost, ingestPath, issueEventOf(t, splitType, route, 60+i), tokenB))
+			if sourceID == "" {
+				sourceID = str(doc, "issue_id")
+			} else if str(doc, "issue_id") != sourceID {
+				t.Fatalf("%s on %s opened %s, want %s", splitType, route, str(doc, "issue_id"), sourceID)
+			}
+		}
+		key := tg.scopedKey(t, "issues-split", "deploy:write", "apps:read")
+		base := "/v1/apps/" + slug + "/issues/" + sourceID
+		matcher := map[string]any{"route": "/split/b"}
+		preview := tg.apiCall(http.MethodPost, base+"/split-preview", matcher, key)
+		if preview.status != http.StatusOK || num(jsonBody(t, preview), "matching_event_count") != 1 {
+			t.Fatalf("split preview for /split/b: %s", preview)
+		}
+		created := tg.apiCall(http.MethodPost, base+"/split-rules", matcher, key)
+		if created.status != http.StatusOK {
+			t.Fatalf("split rule: %s", created)
+		}
+		rule := jsonBody(t, created)
+		branchID := str(rule, "target_issue_id")
+		if branchID == "" || branchID == sourceID || num(rule, "initial_moved_event_count") != 1 {
+			t.Fatalf("split rule must move the one /split/b occurrence into a new issue: %s", compact(rule))
+		}
+		doc := issueIngestOK(t, tg.apiCall(http.MethodPost, ingestPath, issueEventOf(t, splitType, "/split/b", 70), tokenB))
+		if str(doc, "issue_id") != branchID {
+			t.Fatalf("a new /split/b occurrence went to %s, want the split branch %s", str(doc, "issue_id"), branchID)
+		}
 	})
 	s.check("revoked_token_refused", func(t *testing.T) {
 		tg.ok(t, time.Minute, "debug", "issue", "token", "revoke", tokenAID, "--app", slug)
@@ -292,6 +423,25 @@ func issueEvent(t *testing.T, message string, line int) map[string]any {
 			{"file": "src/exports/handler.js", "function": "generateExport", "line": 18, "in_app": true},
 		},
 	}
+}
+
+// issueEventOf is one occurrence of another failure type on route.
+func issueEventOf(t *testing.T, exceptionType, route string, line int) map[string]any {
+	t.Helper()
+	ev := issueEvent(t, exceptionType+" in the journey", line)
+	ev["exception_type"] = exceptionType
+	ev["route"] = route
+	return ev
+}
+
+// issueHasRoute reports whether an issue detail's route breakdown lists route.
+func issueHasRoute(detail map[string]any, route string) bool {
+	for _, r := range issueObjects(field(detail, "routes")) {
+		if str(r, "route") == route {
+			return true
+		}
+	}
+	return false
 }
 
 // issueIngestOK decodes a 202 from the ingest endpoint.

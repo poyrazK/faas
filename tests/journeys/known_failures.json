@@ -83,5 +83,10 @@
     "step": "TestIssues/webhook_subscribed",
     "bug": "released CLIs (rc.396 and earlier) refuse every issue.* event on `webhook create --event` from a stale local list although apid accepts them; fixed in the CLI on main (validAppWebhookEvents = api.AllowedAppWebhookEvents), known until that CLI is released",
     "since": "2026-12-05"
+  },
+  {
+    "step": "TestIssues/frequency_and_compound_alerts",
+    "bug": "released CLIs (rc.398 and earlier) have no `debug issue frequency set` path and refuse issue.* events on `webhook create --event`; both are on main (#8532, #8480), known until that CLI is released",
+    "since": "2026-12-08"
   }
 ]
