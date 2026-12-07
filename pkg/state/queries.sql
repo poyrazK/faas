@@ -425,8 +425,11 @@ WHERE storage_key = sqlc.arg(storage_key)::text AND deletion_id = sqlc.arg(delet
   AND state IN ('deleting', 'deleted');
 
 -- name: PendingLayerArtifactDeletions :many
-SELECT storage_key, state, coalesce(deletion_id::text, '')::text AS deletion_id FROM layer_artifact_retention
-WHERE state = 'deleting' OR (state = 'retained' AND delete_requested_at IS NOT NULL) ORDER BY storage_key;
+SELECT r.storage_key, r.state, coalesce(r.deletion_id::text, '')::text AS deletion_id FROM layer_artifact_retention r
+WHERE r.state = 'deleting' OR (r.state = 'retained' AND r.delete_requested_at IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM sandbox_sessions sb WHERE sb.state NOT IN ('closed', 'failed', 'expired')
+      AND (sb.pinned_template_rootfs_key = r.storage_key OR sb.pinned_registry_rootfs_key = r.storage_key)
+)) ORDER BY r.storage_key;
 
 -- name: InsertProjectEnvironmentCloneLayerPin :exec
 INSERT INTO project_environment_clone_layer_pins(operation_id, app_id, storage_key, bytes)
@@ -481,7 +484,11 @@ SELECT EXISTS (
  ) OR EXISTS (
  SELECT 1 FROM environment_build_artifact_pins p JOIN source_build_rootfs f ON f.id=p.artifact_id
  WHERE f.input_snapshot->>'storage_key'=sqlc.arg(storage_key)::text
- ) OR EXISTS (SELECT 1 FROM environment_recovery_retained_keys p WHERE p.storage_key=sqlc.arg(storage_key)::text) AS referenced;
+ ) OR EXISTS (SELECT 1 FROM environment_recovery_retained_keys p WHERE p.storage_key=sqlc.arg(storage_key)::text)
+ OR EXISTS (
+    SELECT 1 FROM sandbox_sessions sb WHERE sb.state NOT IN ('closed', 'failed', 'expired')
+       AND (sb.pinned_template_rootfs_key = sqlc.arg(storage_key)::text OR sb.pinned_registry_rootfs_key = sqlc.arg(storage_key)::text)
+ ) AS referenced;
 
 -- name: RetainedLayerBytesWithClonePins :one
 WITH retained_deployments AS (
@@ -542,10 +549,16 @@ VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(target_scop
 -- name: InsertProjectEnvironmentCloneCapturedSecret :exec
 -- Managed ownership columns are deliberately absent: provider credentials
 -- must be recreated against isolated target bindings by their owner.
-INSERT INTO app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class)
+-- The copy keeps the age of the source value it was captured from: the same
+-- sealed envelope in another scope of the app (ADR-20261205144951).
+INSERT INTO app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class, value_changed_at)
 VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(target_scope)::text,
         sqlc.arg(key)::text, sqlc.arg(ciphertext)::bytea, nullif(sqlc.arg(kid)::text, ''),
-        nullif(sqlc.arg(value_hash)::text, ''), nullif(sqlc.arg(secret_version)::bigint, 0), sqlc.arg(secret_class)::text);
+        nullif(sqlc.arg(value_hash)::text, ''), nullif(sqlc.arg(secret_version)::bigint, 0), sqlc.arg(secret_class)::text,
+        (SELECT coalesce(src.value_changed_at, src.updated_at) FROM app_secrets src
+          WHERE src.app_id = sqlc.arg(app_id)::uuid AND src.key = sqlc.arg(key)::text
+            AND src.ciphertext = sqlc.arg(ciphertext)::bytea
+          ORDER BY src.value_changed_at NULLS LAST LIMIT 1));
 
 -- name: ReadProjectEnvironmentCloneSecrets :many
 -- Decode the explicit configuration fields in Go; delivery observations do
@@ -4396,11 +4409,17 @@ GROUP BY route, latency_ms;
 -- overall p95, and cold-boot-only p95 in SQL so each progression tick transfers
 -- only one row. A long-lived session's duration (WebSocket, event or gRPC
 -- stream) is not a request latency: it counts as a request and a 5xx but stays
--- out of both percentiles (ADR-20261028110044 amendment 7).
+-- out of both percentiles (ADR-20261028110044 amendment 7). A 501 to any
+-- method but GET or POST is the app declining a method it never implemented
+-- (HEAD, OPTIONS, PUT probes), not a failure: prod hunt r113 rolled back a
+-- fresh release on six of them. A 501 to GET or POST still counts, so a
+-- release whose router refuses everything is still caught.
+-- RequestTelemetryKnownServerErrors filters the same way, so the known-error
+-- subtraction never removes errors this summary did not count.
 WITH weighted AS (
     SELECT latency_ms,
            SUM(count::bigint) AS requests,
-           SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600) AS server_errors,
+           SUM(count::bigint) FILTER (WHERE status >= 500 AND status < 600 AND NOT (status = 501 AND method NOT IN ('GET', 'POST'))) AS server_errors,
            SUM(count::bigint) FILTER (WHERE cold_boot) AS cold_boot_requests,
            COALESCE(SUM(count::bigint) FILTER (WHERE NOT long_lived), 0) AS latency_requests,
            COALESCE(SUM(count::bigint) FILTER (WHERE cold_boot AND NOT long_lived), 0) AS cold_boot_latency_requests
@@ -4474,7 +4493,7 @@ WITH known AS (
        AND deployment_id = sqlc.arg('baseline_id')::uuid
        AND received_at >= sqlc.arg('baseline_since')::timestamptz
        AND received_at < sqlc.arg('baseline_until')::timestamptz
-       AND status >= 500 AND status < 600
+       AND status >= 500 AND status < 600 AND NOT (status = 501 AND method NOT IN ('GET', 'POST'))
 )
 SELECT COALESCE(SUM(r.count::bigint), 0)::bigint AS known_server_errors
   FROM request_telemetry AS r
@@ -4483,7 +4502,7 @@ SELECT COALESCE(SUM(r.count::bigint), 0)::bigint AS known_server_errors
    AND r.deployment_id = sqlc.arg('release_id')::uuid
    AND r.received_at >= sqlc.arg('release_since')::timestamptz
    AND r.received_at < sqlc.arg('release_until')::timestamptz
-   AND r.status >= 500 AND r.status < 600;
+   AND r.status >= 500 AND r.status < 600 AND NOT (r.status = 501 AND r.method NOT IN ('GET', 'POST'));
 
 -- name: RequestTelemetrySharedRouteLatency :one
 -- Release and predecessor p95 over only the method+route pairs both served in
@@ -12500,9 +12519,20 @@ FROM orgs WHERE id = sqlc.arg(org_id) FOR SHARE;
 -- name: IssueDeploymentScope :one
 SELECT d.id, d.commit_sha, d.image_digest, d.created_at FROM deployments d JOIN apps a ON a.id = d.app_id
 WHERE d.id = sqlc.arg(deployment_id) AND d.app_id = sqlc.arg(app_id) AND a.account_id = sqlc.arg(account_id)
-AND (sqlc.arg(environment)::text = 'application' OR EXISTS (
+AND (sqlc.arg(environment)::text = 'application' OR d.scope = sqlc.arg(environment)::text OR EXISTS (
  SELECT 1 FROM project_release_members rm JOIN project_release_sets rs ON rs.id = rm.release_id
  WHERE rm.app_id = a.id AND rm.deployment_id = d.id AND rs.environment_slug = sqlc.arg(environment)::text AND rs.account_id = a.account_id));
+-- name: IssueRolledBack :one
+-- A deployment older than an issue's fix that serves again while the fix no
+-- longer does: the fix was rolled back, so the failure has regressed.
+-- Only within the fix's own scope: a live deployment of another stage is
+-- not a rollback of this one.
+SELECT EXISTS (SELECT 1 FROM deployments d JOIN deployments f ON f.app_id = d.app_id
+ WHERE d.id = sqlc.arg(deployment_id) AND f.id = sqlc.arg(fixed_deployment_id)
+ AND d.scope IS NOT DISTINCT FROM f.scope
+ -- superseded: the fix served and was replaced. A fix still building or
+ -- staged has not shipped, so an older live release is not a rollback.
+ AND d.status = 'live' AND f.status = 'superseded')::bool;
 -- name: IssueFindGroup :one
 SELECT * FROM app_issues WHERE app_id = sqlc.arg(app_id) AND environment = sqlc.arg(environment)
 AND grouping_version = sqlc.arg(grouping_version) AND fingerprint = sqlc.arg(fingerprint) FOR UPDATE;
@@ -12598,6 +12628,37 @@ FROM impact_events e LEFT JOIN linked_customers l ON l.issue_id=e.issue_id AND l
 GROUP BY e.issue_id;
 -- name: IssueCount :one
 SELECT count(*) FROM app_issues WHERE app_id = sqlc.arg(app_id);
+-- name: IssueCountActive :one
+-- Issues that count against the plan cap: open ones and any that still
+-- hold retained evidence. Resolved or ignored groups whose events aged out
+-- stay for regression matching but no longer use the cap.
+SELECT count(*) FROM app_issues i WHERE i.app_id = sqlc.arg(app_id)
+AND (i.state = 'open' OR EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id));
+-- name: IssuePruneStaleGroup :execrows
+-- Bounds app_issues rows: drops the least recently seen closed group that
+-- has no retained events, no grouping links, no split branches or rules, no
+-- tracker links or ticket receipts, and is not still ignored (an active or
+-- indefinite ignore is a decision the next occurrence must find).
+DELETE FROM app_issues d WHERE d.id = (
+ SELECT i.id FROM app_issues i
+ WHERE i.app_id = sqlc.arg(app_id) AND i.state <> 'open'
+ AND NOT (i.state = 'ignored' AND (i.ignored_until IS NULL OR i.ignored_until > now()))
+ AND NOT EXISTS (SELECT 1 FROM issue_events e WHERE e.issue_id = i.id OR e.original_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_tracker_links t WHERE t.issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_split_rules sr WHERE sr.source_issue_id = i.id OR sr.target_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM issue_group_links l WHERE l.issue_id = i.id OR l.canonical_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM app_issues s WHERE s.split_source_issue_id = i.id)
+ AND NOT EXISTS (SELECT 1 FROM native_issue_ticket_receipts r WHERE r.issue_id = i.id)
+ ORDER BY i.last_seen_at LIMIT 1 FOR UPDATE SKIP LOCKED);
+-- name: IssueEvictOldestEvents :execrows
+-- At the retained-events cap the oldest evidence makes room for new events,
+-- so a noisy issue can never stop the app from recording new failures.
+WITH oldest AS (
+ SELECT e.app_id,e.deployment_id,e.event_id FROM issue_events e
+ WHERE e.app_id=sqlc.arg(app_id)
+ ORDER BY e.received_at LIMIT sqlc.arg(batch_limit) FOR UPDATE OF e SKIP LOCKED
+)
+DELETE FROM issue_events e USING oldest x WHERE e.app_id=x.app_id AND e.deployment_id=x.deployment_id AND e.event_id=x.event_id;
 -- name: IssueCountEvents :one
 SELECT count(*) FROM issue_events WHERE app_id = sqlc.arg(app_id);
 -- name: IssueCountRecentEvents :one
@@ -12618,6 +12679,13 @@ SELECT retained_count, initialized FROM issue_event_usage WHERE app_id=sqlc.arg(
 -- name: IssueInitializeEventUsage :exec
 UPDATE issue_event_usage SET retained_count=sqlc.arg(retained_count), initialized=true
 WHERE app_id=sqlc.arg(app_id) AND NOT initialized;
+-- name: IssueExceptionForRequest :one
+-- The issue of an event the app itself reported (not a gateway HTTP record)
+-- for one request. A gateway 5xx for that request joins it (r119).
+SELECT issue_id FROM issue_events
+WHERE app_id=sqlc.arg(app_id) AND (payload->>'request_id')=sqlc.arg(request_id)::text
+  AND COALESCE(payload->>'source_kind','exception')<>'http'
+ORDER BY received_at LIMIT 1;
 -- name: IssueFindEvent :one
 SELECT issue_id,payload_hash FROM issue_events WHERE app_id=sqlc.arg(app_id) AND deployment_id=sqlc.arg(deployment_id) AND event_id=sqlc.arg(event_id);
 -- name: IssueInsertEvent :exec
@@ -12658,6 +12726,19 @@ WHERE t.issue_id IN (SELECT sqlc.arg(issue_id)::uuid UNION ALL SELECT issue_id F
 AND (sqlc.narg(cursor_time)::timestamptz IS NULL OR (t.created_at,t.id) < (sqlc.narg(cursor_time),sqlc.narg(cursor_id)::uuid))
 ORDER BY t.created_at DESC,t.id DESC LIMIT sqlc.arg(page_limit);
 
+-- name: IssueRouteCounts :many
+-- Retained occurrences per route in the window, busiest first. An HTTP issue
+-- spans every route that returned its status (r118); this says where.
+SELECT COALESCE(e.payload->>'route','')::text AS route,
+ SUM(issue_window_weight(e.occurred_at,e.occurrence_count,e.http_time_buckets,sqlc.arg(since)::timestamptz,sqlc.arg(until)::timestamptz,true,true))::bigint AS events
+FROM issue_events e
+WHERE e.issue_id IN (SELECT sqlc.arg(issue_id)::uuid UNION ALL SELECT issue_id FROM issue_group_links WHERE canonical_issue_id=sqlc.arg(issue_id))
+ AND e.occurred_at >= sqlc.arg(since)::timestamptz - interval '1 second' AND e.occurred_at <= sqlc.arg(until)::timestamptz + interval '1 second'
+ AND COALESCE(e.payload->>'route','')<>''
+GROUP BY 1
+HAVING SUM(issue_window_weight(e.occurred_at,e.occurrence_count,e.http_time_buckets,sqlc.arg(since)::timestamptz,sqlc.arg(until)::timestamptz,true,true))>0
+ORDER BY 2 DESC, 1
+LIMIT sqlc.arg(page_limit);
 -- name: IssueImpact :one
 WITH impact_events AS MATERIALIZED (
  SELECT CASE WHEN e.occurred_at >= sqlc.arg(since)::timestamptz AND e.occurred_at <= sqlc.arg(until)::timestamptz THEN e.verified_platform_tenant_id END AS verified_platform_tenant_id, CASE WHEN e.occurred_at >= sqlc.arg(since)::timestamptz AND e.occurred_at <= sqlc.arg(until)::timestamptz THEN e.verified_consumer_id END AS verified_consumer_id, issue_window_weight(e.occurred_at,e.occurrence_count,e.http_time_buckets,sqlc.arg(since)::timestamptz,sqlc.arg(until)::timestamptz,true,true)::bigint AS occurrence_count FROM issue_events e
@@ -16585,7 +16666,8 @@ SELECT s.account_id::text AS account_id, s.app_id::text AS app_id, s.scope, s.ke
  s.last_runtime_reload_at, coalesce(s.last_runtime_reload_error_code, '')::text AS last_runtime_reload_error_code,
  coalesce(s.last_runtime_reload_instance_id, '')::text AS last_runtime_reload_instance_id,
  s.created_at, s.updated_at, coalesce(s.secret_class, 'persistent')::text AS secret_class,
- coalesce(b.access, '')::text AS managed_postgres_access
+ coalesce(b.access, '')::text AS managed_postgres_access,
+ coalesce(s.value_changed_at, s.updated_at)::timestamptz AS value_changed_at
 FROM app_secrets s
 LEFT JOIN managed_postgres_bindings b ON b.id = s.managed_postgres_binding_id
  AND b.account_id = s.account_id AND b.app_id = s.app_id
@@ -32888,3 +32970,12 @@ SELECT count(*)::bigint FROM invocations
    AND state IN ('failed', 'dead_letter')
    AND coalesce(completed_at, created_at) >= sqlc.arg(since)::timestamptz
    AND (sqlc.narg(source)::text IS NULL OR source = sqlc.narg(source)::text);
+
+-- name: IssueAlertEnvironments :many
+-- The environments an app's issues can be filed under besides "application":
+-- its project release environments, its stage deployment scopes, and any
+-- environment an issue already carries (Issues hunt r143).
+SELECT rs.environment_slug::text AS environment FROM project_release_members rm
+ JOIN project_release_sets rs ON rs.id = rm.release_id WHERE rm.app_id = sqlc.arg(app_id)
+UNION SELECT d.scope::text FROM deployments d WHERE d.app_id = sqlc.arg(app_id) AND d.scope NOT IN ('', 'production', 'default')
+UNION SELECT i.environment::text FROM app_issues i WHERE i.app_id = sqlc.arg(app_id);

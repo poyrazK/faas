@@ -389,6 +389,20 @@ class ShimTest(unittest.TestCase):
             {"kind": "network_body", "entry": 9},
         ])
 
+    def test_browser_dialogs(self) -> None:
+        # adr: 20261206152828 §2, §3
+        sbx = Sandbox.create("base", network="web", browser=True, dialogs="leave", **self.opts)
+        self.assertEqual(self.fake.created["dialogs"], "leave")
+        for bad in ({"dialogs": "auto", "browser": True}, {"dialogs": "accept"}):
+            with self.assertRaises(InvalidArgumentException):
+                Sandbox.create("base", **bad, **self.opts)
+        answered = {"type": "prompt", "message": "Name?", "answer": "accepted", "by": "action", "tab": 1}
+        self.fake.action_results = {1: {"exit_code": 0, "result": {"url": "https://a.test/", "dialogs": [answered]}}}
+        self.assertEqual(sbx.browser_answer_dialog(True, "Ada")["dialogs"], [answered])
+        self.assertEqual(self.fake.actions, [{"kind": "snapshot", "dialog": {"accept": True, "text": "Ada"}}])
+        with self.assertRaises(InvalidArgumentException):
+            sbx.browser_answer_dialog(False, "x")
+
     def test_foreground_commands_answer_stream_and_raise(self) -> None:
         sbx = Sandbox.create(**self.opts)
         res = sbx.commands.run("ls -la", cwd="/workspace/app", user="root", timeout=5, envs={"A": "b"})

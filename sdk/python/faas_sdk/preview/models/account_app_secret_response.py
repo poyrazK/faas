@@ -39,6 +39,10 @@ class AccountAppSecretResponse:
     """base64 age-sealed envelope. Plaintext NEVER appears on this wire."""
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    value_changed_at: datetime.datetime | Unset = UNSET
+    """When the value last changed; a reseal or the same value set again does not count."""
+    managed: bool | Unset = UNSET
+    """Gregale provisions and rotates this credential; secret audits skip it."""
     value_hash: str | Unset = UNSET
     """16-hex HMAC-SHA256(plaintext) keyed by the per-host host.hmac.key. Empty for older rows. Mirror of the
     AccountAppSecretResponse / ScopedAppSecretResponse field."""
@@ -61,6 +65,12 @@ class AccountAppSecretResponse:
 
         updated_at = self.updated_at.isoformat()
 
+        value_changed_at: str | Unset = UNSET
+        if not isinstance(self.value_changed_at, Unset):
+            value_changed_at = self.value_changed_at.isoformat()
+
+        managed = self.managed
+
         value_hash = self.value_hash
 
         field_dict: dict[str, Any] = {}
@@ -77,6 +87,10 @@ class AccountAppSecretResponse:
                 "updated_at": updated_at,
             }
         )
+        if value_changed_at is not UNSET:
+            field_dict["value_changed_at"] = value_changed_at
+        if managed is not UNSET:
+            field_dict["managed"] = managed
         if value_hash is not UNSET:
             field_dict["value_hash"] = value_hash
 
@@ -101,6 +115,15 @@ class AccountAppSecretResponse:
 
         updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
 
+        _value_changed_at = d.pop("value_changed_at", UNSET)
+        value_changed_at: datetime.datetime | Unset
+        if isinstance(_value_changed_at, Unset):
+            value_changed_at = UNSET
+        else:
+            value_changed_at = datetime.datetime.fromisoformat(_value_changed_at)
+
+        managed = d.pop("managed", UNSET)
+
         value_hash = d.pop("value_hash", UNSET)
 
         account_app_secret_response = cls(
@@ -112,6 +135,8 @@ class AccountAppSecretResponse:
             ciphertext=ciphertext,
             created_at=created_at,
             updated_at=updated_at,
+            value_changed_at=value_changed_at,
+            managed=managed,
             value_hash=value_hash,
         )
 

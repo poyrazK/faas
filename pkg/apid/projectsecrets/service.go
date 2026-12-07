@@ -257,6 +257,7 @@ func (s Service) toAPI(secret state.ProjectEnvironmentSecret) api.ProjectEnviron
 	return api.ProjectEnvironmentSharedSecret{
 		Key: secret.Key, Version: secret.SecretVersion, Kid: secret.Kid, ValueHash: hash,
 		CreatedAt: secret.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: secret.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		ValueChangedAt: api.SecretValueChangedAt(secret.ValueChangedAt, secret.UpdatedAt),
 	}
 }
 

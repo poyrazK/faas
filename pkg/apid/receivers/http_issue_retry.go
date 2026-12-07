@@ -14,6 +14,15 @@ const (
 	issueRetryPerApp     = 8
 	issuePendingCapacity = 1024
 	issuePendingPerApp   = 128
+
+	// httpIssueExceptionGrace is how long after the request apid holds a
+	// gateway HTTP 5xx record before recording it, so the app's own
+	// exception report for that request (sent at once by the SDKs) lands
+	// first and the response joins its issue (r119). Held records are
+	// bounded; past the bound a record is recorded without waiting.
+	httpIssueExceptionGrace = 10 * time.Second
+	issueHeldCapacity       = 4096
+	issueHeldPerApp         = 256
 )
 
 var errHTTPIssueSkipped = errors.New("HTTP issue was not eligible for ingestion")
@@ -88,6 +97,51 @@ func (a *appErrorsReceiver) enqueueHTTPIssue(req *apidpb.IncrementAppErrorReques
 		RouteTemplate: req.GetRouteTemplate(), Fingerprint: req.GetFingerprint(), Count: req.GetCount(),
 		IssueTimeBuckets: append([]uint32(nil), req.GetIssueTimeBuckets()...),
 	}
+	if a.holdHTTPIssue(snapshot) {
+		return "queued"
+	}
+	return a.admitHTTPIssue(snapshot)
+}
+
+// holdHTTPIssue delays a record until httpIssueExceptionGrace after its
+// request, then admits it. It reports false when the record is already due
+// or the hold is full, and the caller admits it now.
+func (a *appErrorsReceiver) holdHTTPIssue(snapshot *apidpb.IncrementAppErrorRequest) bool {
+	if a.issueGrace <= 0 {
+		return false
+	}
+	wait := time.Until(time.UnixMilli(snapshot.GetReceivedAtUnixMs()).Add(a.issueGrace))
+	if wait <= 0 {
+		return false
+	}
+	wait = min(wait, a.issueGrace)
+	app := snapshot.GetAppId()
+	a.issueRetryMu.Lock()
+	if a.issueHeldCount >= issueHeldCapacity || a.issueHeldApps[app] >= issueHeldPerApp {
+		a.issueRetryMu.Unlock()
+		return false
+	}
+	if a.issueHeldApps == nil {
+		a.issueHeldApps = map[string]int{}
+	}
+	a.issueHeldCount++
+	a.issueHeldApps[app]++
+	a.issueRetryMu.Unlock()
+	time.AfterFunc(wait, func() {
+		a.issueRetryMu.Lock()
+		a.issueHeldCount--
+		a.issueHeldApps[app]--
+		if a.issueHeldApps[app] == 0 {
+			delete(a.issueHeldApps, app)
+		}
+		a.issueRetryMu.Unlock()
+		a.admitHTTPIssue(snapshot)
+	})
+	return true
+}
+
+// admitHTTPIssue starts a record now or queues it behind the app's attempts.
+func (a *appErrorsReceiver) admitHTTPIssue(snapshot *apidpb.IncrementAppErrorRequest) string {
 	app := snapshot.GetAppId()
 	a.issueRetryMu.Lock()
 	if a.issueAttemptCount >= issueRetryCapacity || a.issueAttemptApps[app] >= issueRetryPerApp {
@@ -174,6 +228,8 @@ func (a *appErrorsReceiver) startHTTPIssue(snapshot *apidpb.IncrementAppErrorReq
 			a.ops.ObserveIssueEvent("retry_recovered")
 		case outcome == httpIssueDuplicate:
 			a.ops.ObserveIssueEvent("duplicate")
+		case outcome == httpIssueAttached:
+			a.ops.ObserveIssueEvent("attached_exception")
 		default:
 			a.ops.ObserveIssueEvent("accepted")
 		}

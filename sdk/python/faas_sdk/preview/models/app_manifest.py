@@ -54,6 +54,7 @@ if TYPE_CHECKING:
     from ..models.app_manifest_env_secrets import AppManifestEnvSecrets
     from ..models.app_manifest_healthcheck import AppManifestHealthcheck
     from ..models.before_checkpoint_hook import BeforeCheckpointHook
+    from ..models.config_file import ConfigFile
     from ..models.pre_auth_rate_limit_config import PreAuthRateLimitConfig
     from ..models.profiling_config import ProfilingConfig
     from ..models.secret_file import SecretFile
@@ -126,6 +127,9 @@ class AppManifest:
     secret_files: list[SecretFile] | Unset = UNSET
     """App secrets guest-init writes to /run/secrets for the main workload. Set from the app's Compose service
     secrets."""
+    config_files: list[ConfigFile] | Unset = UNSET
+    """Files written into the main workload's filesystem when the app is deployed. Set from the app's Compose
+    service configs."""
     stop_grace_period: None | str | Unset = UNSET
     """OCI StopGracePeriod as a Go duration string (e.g. "30s"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s)
     enforced by Validate."""
@@ -295,6 +299,13 @@ class AppManifest:
                 secret_files_item = secret_files_item_data.to_dict()
                 secret_files.append(secret_files_item)
 
+        config_files: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.config_files, Unset):
+            config_files = []
+            for config_files_item_data in self.config_files:
+                config_files_item = config_files_item_data.to_dict()
+                config_files.append(config_files_item)
+
         stop_grace_period: None | str | Unset
         if isinstance(self.stop_grace_period, Unset):
             stop_grace_period = UNSET
@@ -454,6 +465,8 @@ class AppManifest:
             field_dict["secret_reload_readiness"] = secret_reload_readiness
         if secret_files is not UNSET:
             field_dict["secret_files"] = secret_files
+        if config_files is not UNSET:
+            field_dict["config_files"] = config_files
         if stop_grace_period is not UNSET:
             field_dict["stop_grace_period"] = stop_grace_period
         if execution_mode is not UNSET:
@@ -516,6 +529,7 @@ class AppManifest:
         from ..models.app_manifest_env_secrets import AppManifestEnvSecrets
         from ..models.app_manifest_healthcheck import AppManifestHealthcheck
         from ..models.before_checkpoint_hook import BeforeCheckpointHook
+        from ..models.config_file import ConfigFile
         from ..models.pre_auth_rate_limit_config import PreAuthRateLimitConfig
         from ..models.profiling_config import ProfilingConfig
         from ..models.secret_file import SecretFile
@@ -684,6 +698,15 @@ class AppManifest:
                 secret_files_item = SecretFile.from_dict(secret_files_item_data)
 
                 secret_files.append(secret_files_item)
+
+        _config_files = d.pop("config_files", UNSET)
+        config_files: list[ConfigFile] | Unset = UNSET
+        if _config_files is not UNSET:
+            config_files = []
+            for config_files_item_data in _config_files:
+                config_files_item = ConfigFile.from_dict(config_files_item_data)
+
+                config_files.append(config_files_item)
 
         def _parse_stop_grace_period(data: object) -> None | str | Unset:
             if data is None:
@@ -941,6 +964,7 @@ class AppManifest:
             secret_reload_signal=secret_reload_signal,
             secret_reload_readiness=secret_reload_readiness,
             secret_files=secret_files,
+            config_files=config_files,
             stop_grace_period=stop_grace_period,
             execution_mode=execution_mode,
             restart_policy=restart_policy,

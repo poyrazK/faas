@@ -1526,6 +1526,9 @@ message SandboxRunStart {
   // ADR-20261206083500 §3: the browser keeps bodies in its network
   // capture.
   bool browser_capture_bodies = 34;
+  // ADR-20261206152828 §2: how the browser answers its pages' JavaScript
+  // dialogs: accept, dismiss or leave; empty is auto.
+  string browser_dialogs = 35;
 }
 
 // SandboxRunTask is a sandbox task, as vmmd's RunSandboxTask.
@@ -1584,6 +1587,17 @@ message SandboxRunAction {
   string mcp_arguments = 20;
   // capture is a capture read's fields (ADR-20261206083500 §4).
   SandboxRunCaptureRead capture = 21;
+  // dialog answers the tab's open JavaScript dialog, or the first one the
+  // action opens (ADR-20261206152828 §3).
+  SandboxRunDialogAnswer dialog = 22;
+}
+
+// SandboxRunDialogAnswer is an action's answer to a JavaScript dialog
+// (ADR-20261206152828 §3): OK (accept) or Cancel, and a prompt's text with
+// OK. vmmd validates it with api.ValidateSandboxBrowserDialogAnswer.
+message SandboxRunDialogAnswer {
+  bool accept = 1;
+  string text = 2;
 }
 
 // SandboxRunCaptureRead is a capture read's fields (ADR-20261206083500 §4): network's

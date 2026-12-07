@@ -3621,6 +3621,9 @@ type DeploymentResponse struct {
 	// pending while it waits, or how its latest schedule ended
 	// (ADR-20261021152201).
 	ScheduledRelease *ScheduledRelease `json:"scheduled_release,omitempty"`
+	// HeldChange is set on a release held in a protected environment: it
+	// waits without traffic until an owner or admin approves the change.
+	HeldChange *EnvironmentChange `json:"held_change,omitempty"`
 	// DatabaseSwitch is set on the response to a rollback that restores the
 	// database (ADR-20261023181931).
 	DatabaseSwitch *DatabaseSwitch `json:"database_switch,omitempty"`
@@ -5238,7 +5241,11 @@ type ListInstancesResponse struct {
 // without an integer→float→integer round trip; the SDK exposes
 // both the raw integer and the derived CPUHours getter.
 type UsageResponse struct {
-	AppID     string `json:"app_id"`
+	AppID string `json:"app_id"`
+	// AppSlug names the app, including one deleted since (prod hunt r115:
+	// deleted apps printed as bare UUIDs, so their GB-h could not be
+	// reconciled). Empty when the app row is gone.
+	AppSlug   string `json:"app_slug,omitempty"`
 	MBSeconds int64  `json:"mb_seconds"`
 	Requests  int64  `json:"requests"`
 	// IncludedGBHours is the included quota for the account's plan at the
@@ -8009,6 +8016,10 @@ type PlanWorkload struct {
 	// SecretFiles are the Compose secrets written to /run/secrets
 	// (ADR-20261023090000); they name app secrets, never values.
 	SecretFiles []SecretFile `json:"secret_files,omitempty"`
+	// ConfigFilesSHA256 identifies the Compose configs the service bakes into
+	// its app layer (api.ConfigFilesDigest, ADR-20261206120000) without
+	// their content; empty means none.
+	ConfigFilesSHA256 string `json:"config_files_sha256,omitempty"`
 	// Resources are the Compose deploy.replicas and resource limits the
 	// service declares (ADR-20261023120000).
 	Resources           *ComposeResources `json:"resources,omitempty"`

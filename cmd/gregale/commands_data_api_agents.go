@@ -17,7 +17,7 @@ const (
 	dataAPIAgentsAddUsage      = "usage: gregale data-api agents add NAME AGENT --connection ID [--tables T[,...]] [--functions F[,...]] [--subject SUBJECT] [--read-only]"
 	dataAPIAgentsListUsage     = "usage: gregale data-api agents list NAME"
 	dataAPIAgentsRemoveUsage   = "usage: gregale data-api agents remove NAME AGENT"
-	dataAPIAgentsModeUsage     = "usage: gregale data-api agents mode NAME all|only-listed"
+	dataAPIAgentsModeUsage     = "usage: gregale data-api agents mode set NAME all|only-listed"
 	dataAPIAgentsActivityUsage = "usage: gregale data-api agents activity NAME [--agent AGENT] [--limit N]"
 )
 

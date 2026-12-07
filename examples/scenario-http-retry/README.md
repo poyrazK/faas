@@ -2,8 +2,10 @@
 
 This example proves that a caller respects `Retry-After`, stops after three
 attempts, and succeeds once a dependency fault is cleared. It calls inventory
-through `inventory.svc.gregale:10080`, so the scenario's internal HTTP fault
+through `inventory.svc.gregale:10081`, so the scenario's internal HTTP fault
 applies to the dependency call. A public service URL would bypass this fault.
+Use port 10081: `fetch()` in Node, Deno, Bun and browsers refuses the legacy
+port 10080 (a WHATWG Fetch "bad port") before connecting.
 
 From this directory, with an updated Gregale CLI, API and gateway deployed:
 
