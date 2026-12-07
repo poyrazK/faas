@@ -223,7 +223,12 @@ func (s *PgStore) DispatchProjectEnvironmentPromotion(ctx context.Context, accou
 						next.Generation++
 					}
 				case (check != nil && check.Verdict.Status != "match") || (writer != nil && writer.Verdict.Status != "passed"):
-					// Keep the queued generation so unavailable evidence can be retried under a new lease.
+					if h.Admission.Reason == "backup_not_ready" {
+						next = clonePromotionHealth(h)
+						next.Admission.Reason = "postgres_evidence_not_ready"
+						next.Message = "Waiting for PostgreSQL verification evidence. No workloads have started."
+						next.Generation++
+					}
 				default:
 					next = startQueuedPromotion(h, now)
 					if writer != nil {

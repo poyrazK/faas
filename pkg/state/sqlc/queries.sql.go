@@ -26611,10 +26611,15 @@ func (q *Queries) FinishManagedPostgresLifecycleDataProvision(ctx context.Contex
 }
 
 const finishManagedPostgresLifecycleDelete = `-- name: FinishManagedPostgresLifecycleDelete :one
-UPDATE managed_postgres_databases SET state='deleted',last_error_code=NULL,lease_token=NULL,lease_until=NULL,
-    attempt_count=0,retry_at=$1::timestamptz,updated_at=$1::timestamptz,deleted_at=$1::timestamptz
-WHERE id=$2::uuid AND state='deleting' AND lease_token=$3::text
-    AND lease_until>$1::timestamptz RETURNING id, account_id, name, region, postgres_major, service_class, availability, scale_to_zero, storage_limit_bytes, restore_window_seconds, backend_id, backend_fingerprint, provider_resource_id, state, desired_generation, observed_generation, last_error_code, lease_token, lease_until, created_at, updated_at, deleted_at, attempt_count, retry_at, restore_source_database_id, restore_source_resource_id, restore_point_in_time, cutover_id, environment_clone_operation_id, data_resource_id, clone_resource_role, accounting_required, org_id, purge_after, restore_slot_until, labels, previews, preview_source_database_id, preview_environment_id, preview_pr_number, expires_at, data_api_inspection_revision, recovery_region, restore_from_recovery, restore_recovery_timeline
+WITH deleted AS (
+    UPDATE managed_postgres_databases SET state='deleted',last_error_code=NULL,lease_token=NULL,lease_until=NULL,
+        attempt_count=0,retry_at=$1::timestamptz,updated_at=$1::timestamptz,deleted_at=$1::timestamptz
+    WHERE id=$2::uuid AND state='deleting' AND lease_token=$3::text
+        AND lease_until>$1::timestamptz RETURNING id, account_id, name, region, postgres_major, service_class, availability, scale_to_zero, storage_limit_bytes, restore_window_seconds, backend_id, backend_fingerprint, provider_resource_id, state, desired_generation, observed_generation, last_error_code, lease_token, lease_until, created_at, updated_at, deleted_at, attempt_count, retry_at, restore_source_database_id, restore_source_resource_id, restore_point_in_time, cutover_id, environment_clone_operation_id, data_resource_id, clone_resource_role, accounting_required, org_id, purge_after, restore_slot_until, labels, previews, preview_source_database_id, preview_environment_id, preview_pr_number, expires_at, data_api_inspection_revision, recovery_region, restore_from_recovery, restore_recovery_timeline
+), retired_schedule AS (
+    DELETE FROM managed_postgres_restore_drill_schedules s USING deleted d WHERE s.source_database_id=d.id
+)
+SELECT id, account_id, name, region, postgres_major, service_class, availability, scale_to_zero, storage_limit_bytes, restore_window_seconds, backend_id, backend_fingerprint, provider_resource_id, state, desired_generation, observed_generation, last_error_code, lease_token, lease_until, created_at, updated_at, deleted_at, attempt_count, retry_at, restore_source_database_id, restore_source_resource_id, restore_point_in_time, cutover_id, environment_clone_operation_id, data_resource_id, clone_resource_role, accounting_required, org_id, purge_after, restore_slot_until, labels, previews, preview_source_database_id, preview_environment_id, preview_pr_number, expires_at, data_api_inspection_revision, recovery_region, restore_from_recovery, restore_recovery_timeline FROM deleted
 `
 
 type FinishManagedPostgresLifecycleDeleteParams struct {
@@ -26623,9 +26628,57 @@ type FinishManagedPostgresLifecycleDeleteParams struct {
 	LeaseToken string
 }
 
-func (q *Queries) FinishManagedPostgresLifecycleDelete(ctx context.Context, db DBTX, arg FinishManagedPostgresLifecycleDeleteParams) (ManagedPostgresDatabase, error) {
+type FinishManagedPostgresLifecycleDeleteRow struct {
+	ID                          pgtype.UUID
+	AccountID                   pgtype.UUID
+	Name                        string
+	Region                      string
+	PostgresMajor               int16
+	ServiceClass                string
+	Availability                string
+	ScaleToZero                 bool
+	StorageLimitBytes           int64
+	RestoreWindowSeconds        int64
+	BackendID                   string
+	BackendFingerprint          string
+	ProviderResourceID          pgtype.Text
+	State                       string
+	DesiredGeneration           int64
+	ObservedGeneration          int64
+	LastErrorCode               pgtype.Text
+	LeaseToken                  pgtype.Text
+	LeaseUntil                  pgtype.Timestamptz
+	CreatedAt                   pgtype.Timestamptz
+	UpdatedAt                   pgtype.Timestamptz
+	DeletedAt                   pgtype.Timestamptz
+	AttemptCount                int32
+	RetryAt                     pgtype.Timestamptz
+	RestoreSourceDatabaseID     pgtype.UUID
+	RestoreSourceResourceID     pgtype.Text
+	RestorePointInTime          pgtype.Timestamptz
+	CutoverID                   pgtype.UUID
+	EnvironmentCloneOperationID pgtype.UUID
+	DataResourceID              pgtype.Text
+	CloneResourceRole           string
+	AccountingRequired          bool
+	OrgID                       pgtype.UUID
+	PurgeAfter                  pgtype.Timestamptz
+	RestoreSlotUntil            pgtype.Timestamptz
+	Labels                      []byte
+	Previews                    string
+	PreviewSourceDatabaseID     pgtype.UUID
+	PreviewEnvironmentID        pgtype.Text
+	PreviewPrNumber             pgtype.Int4
+	ExpiresAt                   pgtype.Timestamptz
+	DataApiInspectionRevision   int64
+	RecoveryRegion              string
+	RestoreFromRecovery         bool
+	RestoreRecoveryTimeline     int64
+}
+
+func (q *Queries) FinishManagedPostgresLifecycleDelete(ctx context.Context, db DBTX, arg FinishManagedPostgresLifecycleDeleteParams) (FinishManagedPostgresLifecycleDeleteRow, error) {
 	row := db.QueryRow(ctx, finishManagedPostgresLifecycleDelete, arg.At, arg.DatabaseID, arg.LeaseToken)
-	var i ManagedPostgresDatabase
+	var i FinishManagedPostgresLifecycleDeleteRow
 	err := row.Scan(
 		&i.ID,
 		&i.AccountID,
@@ -53064,8 +53117,9 @@ func (q *Queries) ListDueManagedPostgresCutovers(ctx context.Context, db DBTX, a
 }
 
 const listDueManagedPostgresRestoreDrillSchedules = `-- name: ListDueManagedPostgresRestoreDrillSchedules :many
-SELECT source_database_id, account_id, org_id, policy_subject_id, schedule_id, every_seconds, expect_table, next_due_at, retry_at, last_run_id, code, next_action FROM managed_postgres_restore_drill_schedules
-WHERE retry_at <= $1 ORDER BY retry_at, source_database_id LIMIT $2
+SELECT s.source_database_id, s.account_id, s.org_id, s.policy_subject_id, s.schedule_id, s.every_seconds, s.expect_table, s.next_due_at, s.retry_at, s.last_run_id, s.code, s.next_action FROM managed_postgres_restore_drill_schedules s
+JOIN managed_postgres_databases d ON d.id=s.source_database_id AND d.state<>'deleted'
+WHERE s.retry_at <= $1 ORDER BY s.retry_at, s.source_database_id LIMIT $2
 `
 
 type ListDueManagedPostgresRestoreDrillSchedulesParams struct {
@@ -94090,9 +94144,10 @@ func (q *Queries) ReadManagedPostgresRestoreDrill(ctx context.Context, db DBTX, 
 }
 
 const readManagedPostgresRestoreDrillSchedule = `-- name: ReadManagedPostgresRestoreDrillSchedule :one
-SELECT source_database_id, account_id, org_id, policy_subject_id, schedule_id, every_seconds, expect_table, next_due_at, retry_at, last_run_id, code, next_action FROM managed_postgres_restore_drill_schedules
-WHERE source_database_id=$1 AND account_id=$2
-  AND org_id IS NOT DISTINCT FROM $3::uuid
+SELECT s.source_database_id, s.account_id, s.org_id, s.policy_subject_id, s.schedule_id, s.every_seconds, s.expect_table, s.next_due_at, s.retry_at, s.last_run_id, s.code, s.next_action FROM managed_postgres_restore_drill_schedules s
+JOIN managed_postgres_databases d ON d.id=s.source_database_id AND d.state<>'deleted'
+WHERE s.source_database_id=$1 AND s.account_id=$2
+  AND s.org_id IS NOT DISTINCT FROM $3::uuid
 `
 
 type ReadManagedPostgresRestoreDrillScheduleParams struct {

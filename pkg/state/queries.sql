@@ -18098,10 +18098,15 @@ UPDATE managed_postgres_databases SET state=sqlc.arg(next_state)::text,last_erro
 WHERE id=sqlc.arg(database_id)::uuid AND lease_token=sqlc.arg(lease_token)::text AND lease_until>sqlc.arg(at)::timestamptz;
 
 -- name: FinishManagedPostgresLifecycleDelete :one
-UPDATE managed_postgres_databases SET state='deleted',last_error_code=NULL,lease_token=NULL,lease_until=NULL,
-    attempt_count=0,retry_at=sqlc.arg(at)::timestamptz,updated_at=sqlc.arg(at)::timestamptz,deleted_at=sqlc.arg(at)::timestamptz
-WHERE id=sqlc.arg(database_id)::uuid AND state='deleting' AND lease_token=sqlc.arg(lease_token)::text
-    AND lease_until>sqlc.arg(at)::timestamptz RETURNING *;
+WITH deleted AS (
+    UPDATE managed_postgres_databases SET state='deleted',last_error_code=NULL,lease_token=NULL,lease_until=NULL,
+        attempt_count=0,retry_at=sqlc.arg(at)::timestamptz,updated_at=sqlc.arg(at)::timestamptz,deleted_at=sqlc.arg(at)::timestamptz
+    WHERE id=sqlc.arg(database_id)::uuid AND state='deleting' AND lease_token=sqlc.arg(lease_token)::text
+        AND lease_until>sqlc.arg(at)::timestamptz RETURNING *
+), retired_schedule AS (
+    DELETE FROM managed_postgres_restore_drill_schedules s USING deleted d WHERE s.source_database_id=d.id
+)
+SELECT * FROM deleted;
 
 -- name: ListManagedPostgresLifecycleUsageDatabases :many
 SELECT * FROM managed_postgres_databases WHERE state='ready' AND provider_resource_id IS NOT NULL
@@ -24673,9 +24678,10 @@ WHERE d.id=sqlc.arg(source_database_id) AND d.account_id=sqlc.arg(account_id) AN
 ON CONFLICT (source_database_id,run_id) DO NOTHING;
 
 -- name: ReadManagedPostgresRestoreDrillSchedule :one
-SELECT * FROM managed_postgres_restore_drill_schedules
-WHERE source_database_id=sqlc.arg(source_database_id) AND account_id=sqlc.arg(account_id)
-  AND org_id IS NOT DISTINCT FROM sqlc.narg(org_id)::uuid;
+SELECT s.* FROM managed_postgres_restore_drill_schedules s
+JOIN managed_postgres_databases d ON d.id=s.source_database_id AND d.state<>'deleted'
+WHERE s.source_database_id=sqlc.arg(source_database_id) AND s.account_id=sqlc.arg(account_id)
+  AND s.org_id IS NOT DISTINCT FROM sqlc.narg(org_id)::uuid;
 
 -- name: SetManagedPostgresRestoreDrillSchedule :exec
 INSERT INTO managed_postgres_restore_drill_schedules AS existing
@@ -24701,8 +24707,9 @@ WHERE source_database_id=sqlc.arg(source_database_id) AND account_id=sqlc.arg(ac
   AND org_id IS NOT DISTINCT FROM sqlc.narg(org_id)::uuid;
 
 -- name: ListDueManagedPostgresRestoreDrillSchedules :many
-SELECT * FROM managed_postgres_restore_drill_schedules
-WHERE retry_at <= sqlc.arg(as_of) ORDER BY retry_at, source_database_id LIMIT sqlc.arg(row_limit);
+SELECT s.* FROM managed_postgres_restore_drill_schedules s
+JOIN managed_postgres_databases d ON d.id=s.source_database_id AND d.state<>'deleted'
+WHERE s.retry_at <= sqlc.arg(as_of) ORDER BY s.retry_at, s.source_database_id LIMIT sqlc.arg(row_limit);
 
 -- name: DeferManagedPostgresRestoreDrillSchedule :exec
 UPDATE managed_postgres_restore_drill_schedules

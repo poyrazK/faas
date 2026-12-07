@@ -51,6 +51,7 @@ func testPromotionSchemaDispatch(t *testing.T, factory func(*testing.T) Store) {
 			backup := ProjectEnvironmentPromotionBackupAdmission{EnvironmentID: env.ID}
 			pg, persistent := store.(*PgStore)
 			staleBackup := persistent && final == "drift"
+			backupReady := false
 			if staleBackup {
 				protected, maxAge := true, int64(3600)
 				env, err = pg.UpdateProjectEnvironmentProtectionSettings(ctx, f.account.ID, f.project.ID, "production", ProjectEnvironmentProtectionUpdate{
@@ -66,12 +67,13 @@ func testPromotionSchemaDispatch(t *testing.T, factory func(*testing.T) Store) {
 					}, nil
 				}
 				ctx = WithProjectPromotionBackupDispatchCheck(ctx, func(context.Context, sqlc.DBTX, ProjectPromotionBackupDispatchTarget) (bool, error) {
-					return false, nil
+					return backupReady, nil
 				})
 			}
 			ctx = WithProjectEnvironmentPromotionBackupAdmission(ctx, backup)
 			f.promotion.SchemaEvidence = &ProjectPromotionSchemaEvidence{
-				Manifest: manifest, Receipt: api.ProjectPromotionPostgresSchemaReceipt{Admission: check("drift", "changed")},
+				Manifest: manifest, BackupPolicyRevision: backup.PolicyRevision,
+				Receipt: api.ProjectPromotionPostgresSchemaReceipt{Admission: check("drift", "changed")},
 			}
 			if _, _, err := store.CreateProjectEnvironmentPromotion(ctx, f.promotion, f.workloads); !errors.Is(err, ErrInvalidArgument) {
 				t.Fatalf("admission allowed drift: %v", err)
@@ -135,6 +137,21 @@ func testPromotionSchemaDispatch(t *testing.T, factory func(*testing.T) Store) {
 				t.Fatalf("catalog failure changed the queued generation: %+v", next)
 			}
 			readReceipt("unknown")
+			if staleBackup {
+				backupReady = true
+				retry = WithQueuedPromotionSchemaCheck(ctx, p.ID, lease, next.Generation, check("unknown", "postgres_schema_unavailable"))
+				priorGeneration := next.Generation
+				next, err = dispatch.DispatchProjectEnvironmentPromotion(retry, p.AccountID, p.ID, lease, priorGeneration)
+				requirePromotionSnapshot(t, err)
+				if next.Phase != "queued" || next.Generation != priorGeneration+1 || next.Admission.Reason != "postgres_evidence_not_ready" {
+					t.Fatalf("fresh backup left a stale queue status: %+v", next)
+				}
+				expired := queuedPromotionDecision(next, "", next.Admission.WaitDeadline)
+				if expired.Phase != "failed" || !strings.Contains(expired.Message, "verification evidence") {
+					t.Fatalf("queue expiry reported the wrong blocker: %+v", expired)
+				}
+				backupReady = false
+			}
 			observed := WithQueuedPromotionSchemaCheck(ctx, p.ID, lease, next.Generation, check(final, "checked"))
 			next, err = dispatch.DispatchProjectEnvironmentPromotion(observed, p.AccountID, p.ID, lease, next.Generation)
 			requirePromotionSnapshot(t, err)

@@ -163,6 +163,10 @@ func (s *Service) enqueueScheduledRestoreDrill(ctx context.Context, store restor
 		cancel()
 		return errors.Join(err, deferWith("restore_drill_schedule_catalog_unavailable", "wait_for_retry"))
 	}
+	if source.State == StateDeleted {
+		cancel()
+		return nil
+	}
 	err = s.admitScheduledRestoreDrill(readCtx, schedule.subject, source)
 	cancel()
 	switch {

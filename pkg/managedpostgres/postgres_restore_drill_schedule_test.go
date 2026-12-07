@@ -10,7 +10,7 @@ import (
 )
 
 func TestPostgresRestoreDrillScheduleReservations(t *testing.T) {
-	store, _, ctx, account := postgresStoreFixture(t)
+	store, pool, ctx, account := postgresStoreFixture(t)
 	provider := &restoreDrillTestProvider{policyOnly: true, fakeProvider: fakeProvider{
 		capabilities: testCapabilities(), provisionStatus: ProviderStatusReady, deleteDone: true,
 	}}
@@ -125,5 +125,32 @@ func TestPostgresRestoreDrillScheduleReservations(t *testing.T) {
 	}
 	if _, err := service.GetRestoreDrillSchedule(WithOwnership(ctx, source.ID, account), account, source.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("schedule escaped organization scope: %v", err)
+	}
+
+	clock = *revision.NextDueAt
+	due, err := store.dueRestoreDrillSchedules(ctx, clock, 4)
+	if err != nil || len(due) != 1 {
+		t.Fatalf("expected a due schedule before deletion: %+v %v", due, err)
+	}
+	deleting, err := store.ClaimDelete(ctx, account, source.ID, "delete-source", clock, clock.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(time.Second)
+	if deleted, err := store.FinishDelete(ctx, source.ID, deleting.LeaseToken, clock); err != nil || deleted.State != StateDeleted {
+		t.Fatalf("finish source deletion: %+v %v", deleted, err)
+	}
+	if err := service.enqueueScheduledRestoreDrill(ctx, store, due[0]); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := store.dueRestoreDrillSchedules(ctx, clock.Add(24*time.Hour), 4); err != nil || len(after) != 0 {
+		t.Fatalf("a deleted source still has due work: %+v %v", after, err)
+	}
+	var retained bool
+	if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM managed_postgres_restore_drill_schedules WHERE source_database_id=$1)", source.ID).Scan(&retained); err != nil || retained {
+		t.Fatalf("deleted source retained its schedule: %v (err=%v)", retained, err)
+	}
+	if after := status(); after.Enabled || after.LastSuccess == nil || after.LastSuccess.RunID != scheduled.LastRunID {
+		t.Fatalf("deletion should retire the schedule and retain the previous drill evidence: %+v", after)
 	}
 }

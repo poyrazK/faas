@@ -210,7 +210,7 @@ func readSavedBackupBatch(row sqlc.NativePostgresBackupRefreshBatch) (savedBacku
 // an exact replay or the first unfinished child can acquire a delivery slot.
 func (s *BackupSchedules) StartBackupBatchItem(ctx context.Context, scope BackupBatchScope, owner, database, operation, digest string) error {
 	key := scope.params()
-	return pgx.BeginFunc(ctx, s.store, func(tx pgx.Tx) error {
+	return pgx.BeginTxFunc(ctx, s.store, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		q := sqlc.New()
 		row, err := q.LockNativePostgresBackupRefreshBatch(ctx, tx, sqlc.LockNativePostgresBackupRefreshBatchParams(key))
 		if errors.Is(err, pgx.ErrNoRows) || err == nil && row.FinishedAt.Valid {
@@ -258,6 +258,25 @@ func admitBackupBatchItem(ctx context.Context, tx pgx.Tx, batchID pgtype.UUID, s
 	q := sqlc.New()
 	maxAge := time.Duration(saved.Plan.Policy.MaxAgeSeconds) * time.Second
 	if maxAge > 0 {
+		legacyProduction := false
+		if saved.Plan.Environment == "production" {
+			// Use the release publisher's project-before-environment lock order.
+			// Read the active graph in a new statement after acquiring the lock.
+			projectID := scheduleUUID(saved.Plan.ProjectID)
+			var locked int
+			err := tx.QueryRow(ctx, "SELECT 1 FROM projects WHERE id=$1 FOR UPDATE", projectID).Scan(&locked)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrBackupRefreshPlanChanged
+			}
+			if err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, `SELECT NOT EXISTS (
+				SELECT 1 FROM project_release_sets WHERE project_id=$1 AND environment_slug='production' AND active
+			)`, projectID).Scan(&legacyProduction); err != nil {
+				return err
+			}
+		}
 		var warnBeforeSeconds int64
 		err := tx.QueryRow(ctx, `
 			SELECT promotion_backup_warn_before_seconds
@@ -272,7 +291,7 @@ func admitBackupBatchItem(ctx context.Context, tx pgx.Tx, batchID pgtype.UUID, s
 			return err
 		}
 		target := saved.Plan.Databases[targetIndex]
-		if err := lockBackupBatchBindings(ctx, tx, saved.Plan.ProjectID, owner, target); err != nil {
+		if err := lockBackupBatchBindings(ctx, tx, saved.Plan.ProjectID, saved.Plan.Environment, owner, target, legacyProduction); err != nil {
 			return err
 		}
 		schedule, err := q.LockNativePostgresBackupRefreshSchedule(ctx, tx, sqlc.LockNativePostgresBackupRefreshScheduleParams{
@@ -317,7 +336,7 @@ func admitBackupBatchItem(ctx context.Context, tx pgx.Tx, batchID pgtype.UUID, s
 }
 
 // Keep the reviewed binding and workload rows stable through refresh admission.
-func lockBackupBatchBindings(ctx context.Context, tx pgx.Tx, projectID, owner string, target api.ProjectEnvironmentBackupBatchDatabase) error {
+func lockBackupBatchBindings(ctx context.Context, tx pgx.Tx, projectID, environment, owner string, target api.ProjectEnvironmentBackupBatchDatabase, legacyProduction bool) error {
 	bindings := make(map[string]api.ProjectPromotionRecoveryBinding, len(target.Bindings))
 	ids := make([]pgtype.UUID, 0, len(target.Bindings))
 	for _, binding := range target.Bindings {
@@ -328,7 +347,7 @@ func lockBackupBatchBindings(ctx context.Context, tx pgx.Tx, projectID, owner st
 		return ErrBackupRefreshPlanChanged
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT b.id::text, b.app_id::text, a.slug, b.environment_key
+		SELECT b.id::text, b.app_id::text, a.slug, b.environment_key, b.scope
 		FROM apps a JOIN managed_postgres_bindings b ON b.app_id=a.id AND b.account_id=a.account_id
 		WHERE b.id=ANY($1::uuid[]) AND b.database_id=$2 AND b.database_account_id=$3
 		  AND a.project_id=$4 AND a.status<>'deleted' AND a.preview_of_slug IS NULL
@@ -340,12 +359,21 @@ func lockBackupBatchBindings(ctx context.Context, tx pgx.Tx, projectID, owner st
 		return err
 	}
 	defer rows.Close()
+	legacyScopes := make(map[string]string)
 	for rows.Next() {
-		var id, appID, slug, key string
-		if err := rows.Scan(&id, &appID, &slug, &key); err != nil {
+		var id, appID, slug, key, scope string
+		if err := rows.Scan(&id, &appID, &slug, &key, &scope); err != nil {
 			return err
 		}
 		if reviewed := bindings[id]; reviewed.AppID != appID || reviewed.WorkloadSlug != slug || reviewed.EnvironmentKey != key {
+			return ErrBackupRefreshPlanChanged
+		}
+		if legacyProduction {
+			if prior, ok := legacyScopes[appID]; ok && prior != scope {
+				return ErrBackupRefreshPlanChanged
+			}
+			legacyScopes[appID] = scope
+		} else if scope != environment {
 			return ErrBackupRefreshPlanChanged
 		}
 		delete(bindings, id)
@@ -355,6 +383,18 @@ func lockBackupBatchBindings(ctx context.Context, tx pgx.Tx, projectID, owner st
 	}
 	if len(bindings) != 0 {
 		return ErrBackupRefreshPlanChanged
+	}
+	// Use the same legacy production selection as the backup inventory.
+	for appID, scope := range legacyScopes {
+		current, err := sqlc.New().ReadProjectEnvironmentCloneProductionValueScope(ctx, tx, sqlc.ReadProjectEnvironmentCloneProductionValueScopeParams{
+			AppID: scheduleUUID(appID), ProjectID: scheduleUUID(projectID),
+		})
+		if err != nil {
+			return err
+		}
+		if current != scope {
+			return ErrBackupRefreshPlanChanged
+		}
 	}
 	return nil
 }

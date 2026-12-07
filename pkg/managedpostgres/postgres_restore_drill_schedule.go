@@ -2,6 +2,7 @@ package managedpostgres
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -71,6 +72,15 @@ func (s *PostgresStore) insertScheduledRestoreDrill(ctx context.Context, r resto
 		// Advance the schedule in the transaction that reserves the run.
 		// A concurrent disable, update or successful enqueue invalidates this slot.
 		sourceID := databaseNullableUUID(schedule.sourceID)
+		// Lock the source before the schedule, in the same order as deletion.
+		var ready int
+		err := tx.QueryRow(ctx, "SELECT 1 FROM managed_postgres_databases WHERE id=$1 AND state='ready' FOR SHARE", sourceID).Scan(&ready)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, mapPostgresError(err)
+		}
 		count, err := q.AdvanceManagedPostgresRestoreDrillSchedule(ctx, tx, sqlc.AdvanceManagedPostgresRestoreDrillScheduleParams{
 			SourceDatabaseID: sourceID, ScheduleID: databaseNullableUUID(schedule.id),
 			ExpectedDueAt: databaseNullableTime(schedule.nextDue), ExpectedRetryAt: databaseNullableTime(schedule.retryAt),

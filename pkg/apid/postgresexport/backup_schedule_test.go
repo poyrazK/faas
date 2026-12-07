@@ -117,7 +117,32 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	if _, err := sourceDB.Exec(ctx, "CREATE TABLE orders (id integer PRIMARY KEY, description text); INSERT INTO orders VALUES (7, 'paid')"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := catalog.Exec(ctx, "CREATE TABLE managed_postgres_databases (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL, state text NOT NULL); CREATE TABLE project_environments (id uuid PRIMARY KEY, promotion_backup_policy_revision bigint NOT NULL DEFAULT 0, promotion_backup_max_age_seconds bigint NOT NULL DEFAULT 0, promotion_backup_warn_before_seconds bigint NOT NULL DEFAULT 0); CREATE TABLE projects (id uuid PRIMARY KEY); CREATE TABLE apps (id uuid PRIMARY KEY, project_id uuid NOT NULL, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL, preview_of_slug text); CREATE TABLE managed_postgres_bindings (id uuid PRIMARY KEY, app_id uuid NOT NULL, account_id uuid NOT NULL, database_id uuid NOT NULL, database_account_id uuid NOT NULL, environment_key text NOT NULL, state text NOT NULL, deleted_at timestamptz)"); err != nil {
+	if _, err := catalog.Exec(ctx, `
+		CREATE TABLE managed_postgres_databases (
+			id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL, state text NOT NULL
+		);
+		CREATE TABLE project_environments (
+			id uuid PRIMARY KEY,
+			promotion_backup_policy_revision bigint NOT NULL DEFAULT 0,
+			promotion_backup_max_age_seconds bigint NOT NULL DEFAULT 0,
+			promotion_backup_warn_before_seconds bigint NOT NULL DEFAULT 0
+		);
+		CREATE TABLE projects (id uuid PRIMARY KEY);
+		CREATE TABLE project_release_sets (id uuid PRIMARY KEY, project_id uuid, environment_slug text, active boolean);
+		CREATE TABLE project_release_members (release_id uuid, app_id uuid, deployment_id uuid);
+		CREATE TABLE deployments (id uuid PRIMARY KEY, app_id uuid, scope text, status text, traffic_percent integer, created_at timestamptz);
+		CREATE TABLE app_envs (app_id uuid, scope text);
+		CREATE TABLE app_secrets (app_id uuid, scope text);
+		CREATE TABLE apps (
+			id uuid PRIMARY KEY, project_id uuid NOT NULL, account_id uuid NOT NULL,
+			slug text NOT NULL, status text NOT NULL, preview_of_slug text
+		);
+		CREATE TABLE managed_postgres_bindings (
+			id uuid PRIMARY KEY, app_id uuid NOT NULL, account_id uuid NOT NULL, database_id uuid NOT NULL,
+			database_account_id uuid NOT NULL, environment_key text NOT NULL, state text NOT NULL,
+			deleted_at timestamptz, scope text NOT NULL
+		)
+	`); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{
@@ -591,7 +616,7 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		}
 		scope := BackupBatchScope{ID: uuid.NewString(), EnvironmentID: environment, OwnerID: owner, OrgID: org}
 		preview := api.ProjectEnvironmentBackupBatchPlan{
-			BatchID: scope.ID, EnvironmentID: environment, PlanDigest: strings.Repeat("a", 64),
+			BatchID: scope.ID, EnvironmentID: environment, Environment: "production", PlanDigest: strings.Repeat("a", 64),
 		}
 		for _, id := range []string{database, second} {
 			plan, _, err := batchSchedules.PlanRefresh(ctx, owner, org, id)
@@ -601,13 +626,16 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 			preview.Databases = append(preview.Databases, api.ProjectEnvironmentBackupBatchDatabase{DatabaseID: id, Action: "refresh", Plan: &plan})
 		}
 		preview.ProjectID = uuid.NewString()
+		if _, err := catalog.Exec(ctx, "INSERT INTO projects (id) VALUES ($1)", preview.ProjectID); err != nil {
+			t.Fatal(err)
+		}
 		for i, names := range [][]string{{"shop-api", "shop-reports"}, {"shop-worker"}} {
 			for _, slug := range names {
 				appID, bindingID := uuid.NewString(), uuid.NewString()
 				if _, err := catalog.Exec(ctx, "INSERT INTO apps VALUES ($1,$2,$3,$4,'active',NULL)", appID, preview.ProjectID, owner, slug); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := catalog.Exec(ctx, "INSERT INTO managed_postgres_bindings VALUES ($1,$2,$3,$4,$3,'DATABASE_URL','ready',NULL)", bindingID, appID, owner, preview.Databases[i].DatabaseID); err != nil {
+				if _, err := catalog.Exec(ctx, "INSERT INTO managed_postgres_bindings VALUES ($1,$2,$3,$4,$3,'DATABASE_URL','ready',NULL,'default')", bindingID, appID, owner, preview.Databases[i].DatabaseID); err != nil {
 					t.Fatal(err)
 				}
 				preview.Databases[i].Bindings = append(preview.Databases[i].Bindings, api.ProjectPromotionRecoveryBinding{
@@ -755,6 +783,25 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 			}
 		}
 		if _, err := catalog.Exec(ctx, "UPDATE managed_postgres_bindings SET state='ready' WHERE id=$1", bindingID); err != nil {
+			t.Fatal(err)
+		}
+		// A first production release replaces the legacy default binding scope
+		// without editing any of the binding rows saved in the batch.
+		graphID, deploymentID := uuid.NewString(), uuid.NewString()
+		appID := waitingPlan.Databases[0].Bindings[0].AppID
+		if _, err := catalog.Exec(ctx, "INSERT INTO deployments VALUES ($1,$2,'production','live',0,now())", deploymentID, appID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := catalog.Exec(ctx, "INSERT INTO project_release_sets VALUES ($1,$2,'production',true)", graphID, waitingPlan.ProjectID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := catalog.Exec(ctx, "INSERT INTO project_release_members VALUES ($1,$2,$3)", graphID, appID, deploymentID); err != nil {
+			t.Fatal(err)
+		}
+		if err := batchSchedules.StartBackupBatchItem(ctx, waitingScope, owner, reviewedItem.DatabaseID, reviewedItem.OperationID, waitingPlan.Databases[0].Plan.PlanDigest); !errors.Is(err, ErrBackupRefreshPlanChanged) {
+			t.Fatalf("batch accepted a legacy binding after a production release was activated: %v", err)
+		}
+		if _, err := catalog.Exec(ctx, "UPDATE project_release_sets SET active=false WHERE id=$1", graphID); err != nil {
 			t.Fatal(err)
 		}
 		for i, item := range waiting.Items {
