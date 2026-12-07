@@ -88,5 +88,15 @@
     "step": "TestIssues/frequency_and_compound_alerts",
     "bug": "released CLIs (rc.398 and earlier) have no `debug issue frequency set` path and refuse issue.* events on `webhook create --event`; both are on main (#8532, #8480), known until that CLI is released",
     "since": "2026-12-08"
+  },
+  {
+    "step": "TestIssues/regression_reopens",
+    "bug": "r125: rc.398 regresses a resolved issue only when the client-set occurred_at is after the server's resolved_at, so a runner clock a few hundred ms behind apid reads the occurrence sent right after the resolve as late delivery (prod run 2026-12-08: regressed=false); #8532 allows 1 s of reporter clock lag (api.IssueRegressionClockSkew), known until that release",
+    "since": "2026-12-08"
+  },
+  {
+    "step": "TestIssues/activity_recorded",
+    "bug": "follows TestIssues/regression_reopens (r125): no regression on rc.398 means no regressed activity entry; known until the release with #8532",
+    "since": "2026-12-08"
   }
 ]
