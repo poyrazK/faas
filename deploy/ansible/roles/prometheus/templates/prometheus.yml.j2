@@ -158,6 +158,25 @@ scrape_configs:
     target_limit: {{ prom_compute_metrics_target_limit }}
     metrics_path: "/metrics"
 {% endif %}
+{% if faas_agentproxyd_node_scrape | default(false) | bool %}
+  # ADR-20261117185346 N6: agentproxyd in a compute node's faas-agentgw
+  # namespace, through the node's metrics relay. apid labels the targets
+  # job="agentproxyd", the gateway hosts' job, so the egress gateway alerts
+  # cover both; the node is the gateway's name.
+  - job_name: "agentproxyd-node"
+    http_sd_configs:
+      - url: "{{ prom_compute_agentproxyd_discovery_url }}"
+        refresh_interval: "{{ prom_compute_metrics_discovery_refresh_interval }}"
+    target_limit: {{ prom_compute_metrics_target_limit }}
+    metrics_path: "/metrics"
+    relabel_configs:
+      - source_labels: [node]
+        # to_json: a regex's backslashes are not YAML double-quote escapes.
+        regex: {{ faas_agentproxyd_node_scrape_nodes | to_json }}
+        action: keep
+      - source_labels: [node]
+        target_label: gateway
+{% endif %}
 {% if prom_promtail_enabled | default(false) | bool %}
   # Issue #274: discover every compute-host Promtail endpoint from the same
   # active registry, but through a separate HTTP-SD endpoint so the gateway
