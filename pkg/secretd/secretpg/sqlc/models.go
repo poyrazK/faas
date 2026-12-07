@@ -184,13 +184,18 @@ type ProjectRegistryCredential struct {
 }
 
 type SandboxSession struct {
-	ID           pgtype.UUID
-	AccountID    pgtype.UUID
-	NodeID       pgtype.Text
-	PlacedNodeID pgtype.Text
-	State        string
-	TemplateID   pgtype.UUID
-	ImageJobID   pgtype.UUID
+	ID                      pgtype.UUID
+	AccountID               pgtype.UUID
+	NodeID                  pgtype.Text
+	PlacedNodeID            pgtype.Text
+	State                   string
+	TemplateID              pgtype.UUID
+	ImageJobID              pgtype.UUID
+	RequiresAppRead         bool
+	PinnedTemplateRootfsKey pgtype.Text
+	PinnedRegistryRootfsKey pgtype.Text
+	CloseRequestedAt        pgtype.Timestamptz
+	LeaseExpiresAt          pgtype.Timestamptz
 }
 
 type SandboxTemplate struct {

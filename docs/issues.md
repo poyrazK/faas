@@ -9,7 +9,16 @@ plan together with the company's status.
 
 ## Connect exception reporting
 
-Create an issue reporting token for the exact deployment that runs the code:
+Code running on Gregale needs no token. When the reporter is given no token and
+`GREGALE_ISSUE_TOKEN` is unset, it authenticates with the instance's
+`gregale:issues` workload-identity token from the VM's loopback identity
+endpoint. That token names the deployment the instance runs, so events are always
+filed under the right release, including after a redeploy or a rollback, and
+there is nothing to store, rotate or renew. A token for an instance that is no
+longer running is refused.
+
+Reporters outside Gregale (CI jobs, other hosts) use an issue reporting token for
+the exact deployment they belong to:
 
 ```sh
 gregale debug issue token create --app exports --release DEPLOYMENT_ID --name production --expires-in 24h
@@ -20,6 +29,8 @@ listing tokens returns metadata. Rotate tokens on deployment and revoke old ones
 with `gregale debug issue token revoke TOKEN_ID --app exports`. Tokens can expire at
 most 90 days after creation. The optional `--environment` must match a project
 release environment; `application` is the default namespace for standalone apps.
+A token keeps working after the app is renamed, through either slug, as long as no
+other app has taken the old one.
 
 Node:
 
@@ -29,7 +40,7 @@ import { createIssueReporter } from '@gregale/sdk-node/preview';
 const issues = createIssueReporter({
   baseURL: process.env.GREGALE_API_URL!,
   app: 'exports',
-  token: process.env.GREGALE_ISSUE_TOKEN!,
+  // Omit token on Gregale; set GREGALE_ISSUE_TOKEN (or pass token) elsewhere.
 });
 try {
   await generateExport();
@@ -46,7 +57,7 @@ Python:
 ```python
 from faas_sdk.preview import IssueReporter
 
-issues = IssueReporter(api_url, "exports", reporting_token)
+issues = IssueReporter(api_url, "exports")  # token optional on Gregale
 try:
     generate_export()
 except Exception as error:
@@ -62,7 +73,7 @@ Go:
 issues, err := preview.NewIssueReporter(preview.IssueReporterOptions{
 	BaseURL: os.Getenv("GREGALE_API_URL"),
 	App:     "exports",
-	Token:   os.Getenv("GREGALE_ISSUE_TOKEN"),
+	// Token is optional on Gregale; GREGALE_ISSUE_TOKEN is read when it is empty.
 })
 if err != nil {
 	return err
@@ -118,13 +129,16 @@ retained for the occurrence retention period, rather than indefinitely.
 
 Export exception telemetry to
 `POST /v1/apps/{slug}/issue-events/otlp/traces` or `/otlp/logs`, using the same
-deployment-bound bearer token and `Content-Type: application/json`.
-These endpoints accept OTLP JSON, not binary protobuf. Trace exports extract
+deployment-bound bearer token. Both OTLP/HTTP encodings are accepted:
+binary protobuf (`Content-Type: application/x-protobuf`, the SDK exporters'
+default) and JSON (`application/json`); the response uses the request's
+encoding. Trace exports extract
 `exception` and `http.server.request.exception` span events. Log exports extract
 records with `exception.type` or `exception.message`. Standard exception type,
 message, and stacktrace attributes are supported. Optional `gregale.request_id`,
 `gregale.invocation_id`, and `gregale.issue.event_id` attributes supply correlation
-or an explicit UUID. Unrelated logs/spans/resource tags are ignored.
+or an explicit UUID; a malformed optional `gregale.invocation_id` is dropped rather
+than rejecting the record. Unrelated logs/spans/resource tags are ignored.
 For HTTP fallback grouping, trace exports use `http.route` and integer
 `http.response.status_code` (or the older `http.status_code`) on the span;
 exception event attributes override span attributes. Log exports can provide
@@ -145,7 +159,7 @@ stable, unique UUID for each occurrence; without it the receiver cannot distingu
 an independently sent identical record from a retry. Batch order and composition
 must remain unchanged across retries when relying on generated IDs. Permanently
 invalid records are reported in OTLP `partialSuccess` while valid records are
-stored; all exception events within a span are accepted or rejected together.
+stored; its `errorMessage` lists the distinct rejection reasons with counts; all exception events within a span are accepted or rejected together.
 Transient failures return a retryable response. Earlier accepted records may
 already be stored, and an unchanged export retry safely deduplicates them.
 Partial rejections increment the issue-ingestion outcome counters; `invalid`
@@ -158,7 +172,10 @@ retryable response immediately. Retry the unchanged batch as capacity or artifac
 become available.
 Exception events within a single span remain atomic and must fit together within
 the available quota.
-Each export is capped at 64 KiB and 32 exception events. Configure an exception log exporter
+Each export is capped at 4 MiB and 512 exception records, the OpenTelemetry
+batch processors' default batch size. apid commits them in atomic chunks of 32;
+records beyond 512 are reported as rejected in `partialSuccess` instead of failing
+the export, so lower the exporter's batch size if you see that reason. Configure an exception log exporter
 or independent reporting helper when trace sampling would omit failures: a
 server cannot recover an exception that instrumentation never exported.
 
@@ -172,14 +189,30 @@ gregale debug issue list --app exports --assignee me
 gregale debug issue list --app exports --assignee unassigned
 gregale debug issue list --app exports --sort impact
 gregale debug issue list --app exports --sort impact --min-customers 3
+gregale debug issue list --app exports --all
 gregale debug issue get ISSUE_ID --app exports
+gregale debug issue get ISSUE_ID --app exports --since 7d
 gregale debug issue assign ISSUE_ID --app exports --assignee ACCOUNT_ID
+gregale debug issue assign ISSUE_ID --app exports --assignee me
 gregale debug issue resolve ISSUE_ID --app exports --release FIXED_DEPLOYMENT_ID
 gregale debug issue reopen ISSUE_ID --app exports
 gregale debug issue ignore ISSUE_ID --app exports --until 2026-10-02T12:00:00Z
+gregale debug issue ignore ISSUE_ID --app exports --until 7d
+gregale debug issue delete ISSUE_ID --app exports --yes
+gregale debug issue frequency get --app exports
+gregale debug issue frequency set --app exports --rules-file frequency.json
 gregale debug issue merge SOURCE_ISSUE_ID --app exports --target DESTINATION_ISSUE_ID
 gregale debug issue split CANONICAL_ISSUE_ID --app exports --member ORIGINAL_ISSUE_ID
 ```
+
+A resolved issue regresses when it recurs in a release newer than the fix, or in
+an older release that is serving again after the fix was rolled back. An older
+release still draining beside the live fix does not reopen it.
+
+`get` shows the last 24 hours of evidence; `--since` takes an RFC3339 time or a
+duration such as `7d`. `list` returns one page unless you pass `--all` or
+`--limit N`. Ignoring takes `--until` as a time or a duration, at most 90 days
+ahead. `delete` removes the issue and its retained events and needs `--yes`.
 
 Use `--assignee me`, `--assignee unassigned`, or an account UUID to narrow
 the CLI list. The dashboard provides Mine and Unassigned owner views and shows
@@ -266,8 +299,25 @@ issue was ignored or suppress explicit lifecycle webhooks such as `issue.ignored
 Issue identity survives deployments. Grouping removes line numbers and known
 container/build roots but preserves source directories and function names.
 Use an explicit fingerprint for unsupported or unstable stack representations.
-HTTP 5xx observations are a separate source from instrumented exceptions and
-may produce a separate issue for the same incident. Updated gateways assign a
+HTTP 5xx observations are a separate source from instrumented exceptions.
+They group by status and error class per app (`http-status-v1`, grouping
+version 4), across routes and methods: one failing handler or backend is one
+issue, titled for example `HTTP 500 Internal Server Error from the app`. The
+issue's detail lists its busiest routes (`routes`, at most 20) with their
+counts; a split rule on `route` separates a route that fails for a different
+reason. A 502, 503 or 504 the app itself returned has the `upstream_5xx`
+class and its own issue (`… from the app (a service it calls failed)`): the
+app's proxy or client could not reach something it depends on. A 5xx the app
+never began to answer is Gregale's (`wake_failed`) and opens no issue.
+HTTP issues recorded before this grouping keep their version-1 identity
+(route, status and class); new occurrences open version-4 issues.
+When the app's SDK reported an exception for the same request ID, the
+gateway's 5xx for that request joins the exception's issue and is not counted
+again (ingestion outcome `attached_exception`). apid holds each gateway record
+until ten seconds after its request so that the app's report, which the SDKs
+send at once, usually arrives first; at most 4,096 records (256 per app) wait,
+and past that bound a record is recorded without waiting. A report arriving
+later than that leaves both issues. Updated gateways assign a
 unique ID to each emitted record, independent of a caller-supplied request ID.
 Older gateways retain their previous request-ID-based deduplication until they
 are upgraded. New gateways keep per-millisecond counts in folded 5xx records,
@@ -882,6 +932,19 @@ splitting an original member restores its own receipt. Expiry does not send an
 alert by itself. Frequency/customer-impact alerts, reminders, tracker notices and
 raw lifecycle webhooks keep their existing independent policies.
 
+### Customer impact
+
+Customer counts (`--sort impact`, `--min-customers`, the impact alert and the
+customer threshold of compound rules) count only *verified* customers: requests
+that Gregale itself authenticated. An occurrence gets a customer identity when its
+request carried a Gregale API consumer key (`gregale api consumer`) or a platform
+tenant credential, and the request is matched by its request ID or trace ID.
+Apps that authenticate their own users (sessions, their own API keys, an external
+identity provider) have no verified customers: every event is unattributed, the
+CLI shows `unavailable` instead of `0`, and customer thresholds never fire. For
+those apps use event-only rules: frequency alerts, or compound rules with
+`minimum_customers: 0`.
+
 ### Compound alerts: frequency and verified customer impact
 
 Compound rules require **both** an event threshold and a verified distinct-customer
@@ -900,7 +963,8 @@ The dashboard's **Compound alerts** page supports editing, removing and previewi
 unsaved rules. CLI save/remove preserves other rules and requires the current
 revision. API `GET|PUT /v1/apps/{slug}/issue-compound-alert-policy` reads or replaces
 the entire policy; use an empty rules array to clear it. Stale writes return 409.
-Up to ten rules are supported, with 1–100,000 events, 1–10,000 verified customers,
+Up to ten rules are supported, with 1–100,000 events, 0–10,000 verified customers
+(0 makes the rule event-only),
 60–86,400-second windows and 60–604,800-second cooldowns.
 
 `POST /v1/apps/{slug}/issue-compound-alert-policy/preview` accepts an existing
@@ -978,8 +1042,11 @@ PostgreSQL allows 1 MiB for its expanded JSONB text representation.
 Accepted timestamps must fall inside retention and within five minutes of the
 server's clock. Future timestamps within that allowance are stored at receipt
 time, so alert windows can evaluate them immediately. Limits are enforced
-transactionally across API replicas. The retained-event cap and minute limits
-return 429 with `Retry-After: 60`;
+transactionally across API replicas. A full retained-event store never refuses
+new failures: the app's oldest retained events are evicted to make room, so a
+noisy issue cannot hide new issues or regressions. Issue counters keep
+growing; only the stored evidence is trimmed. The events-per-minute limit
+returns 429 with `Retry-After: 60`;
 other storage quotas return 409. The Node, Python and Go reporters retry 429
 responses and 503 responses, honoring any `Retry-After` delay up to one day. Queues remain bounded and
 in memory: a long period at capacity can still cause overflow or shutdown loss.
@@ -987,8 +1054,10 @@ Limit problems include the bound, attempted count, and documentation URL. The
 first new write per app after the retained-event counter migration initializes
 the counter with a one-time scan; subsequent writes use database-maintained
 counts and perform bounded expired-event cleanup.
-Resolved, ignored, and linked original identities still count toward the issues-per-app limit because
-their identity and release history are retained. To reclaim capacity, an authorized app writer can call
+Open issues, and any issue that still has retained events, count toward the issues-per-app limit.
+Resolved and ignored issues whose events have aged out stop counting but stay, so a recurrence still
+regresses them. Stored groups are bounded at four times the plan limit; beyond that the least recently
+seen closed group without events, links, split branches or tickets is removed. To reclaim capacity, an authorized app writer can call
 `DELETE /v1/apps/{slug}/issues/{issue_id}`. Deletion permanently removes the
 selected standalone issue, retained occurrences, release history, activity,
 and attached issue metadata. Split linked groups and remove derived branches
@@ -1043,6 +1112,11 @@ matching does not recognize every possible sensitive value.
 Debugger links resolve only scoped, unambiguous retained request telemetry. A
 request ID can resolve through a unique retained journal entry with a trace ID;
 without an exact retained trace, the link remains absent.
+Where gateways keep the request-ID journal on their own node
+(`local_request_id_journal`), issue detail resolves the newest three unlinked
+occurrences per page the way `gregale debug request` does, asking the
+gateways; a link is kept only when the request ran on the occurrence's
+deployment and, if the occurrence has a trace ID, on that trace.
 Missing evidence is shown explicitly. Request telemetry does not retain bodies,
 so issue metadata cannot automatically reproduce an exception. Use the existing
 sanitized replay corpus and a private environment with appropriate secrets and
@@ -1301,9 +1375,13 @@ reporter.captureException(error, context.snapshot());
 ```
 
 Capture freezes the evidence for retries. The collector keeps the latest 16 entries, with messages bounded to 256 UTF-8 bytes. The server sanitizes messages and discards entries older than one hour relative to the exception. The dashboard displays reported breadcrumbs, tags, and dropped counts. These are reported observations, not a complete request history.
-The reporters discard invalid breadcrumbs, including timestamps more than five
-minutes after the exception, and include them in the dropped count, so malformed
-optional context does not discard the exception.
+The reporters and the server discard invalid breadcrumbs, including timestamps
+more than five minutes after the exception, and include them in the dropped count,
+so malformed optional context never discards the exception. The server keeps the
+latest 16 breadcrumbs of a larger list, maps common level names (`warn`, `fatal`,
+`trace`) onto `debug`/`info`/`warning`/`error` and unknown categories onto `custom`,
+keeps the deepest cause when more than 8 are reported (marking the chain incomplete),
+and drops tags beyond 16.
 
 Allowed operational tag keys are `component`, `operation`, `feature_flag`, `feature_variant`, `dependency`, `region`, `job_type`, `workflow`, `state`, `error_class`, `release_channel`, and `runtime`. Values are sanitized to 128 UTF-8 bytes; unknown keys are discarded. Tags never establish verified customer identity and do not change grouping.
 

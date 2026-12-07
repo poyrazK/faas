@@ -33,9 +33,8 @@ func (h *Handler) Fork(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	src, err := h.Store.Sandbox(r.Context(), acct.ID, r.PathValue("id"))
-	if err != nil {
-		api.WriteProblem(w, h.problem(acct, "sandbox.fork", err))
+	src, ok := h.executionSandbox(w, r, acct, "sandbox.fork")
+	if !ok {
 		return
 	}
 	admission, prob := h.forkAdmission(acct, src, body)

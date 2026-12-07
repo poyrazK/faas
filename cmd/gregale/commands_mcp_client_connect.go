@@ -92,7 +92,7 @@ func cmdMCPConnect(args []string) int {
 	ci := fs.Bool("ci", false, "set up an agent in GitHub Actions: mint an agent key, store it as a repository secret with gh, write a workflow")
 	repo := fs.String("repo", "", "GitHub repository for --ci, OWNER/NAME (default: the current clone's)")
 	scopes := fs.String("scopes", api.ScopeAgent+","+api.ScopeDeployWrite, "agent key scopes for --ci")
-	approvals := fs.String("approvals", "", "kinds of action the --ci key needs approval for (default: every kind; none to act alone)")
+	approvals := fs.String("approvals", "", "kinds of action the --ci key needs approval for (default: the account's, billing only unless changed; all; none)")
 	flags, positional := splitArgsForFlags(args, "project", "headless", "force", "dry-run", "yes", "check", "ci")
 	if err := fs.Parse(flags); err != nil || len(positional) != 0 {
 		PrintUsage(os.Stderr, mcpConnectUsage, "mcp")

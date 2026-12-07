@@ -42,6 +42,8 @@ func cmdMCP(args []string) int {
 		return cmdMCPConnections(args[1:])
 	case "approval-channels":
 		return cmdMCPApprovalChannels(args[1:])
+	case "approval-defaults":
+		return cmdMCPApprovalDefaults(args[1:])
 	case "serve":
 		return cmdMCPServe(args[1:])
 	case "init":

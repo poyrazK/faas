@@ -12,6 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -92,6 +93,43 @@ func TestIdempotent_KeyIsScopedToEndpoint(t *testing.T) {
 	}
 	if got := runs.Load(); got != 3 {
 		t.Fatalf("handler ran %d times, want 3 (one per endpoint)", got)
+	}
+}
+
+func TestIdempotentSandboxCreatesSeparateAppReadReceipts(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	account := *e.Acct()
+	deploy := &state.APIKey{ID: "deploy", Scopes: []string{api.ScopeDeployWrite}}
+	deployWithRead := &state.APIKey{ID: "deploy-with-read", Scopes: []string{api.ScopeDeployWrite, api.ScopeAppsRead}}
+	for _, path := range []string{"/v1/sandboxes", "/v1/sandboxes:batch_create"} {
+		t.Run(path, func(t *testing.T) {
+			calls := 0
+			h := (*e.S()).Idempotent(func(w http.ResponseWriter, _ *http.Request, _ state.Account) {
+				calls++
+				apidserver.WriteJSON(w, http.StatusCreated, map[string]int{"call": calls})
+			})
+			for _, tc := range []struct {
+				key      *state.APIKey
+				wantCall int
+				replayed bool
+			}{
+				{deployWithRead, 1, false},
+				{deploy, 2, false},
+				{deployWithRead, 1, true},
+				{deploy, 2, true},
+			} {
+				req := httptest.NewRequest(http.MethodPost, path, nil)
+				req.Header.Set("Idempotency-Key", "create-retry")
+				req = req.WithContext(middleware.WithPrincipal(req.Context(), account, tc.key, nil))
+				rec := httptest.NewRecorder()
+				h(rec, req, account)
+				var body struct{ Call int }
+				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusCreated ||
+					body.Call != tc.wantCall || (rec.Header().Get("Idempotent-Replayed") == "true") != tc.replayed {
+					t.Fatalf("receipt for %q = %d %s, headers %v, parse error %v", tc.key.ID, rec.Code, rec.Body, rec.Header(), err)
+				}
+			}
+		})
 	}
 }
 
@@ -260,6 +298,24 @@ func TestIdempotencyReleasePhaseRefusalIsRetryable(t *testing.T) {
 	for _, body := range []string{`{"code":"validation_failed"}`, `{"code":"app_manifest_invalid"}`, `not-json`} {
 		if !apidserver.IdempotencyResponseReplayable(http.StatusUnprocessableEntity, []byte(body)) {
 			t.Errorf("unrelated 422 lost replay behavior: %s", body)
+		}
+	}
+}
+
+func TestIdempotencySandboxPreparationIsRetryable(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		code   string
+		replay bool
+	}{
+		{http.StatusConflict, api.CodeSandboxBootImageUnavailable, false},
+		{http.StatusUnprocessableEntity, api.CodeSandboxCLIAppGrantsDisabled, false},
+		{http.StatusConflict, api.CodeConflict, true},
+		{http.StatusUnprocessableEntity, api.CodeSandboxUnsupported, true},
+	} {
+		body := []byte(`{"code":"` + tc.code + `"}`)
+		if got := apidserver.IdempotencyResponseReplayable(tc.status, body); got != tc.replay {
+			t.Errorf("replayable(%d, %s) = %t, want %t", tc.status, tc.code, got, tc.replay)
 		}
 	}
 }

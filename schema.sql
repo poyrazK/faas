@@ -10689,7 +10689,9 @@ BEGIN
     event_payload := jsonb_build_object(
         'app_id', NEW.app_id,
         'deployment_id', NEW.id,
-        'status', NEW.status
+        'status', NEW.status,
+        'environment', CASE WHEN COALESCE(NULLIF(NEW.scope, ''), 'default') IN ('default', 'production')
+                            THEN 'production' ELSE NEW.scope END
     );
     IF NEW.status = 'failed' THEN
         event_payload := event_payload || jsonb_strip_nulls(jsonb_build_object(
@@ -22369,6 +22371,21 @@ END $$;
 
 
 --
+-- Name: guard_sandbox_boot_artifacts(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_sandbox_boot_artifacts() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    PERFORM require_retained_layer_artifact(NEW.pinned_template_rootfs_key);
+    PERFORM require_retained_layer_artifact(NEW.pinned_registry_rootfs_key);
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: guard_scoped_alert_rule_state(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -25599,6 +25616,20 @@ BEGIN
         )::text
     );
     RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: notify_sandbox_session_claimable(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.notify_sandbox_session_claimable() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    PERFORM pg_notify('sandbox_session_claimable', '');
+    RETURN NULL;
 END;
 $$;
 
@@ -35770,6 +35801,26 @@ ALTER TABLE public.account_abuse_strikes ALTER COLUMN id ADD GENERATED ALWAYS AS
 
 
 --
+-- Name: account_agent_approval_defaults; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.account_agent_approval_defaults (
+    account_id uuid NOT NULL,
+    categories text[] DEFAULT '{}'::text[] NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT account_agent_approval_defaults_categories_check CHECK ((categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text, 'undo'::text])),
+    CONSTRAINT account_agent_approval_defaults_updated_at_check CHECK (isfinite(updated_at))
+);
+
+
+--
+-- Name: TABLE account_agent_approval_defaults; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.account_agent_approval_defaults IS 'ADR-20261104140058 amendment 2026-12-06: the approval categories of an account''s agent connections that chose none; apid is the only writer.';
+
+
+--
 -- Name: account_async_quota; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -38071,7 +38122,7 @@ CREATE TABLE public.api_key_approval_categories (
     key_id uuid NOT NULL,
     categories text[] NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT api_key_approval_categories_categories_check CHECK ((categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text]))
+    CONSTRAINT api_key_approval_categories_categories_v2_check CHECK ((categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text, 'undo'::text]))
 );
 
 
@@ -59245,7 +59296,7 @@ CREATE TABLE public.org_agent_policies (
     approval_categories text[] DEFAULT '{}'::text[] NOT NULL,
     max_agent_budget_cents bigint,
     CONSTRAINT org_agent_policies_allowed_scopes_check CHECK ((allowed_scopes <@ ARRAY['deploy:write'::text, 'secrets:request'::text, 'storage:manage'::text, 'postgres:manage'::text])),
-    CONSTRAINT org_agent_policies_approval_categories_check CHECK ((approval_categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text]))
+    CONSTRAINT org_agent_policies_approval_categories_v2_check CHECK ((approval_categories <@ ARRAY['delete'::text, 'production'::text, 'credentials'::text, 'billing'::text, 'undo'::text]))
 );
 
 
@@ -69266,6 +69317,7 @@ CREATE TABLE public.sandbox_browser_profiles (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     last_used_at timestamp with time zone DEFAULT now() NOT NULL,
     kind text DEFAULT 'browser'::text NOT NULL,
+    requires_app_read boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_browser_profiles_bytes_check CHECK ((bytes >= 0)),
     CONSTRAINT sandbox_browser_profiles_generation_check CHECK ((generation >= 0)),
     CONSTRAINT sandbox_browser_profiles_kind_check CHECK ((kind = ANY (ARRAY['browser'::text, 'desktop'::text]))),
@@ -69362,6 +69414,18 @@ CREATE TABLE public.sandbox_browser_recordings (
 --
 
 COMMENT ON TABLE public.sandbox_browser_recordings IS 'ADR-20261201081510 browser session recordings; agentd inserts, updates and deletes rows; apid sets delete_requested_at.';
+
+
+--
+-- Name: sandbox_cli_apps; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_cli_apps (
+    sandbox_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    issuer_key_id uuid,
+    issued_by_account_session boolean DEFAULT false NOT NULL
+);
 
 
 --
@@ -69625,6 +69689,13 @@ CREATE TABLE public.sandbox_sessions (
     user_agent text,
     browser_capture_bodies boolean DEFAULT false NOT NULL,
     browser_dialogs text,
+    placed_instance_id text,
+    requires_app_read boolean DEFAULT false NOT NULL,
+    pinned_template_rootfs_key text,
+    pinned_template_start_cmd text,
+    pinned_template_ready_cmd text,
+    pinned_template_ready_timeout_s integer,
+    pinned_registry_rootfs_key text,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
@@ -69823,6 +69894,7 @@ CREATE TABLE public.sandbox_workspace_snapshots (
     delete_requested_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     ready_at timestamp with time zone,
+    requires_app_read boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_workspace_snapshots_check CHECK (((bytes IS NULL) OR ((bytes >= 0) AND (bytes <= reserved_bytes)))),
     CONSTRAINT sandbox_workspace_snapshots_ready_check CHECK (((state = 'ready'::text) = ((ready_at IS NOT NULL) AND (bytes IS NOT NULL) AND (sha256 IS NOT NULL)))),
     CONSTRAINT sandbox_workspace_snapshots_reserved_bytes_check CHECK ((reserved_bytes > 0)),
@@ -73198,6 +73270,14 @@ ALTER TABLE ONLY public.status_incidents ALTER COLUMN id SET DEFAULT nextval('pu
 
 ALTER TABLE ONLY public.account_abuse_strikes
     ADD CONSTRAINT account_abuse_strikes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: account_agent_approval_defaults account_agent_approval_defaults_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.account_agent_approval_defaults
+    ADD CONSTRAINT account_agent_approval_defaults_pkey PRIMARY KEY (account_id);
 
 
 --
@@ -88057,6 +88137,14 @@ ALTER TABLE ONLY public.sandbox_browser_recordings
 
 
 --
+-- Name: sandbox_cli_apps sandbox_cli_apps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_cli_apps
+    ADD CONSTRAINT sandbox_cli_apps_pkey PRIMARY KEY (sandbox_id);
+
+
+--
 -- Name: sandbox_egress_policies sandbox_egress_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -96169,6 +96257,13 @@ CREATE INDEX issue_activity_list_idx ON public.issue_activity USING btree (issue
 
 
 --
+-- Name: issue_events_app_request_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_events_app_request_idx ON public.issue_events USING btree (app_id, ((payload ->> 'request_id'::text)), received_at) WHERE (((payload ->> 'request_id'::text) <> ''::text) AND (COALESCE((payload ->> 'source_kind'::text), 'exception'::text) <> 'http'::text));
+
+
+--
 -- Name: issue_events_attribution_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -101762,6 +101857,20 @@ CREATE INDEX sandbox_actions_undelivered_idx ON public.sandbox_actions USING btr
 
 
 --
+-- Name: sandbox_active_registry_rootfs_pin_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_active_registry_rootfs_pin_idx ON public.sandbox_sessions USING btree (pinned_registry_rootfs_key) WHERE ((pinned_registry_rootfs_key IS NOT NULL) AND (state <> ALL (ARRAY['closed'::text, 'failed'::text, 'expired'::text])));
+
+
+--
+-- Name: sandbox_active_template_rootfs_pin_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_active_template_rootfs_pin_idx ON public.sandbox_sessions USING btree (pinned_template_rootfs_key) WHERE ((pinned_template_rootfs_key IS NOT NULL) AND (state <> ALL (ARRAY['closed'::text, 'failed'::text, 'expired'::text])));
+
+
+--
 -- Name: sandbox_browser_challenge_channels_channel_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -101850,6 +101959,13 @@ CREATE INDEX sandbox_browser_recordings_delete_idx ON public.sandbox_browser_rec
 --
 
 CREATE INDEX sandbox_browser_recordings_expires_idx ON public.sandbox_browser_recordings USING btree (expires_at) WHERE (expires_at IS NOT NULL);
+
+
+--
+-- Name: sandbox_cli_apps_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_cli_apps_app_idx ON public.sandbox_cli_apps USING btree (app_id);
 
 
 --
@@ -111121,6 +111237,27 @@ CREATE TRIGGER runtime_upgrade_verification_guard BEFORE INSERT OR UPDATE ON pub
 
 
 --
+-- Name: sandbox_sessions sandbox_boot_artifact_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_boot_artifact_guard BEFORE INSERT OR UPDATE OF pinned_template_rootfs_key, pinned_registry_rootfs_key ON public.sandbox_sessions FOR EACH ROW EXECUTE FUNCTION public.guard_sandbox_boot_artifacts();
+
+
+--
+-- Name: sandbox_sessions sandbox_session_claimable_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_session_claimable_notify AFTER INSERT ON public.sandbox_sessions FOR EACH ROW WHEN ((new.state = 'queued'::text)) EXECUTE FUNCTION public.notify_sandbox_session_claimable();
+
+
+--
+-- Name: sandbox_sessions sandbox_session_claimable_update_notify; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_session_claimable_update_notify AFTER UPDATE OF state, resume_requested_at ON public.sandbox_sessions FOR EACH ROW WHEN (((old.state <> ALL (ARRAY['starting'::text, 'resuming'::text])) AND (((new.state = 'queued'::text) AND (old.state <> 'queued'::text)) OR ((new.state = 'paused'::text) AND (new.resume_requested_at IS NOT NULL) AND ((old.state <> 'paused'::text) OR (old.resume_requested_at IS NULL)) AND ((new.resume_not_before IS NULL) OR (new.resume_not_before <= now())))))) EXECUTE FUNCTION public.notify_sandbox_session_claimable();
+
+
+--
 -- Name: exclusive_work_effects scenario_action_sealed_effect_fence; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -112252,6 +112389,14 @@ CREATE TRIGGER zz_retired_workload_execution BEFORE INSERT OR UPDATE ON public.t
 --
 
 CREATE TRIGGER zz_workload_retirement_source_lifecycle BEFORE DELETE OR UPDATE ON public.environment_git_sources FOR EACH ROW EXECUTE FUNCTION public.guard_workload_retirement_source_lifecycle();
+
+
+--
+-- Name: account_agent_approval_defaults account_agent_approval_defaults_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.account_agent_approval_defaults
+    ADD CONSTRAINT account_agent_approval_defaults_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
@@ -129756,6 +129901,22 @@ ALTER TABLE ONLY public.sandbox_browser_recording_segments
 
 ALTER TABLE ONLY public.sandbox_browser_recordings
     ADD CONSTRAINT sandbox_browser_recordings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_cli_apps sandbox_cli_apps_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_cli_apps
+    ADD CONSTRAINT sandbox_cli_apps_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_cli_apps sandbox_cli_apps_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_cli_apps
+    ADD CONSTRAINT sandbox_cli_apps_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

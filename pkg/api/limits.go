@@ -85,6 +85,13 @@ const (
 	SecretVersionsPerKey       = 10
 )
 
+// Command cron defaults: what a command cron gets when --timeout-seconds or
+// --max-output-bytes is omitted (the crons table's column defaults).
+const (
+	CronCommandDefaultTimeoutSeconds = 600
+	CronCommandDefaultMaxOutputBytes = 1 << 20
+)
+
 // Pipeline limits bound durable orchestration independently of Run concurrency.
 const (
 	ExecutionPipelineReuseRetention     = 24 * time.Hour
@@ -5188,6 +5195,31 @@ func SizeVCPUs(ramMB int) int {
 func SizeCPUWeight(ramMB int) int {
 	return min(SizeCPUWeightMax, max(1, ramMB/16))
 }
+
+// Sandbox sessions share compute nodes with apps (ADR-20261205174347
+// amendment 2). vmmd launches every session VM in faas-tenant-sandbox.slice,
+// a sibling of the per-plan tenant sub-slices, so under CPU contention all
+// sessions together get SandboxSliceCPUWeight against each plan sub-slice's
+// TenantPlanSliceCPUWeight, and an app's wake and requests win over a
+// session's install or build. An idle host still lets a session use its whole
+// quota. While any session starts (boot, restore, readiness) vmmd raises the
+// slice to SandboxSliceStartupCPUWeight, a plan sub-slice's share, and lowers
+// it again once the last start is done, at most SandboxStartBoostMax after
+// each start.
+const (
+	// TenantPlanSliceCPUWeight is every faas-tenant-<plan>.slice's
+	// cpu.weight (roles/systemd_slices faas_tenant_plan_slice_cpu_weight).
+	TenantPlanSliceCPUWeight = 16
+	// SandboxSliceCPUWeight is faas-tenant-sandbox.slice's steady
+	// cpu.weight: an eighth of one plan sub-slice.
+	SandboxSliceCPUWeight = 2
+	// SandboxSliceStartupCPUWeight is the slice's cpu.weight while a
+	// session starts.
+	SandboxSliceStartupCPUWeight = TenantPlanSliceCPUWeight
+	// SandboxStartBoostMax bounds how long one start holds the startup
+	// weight, so a start whose readiness never comes cannot keep it.
+	SandboxStartBoostMax = 30 * time.Second
+)
 
 // Snapshot refresh after a release (ADR-20261106214916). schedd's
 // `snapshot_refresh` runtime config is off, shadow (find and count the
@@ -12623,6 +12655,14 @@ const (
 	SandboxPreviewConnsPerSession = 32
 )
 
+// Sandbox CLI requests are limited per sandbox, with a separate database
+// concurrency budget to leave connections available for control-plane work.
+const (
+	SandboxCLIRequestsPerSecond = 4
+	SandboxCLIRequestBurst      = 8
+	SandboxCLIDBConcurrency     = 2
+)
+
 var (
 	// AgentsPerAccount caps the agents an account defines.
 	AgentsPerAccount = [4]int{0, 10, 50, 200}
@@ -17526,6 +17566,12 @@ const (
 	IssueCursorMaxBytes   = 2048
 	IssueMaxTokenLifetime = 90 * 24 * time.Hour
 	IssueMaxClockSkew     = 5 * time.Minute
+	// IssueRegressionClockSkew is how far a reporter's clock may lag apid's
+	// before an occurrence after a resolve reads as late delivery (r125).
+	IssueRegressionClockSkew = time.Second
+	// IssueIngestUnavailableRetryAfter is the Retry-After apid sends when an
+	// ingest credential cannot be checked because the store is unavailable.
+	IssueIngestUnavailableRetryAfter = 5 * time.Second
 	// IssueHTTPBatchMaxCount bounds the weight of one gateway aggregation.
 	IssueHTTPBatchMaxCount int64 = 1_000_000_000
 )
@@ -17601,6 +17647,13 @@ const IssueMaintenanceBatch = 1000
 const IssueMaintenanceInterval = time.Minute
 const IssueIngestPurgeBatch = 100
 
+// IssueGroupRowsCapMultiplier bounds stored issue groups per app at this
+// multiple of the plan's issue cap. Only open issues and issues with
+// retained events count against the cap itself; closed groups whose
+// evidence aged out stay for regression matching until this ceiling, where
+// the least recently seen of them are pruned.
+const IssueGroupRowsCapMultiplier = 4
+
 // Attribution scans return complete payloads. Bound each page by bytes as
 // well as rows so valid source-mapped events fit within apid's memory budget.
 const IssueAttributionBatch = 50
@@ -17618,6 +17671,18 @@ const IssueAttributionReviewBudget = 5 * time.Second
 // invocation has no evidence to wait for and is checked once.
 const IssueAttributionRetryWindow = time.Hour
 const IssueMaxBatchEvents = 32
+
+// IssueOTLPExportMaxEvents bounds exception records in one OTLP export. It
+// matches the OpenTelemetry batch processors' default batch size (512);
+// apid commits them in IssueMaxBatchEvents-sized atomic chunks, and records
+// beyond it are reported as rejected rather than failing the export.
+const IssueOTLPExportMaxEvents = 512
+
+// IssueOTLPExportMaxBytes bounds one OTLP/HTTP export body. Exporters send
+// every log record of a batch, not only exceptions, so a single event's
+// IssueEventMaxBytes is far too small; 4 MiB matches the collector's default
+// receive limit.
+const IssueOTLPExportMaxBytes = 4 << 20
 
 // DeploymentTrafficPercentTotal is the complete serving traffic weight.
 const DeploymentTrafficPercentTotal = 100
@@ -21549,6 +21614,19 @@ const (
 // /run/secrets (ADR-20261023090000). guest-init sizes the tmpfs it mounts
 // there from it and the largest plan's SecretValueMaxBytes.
 const SecretFilesMax = 16
+
+// ConfigFilesMax caps the Compose configs one service bakes into its app
+// layer (ADR-20261206120000). ConfigFileMaxBytes caps one file and
+// ConfigFilesTotalMaxBytes all of a service's files together, and
+// ConfigFileTargetMaxLen the length of a target path: they travel
+// in the app's manifest, so they are sized for configuration files
+// (nginx.conf, prometheus.yml), not data. Larger files belong in the image.
+const (
+	ConfigFilesMax           = 32
+	ConfigFileTargetMaxLen   = 1024
+	ConfigFileMaxBytes       = 64 << 10
+	ConfigFilesTotalMaxBytes = 256 << 10
+)
 
 // Public build configuration is intentionally limited to reviewed URL values.
 const (

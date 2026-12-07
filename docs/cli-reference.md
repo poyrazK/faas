@@ -4021,6 +4021,40 @@ Use --restart to apply them now.
 
 With --plain the pairs stay readable; a value that looks like a credential stops the push.
 
+### env import
+
+Import secrets from Doppler, 1Password, AWS Secrets Manager or Vault, sealed
+
+`gregale env import [--app <slug>] [--env <SCOPE>] [--project-env <PROJECT/ENV>] [--secret-group <NAME>] [--org <ORG>] [--overwrite] [--only <KEYS>] [--prefix <PREFIX>] [--skip-invalid] [--key <NAME>] [--restart] [--dry-run] <source>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked context) |  |
+| `--env <SCOPE>` | env scope (defaults to linked project environment) (also --scope) |  |
+| `--project-env <PROJECT/ENV>` | import into a project environment |  |
+| `--secret-group <NAME>` | import into an existing secret group |  |
+| `--org <ORG>` | organization that owns the secret group |  |
+| `--overwrite` | replace keys that already exist (old value stays in history) |  |
+| `--only <KEYS>` | import just these comma-separated keys (after --prefix) |  |
+| `--prefix <PREFIX>` | prepend this to every imported key |  |
+| `--skip-invalid` | skip source keys that are not valid Gregale keys |  |
+| `--key <NAME>` | store a whole AWS secret string under this key |  |
+| `--restart` | restart the app, or the group&#39;s linked apps, after importing |  |
+| `--dry-run` | show what would be created, skipped or overwritten |  |
+
+Examples:
+
+```sh
+gregale env import doppler:shop/prd --app my-api --dry-run
+gregale env import op://Production/stripe --secret-group stripe-live
+gregale env import aws-sm:prod/my-api --app my-api --env production --restart
+gregale env import vault:secret/shop --project-env shop/staging
+```
+
+Runs the provider&#39;s own CLI with your login; Gregale never stores provider credentials.
+
+Existing keys are skipped unless --overwrite; --dry-run shows the plan without writing.
+
 ### env diff
 
 Render the env-diff matrix (presence / value-equality across scopes)
@@ -9085,7 +9119,7 @@ List, re-key or delete a function&#39;s inbound webhook endpoints
 
 update reads the provider&#39;s new signing secret from stdin or a variable, never an argument.
 
-A redeploy also applies a changed signing_secret_env value.
+A redeploy replaces an existing endpoint&#39;s signing secret with its signing_secret_env value only when GREGALE_APPLY_WEBHOOK_SECRETS=1 is set; otherwise use update.
 
 #### webhook inbound list
 
@@ -10181,7 +10215,7 @@ Add Gregale&#39;s hosted MCP server to your agents
 | `--ci` | set up an agent in GitHub Actions: key, repository secret, workflow |  |
 | `--repo <OWNER/NAME>` | GitHub repository for --ci (default: the current clone&#39;s) |  |
 | `--scopes <LIST>` | agent key scopes for --ci (default agent,deploy:write) |  |
-| `--approvals <LIST>` | kinds of action the --ci key needs approval for (default every kind; none) |  |
+| `--approvals <LIST>` | kinds of action the --ci key needs approval for (default: the account&#39;s, billing only unless changed; all; none) |  |
 
 Examples:
 
@@ -12460,6 +12494,66 @@ Save a reviewed environment policy with revision CAS
 | `--env <SCOPE>` | environment (default default) (also --scope) |  |
 | `--file <PATH>` | reviewed policy JSON | required |
 
+### mcp approval
+
+get · set
+
+#### mcp approval get
+
+Show or choose what your agents ask a person to approve
+
+`gregale mcp approval get [--set <LIST>] [--reset] [<list>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <LIST>` | kinds of action to approve: delete, production, credentials, billing, undo, all or none |  |
+| `--reset` | return to the platform default (billing only) |  |
+
+Examples:
+
+```sh
+gregale mcp approval get
+gregale mcp approval set delete,production,billing
+gregale mcp approval set all
+gregale mcp approval set --reset
+```
+
+By default an agent asks a person only before billing changes; everything else it does without waiting. Choose more here for every agent of the account that did not choose its own, existing ones included.
+
+Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production or delete is chosen.
+
+An organization&#39;s approval floor and an agent&#39;s monthly budget still apply whatever you choose.
+
+Changing it needs an admin credential; an agent key cannot.
+
+#### mcp approval set
+
+Show or choose what your agents ask a person to approve
+
+`gregale mcp approval set [--set <LIST>] [--reset] [<list>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <LIST>` | kinds of action to approve: delete, production, credentials, billing, undo, all or none |  |
+| `--reset` | return to the platform default (billing only) |  |
+
+Examples:
+
+```sh
+gregale mcp approval get
+gregale mcp approval set delete,production,billing
+gregale mcp approval set all
+gregale mcp approval set --reset
+```
+
+By default an agent asks a person only before billing changes; everything else it does without waiting. Choose more here for every agent of the account that did not choose its own, existing ones included.
+
+Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production or delete is chosen.
+
+An organization&#39;s approval floor and an agent&#39;s monthly budget still apply whatever you choose.
+
+Changing it needs an admin credential; an agent key cannot.
+
 ### mcp observer
 
 Validate observer credentials, namespace and metric readiness
@@ -12916,7 +13010,7 @@ Create an org API key; the plaintext is shown once
 | `--scopes <SCOPES>` | comma-separated scopes (default admin) |  |
 | `--role <ROLE>` | cap on the organization role the key acts with (default: follows your role) | one of `admin` · `developer` · `viewer` · `billing` |
 | `--projects <SLUG,...>` | limit an agent key to these projects (comma-separated slugs) |  |
-| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, all or none (default all) |  |
+| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, undo, all or none (default: the account&#39;s, billing only unless changed) |  |
 
 #### org key get
 
@@ -13186,7 +13280,7 @@ Mint a new API key
 | `--agent` | a key for a coding agent: adds the agent scope so risky requests ask a person and always-on cost is held to an agent budget (default scopes agent,apps:read,deploy:write) |  |
 | `--scopes <SCOPE,...>` | comma-separated API key scopes; omit for full admin access |  |
 | `--projects <SLUG,...>` | limit an agent key to these projects (comma-separated slugs) |  |
-| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, all or none (default all) |  |
+| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, undo, all or none (default: the account&#39;s, billing only unless changed) |  |
 
 Examples:
 

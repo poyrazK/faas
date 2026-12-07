@@ -74,3 +74,106 @@ func TestSandboxPauseWakesTheHoldingReplica(t *testing.T) {
 		t.Fatal("the paused session's drive did not end")
 	}
 }
+
+// adr: 20261124075005 amendment 21 — a session queued while agentd waits out
+// its claim poll is claimed as its notification arrives.
+func TestSandboxQueuedSessionIsClaimedOnItsNotification(t *testing.T) {
+	_, store := openStore(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	fake := &fakeSandboxSchedd{scripts: map[string]string{}}
+	// An hour's poll: only the notification can claim the session in time.
+	sbx := newSandboxesPoll(t, store, fake, agentd.SandboxConfig{}, time.Minute, time.Hour)
+	ran := make(chan error, 1)
+	go func() { ran <- sbx.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-ran
+	})
+	// The listener subscribes in the background, so a session queued before
+	// its LISTEN lands is missed. Queue one a second until a claim comes:
+	// with an hour's poll only a notification can bring it.
+	var ids []string
+	defer func() {
+		for _, id := range ids {
+			if _, err := store.CloseSandbox(ctx, account, id); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	claimed := func() bool {
+		for _, id := range ids {
+			if sandboxState(t, store, id).State != agentstore.SandboxQueued {
+				return true
+			}
+		}
+		return false
+	}
+	for range 10 {
+		ids = append(ids, queueSandbox(t, store, 600))
+		if heldWithin(time.Second, claimed) {
+			return
+		}
+	}
+	t.Fatal("no queued session was claimed on its notification")
+}
+
+// adr: 20261124075005 amendment 21 — a session schedd refuses for room goes
+// back to the queue without a notification, so the poll paces its retries
+// instead of the replicas claiming it again as fast as they can.
+func TestSandboxRequeuedSessionWaitsForThePoll(t *testing.T) {
+	_, store := openStore(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	fake := &fakeSandboxSchedd{scripts: map[string]string{"*": "full"}}
+	sbx := newSandboxesPoll(t, store, fake, agentd.SandboxConfig{}, time.Minute, time.Hour)
+	ran := make(chan error, 1)
+	go func() { ran <- sbx.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-ran
+	})
+	started := func() int { n, _, _ := fake.counts(); return n }
+	var ids []string
+	defer func() {
+		for _, id := range ids {
+			if _, err := store.CloseSandbox(ctx, account, id); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	// As above: queue until the listener is up and a claim comes.
+	for range 10 {
+		ids = append(ids, queueSandbox(t, store, 600))
+		if heldWithin(time.Second, func() bool { return started() > 0 }) {
+			break
+		}
+	}
+	if started() == 0 {
+		t.Fatal("no queued session was claimed on its notification")
+	}
+	// The claims the wake started end, each refused and requeued.
+	time.Sleep(300 * time.Millisecond)
+	before := started()
+	time.Sleep(time.Second)
+	if after := started(); after != before {
+		t.Fatalf("schedd was asked %d more times within a second of the refusals: requeues woke the claim loop", after-before)
+	}
+	for _, id := range ids {
+		if sb := sandboxState(t, store, id); sb.State != agentstore.SandboxQueued {
+			t.Fatalf("session %s = %s, want queued", id, sb.State)
+		}
+	}
+}
+
+// heldWithin polls cond every 20 ms for up to d and reports whether it held.
+func heldWithin(d time.Duration, cond func() bool) bool {
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return cond()
+}

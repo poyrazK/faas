@@ -41,6 +41,28 @@ type sandboxRunVMM struct {
 	duringWake func(fcvm.SandboxWakeRequest)
 	// wakeErr fails WakeSandbox.
 	wakeErr error
+	// holds and releases count HoldSandboxStart and its releases.
+	holds, releases int
+}
+
+func (v *sandboxRunVMM) HoldSandboxStart(string) func() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.holds++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			v.mu.Lock()
+			defer v.mu.Unlock()
+			v.releases++
+		})
+	}
+}
+
+func (v *sandboxRunVMM) heldStarts() int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.holds - v.releases
 }
 
 func newSandboxRunVMM() *sandboxRunVMM {
@@ -651,5 +673,43 @@ func TestRunSandboxPassesTheWebNetworkMode(t *testing.T) {
 	defer vmm.mu.Unlock()
 	if len(vmm.woken) != 1 || vmm.woken[0].Network != api.SandboxNetworkWeb || !vmm.woken[0].Browser {
 		t.Fatalf("woken %+v; want one web-mode browser wake", vmm.woken)
+	}
+}
+
+// TestRunSandboxHoldsStartUntilBooted: the sandbox slice's startup CPU weight
+// covers the wake and the setup after it, and ends before the session is
+// booted, or when its wake fails (ADR-20261205174347 amendment 2).
+func TestRunSandboxHoldsStartUntilBooted(t *testing.T) {
+	for _, wakeErr := range []error{nil, errors.New("boot failed")} {
+		vmm := newSandboxRunVMM()
+		vmm.wakeErr = wakeErr
+		held := -1
+		vmm.duringWake = func(fcvm.SandboxWakeRequest) { held = vmm.heldStarts() }
+		cli := sandboxRunClientFor(t, vmmdgrpc.NewWithCPUAndNetAndActivity(vmm, wire.NewOpsMetrics("vmmd_sandbox_start_hold_test"), "1.0.0", nil,
+			nil, nil, activity.New(nil)).WithAgentRuns(true))
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		stream, err := cli.RunSandbox(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := stream.Send(sandboxRunStart()); err != nil {
+			t.Fatal(err)
+		}
+		ev, err := stream.Recv()
+		if wakeErr == nil && (err != nil || ev.GetBooted() == nil) {
+			t.Fatalf("first event = %v, %v; want booted", ev, err)
+		}
+		if wakeErr != nil {
+			for err == nil {
+				_, err = stream.Recv()
+			}
+		}
+		if held != 1 {
+			t.Errorf("wake error %v: starts held during the wake = %d, want 1", wakeErr, held)
+		}
+		if n := vmm.heldStarts(); n != 0 {
+			t.Errorf("wake error %v: starts still held once booted or failed = %d, want 0", wakeErr, n)
+		}
+		cancel()
 	}
 }

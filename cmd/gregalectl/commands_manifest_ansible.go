@@ -275,7 +275,7 @@ func renderManifestAnsibleFiles(m *manifest.Manifest, outputDir string) ([]manif
 			// A node-placed gateway's underlay is local: only its own host
 			// is a client (ADR-20261117185346 amendment 2026-12-06). The
 			// manifest may name it with or without the .faas suffix.
-			here := gw.NodePlaced() && (gw.Node == host.Name || gw.Node == name)
+			here := gw.PlacedOn(host.Name, name)
 			if !gw.NodePlaced() || here {
 				agentVars, agErr := renderAgentEgressGatewayVars(gw, name)
 				if agErr != nil {
@@ -323,7 +323,7 @@ func renderManifestAnsibleFiles(m *manifest.Manifest, outputDir string) ([]manif
 			Body: []byte(gatewayVars),
 		})
 	}
-	if gw := m.Egress.AgentGateway; gw.NodePlaced() && !agentNodeGatewayPlaced {
+	if gw := m.Egress.AgentGateway; gw.NodePlaced() && gw.Node != "" && !agentNodeGatewayPlaced {
 		return nil, fmt.Errorf("egress.agent_gateway.node %q is not a compute-only host of the fleet", gw.Node)
 	}
 	if gw := m.Egress.AgentGateway; gw != nil && !gw.NodePlaced() {

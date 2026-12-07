@@ -39,6 +39,8 @@ export type { AgentApprovalChannelsRequest } from './models/AgentApprovalChannel
 export type { AgentApprovalChannelsResponse } from './models/AgentApprovalChannelsResponse.js';
 export type { AgentApprovalPendingInfo } from './models/AgentApprovalPendingInfo.js';
 export type { AgentApprovalResponse } from './models/AgentApprovalResponse.js';
+export type { AgentApprovalSettingsRequest } from './models/AgentApprovalSettingsRequest.js';
+export type { AgentApprovalSettingsResponse } from './models/AgentApprovalSettingsResponse.js';
 export type { AgentApprovalsResponse } from './models/AgentApprovalsResponse.js';
 export type { AgentApprovalWebhookPayload } from './models/AgentApprovalWebhookPayload.js';
 export type { AgentBudgetRequest } from './models/AgentBudgetRequest.js';
@@ -275,6 +277,7 @@ export type { ComposeHealthcheck } from './models/ComposeHealthcheck.js';
 export type { ComposeProcess } from './models/ComposeProcess.js';
 export type { ComposeResources } from './models/ComposeResources.js';
 export type { ConfigChangeReceipt } from './models/ConfigChangeReceipt.js';
+export type { ConfigFile } from './models/ConfigFile.js';
 export type { ConfigGuard } from './models/ConfigGuard.js';
 export type { ConfigGuardDecision } from './models/ConfigGuardDecision.js';
 export type { ConfigGuardQuery } from './models/ConfigGuardQuery.js';

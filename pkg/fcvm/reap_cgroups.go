@@ -53,8 +53,8 @@ type TenantCgroupReapReport struct {
 // instance-named children are swept, so the plan sub-slices under the flat
 // slice are never candidates.
 func tenantCgroupParents() []string {
-	seen := map[string]bool{CgroupMountRoot: true}
-	out := []string{CgroupMountRoot}
+	seen := map[string]bool{CgroupMountRoot: true, SandboxCgroupParent: true}
+	out := []string{CgroupMountRoot, SandboxCgroupParent}
 	for _, plan := range api.Plans {
 		for _, parent := range []string{ParentCgroupFor(plan), LegacyParentCgroupFor(plan)} {
 			if parent != "" && !seen[parent] {
