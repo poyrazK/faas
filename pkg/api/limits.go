@@ -5167,6 +5167,31 @@ func SizeCPUWeight(ramMB int) int {
 	return min(SizeCPUWeightMax, max(1, ramMB/16))
 }
 
+// Sandbox sessions share compute nodes with apps (ADR-20261205174347
+// amendment 2). vmmd launches every session VM in faas-tenant-sandbox.slice,
+// a sibling of the per-plan tenant sub-slices, so under CPU contention all
+// sessions together get SandboxSliceCPUWeight against each plan sub-slice's
+// TenantPlanSliceCPUWeight, and an app's wake and requests win over a
+// session's install or build. An idle host still lets a session use its whole
+// quota. While any session starts (boot, restore, readiness) vmmd raises the
+// slice to SandboxSliceStartupCPUWeight, a plan sub-slice's share, and lowers
+// it again once the last start is done, at most SandboxStartBoostMax after
+// each start.
+const (
+	// TenantPlanSliceCPUWeight is every faas-tenant-<plan>.slice's
+	// cpu.weight (roles/systemd_slices faas_tenant_plan_slice_cpu_weight).
+	TenantPlanSliceCPUWeight = 16
+	// SandboxSliceCPUWeight is faas-tenant-sandbox.slice's steady
+	// cpu.weight: an eighth of one plan sub-slice.
+	SandboxSliceCPUWeight = 2
+	// SandboxSliceStartupCPUWeight is the slice's cpu.weight while a
+	// session starts.
+	SandboxSliceStartupCPUWeight = TenantPlanSliceCPUWeight
+	// SandboxStartBoostMax bounds how long one start holds the startup
+	// weight, so a start whose readiness never comes cannot keep it.
+	SandboxStartBoostMax = 30 * time.Second
+)
+
 // Snapshot refresh after a release (ADR-20261106214916). schedd's
 // `snapshot_refresh` runtime config is off, shadow (find and count the
 // snapshots a release made stale, boot nothing) or on.

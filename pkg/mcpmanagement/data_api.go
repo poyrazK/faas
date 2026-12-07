@@ -21,8 +21,9 @@ import (
 // (`gregale data-api configure NAME --mcp on`); apid then sends the agent's
 // requests to that Data API with a server key it holds, so row-level
 // security decides what the agent reads and changes. Writes ask a person
-// first through the agent approval gate. This bridge adds no boundary of
-// its own: apid checks scope, app consent and approval.
+// first only when the connection opted into approvals for them
+// (ADR-20261104140058 amendment 2026-12-06). This bridge adds no boundary
+// of its own: apid checks scope, app consent and approval.
 
 type dataTarget struct {
 	App    string `json:"app" jsonschema:"Data API app slug (its owner ran gregale data-api configure APP --mcp on)"`
@@ -82,11 +83,11 @@ func registerDataAPI(s *mcp.Server, m *management) {
 	// AllowWrites is already that grant (an agent key's deploy:write, an
 	// OAuth grant's write scope).
 	if m.opts.AllowWrites && m.hasCapability(api.ScopeDataRead) {
-		registerTool(s, m, "gregale_insert_data", "Insert or upsert rows into a Data API table and return them. A person approves each write: follow the approval_required recovery, then repeat this call with the same inputs. Row-level security applies.", false, m.insertData)
-		registerTool(s, m, "gregale_update_data", "Update the rows a filter picks in a Data API table and return them. A filter is required. A person approves each write first. Row-level security applies.", false, m.updateData)
-		registerTool(s, m, "gregale_delete_data", "Delete the rows a filter picks from a Data API table and return them. A filter is required. A person approves each delete first. Row-level security applies.", false, m.deleteData)
-		registerTool(s, m, "gregale_call_data_write_function", "Call a Data API function that may write, by POST with named arguments. A person approves each call first. Row-level security applies.", false, m.callDataWriteFunction)
-		registerTool(s, m, "gregale_restore_data_history", "Undo a change from a table's row history (one entry, or the row as of it), or every change of one request or of a scheduled job's latest run. Set dry_run to see the change first; a later change to the same columns refuses it unless force. A dry run applies the change and rolls it back, so it is a write too: a person approves every call, dry run or not, and it needs MCP data tools with writes on (not --mcp-read-only). Row-level security applies.", false, m.restoreDataHistory)
+		registerTool(s, m, "gregale_insert_data", "Insert or upsert rows into a Data API table and return them. If the connection asks a person to approve writes, follow the approval_required recovery, then repeat this call with the same inputs. Row-level security applies.", false, m.insertData)
+		registerTool(s, m, "gregale_update_data", "Update the rows a filter picks in a Data API table and return them. A filter is required. If the connection asks approval for writes, follow the approval_required recovery. Row-level security applies.", false, m.updateData)
+		registerTool(s, m, "gregale_delete_data", "Delete the rows a filter picks from a Data API table and return them. A filter is required. If the connection asks approval for deletes, follow the approval_required recovery. Row-level security applies.", false, m.deleteData)
+		registerTool(s, m, "gregale_call_data_write_function", "Call a Data API function that may write, by POST with named arguments. If the connection asks approval for writes, follow the approval_required recovery. Row-level security applies.", false, m.callDataWriteFunction)
+		registerTool(s, m, "gregale_restore_data_history", "Undo a change from a table's row history (one entry, or the row as of it), or every change of one request or of a scheduled job's latest run. Set dry_run to see the change first; a later change to the same columns refuses it unless force. A dry run applies the change and rolls it back, so it is a write too: when the connection asks approval for writes, every call needs it, dry run or not; and it needs MCP data tools with writes on (not --mcp-read-only). Row-level security applies.", false, m.restoreDataHistory)
 	}
 }
 

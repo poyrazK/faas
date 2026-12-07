@@ -103,7 +103,7 @@ func TestConnectApproves(t *testing.T) {
 		{"organization floor asks for delete", deletion, false, []string{api.AgentApprovalDelete}, false},
 		{"floor of another category", production, false, []string{api.AgentApprovalBilling, api.AgentApprovalDelete}, true},
 		{"undo under a production floor", undo, false, []string{api.AgentApprovalProduction}, false},
-		{"undo under a delete floor", undo, false, []string{api.AgentApprovalDelete}, true},
+		{"undo under a delete floor asks: undo deletes what the agent created", undo, false, []string{api.AgentApprovalDelete}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
