@@ -84,6 +84,12 @@ func TestWorkspaceCaptureRecoversAbandonedPendingReservation(t *testing.T) {
 	if _, err := h.advanceWorkspaceCapture(ctx, acct, receipt, false); !errors.As(err, &problem) || problem.Detail != failure.Detail || store.snapshot.DeleteRequestedAt != nil {
 		t.Fatalf("active failed capture = %v, deletion %v", err, store.snapshot.DeleteRequestedAt)
 	}
+	deletedDuringCapture := now
+	store.snapshot.DeleteRequestedAt = &deletedDuringCapture
+	if _, err := h.advanceWorkspaceCapture(ctx, acct, receipt, false); !errors.Is(err, agentstore.ErrSnapshotUnavailable) {
+		t.Fatalf("a user-deleted pending capture was treated as recoverable: %v", err)
+	}
+	store.snapshot.DeleteRequestedAt = nil
 	now = now.Add(2 * time.Minute)
 	if _, err := h.advanceWorkspaceCapture(ctx, acct, receipt, true); !errors.As(err, &problem) || problem.Code != api.CodeSandboxWorkspaceCaptureBusy || store.snapshot.DeleteRequestedAt == nil {
 		t.Fatalf("abandoned capture = %v, deletion %v", err, store.snapshot.DeleteRequestedAt)

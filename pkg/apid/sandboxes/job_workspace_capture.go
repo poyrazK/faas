@@ -178,13 +178,16 @@ type pendingWorkspaceCaptureStore interface {
 }
 
 func (h *Handler) checkPendingWorkspaceCapture(ctx context.Context, snap agentstore.SandboxSnapshot, dispatch workspaceCaptureDispatch) error {
-	if snap.DeleteRequestedAt != nil {
-		return workspaceCaptureBusy("an interrupted workspace capture is being cleaned up; retry with the same key")
-	}
 	activeUntil := dispatch.ActiveUntil
 	if activeUntil.IsZero() {
 		// Older dispatchers only left a snapshot reservation.
 		activeUntil = snap.CreatedAt.Add(workspaceCaptureDispatchLease())
+	}
+	if snap.DeleteRequestedAt != nil {
+		if snap.DeleteRequestedAt.Before(activeUntil) {
+			return agentstore.ErrSnapshotUnavailable
+		}
+		return workspaceCaptureBusy("an interrupted workspace capture is being cleaned up; retry with the same key")
 	}
 	if h.now().Before(activeUntil) {
 		if dispatch.Failure != nil {
