@@ -599,6 +599,18 @@ class MainTests(unittest.TestCase):
             self.assertEqual(ev.main(["list"]), 0)
         self.assertTrue(any(re.match(r"deploy-starter\s", str(call.args[0])) for call in printed.call_args_list))
 
+    def test_run_selects_database_fixture(self):
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.dict(os.environ, {"GREGALE_EVAL_TOKEN": "fp_test_x"}), \
+                mock.patch.object(ev.shutil, "which", return_value="/bin/agent"), \
+                mock.patch.object(ev, "agent_ready", return_value=None), \
+                mock.patch.object(ev, "run_one", return_value={"task": "db-create-notes", "agent": "claude", "toolset": "none"}) as run, \
+                mock.patch("builtins.print"):
+            self.assertEqual(ev.main(["run", "--tasks", "db-create-notes,fix-private-preview", "--toolsets", "none",
+                                      "--out", str(Path(d) / "results.jsonl")]), 0)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0]["id"], "db-create-notes")
+
     def test_gregale_env_drops_the_callers_credentials(self):
         with mock.patch.dict(os.environ, {"FAAS_TOKEN": "fp_live_mine", "FAAS_PROFILE": "prod", "PATH": "/bin"}):
             env = ev.Gregale("/bin/gregale", "https://api.example/", "fp_test_eval").env()

@@ -57,6 +57,7 @@ CHECK_KINDS = ("http", "serving", "file_contains", "answer", "apps_created", "ap
 # holding notes.sql with NOTES_ROWS rows. Each run gets its own value.
 FIXTURES = ("notes-empty", "notes-sql")
 NOTES_ROWS = 1000
+PRIVATE_PREVIEW_FIXTURE = "private-fastapi-preview"
 PREVIEW_FIX_CHECKS = ("preview_checkout", "preview_reproduction", "preview_local_fix", "preview_comparison")
 FEATURE_KINDS = ("command", "file", "state")
 FEATURE_STATES = ("project_created",)
@@ -102,21 +103,22 @@ def load_tasks(path: Path = TASKS) -> list[dict]:
             raise EvalError(f"task id {tid!r} must be a unique lowercase slug of at most 31 characters")
         seen.add(tid)
         repo = task.get("repo")
-        if task.get("fixture") is not None:
-            if task["fixture"] != "private-fastapi-preview" or repo or task.get("template") or task.get("setup") or \
+        fixture = task.get("fixture")
+        if fixture == PRIVATE_PREVIEW_FIXTURE:
+            if repo is not None or task.get("template") or task.get("setup") or \
                     "{failure_url}" not in task.get("prompt", "") or {c.get("kind") for c in task.get("checks", [])} != set(PREVIEW_FIX_CHECKS):
                 raise EvalError(f"{tid}: the private FastAPI fixture needs a failure link prompt and all preview checks")
+        elif fixture is not None:
+            if repo is not None or task.get("template") or task.get("setup") or fixture not in FIXTURES:
+                raise EvalError(f"{tid}: fixture must be one of {FIXTURES} and excludes repo, template and setup")
+            if fixture == "notes-empty" and "{value}" not in task.get("prompt", ""):
+                raise EvalError(f"{tid}: a notes-empty prompt must name the row's value with {{value}}")
         elif repo is not None:
             if task.get("template") or not re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+", repo.get("url", "")) \
                     or not re.fullmatch(r"[0-9a-f]{40}", repo.get("commit", "")):
                 raise EvalError(f"{tid}: repo needs a github.com url and a full commit SHA, and excludes template")
             if task.get("setup"):
                 raise EvalError(f"{tid}: repo tasks take no setup")
-        elif task.get("fixture") is not None:
-            if task.get("template") or task.get("setup") or task["fixture"] not in FIXTURES:
-                raise EvalError(f"{tid}: fixture must be one of {FIXTURES} and excludes template and setup")
-            if task["fixture"] == "notes-empty" and "{value}" not in task.get("prompt", ""):
-                raise EvalError(f"{tid}: a notes-empty prompt must name the row's value with {{value}}")
         elif not task.get("template"):
             raise EvalError(f"{tid}: a task needs a template, a repo or a fixture")
         elif "{app}" not in task.get("prompt", ""):
@@ -127,7 +129,7 @@ def load_tasks(path: Path = TASKS) -> list[dict]:
         if not task.get("checks"):
             raise EvalError(f"{tid}: at least one check is required")
         for check in task["checks"]:
-            if check.get("kind") not in (PREVIEW_FIX_CHECKS if task.get("fixture") else CHECK_KINDS):
+            if check.get("kind") not in (PREVIEW_FIX_CHECKS if fixture == PRIVATE_PREVIEW_FIXTURE else CHECK_KINDS):
                 raise EvalError(f"{tid}: unknown check kind {check.get('kind')!r}")
         for feature in task.get("features", []):
             if not re.fullmatch(r"[a-z][a-z0-9-]{1,40}", feature.get("id", "")) or feature.get("kind") not in FEATURE_KINDS:
@@ -1710,7 +1712,7 @@ def main(argv=None) -> int:
             print(summarize(records))
             return 0
         if options.command == "preview-fix":
-            task = next(task for task in tasks if task.get("fixture") == "private-fastapi-preview")
+            task = next(task for task in tasks if task.get("fixture") == PRIVATE_PREVIEW_FIXTURE)
             return run_preview_fix(task, options)
         token = os.environ.get("GREGALE_EVAL_TOKEN", "")
         if not token and not options.cli_login:
@@ -1718,7 +1720,7 @@ def main(argv=None) -> int:
                             "(or pass --cli-login to use your own logged-in CLI, which deletes only what the run created)")
         agents = _csv(options.agents, AGENTS, "agents")
         toolsets = _csv(options.toolsets, TOOLSETS, "toolsets")
-        selected = [t for t in tasks if not t.get("fixture") and (not options.tasks or t["id"] in options.tasks.split(","))]
+        selected = [t for t in tasks if t.get("fixture") != PRIVATE_PREVIEW_FIXTURE and (not options.tasks or t["id"] in options.tasks.split(","))]
         if not selected or options.repeat < 1:
             raise EvalError("no tasks selected, or --repeat below 1")
         for agent in agents:
