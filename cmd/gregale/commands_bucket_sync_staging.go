@@ -71,7 +71,8 @@ func newBucketSyncStagingBudget(ctx context.Context, c bucketLister, app string,
 			probe = probeBucketSyncFilesystem
 		}
 		budget.restoreSpace = &bucketSyncRestoreSpaceBudget{
-			floor: uint64(options.minFreeBytes), probe: probe, reserved: make(map[uint64]bucketSyncRestoreSpaceReservations),
+			floor: uint64(options.minFreeBytes), probe: probe, wake: make(chan struct{}, 1),
+			reserved: make(map[uint64]bucketSyncRestoreSpaceReservations),
 		}
 	}
 	return budget

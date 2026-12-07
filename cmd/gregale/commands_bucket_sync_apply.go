@@ -268,6 +268,18 @@ func applyBucketSync(ctx context.Context, c bucketSyncApplyClient, plan bucketSy
 		budget = newBucketSyncStagingBudget(applyCtx, c, plan.App, options)
 	}
 	group.SetLimit(options.parallel)
+	applyEntry := func(ctx context.Context, job *bucketSyncApplyJob) error {
+		entry := plan.Entries[job.index]
+		path := bucketSyncEntryCheckpointPath(dir, job.index)
+		result, err := applyBucketSyncCheckpointedEntry(ctx, c, root, source, plan, entry, path, options, budget, &job.progress)
+		if err != nil {
+			return fmt.Errorf("checkpoint %q: %w", entry.Key, err)
+		}
+		report.Entries[job.index] = result
+		job.progress.update(result.Status, 0)
+		return nil
+	}
+	var queued []bucketSyncApplyJob
 	// On interruption, queued entries still read their checkpoints for the
 	// report. The canceled context prevents them from starting transfers.
 	for i, entry := range plan.Entries {
@@ -280,25 +292,83 @@ func applyBucketSync(ctx context.Context, c bucketSyncApplyClient, plan bucketSy
 			report.Entries[i] = result
 			continue
 		}
-		group.Go(func() error {
-			path := bucketSyncEntryCheckpointPath(dir, i)
-			fileProgress := bucketSyncFileProgress{run: progress, phase: "queued", size: size}
-			result, err := applyBucketSyncCheckpointedEntry(applyCtx, c, root, source, plan, entry, path, options, budget, &fileProgress)
-			if err != nil {
-				return fmt.Errorf("checkpoint %q: %w", entry.Key, err)
-			}
-			report.Entries[i] = result
-			fileProgress.update(result.Status, 0)
-			return nil
-		})
+		job := bucketSyncApplyJob{index: i, progress: bucketSyncFileProgress{run: progress, phase: "queued", size: size}}
+		if budget != nil && budget.restoreSpace != nil {
+			queued = append(queued, job)
+		} else {
+			group.Go(func() error { return applyEntry(applyCtx, &job) })
+		}
 	}
-	if err := group.Wait(); err != nil {
+	if len(queued) > 0 {
+		err = runBucketSyncRestoreQueue(applyCtx, options.parallel, queued, budget.restoreSpace.wake, applyEntry)
+	}
+	if groupErr := group.Wait(); groupErr != nil {
+		return bucketSyncApplyReport{}, groupErr
+	}
+	if err != nil {
 		return bucketSyncApplyReport{}, err
 	}
 	if ctx.Err() == nil {
 		outcome = "finished"
 	}
 	return report, nil
+}
+
+type bucketSyncApplyJob struct {
+	index    int
+	progress bucketSyncFileProgress
+}
+
+func runBucketSyncRestoreQueue(ctx context.Context, parallel int, queued []bucketSyncApplyJob, wake <-chan struct{}, apply func(context.Context, *bucketSyncApplyJob) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type attempt struct {
+		job bucketSyncApplyJob
+		err error
+	}
+	finished := make(chan attempt, parallel)
+	waiting := make(map[<-chan struct{}][]bucketSyncApplyJob)
+	var firstErr error
+	active, canceled := 0, ctx.Done()
+	for len(queued) != 0 || active != 0 || len(waiting) != 0 {
+		for released, jobs := range waiting {
+			select {
+			case <-released:
+			case <-ctx.Done():
+			default:
+				continue
+			}
+			queued = append(queued, jobs...)
+			delete(waiting, released)
+		}
+		for len(queued) != 0 && active < parallel {
+			job := queued[0]
+			queued = queued[1:]
+			active++
+			go func() {
+				err := apply(ctx, &job)
+				finished <- attempt{job, err}
+			}()
+		}
+		select {
+		case <-canceled:
+			canceled = nil
+		case <-wake:
+			// Recheck only the reservations released since the last pass.
+		case outcome := <-finished:
+			active--
+			var wait bucketSyncRestoreSpaceWait
+			switch {
+			case errors.As(outcome.err, &wait):
+				outcome.job.progress.update("waiting_for_staging", 0)
+				waiting[wait.released] = append(waiting[wait.released], outcome.job)
+			case outcome.err != nil && firstErr == nil:
+				firstErr = outcome.err
+				cancel()
+			}
+		}
+	}
+	return firstErr
 }
 
 func applyBucketSyncCheckpointedEntry(ctx context.Context, c bucketSyncApplyClient, root, source *os.Root, plan bucketSyncPlan, entry bucketSyncEntry, path string, options bucketSyncApplyOptions, budget *bucketSyncStagingBudget, progress *bucketSyncFileProgress) (bucketSyncApplyResult, error) {

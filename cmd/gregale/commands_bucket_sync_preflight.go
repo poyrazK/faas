@@ -155,7 +155,10 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 	report := bucketSyncPreflightReport{
 		App: plan.App, Bucket: plan.Bucket, AsOf: plan.AsOf, Ready: true, Entries: []bucketSyncPreflightEntry{},
 	}
-	space := bucketSyncSpaceCheck{probe: options.spaceProbe, floor: options.minFreeBytes, index: make(map[bucketSyncFilesystemKey]int)}
+	space := bucketSyncSpaceCheck{
+		probe: options.spaceProbe, floor: options.minFreeBytes,
+		index: make(map[bucketSyncFilesystemKey]int), credited: make(map[[2]uint64]bool),
+	}
 	for i, entry := range plan.Entries {
 		if err := ctx.Err(); err != nil {
 			return bucketSyncPreflightReport{}, err
@@ -172,15 +175,18 @@ func preflightBucketSync(ctx context.Context, client bucketSyncPreflightClient, 
 			parent, parentExists := checkBucketSyncDestination(ctx, root, entry, saved, &row)
 			if checkSpace && row.Status == "" {
 				required := row.Expected.SizeBytes
+				var reclaim bucketSyncReclaimableStage
 				if parentExists && saved.PullParts != nil {
 					required -= checkBucketSyncStagedParts(ctx, client, plan, entry, parent, saved, &row)
+				} else if parentExists && saved.PullStage != "" && saved.PullSHA256 == "" {
+					reclaim = estimateBucketSyncReclaimableStage(parent, saved.PullStage)
 				}
 				probeRoot := parent
 				if root == nil {
 					probeRoot = ancestor
 				}
 				if row.Status == "" {
-					space.add(probeRoot, required, len(report.Entries))
+					space.add(probeRoot, required, reclaim, len(report.Entries))
 				}
 			}
 			if parent != nil {
@@ -550,6 +556,9 @@ func renderBucketSyncPreflight(w io.Writer, report bucketSyncPreflightReport) er
 		available := "available space unknown"
 		if filesystem.AvailableBytes != nil {
 			available = fmt.Sprintf("%d bytes available", *filesystem.AvailableBytes)
+		}
+		if filesystem.ReclaimableBytes != 0 {
+			available += fmt.Sprintf(", estimated %d reclaimable bytes", filesystem.ReclaimableBytes)
 		}
 		if filesystem.MinFreeBytes != 0 {
 			available += fmt.Sprintf(", %d-byte free-space floor", filesystem.MinFreeBytes)

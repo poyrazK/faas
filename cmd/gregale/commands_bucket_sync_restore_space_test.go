@@ -54,57 +54,67 @@ func TestBucketSyncRestoreSpaceBudgetKeepsFloor(t *testing.T) {
 }
 
 func TestBucketSyncRestoreSpaceBudgetRechecksAfterActiveDownload(t *testing.T) {
-	for _, cancelWait := range []bool{false, true} {
-		name := "admits the waiting download when it fits"
-		if cancelWait {
-			name = "cancellation interrupts the wait"
-		}
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				const gib = 1 << 30
-				available := uint64(10 * gib)
-				budget := bucketSyncRestoreSpaceBudget{
-					floor: 2 * gib, reserved: make(map[uint64]bucketSyncRestoreSpaceReservations),
-					probe: func(*os.Root) (uint64, uint64, error) { return 1, available, nil },
-				}
-				release, err := budget.reserve(t.Context(), nil, 4*gib)
-				if err != nil {
-					t.Fatal(err)
-				}
-				// The active file has written most of its reserved bytes.
-				available -= 3 * gib
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				done := make(chan error, 1)
-				go func() {
-					release, err := budget.reserve(ctx, nil, 4*gib)
-					if release != nil {
-						release()
-					}
-					done <- err
-				}()
-				synctest.Wait()
-				select {
-				case err := <-done:
-					t.Fatalf("reservation returned before active work finished: %v", err)
-				default:
-				}
-				if cancelWait {
-					cancel()
-					if err := <-done; !errors.Is(err, context.Canceled) {
-						t.Fatalf("canceling the wait returned %v", err)
-					}
-					release()
-					return
-				}
-				available -= gib
-				release()
-				if err := <-done; err != nil {
-					t.Fatalf("a restore that fits was deferred: %v", err)
-				}
-			})
-		})
+	const gib = 1 << 30
+	available := uint64(10 * gib)
+	budget := bucketSyncRestoreSpaceBudget{
+		floor: 2 * gib, reserved: make(map[uint64]bucketSyncRestoreSpaceReservations),
+		wake:  make(chan struct{}, 1),
+		probe: func(*os.Root) (uint64, uint64, error) { return 1, available, nil },
 	}
+	release, err := budget.reserve(t.Context(), nil, 4*gib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The active file has written most of its reserved bytes.
+	available -= 3 * gib
+	var wait bucketSyncRestoreSpaceWait
+	if _, err := budget.reserve(t.Context(), nil, 4*gib); !errors.As(err, &wait) {
+		t.Fatalf("expected an active reservation to defer admission: %v", err)
+	}
+	available -= gib
+	release()
+	select {
+	case <-wait.released:
+	default:
+		t.Fatal("reservation release did not unblock the waiting download")
+	}
+	select {
+	case <-budget.wake:
+	default:
+		t.Fatal("reservation release did not notify the scheduler")
+	}
+	release, err = budget.reserve(t.Context(), nil, 4*gib)
+	if err != nil {
+		t.Fatalf("a restore that fits was deferred: %v", err)
+	}
+	release()
+}
+
+func TestBucketSyncRestoreQueueRevisitsWaitingEntryOnCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		released := make(chan struct{})
+		done := make(chan error, 1)
+		visited := 0
+		go func() {
+			done <- runBucketSyncRestoreQueue(ctx, 1, []bucketSyncApplyJob{{}}, nil, func(ctx context.Context, _ *bucketSyncApplyJob) error {
+				visited++
+				if ctx.Err() != nil {
+					return nil
+				}
+				return bucketSyncRestoreSpaceWait{released: released}
+			})
+		}()
+		synctest.Wait()
+		if visited != 1 {
+			t.Fatalf("waiting entry ran %d times before it could proceed", visited)
+		}
+		cancel()
+		if err := <-done; err != nil || visited != 2 {
+			t.Fatalf("cancellation did not revisit the entry: %v, visits=%d", err, visited)
+		}
+	})
 }
 
 func TestBucketSyncApplyDefersDownloadsOnOneFilesystem(t *testing.T) {
@@ -196,7 +206,7 @@ func TestBucketSyncApplyDefersDownloadsOnOneFilesystem(t *testing.T) {
 	var available atomic.Uint64
 	available.Store(7)
 	probed := make(chan struct{}, len(paths)+2)
-	options := bucketSyncApplyOptions{resume: true, parallel: len(paths), minFreeBytes: 2,
+	options := bucketSyncApplyOptions{resume: true, parallel: 2, minFreeBytes: 2,
 		spaceProbe: func(root *os.Root) (uint64, uint64, error) {
 			device, free := uint64(2), uint64(10)
 			if filepath.Base(root.Name()) == "volume-a" {
@@ -229,6 +239,8 @@ func TestBucketSyncApplyDefersDownloadsOnOneFilesystem(t *testing.T) {
 	}
 	select {
 	case <-otherRead:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the reservation wait occupied the worker needed by the other filesystem")
 	case <-ctx.Done():
 		t.Fatal("the other filesystem did not proceed", ctx.Err())
 	}

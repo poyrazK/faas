@@ -10,6 +10,7 @@ import (
 type bucketSyncRestoreSpaceBudget struct {
 	floor uint64
 	probe bucketSyncSpaceProbe
+	wake  chan struct{}
 
 	mu       sync.Mutex
 	reserved map[uint64]bucketSyncRestoreSpaceReservations
@@ -18,6 +19,14 @@ type bucketSyncRestoreSpaceBudget struct {
 type bucketSyncRestoreSpaceReservations struct {
 	bytes    uint64
 	released chan struct{}
+}
+
+type bucketSyncRestoreSpaceWait struct {
+	released <-chan struct{}
+}
+
+func (bucketSyncRestoreSpaceWait) Error() string {
+	return "waiting for an active restore reservation"
 }
 
 type bucketSyncRestoreSpaceError struct {
@@ -40,46 +49,32 @@ func (budget *bucketSyncStagingBudget) reserveRestoreSpace(ctx context.Context, 
 }
 
 func (budget *bucketSyncRestoreSpaceBudget) reserve(ctx context.Context, parent *os.Root, required uint64) (func(), error) {
-	for {
-		release, released, err := budget.tryReserve(ctx, parent, required)
-		if released == nil {
-			return release, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-released:
-		}
-	}
-}
-
-func (budget *bucketSyncRestoreSpaceBudget) tryReserve(ctx context.Context, parent *os.Root, required uint64) (func(), <-chan struct{}, error) {
 	// Sample free space and update reservations together. A download cannot
 	// finish and release its reservation between another worker's sample and
 	// that worker's admission decision.
 	budget.mu.Lock()
 	defer budget.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	device, available, err := budget.probe(parent)
 	if err != nil {
-		return nil, nil, fmt.Errorf("could not measure restore filesystem space: %w", err)
+		return nil, fmt.Errorf("could not measure restore filesystem space: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	reserved := budget.reserved[device]
 	if available < budget.floor || available-budget.floor < required {
-		return nil, nil, bucketSyncRestoreSpaceError{available: available, reserved: reserved.bytes, required: required, floor: budget.floor}
+		return nil, bucketSyncRestoreSpaceError{available: available, reserved: reserved.bytes, required: required, floor: budget.floor}
 	}
 	if available-budget.floor-required < reserved.bytes {
 		// The sample already reflects any bytes written by active downloads.
 		// Recheck when one finishes and gives up its full reservation.
-		return nil, reserved.released, nil
+		return nil, bucketSyncRestoreSpaceWait{released: reserved.released}
 	}
 	if required == 0 {
-		return func() {}, nil, nil
+		return func() {}, nil
 	}
 	if reserved.released == nil {
 		reserved.released = make(chan struct{})
@@ -94,9 +89,13 @@ func (budget *bucketSyncRestoreSpaceBudget) tryReserve(ctx context.Context, pare
 		reserved.bytes -= required
 		if reserved.bytes == 0 {
 			delete(budget.reserved, device)
-			return
+		} else {
+			reserved.released = make(chan struct{})
+			budget.reserved[device] = reserved
 		}
-		reserved.released = make(chan struct{})
-		budget.reserved[device] = reserved
-	}, nil, nil
+		select {
+		case budget.wake <- struct{}{}:
+		default:
+		}
+	}, nil
 }

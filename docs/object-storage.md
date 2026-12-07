@@ -384,8 +384,10 @@ existing parent for a directory that apply will create. With `--resume`, it
 excludes completed files that match their checkpoints. For staged multipart
 downloads, it checks the pinned layout and part checksums and counts the
 parts that still need to be fetched. It uses the full planned size when the
-layout is unavailable. Preflight reads layout metadata and staged files
-without transferring object data or updating checkpoints.
+layout is unavailable. For incomplete single-stream downloads, it estimates
+the allocated space apply can reclaim by discarding an obsolete stage.
+Preflight reads layout metadata and staged files without transferring object
+data or updating checkpoints.
 
 Set `--min-free-bytes` to include the same free-space floor you plan to use
 with apply. This also enables the destination and space checks.
@@ -394,7 +396,8 @@ with apply. This also enables the destination and space checks.
 gregale bucket sync preflight restore.json --resume --min-free-bytes 2GiB --json
 ```
 
-The JSON `filesystems` list reports `required_bytes`, `available_bytes`, and
+The JSON `filesystems` list reports `required_bytes` and `available_bytes`.
+When obsolete stages can free space, it reports `reclaimable_bytes`. It also reports
 `min_free_bytes` when a floor is set. The floor applies once per filesystem.
 
 Space measurements are available on Linux and macOS. Filesystems with too
@@ -418,7 +421,8 @@ to verify its checksum. The guard reserves space for the parts that still
 need to be fetched, including any that fail verification. It uses the full
 planned size for fresh downloads and when the multipart layout is unavailable.
 When active reservations would block an otherwise eligible download, apply
-waits for a reservation on that filesystem to clear and measures free space again.
+queues that download for another space check when a reservation on its
+filesystem clears. Eligible transfers can use the available worker slots.
 A download that would cross the floor reports
 `insufficient_space`. A failed space measurement reports
 `space_unverified`. Apply defers those files, keeps their checkpoints

@@ -557,10 +557,15 @@ func TestBucketSyncPullMultipartResume(t *testing.T) {
 				preflight, err := preflightBucketSync(ctx, client, plan, bucketSyncPreflightOptions{
 					checkpointDir: checkpointDir, minFreeBytes: floor, spaceProbe: probe,
 				})
-				ready := !scenario.unavailable && scenario.wantStatus == "completed"
+				ready := scenario.interruptedRestart || !scenario.unavailable && scenario.wantStatus == "completed"
 				wantPreflight, wantRequired, wantHeads := "ready", uint64(len(second)), int32(1)
 				if !ready {
 					wantPreflight, wantRequired, wantHeads = "insufficient_space", uint64(size), 0
+				}
+				if scenario.interruptedRestart {
+					// The whole object must be fetched again. Its old stage
+					// contributes reclaimable space to the estimate.
+					wantRequired = uint64(size)
 				}
 				if err != nil || preflight.Ready != ready || len(preflight.Entries) != 1 ||
 					preflight.Entries[0].Status != wantPreflight || len(preflight.Filesystems) != 1 {
@@ -568,7 +573,8 @@ func TestBucketSyncPullMultipartResume(t *testing.T) {
 				}
 				filesystem := preflight.Filesystems[0]
 				if filesystem.RequiredBytes != wantRequired || filesystem.AvailableBytes == nil ||
-					*filesystem.AvailableBytes != available || filesystem.MinFreeBytes != floor {
+					*filesystem.AvailableBytes != available || filesystem.MinFreeBytes != floor ||
+					(filesystem.ReclaimableBytes > 0) != scenario.interruptedRestart {
 					t.Fatalf("unexpected preflight capacity %+v", filesystem)
 				}
 				if heads.Load() != wantHeads || gets[0].Load() != 1 || gets[1].Load() != 0 || wholeGets.Load() != 0 {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -131,6 +132,65 @@ func TestBucketSyncPreflightSpaceByFilesystem(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "volume-a/missing")); !os.IsNotExist(err) {
 		t.Fatalf("preflight touched a missing directory (%v)", err)
+	}
+}
+
+func TestBucketSyncPreflightCreditsDiscardedWholeObjectStage(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("filesystem allocation measurements require Linux or macOS")
+	}
+	const size, available, floor = 64 << 10, 48 << 10, 8 << 10
+	for _, linked := range []bool{false, true} {
+		name := "private stage"
+		if linked {
+			name = "stage with another hard link"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			remote := bucketSyncRemoteObject{ETag: `"planned"`, SizeBytes: size}
+			entry := bucketSyncEntry{Key: "file", Path: "file", Action: "would_download", Remote: &remote}
+			plan := bucketSyncPlan{App: "demo", Bucket: uuid.NewString(), Directory: dir, Direction: "pull", Entries: []bucketSyncEntry{entry}}
+			saved := bucketSyncEntryCheckpoint{
+				Result:    bucketSyncApplyResult{Key: entry.Key, Path: entry.Path, Action: entry.Action, Status: "pending"},
+				PullStage: bucketSyncPullStagePrefix + uuid.NewString(),
+			}
+			stage := filepath.Join(dir, saved.PullStage)
+			content := bytes.Repeat([]byte("a"), 32<<10)
+			if err := os.WriteFile(stage, content, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if linked {
+				if err := os.Link(stage, filepath.Join(dir, "other-link")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			checkpoints := t.TempDir()
+			if err := writeBucketSyncCheckpoint(bucketSyncEntryCheckpointPath(checkpoints, 0), saved); err != nil {
+				t.Fatal(err)
+			}
+			client := &bucketSyncSpaceTestClient{objects: map[string]bucketSyncRemoteObject{entry.Key: remote}}
+			report, err := preflightBucketSync(t.Context(), client, plan, bucketSyncPreflightOptions{
+				checkpointDir: checkpoints, minFreeBytes: floor,
+				spaceProbe: func(*os.Root) (uint64, uint64, error) { return 1, available, nil },
+			})
+			if err != nil || len(report.Filesystems) != 1 || len(report.Entries) != 1 {
+				t.Fatalf("unexpected preflight report %+v (%v)", report, err)
+			}
+			filesystem := report.Filesystems[0]
+			if filesystem.RequiredBytes != size || filesystem.AvailableBytes == nil || *filesystem.AvailableBytes != available {
+				t.Fatalf("unexpected required or measured bytes: %+v", filesystem)
+			}
+			if linked {
+				if report.Ready || filesystem.ReclaimableBytes != 0 || report.Entries[0].Status != "insufficient_space" {
+					t.Fatalf("preflight credited a staged file that would remain linked: %+v", report)
+				}
+			} else if !report.Ready || filesystem.ReclaimableBytes < size+floor-available || report.Entries[0].Status != "ready" {
+				t.Fatalf("preflight skipped the space it could reclaim: %+v", report)
+			}
+			if got, err := os.ReadFile(stage); err != nil || !bytes.Equal(got, content) {
+				t.Fatalf("preflight modified the staged file: %v", err)
+			}
+		})
 	}
 }
 
