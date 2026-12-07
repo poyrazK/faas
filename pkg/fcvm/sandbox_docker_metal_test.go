@@ -62,7 +62,7 @@ func TestMetalSandboxDocker(t *testing.T) {
 	})
 
 	// An image from the guest's own busybox, so no registry is needed.
-	run(t, `set -e; d=$(mktemp -d); mkdir -p $d/bin; cp /bin/busybox $d/bin/; for a in sh echo cat httpd; do ln -s busybox $d/bin/$a; done
+	run(t, `set -e; d=$(mktemp -d); mkdir -p $d/bin; cp /bin/busybox $d/bin/; for a in sh echo cat nc printf; do ln -s busybox $d/bin/$a; done
 cp -a /lib $d/; tar -C $d -c . | docker import - local/box >/dev/null; rm -rf $d`)
 
 	t.Run("runs a container", func(t *testing.T) {
@@ -72,16 +72,23 @@ cp -a /lib $d/; tar -C $d -c . | docker import - local/box >/dev/null; rm -rf $d
 	})
 
 	t.Run("applies a memory limit", func(t *testing.T) {
-		out := run(t, `docker run --rm -m 64m local/box /bin/cat /sys/fs/cgroup/memory.max`)
+		// 2>/dev/null: the guest kernel has no swap accounting, and docker
+		// warns about it on stderr.
+		out := run(t, `docker run --rm -m 64m local/box /bin/cat /sys/fs/cgroup/memory.max 2>/dev/null`)
 		if strings.TrimSpace(out) != "67108864" {
 			t.Fatalf("memory.max in the container = %q", out)
 		}
 	})
 
 	t.Run("a published port answers through port_connect", func(t *testing.T) {
-		run(t, `set -e; mkdir -p /tmp/www; echo docker-port-ok > /tmp/www/index.html
-docker run -d --name web -p 18080:80 -v /tmp/www:/www local/box /bin/httpd -f -p 80 -h /www >/dev/null
-for i in $(seq 50); do docker exec web /bin/cat /www/index.html >/dev/null 2>&1 && break; sleep 0.1; done`)
+		// Alpine's busybox has no httpd applet; nc -lk -e serves one reply
+		// per connection.
+		run(t, `set -e; mkdir -p /tmp/www
+printf '#!/bin/sh\nprintf "HTTP/1.0 200 OK\\r\\n\\r\\ndocker-port-ok\\n"\n' > /tmp/www/serve; chmod +x /tmp/www/serve
+docker run -d --name web -p 18080:80 -v /tmp/www:/www local/box /bin/nc -lk -p 80 -e /www/serve >/dev/null
+for i in $(seq 50); do docker exec web /bin/cat /www/serve >/dev/null 2>&1 && break; sleep 0.1; done
+docker exec web /bin/cat /www/serve >/dev/null || { docker ps -a; docker logs web; exit 1; }
+sleep 0.3`)
 		if out, _ := portRequest(t, m, instance, sandboxID, 18080, "GET / HTTP/1.0\r\n\r\n"); !strings.Contains(out, "docker-port-ok") {
 			t.Fatalf("port 18080 answered:\n%s", out)
 		}
