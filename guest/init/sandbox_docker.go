@@ -33,6 +33,9 @@ const (
 	// dockerDataRoot is Docker's data root: a real ext4, never the root
 	// overlay (§4).
 	dockerDataRoot = "/var/lib/docker"
+	// dockerVolumeDir holds a persistent session's Docker data, in its
+	// volume's root (§4).
+	dockerVolumeDir = ".gregale-docker"
 	// dockerLogPath is dockerd's own output.
 	dockerLogPath = "/var/log/gregale/dockerd.log"
 	// dockerAddressPool is where container networks come from: clear of
@@ -60,7 +63,10 @@ type dockerEngine struct {
 	logPath    string
 	// prepare readies the host side (storage and cgroups); the Linux
 	// guest's prepareDockerHost unless a test replaces it.
-	prepare func(*slog.Logger) error
+	prepare func(log *slog.Logger, onVolume bool) error
+	// onVolume is a persistent session's: its /workspace is its volume,
+	// where Docker's data goes (§4). Set at boot, before any operation.
+	onVolume bool
 	// find is the dockerd binary on the guest's PATH, or "" (findDockerd).
 	find func() string
 	// relay listens on 127.0.0.1:guestPort and relays each connection to
@@ -127,7 +133,7 @@ func (s *sandboxServer) dockerStart(ctx context.Context, req sandboxproto.Reques
 		return nil, sandboxError(sandboxproto.CodeUnsupported,
 			"this image has no Docker Engine (no dockerd on PATH); start from a Gregale base or install docker-ce in the image")
 	}
-	if err := e.prepare(s.log); err != nil {
+	if err := e.prepare(s.log, e.onVolume); err != nil {
 		return nil, sandboxError(sandboxproto.CodeStartFailed, "prepare Docker: %v", err)
 	}
 	cfg, err := dockerDaemonConfig(e.mirrors(s.log, req.RegistryMirror))

@@ -70,7 +70,7 @@ func TestDockerMirrorsUseTheRelayOnlyWhenOffered(t *testing.T) {
 func TestDockerStartRefusesAnImageWithoutDockerd(t *testing.T) {
 	s := newSandboxServer(t.TempDir(), t.TempDir(), -1, nil, slog.New(slog.DiscardHandler))
 	s.docker.find = func() string { return "" }
-	s.docker.prepare = func(*slog.Logger) error { t.Fatal("prepared Docker with no dockerd"); return nil }
+	s.docker.prepare = func(*slog.Logger, bool) error { t.Fatal("prepared Docker with no dockerd"); return nil }
 	_, err := s.dockerStart(context.Background(), sandboxproto.Request{Op: sandboxproto.OpDockerStart, TimeoutMillis: 1000})
 	var ge *sandboxproto.GuestError
 	if !errors.As(err, &ge) || ge.Code != sandboxproto.CodeUnsupported || !strings.Contains(ge.Message, "no Docker Engine") {

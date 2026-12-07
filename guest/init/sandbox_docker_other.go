@@ -13,6 +13,6 @@ func startDockerMirrorRelay(int, uint32) error {
 }
 
 // prepareDockerHost needs a Linux guest.
-func prepareDockerHost(*slog.Logger) error {
+func prepareDockerHost(*slog.Logger, bool) error {
 	return errors.New("docker_start needs a Linux guest")
 }

@@ -19,14 +19,16 @@ func (h *Handler) validDocker(plan api.Plan, shape api.SandboxEphemeralShape, a 
 		return nil
 	case !h.Docker:
 		return api.ErrSandboxUnsupported("docker", "Docker in sandboxes is not on for this control plane yet")
-	case a.Kind == api.SandboxKindPersistent:
-		// ADR-20261207161113 rollout slice 3: Docker data on the volume.
-		return api.ErrSandboxUnsupported("docker", "Docker runs in ephemeral sessions for now; persistent sessions get it later")
 	case a.Preset == api.SandboxPresetDesktop || a.Preset == api.SandboxPresetCodeInterpreter:
 		return api.ErrValidation(fmt.Sprintf("docker goes with an agent, ubuntu, image or template session; the %s image has no Docker Engine", a.Preset))
 	}
 	if a.RAMMB < api.SandboxDockerRAMMBMin {
 		max := shape.RAMMBMax
+		if a.Kind == api.SandboxKindPersistent {
+			// A persistent session keeps its Docker data on its volume
+			// (§4) and sizes RAM within its own plan cap.
+			max = api.SandboxPersistentRAMMBMax[plan.PlanIndex()]
+		}
 		if in.RAMMB != 0 || max < api.SandboxDockerRAMMBMin {
 			return api.ErrValidation(fmt.Sprintf("docker needs ram_mb of at least %d; got %d", api.SandboxDockerRAMMBMin, a.RAMMB))
 		}

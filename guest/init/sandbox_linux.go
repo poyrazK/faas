@@ -85,6 +85,7 @@ func runSandboxGuest(log *slog.Logger) error {
 	}
 	srv := newSandboxServer(sandboxWorkspace, sandboxHome, sandboxUID, runner, log)
 	srv.workspaceArchiveExclude = archiveExclude
+	srv.docker.onVolume = volume
 	srv.templateStarted.Store(started)
 	srv.ensureBrowserAreas(log)
 	guestStage(sandboxReadyStage)

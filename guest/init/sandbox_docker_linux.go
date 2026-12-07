@@ -26,9 +26,14 @@ const cgroup2Magic = 0x63677270
 var dockerCgroupControllers = []string{"cpu", "cpuset", "io", "memory", "pids"}
 
 // prepareDockerHost readies the guest for dockerd: its data root on a real
-// ext4 and the cgroup controllers enabled for the root's children.
-func prepareDockerHost(log *slog.Logger) error {
-	if err := prepareDockerStorage(log); err != nil {
+// ext4 (the volume when onVolume, else drive1) and the cgroup controllers
+// enabled for the root's children.
+func prepareDockerHost(log *slog.Logger, onVolume bool) error {
+	storage := prepareDockerStorage
+	if onVolume {
+		storage = prepareDockerVolumeStorage
+	}
+	if err := storage(log); err != nil {
 		return fmt.Errorf("storage: %w", err)
 	}
 	if err := ensureCgroup2(cgroupRoot); err != nil {
@@ -86,6 +91,46 @@ func prepareDockerStorage(log *slog.Logger) error {
 		return fmt.Errorf("bind %s at %s: %w", data, dockerDataRoot, err)
 	}
 	log.Info("sandbox: docker data on drive1", "device", dev)
+	return nil
+}
+
+// prepareDockerVolumeStorage puts a persistent session's Docker data on its
+// volume (§4): <workspace>/.gregale-docker, bind-mounted at the data root,
+// so pulled images and stopped containers survive pause, resume and a cold
+// restart, and a fork copies them. An empty read-only tmpfs then covers the
+// directory, so the files API, workspace archives and exports, which all
+// walk /workspace, see an empty directory instead of image layers.
+func prepareDockerVolumeStorage(log *slog.Logger) error {
+	data := filepath.Join(sandboxWorkspace, dockerVolumeDir)
+	// The directory is the session's own, written by its earlier runs: it
+	// must be a real directory, never a link that would point dockerd
+	// elsewhere.
+	//nolint:forbidigo // guest-init's own directory on the session's volume
+	if err := os.Mkdir(data, 0o710); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	//nolint:forbidigo // guest-init's own directory on the session's volume
+	info, err := os.Lstat(data)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory; move it away to use Docker", data)
+	}
+	if err := os.Chown(data, 0, 0); err != nil { //nolint:forbidigo // guest-init's own directory on the session's volume
+		return err
+	}
+	//nolint:forbidigo // guest-init's own data root
+	if err := os.MkdirAll(dockerDataRoot, 0o710); err != nil {
+		return err
+	}
+	if err := unix.Mount(data, dockerDataRoot, "", unix.MS_BIND, ""); err != nil {
+		return fmt.Errorf("bind %s at %s: %w", data, dockerDataRoot, err)
+	}
+	if err := unix.Mount("tmpfs", data, "tmpfs", unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "size=4k,mode=0555"); err != nil {
+		return fmt.Errorf("mask %s: %w", data, err)
+	}
+	log.Info("sandbox: docker data on the workspace volume", "dir", data)
 	return nil
 }
 
