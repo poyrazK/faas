@@ -13862,7 +13862,7 @@ paths:
     get:
       operationId: listObjectDeriveRules
       summary: List a bucket's derive rules
-      description: Preview (object-storage-derive). Requires storage manage scope and the bucket write grant. A derive rule renders a missing object of a public bucket once through the app and keeps it in the bucket (ADR-20261207225454).
+      description: Preview (object-storage-derive). Requires the bucket read grant. A derive rule renders a missing object of a public bucket once through the app and keeps it in the bucket (ADR-20261207225454).
       tags: [storage]
       responses:
         '200':
@@ -13924,7 +13924,7 @@ paths:
     post:
       operationId: purgeObjectDeriveRule
       summary: Delete the objects a derive rule rendered
-      description: Preview (object-storage-derive). Finds the rule's renders from their write receipts, newest first, up to 1,000 per call (truncated says more remain); source limits it to objects rendered from one source key; dry_run lists without deleting.
+      description: Preview (object-storage-derive). Finds, in key order, the keys the rule's renders still own from their write receipts, up to 100 per call (truncated and next say more remain; pass next as after); each is deleted only while the object there still has the ETag the render stored, otherwise it is kept and counted in skipped. source limits it to objects rendered from one source key; dry_run lists without deleting. Requires the bucket write grant.
       tags: [storage]
       requestBody:
         required: false
@@ -109832,15 +109832,18 @@ components:
       properties:
         source: { type: string }
         dry_run: { type: boolean }
+        after: { type: string, description: Resume past this key, a previous result's next. }
     ObjectDerivePurgeResult:
       type: object
-      required: [rule, keys, deleted]
+      required: [rule, keys, deleted, skipped]
       properties:
         rule: { type: string }
         keys: { type: array, items: { type: string } }
         deleted: { type: integer }
+        skipped: { type: integer, description: Keys kept because another object replaced the render. }
         dry_run: { type: boolean }
         truncated: { type: boolean }
+        next: { type: string, description: Pass as after to continue a truncated purge. }
     ObjectBucketCORS:
       type: object
       description: A bucket's CORS rules; revision 0 means none are set.

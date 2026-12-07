@@ -77,9 +77,13 @@ provider answers `404` for a key that a rule matches:
 5. Concurrent misses for one bucket and key on a gateway share one render.
 6. The gateway sends the app `GET <route>?<placeholders>&source=<source>` (`source` is a reserved placeholder name)
    through the normal app path on the viewer's host, so the app wakes as for any
-   request and the app's edge rules apply. It strips the viewer's `Cookie`,
-   `Authorization`, `Range` and conditional headers, because the result is
-   stored for every viewer, and sets `X-Gregale-Derive-Rule`,
+   request and the app's edge rules apply. The result is stored for every
+   viewer, so the render request carries only an allow-list of the viewer's
+   headers (the request ID and the edge's client-address and scheme headers):
+   no `Accept`, `Accept-Language`, `User-Agent`, cookies, credentials,
+   conditionals or `Range` that could make one viewer pick what all get. It
+   asks for `Accept-Encoding: identity`, sends `User-Agent:
+   gregale-derive/1`, and sets `X-Gregale-Derive-Rule`,
    `X-Gregale-Derive-Bucket`, `X-Gregale-Derive-Key` and
    `X-Gregale-Derive-Source`. A render times out after 30 s.
 7. The app's answer:
@@ -90,8 +94,15 @@ provider answers `404` for a key that a rule matches:
      `Cache-Control: no-store`, not stored.
    - `404` or `410`: the viewer gets `404`, remembered for 60 s.
    - Anything else, an active type (HTML, SVG, XML, JavaScript: the bucket is
-     served on the app's origin, ADR-20261104221012), no type, or a body past
-     `max_bytes`: `502 object_derive_failed`, without the app's body.
+     served on the app's origin, ADR-20261104221012), no type, a
+     `Content-Encoding` other than identity (the bucket stores the object's
+     bytes, not a compressed copy), or a body past `max_bytes`:
+     `502 object_derive_failed`, without the app's body.
+8. A served render is an anonymous public read like any other: it keeps the
+   read's admission, its body is reserved against the anonymous egress
+   ceiling (gateway safety) or recorded as egress after delivery, and it is
+   paced by the edge's transfer limiter. Every viewer sharing a render is
+   metered for its own copy; a miss that serves no body is refunded.
 
 A request whose path the app serves directly (a viewer calling the route
 itself) is an ordinary app request: only the gateway stores, so a forged
@@ -131,13 +142,22 @@ A derived object is an ordinary object: delete it (or its prefix) and the
 next view renders it again. `gregale bucket derive purge APP BUCKET RULE
 [--source KEY]` deletes the objects a rule rendered, found through the
 derive receipts (`subject_id = 'derive:<rule id>'`), optionally only those
-rendered from one source. Version the key (`w200/v3/cat.png`) when a renderer
-changes. Deleting a rule keeps the objects it rendered.
+rendered from one source. It lists only keys the render still owns: the
+key's latest completed tracked write is the render and no completed deletion
+came after it. Each key is deleted only while the object there still has the
+ETag the render stored, so an object the customer wrote over a render, even
+outside a tracked write, is kept (`skipped`). A call handles 100 keys in key
+order and returns a cursor (`next`, passed back as `after`); the CLI follows
+it. Version the key (`w200/v3/cat.png`) when a renderer changes. Deleting a
+rule keeps the objects it rendered.
 
 ### 7. Surfaces
 
 - API: `GET|PUT /v1/apps/{app}/buckets/{bucket}/derive-rules` (whole set,
-  like notification rules) and `DELETE …/derive-rules/{name}`, `storage:manage`.
+  like notification rules) and `DELETE …/derive-rules/{name}`,
+  `POST …/derive-rules/{name}/purge`; `storage:manage` and the bucket write
+  grant to change or purge, `storage:read` (or manage) and the read grant to
+  list.
 - CLI: `gregale bucket derive list|set|delete|purge`.
 - `gregale.yaml`: `derive:` on a bucket entry; a deploy makes the rules the
   manifest created match the list, keeps hand-set rules, and fails on a

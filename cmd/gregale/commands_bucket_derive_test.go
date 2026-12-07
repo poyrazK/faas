@@ -84,3 +84,36 @@ func TestRunBucketDeriveSetsAPIOwnedRules(t *testing.T) {
 		t.Fatalf("purge = %+v %+v %v", f.purge, out, err)
 	}
 }
+
+// pagedDeriveClient answers purge pages from a fixed list of keys.
+type pagedDeriveClient struct {
+	fakeDeriveClient
+	keys  []string
+	calls []string
+}
+
+func (f *pagedDeriveClient) PurgeObjectDeriveRule(_ context.Context, _, _, rule string, req api.ObjectDerivePurgeRequest) (api.ObjectDerivePurgeResult, error) {
+	f.calls = append(f.calls, req.After)
+	out := api.ObjectDerivePurgeResult{Rule: rule, Keys: []string{}}
+	for _, k := range f.keys {
+		if k > req.After && len(out.Keys) < 2 {
+			out.Keys = append(out.Keys, k)
+		}
+	}
+	out.Deleted, out.Skipped = len(out.Keys), 1
+	if n := len(out.Keys); n > 0 && out.Keys[n-1] != f.keys[len(f.keys)-1] {
+		out.Truncated, out.Next = true, out.Keys[n-1]
+	}
+	return out, nil
+}
+
+func TestPurgeBucketDeriveFollowsTheCursor(t *testing.T) {
+	f := &pagedDeriveClient{keys: []string{"a", "b", "c", "d", "e"}}
+	out, err := purgeBucketDerive(context.Background(), f, bucketDeriveArgs{verb: "purge", app: "a", bucket: deriveTestBucket, rule: "thumbs"})
+	if err != nil || out.Deleted != 5 || out.Skipped != 3 || len(out.Keys) != 5 || out.Truncated {
+		t.Fatalf("purge = %+v %v", out, err)
+	}
+	if strings.Join(f.calls, ",") != ",b,d" {
+		t.Fatalf("cursors = %q", f.calls)
+	}
+}

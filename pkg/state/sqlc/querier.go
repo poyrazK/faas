@@ -1543,6 +1543,9 @@ type Querier interface {
 	// natural expiry path; Delete is the "kill this CI job's
 	// credential now" lever.
 	DeleteOIDCExchangedToken(ctx context.Context, db DBTX, id pgtype.UUID) error
+	DeleteObjectDeriveRule(ctx context.Context, db DBTX, arg DeleteObjectDeriveRuleParams) (int64, error)
+	// Drops one owner's rules that a replacement did not keep.
+	DeleteObjectDeriveRulesNotKept(ctx context.Context, db DBTX, arg DeleteObjectDeriveRulesNotKeptParams) error
 	DeleteOperationApprovalForm(ctx context.Context, db DBTX, arg DeleteOperationApprovalFormParams) (int64, error)
 	DeleteOperationConcurrencyPolicy(ctx context.Context, db DBTX, arg DeleteOperationConcurrencyPolicyParams) (int64, error)
 	DeleteOperationWebhookBinding(ctx context.Context, db DBTX, arg DeleteOperationWebhookBindingParams) (int64, error)
@@ -4896,6 +4899,14 @@ type Querier interface {
 	ListNotificationChannels(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]NotificationChannel, error)
 	// Per-account dashboard list (PR-C). Empty slice on miss.
 	ListOIDCTrustPoliciesForAccount(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListOIDCTrustPoliciesForAccountRow, error)
+	// Keys a rule's renders still own, in key order after a cursor: the latest
+	// completed tracked write of the key is the rule's render, and no completed
+	// deletion of the key came after it. A key the customer overwrote, or one
+	// already purged, is not listed, so a purge resumes past what it deleted.
+	ListObjectDeriveReceipts(ctx context.Context, db DBTX, arg ListObjectDeriveReceiptsParams) ([]ListObjectDeriveReceiptsRow, error)
+	// Derive rules of public buckets (ADR-20261207225454). The edge reads them
+	// through pgCore (EdgeStore); apid replaces them.
+	ListObjectDeriveRules(ctx context.Context, db DBTX, arg ListObjectDeriveRulesParams) ([]ListObjectDeriveRulesRow, error)
 	// Usable overrides: unused, unexpired, and unbound or bound to a deployment
 	// that is still a candidate.
 	ListOpenMCPContractOverrides(ctx context.Context, db DBTX, arg ListOpenMCPContractOverridesParams) ([]McpContractOverride, error)
@@ -5579,6 +5590,8 @@ type Querier interface {
 	// Holds the channel while its delete checks the rules bound to it; a binding
 	// insert waits on the row through its foreign key.
 	LockNotificationChannel(ctx context.Context, db DBTX, arg LockNotificationChannelParams) (string, error)
+	// The bucket row serializes replacements of one bucket's rules.
+	LockObjectBucketForDeriveRules(ctx context.Context, db DBTX, arg LockObjectBucketForDeriveRulesParams) (string, error)
 	// ADR-20261019001500 Approval input forms.
 	LockOperationApprovalFormByKey(ctx context.Context, db DBTX, arg LockOperationApprovalFormByKeyParams) (CustomerOperationApprovalForm, error)
 	LockOperationSchedule(ctx context.Context, db DBTX, arg LockOperationScheduleParams) (CustomerOperationSchedule, error)
@@ -10215,6 +10228,9 @@ type Querier interface {
 	// updated_at, audit_login) and preserves created_at. Returns the
 	// full row as stored.
 	UpsertOIDCTrustPolicy(ctx context.Context, db DBTX, arg UpsertOIDCTrustPolicyParams) (UpsertOIDCTrustPolicyRow, error)
+	// A replaced rule keeps its ID: purge finds its renders by the ID in their
+	// receipts.
+	UpsertObjectDeriveRule(ctx context.Context, db DBTX, arg UpsertObjectDeriveRuleParams) error
 	UpsertOrgAgentPolicy(ctx context.Context, db DBTX, arg UpsertOrgAgentPolicyParams) (OrgAgentPolicy, error)
 	// ADR-20261019120004 amendment 2: the Compose datastore services a project's
 	// last non-atomic deploy declared.

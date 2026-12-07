@@ -58,3 +58,29 @@ func TestDeriveRulesNeedTheCapabilityAndAPaidPlan(t *testing.T) {
 		t.Fatalf("asked = %v", h.asked)
 	}
 }
+
+func TestFilterDeriveReceiptsBySource(t *testing.T) {
+	rule := state.ObjectDeriveRule{Pattern: "w{w}/{key...}", Source: "{key}"}
+	page := []state.ObjectDeriveReceipt{{Key: "w100/cat.png"}, {Key: "w200/cat.png"}, {Key: "w100/dog.png"}}
+	got, err := filterDeriveReceipts(page, rule, "cat.png")
+	if err != nil || len(got) != 2 || got[0].Key != "w100/cat.png" || got[1].Key != "w200/cat.png" {
+		t.Fatalf("cat.png = %+v %v", got, err)
+	}
+	if got, _ := filterDeriveReceipts(page, rule, ""); len(got) != 3 {
+		t.Fatalf("no source = %+v", got)
+	}
+	if got, _ := filterDeriveReceipts(page, state.ObjectDeriveRule{Pattern: rule.Pattern}, "cat.png"); len(got) != 0 {
+		t.Fatalf("rule without source = %+v", got)
+	}
+}
+
+func TestSameObjectETag(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{{`"abc"`, "abc", true}, {`W/"abc"`, `"abc"`, true}, {`"abc"`, `"abd"`, false}, {"", "", false}} {
+		if got := sameObjectETag(tc.a, tc.b); got != tc.want {
+			t.Errorf("sameObjectETag(%q, %q) = %v", tc.a, tc.b, got)
+		}
+	}
+}

@@ -56,10 +56,20 @@ type ObjectDeriveRuleStore interface {
 	DeleteObjectDeriveRule(ctx context.Context, accountID, appID, bucketID, name string) error
 }
 
-// ObjectDeriveReceiptReader lists the keys a rule's renders stored, newest
-// first, from their write receipts (subject ObjectDeriveSubject(rule ID)).
+// ObjectDeriveReceipt is a key a rule's render still owns and the ETag the
+// render stored there.
+type ObjectDeriveReceipt struct {
+	Key, ETag string
+}
+
+// ObjectDeriveReceiptReader lists, in key order after afterKey, the keys a
+// rule's renders still own, from write receipts (subject
+// ObjectDeriveSubject(rule ID)): the key's latest completed tracked write is
+// the render and no completed deletion of the key came after it. A key the
+// customer overwrote through a tracked write, or one already deleted, is not
+// listed.
 type ObjectDeriveReceiptReader interface {
-	ListObjectDeriveReceiptKeys(ctx context.Context, accountID, bucketID, subject string, limit int) ([]string, error)
+	ListObjectDeriveReceipts(ctx context.Context, accountID, bucketID, subject, afterKey string, limit int) ([]ObjectDeriveReceipt, error)
 }
 
 // ObjectDeriveSubject is the write-receipt subject of a rule's renders.
@@ -198,36 +208,49 @@ func (m *MemStore) DeleteObjectDeriveRule(ctx context.Context, accountID, appID,
 	return ErrNotFound
 }
 
-func (m *MemStore) ListObjectDeriveReceiptKeys(ctx context.Context, accountID, bucketID, subject string, limit int) ([]string, error) {
+// trackedObjectWritePhase mirrors write_phase <> 'untracked'.
+func trackedObjectWritePhase(phase string) bool {
+	return phase == ObjectUploadPrepared || phase == ObjectUploadDispatched || phase == ObjectUploadSettled
+}
+
+func (m *MemStore) ListObjectDeriveReceipts(ctx context.Context, accountID, bucketID, subject, afterKey string, limit int) ([]ObjectDeriveReceipt, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.checkOrgAccessLocked(ctx); err != nil {
 		return nil, err
 	}
-	type entry struct {
-		key string
-		at  time.Time
-	}
-	latest := map[string]time.Time{}
+	rendered := map[string]bool{}
+	latest := map[string]ObjectUploadCompletion{}
 	for _, c := range m.objectUploadCompletions {
-		if c.AccountID != accountID || c.BucketID != bucketID || c.SubjectID != subject || c.Status != "completed" {
+		if c.BucketID != bucketID || c.Status != "completed" || !trackedObjectWritePhase(c.WritePhase) || c.Key <= afterKey {
 			continue
 		}
-		if c.CreatedAt.After(latest[c.Key]) {
-			latest[c.Key] = c.CreatedAt
+		if c.AccountID == accountID && c.SubjectID == subject {
+			rendered[c.Key] = true
+		}
+		if prev, ok := latest[c.Key]; !ok || c.CreatedAt.After(prev.CreatedAt) || c.CreatedAt.Equal(prev.CreatedAt) && c.ID > prev.ID {
+			latest[c.Key] = c
 		}
 	}
-	entries := make([]entry, 0, len(latest))
-	for _, k := range slices.Sorted(maps.Keys(latest)) {
-		entries = append(entries, entry{k, latest[k]})
+	deleted := map[string]time.Time{}
+	for _, d := range m.objectDeletions {
+		if d.BucketID == bucketID && d.State == "completed" && rendered[d.Key] && d.CreatedAt.After(deleted[d.Key]) {
+			deleted[d.Key] = d.CreatedAt
+		}
 	}
-	slices.SortStableFunc(entries, func(a, b entry) int { return b.at.Compare(a.at) })
-	out := make([]string, 0, min(limit, len(entries)))
-	for _, e := range entries {
+	out := []ObjectDeriveReceipt{}
+	for _, key := range slices.Sorted(maps.Keys(rendered)) {
 		if len(out) == limit {
 			break
 		}
-		out = append(out, e.key)
+		c := latest[key]
+		if c.SubjectID != subject {
+			continue
+		}
+		if at, ok := deleted[key]; ok && !at.Before(c.CreatedAt) {
+			continue
+		}
+		out = append(out, ObjectDeriveReceipt{Key: key, ETag: c.ETag})
 	}
 	return out, nil
 }

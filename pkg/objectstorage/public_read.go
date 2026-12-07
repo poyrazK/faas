@@ -380,7 +380,9 @@ func (h *publicReadHandler) admit(w http.ResponseWriter, r *http.Request, bucket
 // otherwise, and paced by the edge's transfer limiter.
 func (h *publicReadHandler) renderMeter(bucket state.ObjectBucket, policy api.ObjectStoragePolicy, read *AdmittedRead) *renderMeter {
 	m := &renderMeter{
-		pace:   func(ctx context.Context, body io.Reader) io.Reader { return h.transfers.Reader(ctx, body, TransferDownload) },
+		pace: func(ctx context.Context, body io.Reader) io.Reader {
+			return h.transfers.Reader(ctx, body, TransferDownload)
+		},
 		refuse: writePublicReadRefusal,
 	}
 	if h.registry.Accounting.GatewaySafety() {

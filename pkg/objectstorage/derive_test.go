@@ -205,9 +205,9 @@ func TestDeriveRendersOnceThenServesFromTheBucket(t *testing.T) {
 	if got := f.provider.objects["w200/cat.png"]; got != "thumb:200:cat.png" {
 		t.Fatalf("stored = %q", got)
 	}
-	keys, err := f.store.ListObjectDeriveReceiptKeys(context.Background(), f.bucket.AccountID, f.bucket.ID, state.ObjectDeriveSubject(ruleID(t, f)), 10)
-	if err != nil || len(keys) != 1 || keys[0] != "w200/cat.png" {
-		t.Fatalf("receipt keys = %v %v", keys, err)
+	receipts, err := f.store.ListObjectDeriveReceipts(context.Background(), f.bucket.AccountID, f.bucket.ID, state.ObjectDeriveSubject(ruleID(t, f)), "", 10)
+	if err != nil || len(receipts) != 1 || receipts[0].Key != "w200/cat.png" || receipts[0].ETag != `"etag-w200/cat.png"` {
+		t.Fatalf("receipts = %+v %v", receipts, err)
 	}
 	again := f.get("/img/w200/cat.png")
 	if again.Code != http.StatusOK || again.Body.String() != "thumb:200:cat.png" || again.Header().Get(api.ObjectDeriveOutcomeHeader) != "" {

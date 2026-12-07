@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -15,6 +16,64 @@ import (
 // adr: 20261207225454
 func TestObjectDeriveRulesMem(t *testing.T) { objectDeriveRulesSuite(t, state.NewMemStore()) }
 func TestObjectDeriveRulesPG(t *testing.T)  { st, _ := pgStore(t); objectDeriveRulesSuite(t, st) }
+
+func TestObjectDeriveReceiptsMem(t *testing.T) { objectDeriveReceiptsSuite(t, state.NewMemStore()) }
+func TestObjectDeriveReceiptsPG(t *testing.T)  { st, _ := pgStore(t); objectDeriveReceiptsSuite(t, st) }
+
+// A purge lists only keys a rule's render still owns, in key order after a
+// cursor: not a key the customer overwrote, not one already deleted.
+func objectDeriveReceiptsSuite(t *testing.T, st accountingStore) {
+	ctx := t.Context()
+	b, _ := seedAccounting(t, st)
+	subject := state.ObjectDeriveSubject(uuid.NewString())
+	write := func(key, subject, etag string) {
+		t.Helper()
+		c := state.ObjectUploadCompletion{ID: uuid.NewString(), AccountID: b.AccountID, AppID: b.AppID, BucketID: b.ID, SubjectID: subject, Key: key, Bytes: 1, Status: "pending"}
+		if _, err := st.BeginTrackedGatewayUpload(ctx, c, accountingPolicy()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.DispatchTrackedObjectUpload(ctx, b.AccountID, b.ID, c.ID); err != nil {
+			t.Fatal(err)
+		}
+		c.Status, c.ETag = "completed", etag
+		if _, err := st.FinishTrackedObjectUpload(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	for _, key := range []string{"a", "b", "c", "d"} {
+		write(key, subject, "render-"+key)
+	}
+	write("b", "credential", "customer-b")
+	d := st.(state.ObjectDeletionStore)
+	in := deletionCaptureInput(b)
+	in.Key = "c"
+	j, _, err := d.BeginObjectDeletion(ctx, in, accountingPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j, err = d.DispatchObjectDeletion(ctx, j.ID, j.Token, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	j.State, j.LastErrorCode = "completed", ""
+	if _, err := d.FinishObjectDeletion(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	receipts := st.(state.ObjectDeriveReceiptReader)
+	got, err := receipts.ListObjectDeriveReceipts(ctx, b.AccountID, b.ID, subject, "", 10)
+	if err != nil || len(got) != 2 || got[0] != (state.ObjectDeriveReceipt{Key: "a", ETag: "render-a"}) || got[1].Key != "d" {
+		t.Fatalf("receipts = %+v %v, want a and d", got, err)
+	}
+	if got, err = receipts.ListObjectDeriveReceipts(ctx, b.AccountID, b.ID, subject, "", 1); err != nil || len(got) != 1 || got[0].Key != "a" {
+		t.Fatalf("first page = %+v %v", got, err)
+	}
+	if got, err = receipts.ListObjectDeriveReceipts(ctx, b.AccountID, b.ID, subject, "a", 1); err != nil || len(got) != 1 || got[0].Key != "d" {
+		t.Fatalf("page after a = %+v %v", got, err)
+	}
+	if got, err = receipts.ListObjectDeriveReceipts(ctx, uuid.NewString(), b.ID, subject, "", 10); err != nil || len(got) != 0 {
+		t.Fatalf("foreign account = %+v %v", got, err)
+	}
+}
 
 func objectDeriveRulesSuite(t *testing.T, base state.Store) {
 	t.Helper()

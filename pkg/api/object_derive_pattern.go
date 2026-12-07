@@ -5,6 +5,7 @@ package api
 
 import (
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -300,4 +301,15 @@ func (s *ObjectDeriveRuleSet) Select(key string) (ObjectDeriveRule, map[string]s
 		}
 	}
 	return best, bestValues, bestPrefix >= 0
+}
+
+// ObjectDeriveDocsURL documents derive rules.
+const ObjectDeriveDocsURL = docsBase + "/object-storage#derived-objects-preview"
+
+// ErrObjectDeriveRuleLimit refuses a rules change that would leave more than
+// MaxObjectDeriveRulesPerBucket rules on a bucket across both owners.
+func ErrObjectDeriveRuleLimit(observed int) *Problem {
+	return NewProblem(http.StatusConflict, "object_derive_rule_limit", "Too many derive rules",
+		fmt.Sprintf("a bucket holds at most %d derive rules across the API and the manifest; this change would leave %d", MaxObjectDeriveRulesPerBucket, observed)).
+		WithLimit(MaxObjectDeriveRulesPerBucket, int64(observed)).WithDocs(ObjectDeriveDocsURL)
 }

@@ -21,9 +21,6 @@ import (
 
 const bucketDeriveUsage = "usage: gregale bucket derive list <app> <bucket-id> | set <app> <bucket-id> <JSON-file|-> | delete <app> <bucket-id> <rule> | purge <app> <bucket-id> <rule> [--source KEY] [--dry-run]"
 
-// maxBucketDeriveFileBytes matches the server's body bound.
-const maxBucketDeriveFileBytes = 128 << 10
-
 func cmdBucketDerive(args []string) int {
 	opts, ok := parseBucketDeriveArgs(args)
 	if !ok {
@@ -124,12 +121,12 @@ func readBucketDeriveFile(path string) ([]api.ObjectDeriveRule, error) {
 // decodeBucketDeriveFile reads {"rules": [...]} and checks it as the server
 // does, so a malformed file fails before any request.
 func decodeBucketDeriveFile(r io.Reader) ([]api.ObjectDeriveRule, error) {
-	body, err := io.ReadAll(io.LimitReader(r, maxBucketDeriveFileBytes+1))
+	body, err := io.ReadAll(io.LimitReader(r, api.MaxObjectDeriveRulesBodyBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(body) > maxBucketDeriveFileBytes {
-		return nil, fmt.Errorf("derive rules document exceeds %d bytes", maxBucketDeriveFileBytes)
+	if len(body) > api.MaxObjectDeriveRulesBodyBytes {
+		return nil, fmt.Errorf("derive rules document exceeds %d bytes", api.MaxObjectDeriveRulesBodyBytes)
 	}
 	var in struct {
 		Rules []api.ObjectDeriveRule `json:"rules"`
@@ -168,9 +165,31 @@ func runBucketDerive(ctx context.Context, c bucketDeriveClient, o bucketDeriveAr
 		}
 		return c.ListObjectDeriveRules(ctx, o.app, o.bucket)
 	case "purge":
-		return c.PurgeObjectDeriveRule(ctx, o.app, o.bucket, o.rule, api.ObjectDerivePurgeRequest{Source: o.source, DryRun: o.dryRun})
+		return purgeBucketDerive(ctx, c, o)
 	default:
 		return c.ListObjectDeriveRules(ctx, o.app, o.bucket)
+	}
+}
+
+// purgeBucketDerive pages through a purge, following each result's cursor,
+// and sums the pages into one result.
+func purgeBucketDerive(ctx context.Context, c bucketDeriveClient, o bucketDeriveArgs) (api.ObjectDerivePurgeResult, error) {
+	total := api.ObjectDerivePurgeResult{Rule: o.rule, Keys: []string{}, DryRun: o.dryRun}
+	after := ""
+	for {
+		page, err := c.PurgeObjectDeriveRule(ctx, o.app, o.bucket, o.rule, api.ObjectDerivePurgeRequest{Source: o.source, DryRun: o.dryRun, After: after})
+		if err != nil {
+			return total, err
+		}
+		total.Keys = append(total.Keys, page.Keys...)
+		total.Deleted += page.Deleted
+		total.Skipped += page.Skipped
+		// A cursor that does not move would loop forever: stop and say so.
+		if !page.Truncated || page.Next == "" || page.Next <= after {
+			total.Truncated, total.Next = page.Truncated, page.Next
+			return total, nil
+		}
+		after = page.Next
 	}
 }
 
@@ -201,6 +220,9 @@ func printBucketDerive(out any) {
 		_, _ = fmt.Fprintf(osStdout, "%s %d object(s) rendered by %s.\n", verb, n, v.Rule)
 		for _, k := range v.Keys {
 			_, _ = fmt.Fprintf(osStdout, "  %s\n", k)
+		}
+		if v.Skipped > 0 {
+			_, _ = fmt.Fprintf(osStdout, "Kept %d object(s) written over a render since it was stored.\n", v.Skipped)
 		}
 		if v.Truncated {
 			_, _ = fmt.Fprintln(osStdout, "More remain; run the purge again.")

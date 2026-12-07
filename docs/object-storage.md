@@ -201,7 +201,17 @@ What your app's answer does:
   trigger `object.created` notifications, and you can delete them. Version
   the key (`w200/v2/…`) when your renderer changes, or delete what a rule
   rendered with `gregale bucket derive purge my-api BUCKET_ID thumbs
-  [--source cat.png] [--dry-run]`.
+  [--source cat.png] [--dry-run]`. Purge only deletes an object while it is
+  still the one the render stored: if you wrote your own object at that key,
+  it is kept and counted as skipped.
+- The app sees only what it needs to render: your app's host, the request ID
+  and the client address. Viewer headers such as `Accept`,
+  `Accept-Language`, `User-Agent` and cookies are not sent, because the
+  result is stored for everyone; put choices like format or size in the key.
+  Answer uncompressed: a response with `Content-Encoding` other than
+  identity is refused.
+- A served render is billed like any public read of the object (request and
+  egress).
 - Renders must be deterministic for their key: two requests at once may both
   render, and the last write wins.
 - Each bucket renders at most 5 objects a second (bursts to 20), and one

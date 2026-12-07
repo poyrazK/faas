@@ -72,14 +72,22 @@ type ObjectDerivePurgeRequest struct {
 	Source string `json:"source,omitempty"`
 	// DryRun lists the keys without deleting them.
 	DryRun bool `json:"dry_run,omitempty"`
+	// After resumes a purge past this key: a previous result's Next.
+	After string `json:"after,omitempty"`
 }
 
-// ObjectDerivePurgeResult lists what a purge deleted (or would delete).
+// ObjectDerivePurgeResult lists what one purge call deleted (or would
+// delete), at most MaxObjectDerivePurgeKeys keys in key order.
 type ObjectDerivePurgeResult struct {
 	Rule    string   `json:"rule"`
 	Keys    []string `json:"keys"`
 	Deleted int      `json:"deleted"`
-	DryRun  bool     `json:"dry_run,omitempty"`
-	// Truncated reports that more keys remain; run the purge again.
-	Truncated bool `json:"truncated,omitempty"`
+	// Skipped counts keys whose object changed since the render stored it
+	// (the customer wrote their own object there): they are kept.
+	Skipped int  `json:"skipped"`
+	DryRun  bool `json:"dry_run,omitempty"`
+	// Truncated reports that more keys remain: call again with After set
+	// to Next.
+	Truncated bool   `json:"truncated,omitempty"`
+	Next      string `json:"next,omitempty"`
 }

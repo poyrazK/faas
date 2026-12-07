@@ -22503,9 +22503,14 @@ const (
 // ObjectDeriveRenderRatePerClient per client address (burst
 // ObjectDeriveRenderBurstPerClient) on each gatewayd-public process, with at
 // most MaxObjectDeriveRendersInFlight renders running there at once. A render
-// the app answers 404 is remembered for ObjectDeriveNotFoundTTL.
+// the app answers 404 is remembered for ObjectDeriveNotFoundTTL. A rules
+// request body is at most MaxObjectDeriveRulesBodyBytes; one purge call
+// handles at most MaxObjectDerivePurgeKeys keys (each is checked and deleted
+// at the provider) and returns a cursor for the rest.
 const (
 	MaxObjectDeriveRulesPerBucket    = 20
+	MaxObjectDeriveRulesBodyBytes    = 128 << 10
+	MaxObjectDerivePurgeKeys         = 100
 	ObjectDeriveRenderRatePerBucket  = 5
 	ObjectDeriveRenderBurstPerBucket = 20
 	ObjectDeriveRenderRatePerClient  = 1
