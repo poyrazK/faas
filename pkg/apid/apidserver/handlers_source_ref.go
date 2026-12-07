@@ -253,11 +253,7 @@ func (s *server) handleSourceRefDeploy(w http.ResponseWriter, r *http.Request, a
 		api.WriteProblem(w, prob)
 		return
 	}
-	if prob := scanForStatefulShapeAtRoot(spoolPath, false, app.RootDir); prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
-	if prob := inlineDockerfileProblem(app.Manifest.DockerfileBuild); prob != nil {
+	if prob := scanForAppStatefulShapeAtRoot(spoolPath, false, app.RootDir, "", app); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}

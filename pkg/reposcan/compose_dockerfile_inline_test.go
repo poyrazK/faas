@@ -4,7 +4,19 @@ package reposcan
 import (
 	"strings"
 	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
+
+// An inline Dockerfile decides its own binary, as a Dockerfile in the source does.
+func TestGoCommandForBuildDropsInlineDockerfiles(t *testing.T) {
+	if got := goCommandForBuild("api", "", "", nil); got != "api" {
+		t.Fatalf("Railpack build = %q, want api", got)
+	}
+	if got := goCommandForBuild("api", "", "", &api.DockerfileBuildOptions{Inline: "FROM golang:1.26\n"}); got != "" {
+		t.Fatalf("inline Dockerfile build kept Go command %q", got)
+	}
+}
 
 func TestComposeDockerfileInline(t *testing.T) {
 	body := "services:\n  web:\n    build:\n      dockerfile_inline: |\n        FROM node:22 AS base\n        RUN echo $$HOME\n      target: base\n    ports: [3000]\n"

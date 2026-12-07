@@ -28,12 +28,21 @@ func selectDockerfileBuild(app state.App, dep state.Deployment, reviewedSource b
 }
 
 // declaredDockerfileBuild returns the build options the deployment froze, else
-// the app's.
+// the app's. A deployment that froze a profile without an inline Dockerfile
+// keeps its framework and Dockerfile: the app's current inline Dockerfile
+// (ADR-20261207190000) is left out, so a rebuild or rollback never switches
+// engine or Dockerfile under it.
 func declaredDockerfileBuild(app state.App, dep state.Deployment) *api.DockerfileBuildOptions {
-	if profile, ok := persistedProfile(dep); ok && profile.DockerfileBuild != nil {
+	profile, persisted := persistedProfile(dep)
+	if persisted && profile.DockerfileBuild != nil {
 		return profile.DockerfileBuild
 	}
-	return app.Manifest.DockerfileBuild
+	options := app.Manifest.DockerfileBuild
+	if persisted && options.InlineDockerfile() != "" {
+		options = options.Clone()
+		options.Inline = ""
+	}
+	return options
 }
 
 // hasInlineDockerfile reports a Compose build.dockerfile_inline

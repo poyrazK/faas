@@ -60,7 +60,8 @@ func assessServices(fsys fs.FS) []Service {
 // atRoot reports a workload that builds the repository root with its root
 // Dockerfile, if any: exactly what the root verdict describes.
 func atRoot(w reposcan.Workload) bool {
-	return w.Image == "" && cleanDir(w.RootDir) == "" && (w.Dockerfile == "" || path.Clean(w.Dockerfile) == "Dockerfile")
+	return w.Image == "" && cleanDir(w.RootDir) == "" && (w.Dockerfile == "" || path.Clean(w.Dockerfile) == "Dockerfile") &&
+		w.DockerfileBuild.InlineDockerfile() == ""
 }
 
 func assessWorkload(fsys fs.FS, w reposcan.Workload, compose []Finding) Service {
@@ -69,7 +70,8 @@ func assessWorkload(fsys fs.FS, w reposcan.Workload, compose []Finding) Service 
 	}
 	service := Service{Name: w.Name, Kind: api.PreflightServiceBuild, Source: w.Source, Level: LevelGreen}
 	profile, dir, dockerfile := buildProfile(fsys, w)
-	if dockerfile == "" && profile.Family == "docker" {
+	inline := w.DockerfileBuild.InlineDockerfile()
+	if dockerfile == "" && profile.Family == "docker" && inline == "" {
 		// Inference built the directory's own Dockerfile.
 		dockerfile = path.Join(dir, "Dockerfile")
 	}
@@ -86,7 +88,7 @@ func assessWorkload(fsys fs.FS, w reposcan.Workload, compose []Finding) Service 
 	if dockerfile != "" {
 		service.Findings = append(service.Findings, scanDockerfile(fsys, dockerfile)...)
 	}
-	if inline := w.DockerfileBuild.InlineDockerfile(); inline != "" {
+	if inline != "" {
 		service.Findings = append(service.Findings, scanDockerfileBody(inline, w.Source+" (build.dockerfile_inline)")...)
 	}
 	service.Findings = append(service.Findings, compose...)

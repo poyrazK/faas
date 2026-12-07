@@ -25,17 +25,26 @@ is never changed.
   `api.DockerfileInlineMaxBytes`, no NUL). Setting both `build.dockerfile` and
   `build.dockerfile_inline` is refused, as Compose refuses it. Compose
   interpolation applies to the text, as under `docker compose`.
-- Its presence makes a Docker build whatever the context holds: apidsource
-  writes a docker profile, and builderd picks Docker when the deployment's
-  frozen (else the app's) options carry it, also for a deployment without a
-  persisted profile.
+- Its presence makes a Docker build whatever the context holds. Every source
+  deploy path (Compose apply, git push, tarball, source ref, upload session,
+  multipart) freezes the app's inline options into the deployment when the
+  source declares no gregale.yaml `build:` of its own
+  (`resolveSourceDockerfileBuild`), and apidsource writes a docker profile.
+  builderd picks Docker from the frozen options; it reads the app's only for
+  a deployment without a persisted profile, so a rebuild or rollback of a
+  deployment frozen without the inline Dockerfile never switches engine. A
+  reviewed environment source keeps its own build selection.
 - guest-init writes it to `/tmp/gregale-inline-dockerfile/Dockerfile` on the
   builder's RAM-backed `/tmp` and runs `buildctl` with
   `--local dockerfile=` that directory and the source as the context.
 - The registry scope adds the inline Dockerfile's `FROM` repositories to the
-  source's. The accept-time stateless check runs on the text on the Compose
-  apply path, git push, and single-app tarball and source-ref deploys.
-  Preflight reports a docker profile and applies the Dockerfile rules to it.
+  source's. The accept-time stateless check (`scanForAppStatefulShapeAtRoot`)
+  runs on the text instead of the source's Dockerfile, which the build does
+  not read, on every deploy path; the source's data files are checked as
+  before. Preflight reports a docker profile, gives a root inline service its
+  own verdict, and applies the Dockerfile rules to the text, not to the
+  context's Dockerfile. A Go command found for the service is dropped, as for
+  any Dockerfile build.
 - Build options are part of the build cache recipe and of the options SHA the
   guest acknowledges, so changing the text rebuilds.
 

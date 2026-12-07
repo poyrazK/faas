@@ -240,11 +240,7 @@ func (s *server) handleSourceTarballDeploy(w http.ResponseWriter, r *http.Reques
 		// from its own root.
 		app.RootDir = resolved
 	}
-	if prob := scanForStatefulShapeAtRoot(spoolPath, false, app.RootDir); prob != nil {
-		api.WriteProblem(w, prob)
-		return
-	}
-	if prob := inlineDockerfileProblem(app.Manifest.DockerfileBuild); prob != nil {
+	if prob := scanForAppStatefulShapeAtRoot(spoolPath, false, app.RootDir, "", app); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}

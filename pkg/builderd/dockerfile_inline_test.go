@@ -31,11 +31,21 @@ func TestHasInlineDockerfile(t *testing.T) {
 		{"app options", state.App{Manifest: state.AppManifest{DockerfileBuild: inline}}, state.Deployment{}, true},
 		{"frozen options", state.App{}, profile(inline), true},
 		{"frozen options win", state.App{Manifest: state.AppManifest{DockerfileBuild: inline}}, profile(plain), false},
+		// A deployment frozen before the app gained the inline Dockerfile
+		// keeps its own framework and Dockerfile.
+		{"frozen profile without options", state.App{Manifest: state.AppManifest{DockerfileBuild: inline}}, profile(nil), false},
 		{"none", state.App{}, state.Deployment{}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := hasInlineDockerfile(tc.app, tc.dep); got != tc.want {
 				t.Fatalf("hasInlineDockerfile = %v, want %v", got, tc.want)
+			}
+			options, _, err := selectDockerfileBuild(tc.app, tc.dep, false, FrameworkDocker)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := options.InlineDockerfile() != ""; got != tc.want {
+				t.Fatalf("selected options %+v carry an inline Dockerfile = %v, want %v", options, got, tc.want)
 			}
 		})
 	}
