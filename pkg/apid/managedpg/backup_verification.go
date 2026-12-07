@@ -8,6 +8,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialdelivery"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialprobe"
+	"github.com/onebox-faas/faas/pkg/postgresrehearsal"
 )
 
 type BackupVerificationDatabases struct{ *managedpostgres.Service }
@@ -30,17 +31,21 @@ func (d BackupVerificationDatabases) CheckBackupVerificationTarget(ctx context.C
 			defer cancel()
 			_ = conn.Close(closeCtx)
 		}()
-		tx, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
-		if err != nil {
-			return err
-		}
 		var one int
-		if err := tx.QueryRow(ctx, "SELECT 1").Scan(&one); err != nil {
+		err = pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, "SELECT 1").Scan(&one)
+		})
+		if err == nil {
+			if one != 1 {
+				return managedpostgres.ErrConflict
+			}
+			return nil
+		}
+		switch postgresrehearsal.SQLFailureCode(err) {
+		case "rehearsal_unavailable", "statement_timed_out":
+			return managedpostgres.ErrUnavailable
+		default:
 			return err
 		}
-		if one != 1 {
-			return managedpostgres.ErrUnavailable
-		}
-		return tx.Commit(ctx)
 	})
 }

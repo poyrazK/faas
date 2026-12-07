@@ -78,9 +78,6 @@ func (g *databaseGuest) receiveArchiveImport(conn net.Conn) {
 	defer cancel()
 	vector, code, err := g.checkArchiveImport(ctx, request)
 	if err == nil {
-		err = encoder.Encode(pgarchive.Reply{Ready: true})
-	}
-	if err == nil {
 		code, err = g.receiveArchivePayload(ctx, conn, reader, request, vector)
 	}
 	if err != nil {
@@ -138,6 +135,9 @@ func (g *databaseGuest) checkArchiveTargetEmpty(ctx context.Context, target stri
 }
 
 func (g *databaseGuest) receiveArchivePayload(ctx context.Context, conn net.Conn, reader io.Reader, r pgarchive.Request, vector bool) (string, error) {
+	if err := json.NewEncoder(conn).Encode(pgarchive.Reply{Ready: true}); err != nil {
+		return dbguest.ErrCodeArchiveUploadInterrupted, err
+	}
 	total, _, err := importVolume()
 	if err != nil {
 		return dbguest.ErrCodeImportFailed, err

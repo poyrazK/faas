@@ -277,10 +277,14 @@ func (s *BackupVerifications) advance(ctx context.Context, run sqlc.NativePostgr
 	}
 	if run.State == "checking" {
 		err := s.databases.CheckBackupVerificationTarget(ctx, run.OwnerID, target)
-		if err != nil {
-			change.ErrorCode = "smoke_check_failed"
-		} else {
+		switch {
+		case err == nil:
 			change.CheckedAt = pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}
+		case errors.Is(err, managedpostgres.ErrUnavailable), errors.Is(err, managedpostgres.ErrNotReady),
+			errors.Is(err, context.DeadlineExceeded):
+			return change
+		default:
+			change.ErrorCode = "smoke_check_failed"
 		}
 		change.State = "cleaning_up"
 		return change

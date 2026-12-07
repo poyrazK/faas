@@ -310,6 +310,11 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		t.Fatalf("replayed verification: %+v %v", replayedRun, err)
 	}
 	advance(t, worker, requestID, "checking")
+	verify.smokeError = managedpostgres.ErrUnavailable
+	if checking := advance(t, worker, requestID, "checking"); checking.ErrorCode != "" || checking.CheckedAt != nil || verify.target == nil {
+		t.Fatalf("temporary SQL failure ended verification: %+v", checking)
+	}
+	verify.smokeError = nil
 	advance(t, worker, requestID, "cleaning_up")
 	readCleanupStart := func() time.Time {
 		t.Helper()
@@ -925,6 +930,7 @@ type backupVerificationFixture struct {
 	id                            string
 	progress                      managedpostgres.ImportStatus
 	loseImportACK, cleanupPending bool
+	smokeError                    error
 	reservations, imports         int
 }
 
@@ -984,6 +990,9 @@ func (f *backupVerificationFixture) RestoreBackupVerificationTarget(ctx context.
 func (f *backupVerificationFixture) CheckBackupVerificationTarget(ctx context.Context, _, id string) error {
 	if f.target == nil || f.id != id {
 		return managedpostgres.ErrNotFound
+	}
+	if f.smokeError != nil {
+		return f.smokeError
 	}
 	var description string
 	if err := f.target.QueryRow(ctx, "SELECT description FROM orders WHERE id=7").Scan(&description); err != nil {
