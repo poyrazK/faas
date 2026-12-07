@@ -22,6 +22,31 @@
   notify: restart faas-secretd for seal domains
   when: faas_seal_domain_consumer_identity_src | length > 0
 
+# Rotation: the identity being replaced stays beside the new one, so values
+# sealed to it still open (secretd loads <credential>_previous). New values
+# seal to the new recipient. Unset, or with no current identity, it goes.
+- name: seal_domains — install the previous consumer domain identity for secretd
+  ansible.builtin.copy:
+    src: "{{ faas_seal_domain_consumer_previous_identity_src }}"
+    dest: /etc/faas/secrets/domains/consumer.age.previous
+    owner: root
+    group: root
+    mode: "0400"
+  no_log: true
+  notify: restart faas-secretd for seal domains
+  when:
+    - faas_seal_domain_consumer_identity_src | length > 0
+    - faas_seal_domain_consumer_previous_identity_src | length > 0
+
+- name: seal_domains — remove the previous consumer domain identity
+  ansible.builtin.file:
+    path: /etc/faas/secrets/domains/consumer.age.previous
+    state: absent
+  notify: restart faas-secretd for seal domains
+  when: >-
+    faas_seal_domain_consumer_identity_src | length == 0 or
+    faas_seal_domain_consumer_previous_identity_src | length == 0
+
 - name: seal_domains — install the consumer domain recipient for apid
   ansible.builtin.copy:
     src: "{{ faas_seal_domain_consumer_recipient_src }}"

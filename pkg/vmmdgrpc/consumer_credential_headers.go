@@ -77,7 +77,7 @@ func (s *Server) issueConsumerCredentialTicket(instance string, f consumerCreden
 	if s.consumerTickets == nil {
 		return edgeSecretHeader{}, status.Error(codes.FailedPrecondition, "this vmmd does not issue consumer credential tickets")
 	}
-	ticket, err := s.consumerTickets.issue(instance, f.consumerID, f.names)
+	ticket, err := s.consumerTickets.Issue(instance, f.consumerID, f.names)
 	if err != nil {
 		s.log.Warn("vmmd: consumer credential ticket unavailable; refusing the request", "instance", instance, "err", err)
 		return edgeSecretHeader{}, status.Error(codes.Unavailable, "vmmd could not issue a consumer credential ticket")

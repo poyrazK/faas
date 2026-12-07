@@ -54,8 +54,13 @@ Unstaged, the role removes both files: apid answers entry with
 `503 consumer_credentials_unavailable` and secretd refuses opens, so calls
 needing a credential fail closed (503). Values already stored stay sealed.
 
-Rotation is not supported yet: secretd reads no previous consumer identity.
-Do not replace the key while values exist.
+**Rotation.** Escrow the old identity as `consumer.age.previous` and the new
+one as `consumer.age`, and update `SEAL_DOMAIN_CONSUMER_AGE_RECIPIENT`. CD
+stages both; secretd loads the previous one beside the new
+(`faas_seal_domain_consumer_previous`) and opens values sealed to either, and
+apid seals new values to the new recipient. There is no re-seal pass for
+consumer values yet, so keep the previous identity staged until every value
+sealed to it was replaced or deleted (`consumer_credentials.key_id`).
 
 ## Symptoms
 
@@ -65,7 +70,7 @@ Do not replace the key while values exist.
 | Customers' calls answer 503 after the value is set | secretd cannot open (no identity, wrong key) or vmmd cannot reach secretd | vmmd log `consumer credential unavailable; refusing the request`; secretd log for `OpenConsumerCredential`; `FAAS_SECRETD_CONSUMER_IDENTITY` in `systemctl cat faas-secretd` |
 | Calls answer 503 on one node only | that vmmd predates slice 3 (refuses references) or fetch mode (refuses ticket references) | node's vmmd version; the forward fails closed by design |
 | `-32042` keeps coming after the customer set the value | the gateway's link fetch or store read failed, or the field name differs | gateway log `consumer credentials unavailable`; `gregale mcp server credentials list --app APP` |
-| Removed value still sent for up to 60 s | gateway cache of the consumer's set fields | expected; vmmd's open then fails and the call is refused |
+| Removed value or new required field takes up to 60 s | the gateway missed apid's `consumer_credentials_changed` notify and waits out its cache | gateway log for LISTEN reconnects; a missed notify flushes the cache on resync |
 | Guest fetch answers 403 `ticket_invalid` | ticket expired (request ended > 60 s ago), another instance, or vmmd restarted | fetch during the request |
 
 Never paste a customer's value into a ticket or log. The APIs show only

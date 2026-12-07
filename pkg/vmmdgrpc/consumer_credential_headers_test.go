@@ -99,7 +99,7 @@ func TestConsumerCredentialTicketLifetime(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	tickets := NewConsumerCredentialTickets()
 	tickets.now = func() time.Time { return now }
-	ticket, err := tickets.issue("i-1", "c-1", []string{"sdk_key"})
+	ticket, err := tickets.Issue("i-1", "c-1", []string{"sdk_key"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestConsumerCredentialTicketLifetime(t *testing.T) {
 	}
 
 	// A request that outlives the maximum life ends with its ticket gone.
-	long, _ := tickets.issue("i-1", "c-1", []string{"sdk_key"})
+	long, _ := tickets.Issue("i-1", "c-1", []string{"sdk_key"})
 	now = now.Add(api.ConsumerCredentialTicketMaxLife + time.Second)
 	tickets.finish([]string{long})
 	if _, ok := tickets.Redeem("i-1", long, "sdk_key"); ok || len(tickets.tickets) != 0 {

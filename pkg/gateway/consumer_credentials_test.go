@@ -194,3 +194,37 @@ func TestApplyConsumerCredentials(t *testing.T) {
 		}
 	})
 }
+
+func TestInvalidateConsumerCredentials(t *testing.T) {
+	app := App{ID: "app-1", AccountID: "acct-1"}
+	other := App{ID: "app-2", AccountID: "acct-1"}
+	src := &fakeCredentialSource{
+		fields: []ConsumerCredentialField{{Name: "github_token", Required: true, Delivery: api.ConsumerCredentialDeliveryHeader}},
+		set:    map[string]bool{"github_token": true},
+	}
+	h := (&Handler{}).WithConsumerCredentials(src, nil)
+	backend := &PGBackend{}
+	backend.InvalidateConsumerCredentials("app-1") // unarmed: a no-op
+	backend.SetConsumerCredentialInvalidator(h.InvalidateConsumerCredentials)
+	call := func(a App) bool {
+		return h.applyConsumerCredentials(httptest.NewRecorder(), credentialRequest("consumer-1", nil), &statusRecorder{}, a)
+	}
+	for _, a := range []App{app, other} {
+		if !call(a) {
+			t.Fatalf("%s refused", a.ID)
+		}
+	}
+	// The consumer removes the value; apid's notify names app-1.
+	src.set = map[string]bool{}
+	backend.InvalidateConsumerCredentials("app-1")
+	if call(app) {
+		t.Fatal("app-1 still served after its credential cache was dropped")
+	}
+	if !call(other) {
+		t.Fatal("app-2's cache was dropped by app-1's notify")
+	}
+	backend.InvalidateConsumerCredentials("")
+	if call(other) {
+		t.Fatal("a full flush kept app-2's cache")
+	}
+}

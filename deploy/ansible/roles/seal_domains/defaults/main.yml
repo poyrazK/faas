@@ -397,7 +397,8 @@ faas_seal_domain_textfile_dir: /var/lib/node_exporter/textfile_collector
 # SEAL_DOMAIN_CONSUMER_AGE_KEY/_RECIPIENT. Unset, the identity and recipient
 # are removed and apid answers 503 consumer_credentials_unavailable.
 faas_seal_domain_consumer_identity_src: ""
-# Staged by CD when the escrow holds one; secretd does not read a previous
-# consumer identity yet, so the role ignores it (rotation is a follow-up).
+# Rotation: the identity being replaced, staged by CD from the escrow's
+# consumer.age.previous. secretd opens values sealed to either; there is no
+# re-seal pass yet, so keep it staged while any value sealed to it remains.
 faas_seal_domain_consumer_previous_identity_src: ""
 faas_seal_domain_consumer_recipient_src: ""

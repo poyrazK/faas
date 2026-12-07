@@ -42,9 +42,9 @@ func NewConsumerCredentialTickets() *ConsumerCredentialTickets {
 
 var errConsumerCredentialTicketsFull = errors.New("too many live consumer credential tickets")
 
-// issue mints a ticket for names, live for the request's lifetime (at most
+// Issue mints a ticket for names, live for the request's lifetime (at most
 // api.ConsumerCredentialTicketMaxLife) until finish shortens it.
-func (t *ConsumerCredentialTickets) issue(instance, consumerID string, names []string) (string, error) {
+func (t *ConsumerCredentialTickets) Issue(instance, consumerID string, names []string) (string, error) {
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err

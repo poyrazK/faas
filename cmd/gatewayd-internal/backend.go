@@ -1194,6 +1194,9 @@ func watchInvalidations(ctx context.Context, pool *pgxpool.Pool, inv invalidator
 		// ADR 20261119102741 §4: a refreshed or deleted cohort changes
 		// the per-customer cohort cache, which is wholesale too.
 		db.NotifyAnalyticsCohortsChanged,
+		// ADR-20261206150000: a removed value or a newly required field
+		// counts at once rather than after the credential cache's minute.
+		db.NotifyConsumerCredentialsChanged,
 	}
 	// With resync: a LISTEN reconnect or a full hub buffer loses notifications
 	// (ADR-1344 §5 rule 3), and the route and app caches have no TTL.
@@ -1315,6 +1318,9 @@ func flushAfterMissedNotifications(inv invalidator, log *slog.Logger) {
 	}
 	if cohorts, ok := inv.(interface{ InvalidateFlagCohorts() }); ok {
 		cohorts.InvalidateFlagCohorts()
+	}
+	if creds, ok := inv.(interface{ InvalidateConsumerCredentials(string) }); ok {
+		creds.InvalidateConsumerCredentials("")
 	}
 }
 
@@ -1439,6 +1445,15 @@ func handleInvalidation(ctx context.Context, inv invalidator, n db.Notification,
 	case db.NotifyAnalyticsCohortsChanged:
 		if cohorts, ok := inv.(interface{ InvalidateFlagCohorts() }); ok {
 			cohorts.InvalidateFlagCohorts()
+		}
+	case db.NotifyConsumerCredentialsChanged:
+		// An empty or malformed payload drops every app's entries.
+		appID := strings.TrimSpace(n.Payload)
+		if len(appID) > 64 {
+			appID = ""
+		}
+		if creds, ok := inv.(interface{ InvalidateConsumerCredentials(string) }); ok {
+			creds.InvalidateConsumerCredentials(appID)
 		}
 	case db.NotifyTrafficSecurityChanged:
 		if _, err := db.ParseTrafficSecurityChangedPayload(n.Payload); err != nil {

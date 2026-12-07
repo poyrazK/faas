@@ -11,6 +11,18 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
+// consumerCredentialsNotify tells gatewayd an app's credential fields or a
+// consumer's values changed (db.NotifyConsumerCredentialsChanged, payload:
+// app id), so its cache drops the app at once (ADR-20261206150000).
+const consumerCredentialsNotify = `select pg_notify('consumer_credentials_changed', $1::text)`
+
+// notifyConsumerCredentials sends consumerCredentialsNotify after a write
+// that already committed. A failure is not the caller's: the write stands,
+// and gatewayd's cache expires within api.ConsumerCredentialStateCacheTTL.
+func (s *PgStore) notifyConsumerCredentials(ctx context.Context, appID string) {
+	_, _ = s.pool.Exec(ctx, consumerCredentialsNotify, appID)
+}
+
 const consumerCredentialFieldCols = `account_id::text, app_id::text, name, label, help_url, pattern, required, delivery, created_at, updated_at`
 
 func scanConsumerCredentialField(row pgx.Row) (ConsumerCredentialField, error) {
@@ -63,6 +75,9 @@ func (s *PgStore) PutConsumerCredentialField(ctx context.Context, f ConsumerCred
 	if err != nil {
 		return ConsumerCredentialField{}, fmt.Errorf("put consumer credential field: %w", err)
 	}
+	if _, err := tx.Exec(ctx, consumerCredentialsNotify, f.AppID); err != nil {
+		return ConsumerCredentialField{}, fmt.Errorf("notify consumer credential field: %w", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return ConsumerCredentialField{}, fmt.Errorf("commit consumer credential field: %w", err)
 	}
@@ -102,6 +117,7 @@ func (s *PgStore) DeleteConsumerCredentialField(ctx context.Context, accountID, 
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	s.notifyConsumerCredentials(ctx, appID)
 	return nil
 }
 
@@ -149,6 +165,7 @@ func (s *PgStore) PutConsumerCredential(ctx context.Context, c ConsumerCredentia
 	if err != nil {
 		return ConsumerCredential{}, fmt.Errorf("put consumer credential: %w", err)
 	}
+	s.notifyConsumerCredentials(ctx, c.AppID)
 	out.SealedValue = slices.Clone(c.SealedValue)
 	out.CreatedAt, out.UpdatedAt = out.CreatedAt.UTC(), out.UpdatedAt.UTC()
 	return out, nil
@@ -167,6 +184,7 @@ func (s *PgStore) DeleteConsumerCredential(ctx context.Context, accountID, appID
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	s.notifyConsumerCredentials(ctx, appID)
 	return nil
 }
 

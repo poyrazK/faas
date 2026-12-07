@@ -3327,6 +3327,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// Enforced whatever the release flag says: the flag gates declaring.
 	if creds := newConsumerCredentialStore(deps.pgStore); creds != nil {
 		handler.WithConsumerCredentials(creds, deps.credentialLinks)
+		if backend, ok := deps.backend.(*gateway.PGBackend); ok {
+			backend.SetConsumerCredentialInvalidator(handler.InvalidateConsumerCredentials)
+		}
 	}
 	handler.WithTenantRequestBudgetStore(newTenantRequestBudgetStore(deps.pgStore))
 	handler.WithAPIMonetization(deps.apiMonetization)

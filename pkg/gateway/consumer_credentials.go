@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -285,4 +286,48 @@ func writeMCPCredentialRefusal(w http.ResponseWriter, req mcpRequest, message, f
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 	return true
+}
+
+// InvalidateConsumerCredentials drops an app's cached fields and its
+// consumers' set fields, or everything for "". apid's
+// consumer_credentials_changed notify calls it through the backend, so a
+// removed value or a new required field counts at once rather than within
+// api.ConsumerCredentialStateCacheTTL.
+func (h *Handler) InvalidateConsumerCredentials(appID string) {
+	if h == nil || h.consumerCredentialCache == nil {
+		return
+	}
+	c := h.consumerCredentialCache
+	if appID == "" {
+		c.apps.Clear()
+		c.consumers.Clear()
+		return
+	}
+	c.apps.Delete(appID)
+	prefix := appID + "\x00"
+	c.consumers.Range(func(k, _ any) bool {
+		if key, _ := k.(string); strings.HasPrefix(key, prefix) {
+			c.consumers.Delete(k)
+		}
+		return true
+	})
+}
+
+// SetConsumerCredentialInvalidator lets the backend's notification loop
+// reach the handler's consumer credential cache.
+func (b *PGBackend) SetConsumerCredentialInvalidator(f func(appID string)) {
+	if b != nil && f != nil {
+		b.consumerCredentials.Store(&f)
+	}
+}
+
+// InvalidateConsumerCredentials is called on consumer_credentials_changed
+// (payload: app id) and, with "", after missed notifications.
+func (b *PGBackend) InvalidateConsumerCredentials(appID string) {
+	if b == nil {
+		return
+	}
+	if f := b.consumerCredentials.Load(); f != nil {
+		(*f)(appID)
+	}
 }
