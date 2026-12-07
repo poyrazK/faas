@@ -1,6 +1,7 @@
 package vmmdgrpc
 
 import (
+	"context"
 	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
@@ -12,6 +13,23 @@ import (
 func SessionActionCommand(a *vmmdpb.RunSandboxAction, wake fcvm.SandboxWakeRequest) ([]string, string) {
 	argv, _, _, problem := sessionActionCommand(a, wake)
 	return argv, problem
+}
+
+// DesktopPointerMove is the move vmmd runs before a mouse_down or mouse_up
+// with a point.
+var DesktopPointerMove = desktopPointerMove
+
+// RunDesktopPointerMove runs the move before a press at a point and returns
+// the time left for the press, or the action's end.
+func RunDesktopPointerMove(ctx context.Context, run func(argv []string, timeout time.Duration) (fcvm.SandboxTaskResult, error),
+	a *vmmdpb.RunSandboxAction, timeout time.Duration) (time.Duration, *vmmdpb.RunSandboxEvent) {
+	return runDesktopPointerMove(ctx, runnerFunc(run), fcvm.SandboxWakeRequest{}, a, timeout, 4096)
+}
+
+type runnerFunc func(argv []string, timeout time.Duration) (fcvm.SandboxTaskResult, error)
+
+func (f runnerFunc) RunSandboxTask(_ context.Context, _, _ string, argv []string, timeout time.Duration, _ int64) (fcvm.SandboxTaskResult, error) {
+	return f(argv, timeout)
 }
 
 // RecordOnArgs is the record-on command for a start's recording.
