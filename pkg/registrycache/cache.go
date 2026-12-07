@@ -184,6 +184,7 @@ func (c *Cache) serveManifestTag(w http.ResponseWriter, r *http.Request, name, t
 			return
 		}
 		c.Metrics.request("error")
+		c.logger().Warn("registrycache: tag not resolved", "name", name, "tag", tag, "err", err)
 		registryError(w, http.StatusBadGateway, "UNAVAILABLE", "Docker Hub did not answer")
 		return
 	}
