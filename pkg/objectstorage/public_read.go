@@ -54,9 +54,12 @@ type PublicReadConfig struct {
 	TenantSurfacesEnabled func() bool
 	AppsDomain            string
 	Next                  http.Handler
-	HTTPClient            *http.Client
-	Now                   func() time.Time
-	Log                   *slog.Logger
+	// Derive, when set, renders a missing object a public bucket's derive
+	// rule matches (ADR-20261207225454). Its App defaults to Next.
+	Derive     *DeriveConfig
+	HTTPClient *http.Client
+	Now        func() time.Time
+	Log        *slog.Logger
 }
 
 type publicReadHandler struct {
@@ -84,6 +87,7 @@ type publicReadHandler struct {
 	limiters    *publicReadLimiters
 	clients     *publicReadLimiters
 	clientKey   func(*http.Request) string
+	derive      *deriver
 }
 
 // NewPublicReadHandler mounts ready public buckets on app hostnames. A route
@@ -124,13 +128,27 @@ func NewPublicReadHandler(c PublicReadConfig) (http.Handler, error) {
 	if appsDomain == "" {
 		appsDomain = "gregale.dev"
 	}
+	var derive *deriver
+	if c.Derive != nil {
+		dc := *c.Derive
+		if dc.App == nil {
+			dc.App = c.Next
+		}
+		if dc.Log == nil {
+			dc.Log = c.Log
+		}
+		var err error
+		if derive, err = newDeriver(dc, c.Registry, c.RequestMetrics, c.ClientKey); err != nil {
+			return nil, err
+		}
+	}
 	return &publicReadHandler{
 		store: c.Store, registry: c.Registry, requestMetrics: c.RequestMetrics,
 		accounting: c.Accounting, readAdmitter: c.ReadAdmitter, transfers: c.Transfers, enabled: c.Enabled, tenantSurfacesEnabled: c.TenantSurfacesEnabled,
 		appsDomain: appsDomain, next: c.Next,
 		client: c.HTTPClient, now: c.Now, log: c.Log,
 		mounts: newPublicMountCache(), hostLookups: c.HostLookups, limiters: newPublicReadLimiters(),
-		clients: newPublicReadClientLimiters(), clientKey: c.ClientKey,
+		clients: newPublicReadClientLimiters(), clientKey: c.ClientKey, derive: derive,
 	}, nil
 }
 
@@ -259,6 +277,9 @@ func (h *publicReadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if response.StatusCode == http.StatusNotFound {
 			if read != nil {
 				h.readAdmitter.RefundRead(*read)
+			}
+			if h.derive.serveMiss(w, r, bucket, key) {
+				return
 			}
 			http.NotFound(w, r)
 		} else {

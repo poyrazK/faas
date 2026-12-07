@@ -22493,3 +22493,24 @@ const (
 	SandboxViewportMaxScale    = 4.0
 	SandboxUserAgentMaxLen     = 512
 )
+
+// Derived objects (ADR-20261207225454). A public bucket's derive rules wake
+// the app to render a missing object at most ObjectDeriveRenderRatePerBucket
+// times per second per bucket (burst ObjectDeriveRenderBurstPerBucket) and
+// ObjectDeriveRenderRatePerClient per client address (burst
+// ObjectDeriveRenderBurstPerClient) on each gatewayd-public process, with at
+// most MaxObjectDeriveRendersInFlight renders running there at once. A render
+// the app answers 404 is remembered for ObjectDeriveNotFoundTTL.
+const (
+	MaxObjectDeriveRulesPerBucket    = 20
+	ObjectDeriveRenderRatePerBucket  = 5
+	ObjectDeriveRenderBurstPerBucket = 20
+	ObjectDeriveRenderRatePerClient  = 1
+	ObjectDeriveRenderBurstPerClient = 5
+	MaxObjectDeriveRendersInFlight   = 16
+	MaxObjectDeriveNotFoundEntries   = 10_000
+	ObjectDeriveDefaultMaxBytes      = 10 << 20
+	ObjectDeriveMaxBytes             = 32 << 20
+	ObjectDeriveNotFoundTTL          = time.Minute
+	ObjectDeriveRenderTimeout        = 30 * time.Second
+)
