@@ -17,18 +17,11 @@ import (
 // A call's settled cost is its whole millicents plus one when the caller
 // and model's day carries a remainder over a millicent (ADR-20261207081550).
 // The caller/model rollup, the first statement of the second round trip,
-// works it out and stores it in a transaction-local setting, which every
-// later statement of the settlement reads.
-const (
-	aiCallCostSetting      = "faas.ai_call_cost_millicents"
-	aiCostFractionScaleSQL = "60000000"
-)
-
-// aiCallCostSQL is the call's settled cost, or param when the setting is
-// unset (a statement sent before the rollup).
-func aiCallCostSQL(param string) string {
-	return "COALESCE(NULLIF(current_setting('" + aiCallCostSetting + "', true), '')::bigint, " + param + "::bigint)"
-}
+// works it out and stores it in the transaction-local setting
+// faas.ai_call_cost_millicents. Every later statement of the settlement
+// reads it as COALESCE(NULLIF(current_setting(...), '')::bigint, $n), the
+// parameter being the call's whole millicents, for a statement sent before
+// the rollup. 60000000 is aiCostFractionScale.
 
 // RecordAIUsage settles one AI call (ADR-988).
 func (b *PostgresBackend) RecordAIUsage(ctx context.Context, record AIUsageRecord) error {
@@ -180,7 +173,7 @@ func queueAILogExport(batch *pgx.Batch, export *AILogExport, costMillicents int6
 	batch.Queue(`
 		INSERT INTO outbound_ai_log_exports (app_id, account_id, line, attributes)
 		VALUES ($1, $2, replace($3, '"cost_millicents":' || $5::bigint || ',',
-		                        '"cost_millicents":' || `+aiCallCostSQL("$5")+` || ','), $4::jsonb)`,
+		                        '"cost_millicents":' || COALESCE(NULLIF(current_setting('faas.ai_call_cost_millicents', true), '')::bigint, $5::bigint) || ','), $4::jsonb)`,
 		uuid.MustParse(export.AppID), uuid.MustParse(export.AccountID), export.Line, string(attributes), costMillicents)
 }
 
@@ -188,8 +181,8 @@ func queueAILogExport(batch *pgx.Batch, export *AILogExport, costMillicents int6
 // call's whole millicents, to its settled cost (ADR-20261207081550).
 func queueAIRequestLogCost(batch *pgx.Batch, logID uuid.UUID, costMillicents int64) {
 	batch.Queue(`
-		UPDATE outbound_ai_request_log SET cost_millicents = `+aiCallCostSQL("$2")+`
-		 WHERE id = $1 AND cost_millicents <> `+aiCallCostSQL("$2"), logID, costMillicents)
+		UPDATE outbound_ai_request_log SET cost_millicents = COALESCE(NULLIF(current_setting('faas.ai_call_cost_millicents', true), '')::bigint, $2::bigint)
+		 WHERE id = $1 AND cost_millicents <> COALESCE(NULLIF(current_setting('faas.ai_call_cost_millicents', true), '')::bigint, $2::bigint)`, logID, costMillicents)
 }
 
 // settleAIUsageRows adds the call to the caller/model and end-user rollups
@@ -289,7 +282,7 @@ func queueAIDeploymentMinute(batch *pgx.Batch, record AIUsageRecord) {
 		INSERT INTO outbound_ai_deployment_minutes AS stats
 		    (deployment_id, minute, app_id, calls, error_calls, flagged_calls, cost_millicents, input_tokens, output_tokens,
 		     ttfb_calls, ttfb_ms_total)
-		SELECT instance.deployment_id, date_trunc('minute', now()), instance.app_id, 1, $3, $4, `+aiCallCostSQL("$5")+`, $6, $7, $8, $9
+		SELECT instance.deployment_id, date_trunc('minute', now()), instance.app_id, 1, $3, $4, COALESCE(NULLIF(current_setting('faas.ai_call_cost_millicents', true), '')::bigint, $5::bigint), $6, $7, $8, $9
 		  FROM instances instance
 		 WHERE instance.id = $1 AND instance.app_id = $2 AND instance.deployment_id IS NOT NULL
 		ON CONFLICT (deployment_id, minute) DO UPDATE SET
@@ -322,7 +315,7 @@ func queueAIRouteAttempt(batch *pgx.Batch, record AIUsageRecord) {
 	batch.Queue(`
 		INSERT INTO outbound_ai_route_target_minutes AS stats
 		    (route_id, position, minute, calls, errors, ttfb_calls, ttfb_ms_total, cost_millicents)
-		SELECT $1, $2, date_trunc('minute', now()), 1, $3, $4, $5, `+aiCallCostSQL("$6")+`
+		SELECT $1, $2, date_trunc('minute', now()), 1, $3, $4, $5, COALESCE(NULLIF(current_setting('faas.ai_call_cost_millicents', true), '')::bigint, $6::bigint)
 		 WHERE EXISTS (SELECT 1 FROM outbound_ai_route_canaries canary WHERE canary.route_id = $1 AND canary.state = 'active')
 		    OR EXISTS (SELECT 1 FROM outbound_ai_routes route WHERE route.id = $1 AND route.strategy IN ('latency', 'cost'))
 		ON CONFLICT (route_id, position, minute) DO UPDATE SET
@@ -349,7 +342,7 @@ func queueAIPromptAttempt(batch *pgx.Batch, record AIUsageRecord) {
 	batch.Queue(`
 		INSERT INTO outbound_ai_prompt_version_minutes AS stats
 		    (prompt_id, version, minute, calls, errors, ttfb_calls, ttfb_ms_total, cost_millicents)
-		VALUES ($1, $2, date_trunc('minute', now()), 1, $3, $4, $5, `+aiCallCostSQL("$6")+`)
+		VALUES ($1, $2, date_trunc('minute', now()), 1, $3, $4, $5, COALESCE(NULLIF(current_setting('faas.ai_call_cost_millicents', true), '')::bigint, $6::bigint))
 		ON CONFLICT (prompt_id, version, minute) DO UPDATE SET
 		    calls = stats.calls + 1,
 		    errors = stats.errors + EXCLUDED.errors,
@@ -382,7 +375,7 @@ func queueAIUsageCounters(batch *pgx.Batch, integrationID uuid.UUID, record AIUs
 			                                         THEN monthly_ai_cost_millicents + call.cost ELSE call.cost END,
 			       daily_usage_date = (now() AT TIME ZONE 'UTC')::date,
 			       monthly_usage_month = (date_trunc('month', now() AT TIME ZONE 'UTC'))::date
-			  FROM (SELECT `+aiCallCostSQL("$3")+` AS cost) call
+			  FROM (SELECT COALESCE(NULLIF(current_setting('faas.ai_call_cost_millicents', true), '')::bigint, $3::bigint) AS cost) call
 			 WHERE integration_id = $1
 			RETURNING daily_ai_token_count, daily_ai_cost_millicents, monthly_ai_cost_millicents`,
 			integrationID, record.Usage.BudgetTokens(), record.CostMillicents)
@@ -419,6 +412,7 @@ func scanAIUsageRows(results pgx.BatchResults, record AIUsageRecord, opened open
 	if err := results.QueryRow().Scan(&cost); err != nil {
 		return nil, err
 	}
+	record.reportSettledCost(cost)
 	var user aiUserDay
 	if plan.endUser {
 		if err := results.QueryRow().Scan(&user.endUser, &user.tokens, &user.cost); err != nil {
@@ -557,8 +551,8 @@ func queueAIUsageRollup(batch *pgx.Batch, integrationID uuid.UUID, record AIUsag
 		    cache_write_tokens = usage.cache_write_tokens + EXCLUDED.cache_write_tokens,
 		    output_tokens = usage.output_tokens + EXCLUDED.output_tokens,
 		    cost_millicents = usage.cost_millicents + EXCLUDED.cost_millicents
-		                      + (usage.cost_fraction + EXCLUDED.cost_fraction) / `+aiCostFractionScaleSQL+`,
-		    cost_fraction = (usage.cost_fraction + EXCLUDED.cost_fraction) % `+aiCostFractionScaleSQL+`,
+		                      + (usage.cost_fraction + EXCLUDED.cost_fraction) / 60000000,
+		    cost_fraction = (usage.cost_fraction + EXCLUDED.cost_fraction) % 60000000,
 		    images = usage.images + EXCLUDED.images,
 		    audio_seconds = usage.audio_seconds + EXCLUDED.audio_seconds,
 		    characters = usage.characters + EXCLUDED.characters,
@@ -577,7 +571,7 @@ func queueAIUsageRollup(batch *pgx.Batch, integrationID uuid.UUID, record AIUsag
 		    invalid_json_requests = usage.invalid_json_requests + EXCLUDED.invalid_json_requests,
 		    tool_error_requests = usage.tool_error_requests + EXCLUDED.tool_error_requests,
 		    updated_at = now()
-		RETURNING set_config('`+aiCallCostSetting+`',
+		RETURNING set_config('faas.ai_call_cost_millicents',
 		          ($12::bigint + CASE WHEN usage.cost_fraction < $30::bigint THEN 1 ELSE 0 END)::text, true)::bigint`,
 		integrationID, record.Caller, usage.Model, api.OutboundAIUsageModelsPerDay, aiUsageOverflowModel,
 		errorRequests, unknownRequests, usage.InputTokens, usage.CachedInputTokens, usage.CacheWriteTokens,

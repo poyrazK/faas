@@ -311,16 +311,26 @@ type settledAIUsage struct {
 func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integration, appID string, settlement aiSettlement,
 	settled settledAIUsage, span oteltrace.Span, metricIntegrationID string) {
 	usage, outcome, exact, timeToFirstByte := settled.usage, settled.outcome, settled.cost, settled.timeToFirstByte
-	// A run's spend cap, replays and the span keep the call's cost rounded
-	// up; the usage record carries it exactly (ADR-20261207081550).
+	// A run's spend cap keeps the call's cost rounded up; the usage record
+	// carries it exactly, and the backend reports what it settled at, which
+	// the metric, the span and a replay or evaluation outcome then show, as
+	// the usage totals and the request log do (ADR-20261207081550). A
+	// backend that reports nothing leaves the rounded-up cost.
 	cost := exact.roundedUp()
+	settledCost := cost
+	var settledOutcome *replayOutcome
+	defer func() {
+		h.Metrics.ObserveAICost(metricIntegrationID, settledCost)
+		if settledCost > 0 {
+			span.SetAttributes(attribute.Int64("gregale.ai.cost_millicents", settledCost))
+		}
+		if settledOutcome != nil {
+			settledOutcome.cost = settledCost
+		}
+	}()
 	h.Metrics.ObserveAIUsage(metricIntegrationID, outcome, usage, timeToFirstByte)
-	h.Metrics.ObserveAICost(metricIntegrationID, exact)
 	h.settleAgentRunSpend(ctx, settlement.leaseID, cost, metricIntegrationID)
 	span.SetAttributes(aiSpanAttributes(integration.AIProvider, outcome, usage, timeToFirstByte)...)
-	if cost > 0 {
-		span.SetAttributes(attribute.Int64("gregale.ai.cost_millicents", cost))
-	}
 	if settlement.response != nil && settlement.response.result != "" {
 		span.SetAttributes(attribute.String("gregale.ai.response_check", settlement.response.result))
 	}
@@ -337,11 +347,13 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 		caller = internal.caller
 		if internal.outcome != nil {
 			*internal.outcome = replayOutcome{settled: true, outcome: outcome, usage: usage, cost: cost}
+			settledOutcome = internal.outcome
 		}
 	case replaying:
 		caller = AIUsageCallerReplay
 		if replay.outcome != nil {
 			*replay.outcome = replayOutcome{settled: true, outcome: outcome, usage: usage, cost: cost}
+			settledOutcome = replay.outcome
 		}
 	case caller == "":
 		caller = AIUsageCallerRuns
@@ -357,6 +369,7 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 		PromptCacheSavedMillicents: promptCacheSavedMillicents(integration, usage, cost),
 		TraceID:                    settlement.traceID, ToolCalls: settled.toolCalls, ToolSignature: settled.toolSignature,
 		CallID: settlement.callID, QualityFlags: settled.qualityFlags, InstanceID: instanceID,
+		settledCost: &settledCost,
 	}
 	if timeToFirstByte > 0 {
 		ttfb := timeToFirstByte.Milliseconds()

@@ -665,6 +665,7 @@ func (b *MemoryBackend) RecordAIUsageAlerts(ctx context.Context, record AIUsageR
 		key.model = aiUsageOverflowModel
 	}
 	record = state.carryAICost(key, record)
+	record.reportSettledCost(record.CostMillicents)
 	state.dailyAICost += record.CostMillicents
 	state.monthlyAICost += record.CostMillicents
 	row := state.aiUsage[key]

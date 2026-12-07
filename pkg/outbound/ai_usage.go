@@ -92,6 +92,9 @@ type AIUsageRecord struct {
 	// one more (ADR-20261207081550).
 	CostMillicents int64
 	CostFraction   int64
+	// settledCost, when set, receives the cost the backend settled the
+	// call at, so the gateway reports the same cost as the usage totals.
+	settledCost *int64
 	// Log, when set, adds one metadata row to the AI request log (ADR-991).
 	Log *AIRequestLog
 	// EndUser is the call's X-Gregale-AI-User value, or empty (ADR-994).
@@ -1360,4 +1363,12 @@ func (m *markerCounter) write(p []byte) {
 	}
 	keep := min(len(window), imageMarkerMaxBytes-1)
 	m.carry = append(m.carry[:0:0], window[len(window)-keep:]...)
+}
+
+// reportSettledCost hands the cost a backend settled the call at to the
+// gateway that recorded it (ADR-20261207081550).
+func (r AIUsageRecord) reportSettledCost(millicents int64) {
+	if r.settledCost != nil {
+		*r.settledCost = millicents
+	}
 }

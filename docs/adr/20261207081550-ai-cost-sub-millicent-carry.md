@@ -39,12 +39,15 @@ or by storing every cost in a finer unit.
    batch read the setting. The request-log row is inserted in the first round
    trip with the whole millicents and corrected in the second only when the
    call has a remainder; the log-export line is now written in the second.
-5. Reservations, admission's remaining-budget sizing, agent run spend caps,
-   replay results and prompt-cache savings still round up, so a hard cap is
-   never under-reserved. Batch settlements keep rounding up at the batch
-   price: one record per model per batch, so at most a millicent each.
-6. The `outbound_ai_cost_millicents_total` metric adds the exact cost,
-   fractions of a millicent included.
+5. Reservations, admission's remaining-budget sizing, agent run spend caps
+   and prompt-cache savings still round up, so a hard cap is never
+   under-reserved. Batch settlements keep rounding up at the batch price: one
+   record per model per batch, so at most a millicent each.
+6. The backend reports the cost it settled the call at. The
+   `outbound_ai_cost_millicents_total` metric, the span's
+   `gregale.ai.cost_millicents` and a replay or evaluation candidate's cost
+   use it, so they match the usage totals and the request log a baseline is
+   read from.
 
 ## Consequences
 

@@ -155,7 +155,7 @@ func queueAITagUsageRollup(batch *pgx.Batch, integrationID uuid.UUID, record AIU
 		              OR (SELECT count(*) FROM outbound_ai_tag_usage_daily existing
 		                   WHERE existing.integration_id = $1 AND existing.usage_date = day.today) < $4
 		            THEN call.tag ELSE call.overflow END,
-		       1, $5, $6, $7, `+aiCallCostSQL("$8")+`
+		       1, $5, $6, $7, COALESCE(NULLIF(current_setting('faas.ai_call_cost_millicents', true), '')::bigint, $8::bigint)
 		  FROM (SELECT (now() AT TIME ZONE 'UTC')::date AS today) day,
 		       unnest($2::text[], $3::text[]) AS call(tag, overflow)
 		ON CONFLICT (integration_id, usage_date, tag) DO UPDATE SET

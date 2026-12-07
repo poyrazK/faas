@@ -8,6 +8,7 @@ import (
 	"context"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -56,8 +57,9 @@ func TestPriceExactCostKeepsTheRemainder(t *testing.T) {
 }
 
 func TestCostFractionScaleMatchesItsSQL(t *testing.T) {
-	if got := strconv.Itoa(aiCostFractionScale); got != aiCostFractionScaleSQL {
-		t.Fatalf("aiCostFractionScaleSQL = %s, aiCostFractionScale = %s", aiCostFractionScaleSQL, got)
+	// The settlement SQL and the migration's check spell the scale out.
+	if aiCostFractionScale != 60_000_000 {
+		t.Fatalf("aiCostFractionScale = %d; the settlement SQL and the cost_fraction check use 60000000", aiCostFractionScale)
 	}
 }
 
@@ -114,10 +116,18 @@ func TestMemorySettlementCarriesTheCostRemainder(t *testing.T) {
 	ctx := context.Background()
 	backend := NewMemoryBackend()
 	integrationID, appID, accountID := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	var reported []int64
 	for range 5 {
-		if _, err := backend.RecordAIUsageAlerts(ctx, carriedCall(integrationID, appID, accountID)); err != nil {
+		record := carriedCall(integrationID, appID, accountID)
+		var settled int64
+		record.settledCost = &settled
+		if _, err := backend.RecordAIUsageAlerts(ctx, record); err != nil {
 			t.Fatal(err)
 		}
+		reported = append(reported, settled)
+	}
+	if !slices.Equal(reported, []int64{4, 4, 4, 4, 5}) {
+		t.Fatalf("reported settled costs = %v, want [4 4 4 4 5]", reported)
 	}
 	rollup, _ := backend.AIUsageRollup(integrationID, appID, "gpt-4o")
 	user, _ := backend.AIUserUsage(integrationID, "user-1")
@@ -150,14 +160,21 @@ func TestPostgresSettlementCarriesTheCostRemainder(t *testing.T) {
 	if err != nil || !decision.Granted {
 		t.Fatalf("admission = %+v, %v", decision, err)
 	}
+	var reported []int64
 	for i := range 5 {
 		record := carriedCall(f.offer.ID, f.app.ID, f.account.ID)
 		if i == 0 {
 			record.LeaseID = decision.LeaseID
 		}
+		var settled int64
+		record.settledCost = &settled
 		if _, err := backend.RecordAIUsageAlerts(ctx, record); err != nil {
 			t.Fatal(err)
 		}
+		reported = append(reported, settled)
+	}
+	if !slices.Equal(reported, []int64{4, 4, 4, 4, 5}) {
+		t.Fatalf("reported settled costs = %v, want [4 4 4 4 5]", reported)
 	}
 	var rollup, fraction, daily, monthly, user, logged int64
 	if err := f.pool.QueryRow(ctx, `
@@ -194,7 +211,7 @@ func TestPostgresSettlementCarriesTheCostRemainder(t *testing.T) {
 	}
 	// The setting is transaction-local: nothing outside a settlement sees it.
 	var leaked string
-	if err := f.pool.QueryRow(ctx, `SELECT COALESCE(current_setting('`+aiCallCostSetting+`', true), '')`).Scan(&leaked); err != nil || leaked != "" {
+	if err := f.pool.QueryRow(ctx, `SELECT COALESCE(current_setting('faas.ai_call_cost_millicents', true), '')`).Scan(&leaked); err != nil || leaked != "" {
 		t.Fatalf("the settled cost setting outlived its transaction: %q, %v", leaked, err)
 	}
 }
