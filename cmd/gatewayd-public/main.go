@@ -751,6 +751,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 	knownHosts := knownhosts.New(domains.Apps)
 	hostLookups.Preload(knownHosts)
 	go knownhosts.Run(runtimeCtx, knownHosts, pgStore, log)
+	// Derived objects (ADR-20261207225454): the control-plane edge renders a
+	// miss a public bucket's derive rule matches; a compute edge forwards it.
+	deriveMetrics := objectstorage.NewDeriveMetrics()
+	opsMetrics.Registry().MustRegister(deriveMetrics.Collectors()...)
 	if edgeMode == edgeModeCompute {
 		// Upload routes go to the control plane's edge: only apid resolves
 		// their keys. Public bucket reads are served here once the node holds
@@ -768,7 +772,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 			reads, stopReads := startPublicReadAdmitter(ctx, pgStore, publicStorageRegistry, opsMetrics.Registry(), log)
 			defer stopReads()
 			localReads, err = publicObjectReads(pgStore, publicStorageRegistry, reads, transfers, hostLookups, publicReadClientKey(trustedIngressCIDRs), func() bool { return s3Flag.Load() && fenceOpen() },
-				tenantSurfacesFlag.Load, domains, controlPlaneHandler, log)
+				tenantSurfacesFlag.Load, domains, controlPlaneHandler, &objectstorage.DeriveConfig{Rules: pgStore, Forward: edgeForward, Metrics: deriveMetrics}, log)
 			if err != nil {
 				return err
 			}
@@ -795,7 +799,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		reads, stopReads := startPublicReadAdmitter(ctx, pgStore, publicStorageRegistry, opsMetrics.Registry(), log)
 		defer stopReads()
 		rootHandler, err = publicObjectStorageRoot(pgStore, credentials, publicStorageRegistry, reads, hostLookups, publicReadClientKey(trustedIngressCIDRs), func() bool { return s3Flag.Load() && fenceOpen() },
-			tenantSurfacesFlag.Load, domains, controlPlaneHandler, log)
+			tenantSurfacesFlag.Load, domains, controlPlaneHandler, &objectstorage.DeriveConfig{Rules: pgStore, Store: pgStore, Metrics: deriveMetrics}, log)
 		if err != nil {
 			return err
 		}
