@@ -562,6 +562,7 @@ func (s *server) getIssue(w http.ResponseWriter, r *http.Request, acct state.Acc
 		writeIssueError(w, err)
 		return
 	}
+	s.linkIssueDebugRequests(r.Context(), acct.ID, app.ID, &out)
 	writeJSON(w, http.StatusOK, out)
 }
 

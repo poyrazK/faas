@@ -96229,6 +96229,13 @@ CREATE INDEX issue_activity_list_idx ON public.issue_activity USING btree (issue
 
 
 --
+-- Name: issue_events_app_request_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_events_app_request_idx ON public.issue_events USING btree (app_id, ((payload ->> 'request_id'::text)), received_at) WHERE (((payload ->> 'request_id'::text) <> ''::text) AND (COALESCE((payload ->> 'source_kind'::text), 'exception'::text) <> 'http'::text));
+
+
+--
 -- Name: issue_events_attribution_idx; Type: INDEX; Schema: public; Owner: -
 --
 

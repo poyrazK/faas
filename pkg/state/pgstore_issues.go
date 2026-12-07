@@ -341,6 +341,9 @@ func (s *PgStore) recordIssueTx(ctx context.Context, tx pgx.Tx, in RecordIssuePa
 	if err != nil {
 		return api.IssueEventResponse{}, mapErr(err)
 	}
+	if attached, ok, attachErr := issueExceptionForHTTPRecord(ctx, tx, q, owner.ID, in); attachErr != nil || ok {
+		return attached, attachErr
+	}
 	old, err := q.IssueFindEvent(ctx, tx, sqlc.IssueFindEventParams{AppID: owner.ID, DeploymentID: dep.ID, EventID: issueUUID(in.Event.EventID)})
 	if err == nil {
 		if old.PayloadHash != in.PayloadHash {
@@ -1022,6 +1025,13 @@ func (s *PgStore) GetIssueDetail(ctx context.Context, app, id string, since, unt
 		}
 		out.Activity = append(out.Activity, api.IssueActivity{ID: issueID(a.ID), OriginalIssueID: issueID(a.IssueID), Action: a.Action, ActorAccountID: issueID(a.ActorAccountID), CreatedAt: a.CreatedAt.Time, Details: details})
 	}
+	routes, err := q.IssueRouteCounts(ctx, tx, sqlc.IssueRouteCountsParams{IssueID: r.ID, Since: issueTime(since), Until: issueTime(until), PageLimit: api.IssueRoutesMax})
+	if err != nil {
+		return out, err
+	}
+	for _, route := range routes {
+		out.Routes = append(out.Routes, api.IssueRouteCount{Route: route.Route, Events: route.Events})
+	}
 	impact, err := q.IssueImpact(ctx, tx, sqlc.IssueImpactParams{IssueID: r.ID, Since: issueTime(since), Until: issueTime(until)})
 	if err != nil {
 		return out, err
@@ -1423,4 +1433,26 @@ func (s *PgStore) enrichOneIssueAttribution(ctx context.Context, q *sqlc.Queries
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+// issueExceptionForHTTPRecord finds the issue of an exception the app reported
+// for the request a gateway HTTP 5xx record names. The exception is the cause,
+// so the response opens no HTTP issue of its own (r119). apid holds HTTP
+// records briefly before recording them so the app's report can arrive first.
+func issueExceptionForHTTPRecord(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, appID pgtype.UUID, in RecordIssueParams) (api.IssueEventResponse, bool, error) {
+	if in.Event.SourceKind != "http" || in.Event.RequestID == "" || in.Credential.ID != "" {
+		return api.IssueEventResponse{}, false, nil
+	}
+	issue, err := q.IssueExceptionForRequest(ctx, tx, sqlc.IssueExceptionForRequestParams{AppID: appID, RequestID: in.Event.RequestID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return api.IssueEventResponse{}, false, nil
+	}
+	if err != nil {
+		return api.IssueEventResponse{}, false, err
+	}
+	canonical, err := q.IssueCanonicalID(ctx, tx, sqlc.IssueCanonicalIDParams{AppID: appID, ID: issue})
+	if err != nil {
+		return api.IssueEventResponse{}, false, mapErr(err)
+	}
+	return api.IssueEventResponse{IssueID: issueID(canonical), EventID: in.Event.EventID, AttachedToException: true}, true, nil
 }
