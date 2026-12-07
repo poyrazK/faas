@@ -787,6 +787,9 @@ test('browser storage state: load on create, load, export', async () => {
   fake.actionResults.set(1, { exit_code: 0, result: { cookies: 1, origins: 1, skipped: 0 } });
   const session = await client.create({ options: { browser: true, storageState: state } });
   assert.equal(fake.created?.storage_state, undefined, 'the logins are not sent with the create');
+  const before = fake.created;
+  await assert.rejects(client.create({ options: { storageState: state } }), /needs browser: true/);
+  assert.equal(fake.created, before, 'no session is created without a browser');
   const sent = fake.actions[0] as { kind: string; storage_state: { path: string; remove: boolean } };
   assert.equal(sent.kind, 'storage_state_import');
   assert.match(sent.storage_state.path, /^\/workspace\/\.gregale-storage-state-[0-9a-f]{16}\.json$/);

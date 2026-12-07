@@ -493,8 +493,8 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
       watchCapture(cdp, tabOf, capture);
       watchDialogs(cdp, tabOf, dialogs, (s) => clientPage.get(s) || false);
       cdp.on('Page.frameNavigated', ({ frame }, s) => {
-        if (s && !clientPage.get(s)) {
-          capture.visit(frame?.url);
+        if (s && !clientPage.get(s) && frame && !frame.parentId) {
+          capture.visit(frame.url);
         }
       });
       const apply = (list, sessionId) => Promise.all(list.map(([m, p]) => cdp.send(m, p, sessionId).catch(() => {})));
@@ -1274,6 +1274,13 @@ async function pageTargets(port) {
 // keeps the result.
 async function syncTabs(port) {
   let pages = await pageTargets(port);
+  // A storage state action that ran out of time can leave its background
+  // tab (ADR-20261206194509 §3); it is never one of the session's tabs.
+  const leftover = pages.filter((p) => storageStatePageURL(p.url));
+  for (const p of leftover) {
+    await cdpJSON(port, 'GET', `/json/close/${p.id}`).catch(() => {});
+  }
+  pages = pages.filter((p) => !leftover.includes(p));
   const state = reconcileTabs(readTabs(), pages);
   for (const id of state.close) {
     await cdpJSON(port, 'GET', `/json/close/${id}`).catch(() => {});
@@ -4419,6 +4426,17 @@ export function webOrigin(u) {
   }
 }
 
+// bareOrigin reports whether u names an origin alone: no path beyond "/",
+// query or fragment. https://e.com:443 is https://e.com.
+function bareOrigin(u) {
+  try {
+    const url = new URL(u);
+    return url.pathname === '/' && !url.search && !url.hash && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
 // parseStorageState reads a storageState file's text into CDP cookies and
 // localStorage per origin. Expired and malformed cookies are skipped, not
 // fatal; too many of either, or a file that is not one, is refused.
@@ -4458,8 +4476,8 @@ export function parseStorageState(text, now = Date.now()) {
   }
   const byOrigin = new Map();
   for (const o of rawOrigins) {
-    const origin = o && typeof o.origin === 'string' ? webOrigin(o.origin) : '';
-    if (!origin || origin !== o.origin.replace(/\/$/, '') || !Array.isArray(o.localStorage)) {
+    const origin = o && typeof o.origin === 'string' && bareOrigin(o.origin) ? webOrigin(o.origin) : '';
+    if (!origin || !Array.isArray(o.localStorage)) {
       throw new Error(`the storage state's origin ${JSON.stringify(o && o.origin)} is not an http(s) origin with a localStorage list`);
     }
     const items = byOrigin.get(origin) || [];
@@ -4526,6 +4544,19 @@ export function exportOrigins(seen, cookies, max = STORAGE_STATE_ORIGINS_MAX) {
 // requests are all answered inside the browser with an empty page: at(origin)
 // opens the origin in it and evaluates an expression there. The tab is
 // closed afterwards.
+// openOriginTab is the tab originTab has open, so an action that runs out
+// of time closes it before it exits.
+let openOriginTab = null;
+
+async function closeOriginTab() {
+  const tab = openOriginTab;
+  openOriginTab = null;
+  if (tab) {
+    await tab.cdp.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => {});
+    tab.ws.close();
+  }
+}
+
 async function originTab(fn) {
   const version = await cdpJSON(CDP_PORT, 'GET', '/json/version');
   const ws = await connect(version);
@@ -4533,7 +4564,12 @@ async function originTab(fn) {
   let targetId = '';
   try {
     ({ targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', background: true }));
+    openOriginTab = { cdp, ws, targetId };
     const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+    // An origin's service worker would answer the navigation itself, past
+    // Fetch, and run the site's code in this tab.
+    await cdp.send('Network.enable', {}, sessionId).catch(() => {});
+    await cdp.send('Network.setBypassServiceWorker', { bypass: true }, sessionId);
     const body = Buffer.from('<!doctype html><title>gregale</title>').toString('base64');
     cdp.on('Fetch.requestPaused', (p, s) => {
       if (s === sessionId) {
@@ -4563,11 +4599,25 @@ async function originTab(fn) {
     };
     return await fn(at, cdp);
   } finally {
+    if (openOriginTab?.targetId === targetId) {
+      openOriginTab = null;
+    }
     if (targetId) {
       await cdp.send('Target.closeTarget', { targetId }).catch(() => {});
     }
     ws.close();
   }
+}
+
+// STORAGE_STATE_MARGIN_MS is the part of an action's timeout a storage
+// state action keeps for writing its answer: the per-origin work stops
+// before it, and an export answers the origins it read.
+export const STORAGE_STATE_MARGIN_MS = 5_000;
+
+// storageStateDeadline is when a storage state action's per-origin work
+// stops, for a timeout of seconds.
+export function storageStateDeadline(seconds, now = Date.now()) {
+  return now + Math.max(1_000, seconds * 1000 - STORAGE_STATE_MARGIN_MS);
 }
 
 // setCookies sets cookies on the default context, one at a time when the
@@ -4606,12 +4656,22 @@ export async function storageStateImport(args) {
     }
   }
   const state = parseStorageState(text);
+  const deadline = args.deadline ?? storageStateDeadline(args.timeout ?? 30);
   return originTab(async (at, cdp) => {
     const set = await setCookies(cdp, state.cookies);
+    let origins = 0;
     for (const o of state.origins) {
+      if (Date.now() > deadline) {
+        break;
+      }
       await at(o.origin, `(() => { for (const [k, v] of ${JSON.stringify(o.items)}) localStorage.setItem(k, v); return true; })()`);
+      origins++;
     }
-    return { cookies: set, origins: state.origins.length, skipped: state.skipped + state.cookies.length - set };
+    const out = { cookies: set, origins, skipped: state.skipped + state.cookies.length - set };
+    if (origins < state.origins.length) {
+      out.origins_left = state.origins.length - origins;
+    }
+    return out;
   });
 }
 
@@ -4620,10 +4680,17 @@ export async function storageStateImport(args) {
 export async function storageStateExport(args, { socket = captureSocket() } = {}) {
   const path = args.path || STORAGE_STATE_DEFAULT_PATH;
   const seen = await captureRead('/origins', socket).then((r) => r.origins || [], () => []);
+  const deadline = args.deadline ?? storageStateDeadline(args.timeout ?? 30);
+  let left = 0;
   const doc = await originTab(async (at, cdp) => {
     const cookies = ((await cdp.send('Storage.getCookies', {})).cookies || []).slice(0, STORAGE_STATE_COOKIES_MAX);
     const origins = [];
-    for (const origin of exportOrigins(seen, cookies)) {
+    const todo = exportOrigins(seen, cookies);
+    for (const [i, origin] of todo.entries()) {
+      if (Date.now() > deadline) {
+        left = todo.length - i;
+        break;
+      }
       const items = await at(origin, 'Object.entries(localStorage)').catch(() => []);
       if (Array.isArray(items) && items.length > 0) {
         origins.push({ origin, localStorage: items.map(([name, value]) => ({ name, value })) });
@@ -4645,7 +4712,13 @@ export async function storageStateExport(args, { socket = captureSocket() } = {}
     rmSync(tmp, { force: true });
     throw new Error(`the storage state was not written: ${err.message}`);
   }
-  return { path, cookies: doc.cookies.length, origins: doc.origins.length, bytes };
+  const out = { path, cookies: doc.cookies.length, origins: doc.origins.length, bytes };
+  if (left > 0) {
+    // The pages visited first; what is left are older visits and cookie
+    // domains (exportOrigins).
+    out.origins_left = left;
+  }
+  return out;
 }
 
 // storageStateActMain is act for a storage state kind.
@@ -4671,6 +4744,7 @@ async function storageStateActMain(argv) {
     });
     recordEvent('action', { action_id: args.actionId, kind: args.kind });
     began = true;
+    args.deadline = storageStateDeadline(args.timeout);
     const out = await Promise.race([args.kind === 'storage_state_import' ? storageStateImport(args) : storageStateExport(args), late]);
     recordEvent('storage_state', { action_id: args.actionId, kind: args.kind, cookies: out.cookies, origins: out.origins });
     process.stdout.write(JSON.stringify(out) + '\n');
@@ -4679,6 +4753,7 @@ async function storageStateActMain(argv) {
     code = 1;
   } finally {
     clearTimeout(timer);
+    await closeOriginTab();
   }
   if (began) {
     recordEvent('action_end', { action_id: args.actionId, exit_code: code });

@@ -21,7 +21,7 @@ import (
 
 const (
 	sandboxSessionsUsage      = "usage: gregale sandbox session <create|list|get|pause|resume|fork|port-forward|rm> [args]"
-	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--cli-app SLUG] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--dialogs accept|dismiss|leave] [--lifetime DURATION] [--label K=V]..."
+	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--cli-app SLUG] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--dialogs accept|dismiss|leave] [--storage-state FILE] [--lifetime DURATION] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N]"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--no-wait] [--wait-timeout D]"
 	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--no-wait] [--wait-timeout D]"
@@ -167,14 +167,17 @@ func cmdSandboxSessionCreate(args []string) int {
 		}
 		created = out.Sandboxes
 	}
-	// ADR-20261206194509 §5: the logins go in once each session runs.
+	// ADR-20261206194509 §5: the logins go in once each session runs. A
+	// failed load closes every session created, as the SDKs do, so none is
+	// left running unseen.
 	for _, s := range created {
 		if state == nil {
 			break
 		}
 		out, err := loadSandboxStorageState(context.Background(), client, s.ID, state)
 		if err != nil {
-			return printErr("Created "+s.ID+" but could not load its storage state", err)
+			closeSandboxesQuietly(client, created)
+			return printErr(fmt.Sprintf("Could not load the storage state into %s; closed the %d session(s) created", s.ID, len(created)), err)
 		}
 		if !jsonOutput {
 			printStorageStateLoaded(s.ID, out)

@@ -382,6 +382,8 @@ function profileView(p: BrowserProfileView): GregaleBrowserProfile {
 
 /** The create request for options, as POST /v1/sandboxes takes it. */
 function createBody(options: GregaleSandboxClientOptions): Record<string, unknown> {
+  // ADR-20261206194509: logins load into a browser, so refuse before a VM boots.
+  if (options.storageState !== undefined && !options.browser) throw new TypeError('storageState needs browser: true');
   let network = options.network;
   if (options.egressProxy) {
     // A customer egress proxy is for web sessions (ADR-20261202083459 §1).

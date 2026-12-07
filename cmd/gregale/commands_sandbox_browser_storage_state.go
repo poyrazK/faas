@@ -24,7 +24,7 @@ import (
 
 const (
 	sandboxBrowserLoadStateUsage = "usage: gregale sandbox browser load-state <sandbox-id> <file|->"
-	sandboxBrowserSaveStateUsage = "usage: gregale sandbox browser save-state <sandbox-id> [-o FILE]"
+	sandboxBrowserSaveStateUsage = "usage: gregale sandbox browser save-state <sandbox-id> [--output FILE]"
 	// sandboxStorageStateWait bounds the wait for a new session to run
 	// before its storage state is loaded.
 	sandboxStorageStateWait = 3 * time.Minute
@@ -63,7 +63,7 @@ func cmdSandboxBrowserLoadState(args []string) int {
 func cmdSandboxBrowserSaveState(args []string) int {
 	flags, positional := splitArgsForFlags(args)
 	fs := newFlagSet("sandbox browser save-state", flag.ContinueOnError)
-	output := fs.String("o", "", "write the storage state to this file (mode 0600) instead of stdout")
+	output := fs.String("output", "", "write the storage state to this file (mode 0600) instead of stdout")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
@@ -87,6 +87,9 @@ func cmdSandboxBrowserSaveState(args []string) int {
 	}
 	_, _ = fmt.Fprintf(os.Stderr, "Saved %d cookies and localStorage of %d origins. The file holds logins: keep it like a password.\n",
 		out.Cookies, out.Origins)
+	if out.OriginsLeft > 0 {
+		_, _ = fmt.Fprintf(os.Stderr, "%d less recently visited origins did not fit the action's time; their localStorage is not in the file.\n", out.OriginsLeft)
+	}
 	return 0
 }
 
@@ -192,10 +195,22 @@ func saveSandboxStorageState(ctx context.Context, client *api.Client, id string)
 	return data, out, nil
 }
 
+// closeSandboxesQuietly closes sessions, best effort.
+func closeSandboxesQuietly(client *api.Client, sessions []api.Sandbox) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	for _, s := range sessions {
+		_, _ = client.CloseSandbox(ctx, s.ID)
+	}
+}
+
 func printStorageStateLoaded(id string, out api.SandboxBrowserStorageStateImported) {
 	line := fmt.Sprintf("Loaded %d cookies and localStorage of %d origins into %s", out.Cookies, out.Origins, id)
 	if out.Skipped > 0 {
 		line += fmt.Sprintf(" (%d expired or malformed cookies skipped)", out.Skipped)
+	}
+	if out.OriginsLeft > 0 {
+		line += fmt.Sprintf("; %d origins' localStorage did not fit the action's time and was not loaded", out.OriginsLeft)
 	}
 	PrintOK(osStdout, "%s", line)
 }

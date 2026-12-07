@@ -67,8 +67,15 @@ Cookies go in over the browser target (`Storage.setCookies`), as a saved
 profile's do. `localStorage` is set per origin in a temporary tab in the
 default context whose requests to that origin are answered inside the
 browser (CDP `Fetch` fulfils them with an empty page), so the import
-sends nothing over the network and works in any network mode. The tab is
-closed afterwards; the session's tabs and active tab do not change.
+sends nothing over the network and works in any network mode. The tab
+bypasses service workers, which would otherwise answer the navigation
+past `Fetch` and run the site's code there. The tab is closed afterwards,
+on a timeout too, and a later action closes one left behind; the
+session's tabs and active tab do not change.
+
+Each origin is a navigation, so the per-origin work stops 5 s before the
+action's timeout (30 s on every plan). The cookies are always set; the
+answer counts the origins applied and `origins_left`, those not reached.
 
 With a saved profile the import is applied on top of it: the profile
 loads at session start and the import overwrites what it names. A
@@ -78,11 +85,14 @@ read-write profile then saves the result at close like any login.
 
 Cookies come from the browser target (`Storage.getCookies`).
 `localStorage` is read the same way as import sets it, for the origins
-the session has seen: every origin a page or frame of the default context
-navigated to since the browser started (the `start` process records them)
-and the `https` origin of each cookie's domain, at most
-`SandboxBrowserStorageStateOriginsMax`. An origin with no items is left
-out. Origins seen only in an earlier session of a profile, with no cookie,
+the session has seen: every origin a top-level page of the default
+context navigated to since the browser started, most recent first (the
+`start` process records them; iframes are left out, since they bring
+ad and tracker origins), then the `https` origin of each cookie's
+domain, at most `SandboxBrowserStorageStateOriginsMax`. An origin with no
+items is left out. Like import, the reads stop 5 s before the timeout;
+the answer's `origins_left` counts the origins not read, the least
+recently visited ones, and the CLI says so. Origins seen only in an earlier session of a profile, with no cookie,
 are not found; reopening the site finds them.
 
 ### 5. Pass-through: Gregale never stores the file
@@ -107,7 +117,9 @@ and import it with `remove: true`.
   {path, remove}`; files API and file links carry the file.
 - CLI: `gregale sandbox session create --storage-state FILE`; `gregale
   sandbox browser load-state <id> FILE` and `gregale sandbox browser
-  save-state <id> [-o FILE]` (stdout by default), over the files API.
+  save-state <id> [--output FILE]` (stdout by default), over the files API;
+  in the command tree, `gregale sandbox browser state import` and `state
+  export`.
 - SDKs: TS `storageState` on create, `session.loadStorageState(state)`,
   `session.storageState()`; Python `storage_state=` on create,
   `browser_load_storage_state(state)`, `browser_storage_state()`.

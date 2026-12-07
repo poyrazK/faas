@@ -72,6 +72,9 @@ type SandboxBrowserStorageStateImported struct {
 	Cookies int `json:"cookies"`
 	Origins int `json:"origins"`
 	Skipped int `json:"skipped,omitempty"`
+	// OriginsLeft are origins whose localStorage did not fit the action's
+	// timeout and was not loaded (§3).
+	OriginsLeft int `json:"origins_left,omitempty"`
 }
 
 // SandboxBrowserStorageStateExported is a storage_state_export's result:
@@ -81,4 +84,7 @@ type SandboxBrowserStorageStateExported struct {
 	Cookies int    `json:"cookies"`
 	Origins int    `json:"origins"`
 	Bytes   int64  `json:"bytes"`
+	// OriginsLeft are origins, the least recently visited, whose
+	// localStorage did not fit the action's timeout (§4).
+	OriginsLeft int `json:"origins_left,omitempty"`
 }

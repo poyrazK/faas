@@ -1199,8 +1199,6 @@ func sandboxDeviceToVMMProto(d api.SandboxDeviceSettings) *vmmdpb.RunSandboxDevi
 	return out
 }
 
-// sandboxDialogToVMMProto is an action's answer to a JavaScript dialog on
-// vmmd's action (ADR-20261206152828 §3), nil when it carries none.
 // sandboxStorageStateToVMMProto is a storage state action's workspace file
 // for vmmd (ADR-20261206194509 §2), nil for other kinds.
 func sandboxStorageStateToVMMProto(s *api.SandboxBrowserStorageState) *vmmdpb.RunSandboxStorageState {
@@ -1210,6 +1208,8 @@ func sandboxStorageStateToVMMProto(s *api.SandboxBrowserStorageState) *vmmdpb.Ru
 	return &vmmdpb.RunSandboxStorageState{Path: s.Path, Remove: s.Remove}
 }
 
+// sandboxDialogToVMMProto is an action's answer to a JavaScript dialog on
+// vmmd's action (ADR-20261206152828 §3), nil when it carries none.
 func sandboxDialogToVMMProto(d *api.SandboxBrowserDialogAnswer) *vmmdpb.RunSandboxDialogAnswer {
 	if d == nil {
 		return nil

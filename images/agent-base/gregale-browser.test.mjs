@@ -1290,6 +1290,15 @@ test('a storageState file reads into CDP cookies and localStorage per origin', (
   assert.throws(() => capture.parseStorageState(JSON.stringify({ origins: [{ origin: 'file:///x', localStorage: [] }] })), /http\(s\) origin/);
   assert.throws(() => capture.parseStorageState(JSON.stringify({ cookies: new Array(capture.STORAGE_STATE_COOKIES_MAX + 1).fill({}) })), /at most 3000/);
   assert.throws(() => capture.parseStorageState('x'.repeat(capture.STORAGE_STATE_MAX_BYTES + 1)), /over 4 MiB/);
+  // A default port is the same origin; a path is not an origin.
+  assert.deepEqual(capture.parseStorageState(JSON.stringify({ origins: [{ origin: 'https://e.com:443', localStorage: [] }] })).origins,
+    [{ origin: 'https://e.com', items: [] }]);
+  assert.throws(() => capture.parseStorageState(JSON.stringify({ origins: [{ origin: 'https://e.com/app', localStorage: [] }] })), /http\(s\) origin/);
+});
+
+test('a storage state action stops its per-origin work before its timeout', () => {
+  assert.equal(capture.storageStateDeadline(30, 1000), 1000 + 30_000 - capture.STORAGE_STATE_MARGIN_MS);
+  assert.equal(capture.storageStateDeadline(2, 1000), 2000, 'a short timeout still gets a second');
 });
 
 test('an export writes cookies as Playwright does and reads the origins it saw', () => {
