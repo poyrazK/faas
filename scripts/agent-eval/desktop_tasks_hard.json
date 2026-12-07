@@ -1,0 +1,383 @@
+[
+  {
+    "id": "report-clean",
+    "kind": "multi-app: browser download, editor, save elsewhere",
+    "prompt": "In the Chromium web browser, open http://127.0.0.1:8002/ and download the sales CSV. Open the downloaded file in the Mousepad text editor, delete every row whose region is test (keep the header), and save the result as sales-clean.csv in the Documents folder of your home directory.",
+    "setup": [
+      {
+        "kind": "mkdir",
+        "path": "/home/app/Downloads"
+      },
+      {
+        "kind": "mkdir",
+        "path": "/home/app/Documents"
+      },
+      {
+        "kind": "write",
+        "path": "/tmp/report/server.py",
+        "content_file": "desktop_apps_server.py"
+      },
+      {
+        "kind": "start",
+        "cmd": [
+          "python3",
+          "/tmp/report/server.py",
+          "report",
+          "8002",
+          "/tmp/report"
+        ]
+      },
+      {
+        "kind": "wait_http",
+        "url": "http://127.0.0.1:8002/"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "file",
+        "path": "/home/app/Documents/sales-clean.csv",
+        "lines": [
+          "region,month,amount",
+          "north,2026-10,1200",
+          "south,2026-10,980",
+          "north,2026-11,1430",
+          "south,2026-11,1010"
+        ]
+      }
+    ],
+    "budget_usd": 3.0,
+    "timeout_s": 900
+  },
+  {
+    "id": "ticket-relay",
+    "kind": "multi-app: terminal to browser form",
+    "prompt": "Using the terminal, find the URGENT line in ~/inbox/support.log and its ticket code. Then, in the Chromium web browser, open http://127.0.0.1:8003/ and file that ticket code with high priority.",
+    "setup": [
+      {
+        "kind": "mkdir",
+        "path": "/home/app/inbox"
+      },
+      {
+        "kind": "write",
+        "path": "/home/app/inbox/support.log",
+        "content": "2026-12-07T09:00:00Z info heartbeat ok\n2026-12-07T09:01:00Z info heartbeat ok\n2026-12-07T09:02:00Z info heartbeat ok\n2026-12-07T09:03:00Z info heartbeat ok\n2026-12-07T09:04:00Z info heartbeat ok\n2026-12-07T09:05:00Z info heartbeat ok\n2026-12-07T09:06:00Z info heartbeat ok\n2026-12-07T09:07:00Z info heartbeat ok\n2026-12-07T09:08:00Z info heartbeat ok\n2026-12-07T09:09:00Z info heartbeat ok\n2026-12-07T09:10:00Z info heartbeat ok\n2026-12-07T09:11:00Z info heartbeat ok\n2026-12-07T09:12:00Z info heartbeat ok\n2026-12-07T09:13:00Z info heartbeat ok\n2026-12-07T09:14:00Z info heartbeat ok\n2026-12-07T09:15:00Z info heartbeat ok\n2026-12-07T09:16:00Z info heartbeat ok\n2026-12-07T09:17:00Z info heartbeat ok\n2026-12-07T09:18:00Z info heartbeat ok\n2026-12-07T09:19:00Z info heartbeat ok\n2026-12-07T09:20:00Z info heartbeat ok\n2026-12-07T09:21:00Z info heartbeat ok\n2026-12-07T09:22:00Z info heartbeat ok\n2026-12-07T09:23:00Z info heartbeat ok\n2026-12-07T09:24:00Z info heartbeat ok\n2026-12-07T09:25:00Z info heartbeat ok\n2026-12-07T09:26:00Z info heartbeat ok\n2026-12-07T09:27:00Z info heartbeat ok\n2026-12-07T09:28:00Z info heartbeat ok\n2026-12-07T09:29:00Z info heartbeat ok\n2026-12-07T09:30:00Z info heartbeat ok\n2026-12-07T09:31:00Z info heartbeat ok\n2026-12-07T09:32:00Z info heartbeat ok\n2026-12-07T09:33:00Z info heartbeat ok\n2026-12-07T09:34:00Z info heartbeat ok\n2026-12-07T09:35:00Z info heartbeat ok\n2026-12-07T09:36:00Z info heartbeat ok\n2026-12-07T09:37:00Z info heartbeat ok\n2026-12-07T09:38:00Z info heartbeat ok\n2026-12-07T09:39:00Z info heartbeat ok\n2026-12-07T09:41:12Z warn queue depth 840\n2026-12-07T09:41:30Z error URGENT customer escalation, ticket GX-4471-QZ, payments failing\n2026-12-07T09:42:00Z info ticket GX-4470-AB closed\n2026-12-07T09:43:00Z info heartbeat ok\n2026-12-07T09:44:00Z info heartbeat ok\n2026-12-07T09:45:00Z info heartbeat ok\n2026-12-07T09:46:00Z info heartbeat ok\n2026-12-07T09:47:00Z info heartbeat ok\n2026-12-07T09:48:00Z info heartbeat ok\n2026-12-07T09:49:00Z info heartbeat ok\n2026-12-07T09:50:00Z info heartbeat ok\n2026-12-07T09:51:00Z info heartbeat ok\n2026-12-07T09:52:00Z info heartbeat ok\n2026-12-07T09:53:00Z info heartbeat ok\n2026-12-07T09:54:00Z info heartbeat ok\n2026-12-07T09:55:00Z info heartbeat ok\n2026-12-07T09:56:00Z info heartbeat ok\n2026-12-07T09:57:00Z info heartbeat ok\n2026-12-07T09:58:00Z info heartbeat ok\n2026-12-07T09:59:00Z info heartbeat ok\n"
+      },
+      {
+        "kind": "write",
+        "path": "/tmp/relay/server.py",
+        "content_file": "desktop_apps_server.py"
+      },
+      {
+        "kind": "start",
+        "cmd": [
+          "python3",
+          "/tmp/relay/server.py",
+          "relay",
+          "8003",
+          "/tmp/relay"
+        ]
+      },
+      {
+        "kind": "wait_http",
+        "url": "http://127.0.0.1:8003/"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "jsonl_last",
+        "path": "/tmp/relay/submissions.jsonl",
+        "fields": {
+          "code": "GX-4471-QZ",
+          "priority": "high"
+        }
+      }
+    ],
+    "budget_usd": 3.0,
+    "timeout_s": 900
+  },
+  {
+    "id": "thunar-context",
+    "kind": "awkward UI: file manager context menus",
+    "prompt": "Using the Thunar file manager, not the terminal: in the Projects folder of your home directory, rename draft.txt to final.txt, create a folder named archive, and move old-1.txt and old-2.txt into archive.",
+    "setup": [
+      {
+        "kind": "mkdir",
+        "path": "/home/app/Projects"
+      },
+      {
+        "kind": "write",
+        "path": "/home/app/Projects/draft.txt",
+        "content": "draft.txt\n"
+      },
+      {
+        "kind": "write",
+        "path": "/home/app/Projects/old-1.txt",
+        "content": "old-1.txt\n"
+      },
+      {
+        "kind": "write",
+        "path": "/home/app/Projects/old-2.txt",
+        "content": "old-2.txt\n"
+      },
+      {
+        "kind": "write",
+        "path": "/home/app/Projects/keep.txt",
+        "content": "keep.txt\n"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "paths",
+        "exist": [
+          "/home/app/Projects/final.txt",
+          "/home/app/Projects/archive/old-1.txt",
+          "/home/app/Projects/archive/old-2.txt",
+          "/home/app/Projects/keep.txt"
+        ],
+        "absent": [
+          "/home/app/Projects/draft.txt",
+          "/home/app/Projects/old-1.txt",
+          "/home/app/Projects/old-2.txt"
+        ]
+      }
+    ],
+    "budget_usd": 3.0,
+    "timeout_s": 900
+  },
+  {
+    "id": "kanban-drag",
+    "kind": "awkward UI: HTML5 drag and drop",
+    "prompt": "In the Chromium web browser, open http://127.0.0.1:8006/. Drag the cards 'Write release notes' and 'Fix login bug' into the Done column, leave the other cards where they are, and save the board.",
+    "setup": [
+      {
+        "kind": "write",
+        "path": "/tmp/kanban/server.py",
+        "content_file": "desktop_apps_server.py"
+      },
+      {
+        "kind": "start",
+        "cmd": [
+          "python3",
+          "/tmp/kanban/server.py",
+          "kanban",
+          "8006",
+          "/tmp/kanban"
+        ]
+      },
+      {
+        "kind": "wait_http",
+        "url": "http://127.0.0.1:8006/"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "jsonl_last",
+        "path": "/tmp/kanban/submissions.jsonl",
+        "fields": {
+          "done": [
+            "Fix login bug",
+            "Write release notes"
+          ],
+          "todo": [
+            "Update pricing page"
+          ],
+          "doing": [
+            "Migrate billing"
+          ]
+        }
+      }
+    ],
+    "budget_usd": 3.0,
+    "timeout_s": 900
+  },
+  {
+    "id": "hover-export",
+    "kind": "awkward UI: hover menu and modal dialog",
+    "prompt": "In the Chromium web browser, open http://127.0.0.1:8004/. Using the Account menu, export the workspace data as JSON, including archived projects.",
+    "setup": [
+      {
+        "kind": "write",
+        "path": "/tmp/export/server.py",
+        "content_file": "desktop_apps_server.py"
+      },
+      {
+        "kind": "start",
+        "cmd": [
+          "python3",
+          "/tmp/export/server.py",
+          "export",
+          "8004",
+          "/tmp/export"
+        ]
+      },
+      {
+        "kind": "wait_http",
+        "url": "http://127.0.0.1:8004/"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "jsonl_last",
+        "path": "/tmp/export/submissions.jsonl",
+        "fields": {
+          "format": "json",
+          "archived": "yes"
+        }
+      }
+    ],
+    "budget_usd": 3.0,
+    "timeout_s": 900
+  },
+  {
+    "id": "invoice-due-date",
+    "kind": "web app: login, filter, date picker, late overlay",
+    "prompt": "In the Chromium web browser, sign in at http://127.0.0.1:8005/login as user finance with password ledger-42. Show only the overdue invoices, open the overdue invoice from Globex, change its due date to January 15, 2027, add the note \"Extended per call\", and save it.",
+    "setup": [
+      {
+        "kind": "write",
+        "path": "/tmp/invoices/server.py",
+        "content_file": "desktop_apps_server.py"
+      },
+      {
+        "kind": "start",
+        "cmd": [
+          "python3",
+          "/tmp/invoices/server.py",
+          "invoices",
+          "8005",
+          "/tmp/invoices"
+        ]
+      },
+      {
+        "kind": "wait_http",
+        "url": "http://127.0.0.1:8005/login"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "jsonl_last",
+        "path": "/tmp/invoices/submissions.jsonl",
+        "fields": {
+          "invoice": "1042",
+          "due": "2027-01-15",
+          "note": "Extended per call"
+        }
+      }
+    ],
+    "budget_usd": 3.0,
+    "timeout_s": 900
+  },
+  {
+    "id": "wizard-validation",
+    "kind": "web app: multi-step form with a validation error",
+    "prompt": "In the Chromium web browser, open http://127.0.0.1:8007/ and set up the account: company \"Acme Robotics\" with 11-50 people, contact email ops@acme.test, phone number 555-0100 in the United States. Confirm and finish.",
+    "setup": [
+      {
+        "kind": "write",
+        "path": "/tmp/wizard/server.py",
+        "content_file": "desktop_apps_server.py"
+      },
+      {
+        "kind": "start",
+        "cmd": [
+          "python3",
+          "/tmp/wizard/server.py",
+          "wizard",
+          "8007",
+          "/tmp/wizard"
+        ]
+      },
+      {
+        "kind": "wait_http",
+        "url": "http://127.0.0.1:8007/"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "jsonl_last",
+        "path": "/tmp/wizard/submissions.jsonl",
+        "fields": {
+          "company": "Acme Robotics",
+          "size": "11-50",
+          "email": "ops@acme.test",
+          "phone": "+1-555-0100",
+          "agree": "yes"
+        }
+      }
+    ],
+    "budget_usd": 3.0,
+    "timeout_s": 900
+  },
+  {
+    "id": "flaky-save",
+    "kind": "recovery: a failed save",
+    "prompt": "In the Chromium web browser, open http://127.0.0.1:8008/ and save a note titled \"Q4 plan\" with the body \"Ship the desktop eval.\" (with the period). Make sure it is saved.",
+    "setup": [
+      {
+        "kind": "write",
+        "path": "/tmp/notes/server.py",
+        "content_file": "desktop_apps_server.py"
+      },
+      {
+        "kind": "start",
+        "cmd": [
+          "python3",
+          "/tmp/notes/server.py",
+          "notes",
+          "8008",
+          "/tmp/notes"
+        ]
+      },
+      {
+        "kind": "wait_http",
+        "url": "http://127.0.0.1:8008/"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "jsonl_last",
+        "path": "/tmp/notes/submissions.jsonl",
+        "fields": {
+          "title": "Q4 plan",
+          "body": "Ship the desktop eval."
+        }
+      }
+    ],
+    "budget_usd": 3.0,
+    "timeout_s": 900
+  },
+  {
+    "id": "popup-interrupt",
+    "kind": "recovery: a dialog steals focus",
+    "prompt": "Open the Mousepad text editor and write these three lines:\nAgenda\n1. Budget review\n2. Hiring plan\nSave the file as meeting.txt in the notes folder of your home directory.",
+    "setup": [
+      {
+        "kind": "mkdir",
+        "path": "/home/app/notes"
+      },
+      {
+        "kind": "start",
+        "cmd": [
+          "env",
+          "DISPLAY=:0",
+          "sh",
+          "-c",
+          "sleep 25; exec xmessage -center 'Software update: a restart is required. Press okay to continue.'"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "kind": "file",
+        "path": "/home/app/notes/meeting.txt",
+        "lines": [
+          "Agenda",
+          "1. Budget review",
+          "2. Hiring plan"
+        ]
+      }
+    ],
+    "budget_usd": 3.0,
+    "timeout_s": 900
+  }
+]
