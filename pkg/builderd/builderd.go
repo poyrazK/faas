@@ -972,6 +972,10 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		// markerless function deployments buildable after upgrade.
 		fw = functionFW
 		b.emitBuildLog(ctx, build.ID, "using function runtime framework: "+string(fw)+"\n")
+	} else if (frozen == nil || frozen.Source == nil) && hasInlineDockerfile(app, dep) {
+		// Not for a reviewed environment source: it carries its own build selection.
+		fw = FrameworkDocker
+		b.emitBuildLog(ctx, build.ID, "using the Compose inline Dockerfile\n")
 	} else if persistedFW, persistedVer, profileUsed := persistedProfileFramework(dep); profileUsed {
 		fw, ver = persistedFW, persistedVer
 		b.emitBuildLog(ctx, build.ID, "using persisted framework profile: "+string(fw)+"\n")

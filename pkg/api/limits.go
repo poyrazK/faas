@@ -21588,6 +21588,9 @@ const (
 	// DockerfileBuildSSHMax caps the SSH keys one Dockerfile build forwards
 	// (build.ssh, ADR-20261207173000); each one is an app secret vmmd opens.
 	DockerfileBuildSSHMax = 8
+	// DockerfileInlineMaxBytes caps a Compose build.dockerfile_inline
+	// (ADR-20261207190000); the text travels in the deployment's build options.
+	DockerfileInlineMaxBytes = 64 << 10
 )
 
 // SecretFilesMax caps the Compose secrets one service writes to
