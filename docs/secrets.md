@@ -274,7 +274,7 @@ provider credential, and no plaintext file is written.
 ```
 gregale env import doppler:shop/prd --app api --dry-run
 gregale env import op://Production/stripe --secret-group stripe-live
-gregale env import aws-sm:prod/api --app api --scope production --restart
+gregale env import aws-sm:prod/api --app api --env production --restart
 gregale env import vault:secret/shop --project-env shop/staging
 ```
 

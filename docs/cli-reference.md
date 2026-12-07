@@ -4047,7 +4047,7 @@ Examples:
 ```sh
 gregale env import doppler:shop/prd --app my-api --dry-run
 gregale env import op://Production/stripe --secret-group stripe-live
-gregale env import aws-sm:prod/my-api --app my-api --scope production --restart
+gregale env import aws-sm:prod/my-api --app my-api --env production --restart
 gregale env import vault:secret/shop --project-env shop/staging
 ```
 

@@ -388,3 +388,18 @@ func TestEnvImportRestartOfParkedAppSucceeds(t *testing.T) {
 		t.Fatalf("receipt = %+v", receipt)
 	}
 }
+
+// TestEnvImportTakesEnvForScope pins the tree spelling the docs and help use:
+// `--env production` names the scope.
+func TestEnvImportTakesEnvForScope(t *testing.T) {
+	puts := importServer(t, 25, 1)
+	useImportRunner(t, `{"A":"1"}`)
+	_, _, restore := main.SwapIO(t)
+	defer restore()
+	if code := main.Run([]string{"env", "import", "doppler:shop/prd", "--app", "hello", "--env", "production"}); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	if got := strings.Join(puts(), ","); got != "A" {
+		t.Fatalf("PUT keys = %q", got)
+	}
+}
