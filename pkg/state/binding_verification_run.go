@@ -101,6 +101,19 @@ func validateRestoredObjectRunAdmission(run api.BindingVerificationRun, plan api
 	return validateBindingVerificationPin(*task)
 }
 
+// A reviewed probe cannot admit a duplicate if another run admitted the same
+// task in the meantime, even if that task has already finished.
+func restoredObjectVerificationChanged(tasks []BindingVerificationTask, run api.BindingVerificationRun, pin *BindingVerificationPin) bool {
+	for _, task := range tasks {
+		if task.Scope == run.Scope && task.Pin.Binding == pin.Binding && task.Pin.Revision == pin.Revision &&
+			task.Pin.RestoredObjectFingerprint == pin.RestoredObjectFingerprint &&
+			(!api.AppTaskStatus(task.Status).Terminal() || !task.CreatedAt.Before(run.CreatedAt)) {
+			return true
+		}
+	}
+	return false
+}
+
 // Restored probe commands are frozen in private admissions. Run reports only
 // expose the binding prefix and the resource ID.
 func verificationRunRestoredObjects(r verificationRunRecord) (map[string]objectreadprobe.Spec, error) {

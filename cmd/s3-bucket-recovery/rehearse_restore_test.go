@@ -109,6 +109,58 @@ func TestRehearsalReceiptRecordsProbeOutputFailure(t *testing.T) {
 	}
 }
 
+func TestRehearsalOutputConflictsPreserveExistingFiles(t *testing.T) {
+	for _, collision := range []string{"receipt", "probe"} {
+		t.Run(collision, func(t *testing.T) {
+			dir := t.TempDir()
+			options := restoreRehearsalOptions{receipt: filepath.Join(dir, "receipt.json"), probePath: filepath.Join(dir, "probe.json"), probeMaxAge: time.Hour}
+			if err := checkRehearsalOutputPaths(options); err != nil {
+				t.Fatal(err)
+			}
+			path := options.receipt
+			if collision == "probe" {
+				path = options.probePath
+			}
+			const existing = "another rehearsal published this file"
+			if err := os.WriteFile(path, []byte(existing), 0600); err != nil {
+				t.Fatal(err)
+			}
+			primary := bucket{endpoint: "https://rehearsal.example", region: "us-east-1", name: "rehearsal"}
+			now := time.Now().UTC()
+			report := restoreRehearsalReport{
+				Version: restoreRehearsalReceiptVersion, Executed: true, ExtraKeysChecked: true,
+				ManifestSHA256: digest([]byte("manifest")), BucketScopeSHA256: snapshotBucketScope(primary),
+				SelectionSHA256: digest([]byte("selection")), RecoveryPoint: now.Add(-3 * time.Minute),
+				snapshotVerificationReport: snapshotVerificationReport{
+					ExpectedObjects: 1, ExpectedBytes: 4, MetadataInManifest: true, Verified: true,
+					probe: &restoreReceiptProbe{OriginalKey: "report", DestinationKey: "report", SHA256: digest([]byte("data")), Bytes: 4},
+					recoveryReport: recoveryReport{
+						SnapshotID: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", Objects: 1, Bytes: 4, StartedAt: now.Add(-2 * time.Minute),
+						CompletedAt: now.Add(-time.Minute), DurationMilliseconds: time.Minute.Milliseconds(),
+					},
+				},
+			}
+			err := saveRestoreRehearsal(primary, options, &report)
+			if !errors.Is(err, os.ErrExist) || report.Passed || report.ProbeFile != "" || report.Code != collision+"_save_failed" {
+				t.Fatalf("invalid failed rehearsal result: %+v, %v", report, err)
+			}
+			if body, err := os.ReadFile(path); err != nil || string(body) != existing {
+				t.Fatalf("conflicting output changed: %q, %v", body, err)
+			}
+			if collision == "receipt" {
+				if _, err := os.Lstat(options.probePath); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("failed receipt left a probe: %v", err)
+				}
+			} else {
+				receipt, err := readRestoreRehearsalReceipt(options.receipt)
+				if err != nil || receipt.Passed || receipt.Code != report.Code || receipt.ProbeFile != "" {
+					t.Fatalf("receipt did not record failed probe publication: %+v, %v", receipt, err)
+				}
+			}
+		})
+	}
+}
+
 func TestRehearseRestoreCLI(t *testing.T) {
 	const id, data, contentType = "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "data", "text/csv"
 	const key, mapped, extra = "reports/weekly.csv", "drill/weekly.csv", "unrelated.csv"

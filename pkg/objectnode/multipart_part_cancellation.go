@@ -17,10 +17,18 @@ import (
 // Like completed part layouts, cancellation fences use nil-valued entries in
 // the sealed header map so version-1 followers can still replay the session.
 const cancelledPartAttemptRecordPrefix = "X-Gregale-Cancelled-Part-Attempt-V1-"
+const multipartPartWritesClosedRecord = "X-Gregale-Part-Writes-Closed-V1"
 const cancelledPartAttemptBytes = 18 // UUID followed by a big-endian uint16 part number.
 
 func (u *MultipartUpload) loadCancelledPartAttempts() bool {
 	for name, values := range u.Headers {
+		if name == multipartPartWritesClosedRecord {
+			if values != nil || u.Status != multipartActive {
+				return false
+			}
+			u.PartWritesClosed = true
+			continue
+		}
 		field, found := strings.CutPrefix(name, cancelledPartAttemptRecordPrefix)
 		if !found {
 			continue
@@ -43,10 +51,11 @@ func (u *MultipartUpload) loadCancelledPartAttempts() bool {
 			u.CancelledPartAttempts[attempt] = part
 		}
 	}
-	return true
+	return !u.PartWritesClosed || len(u.CancelledPartAttempts) == api.MaxMultipartParts
 }
 
 func removeCancelledPartAttemptRecord(headers http.Header) {
+	delete(headers, multipartPartWritesClosedRecord)
 	for name := range headers {
 		if strings.HasPrefix(name, cancelledPartAttemptRecordPrefix) {
 			delete(headers, name)
@@ -98,15 +107,20 @@ func (s *Store) CancelMultipartPart(request objectrecovery.MultipartPartCancella
 		if part != request.PartNumber {
 			return zero, ReplicaCommit{}, ErrReceiptReuse
 		}
-	} else {
-		if len(u.CancelledPartAttempts) >= api.MaxMultipartParts {
-			return zero, ReplicaCommit{}, ErrCapacity
+	} else if !u.PartWritesClosed {
+		if len(u.CancelledPartAttempts) < api.MaxMultipartParts {
+			if u.CancelledPartAttempts == nil {
+				u.CancelledPartAttempts = make(map[string]int32)
+			}
+			u.CancelledPartAttempts[request.AttemptID] = request.PartNumber
+			u.storeCancelledPartAttempts()
 		}
-		if u.CancelledPartAttempts == nil {
-			u.CancelledPartAttempts = make(map[string]int32)
+		if len(u.CancelledPartAttempts) == api.MaxMultipartParts {
+			// Preserve existing parts, and fence every missing attempt with one
+			// durable record when individual cancellation history is full.
+			u.Headers[multipartPartWritesClosedRecord] = nil
+			u.PartWritesClosed = true
 		}
-		u.CancelledPartAttempts[request.AttemptID] = request.PartNumber
-		u.storeCancelledPartAttempts()
 		if err := s.writeMultipart(u); err != nil {
 			return zero, ReplicaCommit{}, err
 		}

@@ -36,6 +36,7 @@ var (
 	ErrReceiptExpired   = errors.New("object node: write receipt is outside the first-use window")
 	ErrNoUpload         = errors.New("object node: multipart upload not found")
 	ErrInvalidPart      = errors.New("object node: multipart part does not match")
+	ErrPartWritesClosed = errors.New("object node: multipart cancellation history full")
 	ErrPartOrder        = errors.New("object node: invalid multipart part order")
 	ErrPartSmall        = errors.New("object node: non-final multipart part is too small")
 	ErrUploadBusy       = errors.New("object node: multipart completion is in progress")

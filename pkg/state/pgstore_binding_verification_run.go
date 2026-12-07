@@ -277,6 +277,15 @@ func (s *PgStore) AdmitBindingVerificationRunStep(ctx context.Context, account, 
 			if err != nil {
 				return err
 			}
+			if pin := resolved.BindingVerification; pin.Type == api.BindingTypeRestoredObject {
+				tasks, err := listBindingVerificationTasksDB(ctx, tx, account, app, []string{pin.Type}, BindingVerificationSelection{DeploymentID: resolved.DeploymentID})
+				if err != nil {
+					return err
+				}
+				if restoredObjectVerificationChanged(tasks, r.Report, pin) {
+					return ErrConflict
+				}
+			}
 			pin, err := json.Marshal(resolved.BindingVerification)
 			if err != nil {
 				return err

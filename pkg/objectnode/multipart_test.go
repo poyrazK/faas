@@ -18,6 +18,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectchecksum"
 	"github.com/onebox-faas/faas/pkg/objectmultipart"
+	"github.com/onebox-faas/faas/pkg/objectrecovery"
 )
 
 func newMultipart(t *testing.T, s *Store, policy objectchecksum.Policy) MultipartUpload {
@@ -50,6 +51,64 @@ func completion(parts ...MultipartPart) MultipartCompletion {
 		r.Parts = append(r.Parts, objectmultipart.Part{PartNumber: p.Number, ETag: p.Object.ETag})
 	}
 	return r
+}
+
+func TestMultipartCancellationLimitPreservesCommittedParts(t *testing.T) {
+	s := testStore(t)
+	u := newMultipart(t, s, objectchecksum.Policy{})
+	attempt := uuid.NewString()
+	part, err := s.UploadPart(t.Context(), u.Bucket, u.Key, u.ID, 1, strings.NewReader("original"), 8, PutOptions{MultipartPartAttempt: attempt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed the full history from a session written by the older node.
+	u.CancelledPartAttempts = make(map[string]int32, api.MaxMultipartParts)
+	for range api.MaxMultipartParts {
+		u.CancelledPartAttempts[uuid.NewString()] = 1
+	}
+	u.storeCancelledPartAttempts()
+	if err := s.writeMultipart(u); err != nil {
+		t.Fatal(err)
+	}
+	request := objectrecovery.MultipartPartCancellation{
+		MultipartPart: objectrecovery.MultipartPart{
+			ReceiptID: u.ReceiptID, Bucket: u.Bucket, Key: u.Key, UploadID: u.ID, PartNumber: 1, AttemptID: uuid.NewString(),
+		},
+		ExpiresAt: time.Now().UTC().Add(-time.Second),
+	}
+	if proof, _, err := s.CancelMultipartPart(request); err != nil || !proof.Cancelled {
+		t.Fatalf("could not cancel an expired retry after the record filled: %+v, %v", proof, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(s.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if proof, _, err := s.CancelMultipartPart(request); err != nil || !proof.Cancelled {
+		t.Fatalf("cancellation did not survive restart: %+v, %v", proof, err)
+	}
+	request.AttemptID = uuid.NewString()
+	if proof, _, err := s.CancelMultipartPart(request); err != nil || !proof.Cancelled {
+		t.Fatalf("outstanding attempts could not drain: %+v, %v", proof, err)
+	}
+	if _, err := s.UploadPart(t.Context(), u.Bucket, u.Key, u.ID, 1, strings.NewReader("replacement"), 11,
+		PutOptions{MultipartPartAttempt: request.AttemptID}); !errors.Is(err, ErrPartWritesClosed) {
+		t.Fatalf("closed session accepted a new write: %v", err)
+	}
+	request.AttemptID = attempt
+	if proof, _, err := s.CancelMultipartPart(request); err != nil || proof.Cancelled || proof.ETag != part.Object.ETag {
+		t.Fatalf("previously committed part lost its proof: %+v, %v", proof, err)
+	}
+	completed, err := s.CompleteMultipart(t.Context(), u.Bucket, u.Key, u.ID, completion(part), nil)
+	if err != nil || completed.Size != part.Object.Size {
+		t.Fatalf("could not complete with the committed part: %+v, %v", completed, err)
+	}
+	if _, private := completed.Headers[multipartPartWritesClosedRecord]; private {
+		t.Fatal("part write state leaked into the completed object")
+	}
 }
 
 func TestMultipartResumeAndCompleteAcrossRestart(t *testing.T) {

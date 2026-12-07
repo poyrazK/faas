@@ -41,6 +41,10 @@ func (s *PgStore) ListBindingVerificationTasks(ctx context.Context, accountID, a
 	if err != nil {
 		return nil, err
 	}
+	return listBindingVerificationTasksDB(ctx, s.pool, accountID, appID, kinds, selection)
+}
+
+func listBindingVerificationTasksDB(ctx context.Context, db sqlc.DBTX, accountID, appID string, kinds []string, selection BindingVerificationSelection) ([]BindingVerificationTask, error) {
 	selectedID := pgtype.UUID{}
 	if selection.DeploymentID != "" {
 		selectedID = mustPgUUID(selection.DeploymentID)
@@ -49,7 +53,7 @@ func (s *PgStore) ListBindingVerificationTasks(ctx context.Context, accountID, a
 	if err != nil {
 		return nil, err
 	}
-	rows, err := sqlc.New().ListBindingVerificationTasks(ctx, s.pool, sqlc.ListBindingVerificationTasksParams{
+	rows, err := sqlc.New().ListBindingVerificationTasks(ctx, db, sqlc.ListBindingVerificationTasksParams{
 		ManagedService: selection.ManagedService,
 		AccountID:      mustPgUUID(accountID), AppID: mustPgUUID(appID), Kinds: kinds, ServiceTargets: targets,
 		SelectedDeploymentID: selectedID, ExactDeployment: selection.DeploymentID != "" && !selection.AllowFallback,

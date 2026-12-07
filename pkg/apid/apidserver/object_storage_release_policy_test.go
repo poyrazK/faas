@@ -80,6 +80,11 @@ func TestDurableVerificationRunsApprovedRestoredObjectRead(t *testing.T) {
 	if response = e.Do(t, http.MethodPost, runPath+"/resume", nil, nil); response.Code != http.StatusOK {
 		t.Fatalf("resume by ID: %d %s", response.Code, response.Body.String())
 	}
+	peer := create
+	peer.ID = uuid.NewString()
+	if response = e.Do(t, http.MethodPost, path, peer, nil); response.Code != http.StatusCreated {
+		t.Fatalf("create second reviewed run: %d %s", response.Code, response.Body.String())
+	}
 	stepPath := runPath + "/steps/" + strconv.Itoa(index) + "/admit"
 	admit := func() api.BindingVerificationRunStep {
 		t.Helper()
@@ -91,6 +96,21 @@ func TestDurableVerificationRunsApprovedRestoredObjectRead(t *testing.T) {
 		return step
 	}
 	first := admit()
+	if response = e.Do(t, http.MethodPost, path+"/"+peer.ID+"/steps/"+strconv.Itoa(index)+"/admit", nil, nil); response.Code != http.StatusConflict {
+		t.Fatalf("second run admitted another matching read: %d %s", response.Code, response.Body.String())
+	}
+	waiting := readReview(approved)
+	if !waiting.Ready || waiting.Plan[index].Action != "wait" {
+		t.Fatalf("review did not wait for the matching read: %+v", waiting)
+	}
+	waiter := create
+	waiter.ID, waiter.ReviewDigest = uuid.NewString(), waiting.ReviewDigest
+	response = e.Do(t, http.MethodPost, path, waiter, nil)
+	var waitingRun api.BindingVerificationRun
+	if response.Code != http.StatusCreated || json.Unmarshal(response.Body.Bytes(), &waitingRun) != nil ||
+		len(waitingRun.Steps) <= index || waitingRun.Steps[index].ResourceID != first.ResourceID || waitingRun.Steps[index].Owned {
+		t.Fatalf("wait run did not attach to existing task: %d %s", response.Code, response.Body.String())
+	}
 	if repeat := admit(); repeat.ResourceID != first.ResourceID {
 		t.Fatalf("retry created another task: %s, %s", first.ResourceID, repeat.ResourceID)
 	}
@@ -107,6 +127,10 @@ func TestDurableVerificationRunsApprovedRestoredObjectRead(t *testing.T) {
 	response = e.Do(t, http.MethodPost, runPath+"/complete", nil, nil)
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &run) != nil || run.Status != "passed" {
 		t.Fatalf("completed read could not qualify: %d %s", response.Code, response.Body.String())
+	}
+	response = e.Do(t, http.MethodPost, path+"/"+waiter.ID+"/complete", nil, nil)
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &waitingRun) != nil || waitingRun.Status != "passed" {
+		t.Fatalf("shared read could not qualify the waiting run: %d %s", response.Code, response.Body.String())
 	}
 	reused := readReview(nil)
 	if !reused.Ready || reused.Plan[index].Action != "reuse" {

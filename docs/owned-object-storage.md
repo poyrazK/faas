@@ -148,6 +148,11 @@ both bucket generations through publication. After a lost part reply, recovery
 checks the original source bucket generation, object identity, and byte range
 against the saved part receipt.
 
+If an upload reaches 10,000 canceled part attempts, the node closes it to new
+part writes and continues settling outstanding attempts. Complete the upload
+with its committed parts if they cover the intended object, or abort it and
+start a new upload.
+
 Customers with object read permission can use `s3api get-object-attributes`
 to inspect the current object's ETag, size, storage class and available
 checksum. Request `ObjectParts` to page through the selected part numbers,

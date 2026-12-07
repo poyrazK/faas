@@ -130,25 +130,36 @@ func splitSnapshotFilePath(path string) (dir, name string) {
 }
 
 func publishSnapshotFile(path string, body []byte) error {
-	dir, _ := splitSnapshotFilePath(path)
-	temp, err := os.CreateTemp(dir, ".s3-snapshot-record-*")
+	staged, err := stageSnapshotFile(path, body)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		_ = temp.Close()
-		_ = os.Remove(temp.Name())
-	}()
-	if _, err := temp.Write(body); err != nil {
-		return err
-	}
-	if err := errors.Join(temp.Sync(), temp.Close()); err != nil {
-		return err
-	}
+	defer func() { _ = os.Remove(staged) }()
+	return linkSnapshotFile(staged, path)
+}
 
+func stageSnapshotFile(path string, body []byte) (string, error) {
+	dir, _ := splitSnapshotFilePath(path)
+	temp, err := os.CreateTemp(dir, ".s3-snapshot-record-*")
+	if err != nil {
+		return "", err
+	}
+	_, err = temp.Write(body)
+	if err == nil {
+		err = temp.Sync()
+	}
+	if err = errors.Join(err, temp.Close()); err != nil {
+		_ = os.Remove(temp.Name())
+		return "", err
+	}
+	return temp.Name(), nil
+}
+
+func linkSnapshotFile(staged, path string) error {
 	// Publish the complete record without replacing an existing file.
-	if err := os.Link(temp.Name(), path); err != nil {
+	if err := os.Link(staged, path); err != nil {
 		return err
 	}
+	dir, _ := splitSnapshotFilePath(path)
 	return syncSnapshotDirectory(dir)
 }

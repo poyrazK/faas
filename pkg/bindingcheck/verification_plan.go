@@ -78,13 +78,14 @@ func bindingPolicyPlanItem(item api.AppBindingInventoryItem, stored api.BindingR
 	}
 	if item.Type == api.BindingTypeObjectStorage {
 		step.Prefix, step.RequiredMode, step.ProbeMode, step.Operations = item.Binding, stored.ObjectStorageRequirements[item.Binding], "read", []string{"list"}
-		if _, _, restored := api.ParseRestoredObjectPolicy(step.RequiredMode); restored {
+		if fingerprint, _, restored := api.ParseRestoredObjectPolicy(step.RequiredMode); restored {
 			step.RequiredMode, step.ProbeMode, step.Operations = api.ObjectStorageRestoredMode, api.ObjectStorageRestoredMode, []string{api.RestoredObjectCheck}
-			if item.RestoredObjectVerification != nil {
-				step.CheckedAt = item.RestoredObjectVerification.CheckedAt
+			proof := item.RestoredObjectVerification
+			if proof != nil {
+				step.CheckedAt = proof.CheckedAt
 			}
 			for _, finding := range report.Blockers {
-				if finding.Type != item.Type || finding.Binding != item.Binding || finding.Scope != item.Scope {
+				if finding.Type != item.Type || finding.Name != item.Name || finding.Binding != item.Binding || finding.Scope != item.Scope {
 					continue
 				}
 				if finding.Code == "restored_object_evidence_missing" || bindingPolicyEvidenceBlocker(finding.Code) {
@@ -98,6 +99,13 @@ func bindingPolicyPlanItem(item api.AppBindingInventoryItem, stored api.BindingR
 				if bindingPolicyPlanBlocker(finding.Code) {
 					step.Action, step.Reason = "blocked", finding.Code
 					return step
+				}
+			}
+			if step.Action == "probe" && proof != nil && proof.TaskID != "" &&
+				proof.ObjectStorageMode == api.ObjectStorageRestoredMode && proof.RestoredObjectFingerprint == fingerprint {
+				item.Verification, item.VerificationStatus = proof, proof.Result
+				if bindingPolicyPendingProbeCovers(item, step, report) {
+					step.Action, step.Reason = "wait", "probe_pending"
 				}
 			}
 			return step

@@ -136,6 +136,18 @@ func checkRestoreReceipt(ctx context.Context, receiptPath, planPath, probePath s
 }
 
 func saveCheckedRestoreProbe(path string, destination bucket, receipt restoreVerificationReceipt, expiresAt, now time.Time) error {
+	body, err := checkedRestoreProbeBody(destination, receipt, expiresAt, now)
+	if err != nil {
+		return err
+	}
+	err = publishSnapshotFile(path, body)
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("restore probe path already exists: %w", err)
+	}
+	return err
+}
+
+func checkedRestoreProbeBody(destination bucket, receipt restoreVerificationReceipt, expiresAt, now time.Time) ([]byte, error) {
 	probe := receipt.Probe
 	file := handoff.File{
 		Version: handoff.Version, SnapshotID: receipt.SnapshotID, ManifestSHA256: receipt.ManifestSHA256,
@@ -144,15 +156,11 @@ func saveCheckedRestoreProbe(path string, destination bucket, receipt restoreVer
 		Key: probe.DestinationKey, SHA256: probe.SHA256, Bytes: probe.Bytes,
 	}
 	if _, err := file.Spec("", now); err != nil {
-		return err
+		return nil, err
 	}
 	body, err := json.Marshal(file)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	err = publishSnapshotFile(path, append(body, '\n'))
-	if errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("restore probe path already exists: %w", err)
-	}
-	return err
+	return append(body, '\n'), nil
 }

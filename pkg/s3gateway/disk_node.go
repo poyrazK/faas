@@ -320,6 +320,8 @@ func (h *DiskHandler) writeFailure(w http.ResponseWriter, r *http.Request, id st
 		status, code, message = 400, "EntityTooSmall", "A non-final part is smaller than the multipart minimum."
 	case errors.Is(err, objectnode.ErrUploadBusy):
 		status, code, message = 409, "OperationAborted", "Multipart completion is in progress."
+	case errors.Is(err, objectnode.ErrPartWritesClosed):
+		status, code, message = 409, "OperationAborted", "This multipart upload reached its cancellation limit. Complete it with its existing parts or abort it and start a new upload."
 	case errors.Is(err, objectnode.ErrScrubBusy):
 		status, code, message = 409, "OperationAborted", "A checksum scrub operation is already in progress."
 	case errors.Is(err, objectnode.ErrInventoryChanged):

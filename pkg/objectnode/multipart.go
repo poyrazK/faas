@@ -52,6 +52,7 @@ type MultipartUpload struct {
 	Seal                  string                    `json:"seal"`
 	SettledAt             *time.Time                `json:"settled_at,omitempty"`
 	CancelledPartAttempts map[string]int32          `json:"-"`
+	PartWritesClosed      bool                      `json:"-"`
 }
 
 func (s *Store) multipartPath(id string) string { return filepath.Join(s.root, "multipart", id) }
@@ -92,7 +93,7 @@ func (s *Store) readMultipart(id string) (MultipartUpload, error) {
 }
 
 func (s *Store) writeMultipart(u MultipartUpload) error {
-	if u.Status != multipartActive && len(u.CancelledPartAttempts) != 0 {
+	if u.Status != multipartActive && (len(u.CancelledPartAttempts) != 0 || u.PartWritesClosed) {
 		// A frozen or terminal upload already rejects all part publications.
 		u.Headers = u.Headers.Clone()
 		removeCancelledPartAttemptRecord(u.Headers)

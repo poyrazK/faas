@@ -245,6 +245,7 @@ func matchesRehearsalSource(destination bucket, sourceScope string) bool {
 
 func saveRestoreRehearsal(primary bucket, options restoreRehearsalOptions, report *restoreRehearsalReport) error {
 	var rehearsalErr error
+	var stagedProbe string
 	report.Code = "rehearsal_passed"
 	switch {
 	case options.maxDuration > 0 && report.CompletedAt.Sub(report.StartedAt) > options.maxDuration:
@@ -255,10 +256,14 @@ func saveRestoreRehearsal(primary bucket, options restoreRehearsalOptions, repor
 			SnapshotID: report.SnapshotID, ManifestSHA256: report.ManifestSHA256,
 			VerifiedAt: report.CompletedAt, Probe: report.probe,
 		}
-		if err := saveCheckedRestoreProbe(options.probePath, primary, receipt, receipt.VerifiedAt.Add(options.probeMaxAge), time.Now().UTC()); err != nil {
-			report.Code = "probe_save_failed"
-			rehearsalErr = fmt.Errorf("save rehearsal probe: %w", err)
+		body, err := checkedRestoreProbeBody(primary, receipt, receipt.VerifiedAt.Add(options.probeMaxAge), time.Now().UTC())
+		if err == nil {
+			stagedProbe, err = stageSnapshotFile(options.probePath, body)
+		}
+		if err != nil {
+			rehearsalErr = report.failProbe(err)
 		} else {
+			defer func() { _ = os.Remove(stagedProbe) }()
 			report.ProbeFile = options.probePath
 		}
 	}
@@ -266,16 +271,92 @@ func saveRestoreRehearsal(primary bucket, options restoreRehearsalOptions, repor
 	if rehearsalErr != nil {
 		report.Detail = rehearsalErr.Error()
 	}
-	body, err := json.Marshal(report)
+	stagedReceipt, err := stageRehearsalReceipt(options.receipt, report)
 	if err == nil {
-		err = publishSnapshotFile(options.receipt, append(body, '\n'))
+		defer func() { _ = os.Remove(stagedReceipt) }()
+		err = linkRehearsalOutput(stagedReceipt, options.receipt)
 	}
 	if err != nil {
-		report.Code, report.Passed = "receipt_save_failed", false
+		report.Code, report.Passed, report.ProbeFile = "receipt_save_failed", false, ""
 		return errors.Join(rehearsalErr, fmt.Errorf("save rehearsal receipt: %w", err))
+	}
+	// A downstream release can use the probe independently. Publish it only
+	// after the rehearsal receipt has reached disk.
+	if stagedProbe != "" {
+		if err := linkRehearsalOutput(stagedProbe, options.probePath); err != nil {
+			rehearsalErr = report.failProbe(err)
+			if err := replaceRehearsalReceipt(options.receipt, stagedReceipt, report); err != nil {
+				report.Code = "receipt_save_failed"
+				return errors.Join(rehearsalErr, fmt.Errorf("save failed rehearsal verdict: %w", err))
+			}
+		}
 	}
 	report.Receipt = options.receipt
 	return rehearsalErr
+}
+
+func (report *restoreRehearsalReport) failProbe(err error) error {
+	err = fmt.Errorf("save rehearsal probe: %w", err)
+	report.Code, report.Passed, report.ProbeFile, report.Detail = "probe_save_failed", false, "", err.Error()
+	return err
+}
+
+func stageRehearsalReceipt(path string, report *restoreRehearsalReport) (string, error) {
+	body, err := json.Marshal(report)
+	if err != nil {
+		return "", err
+	}
+	return stageSnapshotFile(path, append(body, '\n'))
+}
+
+func replaceRehearsalReceipt(path, ownReceipt string, report *restoreRehearsalReport) error {
+	failed, err := stageRehearsalReceipt(path, report)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(failed) }()
+	if err := requireRehearsalOutputIdentity(ownReceipt, path); err != nil {
+		return err
+	}
+	if err := os.Rename(failed, path); err != nil {
+		return err
+	}
+	dir, _ := splitSnapshotFilePath(path)
+	return syncSnapshotDirectory(dir)
+}
+
+func linkRehearsalOutput(staged, path string) error {
+	if err := os.Link(staged, path); err != nil {
+		return err
+	}
+	dir, _ := splitSnapshotFilePath(path)
+	if err := syncSnapshotDirectory(dir); err != nil {
+		return errors.Join(err, removeRehearsalOutput(staged, path))
+	}
+	return nil
+}
+
+func removeRehearsalOutput(staged, path string) error {
+	if err := requireRehearsalOutputIdentity(staged, path); err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	dir, _ := splitSnapshotFilePath(path)
+	return syncSnapshotDirectory(dir)
+}
+
+func requireRehearsalOutputIdentity(staged, path string) error {
+	stage, stageErr := os.Stat(staged)
+	output, outputErr := os.Lstat(path)
+	if err := errors.Join(stageErr, outputErr); err != nil {
+		return err
+	}
+	if !os.SameFile(stage, output) {
+		return errors.New("rehearsal output changed during publication")
+	}
+	return nil
 }
 
 func checkRehearsalOutputPaths(options restoreRehearsalOptions) error {

@@ -151,6 +151,9 @@ func (s *Store) uploadPart(ctx context.Context, bucket, key, id string, number i
 	if _, cancelled := u.CancelledPartAttempts[options.MultipartPartAttempt]; cancelled {
 		return MultipartPart{}, ErrReceiptReuse
 	}
+	if u.PartWritesClosed {
+		return MultipartPart{}, ErrPartWritesClosed
+	}
 	if !u.Checksum.Empty() && (options.ChecksumAlgorithm != u.Checksum.Algorithm || options.Checksum == "" && options.MultipartCopySource == nil) {
 		return MultipartPart{}, ErrInvalid
 	}
@@ -203,6 +206,9 @@ func (s *Store) uploadPart(ctx context.Context, bucket, key, id string, number i
 	}
 	if _, cancelled := current.CancelledPartAttempts[options.MultipartPartAttempt]; cancelled {
 		return MultipartPart{}, ErrReceiptReuse
+	}
+	if current.PartWritesClosed {
+		return MultipartPart{}, ErrPartWritesClosed
 	}
 	previous, err := s.partForUpload(current, number, size)
 	if err != nil {

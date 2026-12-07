@@ -187,6 +187,12 @@ func (m *MemStore) AdmitBindingVerificationRunStep(_ context.Context, account, a
 		if err != nil {
 			return step, err
 		}
+		if pin := resolved.BindingVerification; pin.Type == api.BindingTypeRestoredObject {
+			tasks := m.listBindingVerificationTasksLocked(account, app, []string{pin.Type}, BindingVerificationSelection{DeploymentID: resolved.DeploymentID})
+			if restoredObjectVerificationChanged(tasks, r.Report, pin) {
+				return step, ErrConflict
+			}
+		}
 		task, err := m.createAppTaskLocked(resolved)
 		if err != nil {
 			return step, err
