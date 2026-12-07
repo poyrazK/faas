@@ -5241,7 +5241,11 @@ type ListInstancesResponse struct {
 // without an integer→float→integer round trip; the SDK exposes
 // both the raw integer and the derived CPUHours getter.
 type UsageResponse struct {
-	AppID     string `json:"app_id"`
+	AppID string `json:"app_id"`
+	// AppSlug names the app, including one deleted since (prod hunt r115:
+	// deleted apps printed as bare UUIDs, so their GB-h could not be
+	// reconciled). Empty when the app row is gone.
+	AppSlug   string `json:"app_slug,omitempty"`
 	MBSeconds int64  `json:"mb_seconds"`
 	Requests  int64  `json:"requests"`
 	// IncludedGBHours is the included quota for the account's plan at the

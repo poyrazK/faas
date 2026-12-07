@@ -7,11 +7,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -48,11 +50,45 @@ var spanIDPattern = regexp.MustCompile(`^[0-9a-f]{16}$`)
 // deriving a fingerprint. Full request bodies, locals, and arbitrary tags are
 // deliberately absent from the envelope.
 func Normalize(in api.IssueEvent, now time.Time, limits api.IssueLimits) (api.IssueEvent, string, string, error) {
+	// Normalization mutates nested slices, so the grouping-stable pass works
+	// on its own copy of the submitted event.
+	stable, cloneErr := cloneIssueEvent(in)
+	out, fingerprint, title, err := normalize(in, now, limits, false)
+	if err != nil || cloneErr != nil {
+		return out, fingerprint, title, err
+	}
+	// Fingerprint from text redacted the way grouping always has, so newer
+	// redaction rules and display-only cleanup never split existing issues.
+	if _, stableFingerprint, _, stableErr := normalize(stable, now, limits, true); stableErr == nil {
+		fingerprint = stableFingerprint
+	}
+	return out, fingerprint, title, nil
+}
+
+func cloneIssueEvent(in api.IssueEvent) (api.IssueEvent, error) {
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return in, err
+	}
+	var out api.IssueEvent
+	err = json.Unmarshal(raw, &out)
+	return out, err
+}
+
+// normalize validates and sanitizes an event. groupingStable redacts with
+// the rule set fingerprints were defined over and keeps the exception type
+// as reported, for computing the fingerprint only.
+func normalize(in api.IssueEvent, now time.Time, limits api.IssueLimits, groupingStable bool) (api.IssueEvent, string, string, error) {
 	if _, err := uuid.Parse(in.EventID); err != nil {
 		return in, "", "", errors.New("event_id must be a UUID")
 	}
-	if in.OccurredAt.IsZero() || in.OccurredAt.After(now.Add(api.IssueMaxClockSkew)) || in.OccurredAt.Before(now.AddDate(0, 0, -limits.RetentionDays)) {
-		return in, "", "", errors.New("occurred_at must be within retention and clock-skew bounds")
+	switch {
+	case in.OccurredAt.IsZero():
+		return in, "", "", errors.New("occurred_at is required (an RFC 3339 timestamp)")
+	case in.OccurredAt.After(now.Add(api.IssueMaxClockSkew)):
+		return in, "", "", fmt.Errorf("occurred_at is more than %s in the future; check the reporter's clock", api.IssueMaxClockSkew)
+	case in.OccurredAt.Before(now.AddDate(0, 0, -limits.RetentionDays)):
+		return in, "", "", fmt.Errorf("occurred_at is older than the plan's %d-day issue retention", limits.RetentionDays)
 	}
 	if in.SourceKind == "" {
 		in.SourceKind = "exception"
@@ -110,11 +146,19 @@ func Normalize(in api.IssueEvent, now time.Time, limits api.IssueLimits) (api.Is
 		// Preserve the surrounding evidence without making the event a
 		// permanently retrying poison pill for reporter queues.
 		value = strings.ReplaceAll(strings.ToValidUTF8(value, ""), "\x00", "\uFFFD")
-		value, names := redact.New(cap).Apply(value)
+		redactor := redact.New(cap)
+		if groupingStable {
+			redactor = redact.NewGroupingStable(cap)
+		}
+		value, names := redactor.Apply(value)
 		in.Redactions = append(in.Redactions, names...)
 		return value
 	}
-	in.ExceptionType = sanitize(strings.TrimSpace(in.ExceptionType), api.IssueMaxTypeBytes)
+	if groupingStable {
+		in.ExceptionType = sanitize(strings.TrimSpace(in.ExceptionType), api.IssueMaxTypeBytes)
+	} else {
+		in.ExceptionType = sanitize(singleLine(in.ExceptionType), api.IssueMaxTypeBytes)
+	}
 	in.Message = sanitize(in.Message, api.IssueMessageMaxBytes)
 	in.StackTrace = sanitize(in.StackTrace, api.IssueStackMaxBytes)
 	in.Route = sanitize(in.Route, api.IssueMaxTypeBytes)
@@ -170,6 +214,26 @@ func Normalize(in api.IssueEvent, now time.Time, limits api.IssueLimits) (api.Is
 	return in, fingerprint, title, nil
 }
 
+// singleLine folds line breaks, tabs and other control characters into
+// single spaces: exception types and titles are one-line labels in lists,
+// tables and notifications (Issues hunt r117).
+func singleLine(value string) string {
+	var b strings.Builder
+	space := false
+	for _, r := range value {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			space = b.Len() > 0
+			continue
+		}
+		if space {
+			b.WriteByte(' ')
+			space = false
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 func groupingResult(in api.IssueEvent) (string, string) {
 	decision := decideGrouping(in, GroupingVersionFor(in))
 	fingerprint := groupingFingerprint(decision.parts, decision.explanation.GroupingVersion)
@@ -180,7 +244,7 @@ func groupingResult(in api.IssueEvent) (string, string) {
 	if in.SourceKind == "http" && in.HTTPStatus != 0 {
 		title = httpIssueTitle(in)
 	}
-	title, _ = redact.New(api.IssueMessageMaxBytes).Apply(title)
+	title, _ = redact.New(api.IssueMessageMaxBytes).Apply(singleLine(title))
 	// Redaction and its truncation marker can expand the output past the
 	// database title limit even when each submitted field is within bounds.
 	title = safetext.Truncate(title, api.IssueMessageMaxBytes)
@@ -272,10 +336,15 @@ func PayloadDigest(in api.IssueEvent) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// RegressionClockSkew is how far a reporter's clock may run behind apid's
+// before an occurrence after the resolution reads as late delivery (r125: an
+// event 35 ms "before" resolved_at did not regress the issue).
+const RegressionClockSkew = api.IssueRegressionClockSkew
+
 // Recurs excludes late delivery and occurrences from older, co-serving releases.
 func Recurs(issue api.Issue, deployment string, occurred time.Time, newerRelease ...bool) bool {
 	sameOrNewer := deployment == issue.FixedDeploymentID || (len(newerRelease) > 0 && newerRelease[0])
-	return issue.State == "resolved" && issue.ResolvedAt != nil && occurred.After(*issue.ResolvedAt) && sameOrNewer
+	return issue.State == "resolved" && issue.ResolvedAt != nil && occurred.After(issue.ResolvedAt.Add(-RegressionClockSkew)) && sameOrNewer
 }
 
 // Preserve source directories so two same-named modules cannot collapse.

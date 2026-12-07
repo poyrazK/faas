@@ -46,7 +46,7 @@ func (s Service) Reach(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	}
 	out := make([]api.SecretGroupReachApp, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, api.SecretGroupReachApp{App: row.AppSlug, Scope: row.Scope, Instances: row.Booted, StaleInstances: row.Stale})
+		out = append(out, api.SecretGroupReachApp{App: row.AppSlug, Scope: row.Scope, Instances: row.Booted, StaleInstances: row.Stale, OverriddenKeys: row.OverriddenKeys})
 	}
 	httpkit.WriteJSON(w, http.StatusOK, api.SecretGroupReachResponse{Group: name, Apps: out})
 }
