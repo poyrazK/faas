@@ -5,6 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -137,4 +140,137 @@ func TestBucketDownloadResumeLockCoversCaseAliases(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "locked by another Gregale process") || requests.Load() != 1 {
 		t.Fatalf("case alias did not share the existing file's download lock: %v; remote requests=%d", err, requests.Load())
 	}
+	second.path = filepath.Join(dir, "unrelated")
+	if _, err := resumeBucketDownload(ctx, client, second); requests.Load() != 2 {
+		t.Fatalf("unrelated download did not reach the server: %v; remote requests=%d", err, requests.Load())
+	}
+}
+
+func TestBucketDownloadResumeFindsSavedRevisionThroughAlias(t *testing.T) {
+	for _, test := range []struct {
+		name, original, alias string
+		legacy                bool
+	}{
+		{name: "legacy case alias", original: "report", alias: "Report", legacy: true},
+		{name: "registered case alias", original: "report", alias: "Report"},
+		{name: "Unicode alias", original: "caf\u00e9", alias: "cafe\u0301"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			parent, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			original, alias := filepath.Join(parent, test.original), filepath.Join(parent, test.alias)
+			if err := os.WriteFile(original, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(alias); os.IsNotExist(err) {
+				t.Skip("fixture needs a filesystem that aliases these names")
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(original); err != nil {
+				t.Fatal(err)
+			}
+
+			const etag = `"original"`
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				var request api.ObjectDownloadPlanRequest
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.IfMatch != etag {
+					t.Errorf("download plan skipped the saved ETag: %+v, %v", request, err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				api.WriteProblem(w, &api.Problem{Status: http.StatusPreconditionFailed, Code: "object_storage_precondition_failed"})
+			}))
+			defer server.Close()
+			checkpoint := filepath.Join(parent, bucketDownloadCheckpointName(original))
+			root, lock, err := lockBucketDownloadDirectory(checkpoint, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !test.legacy {
+				if err := registerBucketDownloadDestination(root, original); err != nil {
+					t.Fatal(err)
+				}
+			}
+			record := bucketDownloadCheckpoint{Version: bucketDownloadCheckpointVersion,
+				Identity: bucketDownloadIdentity{APIBase: server.URL, App: "demo", Bucket: "bucket", Key: "key", Destination: original},
+				Plan:     recoveryTestDownloadPlan(t, etag, "ab")}
+			if err := writeBucketDownloadCheckpoint(root, record); err != nil {
+				t.Fatal(err)
+			}
+			if err := root.WriteFile(downloadCheckpointData, []byte("a"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_ = root.Close()
+			_ = lock.Close()
+
+			options := bucketTransferOptions{app: "demo", bucket: "bucket", key: "key", parallel: 1, path: alias}
+			if _, err := resumeBucketDownload(t.Context(), api.NewClient(server.URL, "fixture"), options); !errors.Is(err, errBucketDownloadObjectChanged) || requests.Load() != 1 {
+				t.Fatalf("resuming through %q got %v and sent %d requests", alias, err, requests.Load())
+			}
+			if _, err := os.Stat(alias); !os.IsNotExist(err) {
+				t.Fatalf("resuming published a changed object: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(parent, bucketDownloadCheckpointName(alias))); !os.IsNotExist(err) {
+				t.Fatalf("resuming through an alias created another checkpoint: %v", err)
+			}
+		})
+	}
+}
+
+func TestBucketDownloadResumeLeavesCallerOwnedLockPathAvailable(t *testing.T) {
+	const etag, body = `"selected"`, "ab"
+	plan := recoveryTestDownloadPlan(t, etag, body)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/download-plan"):
+			_ = json.NewEncoder(w).Encode(api.ObjectDownloadPlan{
+				ETag: etag, SizeBytes: plan.Size, Manifest: *plan.Manifest, PartProofs: []string{"proof"}, ExpiresAt: time.Now().Add(time.Minute),
+			})
+		case strings.HasSuffix(r.URL.Path, "/signed-url"):
+			_ = json.NewEncoder(w).Encode(api.ObjectSignedRequest{
+				URL: "http://" + r.Host + "/part", Method: http.MethodGet, ExpiresAt: time.Now().Add(time.Minute),
+			})
+		case r.URL.Path == "/part":
+			w.Header().Set("ETag", etag)
+			w.Header().Set("Content-Length", "2")
+			w.Header().Set("Content-Range", "bytes 0-1/2")
+			w.Header().Set("X-Amz-Mp-Parts-Count", "1")
+			w.Header().Set("X-Amz-Checksum-Sha256", plan.Manifest.Parts[0].ChecksumSHA256)
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = io.WriteString(w, body)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	callerPath := filepath.Join(dir, ".gregale-transfer-locks")
+	options := bucketTransferOptions{app: "demo", bucket: "bucket", key: "key", parallel: 1}
+	client := api.NewClient(server.URL, "fixture")
+	for _, options.path = range []string{callerPath, filepath.Join(dir, "other")} {
+		if _, err := resumeBucketDownload(t.Context(), client, options); err != nil {
+			t.Fatalf("download to %s failed: %v", options.path, err)
+		}
+	}
+	if got, err := os.ReadFile(callerPath); err != nil || string(got) != body {
+		t.Fatalf("unexpected contents of caller-owned file: %q, %v", got, err)
+	}
+}
+
+func recoveryTestDownloadPlan(t *testing.T, etag, body string) bucketDownloadPlan {
+	t.Helper()
+	sum := sha256.Sum256([]byte(body))
+	digest := base64.StdEncoding.EncodeToString(sum[:])
+	part := api.ObjectMultipartDownloadPart{PartNumber: 1, SizeBytes: int64(len(body)), ChecksumSHA256: digest}
+	combined, err := objectchecksum.Build(objectchecksum.Policy{Algorithm: "SHA256", Type: objectchecksum.Composite}, []objectchecksum.Part{{Number: 1, Size: part.SizeBytes, Value: digest}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bucketDownloadPlan{ETag: etag, Size: part.SizeBytes, Manifest: &api.ObjectMultipartDownloadChecksum{ChecksumSHA256: combined.Value, Parts: []api.ObjectMultipartDownloadPart{part}}}
 }

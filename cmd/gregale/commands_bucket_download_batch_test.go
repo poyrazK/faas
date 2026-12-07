@@ -382,14 +382,32 @@ func TestBucketDownloadPartBatches(t *testing.T) {
 }
 
 func TestBucketDownloadRetainsReusablePartURLAfterShortBody(t *testing.T) {
+	t.Run("legacy plan", func(t *testing.T) { testBucketDownloadReusablePartURL(t, false) })
+	t.Run("range plan with proofless fallback", func(t *testing.T) { testBucketDownloadReusablePartURL(t, true) })
+}
+
+func testBucketDownloadReusablePartURL(t *testing.T, rangePlan bool) {
+	t.Helper()
 	const etag, body = `"selected"`, "ab"
 	sum := sha256.Sum256([]byte(body))
 	part := api.ObjectMultipartDownloadPart{PartNumber: 1, SizeBytes: 2, ChecksumSHA256: base64.StdEncoding.EncodeToString(sum[:])}
-	var signingCalls, gets atomic.Int32
+	var proofCalls, signingCalls, gets atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/signed-url") {
+			var request api.ObjectSignRequest
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if request.PartResumeRange != nil {
+				api.WriteProblem(w, &api.Problem{Status: http.StatusConflict, Code: "object_storage_conflict", LimitKind: "active_url_capabilities"})
+				return
+			}
 			if r.Header.Get(api.ObjectDownloadPartProofHeader) != "" {
-				t.Error("legacy fallback unexpectedly sent a plan proof")
+				proofCalls.Add(1)
+				api.WriteProblem(w, &api.Problem{Status: http.StatusConflict, Code: "object_download_plan_unavailable"})
+				return
 			}
 			if signingCalls.Add(1) > 1 {
 				api.WriteProblem(w, &api.Problem{Status: http.StatusConflict, Code: "object_storage_conflict", LimitKind: "active_url_capabilities"})
@@ -429,10 +447,16 @@ func TestBucketDownloadRetainsReusablePartURLAfterShortBody(t *testing.T) {
 	plan := bucketDownloadPlan{ETag: etag, Size: 2, Manifest: &api.ObjectMultipartDownloadChecksum{Parts: []api.ObjectMultipartDownloadPart{part}}}
 	options := bucketTransferOptions{app: "demo", bucket: "bucket", key: "key", parallel: 1}
 	client := api.NewClient(server.URL, "fixture")
+	var wantProofCalls int32
+	if rangePlan {
+		plan.partRangeRetries = true
+		plan.proofs = &bucketDownloadProofCache{client: client, proofs: []string{"proof"}, expires: time.Now().Add(time.Minute)}
+		wantProofCalls = 1
+	}
 	if err := transferBucketParts(ctx, client, options, file, plan, nil, nil); err != nil {
 		t.Fatalf("reusable grant held the last slot after the body ended early: %v; GETs=%d signing requests=%d", err, gets.Load(), signingCalls.Load())
 	}
-	if downloaded, err := os.ReadFile(file.Name()); err != nil || string(downloaded) != body || gets.Load() != 2 || signingCalls.Load() != 1 {
-		t.Fatalf("downloaded %q; error=%v GETs=%d signing requests=%d", downloaded, err, gets.Load(), signingCalls.Load())
+	if downloaded, err := os.ReadFile(file.Name()); err != nil || string(downloaded) != body || gets.Load() != 2 || signingCalls.Load() != 1 || proofCalls.Load() != wantProofCalls {
+		t.Fatalf("downloaded %q; error=%v GETs=%d signing requests=%d proof requests=%d", downloaded, err, gets.Load(), signingCalls.Load(), proofCalls.Load())
 	}
 }

@@ -119,7 +119,7 @@ type bucketDownloadPartGrant struct {
 func (p bucketDownloadPlan) signPart(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, request api.ObjectSignRequest) (bucketDownloadPartGrant, error) {
 	if p.proofs == nil {
 		signed, err := signBucketDownload(ctx, c, o, request)
-		return bucketDownloadPartGrant{ObjectSignedRequest: signed, reusable: true}, err
+		return bucketDownloadPartGrant{ObjectSignedRequest: signed, reusable: request.PartResumeRange == nil}, err
 	}
 	request.ExpiresIn = bucketDownloadURLTTL
 	sign := func(proof string) (bucketDownloadPartGrant, error) {

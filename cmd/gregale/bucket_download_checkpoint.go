@@ -11,19 +11,24 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const (
-	bucketDownloadCheckpointVersion = 1
-	downloadCheckpointRecord        = "checkpoint.json"
-	downloadCheckpointTemporary     = "checkpoint.tmp"
-	downloadCheckpointData          = "data"
-	downloadCheckpointProgress      = "completed-parts"
-	downloadCheckpointPartial       = "partial-parts.json"
-	downloadCheckpointPartialTemp   = "partial-parts.tmp"
+	bucketDownloadCheckpointVersion   = 1
+	downloadCheckpointRecord          = "checkpoint.json"
+	downloadCheckpointTemporary       = "checkpoint.tmp"
+	downloadCheckpointData            = "data"
+	downloadCheckpointProgress        = "completed-parts"
+	downloadCheckpointPartial         = "partial-parts.json"
+	downloadCheckpointPartialTemp     = "partial-parts.tmp"
+	downloadCheckpointDestination     = "destination.json"
+	downloadCheckpointDestinationTemp = "destination.tmp"
+	bucketDownloadStatePrefix         = ".gregale-download-"
 )
 
 type bucketDownloadIdentity struct {
@@ -61,20 +66,8 @@ func resumeBucketDownload(ctx context.Context, client bucketTransferClient, o bu
 	if err != nil {
 		return bucketTransferResult{}, err
 	}
-	unlockName, err := lockBucketDownloadName(parent, name)
-	if err != nil {
-		return bucketTransferResult{}, err
-	}
-	defer unlockName()
 	destination := filepath.Join(parent, name)
-	digest := sha256.Sum256([]byte(destination))
-	id := hex.EncodeToString(digest[:])
-	statePath := filepath.Join(parent, ".gregale-download-"+id)
-	existing, err := os.Lstat(destination)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return bucketTransferResult{}, err
-	}
-	root, lock, err := lockBucketDownloadDirectory(statePath, existing == nil || o.force)
+	root, lock, statePath, savedDestination, err := openBucketDownloadCheckpoint(ctx, parent, name, o.force)
 	if err != nil {
 		return bucketTransferResult{}, err
 	}
@@ -82,7 +75,7 @@ func resumeBucketDownload(ctx context.Context, client bucketTransferClient, o bu
 		_ = root.Close()
 		_ = lock.Close()
 	}()
-	existing, err = os.Lstat(destination)
+	existing, err := os.Lstat(destination)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return bucketTransferResult{}, err
 	}
@@ -91,7 +84,7 @@ func resumeBucketDownload(ctx context.Context, client bucketTransferClient, o bu
 	if err := syncBucketDownloadParent(parent); err != nil {
 		return bucketTransferResult{}, err
 	}
-	identity := bucketDownloadIdentity{APIBase: base, App: o.app, Bucket: o.bucket, Key: o.key, VersionID: o.versionID, Destination: destination}
+	identity := bucketDownloadIdentity{APIBase: base, App: o.app, Bucket: o.bucket, Key: o.key, VersionID: o.versionID, Destination: savedDestination}
 	plan, published, err := prepareBucketDownloadCheckpoint(ctx, client, o, root, identity, existing)
 	if err != nil {
 		return bucketTransferResult{}, fmt.Errorf("download checkpoint %q: %w", statePath, err)
@@ -106,7 +99,7 @@ func resumeBucketDownload(ctx context.Context, client bucketTransferClient, o bu
 	if err := syncBucketDownloadParent(parent); err != nil {
 		return result, fmt.Errorf("sync completed download directory: %w", err)
 	}
-	for _, name := range []string{downloadCheckpointData, downloadCheckpointRecord, downloadCheckpointProgress, downloadCheckpointPartial, downloadCheckpointPartialTemp} {
+	for _, name := range []string{downloadCheckpointData, downloadCheckpointRecord, downloadCheckpointProgress, downloadCheckpointPartial, downloadCheckpointPartialTemp, downloadCheckpointDestination, downloadCheckpointDestinationTemp} {
 		if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return result, fmt.Errorf("clean completed download checkpoint: %w", err)
 		}
@@ -117,35 +110,145 @@ func resumeBucketDownload(ctx context.Context, client bucketTransferClient, o bu
 	return result, nil
 }
 
-func lockBucketDownloadName(parent, name string) (func(), error) {
-	// Let the destination filesystem resolve aliases. The hashed checkpoint
-	// path is still used to find progress saved by earlier CLI versions.
-	dir := filepath.Join(parent, ".gregale-transfer-locks")
-	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, err
-	}
-	info, err := os.Lstat(dir)
+func bucketDownloadCheckpointName(destination string) string {
+	digest := sha256.Sum256([]byte(destination))
+	return bucketDownloadStatePrefix + hex.EncodeToString(digest[:])
+}
+
+func openBucketDownloadCheckpoint(ctx context.Context, parent, name string, force bool) (*os.Root, *os.File, string, string, error) {
+	// Serialize checkpoint selection and registration on the parent inode.
+	// Only the selected checkpoint stays locked during the transfer.
+	dir, err := os.Open(parent)
 	if err != nil {
-		return nil, err
+		return nil, nil, "", "", err
 	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("download lock directory must be a private directory: %q", dir)
+	defer dir.Close()
+	for {
+		err = syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+			return nil, nil, "", "", fmt.Errorf("lock download destination directory: %w", err)
+		}
+		if err := waitBucketTransfer(ctx, 10*time.Millisecond); err != nil {
+			return nil, nil, "", "", err
+		}
 	}
-	if err := checkPrivateStateDir(dir, info); err != nil {
-		return nil, err
-	}
-	path := filepath.Join(dir, name)
-	root, lock, err := lockBucketDownloadDirectory(path, true)
+
+	destination := filepath.Join(parent, name)
+	savedDestination, err := findBucketDownloadCheckpoint(dir, destination)
 	if err != nil {
-		return nil, err
+		return nil, nil, "", "", err
 	}
-	return func() {
-		// Remove the slot while its inode is still locked. Leave the shared
-		// directory in place so concurrent downloads can acquire other slots.
-		_ = os.Remove(path)
+	statePath := filepath.Join(parent, bucketDownloadCheckpointName(savedDestination))
+	existing, err := os.Lstat(destination)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, nil, "", "", err
+	}
+	root, lock, err := lockBucketDownloadDirectory(statePath, existing == nil || force)
+	if err != nil {
+		return nil, nil, "", "", err
+	}
+	if err := registerBucketDownloadDestination(root, savedDestination); err != nil {
 		_ = root.Close()
 		_ = lock.Close()
-	}, nil
+		return nil, nil, "", "", err
+	}
+	return root, lock, statePath, savedDestination, nil
+}
+
+func findBucketDownloadCheckpoint(dir *os.File, destination string) (string, error) {
+	parent, name := dir.Name(), filepath.Base(destination)
+	parentInfo, err := dir.Stat()
+	if err != nil {
+		return "", err
+	}
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return "", err
+	}
+	var probe, matched string
+	for _, entry := range entries {
+		suffix, ok := strings.CutPrefix(entry.Name(), bucketDownloadStatePrefix)
+		if !ok || len(suffix) != sha256.Size*2 || !entry.IsDir() {
+			continue
+		}
+		saved := readBucketDownloadDestination(filepath.Join(parent, entry.Name()))
+		if saved == "" || bucketDownloadCheckpointName(saved) != entry.Name() {
+			continue
+		}
+		if savedParent := filepath.Dir(saved); savedParent != parent {
+			info, err := os.Stat(savedParent)
+			if err != nil || !os.SameFile(parentInfo, info) {
+				continue
+			}
+		}
+		if savedName := filepath.Base(saved); savedName != name {
+			// Have the destination filesystem compare the two names, including
+			// case and Unicode aliases, without creating the output itself.
+			if probe == "" {
+				probe, err = os.MkdirTemp(parent, ".gregale-name-")
+				if err != nil {
+					return "", err
+				}
+				defer os.RemoveAll(probe)
+				if err := os.Mkdir(filepath.Join(probe, name), 0700); err != nil {
+					return "", err
+				}
+			}
+			if _, err := os.Lstat(filepath.Join(probe, savedName)); errors.Is(err, os.ErrNotExist) {
+				continue
+			} else if err != nil {
+				return "", err
+			}
+		}
+		if matched != "" {
+			return "", errors.New("multiple download checkpoints match the destination")
+		}
+		matched = saved
+	}
+	if matched == "" {
+		matched = destination
+	}
+	return matched, nil
+}
+
+func readBucketDownloadDestination(path string) string {
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() || checkPrivateStateDir(path, info) != nil {
+		return ""
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return ""
+	}
+	defer root.Close()
+	file, err := openBucketDownloadStateFile(root, downloadCheckpointDestination, os.O_RDONLY)
+	if err == nil {
+		defer file.Close()
+		var destination string
+		decoder := json.NewDecoder(io.LimitReader(file, api.MaxObjectMultipartCheckpointBytes))
+		if decoder.Decode(&destination) == nil && errors.Is(decoder.Decode(new(any)), io.EOF) && filepath.IsAbs(destination) {
+			return destination
+		}
+	}
+	// Earlier releases recorded the name only after saving the download plan.
+	checkpoint, err := readBucketDownloadCheckpoint(root)
+	if err != nil || !filepath.IsAbs(checkpoint.Identity.Destination) {
+		return ""
+	}
+	return checkpoint.Identity.Destination
+}
+
+func registerBucketDownloadDestination(root *os.Root, destination string) error {
+	if _, err := root.Lstat(downloadCheckpointDestination); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := root.Remove(downloadCheckpointDestinationTemp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return writeBucketDownloadState(root, downloadCheckpointDestinationTemp, downloadCheckpointDestination, destination)
 }
 
 func lockBucketDownloadDirectory(path string, create bool) (*os.Root, *os.File, error) {

@@ -311,11 +311,11 @@ func downloadBucketPart(ctx context.Context, c bucketTransferClient, o bucketTra
 	}
 	resumable := plan.partRangeRetries
 	for attempt := 1; ; attempt++ {
-		if !resumable {
-			progress.reset()
-		}
 		if grant.URL != "" && !grant.ExpiresAt.After(time.Now()) {
 			grant = bucketDownloadPartGrant{}
+		}
+		if !resumable || grant.reusable {
+			progress.reset()
 		}
 		replayingGrant := attempt > 1 && grant.URL != ""
 		retry, err := downloadBucketPartAttempt(ctx, c, o, file, plan, part, work.offset, &progress, &grant)
@@ -331,9 +331,8 @@ func downloadBucketPart(ctx context.Context, c bucketTransferClient, o bucketTra
 			grant = bucketDownloadPartGrant{}
 			retry, err = downloadBucketPartAttempt(ctx, c, o, file, plan, part, work.offset, &progress, &grant)
 		}
-		// Reusable URLs can also survive a short body when the next request
-		// will read the same full part.
-		reuseAfterShortBody := grant.reusable && (!resumable || progress.received == 0) && errors.Is(err, errBucketPartInterrupted)
+		// A reusable full-part grant can restart the part without another slot.
+		reuseAfterShortBody := grant.reusable && errors.Is(err, errBucketPartInterrupted)
 		if !reuseAfterShortBody && !errors.Is(err, errBucketCapabilityInterrupted) && !errors.Is(err, errBucketPartTemporary) {
 			grant = bucketDownloadPartGrant{}
 		}
