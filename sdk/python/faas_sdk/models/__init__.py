@@ -821,6 +821,7 @@ from .deployment_check_retry_request import DeploymentCheckRetryRequest
 from .deployment_check_retry_status import DeploymentCheckRetryStatus
 from .deployment_companion import DeploymentCompanion
 from .deployment_configuration_status import DeploymentConfigurationStatus
+from .deployment_configuration_status_postgres_changes import DeploymentConfigurationStatusPostgresChanges
 from .deployment_cron_activation_status import DeploymentCronActivationStatus
 from .deployment_cron_activation_status_reason import DeploymentCronActivationStatusReason
 from .deployment_cron_activation_status_status import DeploymentCronActivationStatusStatus
@@ -886,6 +887,7 @@ from .deployment_stage_state_preview_route_publications import DeploymentStageSt
 from .deployment_stage_state_preview_route_publications_additional_property import (
     DeploymentStageStatePreviewRoutePublicationsAdditionalProperty,
 )
+from .deployment_stage_state_preview_verifications_by_head import DeploymentStageStatePreviewVerificationsByHead
 from .deployment_stage_state_rebuild import DeploymentStageStateRebuild
 from .deployment_stage_state_rebuild_cache_mode import DeploymentStageStateRebuildCacheMode
 from .deployment_stage_state_retry_requested_stage import DeploymentStageStateRetryRequestedStage
@@ -3612,6 +3614,8 @@ from .summarize_account_workflow_attention_reason import SummarizeAccountWorkflo
 from .summarize_account_workflow_attention_sort import SummarizeAccountWorkflowAttentionSort
 from .summarize_account_workflow_outcomes_group_by import SummarizeAccountWorkflowOutcomesGroupBy
 from .suppress_workflow_recovery_automatic_action_request import SuppressWorkflowRecoveryAutomaticActionRequest
+from .template_deploy import TemplateDeploy
+from .template_deploy_type import TemplateDeployType
 from .template_view import TemplateView
 from .template_view_category import TemplateViewCategory
 from .test_alert_preset_response import TestAlertPresetResponse
@@ -4794,6 +4798,7 @@ __all__ = (
     "DeploymentCheckRetryStatus",
     "DeploymentCompanion",
     "DeploymentConfigurationStatus",
+    "DeploymentConfigurationStatusPostgresChanges",
     "DeploymentCronActivationStatus",
     "DeploymentCronActivationStatusReason",
     "DeploymentCronActivationStatusStatus",
@@ -4857,6 +4862,7 @@ __all__ = (
     "DeploymentStageStatePreviewFixPublication",
     "DeploymentStageStatePreviewRoutePublications",
     "DeploymentStageStatePreviewRoutePublicationsAdditionalProperty",
+    "DeploymentStageStatePreviewVerificationsByHead",
     "DeploymentStageStateRebuild",
     "DeploymentStageStateRebuildCacheMode",
     "DeploymentStageStateRetryRequestedStage",
@@ -7380,6 +7386,8 @@ __all__ = (
     "SummarizeAccountWorkflowAttentionSort",
     "SummarizeAccountWorkflowOutcomesGroupBy",
     "SuppressWorkflowRecoveryAutomaticActionRequest",
+    "TemplateDeploy",
+    "TemplateDeployType",
     "TemplateView",
     "TemplateViewCategory",
     "TestAlertPresetResponse",

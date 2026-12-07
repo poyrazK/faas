@@ -53,7 +53,7 @@ func (m *management) openRelease(ctx context.Context, args openReleaseArgs) (any
 			InspectPreview  *savedPlanReference `json:"inspect_preview,omitempty"`
 			VerifyRoute     string              `json:"verify_route_tool,omitempty"`
 		}{OpenResult: deploymentrebuild.OpenLookup(result)}
-		out.BuildLogsNext, err = previewBuildLogsNext(preview, result.SourceURL, logs)
+		out.BuildLogsNext, err = previewBuildLogsNext(preview, openReleaseArgs{URL: result.SourceURL}, logs)
 		if err != nil {
 			return nil, err
 		}
@@ -109,11 +109,15 @@ func (m *management) openPreviewCommit(ctx context.Context, q api.PreviewRelease
 	}{PreviewReleaseLookup: result}
 	if p := result.Preview; p != nil {
 		var err error
-		out.BuildLogsNext, err = previewBuildLogsNext(p, result.SourceURL, logs)
+		q.App, q.DeploymentID = p.ParentApp, p.DeploymentID
+		next := openReleaseArgs{URL: result.SourceURL}
+		if p.PRHeadSHA != "" {
+			next = openReleaseArgs{PreviewReleaseSelector: q}
+		}
+		out.BuildLogsNext, err = previewBuildLogsNext(p, next, logs)
 		if err != nil {
 			return nil, err
 		}
-		q.App, q.DeploymentID = p.ParentApp, p.DeploymentID
 		out.InspectPreview, out.VerifyRoute = m.previewOpenActions(ctx, p, result.SourceURL)
 		out.DiagnoseFailure = m.previewOpenFailureAction(ctx, p)
 	}
@@ -144,7 +148,7 @@ func (m *management) previewOpenFailureAction(ctx context.Context, p *api.Releas
 	return &savedPlanReference{Tool: previewRequestEvidenceTool, Arguments: *p.FailureRequest}
 }
 
-func previewBuildLogsNext(p *api.ReleasePreview, link string, logs api.PreviewBuildLogCursor) (*savedPlanReference, error) {
+func previewBuildLogsNext(p *api.ReleasePreview, next openReleaseArgs, logs api.PreviewBuildLogCursor) (*savedPlanReference, error) {
 	if logs == (api.PreviewBuildLogCursor{}) {
 		if p.BuildID == "" {
 			return nil, nil
@@ -165,7 +169,8 @@ func previewBuildLogsNext(p *api.ReleasePreview, link string, logs api.PreviewBu
 		}
 		logs.AfterSeq = page.NextAfterSeq
 	}
-	return &savedPlanReference{Tool: openReleaseTool, Arguments: openReleaseArgs{URL: link, PreviewBuildLogCursor: logs}}, nil
+	next.PreviewBuildLogCursor = logs
+	return &savedPlanReference{Tool: openReleaseTool, Arguments: next}, nil
 }
 
 func (m *management) checkPreviewOpenApp(ctx context.Context, app, id string) error {

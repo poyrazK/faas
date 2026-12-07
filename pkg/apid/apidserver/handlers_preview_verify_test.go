@@ -35,7 +35,8 @@ func TestPreviewVerificationRejectsChangedHeadAndScopesOIDC(t *testing.T) {
 	}
 	create := func(sha string) state.Deployment {
 		t.Helper()
-		dep, err := store.CreateDeployment(t.Context(), state.Deployment{AppID: root.ID, Kind: state.DeploymentKindPreview, CommitSHA: sha, Status: state.DeployLive, PRNumber: 42, SourceURL: "github://octo/api@" + sha})
+		dep, err := store.CreateDeployment(t.Context(), state.Deployment{AppID: root.ID, Kind: state.DeploymentKindPreview, CommitSHA: sha, Status: state.DeployLive, PRNumber: 42, SourceURL: "github://octo/api@" + sha,
+			StageState: json.RawMessage(`{"history":[{"name":"readiness","status":"completed"}]}`)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -170,15 +171,39 @@ func TestPreviewVerificationRejectsChangedHeadAndScopesOIDC(t *testing.T) {
 	if err != nil || !persisted.ResponseVerification.Matches(root.Slug, pinnedHead, current.ID) {
 		t.Fatalf("verification was not recorded for the pinned head: %+v %v", persisted, err)
 	}
+	status := e.Do(t, http.MethodGet, "/v1/preview/"+root.Slug+"/environment", nil, nil)
+	var environment api.PreviewEnvironmentStatusResponse
+	if status.Code != http.StatusOK || json.Unmarshal(status.Body.Bytes(), &environment) != nil ||
+		environment.Diagnosis == nil || environment.Diagnosis.VerificationStatus != api.PreviewVerificationVerified ||
+		environment.Diagnosis.Verification == nil || environment.Diagnosis.Verification.ReviewURL != proof.ReviewURL {
+		t.Fatalf("verification missing from environment diagnosis: %d %s", status.Code, status.Body.String())
+	}
 	deployment, err := store.DeploymentByID(ctx, current.ID)
 	var stages state.StageState
 	if err != nil || json.Unmarshal(deployment.StageState, &stages) != nil || stages.PreviewVerification == nil ||
 		!stages.PreviewVerification.Matches(root.Slug, nextHead, current.ID) {
 		t.Fatalf("verification for the old head was overwritten: %s (%v)", deployment.StageState, err)
 	}
-	set.CommitSHA = strings.Repeat("d", 40)
+	unverifiedHead := strings.Repeat("d", 40)
+	set.CommitSHA = unverifiedHead
 	if err := store.PutPRPreviewSet(ctx, set); err != nil {
 		t.Fatal(err)
+	}
+	pins.CommitSHA = unverifiedHead
+	if err := store.PinPRPreviewMembers(ctx, pins, map[string]string{root.ID: nextHead}); err != nil {
+		t.Fatal(err)
+	}
+	set.CommitSHA = strings.Repeat("e", 40)
+	if err := store.PutPRPreviewSet(ctx, set); err != nil {
+		t.Fatal(err)
+	}
+	archived := e.Do(t, http.MethodGet, "/v1/releases/rebuild-lookup?app=api&repo=octo%2Fapi&commit_sha="+unverifiedHead+"&deployment_id="+current.ID, nil, nil)
+	var resumed api.PreviewReleaseLookup
+	selector.CommitSHA, selector.DeploymentID = unverifiedHead, current.ID
+	if archived.Code != http.StatusOK || json.Unmarshal(archived.Body.Bytes(), &resumed) != nil || !resumed.Matches(selector) ||
+		resumed.Preview == nil || resumed.Preview.CommitSHA != nextHead || resumed.Preview.PRHeadSHA != unverifiedHead ||
+		resumed.Preview.Verification != nil || resumed.Preview.Readiness != api.PreviewReadinessSuperseded {
+		t.Fatalf("resume without a receipt after another push: %d %s", archived.Code, archived.Body.String())
 	}
 	review := e.Do(t, http.MethodGet, "/v1/releases/rebuild-lookup?url="+url.QueryEscape(proof.ReviewURL), nil, nil)
 	var reopened api.ReleaseRebuildLookup
@@ -222,7 +247,7 @@ func TestPreviewVerificationRechecksRequiredReadinessAfterProbe(t *testing.T) {
 		if _, err := store.UpsertGitHubDeployPolicy(r.Context(), policy); err != nil {
 			t.Error(err)
 		}
-		_ = json.NewEncoder(w).Encode(api.DeploymentResponseCheckResult{AppID: root.ID, DeploymentID: dep.ID, Scope: api.DefaultEnvScope,
+		_ = json.NewEncoder(w).Encode(api.DeploymentResponseCheckResult{AppID: root.ID, DeploymentID: dep.ID, Scope: api.DefaultEnvScope, ProjectID: root.ProjectID,
 			InstanceID: uuid.NewString(), HTTPStatus: 200})
 	}))
 	defer gateway.Close()

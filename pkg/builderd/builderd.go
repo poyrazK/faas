@@ -1075,7 +1075,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		return BuildResult{}, buildOptionsErr
 	}
 	if buildOptionsIgnored {
-		b.emitBuildLog(ctx, build.ID, "Compose build.args, build.target and build.secrets ignored: this service builds without a Dockerfile\n")
+		b.emitBuildLog(ctx, build.ID, "Compose build.args, build.target, build.secrets and build.ssh ignored: this service builds without a Dockerfile\n")
 	}
 	if dockerfileBuild != nil && dockerfileBuild.Target != "" {
 		b.emitBuildLog(ctx, build.ID, "building Dockerfile stage "+dockerfileBuild.Target+"\n")
@@ -1086,7 +1086,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 	var buildSecrets []SealedBuildSecret
 	if dockerfileBuild != nil {
 		var secretsErr error
-		buildSecrets, secretsErr = loadBuildSecrets(ctx, b.store, app, dep, dockerfileBuild.Secrets)
+		buildSecrets, secretsErr = loadBuildSecrets(ctx, b.store, app, dep, buildSecretRefs(dockerfileBuild))
 		if secretsErr != nil {
 			class := state.FailureInfra
 			if errors.Is(secretsErr, errBuildSecretMissing) {
@@ -1095,9 +1095,12 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 			b.markFailed(ctx, build, class, secretsErr.Error(), buildStart)
 			return BuildResult{}, secretsErr
 		}
-		if len(buildSecrets) > 0 {
+		if len(dockerfileBuild.Secrets) > 0 {
 			// Names only; vmmd opens the values into the builder VM.
 			b.emitBuildLog(ctx, build.ID, fmt.Sprintf("mounting %d build secrets\n", len(dockerfileBuild.Secrets)))
+		}
+		if len(dockerfileBuild.SSH) > 0 {
+			b.emitBuildLog(ctx, build.ID, fmt.Sprintf("forwarding %d SSH keys\n", len(dockerfileBuild.SSH)))
 		}
 	}
 	// ADR-20261026091500: a Dockerfile build pulls its base images with the

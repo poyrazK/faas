@@ -13610,6 +13610,7 @@ type OutboundAiUsageDaily struct {
 	EvaluatedRequests          int64
 	EvaluationScoreSum         int64
 	EvaluationErrors           int64
+	CostFraction               int64
 }
 
 type OutboundAiUserUsageDaily struct {
@@ -14359,6 +14360,11 @@ type PrPreviewProductionReview struct {
 	CandidateDeploymentID pgtype.UUID
 	CandidateRevision     pgtype.Int4
 	PreviewVerifiedPath   string
+}
+
+type PrPreviewReusedRelease struct {
+	DeploymentID pgtype.UUID
+	PrHeadSha    string
 }
 
 type PrPreviewReviewLink struct {

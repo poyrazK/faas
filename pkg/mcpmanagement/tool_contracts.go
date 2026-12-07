@@ -139,6 +139,9 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 				"verification":    map[string]any{"type": "object"},
 				"failure_request": map[string]any{"type": "object"},
 			}}
+		if detailed {
+			props["preview"].(map[string]any)["properties"].(map[string]any)["pr_head_sha"] = map[string]any{"type": "string"}
+		}
 	case name == planDeploymentRebuildTool || name == applyDeploymentRebuildTool || name == getDeploymentRebuildTool:
 		required = []string{"id", "app", "original_deployment_id", "repository", "commit_sha", "source_root", "cache_mode", "traffic_percent", "status"}
 		add("string", "id", "app", "original_deployment_id", "repository", "commit_sha", "source_root",
@@ -362,7 +365,11 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 		add("string", "run_id", "account_id", "app", "environment", "preview_url")
 		add("boolean", "verified", "public_access_verified")
 		add("object", "deployment", "verification")
-		props["status"] = map[string]any{"type": "string", "enum": []string{"review_required", "applying", "pending", "deployment_failed", "response_failed", "verified"}}
+		if detailed {
+			props["configuration_pending"] = map[string]any{"type": "string", "enum": []string{"postgres_changes"}}
+			add("string", "install_command")
+		}
+		props["status"] = map[string]any{"type": "string", "enum": []string{"review_required", "applying", "pending", "configuration_pending", "deployment_failed", "response_failed", "verified"}}
 		props["recovery"] = map[string]any{"$ref": "#/$defs/recovery"}
 	case name == "gregale_get_plan" || name == "gregale_verify_plan":
 		required = []string{"schema_version", "plan_id", "action", "status", "expires_at", "recovery"}

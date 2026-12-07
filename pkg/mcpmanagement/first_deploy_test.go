@@ -179,6 +179,22 @@ func TestFirstDeployMCPResumesPrivateFastAPIAfterRestart(t *testing.T) {
 	// The completed acceptance receipt survives without source or reapply.
 	third, closeThird := connect()
 	defer closeThird()
+	configuration := api.NewDeploymentConfigurationStatus("", "")
+	response.deployment.Configuration = &configuration
+	for _, phase := range []string{api.DeploymentPostgresChangesPending, api.DeploymentPostgresChangesPendingInstall} {
+		configuration.PostgresChanges = phase
+		pending := callTool(t, t.Context(), third, continueFirstDeployTool, observe, false)
+		if string(pending["status"]) != `"configuration_pending"` || string(pending["configuration_pending"]) != `"postgres_changes"` ||
+			string(pending["verified"]) != "false" || response.checks != 0 {
+			t.Fatalf("configuration %s: %v", phase, pending)
+		}
+		install := string(pending["install_command"])
+		if phase == api.DeploymentPostgresChangesPending && install != "" ||
+			phase == api.DeploymentPostgresChangesPendingInstall && !strings.Contains(install, "gregale postgres-changes install --app 'alpha'") {
+			t.Fatalf("installation guidance for %s = %s", phase, install)
+		}
+	}
+	configuration.PostgresChanges = ""
 	verified := callTool(t, t.Context(), third, continueFirstDeployTool, observe, false)
 	if string(verified["status"]) != `"verified"` || string(verified["verified"]) != "true" ||
 		string(verified["public_access_verified"]) != "false" || string(verified["run_id"]) != `"`+id+`"` ||

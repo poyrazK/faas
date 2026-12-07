@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/safetext"
 )
 
 const continueFirstDeployTool = "gregale_continue_first_deploy"
@@ -22,6 +23,8 @@ type firstDeployResult struct {
 	App                  string                     `json:"app"`
 	Environment          string                     `json:"environment"`
 	Status               string                     `json:"status"`
+	ConfigurationPending string                     `json:"configuration_pending,omitempty"`
+	InstallCommand       string                     `json:"install_command,omitempty"`
 	Deployment           *deploymentView            `json:"deployment,omitempty"`
 	PreviewURL           string                     `json:"preview_url,omitempty"`
 	Verification         *applicationResponseResult `json:"verification,omitempty"`
@@ -100,6 +103,19 @@ func (m *management) continueFirstDeploy(ctx context.Context, args firstDeployAr
 	if d.Status != "live" {
 		out.Status = "deployment_failed"
 		next := m.recoveryTool(Recovery{Action: "inspect"}, "gregale_get_deployment", map[string]any{"app": out.App, "deployment_id": d.ID})
+		out.Recovery = &next
+		return out, nil
+	}
+
+	if configuration := d.Configuration; configuration != nil &&
+		(configuration.PostgresChanges == api.DeploymentPostgresChangesPending ||
+			configuration.PostgresChanges == api.DeploymentPostgresChangesPendingInstall) {
+		out.Status, out.ConfigurationPending = "configuration_pending", "postgres_changes"
+		if configuration.PostgresChanges == api.DeploymentPostgresChangesPendingInstall {
+			out.InstallCommand = "gregale postgres-changes install --app " + safetext.ShellSingleQuote(out.App)
+		}
+		next := m.recoveryTool(Recovery{Action: "retry_read"}, continueFirstDeployTool, map[string]any{"plan_id": args.PlanID})
+		next.ReuseInputs = args.Path != "/"
 		out.Recovery = &next
 		return out, nil
 	}

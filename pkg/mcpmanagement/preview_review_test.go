@@ -222,6 +222,16 @@ func TestPreviewReviewRejectsStaleEvidence(t *testing.T) {
 	}
 	env.Members = append(env.Members, api.PreviewEnvironmentMemberResponse{AppID: "other"})
 	if view := projectPreviewReview(app, &env, diagnosis, nil); view != nil {
-		t.Fatalf("multi-workload review should use the normal result: %+v", view)
+		t.Fatalf("multi-workload review without root proof should use the normal result: %+v", view)
+	}
+	proof.CommitSHA = head
+	proof.ReviewURL = api.PreviewVerificationReviewURL("gregale.dev", slug, deployment, head)
+	view = projectPreviewReview(app, &env, diagnosis, nil)
+	if view == nil || view.VerificationStatus != "verified" || view.ReviewURL != proof.ReviewURL || view.BrowserCheck != nil {
+		t.Fatalf("reused root review lost its exact proof: %+v", view)
+	}
+	proof.ReviewURL = api.PreviewVerificationReviewURL("gregale.dev", slug, deployment, strings.Repeat("b", 40))
+	if view := projectPreviewReview(app, &env, diagnosis, nil); view == nil || view.ReviewURL != "" {
+		t.Fatalf("reused root review accepted a link for another head: %+v", view)
 	}
 }

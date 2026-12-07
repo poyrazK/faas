@@ -28963,7 +28963,16 @@ SELECT d.id::text AS deployment_id,d.app_id::text AS app_id,d.status AS release_
  coalesce(o.session_id,'')::text AS session_id,coalesce(o.revision,0)::bigint AS revision,coalesce(o.status,'')::text AS activation_status,coalesce(o.reason,'')::text AS reason,
  coalesce((SELECT n.id::text FROM deployments n WHERE n.app_id=d.app_id AND coalesce(nullif(n.scope,''),'default')=coalesce(nullif(d.scope,''),'default')
  AND NOT(n.traffic_percent_explicit AND n.traffic_percent=0 AND n.canary_total_steps=0) ORDER BY n.created_at DESC,n.id DESC LIMIT 1),'')::text AS latest_id,
- EXISTS(SELECT 1 FROM deployments n WHERE n.app_id=d.app_id AND n.id<>d.id AND n.status='live' AND coalesce(nullif(n.scope,''),'default')=coalesce(nullif(d.scope,''),'default') AND n.traffic_percent>0) AS competing_traffic
+ EXISTS(SELECT 1 FROM deployments n WHERE n.app_id=d.app_id AND n.id<>d.id AND n.status='live' AND coalesce(nullif(n.scope,''),'default')=coalesce(nullif(d.scope,''),'default') AND n.traffic_percent>0) AS competing_traffic,
+ (CASE WHEN jsonb_typeof(d.commit_changes_intent)='object' AND d.commit_changes_intent ? 'feeds'
+        AND nullif(d.commit_changes_intent->>'database','') IS NULL
+        AND d.status IN ('pending','building','imaging','snapshotting','live')
+   THEN CASE
+     WHEN d.commit_changes_reconciled_at IS NULL THEN 'pending'
+     WHEN EXISTS (SELECT 1 FROM commit_sources c WHERE c.app_id=d.app_id AND c.account_id=a.account_id
+       AND c.changes_pending_install->>'deployment_id'=d.id::text) THEN 'pending_install'
+     ELSE '' END
+   ELSE '' END)::text AS postgres_changes
 FROM deployments d JOIN apps a ON a.id=d.app_id
 LEFT JOIN LATERAL (
  SELECT x.status,x.reason,x.session_id,x.revision FROM (

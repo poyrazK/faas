@@ -8,9 +8,11 @@ import (
 
 type PreviewReleaseLookupStore interface {
 	FindPreviewReleases(ctx context.Context, parentIDs []string, repository, commitSHA string, limit int) ([]string, error)
+	PreviewReleaseWasReused(ctx context.Context, deploymentID, head string) (bool, error)
 }
 
-// Include the current head's reused builds alongside immutable build history.
+// Include reused deployments alongside immutable build history. Current pins
+// remain readable when they were recorded before reuse history was retained.
 func (s *PgStore) FindPreviewReleases(ctx context.Context, parentIDs []string, repository, commitSHA string, limit int) ([]string, error) {
 	codeload, git := previewReleaseSourceURLs(repository, commitSHA)
 	codeloadPrefix, gitPrefix := previewReleaseSourceURLs(repository, "")
@@ -22,17 +24,19 @@ func (s *PgStore) FindPreviewReleases(ctx context.Context, parentIDs []string, r
 		join deployments d on d.app_id=preview.id and d.pr_number=preview.preview_pr_number
 		where parent.id=any($1::uuid[]) and parent.status<>'deleted'
 		  and preview.status<>'deleted' and d.kind='preview' and d.scope='default' and d.deleted_at is null
-		  and ((d.commit_sha=$2 and lower(d.source_url) in ($3,$4)) or exists (
+		  and case when d.commit_sha=$2 then lower(d.source_url) in ($3,$4)
+		  else lower(d.source_url) in ($6 || d.commit_sha, $7 || d.commit_sha) and (exists (
+		    select 1 from pr_preview_reused_releases r where r.deployment_id=d.id and r.pr_head_sha=$2
+		  ) or exists (
 		    select 1 from pr_preview_sets p
 		    where p.account_id=parent.account_id and lower(p.repo_full_name)=lower($8)
 		      and p.pr_number=preview.preview_pr_number and p.closed_at is null and p.setup_error is null
 		      and p.commit_sha=$2 and p.member_pins_head=$2 and p.member_app_ids @> array[preview.id::text]
-		      and d.commit_sha<>$2 and d.commit_sha=p.member_pins->>preview.id::text
-		      and lower(d.source_url) in ($6 || d.commit_sha, $7 || d.commit_sha)
+		      and d.commit_sha=p.member_pins->>preview.id::text
 		      and d.id=(select latest.id from deployments latest
 		                where latest.app_id=preview.id and latest.kind='preview' and latest.commit_sha=d.commit_sha
 		                order by latest.created_at desc, latest.id desc limit 1)
-		  ))
+		  )) end
 		order by d.created_at desc, d.id
 		limit $5`, parentIDs, commitSHA, codeload, git, limit, codeloadPrefix, gitPrefix, repository)
 	if err != nil {
@@ -72,7 +76,8 @@ func (m *MemStore) FindPreviewReleases(_ context.Context, parentIDs []string, re
 	}
 	var matches []Deployment
 	for _, dep := range m.deployments {
-		if dep.Kind != DeploymentKindPreview || dep.Scope != "default" || dep.CommitSHA != commitSHA && pinned[dep.AppID] != dep.ID ||
+		_, reused := m.previewReusedHeads[dep.ID][commitSHA]
+		if dep.Kind != DeploymentKindPreview || dep.Scope != "default" || dep.CommitSHA != commitSHA && pinned[dep.AppID] != dep.ID && !reused ||
 			dep.DeletedAt != nil {
 			continue
 		}
@@ -99,6 +104,21 @@ func (m *MemStore) FindPreviewReleases(_ context.Context, parentIDs []string, re
 		ids = append(ids, dep.ID)
 	}
 	return ids, nil
+}
+
+func (s *PgStore) PreviewReleaseWasReused(ctx context.Context, deploymentID, head string) (bool, error) {
+	var reused bool
+	err := s.pool.QueryRow(ctx, `select exists (
+		select 1 from pr_preview_reused_releases where deployment_id = $1::uuid and pr_head_sha = $2
+	)`, deploymentID, head).Scan(&reused)
+	return reused, err
+}
+
+func (m *MemStore) PreviewReleaseWasReused(_ context.Context, deploymentID, head string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, reused := m.previewReusedHeads[deploymentID][head]
+	return reused, nil
 }
 
 func previewReleaseSourceURLs(repo, commit string) (string, string) {

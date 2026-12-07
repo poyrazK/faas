@@ -98,7 +98,9 @@ func (s *server) getPreviewEnvironmentStatus(w http.ResponseWriter, r *http.Requ
 	if len(checks) > 0 {
 		w.Header().Set("Cache-Control", "no-store")
 		response.Diagnosis = s.previewWorkloadDiagnosis(response, checks)
-		response.Diagnosis.Verification = s.promotionRepairPreviewResponse(r.Context(), app.ID, response, environment, verificationPath)
+		if proof := s.recordedPreviewResponse(r.Context(), app.ID, response, environment, verificationPath); proof != nil {
+			s.applyPreviewResponseDiagnosis(response.Diagnosis, *environment.Member(app.ID), proof)
+		}
 		s.authorizePreviewWorkloadDiagnostics(r, actorAccount(r, acct), response.Diagnosis)
 		if response.Diagnosis.Failure == nil && result.FailedMemberID != "" {
 			response.Diagnosis.Failure = s.previewEnvironmentFailure(r.Context(), environment, result.FailedMemberID)

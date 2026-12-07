@@ -28,6 +28,10 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 	}
 	ctx := r.Context()
 	dep, err := s.store.DeploymentByID(ctx, id)
+	if errors.Is(err, state.ErrNotFound) && api.ValidDeploymentResponseCheckID(id) && len(id) == 36 {
+		// Dashboard links are normalized, and some stores retain compact UUIDs.
+		dep, err = s.store.DeploymentByID(ctx, strings.ReplaceAll(id, "-", ""))
+	}
 	if errors.Is(err, state.ErrNotFound) {
 		return nil, nil
 	}
@@ -55,8 +59,8 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 	if err != nil {
 		return nil, err
 	}
-	expected, err := api.PRPreviewSlug(preview.PreviewOfSlug, dep.PRNumber)
-	if err != nil || preview.Slug != expected || preview.PreviewPrNumber != dep.PRNumber ||
+	expected, _ := api.PRPreviewSlug(preview.PreviewOfSlug, dep.PRNumber)
+	if expected == "" || preview.Slug != expected || preview.PreviewPrNumber != dep.PRNumber ||
 		preview.Status == state.AppDeleted || slug != "" && preview.Slug != slug {
 		return nil, nil
 	}
@@ -75,7 +79,7 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 	}
 	actor := actorAccount(r, acct)
 	if _, problem := appaccess.AuthorizeRoute(r, s.store, nil, actor, parent, "GET /v1/deployments/{id}"); problem != nil {
-		return nil, nil
+		return nil, nil //nolint:nilerr // Inaccessible releases have the same lookup result as missing releases.
 	}
 	out := &api.ReleasePreview{
 		ParentApp: parent.Slug, ParentAppID: parent.ID, PreviewApp: preview.Slug, PreviewAppID: preview.ID,
@@ -91,7 +95,14 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 		}
 		out.Verification = state.ReusedPRPreviewVerification(dep, preview.Slug, head)
 		if reused.Set.RootAppID == "" && out.Verification == nil {
-			return nil, nil
+			reader, ok := s.store.(state.PreviewReleaseLookupStore)
+			if source == nil || !ok {
+				return nil, nil
+			}
+			recorded, err := reader.PreviewReleaseWasReused(ctx, dep.ID, head)
+			if err != nil || !recorded {
+				return nil, err
+			}
 		}
 		out.PRHeadSHA = head
 	}
@@ -99,8 +110,8 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 		return out, nil
 	}
 	if dep.Status == state.DeployLive {
-		switch {
-		case out.PRHeadSHA == "":
+		switch out.PRHeadSHA {
+		case "":
 			out.Readiness, err = s.releasePreviewReadiness(ctx, dep)
 		default:
 			if reused.Set.RootAppID == "" {

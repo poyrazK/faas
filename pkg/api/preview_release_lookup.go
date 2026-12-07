@@ -98,7 +98,8 @@ func (r PreviewReleaseLookup) Matches(q PreviewReleaseSelector) bool {
 			return false
 		}
 		slug, id, err := previewDashboardDeployment(link)
-		return err == nil && slug == p.PreviewApp && id == p.DeploymentID &&
+		deployment := PreviewReleaseSelector{DeploymentID: p.DeploymentID}
+		return err == nil && slug == p.PreviewApp && deployment.MatchesDeploymentID(id) &&
 			(link.RawQuery == "" || PreviewVerificationReviewHead(link.RawQuery) == p.PRHeadSHA)
 	}
 	if r.Preview != nil || r.SourceURL != "" || len(r.Choices) > PreviewReleaseLimit {

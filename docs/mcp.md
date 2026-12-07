@@ -5038,6 +5038,11 @@ that ID, `apply: true`, and an application GET path such as `/items/5`. If an
 approval is required, follow the review link and retry with the same arguments.
 If the deployment is pending, continue with the same ID and path. After
 acceptance, continuing can observe and verify the release without `apply`.
+If the result is `configuration_pending` for `postgres_changes`, continue with
+the same ID until `install_command` appears. Run that command from the source
+directory on the machine with the Postgres owner connection, then continue the
+same run to check the response. If you don't have the manifest in that
+directory, pass `--connection-url-env` with the local owner URL variable's name.
 The review is valid for 15 minutes. A native upload approval keeps its original
 plan available until the approval deadline. Once accepted, the deployment receipt
 is available for 24 hours. A bridge with persistent state can resume the same

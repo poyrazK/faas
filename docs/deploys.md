@@ -182,7 +182,8 @@ PR commit. The command reads the checkout's origin and full HEAD SHA and display
 the current branch. The watch waits for a preview of that exact commit to
 finish readiness, including any required browser check for its environment. If the
 current head reuses an unchanged workload, the watch identifies that head and the
-build commit separately. Use the build commit to reopen its original build history.
+build commit separately. A saved watch for that head keeps its deployment and
+build log cursor after another push, even if no HTTP check was recorded.
 
 ```sh
 gregale release follow --preview

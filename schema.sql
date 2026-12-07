@@ -60890,10 +60890,12 @@ CREATE TABLE public.outbound_ai_usage_daily (
     evaluated_requests bigint DEFAULT 0 NOT NULL,
     evaluation_score_sum bigint DEFAULT 0 NOT NULL,
     evaluation_errors bigint DEFAULT 0 NOT NULL,
+    cost_fraction bigint DEFAULT 0 NOT NULL,
     CONSTRAINT outbound_ai_usage_daily_audio_chk CHECK ((((input_audio_tokens >= 0) AND (input_audio_tokens <= input_tokens)) AND ((output_audio_tokens >= 0) AND (output_audio_tokens <= output_tokens)))),
     CONSTRAINT outbound_ai_usage_daily_cache_chk CHECK ((((cached_requests >= 0) AND (cached_requests <= requests)) AND (cache_saved_millicents >= 0))),
     CONSTRAINT outbound_ai_usage_daily_caller_chk CHECK (((caller = ANY (ARRAY['runs'::text, 'replay'::text, 'moderation'::text, 'evaluation'::text, 'semantic_cache'::text])) OR (caller ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))),
     CONSTRAINT outbound_ai_usage_daily_cost_chk CHECK ((cost_millicents >= 0)),
+    CONSTRAINT outbound_ai_usage_daily_cost_fraction_check CHECK (((cost_fraction >= 0) AND (cost_fraction < 60000000))),
     CONSTRAINT outbound_ai_usage_daily_counts_chk CHECK (((requests >= 0) AND (error_requests >= 0) AND (usage_unknown_requests >= 0) AND ((error_requests + usage_unknown_requests) <= requests) AND (input_tokens >= 0) AND (cached_input_tokens >= 0) AND (cache_write_tokens >= 0) AND (output_tokens >= 0))),
     CONSTRAINT outbound_ai_usage_daily_media_chk CHECK (((images >= 0) AND (audio_seconds >= 0) AND (characters >= 0))),
     CONSTRAINT outbound_ai_usage_daily_model_chk CHECK ((((length(model) >= 1) AND (length(model) <= 128)) AND (model ~ '^[ -~]+$'::text))),
@@ -62304,6 +62306,16 @@ CREATE TABLE public.pr_preview_production_reviews (
     CONSTRAINT pr_preview_production_reviews_installation_id_check CHECK ((installation_id > 0)),
     CONSTRAINT pr_preview_production_reviews_pr_number_check CHECK ((pr_number > 0)),
     CONSTRAINT pr_preview_production_reviews_repository_id_check CHECK ((repository_id > 0))
+);
+
+
+--
+-- Name: pr_preview_reused_releases; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.pr_preview_reused_releases (
+    deployment_id uuid NOT NULL,
+    pr_head_sha text NOT NULL
 );
 
 
@@ -85885,6 +85897,14 @@ ALTER TABLE ONLY public.pr_preview_production_reviews
 
 ALTER TABLE ONLY public.pr_preview_production_reviews
     ADD CONSTRAINT pr_preview_production_reviews_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: pr_preview_reused_releases pr_preview_reused_releases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_reused_releases
+    ADD CONSTRAINT pr_preview_reused_releases_pkey PRIMARY KEY (deployment_id, pr_head_sha);
 
 
 --
@@ -127220,6 +127240,14 @@ ALTER TABLE ONLY public.pr_preview_production_reviews
 
 ALTER TABLE ONLY public.pr_preview_production_reviews
     ADD CONSTRAINT pr_preview_production_reviews_org_id_fkey FOREIGN KEY (org_id) REFERENCES public.orgs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: pr_preview_reused_releases pr_preview_reused_releases_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_preview_reused_releases
+    ADD CONSTRAINT pr_preview_reused_releases_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --

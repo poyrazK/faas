@@ -49,6 +49,10 @@ export type DeploymentStageState = {
   };
   preview_verification?: PreviewVerificationResponse;
   /**
+   * Response verification receipts for pull request heads that reused this deployment.
+   */
+  preview_verifications_by_head?: Record<string, PreviewVerificationResponse>;
+  /**
    * Failed preview deployment associated with this fix.
    */
   preview_fix_failed_deployment_id?: string;

@@ -745,6 +745,7 @@ type MemStore struct {
 	// the in-memory implementation of the I1 cooldown gate.
 	deployFailedEmailAt          map[string]time.Time
 	deployments                  map[string]Deployment
+	previewReusedHeads           map[string]map[string]struct{}
 	deploymentSubmissionReceipts map[string]api.DeploymentSubmissionReceipt
 	environmentRollbackReceipts  map[string]api.EnvironmentRollbackReceipt
 	environmentPromotionReceipts map[string]api.EnvironmentPromotionReceipt
@@ -8507,6 +8508,7 @@ func (m *MemStore) DeleteAppPermanently(ctx context.Context, id string) error {
 		if d.AppID == id {
 			depIDs[key] = struct{}{}
 			delete(m.deployments, key)
+			delete(m.previewReusedHeads, key)
 			delete(m.deploymentRuntimeConfig, key)
 			delete(m.releaseTaskPostgres, key)
 			delete(m.releaseEnvironmentPins, key)
@@ -25597,6 +25599,7 @@ func (m *MemStore) DeleteAccount(ctx context.Context, id string) error {
 		if app, ok := m.apps[d.AppID]; ok && personalApps[app.ID] {
 			deletedDeployments[did] = struct{}{}
 			delete(m.deployments, did)
+			delete(m.previewReusedHeads, did)
 			delete(m.deploymentRuntimeConfig, did)
 			delete(m.releaseTaskPostgres, did)
 			delete(m.releaseEnvironmentPins, did)

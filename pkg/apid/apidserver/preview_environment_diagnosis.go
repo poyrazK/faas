@@ -69,24 +69,12 @@ func (s *server) previewEnvironmentDiagnosis(ctx context.Context, rootID string,
 		}
 		return diagnosis
 	}
-	manual := environment.Set.ResponseVerification
-	if repair := s.promotionRepairPreviewResponse(ctx, rootID, response, environment, verificationPath); repair != nil {
-		manual = *repair
-	}
-	manualSelected := verificationPath != "" && response.Phase == previewset.PhaseLive && len(environment.Members) == 1 &&
-		environment.Members[0].AppID == rootID && environment.Set.MemberCommit(rootID) == head &&
-		manual.CheckedPath == verificationPath && manual.Matches(response.RootSlug, head, environment.Members[0].DeploymentID)
+	manual := s.recordedPreviewResponse(ctx, rootID, response, environment, verificationPath)
+	manualSelected := verificationPath != "" && manual != nil
 	if proof, err := state.ReadNativePRPreviewVerification(ctx, s.store, environment.Set, environment.Members, s.platformHost()); err != nil {
 		s.log.DebugContext(ctx, "read PR preview response", "app_id", rootID, "err", err)
 	} else if proof != nil && !manualSelected && (verificationPath == "" || proof.CheckedPath == verificationPath) {
-		diagnosis.Verification = proof
-		if proof.Verified {
-			diagnosis.VerificationStatus = "verified"
-		} else {
-			diagnosis.VerificationStatus = "failed"
-			diagnosis.Failure = s.previewDeploymentFailure(environment.Members[0], head, "response_check")
-			diagnosis.NextAction = "Open the exact deployment logs to diagnose the failed application response."
-		}
+		s.applyPreviewResponseDiagnosis(diagnosis, environment.Members[0], proof)
 		return diagnosis
 	}
 	switch response.Phase {
@@ -101,26 +89,41 @@ func (s *server) previewEnvironmentDiagnosis(ctx context.Context, rootID string,
 		}
 	case previewset.PhaseLive:
 		diagnosis.NextAction = "Run the configured PR verification or verify this commit from the CLI."
-		proof := manual
-		for _, member := range environment.Members {
-			if member.AppID != rootID || environment.Set.MemberCommit(rootID) != head || !proof.Matches(response.RootSlug, head, member.DeploymentID) ||
-				(verificationPath != "" && proof.CheckedPath != verificationPath) {
-				continue
-			}
-			diagnosis.Verification = &proof
-			if proof.Verified {
-				diagnosis.VerificationStatus, diagnosis.NextAction = "verified", ""
-			} else {
-				diagnosis.VerificationStatus = "failed"
-				diagnosis.Failure = s.previewDeploymentFailure(member, head, "response_check")
-				diagnosis.NextAction = "Open the exact deployment logs to diagnose the failed application response."
-			}
-			break
+		if manual != nil {
+			s.applyPreviewResponseDiagnosis(diagnosis, *environment.Member(rootID), manual)
 		}
 	default:
 		diagnosis.NextAction = "Wait for the preview of this pull request head."
 	}
 	return diagnosis
+}
+
+func (s *server) recordedPreviewResponse(ctx context.Context, rootID string, response api.PreviewEnvironmentStatusResponse,
+	environment state.PRPreviewEnvironment, path string) *api.PreviewVerificationResponse {
+	member := environment.Member(rootID)
+	if member == nil || response.Phase != previewset.PhaseLive {
+		return nil
+	}
+	if proof := s.promotionRepairPreviewResponse(ctx, rootID, response, environment, path); proof != nil {
+		return proof
+	}
+	proof := environment.Set.ResponseVerification
+	if proof.Matches(response.RootSlug, environment.Set.CommitSHA, member.DeploymentID) &&
+		(path == "" || proof.CheckedPath == path) {
+		return &proof
+	}
+	return nil
+}
+
+func (s *server) applyPreviewResponseDiagnosis(diagnosis *api.PreviewEnvironmentDiagnosis, member previewset.Member, proof *api.PreviewVerificationResponse) {
+	diagnosis.Verification = proof
+	if proof.Verified {
+		diagnosis.VerificationStatus, diagnosis.NextAction = api.PreviewVerificationVerified, ""
+		return
+	}
+	diagnosis.VerificationStatus = api.PreviewVerificationFailed
+	diagnosis.Failure = s.previewDeploymentFailure(member, proof.CommitSHA, "response_check")
+	diagnosis.NextAction = "Open the exact deployment logs to diagnose the failed application response."
 }
 
 func (s *server) promotionRepairPreviewResponse(ctx context.Context, rootID string, response api.PreviewEnvironmentStatusResponse,

@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.preflight_finding import PreflightFinding
     from ..models.preflight_profile import PreflightProfile
+    from ..models.preflight_service import PreflightService
 
 
 T = TypeVar("T", bound="PreflightVerdict")
@@ -20,7 +21,12 @@ T = TypeVar("T", bound="PreflightVerdict")
 @_attrs_define
 class PreflightVerdict:
     """The assessed result for one source tree: a headline level, the findings
-    behind it, and the run contract that was inferred.
+    behind it, and the run contract that was inferred. A repository that
+    declares several services (Compose, a Procfile, workspace apps) or
+    keeps its one service below the root is answered per service:
+    `services` carries each one's verdict, `level` is the worst of them,
+    `findings` holds only repository-wide observations, and `profile`
+    still describes the repository root.
 
     """
 
@@ -31,6 +37,7 @@ class PreflightVerdict:
     profile: PreflightProfile
     """The run contract inferred from the source tree."""
     findings: list[PreflightFinding] | Unset = UNSET
+    services: list[PreflightService] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -45,6 +52,13 @@ class PreflightVerdict:
                 findings_item = findings_item_data.to_dict()
                 findings.append(findings_item)
 
+        services: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.services, Unset):
+            services = []
+            for services_item_data in self.services:
+                services_item = services_item_data.to_dict()
+                services.append(services_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -55,6 +69,8 @@ class PreflightVerdict:
         )
         if findings is not UNSET:
             field_dict["findings"] = findings
+        if services is not UNSET:
+            field_dict["services"] = services
 
         return field_dict
 
@@ -62,6 +78,7 @@ class PreflightVerdict:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.preflight_finding import PreflightFinding
         from ..models.preflight_profile import PreflightProfile
+        from ..models.preflight_service import PreflightService
 
         d = dict(src_dict)
         level = check_preflight_level(d.pop("level"))
@@ -77,10 +94,20 @@ class PreflightVerdict:
 
                 findings.append(findings_item)
 
+        _services = d.pop("services", UNSET)
+        services: list[PreflightService] | Unset = UNSET
+        if _services is not UNSET:
+            services = []
+            for services_item_data in _services:
+                services_item = PreflightService.from_dict(services_item_data)
+
+                services.append(services_item)
+
         preflight_verdict = cls(
             level=level,
             profile=profile,
             findings=findings,
+            services=services,
         )
 
         preflight_verdict.additional_properties = d

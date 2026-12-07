@@ -97,20 +97,24 @@ func (m *management) previewWorkloadDiagnosis(ctx context.Context, env *api.Prev
 }
 
 func projectPreviewReview(app api.AppResponse, env *api.PreviewEnvironmentStatusResponse, diagnosis *api.PreviewEnvironmentDiagnosis, reproduction *api.PreviewReproductionPlan) *previewReview {
-	if len(env.Members) != 1 || env.RootSlug != app.Slug || env.PRNumber != app.PreviewPRNumber || env.PRNumber <= 0 ||
+	if env.RootSlug != app.Slug || env.PRNumber != app.PreviewPRNumber || env.PRNumber <= 0 ||
 		!api.ValidPreviewAppSlug(app.Slug) || !api.ValidAppSlug(app.PreviewOfSlug) || !api.ValidAgentRepository(env.RepoFullName) ||
 		!api.ValidSourceConfigurationCommit(env.CommitSHA) {
 		return nil
 	}
-	member := env.Members[0]
-	if member.AppID != app.ID || member.Slug != app.Slug ||
-		(member.DeploymentID != "" && !api.ValidDeploymentResponseCheckID(member.DeploymentID)) {
+	member := env.RootMember(app.ID)
+	if member == nil || (member.DeploymentID != "" && !api.ValidDeploymentResponseCheckID(member.DeploymentID)) {
+		return nil
+	}
+	singleWorkload := len(env.Members) == 1
+	if !singleWorkload && (diagnosis == nil || diagnosis.Verification == nil ||
+		!diagnosis.Verification.Matches(app.Slug, env.CommitSHA, member.DeploymentID)) {
 		return nil
 	}
 	review := &previewReview{ParentApp: app.PreviewOfSlug, RootSlug: app.Slug, Repository: env.RepoFullName,
 		PRNumber: env.PRNumber, CommitSHA: env.CommitSHA, DeploymentID: member.DeploymentID, Phase: env.Phase,
 		DeploymentStatus: member.DeploymentStatus, Summary: env.Summary}
-	if check := env.BrowserCheck; check != nil && check.CommitSHA == env.CommitSHA && check.DeploymentID == member.DeploymentID {
+	if check := env.BrowserCheck; singleWorkload && check != nil && check.CommitSHA == env.CommitSHA && check.DeploymentID == member.DeploymentID {
 		review.BrowserCheck = check
 		review.BrowserRunURL = check.WorkflowURL(env.RepoFullName)
 	}
@@ -154,9 +158,14 @@ func projectPreviewReview(app api.AppResponse, env *api.PreviewEnvironmentStatus
 		review.VerificationStatus = "failed"
 		if proof.Verified {
 			review.VerificationStatus = "verified"
-			if u, ok := previewDashboardURL(proof.ReviewURL); ok &&
-				api.PreviewDeploymentReviewURL(u.Host, app.Slug, member.DeploymentID) == proof.ReviewURL {
-				review.ReviewURL = proof.ReviewURL
+			if u, ok := previewDashboardURL(proof.ReviewURL); ok {
+				link := api.PreviewDeploymentReviewURL(u.Host, app.Slug, member.DeploymentID)
+				if u.RawQuery != "" {
+					link = api.PreviewVerificationReviewURL(u.Host, app.Slug, member.DeploymentID, env.CommitSHA)
+				}
+				if link == proof.ReviewURL {
+					review.ReviewURL = link
+				}
 			}
 		} else if proof.Diagnostics != nil && env.Phase == "failed" && member.DeploymentStatus == "failed" {
 			lookup := proof.Diagnostics.Lookup

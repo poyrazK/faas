@@ -27459,6 +27459,34 @@ paths:
                 - {"name": "hello-node", "category": "hello", "description": "minimal Node.js HTTP server — first-touch smoke test"}
                 - {"name": "cron-worker", "category": "stateless-contract", "description": "scheduled job worker with retries — bring your own schedule"}
         '401': {$ref: '#/components/responses/Unauthorized'}
+  /v1/templates/{name}/archive:
+    get:
+      tags: [templates]
+      operationId: getTemplateArchive
+      security: [{cookieAuth: []}]
+      summary: Archive of a one-click starter, for the console to deploy.
+      description: |
+        Cookie-session-authenticated (NOT API-key), like the catalog.
+        Returns the tar.gz that `gregale deploy --template NAME` uploads. The console uploads it through
+        `POST /v1/uploads` when a starter's catalog row carries `deploy`.
+
+        Only a listed starter with a `deploy` hint is served, and only while
+        the `one_click_starters` platform flag is on for the account. Any
+        other name answers 404 `not_found`.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: The starter's name, as `GET /v1/templates` lists it.
+          schema: {type: string, example: hello-node}
+      responses:
+        '200':
+          description: The starter's source archive, one top-level directory named after the starter.
+          content:
+            application/gzip:
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
   # ─── Usage ────────────────────────────────────────────────────────────────
   /v1/usage:
     get:
@@ -46065,7 +46093,7 @@ components:
         accepted_at: {type: string, format: date-time}
     DeploymentConfigurationStatus:
       type: object
-      description: Server-managed cron activation diagnostics. CLI-owned settings are additionally reflected in CLI receipt configuration_complete. Reads never create builds or modify schedules.
+      description: Cron activation and pending self-managed Postgres Changes for this deployment. CLI-owned settings are additionally reflected in CLI receipts.
       required: [complete, crons]
       properties:
         complete:
@@ -46073,6 +46101,10 @@ components:
           description: True when no deferred cron activation is recorded or the tracked intent was activated.
         crons:
           $ref: '#/components/schemas/DeploymentCronActivationStatus'
+        postgres_changes:
+          type: string
+          enum: [pending, pending_install]
+          description: Pending activation or local installation of a self-managed Postgres Changes feed for this deployment. Omitted when no setup remains pending.
     DeploymentCronActivationStatus:
       type: object
       description: The latest retained cron intent for this deployment. Activated records historical completion even after a later deployment changes schedules.
@@ -46145,6 +46177,11 @@ components:
             cache_mode: {type: string, enum: [reuse, bypass]}
         preview_verification:
           $ref: '#/components/schemas/PreviewVerificationResponse'
+        preview_verifications_by_head:
+          type: object
+          description: Response verification receipts for pull request heads that reused this deployment.
+          additionalProperties:
+            $ref: '#/components/schemas/PreviewVerificationResponse'
         preview_fix_failed_deployment_id:
           type: string
           description: Failed preview deployment associated with this fix.
@@ -53762,6 +53799,20 @@ components:
           type: string
           description: "One-line customer-facing blurb."
           example: "minimal Node.js HTTP server — first-touch smoke test"
+        deploy: {$ref: '#/components/schemas/TemplateDeploy'}
+    TemplateDeploy:
+      description: |
+        How the console deploys a starter that needs no setup:
+        upload GET /v1/templates/{name}/archive, setting runtime and handler
+        for a function starter. Present only on such starters, and only while
+        the one_click_starters platform flag is on; absent, the starter keeps
+        the CLI step.
+      type: object
+      required: [type]
+      properties:
+        type: {type: string, enum: [app, function]}
+        runtime: {type: string, description: "The function runtime, e.g. node22. Function starters only.", example: "node22"}
+        handler: {type: string, description: "The function handler. Function starters only.", example: "handler.handler"}
     # ─── Crons ────────────────────────────────────────────────────────────
     CronResponse:
       description: "An app schedule: either an HTTP-path cron or a deployment-attached command cron."

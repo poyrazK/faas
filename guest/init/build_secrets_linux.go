@@ -25,12 +25,12 @@ const buildDockerConfigDir = "/tmp/gregale-build-docker"
 // drive, and returns buildctl's environment entries. A declared secret that
 // was not delivered fails the build rather than running it without the value.
 func buildSecretEnv(m api.BuildManifest) ([]string, error) {
-	return buildSecretEnvAt(m, secretsEnvPath, buildDockerConfigDir)
+	return buildSecretEnvAt(m, secretsEnvPath, buildDockerConfigDir, buildSSHKeyDir)
 }
 
 // buildSecretEnvAt is buildSecretEnv for the secrets file at secretsPath,
-// staging the Docker config under dockerDir.
-func buildSecretEnvAt(m api.BuildManifest, secretsPath, dockerDir string) ([]string, error) {
+// staging the Docker config under dockerDir and build.ssh keys under sshDir.
+func buildSecretEnvAt(m api.BuildManifest, secretsPath, dockerDir, sshDir string) ([]string, error) {
 	if m.Framework != api.FrameworkDockerfile {
 		return nil, nil
 	}
@@ -49,7 +49,13 @@ func buildSecretEnvAt(m api.BuildManifest, secretsPath, dockerDir string) ([]str
 		}
 		env = append(env, "DOCKER_CONFIG="+dockerDir)
 	}
-	if m.DockerfileBuild == nil || len(m.DockerfileBuild.Secrets) == 0 {
+	if m.DockerfileBuild == nil {
+		return env, nil
+	}
+	if err := writeBuildSSHKeys(m.DockerfileBuild.SSH, values, sshDir); err != nil {
+		return nil, err
+	}
+	if len(m.DockerfileBuild.Secrets) == 0 {
 		return env, nil
 	}
 	secretEnv, err := buildSecretEnvFrom(m.DockerfileBuild.Secrets, values)

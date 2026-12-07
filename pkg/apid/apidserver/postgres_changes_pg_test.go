@@ -12,6 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func TestPostgresChangesAPIBringYourOwnDatabase(t *testing.T) {
@@ -43,7 +44,36 @@ func TestPostgresChangesAPIBringYourOwnDatabase(t *testing.T) {
 		t.Fatalf("invalid feed accepted: %d %s", res.Code, res.Body.String())
 	}
 
-	res := e.Do(t, http.MethodPut, path, req, nil)
+	ctx := t.Context()
+	store := state.NewPgStore(*e.Pool())
+	app, err := store.AppBySlug(ctx, "orders-worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Status: state.DeployLive,
+		TrafficPercent: 100, TrafficPercentExplicit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.StageCommitChangesDeployment(ctx, app.AccountID, app.ID, dep.ID, intent, false); err != nil {
+		t.Fatal(err)
+	}
+	assertInstallStatus := func(want string) {
+		t.Helper()
+		reply := e.Do(t, http.MethodGet, "/v1/deployments/"+dep.ID, nil, nil)
+		var exact api.DeploymentResponse
+		if reply.Code != http.StatusOK || json.Unmarshal(reply.Body.Bytes(), &exact) != nil ||
+			exact.ID != dep.ID || exact.Configuration == nil || exact.Configuration.PostgresChanges != want {
+			t.Fatalf("deployment Postgres Changes want %q: %d %s", want, reply.Code, reply.Body.String())
+		}
+	}
+	assertInstallStatus(api.DeploymentPostgresChangesPending)
+	deploymentPath := path + "?deployment_id=" + dep.ID
+	res := e.Do(t, http.MethodPut, deploymentPath, req, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("put: %d %s", res.Code, res.Body.String())
 	}
@@ -55,8 +85,9 @@ func TestPostgresChangesAPIBringYourOwnDatabase(t *testing.T) {
 		len(got.Feeds) != 1 || !strings.HasPrefix(got.RelayRole, "gregale_changes_") {
 		t.Fatalf("response %+v", got)
 	}
+	assertInstallStatus(api.DeploymentPostgresChangesPendingInstall)
 	// Re-declaring is idempotent: same source.
-	again := e.Do(t, http.MethodPut, path, req, nil)
+	again := e.Do(t, http.MethodPut, deploymentPath, req, nil)
 	var second api.PostgresChangesResponse
 	if err := json.Unmarshal(again.Body.Bytes(), &second); err != nil || second.SourceID != got.SourceID ||
 		second.PendingInstall == nil || second.PendingInstall.CaptureID != got.PendingInstall.CaptureID {
@@ -80,6 +111,7 @@ func TestPostgresChangesAPIBringYourOwnDatabase(t *testing.T) {
 	if res := e.Do(t, http.MethodPut, conn, relay, nil); res.Code != http.StatusNoContent {
 		t.Fatalf("relay credential: %d %s", res.Code, res.Body.String())
 	}
+	assertInstallStatus("")
 	status := e.Do(t, http.MethodGet, path, nil, nil)
 	var connected api.PostgresChangesResponse
 	if err := json.Unmarshal(status.Body.Bytes(), &connected); err != nil || !connected.Connected || !connected.Enabled || connected.PendingInstall != nil {

@@ -22,6 +22,9 @@ if TYPE_CHECKING:
     from ..models.deployment_stage_history_entry import DeploymentStageHistoryEntry
     from ..models.deployment_stage_state_preview_fix_publication import DeploymentStageStatePreviewFixPublication
     from ..models.deployment_stage_state_preview_route_publications import DeploymentStageStatePreviewRoutePublications
+    from ..models.deployment_stage_state_preview_verifications_by_head import (
+        DeploymentStageStatePreviewVerificationsByHead,
+    )
     from ..models.deployment_stage_state_rebuild import DeploymentStageStateRebuild
     from ..models.deployment_stage_state_staged_github_check import DeploymentStageStateStagedGithubCheck
     from ..models.deployment_stage_state_staged_preview_route_checks import DeploymentStageStateStagedPreviewRouteChecks
@@ -70,6 +73,8 @@ class DeploymentStageState:
     """Exact deployment and cache mode selected when this rebuild was accepted."""
     preview_verification: PreviewVerificationResponse | Unset = UNSET
     """The response check recorded against a specific preview deployment and commit."""
+    preview_verifications_by_head: DeploymentStageStatePreviewVerificationsByHead | Unset = UNSET
+    """Response verification receipts for pull request heads that reused this deployment."""
     preview_fix_failed_deployment_id: str | Unset = UNSET
     """Failed preview deployment associated with this fix."""
     preview_fix_publication: DeploymentStageStatePreviewFixPublication | Unset = UNSET
@@ -144,6 +149,10 @@ class DeploymentStageState:
         if not isinstance(self.preview_verification, Unset):
             preview_verification = self.preview_verification.to_dict()
 
+        preview_verifications_by_head: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.preview_verifications_by_head, Unset):
+            preview_verifications_by_head = self.preview_verifications_by_head.to_dict()
+
         preview_fix_failed_deployment_id = self.preview_fix_failed_deployment_id
 
         preview_fix_publication: dict[str, Any] | Unset = UNSET
@@ -206,6 +215,8 @@ class DeploymentStageState:
             field_dict["rebuild"] = rebuild
         if preview_verification is not UNSET:
             field_dict["preview_verification"] = preview_verification
+        if preview_verifications_by_head is not UNSET:
+            field_dict["preview_verifications_by_head"] = preview_verifications_by_head
         if preview_fix_failed_deployment_id is not UNSET:
             field_dict["preview_fix_failed_deployment_id"] = preview_fix_failed_deployment_id
         if preview_fix_publication is not UNSET:
@@ -243,6 +254,9 @@ class DeploymentStageState:
         from ..models.deployment_stage_state_preview_fix_publication import DeploymentStageStatePreviewFixPublication
         from ..models.deployment_stage_state_preview_route_publications import (
             DeploymentStageStatePreviewRoutePublications,
+        )
+        from ..models.deployment_stage_state_preview_verifications_by_head import (
+            DeploymentStageStatePreviewVerificationsByHead,
         )
         from ..models.deployment_stage_state_rebuild import DeploymentStageStateRebuild
         from ..models.deployment_stage_state_staged_github_check import DeploymentStageStateStagedGithubCheck
@@ -332,6 +346,15 @@ class DeploymentStageState:
         else:
             preview_verification = PreviewVerificationResponse.from_dict(_preview_verification)
 
+        _preview_verifications_by_head = d.pop("preview_verifications_by_head", UNSET)
+        preview_verifications_by_head: DeploymentStageStatePreviewVerificationsByHead | Unset
+        if isinstance(_preview_verifications_by_head, Unset):
+            preview_verifications_by_head = UNSET
+        else:
+            preview_verifications_by_head = DeploymentStageStatePreviewVerificationsByHead.from_dict(
+                _preview_verifications_by_head
+            )
+
         preview_fix_failed_deployment_id = d.pop("preview_fix_failed_deployment_id", UNSET)
 
         _preview_fix_publication = d.pop("preview_fix_publication", UNSET)
@@ -398,6 +421,7 @@ class DeploymentStageState:
             preview_response_contract_sha256=preview_response_contract_sha256,
             rebuild=rebuild,
             preview_verification=preview_verification,
+            preview_verifications_by_head=preview_verifications_by_head,
             preview_fix_failed_deployment_id=preview_fix_failed_deployment_id,
             preview_fix_publication=preview_fix_publication,
             preview_route_publications=preview_route_publications,

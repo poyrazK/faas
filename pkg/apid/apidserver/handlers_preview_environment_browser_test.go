@@ -260,6 +260,11 @@ func TestPrivatePreviewEnvironmentBrowserCheck(t *testing.T) {
 	_, err = pool.Exec(ctx, `update deployments set stage_state = '{"history":[{"name":"readiness","status":"completed"}]}' where id = $1`, fixed)
 	must(err)
 	assertReleaseReadiness(fixed, api.PreviewReadinessReady, true, true)
+	recordedPin, err := store.PreviewReleaseWasReused(ctx, web, set.CommitSHA)
+	must(err)
+	if !recordedPin {
+		t.Fatal("reused root did not retain its head before verification")
+	}
 	rootProof, err := verifyRoot()
 	must(err)
 	reused, err := client.ResolvePreviewRelease(ctx, api.PreviewReleaseSelector{
@@ -315,7 +320,8 @@ func TestPrivatePreviewEnvironmentBrowserCheck(t *testing.T) {
 	sessionValue, _, err := server.issueDashboardSession(ctx, review, account.ID, false, "password")
 	must(err)
 	sessioncookie.AddToRequest(review, sessionValue)
-	rootReview := httptest.NewRequestWithContext(ctx, http.MethodGet, reused.SourceURL, nil)
+	receiptPage, _, _ := strings.Cut(reused.SourceURL, "#")
+	rootReview := httptest.NewRequestWithContext(ctx, http.MethodGet, receiptPage, nil)
 	sessioncookie.AddToRequest(rootReview, sessionValue)
 	rootPage := httptest.NewRecorder()
 	customer.Config.Handler.ServeHTTP(rootPage, rootReview)
