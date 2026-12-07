@@ -158,8 +158,8 @@ func ConfigFilesDigest(files []ConfigFile) string {
 	}
 	h := sha256.New()
 	for _, file := range SortedConfigFiles(files) {
-		fmt.Fprintf(h, "%d:%s\x00%o\x00%d:", len(file.Target), file.Target, file.Mode, len(file.Content))
-		h.Write(file.Content)
+		_, _ = fmt.Fprintf(h, "%d:%s\x00%o\x00%d:", len(file.Target), file.Target, file.Mode, len(file.Content))
+		_, _ = h.Write(file.Content)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
