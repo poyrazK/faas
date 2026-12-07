@@ -11,11 +11,20 @@ package instancebridge
 //	client → bridge  "FAAS-IBRIDGE-CTL/1\n"
 //	bridge → client  "HELLO <instance>\n"
 //	client → bridge  "STATS\n"
-//	bridge → client  "STATS <inflight> <sessions> <last-end-unix-nanos>\n"
+//	bridge → client  "STATS <inflight> <sessions> <last-end-unix-nanos> <gate>\n"
+//	client → bridge  "QUIESCE <min-idle-nanos>\n"
+//	bridge → client  "IDLE\n" (the gate is now quiet) or "BUSY\n"
+//	client → bridge  "OPEN\n"
+//	bridge → client  "OPEN\n"
+//	client → bridge  "WATCH\n"
+//	bridge → client  "RESUME\n" once per burst held at a quiet gate (gate.go)
 //
+// <gate> is "open" or "quiet" (slice 2). A slice 1 bridge sends no <gate>
+// and has none, so vmmd never quiesces it. After WATCH the connection
+// carries only resume events; vmmd keeps a second connection for them.
 // The client checks that the hello names the instance it expects before it
 // trusts any counter. Unknown requests are answered "ERR <message>" and the
-// connection closes. Later P1d slices add the gate requests.
+// connection closes.
 
 import (
 	"bufio"
@@ -36,8 +45,9 @@ import (
 const ControlHello = "FAAS-IBRIDGE-CTL/1"
 
 const (
-	maxControlLine     = 256
-	controlIdleTimeout = 2 * time.Minute
+	maxControlLine      = 256
+	controlIdleTimeout  = 2 * time.Minute
+	controlWriteTimeout = 5 * time.Second
 )
 
 // Counters is an instance's activity as its bridge sees it: HTTP requests in
@@ -48,6 +58,19 @@ type Counters struct {
 	sessions atomic.Int64
 	lastEnd  atomic.Int64 // unix nanos; 0 until something ends
 	now      func() time.Time
+
+	// ResumeWait is how long a quiet gate holds new work (gate.go); zero
+	// means DefaultResumeWait. Set it before first use.
+	ResumeWait time.Duration
+
+	// The gate (gate.go). mu guards these, and every increment of inflight
+	// and sessions.
+	mu        sync.Mutex
+	quiet     bool
+	held      int
+	resumeSeq uint64
+	opened    chan struct{} // closed when a quiet gate reopens
+	changed   chan struct{} // closed when the gate or the held work changes
 }
 
 // Stats is a snapshot of Counters.
@@ -56,33 +79,17 @@ type Stats struct {
 	Sessions int64
 	// LastEnd is when the last request or session ended; zero if none has.
 	LastEnd time.Time
+	// Gate is GateOpen or GateQuiet, or empty for a bridge without a gate
+	// (slice 1).
+	Gate string
 }
 
 // Busy reports whether anything is in flight.
 func (s Stats) Busy() bool { return s.Inflight > 0 || s.Sessions > 0 }
 
-// BeginRequest counts an HTTP request until the returned func runs. The
-// func is safe to call more than once; only the first call counts. A nil
-// Counters counts nothing.
-func (c *Counters) BeginRequest() func() {
-	if c == nil {
-		return func() {}
-	}
-	return c.begin(&c.inflight)
-}
-
-// BeginSession counts a raw, TCP or UDP session until the returned func
-// runs. The func is safe to call more than once. A nil Counters counts
-// nothing.
-func (c *Counters) BeginSession() func() {
-	if c == nil {
-		return func() {}
-	}
-	return c.begin(&c.sessions)
-}
-
-func (c *Counters) begin(n *atomic.Int64) func() {
-	n.Add(1)
+// ender returns the func that ends one admitted request or session. It is
+// safe to call more than once; only the first call counts.
+func (c *Counters) ender(n *atomic.Int64) func() {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -99,9 +106,9 @@ func (c *Counters) clock() time.Time {
 	return time.Now()
 }
 
-// Snapshot reads the counters.
+// Snapshot reads the counters and the gate state.
 func (c *Counters) Snapshot() Stats {
-	s := Stats{Inflight: c.inflight.Load(), Sessions: c.sessions.Load()}
+	s := Stats{Inflight: c.inflight.Load(), Sessions: c.sessions.Load(), Gate: c.GateState()}
 	if end := c.lastEnd.Load(); end != 0 {
 		s.LastEnd = time.Unix(0, end)
 	}
@@ -152,16 +159,38 @@ func serveControlConn(ctx context.Context, conn net.Conn, instance string, c *Co
 		if err != nil {
 			return
 		}
-		switch req {
+		cmd, arg, _ := strings.Cut(req, " ")
+		switch cmd {
 		case "STATS":
 			s := c.Snapshot()
 			var end int64
 			if !s.LastEnd.IsZero() {
 				end = s.LastEnd.UnixNano()
 			}
-			if _, err := fmt.Fprintf(conn, "STATS %d %d %d\n", s.Inflight, s.Sessions, end); err != nil {
+			if _, err := fmt.Fprintf(conn, "STATS %d %d %d %s\n", s.Inflight, s.Sessions, end, s.Gate); err != nil {
 				return
 			}
+		case "QUIESCE":
+			minIdle, err := strconv.ParseInt(arg, 10, 64)
+			if err != nil || minIdle < 0 {
+				_, _ = fmt.Fprintf(conn, "ERR bad idle time\n")
+				return
+			}
+			answer := "BUSY"
+			if c.Quiesce(time.Duration(minIdle)) {
+				answer = "IDLE"
+			}
+			if _, err := fmt.Fprintf(conn, "%s\n", answer); err != nil {
+				return
+			}
+		case "OPEN":
+			c.Open()
+			if _, err := fmt.Fprintf(conn, "OPEN\n"); err != nil {
+				return
+			}
+		case "WATCH":
+			serveWatch(ctx, conn, r, c)
+			return
 		default:
 			_, _ = fmt.Fprintf(conn, "ERR unknown request\n")
 			return
@@ -243,22 +272,57 @@ func (c *ControlClient) Stats(ctx context.Context) (Stats, error) {
 
 func parseStats(line string) (Stats, error) {
 	fields := strings.Fields(line)
-	if len(fields) != 4 || fields[0] != "STATS" {
+	if len(fields) < 4 || len(fields) > 5 || fields[0] != "STATS" {
 		return Stats{}, fmt.Errorf("bridge control stats: unexpected answer %q", line)
 	}
+	var gate string
+	if len(fields) == 5 {
+		gate = fields[4]
+		if gate != GateOpen && gate != GateQuiet {
+			return Stats{}, fmt.Errorf("bridge control stats: bad gate %q", gate)
+		}
+	}
 	var n [3]int64
-	for i, f := range fields[1:] {
+	for i, f := range fields[1:4] {
 		v, err := strconv.ParseInt(f, 10, 64)
 		if err != nil || v < 0 {
 			return Stats{}, fmt.Errorf("bridge control stats: bad counter %q", f)
 		}
 		n[i] = v
 	}
-	s := Stats{Inflight: n[0], Sessions: n[1]}
+	s := Stats{Inflight: n[0], Sessions: n[1], Gate: gate}
 	if n[2] != 0 {
 		s.LastEnd = time.Unix(0, n[2])
 	}
 	return s, nil
+}
+
+// Quiesce asks the bridge to close its gate if the instance has been idle
+// for minIdle (gate.go). It reports whether the gate is quiet.
+func (c *ControlClient) Quiesce(ctx context.Context, minIdle time.Duration) (bool, error) {
+	line, err := c.roundTrip(ctx, "QUIESCE "+strconv.FormatInt(int64(max(minIdle, 0)), 10))
+	if err != nil {
+		return false, fmt.Errorf("bridge control quiesce: %w", err)
+	}
+	switch line {
+	case "IDLE":
+		return true, nil
+	case "BUSY":
+		return false, nil
+	}
+	return false, fmt.Errorf("bridge control quiesce: unexpected answer %q", line)
+}
+
+// Open reopens the bridge's gate.
+func (c *ControlClient) Open(ctx context.Context) error {
+	line, err := c.roundTrip(ctx, "OPEN")
+	if err != nil {
+		return fmt.Errorf("bridge control open: %w", err)
+	}
+	if line != "OPEN" {
+		return fmt.Errorf("bridge control open: unexpected answer %q", line)
+	}
+	return nil
 }
 
 func (c *ControlClient) roundTrip(ctx context.Context, req string) (string, error) {
