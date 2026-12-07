@@ -96,6 +96,9 @@ func TestEnvImportApp(t *testing.T) {
 		{name: "prefix", args: []string{"--prefix", "SHOP_"}, quota: 25, out: dopplerOut, wantPuts: "SHOP_A,SHOP_B,SHOP_P"},
 		{name: "dry run writes nothing", args: []string{"--dry-run"}, quota: 25, out: dopplerOut, wantPuts: ""},
 		{name: "plan limit checked first", args: nil, quota: 1, out: dopplerOut, wantCode: 1, wantPuts: ""},
+		{name: "overwritten plain key counts as a new sealed key", args: []string{"--only", "P", "--overwrite"}, quota: 1, out: dopplerOut, wantCode: 1, wantPuts: ""},
+		{name: "overwritten sealed key does not count", args: []string{"--only", "B", "--overwrite"}, quota: 1, out: dopplerOut, wantPuts: "B"},
+		{name: "dry run over the limit still shows the plan", args: []string{"--dry-run"}, quota: 1, out: dopplerOut, wantPuts: ""},
 		{name: "invalid key stops", args: nil, quota: 25, out: `{"A":"1","bad-key":"2"}`, wantCode: 1, wantPuts: ""},
 		{name: "skip invalid", args: []string{"--skip-invalid"}, quota: 25, out: `{"A":"1","bad-key":"2"}`, wantPuts: "A"},
 	}
@@ -187,3 +190,89 @@ func TestEnvImportRefusesBadInput(t *testing.T) {
 }
 
 var _ secretimport.Runner = (*fakeImportRunner)(nil)
+
+func TestEnvImportDryRunOverLimitWarns(t *testing.T) {
+	importServer(t, 1, 1)
+	useImportRunner(t, dopplerOut)
+	stdout, _, restore := main.SwapIO(t)
+	defer restore()
+	if code := main.Run([]string{"--json", "env", "import", "doppler:shop/prd", "--app", "hello", "--dry-run"}); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	var receipt struct {
+		Created      []string `json:"created"`
+		LimitWarning string   `json:"limit_warning"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(receipt.Created, ",") != "A" || !strings.Contains(receipt.LimitWarning, "allows 1 sealed key") {
+		t.Fatalf("receipt = %+v", receipt)
+	}
+}
+
+func TestEnvImportRestartWithNothingWrittenSaysSo(t *testing.T) {
+	puts := importServer(t, 25, 1)
+	useImportRunner(t, `{"B":"2"}`)
+	stdout, _, restore := main.SwapIO(t)
+	defer restore()
+	if code := main.Run([]string{"env", "import", "doppler:shop/prd", "--app", "hello", "--restart"}); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	if len(puts()) != 0 || !strings.Contains(stdout.String(), "nothing was restarted") {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+}
+
+// TestEnvImportPartialFailureRemovesPlainCopies pins the cleanup after a
+// failed write: a key already sealed must not keep its plain copy.
+func TestEnvImportPartialFailureRemovesPlainCopies(t *testing.T) {
+	var mu sync.Mutex
+	var configPut map[string]json.RawMessage
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		path := r.URL.Path
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(path, "/secrets"):
+			_ = json.NewEncoder(w).Encode(api.ProjectEnvironmentSharedSecretsResponse{Limit: 25})
+		case r.Method == http.MethodGet && strings.HasSuffix(path, "/config"):
+			_ = json.NewEncoder(w).Encode(api.ProjectEnvironmentConfigResponse{Version: 3,
+				Values: json.RawMessage(`{"API_KEY":"old","DATABASE_URL":"old","region":"us"}`)})
+		case r.Method == http.MethodPut && strings.HasSuffix(path, "/secrets/API_KEY"):
+			_ = json.NewEncoder(w).Encode(api.ProjectEnvironmentSharedSecretResponse{})
+		case r.Method == http.MethodPut && strings.HasSuffix(path, "/secrets/DATABASE_URL"):
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"title":"Bad value","status":400,"code":"invalid_value","detail":"bad"}`))
+		case r.Method == http.MethodPut && strings.HasSuffix(path, "/config"):
+			var req api.UpdateProjectEnvironmentConfigRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			mu.Lock()
+			_ = json.Unmarshal(req.Values, &configPut)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(api.ProjectEnvironmentConfigResponse{Version: 4, Values: req.Values})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_test_x")
+	useImportRunner(t, `{"data":{"API_KEY":"new","DATABASE_URL":"new"}}`)
+	_, _, restore := main.SwapIO(t)
+	defer restore()
+	if code := main.Run([]string{"env", "import", "vault:secret/shop", "--project-env", "shop/prod", "--overwrite"}); code == 0 {
+		t.Fatal("a failed write exited 0")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if configPut == nil {
+		t.Fatal("plain copies were not cleaned up after the failed write")
+	}
+	if _, ok := configPut["API_KEY"]; ok {
+		t.Fatalf("sealed API_KEY kept its plain copy: %v", configPut)
+	}
+	if _, ok := configPut["DATABASE_URL"]; !ok {
+		t.Fatalf("DATABASE_URL was not sealed, yet its plain value was removed: %v", configPut)
+	}
+}

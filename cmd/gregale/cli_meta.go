@@ -5161,7 +5161,7 @@ var cliCommands = []cliCommand{
 				{Name: "only", Short: "import just these comma-separated keys (after --prefix)", Value: "KEYS"},
 				{Name: "prefix", Short: "prepend this to every imported key", Value: "PREFIX"},
 				{Name: "skip-invalid", Short: "skip source keys that are not valid Gregale keys", Bool: true},
-				{Name: "key", Short: "key name for a plain-string AWS secret", Value: "NAME"},
+				{Name: "key", Short: "store a whole AWS secret string under this key", Value: "NAME"},
 				{Name: "restart", Short: "restart the app, or the group's linked apps, after importing", Bool: true},
 				{Name: "dry-run", Short: "show what would be created, skipped or overwritten", Bool: true},
 			}},

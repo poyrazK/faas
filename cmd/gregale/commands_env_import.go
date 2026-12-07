@@ -35,6 +35,7 @@ type envImportReceipt struct {
 	TargetKind       string   `json:"target_kind"`
 	Result           string   `json:"result"`
 	DryRun           bool     `json:"dry_run,omitempty"`
+	LimitWarning     string   `json:"limit_warning,omitempty"`
 	Created          []string `json:"created"`
 	Overwritten      []string `json:"overwritten"`
 	SkippedExisting  []string `json:"skipped_existing"`
@@ -61,12 +62,34 @@ type envImportOptions struct {
 type importTarget interface {
 	kind() string
 	describe() string
-	// existing lists the target's keys of both kinds and the sealed count
-	// and limit that new keys count against (limit 0: not known).
-	existing(ctx context.Context) (keys map[string]bool, count, limit int, err error)
+	// existing lists the target's keys of both kinds.
+	existing(ctx context.Context) (importExisting, error)
 	write(ctx context.Context, key, value string) error
-	// finish applies the written keys (restart, plain-copy removal).
-	finish(ctx context.Context, written []string, overwritten []string, restart bool, receipt *envImportReceipt) error
+	// cleanup removes plain copies of the overwritten keys that were sealed;
+	// it runs even after a failed write (one kind per key).
+	cleanup(ctx context.Context, sealed []string) error
+	// finish applies the written keys (restart, reach report).
+	finish(ctx context.Context, written []string, restart bool, receipt *envImportReceipt) error
+}
+
+// importExisting is what a target holds before the import.
+type importExisting struct {
+	all    map[string]bool // keys of either kind
+	sealed map[string]bool // sealed keys; the rest of all are plain
+	count  int             // sealed keys the plan limit counts
+	limit  int             // 0: not known
+}
+
+// newSealed counts the keys the plan adds to the sealed count: new keys and
+// overwritten plain keys, which become sealed.
+func (e importExisting) newSealed(plan secretimport.Plan) int {
+	n := len(plan.Create)
+	for _, p := range plan.Overwrite {
+		if !e.sealed[p.Key] {
+			n++
+		}
+	}
+	return n
 }
 
 func envImport(args []string) int {
@@ -88,23 +111,38 @@ func envImport(args []string) int {
 	if code != 0 {
 		return code
 	}
-	keys, count, limit, err := target.existing(ctx)
+	existing, err := target.existing(ctx)
 	if err != nil {
 		return printErr("Could not read the keys already in "+target.describe(), err)
 	}
-	plan, err := secretimport.BuildPlan(pairs, keys, opts.plan)
+	plan, err := secretimport.BuildPlan(pairs, existing.all, opts.plan)
 	if err != nil {
 		return printErr("Nothing imported", err)
 	}
-	if limit > 0 && count+len(plan.Create) > limit {
-		return printErr("Import would pass the plan limit", fmt.Errorf("%s allows %d sealed key(s); it has %d and the import adds %d; import fewer keys with --only, or see %s/secrets; nothing was written",
-			target.describe(), limit, count, len(plan.Create), cliDocsURL))
-	}
 	receipt := newEnvImportReceipt(opts, target, plan)
+	limitErr := importLimitError(target, existing, plan)
 	if opts.dryRun {
+		// A dry run still shows the plan, so the keys for --only can be picked.
+		if limitErr != nil {
+			receipt.LimitWarning = limitErr.Error()
+		}
 		return finishEnvImportDryRun(receipt)
 	}
+	if limitErr != nil {
+		return printErr("Import would pass the plan limit", fmt.Errorf("%w; nothing was written", limitErr))
+	}
 	return applyEnvImport(ctx, target, plan, opts, receipt)
+}
+
+// importLimitError reports a plan that would pass the target's sealed-key
+// limit, or nil.
+func importLimitError(target importTarget, existing importExisting, plan secretimport.Plan) error {
+	adds := existing.newSealed(plan)
+	if existing.limit <= 0 || existing.count+adds <= existing.limit {
+		return nil
+	}
+	return fmt.Errorf("%s allows %d sealed key(s); it has %d and the import adds %d (overwritten plain keys become sealed); import fewer keys with --only, or see %s/secrets",
+		target.describe(), existing.limit, existing.count, adds, cliDocsURL)
 }
 
 func parseEnvImportFlags(args []string) (envImportOptions, bool) {
@@ -120,7 +158,7 @@ func parseEnvImportFlags(args []string) (envImportOptions, bool) {
 	fs.StringVar(&only, "only", "", "import just these comma-separated keys (after --prefix)")
 	fs.StringVar(&opts.plan.Prefix, "prefix", "", "prepend this to every imported key")
 	fs.BoolVar(&opts.plan.SkipInvalid, "skip-invalid", false, "skip source keys that are not valid Gregale keys instead of stopping")
-	fs.StringVar(&opts.awsKey, "key", "", "key name for a plain-string AWS secret")
+	fs.StringVar(&opts.awsKey, "key", "", "store a whole AWS secret string under this key")
 	fs.BoolVar(&opts.restart, "restart", false, "restart the app (or the group's linked apps) after importing")
 	fs.BoolVar(&opts.dryRun, "dry-run", false, "show what would be created, skipped or overwritten without writing")
 	if err := parseInterspersed(fs, args); err != nil {
@@ -227,6 +265,9 @@ func finishEnvImportDryRun(receipt envImportReceipt) int {
 		return jsonOut(writeJSON(receipt))
 	}
 	printEnvImportPlan(receipt)
+	if receipt.LimitWarning != "" {
+		PrintWarn(osStdout, "The import would fail: %s.", receipt.LimitWarning)
+	}
 	_, _ = fmt.Fprintln(osStdout, "Dry run: nothing was written.")
 	return 0
 }
@@ -257,14 +298,32 @@ func applyEnvImport(ctx context.Context, target importTarget, plan secretimport.
 	if !jsonOutput {
 		printEnvImportPlan(receipt)
 	}
+	var writeErr error
 	for _, p := range plan.Writes() {
-		if err := target.write(ctx, p.Key, p.Value); err != nil {
+		if writeErr = target.write(ctx, p.Key, p.Value); writeErr != nil {
 			receipt.Result, receipt.FailedKey = "partial", p.Key
-			return envImportFailure(receipt, err)
+			break
 		}
 		receipt.Written = append(receipt.Written, p.Key)
 	}
-	if err := target.finish(ctx, receipt.Written, receipt.Overwritten, opts.restart, &receipt); err != nil {
+	// Overwritten keys sealed so far lose their plain copies even when a
+	// later write failed, so no key is left as both kinds.
+	if err := target.cleanup(ctx, writtenOverwrites(receipt)); err != nil {
+		writeErr = errors.Join(writeErr, err)
+		if receipt.Result == "applied" {
+			receipt.Result = "cleanup_failed"
+		}
+	}
+	if writeErr != nil {
+		if opts.restart {
+			writeErr = fmt.Errorf("%w; nothing was restarted", writeErr)
+		}
+		return envImportFailure(receipt, writeErr)
+	}
+	if len(receipt.Written) == 0 {
+		return finishEmptyEnvImport(receipt, opts.restart)
+	}
+	if err := target.finish(ctx, receipt.Written, opts.restart, &receipt); err != nil {
 		receipt.Result = "finish_failed"
 		return envImportFailure(receipt, err)
 	}
@@ -274,6 +333,34 @@ func applyEnvImport(ctx context.Context, target importTarget, plan secretimport.
 	_, _ = fmt.Fprintf(osStdout, "Imported %d key(s) into %s, sealed.\n", len(receipt.Written), receipt.Target)
 	if receipt.RestartRequested {
 		_, _ = fmt.Fprintf(osStdout, "Restart requested (wake_id=%s).\n", receipt.WakeID)
+	}
+	return 0
+}
+
+// writtenOverwrites lists the overwritten keys that were written.
+func writtenOverwrites(r envImportReceipt) []string {
+	written := map[string]bool{}
+	for _, k := range r.Written {
+		written[k] = true
+	}
+	var out []string
+	for _, k := range r.Overwritten {
+		if written[k] {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// finishEmptyEnvImport reports an import that wrote nothing, and says that a
+// requested restart was skipped.
+func finishEmptyEnvImport(receipt envImportReceipt, restart bool) int {
+	if jsonOutput {
+		return jsonOut(writeJSON(receipt))
+	}
+	_, _ = fmt.Fprintf(osStdout, "Nothing to import into %s.\n", receipt.Target)
+	if restart {
+		PrintWarn(osStdout, "No key was written, so nothing was restarted.")
 	}
 	return 0
 }
@@ -318,35 +405,37 @@ func (t *appImportTarget) describe() string {
 	return fmt.Sprintf("app %s (scope %s)", t.app, scopeOrDefault(t.scope))
 }
 
-func (t *appImportTarget) existing(ctx context.Context) (map[string]bool, int, int, error) {
+func (t *appImportTarget) existing(ctx context.Context) (importExisting, error) {
 	list, err := t.client.ListSecretsWithScope(ctx, t.app, t.scope)
 	if err != nil {
-		return nil, 0, 0, err
+		return importExisting{}, err
 	}
-	keys := map[string]bool{}
+	out := importExisting{all: map[string]bool{}, sealed: map[string]bool{}, count: list.Count, limit: list.Quota}
 	for _, s := range list.Secrets {
 		if scopeOrDefault(s.Scope) == scopeOrDefault(t.scope) {
-			keys[s.Key] = true
+			out.all[s.Key], out.sealed[s.Key] = true, true
 		}
 	}
-	plain, err := t.client.GetAppsSlugEnvValues(ctx, t.app, t.scope)
+	// Names only: the import never needs a plain variable's value.
+	plain, err := t.client.GetAppsSlugEnvWithScope(ctx, t.app, t.scope)
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("plain variables: %w", err)
+		return importExisting{}, fmt.Errorf("plain variables: %w", err)
 	}
 	for _, row := range plain.Env {
-		keys[row.Key] = true
+		out.all[row.Key] = true
 	}
-	return keys, list.Count, list.Quota, nil
+	return out, nil
 }
 
 func (t *appImportTarget) write(ctx context.Context, key, value string) error {
 	return t.client.SetSecretWithScope(ctx, t.app, key, value, t.scope)
 }
 
-func (t *appImportTarget) finish(ctx context.Context, written, _ []string, restart bool, receipt *envImportReceipt) error {
-	if len(written) == 0 {
-		return nil
-	}
+// cleanup has nothing to do: the API replaces a plain key's kind in the same
+// write (replace_kind).
+func (t *appImportTarget) cleanup(context.Context, []string) error { return nil }
+
+func (t *appImportTarget) finish(ctx context.Context, _ []string, restart bool, receipt *envImportReceipt) error {
 	if !jsonOutput {
 		printConfigGuardNotice(ctx, t.client, t.app, t.scope)
 	}
@@ -375,27 +464,27 @@ func (t *projectEnvImportTarget) describe() string {
 	return fmt.Sprintf("project environment %s/%s", t.project, t.environment)
 }
 
-func (t *projectEnvImportTarget) existing(ctx context.Context) (map[string]bool, int, int, error) {
+func (t *projectEnvImportTarget) existing(ctx context.Context) (importExisting, error) {
 	sealed, err := t.client.ListProjectEnvironmentSecrets(ctx, t.project, t.environment)
 	if err != nil {
-		return nil, 0, 0, err
+		return importExisting{}, err
 	}
-	keys := map[string]bool{}
+	out := importExisting{all: map[string]bool{}, sealed: map[string]bool{}, count: len(sealed.Secrets), limit: sealed.Limit}
 	for _, s := range sealed.Secrets {
-		keys[s.Key] = true
+		out.all[s.Key], out.sealed[s.Key] = true, true
 	}
 	config, err := t.client.GetProjectEnvironmentConfig(ctx, t.project, t.environment)
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("configuration: %w", err)
+		return importExisting{}, fmt.Errorf("configuration: %w", err)
 	}
 	plain, err := api.ProjectEnvironmentConfigEnv(config.Values)
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("configuration: %w", err)
+		return importExisting{}, fmt.Errorf("configuration: %w", err)
 	}
 	for k := range plain {
-		keys[k] = true
+		out.all[k] = true
 	}
-	return keys, len(sealed.Secrets), sealed.Limit, nil
+	return out, nil
 }
 
 func (t *projectEnvImportTarget) write(ctx context.Context, key, value string) error {
@@ -403,8 +492,9 @@ func (t *projectEnvImportTarget) write(ctx context.Context, key, value string) e
 	return err
 }
 
-// finish drops plain copies of overwritten keys: one kind per key.
-func (t *projectEnvImportTarget) finish(ctx context.Context, _, overwritten []string, _ bool, _ *envImportReceipt) error {
+// cleanup drops plain copies of the overwritten keys now sealed: one kind
+// per key.
+func (t *projectEnvImportTarget) cleanup(ctx context.Context, overwritten []string) error {
 	if len(overwritten) == 0 {
 		return nil
 	}
@@ -429,6 +519,14 @@ func (t *projectEnvImportTarget) finish(ctx context.Context, _, overwritten []st
 	return nil
 }
 
+// finish has nothing to apply: services read the values at their next boot.
+func (t *projectEnvImportTarget) finish(context.Context, []string, bool, *envImportReceipt) error {
+	if !jsonOutput {
+		_, _ = fmt.Fprintln(osStdout, "Services of the environment read the imported values at their next boot.")
+	}
+	return nil
+}
+
 type groupImportTarget struct {
 	client    *api.Client
 	org, name string
@@ -443,16 +541,16 @@ func (t *groupImportTarget) describe() string {
 	return "secret group " + t.name
 }
 
-func (t *groupImportTarget) existing(ctx context.Context) (map[string]bool, int, int, error) {
+func (t *groupImportTarget) existing(ctx context.Context) (importExisting, error) {
 	group, err := t.client.GetSecretGroup(ctx, t.org, t.name)
 	if err != nil {
-		return nil, 0, 0, err
+		return importExisting{}, err
 	}
-	keys := map[string]bool{}
+	out := importExisting{all: map[string]bool{}, sealed: map[string]bool{}, count: len(group.Values), limit: group.KeyLimit}
 	for _, v := range group.Values {
-		keys[v.Key] = true
+		out.all[v.Key], out.sealed[v.Key] = true, true
 	}
-	return keys, len(group.Values), group.KeyLimit, nil
+	return out, nil
 }
 
 func (t *groupImportTarget) write(ctx context.Context, key, value string) error {
@@ -463,10 +561,10 @@ func (t *groupImportTarget) write(ctx context.Context, key, value string) error 
 	return err
 }
 
-func (t *groupImportTarget) finish(ctx context.Context, written, _ []string, restart bool, receipt *envImportReceipt) error {
-	if len(written) == 0 {
-		return nil
-	}
+// cleanup has nothing to do: a group holds only sealed values.
+func (t *groupImportTarget) cleanup(context.Context, []string) error { return nil }
+
+func (t *groupImportTarget) finish(ctx context.Context, _ []string, restart bool, receipt *envImportReceipt) error {
 	groupReceipt, err := secretGroupWriteReceipt(ctx, t.client, t.org, t.name, t.written, restart)
 	receipt.Restarted = groupReceipt.Restarted
 	if err != nil {

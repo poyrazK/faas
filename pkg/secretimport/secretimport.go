@@ -74,10 +74,13 @@ func ParseSource(ref string) (Source, error) {
 	switch Provider(scheme) {
 	case Doppler:
 		src := Source{Provider: Doppler, Ref: ref}
+		// A named project needs its config too: without --config Doppler
+		// falls back to this directory's `doppler setup`, which may be a
+		// different environment than the one meant.
 		if rest != "" {
 			project, config, _ := strings.Cut(rest, "/")
-			if project == "" || strings.Contains(config, "/") {
-				return Source{}, fmt.Errorf("doppler source %q: want doppler:<project>/<config>", ref)
+			if project == "" || config == "" || strings.Contains(config, "/") {
+				return Source{}, fmt.Errorf("doppler source %q: want doppler:<project>/<config>, or doppler: for this directory's doppler setup", ref)
 			}
 			src.Project, src.Config = project, config
 		}
@@ -286,21 +289,15 @@ func parseAWS(out []byte, awsKey string) (map[string]string, error) {
 		}
 		return nil, errors.New("the secret has no SecretString")
 	}
-	trimmed := strings.TrimSpace(*resp.SecretString)
-	if strings.HasPrefix(trimmed, "{") {
-		if awsKey != "" {
-			return nil, errors.New("--key applies only to a plain-string secret; this one holds key/value pairs")
-		}
-		var obj map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(trimmed), &obj); err != nil {
-			return nil, fmt.Errorf("SecretString looks like JSON but is not an object: %w", err)
-		}
-		return scalarMap(obj)
+	// --key stores the whole string under one key, whatever it looks like.
+	if awsKey != "" {
+		return map[string]string{awsKey: *resp.SecretString}, nil
 	}
-	if awsKey == "" {
-		return nil, errors.New("this secret is a plain string; name its key with --key NAME")
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(strings.TrimSpace(*resp.SecretString)), &obj); err != nil || obj == nil {
+		return nil, errors.New("this secret is not a JSON object of key/value pairs; import it as one key with --key NAME")
 	}
-	return map[string]string{awsKey: *resp.SecretString}, nil
+	return scalarMap(obj)
 }
 
 func parseVault(out []byte) (map[string]string, error) {
@@ -313,9 +310,11 @@ func parseVault(out []byte) (map[string]string, error) {
 	if resp.Data == nil {
 		return nil, errors.New("the response has no data")
 	}
-	// KV v2 nests the secret under data.data next to data.metadata.
+	// KV v2 nests the secret under data.data next to data.metadata, whose
+	// object carries version and created_time. A KV v1 secret may have its
+	// own keys named data and metadata, so their presence alone is not enough.
 	if inner, ok := resp.Data["data"]; ok {
-		if _, hasMeta := resp.Data["metadata"]; hasMeta {
+		if isVaultV2Metadata(resp.Data["metadata"]) {
 			var obj map[string]json.RawMessage
 			if err := json.Unmarshal(inner, &obj); err != nil {
 				return nil, fmt.Errorf("KV v2 data is not an object: %w", err)
@@ -324,6 +323,17 @@ func parseVault(out []byte) (map[string]string, error) {
 		}
 	}
 	return scalarMap(resp.Data)
+}
+
+// isVaultV2Metadata reports whether raw is a KV v2 metadata object.
+func isVaultV2Metadata(raw json.RawMessage) bool {
+	var meta map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &meta) != nil {
+		return false
+	}
+	_, hasVersion := meta["version"]
+	_, hasCreated := meta["created_time"]
+	return hasVersion && hasCreated
 }
 
 // scalarMap stringifies string, number and boolean values and refuses

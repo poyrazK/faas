@@ -282,7 +282,7 @@ gregale env import vault:secret/shop --project-env shop/staging
 | --- | --- | --- |
 | `doppler:<project>/<config>` (or `doppler:` for the directory's `doppler setup`) | `doppler` CLI, logged in | every secret of the config |
 | `op://<vault>/<item>` | `op` CLI, signed in | each labelled field of the item |
-| `aws-sm:<secret-id or ARN>` | `aws` CLI with `secretsmanager:GetSecretValue` | the keys of a JSON secret; a plain-string secret needs `--key NAME` |
+| `aws-sm:<secret-id or ARN>` | `aws` CLI with `secretsmanager:GetSecretValue` | the keys of a JSON secret; `--key NAME` imports the whole string as one key |
 | `vault:<mount>/<path>` | `vault` CLI with `VAULT_ADDR` and a token | the keys of a KV v1 or v2 secret |
 
 Region, profile and address come from each CLI's own configuration, for example
@@ -298,7 +298,8 @@ Keys that already exist in the target are skipped and listed;
 `--only A,B` imports just those keys, `--prefix SHOP_` renames them all, a key
 that is not a valid Gregale key stops the import unless you pass
 `--skip-invalid`, empty values are skipped, and the import must fit the plan's
-secret limit. `--dry-run` prints the plan without values; `--json` prints a
+secret limit (an overwritten plain key becomes a new sealed key). `--dry-run`
+prints the plan without values, and warns when it would pass the limit; `--json` prints a
 receipt without values.
 
 An import is a one-time copy: later changes in the source are not followed. Run

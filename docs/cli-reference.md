@@ -4038,7 +4038,7 @@ Import secrets from Doppler, 1Password, AWS Secrets Manager or Vault, sealed
 | `--only <KEYS>` | import just these comma-separated keys (after --prefix) |  |
 | `--prefix <PREFIX>` | prepend this to every imported key |  |
 | `--skip-invalid` | skip source keys that are not valid Gregale keys |  |
-| `--key <NAME>` | key name for a plain-string AWS secret |  |
+| `--key <NAME>` | store a whole AWS secret string under this key |  |
 | `--restart` | restart the app, or the group&#39;s linked apps, after importing |  |
 | `--dry-run` | show what would be created, skipped or overwritten |  |
 

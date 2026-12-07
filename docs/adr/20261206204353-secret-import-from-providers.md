@@ -46,9 +46,9 @@ style where it has one:
 
 | Source | Runs | Pairs |
 | --- | --- | --- |
-| `doppler:[<project>[/<config>]]` | `doppler secrets download --no-file --format json [--project P] [--config C]` | every key except Doppler's own `DOPPLER_PROJECT`, `DOPPLER_CONFIG`, `DOPPLER_ENVIRONMENT` |
+| `doppler:<project>/<config>`, or `doppler:` for the directory's `doppler setup` | `doppler secrets download --no-file --format json [--project P --config C]` | every key except Doppler's own `DOPPLER_PROJECT`, `DOPPLER_CONFIG`, `DOPPLER_ENVIRONMENT` |
 | `op://<vault>/<item>` | `op item get <item> --vault <vault> --format json` | each field with a label and a value; the notes field is skipped |
-| `aws-sm:<secret-id-or-arn>` | `aws secretsmanager get-secret-value --secret-id <id> --output json` | the keys of a JSON-object `SecretString`; a plain-string secret needs `--key NAME`; binary secrets are refused |
+| `aws-sm:<secret-id-or-arn>` | `aws secretsmanager get-secret-value --secret-id <id> --output json` | the keys of a JSON-object `SecretString`; `--key NAME` stores the whole string under one key instead, and any other secret needs it; binary secrets are refused |
 | `vault:<path>` | `vault kv get -format=json <path>` | `data.data` (KV v2) or `data` (KV v1); numbers and booleans become strings; nested values are refused |
 
 Region, profile, address and token come from each CLI's normal
@@ -90,12 +90,20 @@ The command reads the whole source, then checks before writing anything:
 - `--only KEY,...` keeps just the named keys;
 - empty values are skipped with a warning, as in `env push`;
 - the keys to create fit the target's plan limit (`SecretCountMax`,
-  `ProjectSecretCountMax`, `SecretGroupKeyCountMax`); a limit error names the
-  limit, the observed count and the docs page.
+  `ProjectSecretCountMax`, `SecretGroupKeyCountMax`). An overwritten plain key
+  counts as a new sealed key, since sealing it adds one. A limit error names
+  the limit, the observed count and the docs page.
+
+A Doppler project is always named with its config: without `--config`
+Doppler falls back to the directory's `doppler setup`, which may be another
+environment than the one meant. `doppler:` alone uses that setup on purpose.
 
 `--dry-run` stops here and prints which keys would be created, skipped or
-overwritten, never values. A write that fails part-way reports the keys
-already written, like `env push`.
+overwritten, never values. A plan over the limit is still shown, with the limit
+as a warning, so the keys for `--only` can be picked. A write that fails
+part-way reports the keys already written, like `env push`; the plain copies
+of the keys it already sealed are still removed, so no key is left as both
+kinds, and nothing is restarted.
 
 ### 6. Applying
 
