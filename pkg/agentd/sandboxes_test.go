@@ -83,7 +83,11 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 	start := first.GetStart()
 	f.mu.Lock()
 	f.starts = append(f.starts, start)
-	script := f.scripts[start.GetSandboxId()]
+	script, ok := f.scripts[start.GetSandboxId()]
+	if !ok {
+		// "*" is the script of every session without its own.
+		script = f.scripts["*"]
+	}
 	f.mu.Unlock()
 	switch script {
 	case "full":

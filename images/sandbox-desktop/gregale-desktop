@@ -563,13 +563,26 @@ def panel_up():
 
 TIMELINE = os.path.join(LOG_DIR, "timeline")
 _marked = set()
+# Only start, and wait until the desktop is first ready, record: the
+# readiness checks profile-load and prewarm make are not the start.
+_timing = False
+
+
+def start_timing():
+    """Turns marks on for this process unless the start already ended."""
+    global _timing  # noqa: PLW0603 - one flag per process
+    try:
+        with open(TIMELINE) as f:
+            _timing = not any(line.startswith("ready ") for line in f)
+    except OSError:
+        _timing = True
 
 
 def mark(event):
     """Appends event and the system's monotonic clock in seconds to the
     start timeline once per process: start and wait run as separate
     processes on one clock, so the file reads as one start's steps."""
-    if event in _marked:
+    if not _timing or event in _marked:
         return
     _marked.add(event)
     try:
@@ -608,6 +621,7 @@ def cmd_wait(args):
     second, so waiting here lets the session be ready the moment the
     desktop is. The default stays under guest-init's 10 s bound on one
     attempt; --timeout 0 checks once."""
+    start_timing()
     mark("wait")
     deadline = time.monotonic() + max(args.timeout, 0)
     while not desktop_ready():
@@ -677,6 +691,7 @@ def cmd_start(args):
     """Starts the desktop and supervises it: a helper that exits is started
     again; if the X server exits, everything stops and so does start."""
     width, height = parse_resolution(args.resolution)
+    start_timing()
     mark("start")
     os.makedirs(os.environ.get("XDG_RUNTIME_DIR") or x_env()["XDG_RUNTIME_DIR"], mode=0o700, exist_ok=True)
     xvfb = spawn("xvfb", ["Xvfb", DISPLAY, "-screen", "0", f"{width}x{height}x24", "-nolisten", "tcp",

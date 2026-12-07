@@ -34,6 +34,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -398,28 +399,69 @@ func logStartTimeline(t *testing.T, ctx context.Context, d *desktopTool, session
 		t.Logf("start timeline: %v %+v", err, got)
 		return
 	}
-	var first float64
+	t.Logf("start timeline:%s", formatTimeline(got.Stdout))
+	// Each process's CPU time so far and start, in ms since boot: what
+	// competes for the guest's vCPUs at start.
+	got, err = d.exec(ctx, session, []string{"sh", "-c", "cat /proc/[0-9]*/stat 2>/dev/null"}, false, false, 20*time.Second)
+	if err == nil {
+		t.Logf("start processes:\n%s", formatProcStats(got.Stdout))
+	}
+}
+
+// formatTimeline shows gregale-desktop's timeline lines (event, monotonic
+// seconds) as ms from the first line that parses.
+func formatTimeline(raw string) string {
 	var b strings.Builder
-	for i, line := range strings.Split(strings.TrimSpace(got.Stdout), "\n") {
+	var first float64
+	found := false
+	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
 		event, at, _ := strings.Cut(line, " ")
 		sec, err := strconv.ParseFloat(at, 64)
-		if err != nil {
+		if err != nil || event == "" {
 			continue
 		}
-		if i == 0 {
-			first = sec
+		if !found {
+			first, found = sec, true
 		}
 		fmt.Fprintf(&b, " %s=%.0fms", event, (sec-first)*1000)
 	}
-	t.Logf("start timeline:%s", b.String())
-	// Each process's CPU time so far and start, in ms since boot
-	// (USER_HZ is 100): what competes for the guest's vCPUs at start.
-	got, err = d.exec(ctx, session, []string{"sh", "-c",
-		`for f in /proc/[0-9]*/stat; do awk '{c=$14+$15; if (c > 2) printf "%s cpu=%dms at=%dms\n", $2, c*10, $22*10}' "$f" 2>/dev/null; done | sort -t= -k3 -n`},
-		false, false, 20*time.Second)
-	if err == nil && got.ExitCode == 0 {
-		t.Logf("start processes:\n%s", got.Stdout)
+	return b.String()
+}
+
+// formatProcStats lists /proc/PID/stat lines with more than 20 ms of CPU
+// by start: name, CPU (utime+stime) and start, in ms (USER_HZ is 100). The
+// name sits between the first "(" and the last ")", and may hold spaces,
+// so the fields are counted after the last ")".
+func formatProcStats(raw string) string {
+	type proc struct {
+		name       string
+		cpu, start int
 	}
+	var procs []proc
+	for _, line := range strings.Split(raw, "\n") {
+		open, end := strings.IndexByte(line, '('), strings.LastIndexByte(line, ')')
+		if open < 0 || end < open {
+			continue
+		}
+		// After ")": state is field 3, utime 14, stime 15, starttime 22.
+		f := strings.Fields(line[end+1:])
+		if len(f) < 20 {
+			continue
+		}
+		utime, err1 := strconv.Atoi(f[11])
+		stime, err2 := strconv.Atoi(f[12])
+		start, err3 := strconv.Atoi(f[19])
+		if err1 != nil || err2 != nil || err3 != nil || utime+stime <= 2 {
+			continue
+		}
+		procs = append(procs, proc{line[open+1 : end], (utime + stime) * 10, start * 10})
+	}
+	sort.Slice(procs, func(i, j int) bool { return procs[i].start < procs[j].start })
+	var b strings.Builder
+	for _, p := range procs {
+		fmt.Fprintf(&b, "  %s cpu=%dms at=%dms\n", p.name, p.cpu, p.start)
+	}
+	return b.String()
 }
 
 // waitWarmCapture waits for schedd's capture of the desktop shape to land
