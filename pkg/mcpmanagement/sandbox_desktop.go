@@ -361,13 +361,18 @@ func (m *management) desktopActOnce(ctx context.Context, id string, argv []strin
 // desktopActOnceUnknown reports whether err is gregale-desktop refusing
 // act's --print-screenshot, an image older than amendment 15, or down's and
 // up's --at, older than amendment 22: argparse refused it before anything
-// ran. It matches the refusal by the flag alone, as argparse translates the
-// rest of its message; a newer image takes every value of either flag this
-// tool sends.
+// ran. It matches the refusal by the flag, as argparse translates the rest
+// of its message; --at only as the unrecognized arguments argparse lists at
+// the message's end, so no other usage error reruns a press. A newer image
+// takes every value of either flag this tool sends.
+// desktopAtRefused is argparse's list of unrecognized arguments, "...: --at X Y",
+// ending an older image's refusal of down --at or up --at.
+var desktopAtRefused = regexp.MustCompile(`:\s+--at\s+\d+\s+\d+\s*$`)
+
 func desktopActOnceUnknown(err error) bool {
 	var in *inputError
 	return errors.As(err, &in) && in.code == "invalid_argument" &&
-		(strings.Contains(in.message, "--print-screenshot") || strings.Contains(in.message, "--at"))
+		(strings.Contains(in.message, "--print-screenshot") || desktopAtRefused.MatchString(in.message))
 }
 
 // desktopCommandName is the command a gregale-desktop argv runs: act's

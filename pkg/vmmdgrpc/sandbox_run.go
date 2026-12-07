@@ -1366,10 +1366,8 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	if problem != "" {
 		return actionDone(a.GetActionId(), problem)
 	}
-	// A recorded session's timeline names each action (ADR-20261201081510
-	// §5); only a guest whose recorder started knows the flag. It goes after
-	// gregale-browser's action kind, or after gregale-desktop's act
-	// (ADR-20261124075005 amendment 7).
+	// A recorded session's timeline names each action (ADR-20261201081510 §5); only a guest whose recorder
+	// started knows the flag. It goes after gregale-browser's action kind, or gregale-desktop's act (amendment 7).
 	if act.uploadRecording != nil {
 		if _, err := uuid.Parse(a.GetActionId()); err == nil {
 			argv = withActionID(argv, a.GetActionId(), slices.Contains(api.SandboxDesktopActionKinds, a.GetKind()))
@@ -1392,15 +1390,9 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	if err := s.prepareGuest(ctx, wake.Instance); err != nil {
 		return actionDone(a.GetActionId(), "the session is resuming")
 	}
-	if move := desktopPointerMove(a); move != nil {
-		res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, move, timeout, maxOutput)
-		if err != nil {
-			return actionDone(a.GetActionId(), err.Error())
-		}
-		if res.ExitCode != 0 || res.TimedOut {
-			return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_ActionDone{ActionDone: &vmmdpb.RunSandboxActionDone{
-				ActionId: a.GetActionId(), ExitCode: int32(res.ExitCode), Output: res.Output, TimedOut: res.TimedOut, Truncated: res.Truncated}}}
-		}
+	timeout, failed := runDesktopPointerMove(ctx, runner, wake, a, timeout, maxOutput)
+	if failed != nil {
+		return failed
 	}
 	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, argv, timeout, maxOutput)
 	if err != nil {
@@ -1416,6 +1408,30 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_ActionDone{ActionDone: &vmmdpb.RunSandboxActionDone{
 		ActionId: a.GetActionId(), ExitCode: int32(res.ExitCode), Output: res.Output, TimedOut: res.TimedOut, Truncated: res.Truncated,
 		ScreenshotBytes: shot}}}
+}
+
+// runDesktopPointerMove runs the move before a mouse_down or mouse_up at a
+// point (desktopPointerMove) and returns the time left of the action's
+// timeout for the press, so the two together keep within it; or the
+// action's end when the move failed. Any other action keeps its timeout.
+func runDesktopPointerMove(ctx context.Context, runner sandboxTaskRunner, wake fcvm.SandboxWakeRequest, a *vmmdpb.RunSandboxAction,
+	timeout time.Duration, maxOutput int64) (time.Duration, *vmmdpb.RunSandboxEvent) {
+	move := desktopPointerMove(a)
+	if move == nil {
+		return timeout, nil
+	}
+	start := time.Now()
+	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, move, timeout, maxOutput)
+	if err != nil {
+		return 0, actionDone(a.GetActionId(), err.Error())
+	}
+	left := timeout - time.Since(start)
+	if res.ExitCode != 0 || res.TimedOut || left <= 0 {
+		return 0, &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_ActionDone{ActionDone: &vmmdpb.RunSandboxActionDone{
+			ActionId: a.GetActionId(), ExitCode: int32(res.ExitCode), Output: res.Output, TimedOut: res.TimedOut || left <= 0,
+			Truncated: res.Truncated}}}
+	}
+	return left, nil
 }
 
 // sandboxScreenshotPath is where gregale-browser act writes an action's

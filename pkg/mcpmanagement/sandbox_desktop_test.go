@@ -540,11 +540,15 @@ func TestActOnceLimits(t *testing.T) {
 	}
 
 	for msg, want := range map[string]bool{
-		"unrecognized arguments: --print-screenshot":         true,
-		"unrecognized arguments: --at 5 6":                   true,
-		"arguments non reconnus : --print-screenshot jpeg":   true,
-		"x must be within the 1024-pixel screen; got 1500":   false,
-		"screenshot and print-screenshot do not go together": false,
+		"unrecognized arguments: --print-screenshot":                 true,
+		"unrecognized arguments: --at 5 6":                           true,
+		"gregale-desktop: error: unrecognized arguments: --at 5 6\n": true,
+		"arguments non reconnus : --at 5 6":                          true,
+		"down takes --at only with x and y; got --at 5":              false,
+		"(5, 6) is outside the screen; drop --at or use x":           false,
+		"arguments non reconnus : --print-screenshot jpeg":           true,
+		"x must be within the 1024-pixel screen; got 1500":           false,
+		"screenshot and print-screenshot do not go together":         false,
 	} {
 		if got := desktopActOnceUnknown(invalid("invalid_argument", msg)); got != want {
 			t.Errorf("desktopActOnceUnknown(%q) = %v, want %v", msg, got, want)

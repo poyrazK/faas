@@ -86,6 +86,26 @@ class InputArgv(unittest.TestCase):
         self.assertEqual(ran[-2], ["xdotool", "mousemove", "300", "40", *gd.nudge(300, 40), "mouseup", "1"])
         self.assertEqual(ran[-1], ["xdotool", "mouseup", "3"])
 
+    def test_focused_window_pid(self):
+        def fake(answers):
+            def run(argv, capture=False):
+                answer = answers[argv[1]]
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            return run
+        saved = gd.run
+        try:
+            for answers, want in [
+                ({"getactivewindow": b"123\n", "getwindowpid": b"42\n"}, 42),
+                ({"getactivewindow": RuntimeError("none"), "getwindowpid": b"42\n"}, None),
+                ({"getactivewindow": b"123\n", "getwindowpid": RuntimeError("no _NET_WM_PID")}, gd.NO_PID),
+            ]:
+                gd.run = fake(answers)
+                self.assertEqual(gd.focused_window_pid(), want)
+        finally:
+            gd.run = saved
+
     def test_drag_moves_in_steps(self):
         # HTML5 drag and drop in Chromium needs motion after the drag starts:
         # the pointer must reach the target in steps, not one jump.
@@ -551,6 +571,8 @@ class Tree(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.tree("--scope", "all", "--app", "panel")
         # With no window focused the tree falls back to every program.
+        with self.assertRaisesRegex(RuntimeError, "screenshot"):
+            self.tree(active_pid=gd.NO_PID)  # focused, but no pid: not a fallback
         lines = self.tree(active_pid=None)
         self.assertRegex(lines[0], r"^screen 1024x768, \d+ elements$")
         self.assertIn("# mousepad (pid 42)", lines)

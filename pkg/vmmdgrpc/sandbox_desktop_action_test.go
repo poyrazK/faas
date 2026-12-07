@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -104,6 +105,38 @@ func TestDesktopPointerMoveBeforeAPress(t *testing.T) {
 	if _, problem := vmmdgrpc.SessionActionCommand(desktopAction("desktop_mouse_up", "", "",
 		&vmmdpb.RunSandboxDesktopAction{X: 1920, Y: 1, HasPoint: true}), desktopWake()); !strings.Contains(problem, "on the screen") {
 		t.Errorf("an off-screen release: problem %q", problem)
+	}
+}
+
+// The move and the press share the action's timeout: the press gets what
+// the move left, and a move that fails or uses it all ends the action.
+func TestDesktopPointerMoveSharesTheTimeout(t *testing.T) {
+	down := desktopAction("desktop_mouse_down", "", "", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true})
+	var ran [][]string
+	left, done := vmmdgrpc.RunDesktopPointerMove(t.Context(), func(argv []string, _ time.Duration) (fcvm.SandboxTaskResult, error) {
+		ran = append(ran, argv)
+		time.Sleep(20 * time.Millisecond)
+		return fcvm.SandboxTaskResult{}, nil
+	}, down, time.Second)
+	if done != nil || left > time.Second-20*time.Millisecond || left <= 0 || len(ran) != 1 || ran[0][1] != "move" {
+		t.Fatalf("left %s, done %+v, ran %q", left, done, ran)
+	}
+	_, done = vmmdgrpc.RunDesktopPointerMove(t.Context(), func([]string, time.Duration) (fcvm.SandboxTaskResult, error) {
+		return fcvm.SandboxTaskResult{ExitCode: 1, Output: []byte("no display")}, nil
+	}, down, time.Second)
+	if got := done.GetActionDone(); got.GetExitCode() != 1 || string(got.GetOutput()) != "no display" {
+		t.Fatalf("failed move = %+v", done)
+	}
+	_, done = vmmdgrpc.RunDesktopPointerMove(t.Context(), func([]string, time.Duration) (fcvm.SandboxTaskResult, error) {
+		time.Sleep(15 * time.Millisecond)
+		return fcvm.SandboxTaskResult{}, nil
+	}, down, 10*time.Millisecond)
+	if !done.GetActionDone().GetTimedOut() {
+		t.Fatalf("a move that used the whole timeout = %+v", done)
+	}
+	click := desktopAction("desktop_click", "", "", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true})
+	if left, done := vmmdgrpc.RunDesktopPointerMove(t.Context(), nil, click, time.Second); left != time.Second || done != nil {
+		t.Fatalf("a click: left %s, done %+v", left, done)
 	}
 }
 

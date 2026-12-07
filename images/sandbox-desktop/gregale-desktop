@@ -1667,16 +1667,21 @@ class TreeWalk:
                 self.visit(child, [*path, i], depth, pid, app)
 
 
+NO_PID = 0
+
+
 def focused_window_pid():
-    """The pid of the program that owns the focused window, or None."""
+    """The pid of the program that owns the focused window; None when no
+    window has focus, NO_PID when one has but names no pid (an X window
+    without _NET_WM_PID, such as xmessage's)."""
     try:
-        out = run(["xdotool", "getactivewindow", "getwindowpid"], capture=True)
-    except RuntimeError:
+        window = run(["xdotool", "getactivewindow"], capture=True).split()[0]
+    except (RuntimeError, IndexError):
         return None
     try:
-        return int(out.split()[0])
-    except (ValueError, IndexError):
-        return None
+        return int(run(["xdotool", "getwindowpid", window], capture=True).split()[0])
+    except (RuntimeError, ValueError, IndexError):
+        return NO_PID
 
 
 def safe_states(node):
@@ -1720,6 +1725,10 @@ def cmd_tree(args, at=None, apps=None, active_pid=None, screen=None, now=time.mo
         active_pid = focused_window_pid() if args.scope == "window" else None
         screen = screen_size()
     scope = args.scope
+    if scope == "window" and active_pid == NO_PID:
+        # Not "nothing focused": a window, maybe a modal popup, has focus and
+        # the others' trees would hide it.
+        raise RuntimeError("the focused window names no program, so it has no accessibility tree; take a screenshot")
     if scope == "window" and active_pid is None:
         # Nothing has focus (a fresh desktop, or the last window closed): the
         # whole desktop is the tree the caller can act on.
