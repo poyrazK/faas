@@ -281,4 +281,15 @@ A schedd charging sessions on a peer node uses the published charges, if `vm_cha
 - A node with no VMs publishes an empty set, so its new sessions keep the start charge within the grace.
 - The control plane's sandbox charges are at most ~6 s staler than local samples (2 s vmmd tick, 2 s report, 2 s read). That gap is well inside the 30 s grace and the 10% thaw headroom.
 
-**Rejected.** Moving sandbox admission to the pool node's schedd. That would change which schedd admits and owns agent runs, and it would need separate routing for each pool node. The report path already carries node memory between schedulers.
+**Rejected (amendment 1).** Moving sandbox admission to the pool node's schedd. That would change which schedd admits and owns agent runs, and it would need separate routing for each pool node. The report path already carries node memory between schedulers.
+
+## Amendment 2 (2026-12-07): sessions share compute nodes with apps, and yield CPU to them
+
+**Owner decision (2026-12-06):** no separate sandbox nodes; apps and sandbox sessions work together on the same compute nodes. This ADR's "sandbox node" now means any compute node that hosts sessions. §4's measured charge and 90% stop for new sessions keep memory headroom for app wakes.
+
+**Finding.** A session runs as an execution guest: it keeps its `cpu.max` quota (`CPUMillicores`), but its `cpu.weight` is its memory's (`SizeCPUWeight`), the same as an app instance of the same size. Under CPU contention, a session's `npm install` or build takes as large a share as an app's wake or requests.
+
+**Decision.** A sandbox session's `cpu.weight` is `SizeCPUWeight / SandboxCPUWeightDivisor` (10), at least 1: 6 at 1 GB against an app's 64. That's the same ratio tenants hold over borrowed builds (`BorrowedBuilderCPUWeight`).
+- The quota is unchanged, and an idle host still lets a session use all of it. CPU still never gates admission (§2).
+- A weight schedd sends explicitly still wins.
+- Only sessions woken after the change get it; running sessions keep their cgroup until they next wake.

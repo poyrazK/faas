@@ -5167,6 +5167,21 @@ func SizeCPUWeight(ramMB int) int {
 	return min(SizeCPUWeightMax, max(1, ramMB/16))
 }
 
+// SandboxCPUWeightDivisor lowers a sandbox session's cpu.weight below an app
+// instance of the same memory (ADR-20261205174347 amendment 2): apps and
+// sessions share compute nodes, and under CPU contention an app's wake and
+// requests win over a session's install or build, as tenants win over
+// borrowed builds (BorrowedBuilderCPUWeight). An idle host still lets a
+// session use its whole quota.
+const SandboxCPUWeightDivisor = 10
+
+// SandboxCPUWeight is a sandbox session's cpu.weight: its memory's
+// SizeCPUWeight divided by SandboxCPUWeightDivisor, at least 1 (6 at 1 GB
+// against an app's 64).
+func SandboxCPUWeight(ramMB int) int {
+	return max(1, SizeCPUWeight(ramMB)/SandboxCPUWeightDivisor)
+}
+
 // Snapshot refresh after a release (ADR-20261106214916). schedd's
 // `snapshot_refresh` runtime config is off, shadow (find and count the
 // snapshots a release made stale, boot nothing) or on.

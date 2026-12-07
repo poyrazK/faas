@@ -123,6 +123,9 @@ func TestWakeLeaseCPUFollowsAppSize(t *testing.T) {
 		{"a 128 MB instance", WakeRequest{MemSizeMiB: 128}, false, 8, true},
 		{"a builder", WakeRequest{MemSizeMiB: 2048}, true, 0, false},
 		{"an execution guest", WakeRequest{MemSizeMiB: 512, ExecutionOnly: true}, false, 32, false},
+		{"a sandbox session yields to apps", WakeRequest{MemSizeMiB: 1024, ExecutionOnly: true, sandboxID: "sb"}, false, 6, false},
+		{"a small sandbox session keeps a weight", WakeRequest{MemSizeMiB: 128, ExecutionOnly: true, sandboxID: "sb"}, false, 1, false},
+		{"a sandbox session with schedd's weight", WakeRequest{MemSizeMiB: 1024, ExecutionOnly: true, sandboxID: "sb", CPUWeight: 40}, false, 40, false},
 		{"no memory size", WakeRequest{}, false, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
