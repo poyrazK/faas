@@ -158,6 +158,10 @@ type Problem struct {
 	// UpgradeURL opens the API's hosted upgrade page for the consumer that
 	// reached its plan's limit (ADR-20261124094745).
 	UpgradeURL string `json:"upgrade_url,omitempty"`
+	// SetupURL opens the hosted credentials page and Credential names the
+	// missing field, on consumer_credential_required (ADR-20261206150000).
+	SetupURL   string `json:"setup_url,omitempty"`
+	Credential string `json:"credential,omitempty"`
 	// BillingPortalURL is set on payment_required (CodePayment) errors
 	// when the customer must manage an existing subscription. It may be a
 	// provider-created session URL or an operator-controlled URL with the

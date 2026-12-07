@@ -2155,6 +2155,12 @@ const (
 	ConsumerCredentialPatternMaxBytes = 256
 	// The hosted credentials page's link token lives this long.
 	ConsumerCredentialLinkTTL = time.Hour
+	// The gateway reuses an app's fields and a consumer's set fields this
+	// long. A consumer missing a required field is looked up again on each
+	// call, so a value just entered takes effect at once.
+	ConsumerCredentialStateCacheTTL = time.Minute
+	// The gateway reuses a consumer's credentials page link this long.
+	ConsumerCredentialLinkCacheTTL = 10 * time.Minute
 )
 
 // Consumer self-service sign-up (ADR-20261021143000).
