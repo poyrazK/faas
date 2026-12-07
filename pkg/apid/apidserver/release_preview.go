@@ -17,6 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
+	"github.com/onebox-faas/faas/pkg/previewset"
 	"github.com/onebox-faas/faas/pkg/safetext"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -40,7 +41,7 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 	if source != nil {
 		repo, exact := apihostingreceipt.PinnedPreviewRepository(api.DeploymentResponse{SourceURL: dep.SourceURL, CommitSHA: dep.CommitSHA})
 		if !exact || !strings.EqualFold(repo, source.Repository) || source.CommitSHA != dep.CommitSHA ||
-			source.DeploymentID != "" && source.DeploymentID != dep.ID {
+			!source.MatchesDeploymentID(dep.ID) {
 			return nil, nil
 		}
 	}
@@ -80,6 +81,12 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 	if !evidence {
 		return out, nil
 	}
+	if dep.Status == state.DeployLive {
+		out.Readiness, err = s.releasePreviewReadiness(ctx, dep)
+		if err != nil {
+			return nil, err
+		}
+	}
 	out.Verification = s.releasePreviewVerification(ctx, preview, dep)
 	if out.Verification != nil {
 		out.FailureRequest = s.releasePreviewFailureRequest(r, actor, parent, preview, dep, out.Verification)
@@ -101,6 +108,49 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 		out.BuildLogs = s.releasePreviewBuildLogs(ctx, dep.ID, out.BuildID)
 	}
 	return out, nil
+}
+
+func (s *server) releasePreviewReadiness(ctx context.Context, dep state.Deployment) (api.PreviewReleaseReadiness, error) {
+	if !api.DeploymentReadinessComplete(dep.StageState) {
+		return api.PreviewReadinessPending, nil
+	}
+	reader, ok := s.store.(state.PRPreviewEnvironmentReader)
+	if !ok {
+		return api.PreviewReadinessReady, nil
+	}
+	environment, err := state.PRPreviewWorkloadEnvironment(ctx, reader, dep.AppID)
+	if errors.Is(err, state.ErrNotFound) {
+		return api.PreviewReadinessReady, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	set := environment.Set
+	if set.BrowserSpec == "" || set.BrowserAdvisory || set.BranchFallback != "" {
+		return api.PreviewReadinessReady, nil
+	}
+	member := environment.Member(dep.AppID)
+	if set.Closed || member == nil || member.DeploymentID != dep.ID {
+		// A check on the replacement selection cannot certify this deployment.
+		return api.PreviewReadinessSuperseded, nil
+	}
+	result, _, err := s.previewWorkloadReadiness(ctx, environment)
+	if err != nil {
+		return "", err
+	}
+	browserStore, _ := s.store.(state.PreviewEnvironmentBrowserStore)
+	result, _, err = state.ReadPreviewEnvironmentBrowserCheck(ctx, browserStore, set, environment.Members, result)
+	if err != nil {
+		return "", err
+	}
+	switch result.Phase {
+	case previewset.PhaseLive:
+		return api.PreviewReadinessReady, nil
+	case previewset.PhaseFailed:
+		return api.PreviewReadinessFailed, nil
+	default:
+		return api.PreviewReadinessPending, nil
+	}
 }
 
 func (s *server) releasePreviewVerification(ctx context.Context, preview state.App, dep state.Deployment) *api.PreviewVerificationResponse {

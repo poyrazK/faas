@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 const (
@@ -49,6 +51,19 @@ func (q PreviewReleaseSelector) Valid() bool {
 		(q.App == "" || ValidAppSlug(q.App)) && (q.DeploymentID == "" || ValidDeploymentResponseCheckID(q.DeploymentID))
 }
 
+// MatchesDeploymentID checks an optional exact selector by UUID value.
+func (q PreviewReleaseSelector) MatchesDeploymentID(id string) bool {
+	if q.DeploymentID == "" || q.DeploymentID == id {
+		return true
+	}
+	want, err := uuid.Parse(q.DeploymentID)
+	if err != nil || want == uuid.Nil {
+		return false
+	}
+	got, err := uuid.Parse(id)
+	return err == nil && got == want
+}
+
 type PreviewReleaseChoice struct {
 	App          string `json:"app"`
 	AppID        string `json:"app_id"`
@@ -75,7 +90,7 @@ func (r PreviewReleaseLookup) Matches(q PreviewReleaseSelector) bool {
 	if r.Status == PreviewReleaseFound {
 		p := r.Preview
 		if p == nil || !p.Valid() || p.CommitSHA != q.CommitSHA || q.App != "" && p.ParentApp != q.App ||
-			q.DeploymentID != "" && p.DeploymentID != q.DeploymentID || len(r.Choices) != 0 || r.More {
+			!q.MatchesDeploymentID(p.DeploymentID) || len(r.Choices) != 0 || r.More {
 			return false
 		}
 		slug, id, err := (PreviewURLInspection{URL: r.SourceURL}).DashboardDeployment()

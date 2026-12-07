@@ -434,6 +434,11 @@ func TestFollowPrivateFastAPIPreviewByCommit(t *testing.T) {
 		got.Preview.Verification.DeploymentID != latest.ID {
 		t.Fatalf("C did not have its own recorded FastAPI response: %+v", got)
 	}
+	compact := api.PreviewReleaseSelector{Repository: repo, CommitSHA: b, App: parent.Slug, DeploymentID: strings.ReplaceAll(failed.ID, "-", "")}
+	if !compact.Valid() || compact.DeploymentID == failed.ID {
+		t.Fatalf("expected a compact encoding of the tracked deployment: %+v", compact)
+	}
+	assertFailure(open(key, compact))
 	if got := open(outsiderKey, building.Next.Arguments); got.Status != api.PreviewReleaseNotFound {
 		t.Fatalf("unrelated connection saw the pinned preview: %+v", got)
 	}

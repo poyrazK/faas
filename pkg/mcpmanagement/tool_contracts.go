@@ -121,21 +121,23 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 	case name == openReleaseTool:
 		required = []string{"status"}
 		add("string", "status", "id", "app", "original_deployment_id", "source_url")
-		add("object", "observation", "repair", "inspect_preview", "next", "build_logs_next")
+		add("object", "observation", "repair", "inspect_preview", "next", "build_logs_next", "diagnose_failure")
 		props["preview_choices"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
 		add("boolean", "more")
 		props["choices"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
 		props["preview"] = map[string]any{"type": "object",
 			"required": []string{"parent_app", "parent_app_id", "preview_app", "preview_app_id", "pr_number", "deployment_id", "commit_sha", "status"},
 			"properties": map[string]any{
-				"deployment_id":  map[string]any{"type": "string"},
-				"commit_sha":     map[string]any{"type": "string"},
-				"status":         map[string]any{"type": "string"},
-				"build_id":       map[string]any{"type": "string"},
-				"build_status":   map[string]any{"type": "string"},
-				"build_logs":     map[string]any{"type": "object"},
-				"build_log_page": map[string]any{"type": "object"},
-				"verification":   map[string]any{"type": "object"},
+				"deployment_id":   map[string]any{"type": "string"},
+				"commit_sha":      map[string]any{"type": "string"},
+				"status":          map[string]any{"type": "string"},
+				"build_id":        map[string]any{"type": "string"},
+				"build_status":    map[string]any{"type": "string"},
+				"build_logs":      map[string]any{"type": "object"},
+				"readiness":       map[string]any{"type": "string", "enum": []string{"pending", "ready", "failed", "superseded"}},
+				"build_log_page":  map[string]any{"type": "object"},
+				"verification":    map[string]any{"type": "object"},
+				"failure_request": map[string]any{"type": "object"},
 			}}
 	case name == planDeploymentRebuildTool || name == applyDeploymentRebuildTool || name == getDeploymentRebuildTool:
 		required = []string{"id", "app", "original_deployment_id", "repository", "commit_sha", "source_root", "cache_mode", "traffic_percent", "status"}

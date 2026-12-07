@@ -149,8 +149,7 @@ func followGitPreview(q api.PreviewReleaseSelector, logs bool, cursor api.Previe
 				if jsonOutput && writePreviewFollowSummary(result, logs) != 0 {
 					return 1
 				}
-				if once || current.Preview != nil && current.Preview.Status == "live" &&
-					(current.Preview.Verification == nil || current.Preview.Verification.Verified) {
+				if once || current.Preview != nil && current.Preview.Succeeded() {
 					return 0
 				}
 				return 1

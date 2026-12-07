@@ -88,14 +88,30 @@ func showOpenPreview(client *api.Client, result api.ReleaseRebuildLookup, watch 
 		}
 	}
 	if jsonOutput {
-		return jsonOut(writeJSON(deploymentrebuild.OpenLookup(result)))
+		if code := jsonOut(writeJSON(deploymentrebuild.OpenLookup(result))); code != 0 {
+			return code
+		}
+	} else {
+		printOpenPreview(result.Preview, result.SourceURL)
 	}
-	printOpenPreview(result.Preview, result.SourceURL)
+	if watch && !result.Preview.Succeeded() {
+		return 1
+	}
 	return 0
 }
 
 func printOpenPreview(p *api.ReleasePreview, link string) {
-	PrintProgress(osStdout, "Preview %s · PR #%d · %s", p.PreviewApp, p.PRNumber, p.Status)
+	status := p.Status
+	if p.Status == "live" && p.Readiness != api.PreviewReadinessReady {
+		status = "Waiting for readiness"
+		switch p.Readiness {
+		case api.PreviewReadinessFailed:
+			status = "Readiness failed"
+		case api.PreviewReadinessSuperseded:
+			status = "Superseded"
+		}
+	}
+	PrintProgress(osStdout, "Preview %s · PR #%d · %s", p.PreviewApp, p.PRNumber, status)
 	PrintProgress(osStdout, "Deployment %s · commit %s", p.DeploymentID, p.CommitSHA)
 	if p.BuildID != "" {
 		PrintProgress(osStdout, "Build %s · %s", p.BuildID, p.BuildStatus)

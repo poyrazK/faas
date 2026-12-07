@@ -251,7 +251,7 @@ func (m *management) applyLocalDeploy(ctx context.Context, args applyArgs) (any,
 func (m *management) saveLocalDeployReceipt(p *releasePlan, receipt any) (any, error) {
 	p.localReceipt = receipt
 	if p.HostedFirstDeploy {
-		p.ExpiresAt = time.Now().Add(releasePlanTTL)
+		p.ExpiresAt = time.Now().Add(firstDeployReceiptTTL)
 	}
 	if err := m.persistPlans(); err != nil {
 		return nil, err

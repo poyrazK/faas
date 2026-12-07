@@ -160,7 +160,8 @@ deployment with `release_infrastructure_failed`. One-off commands such as
 
 From a GitHub checkout, run `gregale release follow --preview` after pushing a
 PR commit. The command reads the checkout's origin and full HEAD SHA and displays
-the current branch. The watch waits for a preview of that exact commit.
+the current branch. The watch waits for a preview of that exact commit to
+finish readiness, including any required browser check for its environment.
 
 ```sh
 gregale release follow --preview

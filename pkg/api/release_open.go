@@ -29,6 +29,15 @@ type ReleaseRebuildLookup struct {
 	Preview   *ReleasePreview        `json:"preview,omitempty"`
 }
 
+type PreviewReleaseReadiness string
+
+const (
+	PreviewReadinessPending    PreviewReleaseReadiness = "pending"
+	PreviewReadinessReady      PreviewReleaseReadiness = "ready"
+	PreviewReadinessFailed     PreviewReleaseReadiness = "failed"
+	PreviewReadinessSuperseded PreviewReleaseReadiness = "superseded"
+)
+
 type ReleasePreview struct {
 	ParentApp      string                       `json:"parent_app"`
 	ParentAppID    string                       `json:"parent_app_id"`
@@ -38,6 +47,7 @@ type ReleasePreview struct {
 	DeploymentID   string                       `json:"deployment_id"`
 	CommitSHA      string                       `json:"commit_sha"`
 	Status         string                       `json:"status"`
+	Readiness      PreviewReleaseReadiness      `json:"readiness,omitempty"`
 	BuildID        string                       `json:"build_id,omitempty"`
 	BuildStatus    string                       `json:"build_status,omitempty"`
 	BuildLogPage   *PreviewBuildLogPage         `json:"build_log_page,omitempty"`
@@ -53,10 +63,27 @@ type ReleasePreviewBuildLogs struct {
 
 func (p ReleasePreview) Terminal() bool {
 	switch p.Status {
-	case "live", "failed", "superseded", "cancelled", "deleted":
+	case "live":
+		return p.Readiness == PreviewReadinessReady || p.Readiness == PreviewReadinessFailed || p.Readiness == PreviewReadinessSuperseded
+	case "failed", "superseded", "cancelled", "deleted":
 		return true
 	}
 	return false
+}
+
+func (p ReleasePreview) Succeeded() bool {
+	return p.Status == "live" && p.Readiness == PreviewReadinessReady && (p.Verification == nil || p.Verification.Verified)
+}
+
+func (p ReleasePreview) validReadiness() bool {
+	switch p.Readiness {
+	case "": // Compatible with snapshots from older servers.
+		return true
+	case PreviewReadinessPending, PreviewReadinessReady, PreviewReadinessFailed, PreviewReadinessSuperseded:
+		return p.Status == "live"
+	default:
+		return false
+	}
 }
 
 // Matches identifies the same exact preview when reopening a link.
@@ -70,7 +97,7 @@ func (p ReleasePreview) Valid() bool {
 	slug, err := PRPreviewSlug(p.ParentApp, p.PRNumber)
 	return err == nil && slug == p.PreviewApp && ValidDeploymentResponseCheckID(p.ParentAppID) &&
 		ValidDeploymentResponseCheckID(p.PreviewAppID) && ValidDeploymentResponseCheckID(p.DeploymentID) &&
-		ValidSourceConfigurationCommit(p.CommitSHA) && p.Status != "" &&
+		ValidSourceConfigurationCommit(p.CommitSHA) && p.Status != "" && p.validReadiness() &&
 		(p.BuildID == "" || ValidDeploymentResponseCheckID(p.BuildID)) &&
 		(p.BuildLogs == nil || p.BuildID != "") &&
 		(p.Verification == nil || p.Verification.Matches(p.PreviewApp, p.CommitSHA, p.DeploymentID)) &&

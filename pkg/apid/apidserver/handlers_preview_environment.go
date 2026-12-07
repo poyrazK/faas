@@ -168,13 +168,11 @@ func (s *server) getPreviewEnvironmentStatus(w http.ResponseWriter, r *http.Requ
 
 func (s *server) previewEnvironmentReadiness(w http.ResponseWriter, ctx context.Context, environment state.PRPreviewEnvironment) (previewset.Result, []api.PreviewWorkloadVerification, *api.PreviewBrowserCheck, bool) {
 	set := environment.Set
-	result := previewset.EvaluateSet(set.PRNumber, set.RootAppID, environment.Members, set.SetupError)
-	checks, err := state.ReadNativePRPreviewWorkloadVerifications(ctx, s.store, set, environment.Members, s.platformHost())
+	result, checks, err := s.previewWorkloadReadiness(ctx, environment)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not read workload response checks"))
 		return result, nil, nil, false
 	}
-	result = state.ApplyPRPreviewWorkloadVerifications(result, set.PRNumber, checks)
 	browserStore, _ := s.store.(state.PreviewEnvironmentBrowserStore)
 	result, browser, err := state.ReadPreviewEnvironmentBrowserCheck(ctx, browserStore, set, environment.Members, result)
 	if err != nil && set.BrowserAdvisory {
@@ -186,6 +184,16 @@ func (s *server) previewEnvironmentReadiness(w http.ResponseWriter, ctx context.
 		return result, nil, nil, false
 	}
 	return result, checks, browser, true
+}
+
+func (s *server) previewWorkloadReadiness(ctx context.Context, environment state.PRPreviewEnvironment) (previewset.Result, []api.PreviewWorkloadVerification, error) {
+	set := environment.Set
+	result := previewset.EvaluateSet(set.PRNumber, set.RootAppID, environment.Members, set.SetupError)
+	checks, err := state.ReadNativePRPreviewWorkloadVerifications(ctx, s.store, set, environment.Members, s.platformHost())
+	if err != nil {
+		return result, nil, err
+	}
+	return state.ApplyPRPreviewWorkloadVerifications(result, set.PRNumber, checks), checks, nil
 }
 
 func previewEnvironmentNotFound(w http.ResponseWriter) {

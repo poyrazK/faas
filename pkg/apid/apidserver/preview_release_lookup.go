@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -68,7 +70,15 @@ func (s *server) lookupPreviewRelease(r *http.Request, acct state.Account, q api
 }
 
 func (s *server) lookupPinnedPreviewRelease(r *http.Request, acct state.Account, q api.PreviewReleaseSelector, allowed []string, out api.PreviewReleaseLookup, logs api.PreviewBuildLogCursor) (api.PreviewReleaseLookup, error) {
-	p, err := s.readReleasePreview(r, acct, "", q.DeploymentID, allowed, &q, true, logs)
+	id := q.DeploymentID
+	if u, err := uuid.Parse(id); err == nil && len(id) == 32 {
+		id = u.String()
+	}
+	p, err := s.readReleasePreview(r, acct, "", id, allowed, &q, true, logs)
+	if err == nil && p == nil && id != q.DeploymentID {
+		// Some stores retain compact IDs. The selector still checks UUID identity.
+		p, err = s.readReleasePreview(r, acct, "", q.DeploymentID, allowed, &q, true, logs)
+	}
 	if err != nil || p == nil || !slices.Contains(allowed, p.ParentAppID) {
 		return out, err
 	}

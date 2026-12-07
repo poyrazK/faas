@@ -4631,8 +4631,9 @@ approval is required, follow the review link and retry with the same arguments.
 If the deployment is pending, continue with the same ID and path. After
 acceptance, continuing can observe and verify the release without `apply`.
 The review is valid for 15 minutes. A native upload approval keeps its original
-plan available until the approval deadline. A bridge with persistent state can
-resume the same plan after restart.
+plan available until the approval deadline. Once accepted, the deployment receipt
+is available for 24 hours. A bridge with persistent state can resume the same
+plan after restart.
 
 The response includes the exact deployment and, if available, its preview URL.
 `verified` requires a successful owner-authorized response from that deployment.

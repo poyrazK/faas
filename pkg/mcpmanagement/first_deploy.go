@@ -30,6 +30,11 @@ type firstDeployResult struct {
 	Recovery             *Recovery                  `json:"recovery,omitempty"`
 }
 
+// Accepted first deployments can wait for build capacity for six hours, then
+// build and provision before the caller can verify their response. This lease
+// covers recovery of the exact receipt without extending review or approval.
+const firstDeployReceiptTTL = 24 * time.Hour
+
 func (m *management) continueFirstDeploy(ctx context.Context, args firstDeployArgs) (any, error) {
 	if args.Path == "" {
 		args.Path = "/"

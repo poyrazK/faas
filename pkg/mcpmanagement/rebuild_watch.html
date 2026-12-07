@@ -209,6 +209,7 @@
     const valid = next?.status === "preview_release" && p && slug.test(p.parent_app) && Number.isInteger(p.pr_number) && p.pr_number > 0 &&
       p.preview_app === "pr-" + p.pr_number + "-" + p.parent_app && isID(p.parent_app_id) && isID(p.preview_app_id) &&
       isID(p.deployment_id) && /^[a-f0-9]{40}$/.test(p.commit_sha) && /^[a-z_]+$/.test(p.status) &&
+      (!p.readiness || p.status === "live" && ["pending", "ready", "failed", "superseded"].includes(p.readiness)) &&
       (!p.build_id || isID(p.build_id)) && link?.protocol === "https:" && !link.username && !link.password && !link.search &&
       (link.pathname === exactPath && ["", "#preview-response"].includes(link.hash) ||
         link.pathname === "/dashboard/releases/" + p.deployment_id && !link.hash) &&
@@ -225,7 +226,9 @@
     node("choices").replaceChildren();
     refreshAllowed = true;
     node("title").textContent = "Preview release";
-    node("phase").textContent = {live: "Live", superseded: "Superseded", failed: "Failed", cancelled: "Cancelled"}[p.status] || pretty(p.status);
+    node("phase").textContent = p.status === "live" ?
+      ({ready: "Live", failed: "Readiness failed", superseded: "Superseded"}[p.readiness] || "Waiting for readiness") :
+      ({superseded: "Superseded", failed: "Failed", cancelled: "Cancelled"}[p.status] || pretty(p.status));
     node("details").hidden = false;
     node("app").textContent = p.preview_app + " · PR #" + p.pr_number;
     node("commit").textContent = p.commit_sha;
@@ -317,7 +320,8 @@
   }
 
   function previewTerminal(p) {
-    return ["live", "failed", "superseded", "cancelled", "deleted"].includes(p.status);
+    return p.status === "live" ? ["ready", "failed", "superseded"].includes(p.readiness) :
+      ["failed", "superseded", "cancelled", "deleted"].includes(p.status);
   }
 
   function renderPreviewBuildLogs(result) {

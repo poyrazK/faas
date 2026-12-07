@@ -115,6 +115,16 @@ func TestPrivatePreviewEnvironmentBrowserCheck(t *testing.T) {
 	must(err)
 	client := api.NewClient(customer.URL, token)
 	var failed api.PreviewBrowserCheck
+	assertReleaseReadiness := func(id string, want api.PreviewReleaseReadiness, terminal, succeeded bool) {
+		t.Helper()
+		link := api.PreviewDeploymentReviewURL("gregale.dev", backend.Slug, id)
+		result, err := client.ResolveReleaseRebuild(ctx, link, "", nil)
+		must(err)
+		p := result.Preview
+		if p == nil || p.DeploymentID != id || p.Readiness != want || p.Terminal() != terminal || p.Succeeded() != succeeded {
+			t.Fatalf("preview readiness for %s = %+v, want %s (terminal %v, succeeded %v)", id, p, want, terminal, succeeded)
+		}
+	}
 
 	get := func(phase string, ready bool) api.PreviewEnvironmentStatusResponse {
 		t.Helper()
@@ -192,6 +202,7 @@ func TestPrivatePreviewEnvironmentBrowserCheck(t *testing.T) {
 	get("building", false)
 	failed = run(broken, "101", 702, true)
 	afterFailure := get("failed", false)
+	assertReleaseReadiness(broken, api.PreviewReadinessFailed, true, false)
 	traceFixture := os.Getenv("GREGALE_TEST_BROWSER_ENVIRONMENT_LOG") != ""
 	var originalRequest *api.PreviewBrowserRequestFailure
 	if afterFailure.BrowserCheck == nil || afterFailure.BrowserCheck.ID != failed.ID ||
@@ -228,8 +239,15 @@ func TestPrivatePreviewEnvironmentBrowserCheck(t *testing.T) {
 	must(store.PinPRPreviewMembers(ctx, state.PRPreviewHead{InstallationID: set.InstallationID, RepoFullName: set.RepoFullName,
 		PRNumber: set.PRNumber, CommitSHA: set.CommitSHA}, map[string]string{frontend.ID: frontendHead}))
 	fixed := deploy(backend, 703)
+	assertReleaseReadiness(fixed, api.PreviewReadinessPending, false, false)
 	passed := run(fixed, "102", 703, false)
 	get("live", true)
+	_, err = pool.Exec(ctx, `update deployments set stage_state = '{"history":[{"name":"readiness","status":"running"}]}' where id = $1`, fixed)
+	must(err)
+	assertReleaseReadiness(fixed, api.PreviewReadinessPending, false, false)
+	_, err = pool.Exec(ctx, `update deployments set stage_state = '{"history":[{"name":"readiness","status":"completed"}]}' where id = $1`, fixed)
+	must(err)
+	assertReleaseReadiness(fixed, api.PreviewReadinessReady, true, true)
 	if passed.Workloads[0].CommitSHA != frontendHead || passed.Workloads[0].DeploymentID != web || passed.Workloads[1].DeploymentID != fixed {
 		t.Fatalf("browser observed the wrong releases: %+v", passed.Workloads)
 	}

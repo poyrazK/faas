@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -142,5 +143,27 @@ func TestFirstDeployMCPResumesPrivateFastAPIAfterRestart(t *testing.T) {
 	callTool(t, t.Context(), third, continueFirstDeployTool, observe, true)
 	if len(backend.keys) != 1 || response.checks != 2 {
 		t.Fatalf("native submissions=%d checks=%d", len(backend.keys), response.checks)
+	}
+}
+
+func TestAcceptedFirstDeployReceiptSurvivesReviewExpiry(t *testing.T) {
+	journal, _, _ := testStateStore(t)
+	id := strings.Repeat("a", 64)
+	options := Options{APIBase: "https://gregale.test", planStore: journal, planNamespace: "receipt-retention"}
+	plan := &releasePlan{ID: id, Action: "local_deploy", APIBase: options.APIBase, App: "alpha", Scope: api.DefaultEnvScope,
+		HostedFirstDeploy: true, ExpiresAt: time.Now().Add(-time.Minute)}
+	m := &management{opts: options, plans: map[string]*releasePlan{id: plan}}
+	if _, err := m.saveLocalDeployReceipt(plan, map[string]string{"plan_id": id}); err != nil {
+		t.Fatal(err)
+	}
+	if time.Until(plan.ExpiresAt) < (api.DeploymentQueuedBuildTimeoutSeconds+api.DeploymentStallTimeoutSeconds)*time.Second {
+		t.Fatalf("receipt may expire while the deployment is pending: %s", plan.ExpiresAt)
+	}
+	restarted := &management{opts: options, plans: make(map[string]*releasePlan)}
+	if err := restarted.restorePlans(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, receipt, err := restarted.firstDeployPlan(t.Context(), id); err != nil || receipt == nil {
+		t.Fatalf("accepted receipt not recovered: %v, %v", receipt, err)
 	}
 }

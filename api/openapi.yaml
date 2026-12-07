@@ -41200,13 +41200,39 @@ paths:
     get:
       tags: [deployments]
       operationId: resolveReleaseRebuild
-      summary: Open an exact PR preview or find saved rebuilds from a link.
-      description: An exact preview deployment link returns the authorized preview and its stored evidence. A GitHub pull request or rebuild link returns app-authorized rebuild choices. Supply an offered rebuild ID to select one against the same link.
+      summary: Open an exact PR preview or find saved rebuilds.
+      description: >-
+        Supply either url or both repo and commit_sha. A preview deployment link returns the authorized preview and its stored evidence.
+        A GitHub pull request or rebuild link returns app-authorized rebuild choices; supply an offered rebuild_id to select one against that link.
+        Commit lookup can be narrowed by app or deployment_id. When an exact preview is selected, supply both build_id and after_seq to resume its build output.
       parameters:
         - name: url
           in: query
-          required: true
           schema: { type: string, format: uri, maxLength: 4096 }
+        - name: repo
+          in: query
+          description: GitHub owner and repository name or HTTPS repository URL. Use with commit_sha.
+          schema: { type: string, maxLength: 1024 }
+        - name: commit_sha
+          in: query
+          description: Full commit SHA for commit lookup.
+          schema: { type: string, pattern: '^[a-f0-9]{40}$' }
+        - name: app
+          in: query
+          description: Optional parent app slug for commit lookup.
+          schema: { type: string }
+        - name: deployment_id
+          in: query
+          description: Optional exact preview deployment for commit lookup. Required when resuming build output by commit.
+          schema: { type: string, format: uuid }
+        - name: build_id
+          in: query
+          description: Exact build ID for an exact preview deployment. Use with after_seq.
+          schema: { type: string, format: uuid }
+        - name: after_seq
+          in: query
+          description: Last printed build log sequence as a decimal string. Use 0 to start at the oldest retained line.
+          schema: { type: string, pattern: '^(0|[1-9][0-9]{0,18})$' }
         - name: rebuild_id
           in: query
           schema: { type: string, format: uuid }
@@ -41223,10 +41249,14 @@ paths:
           description: The exact preview release or matching saved rebuild receipts.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ReleaseRebuildLookup' }
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ReleaseRebuildLookup'
+                  - $ref: '#/components/schemas/PreviewReleaseLookup'
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /v1/deployments/{id}/rebuilds:
@@ -137787,6 +137817,30 @@ components:
           type: array
           maxItems: 20
           items: { $ref: '#/components/schemas/ReleaseRebuildChoice' }
+    PreviewReleaseLookup:
+      type: object
+      required: [status, repo, commit_sha]
+      properties:
+        status: { type: string, enum: [waiting_for_preview, choose_preview, preview_release, not_found] }
+        repo: { type: string, description: Canonical GitHub owner and repository name. }
+        commit_sha: { type: string, pattern: '^[a-f0-9]{40}$' }
+        preview: { $ref: '#/components/schemas/ReleasePreview' }
+        preview_choices:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/PreviewReleaseChoice' }
+        more: { type: boolean }
+        source_url: { type: string, format: uri }
+    PreviewReleaseChoice:
+      type: object
+      required: [app, app_id, preview_app, pr_number, deployment_id, status]
+      properties:
+        app: { type: string }
+        app_id: { type: string, format: uuid }
+        preview_app: { type: string }
+        pr_number: { type: integer, minimum: 1 }
+        deployment_id: { type: string, format: uuid }
+        status: { type: string }
     ReleasePreview:
       type: object
       required: [parent_app, parent_app_id, preview_app, preview_app_id, pr_number, deployment_id, commit_sha, status]
@@ -137801,11 +137855,36 @@ components:
         status: { type: string }
         build_id: { type: string, format: uuid }
         build_status: { type: string }
+        readiness:
+          type: string
+          enum: [pending, ready, failed, superseded]
+          description: Completion of readiness and any required environment browser check for this deployment. Present for a live deployment.
         build_logs: { $ref: '#/components/schemas/ReleasePreviewBuildLogs' }
+        build_log_page: { $ref: '#/components/schemas/PreviewBuildLogPage' }
         verification: { $ref: '#/components/schemas/PreviewVerificationResponse' }
         failure_request:
           description: Exact retained request behind the recorded failed response, when the caller can read its diagnostics.
           $ref: '#/components/schemas/PreviewRequestLookup'
+    PreviewBuildLogPage:
+      type: object
+      required: [build_id, status, lines, after_seq, next_after_seq, more]
+      properties:
+        build_id: { type: string, format: uuid }
+        status: { type: string, enum: [available, unavailable] }
+        lines:
+          type: array
+          maxItems: 16
+          items: { $ref: '#/components/schemas/PreviewBuildLogLine' }
+        after_seq: { type: string, pattern: '^(0|[1-9][0-9]{0,18})$' }
+        next_after_seq: { type: string, pattern: '^(0|[1-9][0-9]{0,18})$' }
+        more: { type: boolean }
+    PreviewBuildLogLine:
+      type: object
+      required: [seq, line]
+      properties:
+        seq: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+        line: { type: string, maxLength: 1024 }
+        truncated: { type: boolean }
     ReleasePreviewBuildLogs:
       type: object
       required: [lines, truncated]
