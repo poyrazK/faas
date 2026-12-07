@@ -7,6 +7,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -160,8 +162,9 @@ func cmdSecretGroupGet(args []string) int {
 	}
 	_, _ = fmt.Fprintf(osStdout, "Secret group %s (%d of %d keys)\n", group.Group.Name, len(group.Values), group.KeyLimit)
 	for _, value := range group.Values {
-		_, _ = fmt.Fprintf(osStdout, "  %s  v%d  updated %s\n", value.Key, value.Version, value.UpdatedAt)
+		_, _ = fmt.Fprintf(osStdout, "  %s  v%d  updated %s%s\n", value.Key, value.Version, value.UpdatedAt, secretValueAgeSuffix(value.ValueChangedAt, time.Now()))
 	}
+	printGroupRotationDue(ctx, client, org, group.Group.Name)
 	if len(links.Links) == 0 {
 		_, _ = fmt.Fprintf(osStdout, "Not linked. Link it with: gregale secret-group link %s --project P --env E\n", group.Group.Name)
 		return 0
@@ -227,7 +230,7 @@ func cmdSecretGroupDelete(args []string) int {
 
 func cmdSecretGroupWrite(args []string, rotate bool) int {
 	var fromStdin, restart, undo *bool
-	var file *string
+	var file, rotateEvery *string
 	verb := "set"
 	if rotate {
 		verb = "rotate"
@@ -236,6 +239,7 @@ func cmdSecretGroupWrite(args []string, rotate bool) int {
 		fromStdin = fs.Bool("from-stdin", false, "read KEY=VALUE pairs from stdin (one per line)")
 		file = fs.String("file", "", "read KEY=VALUE pairs from a private file")
 		restart = fs.Bool("restart", false, "restart every linked app still running an older value")
+		rotateEvery = fs.String("rotate-every", "", "also set a rotation policy for each key, such as 90d")
 		if rotate {
 			undo = fs.Bool("undo", false, "restore each named key's previous value instead of setting a new one")
 		}
@@ -244,11 +248,18 @@ func cmdSecretGroupWrite(args []string, rotate bool) int {
 		return secretGroupUsageErr()
 	}
 	if undo != nil && *undo {
+		if *rotateEvery != "" {
+			return printErr("Invalid --rotate-every", errors.New("--undo restores earlier values and sets no rotation policy; run gregale secrets rotation set separately"))
+		}
 		return secretGroupUndo(org, positional, *restart)
 	}
 	pairs, err := projectSecretPairs(positional[1:], *fromStdin, *file)
 	if err != nil {
 		return printErr("Invalid secret input", err)
+	}
+	rotateDays, err := parseRotateEveryFlag(*rotateEvery)
+	if err != nil {
+		return printErr("Invalid --rotate-every", err)
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -268,18 +279,30 @@ func cmdSecretGroupWrite(args []string, rotate bool) int {
 		}
 		written = append(written, out)
 	}
-	receipt, err := secretGroupWriteReceipt(client, org, name, written, *restart)
+	// The values are stored: restart and report them before the rotation
+	// policy, so a policy that fails never leaves linked apps on the old value.
+	receipt, err := secretGroupWriteReceipt(context.Background(), client, org, name, written, *restart)
 	if err != nil {
 		return printErr("Stored, but could not finish the receipt", err)
 	}
 	if jsonOutput {
-		return jsonOut(writeJSON(receipt))
+		if code := jsonOut(writeJSON(receipt)); code != 0 {
+			return code
+		}
+	} else {
+		for _, out := range written {
+			_, _ = fmt.Fprintf(osStdout, "Set %s in %s (v%d).\n", out.Value.Key, out.Group, out.Value.Version)
+		}
+		printSecretGroupReach(receipt.Reach, receipt.Restarted)
 	}
-	for _, out := range written {
-		_, _ = fmt.Fprintf(osStdout, "Set %s in %s (v%d).\n", out.Value.Key, out.Group, out.Value.Version)
+	if rotateDays == 0 {
+		return 0
 	}
-	printSecretGroupReach(receipt.Reach, receipt.Restarted)
-	return 0
+	keys := make([]string, len(pairs))
+	for i, pair := range pairs {
+		keys[i] = pair.Key
+	}
+	return setRotationPolicies(context.Background(), client, org, api.SecretRotationTarget{Group: name}, keys, rotateDays)
 }
 
 // secretGroupReceipt is set's and rotate's JSON: the written keys, every app
@@ -293,8 +316,7 @@ type secretGroupReceipt struct {
 // secretGroupWriteReceipt reads what the group reaches and, with restart,
 // restarts each app that still runs an older value, once per app, through the
 // fresh restart path that re-reads runtime configuration.
-func secretGroupWriteReceipt(client *api.Client, org, name string, written []api.SecretGroupValueResponse, restart bool) (secretGroupReceipt, error) {
-	ctx := context.Background()
+func secretGroupWriteReceipt(ctx context.Context, client *api.Client, org, name string, written []api.SecretGroupValueResponse, restart bool) (secretGroupReceipt, error) {
 	receipt := secretGroupReceipt{Written: written}
 	reach, err := client.SecretGroupReach(ctx, org, name)
 	if err != nil {
@@ -341,6 +363,12 @@ func printSecretGroupReach(reach []api.SecretGroupReachApp, restarted []string) 
 			stale++
 		}
 		_, _ = fmt.Fprintf(osStdout, "  %s (scope %s): %s\n", app.App, app.Scope, status)
+		if len(app.OverriddenKeys) > 0 {
+			// Prod hunt r106: the app's own value wins over the group's, so
+			// "up to date" alone claimed a rotation reached it.
+			_, _ = fmt.Fprintf(osStdout, "    keeps its own value for %s; the group's value does not reach it (gregale env unset %s KEY --env %s to use the group's)\n",
+				strings.Join(app.OverriddenKeys, ", "), app.App, app.Scope)
+		}
 	}
 	if stale > 0 {
 		_, _ = fmt.Fprintln(osStdout, "They pick up the new value at their next boot; pass --restart to restart them now.")
@@ -468,7 +496,7 @@ func secretGroupUndo(org string, positional []string, restart bool) int {
 		restored = append(restored, out)
 		written = append(written, api.SecretGroupValueResponse{Group: out.Group, Value: out.Value})
 	}
-	receipt, err := secretGroupWriteReceipt(client, org, name, written, restart)
+	receipt, err := secretGroupWriteReceipt(context.Background(), client, org, name, written, restart)
 	if err != nil {
 		return printErr("Restored, but could not finish the receipt", err)
 	}

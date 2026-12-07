@@ -6,6 +6,7 @@
  * Metadata of one key of a secret group. The value is write-only.
  */
 export type SecretGroupValue = {
+  value_changed_at?: string;
   key: string;
   /**
    * Increases on every change of this group key.

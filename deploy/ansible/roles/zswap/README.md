@@ -13,6 +13,7 @@ VM take longer (pages fault back in), but still avoid a snapshot restore.
 |---|---|
 | zswap on, `lz4`, pool ≤ `faas_zswap_max_pool_percent` of RAM, no shrinker | `faas-zswap.service` → `/usr/local/sbin/faas-zswap-setup` |
 | A swapfile that only provides zswap's slots (`faas_zswap_swapfile`, `faas_zswap_swapfile_size_mb`) | written once, never written again |
+| Optionally a second slots-only swapfile (`faas_zswap_slots_swapfile`, `faas_zswap_slots_swapfile_size_mb`), for sandbox nodes (ADR-20261205174347 §5.2) | written once, never written again |
 | `memory.zswap.writeback=0` on `faas-tenant.slice`: tenant memory never reaches the disk | `faas-zswap-setup` |
 | `MemoryZSwapMax=faas_zswap_tenant_max` on `faas-tenant.slice` | `faas-tenant.slice.d/80-faas-zswap.conf` |
 | `MemorySwapMax=0` on `faas-cp.slice`, `faas-cp-build.slice`, `system.slice`, `user.slice` and `init.scope` (PID 1) | `80-faas-noswap.conf` drop-ins |
@@ -25,6 +26,15 @@ systemd 253+; the role asserts both.
 Watch it on the **faas frozen tier and quiet pause** dashboard
 (`schedd_frozen_compress_total`, zswap pool size) and in
 `docs/runbooks/FaasFrozenTier.md`.
+
+## More slots
+
+A swapfile's size is fixed once the role writes it. To give a host more
+slots, set `faas_zswap_slots_swapfile_size_mb` (sandbox nodes get it from
+`faas_zswap_sandbox_nodes` in `group_vars/compute_nodes/zswap.yml`) rather
+than growing the first file: growing needs `swapoff`, which pulls every
+compressed page back into RAM. To change the slots file's size, wait until
+no VM is frozen, `swapoff` it, delete it, and run the role again.
 
 ## Turning it off
 

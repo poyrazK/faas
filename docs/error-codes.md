@@ -1064,6 +1064,26 @@ HTTP 400 Bad Request · Env var not set
 
 See [Environment variables](env.md).
 
+### `environment_change_held`
+
+HTTP 409 Conflict · Release waits for approval; Release was not approved
+
+Deploy it again to ask for approval, or ask an owner or admin to give it traffic.
+
+### `environment_change_not_pending`
+
+HTTP 409 Conflict · Change is not pending
+
+### `environment_change_self_approval`
+
+HTTP 403 Forbidden · Cannot decide your own change
+
+### `environment_change_session_required`
+
+HTTP 403 Forbidden · Sign in to decide
+
+Decide with your own `gregale login`, or open the change's page.
+
 ### `environment_cleanup_pending`
 
 HTTP 409 Conflict · Environment cleanup in progress
@@ -1811,6 +1831,10 @@ HTTP 401 Unauthorized · JWT bearer token required
 HTTP 401 Unauthorized · JWT signature invalid
 
 ## L
+
+### `layer_lost`
+
+HTTP 409 Conflict · App layer lost before upload
 
 ### `log_archive_degraded`
 
@@ -2816,6 +2840,12 @@ HTTP 402 Payment Required · Plan does not unlock private network attachments
 
 See [Networking](networking.md).
 
+### `plan_project_registry_credential_quota`
+
+HTTP 413 Request Entity Too Large · Per-project registry credential quota reached
+
+See [Registry credentials](registry-credentials.md).
+
 ### `plan_public_auth_basic_not_allowed`
 
 HTTP 402 Payment Required · Basic public-URL auth is not available on this plan
@@ -3156,7 +3186,7 @@ HTTP 409 Conflict · Protected environment; Protected environment approval requi
 
 Change it in the source environment and promote, or run `gregale project apply` and approve the plan. Deleting or rotating a secret stays open for incident response.
 
-Run `gregale project apply` or `gregale project promote` and approve the plan, or deploy with no traffic to stage the release.
+Deploy the app instead to ask for approval, or ask an owner or admin.
 
 ### `project_environment_config_changed`
 
@@ -3418,6 +3448,10 @@ See [Authentication](auth.md), [Account and organization management](account.md)
 
 HTTP 409 Conflict · Variable already set
 
+### `redis_bound_other_environment`
+
+HTTP 409 Conflict · Cache bound to another environment
+
 ### `redis_cache_bound`
 
 HTTP 409 Conflict · Cache is still bound
@@ -3430,9 +3464,25 @@ HTTP 409 Conflict · Redis cache is larger than the plan allows
 
 HTTP 409 Conflict · Redis cache change in progress
 
+### `redis_not_bound`
+
+HTTP 409 Conflict · Cache not bound
+
+### `redis_read_only_unavailable`
+
+HTTP 409 Conflict · Read-only sessions not available
+
+Connect without --read-only using a key with deploy:write.
+
 ### `registry_credential_not_found`
 
 HTTP 400 Bad Request · Registry credential not set
+
+See [Registry credentials](registry-credentials.md).
+
+### `registry_image_unavailable`
+
+HTTP 422 Unprocessable Entity · An image cannot be pulled
 
 See [Registry credentials](registry-credentials.md).
 
@@ -3853,6 +3903,12 @@ HTTP 409 Conflict · Reference conflict
 HTTP 403 Forbidden · Suppression limit reached
 
 See [Environment variables](env.md).
+
+### `secret_rotation_policy_limit`
+
+HTTP 403 Forbidden · Rotation policy limit reached
+
+See [Secrets](secrets.md#rotation).
 
 ### `secret_scan_strict`
 

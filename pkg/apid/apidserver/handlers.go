@@ -1023,7 +1023,7 @@ func (s *server) createImageDeployment(w http.ResponseWriter, r *http.Request, a
 	if activityOutboxID > 0 {
 		s.deliverOrgActivityOutbox(r.Context(), activityOutboxID)
 	}
-	s.auditDeploymentSchedule(r, acct, app, d, scheduleResult)
+	s.auditDeploymentSchedule(r, acct, app, d, sched, scheduleResult)
 	notifyAndAuditDeployment(r, s, acct, app, d, prev, &req)
 	writeJSON(w, http.StatusAccepted, s.deploymentResponse(r.Context(), d, app))
 }

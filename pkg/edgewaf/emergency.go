@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
@@ -20,6 +21,7 @@ import (
 
 	coreruleset "github.com/corazawaf/coraza-coreruleset/v4"
 	"github.com/corazawaf/coraza/v3"
+	"github.com/corazawaf/coraza/v3/types"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gateway"
@@ -35,7 +37,10 @@ type EmergencyMatch struct {
 // EmergencyEngine is a compiled emergency rule set. The zero value and nil
 // match nothing.
 type EmergencyEngine struct {
-	waf    coraza.WAF
+	waf coraza.WAF
+	// rawWAF holds the phase-2 rules for the raw pass over a body past the
+	// parsed check's bound (amendment 7); nil without phase-2 rules.
+	rawWAF coraza.WAF
 	byID   map[int]api.EdgeWAFEmergencyRule
 	active int
 	// activeIDs are the GM ids of the rules in observe or block, and
@@ -65,7 +70,7 @@ func CompileEmergency(set api.EdgeWAFEmergencyRuleSet) (*EmergencyEngine, error)
 		return nil, errors.New(prob.Detail)
 	}
 	e := &EmergencyEngine{byID: map[int]api.EdgeWAFEmergencyRule{}}
-	var rules []string
+	var rules, bodyRules []string
 	for _, r := range set.Rules {
 		phase, err := api.EdgeWAFEmergencyRuleFrame(r)
 		if err != nil {
@@ -82,6 +87,7 @@ func CompileEmergency(set api.EdgeWAFEmergencyRuleSet) (*EmergencyEngine, error)
 		e.activeIDs = append(e.activeIDs, r.ID)
 		if phase == 2 {
 			e.bodyIDs = append(e.bodyIDs, r.ID)
+			bodyRules = append(bodyRules, r.Rule)
 		}
 		if r.Mode == api.EdgeWAFEmergencyModeBlock {
 			e.blockIDs = append(e.blockIDs, r.ID)
@@ -96,6 +102,11 @@ func CompileEmergency(set api.EdgeWAFEmergencyRuleSet) (*EmergencyEngine, error)
 		return nil, err
 	}
 	e.waf = waf
+	if len(bodyRules) > 0 {
+		if e.rawWAF, err = newEmergencyRawWAF(bodyRules, engine); err != nil {
+			return nil, err
+		}
+	}
 	return e, nil
 }
 
@@ -108,7 +119,33 @@ func newEmergencyWAF(rules []string) (coraza.WAF, error) {
 	return newEmergencyWAFWith(rules, engine)
 }
 
+// emergencyBodyAsRaw makes the emergency engine see every body it does not
+// parse as JSON, a form or multipart as raw text in REQUEST_BODY. An XML
+// body is read raw instead of parsed (coraza.conf-recommended's rule 200000
+// picks the XML parser, which drops every value of a body with one syntax
+// error, so a stray end tag would hide a payload), and a body under a
+// Content-Type no parser claims (text/plain, octet-stream, none) gets
+// REQUEST_BODY set as well. Rules read such bodies through REQUEST_BODY;
+// t:htmlEntityDecode undoes XML entities. Only the emergency engine does
+// this: customers' kind=waf rules keep CRS's parsing.
+const emergencyBodyAsRaw = `SecRule REQUEST_HEADERS:Content-Type "@rx ^(?:application/(?:[a-z0-9.+-]*\+)?xml|text/xml)" "id:200100,phase:1,t:none,t:lowercase,pass,nolog,ctl:requestBodyProcessor=RAW"
+SecAction "id:200101,phase:1,pass,nolog,ctl:forceRequestBodyVariable=On"`
+
+// emergencyRawBody makes every body raw text in REQUEST_BODY, whatever its
+// Content-Type, for the raw pass over a body past the parsed check's bound
+// (amendment 7): one value per rule, however many fields the body has.
+const emergencyRawBody = `SecAction "id:200102,phase:1,pass,nolog,ctl:requestBodyProcessor=RAW"`
+
 func newEmergencyWAFWith(rules []string, opts engineOptions) (coraza.WAF, error) {
+	return newEmergencyWAFBody(rules, opts, api.EdgeWAFMaxInlineBodyBytes, emergencyBodyAsRaw)
+}
+
+// newEmergencyRawWAF compiles the phase-2 rules for the raw pass.
+func newEmergencyRawWAF(rules []string, opts engineOptions) (coraza.WAF, error) {
+	return newEmergencyWAFBody(rules, opts, api.EdgeWAFEmergencyMaxBodyBytes, emergencyRawBody)
+}
+
+func newEmergencyWAFBody(rules []string, opts engineOptions, bodyLimit int, bodyDirectives string) (coraza.WAF, error) {
 	directives := fmt.Sprintf(`Include @coraza.conf-recommended
 SecRuleEngine DetectionOnly
 SecAuditEngine Off
@@ -116,7 +153,7 @@ SecResponseBodyAccess Off
 SecRequestBodyLimit %d
 SecRequestBodyInMemoryLimit %d
 SecRequestBodyLimitAction ProcessPartial
-%s`, api.EdgeWAFMaxInlineBodyBytes, api.EdgeWAFMaxInlineBodyBytes, opts.rules(strings.Join(rules, "\n")))
+%s`, bodyLimit, bodyLimit, opts.rules(bodyDirectives+"\n"+strings.Join(rules, "\n")))
 	waf, err := coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(coreruleset.FS).WithDirectives(directives))
 	if err != nil {
 		return nil, fmt.Errorf("compile WAF emergency rules: %w", err)
@@ -141,16 +178,35 @@ func (e *EmergencyEngine) Check(s gateway.WAFSample, exclude []string) ([]Emerge
 	// A body that fails to process must not lose what the phases that ran
 	// matched: a header match of a block rule still refuses the request.
 	procErr := processRequest(tx, s)
-	var out []EmergencyMatch
+	return e.matches(tx, exclude, nil), procErr
+}
+
+// CheckRawBody runs the phase-2 rules over body as one raw value (amendment
+// 7), adding their matches to found. Only the body is given, so the
+// header and URI parts of the rules, already scored by Check, cannot match
+// twice.
+func (e *EmergencyEngine) CheckRawBody(s gateway.WAFSample, body []byte, exclude []string, found []EmergencyMatch) ([]EmergencyMatch, error) {
+	if e == nil || e.rawWAF == nil || len(body) == 0 {
+		return found, nil
+	}
+	tx := e.rawWAF.NewTransactionWithID(rxTransactionID(s.AppID, txSeq.Add(1)))
+	defer func() { _ = tx.Close() }()
+	raw := gateway.WAFSample{AppID: s.AppID, Method: s.Method, Host: s.Host, URI: "/", Proto: s.Proto, Header: http.Header{}, ClientIP: s.ClientIP, Body: body}
+	procErr := processRequest(tx, raw)
+	return e.matches(tx, exclude, found), procErr
+}
+
+// matches adds tx's matches of active rules not in exclude to found, once
+// per rule.
+func (e *EmergencyEngine) matches(tx types.Transaction, exclude []string, found []EmergencyMatch) []EmergencyMatch {
 	for _, m := range tx.MatchedRules() {
-		id := m.Rule().ID()
-		r, ok := e.byID[id]
-		if !ok || slices.Contains(exclude, r.ID) || slices.ContainsFunc(out, func(x EmergencyMatch) bool { return x.Rule.ID == r.ID }) {
+		r, ok := e.byID[m.Rule().ID()]
+		if !ok || slices.Contains(exclude, r.ID) || slices.ContainsFunc(found, func(x EmergencyMatch) bool { return x.Rule.ID == r.ID }) {
 			continue
 		}
-		out = append(out, EmergencyMatch{Rule: r, UUID: api.EdgeWAFEmergencyRuleUUID(r.ID)})
+		found = append(found, EmergencyMatch{Rule: r, UUID: api.EdgeWAFEmergencyRuleUUID(r.ID)})
 	}
-	return out, procErr
+	return found
 }
 
 // EmergencyRules holds the compiled WAF emergency rule set. The runtime
@@ -252,13 +308,19 @@ func (i *Inspector) CheckEmergency(s gateway.WAFSample, exclude []string) gatewa
 	if e.Active() == 0 {
 		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineClean}
 	}
+	// The parsed check scores the bounded prefix; a body past it is also
+	// scanned raw, whole up to EdgeWAFEmergencyMaxBodyBytes (amendment 7).
+	full := s.Body[:min(len(s.Body), api.EdgeWAFEmergencyMaxBodyBytes)]
 	if len(s.Body) > api.EdgeWAFMaxInlineBodyBytes {
 		s.Body, s.BodyTruncated = s.Body[:api.EdgeWAFMaxInlineBodyBytes], true
 	}
 	if b, cut := boundBodyFields(s.Body, s.Header.Get("Content-Type"), api.EdgeWAFMaxInlineBodyFields); cut {
 		s.Body, s.BodyTruncated = b, true
 	}
-	estimate := estimateEmergency()
+	if len(full) == len(s.Body) {
+		full = nil
+	}
+	estimate := estimateEmergency() + estimateEmergencyRawMsPerKiB*float64(len(full))/1024
 	network := emergencyNetworkKey(s.AppID, s.ClientIP)
 	// A network over its share of the app's budget or, while every slot is
 	// busy, of the slots is refused, not waved through, while a block rule
@@ -268,7 +330,8 @@ func (i *Inspector) CheckEmergency(s gateway.WAFSample, exclude []string) gatewa
 		return gateway.WAFEmergencyResult{Outcome: gateway.WAFInlineSkipped, SkipReason: gateway.WAFInlineSkipNetworkBudget,
 			Refuse: anyNotExcluded(e.blockIDs, exclude)}
 	}
-	if reason := i.admitEmergency(s.AppID, network, estimate); reason != "" {
+	adm := i.admitEmergencyKeys(s.AppID, emergencyKeys{network: network, aggregate: emergencyAggregateKey(s.AppID, s.ClientIP)}, estimate)
+	if reason := adm.reason; reason != "" {
 		if reason == gateway.WAFInlineSkipNetworkBudget {
 			return refuseNetwork()
 		}
@@ -278,7 +341,7 @@ func (i *Inspector) CheckEmergency(s gateway.WAFSample, exclude []string) gatewa
 	tenant := inlineTenant(s)
 	ok, overShare, overNetwork := i.emergencySlots.acquireFor(tenant, network, i.inlineWait)
 	if !ok {
-		i.settleEmergency(s.AppID, network, estimate, 0)
+		i.settleEmergency(s.AppID, adm, estimate, 0)
 		if overNetwork {
 			return refuseNetwork()
 		}
@@ -291,8 +354,15 @@ func (i *Inspector) CheckEmergency(s gateway.WAFSample, exclude []string) gatewa
 	defer i.emergencySlots.releaseFor(tenant, network)
 	checkStart := time.Now()
 	matches, err := e.Check(s, exclude)
-	i.settleEmergency(s.AppID, network, estimate, time.Since(checkStart))
-	return emergencyResult(matches, err, time.Since(start).Seconds())
+	if full != nil {
+		var rawErr error
+		matches, rawErr = e.CheckRawBody(s, full, exclude, matches)
+		err = errors.Join(err, rawErr)
+	}
+	i.settleEmergency(s.AppID, adm, estimate, time.Since(checkStart))
+	res := emergencyResult(matches, err, time.Since(start).Seconds())
+	res.Spare = adm.spare
+	return res
 }
 
 // emergencyResult is a check's outcome. Matches win over an error: an error
@@ -314,35 +384,125 @@ func emergencyResult(matches []EmergencyMatch, err error, seconds float64) gatew
 	return out
 }
 
-// admitEmergency charges the check to the client network's share (when the
-// client address is known) and then to the app's budget, and returns ""
-// when it may run, else the skip reason. A network over its share is
-// stopped before it spends the app's budget; a check the app's budget
-// refuses gives the network back its charge.
-func (i *Inspector) admitEmergency(appID, network string, estimateMs float64) string {
-	i.emergencyMu.Lock()
-	defer i.emergencyMu.Unlock()
-	now := i.now()
-	if network != "" && !i.emergencyNetworkBudgets.admit(network, now, estimateMs) {
-		return gateway.WAFInlineSkipNetworkBudget
-	}
-	if !i.emergencyBudgets.admit(appID, now, estimateMs) {
-		if network != "" {
-			i.emergencyNetworkBudgets.settle(network, now, estimateMs, 0)
-		}
-		return gateway.WAFInlineSkipBudget
-	}
-	return ""
+// emergencyKeys are a check's client budget keys: its network (/24, IPv6
+// /48) and, for IPv6, the /32 holding it ("" otherwise).
+type emergencyKeys struct {
+	network, aggregate string
 }
 
-func (i *Inspector) settleEmergency(appID, network string, estimateMs float64, took time.Duration) {
+// emergencyAdmission is an admitted check's charges, for settle: reason is
+// "" when the check may run, else why it is skipped.
+type emergencyAdmission struct {
+	reason             string
+	network, aggregate string
+	// spare: the node's spare budget paid, not the app's (amendment 8).
+	spare bool
+}
+
+// admitEmergency is admitEmergencyKeys for a check with no IPv6 /32.
+func (i *Inspector) admitEmergency(appID, network string, estimateMs float64) string {
+	return i.admitEmergencyKeys(appID, emergencyKeys{network: network}, estimateMs).reason
+}
+
+// admitEmergencyKeys charges the check to the client network's share (when
+// the client address is known), while the app is under pressure to its
+// IPv6 /32's (a fixed EdgeWAFEmergencyIPv6AggregateNetworks networks' worth
+// of the usual share, not the fair split: a /32 of real users stays well
+// clear of it whatever floods the app, and it keeps the /32 out of the
+// fair share's network count), and then to the app's budget or, once that
+// is spent, to the gateway's spare budget. A network or /32 over its share
+// is stopped before it
+// spends the app's budget; a check refused later gives back what it was
+// charged.
+func (i *Inspector) admitEmergencyKeys(appID string, k emergencyKeys, estimateMs float64) emergencyAdmission {
 	i.emergencyMu.Lock()
 	defer i.emergencyMu.Unlock()
 	now := i.now()
-	i.emergencyBudgets.settle(appID, now, estimateMs, took)
-	if network != "" {
-		i.emergencyNetworkBudgets.settle(network, now, estimateMs, took)
+	var adm emergencyAdmission
+	if k.network != "" {
+		if !i.emergencyNetworkBudgets.admitAt(k.network, now, estimateMs, i.emergencyNetworkShare(appID, k.network, now)) {
+			return emergencyAdmission{reason: gateway.WAFInlineSkipNetworkBudget}
+		}
+		adm.network = k.network
 	}
+	if k.aggregate != "" && emergencyUnderPressure(i.emergencyBudgets.balance(appID, now)) {
+		if !i.emergencyAggregateBudgets.admit(k.aggregate, now, estimateMs) {
+			i.refundEmergency(adm, now, estimateMs)
+			return emergencyAdmission{reason: gateway.WAFInlineSkipNetworkBudget}
+		}
+		adm.aggregate = k.aggregate
+	}
+	if !i.emergencyBudgets.admit(appID, now, estimateMs) {
+		if !i.emergencySpare.admit(now, estimateMs) {
+			i.refundEmergency(adm, now, estimateMs)
+			return emergencyAdmission{reason: gateway.WAFInlineSkipBudget}
+		}
+		adm.spare = true
+	}
+	return adm
+}
+
+// refundEmergency gives a refused check's network charges back. Called with
+// emergencyMu held.
+func (i *Inspector) refundEmergency(adm emergencyAdmission, now time.Time, estimateMs float64) {
+	i.settleNetworks(adm, now, estimateMs, 0)
+}
+
+// settleNetworks trues up a check's network and /32 charges. Called with
+// emergencyMu held.
+func (i *Inspector) settleNetworks(adm emergencyAdmission, now time.Time, estimateMs float64, took time.Duration) {
+	if adm.network != "" {
+		i.emergencyNetworkBudgets.settle(adm.network, now, estimateMs, took)
+	}
+	if adm.aggregate != "" {
+		i.emergencyAggregateBudgets.settle(adm.aggregate, now, estimateMs, took)
+	}
+}
+
+// emergencyNetworkShare is network's share of appID's emergency budget: the
+// usual fifth or, while the app is under pressure and the network is one
+// of the app's active networks, its fair share of the app's rate among them
+// (amendment 6). A flood spread over many networks is then refused network
+// by network before it spends the checks of the app's lighter clients, and
+// a network sending too little to count keeps the usual fifth. Called with
+// emergencyMu held.
+func (i *Inspector) emergencyNetworkShare(appID, network string, now time.Time) budgetRate {
+	act := i.emergencyActive.seen(appID, network, now)
+	if !act.counted || !emergencyUnderPressure(i.emergencyBudgets.balance(appID, now)) {
+		return emergencyNetworkRate
+	}
+	return fairNetworkRate(act.active, act.lightPerSecond*estimateEmergency())
+}
+
+// settleEmergency trues up the budgets admission charged to the measured
+// time (zero for a check that did not run).
+func (i *Inspector) settleEmergency(appID string, adm emergencyAdmission, estimateMs float64, took time.Duration) {
+	i.emergencyMu.Lock()
+	defer i.emergencyMu.Unlock()
+	now := i.now()
+	if adm.spare {
+		i.emergencySpare.settle(now, estimateMs, float64(took)/float64(time.Millisecond))
+	} else {
+		i.emergencyBudgets.settle(appID, now, estimateMs, took)
+	}
+	i.settleNetworks(adm, now, estimateMs, took)
+}
+
+// emergencyAggregateKey is the budget key of an IPv6 client's /32 on the
+// app, "" for IPv4 or an unknown address (amendment 8).
+func emergencyAggregateKey(appID, clientIP string) string {
+	addr, err := netip.ParseAddr(clientIP)
+	if err != nil {
+		return ""
+	}
+	if addr = addr.Unmap(); addr.Is4() {
+		return ""
+	}
+	prefix, err := addr.Prefix(api.EdgeWAFEmergencyIPv6AggregatePrefixBits)
+	if err != nil {
+		return ""
+	}
+	return appID + "|" + prefix.String()
 }
 
 // emergencyNetworkKey is the budget key of the client's network on the

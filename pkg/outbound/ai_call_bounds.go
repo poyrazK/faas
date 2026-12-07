@@ -174,5 +174,5 @@ func (h *Handler) settleUnansweredAICall(ctx context.Context, integration Integr
 	usage.Model, usage.Known = settlement.requestModel, false
 	span.SetAttributes(attribute.Bool("gregale.ai.usage_estimated", true))
 	h.recordSettledAIUsage(ctx, integration, appID, settlement,
-		settledAIUsage{usage: usage, outcome: AIUsageOutcomeUnknown, cost: settlement.reserve.cost}, span, metricIntegrationID)
+		settledAIUsage{usage: usage, outcome: AIUsageOutcomeUnknown, cost: aiExactCost{Millicents: settlement.reserve.cost}}, span, metricIntegrationID)
 }

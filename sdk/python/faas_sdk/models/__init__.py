@@ -59,6 +59,10 @@ from .agent_approval_pending_info_status import AgentApprovalPendingInfoStatus
 from .agent_approval_response import AgentApprovalResponse
 from .agent_approval_response_category import AgentApprovalResponseCategory
 from .agent_approval_response_status import AgentApprovalResponseStatus
+from .agent_approval_settings_request import AgentApprovalSettingsRequest
+from .agent_approval_settings_request_approval_categories_item import AgentApprovalSettingsRequestApprovalCategoriesItem
+from .agent_approval_settings_response import AgentApprovalSettingsResponse
+from .agent_approval_settings_response_source import AgentApprovalSettingsResponseSource
 from .agent_approval_webhook_payload import AgentApprovalWebhookPayload
 from .agent_approval_webhook_payload_category import AgentApprovalWebhookPayloadCategory
 from .agent_approval_webhook_payload_status import AgentApprovalWebhookPayloadStatus
@@ -526,6 +530,7 @@ from .compose_process_stop_signal import ComposeProcessStopSignal
 from .compose_resources import ComposeResources
 from .compose_resources_cpu_millicores import ComposeResourcesCpuMillicores
 from .config_change_receipt import ConfigChangeReceipt
+from .config_file import ConfigFile
 from .config_guard import ConfigGuard
 from .config_guard_decision import ConfigGuardDecision
 from .config_guard_status import ConfigGuardStatus
@@ -1000,6 +1005,10 @@ from .env_diff_row import EnvDiffRow
 from .env_diff_row_cells import EnvDiffRowCells
 from .env_exec_response import EnvExecResponse
 from .env_exec_response_variables import EnvExecResponseVariables
+from .environment_change import EnvironmentChange
+from .environment_change_kind import EnvironmentChangeKind
+from .environment_change_state import EnvironmentChangeState
+from .environment_change_summary import EnvironmentChangeSummary
 from .environment_git_ops_change import EnvironmentGitOpsChange
 from .environment_git_ops_changed_webhook_payload import EnvironmentGitOpsChangedWebhookPayload
 from .environment_git_ops_changed_webhook_payload_axis import EnvironmentGitOpsChangedWebhookPayloadAxis
@@ -1231,7 +1240,9 @@ from .get_mcp_readiness_pager_duty_acknowledgements_destination import (
 )
 from .get_open_api_spec_json_response_200 import GetOpenAPISpecJSONResponse200
 from .get_org_financial_costs_by import GetOrgFinancialCostsBy
+from .get_org_secret_rotation_report_status import GetOrgSecretRotationReportStatus
 from .get_runtime_policy_status_edge_rules_scope import GetRuntimePolicyStatusEdgeRulesScope
+from .get_secret_rotation_report_status import GetSecretRotationReportStatus
 from .get_slow_routes_view import GetSlowRoutesView
 from .get_worker_rollout_observation_scope import GetWorkerRolloutObservationScope
 from .git_hub_account_connection import GitHubAccountConnection
@@ -3147,6 +3158,15 @@ from .secret_revocation_target import SecretRevocationTarget
 from .secret_revocation_target_error_code import SecretRevocationTargetErrorCode
 from .secret_revocation_target_reload_support import SecretRevocationTargetReloadSupport
 from .secret_revocation_target_status import SecretRevocationTargetStatus
+from .secret_rotation_item import SecretRotationItem
+from .secret_rotation_item_kind import SecretRotationItemKind
+from .secret_rotation_item_policy_source import SecretRotationItemPolicySource
+from .secret_rotation_item_status import SecretRotationItemStatus
+from .secret_rotation_policies_response import SecretRotationPoliciesResponse
+from .secret_rotation_policy import SecretRotationPolicy
+from .secret_rotation_policy_kind import SecretRotationPolicyKind
+from .secret_rotation_report_response import SecretRotationReportResponse
+from .secret_rotation_target import SecretRotationTarget
 from .secret_runtime_reload_observation import SecretRuntimeReloadObservation
 from .secret_runtime_reload_observation_application_ack import SecretRuntimeReloadObservationApplicationAck
 from .secret_runtime_reload_observation_application_ack_error_code import (
@@ -3222,6 +3242,7 @@ from .set_object_storage_binding_release_policy_request import SetObjectStorageB
 from .set_password_request import SetPasswordRequest
 from .set_project_environment_shared_secret_request import SetProjectEnvironmentSharedSecretRequest
 from .set_secret_group_value_request import SetSecretGroupValueRequest
+from .set_secret_rotation_policy_request import SetSecretRotationPolicyRequest
 from .set_service_wake_ahead_request import SetServiceWakeAheadRequest
 from .set_stored_workflow_enabled_request import SetStoredWorkflowEnabledRequest
 from .set_stored_workflow_failure_policy_request import SetStoredWorkflowFailurePolicyRequest
@@ -3362,6 +3383,8 @@ from .summarize_account_workflow_attention_reason import SummarizeAccountWorkflo
 from .summarize_account_workflow_attention_sort import SummarizeAccountWorkflowAttentionSort
 from .summarize_account_workflow_outcomes_group_by import SummarizeAccountWorkflowOutcomesGroupBy
 from .suppress_workflow_recovery_automatic_action_request import SuppressWorkflowRecoveryAutomaticActionRequest
+from .template_deploy import TemplateDeploy
+from .template_deploy_type import TemplateDeployType
 from .template_view import TemplateView
 from .template_view_category import TemplateViewCategory
 from .test_alert_preset_response import TestAlertPresetResponse
@@ -3795,6 +3818,10 @@ __all__ = (
     "AgentApprovalResponse",
     "AgentApprovalResponseCategory",
     "AgentApprovalResponseStatus",
+    "AgentApprovalSettingsRequest",
+    "AgentApprovalSettingsRequestApprovalCategoriesItem",
+    "AgentApprovalSettingsResponse",
+    "AgentApprovalSettingsResponseSource",
     "AgentApprovalsResponse",
     "AgentApprovalWebhookPayload",
     "AgentApprovalWebhookPayloadCategory",
@@ -4260,6 +4287,7 @@ __all__ = (
     "ComposeResources",
     "ComposeResourcesCpuMillicores",
     "ConfigChangeReceipt",
+    "ConfigFile",
     "ConfigGuard",
     "ConfigGuardDecision",
     "ConfigGuardStatus",
@@ -4726,6 +4754,10 @@ __all__ = (
     "EnvDiffRowCells",
     "EnvExecResponse",
     "EnvExecResponseVariables",
+    "EnvironmentChange",
+    "EnvironmentChangeKind",
+    "EnvironmentChangeState",
+    "EnvironmentChangeSummary",
     "EnvironmentGitOpsChange",
     "EnvironmentGitOpsChangedWebhookPayload",
     "EnvironmentGitOpsChangedWebhookPayloadAxis",
@@ -4943,7 +4975,9 @@ __all__ = (
     "GetMCPReadinessPagerDutyAcknowledgementsDestination",
     "GetOpenAPISpecJSONResponse200",
     "GetOrgFinancialCostsBy",
+    "GetOrgSecretRotationReportStatus",
     "GetRuntimePolicyStatusEdgeRulesScope",
+    "GetSecretRotationReportStatus",
     "GetSlowRoutesView",
     "GetWorkerRolloutObservationScope",
     "GitHubAccountConnection",
@@ -6683,6 +6717,15 @@ __all__ = (
     "SecretRevocationTargetErrorCode",
     "SecretRevocationTargetReloadSupport",
     "SecretRevocationTargetStatus",
+    "SecretRotationItem",
+    "SecretRotationItemKind",
+    "SecretRotationItemPolicySource",
+    "SecretRotationItemStatus",
+    "SecretRotationPoliciesResponse",
+    "SecretRotationPolicy",
+    "SecretRotationPolicyKind",
+    "SecretRotationReportResponse",
+    "SecretRotationTarget",
     "SecretRuntimeReloadObservation",
     "SecretRuntimeReloadObservationApplicationAck",
     "SecretRuntimeReloadObservationApplicationAckErrorCode",
@@ -6754,6 +6797,7 @@ __all__ = (
     "SetPasswordRequest",
     "SetProjectEnvironmentSharedSecretRequest",
     "SetSecretGroupValueRequest",
+    "SetSecretRotationPolicyRequest",
     "SetServiceWakeAheadRequest",
     "SetStoredWorkflowEnabledRequest",
     "SetStoredWorkflowFailurePolicyRequest",
@@ -6890,6 +6934,8 @@ __all__ = (
     "SummarizeAccountWorkflowAttentionSort",
     "SummarizeAccountWorkflowOutcomesGroupBy",
     "SuppressWorkflowRecoveryAutomaticActionRequest",
+    "TemplateDeploy",
+    "TemplateDeployType",
     "TemplateView",
     "TemplateViewCategory",
     "TestAlertPresetResponse",

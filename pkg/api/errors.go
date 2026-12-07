@@ -1076,6 +1076,11 @@ const (
 	// with the same code. ADR-038 §Consequences Compatibility.
 	CodeSigInvalid       = "sig_invalid"
 	CodeNoRollbackTarget = "no_rollback_target"
+	// CodeLayerLost is returned by schedd when a developer deployment's app
+	// layer was handed off before its upload and its only copy is gone
+	// (ADR-20261204195146). The developer's next sync builds a new
+	// deployment.
+	CodeLayerLost = "layer_lost"
 	// CodeRollbackTargetNotFound is returned when the caller passes an
 	// explicit target_deployment_id that doesn't match any deployment of
 	// this app (or doesn't exist at all). Distinct from
@@ -1401,6 +1406,10 @@ const (
 	CodePlanJobRegistryCredentialNotAllowed = "plan_job_registry_credentials_not_allowed" // 403, Free
 	CodePlanJobRegistryCredentialQuota      = "plan_job_registry_credential_quota"        // 413, per-job cap reached
 	CodeJobRegistryCredentialNotFound       = "job_registry_credential_not_found"         // 400, DELETE absent
+	// ADR-20261205140000: project registry credentials and the deploy's
+	// pull check.
+	CodePlanProjectRegistryCredentialQuota = "plan_project_registry_credential_quota" // 413, per-project cap reached
+	CodeRegistryImageUnavailable           = "registry_image_unavailable"             // 422, an image: service cannot be pulled
 
 	// Plan-tier feature gates (M8 §6.5). Distinct from CodePlanLimit*
 	// because the failure mode is "your plan doesn't unlock this knob
@@ -2667,6 +2676,10 @@ func StatusForCode(code string) int {
 		return http.StatusRequestEntityTooLarge
 	case CodeJobRegistryCredentialNotFound:
 		return http.StatusBadRequest
+	case CodePlanProjectRegistryCredentialQuota:
+		return http.StatusRequestEntityTooLarge
+	case CodeRegistryImageUnavailable:
+		return http.StatusUnprocessableEntity
 	// ADR-098: data-placement hints (issue #395 mirror + Free gate).
 	// CodePlanDataUpstreamsNotAllowed = 402 (plan doesn't unlock the
 	// surface, like CodePlanWebhooksNotAllowed). CodePlanLimitDataUpstreams
@@ -6384,6 +6397,25 @@ func ErrPlanRegistryCredentialQuota(l Limits, observed int) *Problem {
 		"Per-app registry credential quota reached",
 		fmt.Sprintf("the %s plan caps private-registry credentials at %d per app; got %d. Delete one before adding another.", l.Plan, l.RegistryCredentialMax, observed)).
 		WithLimit(int64(l.RegistryCredentialMax), int64(observed)).
+		WithDocs(docsBase + "/registry-credentials")
+}
+
+// ErrPlanProjectRegistryCredentialQuota is returned when a project already
+// holds the plan's RegistryCredentialMax credentials (ADR-20261205140000).
+func ErrPlanProjectRegistryCredentialQuota(l Limits, observed int) *Problem {
+	return NewProblem(http.StatusRequestEntityTooLarge, CodePlanProjectRegistryCredentialQuota,
+		"Per-project registry credential quota reached",
+		fmt.Sprintf("the %s plan caps private-registry credentials at %d per project; got %d. Delete one before adding another.", l.Plan, l.RegistryCredentialMax, observed)).
+		WithLimit(int64(l.RegistryCredentialMax), int64(observed)).
+		WithDocs(docsBase + "/registry-credentials")
+}
+
+// ErrRegistryImageUnavailable is returned when a project deploy's check finds
+// that a registry refuses an image: service's pull or does not serve the
+// image (ADR-20261205140000). detail names each service, image and fix.
+func ErrRegistryImageUnavailable(detail string) *Problem {
+	return NewProblem(http.StatusUnprocessableEntity, CodeRegistryImageUnavailable,
+		"An image cannot be pulled", detail).
 		WithDocs(docsBase + "/registry-credentials")
 }
 

@@ -11509,7 +11509,7 @@ paths:
     get:
       operationId: getManagedPostgresActivity
       summary: Show what kept a database awake
-      description: Lists a database's recorded compute starts in the period, newest first (at most 200), each with a likely cause, plus each cause's starts and awake time and hints that name the command acting on the largest causes. A cause is the first of app_wake (wake-with-app started it), cron (a cron of a bound app fired just before), request (a request woke a bound app), app_start (a bound app started without a request), running_app (a bound app was running) and external (none of these, so a client outside Gregale) that matches the start's timing; it is a best guess, never billing. Starts are recorded from the usage sweep, so the latest can lag by up to an hour, and kept 30 days. Reading never wakes the database.
+      description: Lists a database's recorded compute starts in the period, newest first (at most 200), each with a likely cause, plus each cause's starts and awake time and hints that name the command acting on the largest causes. A cause is the first of app_wake (wake-with-app started it), cron (a cron of a bound app fired just before), request (a request woke a bound app), platform (Gregale booted a bound app, for example a snapshot refresh after maintenance), app_start (a bound app started without a request), running_app (a bound app was running) and external (none of these, so a client outside Gregale) that matches the start's timing; it is a best guess, never billing. Starts are recorded from the usage sweep, so the latest can lag by up to an hour, and kept 30 days. Reading never wakes the database.
       tags: [managed_postgres]
       responses:
         '200':
@@ -12512,6 +12512,98 @@ paths:
               schema: { $ref: '#/components/schemas/DataAPIMCPResponse' }
         default:
           description: Validation, approval, read-only, disabled tools or unreachable Data API for a delete
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/data-api/mcp/agents:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: listAppDataAPIMCPAgents
+      summary: List per-agent MCP data scopes
+      description: The agent scopes on this Data API's MCP data tools and whether unlisted agents may use them. connection_live is false when no live connection has the scope's id.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: The agents mode and scopes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPAgentsResponse' }
+        default:
+          description: App lookup, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/data-api/mcp/agents/{name}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: name
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[a-z][a-z0-9-]{0,62}$' }
+        description: The agent's name on this Data API.
+    put:
+      operationId: putAppDataAPIMCPAgent
+      summary: Give an agent connection its own MCP data scope
+      description: |
+        Adds or replaces the scope named name for one agent connection (the id
+        `gregale mcp connection list` shows; hosted OAuth connections keep it).
+        With neither tables nor functions the agent reaches everything; once
+        either is given both are allowlists. The agent acts as subject and every
+        request carries X-Gregale-Agent, the runtime's gregale_agent claim.
+        Needs deploy:write and MFA; agent credentials are refused with
+        data_api_mcp_agent_credential. At most 20 scopes per Data API.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataAPIMCPAgentScopeRequest' }
+      responses:
+        '200':
+          description: The stored scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPAgentScope' }
+        default:
+          description: Validation, a taken name, the scope limit, an agent credential, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      operationId: deleteAppDataAPIMCPAgent
+      summary: Remove an agent's MCP data scope
+      description: The connection then gets the API-wide settings, or is refused when only listed agents may connect. Needs deploy:write and MFA.
+      tags: [managed_postgres]
+      responses:
+        '204':
+          description: The scope is gone
+        default:
+          description: Unknown agent, an agent credential, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/data-api/mcp/agents-mode:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    put:
+      operationId: setAppDataAPIMCPAgentsMode
+      summary: Let unlisted agents use MCP data tools, or refuse them
+      description: all keeps the API-wide settings for unlisted agents; only-listed refuses them with data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataAPIMCPAgentsModeRequest' }
+      responses:
+        '200':
+          description: The new agents mode and the scopes it applies to
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPAgentsResponse' }
+        default:
+          description: Validation, an agent credential, disabled tools or storage failure
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -38894,6 +38986,81 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/projects/{slug}/registry-credentials:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [registry]
+      operationId: listProjectRegistryCredentials
+      summary: List sealed private-registry credentials on a project.
+      description: |
+        Returns every (registry, username, timestamps) triple on the
+        project. The project's apps pull with these for the
+        registry hosts they hold no credential of their own for. Plaintext
+        passwords are never returned.
+      responses:
+        '200':
+          description: List of credential envelopes on the project (plaintext never returned).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppRegistryCredentialListResponse'
+                example: {"credentials":[{"registry":"ghcr.io","username":"alice","created_at":"2026-12-05T11:25:00Z","updated_at":"2026-12-05T11:25:00Z"}],"quota_max":5,"count":1}
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [registry]
+      operationId: setProjectRegistryCredential
+      summary: Set or replace a project's sealed private-registry credential.
+      description: |
+        Seals the plaintext password (namespace `"registry_creds"`) and
+        upserts the `(project_id, registry)` row. A Compose deploy sent with
+        `--docker-config` stores its credentials the same way. An app's own
+        credential for the same host wins over the project's.
+      requestBody:
+        required: true
+        description: "The project credential: registry host, username and plaintext password, sealed on arrival."
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PutAppRegistryCredentialRequest'
+              example: {"registry":"https://ghcr.io","username":"alice","password":"s3cret-basic-auth-pw"}
+      responses:
+        '200':
+          description: The project's stored credential envelope (no password).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppRegistryCredentialResponse'
+                example: {"registry":"ghcr.io","username":"alice","created_at":"2026-12-05T11:25:00Z","updated_at":"2026-12-05T11:25:00Z"}
+        '400': { $ref: '#/components/responses/InvalidRegistryHost' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/PlanRegistryCredentialsNotAllowed' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PlanProjectRegistryCredentialQuota' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      tags: [registry]
+      operationId: deleteProjectRegistryCredential
+      summary: Delete a project's sealed private-registry credential.
+      description: |
+        Removes the `(project_id, registry)` row; the registry host is the
+        `?registry=` query param (URL-encoded).
+      parameters:
+        - name: registry
+          in: query
+          required: true
+          description: "Registry host whose project credential to delete (URL-encoded)."
+          schema: { type: string, maxLength: 253 }
+      responses:
+        '204': { description: No body. The project's credential for the host was removed. }
+        '400': { $ref: '#/components/responses/RegistryCredentialNotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   # ─── Customer env vars (issue #395 / ADR-045) ────────────────────────────
   # Plaintext per-app env store mirroring the secrets surface minus
   # the seal step. Audit kind env.set/env.deleted is distinct from
@@ -50053,6 +50220,278 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/secret-rotation-policies:
+    get:
+      tags: [secrets]
+      operationId: listSecretRotationPolicies
+      summary: List your own secret rotation policies.
+      description: |
+        Rotation policies say how often a sealed key should get a new value: one
+        key of an app scope, of a secret group or of a project environment, plus
+        an owner default for every key without its own policy. Policies only
+        report overdue keys; they never rotate or block anything.
+      responses:
+        '200':
+          description: The policies, the owner default's interval and the policy limit.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretRotationPoliciesResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [secrets]
+      operationId: setSecretRotationPolicy
+      summary: Create or replace a secret rotation policy.
+      description: |
+        Names exactly one target: `default`, `app` (with an optional `scope`),
+        `group`, or `project` and `environment`; every target but the default
+        names a `key`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetSecretRotationPolicyRequest' }
+      responses:
+        '200':
+          description: The stored policy.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretRotationPolicy' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/SecretRotationPolicyLimit' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [secrets]
+      operationId: deleteSecretRotationPolicy
+      summary: Clear a secret rotation policy.
+      description: The target is named in the query string as for a PUT body.
+      parameters:
+        - { name: app, in: query, required: false, schema: { type: string }, description: Slug of the app whose key the policy covers. }
+        - { name: scope, in: query, required: false, schema: { type: string }, description: "Deployment scope of the app key (default: default)." }
+        - { name: group, in: query, required: false, schema: { type: string }, description: Name of the secret group whose key the policy covers. }
+        - { name: project, in: query, required: false, schema: { type: string }, description: Slug of the project whose environment key the policy covers. }
+        - { name: environment, in: query, required: false, schema: { type: string }, description: Slug of the project environment. }
+        - { name: default, in: query, required: false, schema: { type: boolean }, description: Clear the owner default instead of one key's policy. }
+        - { name: key, in: query, required: false, schema: { type: string }, description: Key whose policy to clear; absent for the owner default. }
+      responses:
+        '204': { description: The policy was cleared. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{organization}/secret-rotation-policies:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+    get:
+      tags: [secrets]
+      operationId: listOrgSecretRotationPolicies
+      summary: List an organization's secret rotation policies.
+      description: |
+        Same as the personal listing, for the organization's apps, groups and projects.
+      responses:
+        '200':
+          description: The organization policies, the organization owner default's interval and the policy limit.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretRotationPoliciesResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [secrets]
+      operationId: setOrgSecretRotationPolicy
+      summary: Create or replace an organization secret rotation policy.
+      description: |
+        Same as the personal PUT, for a target the organization owns.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetSecretRotationPolicyRequest' }
+      responses:
+        '200':
+          description: The stored organization policy.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretRotationPolicy' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/SecretRotationPolicyLimit' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [secrets]
+      operationId: deleteOrgSecretRotationPolicy
+      summary: Clear an organization secret rotation policy.
+      description: Same as the personal DELETE, for a target the organization owns.
+      parameters:
+        - { name: app, in: query, required: false, schema: { type: string }, description: Slug of the organization app. }
+        - { name: scope, in: query, required: false, schema: { type: string }, description: Deployment scope of the organization app key. }
+        - { name: group, in: query, required: false, schema: { type: string }, description: Name of the organization secret group. }
+        - { name: project, in: query, required: false, schema: { type: string }, description: Slug of the organization project. }
+        - { name: environment, in: query, required: false, schema: { type: string }, description: Slug of the organization project environment. }
+        - { name: default, in: query, required: false, schema: { type: boolean }, description: Clear the organization default. }
+        - { name: key, in: query, required: false, schema: { type: string }, description: Key whose organization policy to clear. }
+      responses:
+        '204': { description: The organization policy was cleared. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/secrets/rotation:
+    get:
+      tags: [secrets]
+      operationId: getSecretRotationReport
+      summary: Report your own keys that have a rotation policy.
+      description: |
+        Every sealed key covered by a rotation policy (its own or the owner
+        default): app secrets, secret-group values and project environment
+        secrets, with when the value last changed, when it is due and whether
+        it is ok, due soon or overdue. Most overdue first. Never a value.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only keys with this status.
+          schema: { type: string, enum: [ok, due_soon, overdue] }
+      responses:
+        '200':
+          description: The keys with a policy and the overdue and due-soon counts.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretRotationReportResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{organization}/secrets/rotation:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+    get:
+      tags: [secrets]
+      operationId: getOrgSecretRotationReport
+      summary: Report an organization's keys that have a rotation policy.
+      description: Same as the personal report, for the keys the organization owns.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only organization keys with this status.
+          schema: { type: string, enum: [ok, due_soon, overdue] }
+      responses:
+        '200':
+          description: The organization keys with a policy and their counts.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretRotationReportResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/secrets/rotation:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Slug of the app whose keys to report.
+        schema: { type: string }
+    get:
+      tags: [secrets]
+      operationId: getAppSecretRotationReport
+      summary: Report the keys with a rotation policy that an app reads.
+      description: |
+        The keys with a policy that the app reads in a deployment scope: its
+        own secrets, values of secret groups linked to it or to its project
+        environment, and that environment's secrets. `gregale deploy` warns
+        with it; nothing is blocked.
+      parameters:
+        - name: scope
+          in: query
+          required: false
+          description: "Deployment scope (default: default)."
+          schema: { type: string }
+      responses:
+        '200':
+          description: The app's keys with a policy and their counts.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretRotationReportResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/secrets/{key}/rotation:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Slug of the app that reads the key.
+        schema: { type: string }
+      - name: key
+        in: path
+        required: true
+        description: Key the policy covers.
+        schema: { type: string }
+      - name: scope
+        in: query
+        required: false
+        description: "Deployment scope of the key (default: default)."
+        schema: { type: string }
+    put:
+      tags: [secrets]
+      operationId: setAppSecretRotationPolicy
+      summary: Create or replace the rotation policy of one app key.
+      description: |
+        The app route resolves an organization app through the app's own
+        access check, so any member who may manage the app's secrets sets its
+        policies without naming the organization. Only `every_days` is read
+        from the body; the path and `scope` name the target.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetSecretRotationPolicyRequest' }
+      responses:
+        '200':
+          description: The app key's stored policy.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretRotationPolicy' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/SecretRotationPolicyLimit' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [secrets]
+      operationId: deleteAppSecretRotationPolicy
+      summary: Clear the rotation policy of one app key.
+      description: |
+        Clears the policy the key's own PUT set. The key falls back to the
+        owner default, if one is set. Works on an app in its delete grace
+        period, so a policy it left behind can be removed.
+      responses:
+        '204': { description: The app key's policy was cleared. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/secret-groups/{name}/values/{key}/versions:
     parameters:
       - name: name
@@ -50262,6 +50701,156 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/projects/{slug}/environments/{environment}/changes:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Personal project whose held changes you list.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: Protected environment whose held changes you list.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$' }
+    get:
+      tags: [projects]
+      operationId: listProjectEnvironmentChanges
+      summary: List changes held in a protected environment of a personal project.
+      description: |
+        A protected environment of a personal project holds a developer's or API key's
+        deploy, staged with no traffic, until an owner or admin approves it.
+        Lists the environment's held changes, newest first; a pending change
+        nobody decided before its expiry reads as expired.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Most held changes to return from a personal project, 1 to 200 (default 200).
+          schema: { type: integer, minimum: 1, maximum: 200 }
+      responses:
+        '200':
+          description: Held changes of the personal project's environment, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListEnvironmentChangesResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/projects/{slug}/environments/{environment}/changes/{id}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Personal project whose held changes you read.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: Protected environment whose held changes you read.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$' }
+      - name: id
+        in: path
+        required: true
+        description: Id of the personal project's held change to read.
+        schema: { type: string, format: uuid }
+    get:
+      tags: [projects]
+      operationId: getProjectEnvironmentChange
+      summary: Read one change held in a personal project's protected environment.
+      description: Returns a personal project's held change with its state, requester, decision and review page.
+      responses:
+        '200':
+          description: The personal project's held change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnvironmentChange' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/projects/{slug}/environments/{environment}/changes/{id}/approve:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Personal project whose held changes you approve.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: Protected environment whose held changes you approve.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$' }
+      - name: id
+        in: path
+        required: true
+        description: Id of the personal project's held change to approve.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [projects]
+      operationId: approveProjectEnvironmentChange
+      summary: Approve a change held in a personal project.
+      description: "An owner or admin of a personal project approves in person (a session or their own CLI login); organization API keys cannot decide, and nobody decides their own change. Approving a held deploy unlocks its staged release; start it with POST /v1/deployments/{id}/promote, which applies every check a staged release meets when it starts."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecideEnvironmentChangeRequest' }
+      responses:
+        '200':
+          description: The personal project's change, approved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DecideEnvironmentChangeResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/projects/{slug}/environments/{environment}/changes/{id}/reject:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Personal project whose held changes you reject.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: Protected environment whose held changes you reject.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$' }
+      - name: id
+        in: path
+        required: true
+        description: Id of the personal project's held change to reject.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [projects]
+      operationId: rejectProjectEnvironmentChange
+      summary: Reject a change held in a personal project.
+      description: "An owner or admin of a personal project rejects from a signed-in session, with a comment saying why. The staged release stays without traffic."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecideEnvironmentChangeRequest' }
+      responses:
+        '200':
+          description: The personal project's change, rejectd.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DecideEnvironmentChangeResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /v1/projects/{slug}/environments/{environment}/qualifications:
     parameters:
       - name: slug
@@ -66625,6 +67214,134 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/agent-connections/{id}/approvals:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: API key id of the connected agent.
+        schema: { type: string }
+    get:
+      tags: [keys]
+      operationId: agentConnectionApprovals
+      summary: Read what a connected agent asks a person to approve.
+      description: |
+        The kinds of action this agent must have a person approve before
+        Gregale carries them out, and where that comes from: the
+        connection's own choice, the account's default or the platform
+        default (billing changes only). An organization's floor is
+        included. An agent key may read only its own.
+      responses:
+        '200':
+          description: The agent's approval setting.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentApprovalSettingsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [keys]
+      operationId: setAgentConnectionApprovals
+      summary: Choose what a connected agent asks a person to approve.
+      description: |
+        Sets the connection's own approval categories, overriding the
+        account's default. Needs an admin credential; an agent cannot change
+        its own. An organization's floor and the agent's budget still apply.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentApprovalSettingsRequest' }
+      responses:
+        '200':
+          description: The agent's approval setting after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentApprovalSettingsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [keys]
+      operationId: resetAgentConnectionApprovals
+      summary: Make a connected agent follow the account's approval default.
+      description: |
+        Forgets the connection's own approval categories, so it follows the
+        account's default again. Needs an admin credential.
+      responses:
+        '200':
+          description: The agent's approval setting after the reset.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentApprovalSettingsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/account/agent-approvals:
+    get:
+      tags: [keys]
+      operationId: accountAgentApprovals
+      summary: Read what the account's agents ask a person to approve.
+      description: |
+        The approval categories of every agent connection that did not
+        choose its own: the account's default when it set one, otherwise
+        the platform default, which asks only before billing changes.
+      responses:
+        '200':
+          description: The account's approval default.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentApprovalSettingsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [keys]
+      operationId: setAccountAgentApprovals
+      summary: Choose what the account's agents ask a person to approve.
+      description: |
+        Sets the approval categories of every agent connection of the
+        account that did not choose its own, existing ones included. Needs
+        an admin credential; agents cannot change it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentApprovalSettingsRequest' }
+      responses:
+        '200':
+          description: The account's approval default after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentApprovalSettingsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [keys]
+      operationId: resetAccountAgentApprovals
+      summary: Return the account's agents to the platform approval default.
+      description: |
+        Forgets the account's default, so agent connections that did not
+        choose their own ask only before billing changes. Needs an admin
+        credential.
+      responses:
+        '200':
+          description: The account's approval default after the reset.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentApprovalSettingsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/agent-connections/self/undo/plan:
     post:
       tags: [keys]
@@ -66632,7 +67349,8 @@ paths:
       summary: Plan undoing the calling agent's own changes.
       description: |
         An agent key plans an undo of its own changes, like a person's plan.
-        Applying it needs a person's approval.
+        Applying it needs a person's approval when the connection asks
+        approval for undo or production changes.
       requestBody:
         required: true
         content:
@@ -67831,6 +68549,35 @@ paths:
                 - {"name":"hello-node","category":"hello","description":"minimal Node.js HTTP server — first-touch smoke test"}
                 - {"name":"cron-worker","category":"stateless-contract","description":"scheduled job worker with retries — bring your own schedule"}
         '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v1/templates/{name}/archive:
+    get:
+      tags: [templates]
+      operationId: getTemplateArchive
+      security: [{ cookieAuth: [] }]
+      summary: Archive of a one-click starter, for the console to deploy.
+      description: |
+        Cookie-session-authenticated (NOT API-key), like the catalog.
+        Returns the tar.gz that `gregale deploy --template NAME` uploads. The console uploads it through
+        `POST /v1/uploads` when a starter's catalog row carries `deploy`.
+
+        Only a listed starter with a `deploy` hint is served, and only while
+        the `one_click_starters` platform flag is on for the account. Any
+        other name answers 404 `not_found`.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: The starter's name, as `GET /v1/templates` lists it.
+          schema: { type: string, example: hello-node }
+      responses:
+        '200':
+          description: The starter's source archive, one top-level directory named after the starter.
+          content:
+            application/gzip:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   # ─── Usage ────────────────────────────────────────────────────────────────
 
@@ -81012,6 +81759,128 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+    get:
+      tags: [projects]
+      operationId: listOrgProjectEnvironmentChanges
+      summary: List changes held in a protected environment of a company project.
+      description: |
+        A protected environment of a company project holds a developer's or API key's
+        deploy, staged with no traffic, until an owner or admin approves it.
+        Lists the environment's held changes, newest first; a pending change
+        nobody decided before its expiry reads as expired.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Most held changes to return from a company project, 1 to 200 (default 200).
+          schema: { type: integer, minimum: 1, maximum: 200 }
+      responses:
+        '200':
+          description: Held changes of the company project's environment, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListEnvironmentChangesResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+      - name: id
+        in: path
+        required: true
+        description: Id of the company project's held change to read.
+        schema: { type: string, format: uuid }
+    get:
+      tags: [projects]
+      operationId: getOrgProjectEnvironmentChange
+      summary: Read one change held in a company project's protected environment.
+      description: Returns a company project's held change with its state, requester, decision and review page.
+      responses:
+        '200':
+          description: The company project's held change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnvironmentChange' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+      - name: id
+        in: path
+        required: true
+        description: Id of the company project's held change to approve.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [projects]
+      operationId: approveOrgProjectEnvironmentChange
+      summary: Approve a change held in a company project.
+      description: "An owner or admin of a company project approves in person (a session or their own CLI login); organization API keys cannot decide, and nobody decides their own change. Approving a held deploy unlocks its staged release; start it with POST /v1/deployments/{id}/promote, which applies every check a staged release meets when it starts."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecideEnvironmentChangeRequest' }
+      responses:
+        '200':
+          description: The company project's change, approved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DecideEnvironmentChangeResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/OrgProjectOrganization'
+      - $ref: '#/components/parameters/OrgProjectSlug'
+      - $ref: '#/components/parameters/OrgProjectEnvironment'
+      - name: id
+        in: path
+        required: true
+        description: Id of the company project's held change to reject.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [projects]
+      operationId: rejectOrgProjectEnvironmentChange
+      summary: Reject a change held in a company project.
+      description: "An owner or admin of a company project rejects from a signed-in session, with a comment saying why. The staged release stays without traffic."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecideEnvironmentChangeRequest' }
+      responses:
+        '200':
+          description: The company project's change, rejectd.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DecideEnvironmentChangeResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '409': { $ref: '#/components/responses/Conflict' }
   /v1/orgs/{organization}/projects/{slug}/environments/{environment}/qualifications:
     parameters:
@@ -105688,9 +106557,39 @@ components:
       type: object
       description: |
         The assessed result for one source tree: a headline level, the findings
-        behind it, and the run contract that was inferred.
+        behind it, and the run contract that was inferred. A repository that
+        declares several services (Compose, a Procfile, workspace apps) or
+        keeps its one service below the root is answered per service:
+        `services` carries each one's verdict, `level` is the worst of them,
+        `findings` holds only repository-wide observations, and `profile`
+        still describes the repository root.
       required: [level, profile]
       properties:
+        level: { $ref: '#/components/schemas/PreflightLevel' }
+        findings:
+          type: array
+          items: { $ref: '#/components/schemas/PreflightFinding' }
+        profile: { $ref: '#/components/schemas/PreflightProfile' }
+        services:
+          type: array
+          items: { $ref: '#/components/schemas/PreflightService' }
+    PreflightService:
+      type: object
+      description: One service of a multi-service repository, assessed on its own.
+      required: [name, kind, level, profile]
+      properties:
+        name: { type: string }
+        kind:
+          type: string
+          enum: [build, image, proxy, datastore]
+          description: |
+            How the service would reach Gregale: `build` is built from the
+            repository's source, `image` runs a published image as it is,
+            `proxy` is a reverse proxy Gregale's edge replaces (not deployed),
+            and `datastore` is a database or broker the app binds as a managed
+            or hosted service instead.
+        path: { type: string, description: Repository-relative directory the service builds from; absent for the root and for services that build nothing. }
+        source: { type: string, description: 'Where the repository declares the service, e.g. "compose.yml: api".' }
         level: { $ref: '#/components/schemas/PreflightLevel' }
         findings:
           type: array
@@ -106037,10 +106936,10 @@ components:
       type: object
       required: [cause, starts, awake_seconds, first_started_at]
       properties:
-        cause: { type: string, enum: [app_wake, cron, request, app_start, running_app, external] }
+        cause: { type: string, enum: [app_wake, cron, request, platform, app_start, running_app, external] }
         app_id: { type: string }
         app_slug: { type: string }
-        detail: { type: string, description: "The cron's path for a cron cause." }
+        detail: { type: string, description: "The cron's path for a cron cause; for a platform cause, why Gregale booted the app (snapshot_refresh)." }
         starts: { type: integer }
         awake_seconds: { type: integer, format: int64 }
         first_started_at: { type: string, format: date-time }
@@ -106051,7 +106950,7 @@ components:
       properties:
         started_at: { type: string, format: date-time }
         suspended_at: { type: string, format: date-time, description: "Omitted while the compute runs or its suspend has not been read yet." }
-        cause: { type: string, enum: [app_wake, cron, request, app_start, running_app, external] }
+        cause: { type: string, enum: [app_wake, cron, request, platform, app_start, running_app, external] }
         app_id: { type: string }
         app_slug: { type: string }
         detail: { type: string }
@@ -107613,6 +108512,44 @@ components:
         key: { type: string, pattern: '^gdsk_[A-Za-z0-9_-]{43}$', description: The Data API server key whose SHA-256 is in the app's slot m. }
         subject: { type: string, maxLength: 255 }
         read_only: { type: boolean }
+    DataAPIMCPAgentScopeRequest:
+      description: One agent connection's scope on a Data API's MCP data tools. A bare name is in the API's first exposed schema and matches requests naming no schema; schema.name matches requests naming that schema.
+      type: object
+      required: [connection_id]
+      properties:
+        connection_id: { type: string, format: uuid, description: The agent's connection id from gregale mcp connection list. }
+        tables: { type: array, maxItems: 50, items: { type: string }, description: Tables and views the agent may use. }
+        functions: { type: array, maxItems: 50, items: { type: string }, description: Functions the agent may call. }
+        subject: { type: string, maxLength: 255, description: JWT subject the agent acts as; absent for the API-wide one. }
+        read_only: { type: boolean }
+    DataAPIMCPAgentScope:
+      description: A stored agent scope.
+      type: object
+      required: [name, connection_id, connection_live, tables, functions, created_at, updated_at]
+      properties:
+        name: { type: string }
+        connection_id: { type: string, format: uuid }
+        connection_live: { type: boolean, description: Whether a live connection has this id. }
+        tables: { type: array, items: { type: string } }
+        functions: { type: array, items: { type: string } }
+        subject: { type: string }
+        read_only: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    DataAPIMCPAgentsResponse:
+      description: A Data API's agents mode and agent scopes.
+      type: object
+      required: [app, mode, agents]
+      properties:
+        app: { type: string }
+        mode: { type: string, enum: [all, only-listed] }
+        agents: { type: array, items: { $ref: '#/components/schemas/DataAPIMCPAgentScope' } }
+    DataAPIMCPAgentsModeRequest:
+      description: Whether unlisted agents may use the MCP data tools.
+      type: object
+      required: [mode]
+      properties:
+        mode: { type: string, enum: [all, only-listed] }
     DataAPIMCPRequest:
       description: One MCP data tool operation forwarded to the Data API.
       type: object
@@ -119743,6 +120680,12 @@ components:
           items:
             $ref: '#/components/schemas/SecretFile'
           description: "App secrets guest-init writes to /run/secrets for the main workload. Set from the app's Compose service secrets."
+        config_files:
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/ConfigFile'
+          description: "Files written into the main workload's filesystem when the app is deployed. Set from the app's Compose service configs."
         stop_grace_period:
           type: [string, "null"]
           description: "OCI StopGracePeriod as a Go duration string (e.g. \"30s\"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s) enforced by Validate."
@@ -120911,6 +121854,9 @@ components:
         scheduled_release:
           $ref: '#/components/schemas/ScheduledRelease'
           description: The schedule of a release that waits live without traffic for its scheduled start, or how its latest schedule ended.
+        held_change:
+          $ref: '#/components/schemas/EnvironmentChange'
+          description: Set on a release held in a protected environment; it waits with no traffic until an owner or admin approves the change.
         database_switch:
           $ref: '#/components/schemas/DatabaseSwitch'
           description: The switch a rollback with restore_databases started.
@@ -131847,6 +132793,21 @@ components:
           type: string
           description: "One-line customer-facing blurb."
           example: "minimal Node.js HTTP server — first-touch smoke test"
+        deploy: { $ref: '#/components/schemas/TemplateDeploy' }
+
+    TemplateDeploy:
+      description: |
+        How the console deploys a starter that needs no setup:
+        upload GET /v1/templates/{name}/archive, setting runtime and handler
+        for a function starter. Present only on such starters, and only while
+        the one_click_starters platform flag is on; absent, the starter keeps
+        the CLI step.
+      type: object
+      required: [type]
+      properties:
+        type: { type: string, enum: [app, function] }
+        runtime: { type: string, description: "The function runtime, e.g. node22. Function starters only.", example: "node22" }
+        handler: { type: string, description: "The function handler. Function starters only.", example: "handler.handler" }
 
     TenantSurfaceResponse:
       description: "A tenant surface: a multi-hostname SAN bundle attached to one app. managed_by_platform_tenant is true only when created by a platform-tenant bundle apply."
@@ -133457,6 +134418,10 @@ components:
         shared_resources:
           type: array
           items: { type: string, enum: [domains, policies, routes, managed_postgres_data, object_storage_bucket_data] }
+        cache_variables_removed:
+          type: array
+          items: { type: string }
+          description: Redis cache URLs the copy brought along and then removed, as "APP KEY". A cache binding serves one environment, so the new environment gets a cache only when one is bound to it.
 
     ProjectEnvironmentReleaseListResponse:
       description: Current non-secret release inventory for a project environment.
@@ -134556,6 +135521,7 @@ components:
       type: object
       required: [key, version, kid, value_hash, created_at, updated_at]
       properties:
+        value_changed_at: { type: string, format: date-time }
         key: { type: string }
         version: { type: integer, format: int64, minimum: 1, description: "Increases on every value change." }
         kid: { type: string, description: "Recipient of the fleet key that sealed the value." }
@@ -134606,12 +135572,100 @@ components:
       type: object
       required: [key, version, kid, value_hash, created_at, updated_at]
       properties:
+        value_changed_at: { type: string, format: date-time }
         key: { type: string }
         version: { type: integer, format: int64, minimum: 1, description: "Increases on every change of this group key." }
         kid: { type: string, description: "Recipient of the fleet key that sealed this group value." }
         value_hash: { type: string, description: "Per-owner HMAC fingerprint of this group value." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+
+    SecretRotationItem:
+      description: One sealed key with a rotation policy; the target fields are those of SecretRotationTarget. Never a value.
+      type: object
+      required: [kind, value_changed_at, every_days, policy_source, due_at, status]
+      properties:
+        kind: { type: string, enum: [app, group, project_environment] }
+        app: { type: string }
+        scope: { type: string }
+        group: { type: string }
+        project: { type: string }
+        environment: { type: string }
+        default: { type: boolean }
+        key: { type: string }
+        value_changed_at: { type: string, format: date-time }
+        every_days: { type: integer }
+        policy_source: { type: string, enum: [key, default], description: Whether the key's own policy or the owner default covers it. }
+        due_at: { type: string, format: date-time }
+        status: { type: string, enum: [ok, due_soon, overdue] }
+        overdue_days: { type: integer, description: Whole days past due; absent unless overdue. }
+
+    SecretRotationReportResponse:
+      description: Keys with a rotation policy, most overdue first.
+      type: object
+      required: [items, overdue, due_soon]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/SecretRotationItem' }
+        overdue: { type: integer, description: How many keys are overdue. }
+        due_soon: { type: integer, description: How many keys are due within seven days. }
+        truncated:
+          type: boolean
+          description: Set when the owner has more app secrets than a report reads (20,000); keys past them are missing.
+
+    SecretRotationTarget:
+      description: What a rotation policy covers; its fields are part of SetSecretRotationPolicyRequest and SecretRotationPolicy.
+      type: object
+      properties:
+        app: { type: string, description: Slug of the app the policy targets. }
+        scope: { type: string, description: "With app: deployment scope (default: default)." }
+        group: { type: string, description: Secret group name. }
+        project: { type: string, description: Slug of the project the policy targets. }
+        environment: { type: string, description: "With project: environment slug." }
+        default: { type: boolean, description: "The owner default, for every key without its own policy." }
+        key: { type: string, description: The key; absent for the owner default. }
+
+    SetSecretRotationPolicyRequest:
+      description: One rotation policy target (see SecretRotationTarget) and its interval.
+      type: object
+      required: [every_days]
+      properties:
+        app: { type: string }
+        scope: { type: string }
+        group: { type: string }
+        project: { type: string }
+        environment: { type: string }
+        default: { type: boolean }
+        key: { type: string }
+        every_days: { type: integer, minimum: 1, maximum: 3650, description: Rotation interval in days. }
+
+    SecretRotationPolicy:
+      description: One stored rotation policy, its target named by slug (see SecretRotationTarget).
+      type: object
+      required: [kind, every_days, updated_at]
+      properties:
+        kind: { type: string, enum: [default, app, group, project_environment] }
+        app: { type: string }
+        scope: { type: string }
+        group: { type: string }
+        project: { type: string }
+        environment: { type: string }
+        default: { type: boolean }
+        key: { type: string }
+        every_days: { type: integer, minimum: 1, maximum: 3650 }
+        updated_at: { type: string, format: date-time }
+
+    SecretRotationPoliciesResponse:
+      description: An owner's rotation policies.
+      type: object
+      required: [policies, default_days, limit]
+      properties:
+        policies:
+          type: array
+          items: { $ref: '#/components/schemas/SecretRotationPolicy' }
+        default_days: { type: integer, description: The owner default's interval in days; 0 when there is none. }
+        limit: { type: integer, description: SecretRotationPolicyCountMax. }
 
     CreateSecretGroupRequest:
       description: The new group's name.
@@ -134683,6 +135737,7 @@ components:
         scope: { type: string }
         instances: { type: integer, description: Booted instances that hold their environment. }
         stale_instances: { type: integer, description: Instances that booted before the latest value change. }
+        overridden_keys: { type: array, items: { type: string }, description: "The group's keys this app scope sets itself. Its own value wins, so the group's value does not reach it." }
 
     SecretGroupReachResponse:
       description: The app scopes one secret group reaches.
@@ -135185,6 +136240,59 @@ components:
         http_status: { type: integer, minimum: 100, maximum: 599 }
         error_code: { type: string, enum: [preview_unavailable, request_failed, unexpected_status] }
 
+    EnvironmentChange:
+      description: A change held in a protected project environment until an owner or admin of the organization decides it.
+      type: object
+      required: [id, project, environment, kind, state, requested_by, created_at, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        project: { type: string }
+        environment: { type: string }
+        kind:
+          type: string
+          enum: [deploy]
+          description: deploy is a release staged with no traffic that starts once approved.
+        state: { type: string, enum: [pending, approved, rejected, superseded, expired] }
+        app: { type: string }
+        deployment:
+          type: string
+          description: The staged release a held deploy starts.
+        summary:
+          type: object
+          additionalProperties: true
+          description: What the approver is shown, such as the release's source. Never a secret value.
+        requested_by: { type: string }
+        decided_by: { type: string }
+        comment: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        decided_at: { type: string, format: date-time }
+        url:
+          type: string
+          description: The change's page, where an owner or admin decides it.
+        approve_command: { type: string }
+    ListEnvironmentChangesResponse:
+      description: A protected environment's held changes, newest first.
+      type: object
+      required: [changes]
+      properties:
+        changes:
+          type: array
+          items: { $ref: '#/components/schemas/EnvironmentChange' }
+    DecideEnvironmentChangeRequest:
+      description: An owner's or admin's decision on a held change.
+      type: object
+      properties:
+        comment:
+          type: string
+          maxLength: 1000
+          description: Why the change was decided so; required to reject.
+    DecideEnvironmentChangeResponse:
+      description: A held change after its decision.
+      type: object
+      required: [change]
+      properties:
+        change: { $ref: '#/components/schemas/EnvironmentChange' }
     ProjectEnvironmentQualificationResponse:
       description: Non-secret, 24-hour qualification receipt for an immutable release set and the exact source configuration and per-workload secret revision snapshots probed.
       type: object
@@ -136760,6 +137868,24 @@ components:
           minimum: 0
           maximum: 511
           description: "Permission bits; omitted means 0444."
+    ConfigFile:
+      type: object
+      description: "A Compose config written into the app's filesystem at deploy time. A changed config deploys a new version."
+      required: [target, content]
+      properties:
+        target:
+          type: string
+          maxLength: 1024
+          description: "Absolute path of the file in the app."
+        mode:
+          type: integer
+          minimum: 0
+          maximum: 511
+          description: "File permission bits; omitted means 0444."
+        content:
+          type: string
+          format: byte
+          description: "The file's bytes, base64-encoded (at most 64 KiB)."
     ComposeResources:
       type: object
       description: "A Compose service's deploy.replicas and deploy.resources.limits, converted to app settings. Omitted fields are undeclared and keep the app's own settings."
@@ -136872,6 +137998,10 @@ components:
           items:
             $ref: '#/components/schemas/SecretFile'
           description: "Compose secrets written to /run/secrets."
+        config_files_sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: "SHA-256 identifying the Compose configs written into the service's filesystem, without their content. Omitted when it has none."
         resources:
           $ref: '#/components/schemas/ComposeResources'
         command:
@@ -141493,6 +142623,26 @@ components:
         undone: { type: integer, minimum: 0, description: "Changes undone." }
         failed: { type: integer, minimum: 0, description: "Changes whose undo was refused." }
 
+    AgentApprovalSettingsRequest:
+      description: "Kinds of action a person must approve: category names, or [\"all\"] or [\"none\"] alone."
+      type: object
+      required: [approval_categories]
+      additionalProperties: false
+      properties:
+        approval_categories:
+          type: array
+          items: { type: string, enum: [delete, production, credentials, billing, undo, all, none] }
+
+    AgentApprovalSettingsResponse:
+      description: The approval setting that applies to the account's agents or to one agent.
+      type: object
+      required: [approval_categories, source]
+      properties:
+        connection_id: { type: string, description: "The agent connection; absent for the account default." }
+        approval_categories: { type: array, items: { type: string }, description: "Kinds of action a person must approve, the organization's floor included." }
+        source: { type: string, enum: [connection, account, default], description: "Where the setting comes from." }
+        floor: { type: array, items: { type: string }, description: "The organization's minimum, when it set one." }
+
     AgentBudgetRequest:
       description: "Sets an agent connection's budget: exactly one of monthly_cents, unlimited or default."
       type: object
@@ -141516,7 +142666,7 @@ components:
         approval_categories:
           type: array
           description: Kinds of action every agent acting in the organization must have a person approve; omit to keep the current ones.
-          items: { type: string, enum: [delete, production, credentials, billing] }
+          items: { type: string, enum: [delete, production, credentials, billing, undo] }
         approval_channels:
           type: array
           maxItems: 5
@@ -141683,7 +142833,7 @@ components:
           type: [string, "null"]
           description: PRESENT ONLY on POST /v1/keys and POST /v1/keys/{id}/rotate responses. Never returned again.
         projects: { type: array, items: { type: string }, description: "Project slugs the key was limited to, on the create response of a limited agent key." }
-        approval_categories: { type: array, items: { type: string, enum: [delete, production, credentials, billing] }, description: "Kinds of action the agent key must have a person approve, on the create response when the request chose them." }
+        approval_categories: { type: array, items: { type: string, enum: [delete, production, credentials, billing, undo] }, description: "Kinds of action the agent key must have a person approve, on the create response when the request chose them." }
       example: {id: "0123456789abcdef0123456789abcdef", org_id: "8b1f5e5d-273e-5a18-ae00-58fceba4fe6c", prefix: "fp_live_ab12cd34", label: "ci-deploy", scopes: [apps:read, deploy:write], created_at: "2026-08-02T11:25:00Z", expires_at: "2027-08-02T11:25:00Z", status: "active", last_used_at: "2026-07-25T13:25:00Z"}
 
     DeployTokenResponse:
@@ -141757,7 +142907,8 @@ components:
           description: "Requested permission set. The server rejects unknown scopes. github:manage controls customer GitHub connection stored workflow. Object-storage read/write scopes do not expose data until a storage manager grants the key access to a logical bucket."
           example: [apps:read, deploy:write]
         projects: { type: array, maxItems: 100, items: { type: string }, description: "Project slugs the key is limited to. Only an agent key (scope agent) can be limited; it then reaches only apps in these projects and cannot carry Postgres scopes. Omit for every project." }
-        approval_categories: { type: array, items: { type: string, enum: [delete, production, credentials, billing] }, description: "Kinds of action an agent key must have a person approve before Gregale carries out the request. Omit for every kind; send an empty list for none. Only agent keys take this field." }
+        approval_categories: { type: array, items: { type: string, enum: [delete, production, credentials, billing, undo] }, description: "Kinds of action an agent key must have a person approve before Gregale carries out the request. Omit to follow the account's default (billing only unless changed with PUT /v1/account/agent-approvals); send an empty list for none. Only agent keys take this field." }
+        expires_in_s: { type: integer, format: int64, minimum: 60, example: 7200, description: "Shortens the key's lifetime to this many seconds, from 60 up to its default lifetime (a year, 90 days for an agent key). Omit for the default." }
 
     RotateKeyRequest:
       description: "Optional body of POST /v1/keys/{id}/rotate. `grace_window_days` overrides, for this rotation only, how many days the old key keeps working; `0` revokes it at once (use it for a leaked key). Omitted uses the account's grace window or the plan default (7 days)."
@@ -142173,6 +143324,7 @@ components:
       type: object
       required: [key, scope, secret_class, created_at, updated_at, delivery_version, delivery_status]
       properties:
+        value_changed_at: { type: string, format: date-time }
         config_change:
           $ref: '#/components/schemas/ConfigChangeReceipt'
           description: "Present on writes: the config revision recorded and the config guard watching it."
@@ -142255,6 +143407,7 @@ components:
       type: object
       required: [scope, key, secret_class, created_at, updated_at, delivery_version, delivery_status]
       properties:
+        value_changed_at: { type: string, format: date-time }
         scope:
           type: string
           pattern: '^([a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?|__all__)$'
@@ -143791,6 +144944,7 @@ components:
       required: [app_id, mb_seconds, requests, included_gb_hours]
       properties:
         app_id: { type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef" }
+        app_slug: { type: string, description: "The app's slug, kept for an app deleted since; absent when the app row is gone." }
         mb_seconds: { type: integer, format: int64 }
         requests: { type: integer, format: int64 }
         included_gb_hours: { type: integer, format: int64 }
@@ -145618,6 +146772,8 @@ components:
       type: object
       required: [app_id, app_slug, key, scope, secret_class, ciphertext, created_at, updated_at]
       properties:
+        value_changed_at: { type: string, format: date-time, description: "When the value last changed; a reseal or the same value set again does not count." }
+        managed: { type: boolean, description: "Gregale provisions and rotates this credential; secret audits skip it." }
         app_id:
           type: string
           pattern: '^[a-f0-9]{32}$'
@@ -152864,6 +154020,7 @@ components:
         app_id: { type: string, description: App that owns this live deployment. }
         deployment_id: { type: string, description: Deployment that entered the live state. }
         status: { type: string, enum: [live] }
+        environment: { type: string, description: "Environment the deployment serves; production for the default scope. Absent on deliveries enqueued before it was added." }
       additionalProperties: true
 
     DeploymentFailedWebhookPayload:
@@ -152874,6 +154031,7 @@ components:
         app_id: { type: string, description: App that owns this failed deployment. }
         deployment_id: { type: string, description: Deployment that entered the failed state. }
         status: { type: string, enum: [failed] }
+        environment: { type: string, description: "Environment the failed deployment was for; production for the default scope. Absent on deliveries enqueued before it was added." }
         error_code: { type: string }
         error_hint: { type: string }
         error_why: { type: string }
@@ -158450,8 +159608,8 @@ components:
         fingerprint_override: { type: string }
         grouping_strategy:
           type: string
-          enum: [legacy, failure-site-v1, cause-chain-v1]
-          description: "Defaults to unchanged version 1. failure-site-v1 selects version 2 and creates separate groups without migrating existing history. cause-chain-v1 selects version 3 using the deepest complete reported cause."
+          enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1]
+          description: "Defaults to unchanged version 1. failure-site-v1 selects version 2 and creates separate groups without migrating existing history. cause-chain-v1 selects version 3 using the deepest complete reported cause. http-status-v1 selects version 4 for HTTP 5xx occurrences only: one group per status and error class across routes and methods."
         frame_order:
           type: string
           enum: [newest-first, oldest-first]
@@ -158520,15 +159678,15 @@ components:
       properties:
         cause_index: { type: integer, minimum: 0, maximum: 7, description: "Zero-based selected cause index; absent when grouping uses the outer exception." }
         grouping_version: { type: integer }
-        strategy: { type: string, enum: [legacy, failure-site-v1, cause-chain-v1] }
-        basis: { type: string, enum: [override, application-frames, failure-site, fallback] }
+        strategy: { type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1] }
+        basis: { type: string, enum: [override, application-frames, failure-site, fallback, http-status] }
         source_kind: { type: string }
         exception_type: { type: string }
         frames: { type: array, items: { $ref: '#/components/schemas/IssueGroupingFrame' } }
         route: { type: string }
         http_status: { type: integer }
-        discriminator_kind: { type: string, enum: [none, override, error-code, message] }
-        discriminator_value: { type: string, description: "Selected sanitized override, stable error code, or normalized message. May be empty for an empty message." }
+        discriminator_kind: { type: string, enum: [none, override, error-code, message, http-status] }
+        discriminator_value: { type: string, description: "Selected sanitized override, stable error code, normalized message, or HTTP status. May be empty for an empty message." }
 
     IssueOccurrence:
       description: "Retained sanitized occurrence with verified platform attribution and optional debugger correlation."
@@ -158655,7 +159813,7 @@ components:
           maxLength: 63
           description: Compound-rule environment selector; leave empty to evaluate every issue environment.
         minimum_events: { type: integer, format: int64, minimum: 1, maximum: 100000 }
-        minimum_customers: { type: integer, format: int64, minimum: 1, maximum: 10000 }
+        minimum_customers: { type: integer, format: int64, minimum: 0, maximum: 10000 }
         window_seconds: { type: integer, format: int64, minimum: 60, maximum: 86400 }
         cooldown_seconds: { type: integer, format: int64, minimum: 60, maximum: 604800 }
     IssueCompoundAlertPolicy:
@@ -159046,9 +160204,18 @@ components:
         releases: { type: array, items: { $ref: '#/components/schemas/IssueRelease' } }
         activity: { type: array, items: { $ref: '#/components/schemas/IssueActivity' } }
         impact: { $ref: '#/components/schemas/IssueImpact' }
+        routes: { type: array, maxItems: 20, description: "Retained occurrences per route in the window, busiest first. An HTTP issue spans every route that returned its status.", items: { $ref: '#/components/schemas/IssueRouteCount' } }
         next_event_cursor: { type: string }
         next_release_cursor: { type: string }
         next_activity_cursor: { type: string }
+
+    IssueRouteCount:
+      description: "One route's share of an issue's retained occurrences in the window."
+      type: object
+      required: [route, events]
+      properties:
+        route: { type: string }
+        events: { type: integer, format: int64 }
 
     ListIssuesResponse:
       description: "A bounded page of grouped issues with an opaque continuation cursor."
@@ -168927,6 +170094,12 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
 
+    SecretRotationPolicyLimit:
+      description: 'code: secret_rotation_policy_limit'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
     PlanLimitSecretGroupKeys:
       description: 'code: plan_limit_secret_group_keys'
       content:
@@ -168981,6 +170154,12 @@ components:
 
     PlanRegistryCredentialQuota:
       description: 'code: plan_registry_credential_quota — per-app host cap reached (Hobby 2 / Pro 5 / Scale 20).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+    PlanProjectRegistryCredentialQuota:
+      description: 'code: plan_project_registry_credential_quota — per-project host cap reached (same caps as an app).'
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }

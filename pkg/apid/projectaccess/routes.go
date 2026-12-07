@@ -53,8 +53,13 @@ var routeActions = map[string]authz.OrgAction{
 	"PUT /v1/projects/{slug}/environments/{environment}/secrets/{key}":         authz.OrgActionManageProjectSecrets,
 	"POST /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate": authz.OrgActionManageProjectSecrets,
 	"DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}":      authz.OrgActionManageProjectSecrets,
-	"POST /v1/projects":      authz.OrgActionDeployProject,
-	"POST /v1/projects/scan": authz.OrgActionDeployProject,
+	// Project registry credentials unlock image pulls: listing shows only
+	// hosts and usernames; setting or removing one is a secrets change.
+	"GET /v1/projects/{slug}/registry-credentials":    authz.OrgActionReadProject,
+	"PUT /v1/projects/{slug}/registry-credentials":    authz.OrgActionManageProjectSecrets,
+	"DELETE /v1/projects/{slug}/registry-credentials": authz.OrgActionManageProjectSecrets,
+	"POST /v1/projects":                               authz.OrgActionDeployProject,
+	"POST /v1/projects/scan":                          authz.OrgActionDeployProject,
 	// Compose local images staged for a project apply (ADR-20261130140000).
 	"POST /v1/projects/_image-uploads":   authz.OrgActionDeployProject,
 	"GET /v1/projects/_image-uploads":    authz.OrgActionDeployProject,
@@ -62,10 +67,16 @@ var routeActions = map[string]authz.OrgAction{
 	"DELETE /v1/projects/_image-uploads": authz.OrgActionDeployProject,
 	// Reviewed-plan, safe-release and connected-repository company deploys
 	// (ADR-20261113090000).
-	"POST /v1/projects/scan/source-ref":                                                   authz.OrgActionDeployProject,
-	"POST /v1/projects/safe-deploy":                                                       authz.OrgActionDeployProject,
-	"POST /v1/projects/apply-plan":                                                        authz.OrgActionDeployProject,
-	"POST /v1/projects/{slug}/environments/{environment}/qualifications":                  authz.OrgActionDeployProject,
+	"POST /v1/projects/scan/source-ref":                                  authz.OrgActionDeployProject,
+	"POST /v1/projects/safe-deploy":                                      authz.OrgActionDeployProject,
+	"POST /v1/projects/apply-plan":                                       authz.OrgActionDeployProject,
+	"POST /v1/projects/{slug}/environments/{environment}/qualifications": authz.OrgActionDeployProject,
+	// Held changes (ADR-20261205155648): members read them; owners and
+	// admins decide them.
+	"GET /v1/projects/{slug}/environments/{environment}/changes":                          authz.OrgActionReadProject,
+	"GET /v1/projects/{slug}/environments/{environment}/changes/{id}":                     authz.OrgActionReadProject,
+	"POST /v1/projects/{slug}/environments/{environment}/changes/{id}/approve":            authz.OrgActionApproveProjectEnvironment,
+	"POST /v1/projects/{slug}/environments/{environment}/changes/{id}/reject":             authz.OrgActionApproveProjectEnvironment,
 	"POST /v1/projects/{slug}/environments/{environment}/release-sets":                    authz.OrgActionDeployProject,
 	"POST /v1/projects/{slug}/environments/{environment}/promote":                         authz.OrgActionDeployProject,
 	"POST /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/rollback": authz.OrgActionDeployProject,

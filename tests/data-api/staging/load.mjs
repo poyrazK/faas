@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { bounds, check, options, LoadFailure } from '../load/contracts.mjs'
 import { parallel, verifyLoad } from '../load/runner.mjs'
 import { hostedBounds, hostedProfile } from './load-contracts.mjs'
-import { requireValue } from './checks.mjs'
+import { inState, parkedInstance, requireValue } from './checks.mjs'
 import { readinessPath } from '../../../cmd/gregale/templates/data-api/config.mjs'
 
 async function sourceHash(directories) {
@@ -134,15 +134,14 @@ export class HostedFixture {
       return true
     }
     if (action === 'park') {
-      const instances = await p.wait(() => p.request(`/v1/apps/${this.app.slug}/instances`, { signal }),
-        xs => Array.isArray(xs) && xs.some(x => x.state === 'PARKED' && x.deployment_id === this.deployment), hostedBounds.parkMs, signal)
-      this.parked = instances.find(x => x.state === 'PARKED' && x.deployment_id === this.deployment)
+      this.parked = await p.wait(() => parkedInstance((path, init) => p.request(path, init), this.app.slug, this.deployment, { signal }),
+        x => x !== null, hostedBounds.parkMs, signal)
       return true
     }
     if (action === 'running') {
       const instances = await p.wait(() => p.request(`/v1/apps/${this.app.slug}/instances`, { signal }),
-        xs => Array.isArray(xs) && xs.some(x => x.state === 'RUNNING' && x.deployment_id === this.deployment), hostedBounds.scenarioMs, signal)
-      const running = instances.find(x => x.state === 'RUNNING' && x.deployment_id === this.deployment)
+        xs => Array.isArray(xs) && xs.some(x => inState(x, 'running') && x.deployment_id === this.deployment), hostedBounds.scenarioMs, signal)
+      const running = instances.find(x => inState(x, 'running') && x.deployment_id === this.deployment)
       check([running.id, this.parked?.id].every(id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id)), 'engine_restart_failed')
       p.report.load_lifecycle ??= []
       p.report.load_lifecycle.push({ kind: 'park_wake', deployment_id: this.deployment, parked_instance_id: this.parked.id, running_instance_id: running.id })

@@ -292,6 +292,7 @@ const GatewaydPublicEdgeMetricsDiscoveryPath = gatewaydPublicEdgeMetricsDiscover
 const CloudflaredMetricsDiscoveryPath = cloudflaredMetricsDiscoveryPath
 const S3GatewayComputeMetricsDiscoveryPath = s3GatewayComputeMetricsDiscoveryPath
 const CloudflaredS3MetricsDiscoveryPath = cloudflaredS3MetricsDiscoveryPath
+const AgentproxydNodeMetricsDiscoveryPath = agentproxydNodeMetricsDiscoveryPath
 const ServiceCallerKeysCacheControl = serviceCallerKeysCacheControl
 
 // sessionCookie is the legacy session cookie name test fixtures send; the
@@ -1695,6 +1696,9 @@ func (r *server) S3GatewayComputeMetricsDiscovery(p0 http.ResponseWriter, p1 *ht
 func (r *server) CloudflaredS3MetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
 	r.cloudflaredS3MetricsDiscovery(p0, p1)
 }
+func (r *server) AgentproxydNodeMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
+	r.agentproxydNodeMetricsDiscovery(p0, p1)
+}
 func (r *server) SendTestAlertPresetCore(p0 context.Context, p1 state.Account, p2 string, p3 string) (api.TestAlertPresetResponse, *api.Problem) {
 	return r.sendTestAlertPresetCore(p0, p1, p2, p3)
 }
@@ -2779,6 +2783,10 @@ func (s *server) DeliverPipelineCallbacksForTest(ctx context.Context) (int, erro
 // AppOOMRecommendation is the operational-summary OOM recommendation (2026-11-13).
 var AppOOMRecommendation = appOOMRecommendation
 
+// AppStatelessRecommendation is the operational-summary local-disk write
+// recommendation (2026-12-05).
+var AppStatelessRecommendation = appStatelessRecommendation
+
 func (s *server) PrivatePublicationReplicaClientForTest(ctx context.Context, target api.ToolInvocationTarget, instance, host, token, version string) (*mcphosting.Client, error) {
 	app, err := s.store.AppByID(ctx, target.AppID)
 	if err != nil {
@@ -2877,3 +2885,6 @@ var GenericInboundWebhookTimestampProblem = genericInboundWebhookTimestampProble
 var ValidateInboundWebhookDeliveryPath = validateInboundWebhookDeliveryPath
 
 var OverriddenEnvKeyProblem = overriddenEnvKeyProblem
+
+// Redis exec task redaction for read-only keys (prod hunt 2026-12-05).
+var RedactRedisTaskForReader = redactRedisTaskForReader

@@ -53,6 +53,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/projectmigration"
 	"github.com/onebox-faas/faas/pkg/apid/projectselection"
 	"github.com/onebox-faas/faas/pkg/apid/projectsetup"
+	"github.com/onebox-faas/faas/pkg/apid/registrycreds"
 	"github.com/onebox-faas/faas/pkg/apid/release"
 	"github.com/onebox-faas/faas/pkg/apid/resourcelabels"
 	"github.com/onebox-faas/faas/pkg/apid/serviceadditions"
@@ -121,10 +122,15 @@ type scanPlanRequest struct {
 	// ImagePins maps each image workload whose Compose image is a tag to the
 	// digest the CLI pinned it to, for an atomic release
 	// (ADR-20261019120004 amendment 1).
-	ImagePins    map[string]api.ProjectImagePin
-	Migration    bool
-	SourcePath   string // spool path after validateAndSpool + extractTarGzToDir
-	SourceSHA256 string // hex digest of the original compressed bytes
+	ImagePins map[string]api.ProjectImagePin
+	// RegistryCredentials are the credentials `deploy --docker-config`
+	// read for the project's image services (ADR-20261205140000): the
+	// scan checks pulls with them, the apply also stores them on the
+	// project. Never logged.
+	RegistryCredentials []api.PutAppRegistryCredentialRequest
+	Migration           bool
+	SourcePath          string // spool path after validateAndSpool + extractTarGzToDir
+	SourceSHA256        string // hex digest of the original compressed bytes
 	// ScanDir is the extracted source tree. Cleaned up by scanService's
 	// defer (task #19 fix; pre-fix was "cleaned up by caller" but no
 	// caller ever removed it, so every successful scan leaked the dir).
@@ -2619,6 +2625,11 @@ func (s *server) scanService(
 			return nil, state.Project{}, nil, nil, nil, nil, api.ErrValidation(err.Error())
 		}
 	}
+	// ADR-20261205140000: every registry image must be pullable with the
+	// credential its pull would use, before the plan or apply goes on.
+	if prob := s.checkProjectRegistryImages(r.Context(), acct, req, filteredW, limits); prob != nil {
+		return nil, state.Project{}, nil, nil, nil, nil, prob
+	}
 	// Mint a fresh plan_token unless one was supplied (apply path
 	// keeps the caller's; minting a new one would be confusing).
 	if planToken == "" {
@@ -2719,6 +2730,9 @@ func (s *server) scanService(
 		project, apps, prob := s.safeProjectSourceApps(r, acct, req, reposcan.Result{Workloads: filteredW, Managed: filteredMc, Tier: result.Tier})
 		if prob != nil {
 			return nil, state.Project{}, nil, nil, nil, nil, prob
+		}
+		if problem := s.storeDeployRegistryCredentials(r.Context(), acct, project, req.RegistryCredentials); problem != nil {
+			return resp, state.Project{}, nil, nil, nil, nil, problem
 		}
 		if problem := s.stageSafeProjectCommand(r.Context(), acct.ID, project.ID, req); problem != nil {
 			return resp, state.Project{}, nil, nil, nil, nil, problem
@@ -2855,6 +2869,13 @@ func (s *server) scanService(
 			}
 		}
 	}()
+	// ADR-20261205140000: the deploy's registry credentials go on the
+	// project before any service is created or changed, so the first
+	// pulls already use them.
+	if problem := s.storeDeployRegistryCredentials(r.Context(), acct, project, req.RegistryCredentials); problem != nil {
+		capturedProb = problem
+		return resp, state.Project{}, nil, nil, nil, nil, problem
+	}
 
 	// Build the cron name list (handler uses index parity to look up
 	// the AppID post-reconcile). Order is the same as the scan order
@@ -3265,6 +3286,7 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 		initialSecretsSet      bool
 		localImages            map[string]string
 		imagePins              map[string]api.ProjectImagePin
+		registryCredentials    []api.PutAppRegistryCredentialRequest
 	)
 	parsed := false
 	defer func() {
@@ -3335,6 +3357,14 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 			}
 			var prob *api.Problem
 			if imagePins, prob = serviceadditions.ParseImagePins(part); prob != nil {
+				return nil, prob
+			}
+		case api.ProjectRegistryCredentialsField:
+			if registryCredentials != nil {
+				return nil, api.ErrValidation("registry_credentials must be supplied once")
+			}
+			var prob *api.Problem
+			if registryCredentials, prob = registrycreds.ParseDeployField(part); prob != nil {
 				return nil, prob
 			}
 		case "app_slug_prefix":
@@ -3518,6 +3548,7 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 		AppSlugPrefix:          appSlugPrefix,
 		LocalImages:            localImages,
 		ImagePins:              imagePins,
+		RegistryCredentials:    registryCredentials,
 		Migration:              migration,
 		SourcePath:             sourcePath,
 		SourceSHA256:           hash,

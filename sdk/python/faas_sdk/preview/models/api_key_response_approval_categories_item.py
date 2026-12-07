@@ -1,12 +1,13 @@
 from typing import Literal
 
-APIKeyResponseApprovalCategoriesItem = Literal["billing", "credentials", "delete", "production"]
+APIKeyResponseApprovalCategoriesItem = Literal["billing", "credentials", "delete", "production", "undo"]
 
 API_KEY_RESPONSE_APPROVAL_CATEGORIES_ITEM_VALUES: set[APIKeyResponseApprovalCategoriesItem] = {
     "billing",
     "credentials",
     "delete",
     "production",
+    "undo",
 }
 
 

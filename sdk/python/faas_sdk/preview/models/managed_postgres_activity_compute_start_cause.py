@@ -1,7 +1,7 @@
 from typing import Literal
 
 ManagedPostgresActivityComputeStartCause = Literal[
-    "app_start", "app_wake", "cron", "external", "request", "running_app"
+    "app_start", "app_wake", "cron", "external", "platform", "request", "running_app"
 ]
 
 MANAGED_POSTGRES_ACTIVITY_COMPUTE_START_CAUSE_VALUES: set[ManagedPostgresActivityComputeStartCause] = {
@@ -9,6 +9,7 @@ MANAGED_POSTGRES_ACTIVITY_COMPUTE_START_CAUSE_VALUES: set[ManagedPostgresActivit
     "app_wake",
     "cron",
     "external",
+    "platform",
     "request",
     "running_app",
 }

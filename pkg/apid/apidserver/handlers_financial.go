@@ -160,8 +160,17 @@ func (s *server) previewFinancialBudget(w http.ResponseWriter, r *http.Request, 
 }
 
 // redisCacheAppIDs lists the account's managed Redis cache apps for the cost
-// report's labels. A failed read only drops the labels.
+// report's labels, deleted and purged ones too: their usage stays in the
+// period after they are gone (prod hunt 2026-12-05). A failed read only drops
+// the labels.
 func (s *server) redisCacheAppIDs(r *http.Request, acct state.Account) []string {
+	if history, ok := s.store.(state.ManagedValkeyCacheHistoryReader); ok {
+		ids, err := history.ManagedValkeyCacheHistoryAppIDs(r.Context(), acct.ID)
+		if err == nil {
+			return ids
+		}
+		s.log.WarnContext(r.Context(), "apid: financial costs: list redis cache history", "account_id", acct.ID, "err", err)
+	}
 	store, ok := s.store.(state.ManagedValkeyStore)
 	if !ok {
 		return nil

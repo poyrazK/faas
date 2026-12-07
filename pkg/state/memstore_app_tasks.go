@@ -158,7 +158,7 @@ func (m *MemStore) createAppTaskLocked(resolved CreateAppTaskParams) (AppTask, e
 			m.appTaskAttach = make(map[string]AppTaskAttach)
 		}
 		m.appTaskAttach[task.ID] = AppTaskAttach{
-			TaskID: task.ID, TTY: resolved.Interactive.TTY,
+			TaskID: task.ID, TTY: resolved.Interactive.TTY, RedisReadOnly: resolved.Interactive.RedisReadOnly,
 			TokenSHA256: familyStoredCredential(credhash.FamilyAttach, credTagInteractiveAttach, resolved.Interactive.TokenSHA256), CreatedAt: now,
 		}
 	}
@@ -203,7 +203,7 @@ func (m *MemStore) AppTaskAttachTarget(_ context.Context, accountID, appID, task
 	if !ok || !taskOK || task.AccountID != accountID || task.AppID != appID {
 		return AppTaskAttachTarget{}, ErrNotFound
 	}
-	return AppTaskAttachTarget{TaskID: task.ID, TaskStatus: task.Status, TTY: record.TTY, NodeID: record.NodeID}, nil
+	return AppTaskAttachTarget{TaskID: task.ID, TaskStatus: task.Status, TTY: record.TTY, NodeID: record.NodeID, RedisReadOnly: record.RedisReadOnly}, nil
 }
 
 func (m *MemStore) ListAppTasksByExclusiveOperation(_ context.Context, accountID, operationID string) ([]AppTask, error) {

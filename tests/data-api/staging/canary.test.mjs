@@ -472,7 +472,10 @@ async function journey(t, failure = '', mode = 'full') {
       }
       if (path.endsWith('/deployments')) return { items: deployments.filter(x => path.includes(x.app)) }
       if (path.startsWith('/v1/deployments/')) return deployments.find(x => x.id === path.split('/').at(-1))
-      if (path.endsWith('/instances')) return [{ id: '22222222-2222-4222-8222-222222222222', deployment_id: deployments.find(x => x.app.endsWith('-api')).id, state: instanceReads++ === 0 ? 'PARKED' : 'RUNNING' }]
+      // As production lists them: no live instance while parked, the parked
+      // row only in the history, states in lowercase.
+      if (path.endsWith('/instances?history=true')) return [{ id: '22222222-2222-4222-8222-222222222222', deployment_id: deployments.find(x => x.app.endsWith('-api')).id, state: 'parked' }]
+      if (path.endsWith('/instances')) return instanceReads++ === 0 ? [] : [{ id: '22222222-2222-4222-8222-222222222222', deployment_id: deployments.find(x => x.app.endsWith('-api')).id, state: 'running' }]
       return apps.get(path.split('/')[3])
     },
     runCommand: async (binary, argv, options) => {

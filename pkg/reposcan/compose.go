@@ -48,6 +48,7 @@ type composeCandidate struct {
 	Image       string   `yaml:"image"`
 	Profiles    []string `yaml:"profiles"`
 	Secrets     any      `yaml:"secrets"` // names or {source, target, mode}; written to /run/secrets
+	Configs     any      `yaml:"configs"` // names or {source, target, mode}; baked into the app layer
 	// Resources and replicas (ADR-20261023120000); deploy wins over the
 	// service-level keys.
 	Deploy   any `yaml:"deploy"`
@@ -177,6 +178,43 @@ var composeFileNames = []string{
 	nameDockerComposeYAML,
 }
 
+// resolveCompose reads the Compose model detectCompose decodes: the first
+// present compose file, merged with its automatic override, with extends and
+// include resolved. It returns nil links when the source has no compose file,
+// and the root .env values the model interpolates with.
+func resolveCompose(fsys fs.FS) (*composeLinks, map[string]string, error) {
+	body, src, err := readFirstValidFile(fsys, composeFileNames)
+	if err != nil || body == nil {
+		return nil, nil, err
+	}
+	resolved, sources, err := resolveComposeFiles(fsys, body, src)
+	if err != nil {
+		return nil, nil, err
+	}
+	composeEnv, err := readComposeEnv(fsys)
+	if err != nil {
+		return nil, nil, err
+	}
+	links, err := resolveComposeLinks(fsys, resolved, sources, composeEnv)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &links, composeEnv, nil
+}
+
+// ResolvedCompose returns the Compose YAML a scan deploys from, after the
+// automatic override, extends and include are applied, and the files it came
+// from ("compose.yaml + compose.override.yaml"). Workload.Source names a
+// Compose service as that source, ": ", and the service name. A source
+// without a compose file returns a nil body.
+func ResolvedCompose(fsys fs.FS) ([]byte, string, error) {
+	links, _, err := resolveCompose(fsys)
+	if err != nil || links == nil {
+		return nil, "", err
+	}
+	return links.body, strings.Join(links.sources, " + "), nil
+}
+
 // detectCompose reads the first present compose file from the
 // candidate list, decodes services, and emits one workloadSeed per
 // service plus one Managed for a denylisted prebuilt image (without
@@ -187,28 +225,13 @@ var composeFileNames = []string{
 // only the KEY portion; values are intentionally dropped per §11
 // (never log secrets).
 func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
-	body, src, err := readFirstValidFile(fsys, composeFileNames)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	if body == nil {
-		// not present in this tarball — quiet skip
-		return nil, nil, nil, nil
-	}
-	resolved, sources, err := resolveComposeFiles(fsys, body, src)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	composeEnv, envErr := readComposeEnv(fsys)
-	if envErr != nil {
-		return nil, nil, nil, envErr
-	}
-	links, err := resolveComposeLinks(fsys, resolved, sources, composeEnv)
-	if err != nil {
+	links, composeEnv, err := resolveCompose(fsys)
+	if err != nil || links == nil {
+		// nil links: not present in this tarball — quiet skip
 		return nil, nil, nil, err
 	}
 	resolved, sources, linkWarnings := links.body, links.sources, links.warnings
-	src = strings.Join(sources, " + ")
+	src := strings.Join(sources, " + ")
 	var c composeDoc
 	if err := yaml.Unmarshal(resolved, &c); err != nil {
 		return nil, nil, nil, fmt.Errorf("reposcan: parse %s: %w", src, err)
@@ -246,6 +269,19 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 	)
 	warnings = append(warnings, linkWarnings...)
 	topSecrets, _ := rawDoc["secrets"].(map[string]any)
+	rootConfigs, _ := rawDoc["configs"].(map[string]any)
+	topConfigs, err := resolveComposeConfigDefinitions(rootConfigs, composeEnv, ".", src)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for name, definition := range links.configs {
+		if _, declared := topConfigs[name]; !declared {
+			if topConfigs == nil {
+				topConfigs = map[string]any{}
+			}
+			topConfigs[name] = definition
+		}
+	}
 	projectPolicy, err := interpolateComposeString(c.ServiceBindingPolicy, composeEnv, src, "(top level)", "x-gregale-service-policy")
 	if err != nil {
 		return nil, nil, nil, err
@@ -395,13 +431,23 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 		}
 		if !hasBuild && isManaged {
 			if hint, ok := denylistKind(s.Image); ok {
-				managed = append(managed, Managed{
+				entry := Managed{
 					Name:    name,
 					Kind:    imageBase(s.Image),
 					EnvHint: hint,
 					Source:  src + ": " + name,
 					Image:   s.Image,
-				})
+				}
+				// A valkey image is the same managed cache as redis; as
+				// kind "valkey" it was never provided (prod hunt
+				// 2026-12-05).
+				if entry.Kind == "valkey" {
+					entry.Kind = "redis"
+				}
+				if entry.Kind == "redis" {
+					entry.MemoryMB, entry.EvictionPolicy = composeRedisSettings(s, command)
+				}
+				managed = append(managed, entry)
 			}
 			continue
 		}
@@ -455,6 +501,13 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 			return nil, nil, nil, fmt.Errorf("reposcan: %s: %s: %w", src, name, err)
 		}
 		for _, warning := range secretWarnings {
+			warnings = append(warnings, "reposcan: "+src+": "+name+": "+warning)
+		}
+		configFiles, configWarnings, err := composeConfigFiles(fsys, s.Configs, topConfigs)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("reposcan: %s: %s: %w", src, name, err)
+		}
+		for _, warning := range configWarnings {
 			warnings = append(warnings, "reposcan: "+src+": "+name+": "+warning)
 		}
 		resources, resourceWarnings, err := composeResources(s)
@@ -519,6 +572,7 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 			readinessCheck:      readinessCheck,
 			imageProcess:        process,
 			secretFiles:         secretFiles,
+			configFiles:         configFiles,
 			resources:           resources,
 			command:             command,
 			commandShell:        commandShell,

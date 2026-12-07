@@ -903,8 +903,10 @@ type Engine struct {
 	frozenYieldOne func(ctx context.Context, instanceID, reason string) bool
 	// nodeMemoryLocal measures this scheduler's node for its peers, and
 	// nodeMemoryReports caches every node's report (ADR 20261101091815,
-	// node_memory_reports.go).
+	// node_memory_reports.go). nodeVMChargeLocal adds each VM's charge to
+	// the report (ADR-20261205174347 §4 amendment 1).
 	nodeMemoryLocal   NodeMemorySource
+	nodeVMChargeLocal NodeVMChargeSource
 	nodeMemoryReports atomic.Pointer[map[string]state.NodeMemoryReport]
 
 	// telemetryCache is the receiver for the batched vmmd Stats rows carried
@@ -3849,6 +3851,12 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 	if err != nil {
 		return WakeResult{}, err
 	}
+	// ADR-20261204195146: a developer layer still uploading boots only where
+	// it is.
+	placementRequest, err = e.withPendingLayerPlacement(ctx, placementRequest, app, dep)
+	if err != nil {
+		return WakeResult{}, err
+	}
 	var placement Placement
 	var ins state.Instance
 	// ADR-1741: the boot's reads of the app and deployment alone run while
@@ -3875,6 +3883,11 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		return e.store.CreateInstanceWithMode(admitCtx, appID, dep.ID, string(initState), app.RAMMB, p.NodeID, wakeID, mode)
 	}
 	ins, placement, releaseRestorePressure, err = e.createWithNodePlacement(withPlacementPrefetch(ctx, placementAhead), placementRequest, restore, createInstance)
+	if retry, werr := e.retryPendingLayerPlacement(ctx, &placementRequest, dep.ID, err); werr != nil {
+		return WakeResult{}, werr
+	} else if retry {
+		ins, placement, releaseRestorePressure, err = e.createWithNodePlacement(withPlacementPrefetch(ctx, placementAhead), placementRequest, restore, createInstance)
+	}
 	if err != nil && restore && isCapacityProblem(err) && e.snapshotExcludesNodes(ctx, snap) {
 		// ADR-20261024225612 amendment 1: another CPU platform's live row
 		// may restore on the nodes that still have room.
@@ -4312,8 +4325,12 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		depID:     dep.ID,
 		initState: initState,
 		haveSnap:  haveSnap,
-		snapID:    snap.ID,
-		snapVer:   snap.FCVersion,
+		// A managed cache's running VM holds its data; the captures live
+		// before it booted are retired once it runs (retireRestoredCacheCapture).
+		managedCache:    runsManagedValkey(dep),
+		priorCaptureIDs: priorCaptureIDs(dep, snapshotReads),
+		snapID:          snap.ID,
+		snapVer:         snap.FCVersion,
 		// #96: snap row's canonical StorageBackend key. F-1 on
 		// CreateSnapshot guarantees non-empty; an empty value here
 		// means a buggy inserter slipped a row past the contract and
@@ -4827,6 +4844,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 	// snapshot-miss backoff is cleared so a later miss starts a fresh
 	// sequence, without delaying the newly routable target.
 	e.recordPublishedInstanceTransition(ctx, fresh, state.StateRunning, bootInput.appID, bootInput.depID, bookkeeping)
+	e.retireRestoredCacheCapture(ctx, bootInput)
 	// ADR-20261105090246: what the boot proved (its observed workload class
 	// and the secrets it delivered) is recorded before the wake answers, or
 	// after it when async_wake_finalize is on. Both records are best-effort.
@@ -5047,8 +5065,16 @@ type bootInput struct {
 	depID     string
 	initState state.State
 	haveSnap  bool
-	snapID    string // empty when haveSnap is false
-	snapVer   string // empty when haveSnap is false
+	// managedCache marks a managed Valkey cache's deployment
+	// (runsManagedValkey), read from the deployment row already loaded.
+	managedCache bool
+	// priorCaptureIDs are a managed cache's captures that were live when
+	// the wake read its snapshots, before the VM booted: older than the data
+	// the VM will hold, so retired once it runs. A capture published later
+	// is not in the list and is never retired here.
+	priorCaptureIDs []string
+	snapID          string // empty when haveSnap is false
+	snapVer         string // empty when haveSnap is false
 	// snapKey is the canonical StorageBackend key for the mem blob
 	// (issue #96, ADR-025 axis 2). Read from the snap row under
 	// Phase 2; consumed by Phase 3 to set SnapshotRef.StorageKey.
@@ -5620,6 +5646,9 @@ func (e *Engine) choosePlacementLocked(ctx context.Context, r Request) (Placemen
 	snapshot, err := e.loadPlacementSnapshot(ctx, r)
 	if err != nil {
 		return Placement{}, err
+	}
+	if charge, headroom, ok := e.ledger.SandboxPlacementTerms(r); ok {
+		r.placementChargeMB, r.placementHeadroomPercent = charge, headroom
 	}
 	return snapshot.choose(e.withAppInstances(r))
 }
@@ -7216,6 +7245,10 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 	if err != nil {
 		return err
 	}
+	primePlacementRequest, err = e.withPendingLayerPlacement(ctx, primePlacementRequest, app, dep)
+	if err != nil {
+		return err
+	}
 	// Prime is a wake-shape event (gaps analysis 2026-07-23): the
 	// instance is being created for the first time as part of a fresh
 	// deploy, so it earns its own wake_id just like Engine.Wake
@@ -7232,9 +7265,15 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 			"app", appID, "err", err)
 	}
 	primeWakeID := primeWakeUUID.String()
-	ins, placement, _, err := e.createWithNodePlacement(ctx, primePlacementRequest, false, func(admitCtx context.Context, p Placement) (state.Instance, error) {
+	createPrime := func(admitCtx context.Context, p Placement) (state.Instance, error) {
 		return e.store.CreateInstanceWithMode(admitCtx, appID, deploymentID, string(state.StateColdBooting), app.RAMMB, p.NodeID, primeWakeID, instanceModeForApp(app))
-	})
+	}
+	ins, placement, _, err := e.createWithNodePlacement(ctx, primePlacementRequest, false, createPrime)
+	if retry, werr := e.retryPendingLayerPlacement(ctx, &primePlacementRequest, deploymentID, err); werr != nil {
+		return werr
+	} else if retry {
+		ins, placement, _, err = e.createWithNodePlacement(ctx, primePlacementRequest, false, createPrime)
+	}
 	if err != nil {
 		if errors.Is(err, state.ErrAccountWorkerCapacity) {
 			return api.ErrCapacity("The account worker replica limit is reached")
@@ -9505,6 +9544,13 @@ func (e *Engine) captureWarmSnapshotLocked(ctx context.Context, ins state.Instan
 		return SnapshotBytes{}, fmt.Errorf("sched: warm capture: load account: %w", err)
 	}
 	if !acct.Plan.WarmSnapshotAllowed() {
+		return SnapshotBytes{}, nil
+	}
+	// A managed cache keeps one capture per park, the init capture of its
+	// final memory (ADR-20261116192126 amendment 7). A warm capture would be
+	// a second, older copy that a canceled park leaves live beside the
+	// running VM.
+	if e.keepsMemoryAtPark(ctx, app.ID) {
 		return SnapshotBytes{}, nil
 	}
 

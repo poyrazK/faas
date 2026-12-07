@@ -10,6 +10,7 @@ from ..models.deployment_live_webhook_payload_status import (
     DeploymentLiveWebhookPayloadStatus,
     check_deployment_live_webhook_payload_status,
 )
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="DeploymentLiveWebhookPayload")
 
@@ -23,6 +24,9 @@ class DeploymentLiveWebhookPayload:
     deployment_id: str
     """Deployment that entered the live state."""
     status: DeploymentLiveWebhookPayloadStatus
+    environment: str | Unset = UNSET
+    """Environment the deployment serves; production for the default scope. Absent on deliveries enqueued before it
+    was added."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -31,6 +35,8 @@ class DeploymentLiveWebhookPayload:
         deployment_id = self.deployment_id
 
         status: str = self.status
+
+        environment = self.environment
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -41,6 +47,8 @@ class DeploymentLiveWebhookPayload:
                 "status": status,
             }
         )
+        if environment is not UNSET:
+            field_dict["environment"] = environment
 
         return field_dict
 
@@ -53,10 +61,13 @@ class DeploymentLiveWebhookPayload:
 
         status = check_deployment_live_webhook_payload_status(d.pop("status"))
 
+        environment = d.pop("environment", UNSET)
+
         deployment_live_webhook_payload = cls(
             app_id=app_id,
             deployment_id=deployment_id,
             status=status,
+            environment=environment,
         )
 
         deployment_live_webhook_payload.additional_properties = d

@@ -29,10 +29,18 @@ RUN apt-get update && \
     find / -xdev -perm /6000 -type f -exec chmod a-s {} + && \
     (id app >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash app) && \
     mkdir -p /workspace && chown 1000:1000 /workspace
-COPY --chmod=0755 images/sandbox-desktop/gregale-desktop /usr/local/bin/gregale-desktop
+# gregale-desktop runs from a module compiled here, behind a launcher, so an
+# action does not compile the 90 KB script first (amendment 16: 17 ms each).
+COPY --chmod=0644 images/sandbox-desktop/gregale-desktop /usr/local/lib/gregale-desktop/gregale_desktop.py
+COPY --chmod=0755 images/sandbox-desktop/gregale-desktop-launcher /usr/local/bin/gregale-desktop
+# COPY --chmod gives the directory it creates the file's mode too.
+RUN chmod 0755 /usr/local/lib/gregale-desktop && \
+    python3 -m compileall -q --invalidation-mode unchecked-hash /usr/local/lib/gregale-desktop
 COPY --chmod=0644 images/sandbox-desktop/index.html /usr/share/novnc/index.html
 COPY --chmod=0644 images/sandbox-desktop/chromium-flags /etc/chromium.d/gregale
 COPY --chmod=0644 images/sandbox-desktop/display.sh /etc/profile.d/gregale-display.sh
 COPY --chmod=0644 images/sandbox-desktop/xfwm4.xml /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml
+COPY --chmod=0644 images/sandbox-desktop/xfce4-desktop.xml /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml
+COPY --chmod=0644 images/sandbox-desktop/xfce4-panel.xml /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml
 ENV DISPLAY=:0
 WORKDIR /workspace

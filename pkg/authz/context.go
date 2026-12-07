@@ -39,6 +39,14 @@ func principalFromCtx(ctx context.Context) (state.Account, *state.APIKey, *state
 	return state.Account{}, nil, nil, false
 }
 
+// PrincipalFromContext is principalFromCtx for callers outside authz that
+// hold only a ctx: the caller, its API key and its membership in the
+// organization the request was authorized against. ok is false when no
+// authorization stamped the request on ctx.
+func PrincipalFromContext(ctx context.Context) (state.Account, *state.APIKey, *state.OrgMembership, bool) {
+	return principalFromCtx(ctx)
+}
+
 // fromContextRequest is the internal helper WithActiveOrg uses to
 // recover the request from ctx. Same fail-closed contract as the
 // other accessors; behaves as a no-op when called before the request

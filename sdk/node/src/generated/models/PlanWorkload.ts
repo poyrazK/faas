@@ -80,6 +80,10 @@ export type PlanWorkload = {
    * Compose secrets written to /run/secrets.
    */
   secret_files?: Array<SecretFile>;
+  /**
+   * SHA-256 identifying the Compose configs written into the service's filesystem, without their content. Omitted when it has none.
+   */
+  config_files_sha256?: string;
   resources?: ComposeResources;
   command: Array<string>;
   /**

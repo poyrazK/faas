@@ -57,17 +57,21 @@ func (s vsockStream) CloseWrite() error {
 }
 
 func dialOutboundRelayHost() (relayHostConn, error) {
+	return dialPlatformVsock(outboundRelayHostPort, "outbound relay")
+}
+
+func dialPlatformVsock(port uint32, name string) (vsockStream, error) {
 	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
-		return nil, fmt.Errorf("outbound relay socket: %w", err)
+		return vsockStream{}, fmt.Errorf("%s socket: %w", name, err)
 	}
-	if err := unix.Connect(fd, &unix.SockaddrVM{CID: unix.VMADDR_CID_HOST, Port: outboundRelayHostPort}); err != nil {
+	if err := unix.Connect(fd, &unix.SockaddrVM{CID: unix.VMADDR_CID_HOST, Port: port}); err != nil {
 		_ = unix.Close(fd)
-		return nil, fmt.Errorf("outbound relay connect: %w", err)
+		return vsockStream{}, fmt.Errorf("%s connect: %w", name, err)
 	}
 	if err := unix.SetNonblock(fd, true); err != nil {
 		_ = unix.Close(fd)
-		return nil, fmt.Errorf("outbound relay nonblock: %w", err)
+		return vsockStream{}, fmt.Errorf("%s nonblock: %w", name, err)
 	}
-	return vsockStream{File: os.NewFile(uintptr(fd), "outbound-relay-vsock")}, nil
+	return vsockStream{File: os.NewFile(uintptr(fd), name+" vsock")}, nil
 }

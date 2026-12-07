@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
+
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="SecretGroupReachApp")
 
@@ -19,6 +21,8 @@ class SecretGroupReachApp:
     """Booted instances that hold their environment."""
     stale_instances: int
     """Instances that booted before the latest value change."""
+    overridden_keys: list[str] | Unset = UNSET
+    """The group's keys this app scope sets itself. Its own value wins, so the group's value does not reach it."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -30,6 +34,10 @@ class SecretGroupReachApp:
 
         stale_instances = self.stale_instances
 
+        overridden_keys: list[str] | Unset = UNSET
+        if not isinstance(self.overridden_keys, Unset):
+            overridden_keys = self.overridden_keys
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -40,6 +48,8 @@ class SecretGroupReachApp:
                 "stale_instances": stale_instances,
             }
         )
+        if overridden_keys is not UNSET:
+            field_dict["overridden_keys"] = overridden_keys
 
         return field_dict
 
@@ -54,11 +64,14 @@ class SecretGroupReachApp:
 
         stale_instances = d.pop("stale_instances")
 
+        overridden_keys = cast(list[str], d.pop("overridden_keys", UNSET))
+
         secret_group_reach_app = cls(
             app=app,
             scope=scope,
             instances=instances,
             stale_instances=stale_instances,
+            overridden_keys=overridden_keys,
         )
 
         secret_group_reach_app.additional_properties = d
