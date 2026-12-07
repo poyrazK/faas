@@ -707,17 +707,26 @@ func (q *Queries) InsertNativePostgresBackupRefreshBatch(ctx context.Context, db
 }
 
 const latestNativePostgresBackupVerification = `-- name: LatestNativePostgresBackupVerification :one
-SELECT database_id, id, owner_id, org_id, policy_subject, bucket_account_id, bucket_app_id, bucket_id, archive_key, manifest_sha256, delivered_at, created_at, retry_at, lease_token, lease_until, state, error_code, cleanup_code, captured_at, checked_at, finished_at, cleanup_started_at, scheduled_at, schedule_configuration_id FROM native_postgres_backup_verifications
-WHERE database_id = $1 AND owner_id = $2 AND org_id = $3
-  AND (NOT $4::boolean OR state = 'passed')
-ORDER BY created_at DESC, id DESC LIMIT 1
+SELECT v.database_id, v.id, v.owner_id, v.org_id, v.policy_subject, v.bucket_account_id, v.bucket_app_id, v.bucket_id, v.archive_key, v.manifest_sha256, v.delivered_at, v.created_at, v.retry_at, v.lease_token, v.lease_until, v.state, v.error_code, v.cleanup_code, v.captured_at, v.checked_at, v.finished_at, v.cleanup_started_at, v.scheduled_at, v.schedule_configuration_id FROM native_postgres_backup_verifications v
+WHERE v.database_id = $1 AND v.owner_id = $2 AND v.org_id = $3
+  AND (NOT $4::boolean OR v.state = 'passed')
+  AND (NOT $5::boolean OR (
+      v.state IN ('passed', 'failed') AND EXISTS (
+          SELECT 1 FROM native_postgres_backup_schedules s
+          WHERE s.database_id = v.database_id AND s.owner_id = v.owner_id AND s.org_id = v.org_id
+            AND (v.archive_key, v.delivered_at, v.bucket_account_id, v.bucket_app_id, v.bucket_id)
+                = (s.last_archive_key, s.last_success_at, s.bucket_account_id, s.bucket_app_id, s.bucket_id)
+      )
+  ))
+ORDER BY v.created_at DESC, v.id DESC LIMIT 1
 `
 
 type LatestNativePostgresBackupVerificationParams struct {
-	DatabaseID pgtype.UUID
-	OwnerID    string
-	OrgID      string
-	PassedOnly bool
+	DatabaseID      pgtype.UUID
+	OwnerID         string
+	OrgID           string
+	PassedOnly      bool
+	DeliveryVerdict bool
 }
 
 func (q *Queries) LatestNativePostgresBackupVerification(ctx context.Context, db DBTX, arg LatestNativePostgresBackupVerificationParams) (NativePostgresBackupVerification, error) {
@@ -726,6 +735,7 @@ func (q *Queries) LatestNativePostgresBackupVerification(ctx context.Context, db
 		arg.OwnerID,
 		arg.OrgID,
 		arg.PassedOnly,
+		arg.DeliveryVerdict,
 	)
 	var i NativePostgresBackupVerification
 	err := row.Scan(
@@ -1171,10 +1181,14 @@ func (q *Queries) ReadNativePostgresRecoveryBackupDeliveries(ctx context.Context
 
 const readNativePostgresRecoveryBackupRuns = `-- name: ReadNativePostgresRecoveryBackupRuns :many
 WITH requested AS (
-    SELECT false AS passed_only UNION ALL SELECT true AS passed_only
+    SELECT false AS passed_only, false AS delivery_verdict
+    UNION ALL SELECT true, false
+    UNION ALL SELECT false, true
 )
-SELECT v.database_id, v.id, v.owner_id, v.org_id, v.policy_subject, v.bucket_account_id, v.bucket_app_id, v.bucket_id, v.archive_key, v.manifest_sha256, v.delivered_at, v.created_at, v.retry_at, v.lease_token, v.lease_until, v.state, v.error_code, v.cleanup_code, v.captured_at, v.checked_at, v.finished_at, v.cleanup_started_at, v.scheduled_at, v.schedule_configuration_id, requested.passed_only
+SELECT v.database_id, v.id, v.owner_id, v.org_id, v.policy_subject, v.bucket_account_id, v.bucket_app_id, v.bucket_id, v.archive_key, v.manifest_sha256, v.delivered_at, v.created_at, v.retry_at, v.lease_token, v.lease_until, v.state, v.error_code, v.cleanup_code, v.captured_at, v.checked_at, v.finished_at, v.cleanup_started_at, v.scheduled_at, v.schedule_configuration_id, requested.passed_only, requested.delivery_verdict
 FROM managed_postgres_databases d
+LEFT JOIN native_postgres_backup_schedules s ON s.database_id = d.id
+    AND s.owner_id = d.account_id::text AND s.org_id = COALESCE(d.org_id::text, '')
 CROSS JOIN requested
 CROSS JOIN LATERAL (
     SELECT candidate.id
@@ -1182,6 +1196,11 @@ CROSS JOIN LATERAL (
     WHERE candidate.database_id = d.id AND candidate.owner_id = d.account_id::text
       AND candidate.org_id = COALESCE(d.org_id::text, '')
       AND (NOT requested.passed_only OR candidate.state = 'passed')
+      AND (NOT requested.delivery_verdict OR (
+          candidate.state IN ('passed', 'failed')
+          AND (candidate.archive_key, candidate.delivered_at, candidate.bucket_account_id, candidate.bucket_app_id, candidate.bucket_id)
+              = (s.last_archive_key, s.last_success_at, s.bucket_account_id, s.bucket_app_id, s.bucket_id)
+      ))
     ORDER BY candidate.created_at DESC, candidate.id DESC LIMIT 1
 ) picked
 JOIN native_postgres_backup_verifications v ON v.database_id = d.id AND v.id = picked.id
@@ -1191,6 +1210,7 @@ WHERE d.id = ANY($1::uuid[])
 type ReadNativePostgresRecoveryBackupRunsRow struct {
 	NativePostgresBackupVerification NativePostgresBackupVerification
 	PassedOnly                       bool
+	DeliveryVerdict                  bool
 }
 
 func (q *Queries) ReadNativePostgresRecoveryBackupRuns(ctx context.Context, db DBTX, databaseIds []pgtype.UUID) ([]ReadNativePostgresRecoveryBackupRunsRow, error) {
@@ -1228,6 +1248,7 @@ func (q *Queries) ReadNativePostgresRecoveryBackupRuns(ctx context.Context, db D
 			&i.NativePostgresBackupVerification.ScheduledAt,
 			&i.NativePostgresBackupVerification.ScheduleConfigurationID,
 			&i.PassedOnly,
+			&i.DeliveryVerdict,
 		); err != nil {
 			return nil, err
 		}

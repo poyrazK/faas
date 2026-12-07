@@ -16,8 +16,8 @@ import (
 )
 
 type postgresVerificationTestStore struct {
-	state.Store
-	t *testing.T
+	state.Store // teststorecheck:allow supplies optional promotion evidence readers that statetest.Store would hide
+	t           *testing.T
 }
 
 func (s postgresVerificationTestStore) ProjectBySlug(_ context.Context, account, slug string) (state.Project, error) {

@@ -33,7 +33,7 @@ func (s *Service) CheckBackup(ctx context.Context, accountID, databaseID string,
 }
 
 func assessBackupCheck(databaseID string, evidence recordedRecoveryBackup, at time.Time, maxAge time.Duration) api.ManagedPostgresBackupCheck {
-	status := BackupVerificationStatus(databaseID, evidence.latest, evidence.passed, evidence.delivery, evidence.digest)
+	status := BackupVerificationStatus(databaseID, evidence.latest, evidence.passed, evidence.deliveryVerdict, evidence.delivery, evidence.digest)
 	out := api.ManagedPostgresBackupCheck{
 		DatabaseID: databaseID, EvaluatedAt: at, MaxAgeSeconds: maxAge.Seconds(),
 		LatestArchiveID: status.LatestArchiveID, LastDeliveredAt: status.LastDeliveredAt, LatestRun: status.LatestRun, LastPassed: status.LastPassed,
@@ -56,6 +56,9 @@ func backupCheckVerdict(out *api.ManagedPostgresBackupCheck, evidence recordedRe
 		case "queued", "restoring", "checking":
 			return "pending", "backup_verification_pending", "Verification is in progress for the latest delivery."
 		}
+	}
+	if backupDeliveryFailure(evidence.latest, evidence.deliveryVerdict, evidence.delivery).ID.Valid {
+		return "failed", "backup_verification_failed", "Verification failed for the latest delivery."
 	}
 	if !status.DeliveryVerifiable {
 		return "unavailable", "backup_delivery_unverifiable", "The latest delivery has no recorded manifest checksum."

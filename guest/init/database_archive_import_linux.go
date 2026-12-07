@@ -187,8 +187,16 @@ func (g *databaseGuest) stageArchiveImport(ctx context.Context, reader io.Reader
 	if err := os.Chown(databaseImportDump, g.uid, g.gid); err != nil {
 		return dbguest.ErrCodeImportFailed, err
 	}
+	return g.prepareArchiveTOC(ctx, r, vector)
+}
+
+func (g *databaseGuest) prepareArchiveTOC(ctx context.Context, r pgarchive.Request, vector bool) (string, error) {
 	list, err := g.readImportTOC(ctx)
 	if err != nil {
+		// The subprocess can report a killed process instead of the context error.
+		if ctx.Err() != nil {
+			return dbguest.ErrCodeArchiveInspectionInterrupted, ctx.Err()
+		}
 		return dbguest.ErrCodeInvalidArchive, err
 	}
 	if !archiveTOCMatches(list, r.Manifest.Major, r.Manifest.Extensions) {

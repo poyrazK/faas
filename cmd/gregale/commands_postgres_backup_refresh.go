@@ -111,11 +111,12 @@ func cmdPostgresBackupRefresh(args []string, status bool) int {
 	}
 	code := printPostgresBackupRefresh(run)
 	if err != nil {
-		orgFlag := ""
+		commandArgs := recoveryCLIArgs()
 		if org != "" {
-			orgFlag = " --org " + org
+			commandArgs = append(commandArgs, "--org", org)
 		}
-		_, _ = fmt.Fprintf(osStderr, "Stopped waiting. Read this operation with gregale%s postgres backup get %s %s.\n", orgFlag, database, operation)
+		commandArgs = append(commandArgs, "postgres", "backup", "get", database, operation)
+		_, _ = fmt.Fprintf(osStderr, "Stopped waiting. Read this operation with\n%s\n", devSetupShellCommand(commandArgs))
 		return 1
 	}
 	if run.State == "failed" {

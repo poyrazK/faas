@@ -33,19 +33,20 @@ type promotionBackupDelivery struct {
 
 type promotionBackupRun struct {
 	promotionBackupDestination
-	PassedOnly     bool               `json:"passed_only"`
-	ID             pgtype.UUID        `json:"id"`
-	DatabaseID     pgtype.UUID        `json:"database_id"`
-	ArchiveKey     string             `json:"archive_key"`
-	ManifestSha256 string             `json:"manifest_sha256"`
-	DeliveredAt    pgtype.Timestamptz `json:"delivered_at"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
-	State          string             `json:"state"`
-	ErrorCode      string             `json:"error_code"`
-	CleanupCode    string             `json:"cleanup_code"`
-	CapturedAt     pgtype.Timestamptz `json:"captured_at"`
-	CheckedAt      pgtype.Timestamptz `json:"checked_at"`
-	FinishedAt     pgtype.Timestamptz `json:"finished_at"`
+	PassedOnly      bool               `json:"passed_only"`
+	DeliveryVerdict bool               `json:"delivery_verdict"`
+	ID              pgtype.UUID        `json:"id"`
+	DatabaseID      pgtype.UUID        `json:"database_id"`
+	ArchiveKey      string             `json:"archive_key"`
+	ManifestSha256  string             `json:"manifest_sha256"`
+	DeliveredAt     pgtype.Timestamptz `json:"delivered_at"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	State           string             `json:"state"`
+	ErrorCode       string             `json:"error_code"`
+	CleanupCode     string             `json:"cleanup_code"`
+	CapturedAt      pgtype.Timestamptz `json:"captured_at"`
+	CheckedAt       pgtype.Timestamptz `json:"checked_at"`
+	FinishedAt      pgtype.Timestamptz `json:"finished_at"`
 }
 
 func (r promotionBackupRun) row() sqlc.NativePostgresBackupVerification {
@@ -86,9 +87,12 @@ func (s *Service) AssessPromotionBackups(data []byte, maxAge time.Duration) (map
 		}
 		evidence.digest = digest
 		for _, run := range r.Runs {
-			if run.PassedOnly {
+			switch {
+			case run.DeliveryVerdict:
+				evidence.deliveryVerdict = run.row()
+			case run.PassedOnly:
 				evidence.passed = run.row()
-			} else {
+			default:
 				evidence.latest = run.row()
 			}
 		}

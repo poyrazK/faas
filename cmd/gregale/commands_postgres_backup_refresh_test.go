@@ -59,12 +59,13 @@ func TestPostgresBackupRefreshCLI(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	main.SetupConnectionProfiles(t)
 	t.Setenv("FAAS_API", server.URL)
 	t.Setenv("FAAS_TOKEN", "fp_live_test")
-	var stdout bytes.Buffer
-	previous := *main.OsStdout
-	*main.OsStdout = &stdout
-	t.Cleanup(func() { *main.OsStdout = previous })
+	var stdout, stderr bytes.Buffer
+	previousOut, previousErr := *main.OsStdout, *main.OsStderr
+	*main.OsStdout, *main.OsStderr = &stdout, &stderr
+	t.Cleanup(func() { *main.OsStdout, *main.OsStderr = previousOut, previousErr })
 
 	args := []string{"--org", "commerce", "postgres", "backup", "refresh", "orders", "--json"}
 	if exit := main.Run(append(args, "--plan")); exit != 0 || posts.Load() != 0 {
@@ -95,6 +96,14 @@ func TestPostgresBackupRefreshCLI(t *testing.T) {
 	var run api.ManagedPostgresBackupRefresh
 	if err := json.Unmarshal(stdout.Bytes(), &run); err != nil || run.OperationID != id || run.State != "cleaning_up" || run.Done() {
 		t.Fatalf("replay lost pending cleanup: %s (%v)", &stdout, err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	timed := append([]string{"--profile", "staging"}, start...)
+	exit := main.Run(append(timed, "--wait", "--timeout", "1ms"))
+	want := "gregale --profile staging --org commerce postgres backup get " + db + " " + id
+	if exit != 1 || posts.Load() != 1 || !strings.Contains(stderr.String(), "\n"+want+"\n") {
+		t.Fatalf("timed-out refresh lost its connection or operation: exit=%d stderr=%s", exit, &stderr)
 	}
 	finishWhileWaiting.Store(true)
 	stdout.Reset()

@@ -179,4 +179,39 @@ func TestPostgresRecoveryAlertPortableBackupLifecycle(t *testing.T) {
 		slices.ContainsFunc(gotPolicy.Alerts, func(a api.ManagedPostgresRecoveryAlert) bool { return a.ResolvedAt == nil }) {
 		t.Fatalf("disabling only backup alerts did not retain history and the drill policy: %+v (%v)", gotPolicy, err)
 	}
+
+	policy.BackupGraceSeconds = &grace
+	if _, err := service.SetRecoveryAlertPolicy(preview, account, source.ID, policy); err != nil {
+		t.Fatal(err)
+	}
+	retriedArchive, retriedDelivery := uuid.NewString(), clock
+	deliver(retriedArchive, retriedDelivery)
+	receipt(retriedArchive, "passed", retriedDelivery)
+	evaluate(time.Minute)
+	failure := receipt(retriedArchive, "failed", retriedDelivery)
+	evaluate(time.Minute)
+	retry := receipt(retriedArchive, "queued", retriedDelivery)
+	evaluate(time.Minute)
+	findFailure := func() api.ManagedPostgresRecoveryAlert {
+		t.Helper()
+		for _, alert := range view(preview).Alerts {
+			if alert.ArchiveID == retriedArchive && alert.Code == "backup_verification_failed" {
+				return alert
+			}
+		}
+		t.Fatal("missing failed verification alert")
+		return api.ManagedPostgresRecoveryAlert{}
+	}
+	if active := findFailure(); active.RunID != failure || active.ResolvedAt != nil {
+		t.Fatalf("a queued retry resolved or replaced the failure: %+v", active)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE native_postgres_backup_verifications
+		SET state = 'passed', checked_at = $3, finished_at = $3 WHERE database_id = $1 AND id = $2`,
+		source.ID, retry, clock); err != nil {
+		t.Fatal(err)
+	}
+	evaluate(time.Minute)
+	if closed := findFailure(); closed.RunID != failure || closed.ResolvedAt == nil || closed.Resolution != "verified" {
+		t.Fatalf("the passing retry did not resolve the failure: %+v", closed)
+	}
 }

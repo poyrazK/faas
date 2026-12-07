@@ -32,11 +32,11 @@ func TestPostgresPromotionHistoryRequiresAccountWideRead(t *testing.T) {
 }
 
 type postgresPromotionHistoryTestStore struct {
-	state.Store
-	calls int
-	ids   []string
-	env   string
-	org   string
+	state.Store // teststorecheck:allow supplies the optional promotion history reader that statetest.Store would hide
+	calls       int
+	ids         []string
+	env         string
+	org         string
 }
 
 func (s *postgresPromotionHistoryTestStore) PostgresPromotionCaptureHistory(_ context.Context, env, org string, ids []string, _ time.Time) (map[string]api.PostgresPromotionCaptureHistoryItem, error) {

@@ -657,19 +657,24 @@ END)::text, '')::text
       AND (s.last_manifest_sha256 IS NULL OR s.last_manifest_archive_key IS DISTINCT FROM s.last_archive_key)
  LEFT JOIN LATERAL (
    SELECT jsonb_agg(jsonb_build_object(
-     'passed_only',requested.passed_only,'id',v.id,'database_id',v.database_id,
+     'passed_only',requested.passed_only,'delivery_verdict',requested.delivery_verdict,'id',v.id,'database_id',v.database_id,
      'bucket_account_id',v.bucket_account_id,'bucket_app_id',v.bucket_app_id,'bucket_id',v.bucket_id,
      'archive_key',v.archive_key,'manifest_sha256',v.manifest_sha256,'delivered_at',v.delivered_at,
      'created_at',v.created_at,'state',v.state,'error_code',v.error_code,'cleanup_code',v.cleanup_code,
      'captured_at',v.captured_at,'checked_at',v.checked_at,'finished_at',v.finished_at
    )) AS runs
-   FROM (VALUES (false),(true)) requested(passed_only)
+   FROM (VALUES (false, false), (true, false), (false, true)) requested(passed_only, delivery_verdict)
    CROSS JOIN LATERAL (
      SELECT candidate.*
      FROM native_postgres_backup_verifications candidate
      WHERE candidate.database_id=d.id AND candidate.owner_id=d.account_id::text
        AND candidate.org_id=coalesce(d.org_id::text,'')
        AND (NOT requested.passed_only OR candidate.state='passed')
+       AND (NOT requested.delivery_verdict OR (
+           candidate.state IN ('passed', 'failed')
+           AND (candidate.archive_key, candidate.delivered_at, candidate.bucket_account_id, candidate.bucket_app_id, candidate.bucket_id)
+               = (s.last_archive_key, s.last_success_at, s.bucket_account_id, s.bucket_app_id, s.bucket_id)
+       ))
      ORDER BY candidate.created_at DESC, candidate.id DESC LIMIT 1
    ) v
  ) r ON true

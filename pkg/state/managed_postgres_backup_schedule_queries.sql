@@ -98,10 +98,18 @@ SELECT * FROM native_postgres_backup_verifications
 WHERE database_id = @database_id AND owner_id = @owner_id AND org_id = @org_id AND id = @id;
 
 -- name: LatestNativePostgresBackupVerification :one
-SELECT * FROM native_postgres_backup_verifications
-WHERE database_id = @database_id AND owner_id = @owner_id AND org_id = @org_id
-  AND (NOT @passed_only::boolean OR state = 'passed')
-ORDER BY created_at DESC, id DESC LIMIT 1;
+SELECT v.* FROM native_postgres_backup_verifications v
+WHERE v.database_id = @database_id AND v.owner_id = @owner_id AND v.org_id = @org_id
+  AND (NOT @passed_only::boolean OR v.state = 'passed')
+  AND (NOT @delivery_verdict::boolean OR (
+      v.state IN ('passed', 'failed') AND EXISTS (
+          SELECT 1 FROM native_postgres_backup_schedules s
+          WHERE s.database_id = v.database_id AND s.owner_id = v.owner_id AND s.org_id = v.org_id
+            AND (v.archive_key, v.delivered_at, v.bucket_account_id, v.bucket_app_id, v.bucket_id)
+                = (s.last_archive_key, s.last_success_at, s.bucket_account_id, s.bucket_app_id, s.bucket_id)
+      )
+  ))
+ORDER BY v.created_at DESC, v.id DESC LIMIT 1;
 
 -- name: StartNativePostgresBackupVerification :one
 WITH admitted AS (
@@ -212,10 +220,14 @@ WHERE d.id = ANY(@database_ids::uuid[]);
 
 -- name: ReadNativePostgresRecoveryBackupRuns :many
 WITH requested AS (
-    SELECT false AS passed_only UNION ALL SELECT true AS passed_only
+    SELECT false AS passed_only, false AS delivery_verdict
+    UNION ALL SELECT true, false
+    UNION ALL SELECT false, true
 )
-SELECT sqlc.embed(v), requested.passed_only
+SELECT sqlc.embed(v), requested.passed_only, requested.delivery_verdict
 FROM managed_postgres_databases d
+LEFT JOIN native_postgres_backup_schedules s ON s.database_id = d.id
+    AND s.owner_id = d.account_id::text AND s.org_id = COALESCE(d.org_id::text, '')
 CROSS JOIN requested
 CROSS JOIN LATERAL (
     SELECT candidate.id
@@ -223,6 +235,11 @@ CROSS JOIN LATERAL (
     WHERE candidate.database_id = d.id AND candidate.owner_id = d.account_id::text
       AND candidate.org_id = COALESCE(d.org_id::text, '')
       AND (NOT requested.passed_only OR candidate.state = 'passed')
+      AND (NOT requested.delivery_verdict OR (
+          candidate.state IN ('passed', 'failed')
+          AND (candidate.archive_key, candidate.delivered_at, candidate.bucket_account_id, candidate.bucket_app_id, candidate.bucket_id)
+              = (s.last_archive_key, s.last_success_at, s.bucket_account_id, s.bucket_app_id, s.bucket_id)
+      ))
     ORDER BY candidate.created_at DESC, candidate.id DESC LIMIT 1
 ) picked
 JOIN native_postgres_backup_verifications v ON v.database_id = d.id AND v.id = picked.id

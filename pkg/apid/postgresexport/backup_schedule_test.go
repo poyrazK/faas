@@ -297,11 +297,13 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		t.Fatalf("interrupted integrity check recorded a terminal error: %+v", queued)
 	}
 	advance(t, worker, requestID, "restoring")
-	verify.preflightUnavailable = true
-	if restoring := advance(t, worker, requestID, "restoring"); restoring.ErrorCode != "" ||
-		verify.progress.ErrorCode != dbguest.ErrCodeArchivePreflightUnavailable || verify.progress.OperationID != requestID ||
-		verify.target == nil || verify.imports != 0 {
-		t.Fatalf("temporary archive preflight failure ended verification: %+v %+v", restoring, verify.progress)
+	for _, code := range []string{dbguest.ErrCodeArchivePreflightUnavailable, dbguest.ErrCodeArchiveInspectionInterrupted} {
+		verify.importInterruption = code
+		if restoring := advance(t, worker, requestID, "restoring"); restoring.ErrorCode != "" ||
+			verify.progress.ErrorCode != code || verify.progress.OperationID != requestID ||
+			verify.target == nil || verify.imports != 0 {
+			t.Fatalf("temporary archive failure ended verification: %+v %+v", restoring, verify.progress)
+		}
 	}
 	objects.interruptRead = complete.LastArchive
 	if restoring := advance(t, worker, requestID, "restoring"); restoring.ErrorCode != "" ||
@@ -362,9 +364,12 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		t.Fatalf("legacy backup failed the freshness check after export expiry: %+v %v", check, err)
 	}
 
-	for _, tc := range []struct{ name, key, code string }{
-		{"corrupt dump", complete.LastArchive, "archive_integrity_failed"},
-		{"replaced manifest", complete.LastArchive + ".manifest.json", "manifest_integrity_failed"},
+	for _, tc := range []struct {
+		name, key, code     string
+		verifiedBeforeRetry bool
+	}{
+		{"corrupt dump", complete.LastArchive, "archive_integrity_failed", true},
+		{"replaced manifest", complete.LastArchive + ".manifest.json", "manifest_integrity_failed", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := catalog.Exec(ctx, "UPDATE native_postgres_backup_verifications SET created_at=created_at - interval '2 minutes' WHERE database_id=$1", database); err != nil {
@@ -373,6 +378,11 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 			badID := uuid.NewString()
 			if _, err := worker.Start(ctx, owner, org, database, badID); err != nil {
 				t.Fatal(err)
+			}
+			queued, err := worker.Status(ctx, owner, org, database)
+			if err != nil || queued.VerifiedLatest != tc.verifiedBeforeRetry || queued.LatestRun == nil ||
+				queued.LatestRun.RunID != badID || queued.LastPassed == nil || queued.LastPassed.RunID != requestID {
+				t.Fatalf("queuing a retry changed the previous verdict: %+v (%v)", queued, err)
 			}
 			previous := objects.objects[tc.key]
 			bad := bytes.Clone(previous)
@@ -969,7 +979,7 @@ type backupVerificationFixture struct {
 	id                            string
 	progress                      managedpostgres.ImportStatus
 	loseImportACK, cleanupPending bool
-	preflightUnavailable          bool
+	importInterruption            string
 	smokeError                    error
 	reservations, imports         int
 }
@@ -1003,10 +1013,10 @@ func (f *backupVerificationFixture) RestoreBackupVerificationTarget(ctx context.
 	if f.target == nil || f.id != id {
 		return managedpostgres.ImportStatus{}, managedpostgres.ErrNotFound
 	}
-	if f.preflightUnavailable {
-		f.preflightUnavailable = false
+	if code := f.importInterruption; code != "" {
+		f.importInterruption = ""
 		f.progress = managedpostgres.ImportStatus{
-			OperationID: operation, State: managedpostgres.ImportFailed, ErrorCode: dbguest.ErrCodeArchivePreflightUnavailable,
+			OperationID: operation, State: managedpostgres.ImportFailed, ErrorCode: code,
 		}
 		return f.progress, nil
 	}

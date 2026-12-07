@@ -11,10 +11,10 @@ const (
 )
 
 func backupRecoveryAlertConditions(database string, b recordedRecoveryBackup, grace time.Duration, now time.Time) []recoveryAlertChange {
-	status := BackupVerificationStatus(database, b.latest, b.passed, b.delivery, b.digest)
+	status := BackupVerificationStatus(database, b.latest, b.passed, b.deliveryVerdict, b.delivery, b.digest)
 	currentRun := backupRunMatchesDelivery(b.latest, b.delivery, "")
 	hasDelivery := status.LastDeliveredAt != nil && databaseNullableUUID(status.LatestArchiveID).Valid
-	currentFailed := currentRun && b.latest.State == "failed"
+	failed := backupDeliveryFailure(b.latest, b.deliveryVerdict, b.delivery)
 	cleanupStalled := b.latest.State == "cleaning_up" && b.latest.CleanupStartedAt.Valid &&
 		now.Sub(b.latest.CleanupStartedAt.Time) >= grace && databaseNullableUUID(BackupArchiveID(b.latest.ArchiveKey)).Valid
 
@@ -24,15 +24,15 @@ func backupRecoveryAlertConditions(database string, b recordedRecoveryBackup, gr
 		failure.resolution = "verified"
 	case !hasDelivery:
 		failure.resolution = "condition_cleared"
-	case currentFailed:
-		failure = newBackupAlert(backupAlertFailed, "backup_verification_failed", status.LatestArchiveID, b.latest.ID.String())
+	case failed.ID.Valid:
+		failure = newBackupAlert(backupAlertFailed, "backup_verification_failed", status.LatestArchiveID, failed.ID.String())
 	}
 
 	overdue := recoveryAlertChange{condition: backupAlertOverdue, resolution: "condition_cleared"}
 	switch {
 	case status.VerifiedLatest:
 		overdue.resolution = "verified"
-	case hasDelivery && !currentFailed && !cleanupStalled && now.Sub(*status.LastDeliveredAt) >= grace:
+	case hasDelivery && !failed.ID.Valid && !cleanupStalled && now.Sub(*status.LastDeliveredAt) >= grace:
 		var runID string
 		if currentRun {
 			runID = b.latest.ID.String()

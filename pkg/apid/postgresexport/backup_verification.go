@@ -130,7 +130,7 @@ func (s *BackupVerifications) Get(ctx context.Context, owner, org, database, req
 
 func (s *BackupVerifications) Status(ctx context.Context, owner, org, database string) (api.ManagedPostgresBackupVerificationStatus, error) {
 	q := sqlc.New()
-	var latest, passed sqlc.NativePostgresBackupVerification
+	var latest, passed, deliveryVerdict sqlc.NativePostgresBackupVerification
 	var delivery sqlc.NativePostgresBackupSchedule
 	// Keep the request's membership and credential fence while reading both
 	// sides of the queue-to-run transition from the same snapshot.
@@ -156,6 +156,15 @@ func (s *BackupVerifications) Status(ctx context.Context, owner, org, database s
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
+		if err != nil {
+			return err
+		}
+		params.PassedOnly = false
+		params.DeliveryVerdict = true
+		deliveryVerdict, err = q.LatestNativePostgresBackupVerification(ctx, tx, params)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
 		return err
 	})
 	if err != nil {
@@ -168,7 +177,7 @@ func (s *BackupVerifications) Status(ctx context.Context, owner, org, database s
 			return api.ManagedPostgresBackupVerificationStatus{}, err
 		}
 	}
-	return managedpostgres.BackupVerificationStatus(database, latest, passed, delivery, digest), nil
+	return managedpostgres.BackupVerificationStatus(database, latest, passed, deliveryVerdict, delivery, digest), nil
 }
 
 func (s *BackupVerifications) Run(ctx context.Context, log *slog.Logger) {
@@ -431,5 +440,10 @@ func backupImportVerificationProgress(progress managedpostgres.ImportStatus, ope
 }
 
 func retryableBackupArchiveImport(code string) bool {
-	return code == dbguest.ErrCodeArchiveUploadInterrupted || code == dbguest.ErrCodeArchivePreflightUnavailable
+	switch code {
+	case dbguest.ErrCodeArchiveUploadInterrupted, dbguest.ErrCodeArchivePreflightUnavailable, dbguest.ErrCodeArchiveInspectionInterrupted:
+		return true
+	default:
+		return false
+	}
 }

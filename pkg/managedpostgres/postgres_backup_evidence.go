@@ -43,9 +43,21 @@ func backupRunMatchesDelivery(run sqlc.NativePostgresBackupVerification, deliver
 		(digest == "" || run.ManifestSha256 == digest)
 }
 
+// backupDeliveryFailure keeps the most recent completed verdict in force
+// while another verification of that delivery runs.
+func backupDeliveryFailure(latest, deliveryVerdict sqlc.NativePostgresBackupVerification, delivery sqlc.NativePostgresBackupSchedule) sqlc.NativePostgresBackupVerification {
+	if !deliveryVerdict.ID.Valid {
+		deliveryVerdict = latest
+	}
+	if deliveryVerdict.State == "failed" && backupRunMatchesDelivery(deliveryVerdict, delivery, "") {
+		return deliveryVerdict
+	}
+	return sqlc.NativePostgresBackupVerification{}
+}
+
 // BackupVerificationStatus projects the same recorded evidence for manual
 // status reads and the recovery report. It does not contact Object Storage.
-func BackupVerificationStatus(database string, latest, passed sqlc.NativePostgresBackupVerification, delivery sqlc.NativePostgresBackupSchedule, digest string) api.ManagedPostgresBackupVerificationStatus {
+func BackupVerificationStatus(database string, latest, passed, deliveryVerdict sqlc.NativePostgresBackupVerification, delivery sqlc.NativePostgresBackupSchedule, digest string) api.ManagedPostgresBackupVerificationStatus {
 	out := api.ManagedPostgresBackupVerificationStatus{
 		DatabaseID: database, LastDeliveredAt: backupTimestamp(delivery.LastSuccessAt), DeliveryVerifiable: digest != "",
 		VerifyAfterDelivery: delivery.VerificationPolicySubject != "", VerificationPending: delivery.VerificationPending,
@@ -64,7 +76,7 @@ func BackupVerificationStatus(database string, latest, passed sqlc.NativePostgre
 		receipt := BackupVerificationReceipt(passed)
 		out.LastPassed = &receipt
 	}
-	failedCurrentDelivery := latest.State == "failed" && backupRunMatchesDelivery(latest, delivery, "")
+	failedCurrentDelivery := backupDeliveryFailure(latest, deliveryVerdict, delivery).ID.Valid
 	out.VerifiedLatest = !failedCurrentDelivery && backupRunMatchesDelivery(passed, delivery, digest)
 	return out
 }
@@ -87,10 +99,11 @@ func BackupDeliveryManifestDigest(delivery sqlc.NativePostgresBackupSchedule, ma
 }
 
 type recordedRecoveryBackup struct {
-	delivery sqlc.NativePostgresBackupSchedule
-	digest   string
-	latest   sqlc.NativePostgresBackupVerification
-	passed   sqlc.NativePostgresBackupVerification
+	delivery        sqlc.NativePostgresBackupSchedule
+	digest          string
+	latest          sqlc.NativePostgresBackupVerification
+	passed          sqlc.NativePostgresBackupVerification
+	deliveryVerdict sqlc.NativePostgresBackupVerification
 }
 
 func readRecoveryBackupRecords(ctx context.Context, tx sqlc.DBTX, ids []pgtype.UUID) (map[string]recordedRecoveryBackup, error) {
@@ -119,9 +132,12 @@ func readRecoveryBackupRecords(ctx context.Context, tx sqlc.DBTX, ids []pgtype.U
 		run := row.NativePostgresBackupVerification
 		id := run.DatabaseID.String()
 		history := recorded[id]
-		if row.PassedOnly {
+		switch {
+		case row.DeliveryVerdict:
+			history.deliveryVerdict = run
+		case row.PassedOnly:
 			history.passed = run
-		} else {
+		default:
 			history.latest = run
 		}
 		recorded[id] = history
@@ -136,13 +152,14 @@ func readRecoveryBackupEvidence(ctx context.Context, tx sqlc.DBTX, ids []pgtype.
 	}
 	out := make(map[string]*api.ManagedPostgresRecoveryBackup, len(recorded))
 	for id, row := range recorded {
-		out[id] = assessRecoveryBackup(id, row.latest, row.passed, row.delivery, row.digest)
+		out[id] = assessRecoveryBackup(id, row)
 	}
 	return out, nil
 }
 
-func assessRecoveryBackup(database string, latest, passed sqlc.NativePostgresBackupVerification, delivery sqlc.NativePostgresBackupSchedule, digest string) *api.ManagedPostgresRecoveryBackup {
-	status := BackupVerificationStatus(database, latest, passed, delivery, digest)
+func assessRecoveryBackup(database string, evidence recordedRecoveryBackup) *api.ManagedPostgresRecoveryBackup {
+	latest, delivery := evidence.latest, evidence.delivery
+	status := BackupVerificationStatus(database, latest, evidence.passed, evidence.deliveryVerdict, delivery, evidence.digest)
 	out := &api.ManagedPostgresRecoveryBackup{
 		LastDeliveredAt: status.LastDeliveredAt, VerifiedLatest: status.VerifiedLatest, LatestArchiveID: status.LatestArchiveID,
 		LatestRun: status.LatestRun, LastPassed: status.LastPassed, VerifyAfterDelivery: status.VerifyAfterDelivery,
