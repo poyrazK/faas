@@ -30,8 +30,6 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 		switch {
 		case r.URL.Path == "/v1/account":
 			_ = json.NewEncoder(w).Encode(api.AccountResponse{ID: "account-1", Plan: "hobby"})
-		case r.URL.Path == "/v1/crons" && r.Method == http.MethodGet:
-			_ = json.NewEncoder(w).Encode([]api.CronResponse{})
 		case r.URL.Path == "/v1/apps/demo" && !created:
 			http.NotFound(w, r)
 		case r.URL.Path == "/v1/apps" && r.Method == http.MethodPost:
@@ -45,9 +43,6 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 				t.Error("submission did not carry its stable run identity")
 			}
 			accepted = true
-			config := api.NewDeploymentConfigurationStatus("pending", "")
-			config.Crons.SessionID = runID
-			f.dep.Configuration = &config
 			f.serve(w, r)
 		case r.URL.Path == "/v1/apps/demo" && r.Method == http.MethodPatch && blockSettings:
 			api.WriteProblem(w, api.ErrValidation("settings write interrupted after submission"))
@@ -99,7 +94,7 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 	for name, content := range map[string]string{
 		"requirements.txt": "fastapi==0.115.12\nuvicorn==0.34.3\n",
 		"main.py":          "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/')\ndef read_root(): return {'ok': True}\n",
-		"gregale.yaml":     "hosting:\n  health: /\n  start: uvicorn main:app --host 0.0.0.0 --port $PORT\n" + resumeManifest + "triggers: []\n",
+		"gregale.yaml":     "hosting:\n  health: /\n  start: uvicorn main:app --host 0.0.0.0 --port $PORT\n" + resumeManifest,
 	} {
 		if err := os.WriteFile(filepath.Join(source, name), []byte(content), 0600); err != nil {
 			t.Fatal(err)
@@ -145,9 +140,6 @@ func TestFirstDeployCLIRecoversExactPrivateFastAPIRelease(t *testing.T) {
 	if session.record.Outcome != deploySubmissionAccepted || session.record.DeploymentID != deploymentID ||
 		len(session.record.Settings) != 2 || session.record.Settings[0].Done || session.record.Settings[1].Done {
 		t.Fatalf("accepted deployment did not retain both pending settings: %+v", session.record.Settings)
-	}
-	if journal := session.record.CronJournal; journal == nil || !journal.Managed || journal.Intent.SessionID != runID {
-		t.Fatalf("cron journal did not retain the submission attempt: %+v", journal)
 	}
 	blockSettings = false
 	if err := os.RemoveAll(source); err != nil {

@@ -584,6 +584,7 @@ sql:
       - "pkg/state/production_replay_release_queries.sql"
       - "pkg/state/staged_deployment_check_queries.sql"
       - "pkg/state/deployment_rebuild_queries.sql"
+      - "pkg/state/exact_build_log_queries.sql"
       - "pkg/state/api_sandbox_approval_queries.sql"
       - "pkg/state/api_sandbox_suite_queries.sql"
       - "pkg/state/org_purge_queries.sql"
