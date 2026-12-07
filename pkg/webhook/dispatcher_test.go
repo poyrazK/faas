@@ -26,7 +26,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -57,7 +57,7 @@ func newTestAppWebhook(t *testing.T, m *state.MemStore, appID, accountID, target
 // is "APP_WEBHOOK" so the dispatcher's namespace check passes.
 func sealTestSecret(t *testing.T, plaintext string) []byte {
 	t.Helper()
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("age.GenerateX25519Identity: %v", err)
 	}
@@ -70,9 +70,9 @@ func sealTestSecret(t *testing.T, plaintext string) []byte {
 
 // identityForSealedBlob produces a pair (identity loader, sealed blob)
 // so the test can write a real sealed envelope that the loader opens.
-func identityForSealedBlob(t *testing.T) (func() []*age.X25519Identity, []byte) {
+func identityForSealedBlob(t *testing.T) (func() []*agekey.Identity, []byte) {
 	t.Helper()
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("age.GenerateX25519Identity: %v", err)
 	}
@@ -80,7 +80,7 @@ func identityForSealedBlob(t *testing.T) (func() []*age.X25519Identity, []byte) 
 	if err != nil {
 		t.Fatalf("secretbox.SealOne: %v", err)
 	}
-	return func() []*age.X25519Identity { return []*age.X25519Identity{ident} }, sealed
+	return func() []*agekey.Identity { return []*agekey.Identity{ident} }, sealed
 }
 
 // recordingSleeper captures the durations Sleep was called with so

@@ -26,7 +26,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"filippo.io/age"
 	"flag"
 	"fmt"
 	"io"
@@ -45,6 +44,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -723,7 +723,7 @@ func TestSec11_HostKey0400_Required(t *testing.T) {
 	t.Run("accepts_allowed_perms", func(t *testing.T) {
 		dir := t.TempDir()
 		pub := filepath.Join(dir, "host.age.pub")
-		id, err := age.GenerateX25519Identity()
+		id, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatalf("GenerateX25519Identity: %v", err)
 		}
@@ -746,7 +746,7 @@ func TestSec11_HostKey0400_Required(t *testing.T) {
 	t.Run("rejects_insecure_perms", func(t *testing.T) {
 		dir := t.TempDir()
 		pub := filepath.Join(dir, "host.age.pub")
-		id, err := age.GenerateX25519Identity()
+		id, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatalf("GenerateX25519Identity: %v", err)
 		}
@@ -835,7 +835,7 @@ func TestSec11_HostKey0400_Required(t *testing.T) {
 			t.Run(fmt.Sprintf("mode_%04o", mode), func(t *testing.T) {
 				dir := t.TempDir()
 				key := filepath.Join(dir, "host.age")
-				id, err := age.GenerateX25519Identity()
+				id, err := agekey.GenerateClassicIdentity()
 				if err != nil {
 					t.Fatalf("GenerateX25519Identity: %v", err)
 				}

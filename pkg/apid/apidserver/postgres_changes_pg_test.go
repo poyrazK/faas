@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -15,12 +15,12 @@ import (
 )
 
 func TestPostgresChangesAPIBringYourOwnDatabase(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	previous, previousMode := *apidserver.DeliveryDomainRecipient, *apidserver.DeliveryWriteMode
-	*apidserver.DeliveryDomainRecipient = func() *age.X25519Recipient { return identity.Recipient() }
+	*apidserver.DeliveryDomainRecipient = func() *agekey.Recipient { return identity.Recipient() }
 	*apidserver.DeliveryWriteMode = sealdomain.WriteDomain
 	t.Cleanup(func() { *apidserver.DeliveryDomainRecipient, *apidserver.DeliveryWriteMode = previous, previousMode })
 	e := apidserver.SetupPGHandler(t, api.PlanPro)

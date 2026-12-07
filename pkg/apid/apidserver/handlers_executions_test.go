@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/executionpayload"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -224,17 +224,17 @@ func TestExecutionWorkflowSummariesRespectKeyFamilyBoundaries(t *testing.T) {
 	}
 }
 
-func enableExecutionAPIForTest(t *testing.T, e *testEnv) *age.X25519Identity {
+func enableExecutionAPIForTest(t *testing.T, e *testEnv) *agekey.Identity {
 	t.Helper()
 	previousHMAC := hostHMACKey
 	hostHMACKey = func() []byte { return []byte("execution-admission-test-host-key") }
 	t.Cleanup(func() { hostHMACKey = previousHMAC })
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	previous := setSecretRecipient
-	setSecretRecipient = func() *age.X25519Recipient { return identity.Recipient() }
+	setSecretRecipient = func() *agekey.Recipient { return identity.Recipient() }
 	t.Cleanup(func() { setSecretRecipient = previous })
 	e.s.WithExecutionAPIEnabled(true)
 	return identity
@@ -293,7 +293,7 @@ func TestExecutionDataProfileAdmissionAndReceiptProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	decoded, err := executionpayload.DecodeRequest(ctx, []*age.X25519Identity{identity}, claim.SealedPayload, claim.PayloadKID)
+	decoded, err := executionpayload.DecodeRequest(ctx, []*agekey.Identity{identity}, claim.SealedPayload, claim.PayloadKID)
 	if err != nil || decoded.Profile != req.Profile {
 		t.Fatalf("sealed profile=%q, %v", decoded.Profile, err)
 	}
@@ -363,7 +363,7 @@ func TestCreateExecutionKeepsIntegrationAllowlistOutOfGuestPayload(t *testing.T)
 	if len(claim.OutboundIntegrationIDs) != 1 || claim.OutboundIntegrationIDs[0] != offer.ID {
 		t.Fatalf("scheduler claim integration IDs = %v, want [%s]", claim.OutboundIntegrationIDs, offer.ID)
 	}
-	resolved, err := executionpayload.DecodeRequest(context.Background(), []*age.X25519Identity{identity}, claim.SealedPayload, claim.PayloadKID)
+	resolved, err := executionpayload.DecodeRequest(context.Background(), []*agekey.Identity{identity}, claim.SealedPayload, claim.PayloadKID)
 	if err != nil {
 		t.Fatalf("DecodeRequest: %v", err)
 	}
@@ -423,7 +423,7 @@ func TestCreateExecutionSealsPayloadAndReturnsQueuedProjection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ClaimExecution: %v", err)
 	}
-	source, input, err := executionpayload.Decode(context.Background(), []*age.X25519Identity{identity}, claim.SealedPayload, claim.PayloadKID)
+	source, input, err := executionpayload.Decode(context.Background(), []*agekey.Identity{identity}, claim.SealedPayload, claim.PayloadKID)
 	if err != nil {
 		t.Fatalf("Decode sealed claim: %v", err)
 	}
@@ -436,7 +436,7 @@ func TestCreateExecutionFreePlanRejectedBeforeSealing(t *testing.T) {
 	e := setup(t, api.PlanFree)
 	e.s.WithExecutionAPIEnabled(true)
 	previous := setSecretRecipient
-	setSecretRecipient = func() *age.X25519Recipient { return nil }
+	setSecretRecipient = func() *agekey.Recipient { return nil }
 	t.Cleanup(func() { setSecretRecipient = previous })
 	rec := e.do(t, http.MethodPost, "/v1/executions", executionRequest(), nil)
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), api.CodeExecutionsNotAllowed) {
@@ -448,7 +448,7 @@ func TestCreateExecutionFailsClosedWithoutHostRecipient(t *testing.T) {
 	e := setup(t, api.PlanHobby)
 	e.s.WithExecutionAPIEnabled(true)
 	previous := setSecretRecipient
-	setSecretRecipient = func() *age.X25519Recipient { return nil }
+	setSecretRecipient = func() *agekey.Recipient { return nil }
 	t.Cleanup(func() { setSecretRecipient = previous })
 	rec := e.do(t, http.MethodPost, "/v1/executions", executionRequest(), nil)
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), api.CodeCapacity) {

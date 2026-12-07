@@ -49,9 +49,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
@@ -150,9 +149,9 @@ func (r *signingReceiver) lastBody(t *testing.T) []byte {
 // recipient. Used by the test to seal the webhook_secret and to
 // write <tmp>/host.age so meterd can LoadHostKey with the strict
 // 0o400 mode pin (pkg/secretbox/hostkey.go:87).
-func freshIdentity(t *testing.T) (*age.X25519Identity, *age.X25519Recipient) {
+func freshIdentity(t *testing.T) (*agekey.Identity, *agekey.Recipient) {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatalf("GenerateX25519Identity: %v", err)
 	}
@@ -169,7 +168,7 @@ func freshIdentity(t *testing.T) (*age.X25519Identity, *age.X25519Recipient) {
 // On macOS (where the e2e runs on the dev box) the umask allows the
 // OpenFile create-perm, then Chmod sets the target perm; the result
 // must hold 0o400 or meterd will fail-fast on load.
-func writeHostAge(t *testing.T, path string, id *age.X25519Identity) {
+func writeHostAge(t *testing.T, path string, id *agekey.Identity) {
 	t.Helper()
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o400)
 	if err != nil {

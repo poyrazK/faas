@@ -19,8 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/edgecert"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -86,9 +85,9 @@ func (f *fakeCA) Order(_ context.Context, key crypto.Signer, names []string) ([]
 	return chain, "https://acme-staging-v02.api.letsencrypt.org/acme/acct/1", nil
 }
 
-func newIdentity(t *testing.T) *age.X25519Identity {
+func newIdentity(t *testing.T) *agekey.Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +215,7 @@ func (s *fakeStore) DeleteExpiredBefore(_ context.Context, t time.Time) (int64, 
 	return 0, nil
 }
 
-func newManager(ca *fakeCA, store *fakeStore, id *age.X25519Identity, now *time.Time) *edgecert.Manager {
+func newManager(ca *fakeCA, store *fakeStore, id *agekey.Identity, now *time.Time) *edgecert.Manager {
 	return &edgecert.Manager{Names: wildcard, Recipient: id.Recipient(), Orderer: ca, Store: store,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return *now }}
 }

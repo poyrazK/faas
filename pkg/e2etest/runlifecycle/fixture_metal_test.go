@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -34,7 +34,7 @@ import (
 // skipped native evidence. The runner supplies a private copy of a real Node
 // base patched with this source tree's guest-init; it never changes host bases.
 type runFixture struct {
-	webhookRecipient  *age.X25519Recipient
+	webhookRecipient  *agekey.Recipient
 	h                 *e2etest.Harness
 	client            *api.Client
 	accountID         string
@@ -140,11 +140,11 @@ func startRunFixtureWithServices(t *testing.T, templates bool, apidEnv []string,
 			t.Fatal(err)
 		}
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	fleetIdentity, err := age.GenerateX25519Identity()
+	fleetIdentity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

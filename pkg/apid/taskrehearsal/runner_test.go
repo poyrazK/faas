@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
 	"github.com/onebox-faas/faas/pkg/rehearsalcommand"
@@ -97,7 +97,7 @@ func TestPostgresRealTaskRehearsalRunner(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			seal, err := age.GenerateX25519Identity()
+			seal, err := agekey.GenerateClassicIdentity()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -269,14 +269,14 @@ func runnerTestPolicy() tasktoolbinding.Policy {
 		WebNamespaceEnv: namespaceKey, WorkerNamespaceEnv: namespaceKey, OwnerKeyID: "default"}
 }
 
-func rehearsalTestEnvironment(ctx context.Context, store *state.MemStore, admin *pgx.ConnConfig, seal *age.X25519Identity, p *Prepared, role, databaseEnv string) (map[string]string, error) {
+func rehearsalTestEnvironment(ctx context.Context, store *state.MemStore, admin *pgx.ConnConfig, seal *agekey.Identity, p *Prepared, role, databaseEnv string) (map[string]string, error) {
 	rows, err := store.ListAppSecretsInScope(ctx, p.account.ID, p.AppID(role), api.DefaultEnvScope)
 	if err != nil {
 		return nil, err
 	}
 	env := make(map[string]string, len(rows))
 	for _, row := range rows {
-		values, binding, err := secretbox.OpenMultiBound([]*age.X25519Identity{seal}, row.Ciphertext)
+		values, binding, err := secretbox.OpenMultiBound([]*agekey.Identity{seal}, row.Ciphertext)
 		if err != nil || binding.AccountID != p.account.ID || len(values) != 1 || values[row.Key] == "" {
 			return nil, errors.New("could not read the bound rehearsal test environment")
 		}
@@ -291,7 +291,7 @@ func rehearsalTestEnvironment(ctx context.Context, store *state.MemStore, admin 
 	return env, nil
 }
 
-func rehearseTestMigration(ctx context.Context, store *state.MemStore, admin *pgx.ConnConfig, seal *age.X25519Identity, p *Prepared, starter string) error {
+func rehearseTestMigration(ctx context.Context, store *state.MemStore, admin *pgx.ConnConfig, seal *agekey.Identity, p *Prepared, starter string) error {
 	env, err := rehearsalTestEnvironment(ctx, store, admin, seal, p, Migration, migrationDatabaseKey)
 	if err != nil {
 		return err

@@ -26,12 +26,12 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/pki"
 )
 
@@ -142,7 +142,7 @@ func (h *Harness) startStorageGrants(t *testing.T, bin, dbURL string) {
 	caPath, _ := pki.CARoot(pkiRoot)
 	serverCert, serverKey := pki.LeafPaths(pkiRoot, pki.FeatureRoles(pki.FeatureSecretOpener, "control-plane")[0])
 	clientCert, clientKey := pki.LeafPaths(nodeRoot, pki.FeatureRoles(pki.FeatureSecretOpener, "compute-only")[0])
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

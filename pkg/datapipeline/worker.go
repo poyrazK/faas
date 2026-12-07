@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"golang.org/x/sync/errgroup"
 )
@@ -17,7 +17,7 @@ type Worker struct {
 	SetupTick       func(context.Context) (bool, error)
 	Store           Store
 	Engine          *Engine
-	Identities      []*age.X25519Identity
+	Identities      []*agekey.Identity
 	Allowed         func(context.Context, string) bool
 }
 

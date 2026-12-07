@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
@@ -137,11 +137,11 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	exports := New(catalog, staging, driver, identity.Recipient, func() []*age.X25519Identity { return []*age.X25519Identity{identity} })
+	exports := New(catalog, staging, driver, identity.Recipient, func() []*agekey.Identity { return []*agekey.Identity{identity} })
 	dest := BackupDestination{OrgID: org, BucketAccountID: uuid.NewString(), BucketAppID: uuid.NewString(), BucketID: uuid.NewString()}
 	objects := &scheduledBackupObjects{dest: dest, objects: map[string][]byte{}}
 	schedules := NewBackupSchedules(catalog, exports, objects)

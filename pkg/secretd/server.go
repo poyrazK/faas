@@ -22,11 +22,11 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/crashcrypt"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
@@ -160,7 +160,7 @@ const (
 type Server struct {
 	secretdpb.UnimplementedSecretdServer
 	store      Store
-	identities []*age.X25519Identity
+	identities []*agekey.Identity
 	log        *slog.Logger
 	// peerNode names the calling node; wire.PeerCN in production.
 	peerNode func(context.Context) (string, error)
@@ -172,13 +172,13 @@ type Server struct {
 	metrics           *Metrics
 	// edgeIdentities open the edge seal domain (slice 3f): log drain
 	// headers. Empty refuses OpenLogDrainHeader.
-	edgeIdentities []*age.X25519Identity
+	edgeIdentities []*agekey.Identity
 	// deliveryIdentities open the delivery seal domain (slice 3g): broker
 	// trigger credentials. Empty refuses OpenTriggerConfig.
-	deliveryIdentities []*age.X25519Identity
+	deliveryIdentities []*agekey.Identity
 	// buildIdentities open registry passwords (slice 3j). Empty refuses
 	// RegistryFetch.
-	buildIdentities []*age.X25519Identity
+	buildIdentities []*agekey.Identity
 	registry        *registryFetcher
 	// buildScope checks a build's pulls against its deployment's recorded
 	// registry scope (slice 3j-4).
@@ -196,14 +196,14 @@ type Server struct {
 // WithDeliveryIdentities lets secretd open delivery seal-domain values
 // (current first, then previous) for OpenTriggerConfig (ADR-20261110210000
 // slice 3g).
-func (s *Server) WithDeliveryIdentities(ids []*age.X25519Identity) *Server {
+func (s *Server) WithDeliveryIdentities(ids []*agekey.Identity) *Server {
 	s.deliveryIdentities = ids
 	return s
 }
 
 // WithEdgeIdentities lets secretd open edge seal-domain values (current
 // first, then previous) for OpenLogDrainHeader (ADR-20261110210000 slice 3f).
-func (s *Server) WithEdgeIdentities(ids []*age.X25519Identity) *Server {
+func (s *Server) WithEdgeIdentities(ids []*agekey.Identity) *Server {
 	s.edgeIdentities = ids
 	return s
 }
@@ -224,7 +224,7 @@ func (s *Server) RequireReferences(required bool) *Server {
 
 // NewServer returns a server that opens with identities, the runtime seal
 // domain's (current first, then previous).
-func NewServer(store Store, identities []*age.X25519Identity, appsPerNodeHour int, log *slog.Logger) *Server {
+func NewServer(store Store, identities []*agekey.Identity, appsPerNodeHour int, log *slog.Logger) *Server {
 	if appsPerNodeHour <= 0 {
 		appsPerNodeHour = DefaultAppsPerNodeHour
 	}

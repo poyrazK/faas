@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -57,11 +57,11 @@ func (s *checkpointCredentialFailureStore) FinishProjectEnvironmentCloneCheckpoi
 
 type checkpointCredentialTestDriver struct {
 	*checkpointRuntimeTestDriver
-	key                    *age.X25519Identity
+	key                    *agekey.Identity
 	prepares               int
 	loseCredential         bool
 	credentials            map[string]state.ProjectEnvironmentCloneCheckpointPostgresCredentialObservation
-	keys                   []*age.X25519Identity
+	keys                   []*agekey.Identity
 	bindingCount           int
 	editCredential         func(*state.ProjectEnvironmentCloneCheckpointPostgresCredentialObservation)
 	beforeCredentialFinish func()
@@ -74,7 +74,7 @@ func (d *checkpointCredentialTestDriver) PrepareCheckpointPostgresCredential(ctx
 	if err := d.f.pool.QueryRow(ctx, "select state,key_id,ciphertext from project_environment_clone_checkpoint_postgres_credentials where operation_id=$1 and source_binding_id=$2", r.Plan.Runtime.Verification.Isolation.OperationID, r.Plan.SourceBindingID).Scan(&status, &kid, &cipher); err != nil || status != "requested" {
 		d.t.Fatal("credential before sealed durable claim")
 	}
-	var key *age.X25519Identity
+	var key *agekey.Identity
 	for _, candidate := range d.keys {
 		if candidate.Recipient().String() == kid {
 			key = candidate
@@ -144,17 +144,17 @@ func checkpointCredentialFixture(t *testing.T) (*cloneCoordinatorFixture, *check
 	if count < 1 {
 		t.Fatal("fixture must have captured bindings", count)
 	}
-	key, err := age.GenerateX25519Identity()
+	key, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldRecipient, oldIdentities := setSecretRecipient, mfaIdentities
-	setSecretRecipient = func() *age.X25519Recipient { return key.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{key} }
+	setSecretRecipient = func() *agekey.Recipient { return key.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{key} }
 	t.Cleanup(func() { setSecretRecipient, mfaIdentities = oldRecipient, oldIdentities })
 	store := &checkpointCredentialFailureStore{checkpointRuntimeFailureStore: base}
 	f.srv.store = statetest.NewPg(store)
-	return f, store, &checkpointCredentialTestDriver{checkpointRuntimeTestDriver: runtime, key: key, keys: []*age.X25519Identity{key}, bindingCount: count, credentials: make(map[string]state.ProjectEnvironmentCloneCheckpointPostgresCredentialObservation)}, bindingID, id
+	return f, store, &checkpointCredentialTestDriver{checkpointRuntimeTestDriver: runtime, key: key, keys: []*agekey.Identity{key}, bindingCount: count, credentials: make(map[string]state.ProjectEnvironmentCloneCheckpointPostgresCredentialObservation)}, bindingID, id
 }
 func assertCheckpointCredentialPrivate(t *testing.T, f *cloneCoordinatorFixture, s *checkpointCredentialFailureStore, d *checkpointCredentialTestDriver, bindingID, id, want string) state.ProjectEnvironmentCloneCheckpointPostgresCredential {
 	t.Helper()
@@ -331,13 +331,13 @@ func TestPGCloneCheckpointPostgresCredentialSealRotationAndTampering(t *testing.
 		t.Fatal(err)
 	}
 	in := assertCheckpointCredentialPrivate(t, f, s, d, bindingID, id, "sealed")
-	current, err := age.GenerateX25519Identity()
+	current, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
 	d.keys = append(d.keys, current)
-	setSecretRecipient = func() *age.X25519Recipient { return current.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{current} }
+	setSecretRecipient = func() *agekey.Recipient { return current.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{current} }
 	if _, err = f.srv.prepareCheckpointPostgresCredentials(t.Context(), f.lease, d); !errors.Is(err, errCloneCheckpointUnavailable) || d.prepares != 0 {
 		t.Fatal("missing original key claimed native identity")
 	}
@@ -349,7 +349,7 @@ func TestPGCloneCheckpointPostgresCredentialSealRotationAndTampering(t *testing.
 	if _, err = s.SealProjectEnvironmentCloneCheckpointPostgresCredential(t.Context(), f.lease, bindingID, in.KeyID, make([]byte, api.PostgresCheckpointCredentialCiphertextMaxBytes+1)); !errors.Is(err, state.ErrInvalidArgument) {
 		t.Fatal("over-cap credential accepted")
 	}
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{current, nil, d.key} }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{current, nil, d.key} }
 	f.lease, err = f.srv.prepareCheckpointPostgresCredentials(t.Context(), f.lease, d)
 	if err != nil || d.prepares != d.bindingCount {
 		t.Fatal("old original envelope failed overlap recovery", err)

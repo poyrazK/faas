@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	commitwork "github.com/onebox-faas/faas/pkg/commit"
 	"github.com/onebox-faas/faas/pkg/commitmanaged"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -18,7 +18,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-func startCommitRelay(ctx context.Context, store *state.PgStore, identities []*age.X25519Identity, log *slog.Logger, registry prometheus.Registerer, capabilityEnabled func(string, platformflags.Subject) bool) error {
+func startCommitRelay(ctx context.Context, store *state.PgStore, identities []*agekey.Identity, log *slog.Logger, registry prometheus.Registerer, capabilityEnabled func(string, platformflags.Subject) bool) error {
 	enabled := os.Getenv("FAAS_COMMIT_RELAY_ENABLED")
 	if enabled == "" || enabled == "false" {
 		return nil

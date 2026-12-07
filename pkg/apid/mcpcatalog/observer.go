@@ -3,7 +3,7 @@ package mcpcatalog
 import (
 	"context"
 	"errors"
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/oci"
@@ -24,14 +24,14 @@ type ObserverRunner struct {
 	Endpoint   func(context.Context, state.App, state.Deployment) (string, error)
 	Store      state.Store
 	Domain     string
-	Identities func(context.Context) []*age.X25519Identity
+	Identities func(context.Context) []*agekey.Identity
 	Client     *http.Client
 	// Probe is an optional test seam. Production always uses guarded catalog discovery.
 	Probe func(context.Context, string, string, string) ([]byte, error)
 	Log   *slog.Logger
 }
 
-func RunManagedObservers(ctx context.Context, store state.Store, domain string, identities func(context.Context) []*age.X25519Identity, log *slog.Logger, endpoints ...func(context.Context, state.App, state.Deployment) (string, error)) {
+func RunManagedObservers(ctx context.Context, store state.Store, domain string, identities func(context.Context) []*agekey.Identity, log *slog.Logger, endpoints ...func(context.Context, state.App, state.Deployment) (string, error)) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	transport.DialContext = oci.EgressDialContext(nil)

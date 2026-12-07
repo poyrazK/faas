@@ -3,9 +3,9 @@ package mcpcatalog
 import (
 	"context"
 	"encoding/json"
-	"filippo.io/age"
 	"fmt"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -21,7 +21,7 @@ type retirementFixture struct {
 	runner   ObserverRunner
 	acct     state.Account
 	app      state.App
-	identity *age.X25519Identity
+	identity *agekey.Identity
 	tokens   int
 	revoked  []string
 	mutate   func()
@@ -38,13 +38,13 @@ func newRetirementFixture(t *testing.T, store state.Store) *retirementFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, _ := age.GenerateX25519Identity()
+	identity, _ := agekey.GenerateClassicIdentity()
 	f := &retirementFixture{store: store, acct: acct, app: app, identity: identity}
 	cfg := api.MCPCatalogMonitorConfig{Role: "reader", Enabled: true, Revision: uuid.NewString(), FreshnessSeconds: 90, Observer: &api.MCPCatalogObserverConfig{Enabled: true, Endpoint: "/mcp", IntervalSeconds: 30, TimeoutSeconds: 1, OAuth: &api.MCPCatalogObserverOAuthConfig{Guided: true, AuthorizationEndpoint: "https://provider.example/authorize", TokenEndpoint: "https://provider.example/token", RevocationEndpoint: "https://provider.example/revoke", ClientID: "reader", Scopes: []string{"read"}}}}
 	if _, err = store.(state.MCPCatalogMonitorStore).ConfigureMCPCatalogMonitor(ctx, acct.ID, app.ID, cfg); err != nil {
 		t.Fatal(err)
 	}
-	f.runner = ObserverRunner{Store: store, Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{identity} }, Client: &http.Client{Transport: oauthRoundTripper(func(req *http.Request) (*http.Response, error) {
+	f.runner = ObserverRunner{Store: store, Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{identity} }, Client: &http.Client{Transport: oauthRoundTripper(func(req *http.Request) (*http.Response, error) {
 		_ = req.ParseForm()
 		if req.URL.Path == "/revoke" {
 			f.revoked = append(f.revoked, req.Form.Get("token"))

@@ -4,8 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/basicverifier"
 	"github.com/onebox-faas/faas/pkg/sealdomain/sealmigrate"
@@ -17,7 +16,7 @@ import (
 // a verifier gets one; other edge credentials and present verifiers are left.
 func TestBackfillBasicAuthVerifiers(t *testing.T) {
 	ctx := context.Background()
-	edge, err := age.GenerateX25519Identity()
+	edge, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +41,7 @@ func TestBackfillBasicAuthVerifiers(t *testing.T) {
 	if err := store.PutAppBasicAuthVerifier(ctx, basicverifier.Key(present), "$argon2id$kept"); err != nil {
 		t.Fatal(err)
 	}
-	report, err := sealmigrate.BackfillBasicAuthVerifiers(ctx, rows, store, []*age.X25519Identity{edge})
+	report, err := sealmigrate.BackfillBasicAuthVerifiers(ctx, rows, store, []*agekey.Identity{edge})
 	if err != nil {
 		t.Fatal(err)
 	}

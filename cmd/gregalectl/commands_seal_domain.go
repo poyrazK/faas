@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/sealdomain/sealmigrate"
@@ -91,7 +91,7 @@ func runSealDomainInit(args []string) error {
 			return fmt.Errorf("%s already exists (use --force only for a coordinated domain rotation)", keyPath)
 		}
 	}
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		return err
 	}
@@ -192,7 +192,7 @@ func runSealDomainVerify(args []string) error {
 	if probe.Recipient != report.Recipient {
 		return fail(fmt.Errorf("the %s probe is sealed to %s but this node stages %s", d, probe.Recipient, report.Recipient))
 	}
-	if err := sealdomain.OpenProbe(d, []*age.X25519Identity{id}, probe.SealedBlob); err != nil {
+	if err := sealdomain.OpenProbe(d, []*agekey.Identity{id}, probe.SealedBlob); err != nil {
 		return fail(err)
 	}
 	report.Ready = true
@@ -212,7 +212,7 @@ func runSealDomainVerify(args []string) error {
 // sealed again to id. The node proves it held the old key, so a reader
 // staged with an unrelated pair cannot redirect writers. It reports whether
 // it wrote the probe.
-func rotateSealDomainProbe(ctx context.Context, store *state.PgStore, d sealdomain.Domain, dir string, id *age.X25519Identity, probe state.SealDomainProbe) (bool, error) {
+func rotateSealDomainProbe(ctx context.Context, store *state.PgStore, d sealdomain.Domain, dir string, id *agekey.Identity, probe state.SealDomainProbe) (bool, error) {
 	previous, err := secretbox.LoadHostKey(sealdomain.IdentityPath(dir, d) + ".previous")
 	if errors.Is(err, secretbox.ErrHostKeyNotFound) {
 		return false, nil
@@ -223,7 +223,7 @@ func rotateSealDomainProbe(ctx context.Context, store *state.PgStore, d sealdoma
 	if previous.Recipient().String() != probe.Recipient {
 		return false, nil
 	}
-	if err := sealdomain.OpenProbe(d, []*age.X25519Identity{previous}, probe.SealedBlob); err != nil {
+	if err := sealdomain.OpenProbe(d, []*agekey.Identity{previous}, probe.SealedBlob); err != nil {
 		return false, fmt.Errorf("the previous %s identity does not open the probe: %w", d, err)
 	}
 	blob, err := sealdomain.SealProbe(d, id.Recipient())
@@ -390,7 +390,7 @@ func runSealDomainMigrate(args []string) error {
 		if !*readersVerified {
 			// Before every githubd holds the source identity, a missing
 			// copy goes to the fleet recipient githubd opens today.
-			report, err = sealmigrate.SealGithubWebhookSecrets(ctx, store, []*age.X25519Recipient{fleet.Recipient()})
+			report, err = sealmigrate.SealGithubWebhookSecrets(ctx, store, []*agekey.Recipient{fleet.Recipient()})
 			break
 		}
 		report, err = migrateDomain(ctx, store, d, *dir, *fleetKey, *hostKey)
@@ -563,7 +563,7 @@ func runRuntimeBindingPass(dsn, dbEnv, dir, fleetKey, hostKey, signingKey string
 
 // loadMigrationDomainIdentity loads a domain's identity and checks that it
 // is the one the domain's probe was sealed to.
-func loadMigrationDomainIdentity(ctx context.Context, store *state.PgStore, d sealdomain.Domain, dir string) (*age.X25519Identity, error) {
+func loadMigrationDomainIdentity(ctx context.Context, store *state.PgStore, d sealdomain.Domain, dir string) (*agekey.Identity, error) {
 	domain, err := secretbox.LoadHostKey(sealdomain.IdentityPath(dir, d))
 	if err != nil {
 		return nil, fmt.Errorf("load %s domain identity: %w", d, err)
@@ -610,7 +610,7 @@ func migrateDomain(ctx context.Context, store *state.PgStore, d sealdomain.Domai
 		// ADR-20261110210000 slice 3h: every basic-auth credential,
 		// including the ones just re-sealed into new blobs, gets its
 		// verify-only form.
-		verifiers, err := sealmigrate.BackfillBasicAuthVerifiers(ctx, store, store, append([]*age.X25519Identity{domain}, legacy...))
+		verifiers, err := sealmigrate.BackfillBasicAuthVerifiers(ctx, store, store, append([]*agekey.Identity{domain}, legacy...))
 		report.BasicAuthVerifiers = &verifiers
 		return report, err
 	case sealdomain.Alerting:

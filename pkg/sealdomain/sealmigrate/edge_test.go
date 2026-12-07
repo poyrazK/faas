@@ -7,8 +7,7 @@ import (
 	"sort"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/sealdomain/sealmigrate"
@@ -64,8 +63,8 @@ func (f *edgeCredentials) ResealEdgeCredential(_ context.Context, c state.EdgeSe
 
 func TestMigrateEdge(t *testing.T) {
 	domain, fleet, stranger := mustIdentity(t), mustIdentity(t), mustIdentity(t)
-	seal := func(ns, plain string, to ...*age.X25519Identity) []byte {
-		var rs []*age.X25519Recipient
+	seal := func(ns, plain string, to ...*agekey.Identity) []byte {
+		var rs []*agekey.Recipient
 		for _, id := range to {
 			rs = append(rs, id.Recipient())
 		}
@@ -98,7 +97,7 @@ func TestMigrateEdge(t *testing.T) {
 	}
 	f.rotate = state.EdgeSealedCredentialLogDrain + "|d4"
 
-	report, err := sealmigrate.MigrateEdge(context.Background(), f, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateEdge(context.Background(), f, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +130,7 @@ func TestMigrateEdge(t *testing.T) {
 		t.Error("a managed drain was rewritten")
 	}
 
-	again, err := sealmigrate.MigrateEdge(context.Background(), f, domain, []*age.X25519Identity{fleet})
+	again, err := sealmigrate.MigrateEdge(context.Background(), f, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}

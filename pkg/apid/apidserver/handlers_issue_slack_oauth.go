@@ -26,7 +26,7 @@ func (s *server) slackOAuthService() (issueslack.OAuthService, bool) {
 	service := issueslack.OAuthService{Store: st, Client: client, Config: s.issueSlackOAuthConfig}
 	// Slack tokens, signing secrets and consent flows are account values
 	// (ADR 20261022111812). No recipient leaves the service unconfigured.
-	service.Recipients, _ = accountRecipients(hostSecretRecipient())
+	service.Recipients = accountServiceRecipients()
 	service.Identities = accountIdentities()
 	return service, ok
 }

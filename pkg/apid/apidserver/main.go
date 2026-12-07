@@ -35,13 +35,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/apid/background"
 	"github.com/onebox-faas/faas/pkg/apid/certexpiry"
 	"github.com/onebox-faas/faas/pkg/apid/credentialkeys"
 	"github.com/onebox-faas/faas/pkg/apid/mcpreadiness"
 	"github.com/onebox-faas/faas/pkg/apid/orgpurge"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -2302,15 +2302,15 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if err != nil {
 			return fmt.Errorf("apid: load fleet age recipient %q: %w", recipientPath, err)
 		}
-		setSecretRecipient = func() *age.X25519Recipient { return r }
+		setSecretRecipient = func() *agekey.Recipient { return r }
 		if fleetRecipientPath != "" {
-			outboundCredentialRecipient = func() *age.X25519Recipient { return r }
+			outboundCredentialRecipient = func() *agekey.Recipient { return r }
 		}
 		// Issue #463 / ADR-068: the sidecar seal helper reuses the
 		// same host age recipient (one age identity per host). A
 		// separate getter keeps the seal helpers testable in
 		// isolation without leaking the secret-handler test seam.
-		setSidecarRecipient = func() *age.X25519Recipient { return r }
+		setSidecarRecipient = func() *agekey.Recipient { return r }
 		log.Info("fleet age recipient loaded", "path", recipientPath)
 	} else {
 		log.Warn("FAAS_FLEET_AGE_RECIPIENT_PATH unset — secrets PUT will return 503")
@@ -2351,8 +2351,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if err != nil {
 			return fmt.Errorf("apid: load fleet age identity %q: %w", identityPath, err)
 		}
-		SetMFARecipient(func() *age.X25519Recipient { return ident.Recipient() })
-		SetMFAIdentity(func() *age.X25519Identity { return ident })
+		SetMFARecipient(func() *agekey.Recipient { return ident.Recipient() })
+		SetMFAIdentity(func() *agekey.Identity { return ident })
 		log.Info("fleet age identity loaded for MFA", "path", identityPath)
 
 		// Rotation-overlap wiring: load the multi-identity slice from
@@ -2372,15 +2372,15 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			if legacy, legacyErr := secretbox.LoadHostKeys(filepath.Dir(identityPath)); legacyErr == nil {
 				identities = legacy
 			} else {
-				identities = []*age.X25519Identity{ident}
+				identities = []*agekey.Identity{ident}
 			}
-			SetMFAIdentities(func() []*age.X25519Identity {
+			SetMFAIdentities(func() []*agekey.Identity {
 				return identities
 			})
 			log.Warn("apid: fleet identity load failed; using legacy host identities for MFA unseal",
 				"dir", filepath.Dir(identityPath), "err", loadErr.Error())
 		} else {
-			SetMFAIdentities(func() []*age.X25519Identity { return identities })
+			SetMFAIdentities(func() []*agekey.Identity { return identities })
 			if len(identities) > 1 {
 				log.Info("apid: rotation overlap active — MFA unseal falls back across current + previous host.age",
 					"current", identities[0].Recipient().String(),
@@ -2389,6 +2389,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}
 	} else {
 		log.Warn("FAAS_HOST_AGE_IDENTITY_PATH unset — MFA /confirm, /verify, /disable, /recover will return 503")
+	}
+	if err := checkAccountRecipients(); err != nil {
+		return err
 	}
 
 	if err := srv.configureProductEmail(deps.getenv); err != nil {

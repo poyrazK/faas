@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -109,7 +109,7 @@ func checkpointPgConnectionJournal(t *testing.T, f *cloneCoordinatorFixture, s *
 	}
 	return in, c, proof
 }
-func assertCheckpointPgConnectionEnvelope(t *testing.T, in state.ProjectEnvironmentCloneCheckpointPgConnectionValue, c state.ProjectEnvironmentCloneCheckpointPostgresCredential, key *age.X25519Identity) {
+func assertCheckpointPgConnectionEnvelope(t *testing.T, in state.ProjectEnvironmentCloneCheckpointPgConnectionValue, c state.ProjectEnvironmentCloneCheckpointPostgresCredential, key *agekey.Identity) {
 	t.Helper()
 	namespace, raw, err := secretbox.OpenBytes(key, in.Ciphertext)
 	if err != nil {
@@ -301,17 +301,17 @@ func TestPGCloneCheckpointPgConnectionRechecksAfterSealing(t *testing.T) {
 func TestPGCloneCheckpointPgConnectionKeyRotationAndTampering(t *testing.T) {
 	f, s, d, bindingID, _ := checkpointPgConnectionFixture(t)
 	originalKey := d.key
-	current, err := age.GenerateX25519Identity()
+	current, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	setSecretRecipient = func() *age.X25519Recipient { return current.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{current} }
+	setSecretRecipient = func() *agekey.Recipient { return current.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{current} }
 	if _, err = f.srv.prepareCheckpointPgConnectionValues(t.Context(), f.lease, d); !errors.Is(err, errCloneCheckpointUnavailable) {
 		t.Fatal("missing original key sealed connection")
 	}
 	checkpointPgConnectionJournal(t, f, s, d, bindingID, "planned")
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{current, nil, originalKey} }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{current, nil, originalKey} }
 	f.lease, err = f.srv.prepareCheckpointPgConnectionValues(t.Context(), f.lease, d)
 	if err != nil {
 		t.Fatal(err)

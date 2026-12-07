@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
@@ -357,27 +357,27 @@ func TestCopyDatabasesRejectIncompleteAndUnpinnedPlans(t *testing.T) {
 
 func TestCopyDatabasesOriginalSealedRecoveryAndTampering(t *testing.T) {
 	f := newFixture(t)
-	old, _ := age.GenerateX25519Identity()
-	current, _ := age.GenerateX25519Identity()
+	old, _ := agekey.GenerateClassicIdentity()
+	current, _ := agekey.GenerateClassicIdentity()
 	s, err := Seal(old.Recipient(), f.plan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := Open([]*age.X25519Identity{current, old}, f.exports, f.pins, s)
+	opened, err := Open([]*agekey.Identity{current, old}, f.exports, f.pins, s)
 	if err != nil || !reflect.DeepEqual(opened.body, f.plan.body) {
 		t.Fatal("original key recovery failed", err)
 	}
-	if _, err = Open([]*age.X25519Identity{current}, f.exports, f.pins, s); !errors.Is(err, pgerrors.ErrUnavailable) {
+	if _, err = Open([]*agekey.Identity{current}, f.exports, f.pins, s); !errors.Is(err, pgerrors.ErrUnavailable) {
 		t.Fatal(err)
 	}
 	relabel := s
 	relabel.KeyID = current.Recipient().String()
-	if _, err = Open([]*age.X25519Identity{current, old}, f.exports, f.pins, relabel); err == nil {
+	if _, err = Open([]*agekey.Identity{current, old}, f.exports, f.pins, relabel); err == nil {
 		t.Fatal("key relabeling accepted")
 	}
 	wrong := f.pins
 	wrong.OwnerID = uuid.NewString()
-	if _, err = Open([]*age.X25519Identity{old}, f.exports, wrong, s); err == nil {
+	if _, err = Open([]*agekey.Identity{old}, f.exports, wrong, s); err == nil {
 		t.Fatal("replacement owner accepted")
 	}
 	raw, _ := f.plan.PrivatePayloadForSealing()
@@ -394,7 +394,7 @@ func TestCopyDatabasesOriginalSealedRecoveryAndTampering(t *testing.T) {
 		damaged.Ciphertext = cipher
 		h := sha256.Sum256(cipher)
 		damaged.CiphertextSHA256 = hex.EncodeToString(h[:])
-		if _, err = Open([]*age.X25519Identity{old}, f.exports, f.pins, damaged); err == nil {
+		if _, err = Open([]*agekey.Identity{old}, f.exports, f.pins, damaged); err == nil {
 			t.Fatal("namespace/trailing payload accepted")
 		}
 	}
@@ -409,11 +409,11 @@ func TestCopyDatabasesOriginalSealedRecoveryAndTampering(t *testing.T) {
 		t.Fatal("private plan aliases caller data")
 	}
 	run(t.Context(), t, f.sourceRoot, "ALTER DATABASE "+pgx.Identifier{f.ordinary}.Sanitize()+" CONNECTION LIMIT 13")
-	if _, err = Open([]*age.X25519Identity{old}, f.exports, f.pins, s); err != nil {
+	if _, err = Open([]*agekey.Identity{old}, f.exports, f.pins, s); err != nil {
 		t.Fatal("recovery reread live source", err)
 	}
 	changed, _ := read(t, f.source).PlanExports(f.pins.Scope, nil)
-	if _, err = Open([]*age.X25519Identity{old}, changed, f.pins, s); err == nil {
+	if _, err = Open([]*agekey.Identity{old}, changed, f.pins, s); err == nil {
 		t.Fatal("different original inventory accepted")
 	}
 }
@@ -601,12 +601,12 @@ func TestCopyDatabasesRecoveredSeedProofRequiresActualTargetJournal(t *testing.T
 	proof["receipt"], _ = json.Marshal(receipt)
 	body.RoleProof, _ = json.Marshal(proof)
 	forged := Plan{body}
-	id, _ := age.GenerateX25519Identity()
+	id, _ := agekey.GenerateClassicIdentity()
 	s, err := Seal(id.Recipient(), forged)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := Open([]*age.X25519Identity{id}, f.exports, f.pins, s)
+	opened, err := Open([]*agekey.Identity{id}, f.exports, f.pins, s)
 	if err != nil {
 		t.Fatal("metadata recovery should defer physical proof", err)
 	}

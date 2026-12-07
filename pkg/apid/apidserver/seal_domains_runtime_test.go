@@ -7,8 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
@@ -28,7 +27,7 @@ func TestRuntimeSealDomainSealsAppSecretsForVmmdOnly(t *testing.T) {
 	// SetupSecrets installs its own recipient; point the fleet seal back at
 	// the identity this test can open with.
 	prev := *apidserver.SetSecretRecipient
-	*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return fleet.Recipient() }
+	*apidserver.SetSecretRecipient = func() *agekey.Recipient { return fleet.Recipient() }
 	t.Cleanup(func() { *apidserver.SetSecretRecipient = prev })
 
 	app := apidserver.CreateApp(t, e, "runtime-domain")
@@ -59,7 +58,7 @@ func TestRuntimeSecretRecipientFollowsTheWriteMode(t *testing.T) {
 	domain := mustSealIdentity(t)
 	for _, tc := range []struct {
 		mode sealdomain.WriteMode
-		want *age.X25519Recipient
+		want *agekey.Recipient
 	}{
 		{sealdomain.WriteAuto, fleet.Recipient()},
 		{sealdomain.WriteFleet, fleet.Recipient()},
@@ -101,13 +100,13 @@ func TestLoadSealDomainsRuntime(t *testing.T) {
 	}
 }
 
-func withRuntimeWrites(t *testing.T, domain *age.X25519Recipient, mode sealdomain.WriteMode) {
+func withRuntimeWrites(t *testing.T, domain *agekey.Recipient, mode sealdomain.WriteMode) {
 	t.Helper()
 	prevDomain, prevMode := *apidserver.RuntimeDomainRecipient, *apidserver.RuntimeWriteMode
 	t.Cleanup(func() { *apidserver.RuntimeDomainRecipient, *apidserver.RuntimeWriteMode = prevDomain, prevMode })
 	*apidserver.RuntimeDomainRecipient = nil
 	if domain != nil {
-		*apidserver.RuntimeDomainRecipient = func() *age.X25519Recipient { return domain }
+		*apidserver.RuntimeDomainRecipient = func() *agekey.Recipient { return domain }
 	}
 	*apidserver.RuntimeWriteMode = mode
 }

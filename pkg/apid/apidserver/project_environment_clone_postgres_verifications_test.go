@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copycontents"
@@ -288,8 +288,8 @@ func TestPGClonePostgresVerificationLostCommittedProofAndClosureRecoverWithoutDa
 			v.assertClosed(t, true)
 			previous := v.handoff(t)
 			oldKey := mfaIdentities()[0]
-			rotated, _ := age.GenerateX25519Identity()
-			mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{rotated, nil, oldKey} }
+			rotated, _ := agekey.GenerateClassicIdentity()
+			mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{rotated, nil, oldKey} }
 			setSecretRecipient = nil
 			spoolDir := v.cfg.SpoolDir
 			v.cfg = copycontents.Config{}
@@ -430,8 +430,8 @@ func TestPGClonePostgresVerificationDamagedOriginalProofCannotRecover(t *testing
 			var err error
 			switch mode {
 			case "missing old key":
-				rotated, _ := age.GenerateX25519Identity()
-				mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{rotated} }
+				rotated, _ := agekey.GenerateClassicIdentity()
+				mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{rotated} }
 			case "ciphertext":
 				data := bytes.Clone(first.Sealed.Ciphertext)
 				data[len(data)-1] ^= 1

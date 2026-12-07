@@ -295,6 +295,7 @@ ListAppSecretsForRekey
 ListAppSecretsInScope
 ListAppTrustedSigners
 ListAppTrustedSignersForApp
+ListAppWAFEmergencyExclusions
 ListAppWebhookDeliveries
 ListAppWebhooksForAccount
 ListAppWebhooksForApp
@@ -375,6 +376,7 @@ ListOwnedCronsByNodeID
 ListPendingTenantHostnames
 ListProjectsForAccount
 ListRecentEventsForAccount
+ListReleaseCompareTraceSamples
 ListRequestTelemetryByAccountTrace
 ListRequestTelemetryByApp
 ListRequestTelemetryByPlatformTenant

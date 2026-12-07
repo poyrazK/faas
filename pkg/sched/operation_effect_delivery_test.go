@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/exclusivework"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -32,7 +32,7 @@ func TestManagedOperationEffectDeliveryRetriesWithoutRerunningHandler(t *testing
 		t.Fatalf("apps=%+v %v", apps, err)
 	}
 	app := apps[0]
-	ident, err := age.GenerateX25519Identity()
+	ident, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestManagedOperationEffectDeliveryRetriesWithoutRerunningHandler(t *testing
 	// Starting a fresh dispatcher after completion simulates a scheduler restart.
 	disp := webhook.NewDispatcher(store, nil, slog.New(slog.NewTextHandler(io.Discard, nil))).WithTick(2 * time.Millisecond).WithBackoffs(map[state.AppWebhookRetryPolicy][]time.Duration{state.AppWebhookRetryDefault: {5 * time.Millisecond}})
 	disp.HTTPClient = receiver.Client()
-	disp.IdentityLoader = func() []*age.X25519Identity { return []*age.X25519Identity{ident} }
+	disp.IdentityLoader = func() []*agekey.Identity { return []*agekey.Identity{ident} }
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- disp.Run(runCtx) }()

@@ -157,6 +157,7 @@ fakes=(
   "  note: gh""p_$(printf 'a%.0s' {1..36})"
   "-----BEGIN ""OPENSSH PRIVATE KEY-----"
   "  recipient: AGE-SECRET-KEY-1""$(printf 'Q%.0s' {1..58})"
+  "  recipient: AGE-SECRET-KEY-PQ-1""$(printf 'Q%.0s' {1..58})"
   "  dsn: postgres://faas:hunter""2@db.example:5432/faas"
   "    secret_access_key: wJalrXUtnFEMI""example"
   "  password: hunter""2"

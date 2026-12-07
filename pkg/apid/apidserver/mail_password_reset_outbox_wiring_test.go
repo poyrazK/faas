@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/apid/mailoutbox"
@@ -39,7 +39,7 @@ func TestPasswordResetOutboxPublicWiringUniformResponseAndRollback(t *testing.T)
 			if err := (*env.Store()).MarkAccountEmailVerified(t.Context(), accountID); err != nil {
 				t.Fatal(err)
 			}
-			identity, err := age.GenerateX25519Identity()
+			identity, err := agekey.GenerateClassicIdentity()
 			if err != nil {
 				t.Fatal(err)
 			}

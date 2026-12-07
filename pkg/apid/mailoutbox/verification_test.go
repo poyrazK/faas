@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	q "github.com/onebox-faas/faas/pkg/apid/mailoutbox/sqlc"
 	"github.com/onebox-faas/faas/pkg/internalmail"
@@ -24,9 +24,9 @@ import (
 	stateq "github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
-func verificationIdentity(t *testing.T) (*age.X25519Identity, string) {
+func verificationIdentity(t *testing.T) (*agekey.Identity, string) {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,8 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/alerts"
 	"github.com/onebox-faas/faas/pkg/audit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -17,7 +16,7 @@ import (
 
 // seedStageRule creates a rule like seedRule but in a new stage whose slug
 // is slug.
-func seedStageRule(t *testing.T, store *state.MemStore, slug string, metric state.AlertMetric, threshold float64) (state.AlertRule, *age.X25519Identity) {
+func seedStageRule(t *testing.T, store *state.MemStore, slug string, metric state.AlertMetric, threshold float64) (state.AlertRule, *agekey.Identity) {
 	t.Helper()
 	base, ident, _ := seedRule(t, store, metric, state.AlertGt, threshold)
 	if err := store.DeleteAlertRule(context.Background(), base.ID); err != nil {
@@ -42,10 +41,10 @@ func seedStageRule(t *testing.T, store *state.MemStore, slug string, metric stat
 	return rule, ident
 }
 
-func stageEvaluator(store *state.MemStore, prom *selectivePromQL, ident *age.X25519Identity, dispatch *recordingDispatcher, now time.Time) *alerts.Evaluator {
+func stageEvaluator(store *state.MemStore, prom *selectivePromQL, ident *agekey.Identity, dispatch *recordingDispatcher, now time.Time) *alerts.Evaluator {
 	return alerts.NewEvaluator(alerts.EvaluatorOptions{
 		Store: store, PromQL: prom, Audit: audit.New(store, discardLog(), nil, "meterd"),
-		Identity: func() *age.X25519Identity { return ident }, Dispatcher: dispatch,
+		Identity: func() *agekey.Identity { return ident }, Dispatcher: dispatch,
 		Now: func() time.Time { return now }, Log: discardLog(),
 	})
 }

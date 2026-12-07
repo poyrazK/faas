@@ -3,8 +3,7 @@ package main
 import (
 	"fmt"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 )
 
@@ -16,7 +15,7 @@ const envSealDomainAlertingIdentity = "FAAS_SEAL_DOMAIN_ALERTING_IDENTITY_PATH"
 
 // loadAlertingSealDomain loads the alerting seal-domain identity and its
 // previous twin once the role stages them; nil before.
-func loadAlertingSealDomain(getenv func(string) string) ([]*age.X25519Identity, error) {
+func loadAlertingSealDomain(getenv func(string) string) ([]*agekey.Identity, error) {
 	path := getenv(envSealDomainAlertingIdentity)
 	if path == "" {
 		return nil, nil
@@ -31,10 +30,10 @@ func loadAlertingSealDomain(getenv func(string) string) ([]*age.X25519Identity, 
 // alertingReaders returns the identities that open alerting values: the
 // alerting domain first, then legacy (the fleet and host identities) for
 // values sealed before the domain, each once.
-func alertingReaders(alerting, legacy []*age.X25519Identity) []*age.X25519Identity {
-	out := make([]*age.X25519Identity, 0, len(alerting)+len(legacy))
+func alertingReaders(alerting, legacy []*agekey.Identity) []*agekey.Identity {
+	out := make([]*agekey.Identity, 0, len(alerting)+len(legacy))
 	seen := map[string]bool{}
-	for _, id := range append(append([]*age.X25519Identity(nil), alerting...), legacy...) {
+	for _, id := range append(append([]*agekey.Identity(nil), alerting...), legacy...) {
 		if id == nil || seen[id.Recipient().String()] {
 			continue
 		}
