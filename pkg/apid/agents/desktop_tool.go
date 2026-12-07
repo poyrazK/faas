@@ -81,7 +81,7 @@ func desktopTool() rapTool {
 		Name: toolDesktop,
 		Description: "Use a Linux desktop (Xfce with Chromium, Firefox, a terminal and an editor), one action per call. open starts " +
 			"a desktop and returns its session_id with a screenshot of it. screenshot, click/double_click/triple_click (selects a line)/right_click/middle_click " +
-			"and move (x, y), drag (x, y to to_x, to_y), mouse_down/mouse_up (button), scroll (direction, amount, optional x, y), " +
+			"and move (x, y), drag (x, y to to_x, to_y), mouse_down/mouse_up (button, optional x, y to move there first), scroll (direction, amount, optional x, y), " +
 			"type (text), key (keys: key names or chords like ctrl+l), launch (app, args), open_target (a file path or URL) and " +
 			"windows act on that session; close ends it. tree (scope, app) lists the focused window's buttons, fields, menus and " +
 			"text as numbered [ref] lines with their roles, names, positions, states and actions; element (ref, element_action, " +

@@ -32,6 +32,22 @@ func TestWebhookEventVocab_ProducerBackedEvents(t *testing.T) {
 	}
 }
 
+// The CLI's --event check is the server's list, not a copy: a hand-kept copy
+// refused every issue.* lifecycle event that docs/issues.md tells customers
+// to subscribe to (production journey TestIssues/webhook_subscribed).
+func TestWebhookEventVocab_MatchesServer(t *testing.T) {
+	for _, event := range api.AllowedAppWebhookEvents {
+		if !main.ValidAppWebhookEvent(event) {
+			t.Errorf("server-accepted event %q rejected by CLI", event)
+		}
+	}
+	for _, event := range []string{"issue.created", "issue.assigned", "issue.resolved", "issue.reopened", "issue.ignored", "issue.regressed"} {
+		if !main.ValidAppWebhookEvent(event) {
+			t.Errorf("issue lifecycle event %q rejected by CLI", event)
+		}
+	}
+}
+
 func TestCmdWebhooks_Add_HappyPath(t *testing.T) {
 	var gotMethod, gotPath string
 	var gotBody api.CreateAppWebhookRequest
