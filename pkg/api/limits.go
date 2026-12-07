@@ -198,7 +198,7 @@ const (
 	ToolOAuthMaxTokenLifetimeSeconds           = 365 * 24 * 60 * 60
 	ToolOAuthAuthorizationLifetime             = 5 * time.Minute
 	ToolOAuthAuthorizationRequestMaxBytes      = 24 << 10
-	ToolOAuthAuthorizationCiphertextMaxBytes   = 16 << 10
+	ToolOAuthAuthorizationCiphertextMaxBytes   = 16<<10 + SealedHybridOverheadBytes
 	ToolOAuthCallbackTimeout                   = 5 * time.Second
 )
 
@@ -1107,7 +1107,7 @@ const (
 	ProductControlEmailPoll                               = time.Minute
 	ProductControlEmailRetryBase                          = time.Minute
 	ProductControlEmailSendTimeout                        = 15 * time.Second
-	ProductControlEmailCipherMaxBytes                     = 4096
+	ProductControlEmailCipherMaxBytes                     = 4096 + SealedHybridOverheadBytes
 	ProductControlEmailOwnerPageSize                      = 25
 	ProductControlEmailOwnerMaxDuration                   = 10 * time.Second
 	ProductControlEmailOwnerBodyMaxBytes                  = 1024
@@ -4204,11 +4204,11 @@ const (
 	// Private dormant stage credentials retain one bounded encrypted envelope
 	// per durable owner until explicit terminal retirement.
 	PostgresCheckpointCredentialsPerAccountMax     = 4096
-	PostgresCheckpointCredentialCiphertextMaxBytes = 4 << 10
+	PostgresCheckpointCredentialCiphertextMaxBytes = 4<<10 + SealedHybridOverheadBytes
 	PostgresCheckpointCredentialPasswordBytes      = 32
 	PostgresCheckpointActivationPlanMaxBytes       = 16 << 20
 	PostgresCheckpointPublicationMaxBytes          = 24 << 20
-	PostgresCheckpointConnectionCiphertextMaxBytes = 4 << 10
+	PostgresCheckpointConnectionCiphertextMaxBytes = 4<<10 + SealedHybridOverheadBytes
 	PostgresCheckpointConnectionHostMaxBytes       = 253
 	PostgresCheckpointConnectionHostLabelMaxBytes  = 63
 	PostgresCheckpointConnectionDatabaseMaxBytes   = 63
@@ -20919,7 +20919,7 @@ const (
 	// ADR-1497: owner-bound Slack OAuth and bounded channel discovery.
 	IssueSlackOAuthFlowTTL          = 10 * time.Minute
 	IssueSlackOAuthTimeout          = 10 * time.Second
-	IssueSlackOAuthSealedMaxBytes   = 16 << 10
+	IssueSlackOAuthSealedMaxBytes   = 16<<10 + SealedHybridOverheadBytes
 	IssueSlackOAuthResponseMaxBytes = 256 << 10
 	IssueSlackOAuthChannelPageSize  = 200
 	IssueSlackOAuthChannelPages     = 5
@@ -21782,7 +21782,7 @@ const (
 	MCPReadinessPagerDutyWebhookFutureSkewSeconds = 300
 	MCPReadinessPagerDutyWebhookEventsPerIncident = 128
 	MCPReadinessPagerDutyKeyBytes                 = 32
-	MCPReadinessPagerDutyCiphertextMaxBytes       = 4096
+	MCPReadinessPagerDutyCiphertextMaxBytes       = 4096 + SealedHybridOverheadBytes
 	MCPReadinessPagerDutyResponseMaxBytes         = 64 * 1024
 	MCPReadinessPagerDutySummaryMaxBytes          = 1024
 	MCPReadinessPagerDutyTimeoutSeconds           = 30
@@ -22492,4 +22492,22 @@ const (
 	SandboxViewportMaxHeightPx = 2160
 	SandboxViewportMaxScale    = 4.0
 	SandboxUserAgentMaxLen     = 512
+)
+
+// Post-quantum age keys (ADR-20261203090749). A hybrid ML-KEM-768 + X25519
+// recipient is 1,959 characters where a classic one is 62, and its stanza
+// makes a sealed value 1,459 bytes longer. Columns and validators that store
+// a recipient or key id, or a sealed value, leave room for both.
+const (
+	// AgeRecipientMaxBytes bounds a stored age recipient or key id (§3).
+	AgeRecipientMaxBytes = 2048
+	// SealedHybridOverheadBytes is added to every sealed-value cap up to
+	// 64 KiB (§4): two hybrid stanzas add 2,918 bytes.
+	SealedHybridOverheadBytes = 3072
+	// OutboundCredentialKeySealedMaxBytes bounds a sealed outbound credential
+	// key, as outbound_integration_credential_keys_sealed_chk does.
+	OutboundCredentialKeySealedMaxBytes = 64<<10 + SealedHybridOverheadBytes
+	// SnapshotSealedKeyMaxBytes bounds a sealed snapshot capture key, as
+	// snapshots_sealed_key_check does.
+	SnapshotSealedKeyMaxBytes = 4<<10 + SealedHybridOverheadBytes
 )
