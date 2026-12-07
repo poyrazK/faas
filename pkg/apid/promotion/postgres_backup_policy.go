@@ -69,6 +69,27 @@ func CheckPostgresBackupPolicy(ctx context.Context, db sqlc.DBTX, service *manag
 	return gate, receipt, nil
 }
 
+// CheckQueuedPostgresBackups reuses the catalog gate at dispatch, without
+// requiring a request principal or replacing the historical admission receipt.
+func CheckQueuedPostgresBackups(service *managedpostgres.Service) state.ProjectPromotionBackupDispatchCheck {
+	return func(ctx context.Context, db sqlc.DBTX, dispatch state.ProjectPromotionBackupDispatchTarget) (bool, error) {
+		if service == nil {
+			return false, state.ErrProjectEnvironmentBackupGateUnavailable
+		}
+		p := dispatch.Promotion
+		workloads := make(map[string]state.App, len(dispatch.Apps))
+		for _, app := range dispatch.Apps {
+			workloads[app.Slug] = app
+		}
+		target := PostgresRecoveryTarget{
+			AccountID: p.AccountID, ProjectID: p.ProjectID, Environment: p.ToEnvironment, Apps: workloads,
+			OrganizationID: dispatch.OrganizationID, OrganizationSlug: dispatch.OrganizationSlug, ReleaseGraphMode: p.ReleaseGraphMode,
+		}
+		gate, _, err := CheckPostgresBackupPolicy(ctx, db, service, target, dispatch.Policy, dispatch.EnvironmentID)
+		return gate.Status == "ready" || gate.Status == "not_applicable", err
+	}
+}
+
 // ReadPostgresBackupChecks evaluates each unique database in the destination
 // snapshot. Both promotion admission and environment readiness use these rows.
 func ReadPostgresBackupChecks(ctx context.Context, db sqlc.DBTX, service *managedpostgres.Service, target PostgresRecoveryTarget, maxAge time.Duration) ([]api.ProjectEnvironmentBackupDatabase, error) {

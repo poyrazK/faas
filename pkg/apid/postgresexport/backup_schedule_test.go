@@ -117,7 +117,7 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 	if _, err := sourceDB.Exec(ctx, "CREATE TABLE orders (id integer PRIMARY KEY, description text); INSERT INTO orders VALUES (7, 'paid')"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := catalog.Exec(ctx, "CREATE TABLE managed_postgres_databases (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL, state text NOT NULL); CREATE TABLE project_environments (id uuid PRIMARY KEY, promotion_backup_policy_revision bigint NOT NULL DEFAULT 0, promotion_backup_max_age_seconds bigint NOT NULL DEFAULT 0, promotion_backup_warn_before_seconds bigint NOT NULL DEFAULT 0); CREATE TABLE projects (id uuid PRIMARY KEY)"); err != nil {
+	if _, err := catalog.Exec(ctx, "CREATE TABLE managed_postgres_databases (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL, state text NOT NULL); CREATE TABLE project_environments (id uuid PRIMARY KEY, promotion_backup_policy_revision bigint NOT NULL DEFAULT 0, promotion_backup_max_age_seconds bigint NOT NULL DEFAULT 0, promotion_backup_warn_before_seconds bigint NOT NULL DEFAULT 0); CREATE TABLE projects (id uuid PRIMARY KEY); CREATE TABLE apps (id uuid PRIMARY KEY, project_id uuid NOT NULL, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL, preview_of_slug text); CREATE TABLE managed_postgres_bindings (id uuid PRIMARY KEY, app_id uuid NOT NULL, account_id uuid NOT NULL, database_id uuid NOT NULL, database_account_id uuid NOT NULL, environment_key text NOT NULL, state text NOT NULL, deleted_at timestamptz)"); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{
@@ -600,7 +600,21 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 			}
 			preview.Databases = append(preview.Databases, api.ProjectEnvironmentBackupBatchDatabase{DatabaseID: id, Action: "refresh", Plan: &plan})
 		}
-		preview.Databases[0].Bindings = []api.ProjectPromotionRecoveryBinding{{WorkloadSlug: "shop-api"}, {WorkloadSlug: "shop-reports"}}
+		preview.ProjectID = uuid.NewString()
+		for i, names := range [][]string{{"shop-api", "shop-reports"}, {"shop-worker"}} {
+			for _, slug := range names {
+				appID, bindingID := uuid.NewString(), uuid.NewString()
+				if _, err := catalog.Exec(ctx, "INSERT INTO apps VALUES ($1,$2,$3,$4,'active',NULL)", appID, preview.ProjectID, owner, slug); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := catalog.Exec(ctx, "INSERT INTO managed_postgres_bindings VALUES ($1,$2,$3,$4,$3,'DATABASE_URL','ready',NULL)", bindingID, appID, owner, preview.Databases[i].DatabaseID); err != nil {
+					t.Fatal(err)
+				}
+				preview.Databases[i].Bindings = append(preview.Databases[i].Bindings, api.ProjectPromotionRecoveryBinding{
+					WorkloadSlug: slug, AppID: appID, BindingID: bindingID, EnvironmentKey: "DATABASE_URL", State: "ready",
+				})
+			}
+		}
 		fingerprint := strings.Repeat("b", 64)
 		for range 2 {
 			if err := batchSchedules.CreateBackupBatch(ctx, scope, preview, fingerprint, nil); err != nil {
@@ -730,6 +744,17 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 			return batch
 		}
 		waiting := readWaiting()
+		bindingID := waitingPlan.Databases[0].Bindings[0].BindingID
+		if _, err := catalog.Exec(ctx, "UPDATE managed_postgres_bindings SET state='deleted' WHERE id=$1", bindingID); err != nil {
+			t.Fatal(err)
+		}
+		reviewedItem := waiting.Items[0]
+		if err := batchSchedules.StartBackupBatchItem(ctx, waitingScope, owner, reviewedItem.DatabaseID, reviewedItem.OperationID, waitingPlan.Databases[0].Plan.PlanDigest); !errors.Is(err, ErrBackupRefreshPlanChanged) {
+			t.Fatalf("batch admitted a child after its reviewed binding was removed: %v", err)
+		}
+		if _, err := catalog.Exec(ctx, "UPDATE managed_postgres_bindings SET state='ready' WHERE id=$1", bindingID); err != nil {
+			t.Fatal(err)
+		}
 		for i, item := range waiting.Items {
 			digest := waitingPlan.Databases[i].Plan.PlanDigest
 			for range 2 {
@@ -767,8 +792,9 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		stillAtRisk.ID = uuid.NewString()
 		stillAtRiskPlan := waitingPlan
 		stillAtRiskPlan.BatchID = stillAtRisk.ID
+		stillAtRiskPlan.Databases = append([]api.ProjectEnvironmentBackupBatchDatabase(nil), waitingPlan.Databases...)
+		stillAtRiskPlan.Databases[0].FreshUntil = nil // Stale in the reviewed plan.
 		now := time.Now().UTC()
-		reviewedExpiry = now.Add(5 * time.Minute)
 		if _, err := catalog.Exec(ctx, `UPDATE native_postgres_backup_verifications
 			SET captured_at=$2 WHERE database_id=$1 AND state='passed'`, database, now.Add(-45*time.Minute)); err != nil {
 			t.Fatal(err)

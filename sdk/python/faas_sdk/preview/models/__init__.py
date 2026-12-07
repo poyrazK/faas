@@ -110,6 +110,10 @@ from .agent_approval_pending_info_status import AgentApprovalPendingInfoStatus
 from .agent_approval_response import AgentApprovalResponse
 from .agent_approval_response_category import AgentApprovalResponseCategory
 from .agent_approval_response_status import AgentApprovalResponseStatus
+from .agent_approval_settings_request import AgentApprovalSettingsRequest
+from .agent_approval_settings_request_approval_categories_item import AgentApprovalSettingsRequestApprovalCategoriesItem
+from .agent_approval_settings_response import AgentApprovalSettingsResponse
+from .agent_approval_settings_response_source import AgentApprovalSettingsResponseSource
 from .agent_approval_webhook_payload import AgentApprovalWebhookPayload
 from .agent_approval_webhook_payload_category import AgentApprovalWebhookPayloadCategory
 from .agent_approval_webhook_payload_status import AgentApprovalWebhookPayloadStatus
@@ -1003,6 +1007,7 @@ from .condition import Condition
 from .condition_status import ConditionStatus
 from .condition_type import ConditionType
 from .config_change_receipt import ConfigChangeReceipt
+from .config_file import ConfigFile
 from .config_guard import ConfigGuard
 from .config_guard_decision import ConfigGuardDecision
 from .config_guard_status import ConfigGuardStatus
@@ -8692,6 +8697,10 @@ __all__ = (
     "AgentApprovalResponse",
     "AgentApprovalResponseCategory",
     "AgentApprovalResponseStatus",
+    "AgentApprovalSettingsRequest",
+    "AgentApprovalSettingsRequestApprovalCategoriesItem",
+    "AgentApprovalSettingsResponse",
+    "AgentApprovalSettingsResponseSource",
     "AgentApprovalsResponse",
     "AgentApprovalWebhookPayload",
     "AgentApprovalWebhookPayloadCategory",
@@ -9571,6 +9580,7 @@ __all__ = (
     "ConditionStatus",
     "ConditionType",
     "ConfigChangeReceipt",
+    "ConfigFile",
     "ConfigGuard",
     "ConfigGuardDecision",
     "ConfigGuardStatus",

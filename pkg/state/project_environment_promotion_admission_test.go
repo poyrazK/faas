@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -44,6 +45,11 @@ func freeAdmission(t *testing.T, store Store, jobs []PromotionHealthJob) {
 }
 func dispatchAdmission(t *testing.T, store Store, p ProjectEnvironmentPromotion, generation int64) *api.ProjectPromotionHealth {
 	t.Helper()
+	return dispatchAdmissionContext(t, t.Context(), store, p, generation)
+}
+
+func dispatchAdmissionContext(t *testing.T, ctx context.Context, store Store, p ProjectEnvironmentPromotion, generation int64) *api.ProjectPromotionHealth {
+	t.Helper()
 	token := uuid.NewString()
 	ok, err := store.(ProjectPromotionHealthStore).ClaimProjectEnvironmentPromotionHealth(t.Context(), p.AccountID, p.ID, token)
 	requirePromotionSnapshot(t, err)
@@ -53,7 +59,7 @@ func dispatchAdmission(t *testing.T, store Store, p ProjectEnvironmentPromotion,
 	defer func() {
 		requirePromotionSnapshot(t, store.(ProjectPromotionHealthStore).ReleaseProjectEnvironmentPromotionHealth(t.Context(), p.ID, token))
 	}()
-	next, err := store.(ProjectPromotionAdmissionStore).DispatchProjectEnvironmentPromotion(t.Context(), p.AccountID, p.ID, token, generation)
+	next, err := store.(ProjectPromotionAdmissionStore).DispatchProjectEnvironmentPromotion(ctx, p.AccountID, p.ID, token, generation)
 	requirePromotionSnapshot(t, err)
 	return next
 }

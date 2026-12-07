@@ -577,6 +577,47 @@ class Tree(unittest.TestCase):
         self.assertIn("element", gd.ACT_COMMANDS)
 
 
+class Timeline(unittest.TestCase):
+    """Amendment 21: only the start and its first wait record steps."""
+
+    def setUp(self):
+        import tempfile  # noqa: PLC0415
+
+        self.dir = tempfile.mkdtemp()
+        self.saved = gd.LOG_DIR, gd.TIMELINE, gd._timing, set(gd._marked)
+        gd.LOG_DIR, gd.TIMELINE = self.dir, os.path.join(self.dir, "timeline")
+
+    def tearDown(self):
+        gd.LOG_DIR, gd.TIMELINE, gd._timing, marked = self.saved
+        gd._marked.clear()
+        gd._marked.update(marked)
+
+    def new_process(self):
+        gd._timing = False
+        gd._marked.clear()
+
+    def events(self):
+        with open(gd.TIMELINE) as f:
+            return [line.split()[0] for line in f]
+
+    def test_records_until_ready_then_nothing(self):
+        self.new_process()
+        gd.start_timing()
+        gd.mark("start")
+        gd.mark("start")
+        self.new_process()
+        gd.start_timing()
+        gd.mark("wait")
+        gd.mark("ready")
+        # A later wait, profile-load or prewarm's checks.
+        self.new_process()
+        gd.start_timing()
+        gd.mark("wait")
+        self.new_process()
+        gd.mark("wait-x")
+        self.assertEqual(self.events(), ["start", "wait", "ready"])
+
+
 class Wait(unittest.TestCase):
     def run_wait(self, answers, *cli):
         calls = []

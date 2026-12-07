@@ -271,6 +271,10 @@ func admitBackupBatchItem(ctx context.Context, tx pgx.Tx, batchID pgtype.UUID, s
 		if err != nil {
 			return err
 		}
+		target := saved.Plan.Databases[targetIndex]
+		if err := lockBackupBatchBindings(ctx, tx, saved.Plan.ProjectID, owner, target); err != nil {
+			return err
+		}
 		schedule, err := q.LockNativePostgresBackupRefreshSchedule(ctx, tx, sqlc.LockNativePostgresBackupRefreshScheduleParams{
 			DatabaseID: scheduleUUID(item.DatabaseID), OwnerID: owner, OrgID: org,
 		})
@@ -290,8 +294,7 @@ func admitBackupBatchItem(ctx context.Context, tx pgx.Tx, batchID pgtype.UUID, s
 		if check.Status == "pending" || check.Status == "cleanup_pending" {
 			return ErrBackupRefreshBusy
 		}
-		reviewedExpiry := saved.Plan.Databases[targetIndex].FreshUntil
-		if batchBackupSatisfiesPlan(check, reviewedExpiry, maxAge, time.Duration(warnBeforeSeconds)*time.Second, schedule) {
+		if batchBackupSatisfiesPlan(check, target.FreshUntil, saved.Plan.IncludeAtRisk, maxAge, time.Duration(warnBeforeSeconds)*time.Second, schedule) {
 			item.SatisfiedByVerificationID = check.LastPassed.RunID
 			data, err := json.Marshal(saved)
 			if err != nil {
@@ -313,17 +316,58 @@ func admitBackupBatchItem(ctx context.Context, tx pgx.Tx, batchID pgtype.UUID, s
 	return startRefreshTx(ctx, tx, owner, org, item.DatabaseID, item.OperationID, digest, batchID, "")
 }
 
-func batchBackupSatisfiesPlan(check api.ManagedPostgresBackupCheck, reviewedExpiry *time.Time, maxAge, warnBefore time.Duration, schedule sqlc.NativePostgresBackupSchedule) bool {
+// Keep the reviewed binding and workload rows stable through refresh admission.
+func lockBackupBatchBindings(ctx context.Context, tx pgx.Tx, projectID, owner string, target api.ProjectEnvironmentBackupBatchDatabase) error {
+	bindings := make(map[string]api.ProjectPromotionRecoveryBinding, len(target.Bindings))
+	ids := make([]pgtype.UUID, 0, len(target.Bindings))
+	for _, binding := range target.Bindings {
+		bindings[binding.BindingID] = binding
+		ids = append(ids, scheduleUUID(binding.BindingID))
+	}
+	if len(bindings) == 0 || len(bindings) != len(ids) {
+		return ErrBackupRefreshPlanChanged
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT b.id::text, b.app_id::text, a.slug, b.environment_key
+		FROM apps a JOIN managed_postgres_bindings b ON b.app_id=a.id AND b.account_id=a.account_id
+		WHERE b.id=ANY($1::uuid[]) AND b.database_id=$2 AND b.database_account_id=$3
+		  AND a.project_id=$4 AND a.status<>'deleted' AND a.preview_of_slug IS NULL
+		  AND b.state<>'deleted' AND b.deleted_at IS NULL
+		ORDER BY a.id, b.id
+		FOR SHARE OF a, b
+	`, ids, scheduleUUID(target.DatabaseID), scheduleUUID(owner), scheduleUUID(projectID))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, appID, slug, key string
+		if err := rows.Scan(&id, &appID, &slug, &key); err != nil {
+			return err
+		}
+		if reviewed := bindings[id]; reviewed.AppID != appID || reviewed.WorkloadSlug != slug || reviewed.EnvironmentKey != key {
+			return ErrBackupRefreshPlanChanged
+		}
+		delete(bindings, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(bindings) != 0 {
+		return ErrBackupRefreshPlanChanged
+	}
+	return nil
+}
+
+func batchBackupSatisfiesPlan(check api.ManagedPostgresBackupCheck, reviewedExpiry *time.Time, includeAtRisk bool, maxAge, warnBefore time.Duration, schedule sqlc.NativePostgresBackupSchedule) bool {
 	if !check.Passed {
 		return false
 	}
-	if reviewedExpiry == nil {
-		return true
-	}
-	// An at-risk item needs a later verified expiry and must fall out of
-	// the current warning criteria before its reviewed refresh can be skipped.
-	if !check.CapturedAt.Add(maxAge).After(*reviewedExpiry) {
+	if reviewedExpiry != nil && !check.CapturedAt.Add(maxAge).After(*reviewedExpiry) {
 		return false
+	}
+	if !includeAtRisk && reviewedExpiry == nil {
+		return true
 	}
 	row := api.ProjectEnvironmentBackupDatabase{BackupCheck: check}
 	timing := row.BackupScheduleTiming(maxAge, warnBefore, &schedule.NextRunAt.Time, schedule.VerificationPolicySubject != "", "")

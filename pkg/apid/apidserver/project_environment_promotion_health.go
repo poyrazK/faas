@@ -106,6 +106,7 @@ func (s *server) promotionHealthActions() promotionapi.HealthActions {
 		return acct, plan, nil
 	}
 	return promotionapi.HealthActions{
+		CheckQueuedBackup: promotionapi.CheckQueuedPostgresBackups(s.managedPostgres),
 		CheckQueuedWriter: s.observeQueuedPromotionWriter,
 		CheckQueuedSchema: func(ctx context.Context, p state.ProjectEnvironmentPromotion, workloads []state.ProjectEnvironmentPromotionWorkload) api.ProjectPromotionPostgresSchemaObservation {
 			acct, plan, err := planFor(ctx, p, workloads)

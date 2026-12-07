@@ -1478,6 +1478,7 @@
         content: |
           [Service]
           Environment=FAAS_SANDBOX_FREEZE_RECLAIM={{ '1' if (vmmd_sandbox_freeze_reclaim | default(false) | bool) else '0' }}
+          Environment=FAAS_SANDBOX_CPU_SLICE={{ '1' if (vmmd_sandbox_cpu_slice | default(false) | bool) else '0' }}
 
     # The 2026-11-15 trial set the same switches by hand.
     - name: Remove the hand-installed restore speed-ups drop-in

@@ -5,15 +5,17 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 var (
-	ErrProjectEnvironmentBackupProtection      = errors.New("a promotion backup policy requires a protected environment")
-	ErrProjectEnvironmentBackupWarning         = errors.New("the warning window must be shorter than the enabled backup policy maximum age")
-	ErrProjectEnvironmentBackupPolicyChanged   = errors.New("promotion backup policy changed")
-	ErrProjectEnvironmentBackupGateUnavailable = errors.New("promotion backup evidence is unavailable")
+	ErrProjectEnvironmentBackupProtection        = errors.New("a promotion backup policy requires a protected environment")
+	ErrProjectEnvironmentBackupWarning           = errors.New("the warning window must be shorter than the enabled backup policy maximum age")
+	ErrProjectEnvironmentBackupPolicyChanged     = errors.New("promotion backup policy changed")
+	ErrProjectEnvironmentBackupFreshnessRequired = errors.New("promotion requires a fresh verified backup")
+	ErrProjectEnvironmentBackupGateUnavailable   = errors.New("promotion backup evidence is unavailable")
 )
 
 type ProjectEnvironmentProtectionUpdate struct {
@@ -147,7 +149,25 @@ func checkQueuedPromotionBackupPolicy(current promotionBackupPolicySnapshot, app
 	return nil
 }
 
-func checkQueuedPromotionBackupPolicyDB(ctx context.Context, tx pgx.Tx, p ProjectEnvironmentPromotion, approved *promotionBackupPolicySnapshot) error {
+// ProjectPromotionBackupDispatchCheck evaluates the current destination
+// evidence through the dispatch transaction, using the approved workloads.
+type ProjectPromotionBackupDispatchCheck func(context.Context, sqlc.DBTX, ProjectPromotionBackupDispatchTarget) (bool, error)
+
+type ProjectPromotionBackupDispatchTarget struct {
+	Promotion                                       ProjectEnvironmentPromotion
+	Apps                                            []App
+	OrganizationID, OrganizationSlug, EnvironmentID string
+	Policy                                          api.ProjectPromotionBackupPolicy
+}
+
+type promotionBackupDispatchCheckKey struct{}
+
+func WithProjectPromotionBackupDispatchCheck(ctx context.Context, check ProjectPromotionBackupDispatchCheck) context.Context {
+	return context.WithValue(ctx, promotionBackupDispatchCheckKey{}, check)
+}
+
+func checkQueuedPromotionBackupPolicyDB(ctx context.Context, tx pgx.Tx, p ProjectEnvironmentPromotion, captured *promotionReleaseConfiguration) error {
+	approved := captured.BackupPolicy
 	current, err := lockPromotionBackupPolicyDB(ctx, tx, p)
 	if err != nil {
 		return err
@@ -161,5 +181,54 @@ func checkQueuedPromotionBackupPolicyDB(ctx context.Context, tx pgx.Tx, p Projec
 			approved = &promotionBackupPolicySnapshot{receipt.EnvironmentID, receipt.Policy.Revision, receipt.Policy.MaxAgeSeconds}
 		}
 	}
-	return checkQueuedPromotionBackupPolicy(current, approved)
+	if err := checkQueuedPromotionBackupPolicy(current, approved); err != nil {
+		return err
+	}
+	if current.MaxAgeSeconds == 0 {
+		return nil
+	}
+	check, _ := ctx.Value(promotionBackupDispatchCheckKey{}).(ProjectPromotionBackupDispatchCheck)
+	if check == nil {
+		return ErrProjectEnvironmentBackupGateUnavailable
+	}
+	var orgID, orgSlug string
+	if err := tx.QueryRow(ctx, `
+		SELECT o.id::text, CASE WHEN o.personal_org THEN '' ELSE o.slug END
+		FROM projects p JOIN orgs o ON o.id=p.org_id WHERE p.id=$1 AND p.account_id=$2
+	`, p.ProjectID, p.AccountID).Scan(&orgID, &orgSlug); err != nil {
+		return mapErr(err)
+	}
+	ids := make([]pgtype.UUID, 0, len(captured.Workloads))
+	for _, workload := range captured.Workloads {
+		ids = append(ids, mustPgUUID(workload.AppID))
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT id::text, slug, account_id::text, coalesce(org_id::text, '')
+		FROM apps WHERE project_id=$1 AND id=ANY($2::uuid[]) AND status<>'deleted'
+	`, p.ProjectID, ids)
+	if err != nil {
+		return err
+	}
+	apps, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (App, error) {
+		var app App
+		err := row.Scan(&app.ID, &app.Slug, &app.AccountID, &app.OrgID)
+		return app, err
+	})
+	if err != nil {
+		return err
+	}
+	if len(apps) != len(ids) {
+		return ErrConflict
+	}
+	ready, err := check(ctx, tx, ProjectPromotionBackupDispatchTarget{
+		Promotion: p, Apps: apps, OrganizationID: orgID, OrganizationSlug: orgSlug, EnvironmentID: current.EnvironmentID,
+		Policy: api.ProjectPromotionBackupPolicy{Revision: current.Revision, MaxAgeSeconds: current.MaxAgeSeconds},
+	})
+	if err != nil {
+		return err
+	}
+	if !ready {
+		return ErrProjectEnvironmentBackupFreshnessRequired
+	}
+	return nil
 }

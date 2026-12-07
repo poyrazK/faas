@@ -153,6 +153,12 @@ type Config struct {
 	// (ADR-20261205174347 §5). Off by default (built dark);
 	// FAAS_SANDBOX_FREEZE_RECLAIM=1 overrides TOML.
 	SandboxFreezeReclaim bool `toml:"sandbox_freeze_reclaim"`
+	// SandboxCPUSlice launches sandbox session VMs in
+	// faas-tenant-sandbox.slice, so they yield CPU to apps on a shared node
+	// (ADR-20261205174347 amendment 2). Off by default; an older vmmd does
+	// not look in that slice, so it goes on only once every rollback target
+	// reads it. FAAS_SANDBOX_CPU_SLICE=1 overrides TOML.
+	SandboxCPUSlice bool `toml:"sandbox_cpu_slice"`
 	// DisableReleaseConnectionsOnDestroy stops asking an app guest to reset
 	// its TCP connections before teardown destroys it (ADR-20261109130000).
 	// It is on by default; FAAS_RELEASE_CONNECTIONS_ON_DESTROY=0 overrides TOML.
@@ -1313,6 +1319,13 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_FREEZE_RECLAIM must be a boolean (got %q)", v)
 		}
 		c.SandboxFreezeReclaim = enabled
+	}
+	if v := os.Getenv("FAAS_SANDBOX_CPU_SLICE"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_CPU_SLICE must be a boolean (got %q)", v)
+		}
+		c.SandboxCPUSlice = enabled
 	}
 	if v := os.Getenv("FAAS_RELEASE_CONNECTIONS_ON_DESTROY"); v != "" {
 		enabled, perr := strconv.ParseBool(v)

@@ -70,9 +70,6 @@ func validateQueuedPromotionDB(ctx context.Context, tx pgx.Tx, p ProjectEnvironm
 	if captured == nil {
 		return ErrConflict
 	}
-	if err = checkQueuedPromotionBackupPolicyDB(ctx, tx, p, captured.BackupPolicy); err != nil {
-		return err
-	}
 	if err = lockPromotionReleaseInputsDB(ctx, tx, p); err != nil {
 		return err
 	}
@@ -87,6 +84,9 @@ func validateQueuedPromotionDB(ctx context.Context, tx pgx.Tx, p ProjectEnvironm
 	}
 	if view == nil || view.Hash != captured.Hash {
 		return ErrConflict
+	}
+	if err = checkQueuedPromotionBackupPolicyDB(ctx, tx, p, captured); err != nil {
+		return err
 	}
 	flags, err := readPromotionFeatureFlags(ctx, tx, p.AccountID, p.ID)
 	if err != nil {
@@ -168,7 +168,19 @@ func (s *PgStore) DispatchProjectEnvironmentPromotion(ctx context.Context, accou
 		if err != nil {
 			return nil, err
 		}
-		if err = validateQueuedPromotionDB(ctx, tx, p); err != nil {
+		if err = validateQueuedPromotionDB(ctx, tx, p); errors.Is(err, ErrProjectEnvironmentBackupFreshnessRequired) ||
+			errors.Is(err, ErrProjectEnvironmentBackupGateUnavailable) {
+			next = queuedPromotionDecision(h, "", time.Now().UTC())
+			if next.Generation == h.Generation {
+				if h.Admission.Reason == "backup_not_ready" {
+					return clonePromotionHealth(h), nil
+				}
+				next = clonePromotionHealth(h)
+				next.Admission.Reason = "backup_not_ready"
+				next.Message = "Waiting for a fresh verified destination PostgreSQL backup. No workloads have started."
+				next.Generation++
+			}
+		} else if err != nil {
 			if !queueIntentConflict(err) {
 				return nil, err
 			}

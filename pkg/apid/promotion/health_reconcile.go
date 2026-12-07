@@ -14,6 +14,7 @@ import (
 type HealthActions struct {
 	RecoveryProbe     func(context.Context, state.ProjectEnvironmentPromotion, api.ProjectPromotionHealthPolicy, state.ProjectReleaseSet) ([]api.ProjectReleaseProbeEvidence, error)
 	RecoveryRecord    func(context.Context, state.PromotionHealthJob, *api.ProjectPromotionMigrationRecovery)
+	CheckQueuedBackup state.ProjectPromotionBackupDispatchCheck
 	CheckQueuedWriter func(context.Context, state.ProjectEnvironmentPromotion) api.ProjectPromotionPostgresWriterObservation
 	CheckQueuedSchema func(context.Context, state.ProjectEnvironmentPromotion, []state.ProjectEnvironmentPromotionWorkload) api.ProjectPromotionPostgresSchemaObservation
 
@@ -120,6 +121,9 @@ func reconcileOwnedHealth(ctx context.Context, store state.Store, job state.Prom
 			}
 			check := a.CheckQueuedWriter(ctx, p)
 			ctx = state.WithQueuedPromotionWriterCheck(ctx, p.ID, token, h.Generation, check)
+		}
+		if a.CheckQueuedBackup != nil {
+			ctx = state.WithProjectPromotionBackupDispatchCheck(ctx, a.CheckQueuedBackup)
 		}
 		next, err := admission.DispatchProjectEnvironmentPromotion(ctx, p.AccountID, p.ID, token, h.Generation)
 		if errors.Is(err, state.ErrConflict) {

@@ -28,7 +28,7 @@ type postgresRecoveryCIReportArtifact struct {
 func (q postgresRecoveryCIReportQuery) fetch(ctx context.Context, interval time.Duration) (postgresRecoveryCIReportArtifact, error) {
 	var result postgresRecoveryCIReportArtifact
 	run, err := readRecoveryCIGitHubRun(ctx, q.repo, q.runID, q.attempt, q.workflow, q.commit, q.excludedEnv)
-	for interval > 0 && recoveryCIGitHubReadRetryable(err) && sleepContext(ctx, interval) == nil {
+	for interval > 0 && recoveryCIGitHubReadRetryable(err) && sleepContext(ctx, recoveryCIGitHubPollDelay(err, interval)) == nil {
 		run, err = readRecoveryCIGitHubRun(ctx, q.repo, q.runID, q.attempt, q.workflow, q.commit, q.excludedEnv)
 	}
 	if err != nil && !recoveryCIReportHasCode(err, "recovery_ci_run_pending") {
@@ -70,7 +70,7 @@ func (q postgresRecoveryCIReportQuery) fetch(ctx context.Context, interval time.
 		if !recoveryCIReportHasCode(err, "recovery_ci_report_missing") && !recoveryCIGitHubReadRetryable(err) {
 			return result, err
 		}
-		if sleepContext(ctx, interval) != nil {
+		if sleepContext(ctx, recoveryCIGitHubPollDelay(err, interval)) != nil {
 			return result, newRecoveryCIReportPending(run, result.artifact, true)
 		}
 	}
@@ -78,13 +78,16 @@ func (q postgresRecoveryCIReportQuery) fetch(ctx context.Context, interval time.
 
 func waitForRecoveryCIReportRun(ctx context.Context, pinned postgresRecoveryCIGitHubRun, artifact, excludedEnv string, interval time.Duration) (postgresRecoveryCIGitHubRun, error) {
 	workflow, _, _ := strings.Cut(pinned.Path, "@")
-	for sleepContext(ctx, interval) == nil {
+	delay := interval
+	for sleepContext(ctx, delay) == nil {
+		delay = interval
 		run, err := readRecoveryCIGitHubRun(ctx, pinned.Repository.FullName, pinned.ID.String(), pinned.Attempt.String(), workflow, pinned.HeadSHA, excludedEnv)
 		if err != nil && !recoveryCIReportHasCode(err, "recovery_ci_run_pending") {
 			if ctx.Err() == context.DeadlineExceeded && recoveryCIReportHasCode(err, "recovery_ci_run_unavailable") {
 				break
 			}
 			if recoveryCIGitHubReadRetryable(err) {
+				delay = recoveryCIGitHubPollDelay(err, interval)
 				continue
 			}
 			return run, err
@@ -103,6 +106,16 @@ func waitForRecoveryCIReportRun(ctx context.Context, pinned postgresRecoveryCIGi
 func recoveryCIGitHubReadRetryable(err error) bool {
 	var problem *api.APIError
 	return errors.As(err, &problem) && problem.Problem.Retryable != nil && *problem.Problem.Retryable
+}
+
+func recoveryCIGitHubPollDelay(err error, interval time.Duration) time.Duration {
+	var problem *api.APIError
+	if errors.As(err, &problem) && problem.Problem.RetryAfterSeconds != nil {
+		const maxDuration = time.Duration(1<<63 - 1)
+		seconds := min(*problem.Problem.RetryAfterSeconds, int64(maxDuration/time.Second))
+		return max(interval, time.Duration(seconds)*time.Second)
+	}
+	return interval
 }
 
 func recoveryCIReportHasCode(err error, code string) bool {

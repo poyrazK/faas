@@ -138,7 +138,9 @@ send_response() {
   test "$include" = --include || exit 1
   if test -n "$status" && ! test -f "$marker"; then
     : > "$marker"
-    printf 'HTTP/2.0 %s\r\n\r\n' "$status"
+    printf 'HTTP/2.0 %s\r\n' "$status"
+    if test -n "$retry_after"; then printf 'Retry-After: %s\r\n' "$retry_after"; fi
+    printf '\r\n'
     exit 1
   fi
   printf 'HTTP/2.0 200 OK\r\n\r\n'
@@ -158,6 +160,7 @@ repos/example-org/shop/actions/runs/12345/attempts/2)
   send_response ;;
 'repos/example-org/shop/actions/runs/12345/artifacts?name=gregale-postgres-recovery-12345-2')
   status="${RECOVERY_REPORT_ARTIFACT_LIST_HTTP_ERROR:-}"
+  retry_after="${RECOVERY_REPORT_ARTIFACT_LIST_RETRY_AFTER:-}"
   marker="$RECOVERY_REPORT_FIXTURES/artifact-list-http-error"
   if test -n "${RECOVERY_REPORT_ARTIFACT_LIST_DELAY:-}"; then /bin/sleep "$RECOVERY_REPORT_ARTIFACT_LIST_DELAY"; fi
   if test -n "${RECOVERY_REPORT_ARTIFACT_FIRST:-}" && ! test -e "$RECOVERY_REPORT_FIXTURES/artifact-checked"; then

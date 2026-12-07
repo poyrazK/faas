@@ -65,14 +65,19 @@ func testRecoveryCIReportWaitForRun(t *testing.T, dir string, record postgresRec
 	// A transient error after pinning must keep polling the same attempt.
 	t.Setenv("RECOVERY_REPORT_INITIAL_HTTP_ERROR", "404 Not Found")
 	t.Setenv("RECOVERY_REPORT_ATTEMPT_HTTP_ERROR", "502 Bad Gateway")
-	t.Setenv("RECOVERY_REPORT_ARTIFACT_LIST_HTTP_ERROR", "429 Too Many Requests")
+	t.Setenv("RECOVERY_REPORT_ARTIFACT_LIST_HTTP_ERROR", "403 Forbidden")
+	t.Setenv("RECOVERY_REPORT_ARTIFACT_LIST_RETRY_AFTER", "1")
 	t.Setenv("RECOVERY_REPORT_ARTIFACT_DOWNLOAD_HTTP_ERROR", "503 Service Unavailable")
 	query := postgresRecoveryCIReportQuery{repo: run.Repository.FullName, runID: run.ID.String(), commit: record.ReviewedCommitSHA}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	started := time.Now()
 	fetched, err := query.fetch(ctx, 10*time.Millisecond)
 	cancel()
 	if err != nil || fetched.run.Attempt != "2" || len(fetched.raw) == 0 {
 		t.Fatalf("transient failures lost the pinned attempt or its report: %+v, %v", fetched.run, err)
+	}
+	if time.Since(started) < time.Second {
+		t.Fatal("rate-limited request retried before GitHub's 1s delay")
 	}
 	expectReads(latestPath + latestPath + attemptPath + attemptPath +
 		artifactListPath + artifactListPath + artifactDownloadPath + artifactListPath + artifactDownloadPath)
@@ -126,7 +131,7 @@ func testRecoveryCIReportWaitForRun(t *testing.T, dir string, record postgresRec
 	expectReads(attemptPath + artifactListPath)
 
 	t.Setenv("RECOVERY_REPORT_ARTIFACT_LIST_DELAY", "10")
-	started := time.Now()
+	started = time.Now()
 	checkPending("recovery_ci_artifact_pending", "--attempt", "2")
 	if time.Since(started) > 8*time.Second {
 		t.Fatal("the artifact lookup outlived its wait budget")

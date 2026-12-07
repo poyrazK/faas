@@ -31,44 +31,49 @@ type OrgAgentPolicyReader interface {
 	OrgAgentPolicy(ctx context.Context, orgID string) (state.OrgAgentPolicy, error)
 }
 
+// AccountApprovalDefaultReader loads the default categories of an account's
+// connections that chose none (ADR-20261104140058 amendment 2026-12-06).
+type AccountApprovalDefaultReader interface {
+	AccountAgentApprovalDefault(ctx context.Context, accountID string) ([]string, bool, error)
+}
+
 // ApprovalCategoriesFor returns the categories a person must approve for an
-// agent or mcp-login key: its own set (every category when it chose none)
-// plus its organization's floor.
+// agent or mcp-login key: its own set, else its account's default, else
+// api.DefaultAgentApprovalCategories; plus its organization's floor.
 func ApprovalCategoriesFor(ctx context.Context, store any, key state.APIKey) (map[string]bool, error) {
-	settings, err := approvalSettingsFor(ctx, store, key)
+	settings, err := ApprovalSettingsFor(ctx, store, key)
 	if err != nil {
 		return nil, err
 	}
-	return settings.effective(), nil
+	return agentapproval.Effective(settings), nil
 }
 
-// approvalSettings are a key's own approval categories, whether it chose
-// them, and its organization's floor.
-type approvalSettings struct {
-	own, floor []string
-	chosen     bool
-}
+// approvalSettings are the inputs of a key's effective categories.
+type approvalSettings = agentapproval.Settings
 
-func (s approvalSettings) effective() map[string]bool {
-	return agentapproval.Effective(s.own, s.chosen, s.floor)
-}
-
-func approvalSettingsFor(ctx context.Context, store any, key state.APIKey) (approvalSettings, error) {
+// ApprovalSettingsFor loads a key's own categories, its account's default
+// and its organization's floor.
+func ApprovalSettingsFor(ctx context.Context, store any, key state.APIKey) (agentapproval.Settings, error) {
 	gate, ok := store.(AgentApprovalGate)
 	if !ok {
 		return approvalSettings{}, nil
 	}
 	var settings approvalSettings
 	var err error
-	if settings.own, settings.chosen, err = gate.APIKeyApprovalCategories(ctx, key.ID); err != nil {
+	if settings.Own, settings.Chosen, err = gate.APIKeyApprovalCategories(ctx, key.ID); err != nil {
 		return approvalSettings{}, err
+	}
+	if defaults, ok := store.(AccountApprovalDefaultReader); ok && !settings.Chosen && key.AccountID != "" {
+		if settings.AccountDefault, settings.AccountChosen, err = defaults.AccountAgentApprovalDefault(ctx, key.AccountID); err != nil {
+			return approvalSettings{}, err
+		}
 	}
 	if policies, ok := store.(OrgAgentPolicyReader); ok && key.OrgID != "" {
 		policy, err := policies.OrgAgentPolicy(ctx, key.OrgID)
 		if err != nil {
 			return approvalSettings{}, err
 		}
-		settings.floor = policy.ApprovalCategories
+		settings.Floor = policy.ApprovalCategories
 	}
 	return settings, nil
 }
@@ -228,11 +233,11 @@ func (m *Middleware) DecideAgentRequest(ctx context.Context, acct state.Account,
 		return AgentGateDecision{Problem: api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Approval unavailable",
 			"this request needs a person's approval, which this server cannot record")}, nil
 	}
-	settings, err := approvalSettingsFor(ctx, m.Authn, key)
+	settings, err := ApprovalSettingsFor(ctx, m.Authn, key)
 	if err != nil {
 		return AgentGateDecision{}, gateUnavailable("could not load the agent's approval settings; retry shortly", err)
 	}
-	if !agentapproval.Asks(settings.effective(), rule) {
+	if !agentapproval.Asks(agentapproval.Effective(settings), rule) {
 		return AgentGateDecision{Allow: true}, nil
 	}
 	if granted, err := m.connectGrantApproves(ctx, key, rule, settings, binding); err != nil {

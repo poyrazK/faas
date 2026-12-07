@@ -78,6 +78,9 @@ func queuedPromotionDecision(h *api.ProjectPromotionHealth, action string, now t
 		next.Admission.Reason = "validation_failed"
 	case !now.Before(h.Admission.WaitDeadline):
 		next.Phase, next.Message = "failed", "Promotion expired while waiting for capacity; no workloads were started."
+		if h.Admission.Reason == "backup_not_ready" {
+			next.Message = "Promotion expired while waiting for a fresh verified destination PostgreSQL backup. No workloads were started."
+		}
 		next.Admission.Reason = "queue_timeout"
 	default:
 		return h
