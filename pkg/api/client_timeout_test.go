@@ -257,8 +257,11 @@ func TestSandboxWorkspacePersistUsesArchiveDeadline(t *testing.T) {
 			if !ok || time.Until(deadline) < api.SandboxWorkspacePersistTimeout()-time.Minute {
 				t.Errorf("archive request budget = %v", time.Until(deadline))
 			}
-			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
-				Body: io.NopCloser(strings.NewReader(`{"snapshot_id":"snapshot","bytes":25}`))}, nil
+			const body = `{"snapshot_id":"snapshot","bytes":25}`
+			return &http.Response{
+				StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+				Body: io.NopCloser(strings.NewReader(body)), ContentLength: int64(len(body)),
+			}, nil
 		})
 	})
 	archive, err := client.PersistSandboxWorkspace(t.Context(), "session", "sandbox-token", "report")
