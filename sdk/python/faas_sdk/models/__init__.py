@@ -59,6 +59,10 @@ from .agent_approval_pending_info_status import AgentApprovalPendingInfoStatus
 from .agent_approval_response import AgentApprovalResponse
 from .agent_approval_response_category import AgentApprovalResponseCategory
 from .agent_approval_response_status import AgentApprovalResponseStatus
+from .agent_approval_settings_request import AgentApprovalSettingsRequest
+from .agent_approval_settings_request_approval_categories_item import AgentApprovalSettingsRequestApprovalCategoriesItem
+from .agent_approval_settings_response import AgentApprovalSettingsResponse
+from .agent_approval_settings_response_source import AgentApprovalSettingsResponseSource
 from .agent_approval_webhook_payload import AgentApprovalWebhookPayload
 from .agent_approval_webhook_payload_category import AgentApprovalWebhookPayloadCategory
 from .agent_approval_webhook_payload_status import AgentApprovalWebhookPayloadStatus
@@ -3812,6 +3816,10 @@ __all__ = (
     "AgentApprovalResponse",
     "AgentApprovalResponseCategory",
     "AgentApprovalResponseStatus",
+    "AgentApprovalSettingsRequest",
+    "AgentApprovalSettingsRequestApprovalCategoriesItem",
+    "AgentApprovalSettingsResponse",
+    "AgentApprovalSettingsResponseSource",
     "AgentApprovalsResponse",
     "AgentApprovalWebhookPayload",
     "AgentApprovalWebhookPayloadCategory",

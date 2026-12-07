@@ -74,6 +74,8 @@ export type { AgentApprovalChannelsRequest } from './models/AgentApprovalChannel
 export type { AgentApprovalChannelsResponse } from './models/AgentApprovalChannelsResponse.js';
 export type { AgentApprovalPendingInfo } from './models/AgentApprovalPendingInfo.js';
 export type { AgentApprovalResponse } from './models/AgentApprovalResponse.js';
+export type { AgentApprovalSettingsRequest } from './models/AgentApprovalSettingsRequest.js';
+export type { AgentApprovalSettingsResponse } from './models/AgentApprovalSettingsResponse.js';
 export type { AgentApprovalsResponse } from './models/AgentApprovalsResponse.js';
 export type { AgentApprovalWebhookPayload } from './models/AgentApprovalWebhookPayload.js';
 export type { AgentBudgetRequest } from './models/AgentBudgetRequest.js';
@@ -3002,6 +3004,7 @@ export type { PreflightLevel } from './models/PreflightLevel.js';
 export type { PreflightPlanBudget } from './models/PreflightPlanBudget.js';
 export type { PreflightProfile } from './models/PreflightProfile.js';
 export type { PreflightReport } from './models/PreflightReport.js';
+export type { PreflightService } from './models/PreflightService.js';
 export type { PreflightSource } from './models/PreflightSource.js';
 export type { PreflightVerdict } from './models/PreflightVerdict.js';
 export type { PreparedCachePromotionRequest } from './models/PreparedCachePromotionRequest.js';

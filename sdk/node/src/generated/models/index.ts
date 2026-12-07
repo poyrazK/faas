@@ -167,6 +167,8 @@ export type { AgentApprovalChannelsRequest } from './AgentApprovalChannelsReques
 export type { AgentApprovalChannelsResponse } from './AgentApprovalChannelsResponse.js';
 export type { AgentApprovalPendingInfo } from './AgentApprovalPendingInfo.js';
 export type { AgentApprovalResponse } from './AgentApprovalResponse.js';
+export type { AgentApprovalSettingsRequest } from './AgentApprovalSettingsRequest.js';
+export type { AgentApprovalSettingsResponse } from './AgentApprovalSettingsResponse.js';
 export type { AgentApprovalWebhookPayload } from './AgentApprovalWebhookPayload.js';
 export type { AgentApprovalsResponse } from './AgentApprovalsResponse.js';
 export type { AgentBudgetRequest } from './AgentBudgetRequest.js';
@@ -2996,6 +2998,7 @@ export type { PreflightLevel } from './PreflightLevel.js';
 export type { PreflightPlanBudget } from './PreflightPlanBudget.js';
 export type { PreflightProfile } from './PreflightProfile.js';
 export type { PreflightReport } from './PreflightReport.js';
+export type { PreflightService } from './PreflightService.js';
 export type { PreflightSource } from './PreflightSource.js';
 export type { PreflightVerdict } from './PreflightVerdict.js';
 export type { PrepareManagedPostgresCutoverRequest } from './PrepareManagedPostgresCutoverRequest.js';

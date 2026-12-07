@@ -77,7 +77,7 @@ func TestSettledCostPricesAnUnpricedAnswerAsTheRequestedModel(t *testing.T) {
 	cost, priced := aiSettledCost(integration, usage, "gpt-4o")
 	asked := usage
 	asked.Model = "gpt-4o"
-	if !priced || cost <= 0 || cost != aiCallCostMillicents(integration, asked) {
-		t.Fatalf("cost = %d, %t; want the requested model's price %d", cost, priced, aiCallCostMillicents(integration, asked))
+	if want := aiCallExactCost(integration, asked); !priced || cost.Millicents <= 0 || cost != want {
+		t.Fatalf("cost = %+v, %t; want the requested model's price %+v", cost, priced, want)
 	}
 }

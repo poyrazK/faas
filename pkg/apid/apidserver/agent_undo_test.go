@@ -601,7 +601,9 @@ func TestHandlers_AgentSelfUndo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetAPIKeyApprovalCategories(ctx, key.ID, []string{}); err != nil {
+	// Only undo asks: it is a category the key chose (ADR-20261104140058
+	// amendment 2026-12-06).
+	if err := store.SetAPIKeyApprovalCategories(ctx, key.ID, []string{api.AgentApprovalUndo}); err != nil {
 		t.Fatal(err)
 	}
 	call := func(method, path, body string) *httptest.ResponseRecorder {

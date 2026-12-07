@@ -41,6 +41,13 @@ type SandboxVMMAPI interface {
 	Destroy(context.Context, string) error
 }
 
+// sandboxStartHolder holds the sandbox slice's startup CPU weight while a
+// session starts (ADR-20261205174347 amendment 2). *fcvm.Manager implements
+// it; a VMM without it starts sessions at the slice's steady weight.
+type sandboxStartHolder interface {
+	HoldSandboxStart(instance string) (release func())
+}
+
 // sandboxMeter measures a session VM's usage (ADR-20261027090013 step 11).
 // *fcvm.Manager implements it; a VMM without it reports no usage.
 // sandboxWebLog drains a web-mode session's domain log
@@ -308,6 +315,14 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	// freeze a guest that is still starting, and its ready wait would time
 	// out (ADR-20261124075005 amendment 11 §5).
 	owner := s.claimSandboxActivity(wake.Instance)
+	// The sandbox slice holds a plan sub-slice's CPU share from the wake
+	// until the session is booted, workspace, profile and recorder
+	// included (ADR-20261205174347 amendment 2).
+	releaseStart := func() {}
+	if holder, ok := s.vmm.(sandboxStartHolder); ok {
+		releaseStart = holder.HoldSandboxStart(wake.Instance)
+	}
+	defer releaseStart()
 	inst, err := sandboxVMM.WakeSandbox(ctx, wake)
 	s.endActivity(wake.Instance)
 	if err != nil {
@@ -383,6 +398,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		act.uploadRecording = func(ctx context.Context, final bool) error { return s.uploadRecording(ctx, runner, wake, act, final) }
 		go s.watchRecording(context.WithoutCancel(ctx), wake, act)
 	}
+	releaseStart()
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
 		Method: wakeMethodFrom(inst.Method), BootMs: time.Since(started).Milliseconds(), Actions: act.runAction != nil, EgressPolicy: true,
 		EgressProxy: wake.EgressProxyID != "",
