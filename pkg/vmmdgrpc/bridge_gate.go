@@ -43,14 +43,16 @@ const (
 
 var instanceBridgeGateOps = prometheus.NewCounterVec(prometheus.CounterOpts{
 	Name: "vmmd_instance_bridge_gate_total",
-	Help: "Instance bridge gate operations by vmmd (connection-survival ADR P1d): quiesce (idle, busy, error, unready), reopen (ok, error), resume (ok, error) asked by a bridge, repair (ok, error).",
+	Help: "Instance bridge gate operations by vmmd (connection-survival ADR P1d): quiesce (idle, busy, error, unready), freeze (idle, busy, error, unready, unsupported), reopen (ok, error), resume (ok, error) asked by a bridge, repair (ok, error), retire (ok, error, unsupported) at teardown.",
 }, []string{"op", "result"})
 
 var instanceBridgeGateResults = map[string][]string{
 	"quiesce": {"idle", "busy", "error", "unready"},
+	"freeze":  {"idle", "busy", "error", "unready", "unsupported"},
 	"reopen":  {"ok", "error"},
 	"resume":  {"ok", "error"},
 	"repair":  {"ok", "error"},
+	"retire":  {"ok", "error", "unsupported"},
 }
 
 // instanceBridgeGateEnabled reports whether quiet pause uses the bridges'
@@ -63,6 +65,10 @@ func instanceBridgeGateEnabled() bool {
 type quietGateReader interface {
 	QuietGate(instance string) (paused bool, epoch uint64)
 }
+
+// bridgeRetireTimeout bounds a teardown's CLOSE to one bridge. The grace is
+// zero: the guest is already gone.
+const bridgeRetireTimeout = 2 * time.Second
 
 // bridgeResumer is fcvm.Manager's answer to a bridge holding work.
 type bridgeResumer interface {
@@ -110,6 +116,10 @@ func (g bridgeGate) Quiesce(ctx context.Context, instance string, minIdle time.D
 	return g.m.quiesceInstance(ctx, instance, minIdle)
 }
 
+func (g bridgeGate) Freeze(ctx context.Context, instance string) bool {
+	return g.m.freezeInstance(ctx, instance)
+}
+
 func (g bridgeGate) Reopen(ctx context.Context, instance string) {
 	g.m.reopenInstance(ctx, instance)
 }
@@ -120,6 +130,7 @@ type gateTarget struct {
 	entry    *streamBridgeEntry
 	client   *instancebridge.ControlClient
 	watching bool
+	noFreeze bool
 }
 
 // gateTargets lists instance's gate-capable bridges.
@@ -129,7 +140,7 @@ func (m *streamBridgeManager) gateTargets(instance string) []gateTarget {
 	var out []gateTarget
 	for _, entry := range m.entries {
 		if entry.instance == instance && entry.gate && !entry.closed {
-			out = append(out, gateTarget{entry, entry.control, entry.watch != nil})
+			out = append(out, gateTarget{entry, entry.control, entry.watch != nil, entry.noFreeze})
 		}
 	}
 	return out
@@ -173,6 +184,98 @@ func (m *streamBridgeManager) quiesceInstance(ctx context.Context, instance stri
 	return true
 }
 
+// freezeInstance freezes the gates of instance's bridges before an ADR-1151
+// freeze (P1d slice 3) if each is idle, as quiesceInstance does for a quiet
+// pause; a frozen gate refuses new work with instance_frozen, and the bridge
+// stays through the freeze (suspend). A bridge that predates FREEZE is left
+// open, and the freeze closes it as before slice 3.
+func (m *streamBridgeManager) freezeInstance(ctx context.Context, instance string) bool {
+	targets := m.gateTargets(instance)
+	for _, t := range targets {
+		if t.client == nil && !t.noFreeze {
+			instanceBridgeGateOps.WithLabelValues("freeze", "unready").Inc()
+			return false
+		}
+	}
+	for i, t := range targets {
+		if t.noFreeze {
+			continue
+		}
+		frozen, err := t.client.Freeze(ctx, 0)
+		switch {
+		case errors.Is(err, instancebridge.ErrUnsupported):
+			instanceBridgeGateOps.WithLabelValues("freeze", "unsupported").Inc()
+			m.mu.Lock()
+			t.entry.noFreeze = true
+			m.mu.Unlock()
+			// The bridge closed the connection; its gate is still open.
+			m.recoverGate(ctx, t.entry, t.client)
+			continue
+		case err != nil:
+			instanceBridgeGateOps.WithLabelValues("freeze", "error").Inc()
+			m.log.Warn("vmmd: instance bridge freeze failed; instance keeps running", "instance", instance, "err", err)
+			m.recoverGate(ctx, t.entry, t.client)
+		case !frozen:
+			instanceBridgeGateOps.WithLabelValues("freeze", "busy").Inc()
+		default:
+			instanceBridgeGateOps.WithLabelValues("freeze", "idle").Inc()
+			m.mu.Lock()
+			t.entry.frozen = true
+			m.mu.Unlock()
+			continue
+		}
+		m.openTargets(ctx, frozenTargets(targets[:i]))
+		return false
+	}
+	return true
+}
+
+// frozenTargets drops the targets freezeInstance did not freeze.
+func frozenTargets(targets []gateTarget) []gateTarget {
+	out := make([]gateTarget, 0, len(targets))
+	for _, t := range targets {
+		if !t.noFreeze {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// retireGates closes the gates of bridges a teardown is about to stop, so
+// the bridge ends their sessions with a clean end frame naming the reason
+// and a FIN to the guest, instead of a reset when the unit stops. The grace
+// is zero: the guest is already gone. It runs only with the gate switch on.
+func (m *streamBridgeManager) retireGates(ctx context.Context, entries []*streamBridgeEntry) {
+	m.mu.Lock()
+	on := m.resumeHeld != nil
+	var clients []*instancebridge.ControlClient
+	var retiring []*streamBridgeEntry
+	for _, entry := range entries {
+		if on && entry.gate && !entry.noFreeze && entry.control != nil {
+			clients = append(clients, entry.control)
+			retiring = append(retiring, entry)
+		}
+	}
+	m.mu.Unlock()
+	for i, client := range clients {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bridgeRetireTimeout)
+		n, err := client.Retire(rctx, 0, instancebridge.CloseTeardown)
+		cancel()
+		switch {
+		case errors.Is(err, instancebridge.ErrUnsupported):
+			instanceBridgeGateOps.WithLabelValues("retire", "unsupported").Inc()
+		case err != nil:
+			instanceBridgeGateOps.WithLabelValues("retire", "error").Inc()
+			m.log.Warn("vmmd: instance bridge retire failed; stopping it", "instance", retiring[i].instance, "err", err)
+		default:
+			instanceBridgeGateOps.WithLabelValues("retire", "ok").Inc()
+			if n > 0 {
+				m.log.Info("vmmd: instance bridge ended sessions at teardown", "instance", retiring[i].instance, "sessions", n)
+			}
+		}
+	}
+}
+
 // reopenInstance reopens the gates of instance's bridges, reconnecting to
 // any that lost its control connection.
 func (m *streamBridgeManager) reopenInstance(ctx context.Context, instance string) {
@@ -181,6 +284,9 @@ func (m *streamBridgeManager) reopenInstance(ctx context.Context, instance strin
 
 func (m *streamBridgeManager) openTargets(ctx context.Context, targets []gateTarget) {
 	for _, t := range targets {
+		m.mu.Lock()
+		t.entry.frozen = false
+		m.mu.Unlock()
 		if t.client == nil {
 			m.recoverGate(ctx, t.entry, nil)
 			continue
@@ -228,9 +334,19 @@ func (m *streamBridgeManager) recoverGate(ctx context.Context, entry *streamBrid
 // reopens a quiet gate whose instance vmmd does not hold paused, and starts
 // the resume watcher.
 func (m *streamBridgeManager) syncGate(ctx context.Context, entry *streamBridgeEntry, client *instancebridge.ControlClient, state string) {
-	if state == instancebridge.GateQuiet && !m.instanceQuietPaused(entry.instance) {
+	switch {
+	case state == instancebridge.GateQuiet && !m.instanceQuietPaused(entry.instance):
 		if err := client.Open(ctx); err != nil {
 			m.log.Warn("vmmd: reopening a stale quiet instance bridge gate failed", "instance", entry.instance, "err", err)
+		}
+	case state == instancebridge.GateFrozen && m.instanceFrozen(entry.instance):
+		// Adopted through a vmmd restart: the thaw reopens it.
+		m.mu.Lock()
+		entry.frozen = true
+		m.mu.Unlock()
+	case state == instancebridge.GateFrozen:
+		if err := client.Open(ctx); err != nil {
+			m.log.Warn("vmmd: reopening a stale frozen instance bridge gate failed", "instance", entry.instance, "err", err)
 		}
 	}
 	m.mu.Lock()
@@ -293,6 +409,19 @@ func (m *streamBridgeManager) instanceQuietPaused(instance string) bool {
 	}
 	paused, _ := q.QuietGate(instance)
 	return paused
+}
+
+// instanceFrozen reports whether vmmd holds instance frozen (ADR-1151).
+func (m *streamBridgeManager) instanceFrozen(instance string) bool {
+	m.mu.Lock()
+	q := m.quietGate
+	m.mu.Unlock()
+	r, ok := q.(frozenReporter)
+	if !ok {
+		return false
+	}
+	frozen, _ := r.FrozenState(instance)
+	return frozen
 }
 
 func (m *streamBridgeManager) setResumer(resume func(instance string)) {

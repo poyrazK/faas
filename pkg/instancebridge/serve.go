@@ -46,8 +46,10 @@ func (s *Sessions) Serve(ctx context.Context, conn net.Conn, r *bufio.Reader) {
 		return
 	}
 	_ = conn.SetReadDeadline(time.Time{})
-	// A quiet gate holds the session until vmmd resumes the guest (gate.go).
-	end, err := s.Counters.AdmitSession(ctx)
+	// A quiet gate holds the session until vmmd resumes the guest; a frozen
+	// or closing one refuses it (gate.go). A closing gate cancels ctx to end
+	// the session.
+	ctx, end, err := s.Counters.AdmitSessionContext(ctx)
 	if err != nil {
 		_ = WriteReady(conn, err)
 		return
@@ -70,6 +72,15 @@ func (s *Sessions) Serve(ctx context.Context, conn net.Conn, r *bufio.Reader) {
 	}
 	out := NewFrameWriter(conn)
 	in := &sessionInput{conn: conn, r: r}
+	// A retirement closes the guest socket (a FIN, never a reset) and stops
+	// reading the client, so the copies end and the end frame names why.
+	stop := context.AfterFunc(ctx, func() {
+		if _, ok := RetiredReason(ctx); ok {
+			_ = in.Close()
+			_ = guest.Close()
+		}
+	})
+	defer stop()
 	switch kind {
 	case KindRaw:
 		err = serveRaw(guest, in, out)
@@ -83,6 +94,11 @@ func (s *Sessions) Serve(ctx context.Context, conn net.Conn, r *bufio.Reader) {
 		}
 		err = udpwire.Bridge(ctx, udp, in, &udpOutput{FrameWriter: out, conn: conn})
 		_ = conn.SetWriteDeadline(time.Time{})
+	}
+	if reason, ok := RetiredReason(ctx); ok {
+		// A clean end: the client reconnects (ADR §4, raw TCP).
+		_ = out.End(CodeOK, reason)
+		return
 	}
 	if err != nil {
 		_ = out.End(CodeIO, err.Error())

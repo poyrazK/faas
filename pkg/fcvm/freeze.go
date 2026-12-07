@@ -171,6 +171,11 @@ func (m *Manager) Freeze(ctx context.Context, instance string, opts FreezeOption
 			return FreezeReport{Squeeze: squeeze}, fmt.Errorf("freeze %s: %w", instance, ErrInstanceBusy)
 		}
 	}
+	// Last before the pause: a bridge with work keeps the guest running, and
+	// an idle one refuses new work from here on (instance_frozen).
+	if !m.freezeBridges(operationCtx, instance) {
+		return FreezeReport{Squeeze: squeeze}, fmt.Errorf("freeze %s: %w", instance, ErrInstanceBusy)
+	}
 	m.DeleteLivenessConsecutiveFailures(instance)
 	m.cancelLivenessLoop(instance)
 	m.cancelReadinessLoop(instance)
@@ -364,6 +369,7 @@ func (m *Manager) unfreeze(ctx context.Context, inst *Instance) error {
 	m.startLivenessLoop(context.WithoutCancel(ctx), instance, inst.Lease.Slot, inst.LivenessProbe)
 	m.startReadinessLoop(context.WithoutCancel(ctx), instance, inst.Lease.Slot, inst.ReadinessProbe)
 	m.startFrameworkReadyLoop(context.WithoutCancel(ctx), instance)
+	m.reopenBridges(context.WithoutCancel(ctx), instance)
 	return nil
 }
 
@@ -410,6 +416,7 @@ func (m *Manager) ThawWith(ctx context.Context, instance string, opts ThawOption
 	if err := m.resumeAndProbe(operationCtx, "thaw", inst, opts.RunResumeHook); err != nil {
 		return err
 	}
+	m.reopenBridges(context.WithoutCancel(ctx), instance)
 	m.freezeMetrics.observeThaw(time.Since(started))
 	m.log.Info("thawed", "instance", instance, "thaw_ms", time.Since(started).Milliseconds())
 	return nil

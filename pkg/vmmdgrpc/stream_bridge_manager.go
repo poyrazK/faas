@@ -55,9 +55,13 @@ type streamBridgeEntry struct {
 	control *instancebridge.ControlClient
 	// gate reports that the bridge has a gate (bridge_gate.go, P1d slice
 	// 2), and watch is its running resume watcher. Guarded by the
-	// manager's mu.
+	// manager's mu. frozen reports that vmmd froze its gate (slice 3): a
+	// freeze then keeps the bridge instead of closing it, and noFreeze that
+	// the bridge predates FREEZE and CLOSE.
 	gate      bool
 	watch     *resumeWatch
+	frozen    bool
+	noFreeze  bool
 	client    *http.Client
 	transport *http2.Transport
 	waitDone  chan struct{}
@@ -417,8 +421,10 @@ func (m *streamBridgeManager) forget(ctx context.Context, instance string) {
 
 // suspend closes an instance's bridges while its guest is frozen (ADR-1151)
 // and keeps what started them, so resume can start them again at the thaw.
+// A bridge whose gate vmmd froze stays: it refuses new work with
+// instance_frozen until the thaw reopens it (bridge_gate.go, P1d slice 3).
 func (m *streamBridgeManager) suspend(ctx context.Context, instance string) {
-	m.closeInstance(ctx, instance, false)
+	m.closeInstanceExcept(ctx, instance, false, func(e *streamBridgeEntry) bool { return e.frozen })
 }
 
 // resume starts again, in the background, every bridge the instance had
@@ -446,6 +452,13 @@ func (m *streamBridgeManager) resume(ctx context.Context, instance string) int {
 }
 
 func (m *streamBridgeManager) closeInstance(ctx context.Context, instance string, dropStarts bool) {
+	m.closeInstanceExcept(ctx, instance, dropStarts, nil)
+}
+
+// closeInstanceExcept closes instance's bridges but those keep reports. A
+// teardown (dropStarts) first retires the gates of the bridges it closes,
+// so their sessions end cleanly (bridge_gate.go).
+func (m *streamBridgeManager) closeInstanceExcept(ctx context.Context, instance string, dropStarts bool, keep func(*streamBridgeEntry) bool) {
 	if m == nil || instance == "" {
 		return
 	}
@@ -460,7 +473,7 @@ func (m *streamBridgeManager) closeInstance(ctx context.Context, instance string
 	}
 	var stopped []*streamBridgeEntry
 	for key, entry := range m.entries {
-		if entry.instance != instance {
+		if entry.instance != instance || keep != nil && keep(entry) {
 			continue
 		}
 		delete(m.entries, key)
@@ -470,6 +483,9 @@ func (m *streamBridgeManager) closeInstance(ctx context.Context, instance string
 		}
 	}
 	m.mu.Unlock()
+	if dropStarts {
+		m.retireGates(ctx, stopped)
+	}
 	// Starting entries own cleanup after publishing their startup result.
 	for _, entry := range stopped {
 		m.closeEntry(ctx, entry)
