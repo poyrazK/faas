@@ -377,7 +377,8 @@ func TestDataAPIRuntimeBounds(t *testing.T) {
 		"embedReportIntervalMs": int(api.DataAPIEmbeddingReportInterval.Milliseconds()), "embedReportHeartbeatMs": int(api.DataAPIEmbeddingReportHeartbeat.Milliseconds()),
 		"embedReportBytes": api.DataAPIEmbeddingReportMaxBytes, "embedReportTables": api.DataAPIEmbeddingReportTablesMax,
 		"jobDefinitionBytes": api.DataAPIJobDefinitionMaxBytes, "jobArgsBytes": api.DataAPIJobArgsMaxBytes, "jobResultBytes": api.DataAPIJobResultMaxBytes,
-		"indexesMaxTables": api.DataAPIIndexesMaxTables} {
+		"indexesMaxTables": api.DataAPIIndexesMaxTables, "authProxyBodyBytes": api.DataAPIAuthProxyMaxBodyBytes, "authProxyMs": int(api.DataAPIAuthProxyTimeout.Milliseconds()),
+		"storageBatchNames": api.DataAPIStorageBatchMaxNames, "storageMultipartOverheadBytes": api.DataAPIStorageMultipartOverheadBytes} {
 		if !strings.Contains(string(config), fmt.Sprintf("%s: %d", name, bound)) {
 			t.Fatalf("runtime %s differs from canonical limit", name)
 		}

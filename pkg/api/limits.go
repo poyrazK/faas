@@ -19208,6 +19208,20 @@ const (
 	DataAPIInsightsMaxLookback     = 7 * 24 * time.Hour
 	DataAPIIndexesMaxTables        = 500
 
+	// A Data API created with --auth forwards /auth/v1 to its Auth app for
+	// supabase-js (ADR-20261208120000): a forwarded request body is at most
+	// DataAPIAuthProxyMaxBodyBytes and the Auth app answers within
+	// DataAPIAuthProxyTimeout.
+	DataAPIAuthProxyMaxBodyBytes = 64 << 10
+	DataAPIAuthProxyTimeout      = 30 * time.Second
+
+	// storage-js routes (ADR-20261208120000): one bulk remove or bulk signed
+	// URL request names at most DataAPIStorageBatchMaxNames files, and a
+	// FormData upload's form fields add at most
+	// DataAPIStorageMultipartOverheadBytes around the file.
+	DataAPIStorageBatchMaxNames          = 1000
+	DataAPIStorageMultipartOverheadBytes = 64 << 10
+
 	DataAPIMaxRelations = 1000
 	DataAPIMaxColumns   = 10000
 	DataAPIMaxTypes     = 20000

@@ -3,7 +3,8 @@
 Start with the [quickstart](data-api-onboarding.md), then use the focused guides
 for [queries](data-api/querying.md), [authorization](data-api/authorization.md),
 [schema deployment](data-api/migrations.md), [operations](data-api/operations.md),
-and [recovery/background workflows](data-api/workflows.md).
+and [recovery/background workflows](data-api/workflows.md). Coming from Supabase?
+supabase-js works unchanged: see [Supabase client compatibility](data-api-compatibility.md).
 This full reference preserves existing links and advanced workflows.
 
 Data APIs expose PostgreSQL relations as authenticated REST endpoints and

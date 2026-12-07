@@ -7169,6 +7169,12 @@ var cliCommands = []cliCommand{
 					{Name: "scope", Value: "SCOPE", Short: "environment scope of the Data API's database binding"},
 				}},
 			}},
+			{Name: "keys", Short: "Show the URL and publishable key supabase-js needs", Positionals: []string{"<name>"}, Notes: []string{"The publishable key is not a secret: it grants what a request without a token gets. createClient(URL, KEY) works unchanged; sign-in goes through URL/auth/v1 when an Auth app is set."}, Examples: []string{"gregale data-api keys shop-data", "gregale data-api keys shop-data --rotate", "gregale data-api keys shop-data --auth shop-auth"}, Flags: []cliFlag{
+				{Name: "rotate", Short: "create the publishable key, or replace it"},
+				{Name: "auth", Value: "APP", Short: "serve this Gregale Auth app at URL/auth/v1 for supabase-js"},
+				{Name: "scope", Value: "SCOPE", Short: "environment scope"},
+				{Name: "no-restart", Short: "store settings without a fresh restart"},
+			}},
 			{Name: "server-key", Short: "Manage server keys for trusted backends (RLS still applies)", Subcommands: []cliSub{
 				{Name: "create", Short: "Generate a key, store its hash in a free slot and show the key once", Positionals: []string{"<name>"}, Flags: []cliFlag{
 					{Name: "read-only", Short: "allow only GET and HEAD; RPCs need --rpcs"},

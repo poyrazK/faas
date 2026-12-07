@@ -67,6 +67,7 @@
     {"path": "crons", "source": "docs/crons.md"},
     {"path": "data-api", "source": "docs/data-api.md", "unpublished": "preview capability; published when it reaches beta"},
     {"path": "data-api-onboarding", "source": "docs/data-api-onboarding.md", "unpublished": "Data API is a preview capability; published when it reaches beta"},
+    {"path": "data-api-compatibility", "source": "docs/data-api-compatibility.md", "unpublished": "Data API is a preview capability; published when it reaches beta"},
     {"path": "data-pipelines", "source": "docs/data-pipelines.md", "unpublished": "internal capability; not a customer feature"},
     {"path": "datadog", "source": "docs/datadog.md", "unpublished": "internal capability; not a customer feature"},
     {"path": "deploy-from-github", "source": "docs/deploys.md"},

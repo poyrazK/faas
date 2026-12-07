@@ -1,0 +1,162 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import { publishableKeyConfig, authProxyConfig, limits } from '../config.mjs'
+import { normalizeCredentials, normalizeProfile } from '../access.mjs'
+import { authProxyTarget, isAuthProxyRequest, proxyAuth } from '../auth-proxy.mjs'
+import { storageRoute, objectURL } from '../storage.mjs'
+import { compatStorageRoute, decodeName, isSignedObjectRequest, serveSignedObject, supabaseError } from '../storage-compat.mjs'
+
+// Supabase client compatibility (ADR-20261208120000).
+
+const key = 'gpk_' + 'a'.repeat(43)
+
+test('publishable keys and the Auth URL are validated', () => {
+  assert.equal(publishableKeyConfig(undefined), null)
+  assert.equal(publishableKeyConfig(''), null)
+  assert.equal(publishableKeyConfig(key), key)
+  for (const bad of ['gpk_short', 'gdsk_' + 'a'.repeat(43), key + 'x', 'gpk_' + '!'.repeat(43)]) assert.throws(() => publishableKeyConfig(bad), /DATA_API_PUBLISHABLE_KEY/)
+  assert.equal(authProxyConfig(undefined), null)
+  assert.equal(authProxyConfig('https://auth.example/auth/v1').toString(), 'https://auth.example/auth/v1')
+  assert.equal(authProxyConfig('http://127.0.0.1:9999/auth/v1').toString(), 'http://127.0.0.1:9999/auth/v1')
+  for (const bad of ['http://auth.example/auth/v1', 'https://u:p@auth.example/auth/v1', 'https://auth.example/auth/v1?x=1', 'https://auth.example/other', 'not a url']) assert.throws(() => authProxyConfig(bad), undefined, bad)
+})
+
+test('credentials: the publishable key means anonymous, any other apikey is a bearer token', () => {
+  const run = (headers, publishable = key) => { const req = { headers: { ...headers } }; normalizeCredentials(req, publishable); return req.headers }
+  assert.deepEqual(run({ apikey: key }), {})
+  assert.deepEqual(run({ apikey: key, authorization: `Bearer ${key}` }), {})
+  assert.deepEqual(run({ apikey: key, authorization: `bearer ${key}` }), {})
+  assert.deepEqual(run({ apikey: key, authorization: 'Bearer user-token' }), { authorization: 'Bearer user-token' })
+  assert.deepEqual(run({ apikey: 'gdsk_server' }), { authorization: 'Bearer gdsk_server' })
+  assert.deepEqual(run({ apikey: 'other', authorization: 'Bearer user-token' }), { authorization: 'Bearer user-token' })
+  // Without a configured key nothing is anonymous by key: it stays a token, and is refused.
+  assert.deepEqual(run({ apikey: key }, null), { authorization: `Bearer ${key}` })
+  assert.deepEqual(run({ apikey: '' }), {})
+})
+
+test('profile: "public" reaches the default schema unless public is exposed', () => {
+  const run = (headers, schemas) => { const req = { headers: { ...headers } }; normalizeProfile(req, schemas); return req.headers }
+  assert.deepEqual(run({ 'accept-profile': 'public', 'content-profile': 'public' }, ['api']), {})
+  assert.deepEqual(run({ 'accept-profile': 'public' }, ['public', 'api']), { 'accept-profile': 'public' })
+  assert.deepEqual(run({ 'accept-profile': 'other' }, ['api']), { 'accept-profile': 'other' })
+})
+
+test('auth proxy stays under the upstream /auth/v1', () => {
+  const base = new URL('https://auth.example/auth/v1')
+  assert.equal(authProxyTarget(base, '/auth/v1/token?grant_type=password').toString(), 'https://auth.example/auth/v1/token?grant_type=password')
+  assert.equal(authProxyTarget(base, '/auth/v1/user').toString(), 'https://auth.example/auth/v1/user')
+  for (const bad of ['/auth/v1/../admin', '/auth/v1/%2e%2e/admin', '/auth/v1//evil.example/x', '/auth/v1/a%00b', '/auth/v1/a\\b', '/auth/v1/%zz']) assert.equal(authProxyTarget(base, bad), null, bad)
+  assert.ok(isAuthProxyRequest('/auth/v1') && isAuthProxyRequest('/auth/v1/user') && isAuthProxyRequest('/auth/v1?x'))
+  assert.ok(!isAuthProxyRequest('/auth/v10') && !isAuthProxyRequest('/rest/v1/auth'))
+})
+
+async function proxied(handler, request) {
+  const seen = []
+  const fetchImpl = async (target, init) => { seen.push({ target: target.toString(), init }); return handler(target, init) }
+  const server = http.createServer((req, res) => proxyAuth(req, res, new URL('https://auth.example/auth/v1'), (r, status, code) => { r.writeHead(status, { 'content-type': 'application/problem+json' }); r.end(JSON.stringify({ code })) }, fetchImpl))
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}${request.path}`, request.init)
+    return { response, body: await response.text(), seen }
+  } finally { server.closeAllConnections(); server.close() }
+}
+
+test('auth proxy forwards the request without cookies or hop headers and drops upstream CORS and cookies', async () => {
+  const { response, body, seen } = await proxied(() => new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json', 'set-cookie': 'a=b', 'access-control-allow-origin': '*', 'x-request-id': 'up' } }),
+    { path: '/auth/v1/token?grant_type=password', init: { method: 'POST', body: '{"email":"a"}', headers: { 'content-type': 'application/json', cookie: 'c=d', 'x-faas-node': 'n', authorization: 'Bearer t' } } })
+  assert.equal(response.status, 200)
+  assert.equal(body, '{"ok":true}')
+  assert.equal(response.headers.get('set-cookie'), null)
+  assert.equal(response.headers.get('access-control-allow-origin'), null)
+  assert.equal(seen[0].target, 'https://auth.example/auth/v1/token?grant_type=password')
+  assert.equal(seen[0].init.redirect, 'manual')
+  assert.equal(seen[0].init.headers.cookie, undefined)
+  assert.equal(seen[0].init.headers['x-faas-node'], undefined)
+  assert.equal(seen[0].init.headers.authorization, 'Bearer t')
+  assert.equal(seen[0].init.body.toString(), '{"email":"a"}')
+})
+
+test('auth proxy refuses large bodies and answers 502 when Auth is unreachable', async () => {
+  const large = await proxied(() => new Response('{}'), { path: '/auth/v1/signup', init: { method: 'POST', body: 'x'.repeat(limits.authProxyBodyBytes + 1) } })
+  assert.equal(large.response.status, 413)
+  assert.equal(large.seen.length, 0)
+  const down = await proxied(() => { throw new Error('refused') }, { path: '/auth/v1/user', init: {} })
+  assert.equal(down.response.status, 502)
+  assert.match(down.body, /auth_unavailable/)
+})
+
+const storage = { buckets: new Map([['uploads', {}], ['avatars', {}]]) }
+const route = (method, url, headers = {}) => storageRoute({ method, url, headers }, storage)
+
+test('storage-js routes parse beside the Gregale routes', () => {
+  assert.deepEqual(route('POST', '/storage/v1/object/uploads/a/b.txt'), { action: 'upload', bucket: 'uploads', name: 'a/b.txt', write: true, compat: true, insertOnly: true, multipart: false })
+  assert.equal(route('POST', '/storage/v1/object/uploads/a.txt', { 'x-upsert': 'true' }).insertOnly, false)
+  assert.equal(route('POST', '/storage/v1/object/uploads/a.txt', { 'content-type': 'multipart/form-data; boundary=x' }).multipart, true)
+  // Gregale's own routes are unchanged, and ignore a query string.
+  assert.deepEqual(route('PUT', '/storage/v1/object/uploads/a.txt'), { action: 'upload', bucket: 'uploads', name: 'a.txt', write: true })
+  assert.deepEqual(route('GET', '/storage/v1/object/uploads/a%20b.txt?cacheNonce=1'), { action: 'download', bucket: 'uploads', name: 'a b.txt', write: false })
+  assert.equal(route('DELETE', '/storage/v1/object/uploads/a.txt').action, 'remove')
+  assert.equal(route('POST', '/storage/v1/sign/uploads/a.txt').action, 'sign')
+  assert.equal(route('GET', '/storage/v1/object/authenticated/uploads/a.txt').action, 'download')
+  assert.equal(route('HEAD', '/storage/v1/object/public/avatars/a.png').action, 'head')
+  assert.equal(route('GET', '/storage/v1/object/info/uploads/a.txt').action, 'compatInfo')
+  assert.equal(route('GET', '/storage/v1/object/info/public/uploads/a.txt').name, 'a.txt')
+  assert.equal(route('POST', '/storage/v1/object/list/uploads').action, 'compatList')
+  assert.equal(route('POST', '/storage/v1/object/sign/uploads').action, 'compatSignMany')
+  assert.equal(route('POST', '/storage/v1/object/sign/uploads/a.txt').action, 'compatSign')
+  assert.equal(route('DELETE', '/storage/v1/object/uploads').action, 'compatRemoveMany')
+  assert.equal(route('GET', '/storage/v1/bucket').action, 'compatBuckets')
+  assert.deepEqual([route('GET', '/storage/v1/bucket/uploads').action, route('GET', '/storage/v1/bucket/uploads').bucket], ['compatBucket', 'uploads'])
+  assert.equal(route('POST', '/storage/v1/bucket').code, 'storage_bucket_managed')
+  assert.equal(route('DELETE', '/storage/v1/bucket/uploads').code, 'storage_bucket_managed')
+  assert.equal(route('GET', '/storage/v1/render/image/authenticated/uploads/a.png').status, 501)
+  assert.equal(route('POST', '/storage/v1/object/move').status, 501)
+  assert.equal(route('POST', '/storage/v1/object/copy').status, 501)
+  assert.equal(route('POST', '/storage/v1/object/upload/sign/uploads/a.txt').status, 501)
+  assert.equal(route('GET', '/storage/v1/object/info/nope/a.txt').code, 'storage_bucket_not_found')
+  assert.equal(route('POST', '/storage/v1/object/uploads/a/../b').code, 'storage_invalid_name')
+  assert.equal(route('POST', '/storage/v1/object/list/uploads').write, false)
+  // A bucket bound under one of Supabase's words keeps the Gregale meaning.
+  const named = { buckets: new Map([['public', {}], ['uploads', {}]]) }
+  assert.deepEqual(storageRoute({ method: 'GET', url: '/storage/v1/object/public/uploads/a.txt', headers: {} }, named), { action: 'download', bucket: 'public', name: 'uploads/a.txt', write: false })
+  assert.equal(compatStorageRoute({ method: 'GET', headers: {} }, '/storage/v1/object/uploads/a.txt', storage), null)
+})
+
+test('names decode like Gregale storage names', () => {
+  assert.equal(decodeName(['a', 'b%20c.txt']), 'a/b c.txt')
+  for (const bad of [['a', ''], ['..'], ['%2e'], ['a%2Fb'], ['%00'], ['a%5Cb'], ['%zz']]) assert.equal(decodeName(bad), null, bad.join('/'))
+  assert.equal(decodeName(['x'.repeat(1025)]), null)
+})
+
+test('signed URLs redirect only to the bound bucket with a presigned query', () => {
+  const binding = { endpoint: new URL('https://s3.example'), bucket: 'real', region: 'us-east-1', virtualHosted: false }
+  const buckets = { buckets: new Map([['uploads', binding]]) }
+  const signature = 'a'.repeat(64)
+  const token = value => Buffer.from(JSON.stringify(value)).toString('base64url')
+  const serve = url => {
+    const out = {}
+    const res = { writeHead: (status, headers) => Object.assign(out, { status, headers }), end: () => {} }
+    serveSignedObject({ method: 'GET', url }, res, buckets, (r, status, code, extra) => Object.assign(out, { status, code, extra }), objectURL)
+    return out
+  }
+  const good = serve(`/storage/v1/object/sign/uploads/a.txt?token=${token({ k: '_gregale/objects/' + '0'.repeat(32), q: `X-Amz-Expires=60&X-Amz-Signature=${signature}` })}`)
+  assert.equal(good.status, 302)
+  assert.equal(good.headers.Location, `https://s3.example/real/_gregale/objects/${'0'.repeat(32)}?X-Amz-Expires=60&X-Amz-Signature=${signature}`)
+  for (const bad of [{ k: '../x', q: `X-Amz-Signature=${signature}` }, { k: '_gregale/objects/' + '0'.repeat(32), q: 'X-Amz-Expires=60' }, { k: '_gregale/objects/' + '0'.repeat(32), q: `a=b c&X-Amz-Signature=${signature}` }]) {
+    assert.equal(serve(`/storage/v1/object/sign/uploads/a.txt?token=${token(bad)}`).status, 400)
+  }
+  assert.equal(serve('/storage/v1/object/sign/uploads/a.txt?token=%%%').status, 400)
+  assert.equal(serve(`/storage/v1/object/sign/other/a.txt?token=${token({ k: '_gregale/objects/' + '0'.repeat(32), q: `X-Amz-Signature=${signature}` })}`).status, 400)
+  assert.ok(isSignedObjectRequest({ method: 'GET', url: '/storage/v1/object/sign/uploads/a?token=x' }, buckets))
+  assert.ok(!isSignedObjectRequest({ method: 'POST', url: '/storage/v1/object/sign/uploads/a?token=x' }, buckets))
+  assert.ok(!isSignedObjectRequest({ method: 'GET', url: '/storage/v1/object/sign/uploads/a' }, buckets))
+  assert.ok(!isSignedObjectRequest({ method: 'GET', url: '/storage/v1/object/sign/uploads/a?token=x' }, null))
+  assert.ok(!isSignedObjectRequest({ method: 'GET', url: '/storage/v1/object/sign/x/a?token=x' }, { buckets: new Map([['sign', binding]]) }))
+})
+
+test('compat errors carry the fields storage-js reads', () => {
+  assert.deepEqual(supabaseError(404, 'storage_not_found'), { statusCode: '404', error: 'not_found', message: 'Object not found', code: 'NoSuchKey' })
+  assert.deepEqual(supabaseError(409, 'storage_exists'), { statusCode: '409', error: 'Duplicate', message: 'The resource already exists' })
+  assert.deepEqual(supabaseError(400, 'storage_invalid_name'), { statusCode: '400', error: 'storage_invalid_name', message: 'storage invalid name' })
+})
