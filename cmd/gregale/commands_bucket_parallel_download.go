@@ -390,7 +390,7 @@ func downloadBucketPartAttempt(ctx context.Context, c bucketTransferClient, o bu
 	}
 	response, err := sendBucketCapability(ctx, grant.ObjectSignedRequest, http.MethodGet, nil, 0, "identity")
 	if err != nil {
-		return errors.Is(err, errBucketCapabilityInterrupted), err
+		return errors.Is(err, errBucketCapabilityInterrupted) || errors.Is(err, errBucketCapabilityExpired), err
 	}
 	defer func() { _ = response.Body.Close() }()
 	switch response.StatusCode {

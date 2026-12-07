@@ -417,6 +417,8 @@ multipart resume, it checks the pinned layout and reads each checkpointed part
 to verify its checksum. The guard reserves space for the parts that still
 need to be fetched, including any that fail verification. It uses the full
 planned size for fresh downloads and when the multipart layout is unavailable.
+When active reservations would block an otherwise eligible download, apply
+waits for a reservation on that filesystem to clear and measures free space again.
 A download that would cross the floor reports
 `insufficient_space`. A failed space measurement reports
 `space_unverified`. Apply defers those files, keeps their checkpoints

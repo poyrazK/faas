@@ -229,12 +229,13 @@ func readBucketDownloadDestination(path string) string {
 		defer file.Close()
 		var destination string
 		decoder := json.NewDecoder(io.LimitReader(file, api.MaxObjectMultipartCheckpointBytes))
-		if decoder.Decode(&destination) == nil && errors.Is(decoder.Decode(new(any)), io.EOF) && filepath.IsAbs(destination) {
+		if decoder.Decode(&destination) == nil && errors.Is(decoder.Decode(new(any)), io.EOF) &&
+			filepath.IsAbs(destination) && bucketDownloadCheckpointName(destination) == filepath.Base(path) {
 			return destination
 		}
 	}
-	// Legacy checkpoints recorded the name alongside the plan. Find the
-	// identity even when the plan is damaged, so resume can reject that state.
+	// Recover the name from the checkpoint when the marker is missing or
+	// invalid. Read the identity even if the plan needs to be rejected.
 	file, err = openBucketDownloadStateFile(root, downloadCheckpointRecord, os.O_RDONLY)
 	if err != nil {
 		return ""

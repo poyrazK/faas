@@ -152,11 +152,13 @@ func TestBucketDownloadResumeFindsSavedRevisionThroughAlias(t *testing.T) {
 		legacy                bool
 		invalidManifest       bool
 		truncatedPlan         bool
+		mismatchedMarker      bool
 	}{
 		{name: "legacy case alias", original: "report", alias: "Report", legacy: true},
 		{name: "legacy alias with invalid manifest", original: "report", alias: "Report", legacy: true, invalidManifest: true},
 		{name: "legacy alias with truncated plan", original: "report", alias: "Report", legacy: true, truncatedPlan: true},
 		{name: "registered case alias", original: "report", alias: "Report"},
+		{name: "registered alias with mismatched marker", original: "report", alias: "Report", mismatchedMarker: true},
 		{name: "Unicode alias", original: "caf\u00e9", alias: "cafe\u0301"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -196,7 +198,11 @@ func TestBucketDownloadResumeFindsSavedRevisionThroughAlias(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !test.legacy {
-				if err := registerBucketDownloadDestination(root, original); err != nil {
+				marker := original
+				if test.mismatchedMarker {
+					marker = filepath.Join(parent, "repOrt")
+				}
+				if err := registerBucketDownloadDestination(root, marker); err != nil {
 					t.Fatal(err)
 				}
 			}

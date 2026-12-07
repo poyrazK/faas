@@ -38,6 +38,7 @@ func TestBucketDownloadRetriesOriginalPartGrant(t *testing.T) {
 		individual       bool
 		claimed          bool
 		expires          bool
+		expiredResponse  bool
 		failure          int
 		wantSigningCalls int32
 	}{
@@ -48,6 +49,7 @@ func TestBucketDownloadRetriesOriginalPartGrant(t *testing.T) {
 		{name: "unexpired batch grant is forbidden", failure: http.StatusForbidden},
 		{name: "individual grant holds the last slot", individual: true, failure: http.StatusServiceUnavailable, wantSigningCalls: 1},
 		{name: "individual grant was already claimed", individual: true, claimed: true, failure: http.StatusServiceUnavailable, wantSigningCalls: 2},
+		{name: "individual signing response arrives after expiry", individual: true, expiredResponse: true, wantSigningCalls: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var unclaimed atomic.Bool
@@ -56,9 +58,15 @@ func TestBucketDownloadRetriesOriginalPartGrant(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				grant := func(path string) api.ObjectSignedRequest {
 					expiry := time.Now().Add(time.Minute)
-					if tc.expires && path == "/data/1" {
-						expiry = time.Now().Add(time.Second)
-						expiresAt.Store(&expiry)
+					if path == "/data/1" {
+						switch {
+						case tc.expires:
+							expiry = time.Now().Add(time.Second)
+							expiresAt.Store(&expiry)
+						case tc.expiredResponse:
+							expiry = time.Now().Add(-time.Second)
+							unclaimed.Store(false)
+						}
 					}
 					return api.ObjectSignedRequest{Method: http.MethodGet, URL: "http://" + r.Host + path, ExpiresAt: expiry}
 				}
@@ -165,8 +173,11 @@ func TestBucketDownloadRetriesOriginalPartGrant(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantOriginalGETs := int32(2)
-			if tc.expires {
+			switch {
+			case tc.expires:
 				wantOriginalGETs = 1
+			case tc.expiredResponse:
+				wantOriginalGETs = 0
 			}
 			got, err := os.ReadFile(file.Name())
 			if err != nil || string(got) != wantBody || originalGETs.Load() != wantOriginalGETs || signingCalls.Load() != tc.wantSigningCalls || unclaimed.Load() {

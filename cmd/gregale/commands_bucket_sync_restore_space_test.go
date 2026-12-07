@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,25 +29,82 @@ func TestBucketSyncRestoreSpaceBudgetKeepsFloor(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
+	available := uint64(7 * gib)
 	budget := bucketSyncRestoreSpaceBudget{
-		floor: 2 * gib, reserved: make(map[uint64]uint64),
-		probe: func(*os.Root) (uint64, uint64, error) { return 1, 7 * gib, nil },
+		floor: 2 * gib, reserved: make(map[uint64]bucketSyncRestoreSpaceReservations),
+		probe: func(*os.Root) (uint64, uint64, error) { return 1, available, nil },
 	}
 	release, err := budget.reserve(t.Context(), root, 4*gib)
 	if err != nil {
 		t.Fatal(err)
 	}
+	available -= 4 * gib
 	var shortage bucketSyncRestoreSpaceError
 	if _, err := budget.reserve(t.Context(), root, 4*gib); !errors.As(err, &shortage) ||
-		shortage.available != 7*gib || shortage.reserved != 4*gib || shortage.floor != 2*gib {
+		shortage.available != 3*gib || shortage.reserved != 4*gib || shortage.floor != 2*gib {
 		t.Fatalf("expected the active download to consume the available headroom (%v)", err)
 	}
 	release()
+	available = 7 * gib
 	releaseAgain, err := budget.reserve(t.Context(), root, 4*gib)
 	if err != nil {
 		t.Fatalf("reservation was not released (%v)", err)
 	}
 	releaseAgain()
+}
+
+func TestBucketSyncRestoreSpaceBudgetRechecksAfterActiveDownload(t *testing.T) {
+	for _, cancelWait := range []bool{false, true} {
+		name := "admits the waiting download when it fits"
+		if cancelWait {
+			name = "cancellation interrupts the wait"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const gib = 1 << 30
+				available := uint64(10 * gib)
+				budget := bucketSyncRestoreSpaceBudget{
+					floor: 2 * gib, reserved: make(map[uint64]bucketSyncRestoreSpaceReservations),
+					probe: func(*os.Root) (uint64, uint64, error) { return 1, available, nil },
+				}
+				release, err := budget.reserve(t.Context(), nil, 4*gib)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The active file has written most of its reserved bytes.
+				available -= 3 * gib
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				done := make(chan error, 1)
+				go func() {
+					release, err := budget.reserve(ctx, nil, 4*gib)
+					if release != nil {
+						release()
+					}
+					done <- err
+				}()
+				synctest.Wait()
+				select {
+				case err := <-done:
+					t.Fatalf("reservation returned before active work finished: %v", err)
+				default:
+				}
+				if cancelWait {
+					cancel()
+					if err := <-done; !errors.Is(err, context.Canceled) {
+						t.Fatalf("canceling the wait returned %v", err)
+					}
+					release()
+					return
+				}
+				available -= gib
+				release()
+				if err := <-done; err != nil {
+					t.Fatalf("a restore that fits was deferred: %v", err)
+				}
+			})
+		})
+	}
 }
 
 func TestBucketSyncApplyDefersDownloadsOnOneFilesystem(t *testing.T) {
@@ -137,14 +195,15 @@ func TestBucketSyncApplyDefersDownloadsOnOneFilesystem(t *testing.T) {
 
 	var available atomic.Uint64
 	available.Store(7)
-	probed := make(chan struct{}, len(paths)+1)
+	probed := make(chan struct{}, len(paths)+2)
 	options := bucketSyncApplyOptions{resume: true, parallel: len(paths), minFreeBytes: 2,
 		spaceProbe: func(root *os.Root) (uint64, uint64, error) {
-			probed <- struct{}{}
+			device, free := uint64(2), uint64(10)
 			if filepath.Base(root.Name()) == "volume-a" {
-				return 1, available.Load(), nil
+				device, free = 1, available.Load()
 			}
-			return 2, 10, nil
+			probed <- struct{}{}
+			return device, free, nil
 		},
 	}
 	client := api.NewClient(server.URL, "sync-pull-fixture-token")
@@ -159,7 +218,7 @@ func TestBucketSyncApplyDefersDownloadsOnOneFilesystem(t *testing.T) {
 		report, err := applyBucketSync(ctx, client, plan, digest, options, nil)
 		done <- outcome{report, err}
 	}()
-	for range len(paths) + 1 {
+	for range len(paths) {
 		select {
 		case <-probed:
 		case result := <-done:
@@ -173,6 +232,9 @@ func TestBucketSyncApplyDefersDownloadsOnOneFilesystem(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("the other filesystem did not proceed", ctx.Err())
 	}
+	// The first download consumes enough disk space that the second will
+	// still miss the floor when its reservation is released.
+	available.Store(3)
 	unblock()
 	var first bucketSyncApplyReport
 	select {

@@ -313,14 +313,20 @@ func (e bucketCapabilityHTTPError) Error() string {
 	return fmt.Sprintf("transfer rejected (HTTP %d)", e)
 }
 
-var errBucketCapabilityInterrupted = errors.New("transfer interrupted; its outcome may be pending")
+var (
+	errBucketCapabilityInterrupted = errors.New("transfer interrupted; its outcome may be pending")
+	errBucketCapabilityExpired     = errors.New("transfer capability expired")
+)
 
 // Capability transfers use a fresh unauthenticated client. Neither redirects
 // nor automatic retry can replay an admitted PUT or leak its signed URL.
 func sendBucketCapability(ctx context.Context, signed api.ObjectSignedRequest, method string, body io.Reader, size int64, acceptEncoding string) (*http.Response, error) {
 	u, err := url.Parse(signed.URL)
-	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" || u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost" && u.Hostname() != "::1") || signed.Method != method || signed.ExpiresAt.IsZero() || !signed.ExpiresAt.After(time.Now()) {
-		return nil, errors.New("invalid or expired transfer capability")
+	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" || u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost" && u.Hostname() != "::1") || signed.Method != method || signed.ExpiresAt.IsZero() {
+		return nil, errors.New("invalid transfer capability")
+	}
+	if !signed.ExpiresAt.After(time.Now()) {
+		return nil, errBucketCapabilityExpired
 	}
 	var stream io.Reader
 	if body != nil && size > 0 {
