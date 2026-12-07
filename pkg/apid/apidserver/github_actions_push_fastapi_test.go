@@ -802,11 +802,12 @@ func testGitHubActionsFastAPI(t *testing.T, gated, rollback bool) {
 		}
 		s.runPromotionCheckPass(ctx, store)
 		_, verifyApprovalErr := writerAPI.VerifyDeploymentPromotion(ctx, app.Slug, pending.Promotion.AttemptID, api.PromotionServingVerificationRequest{})
-		verifyApproval := api.AsProblem(verifyApprovalErr)
-		if verifyApproval == nil || verifyApproval.Code != api.CodeApprovalRequired || verifyApproval.AgentApproval == nil {
+		var verifyApproval *api.APIError
+		if !errors.As(verifyApprovalErr, &verifyApproval) || verifyApproval.Problem.Code != api.CodeApprovalRequired ||
+			verifyApproval.Problem.AgentApproval == nil || !api.ValidDeploymentResponseCheckID(verifyApproval.Problem.AgentApproval.ID) {
 			t.Fatalf("expected approval for verification of the exact promotion: %v", verifyApprovalErr)
 		}
-		must(store.DecideAgentApproval(ctx, verifyApproval.AgentApproval.ID, true, account.ID, "Verify the accepted promotion on the exact FastAPI deployment"))
+		must(store.DecideAgentApproval(ctx, verifyApproval.Problem.AgentApproval.ID, true, account.ID, "Verify the accepted promotion on the exact FastAPI deployment"))
 		verifyCLI := exec.CommandContext(ctx, cli, "--non-interactive", "--json", "release", "traffic", "verify",
 			"--app", app.Slug, "--attempt", pending.Promotion.AttemptID)
 		verifyCLI.Dir = t.TempDir()
