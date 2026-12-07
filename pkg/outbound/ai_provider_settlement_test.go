@@ -35,11 +35,13 @@ const (
 	settleOutput       = 1_500_000
 )
 
-// millicents prices a bill, rounded up to a whole millicent.
+// millicents prices a bill in whole millicents. The first call of a caller
+// and model's day settles at that, its remainder kept for the next
+// (ADR-20261207081550).
 func (b providerBill) millicents() int64 {
 	total := b.uncachedInput*settleInput + b.cachedInput*settleCachedInput + b.cacheWrite5m*settleCacheWrite +
 		b.cacheWrite1h*settleCacheWrite1h + b.output*settleOutput
-	return (total + 999_999) / 1_000_000
+	return total / 1_000_000
 }
 
 func TestProviderResponsesSettleAtTheProvidersBill(t *testing.T) {
