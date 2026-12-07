@@ -110,7 +110,8 @@ func serviceNodeEntryFinding(fsys fs.FS, dir string, profile frameworkprofile.Pr
 	if !ok {
 		return Finding{}, false
 	}
-	return prefixSources([]Finding{finding}, dir)[0], true
+	finding.Sources = joinSources(dir, finding.Sources)
+	return finding, true
 }
 
 // buildProfile infers a built service's run contract from the directory it
@@ -300,14 +301,24 @@ func prefixSources(findings []Finding, dir string) []Finding {
 	if dir == "" {
 		return findings
 	}
-	for i := range findings {
-		sources := make([]string, len(findings[i].Sources))
-		for j, s := range findings[i].Sources {
-			sources[j] = path.Join(dir, s)
-		}
-		findings[i].Sources = sources
+	out := make([]Finding, 0, len(findings))
+	for _, f := range findings {
+		f.Sources = joinSources(dir, f.Sources)
+		out = append(out, f)
 	}
-	return findings
+	return out
+}
+
+// joinSources makes sources read in a service's directory repository-relative.
+func joinSources(dir string, sources []string) []string {
+	if dir == "" {
+		return sources
+	}
+	out := make([]string, 0, len(sources))
+	for _, s := range sources {
+		out = append(out, path.Join(dir, s))
+	}
+	return out
 }
 
 func cleanDir(dir string) string {
