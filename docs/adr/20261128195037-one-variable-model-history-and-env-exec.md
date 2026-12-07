@@ -281,3 +281,25 @@ gregale env exec --app api --env staging -- python manage.py shell
   retained gets its plain value back (review round 6).
 - `env unset <word> KEY...` without `--app` in a checkout linked to an app
   reads the leading word as the app only when it names the linked app.
+
+## Amendment (2026-12-07, history-only purge)
+
+- §2.5 offered only `env unset --purge-history`, which deletes the key
+  itself, so destroying a leaked value meant removing the key the app still
+  reads (a cold wake that references it then fails closed). A purge now
+  stands alone: `DELETE /v1/apps/{slug}/secrets/{key}/versions?scope=`
+  (`gregale env version purge KEY...`) and `DELETE …/secret-groups/{name}/values/{key}/versions`
+  (`gregale secret-group version purge NAME KEY...`, personal and
+  organization groups, ADR-20261130214124) delete every retained earlier
+  value and keep the current one. The leak path is: rotate, then purge.
+- It changes no configuration: no config revision, no guard, no delivery
+  fence, no environment approval. It needs the same scope and organization
+  action as other secret writes (`secrets:write`, `manage_app_secrets` /
+  `manage_secret_groups`), is audited as `secret.history_purged` /
+  `secret_group.history_purged` with the count, and answers the count
+  destroyed (zero when nothing was retained). The CLI asks for confirmation
+  unless `--yes`.
+- Project environment shared secrets keep only the whole-environment purge
+  (deleting or cleaning the environment); a per-key purge there is not built.
+- `env rotate --undo KEY --restart` now restarts the app fresh after the
+  restore; it used to accept `--restart` and ignore it.

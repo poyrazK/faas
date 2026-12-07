@@ -115,3 +115,43 @@ func TestPersonalSecretGroupHistoryUndo(t *testing.T) {
 		t.Fatalf("purge in a missing group = %d %s, want 404", rec.Code, rec.Body)
 	}
 }
+
+// DELETE …/values/{key}/versions destroys a group key's earlier values and
+// keeps its current one (ADR-20261128195037, amendment 2026-12-07).
+func TestSecretGroupHistoryPurgeKeepsTheCurrentValue(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	store, acct, ctx := *e.Store(), *e.Acct(), t.Context()
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.Do(t, http.MethodPost, "/v1/secret-groups", api.CreateSecretGroupRequest{Name: "stripe"}, nil); rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body)
+	}
+	for _, v := range []string{"sealed-1", "sealed-2", "sealed-3"} {
+		if _, err := store.SetSecretGroupValue(ctx, "stripe", state.SecretGroupValue{AccountID: acct.ID, Key: "STRIPE_KEY",
+			Ciphertext: []byte(v), Kid: identity.Recipient().String(), ValueHash: "h-" + v}, 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := "/v1/secret-groups/stripe/values/STRIPE_KEY"
+	rec := e.Do(t, http.MethodDelete, base+"/versions", nil, nil)
+	var out api.SecretHistoryPurgeResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Purged != 2 || out.Group != "stripe" || out.Key != "STRIPE_KEY" {
+		t.Fatalf("purge = %d %s, want 2 purged", rec.Code, rec.Body)
+	}
+	rec = e.Do(t, http.MethodGet, base+"/versions", nil, nil)
+	var history api.SecretGroupValueVersionsResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &history) != nil || history.Current == nil || history.Current.Version != 3 || len(history.Versions) != 0 {
+		t.Fatalf("versions after purge = %d %s, want current v3 and no history", rec.Code, rec.Body)
+	}
+	if rec := e.Do(t, http.MethodPost, base+"/undo", nil, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("undo after purge = %d %s, want 404", rec.Code, rec.Body)
+	}
+	if rec := e.Do(t, http.MethodDelete, "/v1/secret-groups/missing/values/STRIPE_KEY/versions", nil, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("purge in a missing group = %d %s, want 404", rec.Code, rec.Body)
+	}
+	if rec := e.Do(t, http.MethodDelete, "/v1/secret-groups/stripe/values/bad-key!/versions", nil, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("purge of an invalid key = %d %s, want 400", rec.Code, rec.Body)
+	}
+}

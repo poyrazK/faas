@@ -3154,6 +3154,7 @@ from .secret_group_value_version import SecretGroupValueVersion
 from .secret_group_value_version_replaced_by import SecretGroupValueVersionReplacedBy
 from .secret_group_value_versions_response import SecretGroupValueVersionsResponse
 from .secret_groups_response import SecretGroupsResponse
+from .secret_history_purge_response import SecretHistoryPurgeResponse
 from .secret_revocation_target import SecretRevocationTarget
 from .secret_revocation_target_error_code import SecretRevocationTargetErrorCode
 from .secret_revocation_target_reload_support import SecretRevocationTargetReloadSupport
@@ -6713,6 +6714,7 @@ __all__ = (
     "SecretGroupValueVersion",
     "SecretGroupValueVersionReplacedBy",
     "SecretGroupValueVersionsResponse",
+    "SecretHistoryPurgeResponse",
     "SecretRevocationTarget",
     "SecretRevocationTargetErrorCode",
     "SecretRevocationTargetReloadSupport",

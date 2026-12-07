@@ -3774,6 +3774,24 @@ printf '%s\n' "DATABASE_URL=$DATABASE_URL" | gregale env rotate --app my-api --f
 gregale env rotate --undo STRIPE_SECRET_KEY --app my-api
 ```
 
+### env purge-history
+
+Destroy a key&#39;s retained earlier values and keep its current value
+
+`gregale env purge-history [--app <slug>] [--env <SCOPE>] [--yes] <KEY>...`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project app) |  |
+| `--env <SCOPE>` | env scope of the keys (defaults to linked project environment) (also --scope) |  |
+| `--yes` | confirm without prompting |  |
+
+Examples:
+
+```sh
+gregale env purge-history STRIPE_SECRET_KEY --app my-api --yes
+```
+
 ### env audit
 
 Audit secret value age without exposing values
@@ -4262,6 +4280,23 @@ Remove keys from a group
 |---|---|---|
 | `--purge-history` | also destroy retained earlier values, so rotate --undo cannot bring them back |  |
 | `--org <ORG>` | organization that owns the group (default: your personal account) |  |
+
+### secret-group purge-history
+
+Destroy a key&#39;s retained earlier values and keep its current value
+
+`gregale secret-group purge-history [--yes] [--org <ORG>] <name> <KEY>...`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | confirm without prompting |  |
+| `--org <ORG>` | organization that owns the group (default: your personal account) |  |
+
+Examples:
+
+```sh
+gregale secret-group purge-history stripe-live STRIPE_KEY --yes
+```
 
 ### secret-group link
 

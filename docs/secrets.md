@@ -99,15 +99,16 @@ import runs the provider's own CLI with your login, so sign in there first
 3. If the new value breaks the app, put the previous one back and restart:
 
    ```bash
-   gregale env rotate --undo STRIPE_SECRET_KEY --app api
-   gregale app restart api --fresh
+   gregale env rotate --undo STRIPE_SECRET_KEY --app api --restart
    ```
 
-   Earlier values stay sealed for 30 days (at most 10 per key). There is no
-   way to purge only that history: `gregale env unset STRIPE_SECRET_KEY --app
-   api --purge-history` deletes the current key too, and a cold wake that
-   still reads it fails. After a leak, keep the new value under a new key
-   name, deploy the app reading that name, then purge the old key.
+   Earlier values stay sealed for 30 days (at most 10 per key). After a leak,
+   once the new value works, destroy the earlier ones so nothing can bring
+   the leaked value back. The current value stays:
+
+   ```bash
+   gregale env version purge STRIPE_SECRET_KEY --app api
+   ```
 
 4. Ask to be reminded next time:
 
@@ -368,8 +369,15 @@ gregale secret-group history stripe-live STRIPE_KEY
 gregale secret-group rotate stripe-live --undo STRIPE_KEY --restart
 ```
 
-`secret-group unset` keeps the removed value for undo too; after a leak, pass
-`--purge-history` to destroy every earlier value of the key as well. Deleting
+After a leak, rotate the key, then destroy its earlier values; the current
+value stays and linked apps keep reading it:
+
+```bash
+gregale secret-group version purge stripe-live STRIPE_KEY
+```
+
+`secret-group unset` keeps the removed value for undo too; pass
+`--purge-history` to destroy the earlier values along with the key. Deleting
 the group destroys its history.
 
 Groups belong to your account, or to an organization with `--org ORG`: an

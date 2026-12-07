@@ -57,3 +57,11 @@ func (c *Client) DeleteSecretGroupValuePurgingHistory(ctx context.Context, org, 
 	path := secretGroupPath(org, name) + "/values/" + url.PathEscape(key) + "?purge_history=true"
 	return c.do(ctx, http.MethodDelete, path, nil, nil)
 }
+
+// PurgeSecretGroupValueHistory destroys every retained earlier value of a
+// group key and keeps its current value.
+func (c *Client) PurgeSecretGroupValueHistory(ctx context.Context, org, name, key string) (SecretHistoryPurgeResponse, error) {
+	var out SecretHistoryPurgeResponse
+	path := secretGroupPath(org, name) + "/values/" + url.PathEscape(key) + "/versions"
+	return out, c.do(ctx, http.MethodDelete, path, nil, &out)
+}

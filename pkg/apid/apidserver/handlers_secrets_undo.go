@@ -104,3 +104,40 @@ func (s *server) purgeRemovedSecretHistory(w http.ResponseWriter, r *http.Reques
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// purgeAppSecretHistory serves DELETE /v1/apps/{slug}/secrets/{key}/versions
+// (ADR-20261128195037, amendment 2026-12-07): it destroys every retained
+// earlier value of the key and leaves the current value, so after a leak the
+// old value goes without removing the key the app still reads. It changes no
+// configuration, so it writes no config revision and needs no environment
+// approval; a key with no retained values purges nothing.
+func (s *server) purgeAppSecretHistory(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	key := r.PathValue("key")
+	if prob := api.ValidateSecretKey(key); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+	if !ok {
+		return
+	}
+	scope, _, prob := scopeFromQuery(r, false)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	versions, ok := s.store.(state.SecretVersionStore)
+	if !ok {
+		api.WriteProblem(w, api.ErrCapacity("secret history is unavailable"))
+		return
+	}
+	n, err := versions.PurgeAppSecretVersions(r.Context(), acct.ID, app.ID, scope, key)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not purge the key's retained versions; retry"))
+		return
+	}
+	s.audit.Emit(r.Context(), "secret.history_purged", &acct.ID, map[string]any{
+		"app_id": app.ID, "scope": scope, "name": key, "versions": n,
+	})
+	writeJSON(w, http.StatusOK, api.SecretHistoryPurgeResponse{Key: key, Scope: scope, Purged: n})
+}
