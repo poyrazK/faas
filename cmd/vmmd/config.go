@@ -534,6 +534,13 @@ type ComputeNodeConfig struct {
 	// FAAS_TENANT_EGRESS_IFACE from the same host variable that renders
 	// /etc/nftables.conf, so runtime policy rebuilds keep the tunnel path.
 	TenantEgressIface string `toml:"tenant_egress_iface"`
+	// AgentGatewayUplinkIface and AgentGatewayUplinkCIDR are a node-placed
+	// agent gateway's uplink (ADR-20261117185346 amendment 2026-12-06):
+	// the host end of the veth out of its namespace and the link's prefix.
+	// Ansible sets FAAS_AGENT_GATEWAY_UPLINK_IFACE and _CIDR on the node
+	// that runs it, so runtime policy rebuilds keep its way out.
+	AgentGatewayUplinkIface string `toml:"agent_gateway_uplink_iface"`
+	AgentGatewayUplinkCIDR  string `toml:"agent_gateway_uplink_cidr"`
 	// PrivateIngressCIDRs and PrivateIngressTCPPorts preserve the
 	// deployment-owned control-plane ingress rules across runtime nftables
 	// rebuilds. Both are supplied by the vmmd systemd egress drop-in.
@@ -986,6 +993,12 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 	if v := os.Getenv("FAAS_TENANT_EGRESS_IFACE"); v != "" {
 		c.ComputeNode.TenantEgressIface = v
 	}
+	if v := os.Getenv("FAAS_AGENT_GATEWAY_UPLINK_IFACE"); v != "" {
+		c.ComputeNode.AgentGatewayUplinkIface = v
+	}
+	if v := os.Getenv("FAAS_AGENT_GATEWAY_UPLINK_CIDR"); v != "" {
+		c.ComputeNode.AgentGatewayUplinkCIDR = v
+	}
 	if v := os.Getenv("FAAS_PRIVATE_INGRESS_CIDRS"); v != "" {
 		c.ComputeNode.PrivateIngressCIDRs = splitNonEmpty(v)
 	}
@@ -1422,6 +1435,9 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 		}
 		c.ComputeNode.TenantEgressIface = iface
 	}
+	if err := validateAgentGatewayUplink(c.ComputeNode.AgentGatewayUplinkIface, c.ComputeNode.AgentGatewayUplinkCIDR); err != nil {
+		return nil, err
+	}
 	if mtu := c.ComputeNode.PrivateNetworkTransportMTU; mtu != 0 && (mtu < 576 || mtu > 1500) {
 		return nil, fmt.Errorf("vmmd: private_network_transport_mtu must be between 576 and 1500")
 	}
@@ -1612,6 +1628,26 @@ func validatePublicIface(iface string) error {
 	return nil
 }
 
+// validateAgentGatewayUplink checks a node-placed agent gateway's uplink:
+// both fields or neither, a valid interface name and a private IPv4 prefix.
+func validateAgentGatewayUplink(iface, cidr string) error {
+	iface, cidr = strings.TrimSpace(iface), strings.TrimSpace(cidr)
+	if iface == "" && cidr == "" {
+		return nil
+	}
+	if iface == "" || cidr == "" {
+		return errors.New("vmmd: FAAS_AGENT_GATEWAY_UPLINK_IFACE and FAAS_AGENT_GATEWAY_UPLINK_CIDR go together")
+	}
+	if err := validatePublicIface(iface); err != nil {
+		return fmt.Errorf("vmmd: FAAS_AGENT_GATEWAY_UPLINK_IFACE %q invalid: %w", iface, err)
+	}
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil || !prefix.Addr().Is4() || !prefix.Addr().IsPrivate() {
+		return fmt.Errorf("vmmd: FAAS_AGENT_GATEWAY_UPLINK_CIDR %q must be a private IPv4 prefix", cidr)
+	}
+	return nil
+}
+
 // runtimeHostPolicy seeds the policy vmmd re-renders after every VM cache
 // mutation. serviceHTTPS mirrors whether the private service HTTPS listener
 // is staged on this node (ADR-576 keeps service-address :443 off otherwise).
@@ -1622,6 +1658,11 @@ func runtimeHostPolicy(cfg ComputeNodeConfig, bridge netip.Prefix, serviceHTTPS 
 	}
 	policy.TenantEgressIface = strings.TrimSpace(cfg.TenantEgressIface)
 	policy.MasqueradeCIDR = bridge.Masked().String()
+	if iface := strings.TrimSpace(cfg.AgentGatewayUplinkIface); iface != "" {
+		if prefix, err := netip.ParsePrefix(strings.TrimSpace(cfg.AgentGatewayUplinkCIDR)); err == nil {
+			policy.AgentGatewayUplink = &netns.LocalUplink{Iface: iface, Prefix: prefix.Masked()}
+		}
+	}
 	controlSources := cfg.PrivateIngressCIDRs
 	if len(cfg.PrivateControlIngressCIDRs) > 0 {
 		controlSources = cfg.PrivateControlIngressCIDRs

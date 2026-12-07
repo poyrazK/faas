@@ -1461,7 +1461,7 @@ gregale data-api agents add shop-data support-bot \
   --tables orders,customers --functions refund_order \
   --subject svc_support --read-only
 gregale data-api agents list shop-data
-gregale data-api agents mode shop-data only-listed   # refuse unlisted agents
+gregale data-api agents mode set shop-data only-listed   # refuse unlisted agents
 gregale data-api agents activity shop-data --agent support-bot
 gregale data-api agents remove shop-data support-bot
 ```

@@ -14,6 +14,7 @@ package sched
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -23,6 +24,21 @@ import (
 // NodeMemorySource is a node's own measurement: its measured charge and frozen
 // instances, and when it was taken. ok is false without a fresh one.
 type NodeMemorySource func(nodeID string, now time.Time) (measuredMB, frozen int, asOf time.Time, ok bool)
+
+// NodeVMChargeSource is each VM's charge (MB) on a node, as the local
+// scheduler's latest vmmd stats read it, and when. ok is false without a
+// fresh reading. Callers must not modify the map.
+type NodeVMChargeSource func(nodeID string, now time.Time) (mb map[string]float64, asOf time.Time, ok bool)
+
+// EnableNodeVMChargeReports adds each VM's charge on this scheduler's node
+// to its report, for peers admitting sandbox sessions onto the node under
+// sandbox measured charge (ADR-20261205174347 §4 amendment 1). It has no
+// effect without node memory reports.
+func (e *Engine) EnableNodeVMChargeReports(local NodeVMChargeSource) {
+	if e != nil {
+		e.nodeVMChargeLocal = local
+	}
+}
 
 // EnableNodeMemoryReports makes RunNodeMemoryReports publish this scheduler's
 // node from local. It has no effect without an owner node.
@@ -61,6 +77,11 @@ func (e *Engine) reportNodeMemory(ctx context.Context, store state.NodeMemoryRep
 		if live, ok := e.capacityTable.Lookup(e.ownerNodeID, now); ok {
 			used := int(live.UsedMB)
 			report.UsedMB = &used
+		}
+		if e.nodeVMChargeLocal != nil {
+			if mb, at, ok := e.nodeVMChargeLocal(e.ownerNodeID, now); ok {
+				report.VMChargeMB, report.VMChargeAt = publishableVMCharges(mb), at
+			}
 		}
 		if err := store.UpsertNodeMemoryReport(ctx, report); err != nil && !errors.Is(err, context.Canceled) {
 			e.log.Warn("sched: publish node memory report", "node", e.ownerNodeID, "err", err)
@@ -103,6 +124,39 @@ func (e *Engine) PeerNodeMemory(nodeID string, now time.Time) (state.NodeMemoryR
 		return state.NodeMemoryReport{}, false
 	}
 	return e.nodeMemoryReport(nodeID, now)
+}
+
+// publishableVMCharges copies a node's VM charges for its report: never nil,
+// so a node with no VMs still reports fresh, and without unmeasured (NaN or
+// negative) readings, which JSON cannot carry.
+func publishableVMCharges(mb map[string]float64) map[string]float64 {
+	out := make(map[string]float64, len(mb))
+	for id, v := range mb {
+		if v >= 0 && !math.IsInf(v, 0) {
+			out[id] = v
+		}
+	}
+	return out
+}
+
+// PeerVMCharge is a peer node's published VM charges and when they were
+// read, when at most NodeMemoryPeerMaxAgeSeconds old. ok is false for this
+// scheduler's own node, which it reads locally, and for a node whose
+// scheduler publishes none (ADR-20261205174347 §4 amendment 1). Callers must
+// not modify the map.
+func (e *Engine) PeerVMCharge(nodeID string, now time.Time) (map[string]float64, time.Time, bool) {
+	if e == nil || nodeID == e.ownerNodeID {
+		return nil, time.Time{}, false
+	}
+	reports := e.nodeMemoryReports.Load()
+	if reports == nil || nodeID == "" {
+		return nil, time.Time{}, false
+	}
+	r, ok := (*reports)[nodeID]
+	if !ok || r.VMChargeMB == nil || now.Sub(r.VMChargeAt) > nodeMemoryPeerMaxAge {
+		return nil, time.Time{}, false
+	}
+	return r.VMChargeMB, r.VMChargeAt, true
 }
 
 // nodeFrozenCount is a node's frozen VMs as FrozenMaxPerNode counts them:

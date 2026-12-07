@@ -1983,6 +1983,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			"max_overcommit_percent", api.MeasuredAdmissionMaxOvercommitPercent)
 		if ownerNodeID != "" {
 			engine.EnableNodeMemoryReports(reader.MemoryReport)
+			// ADR-20261205174347 §4 amendment 1: with sandbox measured
+			// charge, peers admitting sessions here need each VM's charge.
+			if strings.TrimSpace(os.Getenv("FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE")) == "1" {
+				engine.EnableNodeVMChargeReports(reader.VMCharge)
+			}
 			go func() {
 				if err := engine.RunNodeMemoryReports(ctx); err != nil && !errors.Is(err, context.Canceled) {
 					log.Warn("node memory reports exited", "err", err)
@@ -2001,10 +2006,18 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				"charge_floor_mb", api.AgentChargeFloorMB, "reservation_floor_mb", api.AgentReservationFloorMB)
 		}
 		// ADR-20261205174347 §4: sandbox sessions are charged their guest
-		// memory, without the host page cache memory.current counts.
+		// memory, without the host page cache memory.current counts. vmmd
+		// streams to its own scheduler only, so a peer node's charges come
+		// from the report its scheduler publishes (amendment 1). Without a
+		// fresh one the local reading has none of the node's VMs, and its
+		// sessions are charged ram_mb + 8 once their start grace ends.
 		if strings.TrimSpace(os.Getenv("FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE")) == "1" {
 			engine.Ledger().EnableSandboxMeasuredCharge(func(nodeID string) (map[string]float64, time.Time, bool) {
-				return reader.VMCharge(nodeID, time.Now())
+				now := time.Now()
+				if mb, asOf, ok := engine.PeerVMCharge(nodeID, now); ok {
+					return mb, asOf, true
+				}
+				return reader.VMCharge(nodeID, now)
 			})
 			log.Info("sandbox measured charge enabled (ADR-20261205174347)",
 				"charge_floor_mb", api.SandboxChargeFloorMB, "start_charge_mb", api.SandboxStartChargeMB,

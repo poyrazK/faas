@@ -86,6 +86,14 @@ func (a *sandboxActions) hot(now time.Time) bool {
 	return now.Sub(time.Unix(0, a.active.Load())) < sandboxActionHot
 }
 
+// holds reports whether the replica holds session id.
+func (a *sandboxActions) holds(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, ok := a.sessions[id]
+	return ok
+}
+
 // actionEnded wakes the pump; a wake already waiting covers this one.
 func (a *sandboxActions) actionEnded(now time.Time) {
 	a.touch(now)
@@ -211,7 +219,8 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 		Key: a.Args.Key, Direction: a.Args.Direction, MaxChars: int32(maxChars), TimeoutMs: timeout.Milliseconds(),
 		MaxOutputBytes: int64(api.SandboxTaskOutputMaxBytes), Screenshot: a.Args.Screenshot, Values: a.Args.Values,
 		WaitFor: a.Args.WaitFor, WaitMs: a.Args.WaitMS, Paths: a.Args.Paths, Tab: int32(a.Args.Tab),
-		Desktop: desktopActionFrame(a), McpTool: a.Args.Tool, McpArguments: a.Args.Arguments}}}
+		Desktop: desktopActionFrame(a), McpTool: a.Args.Tool, McpArguments: a.Args.Arguments, Capture: captureFrame(a),
+		Dialog: dialogFrame(a)}}}
 	if err := as.send(frame); err != nil {
 		s.endAction(ctx, as, a.ID, nil, []byte("the session's VM is gone"), agentstore.SandboxScreenshot{})
 	}

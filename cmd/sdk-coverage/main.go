@@ -728,6 +728,17 @@ var methodRouteMap = map[string]string{
 	"POST /v1/orgs/{organization}/secret-groups/{name}/links":                "LinkSecretGroup",
 	"DELETE /v1/orgs/{organization}/secret-groups/{name}/links/{link}":       "UnlinkSecretGroup",
 	"GET /v1/orgs/{organization}/secret-groups/{name}/reach":                 "SecretGroupReach",
+	"GET /v1/secret-rotation-policies":                                       "ListSecretRotationPolicies",
+	"PUT /v1/secret-rotation-policies":                                       "SetSecretRotationPolicy",
+	"DELETE /v1/secret-rotation-policies":                                    "DeleteSecretRotationPolicy",
+	"GET /v1/orgs/{organization}/secret-rotation-policies":                   "ListSecretRotationPolicies",
+	"PUT /v1/orgs/{organization}/secret-rotation-policies":                   "SetSecretRotationPolicy",
+	"DELETE /v1/orgs/{organization}/secret-rotation-policies":                "DeleteSecretRotationPolicy",
+	"GET /v1/secrets/rotation":                                               "SecretRotationReport",
+	"GET /v1/orgs/{organization}/secrets/rotation":                           "SecretRotationReport",
+	"GET /v1/apps/{slug}/secrets/rotation":                                   "AppSecretRotationReport",
+	"PUT /v1/apps/{slug}/secrets/{key}/rotation":                             "SetSecretRotationPolicy",
+	"DELETE /v1/apps/{slug}/secrets/{key}/rotation":                          "DeleteSecretRotationPolicy",
 	// API sandbox management and scoped partner workflows.
 	"DELETE /v1/apps/{slug}/api-sandbox-scenarios/{scenario}":                              "DeleteAPISandboxLibraryScenario",
 	"DELETE /v1/apps/{slug}/deployments/{deployment}/api-sandboxes/{sandbox}":              "EndReleaseAPISandbox",
@@ -881,6 +892,14 @@ var methodRouteMap = map[string]string{
 	"GET /v1/orgs/{organization}/projects/{slug}/environments":                                                     "ListOrgProjectEnvironments",
 	"POST /v1/orgs/{organization}/projects/{slug}/environments":                                                    "CreateOrgProjectEnvironment",
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                                       "GetOrgProjectEnvironment",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes":                               "ListOrgEnvironmentChanges",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}":                          "GetOrgEnvironmentChange",
+	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/approve":                 "ApproveOrgEnvironmentChange",
+	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/changes/{id}/reject":                  "RejectOrgEnvironmentChange",
+	"GET /v1/projects/{slug}/environments/{environment}/changes":                                                   "ListEnvironmentChanges",
+	"GET /v1/projects/{slug}/environments/{environment}/changes/{id}":                                              "GetEnvironmentChange",
+	"POST /v1/projects/{slug}/environments/{environment}/changes/{id}/approve":                                     "ApproveEnvironmentChange",
+	"POST /v1/projects/{slug}/environments/{environment}/changes/{id}/reject":                                      "RejectEnvironmentChange",
 	"PATCH /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                                     "UpdateOrgProjectEnvironment",
 	"DELETE /v1/orgs/{organization}/projects/{slug}/environments/{environment}":                                    "DeleteOrgProjectEnvironment",
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/releases":                              "GetOrgProjectEnvironmentReleases",
@@ -3348,6 +3367,10 @@ var methodRouteMap = map[string]string{
 	"GET /v1/jobs/{name}/registry-credentials":    "ListJobRegistryCredentials",
 	"PUT /v1/jobs/{name}/registry-credentials":    "SetJobRegistryCredential",
 	"DELETE /v1/jobs/{name}/registry-credentials": "DeleteJobRegistryCredential",
+	// Per-project credentials for Compose image services (ADR-20261205140000).
+	"GET /v1/projects/{slug}/registry-credentials":    "ListProjectRegistryCredentials",
+	"PUT /v1/projects/{slug}/registry-credentials":    "SetProjectRegistryCredential",
+	"DELETE /v1/projects/{slug}/registry-credentials": "DeleteProjectRegistryCredential",
 
 	// Issue #190 / IAM-6 / ADR-061 PR 5 — /v1/orgs/{slug}/... customer
 	// surface. The auto-derivation would produce names with the

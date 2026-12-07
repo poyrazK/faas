@@ -1635,6 +1635,14 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 		receipt.Error = "create isolated PostgreSQL fixture: " + err.Error()
 		return
 	}
+	for i := range workloads {
+		ready, err := waitForTestWorkloadPostgres(ctx, client, workloads[i].project, receipt.RunID, workloads[i].session, devPostgresReadyWait, devPostgresReadyPoll)
+		if err != nil {
+			receipt.Error = fmt.Sprintf("PostgreSQL for %s: %v", workloads[i].name, err)
+			return
+		}
+		workloads[i].session = ready
+	}
 	advancePhase("deploy")
 	previousStdout := osStdout
 	if jsonOutput {
@@ -1654,10 +1662,13 @@ func runTestProfile(parent context.Context, client *Client, name string, scenari
 			}
 		} else {
 			capture := beginTestDeployCapture(previousStdout, workload.name)
-			deployResult = cmdDeployTarballToExisting(ctx, workload.config.deployArgs(workload.session.App.Slug, workload.sourceDir), true, deployExecution{
-				onQueued:            func(dep api.DeploymentResponse) { deploymentID, sourceSHA256 = dep.ID, dep.SourceSHA256 },
-				extraSourceExcludes: testReportSourceExcludes,
-			})
+			deployResult = func() int {
+				defer capture.restore() // a panic must not leave output in the buffer
+				return cmdDeployTarballToExisting(ctx, workload.config.deployArgs(workload.session.App.Slug, workload.sourceDir), true, deployExecution{
+					onQueued:            func(dep api.DeploymentResponse) { deploymentID, sourceSHA256 = dep.ID, dep.SourceSHA256 },
+					extraSourceExcludes: testReportSourceExcludes,
+				})
+			}()
 			capture.finish(deployResult == 0 && deploymentID != "")
 		}
 		if deployResult != 0 || deploymentID == "" {

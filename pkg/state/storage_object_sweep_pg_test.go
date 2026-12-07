@@ -4,6 +4,7 @@
 package state_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 func oldUUIDv7(t *testing.T, at time.Time) string {
@@ -91,6 +93,57 @@ func TestStorageObjectReferenced_JobAttemptsAndSources(t *testing.T) {
 		ref, class, err := store.StorageObjectReferenced(ctx, key)
 		if err != nil || ref != want {
 			t.Errorf("%s referenced = %v (%s), %v; want %v", key, ref, class, err, want)
+		}
+	}
+}
+
+func TestStorageObjectReferenced_PinnedSandboxBootImages(t *testing.T) {
+	store, pool, ctx := pgJobsStoreWithPool(t)
+	account, err := store.CreateAccount(ctx, "sandbox-pin@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	templateKey := storagekey.AppLayer("sbt-0123456789ab", uuid.NewString())
+	registryKey := storagekey.JobLayerAttempt(uuid.NewString(), uuid.NewString())
+
+	for _, tc := range []struct {
+		key         string
+		templateKey string
+		registryKey string
+	}{
+		{key: templateKey, templateKey: templateKey},
+		{key: registryKey, registryKey: registryKey},
+	} {
+		var id string
+		err := pool.QueryRow(ctx, `INSERT INTO sandbox_sessions
+			(account_id, preset, ram_mb, idle_timeout_sec, expires_at, state, kind, paused_at, requires_app_read,
+			 pinned_template_rootfs_key, pinned_registry_rootfs_key)
+			VALUES ($1, 'base', 512, 60, now()+interval '1 hour', 'paused', 'persistent', now(), true, nullif($2, ''), nullif($3, ''))
+			RETURNING id::text`, account.ID, tc.templateKey, tc.registryKey).Scan(&id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ref, _, err := store.StorageObjectReferenced(ctx, tc.key); err != nil || !ref {
+			t.Fatalf("storage sweep reference for %q = %v, %v", tc.key, ref, err)
+		}
+		if _, eligible, err := store.ClaimLayerArtifactDeletion(ctx, tc.key); err != nil || eligible {
+			t.Fatalf("deletion eligibility for pinned %q = %v, %v", tc.key, eligible, err)
+		}
+		checkRetry := func(want bool) {
+			t.Helper()
+			pending, err := store.PendingLayerArtifactDeletions(ctx)
+			candidate := slices.ContainsFunc(pending, func(row state.LayerArtifactDeletion) bool { return row.StorageKey == tc.key })
+			if err != nil || candidate != want {
+				t.Fatalf("deletion retry for %q = %v, %v; want %v", tc.key, candidate, err, want)
+			}
+		}
+		checkRetry(false)
+		if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='closed', closed_at=now() WHERE id=$1`, id); err != nil {
+			t.Fatal(err)
+		}
+		checkRetry(true)
+		if _, eligible, err := store.ClaimLayerArtifactDeletion(ctx, tc.key); err != nil || !eligible {
+			t.Fatalf("deletion eligibility after close for %q = %v, %v", tc.key, eligible, err)
 		}
 	}
 }

@@ -9,6 +9,7 @@ package vmmdgrpc
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -922,6 +923,21 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 			return fcvm.SandboxWakeRequest{}, invalid("device goes with a browser session and must be valid: " + msg)
 		}
 	}
+	if start.GetBrowserCaptureBodies() {
+		// ADR-20261206083500 §3.
+		if !wake.Browser {
+			return fcvm.SandboxWakeRequest{}, invalid("browser_capture_bodies goes with a browser session")
+		}
+		wake.CaptureBodies = true
+	}
+	if d := start.GetBrowserDialogs(); d != "" {
+		// ADR-20261206152828 §2: the policy reaches a shell, so it is checked
+		// again here.
+		if !wake.Browser || !api.ValidSandboxBrowserDialogs(d) {
+			return fcvm.SandboxWakeRequest{}, invalid("browser_dialogs goes with a browser session and is accept, dismiss or leave")
+		}
+		wake.Dialogs = d
+	}
 	if len(wake.EgressProxySealed) > 0 && wake.Network != api.SandboxNetworkWeb {
 		return fcvm.SandboxWakeRequest{}, invalid("egress_proxy needs network_mode web")
 	}
@@ -1131,6 +1147,14 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		}
 		argv = append(argv, "--screenshot", path)
 	}
+	if d := a.GetDialog(); d != nil {
+		// ADR-20261206152828 §3: flags, before any "--" value.
+		answer := api.SandboxBrowserDialogAnswer{Accept: d.GetAccept(), Text: d.GetText()}
+		if problem := api.ValidateSandboxBrowserDialogAnswer(a.GetKind(), &answer); problem != "" {
+			return nil, 0, 0, problem
+		}
+		argv = append(argv, sandboxDialogFlags(answer)...)
+	}
 	ref := func() bool {
 		if a.GetRef() < 1 || a.GetRef() > 10_000 {
 			return false
@@ -1232,6 +1256,21 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		}
 		argv = append(argv, "--direction", a.GetDirection())
 	case "back", "snapshot":
+	case api.SandboxBrowserActionNetwork, api.SandboxBrowserActionConsole, api.SandboxBrowserActionNetworkBody, api.SandboxBrowserActionHAR:
+		// ADR-20261206083500 §4: each field is a flag the kind takes, the URL
+		// filter one value after "--".
+		var c api.SandboxBrowserCapture
+		if p := a.GetCapture(); p != nil {
+			c = api.SandboxBrowserCapture{Limit: int(p.GetLimit()), After: p.GetAfter(), URLContains: p.GetUrlContains(),
+				ErrorsOnly: p.GetErrorsOnly(), Level: p.GetLevel(), Entry: p.GetEntry(), Path: p.GetPath()}
+		}
+		if a.GetScreenshot() {
+			return nil, 0, 0, a.GetKind() + " reads the capture and takes no screenshot"
+		}
+		if problem := api.ValidateSandboxBrowserCapture(a.GetKind(), c); problem != "" {
+			return nil, 0, 0, problem
+		}
+		argv = append(argv, sandboxCaptureFlags(a.GetKind(), c)...)
 	case api.SandboxBrowserActionMCP:
 		// ADR-20261202083459 §4: the tool is a flag from a closed set; its
 		// arguments are one JSON object after "--", with only the names
@@ -1251,6 +1290,52 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		return nil, 0, 0, "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
 	return argv, timeout, a.GetMaxOutputBytes(), ""
+}
+
+// sandboxDialogFlags are a validated dialog answer's flags for
+// gregale-browser act (ADR-20261206152828 §3). The prompt text goes as
+// base64, so no text reads as a flag or as "--".
+func sandboxDialogFlags(d api.SandboxBrowserDialogAnswer) []string {
+	if !d.Accept {
+		return []string{"--dialog", "dismiss"}
+	}
+	out := []string{"--dialog", "accept"}
+	if d.Text != "" {
+		out = append(out, "--dialog-text-b64", base64.StdEncoding.EncodeToString([]byte(d.Text)))
+	}
+	return out
+}
+
+// sandboxCaptureFlags are a validated capture read's flags for
+// gregale-browser act (ADR-20261206083500 §4).
+func sandboxCaptureFlags(kind string, c api.SandboxBrowserCapture) []string {
+	var out []string
+	switch kind {
+	case api.SandboxBrowserActionNetwork, api.SandboxBrowserActionConsole:
+		out = append(out, "--after", strconv.FormatInt(c.After, 10))
+		if c.Limit > 0 {
+			out = append(out, "--limit", strconv.Itoa(c.Limit))
+		}
+		if kind == api.SandboxBrowserActionConsole {
+			if c.Level != "" {
+				out = append(out, "--level", c.Level)
+			}
+			return out
+		}
+		if c.ErrorsOnly {
+			out = append(out, "--errors")
+		}
+		if c.URLContains != "" {
+			out = append(out, "--", c.URLContains)
+		}
+	case api.SandboxBrowserActionNetworkBody:
+		out = append(out, "--entry", strconv.FormatInt(c.Entry, 10))
+	case api.SandboxBrowserActionHAR:
+		if c.Path != "" {
+			out = append(out, "--path", c.Path)
+		}
+	}
+	return out
 }
 
 // sandboxActionKeys are the keys press takes, as gregale-browser's ACT_KEYS.

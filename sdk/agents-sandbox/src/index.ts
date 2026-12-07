@@ -6,6 +6,7 @@ export {
   WORKSPACE_ROOT,
   type GregaleBrowser,
   type GregaleBrowserAction,
+  type GregaleBrowserDialog,
   type GregaleBrowserActionResult,
   type GregaleLiveView,
   type GregaleFileLink,

@@ -135,6 +135,7 @@ func renderManifestAnsibleFiles(m *manifest.Manifest, outputDir string) ([]manif
 
 	var controlPlane, computeOnly, databaseNodes []string
 	var hostVars []manifestAnsibleFile
+	agentNodeGatewayPlaced := false
 	var postgresListenAddress string
 	var postgresAllowedCIDRs []string
 	var computeAllowedCIDRs []string
@@ -224,17 +225,17 @@ func renderManifestAnsibleFiles(m *manifest.Manifest, outputDir string) ([]manif
 			body += renderCustomDomainEdgeVars(m.PublicEdge.CustomDomains)
 			body += renderScheddListenVars(m)
 			body += renderObjectStorageGatewayVars(m.ObjectStorage)
-			secretdVars, secretdErr := renderSecretdVars(m.Secretd, host)
-			if secretdErr != nil {
-				return nil, secretdErr
-			}
-			body += secretdVars
 			if standby := m.PostgreSQL.Standby; standby != nil {
 				// ADR-1344 §8: the primary admits replication from the
 				// standby's address and keeps its slot.
 				body += fmt.Sprintf("faas_postgres_standby_address: %q\n", standby.Address)
 			}
 		}
+		secretdVars, secretdErr := renderSecretdVars(m.Secretd, m.Fleet.Hosts, host)
+		if secretdErr != nil {
+			return nil, secretdErr
+		}
+		body += secretdVars
 		body += databases.hostVars(host, hostScheddTarget)
 		body += renderServiceTCPVars(m.ServiceTCP, host)
 		body += renderComputeEdgeVars(m.PublicEdge, host, postgresListenAddress, computeAllowedCIDRs)
@@ -269,12 +270,31 @@ func renderManifestAnsibleFiles(m *manifest.Manifest, outputDir string) ([]manif
 			}
 			body += gatewayVars
 		}
-		if host.Role == roleComputeOnly && m.Egress.AgentGateway != nil {
-			agentVars, agErr := renderAgentEgressGatewayVars(m.Egress.AgentGateway, canonicalComputeNodeName(host.Name, roleTemplating.Role(host.Role)))
-			if agErr != nil {
-				return nil, fmt.Errorf("host %s agent egress gateway: %w", host.Name, agErr)
+		if gw := m.Egress.AgentGateway; host.Role == roleComputeOnly && gw != nil {
+			name := canonicalComputeNodeName(host.Name, roleTemplating.Role(host.Role))
+			// A node-placed gateway's underlay is local: only its own host
+			// is a client (ADR-20261117185346 amendment 2026-12-06). The
+			// manifest may name it with or without the .faas suffix.
+			here := gw.PlacedOn(host.Name, name)
+			if !gw.NodePlaced() || here {
+				agentVars, agErr := renderAgentEgressGatewayVars(gw, name)
+				if agErr != nil {
+					return nil, fmt.Errorf("host %s agent egress gateway: %w", host.Name, agErr)
+				}
+				body += agentVars
 			}
-			body += agentVars
+			if here {
+				agentNodeGatewayPlaced = true
+				nodeVars, ngErr := renderAgentNodeGatewayVars(gw)
+				if ngErr != nil {
+					return nil, fmt.Errorf("host %s agent egress gateway: %w", host.Name, ngErr)
+				}
+				body += nodeVars
+			}
+		}
+		if host.Role == roleComputeOnly && m.Egress.SandboxNodeEgress {
+			// ADR-20261112121456 §3 amendment 1.
+			body += "faas_sandbox_web_node_egress: true\n"
 		}
 		hostVars = append(hostVars, manifestAnsibleFile{
 			Path: filepath.Join(outputDir, "inventory", "host_vars", host.Name+".yml"),
@@ -303,7 +323,10 @@ func renderManifestAnsibleFiles(m *manifest.Manifest, outputDir string) ([]manif
 			Body: []byte(gatewayVars),
 		})
 	}
-	if gw := m.Egress.AgentGateway; gw != nil {
+	if gw := m.Egress.AgentGateway; gw.NodePlaced() && gw.Node != "" && !agentNodeGatewayPlaced {
+		return nil, fmt.Errorf("egress.agent_gateway.node %q is not a compute-only host of the fleet", gw.Node)
+	}
+	if gw := m.Egress.AgentGateway; gw != nil && !gw.NodePlaced() {
 		if slices.Contains(controlPlane, agentEgressGatewayHost) || slices.Contains(computeOnly, agentEgressGatewayHost) || slices.Contains(databaseNodes, agentEgressGatewayHost) {
 			return nil, fmt.Errorf("fleet host name %q is reserved for the agent egress gateway", agentEgressGatewayHost)
 		}
@@ -1235,7 +1258,7 @@ func renderAgentEgressGatewayVars(g *manifest.AgentEgressGateway, nodeName strin
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "faas_agent_egress_iface: %q\n", agentEgressIface)
-	fmt.Fprintf(&b, "faas_agent_egress_gateway_endpoint: %q\n", g.Endpoint)
+	fmt.Fprintf(&b, "faas_agent_egress_gateway_endpoint: %q\n", g.ClientEndpoint())
 	fmt.Fprintf(&b, "faas_agent_egress_gateway_public_key: %q\n", g.PublicKey)
 	fmt.Fprintf(&b, "faas_agent_egress_tunnel_cidr: %q\n", g.TunnelCIDR)
 	fmt.Fprintf(&b, "faas_agent_egress_node_slice: %q\n", slice.String())
@@ -1252,6 +1275,33 @@ func renderAgentEgressGatewayVars(g *manifest.AgentEgressGateway, nodeName strin
 		}
 	}
 	fmt.Fprintf(&b, "faas_agent_egress_proxy_url: %q\n", proxyURL)
+	return b.String(), nil
+}
+
+// renderAgentNodeGatewayVars is a node-placed gateway's side, rendered on its
+// compute host beside the client's (ADR-20261117185346 amendment
+// 2026-12-06): the namespace's links, the gateway's tunnel address and the
+// proxy. The gateway key is minted on the node, so the client's
+// faas_agent_egress_gateway_public_key stays empty here and the
+// agent_egress_node_gateway role sets it.
+func renderAgentNodeGatewayVars(g *manifest.AgentEgressGateway) (string, error) {
+	addr, err := manifest.AgentGatewayAddress(g.TunnelCIDR)
+	if err != nil {
+		return "", err
+	}
+	ulHost, ulGateway, upHost, upGateway := manifest.AgentNodeGatewayLinks()
+	var b strings.Builder
+	b.WriteString("faas_agent_egress_node_gateway: true\n")
+	fmt.Fprintf(&b, "faas_agent_egress_node_underlay_host: %q\n", ulHost.String()+"/30")
+	fmt.Fprintf(&b, "faas_agent_egress_node_underlay_gateway: %q\n", ulGateway.String()+"/30")
+	fmt.Fprintf(&b, "faas_agent_egress_node_uplink_host: %q\n", upHost.String()+"/30")
+	fmt.Fprintf(&b, "faas_agent_egress_node_uplink_gateway: %q\n", upGateway.String()+"/30")
+	fmt.Fprintf(&b, "faas_agent_egress_node_uplink_network: %q\n", netip.PrefixFrom(upHost, 30).Masked().String())
+	fmt.Fprintf(&b, "faas_agent_egress_node_gateway_tunnel_address: %q\n", addr.String())
+	fmt.Fprintf(&b, "faas_agent_egress_listen_port: %d\n", manifest.AgentNodeGatewayListenPort)
+	fmt.Fprintf(&b, "faas_agent_egress_node_prefix: %d\n", g.Prefix())
+	fmt.Fprintf(&b, "faas_agentproxyd_enabled: %t\n", g.Proxy)
+	fmt.Fprintf(&b, "faas_agentproxyd_registration_port: %d\n", manifest.AgentProxyRegistrationPort)
 	return b.String(), nil
 }
 

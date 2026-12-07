@@ -45,7 +45,7 @@ func (h *Handler) BatchCreate(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, prob)
 		return
 	}
-	admission, prob := h.createAdmission(r.Context(), acct, &body.createBody)
+	admission, prob := h.createAdmission(r, acct, &body.createBody)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return

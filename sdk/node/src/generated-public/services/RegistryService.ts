@@ -146,4 +146,136 @@ export class RegistryService {
       },
     });
   }
+  /**
+   * List sealed private-registry credentials on a project.
+   * Returns every (registry, username, timestamps) triple on the
+   * project. The project's apps pull with these for the
+   * registry hosts they hold no credential of their own for. Plaintext
+   * passwords are never returned.
+   *
+   * @returns AppRegistryCredentialListResponse List of credential envelopes on the project (plaintext never returned).
+   * @throws ApiError
+   */
+  public static listProjectRegistryCredentials({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<AppRegistryCredentialListResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/projects/{slug}/registry-credentials',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Set or replace a project's sealed private-registry credential.
+   * Seals the plaintext password (namespace `"registry_creds"`) and
+   * upserts the `(project_id, registry)` row. A Compose deploy sent with
+   * `--docker-config` stores its credentials the same way. An app's own
+   * credential for the same host wins over the project's.
+   *
+   * @returns AppRegistryCredentialResponse The project's stored credential envelope (no password).
+   * @throws ApiError
+   */
+  public static setProjectRegistryCredential({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The project credential: registry host, username and plaintext password, sealed on arrival.
+     */
+    requestBody: PutAppRegistryCredentialRequest,
+  }): CancelablePromise<AppRegistryCredentialResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/projects/{slug}/registry-credentials',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: invalid_registry_host — host missing scheme/path, uppercase, port out of range, or field-length cap exceeded.`,
+        401: `code: unauthorized`,
+        403: `code: plan_registry_credentials_not_allowed — Free plan cannot store private-registry credentials.`,
+        404: `code: not_found`,
+        413: `code: plan_project_registry_credential_quota — per-project host cap reached (same caps as an app).`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Delete a project's sealed private-registry credential.
+   * Removes the `(project_id, registry)` row; the registry host is the
+   * `?registry=` query param (URL-encoded).
+   *
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteProjectRegistryCredential({
+    slug,
+    registry,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Registry host whose project credential to delete (URL-encoded).
+     */
+    registry: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/projects/{slug}/registry-credentials',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'registry': registry,
+      },
+      errors: {
+        400: `code: registry_credential_not_found — DELETE on a host that has no sealed credential.`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
 }

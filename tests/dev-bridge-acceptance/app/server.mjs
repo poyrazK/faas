@@ -4,7 +4,7 @@ import { createDevBridgeFetch, withDevBridgeRequestContext, withDevBridgeContext
 
 // An isolated acceptance fixture, never a customer template. The custom probe
 // captures authority inside a production VM to exercise service-hop denial.
-export function fixtureServer({ role, payments = 'http://payments.svc.gregale:10080', inventory = 'http://inventory.svc.gregale:10080', fetchImpl = globalThis.fetch }) {
+export function fixtureServer({ role, payments = 'http://payments.svc.gregale:10081', inventory = 'http://inventory.svc.gregale:10081', fetchImpl = globalThis.fetch }) {
   const fetch = createDevBridgeFetch(fetchImpl);
   return createServer((request, response) => {
     const reply = (status, value) => {

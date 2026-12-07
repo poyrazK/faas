@@ -196,6 +196,28 @@ func TestDesktopEvalTreeVariants(t *testing.T) {
 	}
 }
 
+// TestDesktopEvalFullSize: the full-size variant has no scale field and
+// answers screenshots at the screen's size.
+func TestDesktopEvalFullSize(t *testing.T) {
+	cs := connectDesktopEvalOpts(t, DesktopEvalOptions{Exec: (&fakeEvalDesktop{}).exec, FullSize: true})
+	list, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range list.Tools {
+		raw, _ := json.Marshal(tool.InputSchema)
+		if strings.Contains(string(raw), `"scale"`) {
+			t.Errorf("%s offers scale", tool.Name)
+		}
+		if strings.Contains(tool.Description, "1280x800") {
+			t.Errorf("%s says its screenshots are scaled: %s", tool.Name, tool.Description)
+		}
+	}
+	if res, text := evalCall(t, cs, "gregale_screenshot_sandbox_desktop", map[string]any{"sandbox_id": "gde-1"}); res.IsError || !strings.Contains(text, `"width":4`) {
+		t.Fatalf("screenshot: %s", text)
+	}
+}
+
 func connectDesktopEvalOpts(t *testing.T, opts DesktopEvalOptions) *mcp.ClientSession {
 	t.Helper()
 	s, err := NewDesktopEvalServer(opts)

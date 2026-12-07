@@ -47,6 +47,7 @@ func TestManagedRedis(t *testing.T) {
 	s.step("create_cache", j.createCache)
 	s.step("bind_and_deploy", j.bindAndDeploy)
 	s.step("write", j.write)
+	s.check("connect_reads_and_read_only_refuses_writes", j.connect)
 	s.check("data_kept_across_park_and_wake", j.parkAndWake)
 	s.check("data_kept_across_restart", j.restart)
 	s.check("data_kept_across_resize", j.resize)
@@ -90,6 +91,22 @@ func (j *redisJourney) write(t *testing.T) {
 	if got[0] != "+OK\r\n" || got[2] != ":42\r\n" || got[3] != "$5\r\nhello\r\n" {
 		t.Fatalf("first write: %q", got)
 	}
+}
+
+// connect reads through `gregale redis connect` (ADR-20261116192126
+// amendment 6) and checks a read-only session cannot write: the cache proxy
+// answers NOPERM. The command after -- runs once, through the local
+// valkey-cli/redis-cli or the built-in prompt.
+func (j *redisJourney) connect(t *testing.T) {
+	read := j.tg.run(t, 4*time.Minute, "redis", "connect", j.cache, "--read-only", "--", "GET", "greeting")
+	if read.exit != 0 || !strings.Contains(string(read.stdout), "hello") {
+		t.Fatalf("redis connect --read-only GET greeting (exit %d): %q %s", read.exit, read.stdout, read.problem())
+	}
+	write := j.tg.run(t, 4*time.Minute, "redis", "connect", j.cache, "--read-only", "--", "SET", "greeting", "changed")
+	if !strings.Contains(string(write.stdout)+string(write.stderr), "NOPERM") {
+		t.Fatalf("read-only SET was not refused (exit %d): %q %q", write.exit, write.stdout, write.stderr)
+	}
+	j.expectKept(t, "after a refused read-only write")
 }
 
 // parkAndWake parks the cache and reads through it: the next connection

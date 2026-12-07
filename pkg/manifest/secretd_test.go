@@ -22,6 +22,8 @@ func TestSecretdValidation(t *testing.T) {
 		{name: "off without control plane", secretd: &Secretd{}, hosts: []Host{compute}},
 		{name: "on with control plane", secretd: &Secretd{Enabled: true}, hosts: []Host{cp, compute}},
 		{name: "on without control plane", secretd: &Secretd{Enabled: true}, hosts: []Host{compute}, wantErr: "secretd.enabled"},
+		{name: "peer grants on", secretd: &Secretd{Enabled: true, PeerGrants: true}, hosts: []Host{cp, compute}},
+		{name: "peer grants without secretd", secretd: &Secretd{PeerGrants: true}, hosts: []Host{cp, compute}, wantErr: "secretd.peer_grants"},
 		{name: "on single-box", secretd: &Secretd{Enabled: true}, hosts: []Host{{Name: "box", Role: "single-box"}}, wantErr: "requires a control-plane host"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

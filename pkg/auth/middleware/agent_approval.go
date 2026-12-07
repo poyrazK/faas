@@ -383,6 +383,21 @@ func (m *Middleware) productionTarget(w http.ResponseWriter, r *http.Request, ta
 		if appID, err = deployments.DeploymentAppID(ctx, id); err == nil {
 			app, err = apps.AppByID(ctx, appID)
 		}
+	case agentapproval.TargetIssue:
+		issues, ok := m.Authn.(IssueDetailResolver)
+		if !ok {
+			return true, false
+		}
+		id := r.PathValue("issue_id")
+		if uuid.Validate(id) != nil {
+			return false, false
+		}
+		if app, err = m.Authn.AppBySlug(ctx, r.PathValue("slug")); err == nil {
+			now := time.Now().UTC()
+			if _, err = issues.GetIssueDetail(ctx, app.ID, id, now, now, state.IssueDetailCursors{}); err == nil {
+				return true, false
+			}
+		}
 	case agentapproval.TargetEdgeRule:
 		rules, okRules := m.Authn.(EdgeRuleAppResolver)
 		apps, okApps := m.Authn.(AppByIDResolver)
