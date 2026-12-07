@@ -67,6 +67,8 @@ func TestPg_PlatformEventTriggersPublish(t *testing.T) {
 	shadow("product_control_overdue_holds", `CREATE TRIGGER t AFTER INSERT OR DELETE ON pg_temp.product_control_overdue_holds FOR EACH ROW EXECUTE FUNCTION publish_product_overdue_platform_events()`)
 	shadow("product_control_customers", `CREATE TRIGGER t AFTER INSERT OR UPDATE OF plan, revision, suspended, payment_method_at, trial_resolved_at
 		ON pg_temp.product_control_customers FOR EACH ROW EXECUTE FUNCTION publish_product_customer_platform_events()`)
+	exec(`CREATE TEMP TABLE alert_rules AS SELECT * FROM public.alert_rules WITH NO DATA`)
+	exec(`CREATE TEMP TABLE issue_group_links AS SELECT * FROM public.issue_group_links WITH NO DATA`)
 	shadow("app_wake_transitions", `CREATE TRIGGER t AFTER UPDATE OF completed_at ON pg_temp.app_wake_transitions FOR EACH ROW EXECUTE FUNCTION publish_app_transition_platform_events('app.woken')`)
 
 	issue, job, run, rule, policy, db, tenant := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
@@ -76,12 +78,22 @@ func TestPg_PlatformEventTriggersPublish(t *testing.T) {
 	exec(`UPDATE pg_temp.app_issues SET state = 'ignored' WHERE id = $1`, issue)
 	exec(`UPDATE pg_temp.app_issues SET state = 'open' WHERE id = $1`, issue)
 	exec(`UPDATE pg_temp.app_issues SET assignee_account_id = $2 WHERE id = $1`, issue, acct.ID)
+	// A merged member follows its canonical issue and publishes nothing.
+	member := uuid.New()
+	exec(`INSERT INTO pg_temp.issue_group_links (issue_id, canonical_issue_id, app_id, environment) VALUES ($1, $2, $3, 'production')`, member, issue, app.ID)
+	exec(`INSERT INTO pg_temp.app_issues (id, account_id, app_id, environment, state, regression_count) VALUES ($1, $2, $3, 'production', 'open', 0)`, member, acct.ID, app.ID)
+	exec(`UPDATE pg_temp.app_issues SET state = 'resolved' WHERE id = $1`, member)
+	// An occurrence that changes nothing publishes nothing.
+	exec(`UPDATE pg_temp.app_issues SET state = state, regression_count = regression_count WHERE id = $1`, issue)
 
 	exec(`INSERT INTO pg_temp.job_runs (id, job_id, account_id, aggregate_status, tasks_succeeded, tasks_failed, tasks_cancelled) VALUES ($1, $2, $3, 'running', 0, 0, 0)`, run, job, acct.ID)
 	exec(`UPDATE pg_temp.job_runs SET aggregate_status = 'succeeded', tasks_succeeded = 3 WHERE id = $1`, run)
 	exec(`UPDATE pg_temp.job_runs SET aggregate_status = 'failed' WHERE id = $1`, run) // already terminal
 
-	exec(`INSERT INTO pg_temp.alert_episodes (id, rule_id, account_id, opened_at, app_id, rule_metric, rule_name) VALUES (gen_random_uuid(), $1, $2, now(), $3, 'error_rate', 'secret rule')`, rule, acct.ID, app.ID)
+	// A live rule's episode carries only the rule; the event takes the
+	// rule's app and metric.
+	exec(`INSERT INTO pg_temp.alert_rules (id, account_id, app_id, name, metric) VALUES ($1, $2, $3, 'secret rule', 'error_rate')`, rule, acct.ID, app.ID)
+	exec(`INSERT INTO pg_temp.alert_episodes (id, rule_id, account_id, opened_at) VALUES (gen_random_uuid(), $1, $2, now())`, rule, acct.ID)
 	exec(`UPDATE pg_temp.alert_episodes SET resolved_at = now() WHERE rule_id = $1`, rule)
 
 	exec(`INSERT INTO pg_temp.financial_budget_alerts (id, account_id, policy_id, revision, period_start, threshold_millicents) VALUES (gen_random_uuid(), $1, $2, 1, date_trunc('month', now()), 500000)`, acct.ID, policy)
@@ -93,6 +105,9 @@ func TestPg_PlatformEventTriggersPublish(t *testing.T) {
 	exec(`UPDATE pg_temp.managed_postgres_databases SET state = 'deleted' WHERE id = $1`, db)
 
 	exec(`INSERT INTO pg_temp.product_control_overdue_holds (app_id, tenant_id, account_id, document_id, due_at) VALUES ($1, $2, $3, gen_random_uuid(), now())`, app.ID, tenant, acct.ID)
+	exec(`DELETE FROM pg_temp.product_control_overdue_holds WHERE tenant_id = $1`, tenant)
+	// A hold removed with its app (a cascade) is no payment.
+	exec(`INSERT INTO pg_temp.product_control_overdue_holds (app_id, tenant_id, account_id, document_id, due_at) VALUES (gen_random_uuid(), $1, $2, gen_random_uuid(), now())`, tenant, acct.ID)
 	exec(`DELETE FROM pg_temp.product_control_overdue_holds WHERE tenant_id = $1`, tenant)
 
 	exec(`INSERT INTO pg_temp.product_control_customers (account_id, app_id, tenant_id, revision, plan, suspended, trial_ends_at) VALUES ($1, $2, $3, 'r1', 'pro', false, now())`, acct.ID, app.ID, tenant)
@@ -126,6 +141,13 @@ func TestPg_PlatformEventTriggersPublish(t *testing.T) {
 		}
 		if err = works.FinishPublishedEvent(ctx, work.ID, work.ClaimToken, nil); err != nil {
 			t.Fatal(err)
+		}
+		if strings.HasPrefix(envelope.Type, "alert.") {
+			var data map[string]any
+			_ = json.Unmarshal(envelope.Data, &data)
+			if data["app_id"] != app.ID || data["metric"] != "error_rate" || envelope.Producer != "app:"+app.ID {
+				t.Fatalf("alert event lacks the rule's app and metric: %s", work.Payload)
+			}
 		}
 		types = append(types, envelope.Type)
 	}

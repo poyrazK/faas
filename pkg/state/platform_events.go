@@ -216,8 +216,9 @@ func (m *MemStore) putAlertEpisodeLocked(key string, ep AlertEpisode) {
 	default:
 		return
 	}
-	appID, metric := ep.AppID, string(ep.Metric)
+	appID, metric, environmentID := ep.AppID, string(ep.Metric), ""
 	if rule, ok := m.alertRules[ep.RuleID]; ok {
+		environmentID = rule.EnvironmentID
 		if appID == "" {
 			appID = rule.AppID
 		}
@@ -236,7 +237,7 @@ func (m *MemStore) putAlertEpisodeLocked(key string, ep AlertEpisode) {
 	if ep.ResolvedAt != nil {
 		data["resolved_at"] = ep.ResolvedAt.UTC()
 	}
-	_ = m.publishPlatformEventLocked(ep.AccountID, api.AlertEventSource, typ, "", producer, data, time.Now().UTC())
+	_ = m.publishPlatformEventLocked(ep.AccountID, api.AlertEventSource, typ, environmentID, producer, data, time.Now().UTC())
 }
 
 // putCustomDomainLocked stores a custom domain and publishes its

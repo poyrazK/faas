@@ -29174,22 +29174,31 @@ CREATE FUNCTION public.publish_alert_episode_platform_events() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 DECLARE
+    rule record;
+    app uuid;
+    metric text;
     producer text;
 BEGIN
     IF TG_OP = 'UPDATE' AND NOT (OLD.resolved_at IS NULL AND NEW.resolved_at IS NOT NULL) THEN
         RETURN NULL;
     END IF;
-    IF NEW.app_id IS NOT NULL THEN
-        producer := 'app:' || NEW.app_id::text;
-    ELSE
-        SELECT 'org:' || r.org_id::text INTO producer FROM alert_rules r WHERE r.id = NEW.rule_id AND r.org_id IS NOT NULL;
+    -- A live rule's episode carries only its rule: the app, metric, company
+    -- and environment are the rule's (the episode keeps its own copies only
+    -- once the rule is deleted).
+    SELECT r.app_id, r.metric, r.org_id, r.environment_id INTO rule FROM alert_rules r WHERE r.id = NEW.rule_id;
+    app := COALESCE(NEW.app_id, rule.app_id);
+    metric := COALESCE(NEW.rule_metric, rule.metric);
+    IF app IS NOT NULL THEN
+        producer := 'app:' || app::text;
+    ELSIF rule.org_id IS NOT NULL THEN
+        producer := 'org:' || rule.org_id::text;
     END IF;
     PERFORM publish_platform_event(NEW.account_id, 'gregale.alerts',
         CASE WHEN TG_OP = 'INSERT' THEN 'alert.opened' ELSE 'alert.resolved' END,
         jsonb_build_object('rule_id', NEW.rule_id, 'episode_id', NEW.id, 'opened_at', NEW.opened_at)
-        || jsonb_strip_nulls(jsonb_build_object('app_id', NEW.app_id, 'metric', NEW.rule_metric,
+        || jsonb_strip_nulls(jsonb_build_object('app_id', app, 'metric', metric,
                                                 'resolved_at', NEW.resolved_at)),
-        NULL, producer);
+        rule.environment_id, producer);
     RETURN NULL;
 END;
 $$;
@@ -29448,12 +29457,27 @@ CREATE FUNCTION public.publish_issue_platform_events() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 DECLARE
-    base jsonb := jsonb_build_object('app_id', NEW.app_id, 'issue_id', NEW.id,
-        'environment', CASE WHEN COALESCE(NULLIF(NEW.environment, ''), 'default') IN ('default', 'production')
-                            THEN 'production' ELSE NEW.environment END);
-    environment uuid := platform_event_scope_environment(NEW.app_id, NEW.environment);
+    base jsonb;
+    environment uuid;
     producer text := 'app:' || NEW.app_id::text;
 BEGIN
+    -- Every occurrence rewrites state and regression_count; most change
+    -- nothing, so leave before any lookup.
+    IF TG_OP = 'UPDATE' AND NEW.regression_count IS NOT DISTINCT FROM OLD.regression_count
+       AND NEW.state IS NOT DISTINCT FROM OLD.state
+       AND NEW.assignee_account_id IS NOT DISTINCT FROM OLD.assignee_account_id
+       AND NEW.assignee_team_id IS NOT DISTINCT FROM OLD.assignee_team_id THEN
+        RETURN NULL;
+    END IF;
+    -- A member of a merged group follows its canonical issue: one action on
+    -- the group is one event, the canonical issue's.
+    IF EXISTS (SELECT 1 FROM issue_group_links l WHERE l.issue_id = NEW.id) THEN
+        RETURN NULL;
+    END IF;
+    base := jsonb_build_object('app_id', NEW.app_id, 'issue_id', NEW.id,
+        'environment', CASE WHEN COALESCE(NULLIF(NEW.environment, ''), 'default') IN ('default', 'production')
+                            THEN 'production' ELSE NEW.environment END);
+    environment := platform_event_scope_environment(NEW.app_id, NEW.environment);
     IF TG_OP = 'INSERT' THEN
         PERFORM publish_platform_event(NEW.account_id, 'gregale.issues', 'issue.created', base, environment, producer);
         RETURN NULL;
@@ -29609,11 +29633,17 @@ BEGIN
             jsonb_build_object('app_id', NEW.app_id, 'tenant_id', NEW.tenant_id,
                                'document_id', NEW.document_id, 'due_at', NEW.due_at),
             NULL, 'app:' || NEW.app_id::text);
-    ELSE
-        PERFORM publish_platform_event(OLD.account_id, 'gregale.product', 'product.customer.overdue_unblocked',
-            jsonb_build_object('app_id', OLD.app_id, 'tenant_id', OLD.tenant_id, 'document_id', OLD.document_id),
-            NULL, 'app:' || OLD.app_id::text);
+        RETURN NULL;
     END IF;
+    -- A hold removed because its app or account is going away (a cascade
+    -- or a purge) is no payment: only a lift on a live app is an event.
+    IF NOT EXISTS (SELECT 1 FROM apps a JOIN accounts ac ON ac.id = a.account_id
+                    WHERE a.id = OLD.app_id AND a.status <> 'deleted' AND ac.status <> 'deleted_pending') THEN
+        RETURN NULL;
+    END IF;
+    PERFORM publish_platform_event(OLD.account_id, 'gregale.product', 'product.customer.overdue_unblocked',
+        jsonb_build_object('app_id', OLD.app_id, 'tenant_id', OLD.tenant_id, 'document_id', OLD.document_id),
+        NULL, 'app:' || OLD.app_id::text);
     RETURN NULL;
 END;
 $$;

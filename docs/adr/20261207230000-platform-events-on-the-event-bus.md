@@ -90,7 +90,8 @@ drop retries.
 
 ### 4. IDs and small facts only (owner decision 4)
 
-`data` carries resource IDs (`app_id`, `deployment_id`, `tenant_id`, …), the
+`data` carries resource identifiers (`app_id`, `deployment_id`, `tenant_id`, a
+custom domain's hostname, …), the
 new state and short machine facts (error code, plan slug, threshold). Never an
 email address, name, postal address, billing detail or free text written by a
 person. Handlers read the rest from the API. This is the Application Auth

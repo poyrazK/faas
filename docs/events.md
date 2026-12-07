@@ -119,7 +119,7 @@ without a webhook receiver
 | `gregale.product` | `product.customer.overdue_blocked`, `product.customer.overdue_unblocked` | An overdue invoice blocks a customer, or the block lifts | `app_id`, `tenant_id`, `document_id`; `due_at` when blocked |
 | `gregale.alerts` | `alert.opened`, `alert.resolved` | An alert rule fires or recovers | `rule_id`, `episode_id`, `opened_at`; `app_id`, `metric`, `resolved_at` where they apply |
 | `gregale.budgets` | `budget.threshold_crossed`, `budget.stopped` | A financial budget crosses a threshold, or stops work | `policy_id`, `revision`, `period_start`; `threshold_millicents`, or `period_end` and `resume_rule` |
-| `gregale.postgres` | `postgres.ready`, `postgres.failed`, `postgres.deleted` | A managed database becomes ready, fails or is deleted | `database_id`, `state`, `previous_state`; `error_code` on failure |
+| `gregale.postgres` | `postgres.ready`, `postgres.failed`, `postgres.deleted` | A managed database becomes ready (after it is created, and again after each change such as a resize; `previous_state` tells them apart), fails or is deleted | `database_id`, `state`, `previous_state`; `error_code` on failure |
 | `gregale.domains` | `domain.verified`, `domain.certificate_issued`, `domain.certificate_failed` | A custom domain verifies, or its certificate is issued or fails | `app_id`, `domain`; `cert_expires_at` when issued |
 | `gregale.storage` | `object.created`, `object.removed` | See [object storage events](object-storage.md#events-and-notifications) | |
 
@@ -141,9 +141,10 @@ Platform events follow three rules:
   later cannot replay or backfill platform events nobody received.
 - **Not counted.** Platform events do not count toward your plan's retained
   event limits or publish rate.
-- **IDs and small facts.** `data` carries resource IDs, the new state and short
-  codes, never names, addresses or text a person wrote. Read the rest from the
-  API with the IDs.
+- **IDs and small facts.** `data` carries resource identifiers (IDs, and a
+  custom domain's hostname), the new state and short codes, never people's
+  names, email or postal addresses, or text a person wrote such as issue
+  titles or alert rule names. Read the rest from the API with the IDs.
 
 Each transition is a new event with its own `id`: a deployment that goes live
 again after a rollback publishes a second `deployment.live`. You cannot publish
