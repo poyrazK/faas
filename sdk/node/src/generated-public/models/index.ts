@@ -1792,6 +1792,7 @@ export type { StoredWorkflowTestReport } from './StoredWorkflowTestReport.js';
 export type { StoredWorkflowTestStepResult } from './StoredWorkflowTestStepResult.js';
 export type { StoredWorkflowTestSuite } from './StoredWorkflowTestSuite.js';
 export type { SuppressWorkflowRecoveryAutomaticActionRequest } from './SuppressWorkflowRecoveryAutomaticActionRequest.js';
+export type { TemplateDeploy } from './TemplateDeploy.js';
 export type { TemplateView } from './TemplateView.js';
 export type { TestAlertPresetResponse } from './TestAlertPresetResponse.js';
 export type { TestNotificationChannelResponse } from './TestNotificationChannelResponse.js';

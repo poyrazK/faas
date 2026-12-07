@@ -23,6 +23,7 @@ import (
 	"compress/gzip"
 	"embed"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -500,16 +501,29 @@ func TarGz(name, dest string) error {
 	if !Exists(name) {
 		return fmt.Errorf("unknown template %q", name)
 	}
-	rootFS, err := sub(name)
-	if err != nil {
-		return err
-	}
 	f, err := os.Create(dest)
 	if err != nil {
 		return fmt.Errorf("could not create %s: %w", dest, err)
 	}
-	defer func() { _ = f.Close() }()
-	gz := gzip.NewWriter(f)
+	if err := WriteTarGz(name, f); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// WriteTarGz writes the archive TarGz would write to w: the bytes
+// `gregale deploy --template` uploads, which apid also serves the console
+// for a one-click starter deploy.
+func WriteTarGz(name string, w io.Writer) error {
+	if !Exists(name) {
+		return fmt.Errorf("unknown template %q", name)
+	}
+	rootFS, err := sub(name)
+	if err != nil {
+		return err
+	}
+	gz := gzip.NewWriter(w)
 	defer func() { _ = gz.Close() }()
 	tw := tar.NewWriter(gz)
 	defer func() { _ = tw.Close() }()

@@ -609,7 +609,8 @@ var routeExclude = map[string]bool{
 	// reads locally (cmd/gregale/templates.Names) so SDK consumers
 	// don't need a typed wrapper. Mirrors the dashboard-auth
 	// exclusion above.
-	"GET /v1/templates": true, // dashboard wizard hydrates from this; session-cookie-only
+	"GET /v1/templates":                true, // dashboard wizard hydrates from this; session-cookie-only
+	"GET /v1/templates/{name}/archive": true, // ADR-20261206162856: one-click starter archive; session-cookie-only
 
 	// ADR-123 — alert-preset catalog dashboard form post. The
 	// dashboard's preset-enable card on app_detail.html renders

@@ -725,6 +725,18 @@ closed by a later slice:
     standard output when `--output` is set, to standard error otherwise.
   - The file header follows the dumped version: `REDIS` and four digits,
     or `VALKEY` and three from RDB 80 (Valkey 9), which loads only its own.
+- **Amendment 9 (2026-12-07): a replaced VM stops at the switch.** The
+  100-handoff soak (2026-11-22) found reads reaching the replaced VM for up
+  to one reaper interval (about 80 s) after a resize went live. Its writes
+  stay paused, so no acked write was lost, but every read it answered was
+  stale. Cause: schedd drained it like an app's superseded instance, with
+  the 30 s request grace and then a park, and a cache's pooled clients keep
+  both busy, so the reaper's repair stopped it.
+  - A managed cache's superseded or ended deployment gets no request grace,
+    and its VMs are stopped, never parked. The new VM already holds the
+    data, and a park would capture an older copy that amendment 7 retires
+    anyway. Client sessions re-attach to the new VM on their next command.
+  - The same applies on the reaper's repair path.
 
 ## Rejected alternatives
 

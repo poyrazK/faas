@@ -21585,6 +21585,9 @@ const (
 	// DockerfileBuildSecretsMax caps the build secrets one Dockerfile build
 	// mounts (ADR-20261022185329); each one is an app secret vmmd opens.
 	DockerfileBuildSecretsMax = 16
+	// DockerfileBuildSSHMax caps the SSH keys one Dockerfile build forwards
+	// (build.ssh, ADR-20261207173000); each one is an app secret vmmd opens.
+	DockerfileBuildSSHMax = 8
 )
 
 // SecretFilesMax caps the Compose secrets one service writes to
