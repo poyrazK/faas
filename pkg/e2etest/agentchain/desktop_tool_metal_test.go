@@ -412,6 +412,14 @@ func logStartTimeline(t *testing.T, ctx context.Context, d *desktopTool, session
 		fmt.Fprintf(&b, " %s=%.0fms", event, (sec-first)*1000)
 	}
 	t.Logf("start timeline:%s", b.String())
+	// Each process's CPU time so far and start, in ms since boot
+	// (USER_HZ is 100): what competes for the guest's vCPUs at start.
+	got, err = d.exec(ctx, session, []string{"sh", "-c",
+		`for f in /proc/[0-9]*/stat; do awk '{c=$14+$15; if (c > 2) printf "%s cpu=%dms at=%dms\n", $2, c*10, $22*10}' "$f" 2>/dev/null; done | sort -t= -k3 -n`},
+		false, false, 20*time.Second)
+	if err == nil && got.ExitCode == 0 {
+		t.Logf("start processes:\n%s", got.Stdout)
+	}
 }
 
 // waitWarmCapture waits for schedd's capture of the desktop shape to land

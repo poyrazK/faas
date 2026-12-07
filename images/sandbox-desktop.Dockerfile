@@ -40,5 +40,7 @@ COPY --chmod=0644 images/sandbox-desktop/index.html /usr/share/novnc/index.html
 COPY --chmod=0644 images/sandbox-desktop/chromium-flags /etc/chromium.d/gregale
 COPY --chmod=0644 images/sandbox-desktop/display.sh /etc/profile.d/gregale-display.sh
 COPY --chmod=0644 images/sandbox-desktop/xfwm4.xml /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml
+COPY --chmod=0644 images/sandbox-desktop/xfce4-desktop.xml /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml
+COPY --chmod=0644 images/sandbox-desktop/xfce4-panel.xml /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml
 ENV DISPLAY=:0
 WORKDIR /workspace

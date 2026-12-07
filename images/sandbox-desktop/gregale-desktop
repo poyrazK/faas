@@ -584,7 +584,13 @@ def desktop_ready():
     if not os.path.exists(X_SOCKET):
         return False
     mark("wait-x")
-    if not all(listening(p) for p in (VNC_PORT, VNC_VIEW_ONLY_PORT, VIEW_PORT, VIEW_ONLY_PORT)):
+    up = True
+    for port in (VNC_PORT, VNC_VIEW_ONLY_PORT, VIEW_PORT, VIEW_ONLY_PORT):
+        if listening(port):
+            mark(f"port-{port}")
+        else:
+            up = False
+    if not up:
         return False
     mark("wait-ports")
     if not mapped("xfdesktop"):
@@ -612,11 +618,25 @@ def cmd_wait(args):
     mark("ready")
 
 
+LAUNCHER = "/usr/local/bin/gregale-desktop"
+XFCONFD = "/usr/lib/x86_64-linux-gnu/xfce4/xfconf/xfconfd"
+
+
+def self_argv():
+    """How gregale-desktop starts itself: in the image, through the
+    launcher, which imports the module compiled at build (amendment 16);
+    run as a script, the 90 KB file compiles again in every process, which
+    the desktop's start paid four times (amendment 21)."""
+    if os.path.basename(__file__) == "gregale_desktop.py" and os.path.exists(LAUNCHER):
+        return [sys.executable, "-I", LAUNCHER]
+    return [sys.executable, "-I", os.path.realpath(__file__)]
+
+
 def desktop_processes():
     """The desktop's processes after Xvfb, in start order: name, argv."""
     vnc = ["x11vnc", "-display", DISPLAY, "-localhost", "-forever", "-shared", "-nopw",
            "-noxdamage", "-ncache", "0", "-quiet"]
-    view = [sys.executable, "-I", os.path.realpath(__file__), "view"]
+    view = [*self_argv(), "view"]
     return [
         # Xfce's parts started at once under one D-Bus session, not through
         # xfce4-session, which starts them one by one: on a cold guest that
@@ -626,6 +646,10 @@ def desktop_processes():
                   # itself on the X root window, where programs started
                   # outside this D-Bus session find it.
                   "/usr/libexec/at-spi-bus-launcher --launch-immediately & "
+                  # xfconfd first, rather than on D-Bus's activation when the
+                  # first of them asks for a setting: that came 0.65 s after
+                  # they started, and they wait on it (amendment 21).
+                  f"{XFCONFD} & "
                   "xfsettingsd --no-daemon & xfwm4 & xfdesktop & xfce4-panel & wait"]),
         # The input port shares CLIPBOARD, not the selection; the view-only
         # port shares neither (amendment 8).
@@ -635,10 +659,10 @@ def desktop_processes():
         ("novnc-viewonly", view + ["--listen", str(VIEW_ONLY_PORT), "--vnc", str(VNC_VIEW_ONLY_PORT),
                                    "--view-only"]),
         # Idle until record-on turns the session's recording on.
-        ("recorder", [sys.executable, "-I", os.path.realpath(__file__), "record-loop"]),
+        ("recorder", [*self_argv(), "record-loop"]),
         # Runs the launcher's commands without a Python start each
         # (amendment 18).
-        ("server", [sys.executable, "-I", os.path.realpath(__file__), "serve"]),
+        ("server", [*self_argv(), "serve"]),
     ]
 
 
@@ -760,7 +784,7 @@ def cmd_prewarm(_args):
     up in the page cache, and nothing runs when the VM is captured. It
     removes what a fresh start must not find: the X server's socket and
     lock, the logs and Chromium's profile."""
-    starter = subprocess.Popen([sys.executable, "-I", os.path.realpath(__file__), "start", "--resolution", PREWARM_RESOLUTION],
+    starter = subprocess.Popen([*self_argv(), "start", "--resolution", PREWARM_RESOLUTION],
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                start_new_session=True)
     try:
@@ -1984,6 +2008,13 @@ def view_handler_class():
 def cmd_view(args):
     """Serves one live view port: noVNC's files and this page, the VNC
     socket over WebSocket, and on the input port the /gregale/ routes."""
+    # websockify uses numpy only to unmask what the viewer sends, input
+    # events of a few bytes; importing it cost each view server more than
+    # the rest of its start (amendment 21).
+    sys.modules.setdefault("numpy", None)
+    import warnings  # noqa: PLC0415 - only the view server needs it
+
+    warnings.filterwarnings("ignore", message="no 'numpy' module")
     from websockify.websocketproxy import WebSocketProxy  # noqa: PLC0415 - only the view server needs it
 
     for port in (args.listen, args.vnc):
